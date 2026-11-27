@@ -74,35 +74,155 @@ docker compose exec -T api cat /var/bootstrap/admin-activation.txt
 
 `downloads/LycanSync-setup.exe` 是网页使用的安装程序别名；版本化的安装包、同名 `.blockmap` 和 `latest.yml` 供自动更新使用，由 Caddy 提供，API、PostgreSQL 仍不直接暴露。`package-server.ps1` 检查清单版本、名称及 SHA-512 与安装包一致，再按同批 `LycanSync-版本-release.json` 核对全部分发文件的大小与 SHA-256；复制后复核，拒绝缺失、损坏或版本不符的材料。首次接入自动更新需手动安装 0.0.4 或以后版本。
 
-发布新客户端时先递增 `apps/web/package.json` 与锁文件的版本，再按 README 构建。先上传版本化安装包、`.blockmap`、同版本 `LycanSync-版本-obs-source.tar.gz` 及第三方许可，确认下载文件哈希与构建记录匹配，再更新 `LycanSync-setup.exe` 及其 `.blockmap` 别名，最后原子替换同批 `latest.yml`；不得先发布清单，也不要覆盖旧的版本化文件。旧 `.blockmap` 按下述当前版保留规则清理；缺失时更新库会尝试完整下载。只发布静态文件不需要重启 API 或清理数据库。
+### 将已有 Windows 客户端更新到新版本
+
+**发版时使用的凭据。** Git 推送使用有仓库写权限的账号，HTTPS 远端可由 Git Credential Manager 在需要时打开浏览器授权。SSH 和 SCP 共用发布账号的 SSH 密钥，私钥若已加密，解锁时输入的是本机私钥口令。Linux 的 `sudo` 如需密码，在自己的 SSH 终端交互输入发布账号的系统密码。把账号、私钥加密备份、相应口令和云控制台恢复方式存入自己的密码管理器，运维交接记录对应条目名。桌面静态发布无需读取业务服主恢复密码、数据库密码或 LiveKit 密钥。
+
+**1. 确认发布范围并提交。** 在源码仓库根目录运行 `git worktree list`、`git status --short --branch`、`git fetch origin` 和 `git log --oneline origin/main..HEAD`。其他窗口若使用独立工作树，分别核对分支和未提交差异。将本次要发布的改动按功能验证、提交并合入发布分支，再检查工作区。若其中有新 API，在发布记录中说明线上后端是否已经支持。只发客户端时，运行中的朋友可以继续通话。
+
+以下 Windows 示例使用 PowerShell 7.3 或以上，从仓库根目录开始，在同一个窗口执行。填写生产 API 地址和旧版客户端内置的更新目录。先从公网清单确认旧版本，新版本号必须更高。
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$version = Read-Host '本次新版本号（例如 0.8.3）'
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw '请输入三段数字版本号' }
+$site = (Read-Host '正式 API 根地址（含 https://）').TrimEnd('/')
+$feed = (Read-Host '既有更新目录的完整 HTTPS 地址').TrimEnd('/') + '/'
+curl.exe -fsS "${feed}latest.yml"
+$root = (git rev-parse --show-toplevel).Trim()
+$out = Join-Path $root "release/desktop-$version"
+if (Test-Path -LiteralPath $out) { throw '该版本输出目录已存在，请先核对已有发行件' }
+Set-Location (Join-Path $root 'apps/web')
+npm.cmd version $version --no-git-tag-version --ignore-scripts
+git add -- package.json package-lock.json
+git diff --cached --check
+git diff --cached
+git commit --only -m "release: 发布 $version 桌面测试版" -- package.json package-lock.json
+$releaseCommit = (git rev-parse HEAD).Trim()
+```
+
+**2. 构建并核验。** 使用已准备好锁定依赖与原生构建缓存的 Windows 开发机。在同一个 PowerShell 窗口运行，确认测试退出码为 0，并保留跳过项。多人共用一个工作区时，打包期间保持该提交的源码一致。
+
+```powershell
+$env:LYCANSYNC_DESKTOP_OUTPUT_DIR = $out
+$env:LYCANSYNC_PACKAGED_API_URL = $site
+$env:LYCANSYNC_PACKAGED_UPDATE_URL = $feed
+npm.cmd test
+npm.cmd run test:electron-unit
+npm.cmd run package:desktop
+npm.cmd run test:installer
+```
+
+检查 `win-unpacked/resources/app-update.yml` 和 `server-config.json` 中的更新与业务地址。核对清单的版本及安装包名。以下检查输出每个文件名，并将本地发行记录的 SHA-256 留给上传后的复核。
+
+```powershell
+$receipt = Join-Path $out "LycanSync-$version-release.json"
+$record = Get-Content -Raw -LiteralPath $receipt | ConvertFrom-Json
+if ($record.version -ne $version -or $record.files.Count -ne 5) { throw '版本或发行文件数不符' }
+foreach ($item in $record.files) {
+  $file = Get-Item -LiteralPath (Join-Path $out $item.name)
+  if ($file.Length -ne $item.bytes -or (Get-FileHash $file.FullName -Algorithm SHA256).Hash -ne $item.sha256) { throw $item.name }
+  $item.name
+}
+$installer = "LycanSync-$version-windows-x64-setup.exe"
+$stream = [IO.File]::OpenRead((Join-Path $out $installer))
+$digest = [Security.Cryptography.SHA512]::Create()
+try { $sha512 = [Convert]::ToBase64String($digest.ComputeHash($stream)) }
+finally { $stream.Dispose(); $digest.Dispose() }
+$manifest = Get-Content -LiteralPath (Join-Path $out 'latest.yml')
+if ($manifest -cnotcontains "version: $version" -or $manifest -cnotcontains "path: $installer" -or $manifest -cnotcontains "sha512: $sha512") { throw '更新清单与安装包不符' }
+Get-FileHash -LiteralPath $receipt -Algorithm SHA256
+git status --short --branch
+git -c push.followTags=false push origin "${releaseCommit}:refs/heads/main"
+git ls-remote origin refs/heads/main
+```
+
+**3. 上传到私有暂存目录。** 用既有 SSH 身份连接发布机，先核对主机指纹与 `hostname`，然后检查现行 `downloads/latest.yml`、磁盘余量和写权限。新建仅发布账号可读写的版本目录。用 SCP 上传 `$record.files` 对应的五个文件及 `$receipt`，发行目录以外的文件无需上传。朋友正在语音时可以用 `scp -l 12000` 将本次上传限速到约 12 Mbit/s。将远端发行记录的 `sha256sum` 与上一步留存的散列比较，再逐项核对暂存文件的字节数与 SHA-256。升级入口与回退步骤见下方。
 
 完整客户端构建会生成分发校验记录与 `LycanSync-版本-THIRD-PARTY-NOTICES.txt`。部署 ZIP 自动收集同版本安装包、`.blockmap`、OBS 源码归档、版本化许可、分发记录及 `latest.yml`，并包含 `LycanSync-setup.exe` 和 `.blockmap` 别名；不再需要人工补齐。脚本从独立暂存目录生成新 ZIP，失败保留旧包并清理本次暂存，不收集旧输出目录、数据库、运行时密钥或本机用户文件。
 
 将同批构建产物一起保留，不手工修改分发记录来跳过校验；旧产物没有记录时请重新执行完整客户端打包。记录用于验证一致性，不替代发布者签名。Windows PowerShell 5.1 和 PowerShell 7 均有合成打包回归，真实 Linux 启动／迁移仍按集中验收执行。
 
-例如在服务器目录已收到并核对同批产物后（将 `client_version` 换成实际版本；新版本下载路径不得已存在）：
+**4. 先就位版本文件，再开放更新。** 在 Linux 部署根目录执行。以下假定本次暂存在 `incoming/版本`；使用其他私有暂存位置时改 `stage`。同一时间仅由一人切换渠道。
 
 ```bash
 set -euo pipefail
-client_version=0.3.11
+read -rp '本次新版本号: ' client_version
+[[ "$client_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 stage="incoming/$client_version"
 installer="LycanSync-${client_version}-windows-x64-setup.exe"
-# 上传前确认可用空间；同批材料放在 stage，校验后再执行以下步骤。
+# 发布账号应能写入 downloads 和本次归档目录；公开文件需允许网关读取。
+umask 022
 df -h .
-mkdir -p "releases/$client_version"
+python3 - "$stage" "$client_version" <<'PY'
+import hashlib, json, pathlib, sys
+stage, version = pathlib.Path(sys.argv[1]), sys.argv[2]
+prefix = f"LycanSync-{version}"
+exe = f"{prefix}-windows-x64-setup.exe"
+expected = {exe, exe + ".blockmap", prefix + "-obs-source.tar.gz", prefix + "-THIRD-PARTY-NOTICES.txt", "latest.yml"}
+record = json.loads((stage / (prefix + "-release.json")).read_bytes())
+if record["version"] != version or len(record["files"]) != 5 or {f["name"] for f in record["files"]} != expected:
+    sys.exit("发行记录与目标版本不符")
+for item in record["files"]:
+    path = stage / item["name"]
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    if path.stat().st_size != item["bytes"] or digest.hexdigest() != item["sha256"]:
+        sys.exit("校验失败: " + path.name)
+    print("OK", path.name)
+PY
+chmod 644 "$stage/$installer" "$stage/$installer.blockmap" "$stage/LycanSync-$client_version-obs-source.tar.gz" \
+  "$stage/LycanSync-$client_version-release.json" "$stage/LycanSync-$client_version-THIRD-PARTY-NOTICES.txt" "$stage/latest.yml"
+mkdir -p releases
+mkdir "releases/$client_version"
 cp downloads/latest.yml "releases/$client_version/previous-latest.yml"
 ln "$stage/$installer" downloads/
 ln "$stage/$installer.blockmap" downloads/
 ln "$stage/LycanSync-${client_version}-obs-source.tar.gz" downloads/
 ln "$stage/LycanSync-${client_version}-release.json" downloads/
 ln "$stage/LycanSync-${client_version}-THIRD-PARTY-NOTICES.txt" downloads/
+cp "$stage/latest.yml" "releases/$client_version/latest.yml"
+```
+
+此时旧客户端仍读旧清单。从公网对新版本安装包的开头和末尾分别发起 Range 请求（`curl -fsS -D - -o /dev/null -r 0-63 URL` 和 `-r -64`），应得到 HTTP 206，`Content-Range` 总长度应与本地发行记录一致。确认源码、许可、块表和发行记录可下载，再在同一服务器终端执行切换。
+
+```bash
+cmp downloads/latest.yml "releases/$client_version/previous-latest.yml"
 ln "downloads/$installer" downloads/LycanSync-setup.exe.next
 mv downloads/LycanSync-setup.exe.next downloads/LycanSync-setup.exe
 ln "downloads/$installer.blockmap" downloads/LycanSync-setup.exe.blockmap.next
 mv downloads/LycanSync-setup.exe.blockmap.next downloads/LycanSync-setup.exe.blockmap
-cp "$stage/latest.yml" "releases/$client_version/latest.yml"
-cp "$stage/latest.yml" downloads/latest.yml.next
+cp "releases/$client_version/latest.yml" downloads/latest.yml.next
 mv downloads/latest.yml.next downloads/latest.yml
+```
+
+**5. 从朋友的入口验收。** 重新读取公网 `latest.yml` 并与本地原件比对。验证 `LycanSync-setup.exe`、对应的块表别名和版本化文件指向同批内容。用上个版本的更新配置和独立缓存下载一次，检查重建安装包的 SHA-512。已有客户端在下次启动时检查更新；朋友通话结束后应从托盘完全退出，再重新打开。记录版本、Git 提交、原清单位置、实测升级来源及仍待验证的功能。
+
+**需要撤回更新时**，先确认公网清单仍是自己刚发布的版本。用旧版发行记录核对上一版安装包和块表；旧版文件已被清理时先恢复同批备份。然后在部署根目录执行以下命令，最后按第 5 步复核。已升级客户端会继续使用已装版本，修复它们需要发布更高版本。
+
+```bash
+set -euo pipefail
+read -rp '要撤回的当前版本号: ' client_version
+[[ "$client_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+release_dir="releases/$client_version"
+cmp downloads/latest.yml "$release_dir/latest.yml"
+prior="$release_dir/previous-latest.yml"
+old=$(awk '$1 == "path:" {print $2}' "$prior" | tr -d '\r')
+[[ "$old" =~ ^LycanSync-[0-9]+\.[0-9]+\.[0-9]+-windows-x64-setup\.exe$ ]]
+test -s "downloads/$old"
+test -s "downloads/$old.blockmap"
+work=$(mktemp -d "$release_dir/rollback.XXXXXX")
+ln "downloads/$old" "$work/setup"
+ln "downloads/$old.blockmap" "$work/blockmap"
+cp "$prior" "$work/feed"
+chmod 644 "$work/feed"
+mv -Tf "$work/setup" downloads/LycanSync-setup.exe
+mv -Tf "$work/blockmap" downloads/LycanSync-setup.exe.blockmap
+mv -Tf "$work/feed" downloads/latest.yml
+rmdir "$work"
 ```
 
 ## 发布目录与保留规则
