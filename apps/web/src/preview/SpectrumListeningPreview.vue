@@ -92,7 +92,8 @@ async function listenToFile(event: Event) {
 <template>
   <section class="listening-preview" aria-label="本地伴奏频谱试听">
     <h2>本地伴奏频谱试听</h2>
-    <p>播放一首歌，再选择正在播放的标签页或整个屏幕，勾选「共享音频」。声音只在本页分析。</p>
+    <p>用同一首歌对照左右两张卡片。留意鼓点停顿和轻重拍时，右侧柱条怎样变化。</p>
+    <p>可直接选择本地音频文件，或读取正在播放的标签页并勾选「共享音频」。声音只在本页分析。</p>
     <div class="settings-actions">
       <button type="button" :disabled="choosing" @click="listenToSystem">读取正在播放的声音</button>
       <button type="button" @click="fileInput?.click()">选择音频文件</button>
@@ -103,12 +104,12 @@ async function listenToFile(event: Event) {
     <small v-if="error" class="settings-error" role="alert">{{ error }}</small>
     <audio v-if="fileUrl" :key="fileUrl" ref="player" :src="fileUrl" controls />
     <div class="listening-cards">
-      <article v-for="floorPeaks in [false, true]" :key="Number(floorPeaks)" class="participant-card">
+      <article v-for="fixedScale in [false, true]" :key="Number(fixedScale)" class="participant-card">
         <div class="participant-media">
           <img class="large-avatar" :src="avatar" alt="" />
-          <AccompanimentSpectrum :track="track" :context="context" :class="{ 'reference-spectrum': !floorPeaks }" />
+          <AccompanimentSpectrum :track="track" :context="context" :fixed-scale-preview="fixedScale" />
         </div>
-        <div class="participant-meta"><strong>{{ floorPeaks ? '峰值贴底版（正式卡片）' : '基础版（对照）' }}</strong></div>
+        <div class="participant-meta"><strong>{{ fixedScale ? '固定刻度试听版' : '当前正式版' }}</strong></div>
       </article>
     </div>
   </section>
@@ -120,6 +121,4 @@ async function listenToFile(event: Event) {
 .listening-preview p, .listening-preview small { color: var(--muted); }
 .listening-preview audio { width: min(100%, 464px); }
 .listening-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 222px)); gap: 12px; }
-.spectrum.reference-spectrum.has-baseline :deep(i) { height: calc(4px + var(--level, 0px)); }
-.spectrum.reference-spectrum.has-baseline :deep(i::after) { bottom: calc(2px + var(--peak, 0px)); height: min(2px, var(--peak, 0px)); }
 </style>
