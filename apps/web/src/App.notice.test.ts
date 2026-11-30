@@ -41,14 +41,14 @@ it('关闭只移除展示，旧错误不挡成功，同文案的新操作重新�
     viewerNotice.value = '无法切换全屏';
     await nextTick();
     expect(state.appNotice.value?.message).toBe('无法切换全屏');
-    recording.successNotice.value = { message: '回放已保存到本地录像' };
+    recording.successNotice.value = { message: '录像已保存到本地录像' };
     await nextTick();
     expect(state.appNotice.value?.kind).toBe('success');
     const id = state.appNotice.value?.id;
-    recording.successNotice.value = { message: '回放已保存到本地录像' };
+    recording.successNotice.value = { message: '录像已保存到本地录像' };
     await nextTick();
     expect(state.appNotice.value?.id).not.toBe(id);
-    expect(state.appNotice.value?.message).toBe('回放已保存到本地录像');
+    expect(state.appNotice.value?.message).toBe('录像已保存到本地录像');
     state.dismissAppNotice();
     settingsOpen.value = true;
     settingsSection.value = 'recording';

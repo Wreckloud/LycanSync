@@ -940,13 +940,11 @@ int capture(const std::array<std::string, 12> &arguments, const std::filesystem:
         if (!recording.active()) screen_audio.recording(false);
         const std::lock_guard<std::mutex> lock(g_output_mutex);
         std::cout << "{\"event\":\"" << event << "\",\"sessionId\":\"" << g_host.session_id
-                  << (event.starts_with("replay") ? "\",\"replayId\":\"" : "\",\"recordingId\":\"") << id << "\"";
-        if (event == "replaySaved" || event == "replaySaveFailed") std::cout << ",\"saveId\":\"" << recording.saved_id() << "\"";
+                  << "\",\"recordingId\":\"" << id << "\"";
         if (!code.empty()) std::cout << ",\"code\":\"" << code << "\"";
         if (event == "recordingStopped") std::cout << ",\"outputFrames\":" << recording.frames();
-        if (event == "recordingStarted" || event == "replayStarted") std::cout << ",\"width\":" << recording.width() << ",\"height\":" << recording.height() << ",\"configuredFrameRate\":" << recording.frame_rate();
-        if (event == "recordingStarted" || event == "replayStarted") std::cout << recording.encoding_diagnostics();
-        if (event == "replayStarted") std::cout << ",\"memoryBudgetMb\":" << recording.replay_memory_mb();
+        if (event == "recordingStarted") std::cout << ",\"width\":" << recording.width() << ",\"height\":" << recording.height() << ",\"configuredFrameRate\":" << recording.frame_rate();
+        if (event == "recordingStarted") std::cout << recording.encoding_diagnostics();
         std::cout << "}\n" << std::flush;
       }, std::move(window_suspended));
   std::string command;
@@ -970,7 +968,7 @@ int capture(const std::array<std::string, 12> &arguments, const std::filesystem:
           || parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || !valid_frame_rate(fps) || fps > video.fps_num) {
         write_event("invalidCaptureCommand"); continue;
       }
-      // 仅改变主画布的纹理交付频率，不重置 OBS 视频或正在运行的录像／回放。
+      // 仅改变主画布的纹理交付频率，不重置 OBS 视频或正在运行的录像。
       const std::lock_guard<std::mutex> render_lock(g_render_mutex);
       g_host.delivery_fps = fps; g_host.next_delivery.reset();
       const std::lock_guard<std::mutex> output_lock(g_output_mutex);
@@ -979,9 +977,8 @@ int capture(const std::array<std::string, 12> &arguments, const std::filesystem:
                 << ",\"width\":" << video.base_width << ",\"height\":" << video.base_height << "}\n" << std::flush;
       continue;
     }
-    if (command.starts_with("recordStart|") || command.starts_with("replaySave|")) {
-      const bool save_replay = command.starts_with("replaySave|");
-      const size_t prefix = save_replay ? 11 : 12;
+    if (command.starts_with("recordStart|")) {
+      const size_t prefix = 12;
       const auto separator = command.find('|', prefix);
       const auto end = command.find('|', separator == command.npos ? command.size() : separator + 1);
       const auto id = command.substr(prefix, separator - prefix);
@@ -997,15 +994,6 @@ int capture(const std::array<std::string, 12> &arguments, const std::filesystem:
         path.push_back(static_cast<char>(byte));
       }
       const auto tail = command.substr(end + 1);
-      if (save_replay) {
-        if (!valid || !valid_session_id(tail)) { write_event("invalidCaptureCommand"); continue; }
-        if (!recording.save_replay(id, path, tail)) {
-          const std::lock_guard<std::mutex> lock(g_output_mutex);
-          std::cout << "{\"event\":\"replaySaveFailed\",\"sessionId\":\"" << g_host.session_id
-                    << "\",\"replayId\":\"" << tail << "\",\"saveId\":\"" << id << "\",\"code\":\"recordingWriteFailed\"}\n" << std::flush;
-        }
-        continue;
-      }
       const auto audio = tail.substr(0, 2);
       std::string pipeline; uint32_t height = 0, fps = 0;
       if (!valid || tail.size() < 3 || tail[2] != '|' || !parse_recording_profile(std::string_view(tail).substr(3), pipeline, height, fps) || (audio[0] != '0' && audio[0] != '1')
@@ -1018,25 +1006,6 @@ int capture(const std::array<std::string, 12> &arguments, const std::filesystem:
       continue;
     }
     if (command == "recordStop") { recording.stop(); continue; }
-    if (command.starts_with("replayStart|")) {
-      const auto separator = command.find('|', 12);
-      const auto next = command.find('|', separator == command.npos ? command.size() : separator + 1);
-      const auto last = command.find('|', next == command.npos ? command.size() : next + 1);
-      if (separator == command.npos || next == command.npos || last == command.npos) { write_event("invalidCaptureCommand"); continue; }
-      const auto id = command.substr(12, separator - 12);
-      const auto seconds = command.substr(separator + 1, next - separator - 1);
-      const auto audio = command.substr(next + 1, last - next - 1);
-      std::string pipeline; uint32_t height = 0, fps = 0;
-      if (!valid_session_id(id) || !parse_recording_profile(std::string_view(command).substr(last + 1), pipeline, height, fps) || (seconds != "30" && seconds != "60" && seconds != "120")
-          || audio.size() != 2 || (audio[0] != '0' && audio[0] != '1') || (audio[1] != '0' && audio[1] != '1')) { write_event("invalidCaptureCommand"); continue; }
-      if (audio[0] == '1' && !screen_audio.recording(true)) {
-        const std::lock_guard<std::mutex> lock(g_output_mutex);
-        std::cout << "{\"event\":\"replayFailed\",\"sessionId\":\"" << g_host.session_id
-                  << "\",\"replayId\":\"" << id << "\",\"code\":\"recordingApplicationAudioUnavailable\"}\n" << std::flush;
-      } else recording.start_replay(id, audio[1] == '1', source, pipeline, static_cast<uint32_t>(std::stoi(seconds)), height, fps);
-      continue;
-    }
-    if (command == "replayStop") { recording.stop_replay(); continue; }
     if (screen_audio.command(command)) continue;
     size_t slot_index = 0;
     if (parse_release_command(command, slot_index)) {

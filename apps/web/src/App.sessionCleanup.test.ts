@@ -17,7 +17,7 @@ it.each([false, true])('录像完成前保留人声与连接，停止失败也�
   const context = {
     recording: { stop: () => new Promise<void>((resolve, reject) => {
       calls.push('recording'); finish = () => fail ? reject(failure) : resolve();
-    }), stopReplay: async () => { calls.push('replay'); } },
+    }) },
     microphoneTest: { stop: async () => { calls.push('microphone'); } },
     rtc: { leave: async () => { calls.push('leave'); } },
     diagnosticReport: { flush: vi.fn(async () => { calls.push('report'); }) },
@@ -28,5 +28,5 @@ it.each([false, true])('录像完成前保留人声与连接，停止失败也�
   finish();
   if (fail) await expect(pending).rejects.toBe(failure);
   else await pending;
-  expect(calls).toEqual(['recording', 'replay', 'microphone', 'leave', 'report']);
+  expect(calls).toEqual(['recording', 'microphone', 'leave', 'report']);
 });

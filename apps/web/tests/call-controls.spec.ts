@@ -17,7 +17,7 @@ createApp({ setup() {
     connected:true, desktop:true, microphoneEnabled:true, microphoneIntent:true, microphoneBusy:false,
     microphoneLevel:0.3, inputLevelPercent:30, listening:true, inputGain:1, outputVolume:1,
     shareBusy:false, choosingSource:false, shareLimitReached:false, quality:'standard', shareAudio:true, audioMode:'process',
-    recordingElapsed:'03:24', replayActive:true,
+    recordingElapsed:'03:24',
     shortcutsSupported:true, shortcutsReady:true, ...state,
     onVoiceMode:mode => {state.voiceMode=mode;}, onProcessing:enabled => {state.processingEnabled=enabled;},
     onInputGain:value => {state.inputGain=value;}, onOutputVolume:value => {state.outputVolume=value;},
@@ -100,7 +100,7 @@ test('共享菜单按操作顺序直接展示，画质保留二级调整，未�
   const opener = page.getByRole('button', { name: '共享选项', exact: true });
   await opener.click();
   const menu = page.getByRole('region', { name: '共享选项', exact: true });
-  await expect(menu.getByRole('button')).toHaveText(['关闭共享', '更改共享画面…', '停止录制 · 03:24', '共享画质标准', '保存即时回放', '共享与录制']);
+  await expect(menu.getByRole('button')).toHaveText(['关闭共享', '更改共享画面…', '停止录制 · 03:24', '共享画质标准', '共享与录制']);
   await expect(menu.getByRole('checkbox', { name: '共享音频' })).toBeVisible();
   await menu.getByRole('button', { name: '共享画质' }).click();
   const quality = page.getByRole('region', { name: '共享画质', exact: true });

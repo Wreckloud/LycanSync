@@ -122,21 +122,19 @@ int wmain(int argc, wchar_t **argv) {
   obs_add_main_rendered_callback(count_frames, nullptr);
   int result = 0;
   {
-    bool started = false, stopped = false, failed = false, replay_saved = false;
+    bool started = false, stopped = false, failed = false;
     RecordingOutput recording(utf8(sdk / "obs-plugins/64bit"), utf8(sdk / "data/obs-plugins"),
         [&](std::string_view event, std::string_view, std::string_view code) {
           std::printf("%.*s %.*s\n", static_cast<int>(event.size()), event.data(), static_cast<int>(code.size()), code.data());
           std::fflush(stdout);
           started |= event == "recordingStarted";
           stopped |= event == "recordingStopped";
-          replay_saved |= event == "replaySaved";
           failed |= !code.empty();
         });
     for (unsigned segment = 0; segment < 2 && !result; ++segment) {
-      started = stopped = failed = replay_saved = false;
+      started = stopped = failed = false;
       pattern.width = segment == 0 ? 1222 : 1920;
       pattern.height = segment == 0 ? 787 : 1080;
-      if (!recording.start_replay("framing-replay", false, source, "framing-test", 30, 1080, recording_fps)) { result = 10; break; }
       if (!recording.start("framing-test", utf8(directory / ("framing-" + std::to_string(segment) + ".mkv")), false,
           source, "framing-test", 1080, recording_fps)) { result = 6; break; }
       if (recording.width() != (pattern.width.load() & ~3u) || recording.height() != (pattern.height.load() & ~1u)) { result = 7; break; }
@@ -165,20 +163,9 @@ int wmain(int argc, wchar_t **argv) {
       if (encoder) obs_encoder_release(encoder);
       const bool correct_rate = std::abs(static_cast<double>(encoded) - duration * recording_fps) < recording_fps;
       std::printf("encoderFrames=%u expected=%u rateMatches=%d\n", encoded, duration * recording_fps, correct_rate);
-      if (!recording.save_replay("framing-save", utf8(directory / ("replay-" + std::to_string(segment) + ".mkv")), "framing-replay")) { result = 11; break; }
-      const auto save_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-      while (!replay_saved && !failed && std::chrono::steady_clock::now() < save_deadline) {
-        recording.poll();
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
-      }
-      if (!replay_saved || failed) { result = 12; break; }
-      // 第一段沿用主动停止；第二段模拟目标关闭后直接进入宿主收尾。
-      if (segment == 0) recording.stop();
-      std::printf("shutdown segment=%u\n", segment); std::fflush(stdout);
       if (!recording.shutdown() || !started || !stopped || failed) result = 8;
       std::printf("shutdown complete segment=%u result=%d\n", segment, result); std::fflush(stdout);
       if (!result && !check_timeline(directory / ("framing-" + std::to_string(segment) + ".mkv"), duration, recording_fps)) result = 14;
-      if (!result && !check_timeline(directory / ("replay-" + std::to_string(segment) + ".mkv"), std::min(duration, 30u), recording_fps, 3.0)) result = 16;
       if (!result && !correct_rate) result = 15;
     }
   }

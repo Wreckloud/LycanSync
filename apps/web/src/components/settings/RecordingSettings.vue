@@ -1,17 +1,11 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import { useLoadingHint } from '../useLoadingHint';
 import type { useRecording } from '../../recording/useRecording';
 import InlineFeedback from '../InlineFeedback.vue';
 import SaveDirectorySetting from './SaveDirectorySetting.vue';
 import ProjectAttribution from '../ProjectAttribution.vue';
 
-const props = defineProps<{ recording: ReturnType<typeof useRecording>; desktop: boolean; sharing: boolean }>();
+const props = defineProps<{ recording: ReturnType<typeof useRecording>; desktop: boolean }>();
 const emit = defineEmits<{ openLibrary: [] }>();
-const replayProgress = computed(() => props.recording.state.value.replay?.phase === 'stopping' ? '正在关闭回放，已开始保存的片段会继续保存…'
-  : props.recording.state.value.replay?.saving ? '正在保存回放…'
-    : props.recording.state.value.replay?.phase === 'starting' ? '正在准备回放…' : '');
-const replayProgressVisible = useLoadingHint(() => replayProgress.value);
 async function toggle(key: 'applicationAudio' | 'microphone' | 'friends', event: Event) {
   const input = event.target as HTMLInputElement;
   await props.recording.configure({ [key]: input.checked });
@@ -21,16 +15,6 @@ async function changeVideo(key: 'videoHeight' | 'videoFps', event: Event) {
   const input = event.target as HTMLSelectElement;
   await props.recording.configure({ [key]: Number(input.value) });
   input.value = String(props.recording.settings.value?.[key] ?? '');
-}
-async function changeReplay(event: Event) {
-  const input = event.target as HTMLSelectElement;
-  await props.recording.configureReplay(Number(input.value));
-  input.value = String(props.recording.settings.value?.replaySeconds ?? 60);
-}
-async function toggleReplay(event: Event) {
-  const input = event.target as HTMLInputElement;
-  await props.recording.setReplayEnabled(input.checked);
-  input.checked = props.recording.settings.value?.replayEnabled ?? false;
 }
 </script>
 
@@ -52,7 +36,7 @@ async function toggleReplay(event: Event) {
           { key: 'friends', title: '朋友的语音', detail: '录入当前正在收听的朋友语音。' }] as const)"
           :key="item.key" class="settings-toggle">
           <span><strong>{{ item.title }}</strong><small>{{ item.detail }}</small></span>
-          <input type="checkbox" :aria-label="item.title" :checked="recording.settings.value[item.key]" :disabled="recording.localActive.value || recording.busy.value"
+          <input type="checkbox" :aria-label="item.title" :checked="recording.settings.value[item.key]" :disabled="recording.active.value || recording.busy.value"
             @change="toggle(item.key, $event)" />
         </div>
       </div>
@@ -65,45 +49,21 @@ async function toggleReplay(event: Event) {
     </section>
     <section v-if="desktop" class="settings-block recording-file-settings">
       <h2>文件与画质</h2>
-      <p>录像与即时回放共用以下画质和保存目录，不影响朋友观看共享画面的画质。</p>
+      <p>以下设置用于本地录像。</p>
       <div v-if="recording.settings.value" class="recording-file-controls">
         <label>分辨率上限<select aria-label="本地录制分辨率上限" :value="recording.settings.value.videoHeight"
-          :disabled="recording.localActive.value || recording.busy.value" @change="changeVideo('videoHeight', $event)">
+          :disabled="recording.active.value || recording.busy.value" @change="changeVideo('videoHeight', $event)">
           <option :value="720">720p</option><option :value="1080">1080p</option><option :value="1440">1440p</option>
         </select></label>
         <label>帧率上限<select aria-label="本地录制帧率上限" :value="recording.settings.value.videoFps"
-          :disabled="recording.localActive.value || recording.busy.value" @change="changeVideo('videoFps', $event)">
+          :disabled="recording.active.value || recording.busy.value" @change="changeVideo('videoFps', $event)">
           <option :value="30">30 FPS</option><option :value="60">60 FPS</option><option :value="120">120 FPS</option>
         </select></label>
       </div>
-      <SaveDirectorySetting kind="recording" label="录像与回放保存位置"
-        :disabled="recording.localActive.value || recording.replayActive.value || recording.busy.value" />
+      <SaveDirectorySetting kind="recording" label="录像保存位置"
+        :disabled="recording.active.value || recording.busy.value" />
       <InlineFeedback :message="recording.noticeTarget.value === 'files' ? recording.notice.value : ''" />
     </section>
-    <section v-if="desktop" class="settings-block">
-      <h2>即时回放</h2>
-      <div class="settings-toggle">
-        <span><strong>开启即时回放</strong><small>共享画面时自动积累最近的片段，可随时保存精彩时刻。</small></span>
-        <input type="checkbox" aria-label="开启即时回放" :checked="recording.settings.value?.replayEnabled ?? false"
-          :disabled="recording.busy.value" @change="toggleReplay" />
-      </div>
-      <label class="settings-range-row"><span>回溯时长</span>
-        <select aria-label="回放目标时长" :value="recording.settings.value?.replaySeconds ?? 60"
-          :disabled="recording.localActive.value || recording.busy.value"
-          @change="changeReplay">
-          <option :value="30">最近 30 秒</option><option :value="60">最近 60 秒</option><option :value="120">最近 120 秒</option>
-        </select>
-      </label>
-      <small>回溯越久，占用内存越多。切换画面会重新积累回放，关闭回放或停止共享会丢弃未保存的片段。</small>
-      <p class="recording-status" role="status">{{ replayProgress ? (replayProgressVisible ? replayProgress : '') : (recording.replayActive.value
-        ? recording.state.value.replay?.warming ? '正在积累回放，还未达到设定时长' : '回放已开启'
-        : recording.settings.value?.replayEnabled ? (sharing ? '回放尚未启动' : '已开启，等待共享画面') : '回放未开启') }}</p>
-      <div v-if="recording.replayActive.value" class="recording-actions">
-        <button type="button" class="confirm-button" :disabled="recording.busy.value || recording.state.value.replay?.saving || !!recording.state.value.replay?.error" @click="recording.saveReplay">保存回放</button>
-      </div>
-      <InlineFeedback :message="recording.noticeTarget.value === 'replay' ? recording.notice.value : ''" />
-    </section>
-
   </div>
 </template>
 
@@ -113,6 +73,4 @@ h3 { margin: 8px 0 0; font-size: 14px; font-weight: 600; }
 .recording-file-controls > label { flex: 1; min-width: 100px; }
 .recording-file-controls > label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
 .recording-file-controls select { width: 100%; }
-.recording-status { min-height: 20px; }
-.recording-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 </style>

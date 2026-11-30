@@ -162,8 +162,7 @@ app.whenReady().then(async () => {
   production = { closing: false, process, performance, writeMediaDiagnostic: async () => {},
     setMediaBackgroundActive: createMediaBackgroundPolicy(),
     // 此用例不启动录像；保留生产入口对空闲录像状态的查询和变更包裹。
-    recording: { active: undefined, snapshot: () => ({ phase: 'idle', holdingResources: false,
-      replay: { phase: 'idle', holdingResources: false, saving: false } }),
+    recording: { active: undefined, snapshot: () => ({ phase: 'idle', holdingResources: false }),
       withVideoChange: operation => operation() },
     console: { error: (...args) => diagnostics.push(args.map(String).join(' ').slice(0, 250)) },
     ipcMain, mainWindow: window,

@@ -10,7 +10,7 @@ const draftCode = ref('');
 const keyError = ref('');
 const missingTalkBinding = ref(false);
 const actions = [{ id: 'microphone', label: '麦克风静音／恢复' }, { id: 'listening', label: '停止／恢复收听' },
-  { id: 'pushToTalk', label: '按键说话' }, { id: 'replay', label: '保存即时回放' }] as const;
+  { id: 'pushToTalk', label: '按键说话' }] as const;
 
 function chooseVoiceMode(mode: VoiceMode) {
   missingTalkBinding.value = mode === 'pushToTalk' && !props.shortcuts.bindings.pushToTalk;

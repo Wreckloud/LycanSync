@@ -41,13 +41,13 @@ test('录制摘要保留真实输出数和固定故障，排除文件名及原�
   const [failure] = await readDiagnosticEvents(path, 0, Date.parse(time));
   assert.equal(failure.code, 'recordingLibraryUnavailable');
   assert.doesNotMatch(JSON.stringify(failure), /private-/);
-  await writeFile(path, JSON.stringify({ time, stage: 'replayStarted', encoder: 'nvenc', configuredRateControl: 'CQP',
+  await writeFile(path, JSON.stringify({ time, stage: 'recordingStarted', encoder: 'nvenc', configuredRateControl: 'CQP',
     configuredLookahead: false, configuredFrameRate: 60, seconds: 60, memoryBudgetMb: 512, replayId: 'private-id', path: 'private-path' }));
-  const [replay] = await readDiagnosticEvents(path, 0, Date.parse(time));
-  assert.equal(replay.encoder, 'nvenc'); assert.equal(replay.configuredLookahead, false);
-  assert.equal(replay.configuredRateControl, 'CQP'); assert.equal(replay.configuredFrameRate, 60);
-  assert.equal(replay.memoryBudgetMb, 512);
-  assert.doesNotMatch(JSON.stringify(replay), /private-/);
+  const [recording] = await readDiagnosticEvents(path, 0, Date.parse(time));
+  assert.equal(recording.encoder, 'nvenc'); assert.equal(recording.configuredLookahead, false);
+  assert.equal(recording.configuredRateControl, 'CQP'); assert.equal(recording.configuredFrameRate, 60);
+  assert.equal(recording.memoryBudgetMb, undefined);
+  assert.doesNotMatch(JSON.stringify(recording), /private-/);
 });
 
 test('语音分段耗时可导出，旧服务器缺少的计时保持缺省', async context => {

@@ -16,7 +16,6 @@ const messages: Record<string, string> = {
   recordingWriteFailed: '录像写入失败，请检查保存目录和磁盘空间。',
   recordingVoiceUnavailable: '人声录制已中断，录像已停止，已写入的文件会保留。',
   recordingLibraryUnavailable: '录像列表未能保存，请检查安装目录的读写权限。已写入的录像仍在录像目录。',
-  replaySaveUnconfirmed: '回放保存结果尚未确认，请停止回放后重试。已写入的文件会保留。',
 };
 
 export function useRecording(options: { track: () => MediaStreamTrack | undefined; canStart: () => boolean;
@@ -26,28 +25,21 @@ export function useRecording(options: { track: () => MediaStreamTrack | undefine
   const state = shallowRef<DesktopRecordingStatus>({ holdingResources: false, phase: 'idle', recordingId: null, startedAt: null, bytes: 0,
     error: null, saved: false, continuing: false, applicationAudio: true });
   const { notice, noticeEvent } = useNotice();
-  const noticeTarget = ref<'settings' | 'content' | 'files' | 'recording' | 'replay'>('settings');
+  const noticeTarget = ref<'settings' | 'content' | 'files' | 'recording'>('settings');
   function reportNotice(message: string, target: typeof noticeTarget.value) {
     noticeTarget.value = target;
     notice.value = message;
   }
   const pending = ref(false);
   const statusLoaded = ref(false);
-  const replayStartCommand = shallowRef<Promise<void>>();
-  let replaySavePending = false;
   const successNotice = shallowRef<{ message: string; saved: boolean } | null>(null);
   const changingSource = ref(false);
   let sourceChangeVersion = 0;
-  // 停止只撤销对应输出的准备请求，另一输出仍可继续启动。
   let recordingStartVersion = 0;
-  let replayStartVersion = 0;
   const now = ref(performance.now());
   let elapsedAnchor: { id: string; at: number; seconds: number } | undefined;
   const active = computed(() => changingSource.value || state.value.holdingResources || state.value.continuing || ['starting', 'recording', 'stopping'].includes(state.value.phase));
-  const replayActive = computed(() => state.value.replay?.holdingResources ?? false);
-  const localActive = computed(() => active.value || replayActive.value);
   const busy = computed(() => changingSource.value || !settings.value || pending.value || (state.value.holdingResources && state.value.phase === 'failed')
-    || state.value.replay?.holdingResources && ['starting', 'stopping', 'failed'].includes(state.value.replay.phase)
     || state.value.continuing || ['starting', 'stopping'].includes(state.value.phase));
   const elapsed = computed(() => {
     const seconds = elapsedAnchor?.id === state.value.recordingId
@@ -58,7 +50,6 @@ export function useRecording(options: { track: () => MediaStreamTrack | undefine
   let disposed = false;
   let timer: ReturnType<typeof setInterval> | undefined;
   let demandTrack: MediaStreamTrack | undefined;
-  let replayAttemptTrack: MediaStreamTrack | undefined;
   let voice: RecordingVoice | undefined;
   let stateRevision = 0;
   let refreshing = false;
@@ -69,25 +60,17 @@ export function useRecording(options: { track: () => MediaStreamTrack | undefine
       now.value = performance.now();
       elapsedAnchor = { id: next.recordingId, at: now.value, seconds: Math.max(0, (Date.now() - next.startedAt) / 1000) };
     }
-    const code = next.error ?? next.replay?.error;
+    const code = next.error;
     // 仅提示已确认的新状态，不把初次读取的历史录像当成本次操作成功。
     if (statusLoaded.value && !code) {
       if (next.saved && (!state.value.saved || next.recordingId !== state.value.recordingId)) {
         successNotice.value = { message: '录像已保存到本地录像', saved: true };
-      } else if (next.replay?.phase === 'buffering' && state.value.replay?.phase !== 'buffering') {
-        successNotice.value = { message: '即时回放已开启', saved: false };
-      }
-      if (next.replay?.lastSavedId && next.replay.lastSavedId !== state.value.replay?.lastSavedId) {
-        successNotice.value = { message: next.replay.lastSavedDuringWarmup
-          ? '回放已保存。本次积累的时长不足，仅保存了已有片段。' : '回放已保存到本地录像', saved: true };
       }
     }
     const previous = state.value;
     const recordingError = next.error !== previous.error ? next.error : null;
-    const replayError = next.replay?.error !== previous.replay?.error ? next.replay?.error : null;
-    const newError = recordingError ?? replayError;
-    if (statusLoaded.value && newError) {
-      reportNotice(messages[newError] ?? '本地录制未完成，请检查录像目录和诊断记录。', recordingError ? 'recording' : 'replay');
+    if (statusLoaded.value && recordingError) {
+      reportNotice(messages[recordingError] ?? '本地录制未完成，请检查录像目录和诊断记录。', 'recording');
     }
     statusLoaded.value = true;
     state.value = next;
@@ -106,8 +89,8 @@ export function useRecording(options: { track: () => MediaStreamTrack | undefine
     try { const next = await desktop.getRecordingSettings(); if (!disposed) settings.value = next; await refresh(); }
     catch { if (!disposed) reportNotice('无法读取录制设置，请检查安装目录的读写权限。', 'settings'); }
   }
-  async function configure(patch: Partial<Omit<RecordingSettings, 'directory' | 'replaySeconds' | 'replayEnabled'>>) {
-    if (!desktop || !settings.value || localActive.value || busy.value) return;
+  async function configure(patch: Partial<Omit<RecordingSettings, 'directory'>>) {
+    if (!desktop || !settings.value || active.value || busy.value) return;
     pending.value = true; notice.value = '';
     try {
       const value = { ...settings.value, ...patch };
@@ -118,8 +101,6 @@ export function useRecording(options: { track: () => MediaStreamTrack | undefine
   }
   async function startCurrent(previousId?: string) {
     const version = recordingStartVersion;
-    // “共享并录制”可能与自动回放同时到达，等待回放准备完成，不丢弃显式录制请求。
-    if (replayStartCommand.value) await replayStartCommand.value;
     if (disposed || version !== recordingStartVersion || !desktop || busy.value || active.value || !options.canStart()) return;
     const track = options.track();
     if (!track) { reportNotice(messages.recordingShareUnavailable, 'recording'); return; }
@@ -137,7 +118,7 @@ export function useRecording(options: { track: () => MediaStreamTrack | undefine
       if (!disposed && code !== 'recordingCancelled') reportNotice(messages[code ?? ''] ?? '录制未能开始，请查看诊断记录。', 'recording');
     } finally {
       pending.value = false;
-      if (!localActive.value && demandTrack) {
+      if (!active.value && demandTrack) {
         void setNativeScreenRecordingDemand(demandTrack, false); demandTrack = undefined;
       }
     }
@@ -157,96 +138,25 @@ export function useRecording(options: { track: () => MediaStreamTrack | undefine
     recordingStartVersion++;
     await stopCurrent();
   }
-  async function replayAction(action: 'start' | 'save' | 'stop') {
-    if (!desktop || (action !== 'stop' && pending.value) || (action === 'start' && (busy.value || replayActive.value || !options.canStart()))) return;
-    if (action === 'save' && (replaySavePending || state.value.replay?.phase !== 'buffering' || state.value.replay.saving || state.value.replay.error)) return;
-    if (action === 'stop') { sourceChangeVersion++; replayStartVersion++; }
-    const version = replayStartVersion;
-    if (action === 'save') replaySavePending = true;
-    else pending.value = true;
-    notice.value = '';
-    const revision = stateRevision;
-    try {
-      if (action === 'start') {
-        const track = options.track();
-        if (!track) throw new Error('recordingShareUnavailable');
-        replayAttemptTrack = track;
-        demandTrack = track;
-        await setNativeScreenRecordingDemand(track, true);
-        if (disposed || version !== replayStartVersion || options.track() !== track || !options.canStart()) {
-          if (version === replayStartVersion && replayAttemptTrack === track) replayAttemptTrack = undefined;
-          return;
-        }
-        const next = await desktop.startReplay();
-        if (disposed || version !== replayStartVersion) { await desktop.stopReplay(); return; }
-        if (revision === stateRevision) setState(next);
-      } else {
-        const next = await (action === 'save' ? desktop.saveReplay() : desktop.stopReplay());
-        if (revision === stateRevision) setState(next);
-      }
-    } catch (error) {
-      const code = error instanceof Error ? error.message.match(/(?:^|: )([a-zA-Z]+)$/)?.[1] : undefined;
-      if (!disposed && code !== 'recordingCancelled') reportNotice(messages[code ?? ''] ?? '回放操作未完成，请查看诊断记录。', 'replay');
-    } finally {
-      if (action === 'save') replaySavePending = false;
-      else pending.value = false;
-      if (!localActive.value && demandTrack) { void setNativeScreenRecordingDemand(demandTrack, false); demandTrack = undefined; }
-    }
-  }
-  async function configureReplay(seconds: number) {
-    if (!desktop || localActive.value || busy.value) return;
-    pending.value = true; notice.value = '';
-    try { settings.value = await desktop.configureReplay({ seconds }); }
-    catch { reportNotice('回放时长未能保存，请重试。', 'replay'); }
-    finally { pending.value = false; }
-  }
-  function startReplay() {
-    if (!replayStartCommand.value) {
-      replayStartCommand.value = replayAction('start').finally(() => { replayStartCommand.value = undefined; });
-    }
-    return replayStartCommand.value;
-  }
-  async function setReplayEnabled(enabled: boolean) {
-    if (!desktop || busy.value) return;
-    pending.value = true; notice.value = '';
-    try {
-      const next = await desktop.configureReplay({ enabled });
-      if (disposed) return;
-      settings.value = next;
-      if (!enabled && replayActive.value) await replayAction('stop');
-    } catch { if (!disposed) reportNotice('即时回放设置未能保存，请重试。', 'replay'); }
-    finally { pending.value = false; }
-  }
   async function withSourceChange(change: (beforeChange: () => Promise<void>) => Promise<boolean>) {
     const version = ++sourceChangeVersion;
     let resume = false;
     let previousId: string | undefined;
-    let resumeReplay = false;
     try {
       const changed = await change(async () => {
-        if (state.value.phase !== 'recording' && !replayActive.value) return;
+        if (state.value.phase !== 'recording') return;
         previousId = state.value.phase === 'recording' ? state.value.recordingId ?? undefined : undefined;
-        resumeReplay = replayActive.value;
         resume = Boolean(previousId); changingSource.value = true;
-        if (resumeReplay && desktop) setState(await desktop.stopReplay());
         if (resume && !await stopCurrent()) throw new Error('recordingStopUnconfirmed');
       });
       changingSource.value = false;
       if (changed && version === sourceChangeVersion && !disposed) {
-        if (resumeReplay) await startReplay();
         if (resume) await startCurrent(previousId);
       }
       return changed;
     } finally { changingSource.value = false; }
   }
-  watch([() => settings.value?.replayEnabled, options.track, options.canStart, busy, replayActive, statusLoaded, replayStartCommand],
-    ([enabled, track, canStart, isBusy, buffering, loaded, starting]) => {
-      if (!enabled || !track) { replayAttemptTrack = undefined; return; }
-      if (disposed || !loaded || isBusy || starting || buffering || !canStart || replayAttemptTrack === track) return;
-      // 每次共享仅自动尝试一次；失败后由用户重开开关重试，不循环启动编码器。
-      void startReplay();
-    });
-  watch(localActive, (value) => {
+  watch(active, (value) => {
     if (timer) clearInterval(timer);
     let ticks = 0;
     if (value) timer = setInterval(() => {
@@ -259,14 +169,12 @@ export function useRecording(options: { track: () => MediaStreamTrack | undefine
     }
   });
   watch(options.track, track => {
-    if (!track || !localActive.value || track === demandTrack) return;
+    if (!track || !active.value || track === demandTrack) return;
     const previous = demandTrack; demandTrack = track;
     if (previous) void setNativeScreenRecordingDemand(previous, false);
     void setNativeScreenRecordingDemand(track, true).catch(() => {
       if (disposed || options.track() !== track || demandTrack !== track) return;
-      // 新轨道不能保证本地采集需求时，录像和回放都必须收尾，不能只停文件输出。
-      void Promise.allSettled([state.value.holdingResources ? stop() : undefined,
-        replayActive.value ? replayAction('stop') : undefined]).then(() => {
+      void stop().finally(() => {
         if (!disposed && options.track() === track) reportNotice(messages.recordingCaptureRateUnavailable, 'settings');
       });
     });
@@ -286,11 +194,12 @@ export function useRecording(options: { track: () => MediaStreamTrack | undefine
   onScopeDispose(() => {
     disposed = true; sourceChangeVersion++; removeListener?.(); if (timer) clearInterval(timer);
     const track = demandTrack;
-    const cleanups = [active.value && state.value.recordingId ? desktop?.stopRecording(state.value.recordingId) : undefined,
-      replayActive.value ? desktop?.stopReplay() : undefined];
-    void Promise.allSettled(cleanups).finally(() => { if (track) void setNativeScreenRecordingDemand(track, false); });
+    void (async () => {
+      try { if (active.value && state.value.recordingId) await desktop?.stopRecording(state.value.recordingId); }
+      catch { /* 主进程仍负责收尾。 */ }
+      finally { if (track) void setNativeScreenRecordingDemand(track, false); }
+    })();
   });
-  return { settings, state, notice, noticeEvent, noticeTarget, active, localActive, replayActive, successNotice, busy, elapsed, load, configure,
-    start: () => startCurrent(), stop, withSourceChange, configureReplay, setReplayEnabled,
-    startReplay, saveReplay: () => replayAction('save'), stopReplay: () => replayAction('stop') };
+  return { settings, state, notice, noticeEvent, noticeTarget, active, successNotice, busy, elapsed, load, configure,
+    start: () => startCurrent(), stop, withSourceChange };
 }

@@ -119,16 +119,16 @@ test('窗口关闭或渲染端崩溃仍等待主进程收尾，再销毁窗口',
   }
 });
 
-test('关闭期间允许停止回放及提交当前录像人声，停止后的旧数据仍拒绝', async () => {
+test('关闭期间允许停止录像及提交当前录像人声，停止后的旧数据仍拒绝', async () => {
   const main = readFileSync(join(__dirname, 'main.cjs'), 'utf8');
   const handlers = new Map();
   let writes = 0, stops = 0;
   const media = { id: 'current', stopping: false, options: { microphone: true } };
   const context = { closing: true, trustedSender: event => event === 'trusted',
     ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
-    recording: { media, stopReplay: async () => { stops++; } },
+    recording: { media, snapshot: () => ({ recordingId: "current" }), stop: async () => { stops++; } },
     recordingVoice: { write: () => { writes++; return true; } } };
-  for (const name of ['recording:voice', 'recording:replay-stop']) {
+  for (const name of ['recording:voice', 'recording:stop']) {
     const start = main.indexOf(`ipcMain.handle('${name}',`);
     const end = main.indexOf('\n});', start) + 4;
     runInNewContext(main.slice(start, end), context);
@@ -140,7 +140,7 @@ test('关闭期间允许停止回放及提交当前录像人声，停止后的�
   media.stopping = true;
   assert.equal(write('trusted', 'current', 0, new Uint8Array()), false);
   assert.equal(writes, 1);
-  await handlers.get('recording:replay-stop')('trusted');
+  await handlers.get('recording:stop')('trusted', 'current');
   assert.equal(stops, 1);
-  assert.throws(() => handlers.get('recording:replay-stop')('untrusted'));
+  assert.throws(() => handlers.get('recording:stop')('untrusted'));
 });

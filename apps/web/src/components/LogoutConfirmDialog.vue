@@ -25,7 +25,7 @@ onMounted(() => dialog.value?.focus());
       <p v-if="removing" id="logout-confirm-description">{{ administrator
         ? '清除后，再次登录需要已设置的恢复密码或已绑定的登录方式。'
         : '清除后，再次登录需要服主提供的恢复链接或已绑定的登录方式。' }}</p>
-      <p v-else id="logout-confirm-description">退出后将结束通话、共享和远控，保存正在录制的录像与诊断记录。未保存的即时回放将丢弃。</p>
+      <p v-else id="logout-confirm-description">退出后将结束通话、共享和远控，保存正在录制的录像与诊断记录。</p>
       <footer class="card-actions">
         <button type="button" :disabled="busy" @click="cancel">取消</button>
         <InlineFeedback class="card-feedback" :message="error" :pending="busy ? '正在处理…' : ''" />

@@ -36,7 +36,7 @@ function createSaveDirectories(dataDirectory, recording) {
       if (await open(current.path)) throw new Error('无法打开保存目录');
       return current;
     }
-    if (changing || (kind === 'recording' && (recording.active || recording.replay))) throw new Error('当前不能更改保存位置');
+    if (changing || (kind === 'recording' && recording.active)) throw new Error('当前不能更改保存位置');
     changing = true;
     try {
       const path = action === 'reset' ? current.defaultPath : await choose(current.path);

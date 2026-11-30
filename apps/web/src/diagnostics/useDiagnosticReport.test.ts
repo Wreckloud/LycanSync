@@ -192,18 +192,12 @@ it('资源阶段只导出状态与所选声音，不把录制路径或身份带�
   expect(exported.activity).toMatchObject({ localCapture: 'running', publishedVideo: true, subscribedVideo: false,
     localRecording: 'recording' });
   expect(exported.native?.recording).toEqual({ phase: 'recording', holdingResources: true,
-    applicationAudio: true, microphone: false, friends: true, replay: null });
+    applicationAudio: true, microphone: false, friends: true });
   expect(JSON.stringify(exported)).not.toMatch(/private-recording/);
   Object.assign(input.native.recording!, { phase: 'private-recording-path' });
   const invalid = diagnosticReportSample(input, new Map());
   expect(invalid.activity.localRecording).toBeNull();
   expect(invalid.native?.recording?.phase).toBeNull();
-  input.native.recording!.replay = { phase: 'buffering', holdingResources: true, saving: true };
-  Object.assign(input.native.recording!.replay, { id: 'private-replay-id', path: 'private-replay-path' });
-  const replay = diagnosticReportSample(input, new Map());
-  expect(replay.activity.localReplay).toBe('buffering');
-  expect(replay.native?.recording?.replay).toEqual({ phase: 'buffering', holdingResources: true, saving: true });
-  expect(JSON.stringify(replay)).not.toMatch(/private-replay/);
 });
 
 it('复用现有采样低频保存脱敏报告，正常关闭补存，体验说明不自动落盘', async () => {

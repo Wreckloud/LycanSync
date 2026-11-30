@@ -37,7 +37,6 @@ it('普通退出保留凭据，不要求再次恢复账号', async () => {
   const html = await renderDialog(true);
   expect(html).toContain('保留本机凭据');
   expect(html).toContain('保存正在录制的录像与诊断记录');
-  expect(html).toContain('未保存的即时回放将丢弃');
   expect(html).not.toContain('需要服务器维护者');
   expect(html).not.toContain('将清除本机');
 });

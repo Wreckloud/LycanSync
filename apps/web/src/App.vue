@@ -210,7 +210,7 @@ const removeCloseListener = desktop?.onClose(async () => {
 async function releaseSession() {
   // 录像封装完成前保留采集与人声管道；最后等待诊断落盘，再允许卸载界面。
   const failures: unknown[] = [];
-  for (const stop of [recording.stop, recording.stopReplay, microphoneTest.stop, rtc.leave, diagnosticReport.flush]) {
+  for (const stop of [recording.stop, microphoneTest.stop, rtc.leave, diagnosticReport.flush]) {
     try { await stop(); }
     catch (error) { failures.push(error); }
   }
@@ -1030,7 +1030,6 @@ watch(() => connected.value ? rtc.room : null, room => {
 const audioShortcuts = reactive(useAudioShortcuts(props.user.id, {
   roomId: () => audioShortcutRoomId.value,
   microphone: toggleMicrophone, listening: toggleListening,
-  replay: recording.saveReplay, replayId: () => recording.state.value.replay?.id ?? null,
   modeChanged: rtc.setMicrophoneVoiceMode,
   transmissionChanged: rtc.setPushToTalkHeld,
 }));
@@ -1306,8 +1305,6 @@ function participantListening(participant: Participant) {
                       :share-audio="sharingAudio" :audio-mode="rtc.currentScreenShareAudioMode"
                       :share-audio-restricted="rtc.screenShareAudioRestricted"
                       :recording-active="recording.active.value" :recording-busy="recording.busy.value" :recording-elapsed="recording.elapsed.value"
-                      :replay-active="recording.replayActive.value" :replay-saving="recording.state.value.replay?.saving"
-                      :replay-error="!!recording.state.value.replay?.error" @save-replay="recording.saveReplay"
                       @recording="recording.active.value ? recording.stop() : recording.start()"
                       @recording-settings="openSettings('recording', $event)"
                       @microphone="toggleMicrophone" @listening="toggleListening"

@@ -182,7 +182,6 @@ const desktopTray = createDesktopTray({ Tray, Menu,
 const setMediaBackgroundActive = createMediaBackgroundPolicy();
 const audioShortcuts = createAudioShortcuts({ getWindow: () => mainWindow,
   bridge: () => nativeMediaBridge ??= loadNativeMediaBridge(),
-  getReplayId: () => recording.replay?.phase === 'buffering' && !recording.replay.error && !recording.replay.saving ? recording.replay.id : null,
   onActivityChanged: active => setMediaBackgroundActive(mainWindow?.webContents, 'pushToTalk', active),
   onRelease: () => nativeMicrophone.cancelTransmission() });
 let nativeVideoSourcesById = new Map();
@@ -306,7 +305,6 @@ const obsHostSettings = obsCaptureHostSettings();
 const obsCaptureHost = new ObsCaptureHostManager({
   ...obsHostSettings,
   onRecordingEvent: (state, event) => recording.hostEvent(state, event),
-  onReplayEvent: (state, event) => recording.replayHostEvent(state, event),
   configPath: resolve(app.getPath('userData'), 'obs-capture', '32.2.2'),
   onFrame: (state, frame) => nativeVideo.receiveFrame(state, frame),
   onFailure: (state, error) => {
@@ -1410,25 +1408,6 @@ ipcMain.handle('recording:status', (event) => {
   if (!trustedSender(event) || closing) throw new Error('请求来源无效');
   return recording.status();
 });
-ipcMain.handle('recording:replay-start', (event) => {
-  if (!trustedSender(event) || closing) throw new Error('请求来源无效');
-  return recording.startReplay();
-});
-ipcMain.handle('recording:replay-save', (event) => {
-  if (!trustedSender(event) || closing) throw new Error('请求来源无效');
-  return recording.saveReplay();
-});
-ipcMain.handle('recording:replay-stop', (event) => {
-  if (!trustedSender(event)) throw new Error('请求来源无效');
-  return recording.stopReplay();
-});
-ipcMain.handle('recording:replay-settings', (event, settings) => {
-  if (!trustedSender(event) || closing || !settings || typeof settings !== 'object' || Array.isArray(settings)
-      || Object.keys(settings).length !== 1
-      || !((Object.hasOwn(settings, 'seconds') && [30, 60, 120].includes(settings.seconds))
-        || (Object.hasOwn(settings, 'enabled') && typeof settings.enabled === 'boolean'))) throw new Error('请求参数无效');
-  return recording.configure(Object.hasOwn(settings, 'enabled') ? { replayEnabled: settings.enabled } : { replaySeconds: settings.seconds });
-});
 const recordingEditor = createRecordingEditor({ library: recording.library,
   executablePath: resolve(dirname(obsHostSettings.executablePath), 'lycansync-recording-clip.exe'),
   onProgress: progress => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('recording:clip-progress', progress); },
@@ -1597,8 +1576,7 @@ ipcMain.handle('media:diagnostics', async (event) => {
   const localRecording = recording.snapshot();
   diagnostics.recording = { phase: localRecording.phase, holdingResources: localRecording.holdingResources,
     applicationAudio: Boolean(recording.media?.options.applicationAudio),
-    microphone: Boolean(recording.media?.options.microphone), friends: Boolean(recording.media?.options.friends),
-    replay: { phase: localRecording.replay.phase, holdingResources: localRecording.replay.holdingResources, saving: localRecording.replay.saving } };
+    microphone: Boolean(recording.media?.options.microphone), friends: Boolean(recording.media?.options.friends) };
   return diagnostics;
 });
 ipcMain.on('window:maximize', (event) => {

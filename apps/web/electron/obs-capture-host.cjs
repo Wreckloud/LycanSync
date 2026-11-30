@@ -16,7 +16,7 @@ class ObsCaptureHostManager {
   constructor({ executablePath, modulePath, dataPath, configPath, platform = process.platform, spawnProcess = spawn,
     clientProcessId = process.pid, onAudioFailure = () => {}, onAudioStopped = () => {},
     onFrame = () => {}, onFailure = () => {}, onClosed = () => {}, onSuspended = () => {}, onDiagnostic = () => {},
-    onCaptureDiagnostic = () => {}, onRecordingEvent = () => {}, onReplayEvent = () => {} }) {
+    onCaptureDiagnostic = () => {}, onRecordingEvent = () => {} }) {
     this.executablePath = executablePath;
     this.modulePath = modulePath;
     this.dataPath = dataPath;
@@ -30,7 +30,6 @@ class ObsCaptureHostManager {
     this.onDiagnostic = onDiagnostic;
     this.onCaptureDiagnostic = onCaptureDiagnostic;
     this.onRecordingEvent = onRecordingEvent;
-    this.onReplayEvent = onReplayEvent;
     this.onAudioFailure = onAudioFailure;
     this.onAudioStopped = onAudioStopped;
     this.clientProcessId = clientProcessId;
@@ -228,41 +227,6 @@ class ObsCaptureHostManager {
       this.onCaptureDiagnostic(state, { stage: 'obsCaptureRejected', code: event.code });
       this.scheduleIdle(state);
       reject(new Error(event.code));
-      return;
-    }
-    if (['replayStarted', 'replayFailed', 'replayStopped', 'replaySaved', 'replaySaveFailed'].includes(event.event)) {
-      const replay = state.replay;
-      if (!replay || event.sessionId !== state.videoSessionId || event.replayId !== replay.id) return;
-      const codes = ['recordingShareUnavailable', 'recordingBusy', 'recordingPathInvalid', 'recordingModuleUnavailable', 'recordingHardwareEncoderUnavailable',
-        'recordingEncoderStartFailed', 'recordingAudioEncoderUnavailable', 'recordingOutputUnavailable',
-        'recordingApplicationAudioUnavailable', 'recordingVoiceUnavailable', 'recordingWriteFailed'];
-      if (event.code !== undefined && !codes.includes(event.code)
-          || event.encoder !== undefined && !['nvenc', 'qsv', 'amf', 'unknown'].includes(event.encoder)
-          || event.configuredRateControl !== undefined && !['CQP', 'ICQ', 'unknown'].includes(event.configuredRateControl)
-          || event.configuredLookahead !== undefined && typeof event.configuredLookahead !== 'boolean'
-          || event.configuredFrameRate !== undefined && ![30, 60, 120].includes(event.configuredFrameRate)
-          || event.memoryBudgetMb !== undefined && ![256, 512, 1024].includes(event.memoryBudgetMb)
-          || event.event === 'replayStarted' && [event.width, event.height].some(value => !Number.isInteger(value) || value < 1 || value > 16384)) {
-        failState(state, new Error('obsCaptureProtocolEventInvalid')); return;
-      }
-      if (event.event === 'replayStarted') {
-        clearTimeout(replay.startTimer); replay.resolveStart({ width: event.width, height: event.height, frameRate: event.configuredFrameRate,
-          encoder: event.encoder, configuredRateControl: event.configuredRateControl, configuredLookahead: event.configuredLookahead,
-          memoryBudgetMb: event.memoryBudgetMb });
-      } else if (event.event === 'replaySaved' || event.event === 'replaySaveFailed') {
-        if (!replay.save || event.saveId !== replay.save.id) return;
-        clearTimeout(replay.save.timer);
-        if (event.event === 'replaySaved') replay.save.resolve({ changed: true });
-        else replay.save.reject(new Error(event.code || 'recordingWriteFailed'));
-        replay.save = undefined;
-      } else {
-        clearTimeout(replay.startTimer); clearTimeout(replay.stopTimer); clearTimeout(replay.save?.timer);
-        replay.rejectStart(new Error(event.code || 'replayStopped'));
-        replay.save?.reject(new Error(event.code || 'recordingWriteFailed'));
-        replay.resolveStop?.({ changed: true });
-        state.replay = undefined;
-      }
-      this.onReplayEvent(state, event);
       return;
     }
     if (['recordingStarted', 'recordingFailed', 'recordingStopped'].includes(event.event)) {
@@ -560,7 +524,7 @@ class ObsCaptureHostManager {
         throw new Error('recordingShareUnavailable');
       }
     }
-    if (state.recording || state.replay || state.pendingConfiguration) throw new Error('recordingBusy');
+    if (state.recording || state.pendingConfiguration) throw new Error('recordingBusy');
     if ((state.recordingFps ?? 0) === fps) return;
     if (Math.max(state.maxFps, state.recordingFps ?? 0) === Math.max(state.maxFps, fps)) {
       state.recordingFps = fps;
@@ -608,52 +572,6 @@ class ObsCaptureHostManager {
     return recording.stop;
   }
 
-  startReplay(sessionId, id, seconds, applicationAudio, voices, pipelineId, profile) {
-    const state = this.state;
-    if (!state?.alive || state.failed || state.stopRequested || state.videoSessionId !== sessionId || !state.helperVersion) return Promise.reject(new Error('recordingShareUnavailable'));
-    if (state.replay || state.pendingConfiguration) return Promise.reject(new Error('recordingBusy'));
-    if (!isSessionId(id) || !isSessionId(pipelineId) || ![30, 60, 120].includes(seconds)
-        || typeof applicationAudio !== 'boolean' || typeof voices !== 'boolean' || !profile
-        || ![720, 1080, 1440].includes(profile.videoHeight) || ![30, 60, 120].includes(profile.videoFps)) return Promise.reject(new Error('recordingPathInvalid'));
-    const replay = { id };
-    state.replay = replay;
-    replay.start = new Promise((resolve, reject) => { replay.resolveStart = resolve; replay.rejectStart = reject; });
-    replay.startTimer = setTimeout(() => {
-      replay.rejectStart(new Error('recordingStartTimedOut'));
-      void this.stopReplay(sessionId, id).catch(() => {});
-    }, 15_000);
-    replay.startTimer.unref?.();
-    void writeLine(state.child, `replayStart|${id}|${seconds}|${Number(applicationAudio)}${Number(voices)}|${pipelineId}|${profile.videoHeight}|${profile.videoFps}`).catch(error => failState(state, error));
-    return replay.start;
-  }
-  saveReplay(sessionId, replayId, saveId, path) {
-    const state = this.state;
-    const replay = state?.replay;
-    if (!state?.alive || state.failed || state.videoSessionId !== sessionId || !replay || replay.id !== replayId || replay.stop) return Promise.reject(new Error('recordingShareUnavailable'));
-    if (replay.save) return Promise.reject(new Error('recordingBusy'));
-    if (!isSessionId(saveId) || typeof path !== 'string' || !win32.isAbsolute(path) || !path.endsWith('.mkv')
-        || path.includes('\0') || Buffer.byteLength(path) > 8192) return Promise.reject(new Error('recordingPathInvalid'));
-    const save = { id: saveId };
-    replay.save = save;
-    save.promise = new Promise((resolve, reject) => { save.resolve = resolve; save.reject = reject; });
-    // 超时仍保留保存任务，迟到写入结束前不能叠加另一份缓存快照。
-    save.timer = setTimeout(() => save.reject(new Error('replaySaveUnconfirmed')), 30_000);
-    save.timer.unref?.();
-    void writeLine(state.child, `replaySave|${saveId}|${Buffer.from(path).toString('hex')}|${replayId}`).catch(error => failState(state, error));
-    return save.promise;
-  }
-  stopReplay(sessionId, id) {
-    const state = this.state;
-    const replay = state?.replay;
-    if (!replay) return Promise.resolve({ changed: false });
-    if (state.videoSessionId !== sessionId || replay.id !== id) return Promise.reject(new Error('recordingSessionMismatch'));
-    if (replay.stop) return replay.stop;
-    replay.stop = new Promise((resolve, reject) => { replay.resolveStop = resolve; replay.rejectStop = reject; });
-    replay.stopTimer = setTimeout(() => replay.rejectStop(new Error('recordingStopUnconfirmed')), 10_000);
-    replay.stopTimer.unref?.();
-    void writeLine(state.child, 'replayStop').catch(error => failState(state, error));
-    return replay.stop;
-  }
 
   async startApplicationAudio(sessionId, pipeId, target) {
     if (this.state || !isSessionId(sessionId) || !isSessionId(pipeId) || !Number.isInteger(target.pid)
@@ -767,7 +685,7 @@ class ObsCaptureHostManager {
         void writeLine(state.child, `stop:${sessionId}`).catch(() => {});
         let timer;
         await Promise.race([state.captureStopPromise, state.closePromise, new Promise(resolve => {
-          timer = setTimeout(resolve, state.recording || state.replay ? RECORDING_SHUTDOWN_TIMEOUT_MS : SHUTDOWN_TIMEOUT_MS);
+          timer = setTimeout(resolve, state.recording ? RECORDING_SHUTDOWN_TIMEOUT_MS : SHUTDOWN_TIMEOUT_MS);
           timer.unref?.();
         })]).finally(() => clearTimeout(timer));
         // 停止未确认就退出整个宿主；进程也未退出时保留阻挡，不能复用未知资源。
@@ -805,7 +723,7 @@ class ObsCaptureHostManager {
     clearTimeout(state.idleTimer);
     state.shutdownPromise = (async () => {
       void writeLine(state.child, 'shutdown').catch(() => {});
-      if (!force) await waitForClose(state, state.recording || state.replay ? RECORDING_SHUTDOWN_TIMEOUT_MS : SHUTDOWN_TIMEOUT_MS);
+      if (!force) await waitForClose(state, state.recording ? RECORDING_SHUTDOWN_TIMEOUT_MS : SHUTDOWN_TIMEOUT_MS);
       if (!state.closed) {
         state.forceTerminated = true;
         state.child.kill();
@@ -828,15 +746,6 @@ class ObsCaptureHostManager {
     if (state.closed) return;
     state.alive = false;
     state.closed = true;
-    if (state.replay) {
-      const replay = state.replay;
-      clearTimeout(replay.startTimer); clearTimeout(replay.stopTimer); clearTimeout(replay.save?.timer);
-      replay.rejectStart(new Error('recordingHostExited'));
-      replay.save?.reject(new Error('recordingHostExited'));
-      replay.resolveStop?.({ changed: true });
-      this.onReplayEvent(state, { event: 'replayFailed', replayId: replay.id, code: 'recordingHostExited' });
-      state.replay = undefined;
-    }
     if (state.recording) {
       clearTimeout(state.recording.startTimer); clearTimeout(state.recording.stopTimer);
       state.recording.rejectStart(new Error('recordingHostExited'));

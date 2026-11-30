@@ -3,8 +3,6 @@ interface RecordingSettings {
   applicationAudio: boolean;
   microphone: boolean;
   friends: boolean;
-  replaySeconds: 30 | 60 | 120;
-  replayEnabled: boolean;
   videoHeight: 720 | 1080 | 1440;
   videoFps: 30 | 60 | 120;
 }
@@ -20,17 +18,6 @@ interface DesktopRecordingStatus {
   applicationAudio: boolean;
   mediaId?: string | null;
   mediaVoices?: boolean;
-  replay?: {
-    id: string | null;
-    holdingResources: boolean;
-    phase: 'idle' | 'starting' | 'buffering' | 'stopping' | 'failed';
-    seconds: number;
-    saving: boolean;
-    error: string | null;
-    lastSavedId: string | null;
-    warming?: boolean;
-    lastSavedDuringWarmup?: boolean;
-  };
 }
 interface RecordingLibraryEntry {
   kind?: 'recording' | 'replay' | 'clip';
@@ -112,8 +99,7 @@ interface NativeCaptureDiagnostics {
   framesProcessed: number | null;
   obsBridgeDroppedFrames: number | null;
   obsRender: ObsRenderDiagnostics | null;
-  recording?: Pick<DesktopRecordingStatus, 'phase' | 'holdingResources'> & { applicationAudio: boolean; microphone: boolean; friends: boolean;
-    replay?: Pick<NonNullable<DesktopRecordingStatus['replay']>, 'phase' | 'holdingResources' | 'saving'> };
+  recording?: Pick<DesktopRecordingStatus, 'phase' | 'holdingResources'> & { applicationAudio: boolean; microphone: boolean; friends: boolean; };
   captureSuspended: boolean | null;
   microphoneCaptureDroppedChunks: number | null;
   microphoneDelivery?: {
@@ -180,7 +166,7 @@ interface Window {
     activate(owner: string, roomId: string | null): Promise<void>;
     capture(owner: string, enabled: boolean): Promise<void>;
     end(owner: string): Promise<void>;
-    onAction(callback: (event: { owner: string; roomId: string | null; action: 'microphone' | 'listening' | 'replay'; replayId?: string }) => void): () => void;
+    onAction(callback: (event: { owner: string; roomId: string | null; action: 'microphone' | 'listening' }) => void): () => void;
     onError(callback: (event: { owner: string; message: string }) => void): () => void;
   };
   lycanViewerWindow?: {
@@ -229,16 +215,12 @@ interface Window {
     isMaximized(): Promise<boolean>;
     prepareCapture(graphics?: boolean): Promise<void>;
     getRecordingSettings(): Promise<RecordingSettings>;
-    configureRecording(settings: Omit<RecordingSettings, 'directory' | 'replaySeconds' | 'replayEnabled'>): Promise<RecordingSettings>;
+    configureRecording(settings: Omit<RecordingSettings, 'directory'>): Promise<RecordingSettings>;
     saveDirectory(kind: 'recording' | 'diagnostics', action: 'read' | 'choose' | 'reset' | 'open'): Promise<{ path: string; defaultPath: string; isDefault: boolean }>;
     failRecordingVoice(id: string): Promise<DesktopRecordingStatus>;
     sendRecordingVoice(id: string, position: number, pcm: Uint8Array): Promise<boolean>;
     startRecording(previousId?: string): Promise<DesktopRecordingStatus>;
     stopRecording(id: string | null): Promise<DesktopRecordingStatus>;
-    startReplay(): Promise<DesktopRecordingStatus>;
-    saveReplay(): Promise<DesktopRecordingStatus>;
-    stopReplay(): Promise<DesktopRecordingStatus>;
-    configureReplay(settings: { seconds?: number; enabled?: boolean }): Promise<RecordingSettings>;
     getRecordingStatus(): Promise<DesktopRecordingStatus>;
     getRecordingFrameRate(id: string): Promise<number>;
     exportRecordingClip(requestId: string, id: string, startMs: number, endMs: number): Promise<RecordingLibraryEntry>;

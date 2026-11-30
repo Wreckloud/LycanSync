@@ -17,9 +17,6 @@ async function fixture(context, overrides = {}) {
     setRecordingFrameRate: async () => {},
     startRecording: async (...args) => { calls.push(['start', ...args]); await writeFile(args[2], 'controlled-recorded-content'); },
     stopRecording: async (...args) => { calls.push(['stop', ...args]); return { outputFrames: 12 }; },
-    startReplay: async (...args) => { calls.push(['replayStart', ...args]); return { width: 1920, height: 1080, frameRate: 60 }; },
-    stopReplay: async (...args) => { calls.push(['replayStop', ...args]); },
-    saveReplay: async (...args) => { calls.push(['replaySave', ...args]); await writeFile(args[3], 'controlled-replay-content'); },
     ...overrides.host,
   };
   const recording = createRecording({ dataDirectory: root, host, getVideo: () => video,
@@ -50,111 +47,6 @@ test('默认录入应用声音、麦克风和朋友语音，主进程生成独�
   assert.doesNotMatch(JSON.stringify(f.diagnostics), /recordings[\\/]|\.mkv/);
 });
 
-test('录像和回放使用启动时的应用名称，切换前台应用不会改名', async context => {
-  let applicationName = 'Krita';
-  const f = await fixture(context, { getApplicationName: () => applicationName });
-  await f.recording.start();
-  await f.recording.startReplay();
-  applicationName = '其他应用';
-  await f.recording.saveReplay();
-  await f.recording.stop();
-  await f.recording.stopReplay();
-  const entries = (await f.recording.library.list()).items;
-  assert.equal(entries.length, 2);
-  assert.deepEqual(entries.map(entry => entry.kind).sort(), ['recording', 'replay']);
-  for (const entry of entries) {
-    assert.equal(entry.applicationName, 'Krita');
-    assert.match(entry.fileName, /^Krita · (录制|回放) · /);
-    assert.equal(entry.availability, 'available');
-  }
-});
-
-test('回放开关默认关闭并持久保存，录制运行时也能修改，不改编码规格或停止录像', async context => {
-  const f = await fixture(context);
-  assert.equal((await f.recording.load()).replayEnabled, false);
-  f.setVideo(null);
-  assert.equal((await f.recording.configure({ replayEnabled: true })).replayEnabled, true);
-  assert.equal(f.calls.length, 0);
-  assert.equal(JSON.parse(await readFile(join(f.root, 'recording-settings.json'), 'utf8')).replayEnabled, true);
-  f.setVideo({ sessionId: 'video-1' });
-  await f.recording.start();
-  await f.recording.startReplay();
-  assert.equal((await f.recording.configure({ replayEnabled: false })).replayEnabled, false);
-  assert.equal(f.recording.snapshot().phase, 'recording');
-  assert.equal(f.recording.snapshot().replay.phase, 'buffering');
-  await assert.rejects(f.recording.configure({ replayEnabled: true, videoFps: 120 }), /recordingBusy/);
-  await f.recording.stopReplay();
-  await f.recording.stop();
-  await assert.rejects(f.recording.configure({ replayEnabled: 'true' }), /recordingPathInvalid/);
-});
-
-test('旧录制偏好补为关闭自动回放，已有画质和回溯时长保留', async context => {
-  const f = await fixture(context);
-  await writeFile(join(f.root, 'recording-settings.json'), JSON.stringify({ directory: join(f.root, 'clips'),
-    applicationAudio: false, microphone: true, friends: false, replaySeconds: 120, videoHeight: 720, videoFps: 30 }));
-  const settings = await f.recording.load();
-  assert.equal(settings.replayEnabled, false);
-  assert.equal(settings.replaySeconds, 120);
-  assert.equal(settings.videoHeight, 720);
-  assert.equal(settings.microphone, true);
-  assert.equal(settings.applicationAudio, false);
-  assert.equal(settings.friends, false);
-});
-
-test('录制及回放日志关联同次操作，耗时使用单调计时且不输出文件路径', async context => {
-  const f = await fixture(context);
-  await f.recording.startReplay();
-  await f.recording.start();
-  await f.recording.saveReplay();
-  await f.recording.stop();
-  await f.recording.stopReplay();
-  const event = stage => f.diagnostics.find(entry => entry.stage === stage);
-  assert.equal(event('recordingStarted').operationId, event('recordingStopped').operationId);
-  assert.equal(event('replayStarted').operationId, event('replaySaved').operationId);
-  assert.notEqual(event('recordingStarted').operationId, event('replayStarted').operationId);
-  for (const [stage, field] of [['recordingStarted', 'startupMs'], ['recordingStopped', 'stopMs'],
-    ['replayStarted', 'startupMs'], ['replaySaved', 'saveMs'], ['replaySaved', 'bufferedMs']]) {
-    assert.ok(Number.isFinite(event(stage)[field]) && event(stage)[field] >= 0);
-  }
-  assert.equal(event('replaySaved').duringWarmup, true);
-  assert.equal(event('replaySaved').seconds, 60);
-  assert.doesNotMatch(JSON.stringify(f.diagnostics), /recordings[\\/]|\.mkv|12345678/);
-});
-
-test('回放与录像共用同一音频和编码身份，停止一路不回收另一路所需资源', async context => {
-  const f = await fixture(context);
-  await f.recording.configure({ microphone: true });
-  const replay = await f.recording.startReplay();
-  assert.equal(replay.replay.phase, 'buffering');
-  assert.equal(replay.mediaVoices, true);
-  await f.recording.start();
-  assert.equal(f.calls.filter(call => call[0] === 'audio').length, 1);
-  assert.equal(f.calls.filter(call => call[0] === 'voice').length, 1);
-  const replayStart = f.calls.find(call => call[0] === 'replayStart');
-  const fileStart = f.calls.find(call => call[0] === 'start');
-  assert.equal(replayStart[6], fileStart[6]);
-  assert.equal(replayStart[7].videoFps, 60); assert.equal(fileStart[7].videoHeight, 1080);
-  await f.recording.stop();
-  assert.equal(f.calls.filter(call => call[0] === 'releaseAudio').length, 0);
-  assert.equal(f.recording.snapshot().replay.holdingResources, true);
-  await f.recording.stopReplay();
-  assert.equal(f.calls.filter(call => call[0] === 'releaseAudio').length, 1);
-  assert.equal(f.calls.filter(call => call[0] === 'releaseVoice').length, 1);
-  assert.equal(f.recording.snapshot().mediaId, null);
-});
-
-test('录像和回放共用一份视频帧率需求，最后一路停止才归还', async context => {
-  const rates = [];
-  const f = await fixture(context, { host: { setRecordingFrameRate: async (...args) => rates.push(args) } });
-  await f.recording.startReplay();
-  await f.recording.start();
-  assert.deepEqual(rates, [['video-1', 60]]);
-  await f.recording.stop();
-  assert.equal(rates.length, 1);
-  await f.recording.stopReplay();
-  assert.deepEqual(rates, [['video-1', 60], ['video-1', 0]]);
-});
-
 test('录像启动失败也归还已提高的帧率需求，不遗留额外渲染负载', async context => {
   const rates = [];
   const f = await fixture(context, { host: {
@@ -165,162 +57,19 @@ test('录像启动失败也归还已提高的帧率需求，不遗留额外渲�
   assert.deepEqual(rates, [['video-1', 60], ['video-1', 0]]);
 });
 
-test('普通录像启动失败保留正在缓存的回放，仍能保存近期片段', async context => {
-  const rates = [];
-  const f = await fixture(context, { host: {
-    setRecordingFrameRate: async (...args) => rates.push(args),
-    startRecording: async () => { throw new Error('recordingEncoderStartFailed'); },
-  } });
-  await f.recording.startReplay();
-  await assert.rejects(f.recording.start(), /recordingEncoderStartFailed/);
-  assert.equal(f.recording.snapshot().replay.phase, 'buffering');
-  assert.deepEqual(rates, [['video-1', 60]]);
-  const saved = await f.recording.saveReplay();
-  assert.ok(saved.replay.lastSavedId);
-  assert.equal(f.calls.filter(call => call[0] === 'replayStop').length, 0);
-  await f.recording.stopReplay();
-  assert.deepEqual(rates, [['video-1', 60], ['video-1', 0]]);
-});
-
-test('回放启动失败不结束已在进行的录像，也不提前归还共享编码需求', async context => {
-  const rates = [];
-  const f = await fixture(context, { host: {
-    setRecordingFrameRate: async (...args) => rates.push(args),
-    startReplay: async () => { throw new Error('recordingEncoderStartFailed'); },
-  } });
-  await f.recording.start();
-  await assert.rejects(f.recording.startReplay(), /recordingEncoderStartFailed/);
-  assert.equal(f.recording.snapshot().phase, 'recording');
-  assert.deepEqual(rates, [['video-1', 60]]);
-  assert.equal(f.calls.filter(call => call[0] === 'stop').length, 0);
-  assert.equal((await f.recording.stop()).saved, true);
-  assert.deepEqual(rates, [['video-1', 60], ['video-1', 0]]);
-});
-
-test('回放保存后登记真实文件，不把配置时长当成片段实测时长，不泄露路径', async context => {
+test('读取旧版录制设置时保留录制偏好，忽略已退役的回放字段', async context => {
   const f = await fixture(context);
-  await f.recording.startReplay();
-  await assert.rejects(f.recording.configure({ videoFps: 120 }), /recordingBusy/);
-  const result = await f.recording.saveReplay();
-  assert.equal(result.replay.saving, false);
-  assert.equal(result.replay.lastSavedDuringWarmup, true);
-  assert.equal(result.replay.warming, true);
-  const entry = (await f.recording.library.list()).items[0];
-  assert.equal(entry.id, result.replay.lastSavedId);
-  assert.equal(entry.state, 'saved'); assert.equal(entry.durationMs, null);
-  await f.recording.library.updateDuration(entry.id, 2317);
-  assert.equal((await f.recording.library.list()).items[0].durationMs, 2317);
-  await f.recording.library.updateDuration(entry.id, 2500);
-  assert.equal((await f.recording.library.list()).items[0].durationMs, 2317);
-  assert.throws(() => f.recording.library.updateDuration(entry.id, -1), /recordingMetadataInvalid/);
-  assert.equal(await readFile(await f.recording.library.filePath(entry.id), 'utf8'), 'controlled-replay-content');
-  assert.doesNotMatch(JSON.stringify(f.diagnostics), /\.mkv|recordings[\\/]|12345678/);
-  await f.recording.stopReplay();
-  assert.equal(f.recording.snapshot().replay.warming, false);
-});
-
-test('连续保存只允许一个快照，停止等待已提交的保存完成，不丢已确认文件', async context => {
-  const writing = deferred();
-  const f = await fixture(context, { host: { saveReplay: async (...args) => {
-    await writing.promise; await writeFile(args[3], 'saved');
-  } } });
-  await f.recording.startReplay();
-  const saving = f.recording.saveReplay();
-  await assert.rejects(f.recording.saveReplay(), /recordingBusy/);
-  const stopping = f.recording.stopReplay();
-  assert.equal(f.recording.snapshot().replay.phase, 'stopping');
-  writing.resolve(); await saving; await stopping;
-  assert.equal((await f.recording.library.list()).items[0].state, 'saved');
-  assert.equal(f.recording.snapshot().replay.holdingResources, false);
-});
-
-test('保存超时阻挡下一次快照，正常停止确认后保留部分文件，不误报成功', async context => {
-  const f = await fixture(context, { host: { saveReplay: async (...args) => {
-    await writeFile(args[3], 'partial'); throw new Error('replaySaveUnconfirmed');
-  } } });
-  await f.recording.startReplay();
-  await assert.rejects(f.recording.saveReplay(), /replaySaveUnconfirmed/);
-  assert.equal(f.recording.snapshot().replay.lastSavedId, null);
-  await assert.rejects(f.recording.saveReplay(), /recordingBusy/);
-  assert.equal((await f.recording.library.list()).items.length, 0);
-  await f.recording.stopReplay();
-  const entry = (await f.recording.library.list()).items[0];
-  assert.equal(entry.state, 'interrupted'); assert.equal(entry.bytes, 7);
-});
-
-test('关闭回放不停止普通录像，重设规格先结束两个输出再续录', async context => {
-  const f = await fixture(context); await f.recording.start(); await f.recording.startReplay();
-  await f.recording.stopReplay();
-  assert.equal(f.recording.snapshot().phase, 'recording');
-  assert.equal(f.calls.filter(call => call[0] === 'releaseAudio').length, 0);
-  await f.recording.startReplay();
-  await f.recording.withVideoChange(async () => { f.calls.push(['configure']); });
-  const calls = f.calls.filter(call => ['replayStop', 'stop', 'configure', 'replayStart', 'start'].includes(call[0])).map(call => call[0]);
-  assert.deepEqual(calls.slice(-5), ['replayStop', 'stop', 'configure', 'replayStart', 'start']);
-  assert.equal(f.recording.snapshot().replay.phase, 'buffering');
-  await f.recording.stopAll();
-  assert.equal(f.recording.media, undefined);
-});
-
-test('回放停止未确认仍持有资源，不能修改配置；迟到的确认解除阻挡', async context => {
-  const f = await fixture(context, { host: { stopReplay: async () => { throw new Error('recordingStopUnconfirmed'); } } });
-  await f.recording.startReplay(); const id = f.recording.replay.id;
-  await assert.rejects(f.recording.stopReplay(), /recordingStopUnconfirmed/);
-  await assert.rejects(f.recording.configure({ videoHeight: 720 }), /recordingBusy/);
-  assert.ok(f.recording.media);
-  f.recording.replayHostEvent({}, { event: 'replayStopped', replayId: id });
-  while (f.recording.replay) await new Promise(resolve => setImmediate(resolve));
-  assert.equal(f.recording.media, undefined);
-});
-
-test('回放宿主意外退出保留故障证据，释放音频且允许重新开启', async context => {
-  const f = await fixture(context); await f.recording.startReplay();
-  f.recording.replayHostEvent({}, { event: 'replayFailed', replayId: f.recording.replay.id, code: 'recordingHostExited' });
-  while (f.recording.replay) await new Promise(resolve => setImmediate(resolve));
-  assert.equal(f.recording.snapshot().replay.phase, 'failed');
-  assert.equal(f.recording.snapshot().replay.error, 'recordingHostExited');
-  assert.equal(f.recording.media, undefined);
-  assert.ok(f.diagnostics.some(entry => entry.stage === 'replayStopped' && entry.code === 'recordingHostExited'));
-  await f.recording.startReplay(); await f.recording.stopReplay();
-  assert.equal(f.recording.snapshot().replay.error, null);
-});
-
-test('回放准备声音时取消，不继续打开麦克风或启动编码输出', async context => {
-  const preparing = deferred(), entered = deferred();
-  const f = await fixture(context, { ensureAudio: () => { entered.resolve(); return preparing.promise; } });
-  await f.recording.configure({ microphone: true });
-  const starting = assert.rejects(f.recording.startReplay(), /recordingCancelled/);
-  await entered.promise;
-  const stopping = f.recording.stopReplay();
-  assert.equal(f.recording.snapshot().mediaVoices, false);
-  preparing.resolve(); await starting; await stopping;
-  assert.equal(f.calls.some(call => call[0] === 'voice' || call[0] === 'replayStart'), false);
-  assert.equal(f.recording.media, undefined);
-  assert.equal(f.recording.snapshot().replay.error, null);
-});
-
-test('取消迟到的回放启动但停止未确认，仍明确保留失败与资源阻挡', async context => {
-  const entered = deferred(), preparing = deferred();
-  const f = await fixture(context, { host: {
-    startReplay: async () => { entered.resolve(); return preparing.promise; },
-    stopReplay: async () => { throw new Error('recordingStopUnconfirmed'); },
-  } });
-  const starting = assert.rejects(f.recording.startReplay(), /recordingStopUnconfirmed/);
-  await entered.promise;
-  await assert.rejects(f.recording.stopReplay(), /recordingStopUnconfirmed/);
-  preparing.resolve({ width: 1920, height: 1080 }); await starting;
-  assert.equal(f.recording.snapshot().replay.phase, 'failed');
-  assert.equal(f.recording.snapshot().replay.holdingResources, true);
-  assert.equal(f.recording.snapshot().replay.error, 'recordingStopUnconfirmed');
-  await assert.rejects(f.recording.configure({ videoFps: 30 }), /recordingBusy/);
-  f.recording.replayHostEvent({}, { event: 'replayStopped', replayId: f.recording.replay.id });
-  while (f.recording.replay) await new Promise(resolve => setImmediate(resolve));
+  const recordingSettings = { directory: join(f.root, 'custom'), applicationAudio: false, microphone: true,
+    friends: false, videoHeight: 1440, videoFps: 30 };
+  await writeFile(join(f.root, 'recording-settings.json'), JSON.stringify({
+    ...recordingSettings, replayEnabled: true, replaySeconds: 120,
+  }));
+  assert.deepEqual(await f.recording.load(), recordingSettings);
 });
 
 test('没有共享时明确失败，不打开音频或建立录像文件', async context => {
   const f = await fixture(context); f.setVideo(undefined);
   await assert.rejects(f.recording.start(), /recordingShareUnavailable/);
-  await assert.rejects(f.recording.startReplay(), /recordingShareUnavailable/);
   assert.equal(f.calls.length, 0);
 });
 

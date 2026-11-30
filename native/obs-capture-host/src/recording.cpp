@@ -76,11 +76,8 @@ bool RecordingOutput::add_suspension_hint(bool visible) {
 
 bool RecordingOutput::prepare_pipeline(const std::string &id, bool voices, obs_source_t *source, uint32_t height, uint32_t fps) {
   pipeline_error_ = "recordingBusy";
-  if (video_) return pipeline_id_ == id && voices_ == voices && height_limit_ == height && fps_limit_ == fps;
+  if (video_) return false;
   if ((height != 720 && height != 1080 && height != 1440) || (fps != 30 && fps != 60 && fps != 120)) return false;
-  height_limit_ = height; fps_limit_ = fps;
-  pipeline_id_ = id;
-  voices_ = voices;
   const auto fail = [&](const char *code) { pipeline_error_ = code; release_pipeline(); return false; };
   if (!load_modules()) return fail("recordingModuleUnavailable");
   std::array<const char *, 3> candidates{"obs_nvenc_h264_tex", "obs_qsv11_v2", "h264_texture_amf"};
@@ -180,7 +177,7 @@ bool RecordingOutput::prepare_pipeline(const std::string &id, bool voices, obs_s
   voice_failed_ = false;
   if (voices) {
     voice_ = std::make_unique<RecordingAudioInput>([this] { voice_failed_ = true; });
-    if (!voice_->start(pipeline_id_)) return fail("recordingVoiceUnavailable");
+    if (!voice_->start(id)) return fail("recordingVoiceUnavailable");
   }
   return true;
 }
@@ -190,7 +187,7 @@ bool RecordingOutput::start(std::string id, std::string path, bool voices, obs_s
   id_ = std::move(id);
   started_ = false;
   const auto fail = [&](const char *code) {
-    release_output(output_, false);
+    release();
     emit_("recordingFailed", id_, code);
     return false;
   };
@@ -233,41 +230,21 @@ void RecordingOutput::stopped(void *context, calldata_t *event) {
   }
 }
 
-bool RecordingOutput::active() const { return running_.load() || replay_running_.load(); }
-bool RecordingOutput::replay_active() const { return replay_running_.load(); }
-std::string_view RecordingOutput::saved_id() const { return save_id_; }
+bool RecordingOutput::active() const { return running_.load(); }
 void RecordingOutput::poll() {
   if (suspension_hint_) {
     const bool suspended = window_suspended_();
     if (obs_sceneitem_visible(suspension_hint_) != suspended) obs_sceneitem_set_visible(suspension_hint_, suspended);
   }
-  if (voice_failed_) { stop(); stop_replay(); }
+  if (voice_failed_) stop();
   if (started_.exchange(false)) emit_("recordingStarted", id_, "");
-  if (replay_started_.exchange(false)) emit_("replayStarted", replay_id_, "");
-  if (replay_saved_.exchange(false)) {
-    calldata_t result = {};
-    proc_handler_call(obs_output_get_proc_handler(replay_), "get_last_replay", &result);
-    const auto *path = calldata_string(&result, "path");
-    const bool expected = path && std::filesystem::u8path(path).lexically_normal() == std::filesystem::u8path(save_path_).lexically_normal();
-    calldata_free(&result);
-    emit_(expected ? "replaySaved" : "replaySaveFailed", replay_id_, expected ? "" : "recordingWriteFailed");
-    save_id_.clear(); save_path_.clear();
-  }
   int code; bool completed;
   { const std::lock_guard<std::mutex> lock(mutex_); completed = completed_; code = stop_code_; }
   if (output_ && running_ && completed) {
     running_ = false;
     emit_("recordingStopped", id_, voice_failed_ ? "recordingVoiceUnavailable" : code == OBS_OUTPUT_SUCCESS ? "" :
         code == OBS_OUTPUT_NO_SPACE ? "recordingDiskFull" : "recordingWriteFailed");
-    release_output(output_, false);
-  }
-  if (replay_ && replay_running_ && replay_completed_) {
-    replay_running_ = false;
-    // 回放析构会等待正在落盘的快照，确认释放后才能允许下一次输出。
-    release_output(replay_, true);
-    replay_saved_ = false;
-    emit_("replayStopped", replay_id_, voice_failed_ ? "recordingVoiceUnavailable" : replay_code_ == OBS_OUTPUT_SUCCESS ? "" : "recordingWriteFailed");
-    save_id_.clear(); save_path_.clear();
+    release();
   }
 }
 uint64_t RecordingOutput::bytes() const { return output_ ? obs_output_get_total_bytes(output_) : 0; }
@@ -275,7 +252,6 @@ uint64_t RecordingOutput::frames() const { return output_ ? obs_output_get_total
 uint32_t RecordingOutput::width() const { return width_; }
 uint32_t RecordingOutput::height() const { return height_; }
 uint32_t RecordingOutput::frame_rate() const { return frame_rate_; }
-uint32_t RecordingOutput::replay_memory_mb() const { return replay_memory_mb_; }
 std::string RecordingOutput::encoding_diagnostics() const {
   if (!video_) return "";
   const std::string_view id = obs_encoder_get_id(video_);
@@ -289,15 +265,14 @@ std::string RecordingOutput::encoding_diagnostics() const {
   return result;
 }
 void RecordingOutput::stop() {
-  if (voice_ && !replay_running_) voice_->request_stop();
+  if (voice_) voice_->request_stop();
   if (output_ && running_) obs_output_stop(output_);
 }
 bool RecordingOutput::shutdown() {
-  if (!output_ && !replay_) return true;
+  if (!output_) return true;
   stop();
-  stop_replay();
   std::unique_lock<std::mutex> lock(mutex_);
-  const bool completed = stopped_.wait_for(lock, std::chrono::seconds(8), [&] { return (!output_ || completed_) && (!replay_ || replay_completed_); });
+  const bool completed = stopped_.wait_for(lock, std::chrono::seconds(8), [&] { return completed_; });
   lock.unlock();
   if (completed) poll();
   else {
@@ -307,19 +282,15 @@ bool RecordingOutput::shutdown() {
   return completed;
 }
 void RecordingOutput::release() {
-  release_output(output_, false);
-  release_output(replay_, true);
-}
-void RecordingOutput::release_output(obs_output_t *&output, bool replay) {
-  if (output) {
-    auto *signals = obs_output_get_signal_handler(output);
-    signal_handler_disconnect(signals, "start", replay ? replay_started : started, this);
-    signal_handler_disconnect(signals, "stop", replay ? replay_stopped : stopped, this);
-    if (replay) signal_handler_disconnect(signals, "saved", replay_saved, this);
-    if (obs_output_active(output)) obs_output_force_stop(output);
-    obs_output_release(output); output = nullptr;
+  if (output_) {
+    auto *signals = obs_output_get_signal_handler(output_);
+    signal_handler_disconnect(signals, "start", started, this);
+    signal_handler_disconnect(signals, "stop", stopped, this);
+    if (obs_output_active(output_)) obs_output_force_stop(output_);
+    obs_output_release(output_);
+    output_ = nullptr;
   }
-  if (!output_ && !replay_) release_pipeline();
+  release_pipeline();
 }
 void RecordingOutput::release_pipeline() {
   started_ = false;
@@ -330,66 +301,4 @@ void RecordingOutput::release_pipeline() {
   if (view_) { obs_view_remove(view_); obs_view_destroy(view_); view_ = nullptr; }
   suspension_hint_ = nullptr;
   if (scene_) { obs_source_remove(obs_scene_get_source(scene_)); obs_scene_release(scene_); scene_ = nullptr; }
-}
-
-bool RecordingOutput::start_replay(std::string id, bool voices, obs_source_t *source, const std::string &pipeline_id, uint32_t seconds, uint32_t height, uint32_t fps) {
-  if (replay_) { emit_("replayFailed", id, "recordingBusy"); return false; }
-  replay_id_ = std::move(id);
-  const auto fail = [&](const char *code) { release_output(replay_, true); emit_("replayFailed", replay_id_, code); return false; };
-  if (seconds != 30 && seconds != 60 && seconds != 120) return fail("recordingPathInvalid");
-  if (!prepare_pipeline(pipeline_id, voices, source, height, fps)) return fail(pipeline_error_.c_str());
-  auto *settings = obs_data_create();
-  // 按完整 GOP 留出两秒，避免达到时间阈值后清理首个关键帧导致片段反而偏短。
-  obs_data_set_int(settings, "max_time_sec", seconds + 2);
-  replay_memory_mb_ = seconds / 30 * 256;
-  obs_data_set_int(settings, "max_size_mb", replay_memory_mb_);
-  obs_data_set_string(settings, "extension", "mkv");
-  obs_data_set_bool(settings, "allow_spaces", true);
-  replay_ = obs_output_create("replay_buffer", "LycanSync replay", settings, nullptr);
-  obs_data_release(settings);
-  if (!replay_) return fail("recordingOutputUnavailable");
-  obs_output_set_video_encoder(replay_, video_);
-  obs_output_set_audio_encoder(replay_, audio_, 0);
-  auto *signals = obs_output_get_signal_handler(replay_);
-  signal_handler_connect(signals, "start", replay_started, this);
-  signal_handler_connect(signals, "stop", replay_stopped, this);
-  signal_handler_connect(signals, "saved", replay_saved, this);
-  replay_completed_ = false; replay_running_ = true;
-  if (!obs_output_start(replay_)) { replay_completed_ = true; replay_running_ = false; return fail("recordingEncoderStartFailed"); }
-  return true;
-}
-bool RecordingOutput::save_replay(std::string id, const std::string &path, const std::string &replay_id) {
-  if (!replay_ || !replay_running_ || replay_id != replay_id_ || !save_id_.empty()) return false;
-  const auto target = std::filesystem::u8path(path);
-  std::error_code error;
-  if (!target.is_absolute() || target.extension() != L".mkv" || std::filesystem::exists(target, error) || error) return false;
-  save_id_ = std::move(id); save_path_ = path;
-  auto *settings = obs_data_create();
-  const auto directory = target.parent_path().generic_u8string();
-  const auto filename = target.stem().u8string();
-  obs_data_set_string(settings, "directory", reinterpret_cast<const char *>(directory.c_str()));
-  obs_data_set_string(settings, "format", reinterpret_cast<const char *>(filename.c_str()));
-  obs_output_update(replay_, settings);
-  obs_data_release(settings);
-  calldata_t request = {};
-  if (proc_handler_call(obs_output_get_proc_handler(replay_), "save", &request)) return true;
-  save_id_.clear(); save_path_.clear();
-  return false;
-}
-void RecordingOutput::stop_replay() {
-  if (voice_ && !running_) voice_->request_stop();
-  if (replay_ && replay_running_) obs_output_stop(replay_);
-}
-void RecordingOutput::replay_started(void *context, calldata_t *) {
-  static_cast<RecordingOutput *>(context)->replay_started_ = true;
-}
-void RecordingOutput::replay_stopped(void *context, calldata_t *event) {
-  auto &self = *static_cast<RecordingOutput *>(context);
-  const std::lock_guard<std::mutex> lock(self.mutex_);
-  self.replay_code_ = static_cast<int>(calldata_int(event, "code"));
-  self.replay_completed_ = true;
-  self.stopped_.notify_all();
-}
-void RecordingOutput::replay_saved(void *context, calldata_t *) {
-  static_cast<RecordingOutput *>(context)->replay_saved_ = true;
 }

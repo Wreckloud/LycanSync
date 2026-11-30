@@ -291,8 +291,8 @@ test('来源改变、其他共享占用和非法参数在停止旧共享前拒�
   }
 });
 
-test('共享停止先暂停声音发布，等待录像与回放收尾，再停止声音和画面', async () => {
-  for (const recordingKind of ['active', 'replay']) {
+test('共享停止先暂停声音发布，等待录像收尾，再停止声音和画面', async () => {
+  for (const recordingKind of ['active']) {
     const f = gameRoutingFixture(async () => false);
     const { sandbox, calls } = f;
     const { sessionId } = await f.start();

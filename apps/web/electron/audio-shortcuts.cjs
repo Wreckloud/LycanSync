@@ -1,6 +1,6 @@
 const { randomUUID } = require('node:crypto');
 
-const ACTIONS = ['microphone', 'listening', 'pushToTalk', 'replay'];
+const ACTIONS = ['microphone', 'listening', 'pushToTalk'];
 const WM_HOTKEY = 0x0312;
 const SYMBOL_KEYS = { ';': 0xba, '=': 0xbb, ',': 0xbc, '-': 0xbd, '.': 0xbe, '/': 0xbf,
   '`': 0xc0, '[': 0xdb, '\\': 0xdc, ']': 0xdd, "'": 0xde };
@@ -22,18 +22,18 @@ function parseBinding(value) {
 }
 
 function validateBindings(value) {
-  if (!value || Object.keys(value).length !== 4 || ACTIONS.some(action => typeof value[action] !== 'string')) throw new Error('快捷键设置无效');
+  if (!value || Object.keys(value).length !== ACTIONS.length || ACTIONS.some(action => typeof value[action] !== 'string')) throw new Error('快捷键设置无效');
   ACTIONS.forEach(action => parseBinding(value[action]));
   const used = ACTIONS.map(action => value[action]).filter(Boolean);
   if (new Set(used).size !== used.length) throw new Error('动作不能使用同一快捷键');
-  return { microphone: value.microphone, listening: value.listening, pushToTalk: value.pushToTalk, replay: value.replay };
+  return { microphone: value.microphone, listening: value.listening, pushToTalk: value.pushToTalk };
 }
 
-function createAudioShortcuts({ getWindow, bridge, getReplayId = () => null, onRelease = () => {}, onActivityChanged = () => {} }) {
+function createAudioShortcuts({ getWindow, bridge, onRelease = () => {}, onActivityChanged = () => {} }) {
   let owner;
   let roomId = null;
   let suspended = false;
-  let bindings = { microphone: '', listening: '', pushToTalk: '', replay: '' };
+  let bindings = { microphone: '', listening: '', pushToTalk: '' };
   let pushToTalk = false;
   let held = false;
   let holdSequence = 0;
@@ -78,7 +78,7 @@ function createAudioShortcuts({ getWindow, bridge, getReplayId = () => null, onR
     try {
       ACTIONS.forEach((action, index) => {
         if (action === 'pushToTalk' && !pushToTalk) return;
-        if (retain && action !== 'replay' && !roomId) return;
+        if (retain && !roomId) return;
         const binding = parseBinding(next[action]);
         if (!binding) return;
         const id = 0x4c01 + index;
@@ -102,12 +102,7 @@ function createAudioShortcuts({ getWindow, bridge, getReplayId = () => null, onR
     hookedWindow.hookWindowMessage(WM_HOTKEY, wParam => {
       const id = wParam.readUInt32LE(0);
       const action = ACTIONS[id - 0x4c01];
-      if (owner && (roomId || action === 'replay') && !suspended && !blockers.size && registered.has(id) && action) {
-        if (action === 'replay') {
-          const replayId = getReplayId();
-          if (replayId) hookedWindow.webContents.send('audio-shortcuts:action', { owner, roomId, action, replayId });
-          return;
-        }
+      if (owner && roomId && !suspended && !blockers.size && registered.has(id) && action) {
         if (action === 'pushToTalk') {
           try { if (needsRelease || !pressed()) return; }
           catch { releaseHold(); notifyError(new Error('无法读取按键状态，请重新设置快捷键。')); return; }
@@ -162,7 +157,7 @@ function createAudioShortcuts({ getWindow, bridge, getReplayId = () => null, onR
       hookedWindow?.unhookWindowMessage(WM_HOTKEY);
       hookedWindow = undefined;
       owner = undefined;
-      bindings = { microphone: '', listening: '', pushToTalk: '', replay: '' };
+      bindings = { microphone: '', listening: '', pushToTalk: '' };
       pushToTalk = false;
     }
   }

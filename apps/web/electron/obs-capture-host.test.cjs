@@ -119,52 +119,14 @@ test('录像输出只接受当前会话，文件路径用有界协议传递，�
   assert.equal(f.manager.state.recording, undefined);
 });
 
-test('回放保存绑定当前来源和快照身份，旧回复不能结束新任务，停止录像保留回放', async context => {
-  const f = fixture(context); await f.ready();
-  const id = '12345678-1234-1234-1234-123456789001';
-  const file = '12345678-1234-1234-1234-123456789002';
-  const profile = { videoHeight: 1080, videoFps: 60 };
-  const starting = f.manager.startReplay(sessionId, id, 60, true, false, id, profile);
-  f.emit({ event: 'replayStarted', replayId: id, width: 1920, height: 1080, configuredFrameRate: 60, memoryBudgetMb: 512 });
-  const started = await starting;
-  assert.equal(started.frameRate, 60); assert.equal(started.memoryBudgetMb, 512);
-  const recording = f.manager.startRecording(sessionId, file, 'C:\\recordings\\file.mkv', true, false, id, profile);
-  f.emit({ event: 'recordingStarted', recordingId: file }); await recording;
-  const stopped = f.manager.stopRecording(sessionId, file);
-  f.emit({ event: 'recordingStopped', recordingId: file, outputFrames: 10 }); await stopped;
-  assert.equal(f.manager.state.replay.id, id);
-  const saving = f.manager.saveReplay(sessionId, id, file, 'C:\\recordings\\replay.mkv');
-  await assert.rejects(f.manager.saveReplay(sessionId, id, file, 'C:\\recordings\\another.mkv'), /recordingBusy/);
-  f.emit({ event: 'replaySaved', replayId: id, saveId: 'old' });
-  assert.equal(f.manager.state.replay.save.id, file);
-  f.emit({ event: 'replaySaved', replayId: id, saveId: file }); await saving;
-  assert.equal(f.manager.state.replay.save, undefined);
-  assert.ok(f.commands.some(command => command.startsWith(`replaySave|${file}|`) && !command.includes('recordings')));
-  const closing = f.manager.stopReplay(sessionId, id);
-  f.emit({ event: 'replayStopped', replayId: id }); await closing;
-  assert.equal(f.manager.state.replay, undefined);
-});
-
-test('宿主退出拒绝进行中的回放保存并解除输出资源，不假报保存成功', async context => {
-  const f = fixture(context); await f.ready();
-  const id = '12345678-1234-1234-1234-123456789001';
-  const starting = f.manager.startReplay(sessionId, id, 30, false, false, id, { videoHeight: 720, videoFps: 30 });
-  f.emit({ event: 'replayStarted', replayId: id, width: 1280, height: 720 }); await starting;
-  const saving = f.manager.saveReplay(sessionId, id, id, 'C:\\recordings\\replay.mkv');
-  const rejected = assert.rejects(saving, /recordingHostExited/);
-  f.child.emit('close', 1); await rejected;
-});
-
 test('原生来源暂不可录制只拒绝对应输出，不杀共享宿主且允许重试', async context => {
-  for (const kind of ['recording', 'replay']) {
+  for (const kind of ['recording']) {
     await context.test(kind, async childContext => {
       const f = fixture(childContext); await f.ready();
       const state = f.manager.state;
       const events = [];
-      f.manager[kind === 'recording' ? 'onRecordingEvent' : 'onReplayEvent'] = (_state, event) => events.push(event);
-      const start = () => kind === 'recording'
-        ? f.manager.startRecording(sessionId, sessionId, 'C:\\recordings\\test.mkv', false)
-        : f.manager.startReplay(sessionId, sessionId, 60, false, false, sessionId, { videoHeight: 1080, videoFps: 60 });
+      f.manager.onRecordingEvent = (_state, event) => events.push(event);
+      const start = () => f.manager.startRecording(sessionId, sessionId, 'C:\\recordings\\test.mkv', false);
       const rejected = assert.rejects(start(), /recordingShareUnavailable/);
       f.emit({ event: `${kind}Failed`, [`${kind}Id`]: sessionId, code: 'recordingShareUnavailable' });
       await rejected;
@@ -1296,7 +1258,7 @@ test('三档目标帧率均传入同一 OBS 宿主，拒绝选项以外的值', 
   assert.equal(spawns.length, 0);
 });
 
-test('仅降低纹理交付不改变 OBS 渲染规格，也不发送录像或回放停止命令', async context => {
+test('仅降低纹理交付不改变 OBS 渲染规格，也不发送录像停止命令', async context => {
   const { manager, ready, emit, commands } = fixture(context);
   await ready(120);
   const changing = manager.configureVideo(sessionId, 30, { width: 1920, height: 1080 }, true);
@@ -1304,7 +1266,7 @@ test('仅降低纹理交付不改变 OBS 渲染规格，也不发送录像或回
   emit({ event: 'deliveryConfigured', requestId: '1', sessionId, maxFps: 30, width: 1920, height: 1080 });
   await changing;
   assert.equal(manager.state.maxFps, 120);
-  assert.equal(commands.some(command => command.startsWith('recordStop') || command.startsWith('replayStop') || command.startsWith('configure:')), false);
+  assert.equal(commands.some(command => command.startsWith('recordStop') || command.startsWith('configure:')), false);
   await assert.rejects(manager.configureVideo(sessionId, 60, { width: 1280, height: 720 }, true), /invalidVideoConfiguration/);
   await assert.rejects(manager.configureVideo('old-session', 30, undefined, true), /invalidVideoConfiguration/);
 });
@@ -1669,8 +1631,7 @@ test('正式诊断入口使用宿主响应的版本及计数，不读取缓存�
   assert.ok(start >= 0 && end > start);
   let handler;
   const requested = [];
-  const sandbox = { recording: { active: undefined, snapshot: () => ({ phase: 'idle', holdingResources: false,
-    replay: { phase: 'idle', holdingResources: false, saving: false } }), withVideoChange: operation => operation() }, ipcMain: { handle: (_name, callback) => { handler = callback; } },
+  const sandbox = { recording: { active: undefined, snapshot: () => ({ phase: 'idle', holdingResources: false }), withVideoChange: operation => operation() }, ipcMain: { handle: (_name, callback) => { handler = callback; } },
     trustedSender: () => true, closing: false,
     mediaHelper: { getDiagnostics: async () => ({ helperVersion: 'rust', framesReceived: 999 }) },
     nativeVideo: { current: { sessionId, sourceKind: 'monitor', helperState: { alive: true } } },

@@ -210,7 +210,7 @@ function createNativeVideoSession({ host: obsCaptureHost, mediaHelper, getSource
         recordVideoFailure('revokeRemoteControlBeforeVideoStop', error);
       }
     }
-    if (recording.active?.videoSessionId === sessionId || recording.replay?.videoSessionId === sessionId) {
+    if (recording.active?.videoSessionId === sessionId) {
       nativeScreenAudio.pausePublishing(sessionId);
       await recording.stopAll().catch(error => {
         void writeMediaDiagnostic({ stage: 'recordingFailed', code: error.message });

@@ -169,25 +169,6 @@ it('实际模板把共享动作和画质分成两块，自定义最后；窄窗�
   }
 });
 
-it('共享菜单仅在回放已开启时提供保存，正在录像不限制保存，写入中禁止重复提交', async () => {
-  for (const [replayActive, recordingActive, replaySaving] of [[false, true, false], [true, false, false], [true, true, false], [true, true, true]]) {
-    const app = createSSRApp(CallControls, {
-      connected: true, desktop: true, microphoneEnabled: false, microphoneIntent: false, microphoneBusy: false,
-      microphoneLevel: 0, inputLevelPercent: 0, listening: true, inputGain: 1, outputVolume: 1,
-      sharing: true, shareBusy: false, choosingSource: false, shareLimitReached: false,
-      quality: 'standard', shareAudio: false, audioMode: 'process', replayActive, recordingActive, replaySaving,
-    });
-    app.mixin({ created() { Object.assign(this.$.setupState, { menu: 'share' }); } });
-    const html = await renderToString(app);
-    if (!replayActive) expect(html).not.toContain('保存即时回放');
-    else {
-      const button = html.match(/<button[^>]*>[^<]*保存即时回放[^<]*<\/button>/)?.[0];
-      expect(button).toBeDefined();
-      expect(button?.includes('disabled')).toBe(replaySaving);
-    }
-  }
-});
-
 it('未绑定时仅展开就近提示，点击提示才进入设置，关闭后清除提示', async () => {
   const f = setup();
   try {

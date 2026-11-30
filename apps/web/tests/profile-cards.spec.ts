@@ -636,12 +636,7 @@ async function installRecordingDesktop(page: Page) {
       saveDirectory: async () => ({ path: 'D:/LycanSync/data/recordings'.replaceAll('/', String.fromCharCode(92)),
         defaultPath: 'D:/LycanSync/data/recordings'.replaceAll('/', String.fromCharCode(92)), isDefault: true }),
       getRecordingSettings: async () => ({ directory: 'test-recordings', applicationAudio: true, microphone: false, friends: false,
-        videoHeight: 1080, videoFps: 60, replaySeconds: 60, replayEnabled: localStorage.getItem('test.replayEnabled') === 'true' }),
-      configureReplay: async (settings: { enabled?: boolean }) => {
-        localStorage.setItem('test.replayEnabled', String(settings.enabled));
-        return { directory: 'test-recordings', applicationAudio: true, microphone: false, friends: false,
-          videoHeight: 1080, videoFps: 60, replaySeconds: 60, replayEnabled: settings.enabled };
-      },
+        videoHeight: 1080, videoFps: 60 }),
       getRecordingStatus: async () => ({ holdingResources: false, phase: 'idle', recordingId: null, startedAt: null,
         bytes: 0, error: null, saved: false, continuing: false, applicationAudio: true }),
       getRecordingLibrary: async () => {
@@ -784,10 +779,6 @@ test('共享与录制入口合并设置，默认画质与共享偏好重开后�
   await presets.getByRole('button', { name: '游戏', exact: true }).click();
   await expect(page.getByRole('checkbox', { name: '共享声音', exact: true })).toHaveCount(0);
   await page.getByRole('checkbox', { name: /隐藏共享画面中的光标/ }).check();
-  const replay = page.getByRole('checkbox', { name: /开启即时回放/ });
-  await expect(replay).toBeEnabled();
-  await replay.check();
-  await expect(page.getByText('已开启，等待共享画面', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '返回应用', exact: true }).click();
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '共享与录制', exact: true }).click();
@@ -795,21 +786,16 @@ test('共享与录制入口合并设置，默认画质与共享偏好重开后�
   await expect(page.getByRole('checkbox', { name: '共享声音', exact: true })).toHaveCount(0);
   await expect(page.getByRole('checkbox', { name: /隐藏共享画面中的光标/ })).toBeChecked();
   await expect(page.getByRole('heading', { name: '录制内容', exact: true })).toBeVisible();
-  await expect(page.locator('.settings-recording-page h2')).toHaveText(['共享画面', '录像管理', '共享录制', '文件与画质', '即时回放']);
-  await expect(replay).toBeEnabled();
-  await expect(replay).toBeChecked();
-  expect(await page.evaluate(() => localStorage.getItem('test.replayEnabled'))).toBe('true');
+  await expect(page.locator('.settings-recording-page h2')).toHaveText(['共享画面', '录像管理', '共享录制', '文件与画质']);
   await expect(page.getByRole('heading', { name: '当前录像', exact: true })).toHaveCount(0);
   await expect(page.locator('.settings-recording-page').getByRole('button', { name: '开始录制', exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('lycansync.screen-share-quality')!).quality)).toBe('highFrameRate');
   await page.setViewportSize({ width: 1280, height: 820 });
   const shareTogglePositions = await page.locator('.settings-toggle input[type="checkbox"]:visible').evaluateAll(inputs => inputs.map(input => input.getBoundingClientRect().right));
-  expect(shareTogglePositions).toHaveLength(5);
+  expect(shareTogglePositions).toHaveLength(4);
   expect(Math.max(...shareTogglePositions) - Math.min(...shareTogglePositions)).toBeLessThan(1);
   await page.screenshot({ path: testInfo.outputPath('sharing-and-recording.png') });
   await page.locator('.recording-file-settings').screenshot({ path: testInfo.outputPath('recording-file-settings.png') });
-  await page.locator('.settings-block').filter({ has: page.getByRole('heading', { name: '即时回放', exact: true }) })
-    .screenshot({ path: testInfo.outputPath('instant-replay-settings.png') });
   expect(await page.evaluate(() => localStorage.getItem('test.libraryReads'))).toBeNull();
   const managerButton = page.getByRole('button', { name: '打开本地录像管理器', exact: true });
   await managerButton.click();

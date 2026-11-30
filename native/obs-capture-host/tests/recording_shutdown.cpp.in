@@ -52,33 +52,28 @@ struct Completion {
 };
 class RecordingOutput {
 public:
-  obs_output_t *output_ = nullptr, *replay_ = nullptr;
-  bool completed_ = false, replay_completed_ = false;
+  obs_output_t *output_ = nullptr;
+  bool completed_ = false;
   std::mutex mutex_;
   Completion stopped_;
   ~RecordingOutput();
   void stop() { events.emplace_back("stop-recording"); }
-  void stop_replay() { events.emplace_back("stop-replay"); }
   bool shutdown();
   void release();
-  void release_output(obs_output_t *&, bool);
   void release_pipeline() { events.emplace_back("pipeline"); }
   void poll() {
     events.emplace_back("poll");
     if (output_) output_->active = false;
-    if (replay_) replay_->active = false;
     release();
   }
   static void started(void *, void *) {}
   static void stopped(void *, void *) {}
-  static void replay_started(void *, void *) {}
-  static void replay_stopped(void *, void *) {}
-  static void replay_saved(void *, void *) {}
 };
 @RECORDING_DESTRUCTOR@
 @RECORDING_SHUTDOWN@
 
 struct WindowVideoTarget { bool bound = false; };
+struct ScreenAudioStartupTiming { uint64_t plugin_load_ms = 0, capture_ready_ms = 0; };
 @TEXTURE_SLOT_TYPE@
 struct Host {
   WindowVideoTarget window_target;
@@ -135,9 +130,9 @@ void verify_texture_reset() {
   check(closed_handles == g_host.slots.size(), "shared texture handle closed twice");
 }
 
-void verify_cleanup(bool recording_active, bool replay_active, bool confirm, bool keep_host) {
+void verify_cleanup(bool recording_active, bool confirm, bool keep_host) {
   events.clear();
-  obs_output_t output, replay;
+  obs_output_t output;
   unsigned waits = 0;
   std::ostringstream protocol;
   auto *previous = std::cout.rdbuf(protocol.rdbuf());
@@ -145,12 +140,11 @@ void verify_cleanup(bool recording_active, bool replay_active, bool confirm, boo
     {
       RecordingOutput recording;
       recording.output_ = recording_active ? &output : nullptr;
-      recording.replay_ = replay_active ? &replay : nullptr;
       recording.stopped_.confirm = confirm;
       g_host.window_target.bound = window_target.bound = true;
       const auto result = capture_cleanup(recording, keep_host);
       check(result == (!confirm ? 1 : keep_host ? 0 : 3), "unexpected capture result");
-      check(!recording.output_ && !recording.replay_, "recording output retained");
+      check(!recording.output_, "recording output retained");
       check(!g_host.window_target.bound && !window_target.bound, "window target retained");
       check(position("audio-shutdown") < position("render-off"), "audio cleanup order");
       check(position("render-off") < position("release-source"), "source cleanup order");
@@ -159,7 +153,7 @@ void verify_cleanup(bool recording_active, bool replay_active, bool confirm, boo
       if (!confirm) {
         check(position("pipeline") < position("audio-shutdown"), "recording pipeline retained during capture cleanup");
         check(position("drain") < position("recordingStopUnconfirmed"), "failure emitted before cleanup");
-        check(std::count(events.begin(), events.end(), "force") == unsigned(recording_active) + unsigned(replay_active), "force stop missing");
+        check(std::count(events.begin(), events.end(), "force") == unsigned(recording_active), "force stop missing");
         check(std::find(events.begin(), events.end(), "idle") == events.end(), "failed host reused");
         check(protocol.str().find("captureStopped") == std::string::npos, "failure reported as success");
       } else {
@@ -181,12 +175,11 @@ void verify_cleanup(bool recording_active, bool replay_active, bool confirm, boo
 int main() {
   try {
     verify_texture_reset();
-    verify_cleanup(true, false, false, true);
-    verify_cleanup(false, true, false, true);
-    verify_cleanup(true, true, false, false);
-    verify_cleanup(true, true, true, true);
-    verify_cleanup(true, false, true, false);
-    std::cout << "texture reset and recording shutdown: 5 scenarios passed\n";
+    verify_cleanup(true, false, false);
+    verify_cleanup(true, false, true);
+    verify_cleanup(true, true, true);
+    verify_cleanup(true, true, false);
+    std::cout << "texture reset and recording shutdown: 4 scenarios passed\n";
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n'; return 1;
   }

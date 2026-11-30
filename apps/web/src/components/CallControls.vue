@@ -21,7 +21,6 @@ const props = withDefaults(defineProps<{
   quality: ScreenShareQualityId; shareAudio: boolean; audioMode: NativeScreenAudioMode;
   shareAudioRestricted?: boolean;
   recordingActive?: boolean; recordingBusy?: boolean; recordingElapsed?: string;
-  replayActive?: boolean; replaySaving?: boolean; replayError?: boolean;
   customQuality?: CustomScreenShareQuality;
   voiceMode?: VoiceMode; pushToTalkBinding?: string; shortcutsReady?: boolean; shortcutsBusy?: boolean; shortcutsSupported?: boolean;
   processingEnabled?: boolean; processingPartial?: boolean; microphoneError?: string;
@@ -30,7 +29,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   microphone: []; listening: []; share: []; prepareShare: []; changeSource: []; shareAudio: [enabled: boolean];
   quality: [quality: ScreenShareQualityId, customQuality?: CustomScreenShareQuality]; inputGain: [volume: number]; outputVolume: [volume: number];
-  settings: [opener: HTMLElement]; recording: []; recordingSettings: [opener: HTMLElement]; saveReplay: [];
+  settings: [opener: HTMLElement]; recording: []; recordingSettings: [opener: HTMLElement];
   voiceMode: [mode: VoiceMode, opener: HTMLElement]; processing: [enabled: boolean];
   shareGame: []; shareAndRecord: []; voiceVolumeBalance: [enabled: boolean];
   memberVolume: [identity: string, volume: number];
@@ -254,7 +253,7 @@ onScopeDispose(() => {
           <header>屏幕共享</header>
           <button v-if="sharing" type="button" class="call-menu-action is-danger" :disabled="shareBusy" @click="toggleShare">
             <MonitorX :size="15" />关闭共享</button>
-          <button v-if="desktop && sharing" type="button" class="call-menu-action" :disabled="shareBusy || recordingBusy || replaySaving || shareAudioRestricted"
+          <button v-if="desktop && sharing" type="button" class="call-menu-action" :disabled="shareBusy || recordingBusy || shareAudioRestricted"
             @click="closeMenu(true); emit('changeSource')"><MonitorUp :size="15" />更改共享画面…</button>
           <button v-if="desktop && !sharing && gameName" type="button" class="call-menu-action" :disabled="shareBusy || shareLimitReached"
             @click="closeMenu(true); emit('shareGame')"><MonitorUp :size="15" />快速共享 {{ gameName }}</button>
@@ -267,9 +266,6 @@ onScopeDispose(() => {
           <small v-if="desktop && sharing && shareAudioRestricted" class="call-audio-warning">远控画面不包含电脑声音，语音通话不受影响。</small>
           <small v-else-if="desktop && sharing && audioMode === 'systemMix'" class="call-audio-warning">包含所有系统声音，可能产生回声。</small>
           <small v-else-if="desktop && sharing && audioMode === 'unavailable'" class="call-audio-warning">当前系统不支持共享音频。</small>
-          <button v-if="desktop && sharing && replayActive" type="button" class="call-menu-action"
-            :disabled="recordingBusy || replaySaving || replayError || shareAudioRestricted"
-            @click="closeMenu(true); emit('saveReplay')">保存即时回放</button>
           <button v-if="desktop" type="button" class="call-settings-entry" @click="emit('recordingSettings', opener!); closeMenu()"><Settings :size="15" />共享与录制<ChevronRight class="call-menu-chevron" :size="14" /></button>
         </section>
         <Transition :name="submenuPlacement === 'right' ? 'surface-side' : 'surface-panel'">
