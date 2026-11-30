@@ -1,10 +1,10 @@
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, symlinkSync, writeFileSync } = require('node:fs');
 const { join, parse, resolve } = require('node:path');
 const { test } = require('node:test');
-const { applicationEntries, upgradeInstallerUtilities, upgradeInstallerScript, upgradeInstallerPayload } = require('./build-nsis.cjs');
+const { prepareInstallerFiles, upgradeInstallerScript, upgradeInstallerPayload } = require('./build-nsis.cjs');
 
 const root = resolve(__dirname, '../../..');
 mkdirSync(join(root, 'release/diagnostics'), { recursive: true });
@@ -18,8 +18,7 @@ test('真实 NSIS 隔离安装：继承唯一旧安装范围，升级、回退�
   const toolset = join(nsisDirectory, readdirSync(nsisDirectory).find(name => name.startsWith('nsis-3.0.4.1-')));
   const compiler = join(toolset, 'Bin/makensis.exe');
   const empty = join(directory, 'empty'); mkdirSync(empty);
-  writeFileSync(join(directory, 'installer-files.nsh'), applicationEntries(empty));
-  writeFileSync(join(directory, 'installer-util.nsh'), upgradeInstallerUtilities(utilities));
+  prepareInstallerFiles(empty, directory);
   function run(executable, args, options = {}) {
     const result = spawnSync(executable, args, { windowsHide: true, encoding: 'utf8', timeout: 30_000,
       env: { ...process.env, NSISDIR: toolset }, ...options });
@@ -176,6 +175,19 @@ SectionEnd
   }
 
   const protectedDirectoryReached = join(directory, 'protected-directory-reached.txt');
+  const fixtureExe = `LycanSync-${parse(directory).base}.exe`;
+  const restarted = join(directory, 'restarted.txt');
+  function compileFixtureApp(name, section) {
+    const executable = join(directory, `${name}.exe`);
+    const source = join(directory, `${name}.nsi`);
+    writeFileSync(source, ['Unicode true', 'RequestExecutionLevel user', 'SilentInstall silent',
+      `OutFile "${executable}"`, '!include FileFunc.nsh', 'Section', section, 'SectionEnd'].join('\n'));
+    const result = run(compiler, ['/V2', '/INPUTCHARSET', 'UTF8', source]);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    return executable;
+  }
+  const waitingApp = compileFixtureApp('waiting', 'Sleep 90000');
+  const updatedApp = compileFixtureApp('updated', `\${GetParameters} $1\nFileOpen $0 "${restarted}" w\nFileWrite $0 "$1"\nFileClose $0`);
   function compile(mode) {
     const executable = join(directory, `${mode}.exe`);
     const script = `Unicode true
@@ -184,7 +196,7 @@ SilentInstall silent
 OutFile "${executable}"
 !define BUILD_UNINSTALLER
 !define BUILD_RESOURCES_DIR "${directory}"
-!define APP_EXECUTABLE_FILENAME "LycanSync.exe"
+!define APP_EXECUTABLE_FILENAME "${mode === 'running' ? fixtureExe : 'LycanSync.exe'}"
 !define INSTALL_REGISTRY_KEY "Software\\LycanSyncInstallerRegressionNeverRegistered"
 !define UNINSTALL_REGISTRY_KEY "Software\\LycanSyncInstallerRegressionNeverRegistered"
 !include "${join(__dirname, 'installer.nsh')}"
@@ -192,6 +204,13 @@ OutFile "${executable}"
 !include "${join(__dirname, 'installer-upgrade.nsh')}"
 Function EnsureVisualCppRuntime
 FunctionEnd
+${mode === 'running' ? `!undef BUILD_UNINSTALLER
+!addincludedir "${join(templates, 'include')}"
+!include "${join(directory, 'installer-process-check.nsh')}"
+!define isUpdated '1 == 1'
+LangString appRunning 1033 "running"
+LangString appClosing 1033 "closing"
+LangString appCannotBeClosed 1033 "busy"` : ''}
 Section
 ${mode === 'protected' ? `  StrCpy $INSTDIR "$PROGRAMFILES64\\LycanSync"
   Call EnsureUserInstallLocation
@@ -199,6 +218,7 @@ ${mode === 'protected' ? `  StrCpy $INSTDIR "$PROGRAMFILES64\\LycanSync"
   FileClose $0
   Return` : ''}
   SetOutPath $INSTDIR
+${mode === 'running' ? '  !insertmacro CHECK_APP_RUNNING' : ''}
 ${mode === 'uninstall' ? '  !insertmacro customRemoveFiles' : `  !insertmacro uninstallOldVersion SHELL_CONTEXT
   !insertmacro handleUninstallResult SHELL_CONTEXT
   FileOpen $0 "$INSTDIR\\LycanSync.exe" w
@@ -211,7 +231,10 @@ ${mode === 'uninstall' ? '  !insertmacro customRemoveFiles' : `  !insertmacro un
   FileOpen $0 "$INSTDIR\\resources\\new-package.txt" w
   FileWrite $0 "new-package"
   FileClose $0
-${mode === 'abort' ? '  Abort' : mode === 'quit' ? '  SetErrorLevel 2\n  Quit' : '  Call FinishApplicationReplacement'}`}
+${mode === 'running' ? `  File /oname=${fixtureExe} "${updatedApp}"` : ''}
+${mode === 'abort' ? '  Abort' : mode === 'quit' ? '  SetErrorLevel 2\n  Quit' : '  Call FinishApplicationReplacement'}
+${mode === 'running' ? `  ExecWait '"$INSTDIR\\${fixtureExe}" --updated' $0
+  SetErrorLevel $0` : ''}`}
 SectionEnd
 `;
     const source = join(directory, `${mode}.nsi`); writeFileSync(source, script);
@@ -240,6 +263,38 @@ SectionEnd
   function dataHashes(path) {
     return Object.fromEntries(['data/session.bin', 'data/Local State', 'data/updater/pending/installer.exe', 'user-note.txt']
       .map(name => [name, digest(join(path, name))]));
+  }
+  // 使用唯一进程名和独立目录；检测宏即使走系统备用分支也不会匹配真实客户端。
+  const updateInstaller = compile('running');
+  const env = { ...process.env, PSExecutionPolicyPreference: 'RemoteSigned' };
+  for (const key of Object.keys(env)) if (key.toLowerCase() === 'psmodulepath') delete env[key];
+  for (const relative of [fixtureExe, 'resources/old-helper.exe']) {
+    const running = fixture("friend's " + parse(relative).name, updateInstaller);
+    const preserved = dataHashes(running);
+    const sibling = running + '-other';
+    mkdirSync(sibling);
+    const oldPath = join(running, relative);
+    const otherPath = join(sibling, parse(relative).base);
+    cpSync(waitingApp, oldPath);
+    cpSync(waitingApp, otherPath);
+    const options = { windowsHide: true, stdio: 'ignore' };
+    const oldApp = spawn(oldPath, [], options);
+    const otherApp = spawn(otherPath, [], options);
+    try {
+      writeFileSync(restarted, '');
+      // NSIS 要求 /D= 作为命令行尾部的原始文本，即使带空格也不能由 Node 添加引号。
+      const result = run(join(running, 'data/updater/pending/installer.exe'), ['--updated', `/D=${running}`],
+        { env, windowsVerbatimArguments: true });
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      assert.equal(readFileSync(restarted, 'utf8'), '--updated');
+      assert.throws(() => process.kill(oldApp.pid, 0), { code: 'ESRCH' });
+      assert.ok(process.kill(otherApp.pid, 0), '相同前缀目录里的同名程序必须继续运行');
+      assert.ok(!existsSync(join(running, '.lycan-update-backup')));
+      assert.deepEqual(dataHashes(running), preserved);
+    } finally {
+      oldApp.kill();
+      otherApp.kill();
+    }
   }
   function runWhileLocked(path, executable, installation) {
     assert.ok(path.startsWith(directory + '\\'));

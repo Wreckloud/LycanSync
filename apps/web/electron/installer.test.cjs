@@ -36,6 +36,8 @@ test('只替换固定的旧卸载函数，保留标准安装器、签名生成�
   assert.ok(patched.includes('installer-assisted.nsh'));
   assert.ok(patched.includes('WriteUninstaller'));
   assert.ok(patched.includes('installer-section.nsh'));
+  assert.ok(patched.includes('installer-process-check.nsh'));
+  assert.ok(!patched.includes('!include "allowOnlyOneInstallerInstance.nsh"'));
   assert.ok(patched.includes('${if} $installMode == "all"'));
   assert.ok(!patched.includes('${if} $hasPerMachineInstallation == "1"'));
   const replaced = upgradeInstallerUtilities(utilities);

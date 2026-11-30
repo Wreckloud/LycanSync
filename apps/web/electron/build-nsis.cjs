@@ -25,17 +25,40 @@ function applicationEntries(appDirectory) {
 function upgradeInstallerScript(script) {
   const anchor = '  !include "installUtil.nsh"';
   const assisted = '!include "assistedInstaller.nsh"';
+  const processCheck = '!include "allowOnlyOneInstallerInstance.nsh"';
   const installSection = '!include "installSection.nsh"';
   const silentElevation = '${if} $hasPerMachineInstallation == "1" # set in onInit by initMultiUser';
   if (script.split(anchor).length !== 2 || script.split(assisted).length !== 2 || script.split(installSection).length !== 2
-      || script.split(silentElevation).length !== 2) {
+      || script.split(silentElevation).length !== 2 || script.split(processCheck).length !== 2) {
     throw new Error('固定 NSIS 安装模板已变化，拒绝生成未经核验的升级流程。');
   }
   // 两种安装并存时按本次实际范围提权，不能仅凭历史全用户记录切回旧目录。
   return script.replace(anchor, '  !include "${BUILD_RESOURCES_DIR}\\installer-util.nsh"\n  !include "${BUILD_RESOURCES_DIR}\\installer-upgrade.nsh"')
     .replace(assisted, '!include "${BUILD_RESOURCES_DIR}\\installer-assisted.nsh"')
+    .replace(processCheck, '!include "${BUILD_RESOURCES_DIR}\\installer-process-check.nsh"')
     .replace(installSection, '!include "${BUILD_RESOURCES_DIR}\\installer-section.nsh"')
     .replace(silentElevation, '${if} $installMode == "all"');
+}
+
+function upgradeInstallerProcessCheck(script) {
+  const init = '!insertmacro _CHECK_APP_RUNNING';
+  const oldFilter = "$$_.Path -and $$_.Path.StartsWith('$INSTDIR', 'CurrentCultureIgnoreCase')";
+  const oldCount = 'if ((Get-CimInstance';
+  if (script.split(init).length !== 2 || script.split(oldFilter).length !== 3 || script.split(oldCount).length !== 2) {
+    throw new Error('固定 NSIS 进程检测或关闭入口已变化，拒绝生成安装包。');
+  }
+  // 安装器从 data 运行；只有主程序和 resources 内的随包进程需要为替换文件退出。
+  // 目录经进程环境传给 PowerShell，含引号的合法路径也不会成为命令文本。
+  const ownedProcess = "$$_.ProcessId -ne $pid -and $$_.Path -and ("
+    + "$$_.Path -eq ($$env:LYCANSYNC_INSTALL_DIR + '\\${APP_EXECUTABLE_FILENAME}') -or "
+    + "$$_.Path.StartsWith(($$env:LYCANSYNC_INSTALL_DIR + '\\resources\\'), 'OrdinalIgnoreCase'))";
+  return script.replace(init, () => [
+    'System::Call \'kernel32::SetEnvironmentVariableW(w "LYCANSYNC_INSTALL_DIR", w "$INSTDIR") i .r0\'',
+    '${If} $0 == 0', '  Abort', '${EndIf}', init,
+  ].join('\n    '))
+    .replaceAll(oldFilter, () => ownedProcess)
+    // Windows PowerShell 对单个 CIM 对象不会返回集合的 Count。
+    .replace(oldCount, 'if (@(Get-CimInstance');
 }
 
 function upgradeAssistedInstaller(script) {
@@ -90,6 +113,8 @@ function prepareInstallerFiles(appDirectory, resourcesDirectory) {
   writeFileSync(join(resourcesDirectory, 'installer-files.nsh'), applicationEntries(appDirectory));
   writeFileSync(join(resourcesDirectory, 'installer-upgrade.nsh'), readFileSync(join(__dirname, 'installer-upgrade.nsh')));
   const builderRoot = resolve(require.resolve('app-builder-lib/package.json'), '..');
+  writeFileSync(join(resourcesDirectory, 'installer-process-check.nsh'), upgradeInstallerProcessCheck(
+    readFileSync(join(builderRoot, 'templates/nsis/include/allowOnlyOneInstallerInstance.nsh'), 'utf8')));
   writeFileSync(join(resourcesDirectory, 'installer-assisted.nsh'), upgradeAssistedInstaller(
     readFileSync(join(builderRoot, 'templates/nsis/assistedInstaller.nsh'), 'utf8')));
   writeFileSync(join(resourcesDirectory, 'installer-util.nsh'), upgradeInstallerUtilities(
