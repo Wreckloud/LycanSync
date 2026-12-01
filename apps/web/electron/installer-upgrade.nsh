@@ -171,7 +171,7 @@ Function PrepareApplicationReplacement
   ${If} $lycanReplacementFailure != ""
     DetailPrint "程序文件仍被占用：$lycanReplacementFailure"
     Call RestoreApplicationReplacement
-    MessageBox MB_OK|MB_ICONSTOP "程序文件仍被占用或无法移动，升级已停止。请完全退出 lycanclaw 后重试，不要删除 data 文件夹。" /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "程序文件仍被占用或无法移动，升级已停止。请完全退出 LycanSync 后重试，不要删除 data 文件夹。" /SD IDOK
     Abort
   ${EndIf}
   StrCpy $0 "staged"

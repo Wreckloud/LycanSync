@@ -49,7 +49,7 @@ function escape() {
 }
 
 watch([name, () => props.groupName], () => {
-  props.entry.window.document.title = `远程控制 · ${name.value} · lycanclaw`;
+  props.entry.window.document.title = `远程控制 · ${name.value} · LycanSync`;
 }, { immediate: true });
 onMounted(() => { stopState = bridge?.onState((state) => { pinned.value = state.pinned; }); });
 onScopeDispose(() => { disposed = true; stopState?.(); });

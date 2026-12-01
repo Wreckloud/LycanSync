@@ -44,6 +44,6 @@ public class QqSiteController {
                 .header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
                 .header("Referrer-Policy", "no-referrer").header("X-Content-Type-Options", "nosniff")
                 .body("index.html".equals(file) ? site.index()
-                        : new ClassPathResource("site-icon.png".equals(file) ? "account/default.png" : "qq-site/" + file));
+                        : new ClassPathResource("qq-site/" + file));
     }
 }

@@ -214,7 +214,7 @@ onScopeDispose(() => {
         <section v-show="!submenuOpen || submenuPlacement !== 'compact'" class="call-control-menu call-menu-primary" aria-label="收听选项">
           <header>收听</header>
           <div class="call-control-range"><span>输出音量<RangeValue :value="outputVolume" label="重置总输出音量" @reset="emit('outputVolume', $event)">{{ Math.round(outputVolume * 100) }}%</RangeValue></span>
-            <input type="range" min="0" :max="AUDIO_VOLUME_MAX" :step="AUDIO_VOLUME_STEP" :value="outputVolume" aria-label="lycanclaw 总输出音量"
+            <input type="range" min="0" :max="AUDIO_VOLUME_MAX" :step="AUDIO_VOLUME_STEP" :value="outputVolume" aria-label="LycanSync 总输出音量"
               @input="emit('outputVolume', Number(($event.target as HTMLInputElement).value))" /></div>
           <label class="call-share-audio"><span>平衡成员语音音量</span><input type="checkbox" :checked="voiceVolumeBalance"
             @change="emit('voiceVolumeBalance', ($event.target as HTMLInputElement).checked)" /></label>

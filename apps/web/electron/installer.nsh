@@ -242,7 +242,7 @@ FunctionEnd
   ClearErrors
   !insertmacro LycanApplicationEntries LycanDeleteEntry
   ${If} ${Errors}
-    MessageBox MB_OK|MB_ICONSTOP "部分程序文件仍被占用，卸载未完成。请完全退出 lycanclaw 后重试；账号和设置所在的 data 文件夹已保留。" /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "部分程序文件仍被占用，卸载未完成。请完全退出 LycanSync 后重试；账号和设置所在的 data 文件夹已保留。" /SD IDOK
     Abort
   ${EndIf}
   ReadRegStr $0 HKCU "Software\Classes\lycansync\shell\open\command" ""

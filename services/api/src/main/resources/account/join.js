@@ -61,7 +61,7 @@ async function checkLink() {
     document.getElementById('title').textContent = result.serverName;
     document.getElementById('kind').textContent = `· ${kinds[result.kind].label}`;
     document.getElementById('subtitle').textContent = kinds[result.kind].subtitle;
-    document.title = `lycanclaw · ${kinds[result.kind].label}`;
+    document.title = `LycanSync · ${kinds[result.kind].label}`;
     status.textContent = labels[result.status];
     open.disabled = result.status !== 'PENDING';
     retry.hidden = true;

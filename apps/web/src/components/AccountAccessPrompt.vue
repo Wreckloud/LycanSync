@@ -14,7 +14,7 @@ const recoveryConfirmation = ref('');
 const canRetryRedemption = ref(false);
 const heading = ref<HTMLElement | null>(null);
 const title = computed(() => {
-  const server = preview.value?.serverName ?? 'lycanclaw';
+  const server = preview.value?.serverName ?? 'LycanSync';
   if (props.currentUser) return server;
   if (preview.value?.kind === 'ACTIVATE') return `激活 ${server}`;
   if (preview.value?.kind === 'RECOVERY') return `恢复登录 · ${server}`;
@@ -97,7 +97,7 @@ async function switchServer() {
       </template>
       <template v-else-if="preview">
         <p v-if="!canRedeem">链接已使用、过期或撤销，请联系服主获取新链接。</p>
-        <p v-else>{{ preview.kind === 'ACTIVATE' ? '即将确认并成为本服务器的服主，即可邀请并管理成员。' : preview.kind === 'RECOVERY' ? '即将确认并恢复账号资料，旧设备将退出登录。' : '这是你的专属邀请，使用并加入 lycanclaw 吧！' }}</p>
+        <p v-else>{{ preview.kind === 'ACTIVATE' ? '即将确认并成为本服务器的服主，即可邀请并管理成员。' : preview.kind === 'RECOVERY' ? '即将确认并恢复账号资料，旧设备将退出登录。' : '这是你的专属邀请，使用并加入 LycanSync 吧！' }}</p>
         <div v-if="preview.kind === 'ACTIVATE' && canRedeem" class="activation-passwords">
           <PasswordField id="activation-password" v-model="recoveryPassword" label="恢复密码（至少 6 位）" :disabled="busy" new-password required />
           <PasswordField id="activation-password-confirm" v-model="recoveryConfirmation" label="确认恢复密码" :disabled="busy" new-password required />

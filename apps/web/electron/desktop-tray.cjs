@@ -49,7 +49,7 @@ function createDesktopTray({ Tray, Menu, iconPath, settingsPath, getWindow, onQu
       }
       try {
         tray = new Tray(iconPath);
-        tray.setToolTip('lycanclaw');
+        tray.setToolTip('LycanSync');
         tray.setContextMenu(Menu.buildFromTemplate([
           { label: '显示主界面', click: show },
           { label: '退出', click: quit },
@@ -87,7 +87,7 @@ function createDesktopTray({ Tray, Menu, iconPath, settingsPath, getWindow, onQu
       if (!notified) {
         notified = true;
         try {
-          tray.displayBalloon({ title: 'lycanclaw 仍在后台运行',
+          tray.displayBalloon({ title: 'LycanSync 仍在后台运行',
             content: '通话、共享和录制会继续。点击托盘图标显示主界面，右键选择“退出”结束应用。',
             iconType: 'info', noSound: true, respectQuietTime: true });
         } catch { console.error('无法显示托盘提示'); }

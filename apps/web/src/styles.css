@@ -92,6 +92,13 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
   letter-spacing: .02em;
 }
 
+.titlebar .brand::before {
+  content: '';
+  width: 24px;
+  height: 24px;
+  background: url('../electron/app.ico') center / contain no-repeat;
+}
+
 .window-actions {
   grid-column: -2 / -1;
   justify-self: end;

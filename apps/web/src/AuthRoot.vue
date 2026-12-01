@@ -473,7 +473,7 @@ onMounted(async () => {
   <Transition name="entry-shell" @before-enter="($event as HTMLElement).inert = false" @before-leave="($event as HTMLElement).inert = true">
   <div v-if="!user || onboarding || accessOffer" class="app-shell entry-shell">
     <header class="titlebar" :class="{ 'desktop-titlebar': desktop }">
-      <div class="brand">lycanclaw</div>
+      <div class="brand">LycanSync</div>
       <div v-if="desktop" class="window-actions">
         <button aria-label="最小化窗口" @click="desktop.minimize()"><Minus :size="16" /></button>
         <button :aria-label="windowMaximized ? '还原窗口' : '最大化窗口'" @click="desktop.toggleMaximize()"><Square :size="13" /></button>
@@ -492,7 +492,7 @@ onMounted(async () => {
         @recovered="recoveryOpen = false; completeAccess($event, 'RECOVERY')" />
       <section v-else class="auth-card">
         <h1>一起开黑，一起看</h1>
-        <p>登录 lycanclaw，继续和朋友一起玩。</p>
+        <p>登录 LycanSync，继续和朋友一起玩。</p>
         <p v-if="!ready">正在连接服务器…</p>
         <template v-else-if="ready">
           <div v-if="entryUser" class="account-preview" data-identity="account">

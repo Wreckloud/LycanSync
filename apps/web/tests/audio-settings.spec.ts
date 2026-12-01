@@ -94,7 +94,7 @@ createApp({ setup() {
     await sharedVolumeToggle.click();
     await expect.poll(() => page.locator('.audio-settings').evaluate(element => element.getAnimations({ subtree: true }).length)).toBe(0);
     await page.screenshot({ path: testInfo.outputPath('audio-reset-buttons.png'), fullPage: true });
-    for (const [name, sliderName, initialValue] of [['重置麦克风输入音量', '麦克风输入音量', '1.4'], ['重置总输出音量', 'lycanclaw 总输出音量', '0.8'], ['重置共享画面音量', '共享画面音量', '0.6']]) {
+    for (const [name, sliderName, initialValue] of [['重置麦克风输入音量', '麦克风输入音量', '1.4'], ['重置总输出音量', 'LycanSync 总输出音量', '0.8'], ['重置共享画面音量', '共享画面音量', '0.6']]) {
       const slider = page.getByRole('slider', { name: sliderName, exact: true });
       const measure = () => slider.evaluate(element => {
         const bounds = element.getBoundingClientRect();

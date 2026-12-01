@@ -38,7 +38,7 @@ require(${JSON.stringify(resolve('electron/main.cjs'))});
     env: desktopTestEnvironment(directory, origin) });
   try {
     const page = await application.firstWindow();
-    await expect(page.getByRole('heading', { name: '准备进入 lycanclaw' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '准备进入 LycanSync' })).toBeVisible();
     const bounds = () => application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds());
     const initialBounds = await bounds();
     const fitsCard = () => page.evaluate(() => {

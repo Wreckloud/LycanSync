@@ -149,9 +149,9 @@ function updateInputGain(gain: number) {
       </label>
       <p>{{ audioOutput.supported ? '选择播放通话、共享画面的声音、提示音和试听的设备。' : '当前浏览器只能使用系统默认输出。' }}</p>
       <InlineFeedback :message="audioOutput.notice.value" />
-      <div class="settings-range-row"><span><label for="settings-output-volume">lycanclaw 总输出音量</label><RangeValue :value="outputVolume" :active="active" label="重置总输出音量" @reset="preferences.setOutputVolume($event)">{{ Math.round(outputVolume * 100) }}%</RangeValue></span>
+      <div class="settings-range-row"><span><label for="settings-output-volume">LycanSync 总输出音量</label><RangeValue :value="outputVolume" :active="active" label="重置总输出音量" @reset="preferences.setOutputVolume($event)">{{ Math.round(outputVolume * 100) }}%</RangeValue></span>
         <input id="settings-output-volume" type="range" min="0" :max="AUDIO_VOLUME_MAX" :step="AUDIO_VOLUME_STEP" :value="outputVolume"
-          aria-label="lycanclaw 总输出音量" @input="preferences.setOutputVolume(Number(($event.target as HTMLInputElement).value))" /></div>
+          aria-label="LycanSync 总输出音量" @input="preferences.setOutputVolume(Number(($event.target as HTMLInputElement).value))" /></div>
       <p>调整本应用的整体播放音量。</p>
       <div class="settings-toggle"><span><strong>平衡成员语音音量</strong>
         <small>让不同成员的说话音量更接近，也可继续单独调节。</small></span>

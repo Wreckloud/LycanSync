@@ -126,9 +126,9 @@ async function updateAutoStart(event: Event) {
     <section class="settings-block">
       <h2>应用信息</h2>
       <div class="update-summary">
-        <span class="app-icon-placeholder" aria-hidden="true"></span>
+        <img class="app-icon" src="../../../electron/app.ico" width="72" height="72" alt="" />
         <div class="app-details">
-          <strong>lycanclaw · {{ updateState?.version || packageInfo.version }}</strong>
+          <strong>LycanSync · {{ updateState?.version || packageInfo.version }}</strong>
           <small role="status">{{ desktop ? updateDescription : '浏览器版随服务器更新。' }}</small>
           <ProjectAttribution>由 Wreckloud 设计与维护，GPT / OpenAI Codex 协助开发。图标由 <a href="https://space.bilibili.com/303103435" target="_blank" rel="noopener noreferrer">@Airthead</a> 设计。</ProjectAttribution>
         </div>
@@ -165,7 +165,7 @@ async function updateAutoStart(event: Event) {
 
 <style scoped>
 .update-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; }
-.app-icon-placeholder { width: 72px; aspect-ratio: 1; flex: none; border-radius: 8px; background: var(--panel-raised); }
+.app-icon { flex: none; }
 .app-details { flex: 1 1 180px; min-width: 0; display: grid; gap: 4px; }
 .app-details strong { font-size: 14px; font-weight: 500; }
 </style>

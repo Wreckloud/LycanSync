@@ -1134,7 +1134,7 @@ function participantListening(participant: Participant) {
 <template>
   <div class="app-shell">
     <header class="titlebar" :class="{ 'desktop-titlebar': desktop }">
-      <div class="brand">lycanclaw</div>
+      <div class="brand">LycanSync</div>
       <div v-if="desktop" class="window-actions">
         <button aria-label="最小化窗口" @click="desktop.minimize()"><Minus :size="14" /></button>
         <button :aria-label="windowMaximized ? '还原窗口' : '最大化窗口'" @click="desktop.toggleMaximize()">

@@ -127,7 +127,7 @@ const runtimeLayout = (() => {
         ? app.commandLine.getSwitchValue('user-data-dir') : undefined,
     });
   } catch (error) {
-    dialog.showErrorBox('无法准备 lycanclaw 的运行目录。', `${error.message}\n\n请安装到你有写入权限的目录，例如 D:\\Programs\\LycanSync，避免 Program Files 或 Windows 目录。\n原目录的 data 文件夹保存着账号和设置，请保留，不要先卸载或删除。`);
+    dialog.showErrorBox('无法准备 LycanSync 的运行目录。', `${error.message}\n\n请安装到你有写入权限的目录，例如 D:\\Programs\\LycanSync，避免 Program Files 或 Windows 目录。\n原目录的 data 文件夹保存着账号和设置，请保留，不要先卸载或删除。`);
     process.exit(1);
   }
 })();
@@ -866,7 +866,7 @@ if (!app.requestSingleInstanceLock()) {
     mainWindow = new BrowserWindow({
       ...initialWindowBounds(workArea), resizable: true, maximizable: true,
       minWidth: Math.min(920, workArea.width - 32), minHeight: Math.min(640, workArea.height - 32),
-      title: 'lycanclaw', icon: resolve(__dirname, 'app.ico'), frame: false, show: false, backgroundColor: '#10151a',
+      title: 'LycanSync', icon: resolve(__dirname, 'app.ico'), frame: false, show: false, backgroundColor: '#10151a',
       webPreferences: { preload: resolve(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false },
     });
     mainWindow.setMenu(null);
