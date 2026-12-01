@@ -160,7 +160,7 @@ test('长文本输入和清空平滑伸缩，发送后随输入框收起完整�
   }
 });
 
-test('文字等待固定在正文正下方，窄窗连发不遮字或回弹', async ({ page }) => {
+test('同一用户的连续文字紧凑排列，窄窗发送提示不遮字或回弹', async ({ page }, testInfo) => {
   await mockChatShell(page);
   await page.setViewportSize({ width: 680, height: 790 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -187,32 +187,50 @@ test('文字等待固定在正文正下方，窄窗连发不遮字或回弹', as
   const content = page.locator('.chat-message-content');
   const label = page.locator('.chat-send-pending');
   try {
+    await input.fill('没事');
+    await input.press('Enter');
+    await input.fill('我只是在改界面');
+    await input.press('Enter');
     await input.fill('最后一行附上链接\nhttps://example.com');
     await input.press('Enter');
-    const fullLine = await content.evaluate(el => {
+    const fullLine = await content.last().evaluate(el => {
       const context = document.createElement('canvas').getContext('2d')!;
-      context.font = getComputedStyle(el).font;
-      return '字'.repeat(Math.floor(el.clientWidth / context.measureText('字').width));
+      const style = getComputedStyle(el);
+      context.font = style.font;
+      return '字'.repeat(Math.floor((el.clientWidth - parseFloat(style.paddingInlineEnd)) / context.measureText('字').width));
     });
     await input.fill(fullLine);
     await input.press('Enter');
-    await expect(label).toHaveCount(2);
-    const heights = await content.evaluateAll(rows => rows.map(row => row.clientHeight));
-    const first = (await label.first().boundingBox())!;
-    const bodies = await content.evaluateAll(rows => rows.map(row => {
-      const { x, y, height } = row.getBoundingClientRect();
-      return { x, y, height };
+    await expect(label).toHaveCount(4);
+    const readBodies = () => content.evaluateAll(rows => rows.map(row => {
+      const { x, y, width, height } = row.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(row);
+      return { x, y, width, height, textRight: range.getBoundingClientRect().right };
     }));
+    const bodies = await readBodies();
+    const meta = (await page.locator('.chat-message-meta').boundingBox())!;
+    const titleGap = bodies[0].y - meta.y - meta.height;
+    expect(titleGap).toBe(4);
     for (const [index, body] of bodies.entries()) {
       const hint = (await label.nth(index).boundingBox())!;
-      expect(hint.x).toBeCloseTo(body.x, 0);
-      expect(hint.y).toBeCloseTo(body.y + body.height, 0);
+      expect(hint.x).toBeGreaterThan(body.textRight);
+      expect(hint.x + hint.width).toBeCloseTo(body.x + body.width, 0);
+      expect(hint.y + hint.height).toBeCloseTo(body.y + body.height - 4, 0);
+      if (index) expect(body.y - bodies[index - 1].y - bodies[index - 1].height).toBe(titleGap);
     }
-    expect(first.y + first.height).toBeLessThanOrEqual(bodies[1].y);
+    const screenshot = async (name: string) => {
+      const header = (await page.locator('.chat-message-meta').boundingBox())!;
+      const last = (await content.last().boundingBox())!;
+      await page.screenshot({ path: testInfo.outputPath(name), clip: {
+        x: header.x - 50, y: header.y - 8, width: header.width + 56, height: last.y + last.height - header.y + 24,
+      } });
+    };
+    await screenshot('compact-text-sending.png');
     confirm();
     await expect(label).toHaveCount(0);
-    expect(await content.evaluateAll(rows => rows.map(row => row.clientHeight))).toEqual(heights);
-    expect((await content.last().boundingBox())!.y).toBe(bodies[1].y);
+    expect(await readBodies()).toEqual(bodies);
+    await screenshot('text-layout-after.png');
   } finally { confirm(); }
 });
 

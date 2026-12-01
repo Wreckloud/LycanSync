@@ -39,13 +39,14 @@
 .message-list {
   user-select: text;
   --chat-covered-height: max(0px, var(--voice-overlay-height, 0px) - var(--chat-list-offset, 0px));
+  --chat-message-gap: 14px;
   flex: 1;
   font-size: var(--chat-font-size);
   min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--chat-message-gap);
   padding: 24px 2px 18px;
   padding-top: calc(24px + var(--chat-covered-height));
   /* 阅读位置由布局补偿和历史消息锚点维护，避免浏览器再次补偿同一次高度变化。 */
@@ -73,7 +74,8 @@
 
 .chat-message { display: flex; gap: 9px; }
 .chat-message.is-grouped { margin-top: -9px; }
-.chat-message.is-own.is-text + .chat-message.is-grouped { margin-top: -3px; }
+.chat-message.is-own.is-text + .chat-message.is-grouped:not(.is-text) { margin-top: -3px; }
+.chat-message.is-text + .chat-message.is-grouped.is-text { margin-top: calc(0px - var(--chat-message-gap)); }
 .chat-message-avatar { width: 32px; height: 32px; flex: 0 0 32px; border-radius: 50%; object-fit: cover; }
 .chat-message-avatar-placeholder { width: 32px; flex: 0 0 32px; }
 .chat-message-initial { display: grid; place-items: center; background: var(--panel); border: 1px solid var(--border); color: var(--muted); }
@@ -86,8 +88,10 @@
 .chat-message-meta time { color: var(--subtle); font-size: 11px; }
 .chat-message-main { position: relative; display: flow-root; }
 .chat-message-content { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* 给自己的文字留出固定的行尾状态位置，发送确认时正文无需重新换行。 */
+.chat-message.is-own.is-text .chat-message-content { padding-inline-end: 40px; }
 .chat-message-link { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
-.chat-send-pending { position: absolute; top: 100%; inset-inline-start: 0; color: var(--subtle); font-size: 11px; line-height: 12px; user-select: none; pointer-events: none; }
+.chat-send-pending { position: absolute; inset-block-end: 4px; inset-inline-end: 0; color: var(--subtle); font-size: 11px; line-height: 12px; white-space: nowrap; user-select: none; pointer-events: none; }
 .chat-pending-icon { transform-origin: center; animation: app-loading-spin 1s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .chat-pending-icon { animation: none; } }
 .chat-image-frame { position: relative; max-width: 100%; margin-top: 6px; overflow: hidden; border-radius: 8px; background: var(--panel-soft); }
