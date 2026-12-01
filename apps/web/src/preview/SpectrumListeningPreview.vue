@@ -14,7 +14,7 @@ const error = ref('');
 const spectrumCards = [
   { label: '当前正式版', mode: undefined },
   { label: '固定刻度试听版', mode: 'fixed' },
-  { label: '旧版手感 · 静音保留峰值', mode: 'legacy' },
+  { label: '旧版灵敏版 · 静音保留峰值', mode: 'responsive' },
 ] as const;
 let stream: MediaStream | undefined;
 let generation = 0;
