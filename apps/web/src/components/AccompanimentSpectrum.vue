@@ -42,7 +42,6 @@ watchEffect(onCleanup => {
 
   const { context, track } = props;
   const fixedScale = import.meta.env.DEV && props.fixedScalePreview;
-  const intervalMs = fixedScale ? 40 : 80;
   const targets = new Uint8Array(bands.length);
   let attack = 0;
   let sample: (() => void) | undefined;
@@ -94,9 +93,9 @@ watchEffect(onCleanup => {
     bands.forEach((band, i) => {
       const height = fixedScale ? targets[i] : Math.max(Math.round(targets[i] * attack), Math.round(band.height * .64) - 1);
       const previousPeak = band.peak;
-      if (height > 0 && height >= band.peak) { band.peak = height; band.hold = 240 / intervalMs; }
+      if (height > 0 && height >= band.peak) { band.peak = height; band.hold = 3; }
       else if (band.hold > 0) band.hold--;
-      else band.peak = Math.max(height, band.peak - intervalMs / 20);
+      else band.peak = Math.max(height, band.peak - 4);
       if (height !== band.height) bars[i].style.setProperty('--level', height + 'px');
       if (band.peak !== previousPeak) bars[i].style.setProperty('--peak', band.peak + 'px');
       band.height = height;
@@ -104,7 +103,7 @@ watchEffect(onCleanup => {
     });
     // 最后一条峰值落下后，整排底线再停留 320 ms。
     const show = remaining || baselineFramesLeft > 0;
-    baselineFramesLeft = remaining ? 320 / intervalMs : Math.max(0, baselineFramesLeft - 1);
+    baselineFramesLeft = remaining ? 4 : Math.max(0, baselineFramesLeft - 1);
     showBaseline.value = show;
     return show;
   }
@@ -112,7 +111,7 @@ watchEffect(onCleanup => {
   if (draw() || sample) {
     const timer = window.setInterval(() => {
       if (!draw() && !sample) window.clearInterval(timer);
-    }, intervalMs);
+    }, 80);
     onCleanup(() => window.clearInterval(timer));
   }
 }, { flush: 'post' });

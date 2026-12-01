@@ -92,7 +92,7 @@ async function listenToFile(event: Event) {
 <template>
   <section class="listening-preview" aria-label="本地伴奏频谱试听">
     <h2>本地伴奏频谱试听</h2>
-    <p>用同一首歌对照左右两张卡片。留意鼓点停顿和轻重拍时，右侧柱条怎样变化。</p>
+    <p>两张卡片每 80 毫秒刷新一次。用同一首歌对照鼓点、停顿和轻重拍。</p>
     <p>可直接选择本地音频文件，或读取正在播放的标签页并勾选「共享音频」。声音只在本页分析。</p>
     <div class="settings-actions">
       <button type="button" :disabled="choosing" @click="listenToSystem">读取正在播放的声音</button>
