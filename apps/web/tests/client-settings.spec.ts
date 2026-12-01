@@ -61,6 +61,10 @@ createApp({ setup() {
   });
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 2 })).toHaveText(['应用信息', '系统设置', '应用日志', '本地缓存']);
+  await expect(page.locator('.app-details strong')).toHaveText('LycanSync · 0.4.19');
+  await expect.poll(() => page.locator('.app-icon').evaluate((icon: HTMLImageElement) => icon.naturalWidth)).toBeGreaterThan(0);
+  await page.locator('.settings-block').filter({ has: page.getByRole('heading', { name: '应用信息' }) })
+    .screenshot({ path: testInfo.outputPath('app-brand.png') });
   await expect(page.getByRole('checkbox', { name: '开机自动启动', exact: true })).not.toBeChecked();
   await expect(page.getByRole('checkbox', { name: '关闭时收起到托盘', exact: true })).toBeChecked();
   await expect(page.getByRole('checkbox', { name: '自动记录诊断', exact: true })).toBeHidden();
