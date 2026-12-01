@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { RemoteTrackPublication, Room, Track, TrackEvent, VideoQuality } from 'livekit-client';
-import { isScreenShareViewVisible, observeScreenShareView, readScreenShareViewing, syncScreenShareViewing } from './screenShareViewing';
+import { isScreenShareViewVisible, limitScreenShareReceiving, observeScreenShareView, readScreenShareViewing, syncScreenShareViewing } from './screenShareViewing';
 
 function viewing() {
   const callbacks = new Map<Element, IntersectionObserverCallback>();
@@ -26,6 +26,28 @@ function viewing() {
   }
   return { page, observerWindow, publication, updates, element, visible, background, callbacks };
 }
+
+it('弱网只暂停卡片预览，主动打开的观看窗按上限接收且恢复后回到用户选择', () => {
+  const main = viewing();
+  const video = main.element();
+  const pauses: boolean[] = [];
+  const preview = observeScreenShareView(main.publication, video, VideoQuality.LOW, true, paused => pauses.push(paused));
+  limitScreenShareReceiving(main.publication, true, VideoQuality.MEDIUM);
+  expect(main.publication.isEnabled).toBe(false);
+  expect(main.publication.isDesired).toBe(true);
+  expect(isScreenShareViewVisible(main.publication, video)).toBe(false);
+  expect(pauses.at(-1)).toBe(true);
+  const viewer = observeScreenShareView(main.publication, main.element(), VideoQuality.HIGH);
+  expect(main.publication.isEnabled).toBe(true);
+  expect(main.publication.videoQuality).toBe(VideoQuality.MEDIUM);
+  expect(readScreenShareViewing(main.publication)?.requestedQuality).toBe('medium');
+  limitScreenShareReceiving(main.publication, false);
+  expect(main.publication.videoQuality).toBe(VideoQuality.HIGH);
+  expect(pauses.at(-1)).toBe(false);
+  viewer.stop();
+  expect(main.publication.videoQuality).toBe(VideoQuality.LOW);
+  preview.stop();
+});
 
 it('同一批中卡片先离屏又返回时，保留最新的可见需求', () => {
   const main = viewing(), video = main.element();

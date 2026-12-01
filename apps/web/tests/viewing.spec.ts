@@ -118,6 +118,11 @@ export function useRtcRoom() {
       const { createMediaDiagnosticsSampler } = await import('/src/diagnostics/mediaDiagnostics.ts');
       return createMediaDiagnosticsSampler().collect(room.value, participants.value);
     },
+    async limitShare(identity, paused) {
+      const { limitScreenShareReceiving } = await import('/src/rtc/screenShareViewing.ts');
+      const publication = friends.find(member => member.identity === identity).getTrackPublication('screen_share');
+      limitScreenShareReceiving(publication, paused);
+    },
     sharing(ids) {
       for (const member of [local, ...friends]) member.isScreenShareEnabled = ids.includes(member.identity);
       revision.value++;
@@ -426,6 +431,23 @@ test('重连时优先恢复屏内卡片，退出后重新入房不继承恢复�
   await sharing(page, ['A']);
   await page.getByRole('button', { name: '观看成员A的共享画面', exact: true }).scrollIntoViewIfNeeded();
   await expect.poll(visibility).toMatchObject({ A: true });
+});
+
+test('弱网暂停提示只替换次要预览，点击仍能主动观看并可恢复预览', async ({ page }, testInfo) => {
+  await sharing(page, ['A', 'B']);
+  const card = page.getByRole('button', { name: '观看成员B的共享画面', exact: true });
+  const limit = (paused: boolean) => page.evaluate(value =>
+    (window as unknown as { __viewingTest: { limitShare(identity: string, paused: boolean): Promise<void> } })
+      .__viewingTest.limitShare('B', value), paused);
+  await expect(card.locator('video')).toHaveCount(1);
+  await limit(true);
+  await expect(card.getByText('网络波动，已暂停预览')).toBeVisible();
+  await expect(card.locator('video')).toHaveCount(1);
+  await page.screenshot({ path: testInfo.outputPath('paused-preview.png') });
+  await card.click();
+  await expect(page.locator('.viewing-stage').getByTestId('viewer-screen').filter({ visible: true })).toHaveCount(1);
+  await limit(false);
+  await expect(page.getByText('网络波动，已暂停预览')).toHaveCount(0);
 });
 
 test('聚焦边缘按网格顺序循环切换并保留观看布局', async ({ page }, testInfo) => {

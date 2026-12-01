@@ -1,4 +1,4 @@
-import { computed, markRaw, onScopeDispose, ref, shallowRef } from 'vue';
+import { computed, markRaw, onScopeDispose, ref, shallowRef, watch } from 'vue';
 import { useNotice } from '../feedback/useNotice';
 import {
   AudioPresets, ConnectionState, DisconnectReason, LocalAudioTrack, Room, RoomEvent, Track,
@@ -20,6 +20,7 @@ import { REMOTE_CONTROL_TOPIC, type RemoteControlInput } from './remoteControl';
 import { RemoteControlSession, type RemoteControlShare } from './remoteControlSession';
 import { DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY, validateCustomScreenShareQuality, canPublishScreenShareMiddleLayer, screenShareContentHint, screenShareDegradationPreference, screenShareLowerLayers, screenShareQuality, screenShareThumbnailPreset, screenShareVideoPreset, type CustomScreenShareQuality, type ScreenShareQualityId } from './screenShareQuality';
 import { syncScreenShareViewing } from './screenShareViewing';
+import { startScreenShareReceiveProtection } from './screenShareReceiveProtection';
 
 type RoomStatus = 'idle' | 'joining' | 'connected' | 'reconnecting';
 type MediaSource = Track.Source.Microphone | Track.Source.ScreenShare;
@@ -141,6 +142,14 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   const playbackContext = shallowRef<AudioContext | null>(null);
   const status = ref<RoomStatus>('idle');
   const participants = shallowRef<Participant[]>([]);
+  watch(() => {
+    const current = room.value;
+    return status.value === 'connected' && current && participants.value.some(participant =>
+      participant !== current.localParticipant && participant.getTrackPublication(Track.Source.ScreenShare)?.track)
+      ? current : null;
+  }, (current, _, onCleanup) => {
+    if (current) onCleanup(startScreenShareReceiveProtection(current));
+  }, { flush: 'sync' });
   const { notice, noticeEvent } = useNotice();
   const needsAudioPlayback = ref(false);
   const busySources = ref<MediaSource[]>([]);

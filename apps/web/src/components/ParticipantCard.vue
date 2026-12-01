@@ -60,6 +60,7 @@ const videoElement = ref<HTMLVideoElement | null>(null);
 const cardElement = ref<HTMLElement | null>(null);
 const inputArmed = ref(false);
 const videoReady = ref(false);
+const networkPreviewPaused = ref(false);
 const ownerDocument = computed(() => cardElement.value?.ownerDocument);
 const remoteInputAllowed = computed(() => props.variant === 'viewer' && props.remoteControlActive
   && !props.inputBlocked && !props.privateControl && videoReady.value);
@@ -118,7 +119,8 @@ watch([videoElement, () => media.value.track, () => media.value.publication, () 
     : undefined;
   const viewing = !isLocal && publication
     ? observeScreenShareView(publication as RemoteTrackPublication, element,
-      viewingQuality.value, props.viewActive)
+      viewingQuality.value, props.viewActive, props.variant === 'card'
+        ? paused => { networkPreviewPaused.value = paused; } : undefined)
     : undefined;
   const stopQualityWatch = watch(viewingQuality, quality => {
     viewing?.setQuality(quality);
@@ -133,6 +135,7 @@ watch([videoElement, () => media.value.track, () => media.value.publication, () 
     element.removeEventListener('loadeddata', loaded);
     element.removeEventListener('resize', loaded);
     videoReady.value = false;
+    networkPreviewPaused.value = false;
     stopVisibilityWatch();
     preview?.stop();
     stopQualityWatch();
@@ -270,8 +273,9 @@ onBeforeUnmount(() => {
       <template v-else-if="media.sharing">
         <span v-if="previewMounted && pauseRemotePreview" class="video-placeholder">连接恢复中，已暂停预览</span>
         <template v-else-if="previewMounted">
-          <video ref="videoElement" :class="{ 'is-video-ready': videoReady }" autoplay muted playsinline :aria-label="media.name + '的共享画面'" />
-          <span v-if="!videoReady || !media.track || media.muted" class="video-placeholder">等待共享画面…</span>
+          <video ref="videoElement" :class="{ 'is-video-ready': videoReady && !networkPreviewPaused }" autoplay muted playsinline :aria-label="media.name + '的共享画面'" />
+          <span v-if="networkPreviewPaused" class="video-placeholder">网络波动，已暂停预览</span>
+          <span v-else-if="!videoReady || !media.track || media.muted" class="video-placeholder">等待共享画面…</span>
         </template>
       </template>
       <div v-else class="large-avatar" aria-hidden="true">

@@ -274,6 +274,8 @@ export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, alias
         inactiveViews: numeric(stream.viewing.inactiveViews), hiddenWindowViews: numeric(stream.viewing.hiddenWindowViews),
         offscreenViews: numeric(stream.viewing.offscreenViews),
         requestedQuality: ['high', 'medium', 'low'].includes(stream.viewing.requestedQuality ?? '') ? stream.viewing.requestedQuality : null,
+        ...(stream.viewing.networkPausedViews !== undefined ? { networkPausedViews: numeric(stream.viewing.networkPausedViews) } : {}),
+        ...(stream.viewing.networkQualityLimit ? { networkQualityLimit: stream.viewing.networkQualityLimit } : {}),
       },
       nativeInput: stream.nativeInput && {
         receivedFrames: numeric(stream.nativeInput.receivedFrames), submittedFrames: numeric(stream.nativeInput.submittedFrames),
