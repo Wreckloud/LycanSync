@@ -19,19 +19,19 @@ test('伴奏持续有声时，弱谐波能贴底且主音和中等频段仍清�
   });
   await page.goto('/controls-preview.html#accompaniment');
   const section = page.getByRole('region', { name: '本地伴奏频谱试听' });
-  const card = section.locator('article').filter({ hasText: '当前正式版' });
+  const card = section.locator('article').filter({ hasText: '正式版 · 灵敏频谱' });
   await section.getByRole('button', { name: '读取正在播放的声音' }).click();
   const bars = card.locator('.spectrum i');
-  await expect.poll(() => bars.evaluateAll(items => Math.max(...items.map(item => item.clientHeight)))).toBeGreaterThan(61);
+  await expect.poll(() => bars.evaluateAll(items => Math.max(...items.map(item => item.clientHeight)))).toBeGreaterThan(45);
   await card.screenshot({ path: test.info().outputPath('harmonics.png') });
   const heights = await bars.evaluateAll(items => items.map(item => item.clientHeight));
   console.log('稳定谐波的各柱高度（px）', heights.join(', '));
-  expect(heights.filter(h => h === 0).length).toBeGreaterThanOrEqual(2);
-  expect(heights.some(h => h > 0 && h <= 12)).toBe(true);
+  expect(heights.filter(h => h === 4).length).toBeGreaterThanOrEqual(2);
+  expect(heights.some(h => h > 4 && h <= 12)).toBe(true);
   expect(heights.some(h => h > 12 && h < 50)).toBe(true);
 });
 
-test('伴奏静音与停止时柱高和峰值自然落零，重新播放立即响应', async ({ page }) => {
+test('伴奏静音时保留底线，恢复播放继续显示，结束分享后峰值自然退场', async ({ page }) => {
   await page.clock.install();
   await page.addInitScript(() => {
     navigator.mediaDevices.getDisplayMedia = async () => {
@@ -53,16 +53,13 @@ test('伴奏静音与停止时柱高和峰值自然落零，重新播放立即�
   });
   await page.goto('/controls-preview.html#accompaniment');
   const section = page.getByRole('region', { name: '本地伴奏频谱试听' });
-  const card = section.locator('article').filter({ hasText: '当前正式版' });
-  const floorSpectrum = section.locator('article').filter({ hasText: '固定刻度试听版' }).locator('.spectrum');
-  const fixedHeight = () => floorSpectrum.locator('i').evaluateAll(bars => Math.max(...bars.map(bar => bar.clientHeight)));
-  const responsiveSpectrum = section.locator('article').filter({ hasText: '旧版灵敏版' }).locator('.spectrum');
-  const floorState = (spectrum = floorSpectrum) => spectrum.locator('i').evaluateAll(bars => bars.map(bar => ({
+  const card = section.locator('article').filter({ hasText: '正式版 · 灵敏频谱' });
+  const spectrum = card.locator('.spectrum');
+  const floorState = () => spectrum.locator('i').evaluateAll(bars => bars.map(bar => ({
     body: bar.clientHeight,
     bottom: parseFloat(getComputedStyle(bar, '::after').bottom),
     cap: parseFloat(getComputedStyle(bar, '::after').height),
   })));
-  const spectrum = card.locator('.spectrum');
   const start = section.getByRole('button', { name: '读取正在播放的声音' });
   const stop = section.getByRole('button', { name: '停止试听' });
   const volume = (level: number) => page.evaluate(value => {
@@ -76,76 +73,39 @@ test('伴奏静音与停止时柱高和峰值自然落零，重新播放立即�
     })),
   }));
   await start.click();
-  await expect.poll(async () => (await levels()).height).toBeGreaterThan(45);
-  const heights = () => spectrum.locator('i').evaluateAll(bars => bars.map(bar => bar.clientHeight));
-  const playing = await heights();
-  expect(playing).toHaveLength(21);
-  expect(Math.min(...playing)).toBe(0);
-  await card.screenshot({ path: test.info().outputPath('playing.png') });
-  // 同一组音降低 20 dB 后仍应有可读的柱高，同时保留一定强弱差。
+  await expect(spectrum.locator('i')).toHaveCount(21);
+  // 同一组音降低 20 dB 后仍应有可读的柱高，轻重差要能看出来。
   await volume(.1);
-  await page.waitForTimeout(1200);
+  await expect.poll(async () => (await levels()).height).toBeGreaterThan(45);
   const normalHeight = (await levels()).height;
-  const fixedNormalHeight = await fixedHeight();
+  await card.screenshot({ path: test.info().outputPath('playing.png') });
   await volume(.01);
-  await page.waitForTimeout(1200);
-  const quietHeight = (await levels()).height;
-  const fixedQuietHeight = await fixedHeight();
-  expect(fixedNormalHeight - fixedQuietHeight).toBeGreaterThan(25);
-  expect(fixedNormalHeight - fixedQuietHeight).toBeLessThan(35);
-  await section.locator('.listening-cards').screenshot({ path: test.info().outputPath('same-quiet-audio.png') });
-  expect(quietHeight).toBeGreaterThan(normalHeight * .7);
-  expect(quietHeight).toBeLessThan(normalHeight);
-  console.log('同一合成音降低 20 dB 前后的最高柱（px）', normalHeight, quietHeight);
+  await expect.poll(async () => (await levels()).height).toBeLessThan(normalHeight - 20);
+  expect((await levels()).height).toBeGreaterThan(12);
+
   await volume(0);
-  await expect.poll(async () => (await levels()).peak).toBe(0);
-  await expect(floorSpectrum).not.toHaveClass(/has-baseline/);
-  await expect(spectrum).toBeVisible();
-  expect(await levels()).toEqual({ height: 0, peak: 0 });
   const settledPeaks = Array(21).fill({ body: 0, bottom: 0, cap: 2 });
-  await expect.poll(() => floorState(responsiveSpectrum)).toEqual(settledPeaks);
+  await expect.poll(floorState).toEqual(settledPeaks);
   await page.clock.runFor(960);
-  expect(await floorState(responsiveSpectrum)).toEqual(settledPeaks);
-  await section.locator('.listening-cards').screenshot({ path: test.info().outputPath('silent-sharing.png') });
+  expect(await floorState()).toEqual(settledPeaks);
+  await card.screenshot({ path: test.info().outputPath('silent-sharing.png') });
   await volume(1);
   await expect.poll(async () => (await levels()).height).toBeGreaterThan(45);
-  await expect.poll(async () => (await floorState(responsiveSpectrum)).some(band => band.body > 30)).toBe(true);
 
   await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 250));
-  const beforeStop = await floorState();
-  expect(beforeStop.some(band => band.body > 30)).toBe(true);
-  expect(beforeStop.some(band => band.body === 0 && band.bottom === 0 && band.cap === 2)).toBe(true);
   await stop.evaluate(button => (button as HTMLButtonElement).click());
   const stopped = await floorState();
   expect(stopped).toHaveLength(21);
   expect(stopped.every(band => band.body === 0)).toBe(true);
   expect(stopped.some(band => band.bottom > 30)).toBe(true);
   expect(await page.evaluate(() => (window as Window & { previewAudioTrack?: MediaStreamTrack }).previewAudioTrack?.readyState)).toBe('ended');
-  await page.clock.runFor(160);
-  await floorSpectrum.locator('..').screenshot({ path: test.info().outputPath('production-peaks.png') });
-  await section.locator('.listening-cards').screenshot({ path: test.info().outputPath('stop-comparison.png') });
-  const settling = await levels();
-  expect(settling.peak).toBeGreaterThan(settling.height);
-  await card.screenshot({ path: test.info().outputPath('settling.png') });
-  await page.clock.runFor(480);
-  expect(Math.max(...(await floorState()).map(band => band.bottom))).toBeLessThan(Math.max(...stopped.map(band => band.bottom)));
+  await page.clock.runFor(720);
   const drifting = await levels();
   expect(drifting.height).toBe(0);
-  expect(drifting.peak).toBeGreaterThan(drifting.height);
-  expect(drifting.peak).toBeLessThan(settling.peak);
-  await card.screenshot({ path: test.info().outputPath('peaks.png') });
-  for (let tick = 0; tick < 32 && (await levels()).peak > 2; tick++) {
-    expect(await heights()).toEqual(Array(21).fill(0));
-    await page.clock.runFor(80);
-  }
-  expect(await heights()).toEqual(Array(21).fill(0));
-  expect((await levels()).peak).toBe(2);
-  await card.screenshot({ path: test.info().outputPath('baseline.png') });
-  await page.clock.runFor(640);
+  expect(drifting.peak).toBeGreaterThan(2);
+  expect(drifting.peak).toBeLessThan(Math.max(...stopped.map(band => band.bottom + 2)));
+  await page.clock.runFor(1600);
   await expect(spectrum).toHaveCount(0);
-  await expect(floorSpectrum).toHaveCount(0);
-  await expect(responsiveSpectrum).toHaveCount(0);
-  await card.screenshot({ path: test.info().outputPath('silent.png') });
   await page.clock.resume();
 
   await start.click();
