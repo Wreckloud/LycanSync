@@ -56,7 +56,8 @@ test('伴奏静音与停止时柱高和峰值自然落零，重新播放立即�
   const card = section.locator('article').filter({ hasText: '当前正式版' });
   const floorSpectrum = section.locator('article').filter({ hasText: '固定刻度试听版' }).locator('.spectrum');
   const fixedHeight = () => floorSpectrum.locator('i').evaluateAll(bars => Math.max(...bars.map(bar => bar.clientHeight)));
-  const floorState = () => floorSpectrum.locator('i').evaluateAll(bars => bars.map(bar => ({
+  const legacySpectrum = section.locator('article').filter({ hasText: '旧版手感' }).locator('.spectrum');
+  const floorState = (spectrum = floorSpectrum) => spectrum.locator('i').evaluateAll(bars => bars.map(bar => ({
     body: bar.clientHeight,
     bottom: parseFloat(getComputedStyle(bar, '::after').bottom),
     cap: parseFloat(getComputedStyle(bar, '::after').height),
@@ -101,8 +102,14 @@ test('伴奏静音与停止时柱高和峰值自然落零，重新播放立即�
   await expect(floorSpectrum).not.toHaveClass(/has-baseline/);
   await expect(spectrum).toBeVisible();
   expect(await levels()).toEqual({ height: 0, peak: 0 });
+  const settledPeaks = Array(21).fill({ body: 0, bottom: 0, cap: 2 });
+  await expect.poll(() => floorState(legacySpectrum)).toEqual(settledPeaks);
+  await page.clock.runFor(960);
+  expect(await floorState(legacySpectrum)).toEqual(settledPeaks);
+  await section.locator('.listening-cards').screenshot({ path: test.info().outputPath('silent-sharing.png') });
   await volume(1);
   await expect.poll(async () => (await levels()).height).toBeGreaterThan(45);
+  await expect.poll(async () => (await floorState(legacySpectrum)).some(band => band.body > 30)).toBe(true);
 
   await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 250));
   const beforeStop = await floorState();
@@ -137,6 +144,7 @@ test('伴奏静音与停止时柱高和峰值自然落零，重新播放立即�
   await page.clock.runFor(640);
   await expect(spectrum).toHaveCount(0);
   await expect(floorSpectrum).toHaveCount(0);
+  await expect(legacySpectrum).toHaveCount(0);
   await card.screenshot({ path: test.info().outputPath('silent.png') });
   await page.clock.resume();
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, watch, watchEffect } from 'vue';
 
-const props = defineProps<{ track?: MediaStreamTrack; context?: AudioContext | null; fixedScalePreview?: boolean }>();
+const props = defineProps<{ track?: MediaStreamTrack; context?: AudioContext | null; previewMode?: 'fixed' | 'legacy' }>();
 const surface = ref<HTMLElement>();
 const visible = ref(false);
 const showBaseline = ref(false);
@@ -41,16 +41,20 @@ watchEffect(onCleanup => {
   }
 
   const { context, track } = props;
-  const fixedScale = import.meta.env.DEV && props.fixedScalePreview;
+  const previewMode = import.meta.env.DEV ? props.previewMode : undefined;
+  const legacy = previewMode === 'legacy';
+  const fixedScale = previewMode === 'fixed';
   const targets = new Uint8Array(bands.length);
   let attack = 0;
   let sample: (() => void) | undefined;
   if (track && context && context.state !== 'closed') {
     const analyser = context.createAnalyser();
-    analyser.fftSize = 2048;
-    analyser.minDecibels = fixedScale ? -66 : -78;
-    analyser.maxDecibels = fixedScale ? -12 : -2;
-    analyser.smoothingTimeConstant = fixedScale ? 0 : .4;
+    analyser.fftSize = legacy ? 1024 : 2048;
+    if (!legacy) {
+      analyser.minDecibels = fixedScale ? -66 : -78;
+      analyser.maxDecibels = fixedScale ? -12 : -2;
+      analyser.smoothingTimeConstant = fixedScale ? 0 : .4;
+    }
     const input = context.createMediaStreamSource(new MediaStream([track]));
     input.connect(analyser);
     onCleanup(() => { input.disconnect(); analyser.disconnect(); });
@@ -63,10 +67,10 @@ watchEffect(onCleanup => {
       for (let i = 0; i < targets.length; i++) {
         let level = 0;
         for (let bin = edges[i]; bin < Math.max(edges[i] + 1, edges[i + 1]); bin++) level = Math.max(level, bins[bin] ?? 0);
-        targets[i] = fixedScale ? Math.round(level / 255 * 82) : level;
+        targets[i] = previewMode ? Math.round(level / 255 * (legacy ? 50 : 82)) : level;
         strongest = Math.max(strongest, level);
       }
-      if (fixedScale) return;
+      if (previewMode) return;
       // 各频段共用有限的响度补偿，接近底噪时取消补偿，避免静音段被抬高。
       const rangeDb = analyser.maxDecibels - analyser.minDecibels;
       const peakDb = analyser.minDecibels + strongest / 255 * rangeDb;
@@ -85,24 +89,26 @@ watchEffect(onCleanup => {
   // 停止分享就释放音频节点，最后几帧只用已有的柱高和峰值，按静音时的速度落完。
   function draw() {
     sample?.();
-    if (!fixedScale) {
-      const sounding = targets.some(level => level > 0);
+    const sounding = targets.some(level => level > 0);
+    if (!previewMode) {
       attack = sounding ? Math.min(1, attack + .25) : Math.max(0, attack - .25);
     }
     let remaining = false;
     bands.forEach((band, i) => {
-      const height = fixedScale ? targets[i] : Math.max(Math.round(targets[i] * attack), Math.round(band.height * .64) - 1);
+      let height = targets[i];
+      if (legacy && sounding) height += 4;
+      if (!previewMode) height = Math.max(Math.round(height * attack), Math.round(band.height * .64) - 1);
       const previousPeak = band.peak;
       if (height > 0 && height >= band.peak) { band.peak = height; band.hold = 3; }
       else if (band.hold > 0) band.hold--;
-      else band.peak = Math.max(height, band.peak - 4);
+      else band.peak = Math.max(height, band.peak - (legacy ? 5 : 4));
       if (height !== band.height) bars[i].style.setProperty('--level', height + 'px');
       if (band.peak !== previousPeak) bars[i].style.setProperty('--peak', band.peak + 'px');
       band.height = height;
       remaining ||= band.peak > 0;
     });
     // 最后一条峰值落下后，整排底线再停留 320 ms。
-    const show = remaining || baselineFramesLeft > 0;
+    const show = remaining || baselineFramesLeft > 0 || (legacy && !!sample);
     baselineFramesLeft = remaining ? 4 : Math.max(0, baselineFramesLeft - 1);
     showBaseline.value = show;
     return show;

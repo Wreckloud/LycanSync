@@ -11,6 +11,11 @@ const fileUrl = ref('');
 const sourceName = ref('');
 const choosing = ref(false);
 const error = ref('');
+const spectrumCards = [
+  { label: '当前正式版', mode: undefined },
+  { label: '固定刻度试听版', mode: 'fixed' },
+  { label: '旧版手感 · 静音保留峰值', mode: 'legacy' },
+] as const;
 let stream: MediaStream | undefined;
 let generation = 0;
 
@@ -92,7 +97,7 @@ async function listenToFile(event: Event) {
 <template>
   <section class="listening-preview" aria-label="本地伴奏频谱试听">
     <h2>本地伴奏频谱试听</h2>
-    <p>两张卡片每 80 毫秒刷新一次。用同一首歌对照鼓点、停顿和轻重拍。</p>
+    <p>三张卡片每 80 毫秒刷新一次。第三张在静音时保留底部峰值，停止试听后收起。</p>
     <p>可直接选择本地音频文件，或读取正在播放的标签页并勾选「共享音频」。声音只在本页分析。</p>
     <div class="settings-actions">
       <button type="button" :disabled="choosing" @click="listenToSystem">读取正在播放的声音</button>
@@ -104,12 +109,12 @@ async function listenToFile(event: Event) {
     <small v-if="error" class="settings-error" role="alert">{{ error }}</small>
     <audio v-if="fileUrl" :key="fileUrl" ref="player" :src="fileUrl" controls />
     <div class="listening-cards">
-      <article v-for="fixedScale in [false, true]" :key="Number(fixedScale)" class="participant-card">
+      <article v-for="card in spectrumCards" :key="card.label" class="participant-card">
         <div class="participant-media">
           <img class="large-avatar" :src="avatar" alt="" />
-          <AccompanimentSpectrum :track="track" :context="context" :fixed-scale-preview="fixedScale" />
+          <AccompanimentSpectrum :track="track" :context="context" :preview-mode="card.mode" />
         </div>
-        <div class="participant-meta"><strong>{{ fixedScale ? '固定刻度试听版' : '当前正式版' }}</strong></div>
+        <div class="participant-meta"><strong>{{ card.label }}</strong></div>
       </article>
     </div>
   </section>
@@ -120,5 +125,5 @@ async function listenToFile(event: Event) {
 .listening-preview h2, .listening-preview p { margin: 0; }
 .listening-preview p, .listening-preview small { color: var(--muted); }
 .listening-preview audio { width: min(100%, 464px); }
-.listening-cards { display: grid; grid-template-columns: repeat(2, minmax(0, 222px)); gap: 12px; }
+.listening-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); max-width: 690px; gap: 12px; }
 </style>
