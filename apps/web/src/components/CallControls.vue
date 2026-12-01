@@ -328,8 +328,9 @@ onScopeDispose(() => {
 .call-quality-options label > span { display: grid; gap: 1px; }
 .call-quality-options small { color: var(--muted); font-size: 11px; }
 .call-share-audio { padding: 0 8px; }
+.quick-share-action { min-width: 0; }
 .quick-share-action > svg { flex: none; }
-.quick-share-action > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quick-share-action > span { margin-left: 0; overflow: hidden; color: inherit; font-size: inherit; text-overflow: ellipsis; white-space: nowrap; }
 .call-quality-options input, .call-share-audio input { flex-shrink: 0; margin: 0; accent-color: var(--accent); }
 .call-audio-warning { color: var(--muted); font-size: 12px; }
 @media (max-width: 600px) {

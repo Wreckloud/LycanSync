@@ -124,6 +124,7 @@ test('共享菜单复用开始与关闭的位置，闲置时也能预设音频',
   await expect(audio).toBeChecked();
   await audio.click();
   await expect(audio).not.toBeChecked();
+  expect(await menu.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
   await menu.screenshot({ path: testInfo.outputPath('share-menu-idle.png') });
   await menu.getByRole('button', { name: '共享画质' }).click();
   await expect(quality.getByRole('radio').first()).toBeEnabled();
