@@ -5,13 +5,14 @@ const { validNativeAudioSessionId } = require('./native-audio-session.cjs');
 // 共享声音的本机管道独立于页面发布；录制仍需要声音时只暂停交付，宿主继续持有来源。
 function createNativeScreenAudio({ host: obsCaptureHost, applicationHost, getVideo, getRecording, getWindow, isClosing,
   capability: screenShareAudioCapability, writeDiagnostic: writeMediaDiagnostic, platform = process.platform,
-  createPipeServer = createServer }) {
+  createPipeServer = createServer, applicationSourceAvailable }) {
   let nativeScreenAudioSession;
   let lastScreenAudioDroppedChunks = 0;
 
   function finishNativeScreenAudioPipe(audio, { destroy = false } = {}) {
     if (!audio) return;
     audio.stopping = true;
+    clearTimeout(audio.sourceCheckTimer);
     audio.queue.length = 0;
     audio.inFlight = undefined;
     audio.buffer = Buffer.alloc(0);
@@ -87,12 +88,38 @@ function createNativeScreenAudio({ host: obsCaptureHost, applicationHost, getVid
     sendNextNativeScreenAudioChunk(audio);
   }
 
+  function applicationSourceClosed(audio) {
+    if (!audio.applicationTarget || !applicationSourceAvailable) return false;
+    try {
+      const closed = !applicationSourceAvailable(audio.applicationTarget);
+      audio.sourceCheckFailed = false;
+      return closed;
+    } catch (error) {
+      if (!audio.sourceCheckFailed) {
+        audio.sourceCheckFailed = true;
+        void writeMediaDiagnostic({ stage: 'checkApplicationAudioSource', message: String(error.message).slice(0, 500) });
+      }
+      return false;
+    }
+  }
+
+  function watchApplicationSource(audio) {
+    if (!audio.applicationTarget || !applicationSourceAvailable) return;
+    audio.sourceCheckTimer = setTimeout(() => {
+      if (nativeScreenAudioSession !== audio || audio.stopping) return;
+      if (applicationSourceClosed(audio)) notifyNativeScreenAudioError(audio, 'applicationAudioSourceClosed');
+      else watchApplicationSource(audio);
+    }, 1500);
+  }
+
   function notifyNativeScreenAudioError(audio, code) {
     const recording = getRecording();
     const mainWindow = getWindow();
     if (!audio || audio.failureNotified || audio.stopping) return;
     // 共享整体结束时声音随之结束；录制收尾是否成功由录制宿主确认。
     if (getVideo()?.sessionId === audio.sessionId && getVideo().stopping) return;
+    // 窗口关掉后进程可能仍驻留，也可能先触发宿主或管道故障事件。
+    if (code !== 'applicationAudioSourceClosed' && applicationSourceClosed(audio)) code = 'applicationAudioSourceClosed';
     audio.failureNotified = true;
     if (recording.media?.videoSessionId === audio.sessionId && recording.media.options.applicationAudio) {
       void recording.failMedia(recording.media.id, 'recordingApplicationAudioUnavailable').catch(() => {});
@@ -173,6 +200,7 @@ function createNativeScreenAudio({ host: obsCaptureHost, applicationHost, getVid
         }
         audio.sampleRate = format.sampleRate;
         audio.format = format;
+        watchApplicationSource(audio);
         sendNextNativeScreenAudioChunk(audio);
         return format;
       } catch (error) {

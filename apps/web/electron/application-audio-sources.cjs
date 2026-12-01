@@ -18,25 +18,25 @@ const applications = new Map([
   ['firefox.exe', ['firefox', 'Firefox']],
 ]);
 
-const browsers = new Set(['chrome.exe', 'msedge.exe', 'firefox.exe']);
-
 function createApplicationAudioSources(enumerate) {
   let targets = new Map();
+  const openWindows = () => enumerate([...applications.keys()]).filter(target => target.windowTitle);
+  const sameProcess = (left, right) => left.pid === right.pid && left.creation === right.creation
+    && left.executable === right.executable;
+  const isAvailable = target => openWindows().some(current => sameProcess(current, target));
   function list() {
-    const processes = enumerate([...applications.keys()]).filter(target =>
-      target.windowTitle || (applications.has(target.executable) && !browsers.has(target.executable)));
+    const processes = openWindows();
     const counts = new Map();
     for (const target of processes) counts.set(target.executable, (counts.get(target.executable) ?? 0) + 1);
     const next = new Map();
     const sources = [];
     for (const target of processes) {
       const app = applications.get(target.executable);
-      const existing = [...targets].find(([, old]) => old.pid === target.pid && old.creation === target.creation
-        && old.executable === target.executable);
+      const existing = [...targets].find(([, old]) => sameProcess(old, target));
       const id = existing?.[0] ?? randomUUID();
       next.set(id, target);
       let name = app?.[1] ?? target.executable.replace(/\.exe$/i, '');
-      if (!app || counts.get(target.executable) > 1) name += ' · ' + (target.windowTitle || target.pid);
+      if (!app || counts.get(target.executable) > 1) name += ' · ' + target.windowTitle;
       // 发布名称会传给队友，自定义应用的窗口标题仅用于本机选择。
       sources.push({ id, application: app?.[0] ?? 'other', name });
     }
@@ -45,9 +45,9 @@ function createApplicationAudioSources(enumerate) {
   }
   function resolve(id) {
     const target = targets.get(id);
-    if (!target) throw new Error('applicationAudioSourceExpired');
+    if (!target || !isAvailable(target)) throw new Error('applicationAudioSourceExpired');
     return target;
   }
-  return { list, resolve };
+  return { list, resolve, isAvailable };
 }
 module.exports = { createApplicationAudioSources };

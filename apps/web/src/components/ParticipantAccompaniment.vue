@@ -41,64 +41,89 @@ const rows = computed(() => choices.value.map(source => ({
 })).sort((a, b) => common.indexOf(a.application) - common.indexOf(b.application)));
 const anchor = shallowRef<HTMLElement>();
 const error = ref('');
+const sourceError = ref('');
 const loading = ref(false);
+const choosing = ref(false);
+let refreshTimer: ReturnType<typeof setTimeout> | undefined;
 let generation = 0;
 
 function close(restore: boolean) {
   generation++;
+  clearTimeout(refreshTimer);
+  loading.value = false;
+  choosing.value = false;
   if (restore) anchor.value?.focus({ preventScroll: true });
   anchor.value = undefined;
 }
-watch(() => [props.screen, props.visible], () => { if (props.screen || !props.visible) close(false); });
-onScopeDispose(() => { generation++; });
+watch(() => props.visible, visible => { if (!visible) close(false); });
+onScopeDispose(() => close(false));
 
-async function activate(event: MouseEvent) {
-  if (!props.local || props.busy) return;
-  if (sharing.value) {
-    try { await props.stop(); }
-    catch { emit('notice', '停止伴奏时发生错误，请重新连接语音。'); }
-    return;
+async function refreshSources(request: number) {
+  if (!bridge) return;
+  try {
+    if (!choosing.value && !document.hidden) {
+      const sources = await bridge.listApplicationAudioSources();
+      if (generation !== request || choosing.value) return;
+      choices.value = sources;
+      sourceError.value = '';
+    }
+  } catch {
+    if (generation === request && !choosing.value) {
+      choices.value = [];
+      sourceError.value = '无法读取伴奏来源。';
+    }
+  } finally {
+    if (generation === request) {
+      loading.value = false;
+      refreshTimer = setTimeout(() => void refreshSources(request), 750);
+    }
   }
+}
+function activate(event: MouseEvent) {
+  if (!props.local || props.busy || !bridge?.listApplicationAudioSources) return;
   if (anchor.value) { close(true); return; }
-  if (!bridge?.listApplicationAudioSources || props.screen) return;
   anchor.value = event.currentTarget as HTMLElement;
-  const request = ++generation;
   choices.value = [];
   error.value = '';
+  sourceError.value = '';
   loading.value = true;
-  try {
-    const sources = await bridge.listApplicationAudioSources();
-    if (generation === request) choices.value = sources;
-  } catch {
-    if (generation === request) error.value = '无法读取伴奏来源，请检查系统是否支持应用声音采集后重试。';
-  } finally {
-    if (generation === request) loading.value = false;
-  }
+  void refreshSources(++generation);
+}
+async function stopSharing() {
+  close(true);
+  try { await props.stop(); }
+  catch { emit('notice', '停止伴奏时发生错误，请重新连接语音。'); }
 }
 async function choose(id: string) {
   const source = choices.value.find(entry => entry.id === id);
-  if (!source || !anchor.value || props.busy || loading.value) return;
+  if (!source || !anchor.value || props.busy || loading.value || choosing.value) return;
+  if (source.id === props.source?.id) { close(true); return; }
   const request = generation;
-  loading.value = true;
+  choosing.value = true;
+  error.value = '';
   try {
+    if (props.source) await props.stop();
+    if (request !== generation) return;
     const started = await props.start(source);
     if (request !== generation) return;
     if (started) close(true);
     else error.value = '伴奏未能开始，请重新选择来源。';
+  } catch {
+    if (request === generation) error.value = '当前伴奏未能停止，请稍后重试。';
   } finally {
-    if (request === generation) loading.value = false;
+    if (request === generation) choosing.value = false;
   }
 }
 </script>
 
 <template>
   <AccompanimentSpectrum v-if="visible && !screen" :track="sharing ? track : undefined" :context="context" />
-  <AccompanimentBadge v-if="sharing || (local && !screen && bridge?.listApplicationAudioSources)" :local="local"
+  <AccompanimentBadge v-if="sharing || (local && bridge?.listApplicationAudioSources)" :local="local"
     :sharing="sharing" :icon="sharing && icons[sharing]" :busy="local && busy" :open="!!anchor" @activate="activate" />
   <Teleport to="body">
     <Transition name="surface-panel">
-      <AccompanimentSourceMenu v-if="anchor" :anchor="anchor" :sources="rows" :error="error" :busy="loading || busy"
-        @choose="choose" @close="close" />
+      <AccompanimentSourceMenu v-if="anchor" :anchor="anchor" :sources="rows" :error="error || sourceError" :busy="loading || choosing || busy"
+        :sharing="!!sharing" @choose="choose" @close="close" @stop="stopSharing" />
     </Transition>
   </Teleport>
 </template>

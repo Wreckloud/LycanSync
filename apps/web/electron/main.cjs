@@ -359,7 +359,8 @@ const applicationHost = new ObsCaptureHostManager({
 });
 const applicationAudio = createNativeScreenAudio({ applicationHost, getVideo: () => undefined,
   getRecording: () => recording, getWindow: () => mainWindow, isClosing: () => closing,
-  capability: screenShareAudioCapability, writeDiagnostic: writeMediaDiagnostic });
+  capability: screenShareAudioCapability, applicationSourceAvailable: applicationSources.isAvailable,
+  writeDiagnostic: writeMediaDiagnostic });
 const nativeScreenAudio = createNativeScreenAudio({ host: obsCaptureHost, getVideo: () => nativeVideo.current,
   getRecording: () => recording, getWindow: () => mainWindow, isClosing: () => closing,
   capability: screenShareAudioCapability, writeDiagnostic: writeMediaDiagnostic });

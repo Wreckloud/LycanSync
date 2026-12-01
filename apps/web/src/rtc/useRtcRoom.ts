@@ -338,10 +338,10 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     const desktop = window.lycanDesktop;
     if (!desktop?.startApplicationAudio || !currentRoom || currentRoom.state !== ConnectionState.Connected
         || pendingMedia.value.has(Track.Source.ScreenShare) || screenShareResource?.audioChanging
-        || screenAudioPublication(currentRoom.localParticipant)?.track || music || leaveTask) return false;
-    const session = new NativeScreenAudioSession(desktop, { onError: () => {
+        || screenShareSourceBusy.value || screenShareQualityBusy.value || music || leaveTask) return false;
+    const session = new NativeScreenAudioSession(desktop, { onError: code => {
       if (music?.session !== session) return;
-      notice.value = '伴奏来源已中断，请重新选择。';
+      if (code !== 'applicationAudioSourceClosed') notice.value = '伴奏来源已中断，请重新选择。';
       void stopApplicationAudio().catch(reportNativeAudioCleanupFailure);
     } });
     const active: ApplicationAudioPublication = { room: currentRoom, session, start: Promise.resolve(), cancelled: false };
@@ -357,6 +357,11 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         forceStereo: true, audioPreset: AudioPresets.musicHighQualityStereo, dtx: false,
       });
       active.published = track;
+      if (active.cancelled || activeRoom.value !== currentRoom) return;
+      // 新伴奏发布成功才交出画面声音，声音切换不结束画面共享。
+      if (screenAudioPublication(currentRoom.localParticipant)?.track && !await setScreenShareAudioEnabled(false)) {
+        throw new Error('screenShareAudioStopNotConfirmed');
+      }
       if (active.cancelled || activeRoom.value !== currentRoom) return;
       registry?.publishedSids.set(track, publication.trackSid);
       updateTrackSubscriptionPermissions(currentRoom);
@@ -1717,6 +1722,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     const resource = screenShareResource;
     const desktop = window.lycanDesktop;
     if (!desktop || !currentRoom || !resource?.captureSessionId || resource.audioChanging || resource.stopping
+      || (enabled && applicationAudioBusy.value)
       || resource.controlTemporary || (resource.sourceChanging && !preserveIntent)
       || screenShareQualityBusy.value || pendingMedia.value.has(Track.Source.ScreenShare)
       || currentRoom.state !== ConnectionState.Connected

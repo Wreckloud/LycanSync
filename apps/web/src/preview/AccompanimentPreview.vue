@@ -98,10 +98,11 @@ const backdropEvents = useBackdropDismiss(closeDialog);
 
 function startAudio(id: string) {
   const source = available.value.find(entry => entry.id === id);
-  if (!source || screen.value !== 'off') return;
+  if (!source) return;
   if (simulateFailure.value) { error.value = '模拟分享失败，请关闭菜单后重试。'; return; }
   silent.value = false;
   sharingId.value = source.id;
+  if (screen.value === 'with-audio') screen.value = 'silent';
   closeSourceMenu(true);
 }
 function stopAudio() { sharingId.value = ''; }
@@ -136,9 +137,9 @@ function setSourceOpen(source: Source, open: boolean) {
               <i v-for="(height, i) in [19, 29, 39, 34, 44, 54, 49, 39, 29, 34, 49, 44, 34, 39, 44, 34, 24, 29, 34, 24, 14]" :key="i"
                 :style="{ '--band-height': height + 'px', '--phase': i * -0.17 + 's' }" />
             </div>
-            <AccompanimentBadge v-if="accompaniment || (card.local && screen === 'off')" :local="card.local"
+            <AccompanimentBadge v-if="accompaniment || card.local" :local="card.local"
               :sharing="accompaniment?.id" :icon="accompaniment?.icon" :open="card.local && !!menuAnchor"
-              @activate="accompaniment ? stopAudio() : toggleSourceMenu($event)" />
+              @activate="toggleSourceMenu($event)" />
             <span v-if="!card.local && (!listening || !mic)" class="media-badge muted-badge" role="img" :aria-label="!listening ? '已停止收听' : '麦克风已关闭'">
               <HeadphoneOff v-if="!listening" :size="13" /><MicOff v-else :size="13" />
             </span>
@@ -188,8 +189,8 @@ function setSourceOpen(source: Source, open: boolean) {
     </details>
     <Teleport to="body">
       <Transition name="surface-panel">
-        <AccompanimentSourceMenu v-if="menuAnchor" :anchor="menuAnchor" :sources="available" :error="error"
-          @choose="startAudio" @close="closeSourceMenu" />
+        <AccompanimentSourceMenu v-if="menuAnchor" :anchor="menuAnchor" :sources="available" :error="error" :sharing="!!accompaniment"
+          @choose="startAudio" @close="closeSourceMenu" @stop="stopAudio(); closeSourceMenu(true)" />
       </Transition>
     </Teleport>
     <DialogTransition>

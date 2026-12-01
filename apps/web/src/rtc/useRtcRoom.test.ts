@@ -203,7 +203,7 @@ vi.mock('livekit-client', () => {
       identity: 'local',
       trackPublications: this.publications,
       audioTrackPublications: this.publications,
-      getTrackPublication: (trackSource: string) => this.publications.get(trackSource),
+      getTrackPublication: (trackSource: string) => [...this.publications.values()].find(publication => publication.source === trackSource),
       createTracks: () => rtcMocks.createTracks() as Promise<never[]>,
       setAttributes: async (attributes: Record<string, string>) => {
         this.attributes.push(attributes);
@@ -212,7 +212,8 @@ vi.mock('livekit-client', () => {
       publishTrack: async (track: { stop: ReturnType<typeof vi.fn> }, options?: { source: string; name?: string }) => {
         await rtcMocks.published(track, options);
         const publication = { trackSid: `track-${++this.publicationSequence}`, track, trackName: options?.name ?? '', source: options?.source ?? source.Microphone };
-        this.publications.set(publication.source, publication);
+        const key = this.publications.has(publication.source) ? publication.trackSid : publication.source;
+        this.publications.set(key, publication);
         this.emit(events.LocalTrackPublished, publication);
         return publication;
       },
@@ -482,6 +483,37 @@ describe('room media lifecycle', () => {
       expect(await start).toBe(false);
       expect(rtc.applicationAudioSource.value).toBeNull();
       expect(rtcMocks.published.mock.calls.some(([, opts]) => opts?.name === 'application-audio:vlc')).toBe(false);
+      await rtc.leave();
+    } finally { scope.stop(); }
+  });
+
+  it('有声画面切换到伴奏时保留画面，关闭伴奏窗口只撤下声音', async () => {
+    configureNativeScreenDesktop({ screenAudio: true });
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom({ inputGain: 1,
+      processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: false },
+      events: { selectNativeScreenSource: rtcMocks.selectedSources } }))!;
+    try {
+      await rtc.join('music');
+      await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
+      const participant = mockRoom().localParticipant;
+      await vi.waitFor(() => expect(participant.getTrackPublication(Track.Source.ScreenShareAudio)).toBeDefined());
+      const video = participant.getTrackPublication(Track.Source.ScreenShare);
+      const originalAudio = participant.getTrackPublication(Track.Source.ScreenShareAudio);
+      expect(video).toBeDefined();
+      expect(originalAudio).toBeDefined();
+      rtcMocks.nativeAudioStarts.mockRejectedValueOnce(new Error('applicationAudioSourceExpired'));
+      expect(await rtc.startApplicationAudio(musicSource)).toBe(false);
+      expect(participant.getTrackPublication(Track.Source.ScreenShareAudio)).toBe(originalAudio);
+      expect(await rtc.startApplicationAudio(musicSource)).toBe(true);
+      expect(participant.getTrackPublication(Track.Source.ScreenShareAudio)).toMatchObject({ trackName: 'application-audio:vlc' });
+      const notice = rtc.notice.value;
+      await rtcMocks.nativeAudioError('applicationAudioSourceClosed');
+      await vi.waitFor(() => expect(rtc.applicationAudioBusy.value).toBe(false));
+      expect(rtc.notice.value).toBe(notice);
+      expect(rtc.applicationAudioSource.value).toBeNull();
+      expect(participant.getTrackPublication(Track.Source.ScreenShareAudio)).toBeUndefined();
+      expect(participant.getTrackPublication(Track.Source.ScreenShare)).toBe(video);
       await rtc.leave();
     } finally { scope.stop(); }
   });

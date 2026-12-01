@@ -19,8 +19,8 @@ function turnRecord(event: Event) {
   <Transition name="badge-fade">
     <component :is="local ? 'button' : 'span'"
       class="media-badge audio-badge" :class="{ 'own-badge': local, 'is-sharing': sharing, 'is-open': local && open }"
-      :disabled="local && busy || undefined" :type="local ? 'button' : undefined" :aria-expanded="local && !sharing ? !!open : undefined"
-      :aria-label="local && sharing ? '暂停分享' : undefined"
+      :disabled="local && busy || undefined" :type="local ? 'button' : undefined" :aria-expanded="local ? !!open : undefined"
+      :aria-label="local && sharing ? '选择伴奏' : undefined"
       @pointerenter="turnRecord" @focus="turnRecord"
       @keydown.stop @keyup.stop @click.stop="local && emit('activate', $event)">
       <span :key="sharing" class="audio-badge-content">
@@ -29,7 +29,7 @@ function turnRecord(event: Event) {
           <Disc3 v-else :size="16" />
         </span>
         <span class="badge-status">{{ sharing ? '正在分享' : '播放伴奏' }}</span>
-        <span v-if="local && sharing" class="badge-action">暂停分享</span>
+        <span v-if="local && sharing" class="badge-action">选择伴奏</span>
       </span>
     </component>
   </Transition>

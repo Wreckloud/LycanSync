@@ -838,7 +838,8 @@ test('OBS 宿主退出使声音启动失败，退出本身确认了待清理的�
   assert.equal(manager.state, undefined);
 });
 
-function mainScreenAudioFixture({ capability = 'windowsApplicationLoopbackProcessTree', captureStart, captureStop } = {}) {
+function mainScreenAudioFixture({ capability = 'windowsApplicationLoopbackProcessTree', captureStart, captureStop,
+  applicationHost, applicationSourceAvailable } = {}) {
   const calls = [];
   const messages = [];
   const servers = [];
@@ -868,6 +869,7 @@ function mainScreenAudioFixture({ capability = 'windowsApplicationLoopbackProces
     getRecording: () => sandbox.recording, getWindow: () => sandbox.mainWindow,
     isClosing: () => sandbox.closing, capability: sandbox.screenShareAudioCapability,
     writeDiagnostic: sandbox.writeMediaDiagnostic, platform: 'win32', createPipeServer: sandbox.createServer,
+    applicationHost, applicationSourceAvailable,
   });
   const connect = () => {
     const socket = new EventEmitter();
@@ -888,6 +890,36 @@ function mainScreenAudioFixture({ capability = 'windowsApplicationLoopbackProces
     start: (publicationId = sessionId) => capture.start('monitor:7:0', sessionId, publicationId),
     stop: (publicationId = sessionId) => capture.stopPublishing(publicationId) };
 }
+
+test('伴奏窗口关闭时主动停止，宿主先报中断也会按关闭来源收尾', async context => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const closesFirst of ['window', 'pipe']) {
+    let open = true;
+    let stopped = 0;
+    const target = { pid: 37, creation: '440', executable: 'player.exe', windowTitle: '播放器' };
+    const host = {
+      state: { videoSessionId: sessionId },
+      startApplicationAudio: async () => audioFormat,
+      shutdown: async () => { stopped++; },
+    };
+    const f = mainScreenAudioFixture({ applicationHost: host, applicationSourceAvailable: source => source === target && open });
+    await f.capture.start('player', sessionId, sessionId, target);
+    const socket = f.connect();
+    if (closesFirst === 'pipe') {
+      open = false;
+      socket.emit('close');
+    } else {
+      context.mock.timers.tick(1500);
+      assert.deepEqual(f.messages, []);
+      open = false;
+      context.mock.timers.tick(1500);
+    }
+    await flush();
+    assert.deepEqual(f.messages, [['media:native-screen-audio-error', { sessionId, code: 'applicationAudioSourceClosed' }]]);
+    assert.equal(stopped, 1);
+    assert.equal(f.capture.sessionId, undefined);
+  }
+});
 
 test('正式声音入口按能力选择 OBS 模式，先建立管道，成功才返回格式；重复点击共用等待', async () => {
   for (const [capability, mode] of [['windowsApplicationLoopbackProcessTree', 'process'], ['windowsSystemMixLoopback', 'systemMix']]) {

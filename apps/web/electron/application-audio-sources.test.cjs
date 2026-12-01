@@ -25,22 +25,24 @@ test('更多音源允许有窗口的自定义程序，只把通用标识用于�
   assert.deepEqual(choice, { id: choice.id, application: 'other', name: 'my-player · 我的歌单' });
   assert.equal(sources.resolve(choice.id), player);
   snapshot = [];
+  assert.equal(sources.isAvailable(player), false);
+  assert.throws(() => sources.resolve(choice.id), /applicationAudioSourceExpired/);
   assert.deepEqual(sources.list(), []);
   assert.throws(() => sources.resolve(choice.id), /applicationAudioSourceExpired/);
 });
 
-test('浏览器隐藏后台实例，同名窗口在本地可区分', () => {
+test('常用播放器和浏览器均隐藏后台实例，同名窗口在本地可区分', () => {
   const chrome = { executable: 'chrome.exe', pid: 1, creation: '10', windowTitle: '窗口 A' };
   const sources = createApplicationAudioSources(() => [chrome, { ...chrome, pid: 2, windowTitle: '窗口 B' },
     { ...chrome, pid: 3, windowTitle: undefined }, { executable: 'vlc.exe', pid: 4, creation: '40' }]);
-  assert.deepEqual(sources.list().map(source => source.name), ['Google Chrome · 窗口 A', 'Google Chrome · 窗口 B', 'VLC']);
+  assert.deepEqual(sources.list().map(source => source.name), ['Google Chrome · 窗口 A', 'Google Chrome · 窗口 B']);
 });
 
 test('国内播放器按主进程识别，聊天程序、启动器和更新程序不会冒充音源', () => {
   const executables = ['qqmusic.exe', 'cloudmusic.exe', 'kugou.exe', 'kwmusic.exe', 'sodamusic.exe',
     'qq.exe', 'kwservice.exe', 'sodamusiclauncher.exe', 'kugouupdate.exe'];
   const sources = createApplicationAudioSources(known => executables.filter(exe => known.includes(exe))
-    .map((executable, index) => ({ executable, pid: 10 + index, creation: '100' })));
+    .map((executable, index) => ({ executable, pid: 10 + index, creation: '100', windowTitle: executable })));
   assert.deepEqual(sources.list().map(({ application, name }) => [application, name]), [
     ['qqmusic', 'QQ 音乐'], ['netease', '网易云音乐'], ['kugou', '酷狗音乐'], ['kuwo', '酷我音乐'], ['soda', '汽水音乐'],
   ]);

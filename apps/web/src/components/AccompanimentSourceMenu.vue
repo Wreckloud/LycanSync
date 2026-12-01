@@ -4,8 +4,8 @@ import { autoUpdate, computePosition, flip, offset, shift, size } from '@floatin
 import { ChevronLeft, ChevronRight } from '@lucide/vue';
 
 interface Source { id: string; name: string; icon?: string; common?: boolean }
-const props = defineProps<{ anchor: HTMLElement; sources: Source[]; error: string; busy?: boolean }>();
-const emit = defineEmits<{ choose: [id: string]; close: [restoreFocus: boolean] }>();
+const props = defineProps<{ anchor: HTMLElement; sources: Source[]; error: string; busy?: boolean; sharing?: boolean }>();
+const emit = defineEmits<{ choose: [id: string]; close: [restoreFocus: boolean]; stop: [] }>();
 const frequent = computed(() => props.sources.filter(source => source.common));
 const other = computed(() => props.sources.filter(source => !source.common).sort((a, b) => a.name.localeCompare(b.name, 'zh-CN')));
 const root = ref<HTMLElement>();
@@ -88,12 +88,13 @@ onScopeDispose(() => {
           <img v-if="source.icon" :src="source.icon" width="16" height="16" alt="" />
           <span :title="source.name">{{ source.name }}</span>
         </button>
-        <p v-if="!page.rows.length && !busy && !error">{{ page.key === 'main' ? '当前没有打开的常用音源。' : '没有其他可选应用。打开应用窗口后，重新打开伴奏菜单即可选择。' }}</p>
+        <p v-if="!page.rows.length && !busy && !error">{{ page.key === 'main' ? '当前没有打开的常用音源。' : '没有其他可选应用。新窗口打开后会自动显示。' }}</p>
       </div>
       <button v-if="page.key === 'main'" type="button" class="call-menu-action other-trigger" :aria-expanded="expanded" @click="toggleOther">
         更多音源<ChevronRight class="call-menu-chevron" :size="14" />
       </button>
       <p v-if="error && page === pages.at(-1)" role="alert">{{ error }}</p>
+      <button v-if="sharing && page.key === 'main'" type="button" class="call-menu-action" :disabled="busy" @click="emit('stop')">结束伴奏</button>
     </section>
     </TransitionGroup>
   </div>
