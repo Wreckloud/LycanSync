@@ -121,7 +121,8 @@ const { captureRequest, captureSourceType, captureQuality, captureCustomQuality,
   captureFollowGameAvailable, captureSourceNotice, captureAudioCapabilityReady, captureAudioCapabilityFailed,
   captureAudioMode, captureShareAudio, nativeSourceLoading, nativeSourceError, nativeSourceChooserGeneration,
   selectCaptureSource, chooseCaptureSource, refreshVisibleSourceThumbnails, reportRenderedPreviews, updateCaptureShareAudio,
-  saveCapturePreferences, preloadCaptureSources } = captureSelection;
+  saveCapturePreferences, preloadCaptureSources, quickShareWaiting, cancelQuickShare,
+  preferredAudioMode, preferredShareAudio, refreshShareAudioMode, rememberShareAudio } = captureSelection;
 function requestNativeScreenSource(capabilities: Promise<Record<string, { available: boolean; reason: string }>>) {
   return captureSelection.requestNativeScreenSource(capabilities, requestedGame);
 }
@@ -137,7 +138,11 @@ async function changeScreenShareQuality(quality: ScreenShareQualityId,
   return applied;
 }
 async function changeScreenShareAudio(enabled: boolean) {
-  return rtc.setScreenShareAudioEnabled(enabled);
+  const mode = rtc.screenShareActive ? rtc.currentScreenShareAudioMode : preferredAudioMode.value;
+  if (!mode || mode === 'unavailable') return false;
+  if (rtc.screenShareActive && !await rtc.setScreenShareAudioEnabled(enabled)) return false;
+  rememberShareAudio(mode, enabled);
+  return true;
 }
 const rtc = reactive(useRtcRoom({
   inputDeviceId: audioPreferences.inputDeviceId.value,
@@ -224,7 +229,10 @@ onScopeDispose(() => {
   for (const request of detailRequests.values()) request.abort();
   listRequest?.abort(); void rtc.leave();
 });
-watch(() => rtc.status, (status) => { if (status === 'idle') selectCaptureSource(null); });
+watch(() => rtc.status, (status) => {
+  if (status !== 'connected') cancelQuickShare();
+  if (status === 'idle') selectCaptureSource(null);
+});
 const groups = ref<GroupSummary[]>([]);
 const recentGroups = useRecentGroups(groups, accountCache, props.user.id);
 const transfers = createChatTransfers(props.user, recentGroups.mark);
@@ -273,7 +281,8 @@ const gameShareBusy = computed(() => !connected.value || !!captureRequest.value 
   || rtc.busySources.includes(Track.Source.ScreenShare) || rtc.screenShareQualityBusy || rtc.screenShareSourceBusy);
 async function shareCurrentGame() {
   if (!currentGame.value || gameShareBusy.value || rtc.screenShareActive) return;
-  requestedGame = { ...currentGame.value, windowIds: [...(currentGame.value.windowIds ?? [])] };
+  viewerNotice.value = '';
+  requestedGame = { ...currentGame.value };
   try {
     await rtc.toggleMedia(Track.Source.ScreenShare);
   } finally { requestedGame = null; }
@@ -766,6 +775,8 @@ const preparingMicrophone = useLoadingHint(() => connected.value && microphoneBu
   && rtc.microphoneIntent && !rtc.microphoneEnabled);
 watch(() => connected.value ? rtc.room : null, (room, _, onCleanup) => {
   if (!desktop || !room) return;
+  const capabilities = desktop.getNativeMediaCapabilities?.();
+  if (capabilities) void refreshShareAudioMode(capabilities);
   // 避开入房建链与声音初始化；这里只准备图形环境，不创建采集来源。
   const timer = setTimeout(() => {
     void desktop.prepareCapture(true).catch(() => console.warn('capture graphics preparation failed'));
@@ -963,6 +974,7 @@ function rememberLeavingMembers(groupId: string) {
 }
 
 function leaveVoice() {
+  cancelQuickShare();
   selectCaptureSource(null);
   viewingWindows.value?.closeAll();
   const attempt = ++joinAttempt;
@@ -1281,7 +1293,8 @@ function participantListening(participant: Participant) {
                           local :revision="rtc.revision" :active="mainWindowVisible && !settingsPresented"
                           :voice-track="callbarVoiceTrack" :snapshot="diagnosticReport.latest.value" />
                       </span>
-                        <small v-if="!callbarLeaving && connected && rtc.screenShareStarting">正在启动屏幕共享…</small>
+                        <small v-if="!callbarLeaving && quickShareWaiting">正在等待游戏窗口…</small>
+                        <small v-else-if="!callbarLeaving && connected && rtc.screenShareStarting">正在启动屏幕共享…</small>
                         <small v-else-if="!callbarLeaving && preparingMicrophone">正在准备麦克风…</small>
                         <small v-else>{{ callbarGroup?.name }}{{ joinedGroup && selectedGroupId !== joinedGroup.id && selectedGroup ? ' · 正在浏览 ' + selectedGroup.name : '' }}</small>
                       </span>
@@ -1298,18 +1311,20 @@ function participantListening(participant: Participant) {
                       :shortcuts-ready="audioShortcuts.ready" :shortcuts-busy="audioShortcuts.busy" :shortcuts-supported="audioShortcuts.supported"
                       :processing-enabled="microphoneProcessingEnabled" :processing-partial="microphoneProcessingPartial" :microphone-error="audioShortcuts.error"
                       @voice-mode="updateVoiceMode" @processing="updateMicrophoneProcessing"
-                      :sharing="rtc.screenShareActive" :share-limit-reached="screenShareLimitReached" :choosing-source="Boolean(captureRequest)"
+                      :sharing="rtc.screenShareActive" :share-limit-reached="screenShareLimitReached" :choosing-source="Boolean(captureRequest) || quickShareWaiting"
+                      :waiting-for-game="quickShareWaiting"
                       :share-busy="rtc.busySources.includes(Track.Source.ScreenShare) || rtc.screenShareQualityBusy || rtc.screenShareSourceBusy"
                       :quality="rtc.screenShareActive ? rtc.currentScreenShareQuality : captureQuality"
                       :custom-quality="rtc.screenShareActive ? rtc.currentCustomScreenShareQuality : captureCustomQuality"
-                      :share-audio="sharingAudio" :audio-mode="rtc.currentScreenShareAudioMode"
+                      :share-audio="rtc.screenShareActive ? sharingAudio : preferredShareAudio"
+                      :audio-mode="rtc.screenShareActive ? rtc.currentScreenShareAudioMode : preferredAudioMode"
                       :share-audio-restricted="rtc.screenShareAudioRestricted"
                       :recording-active="recording.active.value" :recording-busy="recording.busy.value" :recording-elapsed="recording.elapsed.value"
                       @recording="recording.active.value ? recording.stop() : recording.start()"
                       @recording-settings="openSettings('recording', $event)"
                       @microphone="toggleMicrophone" @listening="toggleListening"
                       @prepare-share="preloadCaptureSources"
-                      @share="captureRequest ? selectCaptureSource(null) : rtc.toggleMedia(Track.Source.ScreenShare)"
+                      @share="quickShareWaiting ? cancelQuickShare() : captureRequest ? selectCaptureSource(null) : rtc.toggleMedia(Track.Source.ScreenShare)"
                       @change-source="recording.withSourceChange(before => rtc.changeScreenShareSource(before))"
                       @quality="changeScreenShareQuality" @share-audio="changeScreenShareAudio"
                       @input-gain="updateInputGain" @output-volume="updateOutputVolume" @settings="openSettings('audio', $event)" />

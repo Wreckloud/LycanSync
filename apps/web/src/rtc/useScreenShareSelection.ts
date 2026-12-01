@@ -1,4 +1,4 @@
-import { computed, nextTick, onScopeDispose, ref, watch, type Ref } from 'vue';
+import { computed, nextTick, onScopeDispose, reactive, ref, watch, type Ref } from 'vue';
 import { createNativeVideoSourceSelection, type NativeScreenSourceSelection } from '../components/nativeVideoSourceSelection';
 import { DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY, readScreenShareQuality, saveScreenShareQuality,
   type CustomScreenShareQuality, type ScreenShareQualityId } from './screenShareQuality';
@@ -8,6 +8,7 @@ import { readScreenSharePreferences, type ScreenSharePreferences } from '../sett
 
 type SelectionDesktop = Pick<NonNullable<Window['lycanDesktop']>, 'listNativeVideoSources' | 'getNativeVideoSourceThumbnails'
   | 'prepareNativeVideoSource' | 'reportCapturePickerTiming' | 'getCurrentActivity'>;
+type NativeCapabilities = Promise<Record<string, { available: boolean; reason: string }>>;
 
 interface ScreenShareSelectionOptions {
   desktop?: SelectionDesktop;
@@ -53,7 +54,38 @@ export function useScreenShareSelection(options: ScreenShareSelectionOptions) {
   const captureAudioCapabilityFailed = ref(false);
   const captureAudioMode = ref<NativeScreenAudioMode>('unavailable');
   const captureShareAudio = ref(false);
+  const preferredAudioMode = ref<NativeScreenAudioMode>();
+  const shareAudioPreferences = reactive({ process: false, systemMix: false });
+  try {
+    for (const mode of ['process', 'systemMix'] as const) {
+      shareAudioPreferences[mode] = localStorage.getItem(`lycansync.screen-share-audio.${mode}`) === 'true';
+    }
+  } catch {
+    notice.value ||= '无法读取上次的共享音频设置。';
+  }
+  const preferredShareAudio = computed(() => Boolean(preferredAudioMode.value && audioPreference(preferredAudioMode.value)));
   const NATIVE_SOURCE_REFRESH_INTERVAL_MS = 750;
+  const QUICK_SHARE_TIMEOUT_MS = 15_000;
+  const quickShareWaiting = ref(false);
+  let cancelPendingQuickShare: (() => void) | undefined;
+
+  function audioPreference(mode: NativeScreenAudioMode) {
+    return mode !== 'unavailable' && shareAudioPreferences[mode];
+  }
+  function rememberShareAudio(mode: NativeScreenAudioMode | undefined, enabled: boolean) {
+    if (!mode || mode === 'unavailable') return;
+    shareAudioPreferences[mode] = enabled;
+    try { localStorage.setItem(`lycansync.screen-share-audio.${mode}`, String(enabled)); }
+    catch { notice.value = '共享音频设置未能保存，下次启动可能恢复原设置。'; }
+  }
+  async function refreshShareAudioMode(capabilities: NativeCapabilities) {
+    const audio = await resolveNativeScreenAudioCapability(capabilities);
+    if (!disposed) preferredAudioMode.value = audio.mode;
+    return audio;
+  }
+  function cancelQuickShare() {
+    cancelPendingQuickShare?.();
+  }
   let nativeSourceChooser: ReturnType<typeof createNativeVideoSourceSelection> | undefined;
   const nativeSourceChooserGeneration = ref(0);
   let nativeSourceChooserOpenedAt = 0;
@@ -266,7 +298,10 @@ export function useScreenShareSelection(options: ScreenShareSelectionOptions) {
     captureAudioCapabilityFailed.value = false;
     // 取消及清理不依赖偏好存储；写入失败也必须结束本次选择等待。
     chooser?.finish(selection);
-    if (selection) saveCapturePreferences(captureQuality.value, lastCaptureSourceType);
+    if (selection) {
+      saveCapturePreferences(captureQuality.value, lastCaptureSourceType);
+      rememberShareAudio(captureAudioMode.value, selection.shareAudio);
+    }
   }
   function saveCapturePreferences(quality: ScreenShareQualityId, sourceType?: 'window' | 'screen') {
     try {
@@ -280,10 +315,11 @@ export function useScreenShareSelection(options: ScreenShareSelectionOptions) {
     captureShareAudio.value = enabled;
   }
   function requestNativeScreenSource(
-    capabilities: Promise<Record<string, { available: boolean; reason: string }>>,
+    capabilities: NativeCapabilities,
     requestedGame?: DetectedActivity | null,
   ): Promise<NativeScreenSourceSelection | null> {
     if (requestedGame) return resolveGameScreenSource(requestedGame, capabilities);
+    cancelQuickShare();
     selectCaptureSource(null);
     const chooser = createNativeVideoSourceSelection([]);
     const generation = ++nativeSourceChooserGeneration.value;
@@ -308,11 +344,12 @@ export function useScreenShareSelection(options: ScreenShareSelectionOptions) {
       quality: captureQuality.value,
       customQuality: { ...captureCustomQuality.value },
     };
-    void resolveNativeScreenAudioCapability(capabilities).then((state) => {
+    void refreshShareAudioMode(capabilities).then((state) => {
       if (generation !== nativeSourceChooserGeneration.value || nativeSourceChooser !== chooser) return;
       captureAudioMode.value = state.mode;
       captureAudioCapabilityFailed.value = state.failed;
       captureAudioCapabilityReady.value = true;
+      captureShareAudio.value = audioPreference(state.mode);
     });
     void scheduleNativeSourceRefresh(generation, chooser);
     return chooser.result;
@@ -326,7 +363,6 @@ export function useScreenShareSelection(options: ScreenShareSelectionOptions) {
     void nextTick().then(refreshVisibleSourceThumbnails);
   });
   watch(selectedCaptureSourceId, (sourceId, _, onCleanup) => {
-    captureShareAudio.value = false;
     captureFollowGameAvailable.value = false;
     if (!desktop) return;
     let current = true;
@@ -337,31 +373,58 @@ export function useScreenShareSelection(options: ScreenShareSelectionOptions) {
     }).catch((error) => console.error('共享来源准备未完成', error));
   }, { flush: 'sync' });
 
-  async function resolveGameScreenSource(game: DetectedActivity,
-    capabilities: Promise<Record<string, { available: boolean; reason: string }>>): Promise<NativeScreenSourceSelection | null> {
+  function resolveGameScreenSource(game: DetectedActivity, capabilities: NativeCapabilities): Promise<NativeScreenSourceSelection | null> {
     const room = options.room();
-    try {
-      const [snapshot, activity, audio] = await Promise.all([
-        desktop!.listNativeVideoSources(), desktop!.getCurrentActivity(), resolveNativeScreenAudioCapability(capabilities),
-      ]);
-      if (disposed || !options.room() || options.room() !== room) return null;
-      const candidates = snapshot.sources.filter(source => source.kind === 'window' && source.windowId
-        && game.windowIds?.includes(source.windowId) && activity?.type === 'GAME'
-        && activity.startedAt === game.startedAt && activity.windowIds?.includes(source.windowId));
-      if (candidates.length !== 1) {
-        notice.value = candidates.length ? '找到了多个游戏窗口，请使用共享按钮选择画面。'
-          : '未找到可共享的游戏窗口，请恢复游戏窗口或使用共享按钮选择画面。';
-        return null;
+    if (!desktop || !room || disposed) return Promise.resolve(null);
+    cancelQuickShare();
+    quickShareWaiting.value = true;
+    const audioCapability = refreshShareAudioMode(capabilities);
+    const selectionDesktop = desktop;
+    return new Promise(resolve => {
+      let retry: ReturnType<typeof setTimeout> | undefined;
+      const deadline = setTimeout(() => finish(null, '等待游戏窗口超时。请恢复游戏窗口后重试，或手动选择共享画面。'),
+        QUICK_SHARE_TIMEOUT_MS);
+      function cancel() { finish(null); }
+      function finish(selection: NativeScreenSourceSelection | null, message?: string) {
+        if (cancelPendingQuickShare !== cancel) return;
+        clearTimeout(deadline);
+        clearTimeout(retry);
+        cancelPendingQuickShare = undefined;
+        quickShareWaiting.value = false;
+        const currentRoom = !disposed && options.room() === room;
+        if (currentRoom && message) notice.value = message;
+        resolve(currentRoom ? selection : null);
       }
-      if (audio.failed) { notice.value = '无法确认共享声音设置，请重试。'; return null; }
-      const source = candidates[0]!;
-      return { sourceId: source.sourceId, discoveryId: snapshot.discoveryId, quality: captureQuality.value,
-        customQuality: { ...captureCustomQuality.value }, captureSettings: { ...readScreenSharePreferences(), windowMethod: 'auto' as const },
-        shareAudio: false };
-    } catch {
-      if (!disposed && Boolean(options.room()) && options.room() === room) notice.value = '无法准备游戏共享，请使用共享按钮重新选择。';
-      return null;
-    }
+      async function findGameWindow() {
+        if (options.room() !== room) { cancel(); return; }
+        try {
+          const [snapshot, activity, audio] = await Promise.all([
+            selectionDesktop.listNativeVideoSources(), selectionDesktop.getCurrentActivity(), audioCapability,
+          ]);
+          if (cancelPendingQuickShare !== cancel) return;
+          if (options.room() !== room) { cancel(); return; }
+          if (audio.failed) { finish(null, '无法确认共享声音设置，请重试。'); return; }
+          // 游戏窗口可能在启动或切全屏时重建，只匹配本次点击的游戏及其最新窗口。
+          const sameGame = activity?.type === 'GAME' && activity.startedAt === game.startedAt
+            && (game.selectedExecutable ? activity.selectedExecutable === game.selectedExecutable : activity.name === game.name);
+          const candidates = sameGame ? snapshot.sources.filter(source => source.kind === 'window' && !source.minimized
+            && source.windowId && activity.windowIds?.includes(source.windowId)) : [];
+          if (candidates.length > 1) { finish(null, '找到了多个游戏窗口，请使用共享按钮选择画面。'); return; }
+          const source = candidates[0];
+          if (source) {
+            finish({ sourceId: source.sourceId, discoveryId: snapshot.discoveryId, quality: captureQuality.value,
+              customQuality: { ...captureCustomQuality.value }, captureSettings: { ...readScreenSharePreferences(), windowMethod: 'auto' },
+              shareAudio: audioPreference(audio.mode) });
+            return;
+          }
+          retry = setTimeout(() => void findGameWindow(), NATIVE_SOURCE_REFRESH_INTERVAL_MS);
+        } catch {
+          finish(null, '无法准备游戏共享，请使用共享按钮重新选择。');
+        }
+      }
+      cancelPendingQuickShare = cancel;
+      void findGameWindow();
+    });
   }
 
   let captureIntentPending: Promise<void> | undefined;
@@ -386,10 +449,11 @@ export function useScreenShareSelection(options: ScreenShareSelectionOptions) {
     finally { captureIntentPending = undefined; }
   }
 
-  onScopeDispose(() => { disposed = true; selectCaptureSource(null); });
+  onScopeDispose(() => { disposed = true; cancelQuickShare(); selectCaptureSource(null); });
   return { captureRequest, captureSourceType, captureQuality, captureCustomQuality, selectedCaptureSourceId,
     captureFollowGameAvailable, captureSourceNotice, captureAudioCapabilityReady, captureAudioCapabilityFailed,
     captureAudioMode, captureShareAudio, nativeSourceLoading, nativeSourceError, nativeSourceChooserGeneration,
     requestNativeScreenSource, selectCaptureSource, chooseCaptureSource, refreshVisibleSourceThumbnails, reportRenderedPreviews,
-    updateCaptureShareAudio, saveCapturePreferences, preloadCaptureSources };
+    updateCaptureShareAudio, saveCapturePreferences, preloadCaptureSources, quickShareWaiting, cancelQuickShare,
+    preferredAudioMode, preferredShareAudio, refreshShareAudioMode, rememberShareAudio };
 }

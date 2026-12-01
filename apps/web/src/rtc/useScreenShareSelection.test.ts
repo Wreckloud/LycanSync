@@ -58,7 +58,7 @@ function setup(mode: NativeScreenAudioMode = 'process', configure?: (stored: Map
   const state = { ...app, viewerNotice };
   const capability = mode === 'process' ? { available: true, reason: 'windowsApplicationLoopbackProcessTree' }
     : mode === 'systemMix' ? { available: true, reason: 'windowsSystemMixLoopback' } : { available: false, reason: 'unsupported' };
-  const open = () => app.requestNativeScreenSource(Promise.resolve({ screenShareAudioCapture: capability }));
+  const open = (game?: DetectedActivity) => app.requestNativeScreenSource(Promise.resolve({ screenShareAudioCapture: capability }), game);
   return { app, state, stored, getItem, setItem, open, desktop, scope, container, room, sharing, activity };
 }
 
@@ -233,6 +233,62 @@ it('预加载只取同类前六项并优先游戏窗口，切房后的结果不�
   expect(second.desktop.getNativeVideoSourceThumbnails).not.toHaveBeenCalled();
 });
 
+describe('快速共享游戏窗口', () => {
+  const game: DetectedActivity = { type: 'GAME', name: '游戏', startedAt: 'now', selectedExecutable: 'game.exe' };
+
+  it('等待同一游戏的新可用窗口，按本机偏好同时共享应用声音', async () => {
+    vi.useFakeTimers();
+    try {
+      const f = setup('process', stored => stored.set('lycansync.screen-share-audio.process', 'true'));
+      f.activity.value = game;
+      const pending = f.open(game);
+      await flush();
+      expect(f.app.quickShareWaiting.value).toBe(true);
+      expect(f.state.viewerNotice.value).toBe('');
+      f.activity.value = { ...game, windowIds: ['8'] };
+      const gameWindow = { ...source('window:game'), windowId: '8' };
+      f.desktop.listNativeVideoSources.mockResolvedValue({ revision: 2, discoveryId: 'helper',
+        sources: [{ ...gameWindow, minimized: true }] });
+      await vi.advanceTimersByTimeAsync(750);
+      expect(f.app.quickShareWaiting.value).toBe(true);
+      f.desktop.listNativeVideoSources.mockResolvedValue({ revision: 3, discoveryId: 'helper', sources: [gameWindow] });
+      await vi.advanceTimersByTimeAsync(750);
+      expect(await pending).toMatchObject({ sourceId: gameWindow.sourceId, discoveryId: 'helper', shareAudio: true });
+      expect(f.app.quickShareWaiting.value).toBe(false);
+      expect(f.setItem).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['cancel', 'timeout', 'roomChanged'] as const)('%s 后停止等待，迟到枚举不能开始共享', async action => {
+    vi.useFakeTimers();
+    try {
+      const f = setup('systemMix');
+      f.activity.value = { ...game, windowIds: ['8'] };
+      let reply!: (snapshot: Awaited<ReturnType<typeof f.desktop.listNativeVideoSources>>) => void;
+      f.desktop.listNativeVideoSources.mockReturnValueOnce(new Promise(resolve => { reply = resolve; }));
+      const pending = f.open(game);
+      if (action === 'cancel') f.app.cancelQuickShare();
+      if (action === 'timeout') await vi.advanceTimersByTimeAsync(15_000);
+      if (action === 'roomChanged') f.room.value = {};
+      reply({ revision: 2, discoveryId: 'helper', sources: [{ ...source('window:game'), windowId: '8' }] });
+      expect(await pending).toBeNull();
+      expect(f.app.quickShareWaiting.value).toBe(false);
+      expect(f.state.viewerNotice.value).toBe(action === 'timeout'
+        ? '等待游戏窗口超时。请恢复游戏窗口后重试，或手动选择共享画面。' : '');
+      await vi.advanceTimersByTimeAsync(750);
+      expect(f.desktop.listNativeVideoSources).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('只从当前游戏匹配来源，系统声音独立授权', async () => {
+    const f = setup('systemMix', stored => stored.set('lycansync.screen-share-audio.process', 'true'));
+    f.activity.value = { ...game, windowIds: ['8'] };
+    f.desktop.listNativeVideoSources.mockResolvedValue({ revision: 2, discoveryId: 'helper',
+      sources: [{ ...source('window:game'), windowId: '8' }, { ...source('window:unrelated'), windowId: '9' }] });
+    expect(await f.open(game)).toMatchObject({ sourceId: 'window:game', shareAudio: false });
+  });
+});
+
 
 it('高级采集设置只用于本次确认，不保存长期边框授权', async () => {
   const f = setup();
@@ -318,7 +374,7 @@ describe('选择草稿与偏好提交边界', () => {
   });
 
   it.each([['process', true], ['process', false], ['systemMix', true], ['systemMix', false]] as const)(
-    '%s 声音 %s 有效确认先结束选择，声音只在本次生效，保存画质与来源偏好',
+    '%s 声音 %s 有效确认先结束选择，并独立保存本模式的音频偏好',
     async (mode, enabled) => {
       const { app, state, stored, setItem, open } = setup(mode);
       const waiting = open();
@@ -329,13 +385,33 @@ describe('选择草稿与偏好提交边界', () => {
       app.selectCaptureSource('window:test');
       expect(await waiting).toEqual({ sourceId: 'window:test', discoveryId: 'helper', shareAudio: enabled, quality: 'custom',
         customQuality: { resolution: 1440, fps: 120 } });
-      expect(stored.has(`lycansync.screen-share-audio.${mode}`)).toBe(false);
+      expect(stored.get(`lycansync.screen-share-audio.${mode}`)).toBe(String(enabled));
       expect(stored.has(`lycansync.screen-share-audio.${mode === 'process' ? 'systemMix' : 'process'}`)).toBe(false);
       expect(JSON.parse(stored.get('lycansync.screen-share-quality')!)).toEqual({ quality: 'custom',
         customQuality: { resolution: 1440, fps: 120 } });
       expect(stored.get('lycansync.capture-source-type')).toBe('window');
+      const next = open();
+      await vi.waitFor(() => expect(state.captureAudioCapabilityReady.value).toBe(true));
+      expect(state.captureShareAudio.value).toBe(enabled);
+      app.selectCaptureSource(null);
+      await next;
     },
   );
+
+  it('菜单记住的应用声音预选在选择器中，切换来源不清空草稿', async () => {
+    const f = setup();
+    f.desktop.listNativeVideoSources.mockResolvedValue({ revision: 1, discoveryId: 'helper',
+      sources: [source('window:test'), source('window:second')] });
+    f.app.rememberShareAudio('process', true);
+    const waiting = f.open();
+    await flush();
+    expect(f.state.preferredShareAudio.value).toBe(true);
+    expect(f.state.captureShareAudio.value).toBe(true);
+    f.app.chooseCaptureSource('window:second');
+    expect(f.state.captureShareAudio.value).toBe(true);
+    f.app.selectCaptureSource('window:second');
+    expect(await waiting).toMatchObject({ sourceId: 'window:second', shareAudio: true });
+  });
 
   it.each(['empty', 'missing', 'sourceError', 'notReady'] as const)('%s 确认不结束等待、不写入', async (invalid) => {
     const { app, state, setItem, open } = setup();

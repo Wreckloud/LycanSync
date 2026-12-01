@@ -11,7 +11,7 @@ import { createApp, h, reactive } from ${JSON.stringify(vuePath)};
 import CallControls from '/src/components/CallControls.vue';
 import '/src/styles.css';
 createApp({ setup() {
-  const state = reactive({ voiceMode:'voice', pushToTalkBinding:'F2', processingEnabled:true, sharing:true, recordingActive:true, voiceVolumeBalance:true, gameName:'饥荒联机版', inputGain:1.4, outputVolume:0.8 });
+  const state = reactive({ voiceMode:'voice', pushToTalkBinding:'F2', processingEnabled:true, sharing:true, shareAudio:true, recordingActive:true, voiceVolumeBalance:true, gameName:'饥荒联机版', inputGain:1.4, outputVolume:0.8 });
   window.quickControlsTest = state;
   return () => h('div', { class:'callbar', style:'position:fixed;bottom:20px;right:20px' }, [h(CallControls, {
     connected:true, desktop:true, microphoneEnabled:true, microphoneIntent:true, microphoneBusy:false,
@@ -22,6 +22,7 @@ createApp({ setup() {
     onVoiceMode:mode => {state.voiceMode=mode;}, onProcessing:enabled => {state.processingEnabled=enabled;},
     onInputGain:value => {state.inputGain=value;}, onOutputVolume:value => {state.outputVolume=value;},
     onVoiceVolumeBalance:enabled => {state.voiceVolumeBalance=enabled;},
+    onShareAudio:enabled => {state.shareAudio=enabled;},
     onChangeSource:() => {state.choosingSource=true;},
     onShare:() => {state.sharing=!state.sharing;state.recordingActive=false;}
   })]);
@@ -95,7 +96,7 @@ test('发言模式滑块双向过渡，减少动画时立即切换', async ({ pa
   await expect(mode.getByRole('button', { name: '按键说话 F2' })).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('共享菜单按操作顺序直接展示，画质保留二级调整，未共享时不重复开始共享', async ({ page }, testInfo) => {
+test('共享菜单复用开始与关闭的位置，闲置时也能预设音频', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 420, height: 720 });
   const opener = page.getByRole('button', { name: '共享选项', exact: true });
   await opener.click();
@@ -118,9 +119,17 @@ test('共享菜单按操作顺序直接展示，画质保留二级调整，未�
   await opener.click();
   await menu.getByRole('button', { name: '关闭共享', exact: true }).click();
   await opener.click();
-  await expect(menu.getByRole('button')).toHaveText(['快速共享 饥荒联机版', '开始共享并录制', '共享画质标准', '共享与录制']);
+  await expect(menu.getByRole('button')).toHaveText(['开始共享', '快速共享 饥荒联机版', '开始共享并录制', '共享画质标准', '共享与录制']);
+  const audio = menu.getByRole('checkbox', { name: '共享音频' });
+  await expect(audio).toBeChecked();
+  await audio.click();
+  await expect(audio).not.toBeChecked();
+  await menu.screenshot({ path: testInfo.outputPath('share-menu-idle.png') });
   await menu.getByRole('button', { name: '共享画质' }).click();
   await expect(quality.getByRole('radio').first()).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await menu.getByRole('button', { name: '开始共享', exact: true }).click();
+  await expect(page.getByRole('button', { name: '停止屏幕共享', exact: true })).toBeVisible();
 });
 
 test('未绑定显示括号标记，收听音量平衡可直接切换', async ({ page }) => {
