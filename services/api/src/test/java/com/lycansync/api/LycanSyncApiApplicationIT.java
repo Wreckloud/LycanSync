@@ -21,12 +21,16 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.UUID;
+import java.util.zip.GZIPOutputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -69,11 +73,61 @@ class LycanSyncApiApplicationIT {
     private AuthMapper authMapper;
 
     private String authenticatedSession() {
-        AuthUser user = new AuthUser(UUID.randomUUID(), "测试", "", false, "", Instant.now());
+        return authenticatedSession(UUID.randomUUID(), false);
+    }
+
+    private String authenticatedSession(UUID userId, boolean administrator) {
+        AuthUser user = new AuthUser(userId, "测试", "", administrator, "", Instant.now());
         authMapper.insertUser(user, Instant.now());
         String token = AuthSecrets.generate();
         authMapper.replaceSession(AuthSecrets.hash(token), user.id(), Instant.now().plusSeconds(600));
         return "Bearer " + token;
+    }
+
+    @Test
+    void shouldDeliverRequestedDiagnosticOnlyToConsentingMemberAndStoreItForOwner() throws Exception {
+        jdbcClient.sql("UPDATE system_state SET initialized_at = CURRENT_TIMESTAMP WHERE id = 1").update();
+        UUID memberId = UUID.randomUUID();
+        String owner = authenticatedSession(UUID.randomUUID(), true);
+        String member = authenticatedSession(memberId, false);
+        String peer = authenticatedSession();
+        var request = "/api/diagnostics/reports/request";
+        var heartbeat = "/api/presence/heartbeat";
+        var reports = "/api/diagnostics/reports";
+        var online = "{\"status\":\"ONLINE\"}";
+
+        mockMvc.perform(post(request).param("memberId", memberId.toString()).header("Authorization", peer))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post(request).param("memberId", memberId.toString()).header("Authorization", owner))
+                .andExpect(status().isAccepted());
+        mockMvc.perform(post(heartbeat).header("Authorization", member)
+                        .contentType("application/json").content(online))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(post(heartbeat).param("acceptDiagnosticRequest", "true").header("Authorization", peer)
+                        .contentType("application/json").content(online))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(post(heartbeat).param("acceptDiagnosticRequest", "true").header("Authorization", member)
+                        .contentType("application/json").content(online))
+                .andExpect(status().isOk()).andExpect(content().string("true"));
+        mockMvc.perform(post(heartbeat).param("acceptDiagnosticRequest", "true").header("Authorization", member)
+                        .contentType("application/json").content(online))
+                .andExpect(status().isNoContent());
+
+        byte[] report = "{\"kind\":\"lycansync-diagnostics\",\"samples\":[{}]}".getBytes(StandardCharsets.UTF_8);
+        var compressed = new ByteArrayOutputStream();
+        try (var gzip = new GZIPOutputStream(compressed)) { gzip.write(report); }
+        mockMvc.perform(post(reports).header("Authorization", member)
+                        .contentType("application/gzip").content(compressed.toByteArray()))
+                .andExpect(status().isNoContent());
+        mockMvc.perform(get(reports).header("Authorization", member)).andExpect(status().isForbidden());
+        mockMvc.perform(get(reports).header("Authorization", owner))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].userId").value(memberId.toString()));
+        UUID reportId = jdbcClient.sql("SELECT id FROM diagnostic_report WHERE user_id = :memberId")
+                .param("memberId", memberId).query(UUID.class).single();
+        mockMvc.perform(get(reports + "/{id}", reportId).header("Authorization", owner))
+                .andExpect(status().isOk()).andExpect(header().string("Content-Encoding", "gzip"))
+                .andExpect(content().bytes(compressed.toByteArray()));
     }
 
     @DynamicPropertySource
