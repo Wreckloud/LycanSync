@@ -43,7 +43,7 @@ function setup() {
     departingGroupId: ref<string | null>(null), callbarLeaving: ref(false),
     pendingSwitchGroupId: ref<string | null>(null), viewerNotice: ref(''),
     rtc: { status: 'connected', participants: [{ identity: 'user-self' }, { identity: 'user-friend' }], leave: vi.fn(() => leaving.promise) },
-    selectCaptureSource: vi.fn(), viewingWindows: { value: { closeAll: vi.fn() } },
+    cancelQuickShare: vi.fn(), selectCaptureSource: vi.fn(), viewingWindows: { value: { closeAll: vi.fn() } },
     callSounds: { left: vi.fn(async () => {}) }, sendHeartbeat: vi.fn(async () => {}), updateOwnPresenceStatus: vi.fn(async () => {}),
     refreshRoomOccupancies: vi.fn(async () => {}), refreshGroups: vi.fn(async () => {}), refreshGroupPresence: vi.fn(),
     computed, watch, document: { visibilityState: 'visible' },
@@ -66,6 +66,8 @@ it('离房立即过滤自己并保留朋友；清理确认后再刷新，旧占�
   const { state, app, leaving, stop } = setup();
   try {
     app.leaveVoice();
+    expect(state.cancelQuickShare).toHaveBeenCalledOnce();
+    expect(state.cancelQuickShare.mock.invocationCallOrder[0]).toBeLessThan(state.rtc.leave.mock.invocationCallOrder[0]);
     expect(state.joinedGroupId.value).toBeNull();
     expect(app.roomSummary.value?.participants.map((member) => member.participantIdentity)).toEqual(['user-friend']);
     expect(app.roomSummary.value?.participantCount).toBe(1);

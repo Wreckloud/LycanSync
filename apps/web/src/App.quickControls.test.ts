@@ -17,7 +17,7 @@ const compiled = ts.transpile(source.statements.filter(statement => ts.isFunctio
 const capabilities = () => Promise.resolve({ screenShareAudioCapture: { available: true, reason: 'windowsApplicationLoopbackProcessTree' } });
 
 const scopes: ReturnType<typeof effectScope>[] = [];
-afterEach(() => { scopes.splice(0).forEach(scope => scope.stop()); vi.unstubAllGlobals(); });
+afterEach(() => { scopes.splice(0).forEach(scope => scope.stop()); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 function setup() {
   vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'lycansync.screen-share' ? JSON.stringify({ hideCursor: true }) : null, setItem: vi.fn() });
@@ -54,7 +54,7 @@ function setup() {
     shareCurrentGame: () => Promise<void>; shareAndRecord: () => Promise<void>;
     updateVoiceMode: (mode: string, opener: unknown) => void;
   };
-  return { app, state, sources, game, resolve: () => app.resolveGameScreenSource(game, capabilities()) };
+  return { app, state, sources, game, captureSelection, resolve: () => app.resolveGameScreenSource(game, capabilities()) };
 }
 
 it('直分享按窗口身份匹配，忽略名称并继承画质、光标，声音默认关闭', async () => {
@@ -65,15 +65,51 @@ it('直分享按窗口身份匹配，忽略名称并继承画质、光标，声�
   expect(f.state.captureRequest.value).toBeNull();
 });
 
-it.each(['multiple', 'missing', 'differentSession', 'noActivity', 'failure'])('%s 不猜测窗口或自动共享桌面', async scenario => {
+it.each(['multiple', 'failure'])('%s 立即结束，不猜测窗口或自动共享桌面', async scenario => {
   const f = setup();
   if (scenario === 'multiple') f.game.windowIds!.push('11');
-  if (scenario === 'missing') f.sources.pop();
-  if (scenario === 'differentSession') f.state.desktop.getCurrentActivity.mockResolvedValue({ ...f.game, startedAt: 'another-session' });
-  if (scenario === 'noActivity') f.state.desktop.getCurrentActivity.mockResolvedValue(null);
   if (scenario === 'failure') f.state.desktop.listNativeVideoSources.mockRejectedValue(new Error('unavailable'));
   expect(await f.resolve()).toBeNull();
   expect(f.state.viewerNotice.value).not.toBe('');
+});
+
+it.each(['missing', 'differentSession', 'noActivity'])('%s 等待本次游戏窗口，15 秒内不共享其他来源', async scenario => {
+  vi.useFakeTimers();
+  const f = setup();
+  if (scenario === 'missing') f.sources.pop();
+  if (scenario === 'differentSession') f.state.desktop.getCurrentActivity.mockResolvedValue({ ...f.game, startedAt: 'another-session' });
+  if (scenario === 'noActivity') f.state.desktop.getCurrentActivity.mockResolvedValue(null);
+  const completed = vi.fn();
+  const pending = f.resolve().then(result => { completed(result); return result; });
+  await vi.advanceTimersByTimeAsync(14_999);
+  expect(completed).not.toHaveBeenCalled();
+  expect(f.captureSelection.quickShareWaiting.value).toBe(true);
+  expect(f.state.viewerNotice.value).toBe('');
+  expect(f.state.captureRequest.value).toBeNull();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(await pending).toBeNull();
+  expect(f.captureSelection.quickShareWaiting.value).toBe(false);
+  expect(f.state.viewerNotice.value).toContain('等待游戏窗口超时');
+  const requests = f.state.desktop.listNativeVideoSources.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(750);
+  expect(f.state.desktop.listNativeVideoSources).toHaveBeenCalledTimes(requests);
+});
+
+it('取消快速共享立即结束等待，不再枚举或启动共享', async () => {
+  vi.useFakeTimers();
+  const f = setup();
+  f.sources.pop();
+  const pending = f.resolve();
+  await vi.advanceTimersByTimeAsync(750);
+  expect(f.captureSelection.quickShareWaiting.value).toBe(true);
+  f.captureSelection.cancelQuickShare();
+  expect(await pending).toBeNull();
+  expect(f.captureSelection.quickShareWaiting.value).toBe(false);
+  const requests = f.state.desktop.listNativeVideoSources.mock.calls.length;
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(f.state.desktop.listNativeVideoSources).toHaveBeenCalledTimes(requests);
+  expect(f.state.rtc.toggleMedia).not.toHaveBeenCalled();
+  expect(f.state.viewerNotice.value).toBe('');
 });
 
 it('声音能力请求失败不共享，迟到结果不进入新房间', async () => {
@@ -124,8 +160,18 @@ it('未绑定入口进入设置但不再注入重复提示，不提前开启按�
   expect(f.state.audioShortcuts.setVoiceMode).toHaveBeenCalledWith('pushToTalk');
 });
 
-it('快速共享接受仍在本次游戏活动中的最小化窗口', async () => {
+it('快速共享等待最小化游戏恢复后再返回本次窗口', async () => {
+  vi.useFakeTimers();
   const f = setup();
   f.sources[2]!.minimized = true;
-  expect(await f.resolve()).toMatchObject({ sourceId: 'game', discoveryId: 'discovery' });
+  const completed = vi.fn();
+  const pending = f.resolve().then(result => { completed(result); return result; });
+  await vi.advanceTimersByTimeAsync(750);
+  expect(completed).not.toHaveBeenCalled();
+  expect(f.captureSelection.quickShareWaiting.value).toBe(true);
+  f.sources[2]!.minimized = false;
+  await vi.advanceTimersByTimeAsync(750);
+  expect(await pending).toMatchObject({ sourceId: 'game', discoveryId: 'discovery' });
+  expect(f.captureSelection.quickShareWaiting.value).toBe(false);
+  expect(f.state.viewerNotice.value).toBe('');
 });
