@@ -287,6 +287,7 @@ class ObsCaptureHostManager {
       if (this.state !== state || event.sessionId !== state.videoSessionId
           || !Object.hasOwn(stages, event.stage)
           || (stages[event.stage].startsWith('obsGameHook') && state.captureKind !== 'game')
+          || (event.stage === 'gameHookPreparation' ? event.bits !== 32 && event.bits !== 64 : event.bits !== undefined)
           || (event.durationMs !== undefined && (event.stage !== 'sourceStarting'
             || !Number.isInteger(event.durationMs) || event.durationMs < 0 || event.durationMs > START_TIMEOUT_MS))) {
         failState(state, new Error('obsCaptureProtocolEventInvalid'));
@@ -295,7 +296,8 @@ class ObsCaptureHostManager {
       if (state.stopRequested || state.evidenceStages.has(event.stage)) return;
       state.evidenceStages.add(event.stage);
       this.onCaptureDiagnostic(state, { stage: stages[event.stage],
-        ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}) });
+        ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
+        ...(event.bits !== undefined ? { bits: event.bits } : {}) });
       return;
     }
     if (event.event === 'captureEvidence') {

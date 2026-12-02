@@ -83,7 +83,7 @@ The host accepts only fixed module/data/config directories on its command line. 
 
 `start|...` supplies the validated source instance and requested quality. Capture acknowledgements and slot releases include the capture session ID, so reuse never reassigns old callbacks to the new source. `stop:<session>` shuts down shared audio, removes the render callback/source/scene, releases shared textures and waits for libobs destruction before acknowledging. It then returns video to the small idle configuration. An unconfirmed stop escalates to process termination; unconfirmed termination retains the blocker. Idle reuse lasts three minutes, while active capture cancels that timer. Application disposal permanently prevents pending preparation from recreating the host.
 
-Graphics preparation registers capture sources. The first confirmed game source prepares the game's hook files and graphics-offset helpers after validating the selected window. The host does this once before it starts capture for that game. Idle graphics still has a rendering thread with a 5 FPS budget. Client and host must be rebuilt together.
+Graphics preparation registers capture sources. After validating a confirmed game window, the host reads the architecture from the bound process handle and runs only that architecture's graphics-offset helper. The first successful preparation in the host also prepares the shared hook files. Each architecture's offsets stay in the current host. A failed helper or unsupported architecture fails game source creation. Idle graphics still has a rendering thread with a 5 FPS budget. Client and host must be rebuilt together.
 
 The picker defaults to automatic selection and keeps capture-method choices in its advanced controls.
 

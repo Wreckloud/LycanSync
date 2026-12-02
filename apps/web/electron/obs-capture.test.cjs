@@ -166,8 +166,8 @@ test('OBS 真实来源纹理经生产入口到页面轨道，重复停止及故�
       assert.deepEqual(result.cases[0].frameRateChanges.map((entry) => entry.targetFps), [60, 30, 60, 30, 60], details);
       assert.ok(result.cases[0].frameRateChanges.every((entry) => entry.freshPixelsChecked), details);
       const stages = result.captureEvidence.map((entry) => entry.stage);
-      const preparations = stages.filter((stage) => stage === 'obsGameHookPreparation');
-      assert.equal(preparations.length, process.env.LYCANSYNC_CAPTURE_GAME_CHECK === '1' ? 1 : 0, details);
+      const preparations = result.captureEvidence.filter((entry) => entry.stage === 'obsGameHookPreparation');
+      assert.deepEqual(preparations.map((entry) => entry.bits), process.env.LYCANSYNC_CAPTURE_GAME_CHECK === '1' ? [64] : [], details);
       if (preparations.length) {
         const preparation = stages.indexOf('obsGameHookPreparation');
         assert.ok(stages.indexOf('obsSourceStarting') < preparation && preparation < stages.indexOf('obsGameHookAttempt'), details);

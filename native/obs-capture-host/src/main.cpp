@@ -154,11 +154,12 @@ std::atomic<bool> g_game_hook_reconnect{false};
 std::atomic<bool> g_game_hook_pipe_failed{false};
 
 void write_capture_preparation(std::string_view stage, std::string_view session_id,
-    std::optional<int64_t> duration_ms = std::nullopt) {
+    std::optional<int64_t> duration_ms = std::nullopt, std::optional<int> bits = std::nullopt) {
   const std::lock_guard<std::mutex> lock(g_output_mutex);
   std::cout << "{\"event\":\"capturePreparation\",\"sessionId\":\"" << session_id
             << "\",\"stage\":\"" << stage << "\"";
   if (duration_ms) std::cout << ",\"durationMs\":" << *duration_ms;
+  if (bits) std::cout << ",\"bits\":" << *bits;
   std::cout << "}\n";
   std::cout.flush();
 }
@@ -167,8 +168,9 @@ void obs_log_handler(int level, const char *format, va_list args, void *) {
   // libobs 默认会向 stdout 写普通日志；协议通道只能包含本宿主的 JSON。
   const std::string_view log_format(format);
   // 固定版本的游戏钩子只取阶段，不格式化含进程名的参数。
-  if (log_format == "lycansyncGameHookPreparation") {
-    write_capture_preparation("gameHookPreparation", g_host.session_id);
+  if (log_format == "lycansyncGameHookPreparation32" || log_format == "lycansyncGameHookPreparation64") {
+    write_capture_preparation("gameHookPreparation", g_host.session_id, std::nullopt,
+        log_format.ends_with("32") ? 32 : 64);
     return;
   }
   if (log_format == "[game-capture: '%s'] attempting to hook process: %s") {

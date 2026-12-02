@@ -1,7 +1,7 @@
 diff --git a/plugins/win-capture/plugin-main.c b/plugins/win-capture/plugin-main.c
 --- a/plugins/win-capture/plugin-main.c
 +++ b/plugins/win-capture/plugin-main.c
-@@ -15,54 +15,28 @@
+@@ -15,54 +15,29 @@
  extern struct obs_source_info window_capture_info;
  extern struct obs_source_info game_capture_info;
  
@@ -12,23 +12,23 @@ diff --git a/plugins/win-capture/plugin-main.c b/plugins/win-capture/plugin-main
 -extern bool cached_versions_match(void);
 -extern bool load_cached_graphics_offsets(bool is32bit, const char *config_path);
 -extern bool load_graphics_offsets(bool is32bit, bool use_hook_address_cache, const char *config_path);
--
--/* temporary, will eventually be erased once we figure out how to create both
-- * 32bit and 64bit versions of the helpers/hook */
- #ifdef _WIN64
- #define IS32BIT false
- #else
- #define IS32BIT true
- #endif
- 
--static const bool use_hook_address_cache = false;
-+void lycansync_prepare_game_hooks(void)
++bool lycansync_prepare_game_hooks(bool is32bit)
 +{
 +	/* 固定宿主在同一命令线程创建采集来源。 */
-+	static bool prepared = false;
-+	if (prepared)
-+		return;
++	static bool offsets_prepared[2];
++	if (offsets_prepared[is32bit])
++		return true;
  
+-/* temporary, will eventually be erased once we figure out how to create both
+- * 32bit and 64bit versions of the helpers/hook */
+-#ifdef _WIN64
+-#define IS32BIT false
+-#else
+-#define IS32BIT true
+-#endif
+-
+-static const bool use_hook_address_cache = false;
+-
 -static DWORD WINAPI init_hooks(LPVOID param)
 -{
 -	char *config_path = param;
@@ -40,15 +40,21 @@ diff --git a/plugins/win-capture/plugin-main.c b/plugins/win-capture/plugin-main
 -
 -	} else if (load_graphics_offsets(IS32BIT, use_hook_address_cache, config_path)) {
 -		load_graphics_offsets(!IS32BIT, use_hook_address_cache, config_path);
--	}
++	if (is32bit)
++		blog(LOG_INFO, "lycansyncGameHookPreparation32");
++	else
++		blog(LOG_INFO, "lycansyncGameHookPreparation64");
++	if (!load_graphics_offsets(is32bit, false, NULL)) {
++		blog(LOG_WARNING, "lycansyncGameOffsetsUnavailable");
++		return false;
+ 	}
 -
 -	bfree(config_path);
 -	return 0;
-+	blog(LOG_INFO, "lycansyncGameHookPreparation");
-+	init_hook_files();
-+	if (load_graphics_offsets(IS32BIT, false, NULL))
-+		load_graphics_offsets(!IS32BIT, false, NULL);
-+	prepared = true;
++	if (!offsets_prepared[0] && !offsets_prepared[1])
++		init_hook_files();
++	offsets_prepared[is32bit] = true;
++	return true;
  }
 -
 -void wait_for_hook_initialization(void)
@@ -69,18 +75,19 @@ diff --git a/plugins/win-capture/plugin-main.c b/plugins/win-capture/plugin-main
  
  bool graphics_uses_d3d11 = false;
  bool wgc_supported = false;
-@@ -93,10 +67,7 @@
+@@ -92,11 +67,6 @@
+ 		obs_register_source(&monitor_capture_info);
  
  	obs_register_source(&window_capture_info);
- 
+-
 -	char *config_path = obs_module_config_path(NULL);
- 
+-
 -	init_hook_files();
 -	init_hooks_thread = CreateThread(NULL, 0, init_hooks, config_path, 0, NULL);
  	obs_register_source(&game_capture_info);
  
  	return true;
-@@ -104,6 +75,5 @@
+@@ -104,6 +74,5 @@
  
  void obs_module_unload(void)
  {
@@ -95,16 +102,174 @@ diff --git a/plugins/win-capture/game-capture.c b/plugins/win-capture/game-captu
  }
  
 -extern void wait_for_hook_initialization(void);
-+extern void lycansync_prepare_game_hooks(void);
++extern bool lycansync_prepare_game_hooks(bool is32bit);
  
  static void *game_capture_create(obs_data_t *settings, obs_source_t *source)
  {
-@@ -605,7 +605,7 @@
+@@ -605,7 +605,20 @@
  		return NULL;
  	}
  
 -	wait_for_hook_initialization();
-+	lycansync_prepare_game_hooks();
++	USHORT machine, native_machine;
++	if (!IsWow64Process2(gc->bound_target.process, &machine, &native_machine)) {
++		blog(LOG_WARNING, "lycansyncGameArchitectureUnavailable");
++		goto invalid_target;
++	}
++	if (machine == IMAGE_FILE_MACHINE_UNKNOWN)
++		machine = native_machine;
++	if (machine != IMAGE_FILE_MACHINE_I386 && machine != IMAGE_FILE_MACHINE_AMD64) {
++		blog(LOG_WARNING, "lycansyncGameArchitectureUnsupported");
++		goto invalid_target;
++	}
++	gc->process_is_64bit = machine == IMAGE_FILE_MACHINE_AMD64;
++	if (!lycansync_prepare_game_hooks(!gc->process_is_64bit))
++		goto invalid_target;
  
  	gc->source = source;
  	gc->initial_config = true;
+@@ -643,6 +656,11 @@
+ 
+ 	game_capture_update(gc, settings);
+ 	return gc;
++
++invalid_target:
++	obs_data_set_bool(settings, "lycansync_game_preparation_failed", true);
++	lycan_game_target_close(&gc->bound_target);
++	bfree(gc);
++	return NULL;
+ }
+ 
+ #define STOP_BEING_BAD                                                      \
+@@ -687,30 +705,6 @@
+ 	return false;
+ }
+ 
+-static inline bool is_64bit_windows(void)
+-{
+-#ifdef _WIN64
+-	return true;
+-#else
+-	BOOL x86 = false;
+-	bool success = !!IsWow64Process(GetCurrentProcess(), &x86);
+-	return success && !!x86;
+-#endif
+-}
+-
+-static inline bool is_64bit_process(HANDLE process)
+-{
+-	BOOL x86 = true;
+-	if (is_64bit_windows()) {
+-		bool success = !!IsWow64Process(process, &x86);
+-		if (!success) {
+-			return false;
+-		}
+-	}
+-
+-	return !x86;
+-}
+-
+ static inline bool open_target_process(struct game_capture *gc)
+ {
+ 	gc->target_process = open_process(PROCESS_QUERY_INFORMATION | SYNCHRONIZE, false, gc->process_id);
+@@ -719,7 +713,6 @@
+ 		return false;
+ 	}
+ 
+-	gc->process_is_64bit = is_64bit_process(gc->target_process);
+ 	gc->is_app = is_app(gc->target_process);
+ 	if (gc->is_app) {
+ 		gc->app_sid = get_app_sid(gc->target_process);
+diff --git a/plugins/win-capture/load-graphics-offsets.c b/plugins/win-capture/load-graphics-offsets.c
+--- a/plugins/win-capture/load-graphics-offsets.c
++++ b/plugins/win-capture/load-graphics-offsets.c
+@@ -6,34 +6,52 @@
+ #include <util/pipe.h>
+ 
+ #include <windows.h>
++#include <errno.h>
++#include <stdlib.h>
+ #include "graphics-hook-info.h"
+ 
+ extern struct graphics_offsets offsets32;
+ extern struct graphics_offsets offsets64;
+ 
++static inline bool read_offset(config_t *config, const char *section, const char *name, uint32_t *offset)
++{
++	const char *text = config_get_string(config, section, name);
++	if (!text || text[0] != '0' || text[1] != 'x')
++		return false;
++	text += 2;
++	if (!((*text >= '0' && *text <= '9') || (*text >= 'a' && *text <= 'f')))
++		return false;
++
++	char *end;
++	errno = 0;
++	const unsigned long long value = strtoull(text, &end, 16);
++	if (*end || errno == ERANGE || value > UINT32_MAX)
++		return false;
++	*offset = (uint32_t)value;
++	return true;
++}
++
+ static inline bool load_offsets_from_string(struct graphics_offsets *offsets, const char *str)
+ {
+ 	config_t *config;
+-
+-	if (config_open_string(&config, str) != CONFIG_SUCCESS) {
+-		return false;
+-	}
+-
+-	offsets->d3d8.present = (uint32_t)config_get_uint(config, "d3d8", "present");
+-
+-	offsets->d3d9.present = (uint32_t)config_get_uint(config, "d3d9", "present");
+-	offsets->d3d9.present_ex = (uint32_t)config_get_uint(config, "d3d9", "present_ex");
+-	offsets->d3d9.present_swap = (uint32_t)config_get_uint(config, "d3d9", "present_swap");
+-	offsets->d3d9.d3d9_clsoff = (uint32_t)config_get_uint(config, "d3d9", "d3d9_clsoff");
+-	offsets->d3d9.is_d3d9ex_clsoff = (uint32_t)config_get_uint(config, "d3d9", "is_d3d9ex_clsoff");
+-
+-	offsets->dxgi.present = (uint32_t)config_get_uint(config, "dxgi", "present");
+-	offsets->dxgi.present1 = (uint32_t)config_get_uint(config, "dxgi", "present1");
+-	offsets->dxgi.resize = (uint32_t)config_get_uint(config, "dxgi", "resize");
+-	offsets->dxgi2.release = (uint32_t)config_get_uint(config, "dxgi", "release");
+-
++	if (config_open_string(&config, str) != CONFIG_SUCCESS)
++		return false;
++
++	struct graphics_offsets parsed = {0};
++	const bool valid = read_offset(config, "d3d8", "present", &parsed.d3d8.present) &&
++			   read_offset(config, "d3d9", "present", &parsed.d3d9.present) &&
++			   read_offset(config, "d3d9", "present_ex", &parsed.d3d9.present_ex) &&
++			   read_offset(config, "d3d9", "present_swap", &parsed.d3d9.present_swap) &&
++			   read_offset(config, "d3d9", "d3d9_clsoff", &parsed.d3d9.d3d9_clsoff) &&
++			   read_offset(config, "d3d9", "is_d3d9ex_clsoff", &parsed.d3d9.is_d3d9ex_clsoff) &&
++			   read_offset(config, "dxgi", "present", &parsed.dxgi.present) &&
++			   read_offset(config, "dxgi", "present1", &parsed.dxgi.present1) &&
++			   read_offset(config, "dxgi", "resize", &parsed.dxgi.resize) &&
++			   read_offset(config, "dxgi", "release", &parsed.dxgi2.release);
+ 	config_close(config);
+-	return true;
++	if (valid)
++		*offsets = parsed;
++	return valid;
+ }
+ 
+ static inline bool load_offsets_from_file(struct graphics_offsets *offsets, const char *file)
+@@ -178,7 +196,7 @@
+ 		dstr_ncat(&str, data, len);
+ 	}
+ 
+-	if (dstr_is_empty(&str)) {
++	if (os_process_pipe_destroy(pp) != 0 || dstr_is_empty(&str)) {
+ 		blog(LOG_INFO,
+ 		     "load_graphics_offsets: Failed to read "
+ 		     "from '%s'",
+@@ -199,8 +217,6 @@
+ 		blog(LOG_INFO, "load_graphics_offsets: Failed to load string");
+ 	}
+ 
+-	os_process_pipe_destroy(pp);
+-
+ error:
+ 	dstr_free(&offset_exe);
+ 	dstr_free(&str);

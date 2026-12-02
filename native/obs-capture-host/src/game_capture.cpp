@@ -38,8 +38,10 @@ obs_source_t *create_game_video_source(const WindowVideoTarget &target, bool hid
   obs_data_set_bool(settings, "capture_overlays", false);
   obs_data_set_bool(settings, "capture_audio", false);
   auto *source = obs_source_create("lycansync_game_capture", "LycanSync selected game", settings, nullptr);
+  const bool preparation_failed = obs_data_get_bool(settings, "lycansync_game_preparation_failed");
   obs_data_release(settings);
   error = source ? game_video_failure(source, target) : "obsGameSourceUnavailable";
+  if (preparation_failed && window_video_target_valid(target)) error = "obsGameSourceUnavailable";
   if (error && source) {
     obs_source_release(source);
     source = nullptr;

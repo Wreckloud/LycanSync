@@ -485,14 +485,15 @@ test('游戏首帧等待记录钩子准备、首次尝试、一次重试和就�
   const started = manager.start('window:7:0', 60, sessionId, target,
     { hideCursor: true, hideBorder: false, windowMethod: 'auto' });
   emit({ event: 'capturePreparation', stage: 'sourceStarting', durationMs: 184, processName: 'private' });
-  for (const stage of ['gameHookPreparation', 'gameHookAttempt', 'gameHookRetry', 'gameHookSignalled']) {
+  emit({ event: 'capturePreparation', stage: 'gameHookPreparation', bits: 64, processName: 'private' });
+  for (const stage of ['gameHookAttempt', 'gameHookRetry', 'gameHookSignalled']) {
     emit({ event: 'capturePreparation', stage, processName: 'private' });
     emit({ event: 'capturePreparation', stage });
   }
   emit({ event: 'captureStarted', helperVersion: '32.2.2' });
   await started;
   assert.deepEqual(captureDiagnostics, [
-    { stage: 'obsSourceStarting', durationMs: 184 }, { stage: 'obsGameHookPreparation' }, { stage: 'obsGameHookAttempt' },
+    { stage: 'obsSourceStarting', durationMs: 184 }, { stage: 'obsGameHookPreparation', bits: 64 }, { stage: 'obsGameHookAttempt' },
     { stage: 'obsGameHookRetry' }, { stage: 'obsGameHookSignalled' },
   ]);
 });
