@@ -351,18 +351,18 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       const track = await session.start(source.id);
       if (active.cancelled || activeRoom.value !== currentRoom) return;
       const registry = tracksByRoom.get(currentRoom);
-      registry?.eligibleTracks.add(track);
       const publication = await currentRoom.localParticipant.publishTrack(track, {
         source: Track.Source.ScreenShareAudio, name: 'application-audio:' + source.application,
         forceStereo: true, audioPreset: AudioPresets.musicHighQualityStereo, dtx: false,
       });
       active.published = track;
       if (active.cancelled || activeRoom.value !== currentRoom) return;
-      // 新伴奏发布成功才交出画面声音，声音切换不结束画面共享。
+      // 新伴奏先发布但不授权，旧声音确认停止后才允许订阅，避免发布事件提前放出双声。
       if (screenAudioPublication(currentRoom.localParticipant)?.track && !await setScreenShareAudioEnabled(false)) {
         throw new Error('screenShareAudioStopNotConfirmed');
       }
       if (active.cancelled || activeRoom.value !== currentRoom) return;
+      registry?.eligibleTracks.add(track);
       registry?.publishedSids.set(track, publication.trackSid);
       updateTrackSubscriptionPermissions(currentRoom);
       applicationAudioSource.value = source;
@@ -1765,17 +1765,18 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       audioTrack = await session.start(resource.sourceId, resource.captureSessionId);
       if (!isCurrentTask() || nativeScreenAudioSession !== session) return false;
       const roomTracks = tracksByRoom.get(currentRoom);
-      roomTracks?.eligibleTracks.add(audioTrack);
       publishStartedAt = performance.now();
       const publication = await participant.publishTrack(audioTrack, { source: Track.Source.ScreenShareAudio });
       audioStartupEndedAt = performance.now();
       publishMs = audioStartupEndedAt - publishStartedAt;
       if (!isCurrentTask() || nativeScreenAudioSession !== session) return false;
+      // 发布失败保留伴奏；发布成功后先确认旧音源停止，再开放新共享声音。
+      await stopApplicationAudio();
+      if (!isCurrentTask() || nativeScreenAudioSession !== session) return false;
+      roomTracks?.eligibleTracks.add(audioTrack);
       if (publication.trackSid) roomTracks?.publishedSids.set(audioTrack, publication.trackSid);
       updateTrackSubscriptionPermissions(currentRoom);
       published = true;
-      // 新画面声音真正发布后才结束伴奏，选源取消和启动失败均保留旧声音。
-      await stopApplicationAudio().catch(reportNativeAudioCleanupFailure);
       return true;
     } catch (error) {
       audioStartupEndedAt = performance.now();

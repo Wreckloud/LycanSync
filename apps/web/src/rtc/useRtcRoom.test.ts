@@ -487,6 +487,98 @@ describe('room media lifecycle', () => {
     } finally { scope.stop(); }
   });
 
+  it.each(['toMusic', 'toScreen'] as const)('%s 旧音源停止确认前不授权新轨，发布事件和新成员不能绕过', async direction => {
+    configureNativeScreenDesktop({ screenAudio: direction === 'toMusic' });
+    addRemoteParticipant('listener');
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom({ inputGain: 1,
+      processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: false },
+      events: { selectNativeScreenSource: rtcMocks.selectedSources } }))!;
+    const stopped = deferred<{ changed: boolean }>();
+    try {
+      await rtc.join('audio-handoff');
+      if (direction === 'toScreen') expect(await rtc.startApplicationAudio(musicSource)).toBe(true);
+      await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
+      await waitForSharedAudio();
+      const participant = mockRoom().localParticipant;
+      const old = participant.getTrackPublication(Track.Source.ScreenShareAudio) as { trackSid: string };
+      rtcMocks.nativeAudioStops.mockReturnValueOnce(stopped.promise);
+      const switching = direction === 'toMusic' ? rtc.startApplicationAudio(musicSource) : rtc.setScreenShareAudioEnabled(true);
+      await vi.waitFor(() => expect(rtcMocks.nativeAudioStops).toHaveBeenCalledOnce());
+      const next = participant.getTrackPublication(Track.Source.ScreenShareAudio) as { trackSid: string; track: unknown };
+      expect(next.trackSid).not.toBe(old.trackSid);
+      mockRoom().emit('localTrackPublished', { ...next, source: Track.Source.ScreenShareAudio });
+      mockRoom().emit('participantConnected', addRemoteParticipant('late-listener'));
+      const allowed = () => rtcMocks.subscriptionPermissions.flatMap(entry =>
+        (entry.permissions as Array<{ allowedTrackSids: string[] }>).map(permission => permission.allowedTrackSids));
+      expect(allowed().some(sids => sids.includes(next.trackSid))).toBe(false);
+      stopped.resolve({ changed: true });
+      expect(await switching).toBe(true);
+      expect(allowed().some(sids => sids.includes(next.trackSid))).toBe(true);
+      expect(allowed().some(sids => sids.includes(old.trackSid) && sids.includes(next.trackSid))).toBe(false);
+      const latest = rtcMocks.subscriptionPermissions.at(-1)!.permissions as Array<{ allowedTrackSids: string[] }>;
+      expect(latest).toHaveLength(2);
+      expect(latest.every(permission => permission.allowedTrackSids.includes(next.trackSid))).toBe(true);
+      // 已确认接替的轨道仍需支持 SDK 重连重发。
+      mockRoom().emit('localTrackPublished', { ...next, trackSid: 'republished-audio', source: Track.Source.ScreenShareAudio });
+      expect(allowed().at(-1)).toContain('republished-audio');
+    } finally { stopped.resolve({ changed: true }); await rtc.leave(); scope.stop(); }
+  });
+
+  it.each(['toMusic', 'toScreen'] as const)('%s 旧音源停止失败不返回成功、不开放新轨并回收新音源', async direction => {
+    configureNativeScreenDesktop({ screenAudio: direction === 'toMusic' });
+    addRemoteParticipant('listener');
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom({ inputGain: 1,
+      processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: false },
+      events: { selectNativeScreenSource: rtcMocks.selectedSources } }))!;
+    const stopped = deferred<{ changed: boolean }>();
+    try {
+      await rtc.join('audio-handoff-failure');
+      if (direction === 'toScreen') expect(await rtc.startApplicationAudio(musicSource)).toBe(true);
+      await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
+      await waitForSharedAudio();
+      rtcMocks.nativeAudioStops.mockReturnValueOnce(stopped.promise);
+      const switching = direction === 'toMusic' ? rtc.startApplicationAudio(musicSource) : rtc.setScreenShareAudioEnabled(true);
+      await vi.waitFor(() => expect(rtcMocks.nativeAudioStops).toHaveBeenCalledOnce());
+      const next = mockRoom().localParticipant.getTrackPublication(Track.Source.ScreenShareAudio) as { trackSid: string; track: unknown };
+      stopped.reject(new Error('oldAudioStopFailed'));
+      expect(await switching).toBe(false);
+      expect(rtc.notice.value).not.toBe('');
+      expect(mockRoom().localParticipant.getTrackPublication(Track.Source.ScreenShareAudio)).toBeUndefined();
+      expect(rtcMocks.nativeAudioStops).toHaveBeenCalledTimes(2);
+      mockRoom().emit('localTrackPublished', { ...next, source: Track.Source.ScreenShareAudio });
+      expect(rtcMocks.subscriptionPermissions.every(entry =>
+        (entry.permissions as Array<{ allowedTrackSids: string[] }>).every(permission => !permission.allowedTrackSids.includes(next.trackSid)))).toBe(true);
+    } finally { stopped.resolve({ changed: true }); await rtc.leave(); scope.stop(); }
+  });
+
+  it.each(['toMusic', 'toScreen'] as const)('%s 等待旧音源停止时离房，迟到完成不能重新授权', async direction => {
+    configureNativeScreenDesktop({ screenAudio: direction === 'toMusic' });
+    addRemoteParticipant('listener');
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom({ inputGain: 1,
+      processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: false },
+      events: { selectNativeScreenSource: rtcMocks.selectedSources } }))!;
+    const stopped = deferred<{ changed: boolean }>();
+    try {
+      await rtc.join('audio-handoff-leave');
+      if (direction === 'toScreen') expect(await rtc.startApplicationAudio(musicSource)).toBe(true);
+      await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
+      await waitForSharedAudio();
+      rtcMocks.nativeAudioStops.mockReturnValueOnce(stopped.promise);
+      const switching = direction === 'toMusic' ? rtc.startApplicationAudio(musicSource) : rtc.setScreenShareAudioEnabled(true);
+      await vi.waitFor(() => expect(rtcMocks.nativeAudioStops).toHaveBeenCalledOnce());
+      const next = mockRoom().localParticipant.getTrackPublication(Track.Source.ScreenShareAudio) as { trackSid: string };
+      const leaving = rtc.leave();
+      stopped.resolve({ changed: true });
+      expect(await switching).toBe(false);
+      await leaving;
+      expect(rtcMocks.subscriptionPermissions.every(entry =>
+        (entry.permissions as Array<{ allowedTrackSids: string[] }>).every(permission => !permission.allowedTrackSids.includes(next.trackSid)))).toBe(true);
+    } finally { stopped.resolve({ changed: true }); await rtc.leave(); scope.stop(); }
+  });
+
   it('有声画面切换到伴奏时保留画面，关闭伴奏窗口只撤下声音', async () => {
     configureNativeScreenDesktop({ screenAudio: true });
     const scope = effectScope();
