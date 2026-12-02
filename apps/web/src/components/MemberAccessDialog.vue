@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
-import { ArrowRight } from '@lucide/vue';
+import { ArrowRight, X } from '@lucide/vue';
 import InlineFeedback from './InlineFeedback.vue';
 import { motionDurationMs } from '../styles/motion';
 import MemberPicker, { type MemberOption } from './MemberPicker.vue';
@@ -31,6 +31,7 @@ const { links, offset, filter, note, target, generatedUrl, generatedRecord, erro
   recordsLoaded, busy, refreshing, locked, currentTime, refresh, prepareInvitation,
   generate, revoke, copyLink, saveNote, page } = useMemberAccess(computed(() => props.active), props.mode, message => emit('notice', message));
 const title = computed(() => ({ invite: '邀请新朋友', recovery: '恢复成员登录', links: '链接管理' })[props.mode]);
+const closeInHeader = computed(() => props.mode === 'links' && !props.returnTo);
 const pending = (link: AccessLinkRecord) => accessLinkStatus(link, currentTime.value) === '待使用';
 const recoveryTargets = computed(() => new Set(links.value.filter(pending).map(link => link.targetId)));
 const existingRecovery = computed(() => !!selectedMember.value && recoveryTargets.value.has(selectedMember.value.userId));
@@ -131,7 +132,7 @@ onMounted(() => dialog.value?.focus());
       <div ref="stage" class="access-stage">
       <div v-show="!operation" class="access-main">
       <header>
-        <div class="access-heading"><h2>{{ title }}</h2><button v-if="mode !== 'links'" type="button" class="access-manage" :disabled="locked" @click="emit('manage')">链接管理<ArrowRight :size="16" /></button><button v-else-if="returnTo" type="button" class="access-manage" :disabled="locked" @click="emit('back')">{{ returnTo === 'invite' ? '返回邀请' : '返回恢复登录' }}<ArrowRight :size="16" /></button></div>
+        <div class="access-heading"><h2>{{ title }}</h2><button v-if="mode !== 'links'" type="button" class="access-manage" :disabled="locked" @click="emit('manage')">链接管理<ArrowRight :size="16" /></button><button v-else-if="returnTo" type="button" class="access-manage" :disabled="locked" @click="emit('back')">{{ returnTo === 'invite' ? '返回邀请' : '返回恢复登录' }}<ArrowRight :size="16" /></button><button v-else type="button" class="dialog-close" :disabled="locked" @click="close"><X :size="16" aria-hidden="true" /><span>关闭</span></button></div>
         <p v-if="mode === 'invite'">复制链接发给朋友，每条链接可邀请一人。</p>
         <p v-else-if="mode === 'recovery'">找到需要恢复登录的成员，核对后生成链接。</p>
         <p v-else>查看邀请与恢复链接，修改备注或撤销不再需要的链接。</p>
@@ -182,7 +183,7 @@ onMounted(() => dialog.value?.focus());
           <button type="button" :disabled="locked || links.length < 100" @click="page(1)">下一页记录</button>
         </div>
       </div>
-      <footer class="card-actions">
+      <footer v-if="!closeInHeader" class="card-actions">
         <button type="button" :disabled="locked" @click="close">关闭</button>
         <div v-if="mode === 'invite' && generatedRecord" class="button-actions card-actions-end">
           <button type="button" :disabled="locked" @click="generate('INVITE')">生成新链接</button>

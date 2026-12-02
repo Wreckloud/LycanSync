@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
+import { X } from '@lucide/vue';
 import { authRequest, setBrowserSession } from '../../auth/authApi';
 import InlineFeedback from '../InlineFeedback.vue';
 import PasswordField from '../PasswordField.vue';
@@ -260,7 +261,7 @@ onScopeDispose(() => { document.removeEventListener('visibilitychange', closureV
   <DialogTransition>
     <div v-if="expanded === 'close' && active && !resolvingGroups" class="dialog-backdrop" v-on="backdropEvents" @keydown.esc.stop="toggle(null)">
       <section ref="closeDialog" class="recovery-password-dialog" role="dialog" aria-modal="true" aria-label="注销账号" tabindex="-1" @keydown="keepDialogFocus">
-        <h2>注销账号</h2>
+        <header class="closure-heading"><h2>注销账号</h2><button v-if="!canClose" type="button" class="dialog-close" :disabled="busy" @click="toggle(null)"><X :size="16" aria-hidden="true" /><span>关闭</span></button></header>
         <p>{{ canClose ? '注销后无法再次登录，此操作不能撤回。' : '完成下面的事项后，即可继续注销。' }}</p>
         <p v-if="canClose">注销后会解除已绑定的 QQ，历史消息和共同语音记录会保留。</p>
           <div v-if="status?.administrator" class="settings-action-row">
@@ -279,10 +280,6 @@ onScopeDispose(() => { document.removeEventListener('visibilitychange', closureV
           </label>
           <div class="card-actions"><button type="button" :disabled="busy" @click="toggle(null)">取消</button><button class="settings-button account-danger card-actions-end" :disabled="busy || leaving || !closeNameMatches">确认注销</button></div>
         </form>
-        <div v-else class="card-actions">
-          <button type="button" :disabled="busy" @click="toggle(null)">关闭</button>
-
-        </div>
       </section>
     </div>
   </DialogTransition>
@@ -313,5 +310,6 @@ onScopeDispose(() => { document.removeEventListener('visibilitychange', closureV
 .recovery-password-dialog { display: grid; gap: 12px; width: min(420px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto; box-sizing: border-box; padding: 24px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); font-size: 14px; line-height: 22px; }
 .recovery-password-dialog p { margin: 0; color: var(--muted); }
 .recovery-password-dialog h2 { margin: 0 0 4px; font-size: 22px; line-height: 32px; }
+.closure-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 @media (max-width: 420px) { .recovery-password-dialog { padding: 20px; } }
 </style>

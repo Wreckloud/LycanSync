@@ -4,7 +4,7 @@ import { useRecordingLibrary } from '../../recording/useRecordingLibrary';
 import type { useRecordingClipExport } from '../../recording/useRecordingClipExport';
 import { RECORDING_SHARE } from '../../recording/useRecordingShare';
 import ExpandSection from '../ExpandSection.vue';
-import { ChevronUp, ChevronDown, FolderOpen, Forward, Trash2 } from '@lucide/vue';
+import { ChevronUp, ChevronDown, FolderOpen, Forward, Trash2, X } from '@lucide/vue';
 import SegmentedControl from '../SegmentedControl.vue';
 import DialogTransition from '../DialogTransition.vue';
 import RecordingPreview from './RecordingPreview.vue';
@@ -113,7 +113,10 @@ onScopeDispose(() => window.removeEventListener('focus', refreshOnReturn));
 <template>
   <div class="dialog-backdrop" v-on="backdropEvents" @keydown.esc.stop="emit('close')">
     <section ref="dialog" class="recording-library-dialog" role="dialog" aria-modal="true" aria-labelledby="recording-library-title" tabindex="-1" @keydown="keepDialogFocus">
-      <h2 id="recording-library-title">本地录像管理器</h2>
+      <header class="library-heading">
+        <h2 id="recording-library-title">本地录像管理器</h2>
+        <button type="button" class="dialog-close" @click="emit('close')"><X :size="16" aria-hidden="true" /><span>关闭</span></button>
+      </header>
       <p class="library-intro">查看录制和回放，截取精彩片段，分享给群里的朋友。</p>
       <SegmentedControl v-model="library.kind.value" :options="filters" label="录像类型" />
       <div ref="content" class="recording-library-content">
@@ -160,9 +163,6 @@ onScopeDispose(() => window.removeEventListener('focus', refreshOnReturn));
         </section>
         <button v-if="hasMore" :disabled="loading || !!pendingId" @click="library.load(true)">加载更多</button>
       </div>
-      <footer class="card-actions">
-        <button @click="emit('close')">关闭</button>
-      </footer>
     </section>
     <DialogTransition>
       <div v-if="preview" class="dialog-backdrop">
@@ -177,7 +177,7 @@ onScopeDispose(() => window.removeEventListener('focus', refreshOnReturn));
 h2 { margin: 0; font-size: 22px; line-height: 32px; }
 .library-intro { margin: 0; color: var(--muted); font-size: 13px; }
 .recording-library-content { flex: 1; min-height: 0; overflow-y: auto; padding-right: 8px; }
-.card-actions { flex-shrink: 0; }
+.library-heading { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 12px; }
 .library-day h3 { margin: 16px 0 4px; color: var(--muted); font-size: 12px; font-weight: 400; }
 .library-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
 .library-preview { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 0; border: 0; border-radius: 6px; text-align: left; background: transparent; cursor: pointer; }

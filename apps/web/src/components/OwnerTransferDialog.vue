@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
+import { X } from '@lucide/vue';
 import { authRequest } from '../auth/authApi';
 import { loadServerMembers } from '../settings/loadServerMembers';
 import PasswordField from './PasswordField.vue';
@@ -30,6 +31,7 @@ const stage = ref<HTMLElement | null>(null);
 const locked = computed(() => busy.value || !!props.disabled);
 const expired = computed(() => !!offer.value && Date.parse(offer.value.expiresAt) <= now.value);
 const title = computed(() => ({ password: '验证服主恢复密码', members: '选择接任成员', confirm: '确认转让服主', status: '服主转让' })[step.value]);
+const closeInHeader = computed(() => step.value === 'status' && !props.returning && !offer.value && !administrator.value);
 const controller = new AbortController();
 const backdropEvents = useBackdropDismiss(close);
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -147,7 +149,7 @@ onScopeDispose(() => { controller.abort(); stopStatusRead(); animation?.cancel()
 <template>
   <div class="dialog-backdrop" v-on="backdropEvents" @keydown.esc.stop="close">
     <section ref="dialog" class="owner-transfer-dialog" role="dialog" aria-modal="true" :aria-label="title" tabindex="-1" @keydown="keepDialogFocus">
-      <header class="access-heading"><h2>{{ title }}</h2></header>
+      <header class="access-heading"><h2>{{ title }}</h2><button v-if="closeInHeader" type="button" class="dialog-close" :disabled="locked" @click="close"><X :size="16" aria-hidden="true" /><span>关闭</span></button></header>
       <div ref="stage" class="owner-transfer-stage">
         <Transition name="entry-page" @before-enter="activate" @before-leave="retire">
           <div v-if="step === 'members' || step === 'confirm'" v-show="step === 'members'" class="owner-transfer-page" :data-active="step === 'members'">
@@ -180,7 +182,7 @@ onScopeDispose(() => { controller.abort(); stopStatusRead(); animation?.cancel()
               <p v-if="offer">{{ expired ? '已于' : '有效期至' }} {{ new Date(offer.expiresAt).toLocaleString() }}{{ expired ? '过期。' : '。对方接受前可撤回；对方也可以拒绝。' }}</p>
               <InlineFeedback :message="error" :pending="reading && !offer && !ended ? '正在读取转让状态…' : ''" />
               <button v-if="error" type="button" :disabled="locked || reading" @click="error = ''; refreshStatus()">重试</button>
-              <div class="card-actions"><button type="button" :disabled="locked" @click="close">{{ returning ? '返回' : '关闭' }}</button><button v-if="offer && !expired" type="button" class="confirm-button is-danger card-actions-end" :disabled="locked" @click="cancelTransfer">撤回转让</button><button v-else-if="administrator && (expired || ended)" type="button" class="settings-button card-actions-end" :disabled="locked" @click="restart">重新发起转让</button></div>
+              <div v-if="!closeInHeader" class="card-actions"><button type="button" :disabled="locked" @click="close">{{ returning ? '返回' : '关闭' }}</button><button v-if="offer && !expired" type="button" class="confirm-button is-danger card-actions-end" :disabled="locked" @click="cancelTransfer">撤回转让</button><button v-else-if="administrator && (expired || ended)" type="button" class="settings-button card-actions-end" :disabled="locked" @click="restart">重新发起转让</button></div>
             </template>
           </div>
         </Transition>

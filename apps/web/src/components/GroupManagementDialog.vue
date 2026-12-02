@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
-import { ArrowRight } from '@lucide/vue';
+import { ArrowRight, X } from '@lucide/vue';
 import MemberIdentity from './MemberIdentity.vue';
 import InlineFeedback from './InlineFeedback.vue';
 import MemberPicker, { type MemberOption } from './MemberPicker.vue';
@@ -27,6 +27,7 @@ const dissolveName = ref('');
 const dissolveNameMatches = computed(() => dissolveName.value === props.group.name);
 const title = computed(() => ({ invite: '邀请成员', members: '管理成员', transfer: '转让群主', leave: '退出群聊', dissolve: '解散群聊', resolve: '处理群组' })[mode.value]);
 const confirming = computed(() => mode.value !== 'resolve' && (showingConfirmation.value && !!confirmation.value || mode.value === 'leave' || mode.value === 'dissolve'));
+const closeInHeader = computed(() => props.mode !== 'resolve' && !confirming.value);
 const transferName = ref('');
 const transferNameMatches = computed(() => !!confirmation.value && transferName.value === confirmation.value.nickname);
 const stage = ref<HTMLElement | null>(null);
@@ -166,6 +167,7 @@ onScopeDispose(() => {
       <header class="management-header"><div><h2>{{ title }}</h2><p>{{ group.name }}<span v-if="remaining && remaining > 1"> · 还有 {{ remaining - 1 }} 个群聊待处理</span></p></div>
         <button v-if="props.mode === 'resolve' && mode !== 'resolve'" type="button" class="card-header-action" :disabled="busy"
           @click="chooseDisposition(mode === 'transfer' ? 'dissolve' : 'transfer')">{{ mode === 'transfer' ? '解散群聊' : '转让群主' }}<ArrowRight :size="16" aria-hidden="true" /></button>
+        <button v-else-if="closeInHeader" type="button" class="dialog-close" :disabled="busy || pending" @click="close"><X :size="16" aria-hidden="true" /><span>关闭</span></button>
       </header>
       <div ref="stage" class="management-stage">
       <Transition name="entry-mode" @before-leave="retirePage">
@@ -208,7 +210,8 @@ onScopeDispose(() => {
       </div>
       </Transition>
       </div>
-      <footer class="card-actions" :class="{ 'card-actions-no-primary': !confirming }">
+      <InlineFeedback v-if="closeInHeader" :message="error" :pending="busy ? '正在处理…' : ''" />
+      <footer v-else class="card-actions" :class="{ 'card-actions-no-primary': !confirming }">
         <button type="button" class="settings-button" :disabled="busy" @click="close">{{ props.mode === 'resolve' || showingConfirmation ? '返回' : '关闭' }}</button>
         <InlineFeedback class="card-feedback" :message="error" :pending="busy ? '正在处理…' : ''" />
         <button v-if="mode === 'dissolve'" type="submit" form="group-dissolve-form" class="confirm-button is-danger card-actions-end" :disabled="busy || !dissolveNameMatches">确认解散</button>

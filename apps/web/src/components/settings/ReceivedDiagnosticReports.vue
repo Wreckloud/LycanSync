@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref } from 'vue';
-import { Download } from '@lucide/vue';
+import { Download, X } from '@lucide/vue';
 import { authenticatedFetch, readApiError } from '../../auth/authApi';
 import { formatAttachmentSize } from '../../chat/chatMedia';
 import { useSettingsRead } from '../../settings/useSettingsRead';
@@ -82,6 +82,7 @@ async function download(entry: ReceivedReport) {
     <section ref="dialog" role="dialog" aria-modal="true" aria-labelledby="report-library-title" tabindex="-1" class="report-dialog" @keydown="keepDialogFocus">
       <header class="report-header">
         <h2 id="report-library-title">日志管理器</h2>
+        <button type="button" class="dialog-close" @click="emit('close')"><X :size="16" aria-hidden="true" /><span>关闭</span></button>
       </header>
       <InlineFeedback :status="feedback" :message="error || readError" :pending="reading ? '正在读取日志…' : ''" />
       <div class="report-toolbar">
@@ -110,7 +111,6 @@ async function download(entry: ReceivedReport) {
       </div>
       <footer>
         <details><summary>日志保留规则</summary><small>服务器每人最多保留 3 份，全服最多 32 份，最长保留 7 天。</small></details>
-        <button class="settings-button" @click="emit('close')">关闭</button>
       </footer>
     </section>
   </div>
