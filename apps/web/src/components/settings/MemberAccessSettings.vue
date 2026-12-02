@@ -7,13 +7,7 @@ import type { MemberAccessMode } from '../../settings/useMemberAccess';
 const props = defineProps<{ active: boolean }>();
 const emit = defineEmits<{ notice: [message: string] }>();
 const mode = ref<MemberAccessMode | null>(null);
-const invitationDraft = ref<{ id: string; note: string; savedNote: string } | null>(null);
-const memberScroll = ref(0);
-const memberSearch = ref('');
-const origin = ref<'invite' | 'recovery' | null>(null);
-function open(next: MemberAccessMode | null) { memberSearch.value = ''; memberScroll.value = 0; invitationDraft.value = null; origin.value = null; mode.value = next; }
-function manage() { if (mode.value !== 'links') origin.value = mode.value; mode.value = 'links'; }
-function back() { mode.value = origin.value; origin.value = null; }
+function open(next: MemberAccessMode | null) { mode.value = next; }
 watch(() => props.active, active => { if (!active) open(null); });
 </script>
 
@@ -29,7 +23,7 @@ watch(() => props.active, active => { if (!active) open(null); });
     <button type="button" @click="open('links')">链接管理</button>
   </section>
   <DialogTransition>
-    <MemberAccessDialog v-if="active && mode" :key="mode" :active="active" :mode="mode" v-model:invitation-draft="invitationDraft" v-model:member-scroll="memberScroll" :return-to="origin" v-model:member-search="memberSearch" @notice="emit('notice', $event)" @manage="manage" @back="back" @close="open(null)" />
+    <MemberAccessDialog v-if="active && mode" :key="mode" :active="active" :mode="mode" @notice="emit('notice', $event)" @manage="open('links')" @close="open(null)" />
   </DialogTransition>
 </template>
 

@@ -110,8 +110,7 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
       if (mode === 'recovery') links.value = [...links.value.filter(link => link.targetId !== result.record.targetId), result.record];
       offset.value = 0;
       if (mode === 'links') filter.value = 'PENDING';
-      if (result.url) await readAndCopyLink(result.record.id, request);
-      else error.value = '这个旧链接无法再次复制，请在链接管理中重新生成。';
+      if (!result.url) error.value = '这个旧链接无法再次复制，请在链接管理中重新生成。';
       await refresh();
     } catch (exception) { if (current(request)) error.value = message(exception); }
     finally { if (current(request)) { busy.value = false; scheduleRefresh(); } }
@@ -165,7 +164,7 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
   }
   watch(filter, () => {
     offset.value = 0; recordsLoaded.value = false; recordsError.value = ''; links.value = [];
-    // 生成流程会在复制后统一刷新，避免切回待使用分类时重复读取列表。
+    // 生成流程会统一刷新，避免切回待使用分类时重复读取列表。
     if (!busy.value) void refresh();
   }, { flush: 'sync' });
   function visibilityChanged() { if (visible()) void refresh(); else clearTimeout(timer); }

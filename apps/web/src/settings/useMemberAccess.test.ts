@@ -61,16 +61,24 @@ describe('成员访问链接', () => {
     expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
     await state.generate('INVITE');
     expect(request).toHaveBeenCalledWith('access/links', 'POST', { kind: 'INVITE', targetId: null, note: '' }, expect.any(AbortSignal));
+    expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
+    expect(notice).not.toHaveBeenCalled();
+    expect(await state.copyLink()).toBe(true);
     expect(notice).toHaveBeenCalledWith('邀请链接已复制。');
   });
 
-  it('没有可用邀请时自动生成并复制一次', async () => {
+  it('没有可用邀请时只生成，手动复制时重新核对链接', async () => {
     serverLinks = [];
     const { state } = await open(ref(true), 'invite');
     await settle();
     expect(state.generatedUrl.value).toBe(url);
-    expect(navigator.clipboard.writeText).toHaveBeenCalledExactlyOnceWith(url);
+    expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
+    expect(notice).not.toHaveBeenCalled();
     expect(request.mock.calls.filter(([, method]) => method === 'POST')).toHaveLength(1);
+    request.mockClear();
+    expect(await state.copyLink()).toBe(true);
+    expect(request).toHaveBeenCalledExactlyOnceWith('access/links/link-a/url', 'GET', undefined, expect.any(AbortSignal));
+    expect(navigator.clipboard.writeText).toHaveBeenCalledExactlyOnceWith(url);
   });
 
   it('旧链接不能还原时不自动重新生成', async () => {
@@ -98,6 +106,8 @@ describe('成员访问链接', () => {
     const { state } = await open(ref(true), 'invite');
     await state.generate('INVITE');
     expect(state.generatedUrl.value).toBe(url);
+    expect(state.error.value).toBe('');
+    expect(await state.copyLink()).toBe(false);
     expect(state.error.value).toBe('复制失败，请选择链接手动复制。');
     expect(notice).not.toHaveBeenCalled();
   });
@@ -106,6 +116,8 @@ describe('成员访问链接', () => {
     vi.stubGlobal('window', { lycanDesktop: { copyText: vi.fn().mockRejectedValue(new Error('denied')) } });
     const { state } = await open(ref(true), 'invite');
     await state.generate('INVITE');
+    expect(window.lycanDesktop!.copyText).not.toHaveBeenCalled();
+    expect(await state.copyLink()).toBe(false);
     expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
     expect(state.error.value).toContain('复制失败');
   });
@@ -180,7 +192,8 @@ describe('成员访问链接', () => {
     expect(state.filter.value).toBe('PENDING');
     expect(state.links.value[0].id).toBe('renewed-link');
     expect(request.mock.calls.filter(([, method]) => method === 'POST')).toHaveLength(1);
-    expect(navigator.clipboard.writeText).toHaveBeenCalledExactlyOnceWith(url);
+    expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
+    expect(notice).not.toHaveBeenCalled();
     expect(listReads).toHaveLength(1);
   });
 
@@ -225,6 +238,9 @@ describe('成员访问链接', () => {
     state.target.value = member.id; state.note.value = '朋友 的恢复链接';
     await state.generate('RECOVERY');
     expect(request).toHaveBeenCalledWith('access/links', 'POST', { kind: 'RECOVERY', targetId: member.id, note: '朋友 的恢复链接' }, expect.any(AbortSignal));
+    expect(state.generatedUrl.value).toBe(url);
+    expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
+    expect(notice).not.toHaveBeenCalled();
   });
 
   it('生成后列表刷新期间仍禁止重复生成', async () => {

@@ -12,11 +12,10 @@ import { useMemberAccess, type MemberAccessMode, type AccessLinkFilter } from '.
 import { useBackdropDismiss } from './useBackdropDismiss';
 import { keepDialogFocus } from './dialogFocus';
 
-const props = defineProps<{ mode: MemberAccessMode; active: boolean; returnTo?: 'invite' | 'recovery' | null }>();
-const emit = defineEmits<{ close: []; manage: []; back: []; notice: [message: string] }>();
-const invitationDraft = defineModel<{ id: string; note: string; savedNote: string } | null>('invitationDraft', { default: null });
-const memberScroll = defineModel<number>('memberScroll', { default: 0 });
-const memberSearch = defineModel<string>('memberSearch', { default: '' });
+const props = defineProps<{ mode: MemberAccessMode; active: boolean }>();
+const emit = defineEmits<{ close: []; manage: []; notice: [message: string] }>();
+const memberScroll = ref(0);
+const memberSearch = ref('');
 const dialog = ref<HTMLElement | null>(null);
 const stage = ref<HTMLElement | null>(null);
 let animation: Animation | undefined;
@@ -31,15 +30,16 @@ const { links, offset, filter, note, target, generatedUrl, generatedRecord, erro
   recordsLoaded, busy, refreshing, locked, currentTime, refresh, prepareInvitation,
   generate, revoke, copyLink, saveNote, page } = useMemberAccess(computed(() => props.active), props.mode, message => emit('notice', message));
 const title = computed(() => ({ invite: '邀请新朋友', recovery: '恢复成员登录', links: '链接管理' })[props.mode]);
-const closeInHeader = computed(() => props.mode === 'links' && !props.returnTo);
 const pending = (link: AccessLinkRecord) => accessLinkStatus(link, currentTime.value) === '待使用';
 const recoveryTargets = computed(() => new Set(links.value.filter(pending).map(link => link.targetId)));
 const existingRecovery = computed(() => !!selectedMember.value && recoveryTargets.value.has(selectedMember.value.userId));
-const confirmationTitle = computed(() => operation.value === 'recovery'
-  ? existingRecovery.value ? '重新生成恢复链接' : '确认恢复成员登录'
-  : operation.value === 'note' ? '修改备注' : operation.value === 'revoke' ? '撤销链接' : '重新生成链接');
+const confirmationTitle = computed(() => {
+  if (generatedForConfirmation.value) return operation.value === 'recovery' ? '恢复链接已生成' : '链接已重新生成';
+  if (operation.value === 'recovery') return existingRecovery.value ? '重新生成恢复链接' : '确认恢复成员登录';
+  return operation.value === 'note' ? '修改备注' : operation.value === 'revoke' ? '撤销链接' : '重新生成链接';
+});
 const confirmationAction = computed(() => {
-  if (generatedForConfirmation.value) return '重试复制';
+  if (generatedForConfirmation.value) return '复制链接';
   if (operation.value === 'note') return '保存备注';
   if (operation.value === 'revoke') return '确认撤销';
   if (operation.value === 'renew') return '重新生成';
@@ -60,21 +60,21 @@ function selectMember(member: MemberOption) {
 }
 function cancelOperation() { if (!locked.value) { operation.value = null; error.value = ''; } }
 async function confirmOperation() {
+  if (locked.value) return;
   let done = false;
   if (operation.value === 'note' && selectedLink.value) done = await saveNote(selectedLink.value.id, editingNote.value);
   else if (operation.value === 'revoke' && selectedLink.value) done = await revoke(selectedLink.value.id);
   else {
-    // 生成已成功但复制失败时，只重试复制，避免让刚发出的恢复链接失效。
+    // 生成与复制分开操作，复制失败后保留结果，不重复生成或使刚发出的链接失效。
     if (generatedForConfirmation.value) done = await copyLink();
     else {
       const created = operation.value === 'recovery' ? await generate('RECOVERY')
         : selectedLink.value && await generate(selectedLink.value.kind === 'RECOVERY' ? 'RECOVERY' : 'INVITE', selectedLink.value.id);
       generatedForConfirmation.value = !!created;
-      done = !!created && !error.value;
     }
   }
   if (done) operation.value = null;
-  else if (generatedForConfirmation.value && generatedUrl.value) { await nextTick(); linkInput.value?.select(); }
+  else if (generatedForConfirmation.value) await focusConfirmation();
 }
 async function copy(id?: string) {
   const trigger = document.activeElement;
@@ -93,12 +93,7 @@ async function saveInvitationNote() {
 function changeFilter(value: AccessLinkFilter) { error.value = ''; filter.value = value; }
 watch(generatedRecord, (record, previous) => {
   if (props.mode !== 'invite' || !record) return;
-  const draft = invitationDraft.value;
-  if (!previous && draft?.id === record.id && draft.note !== draft.savedNote) note.value = draft.note;
-  else if (record.id !== previous?.id || note.value === previous?.note) note.value = record.note;
-});
-watch([note, generatedRecord], () => {
-  if (props.mode === 'invite' && generatedRecord.value) invitationDraft.value = { id: generatedRecord.value.id, note: note.value, savedNote: generatedRecord.value.note };
+  if (record.id !== previous?.id || note.value === previous?.note) note.value = record.note;
 });
 watch(operation, async () => {
   const element = stage.value;
@@ -132,7 +127,7 @@ onMounted(() => dialog.value?.focus());
       <div ref="stage" class="access-stage">
       <div v-show="!operation" class="access-main">
       <header>
-        <div class="access-heading"><h2>{{ title }}</h2><button v-if="mode !== 'links'" type="button" class="access-manage" :disabled="locked" @click="emit('manage')">链接管理<ArrowRight :size="16" /></button><button v-else-if="returnTo" type="button" class="access-manage" :disabled="locked" @click="emit('back')">{{ returnTo === 'invite' ? '返回邀请' : '返回恢复登录' }}<ArrowRight :size="16" /></button><button v-else type="button" class="dialog-close" :disabled="locked" @click="close"><X :size="16" aria-hidden="true" /><span>关闭</span></button></div>
+        <div class="access-heading"><h2>{{ title }}</h2><button type="button" class="dialog-close" :disabled="locked" @click="close"><X :size="16" aria-hidden="true" /><span>关闭</span></button></div>
         <p v-if="mode === 'invite'">复制链接发给朋友，每条链接可邀请一人。</p>
         <p v-else-if="mode === 'recovery'">找到需要恢复登录的成员，核对后生成链接。</p>
         <p v-else>查看邀请与恢复链接，修改备注或撤销不再需要的链接。</p>
@@ -147,7 +142,7 @@ onMounted(() => dialog.value?.focus());
       <div v-else-if="mode === 'invite'" class="access-body invite-body">
         <template v-if="generatedRecord">
           <label class="settings-field">邀请链接<input ref="linkInput" :value="generatedUrl" readonly aria-label="生成的链接" /></label>
-          <small>{{ accessLinkStatus(generatedRecord, currentTime) }} · 到期：{{ new Date(generatedRecord.expiresAt).toLocaleString() }}</small>
+          <div class="invitation-status"><small>{{ accessLinkStatus(generatedRecord, currentTime) }} · 到期：{{ new Date(generatedRecord.expiresAt).toLocaleString() }}</small><button type="button" class="access-manage" :disabled="locked" @click="emit('manage')">链接管理<ArrowRight :size="14" aria-hidden="true" /></button></div>
           <form class="invitation-note" @submit.prevent="saveInvitationNote">
             <label class="settings-field" for="invitation-note"><span>备注 <small>选填，仅服主可见</small></span><input id="invitation-note" v-model="note" maxlength="100" :disabled="locked" placeholder="朋友的名字或用途" /></label>
             <button :disabled="locked || note.trim() === generatedRecord.note">保存备注</button>
@@ -183,31 +178,31 @@ onMounted(() => dialog.value?.focus());
           <button type="button" :disabled="locked || links.length < 100" @click="page(1)">下一页记录</button>
         </div>
       </div>
-      <footer v-if="!closeInHeader" class="card-actions">
-        <button type="button" :disabled="locked" @click="close">关闭</button>
-        <div v-if="mode === 'invite' && generatedRecord" class="button-actions card-actions-end">
-          <button type="button" :disabled="locked" @click="generate('INVITE')">生成新链接</button>
-          <button type="button" class="confirm-button" :disabled="locked" @click="copy()">复制链接</button>
-        </div>
+      <footer v-if="mode === 'invite' && generatedRecord" class="card-actions">
+        <button type="button" :disabled="locked" @click="generate('INVITE')">生成新链接</button>
+        <button type="button" class="confirm-button card-actions-end" :disabled="locked" @click="copy()">复制链接</button>
       </footer>
       </div>
         <form v-if="operation" class="access-confirm" @submit.prevent="confirmOperation">
-          <header><h2>{{ confirmationTitle }}</h2><p v-if="operation === 'recovery'">请核对成员信息，仅将恢复链接发给本人。</p></header>
+          <header><h2>{{ confirmationTitle }}</h2><p v-if="operation === 'recovery'">{{ generatedForConfirmation ? '请手动复制链接，仅将恢复链接发给本人。' : '请核对成员信息，仅将恢复链接发给本人。' }}</p></header>
           <div class="access-body">
-            <template v-if="operation === 'recovery'">
+            <template v-if="generatedForConfirmation">
+              <label class="settings-field">链接<input ref="linkInput" :value="generatedUrl" readonly aria-label="生成的链接" /></label>
+              <small v-if="generatedRecord">{{ accessLinkStatus(generatedRecord, currentTime) }} · 到期：{{ new Date(generatedRecord.expiresAt).toLocaleString() }}</small>
+            </template>
+            <template v-else-if="operation === 'recovery'">
               <MemberIdentity v-if="selectedMember" :member="selectedMember" :description="existingRecovery ? '已有待使用的恢复链接' : '尚未生成恢复链接'" />
               <p>{{ existingRecovery ? '重新生成后，之前的恢复链接将失效。' : '恢复链接 12 小时有效，请仅发给这位成员。' }}对方使用后，旧设备将退出登录。</p>
-              <label class="settings-field" for="recovery-note"><span>备注 <small>选填，仅服主可见</small></span><input id="recovery-note" v-model="note" maxlength="100" :disabled="locked || generatedForConfirmation" /></label>
+              <label class="settings-field" for="recovery-note"><span>备注 <small>选填，仅服主可见</small></span><input id="recovery-note" v-model="note" maxlength="100" :disabled="locked" /></label>
             </template>
             <template v-else-if="operation === 'note'">
               <label class="settings-field" for="access-note"><span>备注 <small>选填，仅服主可见</small></span><input id="access-note" v-model="editingNote" maxlength="100" :disabled="locked" placeholder="朋友的名字或用途" /></label>
             </template>
             <template v-else>
               <strong v-if="selectedLink?.note">{{ selectedLink.note }}</strong>
-              <p>{{ operation === 'revoke' ? '撤销后，这条链接将立即失效。' : '重新生成后，旧链接将立即失效，新链接会复制到剪贴板。' }}</p>
+              <p>{{ operation === 'revoke' ? '撤销后，这条链接将立即失效。' : '重新生成后，旧链接将立即失效，请手动复制新链接。' }}</p>
             </template>
             <InlineFeedback :message="error" :pending="busy ? '正在处理…' : ''" />
-            <label v-if="generatedForConfirmation && error && generatedUrl" class="settings-field">链接<input ref="linkInput" :value="generatedUrl" readonly aria-label="手动复制链接" /></label>
           </div>
           <div class="card-actions"><button type="button" :disabled="locked" @click="cancelOperation">返回</button><button class="confirm-button card-actions-end" :class="{ 'is-danger': operation === 'revoke' }" :disabled="locked">{{ confirmationAction }}</button></div>
         </form>
@@ -228,8 +223,9 @@ header p { margin: 4px 0 0; }
 p, small { color: var(--muted); }
 small { font-size: 12px; }
 .access-heading, .access-record-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.access-manage { display: inline-flex; align-items: center; gap: 6px; padding: 4px 0; border: 0; background: transparent; color: var(--muted); }
-.access-manage:hover:not(:disabled) { background: transparent; color: var(--text); }
+.invitation-status { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
+.access-manage { display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px; padding: 4px 0; border: 0; background: transparent; color: var(--accent); font-size: 12px; line-height: 20px; cursor: pointer; }
+.access-manage:is(:hover, :focus-visible):not(:disabled) { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
 .access-body { display: grid; gap: 12px; margin: 20px 0; }
 .access-body p { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
 .access-body input { width: 100%; min-width: 0; height: 40px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); color: var(--text); font: inherit; }
