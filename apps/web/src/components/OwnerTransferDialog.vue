@@ -31,7 +31,8 @@ const stage = ref<HTMLElement | null>(null);
 const locked = computed(() => busy.value || !!props.disabled);
 const expired = computed(() => !!offer.value && Date.parse(offer.value.expiresAt) <= now.value);
 const title = computed(() => ({ password: '验证服主恢复密码', members: '选择接任成员', confirm: '确认转让服主', status: '服主转让' })[step.value]);
-const closeInHeader = computed(() => step.value === 'status' && !props.returning && !offer.value && !administrator.value);
+const closeInHeader = computed(() => step.value === 'members' || step.value === 'status' && !offer.value && !administrator.value);
+const closeLabel = computed(() => step.value === 'members' || props.returning ? '返回' : '关闭');
 const controller = new AbortController();
 const backdropEvents = useBackdropDismiss(close);
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -149,13 +150,12 @@ onScopeDispose(() => { controller.abort(); stopStatusRead(); animation?.cancel()
 <template>
   <div class="dialog-backdrop" v-on="backdropEvents" @keydown.esc.stop="close">
     <section ref="dialog" class="owner-transfer-dialog" role="dialog" aria-modal="true" :aria-label="title" tabindex="-1" @keydown="keepDialogFocus">
-      <header class="access-heading"><h2>{{ title }}</h2><button v-if="closeInHeader" type="button" class="dialog-close" :disabled="locked" @click="close"><X :size="16" aria-hidden="true" /><span>关闭</span></button></header>
+      <header class="access-heading"><h2>{{ title }}</h2><button v-if="closeInHeader" type="button" class="dialog-close" :disabled="locked" @click="close"><X :size="16" aria-hidden="true" /><span>{{ closeLabel }}</span></button></header>
       <div ref="stage" class="owner-transfer-stage">
         <Transition name="entry-page" @before-enter="activate" @before-leave="retire">
           <div v-if="step === 'members' || step === 'confirm'" v-show="step === 'members'" class="owner-transfer-page" :data-active="step === 'members'">
             <p>选择一位成员接任服主，下一步核对交接信息。</p>
             <MemberPicker v-model:search="search" v-model:scroll-position="memberScroll" :load="loadServerMembers" :selected="selected?.userId" :disabled="locked" label="搜索服务器成员" @select="select" />
-            <div class="card-actions"><button type="button" :disabled="locked" @click="close">返回</button></div>
           </div>
         </Transition>
         <Transition name="entry-page" @before-leave="retire">

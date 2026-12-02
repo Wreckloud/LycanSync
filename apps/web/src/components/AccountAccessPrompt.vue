@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
+import { X } from '@lucide/vue';
 import InlineFeedback from './InlineFeedback.vue';
 import PasswordField from './PasswordField.vue';
 import { authRequest, type AuthUser } from '../auth/authApi';
@@ -24,6 +25,7 @@ const subtitle = computed(() => preview.value?.kind === 'RECOVERY' ? '回到熟�
   : preview.value?.kind === 'ACTIVATE' ? '让朋友们有个相聚的地方' : '一起开黑，一起看');
 const canRedeem = computed(() => preview.value?.status === 'PENDING'
   || (preview.value?.status === 'COMPLETED' && canRetryRedemption.value));
+const closeInHeader = computed(() => !!props.currentUser || props.offer.server === props.currentServer && !canRedeem.value && !error.value);
 let generation = 0;
 const controller = new AbortController();
 async function checkLink() {
@@ -87,6 +89,7 @@ async function switchServer() {
   <section class="auth-card access-prompt" aria-labelledby="access-prompt-title" @keydown.esc.stop="close">
     <header class="access-header">
       <div><h1 id="access-prompt-title" ref="heading" tabindex="-1">{{ title }}</h1><p>{{ subtitle }}</p></div>
+      <button v-if="closeInHeader" type="button" class="dialog-close" :disabled="busy" @click="close"><X :size="16" aria-hidden="true" /><span>{{ currentUser ? '返回' : '取消' }}</span></button>
     </header>
     <div class="access-body">
       <template v-if="currentUser">
@@ -107,11 +110,11 @@ async function switchServer() {
       <InlineFeedback v-else-if="!error" pending="正在检查邀请…" />
       <p v-else>暂时无法检查此链接，请重试。</p>
     </div>
-    <footer class="card-actions" :class="{ 'card-actions-no-cancel': !!currentUser, 'card-actions-no-primary': !currentUser && offer.server === currentServer && !canRedeem && !error }">
-      <button v-if="!currentUser" type="button" class="settings-button" :disabled="busy" @click="close">取消</button>
+    <InlineFeedback v-if="closeInHeader" :message="error" :pending="busy ? '正在处理…' : ''" />
+    <footer v-else class="card-actions">
+      <button type="button" class="settings-button" :disabled="busy" @click="close">取消</button>
       <InlineFeedback class="card-feedback" :message="error" :pending="busy ? '正在处理…' : ''" />
-      <button v-if="currentUser" type="button" class="confirm-button card-actions-end" :disabled="busy" @click="close">返回</button>
-      <button v-else-if="offer.server !== currentServer" type="button" class="confirm-button card-actions-end" :disabled="busy" @click="switchServer">连接并重启</button>
+      <button v-if="offer.server !== currentServer" type="button" class="confirm-button card-actions-end" :disabled="busy" @click="switchServer">连接并重启</button>
       <button v-else-if="canRedeem" type="button" class="confirm-button card-actions-end" :disabled="busy" @click="join">{{ preview?.kind === 'ACTIVATE' ? '确认激活' : preview?.kind === 'RECOVERY' ? '恢复登录' : '确认加入' }}</button>
       <button v-else-if="error" type="button" class="confirm-button card-actions-end" :disabled="busy" @click="checkLink">重新检查</button>
     </footer>

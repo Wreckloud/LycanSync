@@ -27,7 +27,7 @@ const dissolveName = ref('');
 const dissolveNameMatches = computed(() => dissolveName.value === props.group.name);
 const title = computed(() => ({ invite: '邀请成员', members: '管理成员', transfer: '转让群主', leave: '退出群聊', dissolve: '解散群聊', resolve: '处理群组' })[mode.value]);
 const confirming = computed(() => mode.value !== 'resolve' && (showingConfirmation.value && !!confirmation.value || mode.value === 'leave' || mode.value === 'dissolve'));
-const closeInHeader = computed(() => props.mode !== 'resolve' && !confirming.value);
+const closeInHeader = computed(() => !confirming.value && (props.mode !== 'resolve' || mode.value === 'resolve'));
 const transferName = ref('');
 const transferNameMatches = computed(() => !!confirmation.value && transferName.value === confirmation.value.nickname);
 const stage = ref<HTMLElement | null>(null);
@@ -167,7 +167,7 @@ onScopeDispose(() => {
       <header class="management-header"><div><h2>{{ title }}</h2><p>{{ group.name }}<span v-if="remaining && remaining > 1"> · 还有 {{ remaining - 1 }} 个群聊待处理</span></p></div>
         <button v-if="props.mode === 'resolve' && mode !== 'resolve'" type="button" class="card-header-action" :disabled="busy"
           @click="chooseDisposition(mode === 'transfer' ? 'dissolve' : 'transfer')">{{ mode === 'transfer' ? '解散群聊' : '转让群主' }}<ArrowRight :size="16" aria-hidden="true" /></button>
-        <button v-else-if="closeInHeader" type="button" class="dialog-close" :disabled="busy || pending" @click="close"><X :size="16" aria-hidden="true" /><span>关闭</span></button>
+        <button v-else-if="closeInHeader" type="button" class="dialog-close" :disabled="busy || pending" @click="close"><X :size="16" aria-hidden="true" /><span>{{ props.mode === 'resolve' ? '返回' : '关闭' }}</span></button>
       </header>
       <div ref="stage" class="management-stage">
       <Transition name="entry-mode" @before-leave="retirePage">

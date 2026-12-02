@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
-import { ChevronDown, ChevronUp } from '@lucide/vue';
+import { ChevronDown, ChevronUp, X } from '@lucide/vue';
 import type { GroupSummary } from '../../group/groupApi';
 import type { useRecordingShare } from '../../recording/useRecordingShare';
 import RecordingThumbnail from './RecordingThumbnail.vue';
@@ -36,7 +36,7 @@ onMounted(() => dialog.value?.focus());
 <template>
   <div class="dialog-backdrop" v-on="backdropEvents" @keydown.esc.stop="preview ? preview = false : close()">
     <section ref="dialog" class="recording-share-dialog" role="dialog" aria-modal="true" aria-label="分享到群聊" tabindex="-1" :inert="preview" @keydown="keepDialogFocus">
-      <h2>分享到群聊</h2>
+      <header class="share-heading"><h2>分享到群聊</h2><button type="button" class="dialog-close" @click="close"><X :size="16" aria-hidden="true" /><span>取消</span></button></header>
       <button v-if="share.entry.value" ref="previewButton" type="button" class="share-recording" :aria-label="`预览 ${share.entry.value.applicationName || '录像'}`" @click="previewError = false; preview = true">
         <RecordingThumbnail play-badge :disabled="false" :source="`lycan://app/recordings/${share.entry.value.id}`" />
         <span><span class="share-recording-name">{{ share.entry.value.applicationName || '录像' }}</span><small>选择群聊后添加到待发送附件</small></span>
@@ -58,7 +58,6 @@ onMounted(() => dialog.value?.focus());
           <p v-if="!groups.length">{{ query.trim() ? '没有匹配的群聊' : '暂无可分享的群聊' }}</p>
         </div>
       </div>
-      <footer class="card-actions card-actions-no-primary"><button type="button" @click="close">取消</button></footer>
     </section>
     <section v-if="preview && share.entry.value" class="media-viewer-shell" role="dialog" aria-modal="true" aria-label="分享录像预览" @keydown="keepDialogFocus">
       <MediaVideoSurface :source="`lycan://app/recordings/${share.entry.value.id}`" @close="preview = false" @error="previewError = true" />
@@ -86,6 +85,7 @@ input:focus { border-color: var(--accent); }
 .share-groups button:hover, .share-groups button:focus-visible { background: var(--panel-soft); }
 .share-groups img { width: 32px; height: 32px; border-radius: 5px; }
 .share-groups span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.card-actions, h2, .share-recording { flex-shrink: 0; }
+.share-heading { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 12px; }
+.share-recording { flex-shrink: 0; }
 p { font-size: 13px; color: var(--muted); }
 </style>
