@@ -15,7 +15,7 @@ async function settle() { for (let turn = 0; turn < 4; turn++) await nextTick();
 
 function setup(stored: string | null = null, selectedExecutable?: () => string | undefined) {
   const scope = effectScope();
-  const bridge = { configureActivityMappings: vi.fn(async (_mappings: ActivityMapping[]) => {}),
+  const bridge = { configureActivityMappings: vi.fn(async (mappings: ActivityMapping[]) => { structuredClone(mappings); }),
     listActivityWindows: vi.fn(async () => [option]) };
   const storage = { getItem: vi.fn(() => stored), setItem: vi.fn() };
   const model = scope.run(() => useActivityMappings('member-a', bridge, storage, selectedExecutable))!;

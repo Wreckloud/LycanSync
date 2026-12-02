@@ -75,8 +75,10 @@ export function useActivityMappings(userId: string, desktop?: ActivityBridge,
     busy.value = true;
     error.value = '';
     try {
-      if (selection === undefined) await desktop.configureActivityMappings(next);
-      else await desktop.configureActivityMappings(next, selection);
+      // Electron 无法克隆 Vue 响应式代理，跨 IPC 只传名称和程序路径的普通数据。
+      const mappings = next.map(({ executable, name }) => ({ executable, name }));
+      if (selection === undefined) await desktop.configureActivityMappings(mappings);
+      else await desktop.configureActivityMappings(mappings, selection);
       if (disposed) return false;
       if (next === entries.value) return true;
       entries.value = next;
