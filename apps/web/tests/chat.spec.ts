@@ -382,6 +382,7 @@ test('文本消息使用统一 multipart 接口发送，并按日期分组且仅
       prepareCapture: async () => undefined,
       getProcessMetrics: async () => ({ cpuPercent: 0, memoryMb: 0 }),
       getSystemIdleState: async () => ({ state: 'active', idleSeconds: 0 }),
+      getServerSettings: async () => ({ apiUrl: location.origin }),
       getCurrentActivity: async () => null,
       onActivityChange: () => () => undefined,
       toggleMaximize: () => undefined,
@@ -447,7 +448,7 @@ test('文本消息使用统一 multipart 接口发送，并按日期分组且仅
   await expect(link).toHaveAttribute('href', 'https://example.com/docs');
   await link.click();
   await expect(page.locator('html')).toHaveAttribute('data-external-url', 'https://example.com/docs');
-  await expect(page.locator('.message-list')).toHaveCSS('user-select', 'none');
+  await expect(page.locator('.message-list')).toHaveCSS('user-select', 'text');
   await expect(page.locator('.chat-message-content').first()).toHaveCSS('user-select', 'text');
 
   const composerBoundsBeforeError = await page.locator('.composer').boundingBox();

@@ -169,7 +169,7 @@ test('创建群组时可选择头像，群组栏显示裁剪后的图片', async
   await expect(page.getByLabel('个人状态与设置').getByRole('button', { name: '设置' })).toBeVisible();
   await expect(page.getByLabel('个人状态与设置').getByRole('button', { name: '个人资料' })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: '头像小队' })).toHaveCSS('user-select', 'none');
-  await expect(page.locator('.message-list')).toHaveCSS('user-select', 'none');
+  await expect(page.locator('.message-list')).toHaveCSS('user-select', 'text');
   await expect(page.getByLabel('消息内容')).toHaveCSS('cursor', 'text');
 });
 
