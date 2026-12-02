@@ -1,18 +1,47 @@
-import { expect, it } from 'vitest';
-import { classifyScreenShareReception, createScreenShareReceivePolicy } from './screenShareReceiveProtection';
+import { afterEach, expect, it, vi } from 'vitest';
+import { Track, VideoQuality, type Room } from 'livekit-client';
+import { classifyScreenShareReception, createScreenShareReceivePolicy, startScreenShareReceiveProtection } from './screenShareReceiveProtection';
 
-const healthy = { loss: 0, packets: 100, lost: 0, concealment: 0, videoStalled: false };
+vi.mock('./screenShareViewing', () => ({
+  screenShareViewKinds: (publication: { primary: boolean }) => ({ primary: publication.primary, preview: !publication.primary }),
+  limitScreenShareReceiving: (publication: { isEnabled: boolean; paused: boolean; quality?: VideoQuality }, paused: boolean, quality?: VideoQuality) => {
+    publication.isEnabled = !paused;
+    publication.paused = paused;
+    publication.quality = quality;
+  },
+}));
+
+afterEach(() => vi.useRealTimers());
+
+const healthy = { loss: 0, packets: 100, lost: 0, concealment: 0, videoStalled: false, framesDecoded: 60, freezeDuration: 0 };
 
 it('只有视频实际收包损伤与人声补偿或画面停顿同时出现才判断为拥塞', () => {
   const impaired = { ...healthy, loss: 18, lost: 18 };
   const audio = { ...impaired, concealment: 8 };
   expect(classifyScreenShareReception([healthy], [audio])).toBe('unknown');
-  expect(classifyScreenShareReception([{ ...healthy, videoStalled: true }], [healthy])).toBe('unknown');
+  expect(classifyScreenShareReception([{ ...healthy, videoStalled: true, framesDecoded: 0 }], [healthy])).toBe('quiet');
   expect(classifyScreenShareReception([impaired], [audio])).toBe('bad');
   expect(classifyScreenShareReception([{ ...impaired, loss: 12, lost: 12 }], [audio])).toBe('unknown');
   expect(classifyScreenShareReception([{ ...impaired, videoStalled: true }], [])).toBe('bad');
   expect(classifyScreenShareReception([{ ...impaired, loss: 100, packets: 1, lost: 1 }], [audio])).toBe('unknown');
   expect(classifyScreenShareReception([healthy], [])).toBe('good');
+});
+
+it('恢复接受低帧和少包，但空闲、丢包停顿、冻结与统计缺失不能冒充实际恢复', () => {
+  const staticDesktop = { ...healthy, packets: 2, framesDecoded: 1, videoStalled: true };
+  expect(classifyScreenShareReception([staticDesktop], [])).toBe('good');
+  expect(classifyScreenShareReception([{ ...staticDesktop, loss: null, packets: 0, framesDecoded: 0 }], [])).toBe('quiet');
+  expect(classifyScreenShareReception([{ ...healthy, loss: 1, lost: 1, framesDecoded: 0 }], [])).toBe('unknown');
+  expect(classifyScreenShareReception([{ ...staticDesktop, freezeDuration: 0.1 }], [])).toBe('unknown');
+  expect(classifyScreenShareReception([{ ...staticDesktop, freezeDuration: undefined }], [])).toBe('good');
+  expect(classifyScreenShareReception([{ ...staticDesktop, freezeDuration: null }], [])).toBe('unknown');
+  expect(classifyScreenShareReception([{ ...staticDesktop, packets: 0, framesDecoded: 0, loss: null, freezeDuration: undefined }], [])).toBe('unknown');
+  expect(classifyScreenShareReception([{ ...staticDesktop, framesDecoded: null }], [])).toBe('unknown');
+  expect(classifyScreenShareReception([{ ...staticDesktop, packets: null }], [])).toBe('unknown');
+  expect(classifyScreenShareReception([{ ...staticDesktop, loss: null }], [])).toBe('unknown');
+  expect(classifyScreenShareReception([staticDesktop, null], [])).toBe('unknown');
+  expect(classifyScreenShareReception([staticDesktop], [null])).toBe('unknown');
+  expect(classifyScreenShareReception([], [])).toBe('unknown');
 });
 
 it('持续异常先暂停次要预览再降一级，恢复时分阶段回到原画质', () => {
@@ -37,4 +66,138 @@ it('单路观看遇到持续拥塞可降层，不额外等待一个无法暂停�
   expect(policy.observe('bad', false)).toBe('normal');
   expect(policy.observe('bad', false)).toBe('normal');
   expect(policy.observe('bad', false)).toBe('reduced');
+});
+
+function receiving({ freeze = 0, reportFreeze = true } = {}) {
+  vi.useFakeTimers();
+  const counters = { id: 'video', timestamp: 0, packetsReceived: 0, packetsLost: 0, framesDecoded: 0,
+    totalFreezesDuration: reportFreeze ? freeze : undefined };
+  let missing = false;
+  const makePublication = (primary: boolean) => ({
+    primary, isEnabled: true, isMuted: false, paused: false, quality: undefined as VideoQuality | undefined,
+    track: { getRTCStatsReport: async () => new Map(missing ? [] : [['video', { ...counters, type: 'inbound-rtp', kind: 'video' }]]) },
+  });
+  const main = makePublication(true), preview = makePublication(false);
+  const participant = (publication: ReturnType<typeof makePublication>) => ({
+    getTrackPublication: (source: Track.Source) => source === Track.Source.ScreenShare ? publication : undefined,
+  });
+  const room = { remoteParticipants: new Map([['main', participant(main)], ['preview', participant(preview)]]) } as unknown as Room;
+  const stop = startScreenShareReceiveProtection(room);
+  async function tick({ packets = 100, lost = 0, frames = 60, freeze = 0 } = {}) {
+    counters.timestamp += 2_000;
+    counters.packetsReceived += packets;
+    counters.packetsLost += lost;
+    counters.framesDecoded += frames;
+    if (counters.totalFreezesDuration !== undefined) counters.totalFreezesDuration += freeze;
+    await vi.advanceTimersByTimeAsync(2_000);
+  }
+  async function reduce() {
+    await tick();
+    for (let i = 0; i < 6; i++) await tick({ packets: 80, lost: 20, frames: 0 });
+    expect(main.quality).toBe(VideoQuality.MEDIUM);
+    expect(preview.paused).toBe(true);
+  }
+  return { main, preview, counters, tick, reduce, stop, missing: () => { missing = true; } };
+}
+
+it('拥塞解除后每秒一帧且少包的静态桌面，先恢复主画质再恢复预览', async () => {
+  const f = receiving();
+  try {
+    await f.reduce();
+    for (let i = 0; i < 9; i++) await f.tick({ packets: 4, frames: 2 });
+    expect(f.main.quality).toBe(VideoQuality.MEDIUM);
+    await f.tick({ packets: 4, frames: 2 });
+    expect(f.main.quality).toBeUndefined();
+    expect(f.preview.paused).toBe(true);
+    for (let i = 0; i < 10; i++) await f.tick({ packets: 4, frames: 2 });
+    expect(f.preview.paused).toBe(false);
+  } finally { f.stop(); }
+});
+
+it('每隔数窗才交付一帧的静态桌面保留恢复证据，推进阶段时仍要求本窗收到并解码', async () => {
+  const f = receiving();
+  try {
+    await f.reduce();
+    for (let i = 0; i < 9; i++) await f.tick({ packets: i % 3 === 0 ? 4 : 0, frames: i % 3 === 0 ? 1 : 0 });
+    expect(f.main.quality).toBe(VideoQuality.MEDIUM);
+    await f.tick({ packets: 4, frames: 1 });
+    expect(f.main.quality).toBeUndefined();
+    expect(f.preview.paused).toBe(true);
+    for (let i = 0; i < 12; i++) await f.tick({ packets: i % 3 === 0 ? 4 : 0, frames: i % 3 === 0 ? 1 : 0 });
+    expect(f.preview.paused).toBe(false);
+  } finally { f.stop(); }
+});
+
+it.each(['noPackets', 'noDecoding', 'freeze', 'missing'] as const)('%s 持续时，即使已有九个健康窗口也不能恢复', async reason => {
+  const f = receiving();
+  try {
+    await f.reduce();
+    for (let i = 0; i < 9; i++) await f.tick();
+    if (reason === 'missing') f.missing();
+    for (let i = 0; i < 12; i++) await f.tick({ packets: reason === 'noPackets' ? 0 : 100,
+      frames: reason === 'freeze' || reason === 'missing' ? 2 : 0, freeze: reason === 'freeze' ? 0.1 : 0 });
+    expect(f.main.quality).toBe(VideoQuality.MEDIUM);
+    expect(f.preview.paused).toBe(true);
+    if (reason !== 'missing' && reason !== 'freeze') {
+      await f.tick();
+      expect(f.main.quality).toBe(VideoQuality.MEDIUM);
+    }
+  } finally { f.stop(); }
+});
+
+it.each(['track', 'counters'] as const)('统计%s重建会清空旧恢复证据，重新观察后才能恢复', async reset => {
+  const f = receiving();
+  try {
+    await f.reduce();
+    for (let i = 0; i < 9; i++) await f.tick();
+    if (reset === 'track') f.counters.id = 'replacement';
+    else Object.assign(f.counters, { packetsReceived: 0, packetsLost: 0, framesDecoded: 0, totalFreezesDuration: 0 });
+    await f.tick({ packets: 0, frames: 0 });
+    for (let i = 0; i < 9; i++) await f.tick({ packets: 4, frames: 2 });
+    expect(f.main.quality).toBe(VideoQuality.MEDIUM);
+    await f.tick({ packets: 4, frames: 2 });
+    expect(f.main.quality).toBeUndefined();
+  } finally { f.stop(); }
+});
+
+it('未提供可选冻结统计时，持续少包低帧但确有收包解码进展也能恢复', async () => {
+  const f = receiving({ reportFreeze: false });
+  try {
+    await f.reduce();
+    for (let i = 0; i < 9; i++) await f.tick({ packets: 4, frames: 2 });
+    expect(f.main.quality).toBe(VideoQuality.MEDIUM);
+    await f.tick({ packets: 4, frames: 2 });
+    expect(f.main.quality).toBeUndefined();
+    for (let i = 0; i < 10; i++) await f.tick({ packets: 4, frames: 2 });
+    expect(f.preview.paused).toBe(false);
+  } finally { f.stop(); }
+});
+
+it.each(['appeared', 'disappeared', 'rollback'] as const)('冻结统计%s必须重建观察，不能把九个旧健康窗直接用于恢复', async change => {
+  const f = receiving({ freeze: 1, reportFreeze: change !== 'appeared' });
+  try {
+    await f.reduce();
+    for (let i = 0; i < 9; i++) await f.tick({ packets: 4, frames: 2 });
+    f.counters.totalFreezesDuration = change === 'disappeared' ? undefined : 0;
+    await f.tick({ packets: 4, frames: 2 });
+    expect(f.main.quality).toBe(VideoQuality.MEDIUM);
+    for (let i = 0; i < 9; i++) await f.tick({ packets: 4, frames: 2 });
+    expect(f.main.quality).toBe(VideoQuality.MEDIUM);
+    await f.tick({ packets: 4, frames: 2 });
+    expect(f.main.quality).toBeUndefined();
+  } finally { f.stop(); }
+});
+
+it.each(['framesDecoded', 'totalFreezesDuration', 'packetsReceived', 'packetsLost'] as const)('%s 非有限或负值不能当作恢复或可选字段缺失', async field => {
+  for (const invalid of [NaN, Infinity, -1]) {
+    const f = receiving();
+    try {
+      await f.reduce();
+      for (let i = 0; i < 9; i++) await f.tick();
+      f.counters[field] = invalid;
+      await f.tick({ packets: field === 'packetsReceived' ? 0 : 100, frames: field === 'framesDecoded' ? 0 : 60 });
+      expect(f.main.quality).toBe(VideoQuality.MEDIUM);
+      expect(f.preview.paused).toBe(true);
+    } finally { f.stop(); }
+  }
 });
