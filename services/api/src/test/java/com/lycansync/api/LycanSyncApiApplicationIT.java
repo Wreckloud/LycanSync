@@ -3,6 +3,7 @@ package com.lycansync.api;
 import com.lycansync.api.auth.mapper.AuthMapper;
 import com.lycansync.api.auth.model.AuthUser;
 import com.lycansync.api.auth.service.AuthSecrets;
+import com.lycansync.api.diagnostics.mapper.DiagnosticReportMapper;
 import com.lycansync.api.system.mapper.SystemStateMapper;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.output.MigrateResult;
@@ -13,6 +14,7 @@ import org.springframework.boot.info.BuildProperties;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -72,6 +74,9 @@ class LycanSyncApiApplicationIT {
     @Autowired
     private AuthMapper authMapper;
 
+    @Autowired
+    private DiagnosticReportMapper diagnosticReports;
+
     private String authenticatedSession() {
         return authenticatedSession(UUID.randomUUID(), false);
     }
@@ -128,6 +133,96 @@ class LycanSyncApiApplicationIT {
         mockMvc.perform(get(reports + "/{id}", reportId).header("Authorization", owner))
                 .andExpect(status().isOk()).andExpect(header().string("Content-Encoding", "gzip"))
                 .andExpect(content().bytes(compressed.toByteArray()));
+    }
+
+    @Test
+    void shouldUpgradeV26DiagnosticReportsWithoutDeletingHistory() {
+        String schema = "diagnostic_upgrade";
+        Flyway.configure().dataSource(POSTGRESQL.getJdbcUrl(), POSTGRESQL.getUsername(), POSTGRESQL.getPassword())
+                .schemas(schema).defaultSchema(schema).target("26").load().migrate();
+        String url = POSTGRESQL.getJdbcUrl() + (POSTGRESQL.getJdbcUrl().contains("?") ? "&" : "?")
+                + "currentSchema=" + schema;
+        var migrated = JdbcClient.create(new DriverManagerDataSource(url, POSTGRESQL.getUsername(), POSTGRESQL.getPassword()));
+        UUID member = UUID.randomUUID();
+        UUID report = UUID.randomUUID();
+        migrated.sql("INSERT INTO app_user(id, nickname, avatar, created_at) VALUES (:id, '历史成员', '', CURRENT_TIMESTAMP)")
+                .param("id", member).update();
+        migrated.sql("""
+                        INSERT INTO diagnostic_report(id, user_id, uploaded_at, json_bytes, compressed_report)
+                        VALUES (:id, :member, CURRENT_TIMESTAMP - INTERVAL '8 days', 1, :report)
+                        """)
+                .param("id", report).param("member", member).param("report", new byte[]{1}).update();
+
+        var upgrade = Flyway.configure().dataSource(POSTGRESQL.getJdbcUrl(), POSTGRESQL.getUsername(), POSTGRESQL.getPassword())
+                .schemas(schema).defaultSchema(schema).load();
+        assertThat(upgrade.migrate().migrationsExecuted).isEqualTo(1);
+        assertThat(migrated.sql("SELECT automatic FROM diagnostic_report WHERE id = :id")
+                .param("id", report).query(Boolean.class).single()).isFalse();
+        assertThat(migrated.sql("SELECT COUNT(*) FROM diagnostic_automatic_upload").query(Long.class).single()).isZero();
+        assertThat(upgrade.migrate().migrationsExecuted).isZero();
+    }
+
+    @Test
+    void shouldClaimAutomaticDiagnosticUploadOnlyAfterRolling24Hours() {
+        UUID member = UUID.randomUUID();
+        authenticatedSession(member, false);
+        assertThat(diagnosticReports.claimAutomaticUpload(member)).isEqualTo(1);
+        assertThat(diagnosticReports.claimAutomaticUpload(member)).isZero();
+        jdbcClient.sql("UPDATE diagnostic_automatic_upload SET uploaded_at = clock_timestamp() - INTERVAL '23 hours' WHERE user_id = :id")
+                .param("id", member).update();
+        assertThat(diagnosticReports.claimAutomaticUpload(member)).isZero();
+        jdbcClient.sql("UPDATE diagnostic_automatic_upload SET uploaded_at = clock_timestamp() - INTERVAL '25 hours' WHERE user_id = :id")
+                .param("id", member).update();
+        assertThat(diagnosticReports.claimAutomaticUpload(member)).isEqualTo(1);
+    }
+
+    @Test
+    void shouldHideAndRemoveOnlyExpiredDiagnosticReportsAndAutomaticClaims() {
+        UUID member = UUID.randomUUID();
+        UUID expiredMember = UUID.randomUUID();
+        authenticatedSession(member, false);
+        authenticatedSession(expiredMember, false);
+        UUID fresh = UUID.randomUUID();
+        UUID expired = UUID.randomUUID();
+        byte[] compressed = {1, 2, 3};
+        diagnosticReports.insert(fresh, member, 3, compressed, false);
+        diagnosticReports.insert(expired, expiredMember, 3, compressed, true);
+        diagnosticReports.claimAutomaticUpload(member);
+        diagnosticReports.claimAutomaticUpload(expiredMember);
+        jdbcClient.sql("UPDATE diagnostic_report SET uploaded_at = CURRENT_TIMESTAMP - INTERVAL '8 days' WHERE id = :id")
+                .param("id", expired).update();
+        jdbcClient.sql("UPDATE diagnostic_automatic_upload SET uploaded_at = CURRENT_TIMESTAMP - INTERVAL '8 days' WHERE user_id = :id")
+                .param("id", expiredMember).update();
+
+        assertThat(diagnosticReports.list()).extracting(entry -> entry.id()).contains(fresh).doesNotContain(expired);
+        assertThat(diagnosticReports.content(fresh)).hasValue(compressed);
+        assertThat(diagnosticReports.content(expired)).isEmpty();
+        diagnosticReports.expire();
+        diagnosticReports.expireAutomaticClaims();
+        assertThat(jdbcClient.sql("SELECT COUNT(*) FROM diagnostic_report WHERE id = :id")
+                .param("id", expired).query(Long.class).single()).isZero();
+        assertThat(diagnosticReports.content(fresh)).hasValue(compressed);
+        assertThat(jdbcClient.sql("SELECT COUNT(*) FROM diagnostic_automatic_upload WHERE user_id = :id")
+                .param("id", expiredMember).query(Long.class).single()).isZero();
+        assertThat(jdbcClient.sql("SELECT COUNT(*) FROM diagnostic_automatic_upload WHERE user_id = :id")
+                .param("id", member).query(Long.class).single()).isEqualTo(1);
+    }
+
+    @Test
+    void shouldKeepManualDiagnosticReportsBeforeNewerAutomaticSummaries() {
+        UUID member = UUID.randomUUID();
+        authenticatedSession(member, false);
+        UUID manual = UUID.randomUUID();
+        diagnosticReports.insert(manual, member, 1, new byte[]{1}, false);
+        jdbcClient.sql("UPDATE diagnostic_report SET uploaded_at = CURRENT_TIMESTAMP - INTERVAL '6 days' WHERE id = :id")
+                .param("id", manual).update();
+        for (int index = 0; index < 3; index++) {
+            diagnosticReports.insert(UUID.randomUUID(), member, 1, new byte[]{1}, true);
+        }
+        diagnosticReports.prune(member);
+        assertThat(jdbcClient.sql("SELECT COUNT(*) FROM diagnostic_report WHERE user_id = :id")
+                .param("id", member).query(Long.class).single()).isEqualTo(3);
+        assertThat(diagnosticReports.content(manual)).isPresent();
     }
 
     @DynamicPropertySource
