@@ -351,7 +351,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       const track = await session.start(source.id);
       if (active.cancelled || activeRoom.value !== currentRoom) return;
       const registry = tracksByRoom.get(currentRoom);
-      const publication = await currentRoom.localParticipant.publishTrack(track, {
+      await currentRoom.localParticipant.publishTrack(track, {
         source: Track.Source.ScreenShareAudio, name: 'application-audio:' + source.application,
         forceStereo: true, audioPreset: AudioPresets.musicHighQualityStereo, dtx: false,
       });
@@ -362,6 +362,9 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         throw new Error('screenShareAudioStopNotConfirmed');
       }
       if (active.cancelled || activeRoom.value !== currentRoom) return;
+      // 等待旧声音停止期间可能重连重发，授权应使用当前发布而非原始 SID。
+      const publication = [...currentRoom.localParticipant.audioTrackPublications.values()].find(item => item.track === track);
+      if (!publication) throw new Error('applicationAudioPublicationUnavailable');
       registry?.eligibleTracks.add(track);
       registry?.publishedSids.set(track, publication.trackSid);
       updateTrackSubscriptionPermissions(currentRoom);
@@ -1766,13 +1769,15 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       if (!isCurrentTask() || nativeScreenAudioSession !== session) return false;
       const roomTracks = tracksByRoom.get(currentRoom);
       publishStartedAt = performance.now();
-      const publication = await participant.publishTrack(audioTrack, { source: Track.Source.ScreenShareAudio });
+      await participant.publishTrack(audioTrack, { source: Track.Source.ScreenShareAudio });
       audioStartupEndedAt = performance.now();
       publishMs = audioStartupEndedAt - publishStartedAt;
       if (!isCurrentTask() || nativeScreenAudioSession !== session) return false;
       // 发布失败保留伴奏；发布成功后先确认旧音源停止，再开放新共享声音。
       await stopApplicationAudio();
       if (!isCurrentTask() || nativeScreenAudioSession !== session) return false;
+      const publication = [...participant.audioTrackPublications.values()].find(item => item.track === audioTrack);
+      if (!publication) throw new Error('screenShareAudioPublicationUnavailable');
       roomTracks?.eligibleTracks.add(audioTrack);
       if (publication.trackSid) roomTracks?.publishedSids.set(audioTrack, publication.trackSid);
       updateTrackSubscriptionPermissions(currentRoom);
