@@ -1,11 +1,13 @@
-const { randomUUID } = require('node:crypto');
-const { lstat, mkdir, readdir, rename, rmdir, unlink, writeFile } = require('node:fs/promises');
+const { createHash, randomUUID } = require('node:crypto');
+const { lstat, mkdir, readFile, readdir, rename, rmdir, unlink, writeFile } = require('node:fs/promises');
 const { dirname, join, relative, sep } = require('node:path');
 const { receivedReportPath, reportIdPattern } = require('./diagnostic-reports.cjs');
 const { saveChatDownload } = require('./chat-download.cjs');
 
 const retentionMs = 3 * 24 * 60 * 60 * 1000;
 const capacity = 128 * 1024 * 1024;
+const inboxPattern = /^inbox-[a-f0-9]{32}$/;
+const reportNamePattern = /^LycanSync-diagnostics-(?:\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z-.{0,24}-)?([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.json$/i;
 
 async function info(path) {
   try { return await lstat(path); }
@@ -16,6 +18,7 @@ async function info(path) {
 function createDiagnosticCopies(base) {
   const received = join(base, 'exports', 'received');
   const submitted = join(base, 'diagnostics', 'submitted');
+  const receipts = join(base, 'diagnostics', 'receipts');
   let pending = Promise.resolve();
   function run(operation) {
     const task = pending.then(operation);
@@ -63,12 +66,13 @@ function createDiagnosticCopies(base) {
       const entries = await readdir(path, { withFileTypes: true });
       for (const entry of entries) {
         const name = entry.name, child = join(path, name);
-        if (entry.isDirectory() && (depth === 0 && reportIdPattern.test(name)
+        if (entry.isDirectory() && (depth === 0 && (reportIdPattern.test(name) || inboxPattern.test(name))
             || depth === 1 && /^\d{4}-\d{2}-\d{2}$/.test(name))) {
-          await scan(child, depth + 1);
-          folders.push(child);
+          const inbox = inboxPattern.test(name);
+          await scan(child, inbox ? 3 : depth + 1);
+          if (!inbox) folders.push(child);
         } else if (entry.isFile() && depth !== 1) {
-          const id = /^LycanSync-diagnostics-([0-9a-f-]+)\.json$/i.exec(name)?.[1];
+          const id = reportNamePattern.exec(name)?.[1];
           const part = /^\.lycansync-([0-9a-f-]+)\.part$/i.exec(name)?.[1];
           if (!reportIdPattern.test(id ?? part ?? '')) continue;
           const file = await info(child);
@@ -81,6 +85,14 @@ function createDiagnosticCopies(base) {
     }
     await scan(received, 0);
     await scan(submitted, 3);
+    if (await directory(receipts)) {
+      for (const name of await readdir(receipts)) {
+        if (!/^\.lycansync-[a-f0-9-]+\.part$/i.test(name)) continue;
+        const path = join(receipts, name);
+        const file = await info(path);
+        if (file?.isFile() && file.mtimeMs < cutoff) await discard(path, file);
+      }
+    }
     let total = files.reduce((sum, f) => sum + f.stat.size, 0);
     files.sort((a, b) => a.stat.mtimeMs - b.stat.mtimeMs);
     for (const file of files) {
@@ -93,9 +105,73 @@ function createDiagnosticCopies(base) {
       if (!await directory(folder)) continue;
       try { await rmdir(folder); } catch (error) { if (!['ENOTEMPTY','ENOENT','EEXIST'].includes(error.code)) throw error; }
     }
+    return total;
+  }
+  async function receive({ server, userId, entries, openFolder, download, signal, ensureCurrent }) {
+    if (!reportIdPattern.test(userId)) throw new Error('日志收件账号无效。');
+    const scope = createHash('sha256').update(JSON.stringify([server, userId])).digest('hex').slice(0, 32);
+    const folder = join(received, 'inbox-' + scope);
+    const receiptFile = join(receipts, scope + '.json');
+    await directory(folder, true);
+    ensureCurrent();
+    await openFolder(folder);
+    ensureCurrent();
+    await directory(receipts, true);
+    const stat = await info(receiptFile);
+    if (stat && (!stat.isFile() || stat.size > 16 * 1024)) throw new Error('日志收件记录无效。');
+    const previous = stat ? JSON.parse(await readFile(receiptFile, 'utf8')) : [];
+    if (!Array.isArray(previous) || previous.some(id => !reportIdPattern.test(id))) throw new Error('日志收件记录无效。');
+    const available = new Set(entries.map(entry => entry.id));
+    const seen = new Set(previous.filter(id => available.has(id)));
+    async function remember() {
+      const part = join(receipts, '.lycansync-' + randomUUID() + '.part');
+      try {
+        await writeFile(part, JSON.stringify([...seen]), { flag: 'wx' });
+        ensureCurrent();
+        await rename(part, receiptFile);
+      } finally {
+        try { await unlink(part); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      }
+    }
+    if (previous.length !== seen.size) await remember();
+    let total = await prune();
+    let receivedCount = 0;
+    const files = await readdir(folder);
+    for (const entry of entries) {
+      ensureCurrent();
+      if (entry.userId === userId || seen.has(entry.id)) continue;
+      const time = Date.parse(entry.uploadedAt);
+      if (!reportIdPattern.test(entry.id) || !reportIdPattern.test(entry.userId) || !Number.isFinite(time)
+          || !Number.isSafeInteger(entry.byteSize) || entry.byteSize <= 0 || entry.byteSize > 40 * 1024 * 1024) throw new Error('日志归档信息无效。');
+      const stamp = new Date(time).toISOString().slice(0, 19).replace(/:/g, '-') + 'Z';
+      const nickname = String(entry.nickname || '成员').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim().slice(0, 24);
+      const path = join(folder, `LycanSync-diagnostics-${stamp}-${nickname}-${entry.id}.json`);
+      const existing = files.find(name => name.endsWith('-' + entry.id + '.json'));
+      const existingFile = existing && await info(join(folder, existing));
+      const legacy = existingFile ? null : await locate(entry);
+      if (legacy || existingFile?.isFile() && existingFile.size === entry.byteSize) {
+        ensureCurrent();
+        if (legacy) await rename(legacy, path);
+        seen.add(entry.id);
+        await remember();
+        continue;
+      }
+      if (total + entry.byteSize > capacity) return { receivedCount, capacityReached: true };
+      if (await info(path)) throw new Error('收件目录存在同名文件，请检查后重试。');
+      const response = await download(entry.id);
+      ensureCurrent();
+      if (response.status === 404) continue;
+      if (!response.ok) throw new Error('日志补收已停止，请确认登录状态、服主权限和网络。');
+      await saveChatDownload(path, response, entry.byteSize, signal, ensureCurrent);
+      seen.add(entry.id);
+      await remember();
+      total += entry.byteSize;
+      receivedCount++;
+    }
+    return { receivedCount, capacityReached: false };
   }
   return {
-    locate,
+    receive: options => run(() => receive(options)),
     clean: () => run(() => prune()),
     submit: (json, ensureCurrent) => run(async () => {
       ensureCurrent();
@@ -112,29 +188,6 @@ function createDiagnosticCopies(base) {
       }
       await prune(path);
       return path;
-    }),
-    open: (entry, download, signal, ensureCurrent) => run(async () => {
-      ensureCurrent();
-      const saved = await locate(entry);
-      if (saved) return saved;
-      const path = receivedReportPath(received, entry.id, entry.userId, entry.uploadedAt);
-      await directory(dirname(path), true);
-      if (await info(path)) throw new Error('日志文件已被替换，请先移走同名文件。');
-      const response = await download();
-      ensureCurrent();
-      if (!response.ok) throw new Error('无法接收报告，请确认日志仍在且拥有服主权限。');
-      await saveChatDownload(path, response, entry.byteSize, signal, ensureCurrent);
-      await prune(path);
-      return path;
-    }),
-    remove: (entry, ensureCurrent) => run(async () => {
-      // 升级前后可能各留一份，删除后不能因发现旧平铺副本又显示为已下载。
-      for (const path of candidates(entry)) {
-        if (!await directory(dirname(path))) continue;
-        const file = await info(path);
-        ensureCurrent();
-        if (file?.isFile() && file.size === entry.byteSize) await discard(path, file);
-      }
     }),
   };
 }

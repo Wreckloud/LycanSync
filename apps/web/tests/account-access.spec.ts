@@ -145,7 +145,7 @@ test('服主摘要与日志跨栏目复用，重开、错误及撤权后仅展�
   expect(reportsReads).toBe(0);
   name = '新名称'; release();
   await expect(values.first()).toHaveText(name);
-  await tab('打开日志管理器').click();
+  await tab('查看收到的日志').click();
   const dialog = page.getByRole('dialog', { name: '日志管理器' });
   await expect(dialog.getByText('上传成员', { exact: true })).toBeVisible();
   reports = [
@@ -153,7 +153,7 @@ test('服主摘要与日志跨栏目复用，重开、错误及撤权后仅展�
     { id: 'b', userId: 'first', nickname: '同名', byteSize: 32, uploadedAt: '2026-11-02T09:00:00Z' },
     { id: 'a', userId: 'first', nickname: '同名', byteSize: 32, uploadedAt: '2026-11-01T09:00:00Z' },
   ];
-  await page.clock.fastForward(5500);
+  await tab('刷新').click();
   await expect(dialog.getByText('同名', { exact: true })).toHaveCount(3);
   expect(await dialog.locator('time').evaluateAll(times => times.map(time => time.getAttribute('datetime')))).toEqual(reports.map(report => report.uploadedAt));
   await expect(tab('下载日志')).toHaveCount(3);
@@ -164,10 +164,10 @@ test('服主摘要与日志跨栏目复用，重开、错误及撤权后仅展�
   await dialog.screenshot({ path: testInfo.outputPath('narrow-inbox.png'), animations: 'disabled' });
   await page.setViewportSize({ width: 1440, height: 1000 });
   reportsCode = 503;
-  await page.clock.fastForward(5500);
+  await tab('刷新').click();
   await expect(dialog.getByText('日志读取失败（当前显示上次结果）')).toBeVisible();
   reportsCode = 403;
-  await page.clock.fastForward(31_000);
+  await tab('刷新').click();
   await expect(dialog).toHaveCount(0);
   await expect(values).toHaveCount(0);
   await expect(tab('邀请新朋友')).toHaveCount(0);
@@ -179,50 +179,59 @@ test('服主摘要与日志跨栏目复用，重开、错误及撤权后仅展�
   release(); await expect(values.first()).toHaveText(name);
 });
 
-test('日志弹窗静默更新，过滤自己，按需打开与删除本地副本', async ({ page }, testInfo) => {
-  await page.clock.install();
+test('服主直接打开收件文件夹，仍可向特定成员请求日志', async ({ page }, testInfo) => {
   const owner = { id: 'owner', nickname: '服主', avatar: '', administrator: true };
   await page.route('**/api/auth/me', route => route.fulfill({ json: owner }));
   await page.route('**/api/auth/session', route => route.fulfill({ json: owner }));
   await page.route('**/api/auth/options', route => route.fulfill({ json: { mode: 'invite', initialized: true } }));
   await page.route('**/api/groups', route => route.fulfill({ json: [] }));
   await page.route('**/api/auth/server-settings', route => route.fulfill({ json: { serverName: '测试服' } }));
-  const entry = { nickname: '朋友', userId: 'friend', uploadedAt: '2026-11-26T09:00:00Z', byteSize: 1024, savedPath: '' };
-  const rows = [{ ...entry, id: 'mine', userId: owner.id, nickname: '自己' }];
-  let reads = 0;
-  await page.route('**/api/diagnostics/reports', route => { reads++; return route.fulfill({ json: rows }); });
-  const requests: string[] = [];
-  await page.exposeFunction('fileForTest', (id: string, action: string) => {
-    requests.push(id + ':' + action);
-    rows.find(row => row.id === id)!.savedPath = action === 'open' ? '/received/' + id : '';
-  });
-  const tab = (name: string) => page.getByRole('button', { name, exact: true });
-  await page.goto('/'); await tab('设置').click();
-  await page.evaluate(() => {
-    const diagnosticFile = (window as unknown as { fileForTest(id: string, action: string): Promise<void> }).fileForTest;
-    Object.defineProperty(window, 'lycanDesktop', { configurable: true, value: { diagnosticFile, cleanDiagnosticCopies: async () => {}, cancelDiagnosticFile: () => {} } });
-  });
-  await tab('服主管理').click(); expect(reads).toBe(0);
-  await tab('打开日志管理器').click();
-  await expect(page.getByText('还没有成员上传日志。')).toBeVisible();
   await page.route('**/api/auth/access/members?**', route => route.fulfill({ json: [{ id: 'new-member', nickname: '新成员', avatar: '' }] }));
   await page.route('**/api/diagnostics/reports/request?memberId=new-member', route => route.fulfill({ status: 202 }));
-  await tab('请求成员日志').click();
-  await expect(page.getByText('新成员', { exact: true })).toBeVisible();
-  await page.getByRole('dialog').screenshot({ path: testInfo.outputPath('request-member.png'), animations: 'disabled' });
-  await tab('请求日志').click();
-  await expect(page.getByText(/已请求 新成员 的日志/)).toBeVisible();
-  await page.getByLabel('包含我的报告').check(); await expect(page.getByRole('dialog').getByText('自己', { exact: true })).toBeVisible();
-  await page.getByLabel('包含我的报告').uncheck();
-  rows.unshift({ ...entry, id: 'new' }); await page.clock.fastForward(5500);
-  await expect(tab('打开文件夹')).toHaveCount(1); expect(requests).toEqual([]);
-  await tab('打开文件夹').click(); await expect(tab('删除本地副本')).toBeEnabled();
-  await page.getByRole('dialog', { name: '日志管理器' }).screenshot({ path: testInfo.outputPath('log-manager.png'), animations: 'disabled' });
-  await tab('删除本地副本').click(); await expect(tab('删除本地副本')).toHaveCount(0);
-  await page.clock.fastForward(5500); expect(requests).toEqual(['new:open', 'new:delete']);
-  await page.keyboard.press('Escape');
+  let opens = 0;
+  await page.exposeFunction('openInboxForTest', () => { opens++; return { receivedCount: 1, capacityReached: false }; });
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.addInitScript(() => {
+    const noop = () => {};
+    const openDiagnosticInbox = (window as unknown as { openInboxForTest(): Promise<void> }).openInboxForTest;
+    const ready = async () => ({ phase: 'ready', supported: false, version: 'test', message: '' });
+    Object.defineProperty(window, 'lycanDesktop', { value: {
+      openDiagnosticInbox, getAutoLogin: async () => ({ enabled: true, manualEntryRequired: false }),
+      getServerSettings: async () => ({ apiUrl: window.location.origin, editable: true }),
+      getAccessLink: async () => null, onAccessLink: () => noop,
+      getUpdateState: ready, runStartupUpdate: ready, onUpdateState: () => noop,
+      getWindowVisibility: async () => true, onWindowVisibility: () => noop, isMaximized: async () => false,
+      onMaximizedChange: () => noop, onViewerClosed: () => noop, onClose: () => noop,
+      getSystemIdleState: async () => ({ state: 'active', idleSeconds: 0 }),
+      getCurrentActivity: async () => null, onActivityChange: () => noop,
+      prepareCapture: async () => {}, getProcessMetrics: async () => ({ cpuPercent: 0, memoryMb: 0, entries: [] }),
+      getNativeMediaCapabilities: async () => ({}), setMicrophoneEchoOutput: async () => ({ changed: false }),
+      getRecordingSettings: async () => ({}), getRecordingStatus: async () => ({ phase: 'idle' }),
+      onRecordingState: () => noop, onRecordingClipProgress: () => noop,
+      getSavedDiagnosticReport: async () => null, saveDiagnosticSnapshot: async () => null,
+    } });
+  });
+  await page.goto('/');
+  await button('设置').click();
+  await button('服主管理').click();
+  expect(opens).toBe(0);
+  await button('打开收到的日志').click();
+  await expect(page.getByText('已收到 1 份新日志。')).toBeVisible();
+  expect(opens).toBe(1);
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  const stopped = reads; await page.clock.fastForward(35_000); expect(reads).toBe(stopped);
+  await button('请求成员日志').click();
+  await expect(page.getByText('新成员', { exact: true })).toBeVisible();
+  await page.locator('.settings-block').filter({ has: page.getByRole('heading', { name: '成员日志' }) })
+    .screenshot({ path: testInfo.outputPath('log-folder-settings.png'), animations: 'disabled' });
+  await button('请求日志').click();
+  await expect(page.getByText(/已请求 新成员 的日志/)).toBeVisible();
+  await expect(button('请求成员日志')).toBeFocused();
+  await button('客户端').click();
+  const automatic = page.getByRole('checkbox', { name: /自动发送诊断摘要/ });
+  await expect(automatic).not.toBeChecked();
+  await page.locator('.diagnostic-report-settings').screenshot({ path: testInfo.outputPath('log-upload-settings.png'), animations: 'disabled' });
+  await automatic.check();
+  await expect(automatic).toBeChecked();
 });
 
 test('仅服主显示邀请面板且生成链接只在成功后展示', async ({ page }, testInfo) => {

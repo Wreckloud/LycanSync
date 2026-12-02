@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ref, useId, watch } from 'vue';
+import { nextTick, ref, useId, watch } from 'vue';
 import { ChevronRight } from '@lucide/vue';
 import ExpandSection from '../ExpandSection.vue';
-import { authRequest } from '../../auth/authApi';
+import { authenticatedFetch, authRequest, readApiError } from '../../auth/authApi';
+import { loadServerMembers } from '../../settings/loadServerMembers';
 import { useSettingsRead } from '../../settings/useSettingsRead';
 import InlineFeedback from '../InlineFeedback.vue';
 import { useLoadingHint } from '../useLoadingHint';
@@ -12,6 +13,7 @@ import UploadSettings from './UploadSettings.vue';
 import QqLoginSettings from './QqLoginSettings.vue';
 import DialogTransition from '../DialogTransition.vue';
 import ReceivedDiagnosticReports from './ReceivedDiagnosticReports.vue';
+import MemberPicker, { type MemberOption } from '../MemberPicker.vue';
 
 const props = defineProps<{ active: boolean; leaving: boolean; userId: string }>();
 const emit = defineEmits<{ notice: [message: string]; qqSettingsSaved: [] }>();
@@ -29,6 +31,40 @@ const { value: status, error, loading } = summary;
 const readingSummary = useLoadingHint(() => props.active && loading.value && !status.value);
 const inboxOpen = ref(false);
 const inboxButton = ref<HTMLButtonElement>();
+const desktop = window.lycanDesktop;
+const syncingLogs = ref(false);
+const requestingLogs = ref(false);
+const selectingLogMember = ref(false);
+const logMessage = ref('');
+const logError = ref('');
+async function openLogs() {
+  if (!desktop) { inboxOpen.value = true; return; }
+  if (syncingLogs.value) return;
+  syncingLogs.value = true;
+  logError.value = logMessage.value = '';
+  try {
+    const result = await desktop.openDiagnosticInbox();
+    logMessage.value = result.capacityReached ? '本机日志空间已满，剩余报告仍在服务器上。'
+      : result.receivedCount ? `已收到 ${result.receivedCount} 份新日志。` : '没有新的成员日志。';
+  } catch (cause) { logError.value = cause instanceof Error ? cause.message : '无法接收日志，请重试。'; }
+  finally { syncingLogs.value = false; }
+}
+async function requestLogs(member: MemberOption) {
+  if (requestingLogs.value) return;
+  requestingLogs.value = true;
+  logError.value = logMessage.value = '';
+  try {
+    const response = await authenticatedFetch('/api/diagnostics/reports/request?memberId=' + encodeURIComponent(member.userId),
+      { method: 'POST', signal: AbortSignal.timeout(15_000) });
+    if (!response.ok) throw await readApiError(response);
+    logMessage.value = `已请求 ${member.nickname} 的日志。成员在线且允许上报时会发送。`;
+    selectingLogMember.value = false;
+    await nextTick();
+    if (props.active) requestLogsButton.value?.focus();
+  } catch (cause) { logError.value = cause instanceof Error ? cause.message : '请求日志失败，请重试。'; }
+  finally { requestingLogs.value = false; }
+}
+const requestLogsButton = ref<HTMLButtonElement>();
 function revokeAccess(message: string) {
   summary.clear();
   inboxOpen.value = false;
@@ -41,7 +77,7 @@ async function refreshOwner() {
 }
 watch(() => props.active, active => {
   if (active) void refreshOwner();
-  else { advancedOpen.value = false; inboxOpen.value = false; }
+  else { advancedOpen.value = false; inboxOpen.value = false; selectingLogMember.value = false; }
 }, { immediate: true });
 </script>
 
@@ -53,8 +89,16 @@ watch(() => props.active, active => {
   <section v-else-if="active" class="settings-section owner-settings">
     <MemberAccessSettings :active="active" @notice="emit('notice', $event)" />
     <section class="settings-block">
-      <h2>日志管理</h2>
-      <button ref="inboxButton" class="settings-button" @click="inboxOpen = true">打开日志管理器</button>
+      <h2>成员日志</h2>
+      <div class="settings-action-row">
+        <small v-if="desktop">在文件夹里查看成员报告。打开时补收新日志。</small>
+        <button ref="inboxButton" type="button" class="settings-button" :disabled="syncingLogs" @click="openLogs">{{ desktop ? '打开收到的日志' : '查看收到的日志' }}</button>
+      </div>
+      <button v-if="desktop" ref="requestLogsButton" type="button" class="disclosure-trigger" :aria-expanded="selectingLogMember" @click="selectingLogMember = !selectingLogMember">
+        <ChevronRight :size="12" class="disclosure-arrow" :class="{ 'is-open': selectingLogMember }" aria-hidden="true" />请求成员日志
+      </button>
+      <MemberPicker v-if="desktop && selectingLogMember" class="log-member-picker" :load="loadServerMembers" :disabled="requestingLogs" label="搜索服务器成员" action="请求日志" @select="requestLogs" />
+      <InlineFeedback :message="logError" :status="logMessage" :pending="syncingLogs ? '正在补收日志…' : ''" />
     </section>
     <DialogTransition :focus-fallback="inboxButton">
       <ReceivedDiagnosticReports v-if="inboxOpen" :user-id="userId" @close="inboxOpen = false" @denied="revokeAccess" />
@@ -84,6 +128,8 @@ watch(() => props.active, active => {
 
 <style scoped>
 .advanced-settings { display: grid; gap: 20px; padding-top: 12px; }
+.log-member-picker { margin-top: 8px; }
+.log-member-picker :deep(.member-picker-list) { height: auto; max-height: 176px; }
 .owner-status { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(0, 2fr); gap: 10px 20px; margin: 12px 0; font-size: 14px; line-height: 20px; }
 .owner-status dt { color: var(--muted); }
 .owner-status dd { margin: 0; overflow-wrap: anywhere; }

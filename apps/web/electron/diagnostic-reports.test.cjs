@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { mkdir, mkdtemp, readFile, rename, rm, writeFile } = require('node:fs/promises');
 const { join, resolve } = require('node:path');
 const { test } = require('node:test');
-const { compactSavedSamples, createDiagnosticReportStore, parseDiagnosticReport, prepareCheckpoint, validateReportText, receivedReportPath, reportIdPattern } = require('./diagnostic-reports.cjs');
+const { compactSavedSamples, createDiagnosticReportStore, parseDiagnosticReport, prepareCheckpoint, validateReportText, receivedReportPath } = require('./diagnostic-reports.cjs');
 const { createDiagnosticCopies } = require('./diagnostic-copies.cjs');
 const { readFileSync } = require('node:fs');
 const { runInNewContext } = require('node:vm');
@@ -265,32 +265,42 @@ test('本地副本无法写入时仍能上传，并明确返回保存结果', as
   assert.equal(JSON.parse(require('node:zlib').gunzipSync(result.gzip)).kind, 'lycansync-diagnostics');
 });
 
-test('报告只有打开时才下载，重复打开复用本地文件，删除后不再自动写回', async t => {
+test('收件按账号隔离，校验权限，删除后不重新下载，并可重试半截文件', async t => {
   const { directory } = await fixture(t);
   const f = ipcFixture();
   const id = '30122072-cabb-4be1-89ab-a49351c83457';
-  const json = report('联测');
-  const entry = { id, userId: '640d8632-a8af-44dc-ad96-15418a6b2f51', uploadedAt: '2026-11-26T20:30:00Z', byteSize: Buffer.byteLength(json) };
-  let downloads = 0, revealed, short = false, allowed = true;
+  const owner = '217e00df-f909-4cde-a9a8-dcd2a44ab151';
+  const json = report('fixture');
+  const entry = { id, userId: '640d8632-a8af-44dc-ad96-15418a6b2f51', nickname: '朋友:测试',
+    uploadedAt: new Date().toISOString(), byteSize: Buffer.byteLength(json) };
+  let downloads = 0, folder, short = true, allowed = true;
   const copies = createDiagnosticCopies(directory);
-  Object.assign(f.state, { APP_ORIGIN: 'lycan://app', AbortSignal, Request, reportIdPattern, diagnosticCopies: copies,
-    shell: { showItemInFolder: path => { revealed = path; } },
+  Object.assign(f.state, { APP_ORIGIN: 'lycan://app', AbortSignal, Request, diagnosticCopies: copies,
+    backend: { origin: 'https://example.test' }, shell: { async openPath(path) { folder = path; return ''; } },
     serveApplication: async request => {
       if (!allowed) return new Response(null, { status: 403 });
-      if (request.url.endsWith('/reports')) return Response.json([entry]);
-      assert.ok(request.url.endsWith('/' + id)); downloads++; return new Response(short ? '{' : json);
-    } });
-  const file = action => f.handlers.get('diagnostics:file')({ trusted: true }, id, action);
-  await file('open'); await file('open');
-  assert.equal(downloads, 1); assert.equal(await readFile(revealed, 'utf8'), json);
-  const old = receivedReportPath(join(directory, 'exports', 'received'), id);
-  await writeFile(old, json);
-  allowed = false; await assert.rejects(file('delete'), /权限/); allowed = true;
-  await file('delete'); assert.equal(await copies.locate(entry), null);
-  await copies.clean(); assert.equal(downloads, 1);
-  short = true; await assert.rejects(file('open'), /完整下载/); assert.equal(await copies.locate(entry), null);
-  await assert.rejects(f.handlers.get('diagnostics:file')({ trusted: false }, id, 'open'), /无效/);
-  await writeFile(old, json); await file('open'); assert.equal(revealed, old); assert.equal(downloads, 2);
+      if (request.url.endsWith('/session')) return Response.json({ id: owner, administrator: true });
+      if (request.url.endsWith('/reports')) return Response.json([entry, { ...entry, userId: owner, id: owner }]);
+      assert.ok(request.url.endsWith('/' + id)); downloads++;
+      return new Response(short ? '{' : json);
+    },
+  });
+  const open = () => f.handlers.get('diagnostics:open-inbox')({ trusted: true });
+  const { readdir, unlink } = require('node:fs/promises');
+  await assert.rejects(open(), /完整下载/);
+  assert.deepEqual(await readdir(folder), []);
+  short = false;
+  assert.equal((await open()).receivedCount, 1);
+  const [reportFile] = await readdir(folder);
+  assert.match(reportFile, /朋友_测试/);
+  assert.equal(await readFile(join(folder, reportFile), 'utf8'), json);
+  await unlink(join(folder, reportFile));
+  assert.equal((await open()).receivedCount, 0);
+  assert.deepEqual(await readdir(folder), []);
+  assert.equal(downloads, 2);
+  allowed = false;
+  await assert.rejects(open(), /服主权限/);
+  await assert.rejects(f.handlers.get('diagnostics:open-inbox')({ trusted: false }), /不能打开/);
 });
 
 test('自动副本按三天和合计容量清理，保护导出、未知文件和其他目录', async t => {
@@ -323,6 +333,30 @@ test('自动副本按三天和合计容量清理，保护导出、未知文件�
   assert.equal(await readFile(other, 'utf8'), 'keep'); assert.equal(await readFile(manual, 'utf8'), 'manual');
   assert.equal(await readFile(outside, 'utf8'), 'outside');
   assert.equal(await readFile(misplaced, 'utf8'), 'keep');
+});
+
+test('收件跳过已消失报告，失去权限即停止，磁盘预算不足时不开始下载', async t => {
+  const { directory } = await fixture(t);
+  const copies = createDiagnosticCopies(directory);
+  const userId = '217e00df-f909-4cde-a9a8-dcd2a44ab151';
+  const entry = { userId: '640d8632-a8af-44dc-ad96-15418a6b2f51', uploadedAt: new Date().toISOString(), byteSize: 1024 };
+  const entries = [1, 2, 3].map(index => ({ ...entry, id: `30122072-cabb-4be1-89ab-a49351c8345${index}` }));
+  const downloaded = [];
+  const options = {
+    server: 'https://example.test', userId, entries, signal: new AbortController().signal, ensureCurrent() {}, async openFolder() {},
+    async download(id) {
+      downloaded.push(id);
+      return new Response(null, { status: downloaded.length === 1 ? 404 : 403 });
+    },
+  };
+  await assert.rejects(copies.receive(options), /补收已停止/);
+  assert.deepEqual(downloaded, entries.slice(0, 2).map(entry => entry.id));
+  const { truncate } = require('node:fs/promises');
+  const full = await copies.submit('{}', () => {});
+  await truncate(full, 128 * 1024 * 1024);
+  const result = await copies.receive(options);
+  assert.deepEqual(result, { receivedCount: 0, capacityReached: true });
+  assert.equal(downloaded.length, 2);
 });
 
 test('保存只接受可信页面且不落盘体验说明，上次导出不混入本次环境或事件', async () => {

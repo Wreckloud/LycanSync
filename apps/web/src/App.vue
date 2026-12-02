@@ -1129,6 +1129,13 @@ function previewGroup(groupId: string) {
 }
 const diagnosticReport = useDiagnosticReport({
   room: () => rtc.room, participants: () => rtc.participants,
+  backgroundUpload: desktop && { userId: props.user.id,
+    busy: () => initialLoading.value || rtc.status !== 'idle' || Boolean(joiningGroupId.value)
+      || Boolean(captureRequest.value || rtc.remoteControlActive || rtc.remoteControlGranting || rtc.remoteControlCleanupPending)
+      || recording.state.value.phase !== 'idle' || Boolean(clipExport.task.value)
+      || [...transfers.outgoing.values()].some(transfer => transfer.item && transfer.state !== 'failed')
+      || [...transfers.downloads.values()].some(transfer => transfer.controller),
+  },
   settings: () => ({ quality: rtc.currentScreenShareQuality, customQuality: rtc.currentCustomScreenShareQuality,
     inputGain: inputGain.value, outputVolume: outputVolume.value,
     screenShareVolume: screenShareVolume.value, voiceVolumeBalance: voiceVolumeBalance.value,

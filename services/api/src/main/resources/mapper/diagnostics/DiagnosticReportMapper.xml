@@ -2,22 +2,35 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.lycansync.api.diagnostics.mapper.DiagnosticReportMapper">
     <insert id="insert">
-        INSERT INTO diagnostic_report(id, user_id, uploaded_at, json_bytes, compressed_report)
-        VALUES (#{id}, #{userId}, clock_timestamp(), #{size}, #{gzip})
+        INSERT INTO diagnostic_report(id, user_id, uploaded_at, json_bytes, compressed_report, automatic)
+        VALUES (#{id}, #{userId}, clock_timestamp(), #{size}, #{gzip}, #{automatic})
     </insert>
+    <insert id="claimAutomaticUpload">
+        INSERT INTO diagnostic_automatic_upload(user_id, uploaded_at) VALUES (#{userId}, clock_timestamp())
+        ON CONFLICT (user_id) DO UPDATE SET uploaded_at = EXCLUDED.uploaded_at
+        WHERE diagnostic_automatic_upload.uploaded_at &lt;= EXCLUDED.uploaded_at - INTERVAL '24 hours'
+    </insert>
+    <delete id="expire">
+        DELETE FROM diagnostic_report WHERE uploaded_at &lt;= CURRENT_TIMESTAMP - INTERVAL '7 days'
+    </delete>
+    <delete id="expireAutomaticClaims">
+        DELETE FROM diagnostic_automatic_upload WHERE uploaded_at &lt;= CURRENT_TIMESTAMP - INTERVAL '7 days'
+    </delete>
     <delete id="prune">
         DELETE FROM diagnostic_report WHERE id IN (
-            SELECT id FROM diagnostic_report WHERE user_id = #{userId} ORDER BY uploaded_at DESC, id DESC OFFSET 3
+            SELECT id FROM diagnostic_report WHERE user_id = #{userId} ORDER BY automatic, uploaded_at DESC, id DESC OFFSET 3
         )
     </delete>
     <delete id="pruneOldest">
-        DELETE FROM diagnostic_report WHERE id IN (SELECT id FROM diagnostic_report ORDER BY uploaded_at DESC, id DESC OFFSET 32)
+        DELETE FROM diagnostic_report WHERE id IN (SELECT id FROM diagnostic_report ORDER BY automatic, uploaded_at DESC, id DESC OFFSET 32)
     </delete>
     <select id="list" resultType="com.lycansync.api.diagnostics.model.DiagnosticReportEntry">
         SELECT r.id, r.user_id AS userId, u.nickname, r.uploaded_at AS uploadedAt, r.json_bytes AS byteSize
-        FROM diagnostic_report r JOIN app_user u ON u.id = r.user_id ORDER BY r.uploaded_at DESC, r.id DESC
+        FROM diagnostic_report r JOIN app_user u ON u.id = r.user_id
+        WHERE r.uploaded_at &gt; CURRENT_TIMESTAMP - INTERVAL '7 days' ORDER BY r.uploaded_at DESC, r.id DESC
     </select>
     <select id="content" resultType="_byte[]">
         SELECT compressed_report FROM diagnostic_report WHERE id = #{id}
+        AND uploaded_at &gt; CURRENT_TIMESTAMP - INTERVAL '7 days'
     </select>
 </mapper>

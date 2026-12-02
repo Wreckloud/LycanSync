@@ -5,6 +5,7 @@ import packageInfo from '../../package.json';
 import { SCREEN_SHARE_QUALITIES, screenShareQuality, type CustomScreenShareQuality } from '../rtc/screenShareQuality';
 import { serializeDiagnosticReport } from './serializeDiagnosticReport';
 import { authenticatedFetch, readApiError } from '../auth/authApi';
+import { useAutomaticDiagnosticUpload } from './useAutomaticDiagnosticUpload';
 
 const SAMPLE_INTERVAL_MS = 2_000;
 const CHECKPOINT_INTERVAL_MS = 15_000;
@@ -388,6 +389,7 @@ export function useDiagnosticReport(options: {
   participants: () => Participant[];
   settings: () => DiagnosticSettings;
   automaticDefault?: boolean;
+  backgroundUpload?: { userId: string; busy: () => boolean };
 }) {
   const latest = shallowRef<MediaDiagnosticsSnapshot | null>(null);
   const recording = ref(false);
@@ -415,6 +417,29 @@ export function useDiagnosticReport(options: {
   let endedAt: string | null = null;
   let lastRoomDisconnect: { time: string; reason: string } | null = null;
   let samples: DiagnosticSample[] = [];
+  const automaticUpload = options.backgroundUpload && useAutomaticDiagnosticUpload({
+    userId: options.backgroundUpload.userId,
+    busy: () => saving.value || options.backgroundUpload!.busy(),
+    digest: () => {
+      const mediaSamples = samples.filter(sample => sample.audio.length || sample.streams.length);
+      const last = mediaSamples.at(-1);
+      if (!last) return null;
+      let peakLossPercent: number | null = null;
+      let peakJitterMs: number | null = null;
+      for (const sample of mediaSamples.slice(-30)) {
+        for (const audio of sample.audio) {
+          const loss = audio.quality?.lossPercent;
+          if (loss != null) peakLossPercent = Math.max(peakLossPercent ?? 0, loss);
+          if (audio.jitterMs != null) peakJitterMs = Math.max(peakJitterMs ?? 0, audio.jitterMs);
+        }
+      }
+      return {
+        capturedAt: last.time, clientVersion: packageInfo.version, sampleCount: mediaSamples.length,
+        peakLossPercent, peakJitterMs,
+        disconnectReason: lastRoomDisconnect && lastRoomDisconnect.time >= samples[0].time ? lastRoomDisconnect.reason : null,
+      };
+    },
+  });
   let sampleBytes = 0;
   let sampleSizes: number[] = [];
   let sampleSequence = 0;
@@ -764,6 +789,7 @@ export function useDiagnosticReport(options: {
 
   // 退出仍要写完诊断快照，此时主进程已停止提供报告列表。
   function beginClose() {
+    automaticUpload?.stop();
     closing = true;
     requestedUpload?.abort();
     savedReportGeneration++;
@@ -885,7 +911,8 @@ export function useDiagnosticReport(options: {
     }
     finally { saving.value = false; }
   }
-  watch(options.room, () => {
+  watch(options.room, (_room, previousRoom) => {
+    if (previousRoom) automaticUpload?.retain();
     if (!automaticEnabled.value) stop('roomChanged');
     else void checkpoint(true);
     generation++; latest.value = null; sampler = createMediaDiagnosticsSampler(); streamSegments.clear();
@@ -906,6 +933,6 @@ export function useDiagnosticReport(options: {
   if (automaticEnabled.value) start(true);
   void refreshSavedReport();
   onScopeDispose(() => { stop('closed'); disposed = true; generation++; if (timer) clearInterval(timer); });
-  return { latest, recording, requestedUploadEnabled, setRequestedUpload, canUploadRequested, uploadRequested, automaticEnabled, discardedSamples, sampleCount, reason, error, saving, notes, problemMarkers, markProblem, recordRoomDisconnect,
+  return { latest, recording, requestedUploadEnabled, setRequestedUpload, canUploadRequested, uploadRequested, automaticEnabled, automaticUpload, discardedSamples, sampleCount, reason, error, saving, notes, problemMarkers, markProblem, recordRoomDisconnect,
     savedReport, savedSizeBytes, persistenceError, setViewing, setAutomatic, start, stop, save, upload, exportStatus, clearSaved, beginClose, flush };
 }

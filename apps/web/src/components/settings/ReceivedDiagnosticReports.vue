@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onScopeDispose, ref } from 'vue';
-import { ChevronRight, Download, FolderOpen, Trash2 } from '@lucide/vue';
+import { ChevronRight, Download } from '@lucide/vue';
 import { authenticatedFetch, readApiError } from '../../auth/authApi';
 import { formatAttachmentSize } from '../../chat/chatMedia';
 import { useSettingsRead } from '../../settings/useSettingsRead';
@@ -11,10 +11,9 @@ import MemberPicker, { type MemberOption } from '../MemberPicker.vue';
 import { loadServerMembers } from '../../settings/loadServerMembers';
 import InlineFeedback from '../InlineFeedback.vue';
 
-interface ReceivedReport { id: string; userId?: string; nickname: string; uploadedAt: string; byteSize: number; savedPath?: string | null }
+interface ReceivedReport { id: string; userId?: string; nickname: string; uploadedAt: string; byteSize: number }
 const props = defineProps<{ userId: string }>();
 const emit = defineEmits<{ close: []; denied: [message: string] }>();
-const desktop = window.lycanDesktop;
 const dialog = ref<HTMLElement>();
 const includeOwn = ref(false);
 const activeId = ref('');
@@ -22,7 +21,6 @@ const feedback = ref('');
 const error = ref('');
 const choosingMember = ref(false);
 const requesting = ref(false);
-const cleanupError = ref('');
 const lifetime = new AbortController();
 const backdrop = useBackdropDismiss(() => emit('close'));
 const reports = useSettingsRead(async signal => {
@@ -45,26 +43,18 @@ const reportDays = computed(() => {
   return days;
 });
 
-let timer: ReturnType<typeof setTimeout> | undefined;
 async function refresh() {
-  clearTimeout(timer);
   if (document.hidden || lifetime.signal.aborted) return;
   await reports.refresh();
-  clearTimeout(timer);
-  if (!lifetime.signal.aborted && !document.hidden) timer = setTimeout(refresh, readError.value ? 30_000 : 5_000);
 }
 onMounted(async () => {
   dialog.value?.focus();
   document.addEventListener('visibilitychange', refresh);
-  try { await desktop?.cleanDiagnosticCopies(); }
-  catch { cleanupError.value = '部分日志副本未能清理，请检查目录权限或文件占用。'; }
   await refresh();
 });
 onScopeDispose(() => {
   lifetime.abort();
-  clearTimeout(timer);
   document.removeEventListener('visibilitychange', refresh);
-  if (activeId.value) desktop?.cancelDiagnosticFile();
 });
 
 async function requestReport(member: MemberOption) {
@@ -86,26 +76,22 @@ async function requestReport(member: MemberOption) {
   }
 }
 
-async function file(entry: ReceivedReport, action: 'open' | 'delete') {
+async function download(entry: ReceivedReport) {
   if (activeId.value) return;
   // 即将禁用行按钮，先把键盘焦点留在弹窗内。
   dialog.value?.focus({ preventScroll: true });
   activeId.value = entry.id;
   feedback.value = error.value = '';
   try {
-    if (desktop) {
-      await desktop.diagnosticFile(entry.id, action);
-    } else {
-      const response = await authenticatedFetch('/api/diagnostics/reports/' + entry.id, { signal: lifetime.signal });
-      if (!response.ok) throw await readApiError(response);
-      const blob = await response.blob();
-      if (blob.size !== entry.byteSize) throw new Error('报告未完整下载，请重试。');
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url; link.download = 'LycanSync-diagnostics-' + entry.id + '.json'; link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 0);
-      feedback.value = '报告已交给浏览器下载。';
-    }
+    const response = await authenticatedFetch('/api/diagnostics/reports/' + entry.id, { signal: lifetime.signal });
+    if (!response.ok) throw await readApiError(response);
+    const blob = await response.blob();
+    if (blob.size !== entry.byteSize) throw new Error('报告未完整下载，请重试。');
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url; link.download = 'LycanSync-diagnostics-' + entry.id + '.json'; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+    feedback.value = '报告已交给浏览器下载。';
   } catch (reason) {
     if (!lifetime.signal.aborted) error.value = reason instanceof Error ? reason.message : '日志操作失败，请重试。';
   } finally {
@@ -124,14 +110,17 @@ async function file(entry: ReceivedReport, action: 'open' | 'delete') {
           {{ choosingMember ? '返回收件箱' : '请求成员日志' }}<ChevronRight :size="14" aria-hidden="true" />
         </button>
       </header>
-      <InlineFeedback :status="feedback" :message="error || readError || cleanupError" :pending="reading ? '正在读取日志…' : ''" />
+      <InlineFeedback :status="feedback" :message="error || readError" :pending="reading ? '正在读取日志…' : ''" />
       <div v-if="choosingMember" class="report-content">
         <MemberPicker :load="loadServerMembers" :disabled="requesting" label="搜索服务器成员" action="请求日志" @select="requestReport" />
       </div>
       <template v-else>
         <div class="report-toolbar">
           <h3>最近收到</h3>
-          <label><input v-model="includeOwn" type="checkbox" /> 包含我的报告</label>
+          <div class="report-actions">
+            <label><input v-model="includeOwn" type="checkbox" /> 包含我的报告</label>
+            <button type="button" class="settings-button" :disabled="loading" @click="refresh">刷新</button>
+          </div>
         </div>
         <div class="report-content">
           <p v-if="entries && !reportDays.size" class="empty">还没有成员上传日志。</p>
@@ -143,18 +132,16 @@ async function file(entry: ReceivedReport, action: 'open' | 'delete') {
                 <small><time :datetime="entry.uploadedAt">{{ new Date(entry.uploadedAt).toLocaleTimeString() }}</time> · {{ formatAttachmentSize(entry.byteSize) }}</small>
               </div>
               <div class="report-actions">
-                <button class="settings-button" :aria-label="desktop ? '打开文件夹' : '下载日志'" :disabled="!!activeId" @click="file(entry, 'open')">
-                  <component :is="desktop ? FolderOpen : Download" :size="15" aria-hidden="true" /><span>{{ desktop ? '打开文件夹' : '下载日志' }}</span>
+                <button class="settings-button" aria-label="下载日志" :disabled="!!activeId" @click="download(entry)">
+                  <Download :size="15" aria-hidden="true" /><span>下载日志</span>
                 </button>
-                <button v-if="desktop && entry.savedPath" class="settings-button report-delete" :disabled="!!activeId"
-                  title="删除本地副本" aria-label="删除本地副本" @click="file(entry, 'delete')"><Trash2 :size="15" /></button>
               </div>
             </div>
           </section>
         </div>
       </template>
       <footer>
-        <details><summary>日志保留规则</summary><small>服务器每人保留最近 3 份，全服最多 32 份。<template v-if="desktop">本地自动副本保留 3 天，合计最多 128 MiB。</template></small></details>
+        <details><summary>日志保留规则</summary><small>服务器每人最多保留 3 份，全服最多 32 份，最长保留 7 天。</small></details>
         <button class="settings-button" @click="emit('close')">关闭</button>
       </footer>
     </section>
@@ -182,7 +169,6 @@ h4 { padding: 4px 0; font-weight: 500; }
 .report-info strong { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .report-info small { font-variant-numeric: tabular-nums; }
 .report-actions { flex-shrink: 0; }
-.report-delete:is(:hover,:focus-visible):enabled { color: var(--danger); }
 footer { border-top: 1px solid var(--border); padding-top: 12px; }
 footer summary { cursor: pointer; }
 footer small { display: block; margin-top: 6px; }

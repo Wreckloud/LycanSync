@@ -33,12 +33,12 @@ function proxyFixture(overrides = {}) {
   return { serve, forwarded, context };
 }
 
-test('只为服主成功读取的日志补充本机接收位置，撤权不读取文件', async () => {
+test('日志列表透过代理保留权限错误，读取元数据时不访问本地副本', async () => {
   let status = 403;
   let lookups = 0;
   const { serve } = proxyFixture({
     resolve, app: { getPath: () => '/local' },
-    net: { fetch: async () => Response.json(status === 200 ? [{ id: 'first', savedPath: 'remote-path' }] : {}, { status }) },
+    net: { fetch: async () => Response.json(status === 200 ? [{ id: 'first' }] : {}, { status }) },
     diagnosticCopies: { locate: async () => { lookups++; return '/local/verified'; } },
   });
   const request = () => serve(new Request('lycan://app/api/diagnostics/reports'));
@@ -46,8 +46,8 @@ test('只为服主成功读取的日志补充本机接收位置，撤权不读�
   assert.equal(lookups, 0);
   status = 200;
   const result = await request();
-  assert.deepEqual(await result.json(), [{ id: 'first', savedPath: '/local/verified' }]);
-  assert.equal(lookups, 1);
+  assert.deepEqual(await result.json(), [{ id: 'first' }]);
+  assert.equal(lookups, 0);
 });
 
 test('语音凭证分开记录本地准备、响应头往返和同一响应的服务端计时', async () => {

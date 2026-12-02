@@ -233,9 +233,7 @@ interface Window {
     getProcessMetrics(): Promise<DesktopProcessMetrics>;
     exportDiagnosticReport(report: string): Promise<{ saved: false } | { saved: true; filePath: string; unavailableCount: number }>;
     prepareDiagnosticUpload(report: string): Promise<{ gzip: Uint8Array<ArrayBuffer>; filePath: string | null; unavailableCount: number } | { saved: false }>;
-    cleanDiagnosticCopies(): Promise<void>;
-    diagnosticFile(id: string, action: 'open' | 'delete'): Promise<void>;
-    cancelDiagnosticFile(): void;
+    openDiagnosticInbox(): Promise<{ receivedCount: number; capacityReached: boolean }>;
     saveDiagnosticSnapshot(report: string): Promise<number | null>;
     downloadChatFile(id: string, path: string, name: string, size: number, onProgress: (loaded: number) => void): Promise<'saved' | 'cancelled' | 'expired' | { error: string }>;
     cancelChatDownload(id: string): void;

@@ -82,7 +82,7 @@ class AuthApplicationIT {
 
     @BeforeEach
     void resetDatabase() {
-        jdbc.sql("TRUNCATE diagnostic_report, rtc_voice_time, system_state, auth_qq_identity, auth_access_link, user_presence, chat_attachment, chat_file_delivery, chat_file_attachment, chat_file_upload_reservation, chat_message, group_member, chat_group, auth_session, auth_local_credential, app_user").update();
+        jdbc.sql("TRUNCATE diagnostic_automatic_upload, diagnostic_report, rtc_voice_time, system_state, auth_qq_identity, auth_access_link, user_presence, chat_attachment, chat_file_delivery, chat_file_attachment, chat_file_upload_reservation, chat_message, group_member, chat_group, auth_session, auth_local_credential, app_user").update();
         jdbc.sql("INSERT INTO system_state(id) VALUES (1)").update();
     }
 
@@ -115,6 +115,44 @@ class AuthApplicationIT {
         var download = mvc.perform(get(file).header("Authorization", owner)).andExpect(status().isOk()).andReturn().getResponse();
         assertThat(download.getHeader("Content-Encoding")).isEqualTo("gzip");
         assertThat(download.getContentAsByteArray()).isEqualTo(bytes.toByteArray());
+    }
+
+    @Test
+    void automaticSummaryIsBoundedAndNeverEvictsDetailedReports() throws Exception {
+        String owner = "Bearer " + registerAdmin();
+        String member = "Bearer " + localAuth.register(new LocalRegistrationRequest("Friend", "friend-password")).sessionToken();
+        String path = "/api/diagnostics/reports";
+        String summary = """
+                {"kind":"lycansync-diagnostics","schemaVersion":15,"samples":[],
+                 "automaticSummary":{"capturedAt":"2026-12-02T02:00:00.000Z","clientVersion":"0.8.2","sampleCount":2,
+                 "peakLossPercent":null,"peakJitterMs":2,"disconnectReason":null}}
+                """;
+        byte[] payload = gzip(summary);
+        mvc.perform(post(path + "/automatic").header("Authorization", member).contentType("application/gzip")
+                .content(gzip(summary.replace("\"peakJitterMs\":2", "\"notes\":\"private\""))))
+                .andExpect(status().isBadRequest());
+        for (int index = 0; index < 2; index++) {
+            mvc.perform(post(path + "/automatic").header("Authorization", member).contentType("application/gzip").content(payload))
+                    .andExpect(status().isNoContent());
+        }
+        assertThat(jdbc.sql("SELECT count(*) FROM diagnostic_report WHERE automatic").query(Long.class).single()).isEqualTo(1);
+        for (int index = 0; index < 3; index++) {
+            mvc.perform(post(path).header("Authorization", member).contentType("application/gzip")
+                    .content(gzip("{\"kind\":\"lycansync-diagnostics\",\"samples\":[]}"))).andExpect(status().isNoContent());
+        }
+        jdbc.sql("UPDATE diagnostic_automatic_upload SET uploaded_at = CURRENT_TIMESTAMP - INTERVAL '25 hours'").update();
+        mvc.perform(post(path + "/automatic").header("Authorization", member).contentType("application/gzip").content(payload))
+                .andExpect(status().isNoContent());
+        assertThat(jdbc.sql("SELECT count(*) FROM diagnostic_report WHERE automatic").query(Long.class).single()).isZero();
+        mvc.perform(get(path).header("Authorization", owner)).andExpect(jsonPath("$.length()").value(3));
+        jdbc.sql("UPDATE diagnostic_report SET uploaded_at = CURRENT_TIMESTAMP - INTERVAL '8 days'").update();
+        mvc.perform(get(path).header("Authorization", owner)).andExpect(jsonPath("$.length()").value(0));
+    }
+
+    private byte[] gzip(String json) throws Exception {
+        var bytes = new ByteArrayOutputStream();
+        try (var stream = new GZIPOutputStream(bytes)) { stream.write(json.getBytes(StandardCharsets.UTF_8)); }
+        return bytes.toByteArray();
     }
 
     @Test

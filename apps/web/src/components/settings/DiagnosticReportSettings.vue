@@ -10,7 +10,7 @@ import SaveDirectorySetting from './SaveDirectorySetting.vue';
 
 const props = defineProps<{ report: ReturnType<typeof useDiagnosticReport>; room: Room | null; active: boolean }>();
 const { recording, automaticEnabled, requestedUploadEnabled, reason, error, saving, notes,
-  savedReport, savedSizeBytes, persistenceError } = props.report;
+  savedReport, savedSizeBytes, persistenceError, automaticUpload } = props.report;
 const desktop = Boolean(window.lycanDesktop);
 const problemCategory = ref('audio-breakup');
 const moreOpen = ref(false);
@@ -33,6 +33,12 @@ function updateAutomatic(event: Event) {
   input.checked = automaticEnabled.value;
   props.report.setAutomatic(enabled);
 }
+function updateAutomaticUpload(event: Event) {
+  if (!automaticUpload) return;
+  const input = event.target as HTMLInputElement;
+  automaticUpload.setEnabled(input.checked);
+  input.checked = automaticUpload.enabled.value;
+}
 </script>
 
 <template>
@@ -44,6 +50,11 @@ function updateAutomatic(event: Event) {
       </div>
       <button type="button" class="settings-button settings-control" :disabled="deliveryDisabled" @click="report.upload(notes)">上传日志</button>
     </div>
+    <label v-if="automaticUpload?.available.value" class="settings-toggle">
+      <span><strong>自动发送诊断摘要</strong><small>电脑空闲时向当前服务器的服主发送版本和通话质量摘要，每 24 小时最多一份。设置仅适用于当前账号和服务器。</small></span>
+      <input type="checkbox" :checked="automaticUpload.enabled.value" @change="updateAutomaticUpload" />
+    </label>
+    <InlineFeedback :message="automaticUpload?.error.value" />
     <label class="settings-toggle">
       <span><strong>允许服主请求日志</strong><small>收到请求时自动上传本次诊断，不含历史报告和问题说明。</small></span>
       <input type="checkbox" :checked="requestedUploadEnabled" @change="report.setRequestedUpload(($event.target as HTMLInputElement).checked)" />

@@ -1,0 +1,145 @@
+import { onScopeDispose, ref, watch } from 'vue';
+import { authenticatedFetch, readApiError } from '../auth/authApi';
+
+interface DiagnosticDigest {
+  capturedAt: string;
+  clientVersion: string;
+  sampleCount: number;
+  peakLossPercent: number | null;
+  peakJitterMs: number | null;
+  disconnectReason: string | null;
+}
+
+const day = 24 * 60 * 60_000;
+const retryDelay = 15 * 60_000;
+
+export function useAutomaticDiagnosticUpload(options: {
+  userId: string;
+  busy: () => boolean;
+  digest: () => DiagnosticDigest | null;
+}) {
+  const desktop = window.lycanDesktop;
+  const enabled = ref(false);
+  const available = ref(false);
+  const error = ref('');
+  const sentAt = ref(0);
+  let key = '';
+  let pending: DiagnosticDigest | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let upload: AbortController | undefined;
+  let nextAttempt = 0;
+  let stopped = false;
+
+  function persist(nextEnabled: boolean, digest: DiagnosticDigest | null, lastSent: number) {
+    try { localStorage.setItem(key, JSON.stringify({ enabled: nextEnabled, pending: digest, sentAt: lastSent })); }
+    catch { error.value = '无法保存自动发送设置，请检查本机存储。'; return false; }
+    return true;
+  }
+
+  function retain() {
+    if (!enabled.value) return;
+    const digest = options.digest();
+    const capturedAt = digest ? Date.parse(digest.capturedAt) : 0;
+    if (digest && capturedAt > sentAt.value && capturedAt > Date.parse(pending?.capturedAt ?? '1970-01-01')) {
+      if (persist(true, digest, sentAt.value)) pending = digest;
+    }
+  }
+
+  function schedule() {
+    clearTimeout(timer);
+    if (!stopped && enabled.value) {
+      timer = setTimeout(() => void attempt(), Math.max(60_000, Math.max(sentAt.value + day, nextAttempt) - Date.now()));
+    }
+  }
+
+  async function attempt() {
+    if (!desktop || stopped || !enabled.value) return;
+    if (options.busy() || Date.now() < Math.max(sentAt.value + day, nextAttempt)) { schedule(); return; }
+    const controller = upload = new AbortController();
+    try {
+      const idle = await desktop.getSystemIdleState();
+      if (controller.signal.aborted || options.busy() || !['idle', 'locked'].includes(idle.state) || idle.idleSeconds < 300) return;
+      retain();
+      const digest = pending;
+      if (!digest) return;
+      const capturedAt = Date.parse(digest.capturedAt);
+      if (!Number.isFinite(capturedAt) || Date.now() - capturedAt > day) {
+        if (persist(true, null, sentAt.value)) pending = null;
+        return;
+      }
+      const body = await new Response(new Blob([JSON.stringify({
+        kind: 'lycansync-diagnostics', schemaVersion: 15, samples: [],
+        automaticSummary: {
+          capturedAt: digest.capturedAt, clientVersion: digest.clientVersion, sampleCount: digest.sampleCount,
+          peakLossPercent: digest.peakLossPercent, peakJitterMs: digest.peakJitterMs, disconnectReason: digest.disconnectReason,
+        },
+      })]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+      if (controller.signal.aborted || options.busy()) return;
+      if (body.size > 512 * 1024) throw new Error('自动诊断摘要超过大小上限。');
+      const response = await authenticatedFetch('/api/diagnostics/reports/automatic', {
+        method: 'POST', headers: { 'Content-Type': 'application/gzip' }, body,
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
+      });
+      if (!response.ok) throw await readApiError(response);
+      if (!controller.signal.aborted) {
+        sentAt.value = Date.now();
+        pending = null;
+        error.value = '';
+        persist(true, null, sentAt.value);
+      }
+    } catch {
+      if (!controller.signal.aborted) {
+        nextAttempt = Date.now() + retryDelay;
+        error.value = '自动发送暂未完成，将等下一次空闲时重试。';
+      }
+    } finally {
+      upload = undefined;
+      schedule();
+    }
+  }
+
+  function setEnabled(value: boolean) {
+    if (!available.value || stopped || enabled.value === value) return;
+    if (!value) {
+      enabled.value = false;
+      upload?.abort();
+      pending = null;
+      schedule();
+    }
+    error.value = '';
+    if (!persist(value, pending, sentAt.value)) {
+      if (!value) {
+        try { localStorage.removeItem(key); }
+        catch { error.value = '本次已停止发送，但无法保存关闭设置。'; }
+      }
+      return;
+    }
+    enabled.value = value;
+    schedule();
+  }
+
+  function stop() {
+    if (stopped) return;
+    retain();
+    stopped = true;
+    clearTimeout(timer);
+    upload?.abort();
+  }
+
+  if (desktop) void desktop.getServerSettings().then(({ apiUrl }) => {
+    if (stopped) return;
+    key = 'lycansync.automatic-diagnostic-upload:' + JSON.stringify([apiUrl, options.userId]);
+    const stored = localStorage.getItem(key);
+    const saved = stored ? JSON.parse(stored) : null;
+    if (saved?.enabled === true) {
+      enabled.value = true;
+      if (Number.isSafeInteger(saved.sentAt)) sentAt.value = saved.sentAt;
+      if (saved.pending && typeof saved.pending.capturedAt === 'string') pending = saved.pending;
+    }
+    available.value = true;
+    schedule();
+  }).catch(() => { if (!stopped) error.value = '无法读取自动发送设置。'; });
+  watch(options.busy, busy => { if (busy) upload?.abort(); }, { flush: 'sync' });
+  onScopeDispose(stop);
+  return { available, enabled, error, sentAt, setEnabled, retain, stop };
+}

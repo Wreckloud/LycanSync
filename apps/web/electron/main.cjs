@@ -58,6 +58,7 @@ const apiRoutePolicies = new Map([
   ['GET /api/diagnostics/reports', {}],
   ['POST /api/diagnostics/reports/request', {}],
   ['POST /api/diagnostics/reports', { maxBodyBytes: 8 * 1024 * 1024, reportTransfer: true }],
+  ['POST /api/diagnostics/reports/automatic', { maxBodyBytes: 512 * 1024, reportTransfer: true }],
   ['PUT /api/chat/upload-limits', {}],
   ['GET /api/auth/server-settings', {}],
   ['GET /api/auth/server-settings/qq', {}],
@@ -732,13 +733,6 @@ async function serveApplication(request) {
         delete result.sessionToken;
         return Response.json(result, { headers: { 'Cache-Control': 'no-store' } });
       }
-      if (request.method === 'GET' && url.pathname === '/api/diagnostics/reports' && response.ok) {
-        failureMessage = '无法核对已接收的日志，请检查日志目录。';
-        const entries = await response.json();
-        const listed = await Promise.all(entries.map(async entry => ({ ...entry, savedPath: await diagnosticCopies.locate(entry) })));
-        if (!token || token !== sessionToken) return Response.json({ detail: '登录状态已变化。' }, { status: 403 });
-        return Response.json(listed, { headers: { 'Cache-Control': 'no-store' } });
-      }
       return new Response(response.body, { status: response.status, headers: {
         'Content-Type': response.headers.get('Content-Type') || 'application/json',
         // net.fetch 已解压响应体，压缩后的长度不能用于页面收到的内容。
@@ -830,6 +824,13 @@ if (!app.requestSingleInstanceLock()) {
     desktopTray.show();
   });
   app.whenReady().then(() => {
+    const cleanDiagnosticCopies = () => {
+      if (closing || powerMonitor.getSystemIdleTime() < 300) return;
+      void diagnosticCopies.clean().catch(error => console.error('日志副本未能清理', error.code ?? 'diagnosticCleanupFailed'));
+    };
+    const diagnosticCleanupTimer = setInterval(cleanDiagnosticCopies, 15 * 60_000);
+    diagnosticCleanupTimer.unref();
+    app.once('will-quit', () => clearInterval(diagnosticCleanupTimer));
     if (process.platform === 'win32') app.setAppUserModelId('com.lycansync.desktop');
     void writeMediaDiagnostic({ stage: 'applicationReady', appVersion: app.getVersion(),
       electronVersion: process.versions.electron, platform: process.platform, arch: process.arch,
@@ -1116,15 +1117,8 @@ async function prepareDiagnosticReport(event, text, upload) {
 }
 ipcMain.handle('diagnostics:export', (event, text) => prepareDiagnosticReport(event, text, false));
 ipcMain.handle('diagnostics:prepare-upload', (event, text) => prepareDiagnosticReport(event, text, true));
-ipcMain.handle('diagnostics:clean-copies', event => {
-  if (!trustedSender(event) || closing) throw new Error('无法清理日志副本。');
-  return diagnosticCopies.clean();
-});
-ipcMain.on('diagnostics:cancel-file', event => {
-  if (trustedSender(event)) diagnosticFileTask?.abort();
-});
-ipcMain.handle('diagnostics:file', async (event, id, action) => {
-  if (!trustedSender(event) || closing || typeof id !== 'string' || !reportIdPattern.test(id) || !['open', 'delete'].includes(action)) throw new Error('日志操作无效。');
+ipcMain.handle('diagnostics:open-inbox', async event => {
+  if (!trustedSender(event) || closing) throw new Error('当前不能打开日志目录。');
   if (diagnosticFileTask) throw new Error('请等待当前日志操作完成。');
   const revision = sessionRevision;
   const controller = diagnosticFileTask = new AbortController();
@@ -1137,13 +1131,19 @@ ipcMain.handle('diagnostics:file', async (event, id, action) => {
     const url = APP_ORIGIN + '/api/diagnostics/reports';
     const response = await serveApplication(new Request(url, { signal }));
     if (!response.ok) throw new Error('无法读取报告，请确认仍拥有服主权限。');
-    const entry = (await response.json()).find(item => item.id === id);
+    const entries = await response.json();
+    const session = await serveApplication(new Request(APP_ORIGIN + '/api/auth/session', { signal }));
+    if (!session.ok) throw new Error('无法核对登录账号。');
+    const { id: userId, administrator } = await session.json();
     ensureCurrent();
-    if (!entry || !Number.isSafeInteger(entry.byteSize) || entry.byteSize <= 0 || entry.byteSize > 40 * 1024 * 1024) throw new Error('报告已移除或信息无效。');
-    if (action === 'delete') return await diagnosticCopies.remove(entry, ensureCurrent);
-    const path = await diagnosticCopies.open(entry, () => serveApplication(new Request(url + '/' + id, { signal })), signal, ensureCurrent);
-    ensureCurrent();
-    shell.showItemInFolder(path);
+    if (!administrator || !Array.isArray(entries) || entries.length > 32) throw new Error('日志列表无效或服主权限已变化。');
+    return await diagnosticCopies.receive({
+      server: backend.origin, userId, entries, signal, ensureCurrent,
+      async openFolder(folder) {
+        if (await shell.openPath(folder)) throw new Error('无法打开日志文件夹。');
+      },
+      download: id => serveApplication(new Request(url + '/' + id, { signal })),
+    });
   } finally { diagnosticFileTask = undefined; }
 });
 ipcMain.handle('presence:system-idle-state', (event) => {

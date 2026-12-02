@@ -48,7 +48,14 @@ public class DiagnosticReportController {
     @PostMapping(consumes = "application/gzip")
     @Operation(summary = "向服主提交诊断报告")
     public ResponseEntity<Void> upload(@AuthenticationPrincipal AuthenticatedUser user, HttpServletRequest request) throws IOException {
-        reports.receive(user, request.getInputStream());
+        reports.receive(user, request.getInputStream(), false);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping(value = "/automatic", consumes = "application/gzip")
+    @Operation(summary = "向服主提交定期诊断摘要")
+    public ResponseEntity<Void> automatic(@AuthenticationPrincipal AuthenticatedUser user, HttpServletRequest request) throws IOException {
+        reports.receive(user, request.getInputStream(), true);
         return ResponseEntity.noContent().build();
     }
 
