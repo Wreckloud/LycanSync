@@ -221,17 +221,29 @@ function ipcFixture() {
   return { state, handlers, saved, writes, exportDirectories, dialogOptions, failures, cleared: () => cleared };
 }
 
-test('主动上传将同一份完整报告保存到默认目录，无需选择位置', async () => {
+test('主动上传只发送一份最新报告并保存相同内容，无需选择位置', async () => {
   const f = ipcFixture();
   const result = await f.handlers.get('diagnostics:prepare-upload')({ trusted: true }, report('new-version'));
   const body = JSON.parse(require('node:zlib').gunzipSync(result.gzip));
   assert.equal(body.kind, 'lycansync-diagnostics');
-  assert.equal(body.savedReports.previous.environment.appVersion, 'old-version');
+  assert.equal(body.savedReports, undefined);
   assert.equal(body.events[0].stage, 'current-start');
   assert.equal(f.writes.length, 1);
   assert.equal(result.filePath, f.writes[0].path);
   assert.deepEqual(f.writes[0].report, body);
   assert.equal(f.dialogOptions.length, 0);
+});
+
+test('刚重开没有通话样本时，主动上传最近可排障报告并使用新填写的说明', async () => {
+  const f = ipcFixture();
+  const previous = { ...savedReport('previous'), notes: 'old note', events: [{ stage: 'previous-session' }],
+    samples: [{ audio: [{ packetsLost: 4 }] }] };
+  f.state.savedDiagnosticReports.all = async () => ({ reports: { previous }, unavailable: [] });
+  const result = await f.handlers.get('diagnostics:prepare-upload')({ trusted: true },
+    JSON.stringify({ ...savedReport('new'), notes: 'new note', samples: [] }));
+  const body = JSON.parse(require('node:zlib').gunzipSync(result.gzip));
+  assert.deepEqual(body, { ...previous, notes: 'new note' });
+  assert.deepEqual(body, f.writes[0].report);
 });
 
 test('合并导出可逐条还原重叠窗口和旧版快照，同一时刻不同内容分别保留', async () => {
@@ -244,9 +256,9 @@ test('合并导出可逐条还原重叠窗口和旧版快照，同一时刻不�
     previous: { ...savedReport('old'), samples: [changed, second] },
     lastScreenUsage: { ...savedReport('old'), samples: [changed, first, second], persistence: { retainedScreenUsage: true } } };
   f.state.savedDiagnosticReports.all = async () => ({ reports, unavailable: [] });
-  const result = await f.handlers.get('diagnostics:prepare-upload')({ trusted: true }, JSON.stringify(top));
-  const bundle = JSON.parse(require('node:zlib').gunzipSync(result.gzip));
-  assert.deepEqual(bundle, f.writes[0].report);
+  const result = await f.handlers.get('diagnostics:export')({ trusted: true }, JSON.stringify(top));
+  assert.equal(result.saved, true);
+  const bundle = f.writes[0].report;
   assert.deepEqual(bundle.savedReports.previous.samples[0], changed);
   assert.deepEqual(bundle.savedReports.lastScreenUsage.samples, [
     { $ref: '#/savedReports/previous/samples/0' }, { $ref: '#/savedReports/current/samples/0' }, { $ref: '#/samples/0' }]);

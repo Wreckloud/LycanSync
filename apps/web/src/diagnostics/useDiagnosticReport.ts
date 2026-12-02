@@ -12,7 +12,6 @@ const CHECKPOINT_INTERVAL_MS = 15_000;
 const MAX_SAMPLES = 900;
 const MAX_DURATION_MS = 30 * 60_000;
 const MAX_SAMPLE_BYTES = 6 * 1024 * 1024;
-const REQUESTED_UPLOAD_KEY = 'lycansync.requested-diagnostic-upload';
 const AUTOMATIC_DIAGNOSTICS_KEY = 'lycansync.automatic-diagnostics';
 type DiagnosticSettings = { quality: string; customQuality?: CustomScreenShareQuality;
   inputGain: number; outputVolume: number; screenShareVolume: number;
@@ -389,7 +388,7 @@ export function useDiagnosticReport(options: {
   participants: () => Participant[];
   settings: () => DiagnosticSettings;
   automaticDefault?: boolean;
-  backgroundUpload?: { userId: string; busy: () => boolean };
+  backgroundUpload?: { userId: string; ready: () => boolean; busy: () => boolean };
 }) {
   const latest = shallowRef<MediaDiagnosticsSnapshot | null>(null);
   const recording = ref(false);
@@ -401,8 +400,6 @@ export function useDiagnosticReport(options: {
   const notes = ref('');
   const problemMarkers = ref<{ time: string; category: string; recording: boolean }[]>([]);
   const automaticEnabled = ref(false);
-  const requestedUploadEnabled = ref(false);
-  let requestedUpload: AbortController | undefined;
   const discardedSamples = ref(0);
   const savedSizeBytes = ref<number | null>(null);
   const savedReport = shallowRef<Awaited<ReturnType<NonNullable<Window['lycanDesktop']>['getSavedDiagnosticReport']>>>(null);
@@ -419,6 +416,7 @@ export function useDiagnosticReport(options: {
   let samples: DiagnosticSample[] = [];
   const automaticUpload = options.backgroundUpload && useAutomaticDiagnosticUpload({
     userId: options.backgroundUpload.userId,
+    ready: options.backgroundUpload.ready,
     busy: () => saving.value || options.backgroundUpload!.busy(),
     digest: () => {
       const mediaSamples = samples.filter(sample => sample.audio.length || sample.streams.length);
@@ -791,7 +789,6 @@ export function useDiagnosticReport(options: {
   function beginClose() {
     automaticUpload?.stop();
     closing = true;
-    requestedUpload?.abort();
     savedReportGeneration++;
   }
   async function flush() {
@@ -826,40 +823,6 @@ export function useDiagnosticReport(options: {
   }
 
   const uploadLifetime = new AbortController();
-  function setRequestedUpload(enabled: boolean) {
-    requestedUploadEnabled.value = enabled;
-    if (!enabled) requestedUpload?.abort();
-    try { localStorage.setItem(REQUESTED_UPLOAD_KEY, String(enabled)); }
-    catch { error.value = '本次选择已生效，但无法保存自动上报设置。'; }
-  }
-
-  function canUploadRequested() {
-    return requestedUploadEnabled.value && !disposed && !closing && !saving.value && samples.length > 0;
-  }
-
-  async function uploadRequested() {
-    if (!canUploadRequested()) return;
-    const controller = new AbortController();
-    requestedUpload = controller;
-    saving.value = true;
-    error.value = exportStatus.value = '';
-    try {
-      // 只使用当前登录页面已有的匿名样本，不读取历史文件或成员填写的问题说明。
-      const text = await serializeDiagnosticReport(createReport(''));
-      if (controller.signal.aborted || closing) return;
-      const body = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
-      if (controller.signal.aborted || closing) return;
-      await sendCompressedReport(body, controller.signal);
-      if (!disposed && !controller.signal.aborted) exportStatus.value = '已按服主请求上传本次诊断。';
-    } catch (cause) {
-      if (!disposed && !controller.signal.aborted) error.value = cause instanceof Error && cause.name !== 'TypeError'
-        ? cause.message : '自动上报失败，可手动上传日志。';
-    } finally {
-      requestedUpload = undefined;
-      saving.value = false;
-    }
-  }
-
   async function sendCompressedReport(body: Blob, signal: AbortSignal) {
     if (body.size > 8 * 1024 * 1024) throw new Error('日志压缩后超过 8 MiB，无法上传。');
     const response = await authenticatedFetch('/api/diagnostics/reports', { method: 'POST', headers: { 'Content-Type': 'application/gzip' },
@@ -883,21 +846,18 @@ export function useDiagnosticReport(options: {
       }
       if (destination === 'owner') {
         let body: Blob;
-        let unavailable = 0;
         if (window.lycanDesktop) {
           const result = await window.lycanDesktop.prepareDiagnosticUpload(text);
           if (disposed) return;
           if (!('gzip' in result)) throw new Error('无法读取本机诊断报告。');
           body = new Blob([result.gzip], { type: 'application/gzip' });
-          unavailable = result.unavailableCount;
           exportStatus.value = result.filePath ? `本机副本：${result.filePath}` : '本机副本未能保存，请检查日志目录和磁盘空间。';
         } else {
           body = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
         }
         if (disposed) return;
         await sendCompressedReport(body, uploadLifetime.signal);
-        const skipped = unavailable ? `（${unavailable} 份历史报告无法读取）` : '';
-        if (!disposed) exportStatus.value = `日志已上传给服主${skipped}。 ${exportStatus.value}`;
+        if (!disposed) exportStatus.value = `日志已上传给服主。 ${exportStatus.value}`;
       } else if (window.lycanDesktop) {
         const result = await window.lycanDesktop.exportDiagnosticReport(text);
         if (result.saved && !disposed) {
@@ -923,16 +883,12 @@ export function useDiagnosticReport(options: {
     if (stored !== null && stored !== 'true' && stored !== 'false') throw new Error('invalidAutomaticDiagnosticsPreference');
     automaticEnabled.value = stored === null ? options.automaticDefault ?? Boolean(window.lycanDesktop) : stored === 'true';
   } catch { error.value = '无法读取自动诊断设置，已暂停自动记录；可手动开启。'; }
-  try {
-    const value = localStorage.getItem(REQUESTED_UPLOAD_KEY);
-    requestedUploadEnabled.value = value === null || value === 'true';
-  } catch { error.value = '无法读取自动上报设置，本次已关闭。'; }
   const save = (notes: string) => deliver(notes, 'export');
   const upload = (description = '') => deliver(description, 'owner');
-  onScopeDispose(() => { uploadLifetime.abort(); requestedUpload?.abort(); });
+  onScopeDispose(() => uploadLifetime.abort());
   if (automaticEnabled.value) start(true);
   void refreshSavedReport();
   onScopeDispose(() => { stop('closed'); disposed = true; generation++; if (timer) clearInterval(timer); });
-  return { latest, recording, requestedUploadEnabled, setRequestedUpload, canUploadRequested, uploadRequested, automaticEnabled, automaticUpload, discardedSamples, sampleCount, reason, error, saving, notes, problemMarkers, markProblem, recordRoomDisconnect,
+  return { latest, recording, automaticEnabled, automaticUpload, discardedSamples, sampleCount, reason, error, saving, notes, problemMarkers, markProblem, recordRoomDisconnect,
     savedReport, savedSizeBytes, persistenceError, setViewing, setAutomatic, start, stop, save, upload, exportStatus, clearSaved, beginClose, flush };
 }

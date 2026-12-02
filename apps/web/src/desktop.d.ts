@@ -232,7 +232,7 @@ interface Window {
     onRecordingState(callback: (state: DesktopRecordingStatus) => void): () => void;
     getProcessMetrics(): Promise<DesktopProcessMetrics>;
     exportDiagnosticReport(report: string): Promise<{ saved: false } | { saved: true; filePath: string; unavailableCount: number }>;
-    prepareDiagnosticUpload(report: string): Promise<{ gzip: Uint8Array<ArrayBuffer>; filePath: string | null; unavailableCount: number } | { saved: false }>;
+    prepareDiagnosticUpload(report: string): Promise<{ gzip: Uint8Array<ArrayBuffer>; filePath: string | null } | { saved: false }>;
     openDiagnosticInbox(): Promise<{ receivedCount: number; capacityReached: boolean }>;
     saveDiagnosticSnapshot(report: string): Promise<number | null>;
     downloadChatFile(id: string, path: string, name: string, size: number, onProgress: (loaded: number) => void): Promise<'saved' | 'cancelled' | 'expired' | { error: string }>;

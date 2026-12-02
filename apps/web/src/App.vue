@@ -269,9 +269,7 @@ const { groupPresences, presenceConnectionLost, refreshGroupPresence } = useGrou
 let roomOccupancyRequest: AbortController | null = null;
 let joinAttempt = 0;
 const { showActivity, showLastOnline, error: activityVisibilityError, setShowActivity, setShowLastOnline } = usePresenceVisibility(props.user.id);
-const ownPresence = useOwnPresence(props.user.id, { showActivity, showLastOnline }, desktop, {
-  available: () => diagnosticReport.canUploadRequested(), send: () => diagnosticReport.uploadRequested(),
-});
+const ownPresence = useOwnPresence(props.user.id, { showActivity, showLastOnline }, desktop);
 const { currentActivity, sharedActivity, publicPresenceStatus, personalPresenceLabel,
   presenceMode, presenceReady, presencePreferenceError, presenceSyncing, presenceSyncError,
   sendHeartbeat, changePresenceMode, startPresenceHeartbeat, updateOwnPresenceStatus, prepareLogout, reportOfflineBeforeClose } = ownPresence;
@@ -1129,8 +1127,8 @@ function previewGroup(groupId: string) {
 }
 const diagnosticReport = useDiagnosticReport({
   room: () => rtc.room, participants: () => rtc.participants,
-  backgroundUpload: desktop && { userId: props.user.id,
-    busy: () => initialLoading.value || rtc.status !== 'idle' || Boolean(joiningGroupId.value)
+  backgroundUpload: desktop && { userId: props.user.id, ready: () => !initialLoading.value,
+    busy: () => rtc.status !== 'idle' || Boolean(joiningGroupId.value)
       || Boolean(captureRequest.value || rtc.remoteControlActive || rtc.remoteControlGranting || rtc.remoteControlCleanupPending)
       || recording.state.value.phase !== 'idle' || Boolean(clipExport.task.value)
       || [...transfers.outgoing.values()].some(transfer => transfer.item && transfer.state !== 'failed')

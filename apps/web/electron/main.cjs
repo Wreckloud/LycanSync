@@ -1071,27 +1071,40 @@ ipcMain.handle('diagnostics:clear-saved', (event) => {
 });
 async function prepareDiagnosticReport(event, text, upload) {
   if (!trustedSender(event) || closing || diagnosticExportPending) throw new Error('当前不能导出诊断。');
-  const report = parseDiagnosticReport(text);
+  const current = parseDiagnosticReport(text);
   diagnosticExportPending = true;
   const revision = sessionRevision;
   try {
     await writeMediaDiagnostic.flush();
-    const eventStartedAt = Math.min(diagnosticStartedAt, Date.parse(report.startedAt));
+    const eventStartedAt = Math.min(diagnosticStartedAt, Date.parse(current.startedAt));
     const eventEndedAt = Date.now();
     const events = await readDiagnosticEvents(resolve(app.getPath('userData'), 'screen-share-error.log'),
       eventStartedAt, eventEndedAt);
     if (!trustedSender(event) || closing) return { saved: false };
-    const retained = await savedDiagnosticReports.all();
-    if (!trustedSender(event) || closing) return { saved: false };
-    report.environment = { appVersion: app.getVersion(), electronVersion: process.versions.electron,
+    current.environment = { appVersion: app.getVersion(), electronVersion: process.versions.electron,
       platform: process.platform, arch: process.arch, osVersion: osRelease(), gpuFeatures: app.getGPUFeatureStatus(),
       gpuUtilization: null };
-    report.events = events;
-    report.eventWindow = { startedAt: new Date(eventStartedAt).toISOString(), endedAt: new Date(eventEndedAt).toISOString() };
-    report.eventLimit = '最多读取当前及上一份日志各256KiB，保留本次启动至导出最近200项；不含异常正文';
-    report.savedReports = report.schemaVersion >= 15 ? await compactSavedSamples(report, retained.reports) : retained.reports;
-    if (report.schemaVersion >= 15) report.savedSampleReferences = '历史 samples 中的 $ref 是本文件内的 JSON Pointer，指向完整采样。';
-    report.unavailableReports = retained.unavailable;
+    current.events = events;
+    current.eventWindow = { startedAt: new Date(eventStartedAt).toISOString(), endedAt: new Date(eventEndedAt).toISOString() };
+    current.eventLimit = '最多读取当前及上一份日志各256KiB，保留本次启动至导出最近200项；不含异常正文';
+    let report = current;
+    let unavailableCount = 0;
+    const hasMediaOrMarker = entry => entry.problemMarkers?.length
+      || entry.samples.some(sample => sample?.audio?.length || sample?.streams?.length);
+    if (!upload || !hasMediaOrMarker(current)) {
+      const retained = await savedDiagnosticReports.all();
+      if (!trustedSender(event) || closing || revision !== sessionRevision) return { saved: false };
+      if (upload) {
+        const latest = Object.values(retained.reports).filter(hasMediaOrMarker)
+          .sort((a, b) => Date.parse(b.endedAt) - Date.parse(a.endedAt))[0];
+        if (latest) report = { ...latest, notes: current.notes };
+      } else {
+        report.savedReports = report.schemaVersion >= 15 ? await compactSavedSamples(report, retained.reports) : retained.reports;
+        if (report.schemaVersion >= 15) report.savedSampleReferences = '历史 samples 中的 $ref 是本文件内的 JSON Pointer，指向完整采样。';
+        report.unavailableReports = retained.unavailable;
+        unavailableCount = retained.unavailable.length;
+      }
+    }
     const json = JSON.stringify(report);
     let filePath;
     try {
@@ -1111,8 +1124,12 @@ async function prepareDiagnosticReport(event, text, upload) {
       // 本机目录不可写时仍可交给服主，调用方分别提示两个结果。
       filePath = null;
     }
-    if (upload) return { gzip: await gzipReport(json), filePath, unavailableCount: retained.unavailable.length };
-    return { saved: true, filePath, unavailableCount: retained.unavailable.length };
+    if (upload) {
+      const gzip = await gzipReport(json);
+      if (closing || !trustedSender(event) || revision !== sessionRevision) return { saved: false };
+      return { gzip, filePath };
+    }
+    return { saved: true, filePath, unavailableCount };
   } finally { diagnosticExportPending = false; }
 }
 ipcMain.handle('diagnostics:export', (event, text) => prepareDiagnosticReport(event, text, false));

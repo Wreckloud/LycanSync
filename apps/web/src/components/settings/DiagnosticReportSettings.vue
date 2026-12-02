@@ -9,7 +9,7 @@ import MediaDiagnostics from '../MediaDiagnostics.vue';
 import SaveDirectorySetting from './SaveDirectorySetting.vue';
 
 const props = defineProps<{ report: ReturnType<typeof useDiagnosticReport>; room: Room | null; active: boolean }>();
-const { recording, automaticEnabled, requestedUploadEnabled, reason, error, saving, notes,
+const { recording, automaticEnabled, reason, error, saving, notes,
   savedReport, savedSizeBytes, persistenceError, automaticUpload } = props.report;
 const desktop = Boolean(window.lycanDesktop);
 const problemCategory = ref('audio-breakup');
@@ -46,19 +46,15 @@ function updateAutomaticUpload(event: Event) {
     <h2>应用日志</h2>
     <div class="settings-action-row">
       <div><strong>诊断报告</strong>
-        <small>点击上传会将{{ desktop ? '当前和保留的历史报告' : '当前报告' }}发给服主，并{{ desktop ? '在本机保存副本' : '下载一份副本' }}。报告不含通话声音和共享画面。</small>
+        <small>将最近一份诊断报告发给服主，并{{ desktop ? '在本机保存副本' : '下载一份副本' }}。报告不含通话声音和共享画面。</small>
       </div>
-      <button type="button" class="settings-button settings-control" :disabled="deliveryDisabled" @click="report.upload(notes)">上传日志</button>
+      <button type="button" class="settings-button settings-control" :disabled="deliveryDisabled" @click="report.upload(notes)">上传最新日志</button>
     </div>
     <label v-if="automaticUpload?.available.value" class="settings-toggle">
-      <span><strong>自动发送诊断摘要</strong><small>电脑空闲时向当前服务器的服主发送版本和通话质量摘要，每 24 小时最多一份。设置仅适用于当前账号和服务器。</small></span>
+      <span><strong>自动发送诊断摘要</strong><small>应用启动完成后或电脑空闲时发送诊断摘要，每 24 小时最多一份。仅发送给当前服务器的服主。</small></span>
       <input type="checkbox" :checked="automaticUpload.enabled.value" @change="updateAutomaticUpload" />
     </label>
     <InlineFeedback :message="automaticUpload?.error.value" />
-    <label class="settings-toggle">
-      <span><strong>允许服主请求日志</strong><small>收到请求时自动上传本次诊断，不含历史报告和问题说明。</small></span>
-      <input type="checkbox" :checked="requestedUploadEnabled" @change="report.setRequestedUpload(($event.target as HTMLInputElement).checked)" />
-    </label>
     <small v-if="report.exportStatus.value" class="export-status" role="status">{{ report.exportStatus.value }}</small>
     <button type="button" class="disclosure-trigger" :aria-expanded="moreOpen" :aria-controls="moreId" @click="moreOpen = !moreOpen">
       <ChevronRight :size="12" class="disclosure-arrow" :class="{ 'is-open': moreOpen }" aria-hidden="true" />{{ moreOpen ? '收起诊断选项' : '更多诊断选项' }}

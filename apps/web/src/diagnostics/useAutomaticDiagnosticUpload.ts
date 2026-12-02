@@ -12,9 +12,11 @@ interface DiagnosticDigest {
 
 const day = 24 * 60 * 60_000;
 const retryDelay = 15 * 60_000;
+const startupDelay = 5_000;
 
 export function useAutomaticDiagnosticUpload(options: {
   userId: string;
+  ready: () => boolean;
   busy: () => boolean;
   digest: () => DiagnosticDigest | null;
 }) {
@@ -29,6 +31,7 @@ export function useAutomaticDiagnosticUpload(options: {
   let upload: AbortController | undefined;
   let nextAttempt = 0;
   let stopped = false;
+  let startupDigest: DiagnosticDigest | null = null;
 
   function persist(nextEnabled: boolean, digest: DiagnosticDigest | null, lastSent: number) {
     try { localStorage.setItem(key, JSON.stringify({ enabled: nextEnabled, pending: digest, sentAt: lastSent })); }
@@ -47,24 +50,31 @@ export function useAutomaticDiagnosticUpload(options: {
 
   function schedule() {
     clearTimeout(timer);
-    if (!stopped && enabled.value) {
-      timer = setTimeout(() => void attempt(), Math.max(60_000, Math.max(sentAt.value + day, nextAttempt) - Date.now()));
+    if (!stopped && enabled.value && options.ready() && !upload) {
+      const cooldown = Math.max(sentAt.value + day, nextAttempt) - Date.now();
+      const startup = cooldown <= 0 ? startupDigest : null;
+      timer = setTimeout(() => {
+        startupDigest = null;
+        void attempt(startup);
+      }, startup ? startupDelay : Math.max(60_000, cooldown));
     }
   }
 
-  async function attempt() {
-    if (!desktop || stopped || !enabled.value) return;
+  async function attempt(startup: DiagnosticDigest | null) {
+    if (!desktop || stopped || !enabled.value || !options.ready() || upload) return;
     if (options.busy() || Date.now() < Math.max(sentAt.value + day, nextAttempt)) { schedule(); return; }
     const controller = upload = new AbortController();
     try {
-      const idle = await desktop.getSystemIdleState();
-      if (controller.signal.aborted || options.busy() || !['idle', 'locked'].includes(idle.state) || idle.idleSeconds < 300) return;
-      retain();
-      const digest = pending;
+      if (!startup) {
+        const idle = await desktop.getSystemIdleState();
+        if (controller.signal.aborted || options.busy() || !['idle', 'locked'].includes(idle.state) || idle.idleSeconds < 300) return;
+        retain();
+      }
+      const digest = startup ?? pending;
       if (!digest) return;
       const capturedAt = Date.parse(digest.capturedAt);
       if (!Number.isFinite(capturedAt) || Date.now() - capturedAt > day) {
-        if (persist(true, null, sentAt.value)) pending = null;
+        if (pending === digest && persist(true, null, sentAt.value)) pending = null;
         return;
       }
       const body = await new Response(new Blob([JSON.stringify({
@@ -74,7 +84,7 @@ export function useAutomaticDiagnosticUpload(options: {
           peakLossPercent: digest.peakLossPercent, peakJitterMs: digest.peakJitterMs, disconnectReason: digest.disconnectReason,
         },
       })]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
-      if (controller.signal.aborted || options.busy()) return;
+      if (controller.signal.aborted || !options.ready() || options.busy()) return;
       if (body.size > 512 * 1024) throw new Error('自动诊断摘要超过大小上限。');
       const response = await authenticatedFetch('/api/diagnostics/reports/automatic', {
         method: 'POST', headers: { 'Content-Type': 'application/gzip' }, body,
@@ -83,9 +93,9 @@ export function useAutomaticDiagnosticUpload(options: {
       if (!response.ok) throw await readApiError(response);
       if (!controller.signal.aborted) {
         sentAt.value = Date.now();
-        pending = null;
+        if (pending === digest || Date.parse(pending?.capturedAt ?? '') <= Date.parse(digest.capturedAt)) pending = null;
         error.value = '';
-        persist(true, null, sentAt.value);
+        persist(true, pending, sentAt.value);
       }
     } catch {
       if (!controller.signal.aborted) {
@@ -104,6 +114,7 @@ export function useAutomaticDiagnosticUpload(options: {
       enabled.value = false;
       upload?.abort();
       pending = null;
+      startupDigest = null;
       schedule();
     }
     error.value = '';
@@ -135,11 +146,19 @@ export function useAutomaticDiagnosticUpload(options: {
       enabled.value = true;
       if (Number.isSafeInteger(saved.sentAt)) sentAt.value = saved.sentAt;
       if (saved.pending && typeof saved.pending.capturedAt === 'string') pending = saved.pending;
+      startupDigest = pending;
     }
     available.value = true;
     schedule();
   }).catch(() => { if (!stopped) error.value = '无法读取自动发送设置。'; });
   watch(options.busy, busy => { if (busy) upload?.abort(); }, { flush: 'sync' });
+  watch(options.ready, ready => {
+    if (ready) schedule();
+    else {
+      clearTimeout(timer);
+      upload?.abort();
+    }
+  }, { flush: 'sync' });
   onScopeDispose(stop);
   return { available, enabled, error, sentAt, setEnabled, retain, stop };
 }

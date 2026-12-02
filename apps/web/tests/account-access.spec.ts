@@ -179,15 +179,13 @@ test('服主摘要与日志跨栏目复用，重开、错误及撤权后仅展�
   release(); await expect(values.first()).toHaveText(name);
 });
 
-test('服主直接打开收件文件夹，仍可向特定成员请求日志', async ({ page }, testInfo) => {
+test('服主直接打开收件文件夹，成员可手动上传最新日志或开启启动发送', async ({ page }, testInfo) => {
   const owner = { id: 'owner', nickname: '服主', avatar: '', administrator: true };
   await page.route('**/api/auth/me', route => route.fulfill({ json: owner }));
   await page.route('**/api/auth/session', route => route.fulfill({ json: owner }));
   await page.route('**/api/auth/options', route => route.fulfill({ json: { mode: 'invite', initialized: true } }));
   await page.route('**/api/groups', route => route.fulfill({ json: [] }));
   await page.route('**/api/auth/server-settings', route => route.fulfill({ json: { serverName: '测试服' } }));
-  await page.route('**/api/auth/access/members?**', route => route.fulfill({ json: [{ id: 'new-member', nickname: '新成员', avatar: '' }] }));
-  await page.route('**/api/diagnostics/reports/request?memberId=new-member', route => route.fulfill({ status: 202 }));
   let opens = 0;
   await page.exposeFunction('openInboxForTest', () => { opens++; return { receivedCount: 1, capacityReached: false }; });
   const button = (name: string) => page.getByRole('button', { name, exact: true });
@@ -212,6 +210,11 @@ test('服主直接打开收件文件夹，仍可向特定成员请求日志', as
     } });
   });
   await page.goto('/');
+  const windowButtons = page.locator('.window-actions button');
+  await expect(windowButtons).toHaveCount(3);
+  await windowButtons.last().hover();
+  expect(await windowButtons.evaluateAll(buttons => buttons.map(button => getComputedStyle(button).borderRadius))).toEqual(['0px', '0px', '0px']);
+  await page.locator('.window-actions').screenshot({ path: testInfo.outputPath('window-controls-square.png'), animations: 'disabled' });
   await button('设置').click();
   await button('服主管理').click();
   expect(opens).toBe(0);
@@ -219,14 +222,12 @@ test('服主直接打开收件文件夹，仍可向特定成员请求日志', as
   await expect(page.getByText('已收到 1 份新日志。')).toBeVisible();
   expect(opens).toBe(1);
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await button('请求成员日志').click();
-  await expect(page.getByText('新成员', { exact: true })).toBeVisible();
+  await expect(button('请求成员日志')).toHaveCount(0);
   await page.locator('.settings-block').filter({ has: page.getByRole('heading', { name: '成员日志' }) })
     .screenshot({ path: testInfo.outputPath('log-folder-settings.png'), animations: 'disabled' });
-  await button('请求日志').click();
-  await expect(page.getByText(/已请求 新成员 的日志/)).toBeVisible();
-  await expect(button('请求成员日志')).toBeFocused();
   await button('客户端').click();
+  await expect(button('上传最新日志')).toBeEnabled();
+  await expect(page.getByText('允许服主请求日志')).toHaveCount(0);
   const automatic = page.getByRole('checkbox', { name: /自动发送诊断摘要/ });
   await expect(automatic).not.toBeChecked();
   await page.locator('.diagnostic-report-settings').screenshot({ path: testInfo.outputPath('log-upload-settings.png'), animations: 'disabled' });

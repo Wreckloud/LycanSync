@@ -7,11 +7,13 @@ const preferences = new Map<string, string>();
 const idle = vi.fn();
 const fetchReport = vi.fn(async (_path: string, _init: RequestInit) => new Response(null, { status: 204 }));
 const busy = ref(false);
+const ready = ref(true);
 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-12-02T10:00:00Z'));
   busy.value = false;
+  ready.value = true;
   preferences.clear();
   idle.mockReset().mockResolvedValue({ state: 'idle', idleSeconds: 300 });
   fetchReport.mockClear();
@@ -34,7 +36,7 @@ async function setup(userId = 'own', server = 'https://example.test', hasSample 
   const scope = effectScope();
   scopes.push(scope);
   const capturedAt = new Date().toISOString();
-  const report = scope.run(() => useAutomaticDiagnosticUpload({ userId, busy: () => busy.value, digest: () => hasSample ? {
+  const report = scope.run(() => useAutomaticDiagnosticUpload({ userId, ready: () => ready.value, busy: () => busy.value, digest: () => hasSample ? {
     capturedAt, clientVersion: '0.8.2', sampleCount: 3, peakLossPercent: 2, peakJitterMs: 4,
     disconnectReason: null,
   } : null }))!;
@@ -69,11 +71,33 @@ it('默认关闭，启用后避开通话与正在使用的设备，按日限量�
   expect((await setup('own', 'https://other.test')).enabled.value).toBe(false);
 });
 
-it('重开后可发送上一轮摘要，关闭时取消正在准备的发送', async () => {
+it('重开等应用准备完成后发送上一轮摘要，无需等系统闲置', async () => {
+  const previous = await setup();
+  previous.setEnabled(true);
+  previous.scope.stop();
+  ready.value = false;
+  await setup('own', 'https://example.test', false);
+  idle.mockResolvedValue({ state: 'active', idleSeconds: 0 });
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(fetchReport).not.toHaveBeenCalled();
+  ready.value = true;
+  await vi.advanceTimersByTimeAsync(4_999);
+  expect(fetchReport).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  await vi.waitFor(() => expect(fetchReport).toHaveBeenCalledTimes(1));
+  expect(idle).not.toHaveBeenCalled();
+});
+
+it('启动时忙碌则耗掉一次启动机会，之后仍须系统闲置，关闭时取消正在准备的发送', async () => {
   const previous = await setup();
   previous.setEnabled(true);
   previous.scope.stop();
   const current = await setup('own', 'https://example.test', false);
+  busy.value = true;
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(fetchReport).not.toHaveBeenCalled();
+  expect(idle).not.toHaveBeenCalled();
+  busy.value = false;
   let resolveIdle!: (value: { state: string; idleSeconds: number }) => void;
   idle.mockImplementationOnce(() => new Promise(resolve => { resolveIdle = resolve; }));
   await vi.advanceTimersByTimeAsync(60_000);
