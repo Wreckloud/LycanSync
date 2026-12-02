@@ -11,7 +11,7 @@ import { createApp, h, reactive } from ${JSON.stringify(vuePath)};
 import CallControls from '/src/components/CallControls.vue';
 import '/src/styles.css';
 createApp({ setup() {
-  const state = reactive({ voiceMode:'voice', pushToTalkBinding:'F2', processingEnabled:true, sharing:true, shareAudio:true, recordingActive:true, voiceVolumeBalance:true, gameName:'饥荒联机版', inputGain:1.4, outputVolume:0.8 });
+  const state = reactive({ voiceMode:'voice', pushToTalkBinding:'F2', processingEnabled:true, sharing:true, shareAudio:true, audioMode:'process', recordingActive:true, voiceVolumeBalance:true, gameName:'饥荒联机版', inputGain:1.4, outputVolume:0.8 });
   window.quickControlsTest = state;
   return () => h('div', { class:'callbar', style:'position:fixed;bottom:20px;right:20px' }, [h(CallControls, {
     connected:true, desktop:true, microphoneEnabled:true, microphoneIntent:true, microphoneBusy:false,
@@ -131,6 +131,29 @@ test('共享菜单复用开始与关闭的位置，闲置时也能预设音频',
   await page.keyboard.press('Escape');
   await menu.getByRole('button', { name: '开始共享', exact: true }).click();
   await expect(page.getByRole('button', { name: '停止屏幕共享', exact: true })).toBeVisible();
+});
+
+test('整机声音只在本次共享开启，快速共享前说明默认无声', async ({ page }, testInfo) => {
+  await page.evaluate(() => {
+    const state = (window as unknown as { quickControlsTest: { sharing: boolean; shareAudio: boolean; audioMode: string; recordingActive: boolean } }).quickControlsTest;
+    state.sharing = false; state.shareAudio = false; state.audioMode = 'systemMix'; state.recordingActive = false;
+  });
+  await page.setViewportSize({ width: 420, height: 720 });
+  await page.getByRole('button', { name: '共享选项', exact: true }).click();
+  const menu = page.getByRole('region', { name: '共享选项', exact: true });
+  const audio = menu.getByRole('checkbox', { name: '共享音频' });
+  await expect(audio).not.toBeChecked();
+  await expect(audio).toBeDisabled();
+  await expect(menu).toContainText('快速共享默认无声；共享后可开启整机声音，包含通话声音。');
+  expect(await menu.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+  await menu.screenshot({ path: testInfo.outputPath('system-mix-idle.png') });
+  await menu.getByRole('button', { name: '开始共享', exact: true }).click();
+  await page.getByRole('button', { name: '共享选项', exact: true }).click();
+  await expect(audio).toBeEnabled();
+  await expect(menu).toContainText('包含全部电脑声音和通话声音，可能产生回声。');
+  await audio.check();
+  await expect(audio).toBeChecked();
+  await menu.screenshot({ path: testInfo.outputPath('system-mix-sharing.png') });
 });
 
 test('未绑定显示括号标记，收听音量平衡可直接切换', async ({ page }) => {

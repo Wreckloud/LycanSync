@@ -374,7 +374,7 @@ describe('选择草稿与偏好提交边界', () => {
   });
 
   it.each([['process', true], ['process', false], ['systemMix', true], ['systemMix', false]] as const)(
-    '%s 声音 %s 有效确认先结束选择，并独立保存本模式的音频偏好',
+    '%s 声音 %s 有效确认先结束选择，仅应用声音保存偏好',
     async (mode, enabled) => {
       const { app, state, stored, setItem, open } = setup(mode);
       const waiting = open();
@@ -385,18 +385,44 @@ describe('选择草稿与偏好提交边界', () => {
       app.selectCaptureSource('window:test');
       expect(await waiting).toEqual({ sourceId: 'window:test', discoveryId: 'helper', shareAudio: enabled, quality: 'custom',
         customQuality: { resolution: 1440, fps: 120 } });
-      expect(stored.get(`lycansync.screen-share-audio.${mode}`)).toBe(String(enabled));
+      expect(stored.get(`lycansync.screen-share-audio.${mode}`)).toBe(mode === 'process' ? String(enabled) : undefined);
       expect(stored.has(`lycansync.screen-share-audio.${mode === 'process' ? 'systemMix' : 'process'}`)).toBe(false);
       expect(JSON.parse(stored.get('lycansync.screen-share-quality')!)).toEqual({ quality: 'custom',
         customQuality: { resolution: 1440, fps: 120 } });
       expect(stored.get('lycansync.capture-source-type')).toBe('window');
       const next = open();
       await vi.waitFor(() => expect(state.captureAudioCapabilityReady.value).toBe(true));
-      expect(state.captureShareAudio.value).toBe(enabled);
+      expect(state.captureShareAudio.value).toBe(mode === 'process' && enabled);
       app.selectCaptureSource(null);
       await next;
     },
   );
+
+  it('历史整机声音授权不影响手动选择、快速共享或切换账号后的新会话', async () => {
+    const game: DetectedActivity = { type: 'GAME', name: '游戏', startedAt: 'now', windowIds: ['8'] };
+    const storedAudio = (stored: Map<string, string>) => stored.set('lycansync.screen-share-audio.systemMix', 'true');
+    const f = setup('systemMix', storedAudio);
+    const pending = f.open(); await flush();
+    expect(f.state.captureShareAudio.value).toBe(false);
+    f.app.updateCaptureShareAudio(true);
+    f.app.selectCaptureSource('window:test');
+    expect(await pending).toMatchObject({ shareAudio: true });
+    expect(f.setItem.mock.calls.some(([key]) => key === 'lycansync.screen-share-audio.systemMix')).toBe(false);
+    f.app.rememberShareAudio('systemMix', true);
+    expect(f.state.preferredShareAudio.value).toBe(false);
+    const next = f.open(); await flush();
+    expect(f.state.captureShareAudio.value).toBe(false);
+    f.app.selectCaptureSource(null); await next;
+    f.activity.value = game;
+    f.desktop.listNativeVideoSources.mockResolvedValue({ revision: 1, discoveryId: 'helper',
+      sources: [{ ...source('window:game'), windowId: game.windowIds![0] }] });
+    expect(await f.open(game)).toMatchObject({ shareAudio: false });
+    f.scope.stop();
+    const anotherAccount = setup('systemMix', storedAudio);
+    const reopened = anotherAccount.open(); await flush();
+    expect(anotherAccount.state.captureShareAudio.value).toBe(false);
+    anotherAccount.app.selectCaptureSource(null); await reopened;
+  });
 
   it('菜单记住的应用声音预选在选择器中，切换来源不清空草稿', async () => {
     const f = setup();

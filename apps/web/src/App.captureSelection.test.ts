@@ -26,7 +26,7 @@ function setup(mode: NativeScreenAudioMode = 'process') {
     room: () => null, sharing: () => false, activity: () => null }))!;
   selection.captureQuality.value = 'custom';
   selection.captureCustomQuality.value = { resolution: 1440, fps: 120 };
-  const rtc = { currentScreenShareAudioMode: mode, setScreenShareAudioEnabled: vi.fn(async () => true),
+  const rtc = { screenShareActive: true, currentScreenShareAudioMode: mode, setScreenShareAudioEnabled: vi.fn(async () => true),
     currentCustomScreenShareQuality: { resolution: 1080, fps: 60 } as CustomScreenShareQuality, setScreenShareQuality: vi.fn(async () => true) };
   const state = { ...selection, viewerNotice };
   const app = runInNewContext(compiled + '\n({ changeScreenShareQuality, changeScreenShareAudio })', {

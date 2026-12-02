@@ -1,4 +1,4 @@
-import { computed, nextTick, onScopeDispose, reactive, ref, watch, type Ref } from 'vue';
+import { computed, nextTick, onScopeDispose, ref, watch, type Ref } from 'vue';
 import { createNativeVideoSourceSelection, type NativeScreenSourceSelection } from '../components/nativeVideoSourceSelection';
 import { DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY, readScreenShareQuality, saveScreenShareQuality,
   type CustomScreenShareQuality, type ScreenShareQualityId } from './screenShareQuality';
@@ -55,11 +55,9 @@ export function useScreenShareSelection(options: ScreenShareSelectionOptions) {
   const captureAudioMode = ref<NativeScreenAudioMode>('unavailable');
   const captureShareAudio = ref(false);
   const preferredAudioMode = ref<NativeScreenAudioMode>();
-  const shareAudioPreferences = reactive({ process: false, systemMix: false });
+  const processShareAudioPreference = ref(false);
   try {
-    for (const mode of ['process', 'systemMix'] as const) {
-      shareAudioPreferences[mode] = localStorage.getItem(`lycansync.screen-share-audio.${mode}`) === 'true';
-    }
+    processShareAudioPreference.value = localStorage.getItem('lycansync.screen-share-audio.process') === 'true';
   } catch {
     notice.value ||= '无法读取上次的共享音频设置。';
   }
@@ -70,12 +68,13 @@ export function useScreenShareSelection(options: ScreenShareSelectionOptions) {
   let cancelPendingQuickShare: (() => void) | undefined;
 
   function audioPreference(mode: NativeScreenAudioMode) {
-    return mode !== 'unavailable' && shareAudioPreferences[mode];
+    // 整机声音包含通话声，每次共享都需明确开启，不能继承本机历史授权。
+    return mode === 'process' && processShareAudioPreference.value;
   }
   function rememberShareAudio(mode: NativeScreenAudioMode | undefined, enabled: boolean) {
-    if (!mode || mode === 'unavailable') return;
-    shareAudioPreferences[mode] = enabled;
-    try { localStorage.setItem(`lycansync.screen-share-audio.${mode}`, String(enabled)); }
+    if (mode !== 'process') return;
+    processShareAudioPreference.value = enabled;
+    try { localStorage.setItem('lycansync.screen-share-audio.process', String(enabled)); }
     catch { notice.value = '共享音频设置未能保存，下次启动可能恢复原设置。'; }
   }
   async function refreshShareAudioMode(capabilities: NativeCapabilities) {

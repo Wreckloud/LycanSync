@@ -139,7 +139,7 @@ async function changeScreenShareQuality(quality: ScreenShareQualityId,
 }
 async function changeScreenShareAudio(enabled: boolean) {
   const mode = rtc.screenShareActive ? rtc.currentScreenShareAudioMode : preferredAudioMode.value;
-  if (!mode || mode === 'unavailable') return false;
+  if (!mode || mode === 'unavailable' || (mode === 'systemMix' && !rtc.screenShareActive)) return false;
   if (rtc.screenShareActive && !await rtc.setScreenShareAudioEnabled(enabled)) return false;
   rememberShareAudio(mode, enabled);
   return true;

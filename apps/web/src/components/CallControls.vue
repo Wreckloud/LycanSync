@@ -263,10 +263,10 @@ onScopeDispose(() => {
             @click="closeMenu(true); sharing ? emit('recording') : emit('shareAndRecord')">{{ recordingActive ? `停止录制 · ${recordingElapsed}` : sharing ? '开始录制' : '开始共享并录制' }}</button>
           <button v-if="desktop" type="button" class="call-menu-action call-submenu-trigger" :aria-expanded="submenuOpen" :disabled="shareBusy" @click="toggleSubmenu">
             共享画质<span>{{ SCREEN_SHARE_QUALITIES.find(preset => preset.id === quality)?.label }}</span><ChevronRight class="call-menu-chevron" :size="14" /></button>
-          <label v-if="desktop" class="call-share-audio"><span>共享音频</span><input type="checkbox" :checked="shareAudio" :disabled="shareBusy || shareAudioRestricted || !audioMode || audioMode === 'unavailable'"
+          <label v-if="desktop" class="call-share-audio"><span>共享音频</span><input type="checkbox" :checked="shareAudio" :disabled="shareBusy || shareAudioRestricted || !audioMode || audioMode === 'unavailable' || (audioMode === 'systemMix' && !sharing)"
             @change="toggleShareAudio" /></label>
           <small v-if="desktop && sharing && shareAudioRestricted" class="call-audio-warning">远控画面不包含电脑声音，语音通话不受影响。</small>
-          <small v-else-if="desktop && audioMode === 'systemMix'" class="call-audio-warning">包含所有系统声音，可能产生回声。</small>
+          <small v-else-if="desktop && audioMode === 'systemMix'" class="call-audio-warning">{{ sharing ? '包含全部电脑声音和通话声音，可能产生回声。' : '快速共享默认无声；共享后可开启整机声音，包含通话声音。' }}</small>
           <small v-else-if="desktop && audioMode === 'unavailable'" class="call-audio-warning">当前系统不支持共享音频。</small>
           <button v-if="desktop" type="button" class="call-settings-entry" @click="emit('recordingSettings', opener!); closeMenu()"><Settings :size="15" />共享与录制<ChevronRight class="call-menu-chevron" :size="14" /></button>
         </section>
@@ -328,6 +328,7 @@ onScopeDispose(() => {
 .call-quality-options label > span { display: grid; gap: 1px; }
 .call-quality-options small { color: var(--muted); font-size: 11px; }
 .call-share-audio { padding: 0 8px; }
+.call-share-audio:has(input:disabled) { color: var(--muted); cursor: default; }
 .quick-share-action { min-width: 0; }
 .quick-share-action > svg { flex: none; }
 .quick-share-action > span { margin-left: 0; overflow: hidden; color: inherit; font-size: inherit; text-overflow: ellipsis; white-space: nowrap; }
