@@ -266,7 +266,6 @@ onScopeDispose(() => {
           <label v-if="desktop" class="call-share-audio"><span>共享音频</span><input type="checkbox" :checked="shareAudio" :disabled="shareBusy || shareAudioRestricted || !audioMode || audioMode === 'unavailable' || (audioMode === 'systemMix' && !sharing)"
             @change="toggleShareAudio" /></label>
           <small v-if="desktop && sharing && shareAudioRestricted" class="call-audio-warning">远控画面不包含电脑声音，语音通话不受影响。</small>
-          <small v-else-if="desktop && audioMode === 'systemMix'" class="call-audio-warning">{{ sharing ? '包含全部电脑声音和通话声音，可能产生回声。' : '快速共享默认无声；共享后可开启整机声音，包含通话声音。' }}</small>
           <small v-else-if="desktop && audioMode === 'unavailable'" class="call-audio-warning">当前系统不支持共享音频。</small>
           <button v-if="desktop" type="button" class="call-settings-entry" @click="emit('recordingSettings', opener!); closeMenu()"><Settings :size="15" />共享与录制<ChevronRight class="call-menu-chevron" :size="14" /></button>
         </section>

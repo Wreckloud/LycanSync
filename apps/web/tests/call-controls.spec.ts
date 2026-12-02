@@ -133,7 +133,7 @@ test('共享菜单复用开始与关闭的位置，闲置时也能预设音频',
   await expect(page.getByRole('button', { name: '停止屏幕共享', exact: true })).toBeVisible();
 });
 
-test('整机声音只在本次共享开启，快速共享前说明默认无声', async ({ page }, testInfo) => {
+test('整机声音只在本次共享开启，菜单不堆叠说明', async ({ page }, testInfo) => {
   await page.evaluate(() => {
     const state = (window as unknown as { quickControlsTest: { sharing: boolean; shareAudio: boolean; audioMode: string; recordingActive: boolean } }).quickControlsTest;
     state.sharing = false; state.shareAudio = false; state.audioMode = 'systemMix'; state.recordingActive = false;
@@ -144,13 +144,13 @@ test('整机声音只在本次共享开启，快速共享前说明默认无声',
   const audio = menu.getByRole('checkbox', { name: '共享音频' });
   await expect(audio).not.toBeChecked();
   await expect(audio).toBeDisabled();
-  await expect(menu).toContainText('快速共享默认无声；共享后可开启整机声音，包含通话声音。');
+  await expect(menu.locator('.call-audio-warning')).toHaveCount(0);
   expect(await menu.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
   await menu.screenshot({ path: testInfo.outputPath('system-mix-idle.png') });
   await menu.getByRole('button', { name: '开始共享', exact: true }).click();
   await page.getByRole('button', { name: '共享选项', exact: true }).click();
   await expect(audio).toBeEnabled();
-  await expect(menu).toContainText('包含全部电脑声音和通话声音，可能产生回声。');
+  await expect(menu.locator('.call-audio-warning')).toHaveCount(0);
   await audio.check();
   await expect(audio).toBeChecked();
   await menu.screenshot({ path: testInfo.outputPath('system-mix-sharing.png') });

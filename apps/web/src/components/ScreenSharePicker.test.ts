@@ -81,7 +81,7 @@ describe('共享选择器的声音范围说明', () => {
   });
   it.each([false, true])('系统混音勾选 %s 时都说明全部声音范围', async (checked) => {
     const html = await renderPicker('systemMix', true, checked);
-    expect(html).toContain('将共享全部电脑声音，包括 LycanSync 的声音，可能产生回声。');
+    expect(html).toContain('当前系统将共享全部电脑声音。');
     expect(html).not.toContain('当前系统仅支持共享画面。');
   });
 

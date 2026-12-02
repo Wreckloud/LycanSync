@@ -83,7 +83,7 @@ watch(() => [props.active, props.rtc.screenShareActive], ([active]) => {
       <div class="settings-toggle-group">
         <div v-if="rtc.screenShareActive" class="settings-toggle">
           <span><strong>共享声音</strong><small>{{ rtc.screenShareAudioRestricted ? '远控画面不包含电脑声音，语音通话不受影响。'
-            : audioMode === 'systemMix' ? '包含全部电脑声音，可能产生回声。'
+            : audioMode === 'systemMix' ? '当前系统将共享全部电脑声音。'
               : audioMode === 'process' ? '共享所选应用的声音，与录制声音分开控制。' : '当前系统不支持共享声音。' }}</small></span>
           <input type="checkbox" aria-label="共享声音" :checked="sharedAudio" :disabled="shareBusy || audioMode === 'unavailable' || rtc.screenShareAudioRestricted" @change="toggleAudio" />
         </div>
