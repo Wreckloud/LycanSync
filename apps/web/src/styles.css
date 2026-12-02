@@ -35,6 +35,8 @@ textarea:not(:disabled), [contenteditable="true"], .chat-message-content {
 input[type="range"] { cursor: pointer; }
 
 button, input { font: inherit; }
+a { color: var(--link); }
+a:is(:hover, :focus-visible) { color: var(--link-hover); }
 button { color: inherit; }
 button:where(:not([class]), .confirm-button, .settings-button, .account-row button, .sound-actions button) {
   display: inline-flex;
@@ -682,8 +684,8 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
 .dialog-panel > header h2 { margin: 0; font-size: 22px; line-height: 32px; }
 .dialog-panel > header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; line-height: 20px; }
 .dialog-panel > h2 { margin: 0 0 4px; font-size: 22px; line-height: 32px; }
-.dialog-close { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 4px; min-height: 32px; padding: 4px 8px; border: 1px solid transparent; border-radius: var(--control-radius); background: transparent; color: var(--muted); font-size: 13px; line-height: 20px; white-space: nowrap; cursor: pointer; }
-.dialog-close:is(:hover, :focus-visible):not(:disabled) { border-color: var(--border); background: var(--panel-soft); color: var(--text); }
+.dialog-close { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 4px; min-height: 32px; padding: 5px 0 5px 8px; border: 0; border-radius: var(--control-radius); background: transparent; color: var(--muted); font-size: 13px; line-height: 20px; white-space: nowrap; cursor: pointer; }
+.dialog-close:is(:hover, :focus-visible):not(:disabled) { background: var(--panel-soft); color: var(--text); }
 .dialog-close:disabled { opacity: .45; }
 @media (max-width: 420px) { .dialog-panel { padding: 20px; } }
 /* 卡片只统一操作位置，不耦合各表单的保存、取消和权限逻辑。 */

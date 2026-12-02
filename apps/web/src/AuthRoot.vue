@@ -574,7 +574,8 @@ onMounted(async () => {
 
 <style scoped>
 .auth-qq-login { display: grid; justify-items: start; gap: 8px; margin-bottom: 18px; }
-.auth-recovery-link { padding: 0; border: 0; border-radius: 0; color: var(--accent); background: transparent; text-decoration: underline; text-underline-offset: 3px; }
+.auth-recovery-link { padding: 0; border: 0; border-radius: 0; color: var(--link); background: transparent; text-decoration: underline; text-underline-offset: 3px; }
+.auth-recovery-link:is(:hover, :focus-visible):not(:disabled) { color: var(--link-hover); }
 .auth-qq-button { padding: 0; border: 0; border-radius: 0; background: transparent; }
 .auth-qq-button img { display: block; }
 .account-preview { display: flex; align-items: center; gap: 12px; margin: 20px 0; min-width: 0; }

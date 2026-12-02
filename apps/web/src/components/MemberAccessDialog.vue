@@ -224,8 +224,8 @@ p, small { color: var(--muted); }
 small { font-size: 12px; }
 .access-heading, .access-record-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .invitation-status { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
-.access-manage { display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px; padding: 4px 0; border: 0; background: transparent; color: var(--accent); font-size: 12px; line-height: 20px; cursor: pointer; }
-.access-manage:is(:hover, :focus-visible):not(:disabled) { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+.access-manage { display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px; padding: 4px 0; border: 0; background: transparent; color: var(--link); font-size: 12px; line-height: 20px; cursor: pointer; }
+.access-manage:is(:hover, :focus-visible):not(:disabled) { color: var(--link-hover); text-decoration: underline; text-underline-offset: 3px; }
 .access-body { display: grid; gap: 12px; margin: 20px 0; }
 .access-body p { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
 .access-body input { width: 100%; min-width: 0; height: 40px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); color: var(--text); font: inherit; }

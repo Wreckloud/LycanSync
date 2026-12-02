@@ -257,7 +257,8 @@ defineExpose({ contains: (target: Node | null) => Boolean(surface.value?.contain
 .profile-popover-signature { min-height: 36px; color: var(--muted); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .profile-popover-signature p { margin: 0; height: 36px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .profile-popover-signature [role='alert'] { color: var(--danger); }
-.profile-popover-signature button, .profile-voice-error button { margin-left: 6px; padding: 0; border: 0; background: transparent; color: var(--accent); font-size: 12px; }
+.profile-popover-signature button, .profile-voice-error button { margin-left: 6px; padding: 0; border: 0; background: transparent; color: var(--link); font-size: 12px; }
+.profile-popover-signature button:is(:hover, :focus-visible):not(:disabled), .profile-voice-error button:is(:hover, :focus-visible):not(:disabled) { color: var(--link-hover); }
 .profile-popover-activity { padding-top: 8px; border-top: 1px solid var(--border-soft); color: var(--muted); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
 .profile-popover-history { display: grid; gap: 4px; color: var(--muted); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
 .profile-popover-history p { margin: 0; }
