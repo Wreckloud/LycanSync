@@ -229,10 +229,10 @@ test('服主直接打开收件文件夹，成员可手动上传最新日志或�
   await expect(button('上传最新日志')).toBeEnabled();
   await expect(page.getByText('允许服主请求日志')).toHaveCount(0);
   const automatic = page.getByRole('checkbox', { name: /自动发送诊断摘要/ });
-  await expect(automatic).not.toBeChecked();
-  await page.locator('.diagnostic-report-settings').screenshot({ path: testInfo.outputPath('log-upload-settings.png'), animations: 'disabled' });
-  await automatic.check();
   await expect(automatic).toBeChecked();
+  await page.locator('.diagnostic-report-settings').screenshot({ path: testInfo.outputPath('log-upload-settings.png'), animations: 'disabled' });
+  await automatic.uncheck();
+  await expect(automatic).not.toBeChecked();
 });
 
 test('仅服主显示邀请面板且生成链接只在成功后展示', async ({ page }, testInfo) => {

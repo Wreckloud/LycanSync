@@ -142,10 +142,11 @@ export function useAutomaticDiagnosticUpload(options: {
     key = 'lycansync.automatic-diagnostic-upload:' + JSON.stringify([apiUrl, options.userId]);
     const stored = localStorage.getItem(key);
     const saved = stored ? JSON.parse(stored) : null;
-    if (saved?.enabled === true) {
-      enabled.value = true;
-      if (Number.isSafeInteger(saved.sentAt)) sentAt.value = saved.sentAt;
-      if (saved.pending && typeof saved.pending.capturedAt === 'string') pending = saved.pending;
+    // 测试版默认发送摘要；用户明确关闭后继续沿用该选择。
+    enabled.value = saved === null || saved.enabled === true;
+    if (Number.isSafeInteger(saved?.sentAt)) sentAt.value = saved.sentAt;
+    if (enabled.value) {
+      if (saved?.pending && typeof saved.pending.capturedAt === 'string') pending = saved.pending;
       startupDigest = pending;
     }
     available.value = true;

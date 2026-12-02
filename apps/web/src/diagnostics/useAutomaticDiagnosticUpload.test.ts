@@ -44,10 +44,12 @@ async function setup(userId = 'own', server = 'https://example.test', hasSample 
   return { ...report, scope };
 }
 
-it('默认关闭，启用后避开通话与正在使用的设备，按日限量并隔离授权', async () => {
+it('测试版默认开启，手动关闭后保留选择，开启后避开通话与正在使用的设备', async () => {
   const report = await setup();
   expect(report.available.value).toBe(true);
-  expect(report.enabled.value).toBe(false);
+  expect(report.enabled.value).toBe(true);
+  report.setEnabled(false);
+  expect((await setup()).enabled.value).toBe(false);
   await vi.advanceTimersByTimeAsync(60_000);
   expect(idle).not.toHaveBeenCalled();
   report.setEnabled(true);
@@ -67,8 +69,32 @@ it('默认关闭，启用后避开通话与正在使用的设备，按日限量�
   expect(text).not.toMatch(/notes|savedReports|own|example\.test/);
   await vi.advanceTimersByTimeAsync(60_000);
   expect(fetchReport).toHaveBeenCalledTimes(1);
-  expect((await setup('someone-else')).enabled.value).toBe(false);
-  expect((await setup('own', 'https://other.test')).enabled.value).toBe(false);
+  expect((await setup('someone-else')).enabled.value).toBe(true);
+  expect((await setup('own', 'https://other.test')).enabled.value).toBe(true);
+});
+
+it('同日多次启动和重新开关都保留已发送时间，满 24 小时后才可再次上传', async () => {
+  const first = await setup();
+  await vi.advanceTimersByTimeAsync(60_000);
+  await vi.waitFor(() => expect(fetchReport).toHaveBeenCalledTimes(1));
+  const lastSent = first.sentAt.value;
+  first.scope.stop();
+  for (let count = 0; count < 3; count++) {
+    const reopened = await setup();
+    expect(reopened.sentAt.value).toBe(lastSent);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fetchReport).toHaveBeenCalledTimes(1);
+    reopened.setEnabled(false);
+    reopened.scope.stop();
+  }
+  const disabled = await setup();
+  expect(disabled.enabled.value).toBe(false);
+  expect(disabled.sentAt.value).toBe(lastSent);
+  disabled.setEnabled(true);
+  await vi.advanceTimersByTimeAsync(lastSent + 24 * 60 * 60_000 - Date.now() - 1);
+  expect(fetchReport).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
+  await vi.waitFor(() => expect(fetchReport).toHaveBeenCalledTimes(2));
 });
 
 it('重开等应用准备完成后发送上一轮摘要，无需等系统闲置', async () => {

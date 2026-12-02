@@ -51,7 +51,7 @@ function updateAutomaticUpload(event: Event) {
       <button type="button" class="settings-button settings-control" :disabled="deliveryDisabled" @click="report.upload(notes)">上传最新日志</button>
     </div>
     <label v-if="automaticUpload?.available.value" class="settings-toggle">
-      <span><strong>自动发送诊断摘要</strong><small>应用启动完成后或电脑空闲时发送诊断摘要，每 24 小时最多一份。仅发送给当前服务器的服主。</small></span>
+      <span><strong>自动发送诊断摘要</strong><small>测试版默认开启，每 24 小时最多一份。应用启动完成后或电脑空闲时发送给当前服务器的服主，可随时关闭。</small></span>
       <input type="checkbox" :checked="automaticUpload.enabled.value" @change="updateAutomaticUpload" />
     </label>
     <InlineFeedback :message="automaticUpload?.error.value" />
