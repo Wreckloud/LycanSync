@@ -1,0 +1,110 @@
+diff --git a/plugins/win-capture/plugin-main.c b/plugins/win-capture/plugin-main.c
+--- a/plugins/win-capture/plugin-main.c
++++ b/plugins/win-capture/plugin-main.c
+@@ -15,54 +15,28 @@
+ extern struct obs_source_info window_capture_info;
+ extern struct obs_source_info game_capture_info;
+ 
+-static HANDLE init_hooks_thread = NULL;
++extern bool load_graphics_offsets(bool is32bit, bool use_hook_address_cache, const char *config_path);
++void init_hook_files(void);
+ 
+-extern bool cached_versions_match(void);
+-extern bool load_cached_graphics_offsets(bool is32bit, const char *config_path);
+-extern bool load_graphics_offsets(bool is32bit, bool use_hook_address_cache, const char *config_path);
+-
+-/* temporary, will eventually be erased once we figure out how to create both
+- * 32bit and 64bit versions of the helpers/hook */
+ #ifdef _WIN64
+ #define IS32BIT false
+ #else
+ #define IS32BIT true
+ #endif
+ 
+-static const bool use_hook_address_cache = false;
++void lycansync_prepare_game_hooks(void)
++{
++	/* 固定宿主在同一命令线程创建采集来源。 */
++	static bool prepared = false;
++	if (prepared)
++		return;
+ 
+-static DWORD WINAPI init_hooks(LPVOID param)
+-{
+-	char *config_path = param;
+-
+-	if (use_hook_address_cache && cached_versions_match() && load_cached_graphics_offsets(IS32BIT, config_path)) {
+-
+-		load_cached_graphics_offsets(!IS32BIT, config_path);
+-		obs_register_source(&game_capture_info);
+-
+-	} else if (load_graphics_offsets(IS32BIT, use_hook_address_cache, config_path)) {
+-		load_graphics_offsets(!IS32BIT, use_hook_address_cache, config_path);
+-	}
+-
+-	bfree(config_path);
+-	return 0;
++	blog(LOG_INFO, "lycansyncGameHookPreparation");
++	init_hook_files();
++	if (load_graphics_offsets(IS32BIT, false, NULL))
++		load_graphics_offsets(!IS32BIT, false, NULL);
++	prepared = true;
+ }
+-
+-void wait_for_hook_initialization(void)
+-{
+-	static bool initialized = false;
+-
+-	if (!initialized) {
+-		if (init_hooks_thread) {
+-			WaitForSingleObject(init_hooks_thread, INFINITE);
+-			CloseHandle(init_hooks_thread);
+-			init_hooks_thread = NULL;
+-		}
+-		initialized = true;
+-	}
+-}
+-
+-void init_hook_files(void);
+ 
+ bool graphics_uses_d3d11 = false;
+ bool wgc_supported = false;
+@@ -93,10 +67,7 @@
+ 
+ 	obs_register_source(&window_capture_info);
+ 
+-	char *config_path = obs_module_config_path(NULL);
+ 
+-	init_hook_files();
+-	init_hooks_thread = CreateThread(NULL, 0, init_hooks, config_path, 0, NULL);
+ 	obs_register_source(&game_capture_info);
+ 
+ 	return true;
+@@ -104,6 +75,5 @@
+ 
+ void obs_module_unload(void)
+ {
+-	wait_for_hook_initialization();
+ 	compat_json_free();
+ }
+diff --git a/plugins/win-capture/game-capture.c b/plugins/win-capture/game-capture.c
+--- a/plugins/win-capture/game-capture.c
++++ b/plugins/win-capture/game-capture.c
+@@ -595,7 +595,7 @@
+ 			   cfg.capture_audio, cfg.priority);
+ }
+ 
+-extern void wait_for_hook_initialization(void);
++extern void lycansync_prepare_game_hooks(void);
+ 
+ static void *game_capture_create(obs_data_t *settings, obs_source_t *source)
+ {
+@@ -605,7 +605,7 @@
+ 		return NULL;
+ 	}
+ 
+-	wait_for_hook_initialization();
++	lycansync_prepare_game_hooks();
+ 
+ 	gc->source = source;
+ 	gc->initial_config = true;

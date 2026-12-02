@@ -80,6 +80,8 @@ if ($LASTEXITCODE -ne 0) { throw '固定游戏插件补丁不适用，拒绝继�
 if ($LASTEXITCODE -ne 0) { throw '固定窗口插件补丁不适用，拒绝继续构建。' }
 & git -C $projectRoot apply --recount --whitespace=error-all --directory=release/build-cache/obs-32.2.2/source/obs-studio-32.2.2-sources (Join-Path $PSScriptRoot 'patches/offline-capture-module.patch')
 if ($LASTEXITCODE -ne 0) { throw '固定采集模块离线补丁不适用，拒绝继续构建。' }
+& git -C $projectRoot apply --recount --whitespace=error-all --directory=release/build-cache/obs-32.2.2/source/obs-studio-32.2.2-sources (Join-Path $PSScriptRoot 'patches/game-hook-on-demand.patch')
+if ($LASTEXITCODE -ne 0) { throw '固定游戏钩子按需准备补丁不适用，拒绝继续构建。' }
 & git -C $projectRoot apply --recount --whitespace=error-all --directory=release/build-cache/obs-32.2.2/source/obs-studio-32.2.2-sources (Join-Path $PSScriptRoot 'patches/bound-audio-capture.patch')
 if ($LASTEXITCODE -ne 0) { throw '固定声音插件补丁不适用，拒绝继续构建。' }
 & git -C $projectRoot apply --recount --whitespace=error-all --directory=release/build-cache/obs-32.2.2/source/obs-studio-32.2.2-sources (Join-Path $PSScriptRoot 'patches/dxgi-output-compat.patch')
@@ -220,6 +222,7 @@ foreach ($binary in $runtimeBinaries) {
     patchSha256 = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'patches/bound-game-capture.patch') -Algorithm SHA256).Hash.ToLowerInvariant();
     windowPatchSha256 = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'patches/bound-window-capture.patch') -Algorithm SHA256).Hash.ToLowerInvariant();
     modulePatchSha256 = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'patches/offline-capture-module.patch') -Algorithm SHA256).Hash.ToLowerInvariant();
+    gameHookPatchSha256 = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'patches/game-hook-on-demand.patch') -Algorithm SHA256).Hash.ToLowerInvariant();
     binarySha256 = (Get-FileHash -LiteralPath $gamePlugin -Algorithm SHA256).Hash.ToLowerInvariant();
     bytes = (Get-Item -LiteralPath $gamePlugin).Length; importsChecked = $true;
     runtimeExecuted = $false; redistributionReady = $false } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $buildDirectory 'game-plugin/build-manifest.json') -Encoding utf8
@@ -246,6 +249,7 @@ $manifest = [ordered]@{ obsVersion = '32.2.2'; architecture = 'x64'; sourceSha25
     graphicsPatchSha256 = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'patches/dxgi-output-compat.patch') -Algorithm SHA256).Hash.ToLowerInvariant();
     windowPatchSha256 = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'patches/bound-window-capture.patch') -Algorithm SHA256).Hash.ToLowerInvariant();
     modulePatchSha256 = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'patches/offline-capture-module.patch') -Algorithm SHA256).Hash.ToLowerInvariant();
+    gameHookPatchSha256 = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'patches/game-hook-on-demand.patch') -Algorithm SHA256).Hash.ToLowerInvariant();
     compiler = $toolsVersion; runtimeBytes = ($files | Measure-Object -Property bytes -Sum).Sum;
     recordingPatchSha256 = (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'patches/encoder-video-mux.patch') -Algorithm SHA256).Hash.ToLowerInvariant();
     runtimeExecuted = $false; redistributionReady = $false; imports = $imports; sourceFiles = $hostSources; files = $files }

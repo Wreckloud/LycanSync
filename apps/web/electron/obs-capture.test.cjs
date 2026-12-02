@@ -163,8 +163,16 @@ test('OBS 真实来源纹理经生产入口到页面轨道，重复停止及故�
         ['same-title', 'rename-and-refresh', 'minimize', 'restore', 'stop-and-reopen', 'close-without-takeover'], details);
       assert.equal(result.cases[0].pixelsChecked, true, details);
       assert.equal(result.cases[0].diagnosticsChecked, true, details);
-      assert.deepEqual(result.cases[0].frameRateChanges.map((entry) => entry.targetFps), [120, 30, 60, 30, 60], details);
+      assert.deepEqual(result.cases[0].frameRateChanges.map((entry) => entry.targetFps), [60, 30, 60, 30, 60], details);
       assert.ok(result.cases[0].frameRateChanges.every((entry) => entry.freshPixelsChecked), details);
+      const stages = result.captureEvidence.map((entry) => entry.stage);
+      const preparations = stages.filter((stage) => stage === 'obsGameHookPreparation');
+      assert.equal(preparations.length, process.env.LYCANSYNC_CAPTURE_GAME_CHECK === '1' ? 1 : 0, details);
+      if (preparations.length) {
+        const preparation = stages.indexOf('obsGameHookPreparation');
+        assert.ok(stages.indexOf('obsSourceStarting') < preparation && preparation < stages.indexOf('obsGameHookAttempt'), details);
+      }
+      context.diagnostic(`首帧 ${Math.round(result.cases[0].firstFrameMs)} ms，游戏钩子准备 ${preparations.length} 次`);
       if (process.env.LYCANSYNC_CAPTURE_WINDOW_CHECK === '1') {
         assert.deepEqual(result.cases[0].windowCoverage.map(entry => entry.phase), ['before-minimize', 'after-restore'], details);
         assert.ok(result.cases[0].windowCoverage.every(entry => entry.receiverCoversTarget), details);

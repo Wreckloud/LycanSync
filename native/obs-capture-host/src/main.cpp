@@ -167,6 +167,10 @@ void obs_log_handler(int level, const char *format, va_list args, void *) {
   // libobs 默认会向 stdout 写普通日志；协议通道只能包含本宿主的 JSON。
   const std::string_view log_format(format);
   // 固定版本的游戏钩子只取阶段，不格式化含进程名的参数。
+  if (log_format == "lycansyncGameHookPreparation") {
+    write_capture_preparation("gameHookPreparation", g_host.session_id);
+    return;
+  }
   if (log_format == "[game-capture: '%s'] attempting to hook process: %s") {
     if (g_game_hook_attempts < 2) {
       write_capture_preparation(g_game_hook_attempts++ == 0 ? "gameHookAttempt" : "gameHookRetry", g_host.session_id);

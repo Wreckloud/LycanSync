@@ -478,21 +478,21 @@ test('无效显卡索引或伪造采集方法不能通过宿主协议', async (c
   }
 });
 
-test('游戏首帧等待记录首次钩子、一次重试和就绪，不导出附加身份', async (context) => {
+test('游戏首帧等待记录钩子准备、首次尝试、一次重试和就绪，不导出附加身份', async (context) => {
   const { manager, emit, captureDiagnostics } = fixture(context);
   const target = { kind: 'game', windowId: '34567',
     lifetimeName: 'Local\\LycanSync.WindowLifetime.1.2.3.34567', processCreationTime: '56789', processId: 123 };
   const started = manager.start('window:7:0', 60, sessionId, target,
     { hideCursor: true, hideBorder: false, windowMethod: 'auto' });
   emit({ event: 'capturePreparation', stage: 'sourceStarting', durationMs: 184, processName: 'private' });
-  for (const stage of ['gameHookAttempt', 'gameHookRetry', 'gameHookSignalled']) {
+  for (const stage of ['gameHookPreparation', 'gameHookAttempt', 'gameHookRetry', 'gameHookSignalled']) {
     emit({ event: 'capturePreparation', stage, processName: 'private' });
     emit({ event: 'capturePreparation', stage });
   }
   emit({ event: 'captureStarted', helperVersion: '32.2.2' });
   await started;
   assert.deepEqual(captureDiagnostics, [
-    { stage: 'obsSourceStarting', durationMs: 184 }, { stage: 'obsGameHookAttempt' },
+    { stage: 'obsSourceStarting', durationMs: 184 }, { stage: 'obsGameHookPreparation' }, { stage: 'obsGameHookAttempt' },
     { stage: 'obsGameHookRetry' }, { stage: 'obsGameHookSignalled' },
   ]);
 });

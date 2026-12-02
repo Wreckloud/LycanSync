@@ -281,7 +281,7 @@ class ObsCaptureHostManager {
     if (event.event === 'capturePreparation') {
       if (event.sessionId === state.lastStoppedSessionId && event.sessionId !== state.videoSessionId) return;
       const stages = { graphicsStarting: 'obsGraphicsStarting', graphicsReady: 'obsGraphicsReady',
-        sourceStarting: 'obsSourceStarting', gameHookAttempt: 'obsGameHookAttempt',
+        sourceStarting: 'obsSourceStarting', gameHookPreparation: 'obsGameHookPreparation', gameHookAttempt: 'obsGameHookAttempt',
         gameHookRetry: 'obsGameHookRetry', gameHookReconnect: 'obsGameHookReconnect', gameHookPipeFailed: 'obsGameHookPipeFailed',
         gameHookSignalled: 'obsGameHookSignalled' };
       if (this.state !== state || event.sessionId !== state.videoSessionId
