@@ -50,7 +50,7 @@ bool valid_size(DWORD width, DWORD height) {
   return width && height && uint64_t(width) * height <= 16'777'216;
 }
 
-// 尚未逐个验收的候选先检查客户区内部的首帧，避免把黑画布与成功返回混为一谈。
+// 同类 Chromium 窗口先检查客户区内部的首帧，避免把黑画布与成功返回混为一谈。
 bool has_content_detail(const std::wstring &channel, const FrameSlot &slot) {
   if (!valid_size(slot.width, slot.height)) return false;
   Mapping frame;
@@ -209,34 +209,6 @@ struct WorkerBitmap {
 };
 enum class PrintWindowSupport { none, verified, probe_content };
 
-bool has_embedded_chromium_surface(const WindowVideoTarget &target) {
-  struct Search {
-    DWORD process_id;
-    RECT client;
-    bool found = false;
-  } search{target.process_id, {}};
-  POINT origin{};
-  if (!GetClientRect(target.window, &search.client) || !ClientToScreen(target.window, &origin)
-      || search.client.right <= 0 || search.client.bottom <= 0) return false;
-  OffsetRect(&search.client, origin.x, origin.y);
-  EnumChildWindows(target.window, [](HWND child, LPARAM opaque) -> BOOL {
-    auto &search = *reinterpret_cast<Search *>(opaque);
-    DWORD process_id = 0;
-    if (!GetWindowThreadProcessId(child, &process_id) || process_id != search.process_id
-        || !IsWindowVisible(child)) return TRUE;
-    wchar_t class_name[64]{};
-    RECT bounds{}, overlap{};
-    if (!GetClassNameW(child, class_name, 64) || wcscmp(class_name, L"Chrome_RenderWidgetHostHWND")
-        || !GetWindowRect(child, &bounds) || !IntersectRect(&overlap, &bounds, &search.client)) return TRUE;
-    const int64_t client_area = int64_t(search.client.right - search.client.left) * (search.client.bottom - search.client.top);
-    const int64_t overlap_area = int64_t(overlap.right - overlap.left) * (overlap.bottom - overlap.top);
-    // 嵌入的搜索框和小挂件不能代表顶层窗口的画面采集能力。
-    search.found = overlap_area >= (client_area + 1) / 2;
-    return !search.found;
-  }, reinterpret_cast<LPARAM>(&search));
-  return search.found;
-}
-
 PrintWindowSupport print_window_support(const WindowVideoTarget &target) {
   win_version_info version{};
   get_win_ver(&version);
@@ -251,8 +223,6 @@ PrintWindowSupport print_window_support(const WindowVideoTarget &target) {
   }
   if ((!_wcsicmp(exe.c_str(), L"krita.exe") && !wcscmp(cls, L"Qt5157QWindowIcon"))
       || (!_wcsicmp(exe.c_str(), L"dontstarve_steam_x64.exe") && !wcscmp(cls, L"opengles2.0"))) return PrintWindowSupport::verified;
-  if ((!_wcsicmp(exe.c_str(), L"cloudmusic.exe") && !wcscmp(cls, L"OrpheusBrowserHost"))
-      || has_embedded_chromium_surface(target)) return PrintWindowSupport::probe_content;
   return PrintWindowSupport::none;
 }
 }  // namespace
