@@ -115,4 +115,27 @@ describe('useAudioPreferences', () => {
     expect(preferences.toggleParticipantVolume('user-remote')).toEqual({ previous: 0, current: 1.4 });
     scope.stop();
   });
+
+  it('重开后按账号和成员恢复共享音量与静音状态，并与同一成员的人声独立', () => {
+    vi.useFakeTimers();
+    const storage = memoryStorage();
+    const scope = effectScope();
+    const preferences = scope.run(() => useAudioPreferences('listener', storage))!;
+    preferences.setParticipantVolume('user-a', 1.4);
+    preferences.setParticipantShareVolume('user-a', 0.4);
+    preferences.setParticipantShareVolume('user-b', 0.7);
+    preferences.toggleParticipantShareVolume('user-a');
+    scope.stop();
+
+    const next = effectScope();
+    const restored = next.run(() => useAudioPreferences('listener', storage))!;
+    const otherAccount = next.run(() => useAudioPreferences('other', storage))!;
+    expect(restored.participantShareVolume('user-a')).toBe(0);
+    expect(restored.participantShareVolume('user-b')).toBe(0.7);
+    expect(otherAccount.participantShareVolume('user-a')).toBe(1);
+    restored.toggleParticipantShareVolume('user-a');
+    expect(restored.participantShareVolume('user-a')).toBe(0.4);
+    expect(restored.participantVolume('user-a')).toBe(1.4);
+    next.stop();
+  });
 });

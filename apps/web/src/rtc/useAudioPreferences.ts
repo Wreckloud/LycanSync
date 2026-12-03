@@ -28,6 +28,8 @@ export function useAudioPreferences(userId: string,
   });
   const participantVolumes = reactive(new Map(Object.entries(stored.participantVolumes)));
   const participantLastAudibleVolumes = new Map(Object.entries(stored.participantLastAudibleVolumes));
+  const participantShareVolumes = reactive(new Map(Object.entries(stored.participantShareVolumes)));
+  const participantLastAudibleShareVolumes = new Map(Object.entries(stored.participantLastAudibleShareVolumes));
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let dirty = false;
 
@@ -42,6 +44,8 @@ export function useAudioPreferences(userId: string,
       ...processing,
       participantVolumes: Object.fromEntries(participantVolumes),
       participantLastAudibleVolumes: Object.fromEntries(participantLastAudibleVolumes),
+      participantShareVolumes: Object.fromEntries(participantShareVolumes),
+      participantLastAudibleShareVolumes: Object.fromEntries(participantLastAudibleShareVolumes),
     };
   }
 
@@ -86,6 +90,24 @@ export function useAudioPreferences(userId: string,
     if (previous > 0) participantLastAudibleVolumes.set(identity, previous);
     return setParticipantVolume(identity,
       previous > 0 ? 0 : participantLastAudibleVolumes.get(identity) ?? 1);
+  }
+
+  function participantShareVolume(identity: string) {
+    return participantShareVolumes.get(identity) ?? 1;
+  }
+
+  function setParticipantShareVolume(identity: string, value: number) {
+    const current = normalizeAudioVolume(value, SHARE_VOLUME_MAX);
+    if (current === participantShareVolume(identity)) return false;
+    participantShareVolumes.set(identity, current);
+    if (current > 0) participantLastAudibleShareVolumes.set(identity, current);
+    scheduleSave();
+    return true;
+  }
+
+  function toggleParticipantShareVolume(identity: string) {
+    setParticipantShareVolume(identity, participantShareVolume(identity) > 0
+      ? 0 : participantLastAudibleShareVolumes.get(identity) || 1);
   }
 
   function setInputGain(value: number) {
@@ -159,6 +181,9 @@ export function useAudioPreferences(userId: string,
     mutedParticipantIdentities,
     setParticipantVolume,
     toggleParticipantVolume,
+    participantShareVolume,
+    setParticipantShareVolume,
+    toggleParticipantShareVolume,
     setInputGain,
     setOutputVolume,
     setScreenShareVolume,

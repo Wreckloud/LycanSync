@@ -22,7 +22,6 @@ const props = defineProps<{
   snapshot?: MediaDiagnosticsSnapshot | null;
   avatar: (identity: string) => string;
   inputBlocked: boolean;
-  mutedShares: string[];
   shareVolume: (identity: string) => number;
   controlPlaceholder: (identity: string) => string;
 }>();
@@ -184,7 +183,7 @@ defineExpose({ closeAll, disarmAll: windows.disarmAll, count, inlineExpanded, au
         :control-pending="rtc.remoteControlPending?.identity === entry.participant.identity"
         :control-active="rtc.remoteControlActive?.identity === entry.participant.identity"
         :share-audio="Boolean(screenAudioPublication(entry.participant)?.track)"
-        :listening="rtc.listening" :share-muted="mutedShares.includes(entry.participant.identity)"
+        :listening="rtc.listening" :share-muted="shareVolume(entry.participant.identity) === 0"
         @toggle-share-audio="emit('toggleShareAudio', entry.participant.identity)"
         @request-control="emit('requestControl', entry.participant.identity)"
         @cancel-control="rtc.cancelPendingRemoteControl(entry.participant.identity)" @stop-control="rtc.exitRemoteControl"

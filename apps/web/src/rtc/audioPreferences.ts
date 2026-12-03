@@ -14,6 +14,8 @@ export interface AudioPreferences extends AudioProcessingSettings {
   voiceVolumeBalance: boolean;
   participantVolumes: Record<string, number>;
   participantLastAudibleVolumes: Record<string, number>;
+  participantShareVolumes: Record<string, number>;
+  participantLastAudibleShareVolumes: Record<string, number>;
 }
 
 export const AUDIO_VOLUME_MAX = 2;
@@ -36,6 +38,8 @@ export const DEFAULT_AUDIO_PREFERENCES: AudioPreferences = {
   voiceEnhancement: true,
   participantVolumes: {},
   participantLastAudibleVolumes: {},
+  participantShareVolumes: {},
+  participantLastAudibleShareVolumes: {},
 };
 
 const STORAGE_PREFIX = 'lycansync.audio-preferences.v1.';
@@ -55,14 +59,16 @@ function defaultAudioPreferences(): AudioPreferences {
     ...DEFAULT_AUDIO_PREFERENCES,
     participantVolumes: {},
     participantLastAudibleVolumes: {},
+    participantShareVolumes: {},
+    participantLastAudibleShareVolumes: {},
   };
 }
 
-function readVolumeMap(value: unknown) {
+function readVolumeMap(value: unknown, maximum = AUDIO_VOLUME_MAX) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   return Object.fromEntries(Object.entries(value)
     .filter((entry): entry is [string, number] => typeof entry[1] === 'number' && Number.isFinite(entry[1]))
-    .map(([identity, volume]) => [identity, normalizeAudioVolume(volume)]));
+    .map(([identity, volume]) => [identity, normalizeAudioVolume(volume, maximum)]));
 }
 
 export function loadAudioPreferences(userId: string, storage: Pick<Storage, 'getItem'> = localStorage): AudioPreferences {
@@ -88,6 +94,8 @@ export function loadAudioPreferences(userId: string, storage: Pick<Storage, 'get
       voiceEnhancement: stored.voiceEnhancement !== false,
       participantVolumes: readVolumeMap(stored.participantVolumes),
       participantLastAudibleVolumes: readVolumeMap(stored.participantLastAudibleVolumes),
+      participantShareVolumes: readVolumeMap(stored.participantShareVolumes, SHARE_VOLUME_MAX),
+      participantLastAudibleShareVolumes: readVolumeMap(stored.participantLastAudibleShareVolumes, SHARE_VOLUME_MAX),
     };
   } catch {
     return defaultAudioPreferences();

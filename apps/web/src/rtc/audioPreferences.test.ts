@@ -34,6 +34,8 @@ describe('audioPreferences', () => {
       voiceEnhancement: false,
       participantVolumes: { 'user-remote': 0 },
       participantLastAudibleVolumes: { 'user-remote': 1.4 },
+      participantShareVolumes: { 'user-remote': 0.25 },
+      participantLastAudibleShareVolumes: { 'user-remote': 0.25 },
     }, storage)).toBe(true);
 
     expect(loadAudioPreferences('local-user', storage)).toEqual({
@@ -49,6 +51,8 @@ describe('audioPreferences', () => {
       voiceEnhancement: false,
       participantVolumes: { 'user-remote': 0 },
       participantLastAudibleVolumes: { 'user-remote': 1.4 },
+      participantShareVolumes: { 'user-remote': 0.25 },
+      participantLastAudibleShareVolumes: { 'user-remote': 0.25 },
     });
     expect(loadAudioPreferences('other-user', storage).outputVolume).toBe(1);
   });
@@ -84,6 +88,8 @@ describe('audioPreferences', () => {
       noiseSuppression: true,
       autoGainControl: true,
       voiceEnhancement: true,
+      participantShareVolumes: {},
+      participantLastAudibleShareVolumes: {},
     });
   });
 

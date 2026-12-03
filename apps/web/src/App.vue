@@ -663,11 +663,8 @@ const voicePanelMotion = useInlineViewingMotion(viewingTarget, () => viewingWind
 const viewerInputBlocked = computed(() => Boolean(props.interactionBlocked || settingsOpen.value || editorOpen.value
   || management.value || captureRequest.value || pendingSwitchGroupId.value || rtc.remoteControlRequest || rtc.status !== 'connected'));
 watch(viewerInputBlocked, (blocked) => { if (blocked) viewingWindows.value?.disarmAll(); }, { flush: 'sync' });
-const mutedShares = ref<string[]>([]);
-const shareLevels = reactive(new Map<string, number>());
 const departingGroupId = ref<string | null>(null);
 const callbarLeaving = ref(false);
-watch(() => rtc.room, () => { mutedShares.value = []; shareLevels.clear(); }, { flush: 'sync' });
 
 async function openSettings(section: SettingsSectionId, event: Event | HTMLElement) {
   if (settingsOpen.value) { await settingsView.value?.selectSection(section); return; }
@@ -1090,8 +1087,7 @@ function remotePlaybackVolume(identity: string) {
   return Math.min(AUDIO_VOLUME_MAX, participantVolume(identity) * outputVolume.value);
 }
 function shareVolume(identity: string) {
-  if (mutedShares.value.includes(identity)) return 0;
-  return shareLevels.get(identity) ?? 1;
+  return audioPreferences.participantShareVolume(identity);
 }
 function remoteScreenSharePlaybackVolume(identity: string, music = false) {
   const focused = viewingWindows.value?.audioFocusIdentity;
@@ -1100,8 +1096,7 @@ function remoteScreenSharePlaybackVolume(identity: string, music = false) {
   return music || focused ? volume : volume * BACKGROUND_SHARE_GAIN;
 }
 function updateSharedVolume(identity: string, value: number) {
-  if (value > 0) shareLevels.set(identity, value);
-  if (mutedShares.value.includes(identity) !== (value === 0)) toggleSharedAudio(identity);
+  if (audioPreferences.setParticipantShareVolume(identity, value)) applySharedVolume(identity);
 }
 
 function requestParticipantControl(identity: string) {
@@ -1109,8 +1104,11 @@ function requestParticipantControl(identity: string) {
 }
 
 function toggleSharedAudio(identity: string) {
-  mutedShares.value = mutedShares.value.includes(identity)
-    ? mutedShares.value.filter((current) => current !== identity) : [...mutedShares.value, identity];
+  audioPreferences.toggleParticipantShareVolume(identity);
+  applySharedVolume(identity);
+}
+
+function applySharedVolume(identity: string) {
   remoteAudioTracks.value.filter((item) => item.participantIdentity === identity && item.source === Track.Source.ScreenShareAudio)
     .forEach((item) => setRemotePlaybackVolume(item.track, listening.value && audioOutput.available.value ? remoteScreenSharePlaybackVolume(identity, item.music) : 0));
 }
@@ -1412,7 +1410,7 @@ function participantListening(participant: Participant) {
     <ScreenShareWindows ref="viewingWindows" :snapshot="diagnosticReport.latest.value" :rtc="rtc" :group-name="joinedGroup?.name ?? ''"
       :recording-elapsed="recording.state.value.phase === 'recording' ? recording.elapsed.value : undefined"
       :inline-target="viewingTarget" :inline-visible="mainWindowVisible && !settingsPresented"
-      :avatar="participantAvatar" :muted-shares="mutedShares"
+      :avatar="participantAvatar"
       :share-volume="shareVolume" @change-share-volume="updateSharedVolume"
       :control-placeholder="remoteControlPlaceholder"
       :input-blocked="viewerInputBlocked"
