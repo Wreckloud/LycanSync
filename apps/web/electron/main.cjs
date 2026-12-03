@@ -1004,6 +1004,11 @@ ipcMain.on('media:voice-join-timing', (event, timing) => {
 });
 
 ipcMain.on('window:minimize', (event) => { if (trustedSender(event)) mainWindow.minimize(); });
+ipcMain.on('media:remote-control:request-notice', (event, requestId) => {
+  if (!trustedSender(event) || closing
+      || (requestId !== null && (!sessionToken || typeof requestId !== 'string' || !/^[A-Za-z0-9:_-]{1,128}$/.test(requestId)))) return;
+  desktopTray.setRemoteRequest(requestId);
+});
 ipcMain.handle('window:visibility', (event) => {
   if (!trustedSender(event)) throw new Error('请求来源无效');
   return screenShareWindows.mainVisible();
@@ -1519,11 +1524,6 @@ ipcMain.handle('recording:file', async (event, id, action) => {
   if (action === 'reveal') shell.showItemInFolder(path);
   else if (await shell.openPath(path)) throw new Error('recordingPlayerUnavailable');
   return true;
-});
-ipcMain.on('media:remote-control:request-notice', (event, requestId) => {
-  if (!trustedSender(event) || closing
-      || (requestId !== null && (!sessionToken || typeof requestId !== 'string' || !/^[A-Za-z0-9:_-]{1,128}$/.test(requestId)))) return;
-  desktopTray.setRemoteRequest(requestId);
 });
 ipcMain.handle('media:remote-control:authorize', (event, sessionId, controlSessionId, controllerIdentity) => {
   if (!trustedSender(event) || closing || typeof sessionId !== 'string'

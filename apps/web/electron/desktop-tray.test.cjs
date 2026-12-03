@@ -101,6 +101,25 @@ test('申请取消、窗口转为前台或退出后，旧通知不能再次打�
   assert.deepEqual(f.calls, []);
 });
 
+test('申请通知 IPC 从可信主窗口接收当前请求编号，并允许登出后的清理', () => {
+  const requests = [];
+  const source = readFileSync(resolve(__dirname, 'main.cjs'), 'utf8');
+  const start = source.indexOf("ipcMain.on('media:remote-control:request-notice'");
+  const end = source.indexOf("ipcMain.handle('window:visibility'", start);
+  let listener;
+  const scope = { closing: false, sessionToken: 'session', trustedSender: event => event.trusted,
+    ipcMain: { on: (_name, callback) => { listener = callback; } },
+    desktopTray: { setRemoteRequest: id => requests.push(id) } };
+  runInNewContext(source.slice(start, end), scope);
+  listener({ trusted: false }, 'other-window');
+  listener({ trusted: true }, 'arbitrary message');
+  listener({ trusted: true }, 'active-request');
+  scope.sessionToken = '';
+  listener({ trusted: true }, 'signed-out-request');
+  listener({ trusted: true }, null);
+  assert.deepEqual(requests, ['active-request', null]);
+});
+
 test('被控期间托盘提供独立的停止入口，使用后既不退出也不唤起窗口', context => {
   const f = fixture(context);
   f.manager.initialize();
