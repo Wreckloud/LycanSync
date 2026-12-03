@@ -27,6 +27,18 @@ it('只有视频实际收包损伤与人声补偿或画面停顿同时出现才�
   expect(classifyScreenShareReception([healthy], [])).toBe('good');
 });
 
+it('只有一路卡顿且其他画面仍健康时，不把该流的问题扩大到全组预览', () => {
+  const stalled = { ...healthy, loss: 25, lost: 25, videoStalled: true, framesDecoded: 0 };
+  expect(classifyScreenShareReception([stalled, healthy], [healthy])).toBe('unknown');
+  expect(classifyScreenShareReception([stalled, healthy], [])).toBe('unknown');
+  expect(classifyScreenShareReception([stalled, healthy], [null])).toBe('bad');
+  expect(classifyScreenShareReception([stalled, healthy], [healthy], false)).toBe('bad');
+  expect(classifyScreenShareReception([stalled, healthy], [{ ...healthy, concealment: 8 }])).toBe('bad');
+  expect(classifyScreenShareReception([stalled, null], [healthy])).toBe('bad');
+  expect(classifyScreenShareReception([stalled, { ...healthy, loss: 5, lost: 5 }], [healthy])).toBe('bad');
+  expect(classifyScreenShareReception([stalled, stalled], [healthy])).toBe('bad');
+});
+
 it('恢复接受低帧和少包，但空闲、丢包停顿、冻结与统计缺失不能冒充实际恢复', () => {
   const staticDesktop = { ...healthy, packets: 2, framesDecoded: 1, videoStalled: true };
   expect(classifyScreenShareReception([staticDesktop], [])).toBe('good');
@@ -72,23 +84,28 @@ function receiving({ freeze = 0, reportFreeze = true } = {}) {
   vi.useFakeTimers();
   const counters = { id: 'video', timestamp: 0, packetsReceived: 0, packetsLost: 0, framesDecoded: 0,
     totalFreezesDuration: reportFreeze ? freeze : undefined };
+  const previewCounters = { ...counters, id: 'preview' };
   let missing = false;
-  const makePublication = (primary: boolean) => ({
+  const makePublication = (primary: boolean, trackCounters: typeof counters) => ({
     primary, isEnabled: true, isMuted: false, paused: false, quality: undefined as VideoQuality | undefined,
-    track: { getRTCStatsReport: async () => new Map(missing ? [] : [['video', { ...counters, type: 'inbound-rtp', kind: 'video' }]]) },
+    track: { getRTCStatsReport: async () => new Map(missing ? [] : [['video', { ...trackCounters, type: 'inbound-rtp', kind: 'video' }]]) },
   });
-  const main = makePublication(true), preview = makePublication(false);
+  const main = makePublication(true, counters), preview = makePublication(false, previewCounters);
   const participant = (publication: ReturnType<typeof makePublication>) => ({
     getTrackPublication: (source: Track.Source) => source === Track.Source.ScreenShare ? publication : undefined,
   });
   const room = { remoteParticipants: new Map([['main', participant(main)], ['preview', participant(preview)]]) } as unknown as Room;
   const stop = startScreenShareReceiveProtection(room);
-  async function tick({ packets = 100, lost = 0, frames = 60, freeze = 0 } = {}) {
-    counters.timestamp += 2_000;
-    counters.packetsReceived += packets;
-    counters.packetsLost += lost;
-    counters.framesDecoded += frames;
-    if (counters.totalFreezesDuration !== undefined) counters.totalFreezesDuration += freeze;
+  function advance(trackCounters: typeof counters, { packets = 100, lost = 0, frames = 60, freeze = 0 } = {}) {
+    trackCounters.timestamp += 2_000;
+    trackCounters.packetsReceived += packets;
+    trackCounters.packetsLost += lost;
+    trackCounters.framesDecoded += frames;
+    if (trackCounters.totalFreezesDuration !== undefined) trackCounters.totalFreezesDuration += freeze;
+  }
+  async function tick(mainSample?: Parameters<typeof advance>[1], previewSample = mainSample) {
+    advance(counters, mainSample);
+    advance(previewCounters, previewSample);
     await vi.advanceTimersByTimeAsync(2_000);
   }
   async function reduce() {
@@ -99,6 +116,21 @@ function receiving({ freeze = 0, reportFreeze = true } = {}) {
   }
   return { main, preview, counters, tick, reduce, stop, missing: () => { missing = true; } };
 }
+
+it('同一轮观看中，单路故障保留健康预览，多路受损仍进入保护', async () => {
+  const f = receiving();
+  const stalled = { packets: 75, lost: 25, frames: 0 };
+  try {
+    await f.tick();
+    for (let i = 0; i < 6; i++) await f.tick(stalled, {});
+    expect(f.preview.paused).toBe(false);
+    expect(f.main.quality).toBeUndefined();
+    for (let i = 0; i < 3; i++) await f.tick(stalled);
+    expect(f.preview.paused).toBe(true);
+    for (let i = 0; i < 3; i++) await f.tick(stalled);
+    expect(f.main.quality).toBe(VideoQuality.MEDIUM);
+  } finally { f.stop(); }
+});
 
 it('拥塞解除后每秒一帧且少包的静态桌面，先恢复主画质再恢复预览', async () => {
   const f = receiving();

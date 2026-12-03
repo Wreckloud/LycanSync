@@ -43,7 +43,8 @@ interface MediaSample {
   freezeDuration: number | null | undefined;
 }
 
-export function classifyScreenShareReception(video: (MediaSample | null)[], microphone: (MediaSample | null)[]) {
+export function classifyScreenShareReception(video: (MediaSample | null)[], microphone: (MediaSample | null)[],
+  allTracksSampled = true) {
   // 单路语音异常可能出在那位成员的发送端，单路掉帧也可能源自编码或解码。
   const availableVideo = video.filter(sample => sample !== null);
   const validVideo = availableVideo.filter((sample): sample is MediaSample & { loss: number; lost: number } =>
@@ -51,7 +52,15 @@ export function classifyScreenShareReception(video: (MediaSample | null)[], micr
   // 隔离对照中，限速拥塞持续严重掉包；周期性突发丢包下减视频流量无法改善语音。
   const videoLoss = validVideo.filter(sample => sample.lost >= 3 && sample.loss >= 15);
   const audioDamage = microphone.some(sample => sample !== null && sample.concealment !== null && sample.concealment >= 5);
-  if (videoLoss.some(sample => sample.videoStalled) || (videoLoss.length && audioDamage)) return 'bad';
+  if (videoLoss.some(sample => sample.videoStalled) || (videoLoss.length && audioDamage)) {
+    // 其他画面有正常收包和解码时，单路卡顿不足以暂停全组预览。
+    const isolatedLoss = allTracksSampled && videoLoss.length === 1 && video.length > 1
+      && video.every(sample => sample === videoLoss[0] || (sample !== null && sample.loss !== null && sample.loss < 2
+        && sample.packets !== null && sample.packets > 0 && sample.framesDecoded !== null && sample.framesDecoded > 0
+        && (sample.freezeDuration === undefined || sample.freezeDuration === 0)))
+      && microphone.every(sample => sample !== null && sample.concealment !== null && sample.concealment < 5);
+    return isolatedLoss ? 'unknown' : 'bad';
+  }
   if (!video.length || availableVideo.length !== video.length || microphone.some(sample => sample === null) || audioDamage) return 'unknown';
   // 恢复看真实收包、解码和冻结增量，不把静态桌面的低帧率当成持续拥塞。
   if (!availableVideo.every(sample => sample.packets !== null && sample.lost !== null
@@ -124,7 +133,8 @@ export function startScreenShareReceiveProtection(room: Room) {
       const visible = shares.map(({ publication }) => ({ publication, ...screenShareViewKinds(publication) }));
       const hasPrimary = visible.some(({ publication, primary }) => primary && publication.track && !publication.isMuted);
       const hasSecondary = hasPrimary && visible.some(share => share.preview && !share.primary);
-      const stage = policy.observe(classifyScreenShareReception(video, audio), hasSecondary);
+      const allTracksSampled = video.length === videoTracks.length && audio.length === microphones.length;
+      const stage = policy.observe(classifyScreenShareReception(video, audio, allTracksSampled), hasSecondary);
       const next = new Set<RemoteTrackPublication>();
       for (const { publication, primary, preview } of visible) {
         const pause = stage !== 'normal' && hasPrimary && preview && !primary;
