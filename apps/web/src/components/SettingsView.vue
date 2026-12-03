@@ -131,7 +131,10 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
       <div class="settings-navigation">
         <button v-for="item in visibleSections" :key="item.id" type="button"
           :class="{ 'is-selected': activeSection === item.id }" :aria-current="activeSection === item.id ? 'page' : undefined"
-          :disabled="leaving" @click="selectSection(item.id)">{{ item.title }}</button>
+          :disabled="leaving" @click="selectSection(item.id)">
+          <component :is="item.icon" :size="16" :stroke-width="1.75" aria-hidden="true" />
+          <span>{{ item.title }}</span>
+        </button>
       </div>
       <div class="settings-footer-space" aria-hidden="true" />
     </nav>
@@ -203,7 +206,8 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
   background: var(--panel-sidebar);
 }
 .settings-navigation { display: flex; flex-direction: column; gap: 4px; min-height: 0; overflow-y: auto; padding: 20px 14px; }
-.settings-navigation > button { flex: 0 0 auto; min-height: 38px; padding: 8px 11px; border: 0; border-radius: 5px; background: transparent; color: var(--muted); text-align: left; cursor: pointer; }
+.settings-navigation > button { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 8px 11px; border: 0; border-radius: 5px; background: transparent; color: var(--muted); text-align: left; cursor: pointer; }
+.settings-navigation > button > svg { flex: none; }
 .settings-navigation > button:hover { background: var(--panel-soft); color: var(--text); }
 .settings-navigation > button.is-selected { background: var(--panel-raised); color: var(--text); }
 .settings-footer-space { height: calc(var(--voice-bar-height) + var(--voice-bar-bottom-space)); }
