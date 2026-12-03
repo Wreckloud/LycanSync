@@ -4,6 +4,7 @@ import ts from 'typescript';
 import * as vue from 'vue';
 import { describe, expect, it, vi } from 'vitest';
 import type { useRtcRoom } from '../../src/rtc/useRtcRoom';
+import * as screenAnnotations from '../../src/rtc/screenAnnotations';
 
 function viewingRtc() {
   const source = ts.createSourceFile('viewing.spec.ts', readFileSync(new URL('../viewing.spec.ts', import.meta.url), 'utf8'),
@@ -26,7 +27,11 @@ function viewingRtc() {
     Track: { Kind: { Video: 'video' }, Source: { Microphone: 'microphone' } }, TrackEvent: { UpdateSettings: 'settings' }, RoomEvent: { Reconnected: 'reconnected', ParticipantDisconnected: 'participantDisconnected' } };
   const exports = {} as { useRtcRoom: typeof useRtcRoom };
   runInNewContext(ts.transpile(body, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }), {
-    exports, require: (name: string) => name === 'vue' ? vue : sdk,
+    exports, require: (name: string) => {
+      if (name === 'vue') return vue;
+      if (name.includes('screenAnnotations')) return screenAnnotations;
+      return sdk;
+    },
     window: { addEventListener: vi.fn() },
     document: { createElement: () => ({ getContext: () => ({ fillRect: vi.fn() }), captureStream: () => stream }) },
   });
