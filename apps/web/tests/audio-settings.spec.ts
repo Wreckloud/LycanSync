@@ -208,12 +208,17 @@ createApp({ setup() {
     expect(await counts()).toEqual(unmounted);
     await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem(
       'lycansync.audio-preferences.v1.audio-settings-test')!))).toMatchObject({
-      ...disabled, inputGain: 1.2, outputVolume: 0.8, screenShareVolume: 0.6,
+      ...disabled, inputGain: 1.2, outputVolume: 0.8, backgroundMediaVolume: 0.17,
+      focusedShareVolume: 0.34, focusedMediaBackground: 'keep',
     });
     await page.reload();
     await expect(page.getByRole('slider', { name: '麦克风输入音量', exact: true })).toHaveValue('1.2');
     await expect(page.getByRole('button', { name: /^重置.*音量$/ })).toHaveCount(0);
     await expect(sharedVolume).toBeHidden();
-    await expect(sharedVolumeToggle).toContainText('60%');
+    await expect(sharedVolumeToggle).toContainText('展开媒体声音');
+    await sharedVolumeToggle.click();
+    await expect(sharedVolume).toHaveValue('0.34');
+    await expect(background).toHaveValue('0.17');
+    await expect(policy).toHaveValue('keep');
   });
 }
