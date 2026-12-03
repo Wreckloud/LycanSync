@@ -304,16 +304,18 @@ onScopeDispose(() => {
             :disabled="shareBusy || !connected" @change="emit('annotationsAllowed', ($event.target as HTMLInputElement).checked)" /></label>
           <button v-if="desktop" type="button" class="call-settings-entry" @click="emit('recordingSettings', opener!); closeMenu()"><Settings :size="15" />共享与录制<ChevronRight class="call-menu-chevron" :size="14" /></button>
         </section>
-        <Transition :name="submenuPlacement === 'right' ? 'surface-side' : 'surface-panel'">
-          <section v-if="submenuOpen && $slots.accompaniment" class="call-control-menu call-submenu call-accompaniment-submenu" tabindex="-1" aria-label="播放伴奏">
-            <header class="call-submenu-heading">
-              <button v-if="submenuPlacement === 'compact'" type="button" class="call-menu-action call-submenu-back" aria-label="返回共享选项"
-                @click="toggleSubmenu"><ChevronLeft :size="14" /></button>
-              伴奏来源
-            </header>
-            <slot name="accompaniment" :close="closeAccompaniment" />
-          </section>
-        </Transition>
+        <div class="call-accompaniment-layer">
+          <Transition :name="submenuPlacement === 'right' ? 'surface-side' : 'surface-panel'">
+            <section v-if="submenuOpen && $slots.accompaniment" class="call-control-menu call-submenu call-accompaniment-submenu" tabindex="-1" aria-label="播放伴奏">
+              <header class="call-submenu-heading">
+                <button v-if="submenuPlacement === 'compact'" type="button" class="call-menu-action call-submenu-back" aria-label="返回共享选项"
+                  @click="toggleSubmenu"><ChevronLeft :size="14" /></button>
+                伴奏来源
+              </header>
+              <slot name="accompaniment" :close="closeAccompaniment" />
+            </section>
+          </Transition>
+        </div>
       </div>
       </Transition>
     </div>
@@ -350,6 +352,21 @@ onScopeDispose(() => {
 .call-submenu { left: calc(100% + 8px); bottom: 0; }
 .call-menu-stack.is-compact .call-submenu { position: relative; right: auto; left: auto; bottom: auto; }
 .call-menu-stack.is-compact .call-submenu.surface-panel-leave-active { position: absolute; left: 0; bottom: 0; }
+.call-accompaniment-layer { display: contents; }
+.call-menu-stack:not(.is-compact) .call-accompaniment-layer {
+  position: absolute;
+  inset-block: 0;
+  left: calc(100% + 8px);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+/* 有余量时垂直居中，展开超过主菜单高度时保住底边，向上增长。 */
+.call-menu-stack:not(.is-compact) .call-accompaniment-submenu {
+  position: static;
+  flex: none;
+  margin-block: auto;
+}
 .call-quality-options { display: grid; gap: 4px; }
 .call-quality-panel { display: grid; gap: 8px; padding: 0 8px; }
 .call-quality-panel .call-share-audio { padding: 0; }

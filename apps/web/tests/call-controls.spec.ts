@@ -13,9 +13,12 @@ import AccompanimentPicker from '/src/components/AccompanimentPicker.vue';
 import '/src/styles.css';
 window.lycanDesktop = { listApplicationAudioSources: async () => [
   { id:'music', application:'qqmusic', name:'QQ 音乐' }, { id:'other', application:'other', name:'测试播放器' },
+  ...Array.from({ length: window.quickControlsTest.extraAccompanimentSources }, (_, index) => ({
+    id: 'other-' + index, application: 'other', name: '播放器 ' + (index + 1),
+  })),
 ] };
 createApp({ setup() {
-  const state = reactive({ voiceMode:'voice', pushToTalkBinding:'F2', processingEnabled:true, sharing:true, shareAudio:true, audioMode:'process', recordingActive:true, voiceVolumeBalance:true, gameName:'饥荒联机版', inputGain:1.4, outputVolume:0.8 });
+  const state = reactive({ voiceMode:'voice', pushToTalkBinding:'F2', processingEnabled:true, sharing:true, shareAudio:true, audioMode:'process', recordingActive:true, voiceVolumeBalance:true, gameName:'饥荒联机版', inputGain:1.4, outputVolume:0.8, extraAccompanimentSources:0 });
   window.quickControlsTest = state;
   const source = shallowRef(null);
   return () => h('div', { class:'callbar', style:'position:fixed;bottom:20px;right:20px' }, [h(CallControls, {
@@ -196,6 +199,7 @@ for (const compact of [false, true]) {
     else {
       const primary = (await menu.boundingBox())!;
       const secondary = (await submenu.boundingBox())!;
+      expect(Math.abs(primary.y + primary.height / 2 - secondary.y - secondary.height / 2)).toBeLessThanOrEqual(1);
       const top = Math.min(primary.y, secondary.y);
       await page.screenshot({ path, animations: 'disabled', clip: {
         x: primary.x - 12, y: top - 12,
@@ -217,6 +221,34 @@ for (const compact of [false, true]) {
     await expect(submenu).toBeHidden();
   });
 }
+
+test('并排伴奏菜单展开过高时贴住主菜单底边，音源可在内部滚动', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 640 });
+  await page.locator('.callbar').evaluate(element => { element.style.right = '320px'; });
+  await page.evaluate(() => {
+    (window as unknown as { quickControlsTest: { extraAccompanimentSources: number } }).quickControlsTest.extraAccompanimentSources = 30;
+  });
+  await page.getByRole('button', { name: '共享选项', exact: true }).click();
+  const menu = page.getByRole('region', { name: '共享选项', exact: true });
+  await menu.getByRole('button', { name: '播放伴奏' }).click();
+  const submenu = page.getByRole('region', { name: '播放伴奏', exact: true });
+  await expect(submenu.getByRole('button', { name: 'QQ 音乐' })).toBeEnabled();
+  await submenu.getByRole('button', { name: '更多音源' }).click();
+  const primary = (await menu.boundingBox())!;
+  await expect.poll(() => submenu.evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThan(0);
+  await expect.poll(async () => {
+    const secondary = (await submenu.boundingBox())!;
+    return Math.abs(secondary.y + secondary.height - primary.y - primary.height);
+  }).toBeLessThanOrEqual(1);
+  const secondary = (await submenu.boundingBox())!;
+  expect(secondary.y).toBeGreaterThanOrEqual(0);
+  await page.screenshot({ path: testInfo.outputPath('share-accompaniment-bottom-limit.png'), animations: 'disabled', clip: {
+    x: primary.x - 12, y: secondary.y - 12, width: secondary.x + secondary.width - primary.x + 24,
+    height: secondary.height + 64,
+  } });
+  await submenu.getByRole('button', { name: '播放器 30', exact: true }).click();
+  await expect(submenu).toBeHidden();
+});
 
 test('未绑定显示括号标记，收听音量平衡可直接切换', async ({ page }) => {
   await page.evaluate(() => {
