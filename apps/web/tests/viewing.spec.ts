@@ -82,6 +82,10 @@ export function useRtcRoom() {
     }
     return markRaw({ identity, name, attributes: {},
     isScreenShareEnabled: false, isMicrophoneEnabled: false, isSpeaking: false, audioLevel: 0,
+    get audioTrackPublications() {
+      const share = this.getTrackPublication(Track.Source.ScreenShareAudio);
+      return new Map(share ? [['share-audio-' + identity, { ...share, source: Track.Source.ScreenShareAudio, isMuted: false }]] : []);
+    },
     getTrackPublication(source) {
       if (source === 'screen_share_audio' && this.isScreenShareEnabled && shareAudioTracks.has(identity)) return { track: shareAudioTracks.get(identity) };
       if (source === 'microphone' && !isLocal && this.isMicrophoneEnabled) return { track: audio };
@@ -301,7 +305,7 @@ test('成员卡片保留底部麦克风，闭麦时可预调并在画面右下�
       const { x, width } = element.querySelector(selector)!.getBoundingClientRect();
       return x + width / 2;
     };
-    return [centerX('.member-audio-status'), centerX('.member-audio-status svg'), centerX('.participant-meta .volume-button:last-child > svg:first-child')];
+    return [centerX('.member-audio-status'), centerX('.member-audio-status svg'), centerX('.member-audio-controls button:last-of-type svg')];
   });
   expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(0.5);
   await expect(card('C').locator('.participant-media').getByRole('img', { name: '已停止接收声音' })).toBeVisible();
@@ -309,7 +313,12 @@ test('成员卡片保留底部麦克风，闭麦时可预调并在画面右下�
   await expect(mic).toBeEnabled();
   await mic.press('ArrowUp');
   await expect(mic).toHaveAttribute('aria-description', /105%/);
-  await expect(mic.locator('.volume-ring')).toHaveCount(1);
+  const memberSlider = card('B').getByRole('slider', { name: '成员B的语音音量' });
+  await expect(memberSlider).toHaveAttribute('aria-valuetext', '105%');
+  const sliderBounds = await memberSlider.boundingBox();
+  await memberSlider.fill('0.05');
+  expect(await memberSlider.boundingBox()).toEqual(sliderBounds);
+  await memberSlider.fill('1.05');
   await expect(mic).toHaveCSS('color', await card('B').locator('.member-signal').evaluate(el => getComputedStyle(el).color));
   await expect(card('C').getByRole('button', { name: '成员C已闭麦，点击取消收听' })).toBeEnabled();
   await card('D').getByRole('button', { name: /点击取消收听/ }).click();
@@ -330,19 +339,19 @@ test('成员卡片保留底部麦克风，闭麦时可预调并在画面右下�
   await expect(reopened).toHaveAttribute('aria-description', /105%/);
 });
 
-test('聊天和网格使用背景音量，聚焦和独立窗口只播放所选画面的正常音量', async ({ page }, testInfo) => {
+test('聊天和网格混合背景声音，聚焦和独立窗口降低其他媒体声音', async ({ page }, testInfo) => {
   await sharing(page, ['A', 'B', 'C']);
   await page.evaluate(() => (window as unknown as { __viewingTest: { addShareAudio(ids: string[]): void } }).__viewingTest.addShareAudio(['A', 'B', 'C']));
   const volumes = () => page.evaluate(() =>
     (window as unknown as { __viewingTest: { shareVolumes(): Record<string, number> } }).__viewingTest.shareVolumes());
   const sound = (name: string) => page.getByTestId('participant-card').filter({ hasText: name }).getByRole('button', { name: '静音这路共享声音' });
-  await expect.poll(volumes).toEqual({ A: 0.1, B: 0.1, C: 0.1 });
+  await expect.poll(volumes).toEqual({ A: expect.closeTo(0.06, 6), B: expect.closeTo(0.06, 6), C: expect.closeTo(0.06, 6) });
   await sound('成员B').press('ArrowUp');
-  await expect.poll(volumes).toMatchObject({ B: 0.1 });
+  await expect.poll(volumes).toMatchObject({ B: expect.closeTo(0.06, 6) });
   await sound('成员B').press('ArrowDown');
   await sound('成员C').click();
   await page.getByRole('button', { name: '观看成员A的共享画面', exact: true }).click();
-  await expect.poll(volumes).toEqual({ A: 0.35, B: 0, C: 0 });
+  await expect.poll(volumes).toEqual({ A: 0.2, B: expect.closeTo(0.021923, 6), C: 0 });
   await page.locator('.viewing-surface').first().hover();
   const focusedSound = page.locator('.viewing-action-buttons').getByRole('button', { name: '静音这路共享声音' });
   const slider = page.getByRole('slider', { name: '共享画面音量' });
@@ -351,7 +360,7 @@ test('聊天和网格使用背景音量，聚焦和独立窗口只播放所选�
   await slider.hover();
   await page.mouse.wheel(0, 80);
   await expect(slider).toHaveAttribute('aria-valuetext', '95%');
-  await expect.poll(volumes).toMatchObject({ A: expect.closeTo(0.3325, 6) });
+  await expect.poll(volumes).toMatchObject({ A: expect.closeTo(0.19, 6) });
   const track = (await slider.boundingBox())!, icon = (await focusedSound.locator('svg').boundingBox())!;
   expect(track.x + track.width).toBeLessThanOrEqual(icon.x);
   expect(Math.abs(track.y + track.height / 2 - icon.y - icon.height / 2)).toBeLessThan(1);
@@ -360,15 +369,15 @@ test('聊天和网格使用背景音量，聚焦和独立窗口只播放所选�
   await page.mouse.move(track.x + track.width / 2, track.y + track.height / 2, { steps: 5 });
   await page.mouse.up();
   await expect(slider).toHaveAttribute('aria-valuetext', '50%');
-  await expect.poll(volumes).toMatchObject({ A: expect.closeTo(0.175, 6) });
+  await expect.poll(volumes).toMatchObject({ A: expect.closeTo(0.10, 6) });
   await page.locator('.viewing-actions').screenshot({ path: testInfo.outputPath('focused-volume.png') });
   const previous = page.getByRole('button', { name: '上一个共享画面' });
   await previous.click(); // C 已单独静音。
-  await expect.poll(volumes).toEqual({ A: 0, B: 0, C: 0 });
+  await expect.poll(volumes).toEqual({ A: 0.05, B: expect.closeTo(0.095, 6), C: 0 });
   await previous.click();
-  await expect.poll(volumes).toEqual({ A: 0, B: expect.closeTo(0.3325, 6), C: 0 });
+  await expect.poll(volumes).toEqual({ A: expect.closeTo(0.0125, 6), B: expect.closeTo(0.19, 6), C: 0 });
   await previous.click(); // 回到 A，恢复刚设的 50%。
-  await expect.poll(volumes).toEqual({ A: expect.closeTo(0.175, 6), B: 0, C: 0 });
+  await expect.poll(volumes).toEqual({ A: expect.closeTo(0.1, 6), B: expect.closeTo(0.02375, 6), C: 0 });
   await expect(page.locator('.viewing-tile')).toHaveCount(1);
   await page.setViewportSize({ width: 440, height: 800 });
   await page.locator('.viewing-surface').first().hover();
@@ -382,27 +391,29 @@ test('聊天和网格使用背景音量，聚焦和独立窗口只播放所选�
   await focusedSound.hover();
   await slider.press('End');
   await page.getByRole('button', { name: '查看全部共享画面', exact: true }).click();
-  await expect.poll(volumes).toEqual({ A: 0.1, B: expect.closeTo(0.095, 6), C: 0 });
+  const backgroundMix = { A: expect.closeTo(0.0923077, 6), B: expect.closeTo(0.0876923, 6), C: 0 };
+  const focusedMix = { A: expect.closeTo(0.0230769, 6), B: expect.closeTo(0.19, 6), C: 0 };
+  await expect.poll(volumes).toEqual(backgroundMix);
   await page.getByRole('button', { name: '聚焦成员B', exact: true }).click();
-  await expect.poll(volumes).toEqual({ A: 0, B: expect.closeTo(0.3325, 6), C: 0 });
+  await expect.poll(volumes).toEqual(focusedMix);
   const popup = page.waitForEvent('popup');
   await page.locator('.viewing-tile:not(.view-tile-leave-active) .viewing-surface').hover();
   await page.getByRole('button', { name: '弹出观看区', exact: true }).click();
   const viewer = await popup;
   await viewer.locator('.viewing-surface').hover();
-  await expect.poll(volumes).toEqual({ A: 0, B: expect.closeTo(0.3325, 6), C: 0 });
+  await expect.poll(volumes).toEqual(focusedMix);
   await viewer.getByRole('button', { name: '查看全部共享画面', exact: true }).click();
-  await expect.poll(volumes).toEqual({ A: 0.1, B: expect.closeTo(0.095, 6), C: 0 });
+  await expect.poll(volumes).toEqual(backgroundMix);
   await viewer.close();
-  await expect.poll(volumes).toEqual({ A: 0, B: expect.closeTo(0.3325, 6), C: 0 });
+  await expect.poll(volumes).toEqual(focusedMix);
   await page.getByRole('button', { name: '收起共享画面', exact: true }).click();
-  await expect.poll(volumes).toEqual({ A: 0.1, B: expect.closeTo(0.095, 6), C: 0 });
+  await expect.poll(volumes).toEqual(backgroundMix);
 
   await page.reload();
   await page.getByRole('button', { name: /^观看测试，/ }).dblclick();
   await sharing(page, ['A', 'B', 'C']);
   await page.evaluate(() => (window as unknown as { __viewingTest: { addShareAudio(ids: string[]): void } }).__viewingTest.addShareAudio(['A', 'B', 'C']));
-  await expect.poll(volumes).toEqual({ A: 0.1, B: expect.closeTo(0.095, 6), C: 0 });
+  await expect.poll(volumes).toEqual(backgroundMix);
 });
 
 test('重连后可立即聚焦，三路缩略图分批恢复；再次断线取消旧计时', async ({ page }) => {
@@ -416,7 +427,7 @@ test('重连后可立即聚焦，三路缩略图分批恢复；再次断线取�
   const connection = (status: string) => page.evaluate(value =>
     (window as unknown as { __viewingTest: { connection(value: string): void } }).__viewingTest.connection(value), status);
   await expect.poll(visibility).toMatchObject({ A: true, B: true, C: true });
-  await expect.poll(volumes).toEqual({ A: 0.1, B: 0.1 });
+  await expect.poll(volumes).toEqual({ A: expect.closeTo(0.09, 6), B: expect.closeTo(0.09, 6) });
   await page.clock.install();
   await page.clock.pauseAt(new Date(Date.now() + 1_000));
   await connection('reconnecting');
@@ -429,7 +440,7 @@ test('重连后可立即聚焦，三路缩略图分批恢复；再次断线取�
   await connection('connected');
   await page.clock.runFor(600);
   await expect.poll(visibility).toMatchObject({ A: false, B: false, C: false });
-  await expect.poll(volumes).toEqual({ A: 0.1, B: 0.1 });
+  await expect.poll(volumes).toEqual({ A: expect.closeTo(0.09, 6), B: expect.closeTo(0.09, 6) });
   await page.getByRole('button', { name: '观看成员C的共享画面', exact: true }).click();
   await page.clock.runFor(200);
   await expect.poll(visibility).toMatchObject({ A: false, B: false, C: true });
@@ -720,7 +731,7 @@ test('群头像提示在右侧进退，显示通话状态且不重复系统提�
   await expect(hint).toHaveCount(0);
 });
 
-test('成员卡片短按静音、圆环拖动后与底部收听面板同步', async ({ page }) => {
+test('成员卡片短按静音、拖动调节后与底部收听面板同步', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.evaluate(() => (window as unknown as { __viewingTest: { microphones(ids: string[]): void } }).__viewingTest.microphones(['A']));
   const local = page.getByTestId('participant-card').first();
@@ -753,13 +764,13 @@ test('成员卡片短按静音、圆环拖动后与底部收听面板同步', as
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
   await page.mouse.move(x, y);
   await page.mouse.down();
-  const ring = voice.locator('.volume-ring');
-  await expect(ring).toHaveCSS('opacity', '1');
+  const control = remote.locator('.member-volume-slider');
+  await expect(control).toHaveCSS('opacity', '1');
   await expect(voice).toHaveAttribute('aria-description', /200%/);
   await page.mouse.move(x, y + 42);
   await expect(voice).toHaveAttribute('aria-description', /100%/);
   await page.mouse.up();
-  await expect(ring).toHaveCSS('opacity', '0');
+  await expect(control).toHaveCSS('opacity', '0');
   await expect(voice).toHaveAttribute('aria-pressed', 'false');
   await voice.hover();
   const strip = remote.locator('xpath=ancestor::*[contains(@class,"horizontal-viewport")][1]');
@@ -769,7 +780,7 @@ test('成员卡片短按静音、圆环拖动后与底部收听面板同步', as
   await page.mouse.wheel(0, 100);
   await expect(voice).toHaveAttribute('aria-description', /100%/);
   await page.mouse.move(0, 0);
-  await expect(ring).toHaveCSS('opacity', '0');
+  await expect(control).toHaveCSS('opacity', '0');
   expect(await strip.evaluate(element => element.scrollLeft)).toBe(beforeWheel);
   await page.getByRole('button', { name: '收听选项', exact: true }).click();
   await page.getByRole('button', { name: '调整成员音量', exact: true }).click();

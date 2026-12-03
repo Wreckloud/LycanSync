@@ -12,7 +12,7 @@ import type { useRtcRoom } from '../../rtc/useRtcRoom';
 import type { useMicrophoneTest } from '../../rtc/useMicrophoneTest';
 import type { useMicrophoneDevices } from '../../rtc/useMicrophoneDevices';
 import type { useAudioOutput } from '../../rtc/useAudioOutput';
-import { AUDIO_VOLUME_MAX, AUDIO_VOLUME_STEP, BACKGROUND_SHARE_GAIN, SHARE_VOLUME_MAX } from '../../rtc/audioPreferences';
+import { AUDIO_VOLUME_MAX, AUDIO_VOLUME_STEP, MEDIA_VOLUME_STEP, SHARE_VOLUME_MAX, type FocusedMediaBackground } from '../../rtc/audioPreferences';
 
 const props = defineProps<{
   desktop: boolean;
@@ -33,9 +33,14 @@ const processingEnabled = computed(() => supportedProcessing.value.every(Boolean
 const processingPartial = computed(() => !processingEnabled.value && supportedProcessing.value.some(Boolean));
 const inputGain = computed(() => props.preferences.inputGain.value);
 const outputVolume = computed(() => props.preferences.outputVolume.value);
-const screenShareVolume = computed(() => props.preferences.screenShareVolume.value);
 const shareVolumeOpen = ref(false);
 const shareVolumeId = useId();
+const mediaVolumes = computed(() => [
+  { key: 'background', label: '背景音量', volume: props.preferences.backgroundMediaVolume.value,
+    description: '调整共享声音和伴奏的背景音量。多路声音叠加过响时会自动调低。' },
+  { key: 'focused', label: '聚焦画面音量', volume: props.preferences.focusedShareVolume.value,
+    description: '聚焦有声画面时，单独调整该画面的声音。' },
+] as const);
 const levelSegments = Array.from({ length: 16 }, (_, index) => index + 1);
 const displayedInputLevel = computed(() => props.microphoneTest.state === 'idle'
   ? props.inputLevelPercent : props.microphoneTest.inputLevelPercent);
@@ -159,15 +164,37 @@ function updateInputGain(gain: number) {
           @change="preferences.setVoiceVolumeBalance(($event.target as HTMLInputElement).checked)" /></div>
       <div>
         <ExpandSection :open="shareVolumeOpen" :id="shareVolumeId">
-          <div class="settings-range-row"><span><label for="settings-share-volume">共享画面音量</label><RangeValue :value="screenShareVolume" :active="active" label="重置共享画面音量" @reset="preferences.setScreenShareVolume($event)">{{ Math.round(screenShareVolume * 100) }}%</RangeValue></span>
-            <input id="settings-share-volume" type="range" min="0" :max="SHARE_VOLUME_MAX" :step="AUDIO_VOLUME_STEP" :value="screenShareVolume"
-              aria-label="共享画面音量" @input="preferences.setScreenShareVolume(Number(($event.target as HTMLInputElement).value))" /></div>
-          <p>聚焦时按滑块音量播放，聊天和网格中降至约 {{ Math.round(screenShareVolume * BACKGROUND_SHARE_GAIN * 100) }}%。总输出和每路共享的音量也会生效。</p>
+          <div class="media-sound-settings">
+            <p>调节你听到的共享画面声音和伴奏。</p>
+            <div v-for="item in mediaVolumes" :key="item.key" class="settings-range-row">
+              <div class="media-sound-copy">
+                <label :for="`${shareVolumeId}-${item.key}`">{{ item.label }}</label>
+                <small :id="`${shareVolumeId}-${item.key}-help`">{{ item.description }}</small>
+              </div>
+              <div class="media-sound-range">
+                <input :id="`${shareVolumeId}-${item.key}`" type="range" min="0" :max="SHARE_VOLUME_MAX" :step="MEDIA_VOLUME_STEP" :value="item.volume"
+                  :aria-describedby="`${shareVolumeId}-${item.key}-help`" :aria-valuetext="Math.round(item.volume * 100) + '%'"
+                  @input="preferences.setMediaVolume(item.key, ($event.target as HTMLInputElement).valueAsNumber)" />
+                <RangeValue :value="item.volume" :active="active" :label="`重置${item.label}`"
+                  @reset="preferences.setMediaVolume(item.key, $event)">{{ Math.round(item.volume * 100) }}%</RangeValue>
+              </div>
+            </div>
+            <div class="settings-range-row">
+              <div class="media-sound-copy">
+                <label :for="`${shareVolumeId}-policy`">聚焦时的背景声音</label>
+                <small :id="`${shareVolumeId}-policy-help`">聚焦有声画面时生效。选「降低」会把背景音量调到原来的四分之一。</small>
+              </div>
+              <select :id="`${shareVolumeId}-policy`" :value="preferences.focusedMediaBackground.value" :aria-describedby="`${shareVolumeId}-policy-help`"
+                @change="preferences.setFocusedMediaBackground(($event.target as HTMLSelectElement).value as FocusedMediaBackground)">
+                <option value="reduce">降低</option><option value="mute">静音</option><option value="keep">保持</option>
+              </select>
+            </div>
+          </div>
         </ExpandSection>
         <button type="button" class="disclosure-trigger" :aria-expanded="shareVolumeOpen" :aria-controls="shareVolumeId"
           @click="shareVolumeOpen = !shareVolumeOpen">
           <ChevronRight :size="12" aria-hidden="true" class="disclosure-arrow" :class="{ 'is-open': shareVolumeOpen }" />
-          观看共享画面的音量<span class="disclosure-value">{{ Math.round(screenShareVolume * 100) }}%</span>
+          {{ shareVolumeOpen ? '收起媒体声音' : '展开媒体声音' }}
         </button>
       </div>
     </section>
@@ -176,6 +203,9 @@ function updateInputGain(gain: number) {
 
 <style scoped>
 .audio-settings { max-width: 820px; }
+.media-sound-settings { padding-block: 6px 8px; }
+.media-sound-copy { display: grid; gap: 4px; }
+.media-sound-range { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .settings-toggle input:indeterminate::before { border-color: var(--accent); }
 .settings-toggle input:indeterminate::after { transform: translateX(8px); background: var(--accent); }
 .settings-meter { display: grid; gap: 7px; margin-top: 18px; color: var(--muted); font-size: 13px; }

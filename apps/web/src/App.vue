@@ -48,7 +48,8 @@ import { readScreenShareViewing } from './rtc/screenShareViewing';
 import { useScreenShareSelection } from './rtc/useScreenShareSelection';
 import { useRoomSummary } from './rtc/useRoomSummary';
 import { requestRoomOccupancies } from './rtc/roomSummaryApi';
-import { AUDIO_VOLUME_MAX, BACKGROUND_SHARE_GAIN, SHARE_VOLUME_MAX } from './rtc/audioPreferences';
+import { AUDIO_VOLUME_MAX } from './rtc/audioPreferences';
+import { mediaPlaybackGains } from './rtc/mediaPlaybackMix';
 import { setRemotePlaybackVolume } from './rtc/remotePlaybackVolume';
 import { useAudioPreferences, type AudioVolumeChange } from './rtc/useAudioPreferences';
 import { entranceSoundToFile, loadEntranceSound } from './rtc/entranceSound';
@@ -91,7 +92,7 @@ const CALLBAR_EXIT_DURATION_MS = 180;
 const GROUP_LIST_REFRESH_INTERVAL_MS = 30_000;
 const ROOM_OCCUPANCY_REFRESH_INTERVAL_MS = 5_000;
 const audioPreferences = useAudioPreferences(props.user.id);
-const { inputGain, outputVolume, screenShareVolume, voiceVolumeBalance } = audioPreferences;
+const { inputGain, outputVolume, backgroundMediaVolume, focusedShareVolume, focusedMediaBackground, voiceVolumeBalance } = audioPreferences;
 const audioProcessing = audioPreferences.processing;
 const callSoundPreferences = useCallSoundPreferences(props.user.id);
 const desktop = window.lycanDesktop;
@@ -900,15 +901,23 @@ watch(callbarLeaving, (leaving, _, onCleanup) => {
 });
 const remoteAudioTracks = computed(() => rtc.participants
   .filter((participant) => participant !== localParticipant.value)
-  .flatMap((participant) => ([
-    { participantIdentity: participant.identity, source: Track.Source.Microphone, music: false,
-      track: participant.getTrackPublication(Track.Source.Microphone)?.track },
-    { participantIdentity: participant.identity, source: Track.Source.ScreenShareAudio,
-      music: Boolean(applicationAudioName(participant.getTrackPublication(Track.Source.ScreenShareAudio))),
-      track: participant.getTrackPublication(Track.Source.ScreenShareAudio)?.track },
-  ]))
-  .filter((item): item is { participantIdentity: string; source: Track.Source; music: boolean; track: RemoteAudioTrack } =>
-    item.track instanceof RemoteAudioTrack));
+  .flatMap(participant => [...participant.audioTrackPublications.values()].flatMap(publication => {
+    const { track, source } = publication;
+    if (!(track instanceof RemoteAudioTrack) || (source !== Track.Source.Microphone && source !== Track.Source.ScreenShareAudio)) return [];
+    return [{ participantIdentity: participant.identity, source, track,
+      music: Boolean(applicationAudioName(publication)), muted: publication.isMuted }];
+  })));
+const mediaTrackVolumes = computed(() => {
+  const tracks = remoteAudioTracks.value.filter(item => item.source === Track.Source.ScreenShareAudio);
+  const gains = mediaPlaybackGains(tracks.map(item => ({ ...item, volume: shareVolume(item.participantIdentity) })), {
+    focusIdentity: viewingWindows.value?.audioFocusIdentity,
+    outputVolume: outputVolume.value,
+    backgroundVolume: backgroundMediaVolume.value,
+    focusedVolume: focusedShareVolume.value,
+    focusedBackground: focusedMediaBackground.value,
+  });
+  return new Map(tracks.map((item, index) => [item.track, gains[index]!]));
+});
 // 先直接静音现有播放轨道，不能等 Vue 更新音频组件后才停止本机收听。
 watch([listening, remoteAudioTracks], ([enabled, tracks]) => {
   if (!enabled) tracks.forEach((item) => setRemotePlaybackVolume(item.track, 0));
@@ -1106,14 +1115,8 @@ function remotePlaybackVolume(identity: string) {
 function shareVolume(identity: string) {
   return audioPreferences.participantShareVolume(identity);
 }
-function remoteScreenSharePlaybackVolume(identity: string, music = false) {
-  const focused = viewingWindows.value?.audioFocusIdentity;
-  if (!music && focused && focused !== identity) return 0;
-  const volume = Math.min(SHARE_VOLUME_MAX, shareVolume(identity) * screenShareVolume.value * outputVolume.value);
-  return music || focused ? volume : volume * BACKGROUND_SHARE_GAIN;
-}
 function updateSharedVolume(identity: string, value: number) {
-  if (audioPreferences.setParticipantShareVolume(identity, value)) applySharedVolume(identity);
+  audioPreferences.setParticipantShareVolume(identity, value);
 }
 
 function requestParticipantControl(identity: string) {
@@ -1122,12 +1125,6 @@ function requestParticipantControl(identity: string) {
 
 function toggleSharedAudio(identity: string) {
   audioPreferences.toggleParticipantShareVolume(identity);
-  applySharedVolume(identity);
-}
-
-function applySharedVolume(identity: string) {
-  remoteAudioTracks.value.filter((item) => item.participantIdentity === identity && item.source === Track.Source.ScreenShareAudio)
-    .forEach((item) => setRemotePlaybackVolume(item.track, listening.value && audioOutput.available.value ? remoteScreenSharePlaybackVolume(identity, item.music) : 0));
 }
 
 function previewGroup(groupId: string) {
@@ -1151,7 +1148,7 @@ const diagnosticReport = useDiagnosticReport({
   },
   settings: () => ({ quality: rtc.currentScreenShareQuality, customQuality: rtc.currentCustomScreenShareQuality,
     inputGain: inputGain.value, outputVolume: outputVolume.value,
-    screenShareVolume: screenShareVolume.value, voiceVolumeBalance: voiceVolumeBalance.value,
+    screenShareVolume: focusedShareVolume.value, voiceVolumeBalance: voiceVolumeBalance.value,
     ...audioProcessing, viewerCount: viewingWindows.value?.count ?? 0 }),
 });
 
@@ -1457,7 +1454,7 @@ function participantListening(participant: Participant) {
           :is-listening="participantListening(participant)" :local-microphone-enabled="rtc.microphoneEnabled"
           :private-control="remoteControlPlaceholder(participant.identity)"
           :playback-volume="participantVolume(participant.identity)"
-          :share-audio="Boolean(participant.getTrackPublication(Track.Source.ScreenShareAudio)?.track)"
+          :share-audio="remoteAudioTracks.some(item => item.participantIdentity === participant.identity && item.source === Track.Source.ScreenShareAudio)"
           :share-volume="shareVolume(participant.identity)" :share-audio-listening="listening"
           @change-share-volume="updateSharedVolume(participant.identity, $event)" @change-voice-volume="updateParticipantVolume(participant.identity, $event)"
           @toggle-share-audio="toggleSharedAudio(participant.identity)" @select="viewerNotice = ''; select(participant.identity)"
@@ -1481,6 +1478,6 @@ function participantListening(participant: Participant) {
       @balance-error="audioPreferences.setVoiceVolumeBalance(false); viewerNotice = '成员语音音量平衡未能运行，已关闭该功能，语音继续按原音量播放。'"
       @playback-error="viewerNotice = '远端声音未能开始播放，请检查输出设备或重新连接语音。'"
       :volume="listening && audioOutput.available.value ? (item.source === Track.Source.ScreenShareAudio
-        ? remoteScreenSharePlaybackVolume(item.participantIdentity, item.music) : remotePlaybackVolume(item.participantIdentity)) : 0" />
+        ? (mediaTrackVolumes.get(item.track) ?? 0) : remotePlaybackVolume(item.participantIdentity)) : 0" />
   </div>
 </template>

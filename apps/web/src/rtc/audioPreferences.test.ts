@@ -26,7 +26,7 @@ describe('audioPreferences', () => {
       outputDeviceId: 'default',
       inputGain: 1.25,
       outputVolume: 0.8,
-      screenShareVolume: 0.65,
+      backgroundMediaVolume: 0.13, focusedShareVolume: 0.65, focusedMediaBackground: 'keep',
       voiceVolumeBalance: true,
       echoCancellation: true,
       noiseSuppression: false,
@@ -43,7 +43,7 @@ describe('audioPreferences', () => {
       outputDeviceId: 'default',
       inputGain: 1.25,
       outputVolume: 0.8,
-      screenShareVolume: 0.65,
+      backgroundMediaVolume: 0.13, focusedShareVolume: 0.65, focusedMediaBackground: 'keep',
       voiceVolumeBalance: true,
       echoCancellation: true,
       noiseSuppression: false,
@@ -69,12 +69,14 @@ describe('audioPreferences', () => {
 
   it('旧配置中超过 100% 的共享音量按新上限播放，保留总输出增益', () => {
     const storage = { getItem: () => JSON.stringify({ outputVolume: 1.5, screenShareVolume: 1.8 }) };
-    expect(loadAudioPreferences('local-user', storage)).toMatchObject({ outputVolume: 1.5, screenShareVolume: 1 });
+    expect(loadAudioPreferences('local-user', storage)).toMatchObject({ outputVolume: 1.5, backgroundMediaVolume: 0.29, focusedShareVolume: 0.57 });
   });
 
-  it.each([0, 0.25, 0.6])('保留升级前已经保存的共享音量 %s', (screenShareVolume) => {
-    expect(loadAudioPreferences('old-user', { getItem: () => JSON.stringify({ screenShareVolume }) }).screenShareVolume)
-      .toBe(screenShareVolume);
+  it.each([[0, 0, 0], [0.05, 0.01, 0.03], [0.35, 0.1, 0.2], [0.6, 0.17, 0.34]])('迁移旧共享音量 %s 并保留成员设置', (screenShareVolume, backgroundMediaVolume, focusedShareVolume) => {
+    const storage = { getItem: () => JSON.stringify({ screenShareVolume, participantShareVolumes: { A: 0, B: 0.4 } }) };
+    expect(loadAudioPreferences('old-user', storage)).toMatchObject({
+      backgroundMediaVolume, focusedShareVolume, focusedMediaBackground: 'reduce', participantShareVolumes: { A: 0, B: 0.4 },
+    });
   });
 
   it('保留旧版偏好并为缺少的处理开关补充默认值', () => {
@@ -82,7 +84,7 @@ describe('audioPreferences', () => {
     expect(loadAudioPreferences('local-user', storage)).toMatchObject({
       inputGain: 0.8,
       outputVolume: 1.2,
-      screenShareVolume: 0.35,
+      backgroundMediaVolume: 0.10, focusedShareVolume: 0.20, focusedMediaBackground: 'reduce',
       voiceVolumeBalance: true,
       echoCancellation: true,
       noiseSuppression: true,

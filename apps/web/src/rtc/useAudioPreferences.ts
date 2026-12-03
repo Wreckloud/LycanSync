@@ -1,6 +1,6 @@
 import { onScopeDispose, reactive, ref } from 'vue';
-import { loadAudioPreferences, normalizeAudioVolume, saveAudioPreferences, SHARE_VOLUME_MAX,
-  type AudioPreferences, type AudioProcessingSettings } from './audioPreferences';
+import { loadAudioPreferences, normalizeAudioVolume, normalizeMediaVolume, saveAudioPreferences, SHARE_VOLUME_MAX,
+  type AudioPreferences, type AudioProcessingSettings, type FocusedMediaBackground } from './audioPreferences';
 
 const SAVE_DELAY_MS = 150;
 
@@ -18,7 +18,9 @@ export function useAudioPreferences(userId: string,
   const outputDeviceId = ref(stored.outputDeviceId);
   const inputGain = ref(stored.inputGain);
   const outputVolume = ref(stored.outputVolume);
-  const screenShareVolume = ref(stored.screenShareVolume);
+  const backgroundMediaVolume = ref(stored.backgroundMediaVolume);
+  const focusedShareVolume = ref(stored.focusedShareVolume);
+  const focusedMediaBackground = ref(stored.focusedMediaBackground);
   const voiceVolumeBalance = ref(stored.voiceVolumeBalance);
   const processing = reactive<AudioProcessingSettings>({
     echoCancellation: stored.echoCancellation,
@@ -39,7 +41,9 @@ export function useAudioPreferences(userId: string,
       outputDeviceId: outputDeviceId.value,
       inputGain: inputGain.value,
       outputVolume: outputVolume.value,
-      screenShareVolume: screenShareVolume.value,
+      backgroundMediaVolume: backgroundMediaVolume.value,
+      focusedShareVolume: focusedShareVolume.value,
+      focusedMediaBackground: focusedMediaBackground.value,
       voiceVolumeBalance: voiceVolumeBalance.value,
       ...processing,
       participantVolumes: Object.fromEntries(participantVolumes),
@@ -138,12 +142,18 @@ export function useAudioPreferences(userId: string,
     return true;
   }
 
-  function setScreenShareVolume(value: number) {
-    const next = normalizeAudioVolume(value, SHARE_VOLUME_MAX);
-    if (next === screenShareVolume.value) return false;
-    screenShareVolume.value = next;
+  function setMediaVolume(kind: 'background' | 'focused', value: number) {
+    const volume = kind === 'background' ? backgroundMediaVolume : focusedShareVolume;
+    const next = normalizeMediaVolume(value, volume.value);
+    if (next === volume.value) return;
+    volume.value = next;
     scheduleSave();
-    return true;
+  }
+
+  function setFocusedMediaBackground(value: FocusedMediaBackground) {
+    if (value === focusedMediaBackground.value) return;
+    focusedMediaBackground.value = value;
+    scheduleSave();
   }
 
   function setProcessing(settings: AudioProcessingSettings) {
@@ -174,7 +184,9 @@ export function useAudioPreferences(userId: string,
     setOutputDeviceId,
     inputGain,
     outputVolume,
-    screenShareVolume,
+    backgroundMediaVolume,
+    focusedShareVolume,
+    focusedMediaBackground,
     voiceVolumeBalance,
     processing,
     participantVolume,
@@ -186,7 +198,8 @@ export function useAudioPreferences(userId: string,
     toggleParticipantShareVolume,
     setInputGain,
     setOutputVolume,
-    setScreenShareVolume,
+    setMediaVolume,
+    setFocusedMediaBackground,
     setVoiceVolumeBalance,
     setProcessing,
   };

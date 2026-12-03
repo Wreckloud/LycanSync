@@ -5,12 +5,16 @@ export interface AudioProcessingSettings {
   voiceEnhancement: boolean;
 }
 
+export type FocusedMediaBackground = 'reduce' | 'mute' | 'keep';
+
 export interface AudioPreferences extends AudioProcessingSettings {
   inputDeviceId: string;
   outputDeviceId: string;
   inputGain: number;
   outputVolume: number;
-  screenShareVolume: number;
+  backgroundMediaVolume: number;
+  focusedShareVolume: number;
+  focusedMediaBackground: FocusedMediaBackground;
   voiceVolumeBalance: boolean;
   participantVolumes: Record<string, number>;
   participantLastAudibleVolumes: Record<string, number>;
@@ -20,8 +24,8 @@ export interface AudioPreferences extends AudioProcessingSettings {
 
 export const AUDIO_VOLUME_MAX = 2;
 export const SHARE_VOLUME_MAX = 1;
-const DEFAULT_FOCUSED_SHARE_VOLUME = 0.35;
-export const BACKGROUND_SHARE_GAIN = 0.10 / DEFAULT_FOCUSED_SHARE_VOLUME;
+const LEGACY_SHARE_VOLUME_DEFAULT = 0.35;
+export const MEDIA_VOLUME_STEP = 0.01;
 export const AUDIO_VOLUME_STEP = 0.05;
 const AUDIO_VOLUME_SCALE = 1 / AUDIO_VOLUME_STEP;
 
@@ -30,7 +34,9 @@ export const DEFAULT_AUDIO_PREFERENCES: AudioPreferences = {
   outputDeviceId: 'default',
   inputGain: 1,
   outputVolume: 1,
-  screenShareVolume: DEFAULT_FOCUSED_SHARE_VOLUME,
+  backgroundMediaVolume: 0.10,
+  focusedShareVolume: 0.20,
+  focusedMediaBackground: 'reduce',
   voiceVolumeBalance: true,
   echoCancellation: true,
   noiseSuppression: true,
@@ -47,6 +53,18 @@ const STORAGE_PREFIX = 'lycansync.audio-preferences.v1.';
 export function normalizeAudioVolume(value: number, maximum = AUDIO_VOLUME_MAX) {
   if (!Number.isFinite(value)) return 1;
   return Math.min(maximum, Math.max(0, Math.round(value * AUDIO_VOLUME_SCALE) / AUDIO_VOLUME_SCALE));
+}
+
+export function normalizeMediaVolume(value: number, fallback: number) {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(SHARE_VOLUME_MAX, Math.max(0, Math.round(value * 100) / 100));
+}
+
+function loadMediaVolume(value: number | undefined, legacy: number | undefined, fallback: number) {
+  if (typeof value === 'number' && Number.isFinite(value)) return normalizeMediaVolume(value, fallback);
+  if (typeof legacy !== 'number' || !Number.isFinite(legacy)) return fallback;
+  const scaled = normalizeAudioVolume(legacy, SHARE_VOLUME_MAX) * fallback / LEGACY_SHARE_VOLUME_DEFAULT;
+  return scaled > 0 ? Math.max(MEDIA_VOLUME_STEP, normalizeMediaVolume(scaled, fallback)) : 0;
 }
 
 export function unappliedCaptureProcessing(settings: AudioProcessingSettings, applied: MediaTrackSettings) {
@@ -75,7 +93,7 @@ export function loadAudioPreferences(userId: string, storage: Pick<Storage, 'get
   try {
     const value = storage.getItem(STORAGE_PREFIX + userId);
     if (!value) return defaultAudioPreferences();
-    const stored = JSON.parse(value) as Partial<AudioPreferences>;
+    const stored = JSON.parse(value) as Partial<AudioPreferences> & { screenShareVolume?: number };
     return {
       inputDeviceId: typeof stored.inputDeviceId === 'string' && stored.inputDeviceId.length > 0
         && stored.inputDeviceId.length <= 1024 && !/[\u0000-\u001f\u007f]/.test(stored.inputDeviceId)
@@ -85,8 +103,10 @@ export function loadAudioPreferences(userId: string, storage: Pick<Storage, 'get
         ? stored.outputDeviceId : 'default',
       inputGain: normalizeAudioVolume(stored.inputGain ?? 1),
       outputVolume: normalizeAudioVolume(stored.outputVolume ?? 1),
-      screenShareVolume: typeof stored.screenShareVolume === 'number' && Number.isFinite(stored.screenShareVolume)
-        ? normalizeAudioVolume(stored.screenShareVolume, SHARE_VOLUME_MAX) : DEFAULT_AUDIO_PREFERENCES.screenShareVolume,
+      backgroundMediaVolume: loadMediaVolume(stored.backgroundMediaVolume, stored.screenShareVolume, DEFAULT_AUDIO_PREFERENCES.backgroundMediaVolume),
+      focusedShareVolume: loadMediaVolume(stored.focusedShareVolume, stored.screenShareVolume, DEFAULT_AUDIO_PREFERENCES.focusedShareVolume),
+      focusedMediaBackground: stored.focusedMediaBackground === 'mute' || stored.focusedMediaBackground === 'keep'
+        ? stored.focusedMediaBackground : DEFAULT_AUDIO_PREFERENCES.focusedMediaBackground,
       voiceVolumeBalance: stored.voiceVolumeBalance !== false,
       echoCancellation: stored.echoCancellation !== false,
       noiseSuppression: stored.noiseSuppression !== false,

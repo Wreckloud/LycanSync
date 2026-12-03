@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
-import { Circle, Fullscreen, HeadphoneOff, Headphones, MicOff, Volume2, VolumeX } from '@lucide/vue';
+import { Circle, Fullscreen, HeadphoneOff, Headphones, MicOff } from '@lucide/vue';
 import { Track, VideoQuality, type Participant, type RemoteTrackPublication } from 'livekit-client';
 import ViewingConnectionStatus from './ViewingConnectionStatus.vue';
 import type { MediaDiagnosticsSnapshot } from '../diagnostics/mediaDiagnostics';
-import MemberVolumeButton from './MemberVolumeButton.vue';
-import { SHARE_VOLUME_MAX } from '../rtc/audioPreferences';
+import MemberAudioControls from './MemberAudioControls.vue';
 import VoiceLevelMic from './VoiceLevelMic.vue';
 import { observeLocalScreenPreview } from '../rtc/localScreenPreview';
 import { setNativeScreenPreviewDemand } from '../rtc/nativeScreenVideo';
@@ -311,11 +310,6 @@ onBeforeUnmount(() => {
           :participant="participant" :subject="media.name" :revision="revision" :active="viewActive && !privateControl"
           :voice-track="participant.getTrackPublication(Track.Source.Microphone)?.track" :snapshot="snapshot" />
       </span>
-      <MemberVolumeButton v-if="variant === 'card' && !isLocal && shareAudio && shareAudioListening" :max="SHARE_VOLUME_MAX"
-        :volume="shareVolume" :label="shareVolume === 0 ? '恢复这路共享声音' : '静音这路共享声音'"
-        @toggle="emit('toggleShareAudio')" @change="emit('changeShareVolume', $event)">
-        <VolumeX v-if="shareVolume === 0" :size="14" /><Volume2 v-else :size="14" />
-      </MemberVolumeButton>
       <button v-if="variant === 'viewer' && showFullscreen" type="button" class="viewer-action"
         :aria-label="'切换全屏观看' + media.name + '的共享画面'" :disabled="!media.track || media.muted || !fullscreenAvailable"
         @click="openFullscreen"><Fullscreen :size="16" /></button>
@@ -333,11 +327,10 @@ onBeforeUnmount(() => {
         :aria-label="media.microphone ? '关闭自己的麦克风' : '开启自己的麦克风'" @click="emit('toggleMicrophone')">
         <VoiceLevelMic v-if="media.microphone" :size="14" :level="speaking ? 1 : 0" :steps="1" /><MicOff v-else :size="14" />
       </button>
-      <MemberVolumeButton v-else-if="variant === 'card'" :volume="playbackVolume" :label="remoteAudioLabel"
-        @toggle="emit('toggleAudio')" @change="emit('changeVoiceVolume', $event)">
-        <VoiceLevelMic v-if="playbackVolume > 0" :size="14" :level="speaking ? 1 : 0" :steps="1" />
-        <MicOff v-else :size="14" />
-      </MemberVolumeButton>
+      <MemberAudioControls v-else-if="variant === 'card'" :name="media.name" :share-audio="Boolean(shareAudio && shareAudioListening)"
+        :share-volume="shareVolume" :voice-volume="playbackVolume" :voice-label="remoteAudioLabel" :speaking="speaking"
+        @toggle-media="emit('toggleShareAudio')" @change-media="emit('changeShareVolume', $event)"
+        @toggle-voice="emit('toggleAudio')" @change-voice="emit('changeVoiceVolume', $event)" />
       <button v-if="variant === 'card' && isLocal" type="button" class="participant-state participant-state-button"
         :class="{ 'is-off': isListening === false }"
         :aria-label="isListening ? '停止接收所有成员声音' : '恢复接收所有成员声音'" @click="emit('toggleListening')">

@@ -71,30 +71,36 @@ createApp({ setup() {
     await expect(page.getByTestId('applied-processing')).toHaveText(JSON.stringify([enabled, disabled]));
     await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem(
       'lycansync.audio-preferences.v1.audio-settings-test')!))).toMatchObject({
-      ...disabled, inputGain: 1.4, outputVolume: 0.8, screenShareVolume: 0.6,
+      ...disabled, inputGain: 1.4, outputVolume: 0.8, backgroundMediaVolume: 0.17, focusedShareVolume: 0.34,
     });
     await page.reload();
     await expect(toggle).not.toBeChecked();
     await expect(toggle).toHaveJSProperty('indeterminate', false);
     await expect(page.getByTestId('applied-processing')).toHaveText('[]');
-    const sharedVolume = page.getByRole('slider', { name: '共享画面音量', exact: true });
-    const sharedVolumeToggle = page.locator('.disclosure-trigger').filter({ hasText: '观看共享画面的音量' });
+    const sharedVolume = page.getByRole('slider', { name: '聚焦画面音量', exact: true });
+    const sharedVolumeToggle = page.locator('.disclosure-trigger').filter({ hasText: /展开媒体声音|收起媒体声音/ });
     await expect(sharedVolume).toBeHidden();
-    await expect(sharedVolumeToggle).toContainText('60%');
+    await expect(sharedVolumeToggle).toContainText('展开媒体声音');
     await sharedVolumeToggle.click();
     await expect(sharedVolumeToggle).toHaveAttribute('aria-expanded', 'true');
     await expect(sharedVolumeToggle.locator('.disclosure-arrow')).toHaveCSS('transform', 'matrix(0, -1, 1, 0, 0, 0)');
-    expect(await sharedVolumeToggle.evaluate(el => Boolean(el.previousElementSibling?.contains(document.getElementById('settings-share-volume'))))).toBe(true);
+    expect(await sharedVolumeToggle.evaluate(el => Boolean(el.previousElementSibling?.querySelector('input[type="range"]')))).toBe(true);
     await expect(sharedVolumeToggle).toHaveAttribute('aria-expanded', 'true');
     await sharedVolume.fill('0.4');
-    await expect(page.getByText(/聊天和网格中降至约 11%/)).toBeVisible();
+    const background = page.getByRole('slider', { name: '背景音量', exact: true });
+    await expect(background).toHaveValue('0.17');
+    const policy = page.getByRole('combobox', { name: '聚焦时的背景声音', exact: true });
+    await expect(policy).toHaveValue('reduce');
+    await policy.selectOption('keep');
     await sharedVolumeToggle.click();
     await expect(sharedVolume).toBeHidden();
-    await expect(sharedVolumeToggle).toContainText('40%');
     await sharedVolumeToggle.click();
+    await expect(sharedVolume).toHaveValue('0.4');
+    await sharedVolume.fill('0.34');
+    await expect(policy).toHaveValue('keep');
     await expect.poll(() => page.locator('.audio-settings').evaluate(element => element.getAnimations({ subtree: true }).length)).toBe(0);
     await page.screenshot({ path: testInfo.outputPath('audio-reset-buttons.png'), fullPage: true });
-    for (const [name, sliderName, initialValue] of [['重置麦克风输入音量', '麦克风输入音量', '1.4'], ['重置总输出音量', 'LycanSync 总输出音量', '0.8'], ['重置共享画面音量', '共享画面音量', '0.6']]) {
+    for (const [name, sliderName, initialValue] of [['重置麦克风输入音量', '麦克风输入音量', '1.4'], ['重置总输出音量', 'LycanSync 总输出音量', '0.8'], ['重置聚焦画面音量', '聚焦画面音量', '0.34']]) {
       const slider = page.getByRole('slider', { name: sliderName, exact: true });
       const measure = () => slider.evaluate(element => {
         const bounds = element.getBoundingClientRect();
@@ -104,10 +110,11 @@ createApp({ setup() {
       const reset = page.locator(`.range-reset[aria-label="${name}"]`);
       const resetPosition = () => reset.evaluate(element => {
         const bounds = element.getBoundingClientRect();
-        return { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
+        const row = element.closest('.settings-range-row')!.getBoundingClientRect();
+        return { x: bounds.x - row.x, y: bounds.y - row.y, width: bounds.width, height: bounds.height };
       });
       const fixedPosition = await resetPosition();
-      const max = sliderName === '共享画面音量' ? '1' : '2';
+      const max = sliderName === '聚焦画面音量' ? '1' : '2';
       await expect(slider).toHaveAttribute('max', max);
       for (const value of ['0', '0.05', '0.55', max]) {
         await slider.fill(value);
@@ -120,7 +127,8 @@ createApp({ setup() {
       expect(await measure(), name).toEqual(position);
     }
     await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem(
-      'lycansync.audio-preferences.v1.audio-settings-test')!))).toMatchObject({ inputGain: 1.4, outputVolume: 0.8, screenShareVolume: 0.6 });
+      'lycansync.audio-preferences.v1.audio-settings-test')!))).toMatchObject({ inputGain: 1.4, outputVolume: 0.8,
+        backgroundMediaVolume: 0.17, focusedShareVolume: 0.34, focusedMediaBackground: 'keep' });
     if (desktop) {
       const projectLink = page.getByRole('link', { name: 'RNNoise', exact: true });
       await expect(projectLink).toHaveAttribute('href', 'https://github.com/xiph/rnnoise');

@@ -1,13 +1,16 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { onBeforeUnmount, ref } from 'vue';
 import { AUDIO_VOLUME_MAX, AUDIO_VOLUME_STEP, normalizeAudioVolume } from '../rtc/audioPreferences';
 
 const props = withDefaults(defineProps<{ volume: number; label: string; max?: number; sliderLabel?: string }>(), { max: AUDIO_VOLUME_MAX });
-const emit = defineEmits<{ toggle: []; change: [volume: number] }>();
+const emit = defineEmits<{ toggle: []; change: [volume: number]; activate: [] }>();
 const dragging = ref(false);
 let gesture: { id: number; x: number; y: number; initial: number } | undefined;
 let suppressClick = false;
 let wheelPixels = 0;
+let touchHold: ReturnType<typeof setTimeout> | undefined;
+let held = false;
+onBeforeUnmount(() => clearTimeout(touchHold));
 
 function change(value: number) {
   const next = normalizeAudioVolume(value, props.max);
@@ -18,6 +21,7 @@ function wheel(event: WheelEvent) {
   if (event.ctrlKey || event.shiftKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
   event.preventDefault();
   event.stopPropagation();
+  emit('activate');
   if (gesture) return;
   const delta = event.deltaMode === 0 ? event.deltaY : Math.sign(event.deltaY) * 24;
   if (Math.sign(delta) !== Math.sign(wheelPixels)) wheelPixels = 0;
@@ -31,14 +35,18 @@ function wheel(event: WheelEvent) {
 function begin(event: PointerEvent) {
   if (!event.isPrimary || event.button !== 0 || gesture) return;
   suppressClick = false;
+  held = false;
   gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, initial: props.volume };
   (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  if (event.pointerType === 'touch') touchHold = setTimeout(() => { held = true; emit('activate'); }, 360);
 }
 
 function move(event: PointerEvent) {
   if (!gesture || event.pointerId !== gesture.id) return;
   const upward = gesture.y - event.clientY;
   if (!dragging.value && Math.hypot(event.clientX - gesture.x, upward) < 3) return;
+  clearTimeout(touchHold);
+  emit('activate');
   dragging.value = true;
   // 在屏幕边缘也能用剩余行程调到端点。
   const viewport = (event.currentTarget as HTMLElement).ownerDocument.documentElement;
@@ -50,8 +58,9 @@ function move(event: PointerEvent) {
 
 function finish(event: PointerEvent) {
   if (event.pointerId !== gesture?.id) return;
+  clearTimeout(touchHold);
   if (event.type === 'pointerup') move(event);
-  suppressClick = dragging.value || event.type !== 'pointerup';
+  suppressClick = held || dragging.value || event.type !== 'pointerup';
   dragging.value = false;
   gesture = undefined;
 }
@@ -60,6 +69,11 @@ function click(event: MouseEvent) {
   if (!suppressClick || event.detail === 0) emit('toggle');
   suppressClick = false;
 }
+
+function stepVolume(delta: number) {
+  emit('activate');
+  change(props.volume + delta);
+}
 </script>
 
 <template>
@@ -67,40 +81,28 @@ function click(event: MouseEvent) {
     <button type="button" :aria-label="label" :aria-pressed="volume === 0" @click.stop="emit('toggle')">
       <slot />
     </button>
-    <input class="inline-volume-slider" type="range" min="0" :max="max" :step="AUDIO_VOLUME_STEP" :value="volume"
+    <input class="inline-volume-slider volume-track" type="range" min="0" :max="max" :step="AUDIO_VOLUME_STEP" :value="volume"
       :aria-label="sliderLabel" :aria-valuetext="Math.round(volume * 100) + '%'"
       @input="change(($event.target as HTMLInputElement).valueAsNumber)" />
   </span>
   <button v-else type="button" class="participant-state participant-state-button volume-button"
     :class="{ 'is-off': volume === 0, 'is-dragging': dragging }" :aria-label="label"
-    :aria-pressed="volume === 0" :aria-description="`当前音量 ${Math.round(volume * 100)}%，上下拖动、滚轮或上下方向键可调整音量`"
+    :aria-pressed="volume === 0" :aria-description="`当前音量 ${Math.round(volume * 100)}%`"
+    @pointerenter="$event.pointerType !== 'touch' && emit('activate')"
+    @focus="($event.currentTarget as HTMLElement).matches(':focus-visible') && emit('activate')"
     @pointerdown="begin" @pointermove="move" @pointerup="finish" @pointercancel="finish" @lostpointercapture="finish"
     @pointerleave="wheelPixels = 0" @click.stop="click" @contextmenu.prevent @wheel="wheel"
-    @keydown.up.prevent="change(volume + AUDIO_VOLUME_STEP)" @keydown.down.prevent="change(volume - AUDIO_VOLUME_STEP)">
+    @keydown.up.prevent="stepVolume(AUDIO_VOLUME_STEP)" @keydown.down.prevent="stepVolume(-AUDIO_VOLUME_STEP)">
     <slot />
-    <svg class="volume-ring" width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
-      <circle cx="14" cy="14" r="11.5" />
-      <circle class="ring-value" cx="14" cy="14" r="11.5" pathLength="1" stroke-dasharray="1 1"
-        :stroke-dashoffset="1 - volume / max" transform="rotate(-90 14 14)" />
-    </svg>
   </button>
 </template>
 
 <style scoped>
 .inline-volume { position: relative; display: inline-flex; align-items: center; }
 .inline-volume > button { display: grid; place-items: center; }
-.inline-volume-slider { position: absolute; right: 100%; inset-block: 0; box-sizing: border-box; width: var(--view-volume-width, 84px); height: 24px; margin: auto 0; padding: 0 5px; border: 0; background: transparent; appearance: none; color: var(--text); opacity: 0; pointer-events: none; transform: scaleX(.85); transform-origin: right center; }
-.inline-volume-slider::-webkit-slider-runnable-track { height: 3px; border-radius: 2px; background: var(--muted); }
-.inline-volume-slider::-webkit-slider-thumb { appearance: none; width: 9px; height: 9px; margin-top: -3px; border-radius: 50%; background: currentColor; }
+.inline-volume-slider { position: absolute; right: 100%; inset-block: 0; width: var(--view-volume-width, 84px); margin: auto 0; padding: 0 5px; opacity: 0; pointer-events: none; transform: scaleX(.85); transform-origin: right center; }
 .inline-volume:is(:hover, :has(:focus-visible, :active)) .inline-volume-slider { opacity: 1; transform: none; pointer-events: auto; }
 @media (hover: none) { .inline-volume-slider { opacity: 1; transform: none; pointer-events: auto; } }
 @media (prefers-reduced-motion: no-preference) { .inline-volume-slider { transition: opacity var(--motion-surface-duration) ease, transform var(--motion-surface-duration) var(--motion-ease); } }
 .volume-button { position: relative; width: 24px; height: 32px; margin: -6px -2px; touch-action: none; user-select: none; }
-.volume-ring { position: absolute; left: 50%; top: 50%; translate: -50% -50%; pointer-events: none; fill: none; stroke: var(--border); stroke-width: 1.5; opacity: 0; scale: .8; }
-.volume-ring .ring-value { stroke: var(--accent); }
-.volume-button:is(:focus-visible, :active, .is-dragging) .volume-ring { opacity: 1; scale: 1; }
-@media (hover: hover) { .volume-button:hover .volume-ring { opacity: 1; scale: 1; } }
-@media (prefers-reduced-motion: no-preference) {
-  .volume-ring { transition: opacity 120ms var(--motion-ease), scale 120ms var(--motion-ease); }
-}
 </style>

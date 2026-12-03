@@ -555,6 +555,10 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
 }
 .participant-state-button:disabled { cursor: default; }
 
+.volume-track { box-sizing: border-box; height: 24px; padding: 0; border: 0; background: transparent; appearance: none; color: var(--text); }
+.volume-track::-webkit-slider-runnable-track { height: 3px; border-radius: 2px; background: var(--muted); }
+.volume-track::-webkit-slider-thumb { appearance: none; width: 9px; height: 9px; margin-top: -3px; border-radius: 50%; background: currentColor; }
+
 .group-conversation { grid-column: 1; grid-row: 2; display: grid; grid-template-columns: minmax(0, 1fr) var(--member-panel-width); grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
 .conversation-main { grid-column: 1; grid-row: 1 / span 2; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .group-conversation > .members-directory { grid-column: 2; grid-row: 1; margin-top: var(--voice-overlay-height, 0px); }
