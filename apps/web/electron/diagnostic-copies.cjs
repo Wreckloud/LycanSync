@@ -96,11 +96,21 @@ function createDiagnosticCopies(base) {
         if (file?.isFile() && file.mtimeMs < cutoff) await discard(path, file);
       }
     }
-    let total = files.reduce((sum, f) => sum + f.stat.size, 0);
-    files.sort((a, b) => a.time - b.time);
-    const retained = [];
+    let total = 0;
+    const unexpired = [];
     for (const file of files) {
-      if (file.path !== protect && (file.stat.mtimeMs < cutoff || total > capacity)) {
+      if (file.path !== protect && file.stat.mtimeMs < cutoff) {
+        await discard(file.path, file.stat);
+      } else {
+        unexpired.push(file);
+        total += file.stat.size;
+      }
+    }
+    // 先按本机保留期释放空间，再用上传时间决定超额时留下哪些副本。
+    unexpired.sort((a, b) => a.time - b.time);
+    const retained = [];
+    for (const file of unexpired) {
+      if (file.path !== protect && total > capacity) {
         await discard(file.path, file.stat);
         total -= file.stat.size;
       } else retained.push(file);

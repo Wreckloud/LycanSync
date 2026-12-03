@@ -347,6 +347,32 @@ test('自动副本按三天和合计容量清理，保护导出、未知文件�
   assert.equal(await readFile(misplaced, 'utf8'), 'keep');
 });
 
+test('收件先清理过期副本，释放的空间足够时保留所有未过期报告', async t => {
+  const { directory } = await fixture(t);
+  const { readdir, stat, truncate, utimes } = require('node:fs/promises');
+  const copies = createDiagnosticCopies(directory);
+  const folder = join(directory, 'exports', 'received', 'inbox-0123456789abcdef0123456789abcdef');
+  await mkdir(folder, { recursive: true });
+  const day = 24 * 60 * 60 * 1000;
+  const now = Date.now();
+  const names = [6, 5, 1].map((days, index) => {
+    const stamp = new Date(now - days * day).toISOString().slice(0, 19).replace(/:/g, '-') + 'Z';
+    return `LycanSync-diagnostics-${stamp}-成员-30122072-cabb-4be1-89ab-a49351c8345${index}.json`;
+  });
+  for (const [index, size] of [50, 40, 50].entries()) {
+    const path = join(folder, names[index]);
+    await writeFile(path, '{}');
+    await truncate(path, size * 1024 * 1024);
+  }
+  const expired = new Date(now - 4 * day);
+  await utimes(join(folder, names[1]), expired, expired);
+
+  await copies.clean();
+
+  assert.deepEqual((await readdir(folder)).sort(), [names[0], names[2]].sort());
+  assert.equal((await stat(join(folder, names[0]))).size + (await stat(join(folder, names[2]))).size, 100 * 1024 * 1024);
+});
+
 test('收件跳过已消失报告，失去权限即停止，磁盘预算不足时不开始下载', async t => {
   const { directory } = await fixture(t);
   const copies = createDiagnosticCopies(directory);
