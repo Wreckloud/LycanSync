@@ -14,6 +14,7 @@ import '/src/settings/settings.css';
 const calls = ref([]);
 let updateListener;
 let offerUpdate = false;
+let autoUpdate = true;
 const defaultPath = ['D:', 'LycanSync', 'data', 'exports'].join(String.fromCharCode(92));
 const customPath = ['E:', '游戏记录', '语音日志'].join(String.fromCharCode(92));
 let logPath = defaultPath;
@@ -30,9 +31,14 @@ window.lycanDesktop = {
   getTraySettings: async () => ({ supported:true, enabled:true, error:'' }),
   setAutoStart: async () => { throw new Error('不应修改开机启动'); },
   setCloseToTray: async () => { throw new Error('不应修改托盘'); },
-  getUpdateState: async () => ({ phase:'ready', version:'0.4.19', supported:true, message:'' }),
+  getUpdateState: async () => ({ phase:'ready', version:'0.4.19', supported:true, autoUpdate, message:'' }),
+  setAutoUpdate: async enabled => {
+    autoUpdate = enabled;
+    calls.value.push('autoUpdate:'+enabled);
+    return { phase:'ready', version:'0.4.19', supported:true, autoUpdate, message:'' };
+  },
   onUpdateState: callback => { updateListener = callback; return () => { updateListener = undefined; }; },
-  checkUpdates: async () => { calls.value.push('check'); return { phase:'ready', version:'0.4.19', supported:true,
+  checkUpdates: async () => { calls.value.push('check'); return { phase:'ready', version:'0.4.19', supported:true, autoUpdate,
     nextVersion:offerUpdate ? '0.4.20' : undefined, message:'当前已是最新版本。' }; },
   restartForUpdate: () => {
     updateListener({ phase:'installing', version:'0.4.19', supported:true, message:'即将开始安装，完成后自动打开应用…' });
@@ -66,6 +72,15 @@ createApp({ setup() {
   await expect.poll(() => page.locator('.app-icon').evaluate((icon: HTMLImageElement) => icon.naturalWidth)).toBeGreaterThan(0);
   await page.locator('.settings-block').filter({ has: page.getByRole('heading', { name: '应用信息' }) })
     .screenshot({ path: testInfo.outputPath('app-brand.png') });
+  const autoUpdates = page.getByRole('checkbox', { name: '自动更新', exact: true });
+  await expect(autoUpdates).toBeChecked();
+  await expect(page.getByTestId('calls')).toHaveText('check');
+  await autoUpdates.uncheck();
+  await expect(page.getByTestId('calls')).toHaveText('check|autoUpdate:false');
+  await page.getByRole('button', { name: '切换测试页', exact: true }).click();
+  await page.getByRole('button', { name: '切换测试页', exact: true }).click();
+  await expect(autoUpdates).not.toBeChecked();
+  await expect(page.getByTestId('calls')).toHaveText('check|autoUpdate:false');
   await expect(page.getByRole('checkbox', { name: '开机自动启动', exact: true })).not.toBeChecked();
   await expect(page.getByRole('checkbox', { name: '关闭时收起到托盘', exact: true })).toBeChecked();
   await expect(page.getByRole('checkbox', { name: '自动记录诊断', exact: true })).toBeHidden();

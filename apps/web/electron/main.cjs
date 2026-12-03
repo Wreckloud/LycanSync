@@ -221,6 +221,7 @@ const startupUpdate = createStartupUpdate({
   // app-update.yml 来自安装包，不能跟随用户选择的业务服务器改变。
   createUpdater: () => require('electron-updater').autoUpdater,
   updaterCachePath: runtimeLayout.updaterCachePath,
+  settingsPath: resolve(app.getPath('userData'), 'update-settings.json'),
   onChange: (state) => { if (!mainWindow?.isDestroyed()) mainWindow?.webContents.send('update:state', state); },
   onTiming: (stage, durationMs) => writeMediaDiagnostic({ stage, durationMs }),
   beforeInstall: async (intent) => {
@@ -933,6 +934,10 @@ ipcMain.handle('update:startup', async (event) => {
 ipcMain.handle('update:state:get', (event) => {
   if (!trustedSender(event)) throw new Error('请求来源无效');
   return startupUpdate.getState();
+});
+ipcMain.handle('update:auto:set', (event, value) => {
+  if (!trustedSender(event) || closing || !startupReady) throw new Error('当前不能保存自动更新设置');
+  return startupUpdate.setAutoUpdate(value);
 });
 ipcMain.handle('update:check', (event) => {
   if (!trustedSender(event) || closing || !startupReady) throw new Error('当前不能检查更新');

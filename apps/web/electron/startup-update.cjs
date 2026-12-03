@@ -1,7 +1,7 @@
 const { createHash } = require('node:crypto');
-const { createReadStream } = require('node:fs');
-const { lstat, readFile, realpath, unlink } = require('node:fs/promises');
-const { basename, join, relative } = require('node:path');
+const { createReadStream, readFileSync } = require('node:fs');
+const { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } = require('node:fs/promises');
+const { basename, dirname, join, relative } = require('node:path');
 
 async function installerSha512(file) {
   const hash = createHash('sha512');
@@ -55,8 +55,23 @@ function updateFeedUrl(value) {
 
 // 启动和手动确认共用下载、校验与安装，只允许一个在途更新任务。
 function createStartupUpdate({ enabled, version, createUpdater, onChange, beforeInstall, onInstallFailure,
-  updaterCachePath, checkTimeoutMs = 10_000, onTiming = () => {} }) {
-  let state = { phase: 'idle', version, supported: enabled, message: enabled ? '等待检查更新' : '开发模式不检查更新' };
+  updaterCachePath, settingsPath, checkTimeoutMs = 10_000, onTiming = () => {} }) {
+  let autoUpdate = enabled;
+  if (enabled && settingsPath) {
+    try {
+      const saved = JSON.parse(readFileSync(settingsPath, 'utf8'));
+      if (typeof saved?.autoUpdate !== 'boolean') throw new Error('自动更新设置无效');
+      autoUpdate = saved.autoUpdate;
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        autoUpdate = false;
+        console.warn('无法读取自动更新设置', error.code ?? error.name);
+      }
+    }
+  }
+  let state = { phase: 'idle', version, supported: enabled, autoUpdate,
+    message: !enabled ? '开发模式不检查更新' : autoUpdate ? '等待检查更新' : '查看并安装新版本。' };
+  let preferenceWrite;
   let startupPromise;
   let resolveStartup;
   let updater;
@@ -89,8 +104,8 @@ function createStartupUpdate({ enabled, version, createUpdater, onChange, before
     // 不向页面透传安装路径、远端响应正文或 SDK 堆栈。
     console.error('客户端启动更新失败', state.phase, error?.code ?? error?.name ?? 'Error');
     const message = installing ? '无法启动更新安装，请稍后手动安装新版。'
-      : state.phase === 'downloading' ? '新版下载或校验失败，仍可使用当前版本。下次打开时重试。'
-      : '无法检查更新，仍可使用当前版本。请检查网络和服务器证书，下次打开时重试。';
+      : state.phase === 'downloading' ? '新版下载或校验失败，仍可使用当前版本。'
+      : '无法检查更新，仍可使用当前版本。请检查网络后重试。';
     complete(message, true);
   }
 
@@ -176,18 +191,31 @@ function createStartupUpdate({ enabled, version, createUpdater, onChange, before
         ? `发现新版 ${nextVersion}，可重启应用更新。` : '当前已是最新版本' });
     } catch (error) {
       console.error('客户端手动检查更新失败', error?.code ?? error?.name ?? 'Error');
-      publish({ phase: 'ready', error: true, message: '无法检查更新，请检查网络和服务器证书后重试。' });
+      publish({ phase: 'ready', error: true, message: '无法检查更新，请检查网络后重试。' });
     } finally { clearTimeout(timeout); }
     return { ...state };
   }
 
   return {
     getState: () => ({ ...state }),
+    async setAutoUpdate(value) {
+      if (!enabled || !settingsPath || typeof value !== 'boolean') throw new Error('自动更新设置无效');
+      if (preferenceWrite) throw new Error('正在保存自动更新设置');
+      preferenceWrite = (async () => {
+        await mkdir(dirname(settingsPath), { recursive: true });
+        await writeFile(`${settingsPath}.tmp`, `${JSON.stringify({ autoUpdate: value })}\n`, 'utf8');
+        await rename(`${settingsPath}.tmp`, settingsPath);
+        publish({ autoUpdate: value });
+        return { ...state };
+      })();
+      try { return await preferenceWrite; }
+      finally { preferenceWrite = undefined; }
+    },
     start: () => {
       if (!startupPromise) {
         startupPromise = new Promise((resolve) => { resolveStartup = resolve; });
         if (finished) resolveStartup({ ...state });
-        else if (!enabled) complete(state.message);
+        else if (!state.autoUpdate) complete(state.message);
         else {
           publish({ intent: 'startup' });
           void checkAndInstall(++generation);
@@ -201,7 +229,7 @@ function createStartupUpdate({ enabled, version, createUpdater, onChange, before
       }
       return startupPromise;
     },
-    cancel: () => complete('本次更新已跳过，下次打开时检查。'),
+    cancel: () => complete(state.autoUpdate ? '本次更新已跳过，下次打开时检查。' : '本次更新已跳过。'),
     install: () => {
       if (installPromise) return installPromise;
       if (!enabled || !finished || manualCheckPromise || state.error || !state.nextVersion) {

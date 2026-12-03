@@ -23,6 +23,8 @@ const traySupported = ref(false);
 const closeToTray = ref(false);
 const trayBusy = ref(false);
 const trayError = ref('');
+const autoUpdateBusy = ref(false);
+const autoUpdateError = ref('');
 const desktopBridge = window.lycanDesktop;
 let loaded = false;
 let trayLoaded = false;
@@ -44,6 +46,21 @@ const autoStartDescription = computed(() => {
     ? '登录 Windows 后自动启动。'
     : '开机启动仅支持 Windows 安装版。';
 });
+
+async function updateAutoUpdate(event: Event) {
+  const input = event.target as HTMLInputElement;
+  if (!desktopBridge || !updateState.value?.supported || autoUpdateBusy.value) return;
+  autoUpdateBusy.value = true;
+  autoUpdateError.value = '';
+  try {
+    updateState.value = await desktopBridge.setAutoUpdate(input.checked);
+  } catch {
+    input.checked = updateState.value.autoUpdate;
+    autoUpdateError.value = '无法保存自动更新设置，请重试。';
+  } finally {
+    autoUpdateBusy.value = false;
+  }
+}
 
 // 弹窗通过 Teleport 展示；由设置页隔离背景，避免确认期间切栏或返回。
 defineExpose({ confirmingUpdate, confirmingCache });
@@ -135,6 +152,14 @@ async function updateAutoStart(event: Event) {
         <button v-if="desktop" type="button" class="settings-button settings-control" :disabled="updateBusy || !updateState?.supported || updateState.phase === 'checking'" @click="checkUpdates()">检查更新</button>
       </div>
       <InlineFeedback :message="confirmationVersion ? '' : updateError || (updateState?.error ? updateState.message : '')" />
+      <template v-if="desktop">
+        <div class="settings-toggle" :class="{ 'is-disabled': !updateState?.supported || autoUpdateBusy }">
+          <span><strong>自动更新</strong><small>每次打开应用时检查更新，发现新版会自动下载并安装。</small></span>
+          <input type="checkbox" :checked="updateState?.autoUpdate" :disabled="!updateState?.supported || autoUpdateBusy"
+            aria-label="自动更新" @change="updateAutoUpdate" />
+        </div>
+        <InlineFeedback :message="autoUpdateError" />
+      </template>
       <DialogTransition>
       <UpdateRestartDialog v-if="confirmationVersion" :version="confirmationVersion" :busy="updateBusy" :error="updateError"
         @cancel="cancelUpdate" @confirm="restartUpdate" />

@@ -22,7 +22,7 @@ function deferred<T>() {
 
 function setup(active = true) {
   const autoStart = deferred<{ supported: boolean; enabled: boolean }>();
-  const updateState: StartupUpdateState = { phase: 'ready', version: '0.0.10', supported: true, message: '' };
+  const updateState: StartupUpdateState = { phase: 'ready', version: '0.0.10', supported: true, autoUpdate: true, message: '' };
   const bridge = { getAutoStart: vi.fn(() => autoStart.promise),
     getTraySettings: vi.fn(async () => ({ supported: true, enabled: false, error: '' })),
     setCloseToTray: vi.fn(async (enabled: boolean) => ({ supported: true, enabled, error: '' })),
@@ -137,7 +137,7 @@ it('其他设置栏目不查更新，进入客户端栏目只查一次并更新�
     await nextTick(); await nextTick();
     expect(bridge.checkUpdates).toHaveBeenCalledOnce();
     expect(settings.updateDescription.value).not.toContain('正在检查');
-    pending.resolve({ phase: 'ready', version: '0.0.10', supported: true, message: '当前已是最新版本' });
+    pending.resolve({ phase: 'ready', version: '0.0.10', supported: true, autoUpdate: true, message: '当前已是最新版本' });
     await nextTick();
     expect(settings.updateDescription.value).toBe('当前已是最新版本');
     expect(settings.confirmingUpdate.value).toBe(false);

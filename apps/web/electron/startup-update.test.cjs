@@ -49,6 +49,31 @@ function fixture(options = {}) {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
+test('自动更新默认开启，关闭后下次启动不访问更新源，手动检查仍然可用', async t => {
+  const parent = resolve(__dirname, '../../../release/test-cache/updater');
+  await mkdir(parent, { recursive: true });
+  const directory = await mkdtemp(join(parent, 'settings-'));
+  t.after(async () => {
+    assert.equal(dirname(directory), parent);
+    await rm(directory, { recursive: true, force: true });
+  });
+  const settingsPath = join(directory, 'update-settings.json');
+  const first = fixture({ settingsPath });
+  assert.equal(first.startup.getState().autoUpdate, true);
+  await first.startup.setAutoUpdate(false);
+
+  const reopened = fixture({ settingsPath });
+  const state = await reopened.startup.start();
+  assert.equal(state.autoUpdate, false);
+  assert.equal(state.phase, 'ready');
+  assert.equal(reopened.counts().checkCount, 0);
+  reopened.available();
+  assert.equal((await reopened.startup.checkOnly()).nextVersion, '0.0.4');
+  assert.equal(reopened.counts().downloadCount, 0);
+  await reopened.startup.setAutoUpdate(true);
+  assert.equal(fixture({ settingsPath }).startup.getState().autoUpdate, true);
+});
+
 async function installedUpdateFixture(t) {
   const parent = resolve(__dirname, '../../../release/test-cache/updater');
   await mkdir(parent, { recursive: true });
@@ -521,7 +546,7 @@ test('真实主进程安装前加密保留邀请并允许直接退出，不传�
   const order = [];
   const context = {
     app: { isPackaged: true, getVersion: () => '0.0.3', getPath: () => 'test-user-directory' },
-    process: { platform: 'win32' }, createStartupUpdate, writeMediaDiagnostic: async () => {},
+    process: { platform: 'win32' }, createStartupUpdate, resolve, writeMediaDiagnostic: async () => {},
     require: (name) => { assert.equal(name, 'electron-updater'); return { autoUpdater: f.updater }; },
     mainWindow: undefined, closing: false, startupReady: false, canClose: false, allowQuitAfterMediaHelper: false,
     pendingAccessLink: { server: 'https://example.test', token: 'test-invitation' }, accessLinkFile: 'pending-access.bin',
@@ -558,7 +583,8 @@ test('真实手动更新先通知页面并等待媒体收尾，保留窗口直�
   const order = [];
   let options;
   const context = {
-    app: { isPackaged: true, getVersion: () => '0.3.7', quit: () => { order.push('quit'); } }, process: { platform: 'win32' },
+    app: { isPackaged: true, getVersion: () => '0.3.7', getPath: () => 'test-user-directory', quit: () => { order.push('quit'); } },
+    process: { platform: 'win32' }, resolve,
     createStartupUpdate: value => { options = value; return {}; },
     runtimeLayout: { updaterCachePath: 'test-updater' }, pendingAccessLink: null,
     closing: false, startupReady: true, updatePreparing: false, resolveUpdateRelease: undefined,

@@ -151,6 +151,7 @@ interface StartupUpdateState {
   phase: 'idle' | 'checking' | 'downloading' | 'preparing' | 'installing' | 'ready';
   version: string;
   supported: boolean;
+  autoUpdate: boolean;
   message: string;
   nextVersion?: string;
   percent?: number;
@@ -186,6 +187,7 @@ interface Window {
     copyText(text: string): Promise<void>;
     runStartupUpdate(): Promise<StartupUpdateState>;
     getUpdateState(): Promise<StartupUpdateState>;
+    setAutoUpdate(enabled: boolean): Promise<StartupUpdateState>;
     checkUpdates(): Promise<StartupUpdateState>;
     restartForUpdate(): Promise<void>;
     skipStartupUpdate(): Promise<void>;

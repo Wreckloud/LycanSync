@@ -137,6 +137,7 @@ contextBridge.exposeInMainWorld('lycanDesktop', {
   copyText: (text) => ipcRenderer.invoke('clipboard:write-text', text),
   runStartupUpdate: () => ipcRenderer.invoke('update:startup'),
   getUpdateState: () => ipcRenderer.invoke('update:state:get'),
+  setAutoUpdate: (enabled) => ipcRenderer.invoke('update:auto:set', enabled),
   checkUpdates: () => ipcRenderer.invoke('update:check'),
   restartForUpdate: () => ipcRenderer.invoke('update:restart'),
   skipStartupUpdate: () => ipcRenderer.invoke('update:skip'),

@@ -34,7 +34,7 @@ export function useClientUpdate(bridge: UpdateBridge | undefined, active: () => 
       }
     }
     // 每次进入只查询一次，不后台轮询，也不因自动查询弹出重启确认。
-    if (!disposed && opening === attempt) void check(false);
+    if (!disposed && opening === attempt && state.value?.autoUpdate) void check(false);
   }, { immediate: true });
 
   async function check(confirm = true) {

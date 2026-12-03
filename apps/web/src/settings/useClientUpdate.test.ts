@@ -9,7 +9,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-const current: StartupUpdateState = { phase: 'ready', version: '0.0.9', supported: true, message: '当前已是最新版本' };
+const current: StartupUpdateState = { phase: 'ready', version: '0.0.9', supported: true, autoUpdate: true, message: '当前已是最新版本' };
 const available: StartupUpdateState = { ...current, nextVersion: '0.0.10', message: '发现新版' };
 
 async function setup(initial = current) {
