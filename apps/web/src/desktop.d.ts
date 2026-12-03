@@ -267,7 +267,7 @@ interface Window {
     onNativeVideoError(callback: (failure: { sessionId: string; code: string }) => void): () => void;
     onNativeVideoSuspended(callback: (status: { sessionId: string; suspended: boolean }) => void): () => void;
     recordScreenShareStartupTiming(sessionId: string,
-      stage: 'screenVideoFirstFrame' | 'screenVideoStartupFailed' | 'screenAudioStartup' | 'screenVideoPublished', durationMs: number,
+      stage: 'screenVideoFirstFrame' | 'screenVideoStartupFailed' | 'screenVideoRuntimeFailed' | 'screenAudioStartup' | 'screenVideoPublished', durationMs: number | undefined,
       audioTiming?: { outcome: 'published' | 'failed'; phase: 'capture' | 'graph' | 'publish';
         pluginLoadMs?: number; captureReadyMs?: number; graphReadyMs?: number; publishMs?: number } | { code: string }): void;
     listApplicationAudioSources(): Promise<import('./rtc/applicationAudio').ApplicationAudioSource[]>;

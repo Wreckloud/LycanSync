@@ -375,6 +375,11 @@ test('启动计时只接受当前可信采集会话和固定阶段，每阶段�
   assert.equal(entries.length, beforeFailure + 1);
   assert.deepEqual(JSON.parse(JSON.stringify(entries.at(-1))), { stage: 'screenVideoStartupFailed',
     durationMs: 100, code: 'nativeVideoFirstFrameTimeout' });
+  handler({ trusted: true }, 'next', 'screenVideoRuntimeFailed', undefined, { code: 'private-body' });
+  handler({ trusted: true }, 'next', 'screenVideoRuntimeFailed', undefined, { code: 'nativeVideoTrackWriteFailed', message: 'private-body' });
+  handler({ trusted: true }, 'next', 'screenVideoRuntimeFailed', undefined, { code: 'nativeVideoTrackWriteFailed' });
+  assert.equal(entries.length, beforeFailure + 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(entries.at(-1))), { stage: 'screenVideoRuntimeFailed', code: 'nativeVideoTrackWriteFailed' });
 });
 
 test('preload 的启动计时只转发固定 IPC，不向页面开放任意日志通道', () => {

@@ -1336,12 +1336,19 @@ ipcMain.on('media:screen-share-startup', (event, sessionId, stage, durationMs, a
   const video = nativeVideo.current;
   if (!trustedSender(event) || closing || !video || video.starting || video.stopping
       || video.sessionId !== sessionId
-      || !['screenVideoFirstFrame', 'screenVideoStartupFailed', 'screenAudioStartup', 'screenVideoPublished'].includes(stage)
-      || !Number.isFinite(durationMs) || durationMs < 0 || durationMs > 300_000) return;
+      || !['screenVideoFirstFrame', 'screenVideoStartupFailed', 'screenVideoRuntimeFailed', 'screenAudioStartup', 'screenVideoPublished'].includes(stage)) return;
+  const runtimeFailure = stage === 'screenVideoRuntimeFailed';
+  if (runtimeFailure ? durationMs !== undefined : !Number.isFinite(durationMs) || durationMs < 0 || durationMs > 300_000) return;
   let audioDetails;
   if (stage === 'screenVideoStartupFailed') {
     if (!['nativeVideoFirstFrameTimeout', 'nativeVideoFrameAdjustmentFailed', 'nativeVideoTrackWriteFailed',
       'nativeVideoSessionStopped', 'nativeVideoFailed'].includes(audioTiming?.code)) return;
+    audioDetails = { code: audioTiming.code };
+  }
+  if (runtimeFailure) {
+    // OBS 和纹理桥自己的错误已由主进程记录，这里补录渲染端产生的故障。
+    if (!['nativeVideoFirstFrameTimeout', 'nativeVideoFrameAdjustmentFailed', 'nativeVideoTrackWriteFailed',
+      'nativeVideoPauseFrameFailed', 'nativeVideoConfigurationRollbackFailed', 'nativeGameFollowFailed'].includes(audioTiming?.code)) return;
     audioDetails = { code: audioTiming.code };
   }
   if (stage === 'screenAudioStartup') {
@@ -1359,7 +1366,7 @@ ipcMain.on('media:screen-share-startup', (event, sessionId, stage, durationMs, a
   video.startupTimings ??= new Set();
   if (video.startupTimings.has(stage)) return;
   video.startupTimings.add(stage);
-  void writeMediaDiagnostic({ stage, durationMs: Math.round(durationMs), ...audioDetails });
+  void writeMediaDiagnostic({ stage, durationMs: runtimeFailure ? undefined : Math.round(durationMs), ...audioDetails });
 });
 ipcMain.handle('media:native-video:stop', (event, sessionId) => {
   if (!trustedSender(event) || closing || typeof sessionId !== 'string' || !sessionId || sessionId.length > 128) {

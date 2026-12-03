@@ -935,7 +935,8 @@ describe('NativeScreenVideoSession', () => {
       expect(onError).not.toHaveBeenCalled();
     } else {
       expect(onError).toHaveBeenCalledWith('nativeVideoFirstFrameTimeout');
-      expect(desktop.recordScreenShareStartupTiming).not.toHaveBeenCalled();
+      expect(desktop.recordScreenShareStartupTiming).toHaveBeenCalledExactlyOnceWith('early-session',
+        'screenVideoRuntimeFailed', undefined, { code: 'nativeVideoFirstFrameTimeout' });
     }
     await session.stop();
   });

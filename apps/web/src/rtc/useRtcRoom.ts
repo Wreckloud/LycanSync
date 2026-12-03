@@ -101,7 +101,7 @@ function captureErrorMessage(error: unknown, source: MediaSource): string {
     if (source === Track.Source.ScreenShare) {
       const code = error.message.match(/(?:^|: )([a-z][A-Za-z0-9]{0,63})$/)?.[1];
       if (code === 'nativeVideoStopNotConfirmed' || code === 'obsCaptureStopUnconfirmed') return SCREEN_SHARE_STOP_NOTICE;
-      if (code === 'nativeVideoFirstFrameTimeout') return '未能及时收到共享画面，本次共享已停止。';
+      if (code === 'nativeVideoFirstFrameTimeout') return '未能取得共享画面，已停止共享。请重新选择窗口或屏幕。';
       if (code === 'dxgiMonitorUnavailable') return '所选显示器暂不支持无边框共享，请确认显示器连接后重试。';
       if (code === 'dxgiAdapterMismatch') return '无法共享所选屏幕，本次共享已停止。请重新选择屏幕后重试。';
       if (code === 'captureBorderUnsupported') return '当前窗口共享设置不可用，请重新选择窗口后重试。';
@@ -120,7 +120,10 @@ function captureErrorMessage(error: unknown, source: MediaSource): string {
       if (code === 'obsCaptureGameDetectionFailed') return '无法确认所选程序的共享方式，请重新选择窗口后重试。';
       if (code === 'obsGameBindingUnavailable') return '游戏采集组件版本不匹配，请更新客户端后重试。';
       if (code === 'obsGameTargetMismatch') return '未能匹配所选游戏窗口，共享已停止。请重新选择。';
-      if (code) return `屏幕共享操作失败（${code}）。`;
+      if (code) {
+        console.warn('屏幕共享操作失败', code);
+        return '无法共享画面，请重新选择窗口或屏幕后重试。';
+      }
     }
   }
   return `${label}失败，请检查设备权限和语音连接。`;
@@ -1290,7 +1293,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
             if (code !== 'captureTargetClosed') notice.value = code === 'nativeGameFollowFailed'
               ? '游戏窗口切换未能完成，共享已停止，请重新选择游戏窗口。'
               : code === 'nativeVideoFirstFrameTimeout' ? captureErrorMessage(new Error(code), Track.Source.ScreenShare)
-              : `屏幕共享已停止（${code}）。`;
+              : '屏幕共享已停止，请重新开始共享。';
             retireRoomTrack(currentRoom, failedShareResource.videoTrack);
             void currentRoom.localParticipant.unpublishTrack(failedShareResource.videoTrack, true).catch(() => {});
             const screenAudioTrack = screenAudioPublication(currentRoom.localParticipant)?.track ?? nativeScreenAudioSession?.track;

@@ -117,6 +117,7 @@ async function readDiagnosticEvents(path, startedAt, endedAt) {
         if (entry.stage === 'rendererExited' && ['clean-exit', 'abnormal-exit', 'killed', 'crashed', 'oom',
           'launch-failed', 'integrity-failure', 'memory-eviction'].includes(entry.outcome)) details.outcome = entry.outcome;
         if (['nativeVideoFirstFrameTimeout', 'nativeVideoFrameAdjustmentFailed', 'nativeVideoTrackWriteFailed',
+          'nativeVideoPauseFrameFailed', 'nativeVideoConfigurationRollbackFailed',
           'nativeVideoSessionStopped', 'nativeVideoFailed', 'nativeGameFollowFailed', 'nativeGameFollowUnavailable',
           'nativeGameFollowTargetInvalid', 'nativeGameFollowTargetAmbiguous', 'nativeGameFollowBusy',
           'obsCaptureStopUnconfirmed', 'obsCaptureHostUnavailable',

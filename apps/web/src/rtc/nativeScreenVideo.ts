@@ -5,8 +5,8 @@ import { DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY, SCREEN_SHARE_LOWER_LAYER_FPS, scre
 import { applyScreenShareEncoding, hasScreenShareSimulcast, readScreenShareEncoding, screenShareEncodingLimits } from './screenShareEncoding';
 
 export interface NativeVideoDesktopBridge {
-  recordScreenShareStartupTiming(sessionId: string, stage: 'screenVideoFirstFrame' | 'screenVideoStartupFailed',
-    durationMs: number, failure?: { code: string }): void;
+  recordScreenShareStartupTiming(sessionId: string, stage: 'screenVideoFirstFrame' | 'screenVideoStartupFailed' | 'screenVideoRuntimeFailed',
+    durationMs: number | undefined, failure?: { code: string }): void;
   startNativeVideo(sourceId: string, maxFps: number, settings: ScreenSharePreferences, resolution: { width: number; height: number }, discoveryId?: string): Promise<{ sessionId: string; changed: boolean; gameFollowId?: string }>;
   findNativeGameSource?(id: string): Promise<{ sourceId: string | null }>;
   switchNativeGameVideo?(id: string, sourceId: string, maxFps: number, settings: ScreenSharePreferences,
@@ -755,6 +755,9 @@ export class NativeScreenVideoSession {
   private fail(code: string): void {
     if (this.stopped) return;
     const safeCode = /^[a-z][A-Za-z0-9]{0,63}$/.test(code) ? code : 'nativeVideoFailed';
+    if (this.sessionId && !this.startupResolve) {
+      this.desktop.recordScreenShareStartupTiming(this.sessionId, 'screenVideoRuntimeFailed', undefined, { code: safeCode });
+    }
     this.startupReject?.(new Error(safeCode));
     this.startupReject = undefined;
     this.onError?.(safeCode);

@@ -3254,7 +3254,7 @@ describe('room media lifecycle', () => {
       rtcMocks.published.mockClear();
       await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
       rtcMocks.nativeError('nativeVideoTrackWriteFailed');
-      expect(rtc.notice.value).toContain('nativeVideoTrackWriteFailed');
+      expect(rtc.notice.value).toBe('屏幕共享已停止，请重新开始共享。');
       expect(rtcMocks.unpublishing).toHaveBeenCalledOnce();
       await vi.waitFor(() => expect(rtcMocks.nativeStops).toHaveBeenCalledWith('failed-session'));
     } finally {
@@ -3453,7 +3453,7 @@ describe('room media lifecycle', () => {
       expect(rtcMocks.published).not.toHaveBeenCalled();
       expect(screenTracks).not.toHaveBeenCalled();
       expect(rtcMocks.nativeStarts).not.toHaveBeenCalled();
-      expect(rtc.notice.value).toBe('屏幕共享操作失败（nativeVideoBridgeUnavailable）。');
+      expect(rtc.notice.value).toBe('无法共享画面，请重新选择窗口或屏幕后重试。');
     } finally {
       scope.stop();
     }
