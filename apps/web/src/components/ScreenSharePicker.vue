@@ -131,9 +131,10 @@ defineExpose({ sourcesElement });
         <div ref="sourcesElement" id="capture-source-options" class="capture-sources" role="tabpanel"
           :aria-labelledby="`capture-source-tab-${sourceType}`" @scroll.passive="emit('refreshThumbnails')">
           <button v-for="source in sources" :key="source.id" type="button" :aria-label="source.name"
+            :aria-description="source.minimized ? '窗口已最小化' : undefined"
             :data-source-id="source.id" :aria-pressed="selectedId === source.id" @click="emit('choose', source.id)">
             <span class="capture-source-preview"><img v-if="source.thumbnail" :src="source.thumbnail" alt="" @load="emit('previewLoaded', source.id)" />
-              <span v-else class="capture-source-placeholder"><span v-if="source.minimized">窗口已最小化</span><Monitor v-else :size="32" /></span>
+              <span v-else class="capture-source-placeholder" aria-hidden="true"><Monitor :size="32" /></span>
               <span v-if="selectedId === source.id" class="capture-source-selected" aria-hidden="true">✓</span></span>
             <span class="capture-source-name">{{ source.name }}</span>
           </button>

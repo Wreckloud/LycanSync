@@ -117,11 +117,14 @@ test('已选窗口最小化时显示占位，恢复后重新显示缩略图', as
   }, value);
   await minimize(true);
   await expect(candidate).toHaveAttribute('aria-pressed', 'true');
-  await expect(candidate.getByText('窗口已最小化')).toBeVisible();
+  await expect(candidate.locator('.capture-source-placeholder svg')).toBeVisible();
+  await expect(candidate).toHaveAccessibleDescription('窗口已最小化');
+  await expect(candidate.getByText('窗口已最小化')).toHaveCount(0);
   await expect(candidate.locator('img')).toHaveCount(0);
   await page.getByRole('dialog').screenshot({ path: testInfo.outputPath('minimized-window.png') });
   await minimize(false);
   await expect(candidate.locator('img')).toBeVisible();
+  await expect(candidate).not.toHaveAttribute('aria-description');
   await expect(candidate).toHaveAttribute('aria-pressed', 'true');
 });
 
