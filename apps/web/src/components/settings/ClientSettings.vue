@@ -111,10 +111,10 @@ async function updateAutoStart(event: Event) {
     const settings = await desktopBridge.setAutoStart(enabled);
     if (!settings?.supported) throw new Error('当前版本不支持开机自启');
     autoStartEnabled.value = settings.enabled;
-  } catch (exception) {
+  } catch {
     autoStartEnabled.value = previous;
     input.checked = previous;
-    autoStartError.value = exception instanceof Error ? exception.message : '无法修改开机自启设置';
+    autoStartError.value = '无法确认开机自启设置，请检查 Windows 的「启动应用」。';
   } finally {
     autoStartBusy.value = false;
   }

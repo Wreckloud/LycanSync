@@ -184,10 +184,10 @@ it('开机自启修改不并发，失败恢复原值；重试使用系统实际�
     await settings.updateAutoStart(checked);
     expect(bridge.setAutoStart).toHaveBeenCalledOnce();
     expect(settings.autoStartBusy.value).toBe(true);
-    pending.reject(new Error('系统拒绝修改'));
+    pending.reject(new Error('Error invoking remote method \'settings:auto-start:set\': Error: 系统拒绝修改'));
     await saving;
     expect(settings.autoStartEnabled.value).toBe(false);
-    expect(settings.autoStartError.value).toBe('系统拒绝修改');
+    expect(settings.autoStartError.value).toBe('无法确认开机自启设置，请检查 Windows 的「启动应用」。');
     expect(input.checked).toBe(false);
     expect(settings.autoStartBusy.value).toBe(false);
     bridge.setAutoStart.mockResolvedValueOnce({ supported: true, enabled: false });

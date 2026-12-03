@@ -576,10 +576,15 @@ function trustedSender(event) {
     && event.senderFrame === mainWindow.webContents.mainFrame && trustedUrl(event.senderFrame.url);
 }
 
+function autoStartLaunchOptions() {
+  // Electron 按 Windows 命令行解析查询路径，安装目录有空格时必须保留引号。
+  return { path: `"${process.execPath}"`, args: [] };
+}
+
 function autoStartSettings() {
   const supported = process.platform === 'win32' && app.isPackaged;
   if (!supported) return { supported, enabled: false };
-  const settings = app.getLoginItemSettings({ path: process.execPath, args: [] });
+  const settings = app.getLoginItemSettings(autoStartLaunchOptions());
   return {
     supported,
     enabled: settings.openAtLogin && settings.executableWillLaunchAtLogin,
@@ -1179,7 +1184,7 @@ ipcMain.handle('settings:auto-start:set', (event, enabled) => {
   const settings = autoStartSettings();
   if (!settings.supported) return settings;
   // 使用 Windows 登录项启动现有程序，不创建额外服务或常驻辅助进程。
-  app.setLoginItemSettings({ openAtLogin: enabled, enabled, path: process.execPath, args: [] });
+  app.setLoginItemSettings({ ...autoStartLaunchOptions(), openAtLogin: enabled, enabled });
   const updated = autoStartSettings();
   if (updated.enabled !== enabled) throw new Error('无法确认开机自启设置已生效，请检查 Windows 启动应用设置。');
   return updated;

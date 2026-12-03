@@ -227,11 +227,12 @@ test('托盘 IPC 只允许主窗口且校验布尔值；preload 不暴露任意�
 test('自启读取系统实际启用状态，保存后核对；开发版和非法来源不写系统', () => {
   const source = readFileSync(resolve(__dirname, 'main.cjs'), 'utf8');
   const handlers = new Map();
+  const execPath = 'D:\\Program Files\\LycanSync\\LycanSync.exe';
   let login = { openAtLogin: true, executableWillLaunchAtLogin: false };
   const writes = [];
   const app = { isPackaged: true,
     getLoginItemSettings: options => {
-      assert.equal(options.path, 'D:/LycanSync/LycanSync.exe');
+      assert.equal(options.path, `"${execPath}"`);
       assert.equal(options.args.length, 0);
       return login;
     },
@@ -239,9 +240,9 @@ test('自启读取系统实际启用状态，保存后核对；开发版和非�
       writes.push(JSON.parse(JSON.stringify(options)));
       login = { openAtLogin: options.openAtLogin, executableWillLaunchAtLogin: options.enabled };
     } };
-  const scope = { app, process: { platform: 'win32', execPath: 'D:/LycanSync/LycanSync.exe' },
+  const scope = { app, process: { platform: 'win32', execPath },
     trustedSender: event => event.trusted, ipcMain: { handle: (name, callback) => handlers.set(name, callback) } };
-  runInNewContext(source.slice(source.indexOf('function autoStartSettings()'), source.indexOf('function externalHttpUrl(')), scope);
+  runInNewContext(source.slice(source.indexOf('function autoStartLaunchOptions()'), source.indexOf('function externalHttpUrl(')), scope);
   runInNewContext(source.slice(source.indexOf("ipcMain.handle('settings:auto-start:get'"),
     source.indexOf("ipcMain.handle('settings:tray:get'")), scope);
   const read = handlers.get('settings:auto-start:get');
@@ -252,7 +253,7 @@ test('自启读取系统实际启用状态，保存后核对；开发版和非�
   assert.throws(() => save(event, 'true'), /参数无效/);
   assert.throws(() => save({ trusted: false }, true), /参数无效/);
   assert.equal(save(event, true).enabled, true);
-  assert.deepEqual(writes[0], { openAtLogin: true, enabled: true, path: 'D:/LycanSync/LycanSync.exe', args: [] });
+  assert.deepEqual(writes[0], { openAtLogin: true, enabled: true, path: `"${execPath}"`, args: [] });
   assert.equal(save(event, false).enabled, false);
   app.setLoginItemSettings = () => {};
   assert.throws(() => save(event, true), /无法确认/);
