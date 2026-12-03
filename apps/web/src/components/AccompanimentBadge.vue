@@ -46,7 +46,7 @@ function turnRecord(event: Event) {
 .badge-fade-enter-active, .badge-fade-leave-active { transition: opacity var(--motion-surface-duration) var(--motion-ease); }
 .badge-fade-enter-from, .badge-fade-leave-to { opacity: 0; }
 .own-badge { cursor: pointer; opacity: 0; pointer-events: none; transition: opacity var(--motion-surface-duration) var(--motion-ease); }
-.participant-card:hover .own-badge, .participant-card:focus-within .own-badge, .own-badge.is-sharing, .own-badge.is-open { opacity: 1; pointer-events: auto; }
+.participant-card:hover .own-badge, .participant-card:has(:focus-visible) .own-badge, .own-badge.is-sharing, .own-badge.is-open { opacity: 1; pointer-events: auto; }
 .source-icon { width: 16px; height: 16px; object-fit: contain; flex: none; }
 @media (hover: none), (pointer: coarse) { .own-badge { opacity: 1; pointer-events: auto; } }
 @media (prefers-reduced-motion: reduce) { .own-badge { transition: none; } }
