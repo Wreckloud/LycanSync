@@ -21,7 +21,7 @@ onMounted(() => { if (props.modal) panel.value?.focus(); });
       :role="modal ? 'dialog' : undefined" :aria-modal="modal || undefined" :tabindex="modal ? -1 : undefined" @keydown="keydown">
       <header class="startup-update-heading">
         <h1 id="startup-update-title">{{ modal ? '更新 LycanSync' : '准备进入 LycanSync' }}</h1>
-        <button v-if="canSkip" type="button" class="dialog-close" aria-label="取消更新" title="取消更新" @click="$emit('skip')"><X :size="16" aria-hidden="true" /></button>
+        <button v-if="canSkip" type="button" class="dialog-close" @click="$emit('skip')"><X :size="16" aria-hidden="true" /><span>暂不更新</span></button>
       </header>
       <p role="status">{{ state?.message || '正在准备…' }}</p>
       <template v-if="state?.phase === 'downloading'">
