@@ -79,7 +79,7 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
   gap: 12px;
-  padding-left: 8px;
+  padding-left: 15px;
   border-bottom: 1px solid var(--border);
   background: #0d1116;
   user-select: none;
@@ -88,17 +88,9 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
 .brand {
   display: flex;
   align-items: center;
-  gap: 5px;
   font-size: 16px;
   font-weight: 650;
   letter-spacing: .02em;
-}
-
-.titlebar .brand::before {
-  content: '';
-  width: 24px;
-  height: 24px;
-  background: url('../electron/app.ico') center / contain no-repeat;
 }
 
 .window-actions {
