@@ -7,12 +7,17 @@ test.beforeEach(async ({ page }) => {
     const vuePath = original.match(/from ["']([^"']*\/vue\.js[^"']*)["']/)?.[1];
     if (!vuePath) throw new Error('未找到 Vite Vue 模块');
     await route.fulfill({ contentType: 'text/javascript', body: `
-import { createApp, h, reactive } from ${JSON.stringify(vuePath)};
+import { createApp, h, reactive, shallowRef } from ${JSON.stringify(vuePath)};
 import CallControls from '/src/components/CallControls.vue';
+import AccompanimentPicker from '/src/components/AccompanimentPicker.vue';
 import '/src/styles.css';
+window.lycanDesktop = { listApplicationAudioSources: async () => [
+  { id:'music', application:'qqmusic', name:'QQ 音乐' }, { id:'other', application:'other', name:'测试播放器' },
+] };
 createApp({ setup() {
   const state = reactive({ voiceMode:'voice', pushToTalkBinding:'F2', processingEnabled:true, sharing:true, shareAudio:true, audioMode:'process', recordingActive:true, voiceVolumeBalance:true, gameName:'饥荒联机版', inputGain:1.4, outputVolume:0.8 });
   window.quickControlsTest = state;
+  const source = shallowRef(null);
   return () => h('div', { class:'callbar', style:'position:fixed;bottom:20px;right:20px' }, [h(CallControls, {
     connected:true, desktop:true, microphoneEnabled:true, microphoneIntent:true, microphoneBusy:false,
     microphoneLevel:0.3, inputLevelPercent:30, listening:true, inputGain:1, outputVolume:1,
@@ -25,7 +30,8 @@ createApp({ setup() {
     onShareAudio:enabled => {state.shareAudio=enabled;},
     onChangeSource:() => {state.choosingSource=true;},
     onShare:() => {state.sharing=!state.sharing;state.recordingActive=false;}
-  })]);
+  }, { accompaniment: ({ close }) => h(AccompanimentPicker, { source:source.value,
+    start: async selected => { source.value = selected; return true; }, stop: async () => { source.value = null; }, onClose:close }) })]);
 }}).mount('#root');` });
   });
   await page.goto('/');
@@ -101,12 +107,14 @@ test('共享菜单复用开始与关闭的位置，闲置时也能预设音频',
   const opener = page.getByRole('button', { name: '共享选项', exact: true });
   await opener.click();
   const menu = page.getByRole('region', { name: '共享选项', exact: true });
-  await expect(menu.getByRole('button')).toHaveText(['关闭共享', '更改共享画面…', '停止录制 · 03:24', '共享画质标准', '共享与录制']);
-  await expect(menu.getByRole('checkbox', { name: '共享音频' })).toBeVisible();
+  await expect(menu.getByRole('button')).toHaveText(['关闭共享', '更改共享画面…', '停止录制 · 03:24', '共享画质标准', '播放伴奏', '共享与录制']);
+  await expect(menu.getByRole('checkbox', { name: '共享音频' })).toBeHidden();
   await menu.getByRole('button', { name: '共享画质' }).click();
   const quality = page.getByRole('region', { name: '共享画质', exact: true });
   await expect(quality.getByRole('group', { name: '画质预设' }).getByRole('radio')).toHaveCount(4);
-  await expect(quality.getByRole('checkbox', { name: '共享音频' })).toHaveCount(0);
+  await expect(quality.getByRole('checkbox', { name: '共享音频' })).toBeVisible();
+  await expect(menu.getByRole('button', { name: '更改共享画面…' })).toBeVisible();
+  await menu.screenshot({ path: testInfo.outputPath('share-quality-narrow.png'), animations: 'disabled' });
   await page.keyboard.press('Escape');
   await expect(quality).toBeHidden();
   await expect(menu.getByRole('button', { name: '共享画质' })).toBeFocused();
@@ -119,14 +127,14 @@ test('共享菜单复用开始与关闭的位置，闲置时也能预设音频',
   await opener.click();
   await menu.getByRole('button', { name: '关闭共享', exact: true }).click();
   await opener.click();
-  await expect(menu.getByRole('button')).toHaveText(['开始共享', '快速共享 饥荒联机版', '开始共享并录制', '共享画质标准', '共享与录制']);
-  const audio = menu.getByRole('checkbox', { name: '共享音频' });
+  await expect(menu.getByRole('button')).toHaveText(['开始共享', '快速共享 饥荒联机版', '开始共享并录制', '共享画质标准', '播放伴奏', '共享与录制']);
+  await menu.getByRole('button', { name: '共享画质' }).click();
+  const audio = quality.getByRole('checkbox', { name: '共享音频' });
   await expect(audio).toBeChecked();
   await audio.click();
   await expect(audio).not.toBeChecked();
   expect(await menu.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
   await menu.screenshot({ path: testInfo.outputPath('share-menu-idle.png') });
-  await menu.getByRole('button', { name: '共享画质' }).click();
   await expect(quality.getByRole('radio').first()).toBeEnabled();
   await page.keyboard.press('Escape');
   await menu.getByRole('button', { name: '开始共享', exact: true }).click();
@@ -141,6 +149,7 @@ test('整机声音只在本次共享开启，菜单不堆叠说明', async ({ pa
   await page.setViewportSize({ width: 420, height: 720 });
   await page.getByRole('button', { name: '共享选项', exact: true }).click();
   const menu = page.getByRole('region', { name: '共享选项', exact: true });
+  await menu.getByRole('button', { name: '共享画质' }).click();
   const audio = menu.getByRole('checkbox', { name: '共享音频' });
   await expect(audio).not.toBeChecked();
   await expect(audio).toBeDisabled();
@@ -149,12 +158,65 @@ test('整机声音只在本次共享开启，菜单不堆叠说明', async ({ pa
   await menu.screenshot({ path: testInfo.outputPath('system-mix-idle.png') });
   await menu.getByRole('button', { name: '开始共享', exact: true }).click();
   await page.getByRole('button', { name: '共享选项', exact: true }).click();
+  await menu.getByRole('button', { name: '共享画质' }).click();
   await expect(audio).toBeEnabled();
   await expect(menu.locator('.call-audio-warning')).toHaveCount(0);
   await audio.check();
   await expect(audio).toBeChecked();
   await menu.screenshot({ path: testInfo.outputPath('system-mix-sharing.png') });
 });
+
+for (const compact of [false, true]) {
+  test(`底栏通过${compact ? '紧凑' : '并排'}二级菜单播放伴奏，更多音源在同一面板展开`, async ({ page }, testInfo) => {
+    if (compact) await page.setViewportSize({ width: 540, height: 640 });
+    else await page.locator('.callbar').evaluate(element => { element.style.right = '320px'; });
+    await page.getByRole('button', { name: '共享选项', exact: true }).click();
+    const menu = page.getByRole('region', { name: '共享选项', exact: true });
+    const trigger = menu.getByRole('button', { name: '播放伴奏' });
+    await menu.getByRole('button', { name: '共享画质' }).click();
+    await expect(menu.getByRole('checkbox', { name: '共享音频' })).toBeVisible();
+    await menu.screenshot({ path: testInfo.outputPath('share-quality.png'), animations: 'disabled' });
+    await trigger.click();
+    const submenu = page.getByRole('region', { name: '播放伴奏', exact: true });
+    const common = submenu.getByRole('button', { name: 'QQ 音乐' });
+    const more = submenu.getByRole('button', { name: /^(更多音源|收起更多音源)$/ });
+    await expect(common).toBeEnabled();
+    if (compact) await expect(menu).toBeHidden();
+    else await expect(menu).toBeVisible();
+    await expect(menu.getByRole('checkbox', { name: '共享音频' })).toBeHidden();
+    const initial = await submenu.boundingBox();
+    await more.click();
+    const custom = submenu.getByRole('button', { name: '测试播放器' });
+    await expect(custom).toBeEnabled();
+    await expect(common).toBeVisible();
+    await expect.poll(async () => (await submenu.boundingBox())!.height).toBeGreaterThan(initial!.height);
+    expect((await submenu.boundingBox())!.width).toBe(initial!.width);
+    const path = testInfo.outputPath('share-accompaniment-more.png');
+    if (compact) await submenu.screenshot({ path, animations: 'disabled' });
+    else {
+      const primary = (await menu.boundingBox())!;
+      const secondary = (await submenu.boundingBox())!;
+      const top = Math.min(primary.y, secondary.y);
+      await page.screenshot({ path, animations: 'disabled', clip: {
+        x: primary.x - 12, y: top - 12,
+        width: secondary.x + secondary.width - primary.x + 24, height: primary.y + primary.height - top + 64,
+      } });
+    }
+    await page.keyboard.press('Escape');
+    await expect(more).toBeFocused();
+    await expect(custom).toBeHidden();
+    await more.click();
+    await custom.click();
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+    await submenu.getByRole('button', { name: '结束伴奏' }).click();
+    await trigger.click();
+    await expect(submenu.getByRole('button', { name: '结束伴奏' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    await expect(submenu).toBeHidden();
+  });
+}
 
 test('未绑定显示括号标记，收听音量平衡可直接切换', async ({ page }) => {
   await page.evaluate(() => {

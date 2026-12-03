@@ -29,12 +29,12 @@ function setup(width = 1280, right = 1000) {
   vi.stubGlobal('window', { innerWidth: width, matchMedia: () => ({ matches: width <= 600 }), removeEventListener: vi.fn() });
   const scope = effectScope();
   // 执行正式菜单回调，仅替换 DOM 边界；不连接房间、采集或启动客户端。
-  const controls = scope.run(() => runInNewContext(`${compiled}\n({ root, menu, submenuOpen, submenuPlacement,
+  const controls = scope.run(() => runInNewContext(`${compiled}\n({ root, menu, submenuOpen, submenuPlacement, qualityOpen,
     changeVoiceMode, missingTalkBinding, openShortcutSettings, toggleMenu, toggleSubmenu, chooseQuality, escape, dismiss, dismissAfterFocus, prepareShare, scheduleShareIntent, cancelShareIntent })`, {
     setTimeout, clearTimeout,
     ref, watch, nextTick, onScopeDispose, document, window, onMounted: () => {}, defineProps: () => props,
     withDefaults: (value: unknown) => value, defineEmits: () => emit, DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY,
-  })) as { root: Ref<unknown>; menu: Ref<string | null>; submenuOpen: Ref<boolean>; submenuPlacement: Ref<string>;
+  })) as { root: Ref<unknown>; menu: Ref<string | null>; submenuOpen: Ref<boolean>; submenuPlacement: Ref<string>; qualityOpen: Ref<boolean>;
     changeVoiceMode(mode: string): void;
     missingTalkBinding: Ref<boolean>; openShortcutSettings(): void;
     toggleMenu(kind: string, event: unknown): Promise<void>; toggleSubmenu(): Promise<void>; chooseQuality(id: string): void;
@@ -77,16 +77,16 @@ it.each([[1280, 1000, 'compact'], [1280, 350, 'right'], [700, 500, 'compact'], [
   '宽 %s、锚点 %s 时二级菜单使用 %s，Esc 逐层返回并恢复焦点', async (width, right, placement) => {
     const f = setup(Number(width), Number(right));
     try {
-      await f.controls.toggleMenu('share', { currentTarget: f.opener });
+      await f.controls.toggleMenu('output', { currentTarget: f.opener });
       expect(f.controls.submenuPlacement.value).toBe(placement);
       await f.controls.toggleSubmenu();
       expect(f.controls.submenuOpen.value).toBe(true);
-      expect(f.root.querySelector).toHaveBeenLastCalledWith('.call-quality-options input:checked');
+      expect(f.root.querySelector).toHaveBeenLastCalledWith('.call-member-volume input');
       const stopPropagation = vi.fn();
       f.controls.escape({ stopPropagation });
       await nextTick();
       expect(f.controls.submenuOpen.value).toBe(false);
-      expect(f.controls.menu.value).toBe('share');
+      expect(f.controls.menu.value).toBe('output');
       await vi.waitFor(() => expect(f.root.querySelector).toHaveBeenLastCalledWith('.call-submenu-trigger'));
       f.controls.escape({ stopPropagation });
       expect(f.controls.menu.value).toBeNull();
@@ -121,9 +121,10 @@ it('外部点击、切换菜单、选择来源及断线均清除二级菜单状�
       f.props.connected = true;
       await nextTick();
       await f.controls.toggleMenu('share', { currentTarget: f.opener });
-      await f.controls.toggleSubmenu();
+      f.controls.qualityOpen.value = true;
       await close();
       await nextTick();
+      expect(f.controls.qualityOpen.value).toBe(false);
       expect(f.controls.submenuOpen.value).toBe(false);
       expect(f.emit).not.toHaveBeenCalled();
     }
@@ -145,8 +146,7 @@ it('最后一名远端成员离开时返回收听菜单，再次加入不会自�
   } finally { f.scope.stop(); }
 });
 
-it('实际模板把共享动作和画质分成两块，自定义最后；窄窗只显示二级面板', async () => {
-  for (const placement of ['right', 'compact']) {
+it('画质和共享音频在共享菜单中展开，自定义画质在预设最后', async () => {
     const app = createSSRApp(CallControls, {
       connected: true, desktop: true, microphoneEnabled: false, microphoneIntent: false, microphoneBusy: false,
       microphoneLevel: 0, inputLevelPercent: 0, listening: true, inputGain: 1, outputVolume: 1,
@@ -154,19 +154,16 @@ it('实际模板把共享动作和画质分成两块，自定义最后；窄窗�
       quality: 'custom', customQuality: { resolution: 1440, fps: 120 }, shareAudio: false, audioMode: 'process',
     });
     app.mixin({ created() {
-      Object.assign(this.$.setupState, { menu: 'share', submenuOpen: true, submenuPlacement: placement });
+      Object.assign(this.$.setupState, { menu: 'share', qualityOpen: true });
     } });
     const html = await renderToString(app);
-    expect(html).toContain('call-menu-primary');
-    expect(html).toContain('call-submenu');
-    expect(html.includes('aria-label="返回共享选项"')).toBe(placement === 'compact');
+    expect(html).toContain('id="call-share-quality"');
+    expect(html).not.toContain('call-submenu');
+    expect(html).toMatch(/aria-label="共享画质"[\s\S]+共享音频/);
     expect(html.indexOf('value="highFrameRate"')).toBeLessThan(html.indexOf('value="standard"'));
     expect(html.indexOf('value="standard"')).toBeLessThan(html.indexOf('value="economy"'));
     expect(html.indexOf('value="economy"')).toBeLessThan(html.indexOf('value="custom"'));
     expect(html).not.toContain('180 FPS');
-    const actions = html.match(/<section[^>]*call-menu-primary[^>]*>/)?.[0];
-    expect(actions?.includes('display:none')).toBe(placement === 'compact');
-  }
 });
 
 it('未绑定时仅展开就近提示，点击提示才进入设置，关闭后清除提示', async () => {

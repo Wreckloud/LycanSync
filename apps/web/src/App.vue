@@ -10,6 +10,7 @@ import { ArrowLeft, AudioLines, Copy, CornerUpLeft, Headphones,
   MousePointer2, Settings, Square, UserRound, Volume2, X } from '@lucide/vue';
 import { RemoteAudioTrack, Track, type Participant } from 'livekit-client';
 import ParticipantAccompaniment from './components/ParticipantAccompaniment.vue';
+import AccompanimentPicker from './components/AccompanimentPicker.vue';
 import ParticipantCard from './components/ParticipantCard.vue';
 import CallControls from './components/CallControls.vue';
 import PersonalStatusCard from './components/PersonalStatusCard.vue';
@@ -1347,7 +1348,12 @@ function participantListening(participant: Participant) {
                       @share="quickShareWaiting ? cancelQuickShare() : captureRequest ? selectCaptureSource(null) : toggleScreenShare()"
                       @change-source="recording.withSourceChange(before => rtc.changeScreenShareSource(before))"
                       @quality="changeScreenShareQuality" @share-audio="changeScreenShareAudio"
-                      @input-gain="updateInputGain" @output-volume="updateOutputVolume" @settings="openSettings('audio', $event)" />
+                      @input-gain="updateInputGain" @output-volume="updateOutputVolume" @settings="openSettings('audio', $event)">
+                      <template v-if="desktop?.listApplicationAudioSources" #accompaniment="{ close }">
+                        <AccompanimentPicker :source="rtc.applicationAudioSource" :busy="rtc.applicationAudioBusy"
+                          :start="rtc.startApplicationAudio" :stop="rtc.stopApplicationAudio" @close="close" @notice="viewerNotice = $event" />
+                      </template>
+                    </CallControls>
                     <IconButton :label="joiningGroupId ? '取消连接' : '离开语音'" class="is-danger"
                       :disabled="callbarLeaving || (!joinedGroup && joiningGroupId === null)" @click="leaveVoice"><LogOut :size="17" /></IconButton>
                   </footer>

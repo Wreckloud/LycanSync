@@ -84,7 +84,7 @@ for (const width of [540, 1440]) {
     await page.getByText('模拟场景', { exact: true }).click();
     for (const name of ['QQ 音乐', 'Google Chrome', 'VLC']) await page.getByRole('checkbox', { name, exact: true }).uncheck();
     const start = page.getByRole('button', { name: '播放伴奏', exact: true });
-    const more = page.getByRole('button', { name: '更多音源', exact: true });
+    const more = page.getByRole('button', { name: /^(更多音源|收起更多音源)$/ });
     await page.getByRole('region', { name: '你的视角', exact: true }).hover();
     await start.click();
     await more.click();
@@ -143,7 +143,7 @@ createApp({ setup() {
   await page.getByRole('button', { name: '播放伴奏' }).click();
   const first = page.getByRole('button', { name: 'QQ 音乐' });
   await expect(first).toBeVisible();
-  await page.getByRole('button', { name: '更多音源' }).click();
+  await page.getByRole('button', { name: /^(更多音源|收起更多音源)$/ }).click();
   await expect(page.getByText('没有其他可选应用。', { exact: false })).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new CustomEvent('mock-audio-windows', { detail: [
     { id: 'next', application: 'other', name: '本地播放器' },
