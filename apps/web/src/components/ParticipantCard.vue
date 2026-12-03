@@ -339,6 +339,7 @@ onBeforeUnmount(() => {
 }
 .recording-indicator { position: absolute; top: 8px; right: 8px; z-index: 1; display: inline-flex; align-items: center; gap: 5px; padding: 3px 6px; border-radius: 4px; background: #0b0f14cc; color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; line-height: 16px; pointer-events: none; }
 .recording-indicator svg { color: var(--danger); flex-shrink: 0; }
+.participant-media:has(> .recording-indicator) > :deep(.own-badge.audio-badge) { top: 34px; }
 .private-control-placeholder { display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 12px; text-align: center; }
 .private-control-placeholder small { font-size: 12px; }
 </style>

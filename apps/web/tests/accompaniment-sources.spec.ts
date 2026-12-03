@@ -14,13 +14,15 @@ const participant = { identity: 'demo', name: '演示成员', getTrackPublicatio
   isScreenShareEnabled: true, isMicrophoneEnabled: false, isSpeaking: false };
 window.lycanDesktop = { listApplicationAudioSources: async () => [{ id: 'qq', application: 'qqmusic', name: 'QQ 音乐' }] };
 createApp({ setup() {
-  const focused = ref(false), source = ref(null);
+  const focused = ref(false), source = ref(null), recording = ref(false);
   return () => h('main', { style: 'padding:40px' }, [
     h('button', { id: 'before-card' }, '卡片之前'),
     h('section', { style: 'width:222px;margin-top:20px' }, h(ParticipantCard,
-      { participant, revision: 0, isLocal: true, isListening: true, focused: focused.value, onSelect: () => { focused.value = true; } },
+      { participant, revision: 0, isLocal: true, isListening: true, focused: focused.value, onSelect: () => { focused.value = true; },
+        recordingElapsed: recording.value ? '00:12' : undefined },
       { accompaniment: () => h(ParticipantAccompaniment, { local: true, screen: true, visible: true, revision: 0, source: source.value,
         start: async selection => { source.value = selection; return true; }, stop: async () => { source.value = null; } }) })),
+    h('button', { onClick: () => { recording.value = true; } }, '模拟录制'),
   ]);
 } }).mount('#root');` });
   });
@@ -33,6 +35,8 @@ createApp({ setup() {
   await expect.poll(opacity).toBe('0');
   await card.hover();
   await expect.poll(opacity).toBe('1');
+  await expect(start).toHaveCSS('top', '8px');
+  await expect(start).toHaveCSS('right', '8px');
   await media.click();
   await expect(media).toBeFocused();
   await expect(card.getByText('已聚焦', { exact: true })).toBeVisible();
@@ -59,10 +63,16 @@ createApp({ setup() {
   await page.mouse.move(0, 0);
   const sharing = card.getByRole('button', { name: '选择伴奏', exact: true });
   await expect.poll(() => sharing.evaluate(button => getComputedStyle(button).opacity)).toBe('1');
+  await page.getByRole('button', { name: '模拟录制' }).click();
+  await expect(sharing).toHaveCSS('top', '34px');
+  await sharing.hover();
+  await expect(sharing.getByText('选择伴奏', { exact: true })).toBeVisible();
+  expect(await sharing.locator('.record-icon').evaluate(icon => icon.getAnimations().length)).toBe(0);
+  await card.screenshot({ path: testInfo.outputPath('accompaniment-recording.png') });
 });
 
 for (const width of [540, 1440]) {
-  test(`伴奏菜单在 ${width}px 下能展开空列表并选择自定义音源`, async ({ page }) => {
+  test(`伴奏菜单在 ${width}px 下能展开空列表并选择自定义音源`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 960 });
     await page.goto('/controls-preview.html#accompaniment');
     await page.getByText('模拟场景', { exact: true }).click();
@@ -84,6 +94,15 @@ for (const width of [540, 1440]) {
     await page.getByRole('button', { name: '本地播放器' }).click();
     const changeSource = page.getByRole('button', { name: '选择伴奏' });
     await expect(changeSource).toBeVisible();
+    const teammateBadge = page.locator('.audio-badge:not(.own-badge)');
+    await expect(teammateBadge).toHaveText('正在分享');
+    await expect(teammateBadge).toHaveCSS('right', '8px');
+    await expect(teammateBadge).toHaveCSS('top', '8px');
+    if (width === 1440) {
+      await changeSource.hover();
+      await expect(changeSource.getByText('选择伴奏')).toBeVisible();
+      await page.locator('.card-pair').screenshot({ path: testInfo.outputPath('accompaniment-cards.png'), animations: 'disabled' });
+    }
     await changeSource.click();
     await page.getByRole('button', { name: '结束伴奏' }).click();
     await expect(start).toBeVisible();
