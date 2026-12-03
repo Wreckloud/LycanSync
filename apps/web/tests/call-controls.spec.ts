@@ -113,8 +113,9 @@ test('共享菜单复用开始与关闭的位置，闲置时也能预设音频',
   const quality = page.getByRole('region', { name: '共享设置', exact: true });
   await expect(quality.getByRole('group', { name: '画质预设' }).getByRole('radio')).toHaveCount(4);
   await expect(quality.getByRole('checkbox', { name: '共享音频' })).toBeVisible();
-  await expect(menu.getByRole('button', { name: '更改共享画面…' })).toBeVisible();
-  await menu.screenshot({ path: testInfo.outputPath('share-quality-narrow.png'), animations: 'disabled' });
+  await expect(menu).toBeHidden();
+  await expect(quality.getByRole('button', { name: '返回共享选项' })).toBeVisible();
+  await quality.screenshot({ path: testInfo.outputPath('share-quality-narrow.png'), animations: 'disabled' });
   await page.keyboard.press('Escape');
   await expect(quality).toBeHidden();
   await expect(menu.getByRole('button', { name: '共享设置' })).toBeFocused();
@@ -133,8 +134,8 @@ test('共享菜单复用开始与关闭的位置，闲置时也能预设音频',
   await expect(audio).toBeChecked();
   await audio.click();
   await expect(audio).not.toBeChecked();
-  expect(await menu.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
-  await menu.screenshot({ path: testInfo.outputPath('share-menu-idle.png') });
+  expect(await quality.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+  await quality.screenshot({ path: testInfo.outputPath('share-menu-idle.png') });
   await expect(quality.getByRole('radio').first()).toBeEnabled();
   await page.keyboard.press('Escape');
   await menu.getByRole('button', { name: '开始共享', exact: true }).click();
@@ -150,20 +151,22 @@ test('整机声音只在本次共享开启，菜单不堆叠说明', async ({ pa
   await page.getByRole('button', { name: '共享选项', exact: true }).click();
   const menu = page.getByRole('region', { name: '共享选项', exact: true });
   await menu.getByRole('button', { name: '共享设置' }).click();
-  const audio = menu.getByRole('checkbox', { name: '共享音频' });
+  const quality = page.getByRole('region', { name: '共享设置', exact: true });
+  const audio = quality.getByRole('checkbox', { name: '共享音频' });
   await expect(audio).not.toBeChecked();
   await expect(audio).toBeDisabled();
-  await expect(menu.locator('.call-audio-warning')).toHaveCount(0);
-  expect(await menu.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
-  await menu.screenshot({ path: testInfo.outputPath('system-mix-idle.png') });
+  await expect(quality.locator('.call-audio-warning')).toHaveCount(0);
+  expect(await quality.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+  await quality.screenshot({ path: testInfo.outputPath('system-mix-idle.png') });
+  await quality.getByRole('button', { name: '返回共享选项' }).click();
   await menu.getByRole('button', { name: '开始共享', exact: true }).click();
   await page.getByRole('button', { name: '共享选项', exact: true }).click();
   await menu.getByRole('button', { name: '共享设置' }).click();
   await expect(audio).toBeEnabled();
-  await expect(menu.locator('.call-audio-warning')).toHaveCount(0);
+  await expect(quality.locator('.call-audio-warning')).toHaveCount(0);
   await audio.check();
   await expect(audio).toBeChecked();
-  await menu.screenshot({ path: testInfo.outputPath('system-mix-sharing.png') });
+  await quality.screenshot({ path: testInfo.outputPath('system-mix-sharing.png') });
 });
 
 for (const compact of [false, true]) {
@@ -173,14 +176,33 @@ for (const compact of [false, true]) {
     await page.getByRole('button', { name: '共享选项', exact: true }).click();
     const menu = page.getByRole('region', { name: '共享选项', exact: true });
     const trigger = menu.getByRole('button', { name: '播放伴奏' });
-    await menu.getByRole('button', { name: '共享设置' }).click();
-    await expect(menu.getByRole('checkbox', { name: '共享音频' })).toBeVisible();
-    await menu.screenshot({ path: testInfo.outputPath('share-quality.png'), animations: 'disabled' });
+    const settings = page.getByRole('region', { name: '共享设置', exact: true });
+    const qualityTrigger = menu.getByRole('button', { name: '共享设置' });
+    const primary = (await menu.boundingBox())!;
+    await qualityTrigger.click();
+    await expect(settings.getByRole('checkbox', { name: '共享音频' })).toBeVisible();
+    await expect(menu.getByRole('checkbox', { name: '共享音频' })).toHaveCount(0);
+    if (compact) {
+      await expect(menu).toBeHidden();
+      await settings.getByRole('button', { name: '返回共享选项' }).click();
+      await expect(qualityTrigger).toBeFocused();
+    } else {
+      await expect(menu).toBeVisible();
+      expect((await menu.boundingBox())!.height).toBe(primary.height);
+      await expect.poll(async () => (await settings.boundingBox())!.x - primary.x - primary.width).toBeCloseTo(8, 0);
+      const panel = (await settings.boundingBox())!;
+      const top = Math.min(primary.y, panel.y);
+      await page.screenshot({ path: testInfo.outputPath('share-quality.png'), animations: 'disabled', clip: {
+        x: primary.x - 12, y: top - 12,
+        width: panel.x + panel.width - primary.x + 24, height: primary.y + primary.height - top + 64,
+      } });
+    }
     await trigger.click();
     const submenu = page.getByRole('region', { name: '播放伴奏', exact: true });
     const common = submenu.getByRole('button', { name: 'QQ 音乐' });
     const more = submenu.getByRole('button', { name: /^(更多音源|收起更多音源)$/ });
     await expect(common).toBeEnabled();
+    await expect(settings).toBeHidden();
     if (compact) await expect(menu).toBeHidden();
     else await expect(menu).toBeVisible();
     await expect(menu.getByRole('checkbox', { name: '共享音频' })).toBeHidden();

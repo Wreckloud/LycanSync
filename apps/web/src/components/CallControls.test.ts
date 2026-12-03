@@ -29,15 +29,15 @@ function setup(width = 1280, right = 1000) {
   vi.stubGlobal('window', { innerWidth: width, matchMedia: () => ({ matches: width <= 600 }), removeEventListener: vi.fn() });
   const scope = effectScope();
   // 执行正式菜单回调，仅替换 DOM 边界；不连接房间、采集或启动客户端。
-  const controls = scope.run(() => runInNewContext(`${compiled}\n({ root, menu, submenuOpen, submenuPlacement, qualityOpen,
+  const controls = scope.run(() => runInNewContext(`${compiled}\n({ root, menu, submenu, submenuPlacement,
     changeVoiceMode, missingTalkBinding, openShortcutSettings, toggleMenu, toggleSubmenu, chooseQuality, escape, dismiss, dismissAfterFocus, prepareShare, scheduleShareIntent, cancelShareIntent })`, {
     setTimeout, clearTimeout,
     ref, watch, nextTick, onScopeDispose, document, window, onMounted: () => {}, defineProps: () => props,
     withDefaults: (value: unknown) => value, defineEmits: () => emit, DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY,
-  })) as { root: Ref<unknown>; menu: Ref<string | null>; submenuOpen: Ref<boolean>; submenuPlacement: Ref<string>; qualityOpen: Ref<boolean>;
+  })) as { root: Ref<unknown>; menu: Ref<string | null>; submenu: Ref<string | null>; submenuPlacement: Ref<string>;
     changeVoiceMode(mode: string): void;
     missingTalkBinding: Ref<boolean>; openShortcutSettings(): void;
-    toggleMenu(kind: string, event: unknown): Promise<void>; toggleSubmenu(): Promise<void>; chooseQuality(id: string): void;
+    toggleMenu(kind: string, event: unknown): Promise<void>; toggleSubmenu(kind: string): Promise<void>; chooseQuality(id: string): void;
     escape(event: unknown): void; dismiss(event: unknown): void; dismissAfterFocus(event: unknown): void;
     prepareShare(): void; scheduleShareIntent(): void; cancelShareIntent(): void };
   controls.root.value = root;
@@ -79,15 +79,15 @@ it.each([[1280, 1000, 'compact'], [1280, 350, 'right'], [700, 500, 'compact'], [
     try {
       await f.controls.toggleMenu('output', { currentTarget: f.opener });
       expect(f.controls.submenuPlacement.value).toBe(placement);
-      await f.controls.toggleSubmenu();
-      expect(f.controls.submenuOpen.value).toBe(true);
-      expect(f.root.querySelector).toHaveBeenLastCalledWith('.call-member-volume input');
+      await f.controls.toggleSubmenu('call-member-volume');
+      expect(f.controls.submenu.value).toBe('call-member-volume');
+      expect(f.root.querySelector).toHaveBeenLastCalledWith('#call-member-volume input');
       const stopPropagation = vi.fn();
       f.controls.escape({ stopPropagation });
       await nextTick();
-      expect(f.controls.submenuOpen.value).toBe(false);
+      expect(f.controls.submenu.value).toBeNull();
       expect(f.controls.menu.value).toBe('output');
-      await vi.waitFor(() => expect(f.root.querySelector).toHaveBeenLastCalledWith('.call-submenu-trigger'));
+      await vi.waitFor(() => expect(f.root.querySelector).toHaveBeenLastCalledWith('[aria-controls="call-member-volume"]'));
       f.controls.escape({ stopPropagation });
       expect(f.controls.menu.value).toBeNull();
       expect(f.opener.focus).toHaveBeenCalled();
@@ -121,11 +121,10 @@ it('外部点击、切换菜单、选择来源及断线均清除二级菜单状�
       f.props.connected = true;
       await nextTick();
       await f.controls.toggleMenu('share', { currentTarget: f.opener });
-      f.controls.qualityOpen.value = true;
+      await f.controls.toggleSubmenu('call-share-settings');
       await close();
       await nextTick();
-      expect(f.controls.qualityOpen.value).toBe(false);
-      expect(f.controls.submenuOpen.value).toBe(false);
+      expect(f.controls.submenu.value).toBeNull();
       expect(f.emit).not.toHaveBeenCalled();
     }
   } finally { f.scope.stop(); }
@@ -135,18 +134,18 @@ it('最后一名远端成员离开时返回收听菜单，再次加入不会自�
   const f = setup();
   try {
     await f.controls.toggleMenu('output', { currentTarget: f.opener });
-    await f.controls.toggleSubmenu();
+    await f.controls.toggleSubmenu('call-member-volume');
     f.props.memberVolumes = [];
     await vi.waitFor(() => expect(f.opener.focus).toHaveBeenCalled());
     expect(f.controls.menu.value).toBe('output');
-    expect(f.controls.submenuOpen.value).toBe(false);
+    expect(f.controls.submenu.value).toBeNull();
     f.props.memberVolumes = [{ identity: 'B', name: '成员B', volume: 1 }];
     await nextTick();
-    expect(f.controls.submenuOpen.value).toBe(false);
+    expect(f.controls.submenu.value).toBeNull();
   } finally { f.scope.stop(); }
 });
 
-it('画质和共享音频在共享菜单中展开，自定义画质在预设最后', async () => {
+it('共享设置子菜单包含画质和共享音频，自定义画质在预设最后', async () => {
     const app = createSSRApp(CallControls, {
       connected: true, desktop: true, microphoneEnabled: false, microphoneIntent: false, microphoneBusy: false,
       microphoneLevel: 0, inputLevelPercent: 0, listening: true, inputGain: 1, outputVolume: 1,
@@ -154,11 +153,10 @@ it('画质和共享音频在共享菜单中展开，自定义画质在预设最�
       quality: 'custom', customQuality: { resolution: 1440, fps: 120 }, shareAudio: false, audioMode: 'process',
     });
     app.mixin({ created() {
-      Object.assign(this.$.setupState, { menu: 'share', qualityOpen: true });
+      Object.assign(this.$.setupState, { menu: 'share', submenu: 'call-share-settings' });
     } });
     const html = await renderToString(app);
-    expect(html).toContain('id="call-share-quality"');
-    expect(html).not.toContain('call-submenu');
+    expect(html).toMatch(/id="call-share-settings" class="call-control-menu call-submenu"/);
     expect(html).toMatch(/aria-label="共享设置"[\s\S]+共享音频/);
     expect(html.indexOf('value="highFrameRate"')).toBeLessThan(html.indexOf('value="standard"'));
     expect(html.indexOf('value="standard"')).toBeLessThan(html.indexOf('value="economy"'));

@@ -36,11 +36,10 @@ const emit = defineEmits<{
   memberVolume: [identity: string, volume: number];
 }>();
 type ControlMenu = 'microphone' | 'output' | 'share';
+type ControlSubmenu = 'call-member-volume' | 'call-share-settings' | 'call-accompaniment';
 const root = ref<HTMLElement | null>(null);
 const menu = ref<ControlMenu | null>(null);
-const submenuOpen = ref(false);
-const qualityOpen = ref(false);
-const qualityTrigger = ref<HTMLButtonElement>();
+const submenu = ref<ControlSubmenu | null>(null);
 const missingTalkBinding = ref(false);
 const submenuPlacement = ref<'right' | 'compact'>('compact');
 const menuMaxHeight = ref(520);
@@ -63,8 +62,7 @@ function scheduleShareIntent() {
 function closeMenu(restoreFocus = false) {
   menu.value = null;
   missingTalkBinding.value = false;
-  submenuOpen.value = false;
-  qualityOpen.value = false;
+  submenu.value = null;
   if (restoreFocus) opener?.focus();
 }
 
@@ -81,8 +79,7 @@ function resizeMenu() {
 async function toggleMenu(kind: ControlMenu, event: Event) {
   if (menu.value === kind) { closeMenu(true); return; }
   opener = event.currentTarget as HTMLButtonElement;
-  submenuOpen.value = false;
-  qualityOpen.value = false;
+  submenu.value = null;
   menu.value = kind;
   missingTalkBinding.value = false;
   if (kind === 'share') prepareShare();
@@ -125,19 +122,17 @@ function toggleProcessing(event: Event) {
 }
 
 function toggleShare() { closeMenu(true); emit('share'); }
-async function toggleSubmenu() {
+async function toggleSubmenu(kind: ControlSubmenu, restoreFocus = true) {
   const parent = menu.value;
-  const opening = !submenuOpen.value;
-  submenuOpen.value = opening;
-  if (parent === 'share' && opening) qualityOpen.value = false;
+  const next = submenu.value === kind ? null : kind;
+  submenu.value = next;
   await nextTick();
-  if (menu.value !== parent || submenuOpen.value !== opening) return;
-  const target = parent === 'share' ? '.call-accompaniment-submenu' : '.call-member-volume input';
-  opener?.closest('.call-control-split')?.querySelector<HTMLElement>(opening ? target : '.call-submenu-trigger')?.focus({ preventScroll: true });
+  if (!restoreFocus || menu.value !== parent || submenu.value !== next) return;
+  const target = next ? (next === 'call-member-volume' ? `#${next} input` : `#${next}`) : `[aria-controls="${kind}"]`;
+  opener?.closest('.call-control-split')?.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
 }
 function closeAccompaniment(restoreFocus: boolean) {
-  if (restoreFocus) void toggleSubmenu();
-  else submenuOpen.value = false;
+  if (submenu.value === 'call-accompaniment') void toggleSubmenu('call-accompaniment', restoreFocus);
 }
 function chooseQuality(quality: ScreenShareQualityId) {
   if (props.shareBusy) return;
@@ -156,16 +151,15 @@ function toggleShareAudio(event: Event) {
 function escape(event: KeyboardEvent) {
   if (!menu.value) return;
   event.stopPropagation();
-  if (submenuOpen.value) void toggleSubmenu();
-  else if (qualityOpen.value) { qualityOpen.value = false; qualityTrigger.value?.focus({ preventScroll: true }); }
+  if (submenu.value) void toggleSubmenu(submenu.value);
   else closeMenu(true);
 }
 
 watch(() => [props.connected, props.choosingSource], ([connected, choosing]) => { if (!connected || choosing) closeMenu(); });
 watch(() => props.sharing, () => { if (menu.value === 'share') closeMenu(); });
 watch(() => props.memberVolumes?.length, async count => {
-  if (count || menu.value !== 'output' || !submenuOpen.value) return;
-  submenuOpen.value = false;
+  if (count || submenu.value !== 'call-member-volume') return;
+  submenu.value = null;
   await nextTick();
   if (menu.value === 'output') opener?.focus();
 });
@@ -222,21 +216,23 @@ onScopeDispose(() => {
         :disabled="!connected" @click="toggleMenu('output', $event)"><ChevronDown :size="13" :class="{ 'is-open': menu === 'output' }" /></button>
       <Transition name="surface-panel">
       <div v-if="menu === 'output'" class="call-menu-stack" :class="{ 'is-compact': submenuPlacement === 'compact' }">
-        <section v-show="!submenuOpen || submenuPlacement !== 'compact'" class="call-control-menu call-menu-primary" aria-label="收听选项">
+        <section v-show="!submenu || submenuPlacement !== 'compact'" class="call-control-menu call-menu-primary" aria-label="收听选项">
           <header>收听</header>
           <div class="call-control-range"><span>输出音量<RangeValue :value="outputVolume" label="重置总输出音量" @reset="emit('outputVolume', $event)">{{ Math.round(outputVolume * 100) }}%</RangeValue></span>
             <input type="range" min="0" :max="AUDIO_VOLUME_MAX" :step="AUDIO_VOLUME_STEP" :value="outputVolume" aria-label="LycanSync 总输出音量"
               @input="emit('outputVolume', Number(($event.target as HTMLInputElement).value))" /></div>
           <label class="call-share-audio"><span>平衡成员语音音量</span><input type="checkbox" :checked="voiceVolumeBalance"
             @change="emit('voiceVolumeBalance', ($event.target as HTMLInputElement).checked)" /></label>
-          <button v-if="memberVolumes?.length" type="button" class="call-menu-action call-submenu-trigger" :aria-expanded="submenuOpen" @click="toggleSubmenu">
+          <button v-if="memberVolumes?.length" type="button" class="call-menu-action" :aria-expanded="submenu === 'call-member-volume'"
+            aria-controls="call-member-volume" @click="toggleSubmenu('call-member-volume')">
             调整成员音量<ChevronRight class="call-menu-chevron" :size="14" /></button>
           <button type="button" class="call-settings-entry" @click="openAudioSettings"><Settings :size="15" />语音设置<ChevronRight :size="14" /></button>
         </section>
         <Transition :name="submenuPlacement === 'right' ? 'surface-side' : 'surface-panel'">
-        <section v-if="submenuOpen" class="call-control-menu call-submenu" aria-label="成员音量">
+        <section v-if="submenu === 'call-member-volume'" id="call-member-volume" class="call-control-menu call-submenu" aria-label="成员音量">
           <header class="call-submenu-heading">
-            <button v-if="submenuPlacement === 'compact'" type="button" class="call-menu-action call-submenu-back" aria-label="返回收听选项" @click="toggleSubmenu"><ChevronLeft :size="14" /></button>
+            <button v-if="submenuPlacement === 'compact'" type="button" class="call-menu-action call-submenu-back" aria-label="返回收听选项"
+              @click="toggleSubmenu('call-member-volume')"><ChevronLeft :size="14" /></button>
             成员音量
           </header>
           <div v-for="member in memberVolumes" :key="member.identity" class="call-control-range call-member-volume">
@@ -260,7 +256,7 @@ onScopeDispose(() => {
         @pointerenter="scheduleShareIntent" @pointerleave="cancelShareIntent" @focus="prepareShare" @blur="cancelShareIntent"><ChevronDown :size="13" :class="{ 'is-open': menu === 'share' }" /></button>
       <Transition name="surface-panel">
       <div v-if="menu === 'share'" class="call-menu-stack" :class="{ 'is-compact': submenuPlacement === 'compact' }">
-        <section v-show="!submenuOpen || submenuPlacement !== 'compact'" class="call-control-menu call-menu-primary" aria-label="共享选项">
+        <section v-show="!submenu || submenuPlacement !== 'compact'" class="call-control-menu call-menu-primary" aria-label="共享选项">
           <header>屏幕共享</header>
           <button type="button" class="call-menu-action" :class="{ 'is-danger': sharing }"
             :disabled="shareBusy || (!sharing && shareLimitReached)" @click="toggleShare">
@@ -271,40 +267,41 @@ onScopeDispose(() => {
             :title="`快速共享 ${gameName}`" @click="closeMenu(true); emit('shareGame')"><MonitorUp :size="15" /><span>快速共享 {{ gameName }}</span></button>
           <button v-if="desktop" type="button" class="call-menu-action" :disabled="recordingBusy || shareBusy || shareAudioRestricted || (!sharing && shareLimitReached)"
             @click="closeMenu(true); sharing ? emit('recording') : emit('shareAndRecord')">{{ recordingActive ? `停止录制 · ${recordingElapsed}` : sharing ? '开始录制' : '开始共享并录制' }}</button>
-          <template v-if="desktop">
-            <button ref="qualityTrigger" type="button" class="call-menu-action" :aria-expanded="qualityOpen"
-              aria-controls="call-share-quality" :disabled="shareBusy" @click="qualityOpen = !qualityOpen">
-              共享设置<span>{{ SCREEN_SHARE_QUALITIES.find(preset => preset.id === quality)?.label }}</span><ChevronDown class="call-menu-chevron" :size="14" /></button>
-            <ExpandSection id="call-share-quality" :open="qualityOpen">
-              <section class="call-quality-panel" aria-label="共享设置">
-                <label class="call-share-audio"><span>共享音频</span><input type="checkbox" :checked="shareAudio"
-                  :disabled="shareBusy || shareAudioRestricted || !audioMode || audioMode === 'unavailable' || (audioMode === 'systemMix' && !sharing)"
-                  @change="toggleShareAudio" /></label>
-                <small v-if="sharing && shareAudioRestricted" class="call-audio-warning">远控画面不包含电脑声音，语音通话不受影响。</small>
-                <small v-else-if="audioMode === 'unavailable'" class="call-audio-warning">当前系统不支持共享音频。</small>
-                <div class="call-quality-options" role="group" aria-label="画质预设">
-                  <label v-for="preset in SCREEN_SHARE_QUALITIES" :key="preset.id">
-                    <span>{{ preset.label }}<small>{{ screenShareQuality(preset.id, customQuality).description }}</small></span>
-                    <input type="radio" name="call-share-quality" :value="preset.id" :checked="quality === preset.id" :disabled="shareBusy"
-                      @change="chooseQuality(preset.id)" @click="quality === preset.id && chooseQuality(preset.id)" />
-                  </label>
-                </div>
-                <ExpandSection :open="quality === 'custom'">
-                  <ScreenShareCustomQuality :model-value="customQuality" :disabled="shareBusy"
-                    @update:model-value="emit('quality', 'custom', $event)" />
-                </ExpandSection>
-              </section>
-            </ExpandSection>
-          </template>
-          <button v-if="$slots.accompaniment" type="button" class="call-menu-action call-submenu-trigger" :aria-expanded="submenuOpen"
-            @click="toggleSubmenu"><Disc3 :size="15" />播放伴奏<ChevronRight class="call-menu-chevron" :size="14" /></button>
+          <button v-if="desktop" type="button" class="call-menu-action" :aria-expanded="submenu === 'call-share-settings'"
+            aria-controls="call-share-settings" :disabled="shareBusy" @click="toggleSubmenu('call-share-settings')">
+            共享设置<span>{{ SCREEN_SHARE_QUALITIES.find(preset => preset.id === quality)?.label }}</span><ChevronRight class="call-menu-chevron" :size="14" /></button>
+          <button v-if="$slots.accompaniment" type="button" class="call-menu-action" :aria-expanded="submenu === 'call-accompaniment'"
+            aria-controls="call-accompaniment" @click="toggleSubmenu('call-accompaniment')"><Disc3 :size="15" />播放伴奏<ChevronRight class="call-menu-chevron" :size="14" /></button>
           <button v-if="desktop" type="button" class="call-settings-entry" @click="emit('recordingSettings', opener!); closeMenu()"><Settings :size="15" />共享与录制<ChevronRight class="call-menu-chevron" :size="14" /></button>
         </section>
         <Transition :name="submenuPlacement === 'right' ? 'surface-side' : 'surface-panel'">
-          <section v-if="submenuOpen && $slots.accompaniment" class="call-control-menu call-submenu call-accompaniment-submenu" tabindex="-1" aria-label="播放伴奏">
+          <section v-if="submenu === 'call-share-settings' && desktop" id="call-share-settings" class="call-control-menu call-submenu" tabindex="-1" aria-label="共享设置">
             <header class="call-submenu-heading">
               <button v-if="submenuPlacement === 'compact'" type="button" class="call-menu-action call-submenu-back" aria-label="返回共享选项"
-                @click="toggleSubmenu"><ChevronLeft :size="14" /></button>
+                @click="toggleSubmenu('call-share-settings')"><ChevronLeft :size="14" /></button>
+              共享设置
+            </header>
+            <label class="call-share-audio"><span>共享音频</span><input type="checkbox" :checked="shareAudio"
+              :disabled="shareBusy || shareAudioRestricted || !audioMode || audioMode === 'unavailable' || (audioMode === 'systemMix' && !sharing)"
+              @change="toggleShareAudio" /></label>
+            <small v-if="sharing && shareAudioRestricted" class="call-audio-warning">远控画面不包含电脑声音，语音通话不受影响。</small>
+            <small v-else-if="audioMode === 'unavailable'" class="call-audio-warning">当前系统不支持共享音频。</small>
+            <div class="call-quality-options" role="group" aria-label="画质预设">
+              <label v-for="preset in SCREEN_SHARE_QUALITIES" :key="preset.id">
+                <span>{{ preset.label }}<small>{{ screenShareQuality(preset.id, customQuality).description }}</small></span>
+                <input type="radio" name="call-share-quality" :value="preset.id" :checked="quality === preset.id" :disabled="shareBusy"
+                  @change="chooseQuality(preset.id)" @click="quality === preset.id && chooseQuality(preset.id)" />
+              </label>
+            </div>
+            <ExpandSection :open="quality === 'custom'">
+              <ScreenShareCustomQuality :model-value="customQuality" :disabled="shareBusy"
+                @update:model-value="emit('quality', 'custom', $event)" />
+            </ExpandSection>
+          </section>
+          <section v-else-if="submenu === 'call-accompaniment' && $slots.accompaniment" id="call-accompaniment" class="call-control-menu call-submenu" tabindex="-1" aria-label="播放伴奏">
+            <header class="call-submenu-heading">
+              <button v-if="submenuPlacement === 'compact'" type="button" class="call-menu-action call-submenu-back" aria-label="返回共享选项"
+                @click="toggleSubmenu('call-accompaniment')"><ChevronLeft :size="14" /></button>
               伴奏来源
             </header>
             <slot name="accompaniment" :close="closeAccompaniment" />
@@ -346,9 +343,7 @@ onScopeDispose(() => {
 .call-submenu { left: calc(100% + 8px); bottom: 0; }
 .call-menu-stack.is-compact .call-submenu { position: relative; right: auto; left: auto; bottom: auto; }
 .call-menu-stack.is-compact .call-submenu.surface-panel-leave-active { position: absolute; left: 0; bottom: 0; }
-.call-quality-options { display: grid; gap: 4px; }
-.call-quality-panel { display: grid; gap: 8px; padding: 0 8px; }
-.call-quality-panel .call-share-audio { padding: 0; }
+.call-quality-options { display: grid; gap: 4px; padding: 0 8px; }
 .call-quality-options label, .call-share-audio { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
 .call-quality-options label { padding: 4px 0; }
 .call-quality-options label > span { display: grid; gap: 1px; }
