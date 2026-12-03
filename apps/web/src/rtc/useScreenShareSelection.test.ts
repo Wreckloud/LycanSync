@@ -79,6 +79,16 @@ it('打开和切换分类只预选，优先恢复上次确认的来源；原窗�
     f.app.selectCaptureSource('B'); await first;
     const second = f.open(); await flush();
     expect(f.state.selectedCaptureSourceId.value).toBe('B');
+    snapshot.sources = [source('A'), { ...source('B'), minimized: true }];
+    await vi.advanceTimersByTimeAsync(750);
+    expect(f.state.captureRequest.value?.sources.map(item => item.id)).toEqual(['A', 'B']);
+    expect(f.state.captureRequest.value?.sources[1]).toMatchObject({ id: 'B', minimized: true, thumbnail: undefined });
+    expect(f.state.selectedCaptureSourceId.value).toBe('B');
+    expect(f.state.captureSourceNotice.value).toBe('');
+    snapshot.sources = windows;
+    await vi.advanceTimersByTimeAsync(750);
+    expect(f.state.captureRequest.value?.sources[1]?.minimized).toBeUndefined();
+    expect(f.state.selectedCaptureSourceId.value).toBe('B');
     snapshot.sources = [source('A')];
     await vi.advanceTimersByTimeAsync(1600);
     expect(f.state.selectedCaptureSourceId.value).toBe('');

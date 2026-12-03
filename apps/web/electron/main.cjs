@@ -1277,8 +1277,7 @@ ipcMain.handle('media:video-sources', async (event) => {
   const snapshot = await mediaHelper.listVideoSources();
   nativeVideoSourcesById = new Map(snapshot.sources.map((source) => [source.sourceId, source]));
   recordSourceTiming('enumerateSources', startedAt, snapshot.sources.length);
-  const gameWindows = currentActivity?.type === 'GAME' ? currentActivity.windowIds : undefined;
-  return { ...snapshot, sources: snapshot.sources.filter(source => !source.minimized || gameWindows?.includes(source.windowId)) };
+  return snapshot;
 });
 ipcMain.handle('media:video-source:prepare', (event, sourceId) => {
   if (!trustedSender(event) || closing || (sourceId !== null && (typeof sourceId !== 'string'

@@ -16,6 +16,7 @@ import '/src/styles.css';
 createApp({ components: { ScreenSharePicker }, setup() {
   const open = ref(false), quality = ref('standard'), sourceType = ref('window'), shareAudio = ref(true);
   const selectedId = ref(''), error = ref(''), confirmed = ref(false);
+  const minimized = ref(false);
   const confirmedSettings = ref(null);
   const image = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#22374d"/></svg>');
   const sources = [{ id:'window:1:0', name:'测试窗口', type:'window', thumbnail:image },
@@ -23,11 +24,13 @@ createApp({ components: { ScreenSharePicker }, setup() {
     { id:'window:1:2', name:'长名称窗口的预览区域保持相同大小', type:'window', thumbnail:image },
     { id:'monitor:1:0', name:'屏幕 1', type:'screen', thumbnail:image }];
   window.pickerTest = { fail: () => { error.value = '来源读取失败'; }, recover: () => { error.value = ''; },
+    setMinimized: value => { minimized.value = value; },
     confirmed: () => confirmed.value,
     settings: () => confirmedSettings.value };
   return () => h('div', [h('button', { onClick: () => { open.value=true; } }, '打开选择器'),
     h('button', '背景按钮'), h(DialogTransition, null, { default: () => open.value ? h(ScreenSharePicker, {
-      sources:sources.filter(source => source.type === sourceType.value), sourceType:sourceType.value, quality:quality.value, shareAudio:shareAudio.value,
+      sources:sources.filter(source => source.type === sourceType.value).map(source => source.id === 'window:1:0' && minimized.value
+        ? { ...source, thumbnail: undefined, minimized: true } : source), sourceType:sourceType.value, quality:quality.value, shareAudio:shareAudio.value,
       selectedId:selectedId.value, audioMode:'process', audioReady:true, audioFailed:false, loading:false,
       error:error.value, notice:'',
       'onUpdate:sourceType': value => {sourceType.value=value;selectedId.value='';},
@@ -104,6 +107,22 @@ test('高级选项提供自动、游戏和窗口采集，重开后恢复自动�
   await page.getByRole('button', { name: '打开选择器' }).click();
   await page.getByText('高级选项', { exact: true }).click();
   await expect(method).toHaveValue('auto');
+});
+
+test('已选窗口最小化时显示占位，恢复后重新显示缩略图', async ({ page }, testInfo) => {
+  const candidate = page.getByRole('button', { name: '测试窗口', exact: true });
+  await candidate.click();
+  const minimize = (value: boolean) => page.evaluate(minimized => {
+    (window as unknown as { pickerTest: { setMinimized(value: boolean): void } }).pickerTest.setMinimized(minimized);
+  }, value);
+  await minimize(true);
+  await expect(candidate).toHaveAttribute('aria-pressed', 'true');
+  await expect(candidate.getByText('窗口已最小化')).toBeVisible();
+  await expect(candidate.locator('img')).toHaveCount(0);
+  await page.getByRole('dialog').screenshot({ path: testInfo.outputPath('minimized-window.png') });
+  await minimize(false);
+  await expect(candidate.locator('img')).toBeVisible();
+  await expect(candidate).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('四种画质切换、整屏预览、失败阻止确认和恢复', async ({ page }, testInfo) => {

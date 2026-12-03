@@ -5,6 +5,22 @@ const { test } = require('node:test');
 const { runInNewContext } = require('node:vm');
 const { matchNativeVideoSourceThumbnails, monitorDisplayId, createNativeThumbnailCache } = require('./native-video-thumbnails.cjs');
 
+test('共享来源 IPC 保留最小化的普通窗口及其身份', async () => {
+  const source = readFileSync(join(__dirname, 'main.cjs'), 'utf8');
+  const start = source.indexOf("ipcMain.handle('media:video-sources'");
+  const end = source.indexOf("ipcMain.handle('media:video-source:prepare'", start);
+  let handler;
+  const window = { sourceId: 'window:1:0', kind: 'window', windowId: '10', minimized: true };
+  const snapshot = { discoveryId: 'helper', revision: 2, sources: [window, { sourceId: 'monitor:1:0', kind: 'monitor' }] };
+  const context = { ipcMain: { handle: (_name, callback) => { handler = callback; } },
+    trustedSender: () => true, closing: false, currentActivity: null, performance,
+    mediaHelper: { listVideoSources: async () => snapshot }, nativeVideoSourcesById: null,
+    prepareObsCapture() {}, recordSourceTiming() {} };
+  runInNewContext(source.slice(start, end), context);
+  assert.equal(await handler({}), snapshot);
+  assert.equal(context.nativeVideoSourcesById.get(window.sourceId), window);
+});
+
 for (const platform of ['win32', 'linux']) test(`${platform} 缩略图 IPC 保留窗口身份，同标题窗口分别匹配并校验字段`, async () => {
   const source = readFileSync(join(__dirname, 'main.cjs'), 'utf8');
   const start = source.indexOf("ipcMain.handle('media:video-source-thumbnails'");
