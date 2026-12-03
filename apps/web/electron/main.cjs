@@ -900,7 +900,7 @@ if (!app.requestSingleInstanceLock()) {
     mainWindow = new BrowserWindow({
       ...initialWindowBounds(workArea), resizable: true, maximizable: true,
       minWidth: Math.min(920, workArea.width - 32), minHeight: Math.min(640, workArea.height - 32),
-      title: 'LycanSync', icon: resolve(__dirname, 'app.ico'), frame: false, show: false, backgroundColor: '#10151a',
+      title: 'LycanSync', icon: resolve(__dirname, 'app-windows.ico'), frame: false, show: false, backgroundColor: '#10151a',
       webPreferences: { preload: resolve(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false },
     });
     mainWindow.setMenu(null);
