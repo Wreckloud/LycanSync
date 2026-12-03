@@ -187,7 +187,7 @@ test('服主直接打开收件文件夹，成员可手动上传最新日志或�
   await page.route('**/api/groups', route => route.fulfill({ json: [] }));
   await page.route('**/api/auth/server-settings', route => route.fulfill({ json: { serverName: '测试服' } }));
   let opens = 0;
-  await page.exposeFunction('openInboxForTest', () => { opens++; return { receivedCount: 1, capacityReached: false }; });
+  await page.exposeFunction('openInboxForTest', () => ({ receivedCount: 1, capacityReached: ++opens > 1 }));
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await page.addInitScript(() => {
     const noop = () => {};
@@ -223,6 +223,8 @@ test('服主直接打开收件文件夹，成员可手动上传最新日志或�
   expect(opens).toBe(1);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(button('请求成员日志')).toHaveCount(0);
+  await button('打开收到的日志').click();
+  await expect(page.getByText('已收到 1 份新日志。 本机优先保留较新的日志，其余报告可在网页版查看。')).toBeVisible();
   await page.locator('.settings-block').filter({ has: page.getByRole('heading', { name: '成员日志' }) })
     .screenshot({ path: testInfo.outputPath('log-folder-settings.png'), animations: 'disabled' });
   await button('客户端').click();

@@ -40,8 +40,11 @@ async function openLogs() {
   logError.value = logMessage.value = '';
   try {
     const result = await desktop.openDiagnosticInbox();
-    logMessage.value = result.capacityReached ? '本机日志空间已满，剩余报告仍在服务器上。'
-      : result.receivedCount ? `已收到 ${result.receivedCount} 份新日志。` : '没有新的成员日志。';
+    logMessage.value = result.receivedCount ? `已收到 ${result.receivedCount} 份新日志。` : '没有新的成员日志。';
+    if (result.capacityReached) {
+      const remaining = '本机优先保留较新的日志，其余报告可在网页版查看。';
+      logMessage.value = result.receivedCount ? logMessage.value + ' ' + remaining : remaining;
+    }
   } catch (cause) { logError.value = cause instanceof Error ? cause.message : '无法接收日志，请重试。'; }
   finally { syncingLogs.value = false; }
 }

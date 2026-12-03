@@ -371,6 +371,47 @@ test('收件跳过已消失报告，失去权限即停止，磁盘预算不足�
   assert.equal(downloaded.length, 2);
 });
 
+test('收件满额时完整下载新报告再替换旧副本，补收旧报告不会挤掉新报告', async t => {
+  const { directory } = await fixture(t);
+  const { readdir, stat, truncate } = require('node:fs/promises');
+  const copies = createDiagnosticCopies(directory);
+  const now = Date.now();
+  const entries = [120, 90, 60].map((minutes, index) => ({
+    id: `30122072-cabb-4be1-89ab-a49351c8345${index}`,
+    userId: '640d8632-a8af-44dc-ad96-15418a6b2f51',
+    uploadedAt: new Date(now - minutes * 60000).toISOString(),
+    byteSize: 2,
+  }));
+  const [old, backlog, latest] = entries;
+  let folder, short = false;
+  const downloadIds = [];
+  const options = {
+    server: 'https://example.test', userId: '217e00df-f909-4cde-a9a8-dcd2a44ab151',
+    signal: new AbortController().signal, ensureCurrent() {}, async openFolder(path) { folder = path; },
+    async download(id) { downloadIds.push(id); return new Response(short ? '{' : '{}'); },
+  };
+  await copies.receive({ ...options, entries: [old] });
+  const [oldName] = await readdir(folder);
+  const oldFile = join(folder, oldName);
+  await truncate(oldFile, 88 * 1024 * 1024 + 1);
+  const submitted = await copies.submit('{}', () => {});
+  await truncate(submitted, 40 * 1024 * 1024 - 2);
+
+  short = true;
+  await assert.rejects(copies.receive({ ...options, entries: [latest, old] }), /完整下载/);
+  assert.equal((await stat(oldFile)).size, 88 * 1024 * 1024 + 1);
+  short = false;
+  assert.deepEqual(await copies.receive({ ...options, entries: [latest, old] }), { receivedCount: 1, capacityReached: false });
+  await assert.rejects(stat(oldFile), { code: 'ENOENT' });
+  const [latestName] = await readdir(folder);
+  assert.match(latestName, new RegExp(latest.id));
+
+  await truncate(submitted, 128 * 1024 * 1024 - 2);
+  assert.deepEqual(await copies.receive({ ...options, entries: [latest, backlog, old] }), { receivedCount: 0, capacityReached: true });
+  assert.deepEqual(downloadIds, [old.id, latest.id, latest.id]);
+  assert.equal(await readFile(join(folder, latestName), 'utf8'), '{}');
+});
+
 test('保存只接受可信页面且不落盘体验说明，上次导出不混入本次环境或事件', async () => {
   const { handlers, saved, writes, exportDirectories, dialogOptions } = ipcFixture();
   const checkpoint = handlers.get('diagnostics:checkpoint');

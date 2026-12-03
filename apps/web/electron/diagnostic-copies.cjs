@@ -7,7 +7,7 @@ const { saveChatDownload } = require('./chat-download.cjs');
 const retentionMs = 3 * 24 * 60 * 60 * 1000;
 const capacity = 128 * 1024 * 1024;
 const inboxPattern = /^inbox-[a-f0-9]{32}$/;
-const reportNamePattern = /^LycanSync-diagnostics-(?:\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z-.{0,24}-)?([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.json$/i;
+const reportNamePattern = /^LycanSync-diagnostics-(?:(?<stamp>\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z)-.{0,24}-)?(?<id>[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\.json$/i;
 
 async function info(path) {
   try { return await lstat(path); }
@@ -72,14 +72,17 @@ function createDiagnosticCopies(base) {
           await scan(child, inbox ? 3 : depth + 1);
           if (!inbox) folders.push(child);
         } else if (entry.isFile() && depth !== 1) {
-          const id = reportNamePattern.exec(name)?.[1];
+          const report = reportNamePattern.exec(name)?.groups;
           const part = /^\.lycansync-([0-9a-f-]+)\.part$/i.exec(name)?.[1];
-          if (!reportIdPattern.test(id ?? part ?? '')) continue;
+          if (!reportIdPattern.test(report?.id ?? part ?? '')) continue;
           const file = await info(child);
           if (!file?.isFile()) continue;
           if (part) {
             if (file.mtimeMs < cutoff) await discard(child, file);
-          } else files.push({ path: child, stat: file });
+          } else {
+            const uploaded = Date.parse(report?.stamp?.replace(/T(\d{2})-(\d{2})-(\d{2})Z$/, 'T$1:$2:$3Z'));
+            files.push({ path: child, stat: file, time: Number.isFinite(uploaded) ? uploaded : file.mtimeMs });
+          }
         }
       }
     }
@@ -94,18 +97,19 @@ function createDiagnosticCopies(base) {
       }
     }
     let total = files.reduce((sum, f) => sum + f.stat.size, 0);
-    files.sort((a, b) => a.stat.mtimeMs - b.stat.mtimeMs);
+    files.sort((a, b) => a.time - b.time);
+    const retained = [];
     for (const file of files) {
       if (file.path !== protect && (file.stat.mtimeMs < cutoff || total > capacity)) {
         await discard(file.path, file.stat);
         total -= file.stat.size;
-      }
+      } else retained.push(file);
     }
     for (const folder of folders) {
       if (!await directory(folder)) continue;
       try { await rmdir(folder); } catch (error) { if (!['ENOTEMPTY','ENOENT','EEXIST'].includes(error.code)) throw error; }
     }
-    return total;
+    return { total, retained };
   }
   async function receive({ server, userId, entries, openFolder, download, signal, ensureCurrent }) {
     if (!reportIdPattern.test(userId)) throw new Error('日志收件账号无效。');
@@ -134,7 +138,7 @@ function createDiagnosticCopies(base) {
       }
     }
     if (previous.length !== seen.size) await remember();
-    let total = await prune();
+    let { total, retained } = await prune();
     let receivedCount = 0;
     const files = await readdir(folder);
     for (const entry of entries) {
@@ -151,21 +155,45 @@ function createDiagnosticCopies(base) {
       const legacy = existingFile ? null : await locate(entry);
       if (legacy || existingFile?.isFile() && existingFile.size === entry.byteSize) {
         ensureCurrent();
-        if (legacy) await rename(legacy, path);
+        if (legacy) {
+          await rename(legacy, path);
+          const copy = retained.find(file => file.path === legacy);
+          if (copy) {
+            const moved = await info(path);
+            if (!moved?.isFile() || moved.size !== copy.stat.size) throw new Error('日志副本已变化，请重新打开管理器。');
+            copy.path = path;
+            copy.stat = moved;
+            copy.time = time;
+            retained.sort((a, b) => a.time - b.time);
+          }
+        }
         seen.add(entry.id);
         await remember();
         continue;
       }
-      if (total + entry.byteSize > capacity) return { receivedCount, capacityReached: true };
+      const eviction = [];
+      let remaining = total;
+      // 服务端从新到旧返回。旧报告不能挤掉已收的新报告或同一秒的其他报告。
+      const stampTime = Math.floor(time / 1000) * 1000;
+      for (const file of retained) {
+        if (remaining + entry.byteSize <= capacity || file.time >= stampTime) break;
+        remaining -= file.stat.size;
+        eviction.push(file);
+      }
+      if (remaining + entry.byteSize > capacity) return { receivedCount, capacityReached: true };
       if (await info(path)) throw new Error('收件目录存在同名文件，请检查后重试。');
       const response = await download(entry.id);
       ensureCurrent();
       if (response.status === 404) continue;
       if (!response.ok) throw new Error('日志补收已停止，请确认登录状态、服主权限和网络。');
       await saveChatDownload(path, response, entry.byteSize, signal, ensureCurrent);
+      // 确认新文件完整后再清理旧副本，下载失败时仍能打开已有日志。
+      ensureCurrent();
+      for (const file of eviction) await discard(file.path, file.stat);
+      retained = retained.slice(eviction.length);
       seen.add(entry.id);
       await remember();
-      total += entry.byteSize;
+      total = remaining + entry.byteSize;
       receivedCount++;
     }
     return { receivedCount, capacityReached: false };
