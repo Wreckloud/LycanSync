@@ -803,13 +803,13 @@ test('共享与录制入口合并设置，默认画质与共享偏好重开后�
   await expect(manager).toBeVisible();
   await expect(manager.getByText('无法读取录像列表，请检查安装目录的读写权限后重试。')).toBeVisible();
   await manager.getByRole('button', { name: '重新读取', exact: true }).click();
-  await expect(manager.getByText('暂无录像。', { exact: true })).toBeVisible();
+  await expect(manager.getByText('暂无录像', { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('recording-library.png') });
   await page.keyboard.press('Escape');
   await expect(manager).toHaveCount(0);
   await expect(managerButton).toBeFocused();
   await managerButton.click();
-  await expect(manager.getByText('暂无录像。', { exact: true })).toBeVisible();
+  await expect(manager.getByText('暂无录像', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('test.libraryReads'))).toBe('3');
   await manager.getByRole('button', { name: '关闭', exact: true }).click();
   await expect(manager).toHaveCount(0);

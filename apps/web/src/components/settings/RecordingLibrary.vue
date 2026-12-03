@@ -122,7 +122,7 @@ onScopeDispose(() => window.removeEventListener('focus', refreshOnReturn));
       <div ref="content" class="recording-library-content">
         <InlineFeedback :message="notice" :pending="loading ? '正在读取录像列表…' : ''" />
         <button v-if="notice" :disabled="loading" @click="library.load()">重新读取</button>
-        <p v-if="!entries.length && !loading && !notice">暂无录像。</p>
+        <p v-if="!entries.length && !loading && !notice" class="library-empty">暂无录像</p>
         <section v-for="group in groups" :key="group.date" class="library-day">
           <h3>{{ group.date }}</h3>
           <article v-for="entry in group.items" :key="entry.id" :data-recording-id="entry.id" class="library-row">
@@ -177,6 +177,7 @@ onScopeDispose(() => window.removeEventListener('focus', refreshOnReturn));
 h2 { margin: 0; font-size: 22px; line-height: 32px; }
 .library-intro { margin: 0; color: var(--muted); font-size: 13px; }
 .recording-library-content { flex: 1; min-height: 0; overflow-y: auto; padding-right: 8px; }
+.library-empty { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .library-heading { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 12px; }
 .library-day h3 { margin: 16px 0 4px; color: var(--muted); font-size: 12px; font-weight: 400; }
 .library-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
