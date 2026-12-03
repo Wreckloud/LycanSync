@@ -3,13 +3,15 @@ const { mkdir, writeFile, rename } = require('node:fs/promises');
 const { dirname } = require('node:path');
 
 // 托盘只管理窗口可见性；真正退出仍由主窗口执行现有媒体收尾。
-function createDesktopTray({ Tray, Menu, iconPath, settingsPath, getWindow, onQuit, platform = process.platform }) {
+function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, getWindow, onQuit, platform = process.platform }) {
   let tray;
   let closeToTray = true;
   let quitting = false;
   let saving = false;
   let notified = false;
   let error = '';
+  let remoteRequestId = null;
+  let remoteRequestNotice;
 
   function settings() {
     const supported = Boolean(tray && !tray.isDestroyed());
@@ -24,7 +26,42 @@ function createDesktopTray({ Tray, Menu, iconPath, settingsPath, getWindow, onQu
     if (!window.isFocused()) window.focus();
   }
 
-  function prepareToQuit() { quitting = true; }
+  function dismissRemoteRequestNotice() {
+    const notice = remoteRequestNotice;
+    remoteRequestNotice = undefined;
+    notice?.close();
+  }
+
+  function setRemoteRequest(requestId) {
+    if (remoteRequestId === requestId || quitting || platform !== 'win32') return;
+    remoteRequestId = requestId;
+    dismissRemoteRequestNotice();
+    const window = getWindow();
+    if (!requestId || !window || window.isDestroyed() || !Notification?.isSupported()
+        || (window.isVisible() && !window.isMinimized() && window.isFocused())) return;
+    try {
+      const notice = new Notification({ title: 'LycanSync · 远程控制申请', body: '打开 LycanSync 查看申请。' });
+      remoteRequestNotice = notice;
+      notice.once('failed', () => {
+        if (remoteRequestNotice === notice) remoteRequestNotice = undefined;
+        console.warn('无法显示远程控制申请通知');
+      });
+      notice.once('click', () => {
+        if (remoteRequestNotice !== notice || remoteRequestId !== requestId) return;
+        remoteRequestNotice = undefined;
+        show();
+      });
+      notice.show();
+    } catch {
+      remoteRequestNotice = undefined;
+      console.warn('无法显示远程控制申请通知');
+    }
+  }
+
+  function prepareToQuit() {
+    quitting = true;
+    dismissRemoteRequestNotice();
+  }
 
   function quit() {
     if (quitting) return;
@@ -33,7 +70,7 @@ function createDesktopTray({ Tray, Menu, iconPath, settingsPath, getWindow, onQu
   }
 
   return {
-    settings, show, quit, prepareToQuit,
+    settings, show, quit, prepareToQuit, setRemoteRequest, dismissRemoteRequestNotice,
     initialize() {
       if (platform !== 'win32' || tray || quitting) return;
       try {

@@ -180,6 +180,10 @@ const microphoneTest = reactive(useMicrophoneTest({
   },
 }));
 
+watch(() => rtc.remoteControlRequest?.requestId ?? null, (requestId) => desktop?.setRemoteControlRequestNotice(requestId),
+  { flush: 'sync' });
+onScopeDispose(() => desktop?.setRemoteControlRequestNotice(null));
+
 const microphoneDevices = reactive(useMicrophoneDevices({
   preferences: audioPreferences,
   desktop,

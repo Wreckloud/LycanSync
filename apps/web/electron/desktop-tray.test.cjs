@@ -13,7 +13,7 @@ function fixture(context, saved) {
   context.after(() => rmSync(directory, { recursive: true, force: true }));
   const settingsPath = resolve(directory, 'desktop-settings.json');
   if (saved !== undefined) writeFileSync(settingsPath, saved);
-  const icons = [], calls = [];
+  const icons = [], calls = [], remoteNotices = [];
   let window = {
     destroyed: false, minimized: false, visible: true, focused: true,
     isDestroyed() { return this.destroyed; }, isMinimized() { return this.minimized; },
@@ -31,10 +31,16 @@ function fixture(context, saved) {
     setContextMenu(value) { this.menu = value; }
     displayBalloon(value) { calls.push(value); }
   }
-  const options = { Tray, Menu: { buildFromTemplate: menu => menu }, iconPath: resolve(__dirname, 'app.ico'),
+  class Notification extends EventEmitter {
+    constructor(options) { super(); this.options = options; remoteNotices.push(this); }
+    static isSupported() { return true; }
+    show() { this.shown = true; }
+    close() { this.closed = true; }
+  }
+  const options = { Tray, Menu: { buildFromTemplate: menu => menu }, Notification, iconPath: resolve(__dirname, 'tray.ico'),
     settingsPath, getWindow: () => window, onQuit: () => calls.push('quit'), platform: 'win32' };
   const manager = createDesktopTray(options);
-  return { manager, options, icons, calls, window, settingsPath,
+  return { manager, options, icons, calls, remoteNotices, window, settingsPath,
     loseWindow: () => { window = undefined; }, close: () => {
       let prevented = false;
       const hidden = manager.handleClose({ preventDefault: () => { prevented = true; } });
@@ -58,6 +64,40 @@ test('已保存的关闭托盘偏好不被新默认值覆盖', context => {
   f.manager.initialize();
   assert.equal(f.manager.settings().enabled, false);
   assert.deepEqual(f.close(), { hidden: false, prevented: false });
+});
+
+test('远控申请在前台沿用窗口，后台只通知一次，点击通知只打开窗口', context => {
+  const f = fixture(context);
+  f.manager.setRemoteRequest('foreground');
+  assert.equal(f.remoteNotices.length, 0);
+  f.window.focused = false;
+  f.window.visible = false;
+  f.manager.setRemoteRequest('background');
+  f.manager.setRemoteRequest('background');
+  const [notice] = f.remoteNotices;
+  assert.equal(f.remoteNotices.length, 1);
+  assert.equal(notice.shown, true);
+  assert.deepEqual(f.calls, []);
+  notice.emit('click');
+  assert.deepEqual(f.calls, ['show', 'focus']);
+});
+
+test('申请取消、窗口转为前台或退出后，旧通知不能再次打开窗口', context => {
+  const f = fixture(context);
+  f.window.focused = false;
+  f.manager.setRemoteRequest('expired');
+  f.manager.setRemoteRequest(null);
+  f.manager.setRemoteRequest('focused');
+  f.manager.dismissRemoteRequestNotice();
+  f.manager.setRemoteRequest('focused');
+  f.manager.setRemoteRequest('before-quit');
+  f.manager.dispose();
+  assert.equal(f.remoteNotices.length, 3);
+  for (const notice of f.remoteNotices) {
+    assert.equal(notice.closed, true);
+    notice.emit('click');
+  }
+  assert.deepEqual(f.calls, []);
 });
 
 test('开启后只隐藏窗口，一次无声提示；保存后重启恢复偏好', async context => {

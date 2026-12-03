@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Menu, nativeImage, net, powerMonitor, protocol, screen, session, safeStorage, shell, sharedTexture, Tray } = require('electron');
+const { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, protocol, screen, session, safeStorage, shell, sharedTexture, Tray } = require('electron');
 const { release: osRelease } = require('node:os');
 const { existsSync } = require('node:fs');
 const { Module } = require('node:module');
@@ -172,7 +172,7 @@ let updatePreparing = false;
 let resolveUpdateRelease;
 const startupUiTimings = new Set();
 let nativeMediaBridge;
-const desktopTray = createDesktopTray({ Tray, Menu,
+const desktopTray = createDesktopTray({ Tray, Menu, Notification,
   iconPath: resolve(__dirname, 'tray.ico'), settingsPath: resolve(app.getPath('userData'), 'desktop-settings.json'),
   getWindow: () => mainWindow,
   onQuit: () => {
@@ -883,6 +883,7 @@ if (!app.requestSingleInstanceLock()) {
     screenShareWindows.attach(mainWindow);
     mainWindow.webContents.on('will-navigate', (event) => event.preventDefault());
     mainWindow.webContents.on('did-navigate', cancelChatDownloads);
+    mainWindow.webContents.on('did-navigate', () => desktopTray.setRemoteRequest(null));
     mainWindow.webContents.on('will-attach-webview', (event) => event.preventDefault());
     mainWindow.webContents.once('did-finish-load', () => {
       void writeMediaDiagnostic({ stage: 'rendererReady', durationMs: Math.round(performance.now() - diagnosticStartedMonotonicAt),
@@ -890,11 +891,13 @@ if (!app.requestSingleInstanceLock()) {
     });
     mainWindow.webContents.on('render-process-gone', (_event, details) => {
       cancelChatDownloads();
+      desktopTray.setRemoteRequest(null);
       try { audioShortcuts.clear(); } catch { console.error('audio shortcut cleanup failed'); }
       void writeMediaDiagnostic({ stage: 'rendererExited', outcome: details.reason });
       finishClose();
     });
     mainWindow.once('ready-to-show', () => mainWindow.show());
+    mainWindow.on('focus', desktopTray.dismissRemoteRequestNotice);
     mainWindow.on('close', (event) => {
       // app.quit 先等待 helper 清理；确认完成后的第二次退出允许关闭窗口。
       if (canClose || allowQuitAfterMediaHelper) return;
@@ -1490,6 +1493,11 @@ ipcMain.handle('recording:file', async (event, id, action) => {
   if (action === 'reveal') shell.showItemInFolder(path);
   else if (await shell.openPath(path)) throw new Error('recordingPlayerUnavailable');
   return true;
+});
+ipcMain.on('media:remote-control:request-notice', (event, requestId) => {
+  if (!trustedSender(event) || closing
+      || (requestId !== null && (!sessionToken || typeof requestId !== 'string' || !/^[A-Za-z0-9:_-]{1,128}$/.test(requestId)))) return;
+  desktopTray.setRemoteRequest(requestId);
 });
 ipcMain.handle('media:remote-control:authorize', (event, sessionId, controlSessionId, controllerIdentity) => {
   if (!trustedSender(event) || closing || typeof sessionId !== 'string'
