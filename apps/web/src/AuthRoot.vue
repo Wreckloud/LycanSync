@@ -502,10 +502,10 @@ onMounted(async () => {
           </div>
           <template v-if="!entryUser">
             <div class="auth-guest">
-              <p v-if="initialized === false">当前群组尚未完成服主认证，请等待服主完成首次设置。</p>
+              <p v-if="initialized === false">服务器尚未激活，请等待服主完成激活。</p>
               <p v-else-if="initialized === true && qqAvailable">通过 QQ 登录；已有账号请先登录，再在账号设置中绑定 QQ。</p>
               <p v-else-if="initialized === true">使用服主分享的邀请链接即可加入。更换设备或需要重新登录时，请向服主获取新的恢复链接。</p>
-              <p v-else>暂时无法确认服主认证状态，请重新连接。</p>
+              <p v-else>暂时无法确认服务器是否已激活，请重新连接。</p>
               <p>推荐设置备用登录方式，以便在服主账号无法登录时恢复权限。</p>
             </div>
           </template>

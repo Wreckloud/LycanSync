@@ -68,7 +68,7 @@ describe('浏览器账号入口', () => {
     expect(state.elements.status.textContent).toContain('链接不完整');
   });
 
-  test.each([['ACTIVATE', '服主激活'], ['INVITE', '邀请加入'], ['RECOVERY', '恢复登录']])('%s 沿用同一页面并显示对应操作', async (kind, label) => {
+  test.each([['ACTIVATE', '激活服务器'], ['INVITE', '邀请加入'], ['RECOVERY', '恢复登录']])('%s 沿用同一页面并显示对应操作', async (kind, label) => {
     const fetchMock = vi.fn().mockResolvedValue(preview(kind));
     const { elements, location, document } = entry(fetchMock);
     expect(elements.open.disabled).toBe(true);

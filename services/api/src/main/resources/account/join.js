@@ -8,7 +8,7 @@ const open = document.getElementById('open');
 const retry = document.getElementById('retry');
 const error = document.getElementById('error');
 const kinds = {
-  ACTIVATE: { label: '服主激活', subtitle: '开启你的朋友小天地' },
+  ACTIVATE: { label: '激活服务器', subtitle: '开启你的朋友小天地' },
   INVITE: { label: '邀请加入', subtitle: '和朋友一起开黑，一起看' },
   RECOVERY: { label: '恢复登录', subtitle: '回到你的朋友身边' },
 };
