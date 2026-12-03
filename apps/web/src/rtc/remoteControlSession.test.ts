@@ -59,6 +59,26 @@ function fixture() {
 afterEach(() => vi.useRealTimers());
 
 describe('远控协商与资源归属', () => {
+  it('本机在授权回执之前停止时，迟到的回执不能使对方获得控制', async () => {
+    const f = fixture();
+    const authorized = deferred<{ changed: boolean }>();
+    f.b.desktop.authorizeNativeRemoteControl.mockReturnValueOnce(authorized.promise);
+    try {
+      await vi.waitFor(() => expect(f.a.session.available.value.target).toBe(true));
+      await f.a.session.requestControl('target');
+      await vi.waitFor(() => expect(f.b.session.request.value).not.toBeNull());
+      const approving = f.b.session.allow('monitor:primary', true);
+      await vi.waitFor(() => expect(f.b.desktop.authorizeNativeRemoteControl).toHaveBeenCalledOnce());
+      const [captureSessionId, controlSessionId] = f.b.desktop.authorizeNativeRemoteControl.mock.calls[0]!;
+      f.b.session.stopFromDesktop({ captureSessionId, controlSessionId });
+      authorized.resolve({ changed: true });
+      expect(await approving).toBe(false);
+      expect(f.packets.some(packet => packet.message.type === 'allow')).toBe(false);
+      expect(f.b.desktop.revokeNativeRemoteControl).toHaveBeenCalledWith(captureSessionId, controlSessionId);
+      expect(f.b.targetRestore).toHaveBeenCalledOnce();
+    } finally { authorized.resolve({ changed: true }); f.stop(); }
+  });
+
   it('晚加入按本次共享已持续的时间对齐；同一轨道重新共享时重新计时', async () => {
     const f = fixture();
     try {

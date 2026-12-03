@@ -25,6 +25,7 @@ class MediaHelperManager {
     idleTimeoutMs = 30_000,
     retryDelayMs = 2000,
     onHelperFailure = () => {},
+    onRemoteControlChanged = () => {},
     onDiagnostic = (message) => console.error(message),
   }) {
     this.executablePath = executablePath;
@@ -38,6 +39,7 @@ class MediaHelperManager {
     this.idleTimeoutMs = idleTimeoutMs;
     this.retryDelayMs = retryDelayMs;
     this.onHelperFailure = onHelperFailure;
+    this.onRemoteControlChanged = onRemoteControlChanged;
     this.onDiagnostic = onDiagnostic;
     this.state = undefined;
     this.startPromise = undefined;
@@ -190,6 +192,7 @@ class MediaHelperManager {
     }
     active.remoteControl = { controlSessionId, controllerIdentity, lastMoveSequence: 0,
       lastReliableSequence: 0, accepting: true, windowAt: Date.now(), rate: 0 };
+    this.onRemoteControlChanged(true);
     return { changed: true };
   }
 
@@ -227,6 +230,11 @@ class MediaHelperManager {
     return { changed: response.changed, dropped: isMove && response.changed !== true };
   }
 
+  get activeRemoteControl() {
+    const video = this.videoCapture;
+    return video?.remoteControl ? { captureSessionId: video.sessionId, controlSessionId: video.remoteControl.controlSessionId } : null;
+  }
+
   async clearRemoteControl(sessionId, controlSessionId) {
     const active = this.videoCapture;
     const control = active?.remoteControl;
@@ -235,11 +243,19 @@ class MediaHelperManager {
       throw new Error('remoteControlInvalidSession');
     }
     control.accepting = false;
-    const response = await this.sendRequest(active.state, 'clearRemoteControl', 'acknowledged', this.requestTimeoutMs,
-      { sessionId, controlSessionId });
-    if (response.command !== 'clearRemoteControl') throw new Error('mediaHelperInvalidRemoteControlStop');
+    control.cleanup ??= this.sendRequest(active.state, 'clearRemoteControl', 'acknowledged', this.requestTimeoutMs,
+      { sessionId, controlSessionId }).then((response) => {
+      if (response.command !== 'clearRemoteControl') throw new Error('mediaHelperInvalidRemoteControlStop');
+      this.clearRemoteControlState(active);
+      return { changed: response.changed };
+    }).finally(() => { control.cleanup = undefined; });
+    return control.cleanup;
+  }
+
+  clearRemoteControlState(active) {
+    if (!active.remoteControl) return;
     active.remoteControl = undefined;
-    return { changed: response.changed };
+    if (this.videoCapture === active) this.onRemoteControlChanged(false);
   }
 
   stopVideo(sessionId) {
@@ -272,7 +288,7 @@ class MediaHelperManager {
       const response = await this.sendRequest(active.state, 'stopVideo', 'acknowledged', this.requestTimeoutMs,
         { sessionId: active.sessionId });
       if (response.command !== 'stopVideo') throw new Error('mediaHelperInvalidVideoStop');
-      active.remoteControl = undefined;
+      this.clearRemoteControlState(active);
       this.videoCapture = undefined;
       this.lastStoppedVideoCapture = active.sessionId;
       delete active.state.videoSessionId;
@@ -292,6 +308,7 @@ class MediaHelperManager {
       if (this.videoCapture?.state === state
           && (diagnostics.state === 'idle' || diagnostics.sessionId !== this.videoCapture.sessionId)) {
         this.lastStoppedVideoCapture = this.videoCapture.sessionId;
+        this.clearRemoteControlState(this.videoCapture);
         this.videoCapture = undefined;
       }
       return diagnostics;
@@ -532,7 +549,10 @@ class MediaHelperManager {
 
   invalidateState(state) {
     if (this.videoSourceSnapshot?.state === state) this.videoSourceSnapshot = undefined;
-    if (this.videoCapture?.state === state) this.videoCapture = undefined;
+    if (this.videoCapture?.state === state) {
+      this.clearRemoteControlState(this.videoCapture);
+      this.videoCapture = undefined;
+    }
     if (this.videoCaptureStart?.state === state) this.videoCaptureStart = undefined;
   }
 

@@ -734,9 +734,16 @@ test('remote input is bound to one active monitor session and authenticated iden
     { kind: 'execute', command: 'bad' }), /remoteControlInvalidSession/);
   await assert.rejects(manager.sendRemoteInput('video-control', 'control-session', 'member-a', 4,
     { kind: 'move', x: 1, y: 2, hwnd: 1234 }), /remoteControlInvalidSession/);
-  assert.deepEqual(await manager.clearRemoteControl('video-control', 'control-session'), { changed: true });
-  await assert.rejects(manager.sendRemoteInput('video-control', 'control-session', 'member-a', 5,
+  assert.deepEqual(manager.activeRemoteControl, { captureSessionId: 'video-control', controlSessionId: 'control-session' });
+  const localStop = manager.clearRemoteControl('video-control', 'control-session');
+  const pageStop = manager.clearRemoteControl('video-control', 'control-session');
+  const lateInput = assert.rejects(manager.sendRemoteInput('video-control', 'control-session', 'member-a', 5,
     { kind: 'move', x: 1, y: 2 }), /remoteControlInvalidSession/);
+  assert.deepEqual(await localStop, { changed: true });
+  assert.deepEqual(await pageStop, { changed: true });
+  await lateInput;
+  assert.equal(manager.activeRemoteControl, null);
+  assert.equal(children[0].requests.filter(request => request.command === 'clearRemoteControl').length, 1);
   await manager.stopVideo('video-control');
   await manager.shutdown();
 });

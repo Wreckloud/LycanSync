@@ -224,6 +224,8 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     prepareTarget: prepareRemoteControlShare,
     setNotice: (message) => { notice.value = message; },
   });
+  const stopNativeRemoteControlListener = window.lycanDesktop?.onNativeRemoteControlStopped?.(target => remoteControl.stopFromDesktop(target));
+  onScopeDispose(() => stopNativeRemoteControlListener?.());
 
   function updateTrackSubscriptionPermissions(currentRoom: Room) {
     if (activeRoom.value !== currentRoom) return;

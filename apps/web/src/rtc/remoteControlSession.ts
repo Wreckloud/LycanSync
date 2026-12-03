@@ -48,6 +48,7 @@ interface NativeRemoteControlCleanup {
 
 interface GrantAttempt {
   controller: AbortController;
+  controlSessionId: string;
   ready?: (accepted: boolean) => void;
 }
 
@@ -285,13 +286,13 @@ export class RemoteControlSession {
     const desktop = this.options.desktop();
     if (!room || !pending || !desktop || this.grantAttempt || this.nativeCleanup
         || !room.remoteParticipants.has(pending.identity)) return false;
-    const attempt: GrantAttempt = { controller: new AbortController() };
+    const controlSessionId = crypto.randomUUID();
+    const attempt: GrantAttempt = { controller: new AbortController(), controlSessionId };
     this.grantAttempt = attempt;
     this.granting.value = true;
     clearTimeout(this.requestTimer);
     const current = () => !attempt.controller.signal.aborted && this.options.isCurrentRoom(room)
       && this.request.value === pending && room.remoteParticipants.has(pending.identity);
-    const controlSessionId = crypto.randomUUID();
     let authorizationAttempted = false;
     let share: RemoteControlShare | null = null;
     let readyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -598,6 +599,14 @@ export class RemoteControlSession {
   async revokeOwner() {
     const room = this.options.currentRoom();
     return room ? this.revokeOwnerControl(room) : false;
+  }
+
+  stopFromDesktop(target: { captureSessionId: string; controlSessionId: string }) {
+    const room = this.options.currentRoom();
+    if (!room || this.authorizedShare?.captureSessionId !== target.captureSessionId) return;
+    if (this.owner.value?.controlSessionId === target.controlSessionId) void this.revokeOwnerControl(room);
+    else if (this.grantAttempt?.controlSessionId === target.controlSessionId) void this.reject();
+    else if (this.nativeCleanup?.controlSessionId === target.controlSessionId) void this.retryCleanup();
   }
 
   async retryCleanup() {

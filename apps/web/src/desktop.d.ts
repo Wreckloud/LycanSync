@@ -268,6 +268,7 @@ interface Window {
       input: import('./rtc/remoteControl').RemoteControlInput): Promise<{ changed: boolean; dropped?: boolean }>;
     revokeNativeRemoteControl(sessionId: string, controlSessionId: string): Promise<{ changed: boolean }>;
     setRemoteControlRequestNotice(requestId: string | null): void;
+    onNativeRemoteControlStopped(callback: (target: { captureSessionId: string; controlSessionId: string }) => void): () => void;
     onNativeVideoError(callback: (failure: { sessionId: string; code: string }) => void): () => void;
     onNativeVideoSuspended(callback: (status: { sessionId: string; suspended: boolean }) => void): () => void;
     recordScreenShareStartupTiming(sessionId: string,

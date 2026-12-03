@@ -2,8 +2,9 @@ const { readFileSync } = require('node:fs');
 const { mkdir, writeFile, rename } = require('node:fs/promises');
 const { dirname } = require('node:path');
 
-// 托盘只管理窗口可见性；真正退出仍由主窗口执行现有媒体收尾。
-function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, getWindow, onQuit, platform = process.platform }) {
+// 托盘提供后台入口；退出与远控停止由各自的资源持有者收尾。
+function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, getWindow, onQuit, onStopRemoteControl,
+  platform = process.platform }) {
   let tray;
   let closeToTray = true;
   let quitting = false;
@@ -12,6 +13,7 @@ function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, g
   let error = '';
   let remoteRequestId = null;
   let remoteRequestNotice;
+  let remoteControlActive = false;
 
   function settings() {
     const supported = Boolean(tray && !tray.isDestroyed());
@@ -69,8 +71,22 @@ function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, g
     onQuit();
   }
 
+  function updateMenu() {
+    if (!tray || tray.isDestroyed()) return;
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: '显示主界面', click: show },
+      ...(remoteControlActive ? [{ label: '停止远程控制', click: onStopRemoteControl }] : []),
+      { label: '退出', click: quit },
+    ]));
+  }
+
   return {
     settings, show, quit, prepareToQuit, setRemoteRequest, dismissRemoteRequestNotice,
+    setRemoteControlActive(active) {
+      if (remoteControlActive === active) return;
+      remoteControlActive = active;
+      updateMenu();
+    },
     initialize() {
       if (platform !== 'win32' || tray || quitting) return;
       try {
@@ -87,10 +103,7 @@ function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, g
       try {
         tray = new Tray(iconPath);
         tray.setToolTip('LycanSync');
-        tray.setContextMenu(Menu.buildFromTemplate([
-          { label: '显示主界面', click: show },
-          { label: '退出', click: quit },
-        ]));
+        updateMenu();
         tray.on('click', show);
         tray.on('balloon-click', show);
       } catch {

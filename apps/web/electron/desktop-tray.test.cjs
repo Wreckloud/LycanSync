@@ -38,7 +38,8 @@ function fixture(context, saved) {
     close() { this.closed = true; }
   }
   const options = { Tray, Menu: { buildFromTemplate: menu => menu }, Notification, iconPath: resolve(__dirname, 'tray.ico'),
-    settingsPath, getWindow: () => window, onQuit: () => calls.push('quit'), platform: 'win32' };
+    settingsPath, getWindow: () => window, onQuit: () => calls.push('quit'),
+    onStopRemoteControl: () => calls.push('stop-control'), platform: 'win32' };
   const manager = createDesktopTray(options);
   return { manager, options, icons, calls, remoteNotices, window, settingsPath,
     loseWindow: () => { window = undefined; }, close: () => {
@@ -98,6 +99,17 @@ test('申请取消、窗口转为前台或退出后，旧通知不能再次打�
     notice.emit('click');
   }
   assert.deepEqual(f.calls, []);
+});
+
+test('被控期间托盘提供独立的停止入口，使用后既不退出也不唤起窗口', context => {
+  const f = fixture(context);
+  f.manager.initialize();
+  f.manager.setRemoteControlActive(true);
+  assert.deepEqual(f.icons[0].menu.map(item => item.label), ['显示主界面', '停止远程控制', '退出']);
+  f.icons[0].menu[1].click();
+  assert.deepEqual(f.calls, ['stop-control']);
+  f.manager.setRemoteControlActive(false);
+  assert.deepEqual(f.icons[0].menu.map(item => item.label), ['显示主界面', '退出']);
 });
 
 test('开启后只隐藏窗口，一次无声提示；保存后重启恢复偏好', async context => {

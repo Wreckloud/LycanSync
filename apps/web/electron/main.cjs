@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, protocol, screen, session, safeStorage, shell, sharedTexture, Tray } = require('electron');
+const { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, protocol, screen, session, safeStorage, shell, sharedTexture, Tray } = require('electron');
 const { release: osRelease } = require('node:os');
 const { existsSync } = require('node:fs');
 const { Module } = require('node:module');
@@ -172,9 +172,12 @@ let updatePreparing = false;
 let resolveUpdateRelease;
 const startupUiTimings = new Set();
 let nativeMediaBridge;
+const STOP_REMOTE_CONTROL_SHORTCUT = 'Ctrl+Alt+Shift+F12';
+let remoteControlShortcutRegistered = false;
 const desktopTray = createDesktopTray({ Tray, Menu, Notification,
   iconPath: resolve(__dirname, 'tray.ico'), settingsPath: resolve(app.getPath('userData'), 'desktop-settings.json'),
   getWindow: () => mainWindow,
+  onStopRemoteControl: stopLocalRemoteControl,
   onQuit: () => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
     else app.quit();
@@ -291,7 +294,30 @@ const mediaHelper = new MediaHelperManager({
   executablePath: mediaHelperPath,
   onDiagnostic: (message) => { void writeMediaDiagnostic({ stage: 'helperStderr', message }); },
   onHelperFailure: handleMediaHelperFailure,
+  onRemoteControlChanged: updateLocalRemoteControlActions,
 });
+
+function stopLocalRemoteControl() {
+  const target = mediaHelper.activeRemoteControl;
+  if (!target) return;
+  // 先由主进程封住输入，页面再通知对方并恢复共享状态。
+  const cleanup = mediaHelper.clearRemoteControl(target.captureSessionId, target.controlSessionId);
+  void cleanup.catch(() => console.error('本机远控输入清理未完成'));
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('media:remote-control:stopped-locally', target);
+}
+
+function updateLocalRemoteControlActions(active) {
+  try { desktopTray.setRemoteControlActive(active); }
+  catch { console.error('无法更新托盘远控入口'); }
+  if (process.platform !== 'win32') return;
+  if (!active && remoteControlShortcutRegistered) {
+    globalShortcut.unregister(STOP_REMOTE_CONTROL_SHORTCUT);
+    remoteControlShortcutRegistered = false;
+  } else if (active && !closing && !remoteControlShortcutRegistered) {
+    try { remoteControlShortcutRegistered = globalShortcut.register(STOP_REMOTE_CONTROL_SHORTCUT, stopLocalRemoteControl); }
+    catch { console.error('无法注册本机远控停止快捷键'); }
+  }
+}
 
 function obsCaptureHostSettings() {
   const root = app.isPackaged ? resolve(process.resourcesPath, 'obs-capture')
@@ -1678,6 +1704,7 @@ function shutdownMediaResources() {
 }
 app.on('before-quit', (event) => {
   closing = true;
+  updateLocalRemoteControlActions(false);
   desktopTray.dispose();
   if (startupUpdate.getState().phase !== 'installing') startupUpdate.cancel();
   if (allowQuitAfterMediaHelper) return;
