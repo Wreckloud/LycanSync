@@ -87,11 +87,10 @@
 .chat-message-meta strong { font-size: 15px; line-height: 1.25; }
 .chat-message-meta time { color: var(--subtle); font-size: 11px; }
 .chat-message-main { position: relative; display: flow-root; }
-.chat-message-content { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-message-content { margin: 4px 0 0; }
+.chat-message-content.is-plain, .chat-message-content :is(p, li) { white-space: pre-wrap; }
 /* 给自己的文字留出固定的行尾状态位置，发送确认时正文无需重新换行。 */
 .chat-message.is-own.is-text .chat-message-content { padding-inline-end: 40px; }
-.chat-message-link { color: var(--link); text-decoration: underline; text-underline-offset: 2px; }
-.chat-message-link:is(:hover, :focus-visible) { color: var(--link-hover); }
 .chat-send-pending { position: absolute; inset-block-end: 4px; inset-inline-end: 0; color: var(--subtle); font-size: 11px; line-height: 12px; white-space: nowrap; user-select: none; pointer-events: none; }
 .chat-pending-icon { transform-origin: center; animation: app-loading-spin 1s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .chat-pending-icon { animation: none; } }

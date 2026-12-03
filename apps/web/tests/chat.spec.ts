@@ -51,9 +51,9 @@ async function mockChatShell(page: Page) {
   await page.route('**/api/rtc/room-summary*', (route) => route.fulfill({ json: { participantCount: 0, participants: [] } }));
 }
 
-test('跨消息复制完整记录和附件说明，单段文字仍按选区复制', async ({ page }) => {
+test('跨消息复制完整记录和附件说明，单段文字仍按选区复制', async ({ page }, testInfo) => {
   await mockChatShell(page);
-  const records = [chatMessage(1), chatMessage(2), imageMessage(3, 'image'),
+  const records = [chatMessage(1), { ...chatMessage(2), content: '**A消息** 2' }, imageMessage(3, 'image'),
     fileMessage('A04', 'video', '合练.mp4', '第二局'), fileMessage('A05', 'notes', '战术.txt'),
     { ...chatMessage(6), senderUserId: 'friend', senderNickname: '队友' }];
   await page.route('**/api/groups**', route => {
@@ -66,6 +66,7 @@ test('跨消息复制完整记录和附件说明，单段文字仍按选区复�
   });
   await page.goto('/');
   await expect(page.locator('article[data-message-id]')).toHaveCount(records.length);
+  await expect(page.locator('[data-message-id="A02"] .chat-message-content strong')).toHaveText('A消息');
   await expect(page.locator('[inert] .message-list')).toHaveCount(0);
   async function copy() {
     await page.evaluate(() => {
@@ -106,7 +107,7 @@ test('跨消息复制完整记录和附件说明，单段文字仍按选区复�
   const transcript = await copy();
   const entries = transcript!.split('\n\n');
   expect(entries.map(entry => entry.slice(entry.indexOf('\n') + 1))).toEqual([
-    'A消息 2', '[图片]', '第二局\n[视频] 合练.mp4', '[文件] 战术.txt', 'A消息 6']);
+    '**A消息** 2', '[图片]', '第二局\n[视频] 合练.mp4', '[文件] 战术.txt', 'A消息 6']);
   expect(entries[0]).toMatch(/^群主  .*2026.*:\d{2}:02\n/);
   expect(entries.at(-1)).toMatch(/^队友  .*:\d{2}:06\n/);
   await page.mouse.click(end.left, end.middle);
@@ -115,6 +116,14 @@ test('跨消息复制完整记录和附件说明，单段文字仍按选区复�
   const name = await textBox('[data-message-id="A06"] .chat-message-meta strong');
   await drag(name.right + 3, name.middle, name.left, name.middle);
   expect((await copy())?.trim()).toBe('队友');
+  await page.locator(`${first} strong`).evaluate(element => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(range);
+  });
+  expect(await copy()).toBe('A消息');
+  await page.locator('.message-list').screenshot({ path: testInfo.outputPath('markdown-chat-copy.png') });
 });
 
 test('长文本输入和清空平滑伸缩，发送后随输入框收起完整抵达最新消息', async ({ page }) => {
@@ -351,7 +360,7 @@ test('向下返回历史才显示回到最新；新消息定位未读且不丢�
   expect(await original!.evaluate(element => element.isConnected)).toBe(true);
 });
 
-test('文本消息使用统一 multipart 接口发送，并按日期分组且仅允许消息正文复制', async ({ page }) => {
+test('文本消息使用统一 multipart 接口发送，并按日期分组且仅允许消息正文复制', async ({ page }, testInfo) => {
   await page.clock.setFixedTime(new Date('2026-10-30T04:00:00Z'));
   let readFailure = true;
   const messages: Record<string, unknown>[] = [
@@ -419,9 +428,13 @@ test('文本消息使用统一 multipart 接口发送，并按日期分组且仅
       if (String(request.postData()).includes('触发错误')) {
         return route.fulfill({ status: 500, json: { code: 'CHAT_SEND_FAILED', detail: '消息发送失败' } });
       }
-      if (!String(request.postData()).includes('晚上见')) throw new Error('消息文本未包含在 multipart 请求中');
-      const message = { id: '6eff1bc9-1f63-4bb1-ad77-698c3bdc9c6c', senderUserId: user.id,
-        senderNickname: user.nickname, type: 'TEXT', content: '晚上见 https://example.com/docs。', createdAt: '2026-09-14T12:00:00Z', attachment: null };
+      const form = await new Response(new Uint8Array(request.postDataBuffer()!), { headers: { 'Content-Type': headers['content-type'] } }).formData();
+      const quotedMarkdown = '晚上见 **队友**\n[查看攻略](https://example.com/raid)';
+      const isMarkdown = form.get('content') !== '晚上见';
+      if (isMarkdown) expect(String(form.get('content')).replaceAll('\r\n', '\n')).toBe(quotedMarkdown);
+      const message = { id: isMarkdown ? form.get('messageId') : '6eff1bc9-1f63-4bb1-ad77-698c3bdc9c6c', senderUserId: user.id,
+        senderNickname: user.nickname, type: 'TEXT', content: isMarkdown ? quotedMarkdown : '晚上见 https://example.com/docs。',
+        createdAt: isMarkdown ? '2026-09-14T12:01:00Z' : '2026-09-14T12:00:00Z', attachment: null };
       messages.push(message);
       return route.fulfill({ status: 201, json: message });
     }
@@ -450,6 +463,13 @@ test('文本消息使用统一 multipart 接口发送，并按日期分组且仅
   await expect(page.locator('html')).toHaveAttribute('data-external-url', 'https://example.com/docs');
   await expect(page.locator('.message-list')).toHaveCSS('user-select', 'text');
   await expect(page.locator('.chat-message-content').first()).toHaveCSS('user-select', 'text');
+  await page.getByRole('textbox', { name: '消息内容' }).fill('晚上见 **队友**\n[查看攻略](https://example.com/raid)');
+  await expect(composer).toHaveValue('晚上见 **队友**\n[查看攻略](https://example.com/raid)');
+  await composer.press('Enter');
+  await expect(page.locator('.chat-message-content').last().locator('strong')).toHaveText('队友');
+  await page.getByRole('link', { name: '查看攻略', exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-external-url', 'https://example.com/raid');
+  await page.locator('.message-list').screenshot({ path: testInfo.outputPath('markdown-chat.png') });
 
   const composerBoundsBeforeError = await page.locator('.composer').boundingBox();
   await composer.fill('触发错误');

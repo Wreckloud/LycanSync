@@ -3,9 +3,13 @@ import { onMounted, ref } from 'vue';
 import { X } from '@lucide/vue';
 import { keepDialogFocus } from '../dialogFocus';
 import { useBackdropDismiss } from '../useBackdropDismiss';
+import InlineFeedback from '../InlineFeedback.vue';
+import MarkdownText from '../MarkdownText.vue';
+import about from './about.md?raw';
 
 const emit = defineEmits<{ close: [] }>();
 const dialog = ref<HTMLElement | null>(null);
+const linkError = ref('');
 const backdropEvents = useBackdropDismiss(() => emit('close'));
 onMounted(() => dialog.value?.focus());
 </script>
@@ -18,7 +22,10 @@ onMounted(() => dialog.value?.focus());
         <h2 id="about-lycansync-title">关于 LycanSync</h2>
         <button type="button" class="dialog-close" @click="emit('close')"><X :size="16" aria-hidden="true" /><span>关闭</span></button>
       </header>
-      <article class="about-content"><p>这里还在施工中</p></article>
+      <article class="about-content">
+        <MarkdownText :content="about" document-style @link-error="linkError = '无法打开默认浏览器。'" />
+        <InlineFeedback :message="linkError" />
+      </article>
     </section>
   </div>
 </template>
@@ -26,6 +33,5 @@ onMounted(() => dialog.value?.focus());
 <style scoped>
 .about-dialog { --dialog-width: 540px; }
 .about-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.about-content { margin-top: 12px; overflow-wrap: anywhere; }
-.about-content > p { margin: 0; }
+.about-content { margin-top: 12px; user-select: text; }
 </style>

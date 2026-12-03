@@ -23,6 +23,7 @@ import ChatMediaViewer from './ChatMediaViewer.vue';
 import RecordingThumbnail from './settings/RecordingThumbnail.vue';
 import { chatMediaFormat, formatAttachmentSize } from '../chat/chatMedia';
 import DialogTransition from './DialogTransition.vue';
+import MarkdownText from './MarkdownText.vue';
 
 type PendingAttachment = DraftAttachment & {
   preparing: boolean;
@@ -30,7 +31,6 @@ type PendingAttachment = DraftAttachment & {
   thumbnailRequest?: AbortController;
   originalSizeError?: string;
 };
-type MessageSegment = { text: string; href?: string };
 const props = defineProps<{ group: GroupSummary; members: GroupMember[]; user: AuthUser; syncError?: string; recordingAttachment?: RecordingLibraryEntry }>();
 const emit = defineEmits<{ initialLoad: [groupId: string]; retrySync: []; recordingConsumed: [] }>();
 const pendingPreview = ref<PendingAttachment | null>(null);
@@ -399,39 +399,6 @@ function startsNewMessageGroup(message: ChatMessage, index: number) {
   return previous.senderUserId !== message.senderUserId || gap < 0 || gap > MESSAGE_GROUP_MAX_GAP_MS;
 }
 
-function messageSegments(content: string): MessageSegment[] {
-  const segments: MessageSegment[] = [];
-  const pattern = /https?:\/\/[^\s<>"']+/giu;
-  let position = 0;
-  for (const match of content.matchAll(pattern)) {
-    const rawUrl = match[0].replace(/[，。！？；：、,.!?;:]+$/u, '');
-    const url = safeHttpUrl(rawUrl);
-    if (!url || match.index === undefined) continue;
-    if (match.index > position) segments.push({ text: content.slice(position, match.index) });
-    segments.push({ text: rawUrl, href: url });
-    const trailingText = match[0].slice(rawUrl.length);
-    if (trailingText) segments.push({ text: trailingText });
-    position = match.index + match[0].length;
-  }
-  if (position < content.length) segments.push({ text: content.slice(position) });
-  return segments;
-}
-
-function safeHttpUrl(value: string) {
-  try {
-    const url = new URL(value);
-    return ['http:', 'https:'].includes(url.protocol) ? url.href : undefined;
-  } catch { return undefined; }
-}
-
-function openLink(url: string) {
-  if (window.lycanDesktop) {
-    void window.lycanDesktop.openExternal(url).catch(() => { linkError.value = '无法打开默认浏览器。'; });
-    return;
-  }
-  window.open(url, '_blank', 'noopener,noreferrer');
-}
-
 function refreshOnActivation() {
   if (document.visibilityState === 'hidden') return;
   refreshCalendar();
@@ -509,7 +476,8 @@ onScopeDispose(() => {
             <div class="chat-message-body">
               <div v-if="startsNewMessageGroup(message, index)" class="chat-message-meta"><button v-if="message.senderDeletedAt" type="button" class="chat-historical-sender" @click="showHistoricalProfile(message, $event.currentTarget as HTMLElement)">{{ senderName(message) }}</button><strong v-else>{{ senderName(message) }}</strong><time :datetime="message.createdAt" :title="formatFullMessageTime(message.createdAt)">{{ formatMessageTime(message.createdAt, calendarNow) }}</time></div>
               <div class="chat-message-main">
-                <p v-if="message.content" class="chat-message-content"><template v-for="(segment, segmentIndex) in messageSegments(message.content)" :key="segmentIndex"><a v-if="segment.href" class="chat-message-link" :href="segment.href" @click.prevent="openLink(segment.href)">{{ segment.text }}</a><template v-else>{{ segment.text }}</template></template></p>
+                <MarkdownText v-if="message.content" class="chat-message-content" :content="message.content"
+                  @link-error="linkError = '无法打开默认浏览器。'" />
                 <ChatTransferStatus v-if="transfers.outgoing.has(message.id) || message.attachment?.transferStatus"
                   :group-id="group.id" :message="message" :job="transfers.outgoing.get(message.id)" @retry="transfers.retry" @dismiss="transfers.forget" />
                 <ChatImage v-else-if="message.type === 'IMAGE' && message.attachment" :group-id="group.id" :attachment-id="message.attachment.id"
