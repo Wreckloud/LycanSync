@@ -8,7 +8,7 @@ import { useScreenShareSelection } from './rtc/useScreenShareSelection';
 
 const script = parse(readFileSync(new URL('./App.vue', import.meta.url), 'utf8')).descriptor.scriptSetup!.content;
 const source = ts.createSourceFile('App.ts', script, ts.ScriptTarget.Latest, true);
-const functions = ['requestNativeScreenSource', 'shareCurrentGame', 'shareAndRecord', 'updateVoiceMode'];
+const functions = ['requestNativeScreenSource', 'toggleScreenShare', 'shareCurrentGame', 'shareAndRecord', 'updateVoiceMode'];
 const variables = ['currentGame', 'gameShareBusy'];
 const compiled = ts.transpile(source.statements.filter(statement => ts.isFunctionDeclaration(statement)
   ? functions.includes(statement.name?.text ?? '') : ts.isVariableStatement(statement)
@@ -37,7 +37,7 @@ function setup() {
     Track: { Source: { ScreenShare: 'screen_share' } },
     rtc: reactive({ room: {}, screenShareActive: false, busySources: [] as string[], screenShareQualityBusy: false, screenShareSourceBusy: false,
       toggleMedia: vi.fn(async () => {}) }),
-    recording: { busy: ref(false), start: vi.fn(async () => {}) },
+    recording: { busy: ref(false), settings: ref({ autoRecord: false }), start: vi.fn(async () => {}) },
     audioShortcuts: { error: '', bindings: { pushToTalk: '' }, setVoiceMode: vi.fn() }, openSettings: vi.fn(),
   };
   const scope = effectScope(); scopes.push(scope);
@@ -51,7 +51,7 @@ function setup() {
   const app = runInNewContext(`${compiled}\n({ ${functions.join(', ')}, currentGame, resolveGameScreenSource })`, Object.assign(state, { captureSelection, resolveGameScreenSource })) as {
     resolveGameScreenSource: (game: DetectedActivity, pendingCapabilities: ReturnType<typeof capabilities>) => Promise<unknown>;
     requestNativeScreenSource: (pendingCapabilities: ReturnType<typeof capabilities>) => Promise<unknown>;
-    shareCurrentGame: () => Promise<void>; shareAndRecord: () => Promise<void>;
+    toggleScreenShare: () => Promise<void>; shareCurrentGame: () => Promise<void>; shareAndRecord: () => Promise<void>;
     updateVoiceMode: (mode: string, opener: unknown) => void;
   };
   return { app, state, sources, game, captureSelection, resolve: () => app.resolveGameScreenSource(game, capabilities()) };
@@ -146,6 +146,19 @@ it.each(['success', 'cancel', 'leave', 'switch', 'disposed'])('共享并录制�
   });
   await f.app.shareAndRecord();
   expect(f.state.recording.start).toHaveBeenCalledTimes(outcome === 'success' ? 1 : 0);
+});
+
+it.each([false, true])('普通共享只在启用自动录制时启动录制，停止共享不会重开录制（%s）', async autoRecord => {
+  const f = setup();
+  f.state.recording.settings.value.autoRecord = autoRecord;
+  f.state.rtc.toggleMedia.mockImplementation(async () => { f.state.rtc.screenShareActive = !f.state.rtc.screenShareActive; });
+
+  await f.app.toggleScreenShare();
+  expect(f.state.rtc.screenShareActive).toBe(true);
+  expect(f.state.recording.start).toHaveBeenCalledTimes(autoRecord ? 1 : 0);
+  await f.app.toggleScreenShare();
+  expect(f.state.rtc.screenShareActive).toBe(false);
+  expect(f.state.recording.start).toHaveBeenCalledTimes(autoRecord ? 1 : 0);
 });
 
 it('未绑定入口进入设置但不再注入重复提示，不提前开启按键发言', () => {
