@@ -14,6 +14,7 @@ test('伴奏持续有声时，弱谐波能贴底且主音和中等频段仍清�
       tone.connect(gain).connect(output);
       tone.start();
       await context.resume();
+      Object.assign(window, { silenceSpectrumTest: () => { gain.gain.value = 0; } });
       return output.stream;
     };
   });
@@ -27,8 +28,22 @@ test('伴奏持续有声时，弱谐波能贴底且主音和中等频段仍清�
   const heights = await bars.evaluateAll(items => items.map(item => item.clientHeight));
   console.log('稳定谐波的各柱高度（px）', heights.join(', '));
   expect(heights.filter(h => h === 4).length).toBeGreaterThanOrEqual(2);
+  const restingPeaksTouchFloor = () => bars.evaluateAll(items => {
+    const resting = items.filter(item => item.clientHeight === 4);
+    const floor = items[0].parentElement!.getBoundingClientRect().bottom;
+    return resting.length >= 2 && resting.every(item => {
+      const peakBottom = item.getBoundingClientRect().bottom - parseFloat(getComputedStyle(item, '::after').bottom);
+      return Math.abs(floor - peakBottom) <= 1;
+    });
+  });
+  await expect.poll(restingPeaksTouchFloor).toBe(true);
+  await card.screenshot({ path: test.info().outputPath('playing-floor.png') });
   expect(heights.some(h => h > 4 && h <= 12)).toBe(true);
   expect(heights.some(h => h > 12 && h < 50)).toBe(true);
+  await page.evaluate(() => (window as Window & { silenceSpectrumTest?: () => void }).silenceSpectrumTest!());
+  await expect.poll(() => bars.evaluateAll(items => items.every(item => item.clientHeight === 0
+    && parseFloat(getComputedStyle(item, '::after').bottom) === 0))).toBe(true);
+  await card.screenshot({ path: test.info().outputPath('paused-floor.png') });
 });
 
 test('伴奏静音时保留底线，恢复播放继续显示，结束分享后峰值自然退场', async ({ page }) => {
@@ -104,7 +119,16 @@ test('伴奏静音时保留底线，恢复播放继续显示，结束分享后�
   expect(drifting.height).toBe(0);
   expect(drifting.peak).toBeGreaterThan(2);
   expect(drifting.peak).toBeLessThan(Math.max(...stopped.map(band => band.bottom + 2)));
-  await page.clock.runFor(1600);
+  // 最后一个峰值触底时，仍应与静音分享时使用同一落点，再结束展示。
+  let landed = false;
+  for (let frame = 0; frame < 24; frame++) {
+    await page.clock.runFor(80);
+    if (await spectrum.count() && (await floorState()).every(band => band.bottom === 0)) { landed = true; break; }
+  }
+  expect(landed).toBe(true);
+  expect(await floorState()).toEqual(settledPeaks);
+  await card.screenshot({ path: test.info().outputPath('stopped-floor.png') });
+  await page.clock.runFor(400);
   await expect(spectrum).toHaveCount(0);
   await page.clock.resume();
 
