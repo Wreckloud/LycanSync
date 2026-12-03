@@ -187,6 +187,7 @@ defineExpose({ closeAll, disarmAll: windows.disarmAll, count, inlineExpanded, au
         @toggle-share-audio="emit('toggleShareAudio', entry.participant.identity)"
         @request-control="emit('requestControl', entry.participant.identity)"
         @cancel-control="rtc.cancelPendingRemoteControl(entry.participant.identity)" @stop-control="rtc.exitRemoteControl"
+        @enter-annotation-mode="rtc.discardQueuedRemotePointer"
         @remote-input="rtc.sendRemoteControlInput" />
     </Teleport>
   </template>

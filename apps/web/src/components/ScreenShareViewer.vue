@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
-import { Pin, PinOff, Volume2, VolumeX } from '@lucide/vue';
+import { computed, inject, onMounted, onScopeDispose, ref, watch } from 'vue';
+import { Keyboard, Pencil, Pin, PinOff, Volume2, VolumeX } from '@lucide/vue';
+import { Track } from 'livekit-client';
 import type { ControlWindow } from '../viewing/useScreenShareWindows';
 import type { RemoteControlInput } from '../rtc/remoteControl';
 import ParticipantCard from './ParticipantCard.vue';
+import { screenAnnotationsKey } from '../rtc/screenAnnotations';
 
 const props = defineProps<{
   entry: ControlWindow;
@@ -23,12 +25,22 @@ const props = defineProps<{
   shareMuted: boolean;
 }>();
 const emit = defineEmits<{ requestControl: []; cancelControl: []; stopControl: [];
-  remoteInput: [input: RemoteControlInput]; toggleShareAudio: [] }>();
+  remoteInput: [input: RemoteControlInput]; toggleShareAudio: []; enterAnnotationMode: [] }>();
 const pinned = ref(false);
 const pinBusy = ref(false);
 const error = ref('');
 const bridge = props.entry.window.lycanViewerWindow;
 const name = computed(() => { void props.revision; return props.entry.participant.name || props.entry.participant.identity; });
+const annotations = inject(screenAnnotationsKey, undefined);
+const drawing = ref(false);
+const canDraw = computed(() => {
+  void props.revision;
+  const participant = props.entry.participant;
+  const sid = participant.getTrackPublication(Track.Source.ScreenShare)?.trackSid;
+  return !props.ended && !props.reconnecting && !props.inputBlocked && !props.privateControl
+    && Boolean(sid && annotations?.canDraw(participant.identity, sid));
+});
+watch(canDraw, (allowed) => { if (!allowed) drawing.value = false; }, { flush: 'sync' });
 let disposed = false;
 let stopState: (() => void) | undefined;
 
@@ -43,8 +55,14 @@ async function togglePinned() {
   finally { if (!disposed) pinBusy.value = false; }
 }
 
+function toggleDrawing() {
+  if (!drawing.value) emit('enterAnnotationMode');
+  drawing.value = !drawing.value;
+}
+
 function escape() {
-  if (props.controlActive) emit('stopControl');
+  if (drawing.value) drawing.value = false;
+  else if (props.controlActive) emit('stopControl');
   else void bridge?.exitFullscreen().catch(() => { if (!disposed) error.value = '无法退出全屏，请使用窗口控制重试。'; });
 }
 
@@ -59,6 +77,9 @@ onScopeDispose(() => { disposed = true; stopState?.(); });
   <section class="screen-share-viewer" :aria-label="name + '的远程控制窗口'" @keydown.esc.stop="escape">
     <header class="viewer-toolbar">
       <span>{{ groupName }}<small v-if="reconnecting">正在重连…</small></span>
+      <button v-if="canDraw" type="button" class="viewer-action viewer-annotation-action" :class="{ 'is-active': drawing }" :aria-pressed="drawing"
+        :title="drawing ? '返回键鼠' : '画笔'" @click="toggleDrawing">
+        <Keyboard v-if="drawing" :size="15" /><Pencil v-else :size="15" />{{ drawing ? '返回键鼠' : '画笔' }}</button>
       <button v-if="!isLocal && shareAudio && !ended" type="button" class="viewer-action"
         :disabled="!listening" :aria-label="shareMuted ? '恢复这路共享声音' : '静音这路共享声音'"
         :aria-pressed="shareMuted" @click="emit('toggleShareAudio')">
@@ -74,7 +95,7 @@ onScopeDispose(() => { disposed = true; stopState?.(); });
     <ParticipantCard v-else :participant="entry.participant" :revision="revision" :avatar="avatar"
       :is-local="isLocal" :is-listening="listening" variant="viewer" :input-blocked="inputBlocked"
       :remote-control-available="controlAvailable"
-      :remote-control-active="controlActive" :remote-control-pending="controlPending"
+      :remote-control-active="controlActive" :remote-control-pending="controlPending" :annotation-mode="drawing"
       @request-control="emit('requestControl')" @cancel-control="emit('cancelControl')"
       @stop-control="emit('stopControl')" @remote-input="emit('remoteInput', $event)" @notice="error = $event" />
     <p class="viewer-feedback" role="status">{{ error }}</p>

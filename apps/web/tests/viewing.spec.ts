@@ -38,12 +38,18 @@ test.beforeEach(async ({ page }) => {
     await route.fulfill({ contentType: 'text/javascript', body: `
 import { ref, shallowRef, markRaw } from ${JSON.stringify(vuePath)};
 import { LocalVideoTrack, RemoteAudioTrack, RemoteVideoTrack, RemoteTrackPublication, Track, TrackEvent, RoomEvent } from ${JSON.stringify(livekitPath)};
+import { useScreenAnnotations } from '/src/rtc/screenAnnotations.ts';
 export function useRtcRoom() {
   const revision = ref(0), status = ref('idle'), room = shallowRef(null), participants = shallowRef([]);
   const listening = ref(true), microphoneIntent = ref(false), microphoneEnabled = ref(false);
   const remoteControlShares = ref({}), remoteControlActive = ref(null), remoteControlPending = ref(null);
   const remoteControlAvailable = ref({}), remoteControlRequest = ref(null);
-  const inputs = [];
+  const inputs = [], annotationPackets = [];
+  const annotations = markRaw(useScreenAnnotations({ room: () => room.value, localShare: () => {
+    void revision.value;
+    const publication = local.getTrackPublication(Track.Source.ScreenShare);
+    return publication ? { sid: publication.trackSid } : null;
+  } }));
   const makeRoom = () => {
     const callbacks = new Map();
     return markRaw({ localParticipant: local, remoteParticipants: new Map(friends.map((member) => [member.identity, member])), state: 'connected',
@@ -64,7 +70,7 @@ export function useRtcRoom() {
     const video = isLocal ? track : new RemoteVideoTrack(stream.getVideoTracks()[0].clone(), 'share-' + identity,
       { getStats: async () => reports[identity] || new Map() });
     const audio = { isLocal: false, getRTCStatsReport: async () => reports[identity] || new Map() };
-    const publication = isLocal ? { track: video, isMuted: false } : new RemoteTrackPublication(Track.Kind.Video,
+    const publication = isLocal ? { track: video, trackSid: 'share-' + identity, isMuted: false } : new RemoteTrackPublication(Track.Kind.Video,
       { sid: 'share-' + identity, name: 'share', type: 1, source: 3, simulcast: true }, true);
     if (!isLocal) {
       remoteTracks.push(video);
@@ -82,6 +88,9 @@ export function useRtcRoom() {
     }
   }); };
   const local = makeParticipant('user-viewing-user', '自己', true);
+  local.publishData = async (payload, options) => {
+    annotationPackets.push({ message: JSON.parse(new TextDecoder().decode(payload)), options });
+  };
   const friends = ['A','B','C','D','E','F','G','H'].map((id) => makeParticipant(id, '成员' + id));
   window.__viewingTest = {
     addShareAudio(ids) {
@@ -138,6 +147,12 @@ export function useRtcRoom() {
     control(identity) { remoteControlShares.value = { ...remoteControlShares.value, [identity]: { kind: 'monitor', shareSessionId: identity + '-share' } }; remoteControlAvailable.value = { ...remoteControlAvailable.value, [identity]: true }; revision.value++; },
     grant(identity) { remoteControlPending.value = null; remoteControlActive.value = { identity, shareSessionId: identity + '-share', controlSessionId: identity + '-control', trackSid: 'share-' + identity }; },
     inputEvents() { return inputs.slice(); },
+    annotationPackets() { return annotationPackets.slice(); },
+    permitAnnotation(identity, allowed) {
+      annotations.receive(room.value, identity, new TextEncoder().encode(JSON.stringify({
+        type: 'permit', sid: 'share-' + identity, key: allowed ? 'permit-for-test' : null,
+      })));
+    },
     disconnected(identity) {
       participants.value = participants.value.filter((member) => member.identity !== identity);
       room.value.emit(RoomEvent.ParticipantDisconnected, friends.find((member) => member.identity === identity));
@@ -163,7 +178,7 @@ export function useRtcRoom() {
     needsAudioPlayback: ref(false), remoteControlShares, remoteControlActive, remoteControlAvailable,
     remoteControlPresentations: ref({}), remoteControlRestoring: ref(false),
     screenShareAudioRestricted: ref(false),
-    remoteControlPending, remoteControlRequest, remoteControlOwner: ref(null),
+    remoteControlPending, remoteControlRequest, remoteControlOwner: ref(null), annotations,
     remoteControlCleanupPending: ref(false), remoteControlGranting: ref(false),
     currentScreenShareQuality, screenShareQualityBusy: ref(false), screenShareSourceBusy: ref(false),
     currentScreenShareAudioMode: ref('unavailable'),
@@ -192,6 +207,7 @@ export function useRtcRoom() {
     async setScreenShareQuality(value) { currentScreenShareQuality.value = value; return true; },
     async setScreenShareAudioEnabled() { return false; }, async changeScreenShareSource() { return false; },
     async requestRemoteControl(identity) { remoteControlPending.value = { identity, requestId: identity + '-request', phase: 'waiting' }; },
+    discardQueuedRemotePointer() {},
     sendRemoteControlInput(input) { inputs.push(input); },
     async exitRemoteControl() { remoteControlActive.value = null; },
     async revokeRemoteControl() {}, async retryRemoteControlCleanup() {}, async allowRemoteControl() {},
@@ -1522,6 +1538,87 @@ test('远控授权和画面匹配后才打开专用控制窗，普通观看关�
   await page.getByRole('button', { name: '聚焦成员A', exact: true }).click();
   await page.locator('.viewing-tile').hover();
   await expect(page.getByRole('button', { name: '请求远程控制', exact: true })).toHaveCSS('opacity', '1');
+});
+
+test('共享画笔受当前画面授权，在远控窗标记时释放按键且不发送输入', async ({ page }, testInfo) => {
+  type TestRtc = { grant(id: string): void; control(id: string): void; permitAnnotation(id: string, allowed: boolean): void;
+    paint(width: number, height: number, color: string): void;
+    inputEvents(): Array<{ kind: string; key: string }>;
+    annotationPackets(): Array<{ message: { type: string; id: string; points: number[][] }; options: { reliable: boolean; destinationIdentities: string[] } }>; };
+  await sharing(page, ['user-viewing-user']);
+  const shareOptions = page.getByRole('button', { name: '共享选项' });
+  await shareOptions.click();
+  const permit = page.getByRole('checkbox', { name: '允许画面标记' });
+  await expect(permit).not.toBeChecked();
+  await permit.check();
+  await expect(permit).toBeChecked();
+  await permit.uncheck();
+  await expect(permit).not.toBeChecked();
+  await shareOptions.click();
+  await sharing(page, ['A']);
+  await page.evaluate(() => {
+    const rtc = (window as unknown as { __viewingTest: TestRtc }).__viewingTest;
+    rtc.paint(320, 180, '#304554');
+    rtc.control('A');
+  });
+  await page.getByRole('button', { name: '观看成员A的共享画面', exact: true }).click();
+  await page.locator('.viewing-tile').hover();
+  const focusPen = page.getByRole('button', { name: '画笔', exact: true });
+  await expect(focusPen).toHaveCount(0);
+  await page.evaluate(() => (window as unknown as { __viewingTest: TestRtc }).__viewingTest.permitAnnotation('A', true));
+  await focusPen.click();
+  await expect(page.locator('.viewing-tile')).toHaveClass(/is-annotating/);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.viewing-tile')).not.toHaveClass(/is-annotating/);
+
+  const popup = page.waitForEvent('popup');
+  await page.evaluate(() => (window as unknown as { __viewingTest: TestRtc }).__viewingTest.grant('A'));
+  const controller = await popup;
+  await expect(controller.locator('video.is-video-ready')).toBeVisible();
+  await controller.locator('.participant-media').click();
+  await controller.keyboard.down('b');
+  const inputs = () => page.evaluate(() => (window as unknown as { __viewingTest: TestRtc }).__viewingTest.inputEvents());
+  await expect.poll(inputs).toContainEqual({ kind: 'keyDown', key: 'letterB' });
+  await controller.getByRole('button', { name: '画笔', exact: true }).click();
+  await expect.poll(inputs).toContainEqual({ kind: 'keyUp', key: 'letterB' });
+  await expect(controller.getByText('画笔模式 · Esc 返回键鼠', { exact: true })).toBeVisible();
+  const beforeDrawing = (await inputs()).length;
+  const canvas = controller.locator('.screen-annotation-layer.is-drawing');
+  const bounds = await canvas.boundingBox();
+  if (!bounds) throw new Error('画笔未覆盖共享画面');
+  const from = { x: bounds.x + bounds.width * .39, y: bounds.y + bounds.height * .42 };
+  await controller.mouse.move(from.x, from.y);
+  await controller.mouse.down();
+  await controller.mouse.move(from.x + 58, from.y - 25, { steps: 8 });
+  await controller.mouse.move(from.x + 96, from.y + 29, { steps: 8 });
+  await controller.mouse.up();
+  await expect(canvas.locator('polyline')).toHaveCount(1);
+  await controller.keyboard.press('c');
+  expect((await inputs()).length).toBe(beforeDrawing);
+  const readPackets = () => page.evaluate(() => (window as unknown as { __viewingTest: TestRtc }).__viewingTest.annotationPackets());
+  const packets = await readPackets();
+  expect(packets.some(({ message, options }) => message.type === 'stroke' && options.reliable
+    && options.destinationIdentities.join() === 'A')).toBe(true);
+  await controller.screenshot({ path: testInfo.outputPath('remote-control-annotation.png') });
+
+  await controller.mouse.move(from.x - 145, from.y + 70);
+  await controller.mouse.down();
+  await controller.mouse.move(from.x + 295, from.y + 70, { steps: 80 });
+  await controller.mouse.up();
+  const segments = (await readPackets()).slice(packets.length).filter(packet => packet.options.reliable);
+  expect(segments).toHaveLength(2);
+  expect(segments[0]!.message.points).toHaveLength(64);
+  expect(segments[1]!.message.points[0]).toEqual(segments[0]!.message.points.at(-1));
+  expect(segments[1]!.message.points.length).toBeGreaterThan(1);
+
+  await controller.keyboard.press('Escape');
+  await expect(controller.getByRole('button', { name: '画笔', exact: true })).toBeVisible();
+  await expect(controller.getByRole('button', { name: '退出远程控制', exact: true })).toBeVisible();
+  await controller.locator('.participant-media').click();
+  await controller.keyboard.press('d');
+  await expect.poll(inputs).toContainEqual({ kind: 'keyDown', key: 'letterD' });
+  await page.evaluate(() => (window as unknown as { __viewingTest: TestRtc }).__viewingTest.permitAnnotation('A', false));
+  await expect(controller.locator('.screen-annotation-layer')).toHaveCount(0);
 });
 
 

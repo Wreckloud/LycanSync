@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { motionDurationMs } from '../styles/motion';
-import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
+import { computed, inject, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
 import type { UnwrapNestedRefs } from 'vue';
 import type { MediaDiagnosticsSnapshot } from '../diagnostics/mediaDiagnostics';
-import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Grid2X2, Focus, Maximize, Minimize, Volume2, VolumeX, X } from '@lucide/vue';
-import { VideoQuality, type Room } from 'livekit-client';
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Grid2X2, Focus, Maximize, Minimize, Pencil, Volume2, VolumeX, X } from '@lucide/vue';
+import { Track, VideoQuality, type Room } from 'livekit-client';
 import type { useScreenShareLayout, ViewedShare } from '../viewing/useScreenShareLayout';
 import { useViewingSize } from '../viewing/useViewingSize';
 import ParticipantCard from './ParticipantCard.vue';
@@ -14,6 +14,7 @@ import { screenAudioPublication } from '../rtc/applicationAudio';
 import ViewingConnectionStatus from './ViewingConnectionStatus.vue';
 import HorizontalScroll from './HorizontalScroll.vue';
 import { observeWindowLayoutRestore } from '../viewing/windowLayoutRestore';
+import { screenAnnotationsKey } from '../rtc/screenAnnotations';
 
 const props = withDefaults(defineProps<{
   view: UnwrapNestedRefs<ReturnType<typeof useScreenShareLayout>>;
@@ -36,6 +37,16 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ detach: []; return: []; 'update:folded': [folded: boolean]; 'update:stageHidden': [hidden: boolean]; notice: [message: string];
   toggleShareAudio: [identity: string]; changeShareVolume: [identity: string, volume: number] }>();
 const panel = ref<HTMLElement | null>(null);
+const annotations = inject(screenAnnotationsKey, undefined);
+const drawing = ref(false);
+const drawingTarget = computed(() => {
+  void props.revision;
+  if (!props.active || !props.videoActive || props.folded || props.reconnecting || props.view.mode !== 'focus') return;
+  const share = props.view.focusedShare;
+  const sid = share?.participant.getTrackPublication(Track.Source.ScreenShare)?.trackSid;
+  if (share && sid && annotations?.canDraw(share.participant.identity, sid)) return share.key;
+});
+watch(drawingTarget, () => { drawing.value = false; }, { flush: 'sync' });
 const ratios = ref<Record<number, number>>({});
 const framing = ref(false);
 let panelAnimation: Animation | undefined;
@@ -332,7 +343,7 @@ function stepFocus(direction: -1 | 1) {
 
 let lastLayoutWheelAt = -Infinity;
 function layoutWheel(event: WheelEvent) {
-  if ((event.target as Element).closest('.inline-volume')) return;
+  if (drawing.value || (event.target as Element).closest('.inline-volume')) return;
   if (event.ctrlKey || event.metaKey || event.deltaY <= 0 || Math.abs(event.deltaX) >= event.deltaY) return;
   const now = performance.now();
   if (now - lastLayoutWheelAt >= 160) {
@@ -345,7 +356,8 @@ function layoutWheel(event: WheelEvent) {
 }
 
 function escape(event: KeyboardEvent) {
-  if (props.view.expanded) props.view.expanded = false;
+  if (drawing.value) drawing.value = false;
+  else if (props.view.expanded) props.view.expanded = false;
   else props.view.collapse();
   event.preventDefault();
   event.stopPropagation();
@@ -428,7 +440,8 @@ onScopeDispose(() => {
       <HorizontalScroll label="共享画面网格">
         <TransitionGroup v-if="active" name="view-tile" tag="div" class="viewing-grid" :class="{ 'is-focus': focus, 'is-single': singleStage }" :style="{ '--view-rows': sizing.rows }"
           @before-leave="($event as HTMLElement).inert = true">
-          <div v-for="share in view.displayed" :key="share.key" class="viewing-tile" :style="tileStyle(share)">
+          <div v-for="share in view.displayed" :key="share.key" class="viewing-tile" :style="tileStyle(share)"
+            :class="{ 'is-annotating': drawing && drawingTarget === share.key }">
             <div class="viewing-surface" role="button" tabindex="0"
               :aria-label="focus ? '放大聚焦画面' : '聚焦' + share.participant.name"
               @click="select(share)" @keydown.enter.self.prevent="select(share)" @keydown.space.self.prevent="select(share)">
@@ -438,6 +451,7 @@ onScopeDispose(() => {
                 :recording-elapsed="recordingElapsed"
                 :is-listening="listening" :input-blocked="true" :show-fullscreen="false"
                 :private-control="privateControl(share.participant.identity)" :view-quality="quality"
+                :annotation-mode="drawing && drawingTarget === share.key"
                 @video-size="videoSize(share.key, $event)" @notice="emit('notice', $event)" />
             </div>
             <slot v-if="focus" name="control" :identity="share.participant.identity" />
@@ -451,6 +465,9 @@ onScopeDispose(() => {
                 :aria-label="view.membersVisible ? '收起成员' : '展开成员'" :aria-expanded="view.membersVisible"
                 @click="toggleMembers"><ChevronDown :size="16" /></button>
               <div class="viewing-action-buttons">
+                <button v-if="drawingTarget === share.key" type="button" :aria-pressed="drawing"
+                  :aria-label="drawing ? '退出画笔' : '画笔'" :title="drawing ? '退出画笔 · Esc' : '画笔'"
+                  class="viewing-annotation-toggle" @click="drawing = !drawing"><Pencil :size="15" /></button>
                 <MemberVolumeButton v-if="focus && listening && share.participant !== room?.localParticipant && screenAudioPublication(share.participant)?.track"
                   slider-label="共享画面音量" :volume="shareVolume(share.participant.identity)" :max="SHARE_VOLUME_MAX"
                   :label="shareVolume(share.participant.identity) ? '静音这路共享声音' : '恢复这路共享声音'"

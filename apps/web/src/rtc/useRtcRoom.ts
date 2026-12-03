@@ -18,6 +18,7 @@ import { NativeMicrophoneAudioSession, type NativeMicrophoneSettings } from './n
 import { nativeScreenAudioMode, type NativeScreenAudioMode } from './nativeScreenAudioMode';
 import { REMOTE_CONTROL_TOPIC, type RemoteControlInput } from './remoteControl';
 import { RemoteControlSession, type RemoteControlShare } from './remoteControlSession';
+import { SCREEN_ANNOTATIONS_TOPIC, useScreenAnnotations } from './screenAnnotations';
 import { DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY, validateCustomScreenShareQuality, canPublishScreenShareMiddleLayer, screenShareContentHint, screenShareDegradationPreference, screenShareLowerLayers, screenShareQuality, screenShareThumbnailPreset, screenShareVideoPreset, type CustomScreenShareQuality, type ScreenShareQualityId } from './screenShareQuality';
 import { syncScreenShareViewing } from './screenShareViewing';
 import { startScreenShareReceiveProtection } from './screenShareReceiveProtection';
@@ -226,6 +227,15 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   });
   const stopNativeRemoteControlListener = window.lycanDesktop?.onNativeRemoteControlStopped?.(target => remoteControl.stopFromDesktop(target));
   onScopeDispose(() => stopNativeRemoteControlListener?.());
+  const annotations = markRaw(useScreenAnnotations({
+    room: () => status.value === 'connected' ? activeRoom.value : null,
+    localShare: () => {
+      void revision.value;
+      const publication = activeRoom.value?.localParticipant.getTrackPublication(Track.Source.ScreenShare);
+      if (!publication?.track || screenShareResource?.stopping || screenShareResource?.sourceChanging) return null;
+      return { sid: publication.trackSid, onlyViewer: screenShareResource?.controllerIdentity };
+    },
+  }));
 
   function updateTrackSubscriptionPermissions(currentRoom: Room) {
     if (activeRoom.value !== currentRoom) return;
@@ -420,6 +430,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     microphoneTracks.clear();
     currentRoom?.removeAllListeners();
     remoteControl.clearRoomState();
+    annotations.reset();
     void currentRoom?.disconnect();
   });
 
@@ -484,9 +495,9 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       let remoteEventsEnabled = false;
       const receivedEntranceSounds = new Set<string>();
       currentRoom.on(RoomEvent.DataReceived, (payload, sender, _kind, topic) => {
-        if (!remoteEventsEnabled || topic !== REMOTE_CONTROL_TOPIC || !sender?.identity
-            || activeRoom.value !== currentRoom) return;
-        remoteControl.handleData(currentRoom, sender.identity, payload);
+        if (!remoteEventsEnabled || !sender?.identity || activeRoom.value !== currentRoom) return;
+        if (topic === REMOTE_CONTROL_TOPIC) remoteControl.handleData(currentRoom, sender.identity, payload);
+        else if (topic === SCREEN_ANNOTATIONS_TOPIC) annotations.receive(currentRoom, sender.identity, payload);
       });
       // 3. SDK 实例保持原样；事件更新数组与版本，驱动 Vue 重读成员和轨道状态。
       const applyRemoteAudioSubscription = (participant: RemoteParticipant) => {
@@ -514,21 +525,24 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       ].forEach((event) => currentRoom.on(event, refresh));
       // SDK 先发取消订阅事件，再清空 publication.track；同步重读会缓存旧播放轨道。
       currentRoom.on(RoomEvent.TrackUnsubscribed, () => queueMicrotask(refresh));
-      currentRoom.on(RoomEvent.TrackSubscribed, (_track, publication) => {
+      currentRoom.on(RoomEvent.TrackSubscribed, (_track, publication, participant) => {
         if (activeRoom.value === currentRoom && publication.source === Track.Source.ScreenShare) {
           syncScreenShareViewing(publication);
+          if (participant) annotations.query(participant.identity, publication.trackSid);
         }
       });
       currentRoom.on(RoomEvent.ParticipantConnected, (participant) => {
         updateTrackSubscriptionPermissions(currentRoom);
         if (remoteEventsEnabled) options?.events?.participantJoined?.(participant.identity);
         if (remoteEventsEnabled) remoteControl.announceParticipant(currentRoom, participant.identity);
+        if (remoteEventsEnabled && activeRoom.value === currentRoom) annotations.disclose(participant.identity);
         refresh();
       });
       currentRoom.on(RoomEvent.ParticipantDisconnected, (participant) => {
         receivedEntranceSounds.delete(participant.identity);
         updateTrackSubscriptionPermissions(currentRoom);
         remoteControl.participantDisconnected(currentRoom, participant.identity);
+        if (activeRoom.value === currentRoom) annotations.forgetPeer(participant.identity);
         if (remoteEventsEnabled) options?.events?.participantLeft?.(participant.identity);
         refresh();
       });
@@ -559,6 +573,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       currentRoom.on(RoomEvent.TrackUnpublished, (publication, participant) => {
         if (publication.source === Track.Source.ScreenShare && participant) {
           remoteControl.trackUnpublished(currentRoom, participant.identity, publication.trackSid);
+          if (activeRoom.value === currentRoom) annotations.forgetPeer(participant.identity, publication.trackSid);
         }
         if (remoteEventsEnabled && publication.source === Track.Source.ScreenShare) {
           options?.events?.screenShareStopped?.();
@@ -571,7 +586,10 @@ export function useRtcRoom(options?: RtcRoomOptions) {
           roomTracks.publishedSids.delete(publication.track);
           updateTrackSubscriptionPermissions(currentRoom);
         }
-        if (publication.source === Track.Source.ScreenShare) options?.events?.screenShareStopped?.();
+        if (publication.source === Track.Source.ScreenShare) {
+          if (activeRoom.value === currentRoom) annotations.ownTrackEnded(currentRoom.localParticipant.identity, publication.trackSid);
+          options?.events?.screenShareStopped?.();
+        }
         refresh();
       });
       currentRoom.registerByteStreamHandler(ENTRANCE_SOUND_TOPIC, async (reader, participantInfo) => {
@@ -622,6 +640,10 @@ export function useRtcRoom(options?: RtcRoomOptions) {
           if (reconnected) {
             updateTrackSubscriptionPermissions(currentRoom);
             remoteControl.queryParticipants(currentRoom);
+            currentRoom.remoteParticipants.forEach(participant => {
+              const video = participant.getTrackPublication(Track.Source.ScreenShare);
+              if (video?.track) annotations.query(participant.identity, video.trackSid);
+            });
           }
         }
         else if (connectionState === ConnectionState.Reconnecting
@@ -629,6 +651,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
           status.value = 'reconnecting';
           screenShareIntentVersion++;
           remoteControl.connectionReconnecting(currentRoom);
+          annotations.reset();
         }
         refresh();
       });
@@ -659,6 +682,10 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       status.value = 'connected';
       remoteEventsEnabled = true;
       remoteControl.queryParticipants(currentRoom);
+      currentRoom.remoteParticipants.forEach(participant => {
+        const video = participant.getTrackPublication(Track.Source.ScreenShare);
+        if (video?.track) annotations.query(participant.identity, video.trackSid);
+      });
 
       // 5. 明确加入语音后默认开麦；权限失败只保持关麦，不退出已经建立的语音会话。
       listening.value = true;
@@ -747,6 +774,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     microphoneTracks.clear();
     currentRoom?.removeAllListeners();
     remoteControl.clearRoomState();
+    annotations.reset();
     pendingMedia.value = new Set();
     busySources.value = [];
     screenShareActive.value = false;
@@ -1263,6 +1291,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
             && currentRoom.state === ConnectionState.Connected && shareResource?.liveKitTrackId != null,
           onGameSourceChanging: async () => {
             if (!shareResource || screenShareResource !== shareResource || shareResource.stopping) throw new Error('nativeVideoSessionStopped');
+            annotations.setAllowed(false);
             shareResource.sourceChanging = true;
             if (!await applyScreenShareAudioEnabled(false, true)) throw new Error('nativeAudioStopNotConfirmed');
             await remoteControl.endShare(currentRoom, shareResource.remoteShare);
@@ -1856,7 +1885,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     currentScreenShareQuality, currentCustomScreenShareQuality, screenShareQualityBusy, setScreenShareQuality,
     currentScreenShareAudioMode, screenShareSourceBusy, changeScreenShareSource, setScreenShareAudioEnabled,
     screenShareAudioRestricted,
-    remoteControlRequest: remoteControl.request, remoteControlOwner: remoteControl.owner,
+    remoteControlRequest: remoteControl.request, remoteControlOwner: remoteControl.owner, annotations,
     remoteControlShares: remoteControl.shares, shareTimings: remoteControl.shareTimings, remoteControlActive: remoteControl.active,
     remoteControlAvailable: remoteControl.available, remoteControlPresentations: remoteControl.presentations,
     remoteControlRestoring: remoteControl.restoring,
@@ -1867,6 +1896,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     sendRemoteControlInput: (input: RemoteControlInput) => remoteControl.sendInput(input),
     exitRemoteControl: () => remoteControl.exitControl(),
     revokeRemoteControl: () => remoteControl.revokeOwner(),
+    discardQueuedRemotePointer: () => remoteControl.discardQueuedPointer(),
     retryRemoteControlCleanup: () => remoteControl.retryCleanup(),
     remoteControlCleanupPending: remoteControl.cleanupPending,
     allowRemoteControl: (sourceId: string, publicVideo: boolean) => remoteControl.allow(sourceId, publicVideo),

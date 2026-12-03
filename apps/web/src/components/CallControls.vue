@@ -21,6 +21,7 @@ const props = withDefaults(defineProps<{
   quality: ScreenShareQualityId; shareAudio: boolean; audioMode?: NativeScreenAudioMode;
   waitingForGame?: boolean;
   shareAudioRestricted?: boolean;
+  annotationsAllowed?: boolean;
   recordingActive?: boolean; recordingBusy?: boolean; recordingElapsed?: string;
   customQuality?: CustomScreenShareQuality;
   voiceMode?: VoiceMode; pushToTalkBinding?: string; shortcutsReady?: boolean; shortcutsBusy?: boolean; shortcutsSupported?: boolean;
@@ -34,6 +35,7 @@ const emit = defineEmits<{
   voiceMode: [mode: VoiceMode, opener: HTMLElement]; processing: [enabled: boolean];
   shareGame: []; shareAndRecord: []; voiceVolumeBalance: [enabled: boolean];
   memberVolume: [identity: string, volume: number];
+  annotationsAllowed: [allowed: boolean];
 }>();
 type ControlMenu = 'microphone' | 'output' | 'share';
 const root = ref<HTMLElement | null>(null);
@@ -267,6 +269,8 @@ onScopeDispose(() => {
             @change="toggleShareAudio" /></label>
           <small v-if="desktop && sharing && shareAudioRestricted" class="call-audio-warning">远控画面不包含电脑声音，语音通话不受影响。</small>
           <small v-else-if="desktop && audioMode === 'unavailable'" class="call-audio-warning">当前系统不支持共享音频。</small>
+          <label v-if="sharing" class="call-share-audio"><span>允许画面标记</span><input type="checkbox" :checked="annotationsAllowed"
+            :disabled="shareBusy || !connected" @change="emit('annotationsAllowed', ($event.target as HTMLInputElement).checked)" /></label>
           <button v-if="desktop" type="button" class="call-settings-entry" @click="emit('recordingSettings', opener!); closeMenu()"><Settings :size="15" />共享与录制<ChevronRight class="call-menu-chevron" :size="14" /></button>
         </section>
         <Transition :name="submenuPlacement === 'right' ? 'surface-side' : 'surface-panel'">

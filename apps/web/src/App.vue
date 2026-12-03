@@ -32,6 +32,7 @@ import { observeWindowLayoutRestore } from './viewing/windowLayoutRestore';
 import { createGroup, updateGroup, findGroup, findGroups,
   type GroupDetail, type GroupMember, type GroupSummary } from './group/groupApi';
 import { useRtcRoom } from './rtc/useRtcRoom';
+import { screenAnnotationsKey } from './rtc/screenAnnotations';
 import { useMicrophoneTest } from './rtc/useMicrophoneTest';
 import { useMicrophoneDevices } from './rtc/useMicrophoneDevices';
 import { useAudioOutput } from './rtc/useAudioOutput';
@@ -183,6 +184,8 @@ const microphoneTest = reactive(useMicrophoneTest({
 watch(() => rtc.remoteControlRequest?.requestId ?? null, (requestId) => desktop?.setRemoteControlRequestNotice(requestId),
   { flush: 'sync' });
 onScopeDispose(() => desktop?.setRemoteControlRequestNotice(null));
+
+provide(screenAnnotationsKey, rtc.annotations);
 
 const microphoneDevices = reactive(useMicrophoneDevices({
   preferences: audioPreferences,
@@ -1335,6 +1338,7 @@ function participantListening(participant: Participant) {
                       :share-audio="rtc.screenShareActive ? sharingAudio : preferredShareAudio"
                       :audio-mode="rtc.screenShareActive ? rtc.currentScreenShareAudioMode : preferredAudioMode"
                       :share-audio-restricted="rtc.screenShareAudioRestricted"
+                      :annotations-allowed="rtc.annotations.allowed.value" @annotations-allowed="rtc.annotations.setAllowed"
                       :recording-active="recording.active.value" :recording-busy="recording.busy.value" :recording-elapsed="recording.elapsed.value"
                       @recording="toggleRecording"
                       @recording-settings="openSettings('recording', $event)"

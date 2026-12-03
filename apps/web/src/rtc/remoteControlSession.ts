@@ -434,6 +434,8 @@ export class RemoteControlSession {
     return this.publishInput(session, ++session.sequence, input);
   }
 
+  discardQueuedPointer() { this.controllerInput?.pointerSender?.clear(); }
+
   async exitControl(expected?: ControllerInputSession) {
     const session = this.controllerInput;
     if (!session || (expected && session !== expected)) return false;

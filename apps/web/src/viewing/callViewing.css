@@ -59,10 +59,10 @@
 .viewing-tile .participant-card { height: 100%; border: 0; border-radius: 0; }
 .viewing-tile .participant-meta { display: none; }
 .viewing-actions { position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 8px; background: var(--media-toolbar-tint); opacity: 0; transform: translateY(100%); pointer-events: none; transition: transform var(--motion-surface-duration) var(--motion-ease) var(--viewing-actions-hide-delay), opacity var(--motion-surface-duration) ease var(--viewing-actions-hide-delay); }
-.viewing-tile:is(:hover, :has(:focus-visible)) .viewing-actions,
+.viewing-tile:is(:hover, :has(:focus-visible), .is-annotating) .viewing-actions,
 .call-viewing-panel:has(.viewing-tile:hover, .viewing-tile :focus-visible) ~ .viewing-fold-strip.is-under-focus::before { opacity: 1; transition-delay: 0s; }
-.viewing-tile:is(:hover, :has(:focus-visible)) .viewing-actions { transform: none; }
-.viewing-tile:is(:hover, :has(:focus-visible)) .viewing-actions button { pointer-events: auto; }
+.viewing-tile:is(:hover, :has(:focus-visible), .is-annotating) .viewing-actions { transform: none; }
+.viewing-tile:is(:hover, :has(:focus-visible), .is-annotating) .viewing-actions button { pointer-events: auto; }
 .viewing-connection { flex: none; display: inline-flex; align-items: baseline; gap: 3px; margin-left: 6px; color: var(--muted); font-size: 12px; font-weight: 400; }
 .viewing-caption { display: flex; align-items: baseline; min-width: 0; font-size: 12px; }
 .viewing-caption > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -84,6 +84,12 @@
 .viewing-expand-members svg { transition: transform var(--motion-surface-duration) var(--motion-ease); }
 .viewing-expand-members[aria-expanded=true] svg { transform: rotate(180deg); }
 .viewing-actions button { width: 24px; height: 24px; min-height: 24px; padding: 0; background: transparent; border: 0; color: var(--muted); }
+.viewing-actions .viewing-annotation-toggle[aria-pressed=true] { color: var(--accent); background: var(--panel-soft); }
+.screen-annotation-layer { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: hidden; }
+.screen-annotation-layer.is-drawing { pointer-events: auto; cursor: crosshair; touch-action: none; }
+.screen-annotation-layer :is(circle, polyline) { vector-effect: non-scaling-stroke; stroke: #fff0a3; stroke-width: 3px; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 1px 1px #10151a); }
+.screen-annotation-layer polyline { fill: none; }
+.screen-annotation-layer circle { fill: #fff0a3; }
 .viewing-grid:not(.is-focus):not(.is-single) .viewing-tile { container: grid-tile / inline-size; min-width: 60px; }
 @container grid-tile (max-width: 240px) {
   .viewing-actions { padding: 3px 4px; }

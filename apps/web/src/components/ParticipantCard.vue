@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
+import { computed, inject, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
 import { Circle, Fullscreen, HeadphoneOff, Headphones, MicOff, Volume2, VolumeX } from '@lucide/vue';
 import { Track, VideoQuality, type Participant, type RemoteTrackPublication } from 'livekit-client';
 import ViewingConnectionStatus from './ViewingConnectionStatus.vue';
@@ -11,6 +11,8 @@ import { observeLocalScreenPreview } from '../rtc/localScreenPreview';
 import { setNativeScreenPreviewDemand } from '../rtc/nativeScreenVideo';
 import { observeScreenShareView } from '../rtc/screenShareViewing';
 import { mapRemotePointerToScreen, RemoteInputPresses, remoteKeyFromCode, type RemoteControlInput } from '../rtc/remoteControl';
+import { screenAnnotationsKey, type AnnotationPoint } from '../rtc/screenAnnotations';
+import ScreenAnnotationLayer from './ScreenAnnotationLayer.vue';
 
 const props = withDefaults(defineProps<{
   participant: Participant;
@@ -36,6 +38,7 @@ const props = withDefaults(defineProps<{
   remoteControlAvailable?: boolean;
   remoteControlPending?: boolean;
   remoteControlActive?: boolean;
+  annotationMode?: boolean;
   remoteControlName?: string;
   privateControl?: string;
   showFullscreen?: boolean;
@@ -63,7 +66,8 @@ const videoReady = ref(false);
 const networkPreviewPaused = ref(false);
 const ownerDocument = computed(() => cardElement.value?.ownerDocument);
 const remoteInputAllowed = computed(() => props.variant === 'viewer' && props.remoteControlActive
-  && !props.inputBlocked && !props.privateControl && videoReady.value);
+  && !props.annotationMode && !props.inputBlocked && !props.privateControl && videoReady.value);
+const annotations = inject(screenAnnotationsKey, undefined);
 let ownerWindow: Window | null = null;
 const heldRemoteInputs = new RemoteInputPresses();
 
@@ -86,6 +90,14 @@ const speaking = computed(() => {
   void props.speakerRevision;
   return media.value.microphone && props.participant.isSpeaking;
 });
+const annotationStrokes = computed(() => (props.isLocal || props.variant === 'viewer') && annotations
+  ? annotations.strokes.value.filter(stroke => stroke.owner === props.participant.identity && stroke.sid === media.value.publication?.trackSid)
+  : []);
+
+function annotate(id: string, points: AnnotationPoint[], delivery: 'local' | 'preview' | 'complete') {
+  const sid = media.value.publication?.trackSid;
+  if (sid && props.annotationMode) annotations?.draw(props.participant.identity, sid, id, points, delivery);
+}
 const audioStatusId = useId();
 const showAudioStatus = computed(() => props.variant === 'card' && !props.isLocal && !media.value.microphone);
 const remoteAudioLabel = computed(() => {
@@ -217,7 +229,7 @@ function remoteWheel(event: WheelEvent) {
 }
 
 function remoteKey(event: KeyboardEvent, pressed: boolean) {
-  if (props.variant === 'viewer' && props.remoteControlActive && event.code === 'Escape' && pressed) {
+  if (props.variant === 'viewer' && props.remoteControlActive && !props.annotationMode && event.code === 'Escape' && pressed) {
     event.preventDefault(); event.stopPropagation(); stopRemoteControl(); return;
   }
   if (!remoteInputAllowed.value || !inputArmed.value) {
@@ -274,6 +286,8 @@ onBeforeUnmount(() => {
         <span v-if="previewMounted && pauseRemotePreview" class="video-placeholder">连接恢复中，已暂停预览</span>
         <template v-else-if="previewMounted">
           <video ref="videoElement" :class="{ 'is-video-ready': videoReady && !networkPreviewPaused }" autoplay muted playsinline :aria-label="media.name + '的共享画面'" />
+          <ScreenAnnotationLayer v-if="videoElement && videoReady && !networkPreviewPaused && (annotationMode || annotationStrokes.length)"
+            :video="videoElement" :drawing="Boolean(annotationMode)" :strokes="annotationStrokes" @stroke="annotate" />
           <span v-if="networkPreviewPaused" class="video-placeholder">网络波动，已暂停预览</span>
           <span v-else-if="!videoReady || !media.track || media.muted" class="video-placeholder">等待共享画面…</span>
         </template>
@@ -310,7 +324,10 @@ onBeforeUnmount(() => {
         @click="remoteControlActive ? stopRemoteControl() : remoteControlPending ? emit('cancelControl') : emit('requestControl')">
         <span>{{ remoteControlActive ? '退出控制' : remoteControlPending ? '取消申请' : '申请控制' }}</span>
       </button>
-      <small v-if="variant === 'viewer' && remoteControlActive" class="remote-control-status">正在控制 {{ remoteControlName || media.name }} · {{ inputBlocked ? '操作已暂停' : !videoReady ? '等待画面就绪' : inputArmed ? 'Esc 退出' : '点击画面开始操作' }}</small>
+      <small v-if="variant === 'viewer' && remoteControlActive" class="remote-control-status" :class="{ 'is-annotating': annotationMode }">
+        <template v-if="annotationMode">画笔模式 · Esc 返回键鼠</template>
+        <template v-else>正在控制 {{ remoteControlName || media.name }} · {{ inputBlocked ? '操作已暂停' : !videoReady ? '等待画面就绪' : inputArmed ? 'Esc 退出' : '点击画面开始操作' }}</template>
+      </small>
       <button v-if="variant === 'card' && isLocal" type="button" class="participant-state participant-state-button"
         :class="{ 'is-off': !media.microphone }"
         :aria-label="media.microphone ? '关闭自己的麦克风' : '开启自己的麦克风'" @click="emit('toggleMicrophone')">
