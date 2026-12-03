@@ -112,7 +112,10 @@ createApp({ setup() {
   await expect(page.getByText('当前已是最新版本。', { exact: true })).toBeVisible();
   const dialog = page.getByRole('dialog', { name: '诊断报告' });
   await expect(dialog).toBeHidden();
-  await page.getByRole('button', { name: '更多诊断选项', exact: true }).click();
+  await page.getByRole('button', { name: '展开诊断选项', exact: true }).click();
+  const collapseLogs = page.getByRole('button', { name: '收起诊断选项', exact: true });
+  await expect(collapseLogs).toHaveAttribute('aria-expanded', 'true');
+  expect(await collapseLogs.evaluate(button => Boolean(button.previousElementSibling?.classList.contains('expand-section')))).toBe(true);
   const location = page.getByRole('group', { name: '手动导出位置' });
   const choose = location.getByRole('button', { name: /^更改手动导出位置/ });
   const reset = location.getByRole('button', { name: '恢复默认' });
@@ -147,14 +150,14 @@ createApp({ setup() {
   await page.getByRole('button', { name: '上传最新日志' }).click();
   await expect(page.getByTestId('calls')).toContainText('upload:共享卡顿');
   await expect(dialog).toBeHidden();
-  await page.getByRole('button', { name: '收起诊断选项', exact: true }).click();
+  await collapseLogs.click();
   await expect(exportReport).toBeHidden();
   await expect(page.getByRole('button', { name: '上传最新日志', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '切换测试页', exact: true }).click();
   await page.getByRole('button', { name: '切换测试页', exact: true }).click();
   await expect(dialog).toBeHidden();
   await page.setViewportSize({ width: 600, height: 820 });
-  await page.getByRole('button', { name: '更多诊断选项', exact: true }).click();
+  await page.getByRole('button', { name: '展开诊断选项', exact: true }).click();
   await expect(choose).toContainText('exports');
   await expect(page.locator('main')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(600);

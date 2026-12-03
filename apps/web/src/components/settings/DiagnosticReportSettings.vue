@@ -56,9 +56,6 @@ function updateAutomaticUpload(event: Event) {
     </label>
     <InlineFeedback :message="automaticUpload?.error.value" />
     <small v-if="report.exportStatus.value" class="export-status" role="status">{{ report.exportStatus.value }}</small>
-    <button type="button" class="disclosure-trigger" :aria-expanded="moreOpen" :aria-controls="moreId" @click="moreOpen = !moreOpen">
-      <ChevronRight :size="12" class="disclosure-arrow" :class="{ 'is-open': moreOpen }" aria-hidden="true" />{{ moreOpen ? '收起诊断选项' : '更多诊断选项' }}
-    </button>
     <ExpandSection :open="moreOpen" :id="moreId">
       <div class="diagnostic-details">
         <label class="report-notes"><span>问题说明 <small>选填</small></span>
@@ -108,6 +105,10 @@ function updateAutomaticUpload(event: Event) {
         </ExpandSection>
       </div>
     </ExpandSection>
+    <button type="button" class="disclosure-trigger" :aria-expanded="moreOpen" :aria-controls="moreId" @click="moreOpen = !moreOpen">
+      <ChevronRight :size="12" aria-hidden="true" class="disclosure-arrow" :class="{ 'is-open': moreOpen }" />
+      {{ moreOpen ? '收起诊断选项' : '展开诊断选项' }}
+    </button>
     <InlineFeedback :message="error" :pending="saving ? '正在处理报告…' : ''" />
     <InlineFeedback :message="persistenceError" />
   </section>

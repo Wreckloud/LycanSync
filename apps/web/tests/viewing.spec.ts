@@ -1056,7 +1056,7 @@ test('主动诊断记录返回应用后继续，离房结束并导出匿名报�
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '客户端', exact: true }).click();
   const report = page.locator('.diagnostic-report-settings');
-  await report.getByRole('button', { name: '更多诊断选项', exact: true }).click();
+  await report.getByRole('button', { name: '展开诊断选项', exact: true }).click();
   await report.getByRole('textbox', { name: /问题说明/ }).fill('合成界面回归');
   await report.getByRole('button', { name: '开始记录', exact: true }).click();
   await expect(report.getByRole('status')).toContainText('记录中');
@@ -1069,7 +1069,7 @@ test('主动诊断记录返回应用后继续，离房结束并导出匿名报�
   await page.getByRole('button', { name: '离开语音', exact: true }).click();
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '客户端', exact: true }).click();
-  await report.getByRole('button', { name: '更多诊断选项', exact: true }).click();
+  await report.getByRole('button', { name: '展开诊断选项', exact: true }).click();
   await expect(report.getByRole('status')).toContainText('记录已结束');
   await expect(report.getByRole('textbox', { name: /问题说明/ })).toHaveValue('合成界面回归');
   await expect(report.getByRole('group', { name: '日志保存位置' })).toHaveCount(0);
