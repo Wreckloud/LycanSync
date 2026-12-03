@@ -1075,11 +1075,13 @@ test('主动诊断记录返回应用后继续，离房结束并导出匿名报�
   expect(text).not.toContain('user-viewing-user');
   expect(text).not.toContain('成员A');
   await page.route('**/api/diagnostics/reports', route => route.fulfill({ status: 204 }));
-  const localCopy = page.waitForEvent('download');
-  const uploaded = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/api/diagnostics/reports'));
-  await report.getByRole('button', { name: '上传日志', exact: true }).click();
-  const copyPath = await (await localCopy).path();
-  const compressed = (await uploaded).postDataBuffer();
+  const [localCopy, uploaded] = await Promise.all([
+    page.waitForEvent('download'),
+    page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/api/diagnostics/reports')),
+    report.getByRole('button', { name: '上传最新日志', exact: true }).click(),
+  ]);
+  const copyPath = await localCopy.path();
+  const compressed = uploaded.postDataBuffer();
   if (!copyPath || !compressed) throw new Error('缺少本地副本或上传内容');
   expect(gunzipSync(compressed).toString('utf8')).toBe(await readFile(copyPath, 'utf8'));
   await expect(report).toContainText('日志已上传给服主');
