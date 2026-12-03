@@ -598,6 +598,11 @@ const recording = useRecording({
     return tracks;
   },
 });
+async function toggleRecording() {
+  if (recording.busy.value) return;
+  if (recording.active.value) await recording.stop();
+  else await recording.start();
+}
 const settingsSection = ref<SettingsSectionId>('account');
 const hasRecordings = ref<boolean | null>(null);
 let recordingLibraryRevision = 0;
@@ -1040,7 +1045,7 @@ watch(() => connected.value ? rtc.room : null, room => {
 }, { immediate: true, flush: 'sync' });
 const audioShortcuts = reactive(useAudioShortcuts(props.user.id, {
   roomId: () => audioShortcutRoomId.value,
-  microphone: toggleMicrophone, listening: toggleListening, recording: recording.start,
+  microphone: toggleMicrophone, listening: toggleListening, recording: toggleRecording,
   modeChanged: rtc.setMicrophoneVoiceMode,
   transmissionChanged: rtc.setPushToTalkHeld,
 }));
@@ -1327,7 +1332,7 @@ function participantListening(participant: Participant) {
                       :audio-mode="rtc.screenShareActive ? rtc.currentScreenShareAudioMode : preferredAudioMode"
                       :share-audio-restricted="rtc.screenShareAudioRestricted"
                       :recording-active="recording.active.value" :recording-busy="recording.busy.value" :recording-elapsed="recording.elapsed.value"
-                      @recording="recording.active.value ? recording.stop() : recording.start()"
+                      @recording="toggleRecording"
                       @recording-settings="openSettings('recording', $event)"
                       @microphone="toggleMicrophone" @listening="toggleListening"
                       @prepare-share="preloadCaptureSources"

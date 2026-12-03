@@ -573,11 +573,11 @@ test('快捷键录入松开后保存，冲突保持原设置，取消不会丢�
   await page.getByRole('button', { name: '个人菜单', exact: true }).click();
   await page.getByRole('dialog', { name: '个人菜单', exact: true }).getByRole('button', { name: '快捷键', exact: true }).click();
   const recorder = page.getByRole('button', { name: '设置麦克风静音／恢复快捷键', exact: true });
-  const startRecording = page.getByRole('button', { name: '设置开始录制快捷键', exact: true });
-  await expect(startRecording).toHaveText('未设置');
-  await startRecording.click();
-  await startRecording.press('Control+Shift+r');
-  await expect(startRecording).toHaveText('Ctrl+Shift+R');
+  const recording = page.getByRole('button', { name: '设置开始／停止录制快捷键', exact: true });
+  await expect(recording).toHaveText('未设置');
+  await recording.click();
+  await recording.press('Control+Shift+r');
+  await expect(recording).toHaveText('Ctrl+Shift+R');
   await page.locator('.settings-block').filter({ has: page.getByRole('heading', { name: '录制快捷键' }) })
     .screenshot({ path: testInfo.outputPath('recording-shortcut.png') });
   await expect(recorder).toHaveText('未设置');

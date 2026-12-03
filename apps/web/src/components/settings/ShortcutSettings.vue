@@ -12,7 +12,7 @@ const missingTalkBinding = ref(false);
 const groups = [
   { title: '语音快捷键', actions: [{ id: 'microphone', label: '麦克风静音／恢复' },
     { id: 'listening', label: '停止／恢复收听' }, { id: 'pushToTalk', label: '按键说话' }] },
-  { title: '录制快捷键', actions: [{ id: 'recording', label: '开始录制' }] },
+  { title: '录制快捷键', actions: [{ id: 'recording', label: '开始／停止录制' }] },
 ] as const;
 
 function chooseVoiceMode(mode: VoiceMode) {
@@ -71,7 +71,7 @@ onScopeDispose(() => { void props.shortcuts.cancelCapture(); });
             :aria-label="`清除${action.label}快捷键`" @click="shortcuts.setBinding(action.id, '')">清除</button>
         </div>
       </div>
-      <small v-if="group.title === '录制快捷键'">共享自己的画面时可用。</small>
+      <small v-if="group.title === '录制快捷键'">共享自己的画面时，按一次开始录制，再按一次停止。</small>
     </section>
     <div class="settings-block">
       <small>点击后按下快捷键，松开保存，Esc 取消。支持字母、数字、常用符号、F1–F11 及 Ctrl、Alt、Shift 组合。</small>
