@@ -44,6 +44,7 @@ export function useRtcRoom() {
   const listening = ref(true), microphoneIntent = ref(false), microphoneEnabled = ref(false);
   const remoteControlShares = ref({}), remoteControlActive = ref(null), remoteControlPending = ref(null);
   const remoteControlAvailable = ref({}), remoteControlRequest = ref(null);
+  const controlApprovals = [];
   const inputs = [], annotationPackets = [];
   const annotations = markRaw(useScreenAnnotations({ room: () => room.value, localShare: () => {
     void revision.value;
@@ -104,6 +105,7 @@ export function useRtcRoom() {
     },
     shareVolumes() { return Object.fromEntries([...shareAudioTracks].map(([id, audio]) => [id, audio.getVolume()])); },
     requestControl(identity) { remoteControlRequest.value = { identity, requestId: identity + '-incoming' }; },
+    controlApprovals() { return controlApprovals.slice(); },
     transport(identity, ms) {
       const participant = friends.find(friend => friend.identity === identity);
       participant.connectionQuality = 'good';
@@ -210,7 +212,11 @@ export function useRtcRoom() {
     discardQueuedRemotePointer() {},
     sendRemoteControlInput(input) { inputs.push(input); },
     async exitRemoteControl() { remoteControlActive.value = null; },
-    async revokeRemoteControl() {}, async retryRemoteControlCleanup() {}, async allowRemoteControl() {},
+    async revokeRemoteControl() {}, async retryRemoteControlCleanup() {},
+    async allowRemoteControl(sourceId, publicVideo, allowAnnotations) {
+      controlApprovals.push({ sourceId, publicVideo, allowAnnotations });
+      remoteControlRequest.value = null;
+    },
     async rejectRemoteControl() { remoteControlRequest.value = null; }, async cancelPendingRemoteControl() { remoteControlPending.value = null; }, cancelPendingScreenShareSelection() {}
   };
 }` });
@@ -1508,6 +1514,39 @@ test('收到远控请求后误点遮罩保留请求，明确拒绝才关闭', as
   await expect(dialog).toHaveCount(0);
 });
 
+test('被控方每次单独勾选画面标记，关闭请求后下一次默认不勾选', async ({ page }, testInfo) => {
+  await page.evaluate(() => {
+    Object.assign(window, { lycanDesktop: {
+      async listNativeVideoSources() { return { sources: [{ sourceId: 'monitor:primary', kind: 'monitor', primary: true }] }; },
+    } });
+  });
+  type Approval = { sourceId: string; publicVideo: boolean; allowAnnotations: boolean };
+  type RequestHarness = { __viewingTest: { requestControl(id: string): void; controlApprovals(): Approval[] } };
+  const request = (id: string) => page.evaluate(identity => (window as unknown as RequestHarness).__viewingTest.requestControl(identity), id);
+  const dialog = page.getByRole('dialog', { name: /申请远程控制/ });
+  const permit = dialog.getByRole('checkbox', { name: '允许申请者在本次控制中标记画面' });
+  const accept = dialog.getByRole('button', { name: '接受并共享' });
+  await request('A');
+  await expect(accept).toBeEnabled();
+  await expect(permit).not.toBeChecked();
+  await permit.check();
+  await dialog.screenshot({ path: testInfo.outputPath('control-annotations-checked.png'), animations: 'disabled' });
+  await accept.click();
+  await expect(dialog).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 520 });
+  await request('B');
+  await expect(accept).toBeEnabled();
+  await expect(permit).not.toBeChecked();
+  await expect(accept).toBeInViewport();
+  await dialog.screenshot({ path: testInfo.outputPath('control-annotations-default.png'), animations: 'disabled' });
+  await accept.click();
+  const approvals = await page.evaluate(() => (window as unknown as RequestHarness).__viewingTest.controlApprovals());
+  expect(approvals).toEqual([
+    { sourceId: 'monitor:primary', publicVideo: true, allowAnnotations: true },
+    { sourceId: 'monitor:primary', publicVideo: true, allowAnnotations: false },
+  ]);
+});
+
 test('远控授权和画面匹配后才打开专用控制窗，普通观看关窗不撤销控制', async ({ page, context }) => {
   await sharing(page, ['A']);
   await page.evaluate(() => (window as unknown as { __viewingTest: { control(id: string): void } }).__viewingTest.control('A'));
@@ -1548,12 +1587,7 @@ test('共享画笔受当前画面授权，在远控窗标记时释放按键且�
   await sharing(page, ['user-viewing-user']);
   const shareOptions = page.getByRole('button', { name: '共享选项' });
   await shareOptions.click();
-  const permit = page.getByRole('checkbox', { name: '允许画面标记' });
-  await expect(permit).not.toBeChecked();
-  await permit.check();
-  await expect(permit).toBeChecked();
-  await permit.uncheck();
-  await expect(permit).not.toBeChecked();
+  await expect(page.getByRole('checkbox', { name: '允许画面标记' })).toHaveCount(0);
   await shareOptions.click();
   await sharing(page, ['A']);
   await page.evaluate(() => {

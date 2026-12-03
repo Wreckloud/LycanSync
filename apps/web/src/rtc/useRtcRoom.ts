@@ -236,6 +236,9 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       return { sid: publication.trackSid, onlyViewer: screenShareResource?.controllerIdentity };
     },
   }));
+  watch(remoteControl.owner, owner => {
+    annotations.setRecipient(owner?.annotationTrackSid ? { identity: owner.identity, sid: owner.annotationTrackSid } : null);
+  }, { flush: 'sync' });
 
   function updateTrackSubscriptionPermissions(currentRoom: Room) {
     if (activeRoom.value !== currentRoom) return;
@@ -535,7 +538,6 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         updateTrackSubscriptionPermissions(currentRoom);
         if (remoteEventsEnabled) options?.events?.participantJoined?.(participant.identity);
         if (remoteEventsEnabled) remoteControl.announceParticipant(currentRoom, participant.identity);
-        if (remoteEventsEnabled && activeRoom.value === currentRoom) annotations.disclose(participant.identity);
         refresh();
       });
       currentRoom.on(RoomEvent.ParticipantDisconnected, (participant) => {
@@ -1291,7 +1293,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
             && currentRoom.state === ConnectionState.Connected && shareResource?.liveKitTrackId != null,
           onGameSourceChanging: async () => {
             if (!shareResource || screenShareResource !== shareResource || shareResource.stopping) throw new Error('nativeVideoSessionStopped');
-            annotations.setAllowed(false);
+            annotations.setRecipient(null);
             shareResource.sourceChanging = true;
             if (!await applyScreenShareAudioEnabled(false, true)) throw new Error('nativeAudioStopNotConfirmed');
             await remoteControl.endShare(currentRoom, shareResource.remoteShare);
@@ -1899,7 +1901,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     discardQueuedRemotePointer: () => remoteControl.discardQueuedPointer(),
     retryRemoteControlCleanup: () => remoteControl.retryCleanup(),
     remoteControlCleanupPending: remoteControl.cleanupPending,
-    allowRemoteControl: (sourceId: string, publicVideo: boolean) => remoteControl.allow(sourceId, publicVideo),
+    allowRemoteControl: (sourceId: string, publicVideo: boolean, allowAnnotations: boolean) => remoteControl.allow(sourceId, publicVideo, allowAnnotations),
     rejectRemoteControl: () => remoteControl.reject(),
     cancelPendingRemoteControl: (identity?: string) => remoteControl.cancelPending(identity),
     cancelPendingScreenShareSelection };

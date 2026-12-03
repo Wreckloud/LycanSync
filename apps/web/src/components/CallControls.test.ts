@@ -159,7 +159,7 @@ it('画质和共享音频在共享菜单中展开，自定义画质在预设最�
     const html = await renderToString(app);
     expect(html).toContain('id="call-share-quality"');
     expect(html).not.toContain('call-submenu');
-    expect(html).toMatch(/aria-label="共享画质"[\s\S]+共享音频/);
+    expect(html).toMatch(/aria-label="共享设置"[\s\S]+共享音频/);
     expect(html.indexOf('value="highFrameRate"')).toBeLessThan(html.indexOf('value="standard"'));
     expect(html.indexOf('value="standard"')).toBeLessThan(html.indexOf('value="economy"'));
     expect(html.indexOf('value="economy"')).toBeLessThan(html.indexOf('value="custom"'));

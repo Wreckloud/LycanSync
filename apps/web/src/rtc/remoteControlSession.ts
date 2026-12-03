@@ -58,7 +58,7 @@ export class RemoteControlSession {
   readonly granting = ref(false);
   readonly restoring = ref(false);
   readonly cleanupPending = ref(false);
-  readonly owner = shallowRef<{ identity: string; controlSessionId: string; public: boolean } | null>(null);
+  readonly owner = shallowRef<{ identity: string; controlSessionId: string; public: boolean; annotationTrackSid?: string } | null>(null);
   readonly shares = shallowRef<Record<string, { shareSessionId: string; kind: 'monitor' | 'window' }>>({});
   readonly available = shallowRef<Record<string, boolean>>({});
   readonly shareTimings = shallowRef<Record<string, { trackSid: string; startedAt: number }>>({});
@@ -280,7 +280,7 @@ export class RemoteControlSession {
     }
   }
 
-  async allow(sourceId: string, publicVideo: boolean) {
+  async allow(sourceId: string, publicVideo: boolean, allowAnnotations = false) {
     const room = this.options.currentRoom();
     const pending = this.request.value;
     const desktop = this.options.desktop();
@@ -324,7 +324,8 @@ export class RemoteControlSession {
       await this.send(room, pending.identity, { type: 'allow', shareSessionId: share.shareId,
         requestId: pending.requestId, controlSessionId, trackSid: share.liveKitTrackId });
       if (!current() || this.options.currentShare() !== share) throw new Error('remoteControlPreparationCancelled');
-      this.owner.value = { identity: pending.identity, controlSessionId, public: publicVideo };
+      this.owner.value = { identity: pending.identity, controlSessionId, public: publicVideo,
+        annotationTrackSid: allowAnnotations ? share.liveKitTrackId : undefined };
       this.request.value = null;
       this.broadcast(room);
       return true;

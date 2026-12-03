@@ -67,12 +67,13 @@ describe('远控协商与资源归属', () => {
       await vi.waitFor(() => expect(f.a.session.available.value.target).toBe(true));
       await f.a.session.requestControl('target');
       await vi.waitFor(() => expect(f.b.session.request.value).not.toBeNull());
-      const approving = f.b.session.allow('monitor:primary', true);
+      const approving = f.b.session.allow('monitor:primary', true, true);
       await vi.waitFor(() => expect(f.b.desktop.authorizeNativeRemoteControl).toHaveBeenCalledOnce());
       const [captureSessionId, controlSessionId] = f.b.desktop.authorizeNativeRemoteControl.mock.calls[0]!;
       f.b.session.stopFromDesktop({ captureSessionId, controlSessionId });
       authorized.resolve({ changed: true });
       expect(await approving).toBe(false);
+      expect(f.b.session.owner.value).toBeNull();
       expect(f.packets.some(packet => packet.message.type === 'allow')).toBe(false);
       expect(f.b.desktop.revokeNativeRemoteControl).toHaveBeenCalledWith(captureSessionId, controlSessionId);
       expect(f.b.targetRestore).toHaveBeenCalledOnce();
@@ -108,7 +109,7 @@ describe('远控协商与资源归属', () => {
       expect(await f.a.session.requestControl('target')).toBe(true);
       await vi.waitFor(() => expect(f.b.session.request.value?.identity).toBe('controller'));
       expect(f.a.suspend).not.toHaveBeenCalled();
-      const approving = f.b.session.allow('monitor:primary', false);
+      const approving = f.b.session.allow('monitor:primary', false, true);
       await vi.waitFor(() => expect(f.a.suspend).toHaveBeenCalledOnce());
       expect(f.b.prepare).not.toHaveBeenCalled();
       suspended.resolve(f.a.controllerRestore);
@@ -124,7 +125,7 @@ describe('远控协商与资源归属', () => {
       await vi.waitFor(() => expect(f.b.desktop.sendNativeRemoteInput).toHaveBeenCalledOnce());
       await f.c.session.requestControl('target');
       await vi.waitFor(() => expect(f.c.session.pending.value).toBeNull());
-      expect(f.b.session.owner.value?.identity).toBe('controller');
+      expect(f.b.session.owner.value).toMatchObject({ identity: 'controller', annotationTrackSid: 'target-video' });
       f.a.session.trackUnpublished(f.a.room, 'target', 'old-public-video');
       expect(f.a.session.active.value?.controlSessionId).toBe(active.controlSessionId);
       await f.a.session.exitControl();
@@ -143,6 +144,7 @@ describe('远控协商与资源归属', () => {
       await f.a.session.requestControl('target');
       await vi.waitFor(() => expect(f.b.session.request.value).not.toBeNull());
       expect(await f.b.session.allow('monitor:primary', true)).toBe(true);
+      expect(f.b.session.owner.value?.annotationTrackSid).toBeUndefined();
       await vi.waitFor(() => expect(f.a.session.active.value).not.toBeNull());
       await f.a.session.exitControl();
       expect(f.a.notice).toHaveBeenCalledWith(expect.stringContaining('画面状态仍有异常'));

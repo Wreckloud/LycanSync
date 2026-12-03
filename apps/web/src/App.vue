@@ -1339,7 +1339,6 @@ function participantListening(participant: Participant) {
                       :share-audio="rtc.screenShareActive ? sharingAudio : preferredShareAudio"
                       :audio-mode="rtc.screenShareActive ? rtc.currentScreenShareAudioMode : preferredAudioMode"
                       :share-audio-restricted="rtc.screenShareAudioRestricted"
-                      :annotations-allowed="rtc.annotations.allowed.value" @annotations-allowed="rtc.annotations.setAllowed"
                       :recording-active="recording.active.value" :recording-busy="recording.busy.value" :recording-elapsed="recording.elapsed.value"
                       @recording="toggleRecording"
                       @recording-settings="openSettings('recording', $event)"

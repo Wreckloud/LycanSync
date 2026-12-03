@@ -21,7 +21,6 @@ const props = withDefaults(defineProps<{
   quality: ScreenShareQualityId; shareAudio: boolean; audioMode?: NativeScreenAudioMode;
   waitingForGame?: boolean;
   shareAudioRestricted?: boolean;
-  annotationsAllowed?: boolean;
   recordingActive?: boolean; recordingBusy?: boolean; recordingElapsed?: string;
   customQuality?: CustomScreenShareQuality;
   voiceMode?: VoiceMode; pushToTalkBinding?: string; shortcutsReady?: boolean; shortcutsBusy?: boolean; shortcutsSupported?: boolean;
@@ -35,7 +34,6 @@ const emit = defineEmits<{
   voiceMode: [mode: VoiceMode, opener: HTMLElement]; processing: [enabled: boolean];
   shareGame: []; shareAndRecord: []; voiceVolumeBalance: [enabled: boolean];
   memberVolume: [identity: string, volume: number];
-  annotationsAllowed: [allowed: boolean];
 }>();
 type ControlMenu = 'microphone' | 'output' | 'share';
 const root = ref<HTMLElement | null>(null);
@@ -276,9 +274,9 @@ onScopeDispose(() => {
           <template v-if="desktop">
             <button ref="qualityTrigger" type="button" class="call-menu-action" :aria-expanded="qualityOpen"
               aria-controls="call-share-quality" :disabled="shareBusy" @click="qualityOpen = !qualityOpen">
-              共享画质<span>{{ SCREEN_SHARE_QUALITIES.find(preset => preset.id === quality)?.label }}</span><ChevronDown class="call-menu-chevron" :size="14" /></button>
+              共享设置<span>{{ SCREEN_SHARE_QUALITIES.find(preset => preset.id === quality)?.label }}</span><ChevronDown class="call-menu-chevron" :size="14" /></button>
             <ExpandSection id="call-share-quality" :open="qualityOpen">
-              <section class="call-quality-panel" aria-label="共享画质">
+              <section class="call-quality-panel" aria-label="共享设置">
                 <label class="call-share-audio"><span>共享音频</span><input type="checkbox" :checked="shareAudio"
                   :disabled="shareBusy || shareAudioRestricted || !audioMode || audioMode === 'unavailable' || (audioMode === 'systemMix' && !sharing)"
                   @change="toggleShareAudio" /></label>
@@ -300,8 +298,6 @@ onScopeDispose(() => {
           </template>
           <button v-if="$slots.accompaniment" type="button" class="call-menu-action call-submenu-trigger" :aria-expanded="submenuOpen"
             @click="toggleSubmenu"><Disc3 :size="15" />播放伴奏<ChevronRight class="call-menu-chevron" :size="14" /></button>
-          <label v-if="sharing" class="call-share-audio"><span>允许画面标记</span><input type="checkbox" :checked="annotationsAllowed"
-            :disabled="shareBusy || !connected" @change="emit('annotationsAllowed', ($event.target as HTMLInputElement).checked)" /></label>
           <button v-if="desktop" type="button" class="call-settings-entry" @click="emit('recordingSettings', opener!); closeMenu()"><Settings :size="15" />共享与录制<ChevronRight class="call-menu-chevron" :size="14" /></button>
         </section>
         <Transition :name="submenuPlacement === 'right' ? 'surface-side' : 'surface-panel'">
