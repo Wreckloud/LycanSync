@@ -145,8 +145,8 @@ async function toggleSearch() {
 <template>
   <aside class="members-directory" aria-label="群组成员">
     <header class="members-header">
-      <strong v-show="!searchOpen">成员<span v-if="memberCount !== undefined"> · {{ memberCount }}</span></strong>
-      <button v-show="!searchOpen" ref="button" type="button" class="member-search-toggle" aria-label="搜索群组成员"
+      <strong>成员<span v-if="memberCount !== undefined"> · {{ memberCount }}</span></strong>
+      <button ref="button" type="button" class="member-search-toggle" aria-label="搜索群组成员" :inert="searchOpen"
         :aria-expanded="searchOpen" aria-controls="group-member-search" @click="toggleSearch"><Search :size="16" /></button>
       <Transition name="member-search" @before-enter="($event as HTMLElement).inert = false" @before-leave="($event as HTMLElement).inert = true">
       <div v-if="searchOpen" id="group-member-search" class="member-search">

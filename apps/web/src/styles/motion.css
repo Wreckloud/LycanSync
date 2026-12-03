@@ -77,8 +77,8 @@
 .app-loading-leave-to { opacity: 0; }
 @keyframes app-loading-spin { to { transform: rotate(360deg); } }
 .member-search { clip-path: inset(0); }
-.member-search-enter-active, .member-search-leave-active { transition: opacity var(--motion-expand-duration) var(--motion-ease), clip-path var(--motion-expand-duration) var(--motion-ease), transform var(--motion-expand-duration) var(--motion-ease); }
-.member-search-enter-from, .member-search-leave-to { opacity: 0; clip-path: inset(0 0 0 calc(100% - 24px)); transform: translateX(4px); }
+.member-search-enter-active, .member-search-leave-active { transition: clip-path var(--motion-expand-duration) var(--motion-ease); }
+.member-search-enter-from, .member-search-leave-to { clip-path: inset(0 0 0 calc(100% - 24px)); }
 .member-search-leave-active { pointer-events: none; }
 
 .is-restoring-layout :is(.voice-panel, .call-viewing-panel, .profile-popover),

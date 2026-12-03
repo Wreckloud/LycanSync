@@ -1656,11 +1656,18 @@ test('共享画笔受当前画面授权，在远控窗标记时释放按键且�
 });
 
 
-test('成员搜索和设置页退场时立即禁用交互，完成后移除', async ({ page }) => {
+test('成员搜索和设置页退场时立即禁用交互，完成后移除', async ({ page }, testInfo) => {
   await page.addStyleTag({ content: ':root { --motion-surface-duration: 500ms; --motion-layout-duration: 500ms; --motion-expand-duration: 500ms; }' });
   const directory = page.getByRole('complementary', { name: '群组成员', exact: true });
+  const heading = directory.locator('.members-header > strong');
   await directory.getByRole('button', { name: '搜索群组成员' }).click();
+  await expect(heading).toBeVisible();
   await expect(page.locator('.member-search-enter-active')).toHaveCount(0);
+  expect(await heading.evaluate(element => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return Boolean(document.elementFromPoint(x + width / 2, y + height / 2)?.closest('.member-search'));
+  })).toBe(true);
+  await directory.locator('.members-header').screenshot({ path: testInfo.outputPath('member-search-expanded.png') });
   await directory.getByRole('searchbox').press('Escape');
   const search = page.locator('.member-search-leave-active');
   expect(await search.evaluate(element => ({ inert: (element as HTMLElement).inert,
