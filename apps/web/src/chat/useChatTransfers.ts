@@ -71,7 +71,7 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
 
   async function failed(job: Outgoing, reason: unknown) {
     if (session.signal.aborted) return;
-    job.error = job.controller.signal.aborted ? '已取消上传' : reason instanceof Error ? reason.message : '发送失败';
+    job.error = job.controller.signal.aborted ? '已取消发送' : reason instanceof Error ? reason.message : '发送失败';
     if (job.item?.kind === 'FILE') {
       try { await stopFile(job.groupId, job.message.id, job.attemptId, session.signal); }
       catch { /* 断线时服务端会让本次登记过期，重试前再确认。 */ }
@@ -169,7 +169,7 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
     } catch (reason) {
       if (outgoing.get(job.message.id) !== job) return;
       job.state = 'failed';
-      job.error = controller.signal.aborted ? '已取消上传' : reason instanceof Error ? reason.message : '无法重试';
+      job.error = controller.signal.aborted ? '已取消发送' : reason instanceof Error ? reason.message : '无法重试';
       return;
     }
     if (outgoing.get(job.message.id) !== job) return;

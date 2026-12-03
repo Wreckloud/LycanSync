@@ -669,7 +669,7 @@ it('切群后旧查询中止，已发送的附件继续上传', async () => {
   await vi.waitFor(() => expect(f.transfers.outgoing.size).toBe(0));
 });
 
-it('取消上传后可在原消息重试，重复提交输入框不会再次上传', async () => {
+it('取消发送后可在原消息重试，重复提交输入框不会再次上传', async () => {
   const f = setup();
   try {
     const upload = deferred<ChatMessage>();
@@ -681,7 +681,7 @@ it('取消上传后可在原消息重试，重复提交输入框不会再次上�
     const job = f.transfers.outgoing.get(id)!;
     job.controller.abort();
     upload.reject(new Error('aborted'));
-    await vi.waitFor(() => expect(job.error).toBe('已取消上传'));
+    await vi.waitFor(() => expect(job.error).toBe('已取消发送'));
     await f.chat.submit();
     expect(f.sendFile).toHaveBeenCalledTimes(1);
     await f.transfers.retry(job);
@@ -704,7 +704,7 @@ it('重试正在确认上一轮上传状态时，取消后不再启动新上传'
     cleaned.resolve();
     await retry;
     expect(job.state).toBe('failed');
-    expect(job.error).toBe('已取消上传');
+    expect(job.error).toBe('已取消发送');
     expect(f.sendFile).toHaveBeenCalledOnce();
   } finally { f.transfers.dispose(); f.scope.stop(); }
 });

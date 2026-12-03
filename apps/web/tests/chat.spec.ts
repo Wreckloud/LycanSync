@@ -1470,7 +1470,7 @@ test('图片响应丢失后重试沿用消息 ID，界面只显示一条', async
   await expect(page.locator('.chat-message')).toHaveCount(1);
 });
 
-test('取消文件上传后可重新发送且不会重复创建成功消息', async ({ page }) => {
+test('取消文件发送后可重试且不会重复创建成功消息', async ({ page }, testInfo) => {
   await mockChatShell(page);
   let uploadRequests = 0;
   let releaseUpload!: () => void;
@@ -1509,8 +1509,11 @@ test('取消文件上传后可重新发送且不会重复创建成功消息', as
   await expect.poll(() => uploadRequests).toBe(1);
   const file = page.locator('.chat-file-card').filter({ hasText: 'cancel.bin' });
   await expect(file.getByRole('progressbar')).toBeVisible();
-  await file.getByRole('button', { name: '取消上传' }).click();
-  await expect(file.getByText('已取消上传')).toBeVisible();
+  await file.getByRole('button', { name: '取消发送' }).hover();
+  await file.screenshot({ path: testInfo.outputPath('cancel-send.png') });
+  await file.getByRole('button', { name: '取消发送' }).click();
+  await expect(file.getByText('已取消发送')).toBeVisible();
+  await file.screenshot({ path: testInfo.outputPath('send-cancelled.png') });
   await expect(file.getByRole('progressbar')).toHaveCount(0);
   releaseUpload();
   await uploadFinished;

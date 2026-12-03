@@ -41,7 +41,7 @@ const statusText = computed(() => {
         <button type="button" aria-label="重试" title="重试上传" @click="$emit('retry', job)"><RotateCcw :size="15" /></button>
         <button type="button" aria-label="关闭" title="关闭" @click="$emit('dismiss', job)"><X :size="15" /></button>
       </template>
-      <button v-else-if="job?.item?.kind === 'FILE'" type="button" aria-label="取消上传" title="取消上传" @click="job.controller.abort()"><X :size="15" /></button>
+      <button v-else-if="job?.item?.kind === 'FILE'" type="button" aria-label="取消发送" title="取消发送" @click="job.controller.abort()"><X :size="15" /></button>
     </template>
     <AppProgress v-if="job ? job.state !== 'failed' : message.attachment.transferStatus !== 'FAILED'"
       :percent="percent" :label="awaitingConfirmation ? statusText : '文件上传进度'" />
