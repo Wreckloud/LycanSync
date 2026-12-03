@@ -17,7 +17,7 @@ declare global {
   };
 }
 
-const settings: VoiceOverlaySettings = { enabled: true, mode: 'all', scale: 100,
+const settings: VoiceOverlaySettings = { enabled: true, captureExcluded: false, mode: 'all', scale: 100,
   displayId: null, x: 1, y: 0.5 };
 const snapshot: VoiceOverlaySnapshot = { sequence: 1, roomId: 'synthetic-room', status: 'connected',
   members: [{ identity: 'one', name: '测试成员', microphone: true, listening: true, speaking: true }],

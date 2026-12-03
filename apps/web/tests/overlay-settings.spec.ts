@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 declare global {
   interface Window {
     overlaySettingsTest: { calls: string[]; rejectNext(): void; setActive(value: boolean): void;
-      unmount(): void; saved(): { enabled: boolean; mode: string; scale: number } | null };
+      unmount(): void; saved(): { enabled: boolean; captureExcluded: boolean; mode: string; scale: number } | null };
   }
 }
 
@@ -14,7 +14,14 @@ test.beforeEach(async ({ page }) => {
 
 test('覆盖设置：默认关闭、模式与缩放保存，切栏及卸载结束编辑', async ({ page }) => {
   const enable = page.getByRole('checkbox', { name: /^开启屏幕覆盖/ });
+  const hideInRecordings = page.getByRole('checkbox', { name: '录制时隐藏屏幕覆盖' });
   await expect(enable).not.toBeChecked();
+  await expect(hideInRecordings).not.toBeChecked();
+  await expect(hideInRecordings).toHaveAccessibleDescription(/开启后可能中断 NVIDIA 即时回放/);
+  await hideInRecordings.check();
+  await expect.poll(() => page.evaluate(() => window.overlaySettingsTest.saved()?.captureExcluded)).toBe(true);
+  await hideInRecordings.uncheck();
+  await expect.poll(() => page.evaluate(() => window.overlaySettingsTest.saved()?.captureExcluded)).toBe(false);
   await enable.check();
   const modes = page.getByRole('group', { name: '成员显示' });
   const speaking = modes.getByRole('button', { name: '只显示正在说话的人' });

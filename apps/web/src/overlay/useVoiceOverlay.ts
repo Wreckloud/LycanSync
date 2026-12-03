@@ -2,11 +2,14 @@ import { onScopeDispose, ref, shallowRef, watch } from 'vue';
 import { RoomEvent, type Participant, type Room } from 'livekit-client';
 import type { VoiceOverlayBridge, VoiceOverlaySettings, VoiceOverlaySnapshot } from './types';
 
-export const DEFAULT_OVERLAY_SETTINGS: VoiceOverlaySettings = { enabled: false, mode: 'all', scale: 100,
-  displayId: null, x: 1, y: 0.5 };
+export const DEFAULT_OVERLAY_SETTINGS: VoiceOverlaySettings = { enabled: false, captureExcluded: false, mode: 'all', scale: 100,
+  displayId: null, x: 0, y: 0.75 };
 
-function validStoredSettings(value: VoiceOverlaySettings) {
+type StoredOverlaySettings = Omit<VoiceOverlaySettings, 'captureExcluded'> & { captureExcluded?: boolean };
+
+function validStoredSettings(value: StoredOverlaySettings) {
   return value && typeof value.enabled === 'boolean' && ['all', 'speaking'].includes(value.mode)
+    && (value.captureExcluded === undefined || typeof value.captureExcluded === 'boolean')
     && Number.isInteger(value.scale) && value.scale >= 75 && value.scale <= 150
     && (value.displayId === null || Number.isInteger(value.displayId))
     && Number.isFinite(value.x) && value.x >= 0 && value.x <= 1
@@ -114,10 +117,10 @@ export function useVoiceOverlay(options: {
     try {
       const stored = (options.storage ?? localStorage).getItem(key);
       if (stored !== null) {
-        const parsed = JSON.parse(stored) as VoiceOverlaySettings;
+        const parsed = JSON.parse(stored) as StoredOverlaySettings;
         if (!validStoredSettings(parsed)) throw new Error('invalid overlay preference');
-        const { enabled, mode, scale, displayId, x, y } = parsed;
-        settings.value = { enabled, mode, scale, displayId, x, y };
+        const { enabled, captureExcluded = DEFAULT_OVERLAY_SETTINGS.captureExcluded, mode, scale, displayId, x, y } = parsed;
+        settings.value = { enabled, captureExcluded, mode, scale, displayId, x, y };
       }
     } catch { error.value = '无法读取屏幕覆盖设置，暂时保持关闭。'; }
     try {

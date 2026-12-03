@@ -24,7 +24,7 @@ function setup(stored: string | null = JSON.stringify({ ...DEFAULT_OVERLAY_SETTI
   const errors = { callback: (_message: string) => {} };
   const placement = { callback: (_settings: VoiceOverlaySettings) => {} };
   const snapshots: VoiceOverlaySnapshot[] = [];
-  const storage = { getItem: vi.fn(() => stored), setItem: vi.fn() };
+  const storage = { getItem: vi.fn(() => stored), setItem: vi.fn<(key: string, value: string) => void>() };
   const bridge = {
     begin: vi.fn(async () => 'owner-1'),
     configure: vi.fn(async (_owner: string, settings: VoiceOverlaySettings) => settings),
@@ -49,6 +49,17 @@ it('默认关闭不发送成员快照；开启后才投影当前房间，按账�
     expect(f.snapshots.at(-1)?.members.map((member) => member.name)).toEqual(['自己', '朋友']);
     expect(f.snapshots.at(-1)?.portraits).toHaveLength(2);
     expect(f.storage.setItem).toHaveBeenCalledWith('lycansync.voice-overlay.v1.one', expect.any(String));
+  } finally { f.scope.stop(); }
+});
+
+it('旧设置保留已保存位置并默认允许捕获，用户开启保护后按账号保存', async () => {
+  const stored = { enabled: true, mode: 'all', scale: 125, displayId: 2, x: 1, y: 0.5 };
+  const f = setup(JSON.stringify(stored));
+  try {
+    await settle();
+    expect(f.bridge.configure).toHaveBeenCalledWith('owner-1', { ...stored, captureExcluded: false });
+    await f.model.configure({ captureExcluded: true });
+    expect(JSON.parse(f.storage.setItem.mock.calls[0]![1])).toEqual({ ...stored, captureExcluded: true });
   } finally { f.scope.stop(); }
 });
 

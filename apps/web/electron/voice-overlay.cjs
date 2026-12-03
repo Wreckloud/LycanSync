@@ -3,11 +3,12 @@ const { pathToFileURL } = require('node:url');
 const { randomUUID } = require('node:crypto');
 
 const OVERLAY_URL = 'lycan://overlay/overlay.html';
-const DEFAULT_SETTINGS = { enabled: false, mode: 'all', scale: 100,
-  displayId: null, x: 1, y: 0.5 };
+const DEFAULT_SETTINGS = { enabled: false, captureExcluded: false, mode: 'all', scale: 100,
+  displayId: null, x: 0, y: 0.75 };
 
 function validateSettings(value) {
-  if (!value || typeof value.enabled !== 'boolean' || !['all', 'speaking'].includes(value.mode)
+  if (!value || typeof value.enabled !== 'boolean' || typeof value.captureExcluded !== 'boolean'
+      || !['all', 'speaking'].includes(value.mode)
       || !Number.isInteger(value.scale) || value.scale < 75 || value.scale > 150
       || (value.displayId !== null && !Number.isInteger(value.displayId))
       || !Number.isFinite(value.x) || value.x < 0 || value.x > 1
@@ -183,12 +184,12 @@ function createVoiceOverlay({ BrowserWindow, screen, session, net, rendererRoot,
       readyTimer = setTimeout(() => {
         if (overlay === current && !ready) reportFailure('voiceOverlayReadyTimeout');
       }, 10_000);
-      // 在第一次显示前设置捕获策略，避免先显示后排除造成可见首帧。
-      current.setContentProtection(true);
+      // 开启排除捕获时，在第一次显示前设定保护，避免暴露首帧。
+      if (settings.captureExcluded) current.setContentProtection(true);
       current.setAlwaysOnTop(true, 'screen-saver');
       current.setIgnoreMouseEvents(!editing);
-      appliedSettings = { editing };
-      onDiagnostic({ stage: 'voiceOverlayCreated', editing, captureExcluded: true });
+      appliedSettings = { editing, captureExcluded: settings.captureExcluded };
+      onDiagnostic({ stage: 'voiceOverlayCreated', ...appliedSettings });
       current.setMenu(null);
       current.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
       current.webContents.on('will-navigate', (event) => event.preventDefault());
@@ -230,7 +231,8 @@ function createVoiceOverlay({ BrowserWindow, screen, session, net, rendererRoot,
       overlay.setFocusable(editing);
       overlay.setIgnoreMouseEvents(!editing);
     }
-    appliedSettings = { editing };
+    if (appliedSettings.captureExcluded !== settings.captureExcluded) overlay.setContentProtection(settings.captureExcluded);
+    appliedSettings = { editing, captureExcluded: settings.captureExcluded };
     const nextView = view();
     const count = nextView.members.filter((member) => editing || member.visible).length;
     place(count, nextView.columnWidth, preservePlacement);
@@ -326,7 +328,7 @@ function createVoiceOverlay({ BrowserWindow, screen, session, net, rendererRoot,
       if (settings.displayId !== next.displayId) editDisplay = next.displayId;
       settings = next;
       onDiagnostic({ stage: 'voiceOverlayConfigured', enabled: settings.enabled, mode: settings.mode,
-        captureExcluded: true, scale: settings.scale });
+        captureExcluded: settings.captureExcluded, scale: settings.scale });
       refresh();
       return settings;
     },

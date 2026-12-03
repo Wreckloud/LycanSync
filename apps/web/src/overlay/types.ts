@@ -1,5 +1,6 @@
 export interface VoiceOverlaySettings {
   enabled: boolean;
+  captureExcluded: boolean;
   mode: 'all' | 'speaking';
   scale: number;
   displayId: number | null;

@@ -69,7 +69,7 @@ function fixture() {
   return { manager, owner, configure, update, ready, windows, failures, placements, handlers, displays, editChanges, diagnostics };
 }
 
-test('默认关闭且无房间不建窗口；已开启且加入语音后才显示，先排除捕获再显示', () => {
+test('加入语音后才显示已开启的覆盖，默认允许捕获并靠左偏下', () => {
   const f = fixture();
   f.update();
   assert.equal(f.windows.length, 0);
@@ -83,12 +83,33 @@ test('默认关闭且无房间不建窗口；已开启且加入语音后才显�
   assert.equal(window.options.webPreferences.backgroundThrottling, false);
   assert.equal(window.ignoresMouse, true);
   assert.equal(window.topmost, true);
-  assert.equal(window.protected, true);
+  assert.equal(window.operations.includes('protection'), false);
   assert.equal(window.options.thickFrame, false);
-  assert.ok(window.operations.indexOf('protection') < window.operations.indexOf('showInactive'));
-  assert.equal(window.bounds.x + window.bounds.width, 1920);
+  assert.equal(window.bounds.x, 0);
+  assert.equal(window.bounds.y, Math.round((1080 - window.bounds.height) * 0.75));
+  assert.equal(f.diagnostics.at(-1).captureExcluded, false);
   assert.equal(window.message.payload.portraits[0].avatar, portrait.avatar);
   f.manager.clear();
+});
+
+test('可在首次显示前排除捕获，也可在当前窗口开关保护', () => {
+  const f = fixture();
+  try {
+    f.configure({ captureExcluded: true });
+    f.update();
+    const window = f.ready();
+    assert.equal(window.protected, true);
+    assert.deepEqual(window.operations, ['protection', 'showInactive']);
+    assert.equal(f.diagnostics.at(-1).captureExcluded, true);
+    f.update(1);
+    assert.deepEqual(window.operations, ['protection', 'showInactive']);
+    f.configure({ captureExcluded: false });
+    assert.equal(window.protected, false);
+    f.configure({ captureExcluded: true });
+    assert.equal(window.protected, true);
+    assert.equal(window.isVisible(), true);
+    assert.equal(f.windows.length, 1);
+  } finally { f.manager.clear(); }
 });
 
 test('紧凑成员行随缩放计算窗口高度，多列及编辑预览仍保持在工作区内', () => {
@@ -271,7 +292,7 @@ test('独立静态协议拒绝业务API、任意路径与写请求，不调用�
 });
 
 test('只接受有界设置与纯头像数据，不接收可执行图片URL或伪造静音说话状态', () => {
-  for (const patch of [{ scale: 0 }, { x: -1 }, { displayId: '1' }, { mode: 'other' }]) {
+  for (const patch of [{ scale: 0 }, { x: -1 }, { displayId: '1' }, { mode: 'other' }, { captureExcluded: 'false' }]) {
     assert.throws(() => validateSettings({ ...DEFAULT_SETTINGS, ...patch }));
   }
   assert.throws(() => validateSnapshot({ sequence: 1, roomId: 'r', status: 'connected', members: [member],
@@ -316,11 +337,11 @@ test('正式IPC隔离主页面与覆盖页面，结束旧owner不会清除新会
   f.manager.clear();
 });
 
-test('旧捕获开关和手动宽度被移除，覆盖始终排除采集；测试成员仅限编辑并保留完成位置', () => {
+test('旧捕获字段和手动宽度不参与设置；测试成员仅限编辑并保留完成位置', () => {
   const f = fixture();
-  f.configure({ includeInCapture: true, width: 420 }); f.update();
+  f.configure({ includeInCapture: false, width: 420 }); f.update();
   const window = f.ready();
-  assert.equal(window.protected, true);
+  assert.equal(window.message.payload.settings.captureExcluded, false);
   assert.equal('includeInCapture' in window.message.payload.settings, false);
   assert.equal('width' in window.message.payload.settings, false);
   const normal = { ...window.bounds };

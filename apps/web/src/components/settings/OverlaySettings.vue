@@ -8,7 +8,7 @@ import SegmentedControl from '../SegmentedControl.vue';
 const props = defineProps<{ overlay: ReturnType<typeof useVoiceOverlay>; active: boolean }>();
 const memberModes = [{ id: 'all', label: '显示全部通话成员' }, { id: 'speaking', label: '只显示正在说话的人' }] as const;
 
-async function toggleSetting(key: 'enabled', event: Event) {
+async function toggleSetting(key: 'enabled' | 'captureExcluded', event: Event) {
   const input = event.target as HTMLInputElement;
   await props.overlay.configure({ [key]: input.checked });
   // 系统拒绝修改时也立即还原控件，不能让原生状态与开关显示不一致。
@@ -37,6 +37,12 @@ onScopeDispose(() => { void props.overlay.edit(false); });
           aria-describedby="overlay-member-description"
           :disabled="!overlay.ready.value || overlay.busy.value" :aria-busy="overlay.ready.value && overlay.busy.value"
           @update:model-value="overlay.configure({ mode: $event })" />
+      </div>
+      <div class="settings-toggle">
+        <span><strong>录制时隐藏屏幕覆盖</strong><small id="overlay-capture-description">关闭时，通话头像和昵称可能出现在录屏或屏幕共享中。开启后可能中断 NVIDIA 即时回放。</small></span>
+        <input type="checkbox" aria-label="录制时隐藏屏幕覆盖" aria-describedby="overlay-capture-description"
+          :checked="overlay.settings.value.captureExcluded" :disabled="!overlay.ready.value || overlay.busy.value"
+          @change="toggleSetting('captureExcluded', $event)" />
       </div>
       <InlineFeedback :message="overlay.error.value" />
     </section>
