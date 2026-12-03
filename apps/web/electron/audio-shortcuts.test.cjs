@@ -41,14 +41,15 @@ test('接受单键与组合键，拒绝保留键、非法顺序和重复动作',
   for (const value of ['F12', 'Win+M', 'Alt+F4', 'Ctrl+Ctrl+M', 'Alt+Ctrl+M', 'Enter', 'Ctrl', '中文', 'constructor', null]) {
     assert.throws(() => parseBinding(value));
   }
-  assert.throws(() => validateBindings({ microphone: 'Ctrl+M', listening: 'Ctrl+M', pushToTalk: '' }));
+  assert.throws(() => validateBindings({ microphone: 'Ctrl+M', listening: 'Ctrl+M', pushToTalk: '', recording: '' }), /同一快捷键/);
+  assert.throws(() => validateBindings({ microphone: '', listening: '', pushToTalk: 'F2', recording: 'F2' }), /同一快捷键/);
   assert.throws(() => validateBindings({ microphone: '', listening: '', other: '' }));
 });
 
 test('单键按键发言在确认松开后停止，录入期间注销且结束录入恢复', () => {
   const f = fixture();
   try {
-    f.shortcuts.configure(f.owner, { microphone: 'M', listening: 'L', pushToTalk: ';' }, true);
+    f.shortcuts.configure(f.owner, { microphone: 'M', listening: 'L', pushToTalk: ';', recording: '' }, true);
     f.shortcuts.activate(f.owner, 'room');
     assert.deepEqual(f.registered.get(0x4c03), { modifiers: 0, key: 0xba });
     f.setHeld(true); f.press(0x4c03);
@@ -65,7 +66,7 @@ test('单键按键发言在确认松开后停止，录入期间注销且结束�
 
 test('按键说话仅在启用时注册，真实松开后撤销授权，旧房间与旧按下不能续期', () => {
   const f = fixture();
-  const bindings = { microphone: '', listening: '', pushToTalk: 'F2' };
+  const bindings = { microphone: '', listening: '', pushToTalk: 'F2', recording: '' };
   f.shortcuts.configure(f.owner, bindings, false);
   f.shortcuts.activate(f.owner, 'room');
   assert.equal(f.registered.size, 0);
@@ -89,7 +90,7 @@ test('按键说话仅在启用时注册，真实松开后撤销授权，旧房�
 
 test('锁屏与休眠分别拦住按键，恢复后必须松开旧组合再按；结束回收等待计时器', async () => {
   const f = fixture();
-  f.shortcuts.configure(f.owner, { microphone: '', listening: '', pushToTalk: 'F2' }, true);
+  f.shortcuts.configure(f.owner, { microphone: '', listening: '', pushToTalk: 'F2', recording: '' }, true);
   f.shortcuts.activate(f.owner, 'room');
   f.setHeld(true); f.press(0x4c03);
   f.shortcuts.block('lock', true);
@@ -130,28 +131,32 @@ test('共享与按键说话按任意顺序结束，最后一个用途才恢复�
 
 test('只在当前通话注册，事件只包含动作和会话，离房释放', () => {
   const f = fixture();
-  f.shortcuts.configure(f.owner, { microphone: 'Ctrl+M', listening: 'Alt+F2', pushToTalk: '' });
+  f.shortcuts.configure(f.owner, { microphone: 'Ctrl+M', listening: 'Alt+F2', pushToTalk: '', recording: 'Ctrl+Shift+R' });
   assert.equal(f.registered.size, 0);
   f.shortcuts.activate(f.owner, 'room-one');
-  assert.equal(f.registered.size, 2);
+  assert.equal(f.registered.size, 3);
   f.press(0x4c01);
   assert.deepEqual(f.sent, [['audio-shortcuts:action', { owner: f.owner, roomId: 'room-one', action: 'microphone' }]]);
+  assert.deepEqual(f.registered.get(0x4c04), { modifiers: 6, key: 82 });
+  f.press(0x4c04);
+  assert.deepEqual(f.sent.at(-1), ['audio-shortcuts:action', { owner: f.owner, roomId: 'room-one', action: 'recording' }]);
   f.shortcuts.activate(f.owner, null);
   f.press(0x4c01);
-  assert.equal(f.sent.length, 1);
+  f.press(0x4c04);
+  assert.equal(f.sent.length, 2);
   assert.equal(f.registered.size, 0);
 });
 
 test('录入暂停两项绑定，冲突恢复原绑定且不会假报配置成功', () => {
   const f = fixture();
-  f.shortcuts.configure(f.owner, { microphone: 'Ctrl+M', listening: 'Ctrl+L', pushToTalk: '' });
+  f.shortcuts.configure(f.owner, { microphone: 'Ctrl+M', listening: 'Ctrl+L', pushToTalk: '', recording: '' });
   f.shortcuts.activate(f.owner, 'room');
   f.shortcuts.capture(f.owner, true);
   assert.equal(f.registered.size, 0);
   f.press(0x4c01);
   assert.equal(f.sent.length, 0);
   f.rejectKey(75);
-  assert.throws(() => f.shortcuts.configure(f.owner, { microphone: 'Ctrl+K', listening: 'Ctrl+L', pushToTalk: '' }), /占用/);
+  assert.throws(() => f.shortcuts.configure(f.owner, { microphone: 'Ctrl+K', listening: 'Ctrl+L', pushToTalk: '', recording: '' }), /占用/);
   assert.equal(f.registered.get(0x4c01).key, 77);
   assert.equal(f.registered.get(0x4c02).key, 76);
 });
@@ -160,7 +165,7 @@ test('失效会话不能修改配置或清理新会话，结束后释放窗口�
   const f = fixture();
   const next = f.shortcuts.begin();
   assert.throws(() => f.shortcuts.activate(f.owner, 'old'), /失效/);
-  f.shortcuts.configure(next, { microphone: 'Ctrl+M', listening: '', pushToTalk: '' });
+  f.shortcuts.configure(next, { microphone: 'Ctrl+M', listening: '', pushToTalk: '', recording: '' });
   f.shortcuts.activate(next, 'new');
   f.shortcuts.end(f.owner);
   assert.equal(f.registered.size, 1);

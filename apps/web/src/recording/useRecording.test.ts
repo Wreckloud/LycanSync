@@ -11,7 +11,7 @@ async function fixture(initial: Partial<DesktopRecordingStatus> = {}) {
   let status: DesktopRecordingStatus = { holdingResources: false, phase: 'idle', recordingId: null, startedAt: null, bytes: 0,
     error: null, saved: false, continuing: false, applicationAudio: false, ...initial };
   let listener: (state: DesktopRecordingStatus) => void = () => {};
-  const settings: RecordingSettings = { directory: 'C:/app/data/recordings', applicationAudio: false, microphone: false, friends: false,
+  const settings: RecordingSettings = { directory: 'C:/app/data/recordings', autoRecord: false, applicationAudio: false, microphone: false, friends: false,
     videoHeight: 1080, videoFps: 60 };
   const desktop = {
     getRecordingSettings: vi.fn(async () => ({ ...settings })),

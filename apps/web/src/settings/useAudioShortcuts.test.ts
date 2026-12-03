@@ -16,14 +16,14 @@ function fixture(begin: () => Promise<string> = async () => 'owner', stored: str
     capture: vi.fn(async () => {}), end: vi.fn(async () => {}),
     readHold: vi.fn(async () => false), onHold: (callback: typeof hold) => { hold = callback; return vi.fn(); },
     onAction: (callback: typeof action) => { action = callback; return vi.fn(); }, onError: () => vi.fn() };
-  const microphone = vi.fn(async () => {}), listening = vi.fn(async () => {});
+  const microphone = vi.fn(async () => {}), listening = vi.fn(async () => {}), recording = vi.fn(async () => {});
   const storage = { getItem: vi.fn(() => stored), setItem: vi.fn() };
   const modeChanged = vi.fn(), transmissionChanged = vi.fn();
   const shortcuts = scope.run(() => useAudioShortcuts('self', { roomId: () => room.value,
-    microphone, listening, modeChanged, transmissionChanged }, bridge, storage))!;
-  return { scope, room, bridge, microphone, listening, storage, shortcuts, modeChanged, transmissionChanged,
+    microphone, listening, recording, modeChanged, transmissionChanged }, bridge, storage))!;
+  return { scope, room, bridge, microphone, listening, recording, storage, shortcuts, modeChanged, transmissionChanged,
     hold: (sequence: number, held: boolean, roomId = room.value!) => hold({ owner: 'owner', roomId, sequence, held }),
-    action: (roomId: string) => action({ roomId, owner: 'owner', action: 'microphone' }) };
+    action: (roomId: string, kind: Parameters<typeof action>[0]['action'] = 'microphone') => action({ roomId, owner: 'owner', action: kind }) };
 }
 
 it('录入字母、数字、符号单键及组合键，仍拒绝系统保留键', () => {
@@ -48,8 +48,8 @@ it('单键和符号保存后可重新载入，与原组合键兼容', async () =
       await settle();
       expect(f.shortcuts.error.value).toBe('');
       expect(f.shortcuts.voiceMode.value).toBe('pushToTalk');
-      expect(f.shortcuts.bindings.value).toEqual(bindings);
-      expect(f.bridge.configure).toHaveBeenLastCalledWith('owner', bindings, true);
+      expect(f.shortcuts.bindings.value).toEqual({ ...bindings, recording: '' });
+      expect(f.bridge.configure).toHaveBeenLastCalledWith('owner', { ...bindings, recording: '' }, true);
       await f.shortcuts.setBinding('pushToTalk', key);
       expect(JSON.parse(f.storage.setItem.mock.calls.at(-1)![1]).pushToTalk).toBe(key);
     } finally { f.scope.stop(); }
@@ -68,9 +68,32 @@ it('初始化和切换发言模式传递可克隆配置，进房后激活当前�
     f.room.value = 'room'; await settle();
     expect(f.shortcuts.error.value).toBe('');
     expect(f.bridge.configure).toHaveBeenLastCalledWith('owner', {
-      microphone: '', listening: '', pushToTalk: 'F2',
+      microphone: '', listening: '', pushToTalk: 'F2', recording: '',
     }, true);
     expect(f.bridge.activate).toHaveBeenLastCalledWith('owner', 'room');
+  } finally { f.scope.stop(); }
+});
+
+it('开始录制快捷键按账号保存，旧房间和录入期间的事件不会启动录制', async () => {
+  const f = fixture();
+  try {
+    await settle();
+    f.room.value = 'current'; await settle();
+    await f.shortcuts.setBinding('recording', 'Ctrl+Shift+R');
+    expect(JSON.parse(f.storage.setItem.mock.lastCall![1]).recording).toBe('Ctrl+Shift+R');
+    f.action('old', 'recording');
+    await f.shortcuts.startCapture('recording');
+    f.action('current', 'recording');
+    expect(f.recording).not.toHaveBeenCalled();
+    await f.shortcuts.cancelCapture();
+    let finishRecording!: () => void;
+    f.recording.mockImplementationOnce(() => new Promise(resolve => { finishRecording = resolve; }));
+    f.action('current', 'recording'); await settle();
+    f.action('current', 'recording');
+    expect(f.recording).toHaveBeenCalledOnce();
+    f.action('current');
+    expect(f.microphone).toHaveBeenCalledOnce();
+    finishRecording();
   } finally { f.scope.stop(); }
 });
 

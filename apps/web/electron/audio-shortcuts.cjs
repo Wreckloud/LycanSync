@@ -1,6 +1,6 @@
 const { randomUUID } = require('node:crypto');
 
-const ACTIONS = ['microphone', 'listening', 'pushToTalk'];
+const ACTIONS = ['microphone', 'listening', 'pushToTalk', 'recording'];
 const WM_HOTKEY = 0x0312;
 const SYMBOL_KEYS = { ';': 0xba, '=': 0xbb, ',': 0xbc, '-': 0xbd, '.': 0xbe, '/': 0xbf,
   '`': 0xc0, '[': 0xdb, '\\': 0xdc, ']': 0xdd, "'": 0xde };
@@ -26,14 +26,14 @@ function validateBindings(value) {
   ACTIONS.forEach(action => parseBinding(value[action]));
   const used = ACTIONS.map(action => value[action]).filter(Boolean);
   if (new Set(used).size !== used.length) throw new Error('动作不能使用同一快捷键');
-  return { microphone: value.microphone, listening: value.listening, pushToTalk: value.pushToTalk };
+  return { microphone: value.microphone, listening: value.listening, pushToTalk: value.pushToTalk, recording: value.recording };
 }
 
 function createAudioShortcuts({ getWindow, bridge, onRelease = () => {}, onActivityChanged = () => {} }) {
   let owner;
   let roomId = null;
   let suspended = false;
-  let bindings = { microphone: '', listening: '', pushToTalk: '' };
+  let bindings = { microphone: '', listening: '', pushToTalk: '', recording: '' };
   let pushToTalk = false;
   let held = false;
   let holdSequence = 0;
@@ -157,7 +157,7 @@ function createAudioShortcuts({ getWindow, bridge, onRelease = () => {}, onActiv
       hookedWindow?.unhookWindowMessage(WM_HOTKEY);
       hookedWindow = undefined;
       owner = undefined;
-      bindings = { microphone: '', listening: '', pushToTalk: '' };
+      bindings = { microphone: '', listening: '', pushToTalk: '', recording: '' };
       pushToTalk = false;
     }
   }

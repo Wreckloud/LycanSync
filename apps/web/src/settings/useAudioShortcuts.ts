@@ -1,6 +1,6 @@
 import { onScopeDispose, ref, shallowRef, watch } from 'vue';
 
-export type AudioShortcutAction = 'microphone' | 'listening' | 'pushToTalk';
+export type AudioShortcutAction = 'microphone' | 'listening' | 'pushToTalk' | 'recording';
 export type VoiceMode = 'voice' | 'pushToTalk';
 export type AudioShortcutBindings = Record<AudioShortcutAction, string>;
 
@@ -21,11 +21,12 @@ export function useAudioShortcuts(userId: string, options: {
   roomId: () => string | null;
   microphone: () => Promise<void>;
   listening: () => Promise<void>;
+  recording: () => Promise<void>;
   modeChanged: (mode: VoiceMode) => void;
   transmissionChanged: (held: boolean) => void;
 }, bridge = window.lycanAudioShortcuts, storage: Pick<Storage, 'getItem' | 'setItem'> = localStorage) {
   // 配置按整体替换，保持普通对象才能通过 Electron 的上下文桥。
-  const bindings = shallowRef<AudioShortcutBindings>({ microphone: '', listening: '', pushToTalk: '' });
+  const bindings = shallowRef<AudioShortcutBindings>({ microphone: '', listening: '', pushToTalk: '', recording: '' });
   const voiceMode = ref<VoiceMode>('voice');
   const held = ref(false);
   const error = ref('');
@@ -37,7 +38,7 @@ export function useAudioShortcuts(userId: string, options: {
   let disposed = false;
   let captureVersion = 0;
   let activationVersion = 0;
-  let actionPending = false;
+  const pendingActions = new Set<'audio' | 'recording'>();
   let holdVersion = 0;
   let holdSequence = 0;
   let holdTimer: ReturnType<typeof setTimeout> | undefined;
@@ -49,14 +50,15 @@ export function useAudioShortcuts(userId: string, options: {
       const parsed = JSON.parse(stored);
       const pattern = /^(?:Ctrl\+)?(?:Alt\+)?(?:Shift\+)?(?:F[1-9]|F10|F11|[A-Z0-9;'",./\\\[\]\x60=-])$/;
       if (!parsed || ['microphone', 'listening'].some(action => typeof parsed[action] !== 'string'
-          || (parsed[action] !== '' && !pattern.test(parsed[action])))
-          || (parsed.microphone && parsed.microphone === parsed.listening)) throw new Error('invalid shortcut preferences');
+          || (parsed[action] !== '' && !pattern.test(parsed[action])))) throw new Error('invalid shortcut preferences');
       const pushToTalk = parsed.pushToTalk ?? '';
+      const recording = parsed.recording ?? '';
       const mode = parsed.voiceMode ?? 'voice';
-      if (typeof pushToTalk !== 'string' || (pushToTalk && !pattern.test(pushToTalk))
+      const assigned = [parsed.microphone, parsed.listening, pushToTalk, recording].filter(Boolean);
+      if ([pushToTalk, recording].some(binding => typeof binding !== 'string' || (binding && !pattern.test(binding)))
           || !['voice', 'pushToTalk'].includes(mode)
-          || (pushToTalk && [parsed.microphone, parsed.listening].includes(pushToTalk))) throw new Error('invalid speech preferences');
-      bindings.value = { microphone: parsed.microphone, listening: parsed.listening, pushToTalk };
+          || new Set(assigned).size !== assigned.length) throw new Error('invalid shortcut preferences');
+      bindings.value = { microphone: parsed.microphone, listening: parsed.listening, pushToTalk, recording };
       voiceMode.value = mode;
     }
   } catch { voiceMode.value = 'pushToTalk'; error.value = '无法读取发言模式，暂时停止发声。请重新选择发言模式。'; }
@@ -118,12 +120,13 @@ export function useAudioShortcuts(userId: string, options: {
   })();
 
   const removeAction = bridge?.onAction(event => {
-    if (disposed || event.owner !== owner || capturing.value || busy.value) return;
-    if (!event.roomId || event.roomId !== options.roomId()
-        || capturing.value || busy.value || actionPending || !['microphone', 'listening'].includes(event.action)) return;
-    actionPending = true;
-    void options[event.action]().catch(() => { if (!disposed) error.value = '音频操作未完成，请查看通话状态后重试。'; })
-      .finally(() => { actionPending = false; });
+    if (disposed || event.owner !== owner || !event.roomId || event.roomId !== options.roomId()
+        || capturing.value || busy.value || !['microphone', 'listening', 'recording'].includes(event.action)) return;
+    const group = event.action === 'recording' ? 'recording' : 'audio';
+    if (pendingActions.has(group)) return;
+    pendingActions.add(group);
+    void options[event.action]().catch(() => { if (!disposed) error.value = '快捷键操作未完成，请查看通话状态后重试。'; })
+      .finally(() => { pendingActions.delete(group); });
   });
   const removeHold = bridge?.onHold(event => {
     if (disposed || event.owner !== owner || event.roomId !== options.roomId()

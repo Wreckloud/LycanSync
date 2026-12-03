@@ -277,20 +277,24 @@ defineExpose({ prepareLogout, releaseSession });
 const currentGame = computed(() => desktop && currentActivity.value?.type === 'GAME' ? currentActivity.value : null);
 const gameShareBusy = computed(() => !connected.value || !!captureRequest.value || screenShareLimitReached.value
   || rtc.busySources.includes(Track.Source.ScreenShare) || rtc.screenShareQualityBusy || rtc.screenShareSourceBusy);
+async function toggleScreenShare(recordAfterStart = false) {
+  const room = rtc.room;
+  const wasSharing = rtc.screenShareActive;
+  await rtc.toggleMedia(Track.Source.ScreenShare);
+  if (!wasSharing && !appDisposed && rtc.room === room && connected.value && rtc.screenShareActive
+      && (recordAfterStart || recording.settings.value?.autoRecord)) await recording.start();
+}
 async function shareCurrentGame() {
   if (!currentGame.value || gameShareBusy.value || rtc.screenShareActive) return;
   viewerNotice.value = '';
   requestedGame = { ...currentGame.value };
   try {
-    await rtc.toggleMedia(Track.Source.ScreenShare);
+    await toggleScreenShare();
   } finally { requestedGame = null; }
 }
 async function shareAndRecord() {
   if (!desktop || gameShareBusy.value || rtc.screenShareActive || recording.busy.value) return;
-  const room = rtc.room;
-  await rtc.toggleMedia(Track.Source.ScreenShare);
-  // 取消、启动失败或切房后不录制；录制模块还会核对当前轨道与采集资格。
-  if (!appDisposed && rtc.room === room && connected.value && rtc.screenShareActive) await recording.start();
+  await toggleScreenShare(true);
 }
 const activityMappings = useActivityMappings(props.user.id, desktop, undefined, () => currentActivity.value?.selectedExecutable);
 const roomOccupancies = ref<Record<string, number>>({});
@@ -1036,7 +1040,7 @@ watch(() => connected.value ? rtc.room : null, room => {
 }, { immediate: true, flush: 'sync' });
 const audioShortcuts = reactive(useAudioShortcuts(props.user.id, {
   roomId: () => audioShortcutRoomId.value,
-  microphone: toggleMicrophone, listening: toggleListening,
+  microphone: toggleMicrophone, listening: toggleListening, recording: recording.start,
   modeChanged: rtc.setMicrophoneVoiceMode,
   transmissionChanged: rtc.setPushToTalkHeld,
 }));
@@ -1327,7 +1331,7 @@ function participantListening(participant: Participant) {
                       @recording-settings="openSettings('recording', $event)"
                       @microphone="toggleMicrophone" @listening="toggleListening"
                       @prepare-share="preloadCaptureSources"
-                      @share="quickShareWaiting ? cancelQuickShare() : captureRequest ? selectCaptureSource(null) : rtc.toggleMedia(Track.Source.ScreenShare)"
+                      @share="quickShareWaiting ? cancelQuickShare() : captureRequest ? selectCaptureSource(null) : toggleScreenShare()"
                       @change-source="recording.withSourceChange(before => rtc.changeScreenShareSource(before))"
                       @quality="changeScreenShareQuality" @share-audio="changeScreenShareAudio"
                       @input-gain="updateInputGain" @output-volume="updateOutputVolume" @settings="openSettings('audio', $event)" />

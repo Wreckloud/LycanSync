@@ -18,7 +18,7 @@ function createRecording({ dataDirectory, host, getVideo, getApplicationName = (
   io = { mkdir, readFile, writeFile, rename, open, stat, statfs }, createId = randomUUID }) {
   const settingsPath = join(dataDirectory, 'recording-settings.json');
   const defaultDirectory = join(dataDirectory, 'recordings');
-  let settings = { directory: defaultDirectory, applicationAudio: true, microphone: true, friends: true,
+  let settings = { directory: defaultDirectory, autoRecord: false, applicationAudio: true, microphone: true, friends: true,
     videoHeight: 1080, videoFps: 60 };
   let loaded;
   let active;
@@ -46,9 +46,10 @@ function createRecording({ dataDirectory, host, getVideo, getApplicationName = (
         if (!value || !isAbsolute(value.directory) || !['applicationAudio', 'microphone', 'friends'].every(key => typeof value[key] === 'boolean')) {
           throw new Error('recordingPathInvalid');
         }
+        const { autoRecord = false } = value;
         const videoHeight = value.videoHeight ?? 1080, videoFps = value.videoFps ?? 60;
-        if (![720, 1080, 1440].includes(videoHeight) || ![30, 60, 120].includes(videoFps)) throw new Error('recordingPathInvalid');
-        settings = { directory: value.directory, applicationAudio: value.applicationAudio, microphone: value.microphone, friends: value.friends,
+        if (typeof autoRecord !== 'boolean' || ![720, 1080, 1440].includes(videoHeight) || ![30, 60, 120].includes(videoFps)) throw new Error('recordingPathInvalid');
+        settings = { directory: value.directory, autoRecord, applicationAudio: value.applicationAudio, microphone: value.microphone, friends: value.friends,
           videoHeight, videoFps };
       } catch (error) { if (error.code !== 'ENOENT') throw error; }
     })();
@@ -61,7 +62,7 @@ function createRecording({ dataDirectory, host, getVideo, getApplicationName = (
       if (active || continuing) throw new Error('recordingBusy');
       const next = { ...settings, ...patch };
       if (typeof next.directory !== 'string' || !isAbsolute(next.directory) || next.directory.includes('\0')
-          || !['applicationAudio', 'microphone', 'friends'].every(key => typeof next[key] === 'boolean')
+          || !['autoRecord', 'applicationAudio', 'microphone', 'friends'].every(key => typeof next[key] === 'boolean')
           || ![720, 1080, 1440].includes(next.videoHeight) || ![30, 60, 120].includes(next.videoFps)) throw new Error('recordingPathInvalid');
       await io.mkdir(dataDirectory, { recursive: true });
       await io.writeFile(settingsPath + '.pending', JSON.stringify(next));

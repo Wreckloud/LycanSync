@@ -94,9 +94,10 @@ export function useRecording(options: { track: () => MediaStreamTrack | undefine
     pending.value = true; notice.value = '';
     try {
       const value = { ...settings.value, ...patch };
-      settings.value = await desktop.configureRecording({ applicationAudio: value.applicationAudio,
+      settings.value = await desktop.configureRecording({ autoRecord: value.autoRecord, applicationAudio: value.applicationAudio,
         microphone: value.microphone, friends: value.friends, videoHeight: value.videoHeight, videoFps: value.videoFps });
-    } catch { reportNotice('录制设置未能保存，请重试。', patch.videoHeight !== undefined || patch.videoFps !== undefined ? 'files' : 'content'); }
+    } catch { reportNotice('录制设置未能保存，请重试。', patch.videoHeight !== undefined || patch.videoFps !== undefined ? 'files'
+      : patch.autoRecord !== undefined ? 'recording' : 'content'); }
     finally { pending.value = false; }
   }
   async function startCurrent(previousId?: string) {

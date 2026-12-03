@@ -560,7 +560,7 @@ test('状态同步失败在菜单内提示，重试不退出账号或清除选�
   await expect(menu.locator('.profile-popover-identity .personal-avatar')).toHaveAttribute('aria-label', '隐身');
 });
 
-test('快捷键录入松开后保存，冲突保持原设置，取消不会丢失绑定', async ({ page }) => {
+test('快捷键录入松开后保存，冲突保持原设置，取消不会丢失绑定', async ({ page }, testInfo) => {
   await page.addInitScript(() => {
     window.lycanAudioShortcuts = {
       begin: async () => 'mock-owner',
@@ -573,6 +573,13 @@ test('快捷键录入松开后保存，冲突保持原设置，取消不会丢�
   await page.getByRole('button', { name: '个人菜单', exact: true }).click();
   await page.getByRole('dialog', { name: '个人菜单', exact: true }).getByRole('button', { name: '快捷键', exact: true }).click();
   const recorder = page.getByRole('button', { name: '设置麦克风静音／恢复快捷键', exact: true });
+  const startRecording = page.getByRole('button', { name: '设置开始录制快捷键', exact: true });
+  await expect(startRecording).toHaveText('未设置');
+  await startRecording.click();
+  await startRecording.press('Control+Shift+r');
+  await expect(startRecording).toHaveText('Ctrl+Shift+R');
+  await page.locator('.settings-block').filter({ has: page.getByRole('heading', { name: '录制快捷键' }) })
+    .screenshot({ path: testInfo.outputPath('recording-shortcut.png') });
   await expect(recorder).toHaveText('未设置');
   const bindingWidth = (await recorder.boundingBox())!.width;
   await recorder.click();
@@ -635,8 +642,9 @@ async function installRecordingDesktop(page: Page) {
       setMicrophoneEchoOutput: async () => ({ changed: false }),
       saveDirectory: async () => ({ path: 'D:/LycanSync/data/recordings'.replaceAll('/', String.fromCharCode(92)),
         defaultPath: 'D:/LycanSync/data/recordings'.replaceAll('/', String.fromCharCode(92)), isDefault: true }),
-      getRecordingSettings: async () => ({ directory: 'test-recordings', applicationAudio: true, microphone: false, friends: false,
+      getRecordingSettings: async () => ({ directory: 'test-recordings', autoRecord: false, applicationAudio: true, microphone: false, friends: false,
         videoHeight: 1080, videoFps: 60 }),
+      configureRecording: async (settings: Omit<RecordingSettings, 'directory'>) => ({ directory: 'test-recordings', ...settings }),
       getRecordingStatus: async () => ({ holdingResources: false, phase: 'idle', recordingId: null, startedAt: null,
         bytes: 0, error: null, saved: false, continuing: false, applicationAudio: true }),
       getRecordingLibrary: async () => {
@@ -805,15 +813,21 @@ test('共享与录制入口合并设置，默认画质与共享偏好重开后�
   await expect(page.getByRole('checkbox', { name: '共享声音', exact: true })).toHaveCount(0);
   await expect(page.getByRole('checkbox', { name: /隐藏共享画面中的光标/ })).toBeChecked();
   await expect(page.getByRole('heading', { name: '录制内容', exact: true })).toBeVisible();
-  await expect(page.locator('.settings-recording-page h2')).toHaveText(['共享画面', '录像管理', '共享录制', '文件与画质']);
+  await expect(page.locator('.settings-recording-page h2')).toHaveText(['共享画面', '文件与画质', '录像管理', '共享录制']);
   await expect(page.getByRole('heading', { name: '当前录像', exact: true })).toHaveCount(0);
   await expect(page.locator('.settings-recording-page').getByRole('button', { name: '开始录制', exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('lycansync.screen-share-quality')!).quality)).toBe('highFrameRate');
   await page.setViewportSize({ width: 1280, height: 820 });
   const shareTogglePositions = await page.locator('.settings-toggle input[type="checkbox"]:visible').evaluateAll(inputs => inputs.map(input => input.getBoundingClientRect().right));
-  expect(shareTogglePositions).toHaveLength(4);
+  expect(shareTogglePositions).toHaveLength(5);
   expect(Math.max(...shareTogglePositions) - Math.min(...shareTogglePositions)).toBeLessThan(1);
   await page.screenshot({ path: testInfo.outputPath('sharing-and-recording.png') });
+  const autoRecord = page.getByRole('checkbox', { name: '自动录制', exact: true });
+  await expect(autoRecord).not.toBeChecked();
+  await page.locator('.settings-block').filter({ has: page.getByRole('heading', { name: '共享录制', exact: true }) })
+    .screenshot({ path: testInfo.outputPath('automatic-recording.png') });
+  await autoRecord.check();
+  await expect(autoRecord).toBeChecked();
   await page.locator('.recording-file-settings').screenshot({ path: testInfo.outputPath('recording-file-settings.png') });
   expect(await page.evaluate(() => localStorage.getItem('test.libraryReads'))).toBeNull();
   const managerButton = page.getByRole('button', { name: '打开本地录像管理器', exact: true });

@@ -8,18 +8,49 @@ import { expect, it, vi } from 'vitest';
 const script = parse(readFileSync(new URL('./App.vue', import.meta.url), 'utf8')).descriptor.scriptSetup!.content;
 const source = ts.createSourceFile('App.ts', script, ts.ScriptTarget.Latest, true);
 const callbacks = source.statements.filter(statement => ts.isFunctionDeclaration(statement)
-  && ['refreshRecordingAvailability', 'openSavedRecordings'].includes(statement.name?.text ?? ''));
+  && ['toggleScreenShare', 'refreshRecordingAvailability', 'openSavedRecordings'].includes(statement.name?.text ?? ''));
 const compiled = ts.transpile(callbacks.map(statement => statement.getText(source)).join('\n'), { target: ts.ScriptTarget.ES2022 });
 function fixture() {
   const state = { desktop: { getRecordingLibrary: vi.fn() }, hasRecordings: ref<boolean | null>(null), recordingLibraryRevision: 0,
     appDisposed: false, appNotice: ref({ id: 1 }), console: { warn: vi.fn() }, settingsOpen: ref(false), settingsSection: ref('account'),
     settingsView: ref({ interactionBlocked: false, leaving: false }), recordingLibraryContext: ref<{ groupId?: string } | null>(null),
-    openSettings: vi.fn(async () => { state.settingsOpen.value = true; state.settingsSection.value = 'recording'; }), dismissAppNotice: vi.fn() };
-  const actions = runInNewContext(`${compiled}\n({refreshRecordingAvailability,openSavedRecordings})`, state) as {
+    openSettings: vi.fn(async () => { state.settingsOpen.value = true; state.settingsSection.value = 'recording'; }), dismissAppNotice: vi.fn(),
+    rtc: { room: {}, screenShareActive: false, toggleMedia: vi.fn(async () => {}) }, connected: ref(true),
+    recording: { settings: ref({ autoRecord: false }), start: vi.fn(async () => {}) }, Track: { Source: { ScreenShare: 'screen' } } };
+  const actions = runInNewContext(`${compiled}\n({toggleScreenShare,refreshRecordingAvailability,openSavedRecordings})`, state) as {
+    toggleScreenShare(recordAfterStart?: boolean): Promise<void>;
     refreshRecordingAvailability(): Promise<void>; openSavedRecordings(event: unknown): Promise<void>;
   };
   return { state, ...actions };
 }
+it('仅在新共享成功后录制，默认关闭且手动共享并录制仍可用', async () => {
+  const f = fixture();
+  const { rtc, recording } = f.state;
+  rtc.toggleMedia.mockImplementation(async () => { rtc.screenShareActive = !rtc.screenShareActive; });
+  await f.toggleScreenShare();
+  expect(recording.start).not.toHaveBeenCalled();
+  recording.settings.value.autoRecord = true;
+  await f.toggleScreenShare();
+  expect(recording.start).not.toHaveBeenCalled();
+  await f.toggleScreenShare();
+  expect(recording.start).toHaveBeenCalledOnce();
+  await f.toggleScreenShare();
+  recording.settings.value.autoRecord = false;
+  await f.toggleScreenShare(true);
+  expect(recording.start).toHaveBeenCalledTimes(2);
+});
+
+it('取消共享或发布期间切换房间时不启动自动录制', async () => {
+  const f = fixture();
+  f.state.recording.settings.value.autoRecord = true;
+  await f.toggleScreenShare();
+  f.state.rtc.toggleMedia.mockImplementationOnce(async () => {
+    f.state.rtc.room = {};
+    f.state.rtc.screenShareActive = true;
+  });
+  await f.toggleScreenShare();
+  expect(f.state.recording.start).not.toHaveBeenCalled();
+});
 it('只显示存在可读视频的入口，失效和活动条目不算，继续检查后续页', async () => {
   const f = fixture();
   f.state.desktop.getRecordingLibrary.mockResolvedValueOnce({ items: [

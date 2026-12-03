@@ -1409,8 +1409,8 @@ ipcMain.handle('recording:settings', (event) => {
   return recording.load();
 });
 ipcMain.handle('recording:configure', (event, settings) => {
-  if (!trustedSender(event) || closing || !settings || Object.keys(settings).length !== 5
-      || !['applicationAudio', 'microphone', 'friends'].every(key => typeof settings[key] === 'boolean')
+  if (!trustedSender(event) || closing || !settings || Object.keys(settings).length !== 6
+      || !['autoRecord', 'applicationAudio', 'microphone', 'friends'].every(key => typeof settings[key] === 'boolean')
       || ![720, 1080, 1440].includes(settings.videoHeight) || ![30, 60, 120].includes(settings.videoFps)) throw new Error('请求参数无效');
   return recording.configure(settings);
 });

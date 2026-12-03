@@ -1,5 +1,6 @@
 interface RecordingSettings {
   directory: string;
+  autoRecord: boolean;
   applicationAudio: boolean;
   microphone: boolean;
   friends: boolean;
@@ -167,7 +168,7 @@ interface Window {
     activate(owner: string, roomId: string | null): Promise<void>;
     capture(owner: string, enabled: boolean): Promise<void>;
     end(owner: string): Promise<void>;
-    onAction(callback: (event: { owner: string; roomId: string | null; action: 'microphone' | 'listening' }) => void): () => void;
+    onAction(callback: (event: { owner: string; roomId: string | null; action: Exclude<import('./settings/useAudioShortcuts').AudioShortcutAction, 'pushToTalk'> }) => void): () => void;
     onError(callback: (event: { owner: string; message: string }) => void): () => void;
   };
   lycanViewerWindow?: {

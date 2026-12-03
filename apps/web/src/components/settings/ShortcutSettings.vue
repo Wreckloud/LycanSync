@@ -9,8 +9,11 @@ const draft = ref('');
 const draftCode = ref('');
 const keyError = ref('');
 const missingTalkBinding = ref(false);
-const actions = [{ id: 'microphone', label: '麦克风静音／恢复' }, { id: 'listening', label: '停止／恢复收听' },
-  { id: 'pushToTalk', label: '按键说话' }] as const;
+const groups = [
+  { title: '语音快捷键', actions: [{ id: 'microphone', label: '麦克风静音／恢复' },
+    { id: 'listening', label: '停止／恢复收听' }, { id: 'pushToTalk', label: '按键说话' }] },
+  { title: '录制快捷键', actions: [{ id: 'recording', label: '开始录制' }] },
+] as const;
 
 function chooseVoiceMode(mode: VoiceMode) {
   missingTalkBinding.value = mode === 'pushToTalk' && !props.shortcuts.bindings.pushToTalk;
@@ -52,9 +55,9 @@ onScopeDispose(() => { void props.shortcuts.cancelCapture(); });
       </div>
       <small>设置快捷键并开启麦克风，按住说话，松开静音。</small>
     </section>
-    <section class="settings-block">
-      <h2>语音快捷键</h2>
-      <div v-for="action in actions" :key="action.id" class="shortcut-setting-row">
+    <section v-for="group in groups" :key="group.title" class="settings-block">
+      <h2>{{ group.title }}</h2>
+      <div v-for="action in group.actions" :key="action.id" class="shortcut-setting-row">
         <span>{{ action.label }}</span>
         <div class="settings-actions settings-control shortcut-controls">
           <button type="button" class="settings-button shortcut-binding" :aria-label="`设置${action.label}快捷键`" :aria-pressed="shortcuts.capturing === action.id"
@@ -68,10 +71,13 @@ onScopeDispose(() => { void props.shortcuts.cancelCapture(); });
             :aria-label="`清除${action.label}快捷键`" @click="shortcuts.setBinding(action.id, '')">清除</button>
         </div>
       </div>
+      <small v-if="group.title === '录制快捷键'">共享自己的画面时可用。</small>
+    </section>
+    <div class="settings-block">
       <small>点击后按下快捷键，松开保存，Esc 取消。支持字母、数字、常用符号、F1–F11 及 Ctrl、Alt、Shift 组合。</small>
       <small>建议搭配 Ctrl、Alt 或 Shift，减少与打字、游戏按键冲突。</small>
       <InlineFeedback :message="keyError || (missingTalkBinding ? '请先为按键发言设置快捷键' : shortcuts.error)" />
-    </section>
+    </div>
   </div>
 </template>
 

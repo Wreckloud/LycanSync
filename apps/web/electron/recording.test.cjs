@@ -34,6 +34,7 @@ test('默认录入应用声音、麦克风和朋友语音，主进程生成独�
   const f = await fixture(context);
   const settings = await f.recording.load();
   assert.equal(settings.directory, join(f.root, 'recordings'));
+  assert.equal(settings.autoRecord, false);
   assert.equal(settings.applicationAudio, true); assert.equal(settings.microphone, true); assert.equal(settings.friends, true);
   assert.equal((await f.recording.start()).phase, 'recording');
   assert.deepEqual(f.calls[0], ['audio', 'video-1']);
@@ -64,7 +65,9 @@ test('读取旧版录制设置时保留录制偏好，忽略已退役的回放�
   await writeFile(join(f.root, 'recording-settings.json'), JSON.stringify({
     ...recordingSettings, replayEnabled: true, replaySeconds: 120,
   }));
-  assert.deepEqual(await f.recording.load(), recordingSettings);
+  assert.deepEqual(await f.recording.load(), { ...recordingSettings, autoRecord: false });
+  assert.deepEqual(await f.recording.configure({ autoRecord: true }), { ...recordingSettings, autoRecord: true });
+  assert.deepEqual(JSON.parse(await readFile(join(f.root, 'recording-settings.json'), 'utf8')), { ...recordingSettings, autoRecord: true });
 });
 
 test('没有共享时明确失败，不打开音频或建立录像文件', async context => {
