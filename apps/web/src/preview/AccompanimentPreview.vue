@@ -123,7 +123,7 @@ function setSourceOpen(source: Source, open: boolean) {
     <SpectrumListeningPreview />
     <header class="preview-section-heading">
       <h2 id="accompaniment-title">分享伴奏</h2>
-      <p>指向自己的卡片，点右上角的「播放伴奏」。两张卡片同步演示同一位成员，仅模拟界面。</p>
+      <p>指向自己的卡片，点左上角的「播放伴奏」。两张卡片同步演示同一位成员，仅模拟界面。</p>
     </header>
     <div class="card-pair">
       <section v-for="card in cards" :key="card.label" :aria-label="card.label">

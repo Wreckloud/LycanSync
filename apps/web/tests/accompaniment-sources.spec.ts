@@ -36,7 +36,7 @@ createApp({ setup() {
   await card.hover();
   await expect.poll(opacity).toBe('1');
   await expect(start).toHaveCSS('top', '8px');
-  await expect(start).toHaveCSS('right', '8px');
+  await expect(start).toHaveCSS('left', '8px');
   await media.click();
   await expect(media).toBeFocused();
   await expect(card.getByText('已聚焦', { exact: true })).toBeVisible();
@@ -64,7 +64,13 @@ createApp({ setup() {
   const sharing = card.getByRole('button', { name: '选择伴奏', exact: true });
   await expect.poll(() => sharing.evaluate(button => getComputedStyle(button).opacity)).toBe('1');
   await page.getByRole('button', { name: '模拟录制' }).click();
-  await expect(sharing).toHaveCSS('top', '34px');
+  await expect(sharing).toHaveCSS('top', '8px');
+  await expect(sharing).toHaveCSS('left', '8px');
+  const recording = card.getByLabel('正在录制 00:12');
+  await expect(recording).toHaveCSS('right', '8px');
+  const badgeBounds = (await sharing.boundingBox())!;
+  const recordingBounds = (await recording.boundingBox())!;
+  expect(badgeBounds.x + badgeBounds.width).toBeLessThan(recordingBounds.x);
   await sharing.hover();
   await expect(sharing.getByText('选择伴奏', { exact: true })).toBeVisible();
   expect(await sharing.locator('.record-icon').evaluate(icon => icon.getAnimations().length)).toBe(0);
@@ -96,7 +102,7 @@ for (const width of [540, 1440]) {
     await expect(changeSource).toBeVisible();
     const teammateBadge = page.locator('.audio-badge:not(.own-badge)');
     await expect(teammateBadge).toHaveText('正在分享');
-    await expect(teammateBadge).toHaveCSS('right', '8px');
+    await expect(teammateBadge).toHaveCSS('left', '8px');
     await expect(teammateBadge).toHaveCSS('top', '8px');
     if (width === 1440) {
       await changeSource.hover();
