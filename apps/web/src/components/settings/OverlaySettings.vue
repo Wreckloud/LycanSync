@@ -58,7 +58,7 @@ onScopeDispose(() => { void props.overlay.edit(false); });
         :value="overlay.settings.value.scale" :disabled="!overlay.ready.value || overlay.busy.value" aria-label="覆盖整体大小"
         @change="overlay.configure({ scale: Number(($event.target as HTMLInputElement).value) })" /></div>
       <div class="settings-toggle">
-        <span><strong>编辑覆盖位置</strong><small>拖动头像或昵称调整位置。未加入语音时显示测试成员。</small></span>
+        <span><strong>编辑覆盖位置</strong><small>拖动覆盖面板的任意位置，松手即可保存。未加入语音时显示测试成员。</small></span>
         <button class="settings-button settings-control" type="button" :disabled="!overlay.ready.value || !overlay.settings.value.enabled || overlay.busy.value"
           @click="overlay.edit(!overlay.editing.value)">{{ overlay.editing.value ? '完成编辑' : '编辑位置' }}</button>
       </div>

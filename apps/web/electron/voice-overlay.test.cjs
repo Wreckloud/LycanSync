@@ -238,6 +238,31 @@ test('编辑拖动结束靠近左右边缘时吸附并立即更新排列方向',
   f.manager.clear();
 });
 
+test('原显示器不可用时可拖动主屏覆盖，拖动期间的名单更新等待落点保存', (context) => {
+  const f = fixture();
+  context.after(() => f.manager.clear());
+  f.configure({ displayId: 3, x: 0 });
+  f.update();
+  f.manager.edit(f.owner, true);
+  const window = f.ready();
+  const dragged = { ...window.bounds, x: window.bounds.x + 12, y: window.bounds.y - 50 };
+  window.emit('will-move');
+  window.bounds = dragged;
+  f.update(1, { members: [member, { ...member, identity: 'two' }] });
+  assert.deepEqual(window.bounds, dragged);
+  assert.equal(f.placements.length, 0);
+
+  window.emit('moved');
+  assert.equal(f.placements.length, 1);
+  assert.equal(f.placements[0].displayId, 1);
+  assert.equal(window.bounds.x, dragged.x);
+  assert.equal(window.bounds.y, dragged.y);
+  assert.equal(window.message.payload.members.length, 2);
+  f.manager.edit(f.owner, false);
+  assert.equal(window.bounds.x, dragged.x);
+  assert.equal(window.ignoresMouse, true);
+});
+
 test('覆盖页崩溃只报告覆盖错误，不自动重建；关闭再开启可恢复', () => {
   const f = fixture(); f.configure({}); f.update();
   const window = f.ready();

@@ -93,6 +93,7 @@ function createVoiceOverlay({ BrowserWindow, screen, session, net, rendererRoot,
   let overlaySession;
   let appliedBounds;
   let editDisplay;
+  let userMoving = false;
   let initialDisplay;
   let holdTimer;
   let readyTimer;
@@ -144,7 +145,8 @@ function createVoiceOverlay({ BrowserWindow, screen, session, net, rendererRoot,
     const height = Math.min(area.height, rows * rowHeight + 4);
     if (preservePlacement && appliedBounds && (appliedBounds.width !== width || appliedBounds.height !== height)) {
       const left = settings.x > 0.5 ? appliedBounds.x + appliedBounds.width - width : appliedBounds.x;
-      const x = Math.max(0, Math.min(1, (left - area.x) / Math.max(1, area.width - width)));
+      const x = settings.x === 0 || settings.x === 1 ? settings.x
+        : Math.max(0, Math.min(1, (left - area.x) / Math.max(1, area.width - width)));
       const y = Math.max(0, Math.min(1, (appliedBounds.y - area.y) / Math.max(1, area.height - height)));
       if (settings.x !== x || settings.y !== y) {
         settings = { ...settings, x, y };
@@ -163,6 +165,7 @@ function createVoiceOverlay({ BrowserWindow, screen, session, net, rendererRoot,
     const previous = overlay;
     overlay = undefined;
     ready = false;
+    userMoving = false;
     clearTimeout(readyTimer);
     lastView = undefined;
     appliedSettings = undefined;
@@ -199,31 +202,38 @@ function createVoiceOverlay({ BrowserWindow, screen, session, net, rendererRoot,
       current.on('closed', () => {
         if (overlay === current) reportFailure('voiceOverlayClosedUnexpectedly');
       });
-      let userMoving = false;
-      current.on('will-move', () => { userMoving = editing; });
+      current.on('will-move', () => { if (overlay === current && editing) userMoving = true; });
       current.on('moved', () => {
         if (overlay !== current || !editing || !userMoving) return;
         userMoving = false;
-        if (!screen.getAllDisplays().some((item) => item.id === (settings.displayId ?? initialDisplay))) {
+        if (!screen.getAllDisplays().some((item) => item.id === editDisplay)) {
           correctPlacement();
           return;
         }
         const bounds = current.getBounds();
         // 系统校正与程序布局不保存为用户拖动，断屏时仍保留原显示器偏好。
-        if (appliedBounds && Object.keys(bounds).every((key) => Math.abs(bounds[key] - appliedBounds[key]) <= 1)) return;
+        if (appliedBounds && Object.keys(bounds).every((key) => Math.abs(bounds[key] - appliedBounds[key]) <= 1)) {
+          refresh();
+          return;
+        }
         const target = screen.getDisplayMatching(bounds);
         const area = target.workArea;
         const freeWidth = Math.max(1, area.width - bounds.width);
         const left = bounds.x - area.x;
-        // 只在用户拖动结束时吸附左右边缘，普通状态刷新不改变用户位置。
-        const x = left <= 24 ? 0 : freeWidth - left <= 24 ? 1 : Math.max(0, Math.min(1, left / freeWidth));
-        settings = { ...settings, displayId: target.id,
+        // 离开边缘的小幅拖动也要生效，只有朝边缘移动时才吸附。
+        const deltaX = bounds.x - (appliedBounds?.x ?? bounds.x);
+        const changedDisplay = target.id !== editDisplay;
+        const x = left <= 24 && (changedDisplay || deltaX < 0) ? 0
+          : freeWidth - left <= 24 && (changedDisplay || deltaX > 0) ? 1
+            : Math.max(0, Math.min(1, left / freeWidth));
+        const placement = { ...settings, displayId: target.id,
           x,
           y: Math.max(0, Math.min(1, (bounds.y - area.y) / Math.max(1, area.height - bounds.height))) };
+        settings = placement;
         editDisplay = target.id;
         appliedBounds = bounds;
-        onPlacement(settings);
-        refresh();
+        refresh(true);
+        if (settings === placement) onPlacement(settings);
       });
       void current.loadURL(OVERLAY_URL).catch(() => { if (overlay === current) reportFailure('voiceOverlayLoadFailed'); });
     }
@@ -233,6 +243,8 @@ function createVoiceOverlay({ BrowserWindow, screen, session, net, rendererRoot,
     }
     if (appliedSettings.captureExcluded !== settings.captureExcluded) overlay.setContentProtection(settings.captureExcluded);
     appliedSettings = { editing, captureExcluded: settings.captureExcluded };
+    // 等原生拖动结束再更新尺寸，避免名单变化时把窗口拉回上次保存的位置。
+    if (userMoving) return;
     const nextView = view();
     const count = nextView.members.filter((member) => editing || member.visible).length;
     place(count, nextView.columnWidth, preservePlacement);
@@ -296,11 +308,13 @@ function createVoiceOverlay({ BrowserWindow, screen, session, net, rendererRoot,
 
   function correctPlacement() {
     if (!overlay) return;
-    appliedBounds = undefined;
-    if (editing && !screen.getAllDisplays().some((item) => item.id === (editDisplay ?? initialDisplay))) {
+    if (editing && !screen.getAllDisplays().some((item) => item.id === editDisplay)) {
       editing = false;
+      userMoving = false;
       onEditingChange(false);
     }
+    if (userMoving) return;
+    appliedBounds = undefined;
     refresh();
   }
 
@@ -325,8 +339,9 @@ function createVoiceOverlay({ BrowserWindow, screen, session, net, rendererRoot,
         speakingUntil.clear();
         clearTimeout(holdTimer);
       }
-      if (settings.displayId !== next.displayId) editDisplay = next.displayId;
+      const displayChanged = settings.displayId !== next.displayId;
       settings = next;
+      if (editing && displayChanged) editDisplay = display().id;
       onDiagnostic({ stage: 'voiceOverlayConfigured', enabled: settings.enabled, mode: settings.mode,
         captureExcluded: settings.captureExcluded, scale: settings.scale });
       refresh();
@@ -360,7 +375,8 @@ function createVoiceOverlay({ BrowserWindow, screen, session, net, rendererRoot,
       if (typeof enabled !== 'boolean') throw new Error('编辑状态无效');
       if (failed && enabled) throw new Error('请先关闭覆盖再重新开启');
       editing = settings.enabled && enabled;
-      editDisplay = settings.displayId;
+      if (editing) editDisplay = display().id;
+      else userMoving = false;
       // 去掉编辑或测试名单后保留内容顶部和所靠边缘，不按新窗口高度重新居中。
       refresh(true);
       return editing;

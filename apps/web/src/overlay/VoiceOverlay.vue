@@ -45,7 +45,12 @@ onScopeDispose(() => removeListener?.());
 html, body, #root { width: 100%; height: 100%; margin: 0; overflow: hidden; background: transparent; }
 body { color: #e7ebef; font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; user-select: none; }
 .voice-overlay { height: 100%; padding: 2px; }
-.voice-overlay.editing { -webkit-app-region: drag; cursor: move; }
+.voice-overlay.editing {
+  app-region: drag;
+  cursor: move;
+  background: #101419de;
+  box-shadow: inset 0 0 0 1px #4d7fca;
+}
 .empty-edit { display: block; font-size: calc(12px * var(--scale)); line-height: calc(32px * var(--scale)); text-align: center; text-shadow: 0 1px 2px #000; }
 .members { height: 100%; display: flex; flex-flow: column wrap; align-content: flex-start; gap: 0; }
 .align-right .members { flex-wrap: wrap-reverse; }

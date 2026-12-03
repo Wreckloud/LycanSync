@@ -81,6 +81,8 @@ test('隔离覆盖页：真实协议与preload、说话展示、权限隔离、�
       manager.edit(owner, true);
     }, { ...settings, scale: 125 });
     await expect(overlay.locator('.voice-overlay')).toHaveClass(/editing/);
+    await expect(overlay.locator('.voice-overlay')).toHaveCSS('app-region', 'drag');
+    await expect(overlay.locator('.voice-overlay')).toHaveCSS('background-color', 'rgba(16, 20, 25, 0.87)');
     expect(await overlay.locator('.avatar').evaluate((element) => getComputedStyle(element).width)).toBe('35px');
     await overlay.screenshot({ path: test.info().outputPath('overlay-preview.png'), omitBackground: true });
     const previous = await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()
@@ -110,6 +112,7 @@ test('隔离覆盖页：真实协议与preload、说话展示、权限隔离、�
       manager.edit(owner, false);
     }, snapshot);
     await expect(overlay.locator('.member')).toHaveCount(1);
+    await expect(overlay.locator('.voice-overlay')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     expect(await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()
       .find(window => window.id !== global.voiceOverlayTest.mainId)!.getBounds())).toEqual(previous);
 
