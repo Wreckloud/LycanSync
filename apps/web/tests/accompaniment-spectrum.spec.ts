@@ -27,9 +27,9 @@ test('伴奏持续有声时，弱谐波能贴底且主音和中等频段仍清�
   await card.screenshot({ path: test.info().outputPath('harmonics.png') });
   const heights = await bars.evaluateAll(items => items.map(item => item.clientHeight));
   console.log('稳定谐波的各柱高度（px）', heights.join(', '));
-  expect(heights.filter(h => h === 4).length).toBeGreaterThanOrEqual(2);
+  expect(heights.filter(h => h === 0).length).toBeGreaterThanOrEqual(2);
   const restingPeaksTouchFloor = () => bars.evaluateAll(items => {
-    const resting = items.filter(item => item.clientHeight === 4);
+    const resting = items.filter(item => item.clientHeight === 0);
     const floor = items[0].parentElement!.getBoundingClientRect().bottom;
     return resting.length >= 2 && resting.every(item => {
       const peakBottom = item.getBoundingClientRect().bottom - parseFloat(getComputedStyle(item, '::after').bottom);
@@ -37,6 +37,11 @@ test('伴奏持续有声时，弱谐波能贴底且主音和中等频段仍清�
     });
   });
   await expect.poll(restingPeaksTouchFloor).toBe(true);
+  expect(await bars.evaluateAll(items => items.every(item => {
+    const height = item.clientHeight;
+    const cap = getComputedStyle(item, '::after');
+    return height === 0 || parseFloat(cap.bottom) + parseFloat(cap.height) >= height;
+  }))).toBe(true);
   await card.screenshot({ path: test.info().outputPath('playing-floor.png') });
   expect(heights.some(h => h > 4 && h <= 12)).toBe(true);
   expect(heights.some(h => h > 12 && h < 50)).toBe(true);

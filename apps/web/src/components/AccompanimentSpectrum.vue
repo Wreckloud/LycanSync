@@ -69,16 +69,15 @@ watchEffect(onCleanup => {
   // 停止分享后不再读取声音，已有峰值继续落到底部。
   function draw() {
     sample?.();
-    const sounding = targets.some(level => level > 0);
     let remaining = false;
     bands.forEach((band, i) => {
-      const height = sounding ? targets[i] + 4 : 0;
-      // 柱体的 4px 底座不托高峰值，无能量频段与整路静音落在同一底线。
-      const peakHeight = targets[i] > 0 ? height : 0;
+      // 底座只跟随有能量的柱体，零能量时峰值可以落到底线。
+      const level = targets[i];
+      const height = level > 0 ? level + 4 : 0;
       const previousPeak = band.peak;
-      if (peakHeight > 0 && peakHeight >= band.peak) { band.peak = peakHeight; band.hold = 3; }
+      if (height > 0 && height >= band.peak) { band.peak = height; band.hold = 3; }
       else if (band.hold > 0) band.hold--;
-      else band.peak = Math.max(peakHeight, band.peak - 5);
+      else band.peak = Math.max(height, band.peak - 5);
       if (height !== band.height) bars[i].style.setProperty('--level', height + 'px');
       if (band.peak !== previousPeak) bars[i].style.setProperty('--peak', band.peak + 'px');
       band.height = height;
