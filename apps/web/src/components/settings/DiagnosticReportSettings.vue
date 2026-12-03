@@ -46,12 +46,12 @@ function updateAutomaticUpload(event: Event) {
     <h2>应用日志</h2>
     <div class="settings-action-row">
       <div><strong>诊断报告</strong>
-        <small>将最近一份诊断报告发给服主，并{{ desktop ? '在本机保存副本' : '下载一份副本' }}。报告不含通话声音和共享画面。</small>
+        <small>将最近一份诊断报告发给服主，并{{ desktop ? '在本机保存副本' : '下载一份副本' }}。</small>
       </div>
       <button type="button" class="settings-button settings-control" :disabled="deliveryDisabled" @click="report.upload(notes)">上传最新日志</button>
     </div>
     <label v-if="automaticUpload?.available.value" class="settings-toggle">
-      <span><strong>自动发送诊断摘要</strong><small>测试版默认开启，每 24 小时最多一份。应用启动完成后或电脑空闲时发送给当前服务器的服主，可随时关闭。</small></span>
+      <span><strong>自动发送诊断摘要</strong><small>开启后，应用会在启动就绪后或电脑空闲时将摘要发给服主，每 24 小时最多一份。</small></span>
       <input type="checkbox" :checked="automaticUpload.enabled.value" @change="updateAutomaticUpload" />
     </label>
     <InlineFeedback :message="automaticUpload?.error.value" />
@@ -65,7 +65,7 @@ function updateAutomaticUpload(event: Event) {
           <textarea v-model="notes" maxlength="2000" rows="3" :readonly="saving" placeholder="例如：刚才共享游戏时，队友能听到声音，但画面停住了。" />
         </label>
         <div class="settings-action-row">
-          <div><strong>本地导出</strong><small>保存一份 JSON 报告，供自己查看。</small></div>
+          <div><strong>本地导出</strong><small>{{ desktop ? '将本机保存的诊断记录合并导出为一个文件。' : '将当前页面的诊断记录下载为一个文件。' }}</small></div>
           <button type="button" class="settings-button settings-control" :disabled="deliveryDisabled" @click="report.save(notes)">导出全部报告</button>
         </div>
         <SaveDirectorySetting v-if="desktop && active && moreOpen" kind="diagnostics" label="手动导出位置" :disabled="saving" />

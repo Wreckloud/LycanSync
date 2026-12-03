@@ -12,7 +12,8 @@ it.each([true, false])('自动记录为 %s 时开关、导出和手动操作保�
     sampleCount: ref(10), reason: ref(''), error: ref(''), saving: ref(false), notes: ref(''), exportStatus: ref(''),
     savedReport: ref(automatic ? { endedAt: '2026-10-25T00:01:00Z', clientVersion: '0.1.18', bytes: 1024 * 1024 } : null),
     savedSizeBytes: ref(automatic ? 1536 : null), persistenceError: ref(''),
-    setAutomatic: vi.fn(), start: vi.fn(), stop: vi.fn(), save: vi.fn() } as unknown as ReturnType<typeof useDiagnosticReport>;
+    setAutomatic: vi.fn(), start: vi.fn(), stop: vi.fn(), save: vi.fn(), setViewing: vi.fn(),
+    automaticUpload: { available: ref(true), enabled: ref(true), error: ref('') } } as unknown as ReturnType<typeof useDiagnosticReport>;
   const html = await renderToString(createSSRApp(DiagnosticReportSettings, { report, room: null, active: true }));
   expect(html).toContain('aria-label="自动记录诊断"');
   expect(html).toMatch(automatic ? /aria-label="自动记录诊断" checked/ : /aria-label="自动记录诊断"(?! checked)/);
@@ -20,7 +21,9 @@ it.each([true, false])('自动记录为 %s 时开关、导出和手动操作保�
   expect(exportButton).toBeDefined();
   expect(exportButton!.includes('disabled')).toBe(false);
   expect(html.includes('结束记录</button>')).toBe(!automatic);
-  expect(html).toContain('报告不含通话声音和共享画面');
+  expect(html).toContain('将最近一份诊断报告发给服主，并在本机保存副本。');
+  expect(html).toContain('每 24 小时最多一份');
+  expect(html).not.toContain('测试版默认开启');
   expect(html).not.toContain('导出时选择');
   expect(html).toContain('清除详细报告');
   expect(html).toContain(automatic ? '文件大小 1.5 KiB' : '尚未保存');
@@ -31,7 +34,7 @@ it.each([true, false])('自动记录为 %s 时开关、导出和手动操作保�
 it('历史画面报告沿用同一个导出入口', async () => {
   vi.stubGlobal('window', { lycanDesktop: {} });
   const report = { recording: ref(true), automaticEnabled: ref(true), reason: ref(''), error: ref(''),
-    saving: ref(false), notes: ref(''), exportStatus: ref(''), savedSizeBytes: ref(2048), persistenceError: ref(''),
+    saving: ref(false), notes: ref(''), exportStatus: ref(''), savedSizeBytes: ref(2048), persistenceError: ref(''), setViewing: vi.fn(),
     savedReport: ref({ kind: 'screen-media', endedAt: '2026-10-29T00:01:00Z', bytes: 4096, clientVersion: '0.2.8' }),
   } as unknown as ReturnType<typeof useDiagnosticReport>;
   const html = await renderToString(createSSRApp(DiagnosticReportSettings, { report, room: null, active: true }));
