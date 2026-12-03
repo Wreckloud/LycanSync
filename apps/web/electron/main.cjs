@@ -173,7 +173,7 @@ let resolveUpdateRelease;
 const startupUiTimings = new Set();
 let nativeMediaBridge;
 const desktopTray = createDesktopTray({ Tray, Menu,
-  iconPath: resolve(__dirname, 'app.ico'), settingsPath: resolve(app.getPath('userData'), 'desktop-settings.json'),
+  iconPath: resolve(__dirname, 'tray.ico'), settingsPath: resolve(app.getPath('userData'), 'desktop-settings.json'),
   getWindow: () => mainWindow,
   onQuit: () => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();

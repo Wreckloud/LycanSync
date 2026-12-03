@@ -28,6 +28,7 @@ module.exports = {
     'electron/desktop-tray.cjs',
     'electron/login-preferences.cjs',
     'electron/app.ico',
+    'electron/tray.ico',
     'electron/window-layout.cjs',
     'electron/screen-share-windows.cjs',
     'electron/viewer-preload.cjs',

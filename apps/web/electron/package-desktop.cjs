@@ -93,9 +93,11 @@ for (const file of ['electron/chat-download.cjs', 'electron/login-preferences.cj
   'electron/voice-overlay-preload.cjs', 'electron/screen-share-windows.cjs', 'electron/viewer-preload.cjs', 'electron/league-capture.cjs', 'electron/qq-login.cjs', 'electron/native-window-thumbnails.cjs',
   'dist/overlay.html', 'dist/viewer.html', 'dist/qq-login.png', 'node_modules/electron-updater/package.json',
   'node_modules/builder-util-runtime/package.json']) require('@electron/asar').extractFile(archive, normalize(file));
-const packagedIcon = require('@electron/asar').extractFile(archive, normalize('electron/app.ico'));
-if (!packagedIcon.equals(readFileSync(join(__dirname, 'app.ico')))) {
-  throw new Error('安装包内应用图标与构建资源不一致。');
+for (const [file, label] of [['app.ico', '应用'], ['tray.ico', '托盘']]) {
+  const packagedIcon = require('@electron/asar').extractFile(archive, normalize(`electron/${file}`));
+  if (!packagedIcon.equals(readFileSync(join(__dirname, file)))) {
+    throw new Error(`安装包内${label}图标与构建资源不一致。`);
+  }
 }
 for (const file of obsManifest.files) {
   const contents = readFileSync(join(outputDirectory, 'win-unpacked/resources/obs-capture', file.path));
