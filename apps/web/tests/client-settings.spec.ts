@@ -72,6 +72,20 @@ createApp({ setup() {
   await expect.poll(() => page.locator('.app-icon').evaluate((icon: HTMLImageElement) => icon.naturalWidth)).toBeGreaterThan(0);
   await page.locator('.settings-block').filter({ has: page.getByRole('heading', { name: '应用信息' }) })
     .screenshot({ path: testInfo.outputPath('app-brand.png') });
+  const aboutEntry = page.getByRole('button', { name: '关于', exact: true });
+  const aboutDialog = page.getByRole('dialog', { name: '关于 LycanSync' });
+  await aboutEntry.click();
+  await expect(aboutDialog.getByRole('article')).toHaveText('这里还在施工中');
+  await aboutDialog.screenshot({ path: testInfo.outputPath('about-dialog.png'), animations: 'disabled' });
+  await page.keyboard.press('Tab');
+  await expect(aboutDialog.getByRole('button', { name: '关闭', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(aboutDialog).toBeHidden();
+  await expect(aboutEntry).toBeFocused();
+  await aboutEntry.click();
+  await expect(aboutDialog).toBeVisible();
+  await page.mouse.click(6, 6);
+  await expect(aboutDialog).toBeHidden();
   const autoUpdates = page.getByRole('checkbox', { name: '自动更新', exact: true });
   await expect(autoUpdates).toBeChecked();
   await expect(page.getByTestId('calls')).toHaveText('check');

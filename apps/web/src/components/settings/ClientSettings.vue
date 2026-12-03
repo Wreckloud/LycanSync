@@ -6,6 +6,7 @@ import { useLoadingHint } from '../useLoadingHint';
 import UpdateRestartDialog from '../UpdateRestartDialog.vue';
 import DialogTransition from '../DialogTransition.vue';
 import { useClientUpdate } from '../../settings/useClientUpdate';
+import AboutDialog from './AboutDialog.vue';
 import CacheSettings from './CacheSettings.vue';
 import DiagnosticReportSettings from './DiagnosticReportSettings.vue';
 import type { Room } from 'livekit-client';
@@ -13,6 +14,8 @@ import type { useDiagnosticReport } from '../../diagnostics/useDiagnosticReport'
 import packageInfo from '../../../package.json';
 
 const props = defineProps<{ desktop: boolean; active: boolean; userId?: string; room: Room | null; report: ReturnType<typeof useDiagnosticReport> }>();
+const aboutOpen = ref(false);
+watch(() => props.active, active => { if (!active) aboutOpen.value = false; });
 const cacheSettings = ref<InstanceType<typeof CacheSettings> | null>(null);
 const confirmingCache = computed(() => Boolean(cacheSettings.value?.confirming));
 const autoStartSupported = ref<boolean>();
@@ -145,7 +148,10 @@ async function updateAutoStart(event: Event) {
       <div class="update-summary">
         <img class="app-icon" src="../../../electron/app.ico" width="72" height="72" alt="" />
         <div class="app-details">
-          <strong>LycanSync · {{ updateState?.version || packageInfo.version }}</strong>
+          <div class="app-version-row">
+            <strong>LycanSync · {{ updateState?.version || packageInfo.version }}</strong>
+            <button type="button" class="about-entry" aria-haspopup="dialog" @click="aboutOpen = true">关于</button>
+          </div>
           <small role="status">{{ desktop ? updateDescription : '浏览器版随服务器更新。' }}</small>
           <ProjectAttribution>由 Wreckloud 设计与维护，GPT / OpenAI Codex 协助开发。图标由 <a href="https://space.bilibili.com/303103435" target="_blank" rel="noopener noreferrer">@Airthead</a> 设计。</ProjectAttribution>
         </div>
@@ -163,6 +169,9 @@ async function updateAutoStart(event: Event) {
       <DialogTransition>
       <UpdateRestartDialog v-if="confirmationVersion" :version="confirmationVersion" :busy="updateBusy" :error="updateError"
         @cancel="cancelUpdate" @confirm="restartUpdate" />
+      </DialogTransition>
+      <DialogTransition>
+        <AboutDialog v-if="aboutOpen" @close="aboutOpen = false" />
       </DialogTransition>
     </section>
     <section class="settings-block">
@@ -193,4 +202,7 @@ async function updateAutoStart(event: Event) {
 .app-icon { flex: none; }
 .app-details { flex: 1 1 180px; min-width: 0; display: grid; gap: 4px; }
 .app-details strong { font-size: 14px; font-weight: 500; }
+.app-version-row { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 10px; }
+.about-entry { padding: 0; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.about-entry:is(:hover, :focus-visible) { color: var(--link-hover); }
 </style>
