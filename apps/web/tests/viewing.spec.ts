@@ -330,8 +330,8 @@ test('聊天和网格使用背景音量，聚焦和独立窗口只播放所选�
   await page.mouse.wheel(0, 80);
   await expect(slider).toHaveAttribute('aria-valuetext', '95%');
   await expect.poll(volumes).toMatchObject({ A: expect.closeTo(0.3325, 6) });
-  const track = (await slider.boundingBox())!, icon = (await focusedSound.boundingBox())!;
-  expect(track.x + track.width).toBeLessThanOrEqual(icon.x + 1);
+  const track = (await slider.boundingBox())!, icon = (await focusedSound.locator('svg').boundingBox())!;
+  expect(track.x + track.width).toBeLessThanOrEqual(icon.x);
   expect(Math.abs(track.y + track.height / 2 - icon.y - icon.height / 2)).toBeLessThan(1);
   await page.mouse.move(track.x + track.width - 10, track.y + track.height / 2);
   await page.mouse.down();
@@ -374,6 +374,12 @@ test('聊天和网格使用背景音量，聚焦和独立窗口只播放所选�
   await viewer.close();
   await expect.poll(volumes).toEqual({ A: 0, B: expect.closeTo(0.3325, 6), C: 0 });
   await page.getByRole('button', { name: '收起共享画面', exact: true }).click();
+  await expect.poll(volumes).toEqual({ A: 0.1, B: expect.closeTo(0.095, 6), C: 0 });
+
+  await page.reload();
+  await page.getByRole('button', { name: /^观看测试，/ }).dblclick();
+  await sharing(page, ['A', 'B', 'C']);
+  await page.evaluate(() => (window as unknown as { __viewingTest: { addShareAudio(ids: string[]): void } }).__viewingTest.addShareAudio(['A', 'B', 'C']));
   await expect.poll(volumes).toEqual({ A: 0.1, B: expect.closeTo(0.095, 6), C: 0 });
 });
 

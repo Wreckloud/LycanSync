@@ -88,7 +88,8 @@ function click(event: MouseEvent) {
 
 <style scoped>
 .inline-volume { position: relative; display: inline-flex; align-items: center; }
-.inline-volume-slider { position: absolute; right: 100%; top: 50%; box-sizing: border-box; width: var(--view-volume-width, 84px); height: 24px; margin: 0; padding: 0 5px; translate: 0 -50%; border: 0; background: transparent; appearance: none; color: var(--text); opacity: 0; pointer-events: none; transform: scaleX(.85); transform-origin: right center; }
+.inline-volume > button { display: grid; place-items: center; }
+.inline-volume-slider { position: absolute; right: 100%; inset-block: 0; box-sizing: border-box; width: var(--view-volume-width, 84px); height: 24px; margin: auto 0; padding: 0 5px; border: 0; background: transparent; appearance: none; color: var(--text); opacity: 0; pointer-events: none; transform: scaleX(.85); transform-origin: right center; }
 .inline-volume-slider::-webkit-slider-runnable-track { height: 3px; border-radius: 2px; background: var(--muted); }
 .inline-volume-slider::-webkit-slider-thumb { appearance: none; width: 9px; height: 9px; margin-top: -3px; border-radius: 50%; background: currentColor; }
 .inline-volume:is(:hover, :has(:focus-visible, :active)) .inline-volume-slider { opacity: 1; transform: none; pointer-events: auto; }
