@@ -43,7 +43,8 @@ window.lycanDesktop = {
 createApp({ setup() {
   const active = ref(true);
   const report = {
-    requestedUploadEnabled:ref(true), setRequestedUpload:enabled => { report.requestedUploadEnabled.value=enabled; },
+    automaticUpload:{ available:ref(true), enabled:ref(true), error:ref(''),
+      setEnabled:enabled => { report.automaticUpload.enabled.value=enabled; } },
     recording:ref(true), automaticEnabled:ref(true), reason:ref(''), error:ref(''), saving:ref(false), notes:ref(''), latest:ref(null),
     savedReport:ref({ kind:'screen-media', endedAt:'2026-11-14T00:00:00Z', bytes:4096, clientVersion:'0.4.19' }),
     savedSizeBytes:ref(4096), persistenceError:ref(''), problemMarkers:ref([]),
@@ -71,12 +72,12 @@ createApp({ setup() {
   const exportReport = page.getByRole('button', { name: '导出全部报告', exact: true });
   await expect(exportReport).toBeHidden();
   await page.locator('.diagnostic-report-settings').screenshot({ path: testInfo.outputPath('app-logs.png') });
-  const allowRequest = page.getByRole('checkbox', { name: /允许服主请求日志/ });
+  const allowRequest = page.getByRole('checkbox', { name: /自动发送诊断摘要/ });
   await expect(allowRequest).toBeChecked();
   await allowRequest.uncheck();
   await expect(allowRequest).not.toBeChecked();
   await expect(page.getByTestId('calls')).not.toContainText('upload');
-  await page.getByRole('button', { name: '上传日志', exact: true }).click();
+  await page.getByRole('button', { name: '上传最新日志', exact: true }).click();
   await expect(page.getByTestId('calls')).toContainText('upload');
   await page.getByRole('button', { name: '检查更新', exact: true }).click();
   await expect(page.getByText('当前已是最新版本。', { exact: true })).toBeVisible();
@@ -114,12 +115,12 @@ createApp({ setup() {
   await page.getByRole('textbox', { name: /问题说明/ }).fill('共享卡顿');
   await exportReport.click();
   await expect(page.getByTestId('calls')).toContainText('export:共享卡顿');
-  await page.getByRole('button', { name: '上传日志' }).click();
+  await page.getByRole('button', { name: '上传最新日志' }).click();
   await expect(page.getByTestId('calls')).toContainText('upload:共享卡顿');
   await expect(dialog).toBeHidden();
   await page.getByRole('button', { name: '收起诊断选项', exact: true }).click();
   await expect(exportReport).toBeHidden();
-  await expect(page.getByRole('button', { name: '上传日志', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '上传最新日志', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '切换测试页', exact: true }).click();
   await page.getByRole('button', { name: '切换测试页', exact: true }).click();
   await expect(dialog).toBeHidden();
