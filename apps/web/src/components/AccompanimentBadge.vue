@@ -29,6 +29,7 @@ watch(() => props.icon, () => { iconFailed.value = false; });
 
 <style scoped>
 .audio-badge { position: absolute; top: 8px; left: 8px; z-index: 2; display: inline-flex; align-items: center; justify-content: center; min-height: 22px; padding: 0 4px; border: 0; border-radius: 5px; background: #10161deb; color: var(--text); font: inherit; font-size: 12px; line-height: 16px; white-space: nowrap; }
+.audio-badge.is-sharing { background: #10161dc7; }
 .audio-badge-content { display: inline-flex; align-items: center; gap: 5px; animation: group-content-reveal var(--motion-surface-duration) var(--motion-ease); }
 .record-icon { display: flex; width: 16px; height: 16px; border-radius: 50%; overflow: hidden; }
 .record-icon > svg { color: var(--muted); }
