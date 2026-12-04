@@ -84,7 +84,6 @@
 .chat-message-actions { display: flex; align-items: flex-end; justify-content: flex-end; flex: 0 0 48px; }
 .chat-message-action, .chat-reply-dismiss { display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--subtle); cursor: pointer; }
 .chat-message-action { opacity: 0; pointer-events: none; transition: opacity var(--motion-feedback-duration) ease, color var(--motion-feedback-duration) ease; }
-.chat-copy-action { color: var(--muted); }
 .chat-message:hover .chat-message-action, .chat-message-action:focus-visible { opacity: 1; pointer-events: auto; }
 .message-list:active .chat-message-action:not(:hover) { opacity: 0; }
 .chat-message-action:is(:hover, :focus-visible), .chat-reply-dismiss:is(:hover, :focus-visible) { color: var(--text); }
