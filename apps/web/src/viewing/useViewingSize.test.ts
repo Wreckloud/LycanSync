@@ -27,12 +27,12 @@ function fixture() {
   const memberHeader = { offsetHeight: 44 };
   const memberList = { querySelector: () => ({ offsetHeight: 40 }) };
   const members = { querySelector: (selector: string) => selector === '.members-header' ? memberHeader : memberList };
-  const overlay = { querySelector: () => null };
+  const overlay = { querySelector: () => null, classList: { contains: (name: string) => name === 'is-viewing' && active.value } };
   const viewport = { clientWidth: 800 };
   const memberPanel = { get offsetHeight() { return memberHeight - 12; },
     parentElement: { get scrollHeight() { return memberHeight; } } };
   const container = { get clientHeight() { return containerHeight; },
-    getBoundingClientRect: () => ({ bottom: containerHeight }),
+    getBoundingClientRect: () => ({ top: 0, bottom: containerHeight }),
     querySelector: (selector: string) => ({ '.composer': composer, '.callbar': callbar,
       '.personal-card': personal, '.members-directory': members })[selector] };
   const observed = { observe: vi.fn(), unobserve: vi.fn(), disconnect: vi.fn() };
