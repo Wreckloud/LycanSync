@@ -131,7 +131,7 @@ onScopeDispose(() => unlinkRequest?.abort());
       <div class="settings-action-row qq-binding-row"><h3>绑定第三方账号</h3>
         <span class="settings-actions settings-control settings-control-buttons">
           <button v-if="qqAvailable && binding && !binding.bound" ref="bindButton" type="button" :disabled="leaving || qq.busy.value || !!qqError" @click="qq.start(true)">绑定 QQ</button>
-          <button v-if="binding?.bound && binding.revision" type="button" :disabled="leaving || loading || qq.busy.value || !!qqError" @click="openUnlink">解除 QQ 绑定</button>
+          <button v-if="binding?.bound && binding.revision" type="button" :disabled="leaving || loading || qq.busy.value || !!qqError" @click="openUnlink">解除绑定</button>
           <button v-if="qq.busy.value" type="button" :disabled="qq.finishing.value" @click="qq.cancel">取消等待</button>
         </span>
       </div>

@@ -121,8 +121,10 @@ test('账号设置可取消、重试并解除 QQ 绑定，保留当前会话', a
   await page.goto('/');
   await page.getByRole('button', { name: '设置', exact: true }).click();
   const account = page.locator('.account-settings');
-  const unlink = account.getByRole('button', { name: '解除 QQ 绑定', exact: true });
+  const unlink = account.getByRole('button', { name: '解除绑定', exact: true });
   await expect(unlink).toBeEnabled();
+  const logout = await account.getByRole('button', { name: '退出登录', exact: true }).boundingBox();
+  expect(await unlink.boundingBox()).toMatchObject({ x: logout!.x, width: logout!.width, height: logout!.height });
   await account.screenshot({ path: testInfo.outputPath('qq-unlink-account.png'), animations: 'disabled' });
   await unlink.click();
   const dialog = page.getByRole('dialog', { name: '解除 QQ 绑定？' });
@@ -163,7 +165,7 @@ test('服主没有恢复密码时从解绑确认前往已有服主管理入口',
   });
   await page.goto('/');
   await page.getByRole('button', { name: '设置', exact: true }).click();
-  await page.getByRole('button', { name: '解除 QQ 绑定', exact: true }).click();
+  await page.locator('.account-settings').getByRole('button', { name: '解除绑定', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '解除 QQ 绑定？' });
   await expect(dialog.getByRole('button', { name: '前往服主管理' })).toBeVisible();
   await expect(dialog.getByRole('button', { name: '解除绑定', exact: true })).toHaveCount(0);
