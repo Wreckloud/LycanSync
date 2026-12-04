@@ -357,7 +357,7 @@ function stepFocus(direction: -1 | 1) {
 let lastLayoutWheelAt = -Infinity;
 function layoutWheel(event: WheelEvent) {
   if (drawing.value || (event.target as Element).closest('.inline-volume')) return;
-  if (event.ctrlKey || event.metaKey || event.deltaY <= 0 || Math.abs(event.deltaX) >= event.deltaY) return;
+  if (event.ctrlKey || event.metaKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
   const now = performance.now();
   if (now - lastLayoutWheelAt >= 160) {
     if (!focus.value || props.view.shares.length < 2) return;

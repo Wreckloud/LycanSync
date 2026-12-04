@@ -1091,6 +1091,45 @@ test('聚焦卡片只隐藏重复预览，按可用空间居中且不干扰后�
   await expect(page.locator('.viewing-tile')).toHaveCount(8);
 });
 
+test('聚焦时双向滚轮进入网格，切换惯性不滚动网格', async ({ page }) => {
+  await page.setViewportSize({ width: 650, height: 680 });
+  await sharing(page, ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']);
+  await page.getByRole('button', { name: '观看成员A的共享画面', exact: true }).click();
+  const stage = page.locator('.viewing-stage');
+  const grid = stage.getByRole('region', { name: '共享画面网格' });
+  const tile = stage.getByRole('button', { name: '放大聚焦画面' });
+  const first = stage.getByRole('button', { name: '聚焦成员A', exact: true });
+  await tile.hover();
+  await stage.dispatchEvent('wheel', { deltaX: 120, deltaY: -10, bubbles: true, cancelable: true });
+  await stage.dispatchEvent('wheel', { deltaY: -120, ctrlKey: true, bubbles: true, cancelable: true });
+  await expect(tile).toBeVisible();
+
+  const consumed = await tile.evaluate(async element => {
+    const dispatchWheel = (target: Element, deltaY: number) => {
+      const event = new WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true });
+      return !target.dispatchEvent(event);
+    };
+    const scrollArea = element.closest('.viewing-grid')!;
+    const switched = dispatchWheel(element, -120);
+    await Promise.resolve();
+    return [switched, ...[-60, 100, -30, 80].map(deltaY => dispatchWheel(scrollArea, deltaY))];
+  });
+  expect(consumed).toEqual([true, true, true, true, true]);
+  await expect(first).toBeVisible();
+  expect(await grid.evaluate(element => element.scrollLeft)).toBe(0);
+  await expect(grid).toHaveClass(/can-scroll-right/);
+
+  // 模拟松开滚轮，超过切换手势的 160ms 惯性窗口后再发起一次新滚动。
+  await page.waitForTimeout(180);
+  await grid.hover();
+  await page.mouse.wheel(0, 140);
+  await expect.poll(() => grid.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+  await first.click();
+  await tile.hover();
+  await page.mouse.wheel(0, 120);
+  await expect(first).toBeVisible();
+});
+
 test('滚轮连续输入平滑累积，反向滚动和无溢出成员栏不产生额外位移', async ({ page }) => {
   await page.setViewportSize({ width: 960, height: 900 });
   const strip = page.getByRole('region', { name: '语音成员', exact: true });
