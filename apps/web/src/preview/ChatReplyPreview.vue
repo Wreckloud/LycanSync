@@ -2,6 +2,7 @@
 import { nextTick, ref } from 'vue';
 import { ChevronRight, FileText, MessageSquareText, Plus, Reply, Send, X } from '@lucide/vue';
 import MarkdownText from '../components/MarkdownText.vue';
+import ChatCopyButton from '../components/ChatCopyButton.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 
 interface PreviewMessage {
@@ -27,6 +28,7 @@ const input = ref<HTMLTextAreaElement>();
 const draft = ref('');
 const attachment = ref(false);
 const replying = ref<PreviewMessage>();
+const copyError = ref(false);
 const demoFile = '补给清单.txt';
 
 const grouped = (index: number) => index > 0 && messages.value[index - 1]?.author === messages.value[index]?.author;
@@ -72,7 +74,7 @@ function jumpTo(message: PreviewMessage) {
 <template>
   <section class="reply-preview preview-content" aria-label="群聊回复预览">
     <div class="reply-preview-heading">
-      <div><h2>群聊回复</h2><p>指向一条消息，点右侧箭头。发出后点引用，跳回原消息。</p></div>
+      <div><h2>群聊回复</h2><p>指向消息即可复制正文或回复。点击引用可跳回原消息。</p></div>
       <SegmentedControl v-model="width" :options="widths" label="预览宽度" />
     </div>
     <section class="reply-preview-window chat-panel" :class="{ 'is-narrow': width === 'narrow' }" aria-label="模拟群聊">
@@ -96,12 +98,19 @@ function jumpTo(message: PreviewMessage) {
                 </div>
               </div>
             </div>
-            <div class="chat-reply-slot">
-              <button type="button" class="chat-reply-action" :aria-label="`回复${message.author}的消息`" @click="reply(message)">
+            <div class="chat-message-actions">
+              <ChatCopyButton v-if="message.text" :text="message.text" @copy-error="copyError = true" />
+              <button type="button" class="chat-message-action chat-reply-action" :aria-label="`回复${message.author}的消息`" @click="reply(message)">
                 <Reply :size="15" />
               </button>
             </div>
           </article>
+        </div>
+        <div v-if="copyError" class="chat-timeline-actions">
+          <div class="chat-error" role="alert">
+            <span>复制失败，请选中正文后手动复制。</span>
+            <button type="button" class="chat-retry" aria-label="关闭提示" @click="copyError = false"><X :size="14" /></button>
+          </div>
         </div>
       </div>
       <form class="composer-shell" @submit.prevent="submit">

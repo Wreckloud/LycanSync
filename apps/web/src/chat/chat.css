@@ -81,12 +81,13 @@
 .chat-message-initial { display: grid; place-items: center; background: var(--panel); border: 1px solid var(--border); color: var(--muted); }
 .chat-message-body { min-width: 0; flex: 1; }
 .chat-message:focus-visible { outline: 1px solid var(--border); outline-offset: -1px; }
-.chat-reply-slot { display: flex; align-items: flex-end; flex: 0 0 24px; }
-.chat-reply-action, .chat-reply-dismiss { display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--subtle); cursor: pointer; }
-.chat-reply-action { opacity: 0; pointer-events: none; transition: opacity var(--motion-feedback-duration) ease, color var(--motion-feedback-duration) ease; }
-.chat-message:hover .chat-reply-action, .chat-reply-action:focus-visible { opacity: 1; pointer-events: auto; }
-.message-list:active .chat-reply-action:not(:hover) { opacity: 0; }
-.chat-reply-action:is(:hover, :focus-visible), .chat-reply-dismiss:is(:hover, :focus-visible) { color: var(--text); }
+.chat-message-actions { display: flex; align-items: flex-end; justify-content: flex-end; flex: 0 0 48px; }
+.chat-message-action, .chat-reply-dismiss { display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--subtle); cursor: pointer; }
+.chat-message-action { opacity: 0; pointer-events: none; transition: opacity var(--motion-feedback-duration) ease, color var(--motion-feedback-duration) ease; }
+.chat-copy-action { color: var(--muted); }
+.chat-message:hover .chat-message-action, .chat-message-action:focus-visible { opacity: 1; pointer-events: auto; }
+.message-list:active .chat-message-action:not(:hover) { opacity: 0; }
+.chat-message-action:is(:hover, :focus-visible), .chat-reply-dismiss:is(:hover, :focus-visible) { color: var(--text); }
 .chat-reply-quote { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 1px 6px; border: 0; border-inline-start: 2px solid var(--border); background: transparent; color: var(--muted); text-align: start; font-size: 12px; line-height: 18px; }
 .chat-reply-quote strong { flex: 0 1 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text); }
 .chat-reply-quote > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -16,6 +16,7 @@ import { formatFullMessageTime, formatMessageDateDivider, formatMessageTime, loc
 import type { GroupMember, GroupSummary } from '../group/groupApi';
 import ChatTransferStatus from './ChatTransferStatus.vue';
 import ChatImage from './ChatImage.vue';
+import ChatCopyButton from './ChatCopyButton.vue';
 import ProfilePopover from './ProfilePopover.vue';
 import { findGroupMemberProfile, type GroupMemberProfile } from '../group/groupApi';
 import ChatFileMedia from './ChatFileMedia.vue';
@@ -80,7 +81,7 @@ const pendingAttachments = ref<PendingAttachment[]>([]);
 const transfers = inject(CHAT_TRANSFERS)!;
 const selection = new AbortController();
 const preparing = computed(() => pendingAttachments.value.some(item => item.preparing));
-const linkError = ref('');
+const messageActionError = ref('');
 const attachmentErrors = ref<string[]>([]);
 let attachmentErrorTimer: ReturnType<typeof setTimeout> | undefined;
 const calendarNow = ref(new Date());
@@ -336,7 +337,7 @@ async function submit(restoreFocus = false) {
   pendingPreview.value = null;
   text.value = '';
   clearAttachmentErrors();
-  linkError.value = '';
+  messageActionError.value = '';
   if (queued.length) queued.forEach((draft, index) => {
     draft.thumbnailRequest?.abort();
     const attachment: DraftAttachment = draft.recordingId !== undefined
@@ -612,7 +613,7 @@ onScopeDispose(() => {
                   <span>{{ replySummary(message.replyTo) }}</span><ChevronRight v-if="message.replyTo.available" :size="12" />
                 </button>
                 <MarkdownText v-if="message.content" class="chat-message-content" :content="message.content"
-                  @link-error="linkError = '无法打开默认浏览器。'" />
+                  @link-error="messageActionError = '无法打开默认浏览器。'" />
                 <ChatTransferStatus v-if="transfers.outgoing.has(message.id) || message.attachment?.transferStatus"
                   :group-id="group.id" :message="message" :job="transfers.outgoing.get(message.id)" @retry="transfers.retry" @dismiss="transfers.forget" />
                 <ChatImage v-else-if="message.type === 'IMAGE' && message.attachment" :group-id="group.id" :attachment-id="message.attachment.id"
@@ -621,9 +622,11 @@ onScopeDispose(() => {
                   :video-loading="viewedMedia?.id === message.id && videoPercent !== null" :video-percent="videoPercent ?? undefined" @preview="(blob, thumbnail) => previewMedia(message, blob, thumbnail)" />
               </div>
             </div>
-            <div v-if="replySupported" class="chat-reply-slot">
-              <button v-if="!message.attachment?.transferStatus && !transfers.outgoing.has(message.id)" type="button"
-                class="chat-reply-action" :aria-label="`回复${senderName(message)}的消息`" @click="startReply(message)">
+            <div class="chat-message-actions">
+              <ChatCopyButton v-if="message.content" :text="message.content"
+                @copy-error="messageActionError = '复制失败，请选中正文后手动复制。'" />
+              <button v-if="replySupported && !message.attachment?.transferStatus && !transfers.outgoing.has(message.id)" type="button"
+                class="chat-message-action chat-reply-action" :aria-label="`回复${senderName(message)}的消息`" @click="startReply(message)">
                 <Reply :size="15" />
               </button>
             </div>
@@ -631,9 +634,9 @@ onScopeDispose(() => {
         </template>
       </div>
       <div class="chat-timeline-actions">
-        <div v-if="linkError || replyNotice" class="chat-error" :class="{ 'chat-reply-notice': !linkError }">
-          <span :role="linkError ? 'alert' : 'status'">{{ linkError || replyNotice }}</span>
-          <button type="button" class="chat-retry" aria-label="关闭提示" @click="linkError ? linkError = '' : replyNotice = ''"><X :size="14" /></button>
+        <div v-if="messageActionError || replyNotice" class="chat-error" :class="{ 'chat-reply-notice': !messageActionError }">
+          <span :role="messageActionError ? 'alert' : 'status'">{{ messageActionError || replyNotice }}</span>
+          <button type="button" class="chat-retry" aria-label="关闭提示" @click="messageActionError ? messageActionError = '' : replyNotice = ''"><X :size="14" /></button>
         </div>
         <Transition name="surface-panel">
           <button v-if="showMessageJump && messages.length" type="button" class="chat-jump" :aria-label="messageJumpLabel" @click="jumpToMessages">
