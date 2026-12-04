@@ -71,7 +71,7 @@ class AccountLifecycleApplicationIT {
         var member = sessions.authenticate(joined.sessionToken());
         var group = groups.createGroup(owner, new CreateGroupRequest("历史保留测试", "", ""));
         groups.addMember(group.id(), owner, member.id());
-        var message = chat.sendMessage(group.id(), owner, "保留这条消息", null, null);
+        var message = chat.sendMessage(group.id(), owner, "保留这条消息", null, null, null);
         groups.transferOwner(group.id(), owner, member.id());
         accounts.offerTransfer(owner, member.id(), password);
         accounts.acceptTransfer(member, "new-owner-recovery-password");

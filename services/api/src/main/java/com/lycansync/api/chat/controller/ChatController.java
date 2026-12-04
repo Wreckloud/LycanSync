@@ -105,10 +105,11 @@ public class ChatController {
             @RequestPart(value = "image", required = false) @Parameter(description = "PNG 或 JPEG 图片") MultipartFile image,
             @RequestParam(value = "messageId", required = false)
             @Parameter(description = "消息重试时保持不变的 ID") UUID messageId,
+            @RequestParam(required = false) @Parameter(description = "要回复的同群消息 ID") UUID replyToMessageId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
         return ResponseEntity.status(201).cacheControl(CacheControl.noStore())
-                .body(chatService.sendMessage(groupId, user, content, image, messageId));
+                .body(chatService.sendMessage(groupId, user, content, image, messageId, replyToMessageId));
     }
 
     @PostMapping(value = "/files", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
@@ -140,14 +141,15 @@ public class ChatController {
     @Schema(description = "文件消息登记，可附带已生成的视频封面")
     public record Declaration(@NotNull UUID attemptId, @NotNull @Size(max = 2048) String encodedName,
                               @PositiveOrZero long byteSize, @Size(max = 4000) String content,
-                              @Schema(description = "可选图片缩略图或视频封面，JPEG 最多 16 KiB 和 32640 像素") @Size(max = 16384) byte[] thumbnail) { }
+                              @Schema(description = "可选图片缩略图或视频封面，JPEG 最多 16 KiB 和 32640 像素") @Size(max = 16384) byte[] thumbnail,
+                              @Schema(description = "要回复的同群消息 ID") UUID replyToMessageId) { }
 
     @PostMapping("/files/transfers/{messageId}")
     @Operation(summary = "登记文件消息并确定群内顺序")
     public ChatMessageResponse declare(@PathVariable UUID groupId, @PathVariable UUID messageId,
                                        @Valid @RequestBody Declaration request, @AuthenticationPrincipal AuthenticatedUser user) {
         return fileMedia.declare(groupId, user, messageId, request.attemptId(), request.encodedName(),
-                request.byteSize(), request.content(), request.thumbnail());
+                request.byteSize(), request.content(), request.thumbnail(), request.replyToMessageId());
     }
 
     @GetMapping("/files/transfers")

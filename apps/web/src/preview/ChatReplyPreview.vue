@@ -86,7 +86,7 @@ function jumpTo(message: PreviewMessage) {
             <div class="chat-message-body">
               <div v-if="!grouped(index)" class="chat-message-meta"><strong>{{ message.author }}</strong><time>{{ message.time }}</time></div>
               <div class="chat-message-main">
-                <button v-if="message.replyTo" type="button" class="reply-preview-quote reply-preview-link"
+                <button v-if="message.replyTo" type="button" class="chat-reply-quote chat-reply-link"
                   :aria-label="`跳到${message.replyTo.author}的原消息`" @click="jumpTo(message.replyTo)">
                   <strong>{{ message.replyTo.author }}</strong><span>{{ snippet(message.replyTo) }}</span><ChevronRight :size="12" />
                 </button>
@@ -96,9 +96,11 @@ function jumpTo(message: PreviewMessage) {
                 </div>
               </div>
             </div>
-            <button type="button" class="reply-preview-action" :aria-label="`回复${message.author}的消息`" @click="reply(message)">
-              <Reply :size="15" />
-            </button>
+            <div class="chat-reply-slot">
+              <button type="button" class="chat-reply-action" :aria-label="`回复${message.author}的消息`" @click="reply(message)">
+                <Reply :size="15" />
+              </button>
+            </div>
           </article>
         </div>
       </div>
@@ -106,9 +108,9 @@ function jumpTo(message: PreviewMessage) {
         <div class="composer">
           <button type="button" aria-label="添加示例附件" @click="attachment = true"><Plus :size="16" /></button>
           <div class="composer-content">
-            <div v-if="replying" class="reply-preview-quote reply-preview-draft">
+            <div v-if="replying" class="chat-reply-quote chat-reply-draft">
               <strong>回复 {{ replying.author }}</strong><span>{{ snippet(replying) }}</span>
-              <button type="button" class="reply-preview-dismiss" aria-label="取消回复" @click="replying = undefined"><X :size="14" /></button>
+              <button type="button" class="chat-reply-dismiss" aria-label="取消回复" @click="replying = undefined"><X :size="14" /></button>
             </div>
             <div v-if="attachment" class="composer-attachments">
               <div class="composer-attachment"><FileText :size="14" /><span class="composer-attachment-name">{{ demoFile }}</span>
@@ -132,20 +134,6 @@ function jumpTo(message: PreviewMessage) {
 .reply-preview-window { width: 100%; max-width: 800px; height: min(540px, 70dvh); min-height: 340px; border: 1px solid var(--border); border-radius: 8px; }
 .reply-preview-window.is-narrow { max-width: 380px; }
 .reply-preview-row { gap: 8px; border-radius: 4px; }
-.reply-preview-row:focus { outline: none; }
-.reply-preview-row:focus-visible { outline: 1px solid var(--border); }
-.reply-preview-action, .reply-preview-dismiss { display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--subtle); cursor: pointer; }
-.reply-preview-action { align-self: flex-end; opacity: 0; pointer-events: none; transition: opacity var(--motion-feedback-duration) ease, color var(--motion-feedback-duration) ease; }
-.reply-preview-row:hover > .reply-preview-action, .reply-preview-action:focus-visible { opacity: 1; pointer-events: auto; }
-.message-list:active .reply-preview-action:not(:hover) { opacity: 0; }
-.reply-preview-action:is(:hover, :focus-visible), .reply-preview-dismiss:is(:hover, :focus-visible) { color: var(--text); }
-.reply-preview-quote { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 1px 6px; border: 0; border-inline-start: 2px solid var(--border); background: transparent; color: var(--muted); text-align: start; font-size: 12px; line-height: 18px; }
-.reply-preview-quote strong { flex: none; font-weight: 600; color: var(--text); }
-.reply-preview-quote > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.reply-preview-link { max-width: 100%; margin-top: 4px; cursor: pointer; }
-.reply-preview-link:hover { color: var(--text); }
-.reply-preview-link svg { flex: none; }
-.reply-preview-draft { margin-top: 6px; padding-inline-end: 0; }
 .reply-preview .composer textarea { min-height: 42px; padding: 10px 0; border: 0; background: transparent; resize: none; font-family: SimHei, "Microsoft YaHei", sans-serif; font-size: var(--chat-font-size); line-height: calc(4 / 3); }
 .reply-preview .composer > button:enabled { color: var(--muted); cursor: pointer; }
 .reply-preview .composer > button:enabled:hover { color: var(--text); }

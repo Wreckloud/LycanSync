@@ -23,11 +23,22 @@ export interface ChatMessage {
   content: string;
   createdAt: string;
   attachment: ChatAttachment | null;
+  replyTo?: ChatReply | null;
+}
+
+export interface ChatReply {
+  id: string;
+  available: boolean;
+  senderNickname: string | null;
+  type: ChatMessageType | null;
+  preview: string | null;
+  fileName: string | null;
 }
 
 export interface ChatMessagePage {
   messages: ChatMessage[];
   hasMore: boolean;
+  replySupported?: boolean;
 }
 
 function messagePath(groupId: string) {
@@ -61,11 +72,12 @@ function trackBytes(stream: ReadableStream<Uint8Array<ArrayBuffer>>, progress: (
 }
 
 export async function sendMessage(groupId: string, content: string, image?: File, signal?: AbortSignal,
-  messageId?: string, progress?: (bytes: number) => void): Promise<ChatMessage> {
+  messageId?: string, progress?: (bytes: number) => void, replyToMessageId?: string): Promise<ChatMessage> {
   const body = new FormData();
   if (content) body.append('content', content);
   if (image) body.append('image', image, image.name);
   if (messageId) body.append('messageId', messageId);
+  if (replyToMessageId) body.append('replyToMessageId', replyToMessageId);
   const response = await authenticatedFetch(messagePath(groupId), {
     method: 'POST', headers: { Accept: 'application/json' }, body,
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000),
@@ -101,10 +113,10 @@ function headerText(value: string) {
 }
 
 export async function declareFile(groupId: string, id: string, attemptId: string, file: Pick<File, 'name' | 'size'>,
-  content: string, signal: AbortSignal, thumbnail?: string): Promise<ChatMessage> {
+  content: string, signal: AbortSignal, thumbnail?: string, replyToMessageId?: string): Promise<ChatMessage> {
   const response = await authenticatedFetch(transferPath(groupId) + '/' + id, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: timedRequest(signal),
-    body: JSON.stringify({ attemptId, encodedName: headerText(file.name), byteSize: file.size, content, thumbnail }),
+    body: JSON.stringify({ attemptId, encodedName: headerText(file.name), byteSize: file.size, content, thumbnail, replyToMessageId }),
   });
   if (!response.ok) throw await readApiError(response);
   return response.json();

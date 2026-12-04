@@ -6,10 +6,10 @@ import { useComposerHeight } from '../chat/useComposerHeight';
 import { useGroupMessages } from '../chat/useGroupMessages';
 import { ACCOUNT_CACHE } from '../cache/localCache';
 import { useLoadingHint } from './useLoadingHint';
-import { ArrowDown, LoaderCircle, MessageSquareText, Plus, Send, X } from '@lucide/vue';
+import { ArrowDown, ChevronRight, LoaderCircle, MessageSquareText, Plus, Reply, Send, X } from '@lucide/vue';
 import defaultAvatar from '../../../../services/api/src/main/resources/account/default.png';
 import type { AuthUser } from '../auth/authApi';
-import { uploadLimits, type ChatMessage } from '../chat/chatApi';
+import { uploadLimits, type ChatMessage, type ChatReply } from '../chat/chatApi';
 import { CHAT_TRANSFERS, type DraftAttachment } from '../chat/useChatTransfers';
 import { chatUploadImageThumbnail, compressChatImage } from '../chat/messageImage';
 import { formatFullMessageTime, formatMessageDateDivider, formatMessageTime, localDateKey } from '../chat/messageTime';
@@ -73,6 +73,9 @@ async function showHistoricalProfile(message: ChatMessage, anchor: HTMLElement) 
   } finally { if (!request.signal.aborted) historicalLoading.value = false; }
 }
 const text = ref('');
+const replying = ref<ChatReply>();
+const replyNotice = ref('');
+const findingReply = ref(false);
 const pendingAttachments = ref<PendingAttachment[]>([]);
 const transfers = inject(CHAT_TRANSFERS)!;
 const selection = new AbortController();
@@ -95,7 +98,7 @@ const scroll = useChatScroll(() => { void loadOlder(); });
 const { showMessageJump, messageJumpLabel, jumpToMessages, onScroll, onScrollEnd, onWheel, cancelScrollFollow } = scroll;
 const synchronization = useGroupMessages({ getGroupId: () => props.group.id, getUserId: () => props.user.id, cache, scroll,
   onInitialLoad: groupId => emit('initialLoad', groupId) });
-const { messages: confirmed, initialLoaded, pollError, historyError, refreshing, loadingOlder, hasMore,
+const { messages: confirmed, initialLoaded, pollError, historyError, refreshing, loadingOlder, hasMore, replySupported,
   appendMessages, loadOlder, retryRefresh } = synchronization;
 const messages = computed(() => {
   if (!transfers.outgoing.size) return confirmed.value;
@@ -306,6 +309,11 @@ function handleDrop(event: DragEvent) {
 }
 
 function handleKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && replying.value) {
+    event.stopPropagation();
+    replying.value = undefined;
+    return;
+  }
   if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
     void submit(true);
@@ -314,9 +322,16 @@ function handleKeydown(event: KeyboardEvent) {
 
 async function submit(restoreFocus = false) {
   if (!canSend.value) return;
+  if (replying.value && !replySupported.value) {
+    replyNotice.value = '当前服务器不支持回复。取消引用后仍可发送正文。';
+    return;
+  }
   const queued = pendingAttachments.value;
   const content = text.value;
   const groupId = props.group.id;
+  const replyTo = replying.value;
+  replying.value = undefined;
+  replyNotice.value = '';
   pendingAttachments.value = [];
   pendingPreview.value = null;
   text.value = '';
@@ -327,9 +342,9 @@ async function submit(restoreFocus = false) {
     const attachment: DraftAttachment = draft.recordingId !== undefined
       ? { id: draft.id, recordingId: draft.recordingId, kind: 'FILE', file: draft.file, previewUrl: draft.previewUrl }
       : { id: draft.id, kind: draft.sendOriginal ? 'FILE' : draft.kind, file: draft.file, previewUrl: draft.previewUrl, thumbnail: draft.thumbnail };
-    transfers.enqueue(groupId, index === 0 ? content : '', attachment);
+    transfers.enqueue(groupId, index === 0 ? content : '', attachment, index === 0 ? replyTo : undefined);
   });
-  else transfers.enqueue(groupId, content);
+  else transfers.enqueue(groupId, content, undefined, replyTo);
   await nextTick();
   if (disposed) return;
   resizeMessageInput();
@@ -347,6 +362,45 @@ function senderName(message: ChatMessage) {
 function senderAvatar(message: ChatMessage) {
   if (message.senderDeletedAt) return defaultAvatar;
   return message.senderUserId === props.user.id ? props.user.avatar : members.value.get(message.senderUserId)?.avatar ?? message.senderAvatar ?? '';
+}
+
+function replySummary(reply: ChatReply) {
+  if (!reply.available) return '原消息已不可用';
+  if (reply.preview) return reply.preview;
+  if (reply.type === 'IMAGE') return '图片';
+  if (reply.fileName) return `文件 · ${reply.fileName}`;
+  return '文件';
+}
+
+function startReply(message: ChatMessage) {
+  replying.value = { id: message.id, available: true, senderNickname: senderName(message), type: message.type,
+    preview: Array.from(message.content.trim().replace(/\s+/g, ' ')).slice(0, 120).join(''),
+    fileName: message.attachment?.fileName ?? null };
+  replyNotice.value = '';
+  messageInput.value?.focus({ preventScroll: true });
+}
+
+async function jumpToReply(reply: ChatReply) {
+  if (!reply.available || findingReply.value) return;
+  replyNotice.value = '';
+  findingReply.value = true;
+  try {
+    let target = await scroll.jumpToMessage(reply.id, true);
+    if (!target && hasMore.value && !loadingOlder.value) {
+      await loadOlder();
+      if (disposed) return;
+      target = await scroll.jumpToMessage(reply.id, true);
+    }
+    if (disposed) return;
+    if (!target) {
+      replyNotice.value = historyError.value || '原消息不在当前已加载的记录中。';
+      return;
+    }
+    target.focus({ preventScroll: true });
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      target.animate([{ backgroundColor: 'var(--panel-soft)' }, { backgroundColor: 'transparent' }], { duration: 900 });
+    }
+  } finally { findingReply.value = false; }
 }
 
 let chatSelectionDrag: AbortController | undefined;
@@ -420,6 +474,7 @@ function copyChatSelection(event: ClipboardEvent) {
   const selectedIds = new Set(Array.from(list.querySelectorAll<HTMLElement>('article[data-message-id]'))
     .filter(row => range.intersectsNode(row) && Array.from(row.querySelector('.chat-message-main')?.children ?? []).some(content => {
       if (!range.intersectsNode(content)) return false;
+      if (content.classList.contains('chat-reply-link')) return false;
       if (!content.classList.contains('chat-message-content')) return true;
       const text = range.cloneRange();
       if (!content.contains(text.startContainer)) text.setStart(content, 0);
@@ -541,7 +596,7 @@ onScopeDispose(() => {
         </div>
         <template v-for="(message, index) in messages" :key="message.id">
           <div v-if="startsNewDate(message, index)" class="chat-date-divider"><time :datetime="message.createdAt">{{ formatMessageDateDivider(message.createdAt) }}</time></div>
-          <article class="chat-message" :data-message-id="message.id" :class="{ 'is-own': message.senderUserId === user.id, 'is-text': message.type === 'TEXT', 'is-grouped': !startsNewMessageGroup(message, index) }">
+          <article class="chat-message" :data-message-id="message.id" tabindex="-1" :class="{ 'is-own': message.senderUserId === user.id, 'is-text': message.type === 'TEXT', 'is-grouped': !startsNewMessageGroup(message, index) }">
             <template v-if="startsNewMessageGroup(message, index)">
               <img v-if="senderAvatar(message)" class="chat-message-avatar" :src="senderAvatar(message)" alt="" />
               <span v-else class="chat-message-avatar chat-message-initial">{{ senderName(message).slice(0, 1) }}</span>
@@ -550,6 +605,12 @@ onScopeDispose(() => {
             <div class="chat-message-body">
               <div v-if="startsNewMessageGroup(message, index)" class="chat-message-meta"><button v-if="message.senderDeletedAt" type="button" class="chat-historical-sender" @click="showHistoricalProfile(message, $event.currentTarget as HTMLElement)">{{ senderName(message) }}</button><strong v-else>{{ senderName(message) }}</strong><time :datetime="message.createdAt" :title="formatFullMessageTime(message.createdAt)">{{ formatMessageTime(message.createdAt, calendarNow) }}</time></div>
               <div class="chat-message-main">
+                <button v-if="message.replyTo" type="button" class="chat-reply-quote chat-reply-link"
+                  :aria-label="message.replyTo.available ? `跳到${message.replyTo.senderNickname}的原消息` : '原消息已不可用'"
+                  :disabled="!message.replyTo.available" @click="jumpToReply(message.replyTo)">
+                  <strong v-if="message.replyTo.available">{{ message.replyTo.senderNickname }}</strong>
+                  <span>{{ replySummary(message.replyTo) }}</span><ChevronRight v-if="message.replyTo.available" :size="12" />
+                </button>
                 <MarkdownText v-if="message.content" class="chat-message-content" :content="message.content"
                   @link-error="linkError = '无法打开默认浏览器。'" />
                 <ChatTransferStatus v-if="transfers.outgoing.has(message.id) || message.attachment?.transferStatus"
@@ -560,13 +621,19 @@ onScopeDispose(() => {
                   :video-loading="viewedMedia?.id === message.id && videoPercent !== null" :video-percent="videoPercent ?? undefined" @preview="(blob, thumbnail) => previewMedia(message, blob, thumbnail)" />
               </div>
             </div>
+            <div v-if="replySupported" class="chat-reply-slot">
+              <button v-if="!message.attachment?.transferStatus && !transfers.outgoing.has(message.id)" type="button"
+                class="chat-reply-action" :aria-label="`回复${senderName(message)}的消息`" @click="startReply(message)">
+                <Reply :size="15" />
+              </button>
+            </div>
           </article>
         </template>
       </div>
       <div class="chat-timeline-actions">
-        <div v-if="linkError" class="chat-error">
-          <span role="alert">{{ linkError }}</span>
-          <button type="button" class="chat-retry" aria-label="关闭提示" @click="linkError = ''"><X :size="14" /></button>
+        <div v-if="linkError || replyNotice" class="chat-error" :class="{ 'chat-reply-notice': !linkError }">
+          <span :role="linkError ? 'alert' : 'status'">{{ linkError || replyNotice }}</span>
+          <button type="button" class="chat-retry" aria-label="关闭提示" @click="linkError ? linkError = '' : replyNotice = ''"><X :size="14" /></button>
         </div>
         <Transition name="surface-panel">
           <button v-if="showMessageJump && messages.length" type="button" class="chat-jump" :aria-label="messageJumpLabel" @click="jumpToMessages">
@@ -581,6 +648,10 @@ onScopeDispose(() => {
         <button type="button" aria-label="添加文件" @click="fileInput?.click()"><Plus :size="16" /></button>
         <div ref="composerViewport" class="composer-content">
           <div ref="composerContent">
+            <div v-if="replying" class="chat-reply-quote chat-reply-draft">
+              <strong>回复 {{ replying.senderNickname }}</strong><span>{{ replySummary(replying) }}</span>
+              <button type="button" class="chat-reply-dismiss" aria-label="取消回复" @click="replying = undefined"><X :size="14" /></button>
+            </div>
             <div v-if="pendingAttachments.length" class="composer-attachments">
               <div v-for="item in pendingAttachments" :key="item.id" class="composer-attachment">
                 <button type="button" class="composer-attachment-preview" :aria-label="`预览 ${item.file.name}`" :disabled="!attachmentKind(item) || !item.previewUrl" @click="pendingPreview = item">

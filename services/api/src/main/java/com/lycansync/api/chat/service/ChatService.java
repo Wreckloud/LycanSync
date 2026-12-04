@@ -4,6 +4,7 @@ import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.chat.dto.ChatAttachmentResponse;
 import com.lycansync.api.chat.dto.ChatMessagePageResponse;
 import com.lycansync.api.chat.dto.ChatMessageResponse;
+import com.lycansync.api.chat.dto.ChatReplyResponse;
 import com.lycansync.api.chat.event.ChatMessageCreatedEvent;
 import com.lycansync.api.chat.mapper.ChatMapper;
 import com.lycansync.api.chat.model.ChatAttachment;
@@ -23,6 +24,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -39,17 +41,19 @@ public class ChatService {
     private final GroupService groupService;
     private final ChatUploadSettingsService settings;
     private final ChatFileMediaService media;
+    private final ChatReplyService replies;
     private final Clock systemClock;
     private final ApplicationEventPublisher events;
 
     public ChatService(ChatMapper mapper, GroupService groupService, Clock systemClock, ApplicationEventPublisher events,
-                       ChatUploadSettingsService settings, ChatFileMediaService media) {
+                       ChatUploadSettingsService settings, ChatFileMediaService media, ChatReplyService replies) {
         this.mapper = mapper;
         this.groupService = groupService;
         this.systemClock = systemClock;
         this.events = events;
         this.settings = settings;
         this.media = media;
+        this.replies = replies;
     }
 
     public ChatMessagePageResponse findMessages(
@@ -64,12 +68,12 @@ public class ChatService {
         List<ChatMessageView> messages = mapper.findMessages(groupId, beforeMessageId, afterMessageId, PAGE_SIZE + 1);
         boolean hasMore = afterMessageId == null && messages.size() > PAGE_SIZE;
         if (hasMore) messages = messages.subList(1, messages.size());
-        return new ChatMessagePageResponse(messages.stream().map(this::toResponse).toList(), hasMore);
+        return new ChatMessagePageResponse(replies.responses(groupId, messages), hasMore);
     }
 
     @Transactional
     public ChatMessageResponse sendMessage(UUID groupId, AuthenticatedUser user, String content, MultipartFile image,
-                                           UUID requestedId) {
+                                           UUID requestedId, UUID replyToMessageId) {
         groupService.requireMember(groupId, user);
         String text = normalizeContent(content);
         ChatImageValidator.ValidatedImage validatedImage = null;
@@ -90,10 +94,11 @@ public class ChatService {
             if (existing != null) {
                 // 重试虽不写入新消息，也不能绕过锁后的成员资格检查。
                 groupService.requireMember(groupId, user);
-                if ((image == null) != (existing.type() == ChatMessageType.TEXT) || !text.equals(existing.content())) {
+                if ((image == null) != (existing.type() == ChatMessageType.TEXT) || !text.equals(existing.content())
+                        || !Objects.equals(replyToMessageId, existing.replyToMessageId())) {
                     throw invalid("消息 ID 已被占用");
                 }
-                return toResponse(existing);
+                return replies.response(groupId, existing);
             }
             if (mapper.messageIdExists(requestedId)) throw invalid("消息 ID 已被占用");
         }
@@ -105,8 +110,9 @@ public class ChatService {
         groupService.requireMember(groupId, user);
         Instant now = Instant.now(systemClock);
         UUID messageId = requestedId == null ? UUID.randomUUID() : requestedId;
+        ChatReplyResponse replyTo = replies.requireTarget(groupId, replyToMessageId);
         mapper.insertMessage(new ChatMessage(messageId, groupId, user.id(),
-                validatedImage == null ? ChatMessageType.TEXT : ChatMessageType.IMAGE, text, now, sequenceNumber));
+                validatedImage == null ? ChatMessageType.TEXT : ChatMessageType.IMAGE, text, now, sequenceNumber, replyToMessageId));
 
         ChatAttachmentResponse attachment = null;
         if (validatedImage != null) {
@@ -118,7 +124,7 @@ public class ChatService {
         }
         events.publishEvent(new ChatMessageCreatedEvent(groupId));
         return new ChatMessageResponse(messageId, user.id(), user.nickname(),
-                validatedImage == null ? ChatMessageType.TEXT : ChatMessageType.IMAGE, text, now, attachment);
+                validatedImage == null ? ChatMessageType.TEXT : ChatMessageType.IMAGE, text, now, attachment, "", null, replyTo);
     }
 
     public ChatAttachmentContent findAttachment(UUID groupId, UUID attachmentId, AuthenticatedUser user) {
@@ -147,14 +153,6 @@ public class ChatService {
             throw invalid("消息不能包含控制字符");
         }
         return content.isBlank() ? "" : content;
-    }
-
-    private ChatMessageResponse toResponse(ChatMessageView message) {
-        ChatAttachmentResponse attachment = message.attachmentId() == null ? null : new ChatAttachmentResponse(
-                message.attachmentId(), message.attachmentContentType(), message.attachmentWidth(),
-                message.attachmentHeight(), message.attachmentByteSize(), message.attachmentFileName(), message.transferStatus());
-        return new ChatMessageResponse(message.id(), message.senderUserId(), message.senderNickname(), message.type(),
-                message.content(), message.createdAt(), attachment, message.senderAvatar(), message.senderDeletedAt());
     }
 
     private GroupException invalid(String message) {

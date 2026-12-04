@@ -1,5 +1,5 @@
 import { shallowReactive, type InjectionKey } from 'vue';
-import { declareFile, downloadFile, sendFile, sendMessage, stopFile, type ChatAttachment, type ChatMessage } from './chatApi';
+import { declareFile, downloadFile, sendFile, sendMessage, stopFile, type ChatAttachment, type ChatMessage, type ChatReply } from './chatApi';
 import { cachedRecordingJpeg } from '../recording/recordingThumbnails';
 import type { AuthUser } from '../auth/authApi';
 
@@ -86,7 +86,8 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
       job.controller.signal.throwIfAborted();
       // 排队时间计入登记租期，长队列开始读取原文件前重新核验。
       if (Date.now() - registeredAt > 4 * 60_000) {
-        const registered = await declareFile(job.groupId, job.message.id, job.attemptId, item.file, job.message.content, session.signal);
+        const registered = await declareFile(job.groupId, job.message.id, job.attemptId, item.file, job.message.content, session.signal,
+          undefined, job.message.replyTo?.id);
         if (!registered.attachment?.transferStatus) { complete(job, registered); return; }
         job.controller.signal.throwIfAborted();
       }
@@ -113,11 +114,11 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
         if (item?.kind !== 'FILE') {
           job.state = 'sending';
           complete(job, await sendMessage(groupId, message.content, item?.file, job.controller.signal, message.id,
-            bytes => { job.progress = bytes; }));
+            bytes => { job.progress = bytes; }, message.replyTo?.id));
           return;
         }
         const thumbnail = item.thumbnail ?? cachedRecordingJpeg(item.previewUrl);
-        const registered = await declareFile(groupId, message.id, job.attemptId, item.file, message.content, session.signal, thumbnail);
+        const registered = await declareFile(groupId, message.id, job.attemptId, item.file, message.content, session.signal, thumbnail, message.replyTo?.id);
         if (!registered.attachment?.transferStatus) { complete(job, registered); return; }
         if (session.signal.aborted) return;
         notify(groupId, registered);
@@ -144,10 +145,10 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
     void registration.finally(() => { if (declarations.get(groupId) === registration) declarations.delete(groupId); });
   }
 
-  function enqueue(groupId: string, content: string, item?: DraftAttachment) {
+  function enqueue(groupId: string, content: string, item?: DraftAttachment, replyTo?: ChatReply) {
     const id = item?.id ?? crypto.randomUUID();
     const message: ChatMessage = { id, senderUserId: user.id, senderNickname: user.nickname,
-      type: item?.kind ?? 'TEXT', content, createdAt: new Date().toISOString(), attachment: item ? {
+      type: item?.kind ?? 'TEXT', content, replyTo, createdAt: new Date().toISOString(), attachment: item ? {
         id, fileName: item.file.name, byteSize: item.file.size, contentType: 'application/octet-stream', transferStatus: 'PENDING',
       } : null };
     const job = shallowReactive<Outgoing>({ groupId, message, item, progress: 0, error: '', attemptId: crypto.randomUUID(),

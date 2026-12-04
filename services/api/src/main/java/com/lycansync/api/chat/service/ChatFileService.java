@@ -40,6 +40,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.locks.Lock;
 
@@ -60,6 +61,7 @@ public class ChatFileService {
     private final ChatFileProperties properties;
     private final ChatUploadSettingsService settings;
     private final ChatVideoEncoder encoder;
+    private final ChatReplyService replies;
     private final Clock systemClock;
     private final TransactionTemplate transactions;
     private final ChatFileStorageCoordinator coordinator;
@@ -68,7 +70,7 @@ public class ChatFileService {
     public ChatFileService(ChatMapper mapper, ChatFileQuotaService quotaService, GroupService groupService,
                           ChatFileProperties properties, Clock systemClock, TransactionTemplate transactions,
                           ChatFileStorageCoordinator coordinator, ApplicationEventPublisher events, ChatUploadSettingsService settings,
-                          ChatVideoEncoder encoder) {
+                          ChatVideoEncoder encoder, ChatReplyService replies) {
         this.mapper = mapper;
         this.quotaService = quotaService;
         this.groupService = groupService;
@@ -79,6 +81,7 @@ public class ChatFileService {
         this.events = events;
         this.settings = settings;
         this.encoder = encoder;
+        this.replies = replies;
     }
 
     public ChatMessageResponse upload(UUID groupId, AuthenticatedUser user, UUID uploadId,
@@ -93,7 +96,7 @@ public class ChatFileService {
         ChatMessageView previousUpload = mapper.findFileMessage(groupId, uploadId, user.id());
         if (previousUpload != null) {
             if (declaredMessageId != null && !declaredMessageId.equals(previousUpload.id())) throw deliveryConflict();
-            return toResponse(previousUpload);
+            return replies.response(groupId, previousUpload);
         }
         String fileName = decodeFileName(encodedFileName);
         if (declaredMessageId == null) settings.checkFileSize(expectedSize);
@@ -115,7 +118,7 @@ public class ChatFileService {
             } catch (DuplicateKeyException exception) {
                 // 预留事务已回滚；这里只重查，不清理另一请求持有的文件或额度。
                 ChatMessageView completedUpload = mapper.findFileMessage(groupId, uploadId, user.id());
-                if (completedUpload != null) return toResponse(completedUpload);
+                if (completedUpload != null) return replies.response(groupId, completedUpload);
                 throw new GroupException(HttpStatus.CONFLICT, ApiErrorCode.INVALID_REQUEST,
                         "这个文件还在上传，请稍后重试。");
             }
@@ -123,7 +126,7 @@ public class ChatFileService {
             try {
                 // 另一请求可能在等待额度行锁时完成；归还本次预留，不重复接收文件。
                 ChatMessageView completedUpload = mapper.findFileMessage(groupId, uploadId, user.id());
-                if (completedUpload != null) return toResponse(completedUpload);
+                if (completedUpload != null) return replies.response(groupId, completedUpload);
                 writeTemporaryFile(input, temporaryFile, expectedSize);
                 var attachment = storeUpload(temporaryFile, storedFile, attachmentId, fileName, expectedSize, optimizeVideo);
                 ChatMessageResponse response = transactions.execute(status -> persistMessageInTransaction(groupId,
@@ -162,7 +165,7 @@ public class ChatFileService {
 
     @Transactional
     public ChatMessageResponse declare(UUID groupId, AuthenticatedUser user, UUID id, UUID attempt,
-                                       String encodedFileName, long byteSize, String content) {
+                                       String encodedFileName, long byteSize, String content, UUID replyToMessageId) {
         groupService.requireMember(groupId, user);
         String fileName = decodeFileName(encodedFileName);
         String text = normalizeContent(content);
@@ -170,8 +173,9 @@ public class ChatFileService {
         groupService.requireMember(groupId, user);
         ChatMessageView existing = declaration(groupId, id);
         if (existing != null) {
+            if (!Objects.equals(replyToMessageId, existing.replyToMessageId())) throw deliveryConflict();
             if (existing.transferStatus() == null && existing.senderUserId().equals(user.id())
-                    && existing.content().equals(text) && existing.type() == ChatMessageType.FILE) return toResponse(existing);
+                    && existing.content().equals(text) && existing.type() == ChatMessageType.FILE) return replies.response(groupId, existing);
             if (!matches(existing, user, fileName, byteSize, text)) throw deliveryConflict();
         }
         settings.checkFileSize(byteSize);
@@ -181,20 +185,21 @@ public class ChatFileService {
         }
         if (existing == null) {
             if (mapper.messageIdExists(id)) throw deliveryConflict();
+            replies.requireTarget(groupId, replyToMessageId);
             long sequence = mapper.allocateMessageSequence(groupId);
             mapper.insertMessage(new ChatMessage(id, groupId, user.id(), ChatMessageType.FILE,
-                    text, Instant.now(systemClock), sequence));
+                    text, Instant.now(systemClock), sequence, replyToMessageId));
             mapper.insertDelivery(id, attempt, fileName, byteSize);
         } else if (mapper.retryDelivery(id, attempt) != 1) {
             throw deliveryConflict();
         }
         events.publishEvent(new ChatMessageCreatedEvent(groupId));
-        return toResponse(declaration(groupId, id));
+        return replies.response(groupId, declaration(groupId, id));
     }
 
     public List<ChatMessageResponse> deliveries(UUID groupId, AuthenticatedUser user, List<UUID> ids) {
         groupService.requireMember(groupId, user);
-        return mapper.findDeliveries(groupId, ids).stream().map(this::toResponse).toList();
+        return replies.responses(groupId, mapper.findDeliveries(groupId, ids));
     }
 
     public void stop(UUID groupId, AuthenticatedUser user, UUID id, UUID attempt) {
@@ -227,7 +232,7 @@ public class ChatFileService {
     public ChatMessageResponse findCompletedUpload(UUID groupId, UUID uploadId, AuthenticatedUser user) {
         groupService.requireMember(groupId, user);
         ChatMessageView message = mapper.findFileMessage(groupId, uploadId, user.id());
-        return message == null ? null : toResponse(message);
+        return message == null ? null : replies.response(groupId, message);
     }
 
     public Resource findFile(UUID attachmentId) {
@@ -242,14 +247,13 @@ public class ChatFileService {
     private ChatMessageResponse persistMessageInTransaction(UUID groupId, AuthenticatedUser user, UUID attachmentId,
                                                             UUID uploadId, String fileName, String content,
                                                             long byteSize, UUID declaredMessageId) {
-        Instant createdAt;
+        Instant createdAt = Instant.now(systemClock);
         UUID messageId;
         String normalizedContent = normalizeContent(decodeHeaderText(content));
         if (declaredMessageId != null) {
             if (mapper.lockGroupForMessageSend(groupId) == null) throw deliveryConflict();
             groupService.requireMember(groupId, user);
             if (mapper.finishDelivery(declaredMessageId, uploadId) != 1) throw deliveryConflict();
-            createdAt = mapper.findMessageCreatedAt(declaredMessageId);
             messageId = declaredMessageId;
         } else {
             Long sequenceNumber = mapper.allocateMessageSequence(groupId);
@@ -258,13 +262,13 @@ public class ChatFileService {
             }
             groupService.requireMember(groupId, user);
             messageId = UUID.randomUUID();
-            createdAt = Instant.now(systemClock);
             mapper.insertMessage(new ChatMessage(messageId, groupId, user.id(), ChatMessageType.FILE,
-                    normalizedContent, createdAt, sequenceNumber));
+                    normalizedContent, createdAt, sequenceNumber, null));
         }
         mapper.insertFileAttachment(new ChatFileAttachment(attachmentId, messageId, uploadId, fileName, byteSize));
         quotaService.complete(uploadId, byteSize);
         events.publishEvent(new ChatMessageCreatedEvent(groupId));
+        if (declaredMessageId != null) return replies.response(groupId, declaration(groupId, declaredMessageId));
         ChatAttachmentResponse attachment = new ChatAttachmentResponse(attachmentId,
                 "application/octet-stream", null, null, byteSize, fileName);
         return new ChatMessageResponse(messageId, user.id(), user.nickname(), ChatMessageType.FILE,
@@ -384,14 +388,6 @@ public class ChatFileService {
         } catch (IllegalArgumentException | CharacterCodingException exception) {
             throw new GroupException(HttpStatus.BAD_REQUEST, ApiErrorCode.INVALID_REQUEST, "消息文字无效");
         }
-    }
-
-    private ChatMessageResponse toResponse(ChatMessageView message) {
-        ChatAttachmentResponse attachment = new ChatAttachmentResponse(message.attachmentId(),
-                message.attachmentContentType(), message.attachmentWidth(), message.attachmentHeight(),
-                message.attachmentByteSize(), message.attachmentFileName(), message.transferStatus());
-        return new ChatMessageResponse(message.id(), message.senderUserId(), message.senderNickname(), message.type(),
-                message.content(), message.createdAt(), attachment, message.senderAvatar(), message.senderDeletedAt());
     }
 
     private Path temporaryPath(UUID uploadId) {

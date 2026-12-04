@@ -66,6 +66,7 @@ test('跨消息复制完整记录和附件说明，单段文字仍按选区复�
   });
   await page.goto('/');
   await expect(page.locator('article[data-message-id]')).toHaveCount(records.length);
+  await expect(page.locator('.chat-reply-action')).toHaveCount(0);
   await expect(page.locator('[data-message-id="A02"] .chat-message-content strong')).toHaveText('A消息');
   await expect(page.locator('[inert] .message-list')).toHaveCount(0);
   async function copy() {
@@ -144,6 +145,74 @@ test('跨消息复制完整记录和附件说明，单段文字仍按选区复�
     window.getSelection()!.setBaseAndExtent(element.firstChild!, 2, focus, focus.textContent!.length);
   });
   expect(await copy()).toBe('息 6');
+});
+
+test('群聊回复保留原文和目标，失败重试后仍可跳到原消息', async ({ page }, testInfo) => {
+  await mockChatShell(page);
+  await page.setViewportSize({ width: 650, height: 760 });
+  const original = { ...chatMessage(1), senderUserId: 'friend', senderNickname: '队友', content: '今晚几点集合？' };
+  const historicalReply = { ...chatMessage(2), content: '晚点见。', replyTo: {
+    id: original.id, available: true, senderNickname: original.senderNickname, type: original.type, preview: original.content, fileName: null,
+  } };
+  const attempts: Array<{ id: string; replyTo: string; text: string }> = [];
+  let historyLoads = 0;
+  await page.route('**/api/groups**', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.pathname === '/api/groups') return route.fulfill({ json: [group] });
+    if (url.pathname.endsWith(groupId)) return route.fulfill({ json: group });
+    if (url.pathname.endsWith('/presences')) return route.fulfill({ json: [{ userId: user.id, status: 'ONLINE' }] });
+    if (url.pathname.endsWith('/presence-changes')) return new Promise<void>(() => {});
+    if (!url.pathname.endsWith('/messages')) return route.fulfill({ status: 404 });
+    if (request.method() === 'POST') {
+      const form = await new Response(new Uint8Array(request.postDataBuffer()!), {
+        headers: { 'Content-Type': (await request.allHeaders())['content-type']! },
+      }).formData();
+      attempts.push({ id: String(form.get('messageId')), replyTo: String(form.get('replyToMessageId')), text: String(form.get('content')) });
+      if (attempts.length === 1) return route.fulfill({ status: 500, json: { detail: '回复暂未发出' } });
+      const sent = attempts.at(-1)!;
+      return route.fulfill({ status: 201, json: { ...chatMessage(30), id: sent.id, content: sent.text, replyTo: historicalReply.replyTo } });
+    }
+    if (url.searchParams.has('beforeMessageId')) {
+      historyLoads++;
+      return route.fulfill({ json: { messages: [original], hasMore: false, replySupported: true } });
+    }
+    return route.fulfill({ json: { messages: url.searchParams.has('afterMessageId') ? [] : [historicalReply],
+      hasMore: true, replySupported: true } });
+  });
+  await page.goto('/');
+  const source = page.locator('[data-message-id="A01"]');
+  await page.getByRole('button', { name: '跳到队友的原消息' }).click();
+  await expect(source).toBeFocused();
+  expect(historyLoads).toBe(1);
+  const input = page.getByRole('textbox', { name: '消息内容' });
+  await input.fill('九点到。');
+  const arrow = source.getByRole('button', { name: '回复队友的消息' });
+  const body = source.locator('.chat-message-content');
+  const beforeHover = await body.boundingBox();
+  await expect(arrow).toHaveCSS('opacity', '0');
+  await source.hover();
+  await expect(arrow).toHaveCSS('opacity', '1');
+  expect(await body.boundingBox()).toEqual(beforeHover);
+  await arrow.click();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue('九点到。');
+  await expect(page.locator('.chat-reply-draft')).toContainText('今晚几点集合？');
+  await page.locator('.chat-panel').screenshot({ path: testInfo.outputPath('reply-composer.png'), animations: 'disabled' });
+  await input.press('Enter');
+  await expect(page.getByText('回复暂未发出', { exact: true })).toBeVisible();
+  const pending = page.locator('article').last();
+  await expect(pending.locator('.chat-reply-link')).toContainText('今晚几点集合？');
+  await expect(pending.locator('.chat-reply-action')).toHaveCount(0);
+  await pending.getByRole('button', { name: '重试' }).click();
+  await expect(page.getByText('回复暂未发出', { exact: true })).toHaveCount(0);
+  expect(attempts).toHaveLength(2);
+  expect(attempts[1]).toEqual(attempts[0]);
+  expect(attempts[0]).toMatchObject({ replyTo: original.id, text: '九点到。' });
+  await pending.screenshot({ path: testInfo.outputPath('reply-sent.png'), animations: 'disabled' });
+  await pending.getByRole('button', { name: '跳到队友的原消息' }).click();
+  await expect(source).toBeFocused();
+  expect(historyLoads).toBe(1);
 });
 
 test('长文本输入和清空平滑伸缩，发送后随输入框收起完整抵达最新消息', async ({ page }) => {
@@ -1090,7 +1159,7 @@ test('服主修改单文件上限后，选中文件立即按新限额提示', as
   expect(uploads).toBe(0);
 });
 
-test('加号多选可勾选原件并按顺序发送，图片作为文件并只在第一条附带文字', async ({ page }) => {
+test('多选文件按顺序发送，只有第一条携带正文和回复引用', async ({ page }) => {
   await mockChatShell(page);
   // 流式 fetch 在路由拦截器中没有 postData；仅旁读本用例两个小文件的流副本。
   await page.addInitScript(() => {
@@ -1109,6 +1178,10 @@ test('加号多选可勾选原件并按顺序发送，图片作为文件并只�
     };
   });
   const originalPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  const original = { ...chatMessage(1), content: '请把原图发来。' };
+  const quote = { id: original.id, available: true, senderNickname: original.senderNickname, type: original.type,
+    preview: original.content, fileName: null };
+  const replyByUpload = new Map<string, string | undefined>();
   const uploaded: { id: string; name: string; bytes: Buffer; content: string }[] = [];
   await page.route('**/api/groups**', async (route) => {
     const request = route.request();
@@ -1116,9 +1189,15 @@ test('加号多选可勾选原件并按顺序发送，图片作为文件并只�
     if (url.pathname === '/api/groups') return route.fulfill({ json: [group] });
     if (url.pathname === `/api/groups/${groupId}`) return route.fulfill({ json: group });
     if (url.pathname === `/api/groups/${groupId}/messages` && request.method() === 'GET') {
-      return route.fulfill({ json: { messages: [], hasMore: false } });
+      return route.fulfill({ json: { messages: url.searchParams.has('afterMessageId') ? [] : [original], hasMore: false,
+        replySupported: true } });
     }
-    if (url.pathname.includes('/files/transfers')) return mockFileDeclaration(route);
+    if (url.pathname.includes('/files/transfers')) {
+      if (request.method() === 'POST') {
+        replyByUpload.set(url.pathname.split('/').at(-1)!, request.postDataJSON().replyToMessageId);
+      }
+      return mockFileDeclaration(route);
+    }
     if (url.pathname === `/api/groups/${groupId}/files` && request.method() === 'POST') {
       const headers = await request.allHeaders();
       const name = Buffer.from(headers['x-file-name'], 'base64url').toString('utf8');
@@ -1126,7 +1205,8 @@ test('加号多选可勾选原件并按顺序发送，图片作为文件并只�
       const bytes = Buffer.from(await page.evaluate((id) =>
         (window as unknown as { __chatUploadBodies: Record<string, number[]> }).__chatUploadBodies[id]!, String(headers['x-upload-id'])));
       uploaded.push({ id: String(headers['x-upload-id']), name, bytes, content });
-      const message = fileMessage(headers['x-file-message'], String(headers['x-upload-id']), name, content);
+      const message = { ...fileMessage(headers['x-file-message'], String(headers['x-upload-id']), name, content),
+        replyTo: replyByUpload.get(headers['x-file-message']) ? quote : null };
       message.attachment!.byteSize = bytes.length;
       return route.fulfill({ status: 201, json: message });
     }
@@ -1137,6 +1217,8 @@ test('加号多选可勾选原件并按顺序发送，图片作为文件并只�
 
   await page.goto('/');
   await expect(page.locator('.app-content')).not.toHaveAttribute('inert');
+  await page.locator('[data-message-id="A01"]').hover();
+  await page.getByRole('button', { name: '回复群主的消息' }).click();
   await page.getByLabel('消息内容').fill('附在第一条');
   await expect(page.getByLabel('消息内容')).toHaveValue('附在第一条');
   await page.locator('input[type="file"]').setInputFiles([
@@ -1162,9 +1244,11 @@ test('加号多选可勾选原件并按顺序发送，图片作为文件并只�
   await expect.poll(() => uploaded.map((item) => item.name)).toEqual(['原图.png', '资料.dat']);
   expect(uploaded.map((item) => [...item.bytes])).toEqual([[...originalPng], [9, 8, 7]]);
   expect(uploaded.map((item) => item.content)).toEqual(['附在第一条', '']);
+  expect([...replyByUpload.values()]).toEqual([original.id, undefined]);
+  await expect(page.locator('.chat-reply-link')).toContainText('请把原图发来。');
   await expect(page.locator('.chat-file-media')).toHaveCount(2);
   await expect(page.getByRole('button', { name: '查看图片', exact: true })).toBeVisible();
-  await expect(page.locator('.chat-message').first().getByText('原图.png', { exact: true })).toHaveCount(0);
+  await expect(page.locator('.chat-message').nth(1).getByText('原图.png', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: '查看图片', exact: true }).click();
   await expect(page.locator('.chat-photo-viewer')).toBeVisible();
   await page.keyboard.press('Escape');

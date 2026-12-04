@@ -74,7 +74,8 @@ class ChatFileServiceTests {
         ChatUploadSettingsService settings = new ChatUploadSettingsService(mapper, properties,
                 mock(OwnerSettingsService.class), mock(AccessLinkMapper.class));
         service = new ChatFileService(mapper, quotaService, groupService, properties,
-                Clock.systemUTC(), transactions, coordinator, mock(ApplicationEventPublisher.class), settings, new ChatVideoEncoder(media));
+                Clock.systemUTC(), transactions, coordinator, mock(ApplicationEventPublisher.class), settings, new ChatVideoEncoder(media),
+                new ChatReplyService(mapper));
     }
 
     @Test
@@ -121,7 +122,7 @@ class ChatFileServiceTests {
         UUID id = UUID.randomUUID();
         when(mapper.lockGroupForMessageSend(GROUP_ID)).thenReturn(1L);
         assertThatThrownBy(() -> service.declare(GROUP_ID, USER, id, UUID.randomUUID(), name,
-                300L * 1024 * 1024, "")).isInstanceOfSatisfying(GroupException.class, failure -> {
+                300L * 1024 * 1024, "", null)).isInstanceOfSatisfying(GroupException.class, failure -> {
                     assertThat(failure.getStatus()).isEqualTo(HttpStatus.PAYLOAD_TOO_LARGE);
                     assertThat(failure.getMessage()).contains("100 MiB");
                 });

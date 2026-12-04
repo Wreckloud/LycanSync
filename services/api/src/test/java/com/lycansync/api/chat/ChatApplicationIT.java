@@ -462,6 +462,40 @@ class ChatApplicationIT {
     }
 
     @Test
+    void shouldProjectSameGroupRepliesAndProtectTheTargetOnRetry() throws Exception {
+        String authorization = "Bearer " + localAuth.register(new LocalRegistrationRequest("ReplyOwner", PASSWORD)).sessionToken();
+        String group = createGroup(authorization.substring(7));
+        String otherGroup = createGroup(authorization.substring(7));
+        String messages = "/api/groups/" + group + "/messages";
+        UUID original = UUID.randomUUID();
+        UUID foreign = UUID.randomUUID();
+        UUID reply = UUID.randomUUID();
+        mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, authorization)
+                .param("messageId", original.toString()).param("content", "原消息\n第二行")).andExpect(status().isCreated());
+        mvc.perform(multipart("/api/groups/{group}/messages", otherGroup).header(HttpHeaders.AUTHORIZATION, authorization)
+                .param("messageId", foreign.toString()).param("content", "别群原文")).andExpect(status().isCreated());
+        mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, authorization)
+                .param("content", "跨群引用").param("replyToMessageId", foreign.toString())).andExpect(status().isBadRequest());
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, authorization)
+                    .param("messageId", reply.toString()).param("replyToMessageId", original.toString()).param("content", "收到"))
+                    .andExpect(status().isCreated()).andExpect(jsonPath("$.replyTo.id").value(original.toString()))
+                    .andExpect(jsonPath("$.replyTo.preview").value("原消息 第二行"));
+        }
+        mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, authorization)
+                .param("messageId", reply.toString()).param("content", "收到")).andExpect(status().isBadRequest());
+        mvc.perform(get(messages).header(HttpHeaders.AUTHORIZATION, authorization))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.replySupported").value(true))
+                .andExpect(jsonPath("$.messages.length()").value(2))
+                .andExpect(jsonPath("$.messages[1].replyTo.senderNickname").value("ReplyOwner"));
+        jdbc.sql("DELETE FROM chat_message WHERE id = :id").param("id", original).update();
+        mvc.perform(get(messages).header(HttpHeaders.AUTHORIZATION, authorization))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.messages[0].replyTo.id").value(original.toString()))
+                .andExpect(jsonPath("$.messages[0].replyTo.available").value(false))
+                .andExpect(jsonPath("$.messages[0].replyTo.preview").doesNotExist());
+    }
+
+    @Test
     void shouldUploadDeclaredFileAndResolveDeliveryByMessageId() throws Exception {
         String token = localAuth.register(new LocalRegistrationRequest("Owner", PASSWORD)).sessionToken();
         String groupId = createGroup(token);
@@ -472,11 +506,19 @@ class ChatApplicationIT {
         javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(8, 4, java.awt.image.BufferedImage.TYPE_INT_RGB), "jpeg", cover);
         String authorization = "Bearer " + token;
         String name = encodeFileName("屏幕录制.mkv");
+        UUID original = UUID.randomUUID();
+        mvc.perform(multipart("/api/groups/{groupId}/messages", groupId).header(HttpHeaders.AUTHORIZATION, authorization)
+                .param("messageId", original.toString()).param("content", "录像在这里")).andExpect(status().isCreated());
         mvc.perform(post("/api/groups/{groupId}/files/transfers/{messageId}", groupId, messageId)
                         .header(HttpHeaders.AUTHORIZATION, authorization).contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsBytes(java.util.Map.of("attemptId", attemptId,
-                                "encodedName", name, "byteSize", bytes.length, "content", "", "thumbnail", cover.toByteArray()))))
-                .andExpect(status().is2xxSuccessful()).andExpect(jsonPath("$.attachment.transferStatus").value("PENDING"));
+                                "encodedName", name, "byteSize", bytes.length, "content", "", "thumbnail", cover.toByteArray(),
+                                "replyToMessageId", original))))
+                .andExpect(status().is2xxSuccessful()).andExpect(jsonPath("$.attachment.transferStatus").value("PENDING"))
+                .andExpect(jsonPath("$.replyTo.id").value(original.toString()));
+        mvc.perform(multipart("/api/groups/{groupId}/messages", groupId).header(HttpHeaders.AUTHORIZATION, authorization)
+                .param("replyToMessageId", messageId.toString()).param("content", "还没上传完"))
+                .andExpect(status().isBadRequest());
         mvc.perform(get("/api/groups/{groupId}/files/{id}/thumbnail", groupId, messageId)
                         .header(HttpHeaders.AUTHORIZATION, authorization).param("pending", "true"))
                 .andExpect(status().isOk()).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().bytes(cover.toByteArray()));
@@ -485,11 +527,13 @@ class ChatApplicationIT {
                         .header("X-File-Message", messageId).header("X-File-Name", name)
                         .header("X-File-Size", bytes.length).contentType(MediaType.APPLICATION_OCTET_STREAM).content(bytes))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(messageId.toString()))
+                .andExpect(jsonPath("$.replyTo.id").value(original.toString()))
                 .andReturn().getResponse().getContentAsString();
         String attachmentId = objectMapper.readTree(uploaded).path("attachment").path("id").asText();
         mvc.perform(get("/api/groups/{groupId}/files/transfers", groupId)
                         .header(HttpHeaders.AUTHORIZATION, authorization).param("ids", messageId + "," + UUID.randomUUID()))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[0].attachment.id").value(attachmentId));
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].attachment.id").value(attachmentId))
+                .andExpect(jsonPath("$[0].replyTo.id").value(original.toString()));
         mvc.perform(get("/api/groups/{groupId}/files/{id}", groupId, attachmentId)
                         .header(HttpHeaders.AUTHORIZATION, authorization))
                 .andExpect(status().isOk()).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().bytes(bytes));

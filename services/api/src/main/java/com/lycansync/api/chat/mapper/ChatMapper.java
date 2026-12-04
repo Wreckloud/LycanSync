@@ -1,6 +1,7 @@
 package com.lycansync.api.chat.mapper;
 
 import com.lycansync.api.chat.dto.ChatUploadLimits;
+import com.lycansync.api.chat.dto.ChatReplyResponse;
 import com.lycansync.api.chat.model.ChatAttachment;
 import com.lycansync.api.chat.model.ChatAttachmentContent;
 import com.lycansync.api.chat.model.ChatFileAttachment;
@@ -23,7 +24,6 @@ import java.util.UUID;
  */
 @Mapper
 public interface ChatMapper {
-    Instant findMessageCreatedAt(@Param("messageId") UUID messageId);
     boolean isCurrentAttempt(@Param("messageId") UUID messageId, @Param("attemptId") UUID attemptId);
     boolean hasFileCapacity(@Param("byteSize") long byteSize, @Param("maxStorageSize") long maxStorageSize);
     ChatUploadLimits findUploadLimits(@Param("defaultFileBytes") long defaultFileBytes, @Param("defaultStorageBytes") long defaultStorageBytes);
@@ -42,6 +42,7 @@ public interface ChatMapper {
     int insertAttachment(@Param("attachment") ChatAttachment attachment);
     boolean messageExists(@Param("groupId") UUID groupId, @Param("messageId") UUID messageId);
     boolean messageIdExists(@Param("messageId") UUID messageId);
+    List<ChatReplyResponse> findReplyTargets(@Param("groupId") UUID groupId, @Param("ids") List<UUID> ids);
     ChatMessageView findSubmittedMessage(@Param("groupId") UUID groupId, @Param("messageId") UUID messageId,
                                      @Param("senderUserId") UUID senderUserId);
     List<ChatMessageView> findMessages(@Param("groupId") UUID groupId, @Param("beforeMessageId") UUID beforeMessageId,

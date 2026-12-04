@@ -1,6 +1,7 @@
 package com.lycansync.api.chat.dto;
 
 import com.lycansync.api.chat.model.ChatMessageType;
+import com.lycansync.api.chat.model.ChatMessageView;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.util.UUID;
@@ -21,9 +22,18 @@ public record ChatMessageResponse(
         @Schema(description = "发送时间") Instant createdAt,
         @Schema(description = "图片或文件附件；纯文本时为空") ChatAttachmentResponse attachment,
         @Schema(description = "发送者保留的头像") String senderAvatar,
-        @Schema(description = "发送者注销时间；昵称统一为账号已注销、头像清空，历史消息保留") Instant senderDeletedAt) {
+        @Schema(description = "发送者注销时间；昵称统一为账号已注销、头像清空，历史消息保留") Instant senderDeletedAt,
+        @Schema(description = "回复的原消息摘要；普通消息为空") ChatReplyResponse replyTo) {
     public ChatMessageResponse(UUID id, UUID senderUserId, String senderNickname, ChatMessageType type,
                                String content, Instant createdAt, ChatAttachmentResponse attachment) {
-        this(id, senderUserId, senderNickname, type, content, createdAt, attachment, "", null);
+        this(id, senderUserId, senderNickname, type, content, createdAt, attachment, "", null, null);
+    }
+
+    public static ChatMessageResponse from(ChatMessageView message, ChatReplyResponse replyTo) {
+        ChatAttachmentResponse attachment = message.attachmentId() == null ? null : new ChatAttachmentResponse(
+                message.attachmentId(), message.attachmentContentType(), message.attachmentWidth(),
+                message.attachmentHeight(), message.attachmentByteSize(), message.attachmentFileName(), message.transferStatus());
+        return new ChatMessageResponse(message.id(), message.senderUserId(), message.senderNickname(), message.type(),
+                message.content(), message.createdAt(), attachment, message.senderAvatar(), message.senderDeletedAt(), replyTo);
     }
 }

@@ -59,7 +59,7 @@ public class ChatFileMediaService {
     }
 
     public ChatMessageResponse declare(UUID groupId, AuthenticatedUser user, UUID messageId, UUID attemptId,
-                                       String encodedName, long size, String content, byte[] cover) {
+                                       String encodedName, long size, String content, byte[] cover, UUID replyToMessageId) {
         if (cover != null) {
             try {
                 ChatImageValidator.validate(cover, "image/jpeg", 240L * 136);
@@ -67,7 +67,7 @@ public class ChatFileMediaService {
                 throw new GroupException(HttpStatus.BAD_REQUEST, ApiErrorCode.INVALID_REQUEST, exception.getMessage());
             }
         }
-        ChatMessageResponse message = files.declare(groupId, user, messageId, attemptId, encodedName, size, content);
+        ChatMessageResponse message = files.declare(groupId, user, messageId, attemptId, encodedName, size, content, replyToMessageId);
         if (cover != null && message.attachment().transferStatus() != null
                 && (imageFileName(message.attachment().fileName()) || videoFormat(message.attachment().fileName()) != null)) {
             remember("pending:" + messageId, cover);

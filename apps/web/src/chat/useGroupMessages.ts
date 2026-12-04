@@ -28,6 +28,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
   const refreshing = ref(false);
   const loadingOlder = ref(false);
   const hasMore = ref(false);
+  const replySupported = ref(false);
   let pollRequest: AbortController | null = null;
   let historyRequest: AbortController | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -140,6 +141,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
         latestId = undefined;
       }
       pollError.value = '';
+      replySupported.value = page.replySupported === true;
       if (!latestId) {
         hasMore.value = page.hasMore;
         initialLoaded.value = true;
@@ -183,6 +185,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
         historyRequest = null;
         loadingOlder.value = false;
         hasMore.value = false;
+        replySupported.value = false;
         historyError.value = '';
         scroll.resetReadingPosition();
         messages.value = [];
@@ -315,6 +318,6 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
     clearRefreshTimer();
   });
 
-  return { messages, pollError, historyError, initialLoaded, refreshing, loadingOlder, hasMore,
+  return { messages, pollError, historyError, initialLoaded, refreshing, loadingOlder, hasMore, replySupported,
     refresh, loadOlder, appendMessages, pollMessages, retryRefresh, refreshAfterSend, refreshOnActivation, handleVisibilityChange };
 }
