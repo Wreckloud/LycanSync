@@ -321,7 +321,7 @@ async function refreshRoomOccupancies(force = false) {
       roomOccupancies.value = Object.fromEntries(result.map((room) => [room.groupId, room.participantCount]));
     }
   } catch {
-    // RTC 摘要短暂不可用时保留最后一次人数，避免徽标闪烁。
+    // RTC 摘要短暂不可用时保留最后一次人数，避免语音提示闪烁。
   } finally {
     if (roomOccupancyRequest === request) roomOccupancyRequest = null;
   }
@@ -1234,7 +1234,7 @@ function participantListening(participant: Participant) {
             @click="$event.detail < 2 && previewGroup(group.id)" @dblclick="requestJoin(group.id)" @keydown.enter.prevent="requestJoin(group.id)">
             <img v-if="group.avatar" :src="group.avatar" class="group-rail-avatar" alt="" />
             <span v-else>{{ group.name.slice(0, 1) }}</span>
-            <span v-if="groupHasVoiceActivity(group.id)" class="group-call-badge" aria-hidden="true"><Volume2 :size="12" :stroke-width="2.6" /></span>
+            <span v-if="joinedGroupId === group.id" class="group-call-badge" aria-hidden="true"><Volume2 :size="12" :stroke-width="2.6" /></span>
           </button>
           </template>
           </HoverHint>

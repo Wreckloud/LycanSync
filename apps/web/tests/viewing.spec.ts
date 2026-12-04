@@ -235,6 +235,40 @@ async function sharing(page: Page, ids: string[]) {
   await page.evaluate((identities) => (window as unknown as { __viewingTest: { sharing(ids: string[]): void } }).__viewingTest.sharing(identities), ids);
 }
 
+test('群头像绿标只显示本人所在的语音群组', async ({ page }, testInfo) => {
+  const first = page.getByRole('button', { name: /^观看测试，/ });
+  const second = page.getByRole('button', { name: /^另一群组，/ });
+  await page.route('**/api/rtc/room-summary*', route => route.fulfill({ json: { participantCount: 1,
+    participants: [{ participantIdentity: 'other', displayName: '另一群的成员' }] } }));
+  const badge = first.locator('.group-call-badge');
+  await expect(badge).toHaveCSS('width', '20px');
+  await expect(badge).toHaveCSS('bottom', '-6px');
+  for (const width of [1440, 640, 420]) {
+    await page.setViewportSize({ width, height: 900 });
+    const badgeBox = (await badge.boundingBox())!;
+    const avatar = (await first.boundingBox())!;
+    const list = (await page.locator('.group-list').boundingBox())!;
+    expect(badgeBox.y).toBeGreaterThanOrEqual(list.y);
+    expect(badgeBox.y + badgeBox.height).toBeLessThanOrEqual(list.y + list.height);
+    expect(badgeBox.x + badgeBox.width).toBeLessThanOrEqual(list.x + list.width);
+    expect(badgeBox.y + badgeBox.height - avatar.y - avatar.height).toBe(4);
+    expect(badgeBox.x + badgeBox.width - avatar.x - avatar.width).toBe(4);
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await second.click();
+  await expect(second).toHaveAccessibleName(/当前有语音成员/);
+  await expect(second.locator('.group-call-badge')).toHaveCount(0);
+  await expect(badge).toBeVisible();
+  const list = (await page.locator('.group-list').boundingBox())!;
+  const lastAvatar = (await second.boundingBox())!;
+  await page.screenshot({ path: testInfo.outputPath('voice-badge.png'), clip: {
+    x: list.x, y: list.y, width: list.width, height: lastAvatar.y + lastAvatar.height + 8 - list.y,
+  } });
+  await first.click();
+  await page.getByRole('button', { name: '离开当前群组语音' }).click();
+  await expect(page.locator('.group-call-badge')).toHaveCount(0);
+});
+
 test('离房和切回群组先显示已知的语音成员，慢摘要在原处更新', async ({ page }) => {
   const preview = page.getByRole('region', { name: '当前语音成员预览' });
   const count = page.getByTestId('room-summary-count');

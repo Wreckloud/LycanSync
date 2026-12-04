@@ -355,6 +355,7 @@ test('离线成员稳定后置，语音状态不混入活动展示', async ({ pa
   const groupAvatar = page.getByRole('button', { name: /^周末开黑，/ });
   await groupAvatar.hover();
   await expect(page.getByRole('tooltip')).toHaveText('周末开黑 · 双击加入语音');
+  await expect(page.locator('.group-call-badge')).toHaveCount(0);
   await expect(page.locator('.group-member-name').first().getByRole('img', { name: '群主' })).toBeVisible();
   await expect(page.locator('.group-member-row').filter({ hasText: '语音朋友' }).locator('img')).toHaveAttribute('src', avatar);
   await expect(page.getByLabel('群组成员').getByText('语音中', { exact: true })).toHaveCount(0);
@@ -380,21 +381,6 @@ test('离线成员稳定后置，语音状态不混入活动展示', async ({ pa
     return { member: ratio('.group-member-avatar'), personal: ratio('.personal-avatar') };
   });
   expect(proportions.personal).toBeCloseTo(proportions.member, 3);
-  await expect(page.locator('.group-call-badge')).toBeVisible();
-  await expect(page.locator('.group-call-badge')).toHaveCSS('width', '20px');
-  await expect(page.locator('.group-button.is-selected .group-call-badge')).toHaveCSS('bottom', '-6px');
-  for (const width of [1440, 640, 420]) {
-    await page.setViewportSize({ width, height: 900 });
-    const badge = await page.locator('.group-call-badge').boundingBox();
-    const avatar = await page.locator('.group-button').filter({ has: page.locator('.group-call-badge') }).boundingBox();
-    const list = await page.locator('.group-list').boundingBox();
-    expect(badge!.y).toBeGreaterThanOrEqual(list!.y);
-    expect(badge!.y + badge!.height).toBeLessThanOrEqual(list!.y + list!.height);
-    expect(badge!.x + badge!.width).toBeLessThanOrEqual(list!.x + list!.width);
-    expect(badge!.y + badge!.height - avatar!.y - avatar!.height).toBe(4);
-    expect(badge!.x + badge!.width - avatar!.x - avatar!.width).toBe(4);
-  }
-  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.locator('.members-directory').screenshot({ path: test.info().outputPath('members-panel.png') });
   friendInVoice = false;
   await groupAvatar.hover();
