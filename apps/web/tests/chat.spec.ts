@@ -363,9 +363,10 @@ test('向下返回历史才显示回到最新；新消息定位未读且不丢�
 test('文本消息使用统一 multipart 接口发送，并按日期分组且仅允许消息正文复制', async ({ page }, testInfo) => {
   await page.clock.setFixedTime(new Date('2026-10-30T04:00:00Z'));
   let readFailure = true;
+  const quotedMarkdown = '# 新增了 Markdown 渲染语法\n## 1\n- 1\n\n晚上见 **队友**\n[查看攻略](https://example.com/raid)';
   const messages: Record<string, unknown>[] = [
     { id: '19b81ea9-04d8-45f7-9407-808c13a51fd0', senderUserId: user.id,
-      senderNickname: user.nickname, type: 'TEXT', content: '第一天', createdAt: '2026-09-13T04:00:00Z', attachment: null },
+      senderNickname: user.nickname, type: 'TEXT', content: '# 第一天', createdAt: '2026-09-13T04:00:00Z', attachment: null },
     { id: '9350a7c7-5391-44f8-8b26-27f548c88793', senderUserId: user.id,
       senderNickname: user.nickname, type: 'TEXT', content: '第二天', createdAt: '2026-09-14T04:00:00Z', attachment: null },
     { id: '6ec8f0bc-3be7-4529-968f-a498f035f984', senderUserId: user.id,
@@ -429,7 +430,6 @@ test('文本消息使用统一 multipart 接口发送，并按日期分组且仅
         return route.fulfill({ status: 500, json: { code: 'CHAT_SEND_FAILED', detail: '消息发送失败' } });
       }
       const form = await new Response(new Uint8Array(request.postDataBuffer()!), { headers: { 'Content-Type': headers['content-type'] } }).formData();
-      const quotedMarkdown = '晚上见 **队友**\n[查看攻略](https://example.com/raid)';
       const isMarkdown = form.get('content') !== '晚上见';
       if (isMarkdown) expect(String(form.get('content')).replaceAll('\r\n', '\n')).toBe(quotedMarkdown);
       const message = { id: isMarkdown ? form.get('messageId') : '6eff1bc9-1f63-4bb1-ad77-698c3bdc9c6c', senderUserId: user.id,
@@ -448,6 +448,7 @@ test('文本消息使用统一 multipart 接口发送，并按日期分组且仅
   await expect(page.locator('.chat-read-error')).toHaveCount(0);
   // 消息已返回不代表登录过渡已解除交互限制。
   await expect(page.locator('.app-content')).not.toHaveAttribute('inert');
+  await expect(page.locator('.chat-message-content').first().getByRole('heading', { name: '第一天', level: 1 })).toBeVisible();
   const composer = page.getByLabel('消息内容');
   await composer.fill('晚上见');
   await expect(composer).toHaveValue('晚上见');
@@ -463,13 +464,23 @@ test('文本消息使用统一 multipart 接口发送，并按日期分组且仅
   await expect(page.locator('html')).toHaveAttribute('data-external-url', 'https://example.com/docs');
   await expect(page.locator('.message-list')).toHaveCSS('user-select', 'text');
   await expect(page.locator('.chat-message-content').first()).toHaveCSS('user-select', 'text');
-  await page.getByRole('textbox', { name: '消息内容' }).fill('晚上见 **队友**\n[查看攻略](https://example.com/raid)');
-  await expect(composer).toHaveValue('晚上见 **队友**\n[查看攻略](https://example.com/raid)');
+  await composer.fill(quotedMarkdown);
+  await expect(composer).toHaveValue(quotedMarkdown);
   await composer.press('Enter');
-  await expect(page.locator('.chat-message-content').last().locator('strong')).toHaveText('队友');
+  const latest = page.locator('.chat-message-content').last();
+  const title = latest.getByRole('heading', { name: '新增了 Markdown 渲染语法', level: 1 });
+  const subtitle = latest.getByRole('heading', { name: '1', level: 2 });
+  await expect(title).toBeVisible();
+  await expect(subtitle).toBeVisible();
+  await expect(latest.getByRole('listitem')).toHaveText('1');
+  await expect(latest.locator('strong')).toHaveText('队友');
+  const [titleSize, subtitleSize, paragraphSize] = await latest.evaluate(element =>
+    Array.from(element.querySelectorAll('h1, h2, p'), node => parseFloat(getComputedStyle(node).fontSize)));
+  expect(titleSize).toBeGreaterThan(subtitleSize!);
+  expect(subtitleSize).toBeGreaterThan(paragraphSize!);
   await page.getByRole('link', { name: '查看攻略', exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-external-url', 'https://example.com/raid');
-  await page.locator('.message-list').screenshot({ path: testInfo.outputPath('markdown-chat.png') });
+  await latest.screenshot({ path: testInfo.outputPath('markdown-chat.png'), animations: 'disabled' });
 
   const composerBoundsBeforeError = await page.locator('.composer').boundingBox();
   await composer.fill('触发错误');

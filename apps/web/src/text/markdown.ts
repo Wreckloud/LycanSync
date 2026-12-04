@@ -21,7 +21,7 @@ function createMarkdown(breaks: boolean) {
   return markdown;
 }
 
-const chat = createMarkdown(true).disable(['table', 'heading', 'lheading', 'hr', 'code', 'reference']);
+const chat = createMarkdown(true).disable(['table', 'lheading', 'hr', 'code', 'reference']);
 // 正文已有 pre-wrap。显式换行只输出一次，避免 HTML 中的换行再加一行。
 chat.renderer.rules.softbreak = chat.renderer.rules.hardbreak = () => '<br>';
 const document = createMarkdown(false);

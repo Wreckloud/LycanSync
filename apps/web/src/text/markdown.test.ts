@@ -1,14 +1,21 @@
 import { expect, it } from 'vitest';
 import { renderMarkdown } from './markdown';
 
-it('聊天用紧凑的语法集，保留标题标记并识别中英文 URL', () => {
-  expect(renderMarkdown('# 集合\n**现在**出发').html).toContain('<p># 集合<br><strong>现在</strong>出发</p>');
+it('聊天保留普通空白并识别中英文 URL', () => {
   const { html: text } = renderMarkdown('手册 https://example.com/攻略。测试 http://localhost:4173/a');
   expect(text).toContain('href="https://example.com/%E6%94%BB%E7%95%A5"');
   expect(text).toContain('https://example.com/攻略</a>。');
   expect(text).toContain('href="http://localhost:4173/a"');
   expect(renderMarkdown('example.com 或 user@example.com').html).not.toContain('<a ');
   expect(renderMarkdown('第一行  有两个空格\n   下一行')).toEqual({ html: '第一行  有两个空格\n   下一行', plain: true });
+});
+
+it('聊天渲染井号标题，保留标签和普通分隔线', () => {
+  expect(renderMarkdown('# 集合\n## 时间\n### 地点\n**现在**出发')).toEqual({
+    html: '<h1>集合</h1>\n<h2>时间</h2>\n<h3>地点</h3>\n<p><strong>现在</strong>出发</p>\n',
+    plain: false,
+  });
+  expect(renderMarkdown('#集合\n---')).toEqual({ html: '#集合\n---', plain: true });
 });
 
 it('用现成解析器渲染列表和代码，网页文章可使用标题', () => {

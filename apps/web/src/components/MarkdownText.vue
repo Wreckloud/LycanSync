@@ -35,4 +35,10 @@ function openLink(event: MouseEvent) {
 .markdown-text :deep(code) { padding: 1px 4px; border-radius: 3px; background: var(--panel-raised); }
 .markdown-text :deep(pre) { padding: 8px 10px; border-radius: 5px; background: var(--panel-raised); white-space: pre-wrap; }
 .markdown-text :deep(pre code) { padding: 0; }
+.chat-message-content :deep(:is(h1, h2, h3, h4, h5, h6)) { margin: 0; font-size: 1em; font-weight: 700; line-height: 1.3; }
+.chat-message-content :deep(h1) { font-size: 1.2em; }
+.chat-message-content :deep(h2) { font-size: 1.12em; }
+.chat-message-content :deep(h3) { font-size: 1.06em; }
+.chat-message-content :deep(:is(h1, h2, h3, h4, h5, h6) + *),
+.chat-message-content :deep(* + :is(h1, h2, h3, h4, h5, h6)) { margin-block-start: .25em; }
 </style>
