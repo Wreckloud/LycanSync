@@ -217,7 +217,7 @@ test('未共享时显示群成员头像，停止共享后恢复头像', async ({
   await expect(quickVolumeSettings.getByRole('checkbox', { name: '智能声音处理', exact: true })).toBeChecked();
   await expect(page.getByRole('button', { name: '媒体诊断' })).toHaveCount(0);
   const peerCountBeforeSettings = await page.evaluate(() => window.__rtcTest.peers.length);
-  await quickVolumeSettings.getByRole('button', { name: '语音设置', exact: true }).click();
+  await quickVolumeSettings.getByRole('button', { name: '语音与音频', exact: true }).click();
   const settingsPage = page.locator('.settings-view');
   await expect(settingsPage).toBeVisible();
   await expect(settingsPage).not.toHaveAttribute('role', 'dialog');
@@ -263,7 +263,7 @@ test('未共享时显示群成员头像，停止共享后恢复头像', async ({
   await expect(localCard.locator('.participant-volume-popover').filter({ hasText: /^输出/ })).toHaveCount(0);
   await localCard.getByRole('button', { name: '恢复接收所有成员声音' }).click();
   await expect(localCard.getByRole('button', { name: /停止接收所有成员声音/ })).toBeEnabled();
-  await expect(page.locator('.callbar').getByRole('button', { name: '语音设置' })).toHaveCount(0);
+  await expect(page.locator('.callbar').getByRole('button', { name: '语音与音频' })).toHaveCount(0);
   await expect(page.getByLabel('个人状态与设置').getByRole('button', { name: '设置' })).toBeVisible();
   expect(await page.evaluate(() => window.__rtcTest.tracks.some((track) => track.kind === 'audio'))).toBe(true);
   await expect(localCard.locator('.large-avatar img')).toHaveAttribute('src', avatar);
@@ -519,7 +519,7 @@ test('双人同时语音和共享：实际收包、多画面观看、静音、�
     await expect(remoteCard.locator('.participant-volume-popover')).toHaveCount(0);
     await remoteMic.dispatchEvent('wheel', { deltaY: -100 });
     await page.getByRole('button', { name: '收听选项', exact: true }).click();
-    await page.getByRole('button', { name: '调整成员音量', exact: true }).click();
+    await page.getByRole('button', { name: '成员音量', exact: true }).click();
     const volume = page.getByRole('slider', { name: '福州小狼接收音量', exact: true });
     await expect(volume).toHaveValue('1');
     await volume.fill('2');

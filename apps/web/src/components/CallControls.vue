@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
-import { ChevronDown, ChevronLeft, ChevronRight, Disc3, HeadphoneOff, Headphones, MicOff, MonitorUp, MonitorX, Settings } from '@lucide/vue';
+import { ChevronDown, ChevronLeft, ChevronRight, CircleDot, Disc3, HeadphoneOff, Headphones, MicOff, MonitorUp, MonitorX, Settings, SlidersHorizontal, Volume2 } from '@lucide/vue';
 import VoiceLevelMic from './VoiceLevelMic.vue';
 import RangeValue from './RangeValue.vue';
 import { AUDIO_VOLUME_MAX, AUDIO_VOLUME_STEP } from '../rtc/audioPreferences';
@@ -9,6 +9,7 @@ import ScreenShareCustomQuality from './ScreenShareCustomQuality.vue';
 import ExpandSection from './ExpandSection.vue';
 import type { NativeScreenAudioMode } from '../rtc/nativeScreenAudioMode';
 import type { VoiceMode } from '../settings/useAudioShortcuts';
+import { settingsSectionTitle } from '../settings/settingsSections';
 import InlineFeedback from './InlineFeedback.vue';
 import VoiceModeSwitch from './VoiceModeSwitch.vue';
 
@@ -192,8 +193,8 @@ onScopeDispose(() => {
         <div class="call-control-range"><span>输入音量<RangeValue :value="inputGain" label="重置麦克风输入音量" @reset="emit('inputGain', $event)">{{ Math.round(inputGain * 100) }}%</RangeValue></span>
           <input type="range" min="0" :max="AUDIO_VOLUME_MAX" :step="AUDIO_VOLUME_STEP" :value="inputGain" aria-label="麦克风输入音量"
             @input="emit('inputGain', Number(($event.target as HTMLInputElement).value))" /></div>
-        <div class="call-input-level"><span>输入等级 <b>{{ inputLevelPercent }}%</b></span>
-          <div role="meter" aria-label="麦克风输入等级" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="inputLevelPercent">
+        <div class="call-input-level"><span>实时电平 <b>{{ inputLevelPercent }}%</b></span>
+          <div role="meter" aria-label="麦克风实时电平" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="inputLevelPercent">
             <i v-for="segment in levelSegments" :key="segment" :class="{ 'is-active': segment * 100 / levelSegments.length <= inputLevelPercent }" />
           </div>
         </div>
@@ -205,7 +206,7 @@ onScopeDispose(() => {
         <label class="call-share-audio"><span>智能声音处理</span><input type="checkbox" :checked="processingEnabled"
           :indeterminate="processingPartial" :aria-checked="processingPartial ? 'mixed' : !!processingEnabled" :disabled="microphoneBusy" @change="toggleProcessing" /></label>
         <InlineFeedback :message="microphoneError" />
-        <button type="button" class="call-settings-entry" @click="openAudioSettings"><Settings :size="15" />语音设置<ChevronRight :size="14" /></button>
+        <button type="button" class="call-settings-entry" @click="openAudioSettings"><Settings :size="15" />{{ settingsSectionTitle('audio') }}<ChevronRight :size="14" /></button>
       </section>
       </Transition>
     </div>
@@ -218,15 +219,15 @@ onScopeDispose(() => {
       <div v-if="menu === 'output'" class="call-menu-stack" :class="{ 'is-compact': submenuPlacement === 'compact' }">
         <section v-show="!submenu || submenuPlacement !== 'compact'" class="call-control-menu call-menu-primary" aria-label="收听选项">
           <header>收听</header>
-          <div class="call-control-range"><span>输出音量<RangeValue :value="outputVolume" label="重置总输出音量" @reset="emit('outputVolume', $event)">{{ Math.round(outputVolume * 100) }}%</RangeValue></span>
+          <div class="call-control-range"><span>总输出音量<RangeValue :value="outputVolume" label="重置总输出音量" @reset="emit('outputVolume', $event)">{{ Math.round(outputVolume * 100) }}%</RangeValue></span>
             <input type="range" min="0" :max="AUDIO_VOLUME_MAX" :step="AUDIO_VOLUME_STEP" :value="outputVolume" aria-label="LycanSync 总输出音量"
               @input="emit('outputVolume', Number(($event.target as HTMLInputElement).value))" /></div>
           <label class="call-share-audio"><span>平衡成员语音音量</span><input type="checkbox" :checked="voiceVolumeBalance"
             @change="emit('voiceVolumeBalance', ($event.target as HTMLInputElement).checked)" /></label>
           <button v-if="memberVolumes?.length" type="button" class="call-menu-action" :aria-expanded="submenu === 'call-member-volume'"
             aria-controls="call-member-volume" @click="toggleSubmenu('call-member-volume')">
-            调整成员音量<ChevronRight class="call-menu-chevron" :size="14" /></button>
-          <button type="button" class="call-settings-entry" @click="openAudioSettings"><Settings :size="15" />语音设置<ChevronRight :size="14" /></button>
+            <Volume2 :size="15" />成员音量<ChevronRight class="call-menu-chevron" :size="14" /></button>
+          <button type="button" class="call-settings-entry" @click="openAudioSettings"><Settings :size="15" />{{ settingsSectionTitle('audio') }}<ChevronRight :size="14" /></button>
         </section>
         <Transition :name="submenuPlacement === 'right' ? 'surface-side' : 'surface-panel'">
         <section v-if="submenu === 'call-member-volume'" id="call-member-volume" class="call-control-menu call-submenu" aria-label="成员音量">
@@ -266,13 +267,13 @@ onScopeDispose(() => {
           <button v-if="desktop && !sharing && gameName" type="button" class="call-menu-action quick-share-action" :disabled="shareBusy || shareLimitReached"
             :title="`快速共享 ${gameName}`" @click="closeMenu(true); emit('shareGame')"><MonitorUp :size="15" /><span>快速共享 {{ gameName }}</span></button>
           <button v-if="desktop" type="button" class="call-menu-action" :disabled="recordingBusy || shareBusy || shareAudioRestricted || (!sharing && shareLimitReached)"
-            @click="closeMenu(true); sharing ? emit('recording') : emit('shareAndRecord')">{{ recordingActive ? `停止录制 · ${recordingElapsed}` : sharing ? '开始录制' : '开始共享并录制' }}</button>
+            @click="closeMenu(true); sharing ? emit('recording') : emit('shareAndRecord')"><CircleDot :size="15" />{{ recordingActive ? `停止录制 · ${recordingElapsed}` : sharing ? '开始录制' : '开始共享并录制' }}</button>
           <button v-if="desktop" type="button" class="call-menu-action" :aria-expanded="submenu === 'call-share-settings'"
             aria-controls="call-share-settings" :disabled="shareBusy" @click="toggleSubmenu('call-share-settings')">
-            共享设置<span>{{ SCREEN_SHARE_QUALITIES.find(preset => preset.id === quality)?.label }}</span><ChevronRight class="call-menu-chevron" :size="14" /></button>
+            <SlidersHorizontal :size="15" />共享设置<span>{{ SCREEN_SHARE_QUALITIES.find(preset => preset.id === quality)?.label }}</span><ChevronRight class="call-menu-chevron" :size="14" /></button>
           <button v-if="$slots.accompaniment" type="button" class="call-menu-action" :aria-expanded="submenu === 'call-accompaniment'"
             aria-controls="call-accompaniment" @click="toggleSubmenu('call-accompaniment')"><Disc3 :size="15" />播放伴奏<ChevronRight class="call-menu-chevron" :size="14" /></button>
-          <button v-if="desktop" type="button" class="call-settings-entry" @click="emit('recordingSettings', opener!); closeMenu()"><Settings :size="15" />共享与录制<ChevronRight class="call-menu-chevron" :size="14" /></button>
+          <button v-if="desktop" type="button" class="call-settings-entry" @click="emit('recordingSettings', opener!); closeMenu()"><Settings :size="15" />{{ settingsSectionTitle('recording') }}<ChevronRight class="call-menu-chevron" :size="14" /></button>
         </section>
         <Transition :name="submenuPlacement === 'right' ? 'surface-side' : 'surface-panel'">
           <section v-if="submenu === 'call-share-settings' && desktop" id="call-share-settings" class="call-control-menu call-submenu" tabindex="-1" aria-label="共享设置">
@@ -328,7 +329,7 @@ onScopeDispose(() => {
 .call-member-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .call-control-range > span, .call-input-level > span { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .call-control-range input { width: 100%; margin: 0; accent-color: var(--accent); }
-.call-control-menu b { color: var(--accent); font-weight: 500; font-variant-numeric: tabular-nums; }
+.call-input-level b { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
 .call-input-level > div { display: grid; grid-template-columns: repeat(16, 1fr); gap: 3px; height: 10px; }
 .call-input-level i { border-radius: 2px; background: var(--panel-soft); }
 .call-input-level i.is-active { background: var(--accent); }
@@ -336,6 +337,7 @@ onScopeDispose(() => {
 .call-shortcut-hint svg { flex-shrink: 0; }
 .call-menu-action > span { margin-left: auto; color: var(--muted); font-size: 12px; }
 .call-menu-action > span + svg { margin-left: 0; }
+.call-menu-action > svg { flex-shrink: 0; }
 .call-menu-action.is-danger { color: var(--danger); }
 .call-settings-entry { border-top: 1px solid var(--border); border-radius: 0; padding-top: 12px; }
 .call-menu-stack { position: absolute; z-index: 30; right: 0; bottom: calc(100% + 8px); }
@@ -348,10 +350,9 @@ onScopeDispose(() => {
 .call-quality-options label { padding: 4px 0; }
 .call-quality-options label > span { display: grid; gap: 1px; }
 .call-quality-options small { color: var(--muted); font-size: 11px; }
-.call-share-audio { padding: 0 8px; }
+.call-share-audio { padding-inline-end: 8px; }
 .call-share-audio:has(input:disabled) { color: var(--muted); cursor: default; }
 .quick-share-action { min-width: 0; }
-.quick-share-action > svg { flex: none; }
 .quick-share-action > span { margin-left: 0; overflow: hidden; color: inherit; font-size: inherit; text-overflow: ellipsis; white-space: nowrap; }
 .call-quality-options input, .call-share-audio input { flex-shrink: 0; margin: 0; accent-color: var(--accent); }
 .call-audio-warning { color: var(--muted); font-size: 12px; }

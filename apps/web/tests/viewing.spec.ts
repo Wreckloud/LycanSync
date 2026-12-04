@@ -747,13 +747,13 @@ test('成员卡片短按静音、拖动调节后与底部收听面板同步', as
   await microphone.click();
   await expect(local.getByRole('button', { name: '开启自己的麦克风', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '收听选项', exact: true }).click();
-  await page.getByRole('button', { name: '调整成员音量', exact: true }).click();
+  await page.getByRole('button', { name: '成员音量', exact: true }).click();
   const volume = page.getByRole('slider', { name: '成员A接收音量', exact: true });
   await volume.fill('2');
   await expect(volume).toHaveValue('2');
   await page.keyboard.press('Escape');
   await expect(volume).toBeHidden();
-  await expect(page.getByRole('button', { name: '调整成员音量', exact: true })).toBeFocused();
+  await expect(page.getByRole('button', { name: '成员音量', exact: true })).toBeFocused();
   await page.getByRole('button', { name: '收听选项', exact: true }).click();
   const remote = page.getByTestId('participant-card').filter({ hasText: '成员A' });
   await remote.getByRole('button', { name: /点击取消收听/ }).click();
@@ -783,7 +783,7 @@ test('成员卡片短按静音、拖动调节后与底部收听面板同步', as
   await expect(control).toHaveCSS('opacity', '0');
   expect(await strip.evaluate(element => element.scrollLeft)).toBe(beforeWheel);
   await page.getByRole('button', { name: '收听选项', exact: true }).click();
-  await page.getByRole('button', { name: '调整成员音量', exact: true }).click();
+  await page.getByRole('button', { name: '成员音量', exact: true }).click();
   await expect(volume).toHaveValue('1');
   const submenu = page.getByRole('region', { name: '成员音量', exact: true });
   const parent = page.getByRole('region', { name: '收听选项', exact: true });
@@ -800,7 +800,7 @@ test('成员卡片短按静音、拖动调节后与底部收听面板同步', as
   await submenu.getByRole('slider').last().scrollIntoViewIfNeeded();
   await expect(submenu.getByRole('slider').last()).toBeInViewport();
   await back.click();
-  await expect(parent.getByRole('button', { name: '调整成员音量' })).toBeFocused();
+  await expect(parent.getByRole('button', { name: '成员音量', exact: true })).toBeFocused();
 });
 
 test('后台暂时不可测量时保留观看尺寸，切回后原位显示且不重建视频', async ({ page }) => {
