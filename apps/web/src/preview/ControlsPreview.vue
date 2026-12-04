@@ -3,6 +3,7 @@ import AppProgress from '../components/AppProgress.vue';
 import voiceRoomPreview from './voice-room.html?raw';
 import MemberVolumePreview from './MemberVolumePreview.vue';
 import AccompanimentPreview from './AccompanimentPreview.vue';
+import ChatReplyPreview from './ChatReplyPreview.vue';
 import { computed, nextTick, onScopeDispose, ref } from 'vue';
 import { ArrowRight, Check, ChevronDown, Headphones, Mic, Monitor, Settings, UserRound, X } from '@lucide/vue';
 import IconButton from '../components/IconButton.vue';
@@ -33,9 +34,10 @@ import type { VoiceMode } from '../settings/useAudioShortcuts';
 import type { PresenceMode } from '../presence/usePresencePreference';
 import type { GroupSummary } from '../group/groupApi';
 
-type PreviewTab = 'compare' | 'gallery' | 'coverage' | 'volume' | 'accompaniment';
-const tab = ref<PreviewTab>(location.hash === '#accompaniment' ? 'accompaniment' : location.hash === '#member-volume' ? 'volume' : 'compare');
-const tabs = [{ id: 'accompaniment', label: '伴奏分享' }, { id: 'volume', label: '成员音量 · 手感对照' }, { id: 'compare', label: '哪里要改 · 前后对照' }, { id: 'gallery', label: '全控件 · 点击体验' }, { id: 'coverage', label: '全部组件 · 覆盖范围' }] as const;
+type PreviewTab = 'compare' | 'gallery' | 'coverage' | 'volume' | 'accompaniment' | 'chat-reply';
+const tab = ref<PreviewTab>(location.hash === '#chat-reply' ? 'chat-reply'
+  : location.hash === '#accompaniment' ? 'accompaniment' : location.hash === '#member-volume' ? 'volume' : 'compare');
+const tabs = [{ id: 'accompaniment', label: '伴奏分享' }, { id: 'volume', label: '成员音量 · 手感对照' }, { id: 'compare', label: '哪里要改 · 前后对照' }, { id: 'gallery', label: '全控件 · 点击体验' }, { id: 'coverage', label: '全部组件 · 覆盖范围' }, { id: 'chat-reply', label: '群聊回复' }] as const;
 const text = ref('和朋友一起玩游戏');
 const signature = ref('这是一段较长的签名，用来检查换行、字数与输入区域。');
 const password = ref('preview-only');
@@ -125,7 +127,7 @@ async function showComponent(name: string) {
   <main class="preview-page" :class="{ 'volume-preview-page': tab === 'volume' }">
     <header class="preview-header">
       <div class="preview-wordmark"><span class="preview-mark"><Check :size="19" /></span> LycanSync <span>界面收尾检查</span></div>
-      <div v-if="tab !== 'volume' && tab !== 'accompaniment'" class="preview-intro"><div><p class="preview-eyebrow">保留现在的风格，把差异看清楚</p><h1>控件预览与调整对照</h1>
+      <div v-if="tab !== 'volume' && tab !== 'accompaniment' && tab !== 'chat-reply'" class="preview-intro"><div><p class="preview-eyebrow">保留现在的风格，把差异看清楚</p><h1>控件预览与调整对照</h1>
         <p>先看哪里真的有问题，再决定要不要改。封装只是整理代码时，外观可以保持完全一致。</p></div><span class="preview-local">本地预览 · 不连接账号或设备</span></div>
       <nav class="preview-tabs" aria-label="检查页面">
         <button v-for="item in tabs" :key="item.id" type="button" :aria-current="tab === item.id ? 'page' : undefined" @click="tab = item.id">{{ item.label }}</button>
@@ -134,6 +136,7 @@ async function showComponent(name: string) {
 
     <MemberVolumePreview v-if="tab === 'volume'" />
     <AccompanimentPreview v-if="tab === 'accompaniment'" />
+    <ChatReplyPreview v-if="tab === 'chat-reply'" />
     <section v-if="tab === 'compare'" class="preview-content" aria-label="调整前后对照">
       <div class="preview-section-heading"><h2>不是每一处都需要改外观</h2><p>圆角、键盘焦点和等待提示已应用；头像及弹窗已整理。调整前快照只留在此检查页，开关标题保持原操作。</p></div>
       <article class="preview-comparison" id="compare-buttons">
