@@ -147,6 +147,7 @@ std::mutex g_render_mutex;
 std::mutex g_log_mutex;
 uint32_t g_adapter_index = 0;
 std::atomic<bool> g_dxgi_failure_reported{false};
+std::atomic<bool> g_dxgi_capture_unsupported{false};
 std::atomic<int> g_dxgi_api{0};
 std::atomic<unsigned> g_game_hook_attempts{0};
 std::atomic<bool> g_game_hook_signalled{false};
@@ -203,11 +204,13 @@ void obs_log_handler(int level, const char *format, va_list args, void *) {
   std::array<char, 2000> message{};
   std::vsnprintf(message.data(), message.size(), format, args);
   if (duplicator_failure) {
-    if (g_dxgi_failure_reported.exchange(true)) return;
     unsigned long code = 0;
     const auto *details = std::strrchr(message.data(), '(');
+    const bool has_code = details && std::sscanf(details, "(%8lx)", &code) == 1;
+    if (has_code && code == static_cast<unsigned long>(DXGI_ERROR_UNSUPPORTED)) g_dxgi_capture_unsupported = true;
+    if (g_dxgi_failure_reported.exchange(true)) return;
     const std::lock_guard<std::mutex> lock(g_log_mutex);
-    if (details && std::sscanf(details, "(%8lx)", &code) == 1) {
+    if (has_code) {
       std::cerr << "dxgiDuplicatorCreateFailed: 0x" << std::hex << code << std::dec << '\n';
     } else std::cerr << "dxgiDuplicatorCreateFailed\n";
     return;
@@ -219,7 +222,9 @@ void obs_log_handler(int level, const char *format, va_list args, void *) {
 void write_event(std::string_view event) {
   const std::lock_guard<std::mutex> lock(g_output_mutex);
   std::cout << "{\"event\":\"" << event << "\"";
-  if (event == "captureTargetClosed") std::cout << ",\"sessionId\":\"" << g_host.session_id << "\"";
+  if (event == "captureTargetClosed" || event == "dxgiCaptureUnsupported") {
+    std::cout << ",\"sessionId\":\"" << g_host.session_id << "\"";
+  }
   std::cout << "}\n";
   std::cout.flush();
 }
@@ -957,9 +962,21 @@ int capture(const std::array<std::string, 12> &arguments, const std::filesystem:
   struct PendingConfiguration { std::string id; uint32_t fps; uint32_t width; uint32_t height; uint32_t render_fps; };
   std::optional<PendingConfiguration> pending_configuration;
   bool keep_host = false;
+  bool awaiting_monitor_source = !window_source;
+  bool monitor_unsupported = false;
   while (true) {
     recording.poll();
-    if (!commands.next(command, recording.active())) { if (commands.closed()) break; continue; }
+    if (awaiting_monitor_source) {
+      const std::lock_guard<std::mutex> lock(g_render_mutex);
+      awaiting_monitor_source = !g_host.source_ready_reported;
+      if (awaiting_monitor_source && g_dxgi_capture_unsupported) {
+        // OBS 内部的标准 DXGI 回退也未能创建来源，首帧等待无法解决此错误。
+        g_host.configuration_paused = true;
+        monitor_unsupported = true;
+        break;
+      }
+    }
+    if (!commands.next(command, recording.active() || awaiting_monitor_source)) { if (commands.closed()) break; continue; }
     if (command == "shutdown") break;
     if (command == "stop:" + g_host.session_id) { keep_host = true; break; }
     if (command == "prepare") { write_event("enginePrepared"); continue; }
@@ -1073,6 +1090,7 @@ int capture(const std::array<std::string, 12> &arguments, const std::filesystem:
   window_target = WindowVideoTarget{};
   // 父进程收到错误会立即终止宿主，必须先完成共享资源清理。
   if (!recording_stopped) { write_event("recordingStopUnconfirmed"); return 1; }
+  if (monitor_unsupported) { write_event("dxgiCaptureUnsupported"); return 3; }
   // 热态仅保留小画布与低频图形循环，不保留采集、共享纹理或声音设备。
   video.base_width = video.output_width = 320;
   video.base_height = video.output_height = 180;
@@ -1199,6 +1217,7 @@ int wmain(int argc, wchar_t **argv) {
     }
     if (!valid) { write_event("invalidCaptureArguments"); result = 1; break; }
     g_dxgi_failure_reported = false;
+    g_dxgi_capture_unsupported = false;
     g_dxgi_api = 0;
     g_game_hook_attempts = 0;
     g_game_hook_signalled = false;

@@ -127,7 +127,7 @@ async function readDiagnosticEvents(path, startedAt, endedAt) {
           'sharedTextureSlotReleaseFailed', 'captureTargetClosed', 'remoteControlInputFailed',
           'nativeVideoBridgeUnavailable', 'videoSourceExpired', 'videoCaptureAlreadyRunning',
           'obsCaptureGameDetectionFailed', 'obsCaptureVersionUnsupported', 'dxgiMonitorUnavailable',
-          'dxgiAdapterMismatch', 'obsGameTargetMismatch', 'obsGameBindingUnavailable',
+          'dxgiAdapterMismatch', 'dxgiCaptureUnsupported', 'obsGameTargetMismatch', 'obsGameBindingUnavailable',
           'captureSettingsUnsupported', 'captureMethodNotIsolated', 'captureBorderUnsupported', 'captureBorderAccessDenied', 'obsCaptureHostFailed',
           'obsCaptureHostDisposed', 'obsCaptureSlotReleaseUnavailable', 'obsCaptureAlreadyRunning', 'obsCaptureStopping',
           'obsCaptureProtocolLineTooLong', 'obsCaptureProtocolLineInvalid', 'obsCaptureProtocolJsonInvalid',

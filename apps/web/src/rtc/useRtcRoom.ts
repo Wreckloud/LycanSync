@@ -106,6 +106,7 @@ function captureErrorMessage(error: unknown, source: MediaSource): string {
       if (code === 'nativeVideoFirstFrameTimeout') return '未能取得共享画面，已停止共享。请重新选择窗口或屏幕。';
       if (code === 'dxgiMonitorUnavailable') return '所选显示器暂不支持无边框共享，请确认显示器连接后重试。';
       if (code === 'dxgiAdapterMismatch') return '无法共享所选屏幕，本次共享已停止。请重新选择屏幕后重试。';
+      if (code === 'dxgiCaptureUnsupported') return '当前显示环境无法共享整个屏幕，请选择要共享的窗口。';
       if (code === 'captureBorderUnsupported') return '当前窗口共享设置不可用，请重新选择窗口后重试。';
       if (code === 'captureSettingsUnsupported') return '当前系统不支持所选采集方式或光标设置，请在高级选项中调整后重试。';
       if (code === 'captureBorderAccessDenied') return '未获得窗口共享权限，请检查 Windows 权限后重试。';

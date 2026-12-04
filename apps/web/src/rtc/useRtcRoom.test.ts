@@ -3503,6 +3503,26 @@ describe('room media lifecycle', () => {
     }
   });
 
+  it('整屏采集启动失败时提示改用窗口，语音保持连接且不发布画面', async () => {
+    configureNativeScreenDesktop();
+    rtcMocks.selectedSources.mockResolvedValue({ sourceId: 'monitor:1:0', shareAudio: false });
+    rtcMocks.nativeStarts.mockRejectedValueOnce(new Error('dxgiCaptureUnsupported'));
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom({ inputGain: 1,
+      processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: false },
+      events: { selectNativeScreenSource: rtcMocks.selectedSources } }))!;
+    try {
+      await rtc.join('group-2');
+      rtcMocks.published.mockClear();
+      await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
+      expect(rtcMocks.nativeStarts).toHaveBeenCalledExactlyOnceWith('monitor:1:0', 60,
+        { hideBorder: false, hideCursor: false }, { width: 1920, height: 1080 });
+      expect(rtc.notice.value).toBe('当前显示环境无法共享整个屏幕，请选择要共享的窗口。');
+      expect(rtc.microphoneEnabled.value).toBe(true);
+      expect(rtcMocks.published).not.toHaveBeenCalled();
+    } finally { scope.stop(); }
+  });
+
   it.each([
     ['obsCaptureGameDetectionFailed', '无法确认所选程序的共享方式'],
     ['obsGameBindingUnavailable', '游戏采集组件版本不匹配'],

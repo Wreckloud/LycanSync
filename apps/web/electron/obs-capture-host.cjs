@@ -433,6 +433,16 @@ class ObsCaptureHostManager {
       }
       return;
     }
+    if (event.event === 'dxgiCaptureUnsupported') {
+      if (event.sessionId === state.lastStoppedSessionId && event.sessionId !== state.videoSessionId) return;
+      if (event.sessionId !== state.videoSessionId || state.captureKind !== 'monitor') {
+        failState(state, new Error('obsCaptureProtocolEventInvalid'));
+      } else if (!state.stopRequested) {
+        // 原生宿主已清理来源，随后自行退出。保留原始失败原因并等待正常退出。
+        failState(state, new Error(event.event), false);
+      }
+      return;
+    }
     if (event.event === 'captureTargetClosed' && state.helperVersion && !state.startReject) {
       if (event.sessionId === state.lastStoppedSessionId && event.sessionId !== state.videoSessionId) return;
       if (event.sessionId !== state.videoSessionId) { failState(state, new Error('obsCaptureProtocolEventInvalid')); return; }

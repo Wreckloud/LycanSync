@@ -346,7 +346,7 @@ const obsCaptureHost = new ObsCaptureHostManager({
       'obsGameBindingUnavailable', 'obsGameTargetMismatch', 'obsWindowBindingUnavailable', 'obsWindowTargetMismatch',
       'obsWindowCaptureStartFailed', 'obsWindowRuntimeUnavailable', 'obsWindowSourceUnavailable',
       'sharedTextureGpuWaitFailed', 'sharedTextureGpuStalled', 'sharedTextureReleaseFailed', 'sharedTextureAcquireFailed',
-      'dxgiMonitorUnavailable', 'dxgiAdapterMismatch'].includes(error.message)
+      'dxgiMonitorUnavailable', 'dxgiAdapterMismatch', 'dxgiCaptureUnsupported'].includes(error.message)
       ? error.message : 'obsCaptureHostFailed';
     return nativeVideo.notifyFailure(video, code);
   },

@@ -181,6 +181,29 @@ test('设置拒绝返回固定原因，保留宿主供下次共享，不通知�
   }
 });
 
+test('整屏宿主明确报告 DXGI 不支持时，立即上报并等宿主自行结束', async context => {
+  const f = fixture(context, { closeOnShutdown: false });
+  await f.ready();
+  f.emit({ event: 'dxgiCaptureUnsupported' });
+  f.emit({ event: 'dxgiCaptureUnsupported' });
+  assert.deepEqual(f.failures, ['dxgiCaptureUnsupported']);
+  assert.equal(f.killCount(), 0);
+  const stopped = f.manager.stop(sessionId);
+  f.child.emit('close', 0);
+  assert.deepEqual(await stopped, { changed: true });
+  assert.deepEqual(f.failures, ['dxgiCaptureUnsupported']);
+});
+
+test('用户已停止整屏时，迟到的 DXGI 错误不会产生通知', async context => {
+  const f = fixture(context, { closeOnShutdown: false });
+  await f.ready();
+  const stopped = f.manager.stop(sessionId);
+  f.emit({ event: 'dxgiCaptureUnsupported' });
+  f.child.emit('close', 0);
+  await stopped;
+  assert.deepEqual(f.failures, []);
+});
+
 test('设置拒绝与主动停止重叠，空闲确认完成清理，不等待超时杀宿主', async context => {
   const f = fixture(context, { closeOnShutdown: false });
   const rejected = assert.rejects(f.start(), /obsCaptureStopping/);
