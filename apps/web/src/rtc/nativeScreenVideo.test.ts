@@ -89,6 +89,10 @@ describe('NativeScreenVideoSession', () => {
     const f = gameFollowFixture();
     await f.start();
     const track = f.session.track;
+    f.next(null);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(f.changing).not.toHaveBeenCalled();
+    expect(f.onError).not.toHaveBeenCalled();
     f.next('window:2:0');
     await vi.advanceTimersByTimeAsync(750);
     expect(f.changing).toHaveBeenCalledOnce();

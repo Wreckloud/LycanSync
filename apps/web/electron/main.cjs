@@ -1418,7 +1418,7 @@ ipcMain.handle('media:game-follow:source', (event, id) => {
   return leagueCaptureFollow.findSource(id).catch(error => {
     if (error.message === 'nativeGameFollowCancelled' || closing) throw error;
     void writeMediaDiagnostic({ stage: 'gameFollowLookupFailed', code:
-      ['nativeGameFollowUnavailable', 'nativeGameFollowTargetAmbiguous'].includes(error.message)
+      error.message === 'nativeGameFollowUnavailable'
         ? error.message : 'nativeGameFollowFailed' });
     throw error;
   });

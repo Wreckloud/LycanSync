@@ -82,7 +82,8 @@ function createLeagueCaptureFollow({ listSources, inspectSource, discoveryState,
         const preferred = matches.length ? matches : candidates;
         const existing = preferred.find(candidate => sameWindow(follow.target, candidate.target));
         if (existing) return { sourceId: follow.sourceId };
-        if (preferred.length > 1) throw new Error('nativeGameFollowTargetAmbiguous');
+        // 启动和退出对局时可能短暂出现多个候选，交给现有轮询等待唯一目标。
+        if (preferred.length > 1) return { sourceId: null };
         return { sourceId: preferred[0]?.sourceId ?? null };
       })().catch(error => {
         if (follow.cancelled) throw new Error('nativeGameFollowCancelled');

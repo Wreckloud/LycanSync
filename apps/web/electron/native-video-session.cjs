@@ -305,7 +305,7 @@ function createNativeVideoSession({ host: obsCaptureHost, mediaHelper, getSource
         void writeMediaDiagnostic({ stage: 'gameFollowSwitchCancelled' });
         throw error;
       }
-      const code = ['nativeGameFollowUnavailable', 'nativeGameFollowTargetInvalid', 'nativeGameFollowTargetAmbiguous',
+      const code = ['nativeGameFollowUnavailable', 'nativeGameFollowTargetInvalid',
         'nativeGameFollowBusy', 'captureTargetClosed'].includes(error.message) ? error.message : 'nativeGameFollowFailed';
       void writeMediaDiagnostic({ stage: 'gameFollowSwitchFailed', code,
         durationMs: Math.round(performance.now() - startedAt) });

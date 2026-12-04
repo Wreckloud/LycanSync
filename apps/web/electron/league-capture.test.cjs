@@ -75,11 +75,18 @@ test('对局切后台或最小化后保留原实例，只有关闭后才返回�
   assert.deepEqual(await f.follow.findSource(f.id), { sourceId: 'window:1:0' });
 });
 
-test('取消、helper 重启和多实例歧义不会继续选择或接管其他来源', async () => {
+test('多个对局窗口并存时等待，候选唯一后只选择同一安装的对局', async () => {
   const f = fixture();
   f.windows.set('window:2:0', target('2', 'D:\\Games\\League\\Game\\League of Legends.exe'));
   f.windows.set('window:2:1', target('3', 'D:\\Games\\League\\Game\\League of Legends.exe'));
-  await assert.rejects(f.follow.findSource(f.id), /TargetAmbiguous/);
+  assert.deepEqual(await f.follow.findSource(f.id), { sourceId: null });
+  assert.deepEqual(await f.follow.findSource(f.id), { sourceId: null });
+  f.windows.delete('window:2:1');
+  assert.deepEqual(await f.follow.findSource(f.id), { sourceId: 'window:2:0' });
+});
+
+test('取消或 helper 重启后，旧授权不再可用', async () => {
+  const f = fixture();
   f.follow.end(f.id);
   await assert.rejects(f.follow.findSource(f.id), /Unavailable/);
   const id = f.follow.begin('window:1:0', f.lobby);
