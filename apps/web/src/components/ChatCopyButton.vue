@@ -31,6 +31,6 @@ onScopeDispose(() => {
 <template>
   <button type="button" class="chat-message-action chat-copy-action"
     :aria-label="copied ? '已复制正文' : '复制正文'" :title="copied ? '已复制正文' : '复制正文'" @click="copy">
-    <Check v-if="copied" :size="16" /><Copy v-else :size="16" />
+    <Check v-if="copied" :size="13" /><Copy v-else :size="13" />
   </button>
 </template>
