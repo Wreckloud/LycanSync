@@ -196,7 +196,11 @@ test('未共享时显示群成员头像，停止共享后恢复头像', async ({
   await expect(page.locator('.callbar').getByRole('button', { name: '关闭麦克风', exact: true }).locator('.voice-level-mic')).toHaveCount(1);
   await expect(localCard.locator('.voice-level-mic')).toHaveCount(1);
   await expect(localCard.locator('.voice-level-fill')).toHaveAttribute('width', '6');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await expect(localCard.locator('.voice-level-fill')).toHaveCSS('transition-duration', '0.07s');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(localCard.locator('.voice-level-fill')).toHaveCSS('transition-duration', '0s');
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   expect(await page.evaluate(() => window.__rtcTest.microphoneConstraints?.audio)).toMatchObject({
     echoCancellation: true, noiseSuppression: true, autoGainControl: true,
   });
