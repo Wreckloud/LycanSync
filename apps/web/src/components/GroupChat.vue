@@ -413,7 +413,8 @@ function startChatSelection(event: PointerEvent) {
   if (event.pointerType !== 'mouse' || event.button !== 0 || !(event.target instanceof Element)) return;
   const content = event.target.closest('.chat-message-content');
   const row = content?.closest('.chat-message');
-  if (!content || !row) return;
+  const list = scroll.list.value;
+  if (!content || !row || !list) return;
   const drag = new AbortController();
   chatSelectionDrag = drag;
   const listener = { signal: drag.signal };
@@ -436,16 +437,23 @@ function startChatSelection(event: PointerEvent) {
       clampChatSelection(selected, content);
     }
   };
+  const updatePointer = (move: PointerEvent) => {
+    if (move.pointerId !== event.pointerId) return false;
+    const bounds = list.getBoundingClientRect();
+    if (move.clientX < bounds.left || move.clientX >= bounds.right
+        || move.clientY < bounds.top || move.clientY >= bounds.bottom) {
+      // 跨出消息列表后，这次拖选交回浏览器，避免两边反复改写选区。
+      drag.abort();
+      return false;
+    }
+    pointer = move;
+    return true;
+  };
   document.addEventListener('selectionchange', protectSelection, listener);
-  document.addEventListener('pointermove', (move) => {
-    if (move.pointerId === event.pointerId) pointer = move;
-  }, listener);
+  document.addEventListener('pointermove', updatePointer, listener);
   const finish = (up: PointerEvent) => {
     if (up.pointerId !== event.pointerId) return;
-    if (pointer) {
-      pointer = up;
-      protectSelection();
-    }
+    if (pointer && updatePointer(up)) protectSelection();
     drag.abort();
   };
   document.addEventListener('pointerup', finish, listener);

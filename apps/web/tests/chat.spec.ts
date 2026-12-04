@@ -145,6 +145,20 @@ test('跨消息复制完整记录和附件说明，单段文字仍按选区复�
     window.getSelection()!.setBaseAndExtent(element.firstChild!, 2, focus, focus.textContent!.length);
   });
   expect(await copy()).toBe('息 6');
+
+  const list = (await page.locator('.message-list').boundingBox())!;
+  const outsideLeft = list.x - 6;
+  await page.mouse.click(line.left, line.middle);
+  await page.mouse.move(line.right - 1, line.middle);
+  await page.mouse.down();
+  await page.mouse.move(outsideLeft, lastName.middle, { steps: 12 });
+  await expect.poll(() => page.evaluate(() => getSelection()!.toString()), { timeout: 1500 }).toContain('队友');
+  await page.mouse.move(start.left + 4, start.middle, { steps: 12 });
+  await page.mouse.up();
+  expect(await copy()).toBe(transcript);
+  await page.screenshot({ path: testInfo.outputPath('selection-after-leaving-chat.png'), clip: {
+    x: list.x, y: start.middle - 36, width: Math.min(560, list.width), height: line.bottom - start.middle + 44,
+  } });
 });
 
 test('群聊回复保留原文和目标，失败重试后仍可跳到原消息', async ({ page }, testInfo) => {
