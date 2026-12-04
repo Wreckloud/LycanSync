@@ -6,7 +6,7 @@ import { useComposerHeight } from '../chat/useComposerHeight';
 import { useGroupMessages } from '../chat/useGroupMessages';
 import { ACCOUNT_CACHE } from '../cache/localCache';
 import { useLoadingHint } from './useLoadingHint';
-import { ArrowDown, ChevronRight, LoaderCircle, MessageSquareText, Plus, Reply, Send, X } from '@lucide/vue';
+import { ArrowDown, ChevronRight, LoaderCircle, MessageSquareText, Plus, Send, X } from '@lucide/vue';
 import defaultAvatar from '../../../../services/api/src/main/resources/account/default.png';
 import type { AuthUser } from '../auth/authApi';
 import { uploadLimits, type ChatMessage, type ChatReply } from '../chat/chatApi';
@@ -17,6 +17,7 @@ import type { GroupMember, GroupSummary } from '../group/groupApi';
 import ChatTransferStatus from './ChatTransferStatus.vue';
 import ChatImage from './ChatImage.vue';
 import ChatCopyButton from './ChatCopyButton.vue';
+import ChatReplyIcon from './ChatReplyIcon.vue';
 import ProfilePopover from './ProfilePopover.vue';
 import { findGroupMemberProfile, type GroupMemberProfile } from '../group/groupApi';
 import ChatFileMedia from './ChatFileMedia.vue';
@@ -627,7 +628,7 @@ onScopeDispose(() => {
                 @copy-error="messageActionError = '复制失败，请选中正文后手动复制。'" />
               <button v-if="replySupported && !message.attachment?.transferStatus && !transfers.outgoing.has(message.id)" type="button"
                 class="chat-message-action chat-reply-action" :aria-label="`回复${senderName(message)}的消息`" @click="startReply(message)">
-                <Reply :size="15" />
+                <ChatReplyIcon />
               </button>
             </div>
           </article>

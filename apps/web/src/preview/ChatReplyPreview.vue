@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue';
-import { ChevronRight, FileText, MessageSquareText, Plus, Reply, Send, X } from '@lucide/vue';
+import { ChevronRight, FileText, MessageSquareText, Plus, Send, X } from '@lucide/vue';
 import MarkdownText from '../components/MarkdownText.vue';
 import ChatCopyButton from '../components/ChatCopyButton.vue';
+import ChatReplyIcon from '../components/ChatReplyIcon.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 
 interface PreviewMessage {
@@ -101,7 +102,7 @@ function jumpTo(message: PreviewMessage) {
             <div class="chat-message-actions">
               <ChatCopyButton v-if="message.text" :text="message.text" @copy-error="copyError = true" />
               <button type="button" class="chat-message-action chat-reply-action" :aria-label="`回复${message.author}的消息`" @click="reply(message)">
-                <Reply :size="15" />
+                <ChatReplyIcon />
               </button>
             </div>
           </article>
