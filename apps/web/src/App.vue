@@ -678,7 +678,9 @@ watch(() => props.startupUpdateWarning, message => { if (message) showAppNotice(
 const settingsReturnFocus = ref<HTMLElement | null>(null);
 const viewingWindows = ref<InstanceType<typeof ScreenShareWindows> | null>(null);
 const viewingTarget = ref<HTMLElement | null>(null);
-const voicePanelMotion = useInlineViewingMotion(viewingTarget, () => viewingWindows.value?.inlineExpanded ?? false,
+const voicePreviewTarget = ref<HTMLElement | null>(null);
+const voiceSurface = computed(() => viewingTarget.value ?? voicePreviewTarget.value);
+const voicePanelMotion = useInlineViewingMotion(voiceSurface, () => viewingWindows.value?.inlineExpanded ?? false,
   () => viewingWindows.value?.resizing ?? false);
 const viewerInputBlocked = computed(() => Boolean(props.interactionBlocked || settingsOpen.value || editorOpen.value
   || management.value || captureRequest.value || pendingSwitchGroupId.value || rtc.remoteControlRequest || rtc.status !== 'connected'));
@@ -1263,32 +1265,32 @@ function participantListening(participant: Participant) {
             </header>
           </div>
         </div>
-        <div v-if="pendingSwitchGroup && joinedGroup" class="switch-confirm" role="alert">
-          <span>切换到“{{ pendingSwitchGroup.name }}”？当前共享将停止，进入新语音后麦克风默认开启。</span>
-          <button type="button" @click="pendingSwitchGroupId = null">取消</button>
-          <button type="button" class="confirm-button" @click="joinGroup(pendingSwitchGroup.id)">切换</button>
-        </div>
-        <p v-if="summaryError" class="group-error" role="status">{{ summaryError }}</p>
-        <Transition name="layout-reveal">
-          <div v-show="!showingJoinedGroup && previewCount > 0" class="layout-reveal" :aria-hidden="showingJoinedGroup || !previewCount || undefined">
+        <Transition name="layout-reveal" @before-leave="($event as HTMLElement).inert = true">
+          <div v-if="(pendingSwitchGroup && joinedGroup) || summaryError" class="layout-reveal">
             <div class="layout-reveal-inner">
-              <section class="voice-preview" aria-label="当前语音成员预览">
-                <div class="voice-heading"><span><AudioLines :size="15" />语音中</span><small v-if="!showingJoinedGroup && previewCount" data-testid="room-summary-count">{{ previewCount }} 人</small></div>
-                <div class="voice-preview-list">
-                  <span v-for="member in roomSummary?.participants" :key="member.participantIdentity" class="voice-preview-member group-content-ready">
-                    <img v-if="previewParticipantAvatar(member.participantIdentity)" :src="previewParticipantAvatar(member.participantIdentity)" alt="" />
-                    <i v-else aria-hidden="true">{{ previewParticipantName(member.participantIdentity, member.displayName).slice(0, 1) }}</i>
-                    <strong>{{ previewParticipantName(member.participantIdentity, member.displayName) }}</strong>
-                  </span>
-                </div>
-              </section>
+              <div v-if="pendingSwitchGroup && joinedGroup" class="group-feedback-bar switch-confirm" role="alert">
+                <span>切换到“{{ pendingSwitchGroup.name }}”？当前共享将停止，进入新语音后麦克风默认开启。</span>
+                <button type="button" @click="pendingSwitchGroupId = null">取消</button>
+                <button type="button" class="confirm-button" @click="joinGroup(pendingSwitchGroup.id)">切换</button>
+              </div>
+              <div v-else class="group-feedback-bar" role="status">{{ summaryError }}</div>
             </div>
           </div>
         </Transition>
         </div>
         <Transition :css="false" @before-enter="voicePanelMotion.beforeEnter" @leave="voicePanelMotion.leave">
-          <section v-if="showingJoinedGroup && groupParticipants.length > 0" ref="viewingTarget" class="voice-panel"
+          <section v-if="showingJoinedGroup && groupParticipants.length > 0" key="call" ref="viewingTarget" class="voice-panel"
             :class="{ 'is-viewing': viewingWindows?.inlineExpanded }" aria-label="当前语音成员" />
+          <section v-else-if="!showingJoinedGroup && previewCount > 0" key="preview" ref="voicePreviewTarget" class="voice-panel voice-preview" aria-label="当前语音成员预览">
+            <div class="voice-heading"><span><AudioLines :size="15" />语音中</span><small data-testid="room-summary-count">{{ previewCount }} 人</small></div>
+            <div class="voice-preview-list">
+              <span v-for="member in roomSummary?.participants" :key="member.participantIdentity" class="voice-preview-member group-content-ready">
+                <img v-if="previewParticipantAvatar(member.participantIdentity)" :src="previewParticipantAvatar(member.participantIdentity)" alt="" />
+                <i v-else aria-hidden="true">{{ previewParticipantName(member.participantIdentity, member.displayName).slice(0, 1) }}</i>
+                <strong>{{ previewParticipantName(member.participantIdentity, member.displayName) }}</strong>
+              </span>
+            </div>
+          </section>
         </Transition>
         <div class="group-conversation">
           <div class="conversation-main">

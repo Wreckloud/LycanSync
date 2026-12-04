@@ -289,19 +289,10 @@ test('离房和切回群组先显示已知的语音成员，慢摘要在原处�
   });
   try {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await page.evaluate(() => {
-      const strip = document.querySelector('.voice-preview')!.closest('.layout-reveal')!;
-      strip.addEventListener('transitionrun', event => {
-        if (event.target === strip && (event as TransitionEvent).propertyName === 'grid-template-rows') {
-          strip.setAttribute('data-preview-animated', '');
-        }
-      });
-    });
     await page.getByRole('button', { name: '离开当前群组语音' }).click();
     await expect(count).toHaveText('8 人');
     await expect(preview).toContainText('成员H');
     await expect(preview).not.toContainText('自己');
-    await expect(page.locator('.layout-reveal[data-preview-animated]')).toHaveCount(1);
     await second.click();
     await expect(count).toHaveText('1 人');
     await expect(preview.locator('.voice-preview-member')).toHaveCount(0);
@@ -313,6 +304,78 @@ test('离房和切回群组先显示已知的语音成员，慢摘要在原处�
   await expect(count).toHaveText('1 人');
   await expect(preview).toHaveAttribute('data-before-refresh', '');
   await expect(preview.locator('.voice-preview-member strong')).toHaveText(['成员A']);
+});
+
+test('有成员的语音预览与通话面板共用同一条过渡边界', async ({ page }, testInfo) => {
+  const first = page.getByRole('button', { name: /^观看测试，/ });
+  const second = page.getByRole('button', { name: /^另一群组，/ });
+  const panel = page.locator('.voice-panel:not([inert])');
+  await page.route('**/api/rtc/room-summary*', route => route.fulfill({ json: { participantCount: 2,
+    participants: [{ participantIdentity: 'other', displayName: '语音中的成员' }, { participantIdentity: 'guest', displayName: '另一位成员' }] } }));
+  await second.click();
+  await expect(panel).toContainText('语音中的成员');
+  await first.click();
+  await expect(panel.locator('.viewing-fold')).toBeVisible();
+  await panel.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
+  const height = (await panel.boundingBox())!.height;
+  await second.click();
+  const sample = () => panel.evaluate(async element => {
+    const animation = element.getAnimations().find(item => item.effect instanceof KeyframeEffect
+      && item.effect.getKeyframes().some(frame => frame.height));
+    if (!animation || !(animation.effect instanceof KeyframeEffect)) throw new Error('语音面板高度过渡未启动');
+    animation.pause();
+    animation.currentTime = 55;
+    await new Promise(requestAnimationFrame);
+    const frames = animation.effect.getKeyframes();
+    return { from: parseFloat(String(frames[0]?.height)), to: parseFloat(String(frames.at(-1)?.height)),
+      height: element.getBoundingClientRect().height, bottom: element.getBoundingClientRect().bottom,
+      memberTop: document.querySelector('.members-directory')!.getBoundingClientRect().top };
+  });
+  const preview = await sample();
+  expect(preview.from).toBeCloseTo(height, 0);
+  expect(preview.to).toBeLessThan(preview.from);
+  expect(preview.memberTop).toBeCloseTo(preview.bottom, 0);
+  await page.screenshot({ path: testInfo.outputPath('voice-preview-mid-switch.png'), clip: {
+    x: 0, y: 0, width: 1440, height: Math.ceil(preview.bottom + 48),
+  } });
+  await first.click();
+  const call = await sample();
+  expect(call.from).toBeCloseTo(preview.height, 0);
+  expect(call.to).toBeCloseTo(height, 0);
+  await panel.evaluate(element => element.getAnimations().forEach(animation => animation.play()));
+});
+
+test('切换语音确认条有进退过渡，取消保留当前通话', async ({ page }, testInfo) => {
+  const second = page.getByRole('button', { name: /^另一群组，/ });
+  await page.route('**/api/rtc/room-summary*', route => route.fulfill({ json: { participantCount: 1,
+    participants: [{ participantIdentity: 'other', displayName: '语音中的成员' }] } }));
+  await second.dblclick();
+  const confirmation = page.locator('.switch-confirm');
+  const transition = confirmation.locator('xpath=../..');
+  await expect(transition).toHaveClass(/layout-reveal-enter-active/);
+  await expect(transition).not.toHaveClass(/layout-reveal-enter-active/);
+  await page.screenshot({ path: testInfo.outputPath('switch-confirm.png'), clip: { x: 0, y: 0, width: 1440, height: 285 } });
+  await confirmation.getByRole('button', { name: '取消' }).click();
+  await expect(transition).toHaveClass(/layout-reveal-leave-active/);
+  await expect(transition).toHaveAttribute('inert', '');
+  await expect(confirmation).toHaveCount(0);
+  await expect(page.getByTestId('callbar')).toContainText('观看测试');
+});
+
+test('语音人数读取失败与切换确认共用提示条，确认优先', async ({ page }, testInfo) => {
+  const second = page.getByRole('button', { name: /^另一群组，/ });
+  await page.route('**/api/rtc/room-summary*', route => route.fulfill({ status: 503 }));
+  await second.click();
+  const feedback = page.locator('.group-feedback-bar');
+  await expect(feedback).toHaveText('暂时无法查询当前语音成员');
+  await expect(feedback).toHaveRole('status');
+  await expect(feedback.locator('xpath=../..')).not.toHaveClass(/layout-reveal-enter-active/);
+  await page.screenshot({ path: testInfo.outputPath('voice-summary-bar.png'), clip: { x: 0, y: 0, width: 1280, height: 215 } });
+  await second.dblclick();
+  await expect(feedback).toHaveCount(1);
+  await expect(feedback).toHaveRole('alert');
+  await feedback.getByRole('button', { name: '取消' }).click();
+  await expect(feedback).toHaveText('暂时无法查询当前语音成员');
 });
 
 test('成员卡片保留底部麦克风，闭麦时可预调并在画面右下角显示状态', async ({ page }, testInfo) => {

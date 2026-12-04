@@ -12,7 +12,7 @@
 .voice-panel:has(> .viewing-fold) { padding-bottom: 16px; transition: padding-bottom var(--motion-layout-duration) var(--motion-ease); }
 /* 完全收起后，手柄借用群标题下沿，聊天与成员列表从同一条分隔线开始。 */
 .voice-panel:has(> .viewing-fold[aria-expanded="false"]) { padding-bottom: 0; }
-.voice-panel:has(> .is-resizing) { transition: none; }
+.voice-panel:is(.is-awaiting-layout, :has(> .is-resizing)) { transition: none; }
 .viewing-fold-strip { position: absolute; bottom: 0; inset-inline: 0; height: 16px; box-sizing: border-box; border-bottom: 1px solid var(--border); background-color: var(--panel-soft); transition: background-color var(--motion-surface-duration) ease; pointer-events: none; }
 .viewing-fold[aria-expanded="false"] + .viewing-fold-strip { background-color: var(--panel); }
 .viewing-fold-strip.is-under-focus { background-color: color-mix(in srgb, #050608, var(--panel-soft) var(--member-blend, 0%)); }
