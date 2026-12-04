@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
-import { ChevronDown, ChevronLeft, ChevronRight, CircleDot, Disc3, HeadphoneOff, Headphones, MicOff, MonitorUp, MonitorX, Settings, SlidersHorizontal, Volume2 } from '@lucide/vue';
+import { ChevronDown, ChevronLeft, ChevronRight, Disc3, HeadphoneOff, Headphones, MicOff, MonitorUp, MonitorX, Settings, SlidersHorizontal, Volume2 } from '@lucide/vue';
 import VoiceLevelMic from './VoiceLevelMic.vue';
 import RangeValue from './RangeValue.vue';
 import { AUDIO_VOLUME_MAX, AUDIO_VOLUME_STEP } from '../rtc/audioPreferences';
@@ -267,7 +267,13 @@ onScopeDispose(() => {
           <button v-if="desktop && !sharing && gameName" type="button" class="call-menu-action quick-share-action" :disabled="shareBusy || shareLimitReached"
             :title="`快速共享 ${gameName}`" @click="closeMenu(true); emit('shareGame')"><MonitorUp :size="15" /><span>快速共享 {{ gameName }}</span></button>
           <button v-if="desktop" type="button" class="call-menu-action" :disabled="recordingBusy || shareBusy || shareAudioRestricted || (!sharing && shareLimitReached)"
-            @click="closeMenu(true); sharing ? emit('recording') : emit('shareAndRecord')"><CircleDot :size="15" />{{ recordingActive ? `停止录制 · ${recordingElapsed}` : sharing ? '开始录制' : '开始共享并录制' }}</button>
+            @click="closeMenu(true); sharing ? emit('recording') : emit('shareAndRecord')">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <rect v-if="recordingActive" x="5" y="5" width="14" height="14" rx="1.8" />
+              <circle v-else cx="12" cy="12" r="7.5" />
+            </svg>
+            {{ recordingActive ? `停止录制 · ${recordingElapsed}` : sharing ? '开始录制' : '开始共享并录制' }}
+          </button>
           <button v-if="desktop" type="button" class="call-menu-action" :aria-expanded="submenu === 'call-share-settings'"
             aria-controls="call-share-settings" :disabled="shareBusy" @click="toggleSubmenu('call-share-settings')">
             <SlidersHorizontal :size="15" />共享设置<span>{{ SCREEN_SHARE_QUALITIES.find(preset => preset.id === quality)?.label }}</span><ChevronRight class="call-menu-chevron" :size="14" /></button>
