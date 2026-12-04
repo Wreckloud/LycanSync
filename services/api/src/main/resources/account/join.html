@@ -8,7 +8,8 @@
     * { box-sizing:border-box; }
     body { margin:0; min-height:100dvh; display:grid; place-items:center; background:#10151a; color:#e7edf3; font:14px/20px system-ui,sans-serif; }
     main { width:min(560px,100%); padding:32px; }
-    .brand { margin:0 0 24px; color:#93a4b5; font-size:13px; }
+    .brand { display:flex; align-items:center; gap:7px; margin:0 0 24px; color:#93a4b5; font-size:13px; }
+    .brand img { display:block; flex:none; }
     h1 { margin:0; overflow-wrap:anywhere; font-size:24px; line-height:32px; }
     .subtitle { margin:4px 0 0; color:#93a4b5; font-size:13px; }
     .details { margin:24px 0; }
@@ -34,7 +35,7 @@
   <script defer src="/join.js"></script>
 </head>
 <body><main>
-  <p class="brand">LycanSync <span id="kind">· 账号入口</span></p>
+  <p class="brand"><img src="/site-icon.png" width="20" height="20" alt=""><span>LycanSync <span id="kind">· 账号入口</span></span></p>
   <header>
     <h1 id="title">与你的朋友相聚</h1>
     <p id="subtitle" class="subtitle">一起开黑，一起看</p>

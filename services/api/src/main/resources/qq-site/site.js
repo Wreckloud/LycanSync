@@ -37,6 +37,7 @@ function account(user) {
   byId('profile-nickname').value = user.nickname;
   byId('profile-signature').value = user.signature || '';
   history.replaceState(null, '', '/account');
+  document.title = 'LycanSync · 账号';
   feedback('登录成功。完整语音与画面共享请使用 Windows 客户端。');
 }
 
@@ -123,7 +124,9 @@ async function initialize() {
   if (location.pathname === '/privacy' || location.pathname === '/terms') {
     byId('product').hidden = true; byId('details').hidden = true; byId('legal').hidden = false;
     const isPrivacy = location.pathname === '/privacy';
-    byId('legal-title').textContent = isPrivacy ? '隐私政策' : '用户协议';
+    const title = isPrivacy ? '隐私政策' : '用户协议';
+    byId('legal-title').textContent = title;
+    document.title = `LycanSync · ${title}`;
     for (const [title, text] of isPrivacy ? privacy : terms) {
       const heading = document.createElement('h2'); heading.textContent = title;
       const paragraph = document.createElement('p'); paragraph.textContent = text;
@@ -132,7 +135,12 @@ async function initialize() {
     return;
   }
   if (location.pathname !== '/') document.body.classList.add('account-page');
-  if (location.pathname === '/qq/result') { await resultPage(); return; }
+  if (location.pathname === '/qq/result') {
+    document.title = 'LycanSync · QQ 授权结果';
+    await resultPage();
+    return;
+  }
+  if (location.pathname === '/account') document.title = 'LycanSync · 账号';
   const options = await api('auth/options');
   byId('qq-login').disabled = !options.qqAvailable;
   feedback(options.qqAvailable ? '在 QQ 官方页面完成授权，LycanSync 不接收你的 QQ 密码。' : '服务器尚未开启 QQ 登录，请稍后再试。');

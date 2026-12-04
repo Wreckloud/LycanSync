@@ -4,22 +4,22 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <meta name="description" content="LycanSync，面向熟人游戏小队的语音交流与屏幕共享工具。" />
-  <title>LycanSync · 一起开黑，一起看</title>
+  <title>LycanSync · 游戏语音与屏幕共享</title>
   <link rel="stylesheet" href="/site.css" />
   <link rel="icon" type="image/png" href="/site-icon.png" />
   <script src="/site.js" defer></script>
 </head>
 <body>
-  <header><a class="brand" href="/">LycanSync</a><nav aria-label="主导航"><a href="/">产品</a><a href="/account">账号</a>{{SITE_CONTACT}}</nav></header>
+  <header><a class="brand" href="/"><img src="/site-icon.png" width="24" height="24" alt="" />LycanSync</a><nav aria-label="主导航"><a href="/">产品</a><a href="/account">账号</a>{{SITE_CONTACT}}</nav></header>
   <main>
     <section id="product" class="product">
-      <div><p class="eyebrow">熟人之间的游戏语音</p><h1>一起开黑，<br />一起看。</h1><p class="intro">边聊边玩，也能一起看朋友的画面。</p>
-        <div class="features"><span>多人语音</span><span>多画面观看</span><span>屏幕共享</span><span>本地录制</span></div>
+      <div><h1>游戏语音与屏幕共享</h1><p class="intro">打游戏时和朋友连麦，同时看几个人的画面，也可以把自己的画面录下来。</p>
+        <a class="button join-guide" href="#details">查看加入步骤</a>
       </div>
       <section class="account-card" aria-label="QQ 登录与账号确认">
         <h2 id="account-title">登录 LycanSync</h2>
-        <p id="account-description">使用 QQ 登录，无需另设密码。新账号不会自动加入群组。</p>
-        <button id="qq-login" type="button" class="qq-login" disabled aria-label="QQ 登录"><img src="/qq-login.png" width="170" height="32" alt="QQ 登录" /></button>
+        <p id="account-description">使用 QQ 登录并管理账号资料。加入朋友的群组仍需要邀请。</p>
+        <button id="qq-login" type="button" class="qq-login" disabled><img src="/qq-login.png" width="16" height="16" alt="" />QQ 登录</button>
         <div id="identity" hidden><img id="avatar" width="64" height="64" alt="QQ 账号头像" /><strong id="nickname"></strong></div>
         <p id="feedback" role="status" aria-live="polite">正在读取登录方式…</p>
         <div id="result-actions" hidden><button id="confirm-login" class="primary" type="button">确认登录</button><a id="return-app" class="button primary" hidden>返回 LycanSync</a></div>
@@ -27,7 +27,14 @@
         <p class="notice">登录即表示你已阅读并同意<a href="/terms">用户协议</a>和<a href="/privacy">隐私政策</a>。</p>
       </section>
     </section>
-    <section id="details" class="details"><article><h2>把画面留给游戏</h2><p>选择窗口或屏幕后即可共享，也能同时观看多位朋友的画面。</p></article><article><h2>熟悉的账号，自己的资料</h2><p>QQ 用于验证身份。昵称、头像和签名可在 LycanSync 中修改，加入群组仍需邀请。</p></article><article><h2>Windows 桌面客户端</h2><p>语音、共享和录制请使用客户端，官网用于 QQ 授权和资料确认。当前为测试版，客户端下载随邀请提供。</p></article></section>
+    <section id="details" class="details" aria-labelledby="join-title">
+      <h2 id="join-title">怎么和朋友一起用</h2>
+      <ol>
+        <li><h3>找服主要服务器邀请</h3><p>目前是邀请测试。拿到链接后，用 Windows 电脑打开。</p></li>
+        <li><h3>安装并打开应用</h3><p>从邀请页下载安装。装好后回到同一页，点「打开应用」并确认加入。</p></li>
+        <li><h3>加入群聊和语音</h3><p>如果左侧还没有群组，请找朋友要群邀请码。进群后双击群头像加入语音。</p></li>
+      </ol>
+    </section>
     <article id="legal" class="legal" hidden><h1 id="legal-title"></h1><div id="legal-content"></div><a href="/account">返回账号页 →</a></article>
   </main>
   <footer><span>LycanSync · Wreckloud</span><a href="/privacy">隐私政策</a><a href="/terms">用户协议</a>{{SITE_ICP}}</footer>
