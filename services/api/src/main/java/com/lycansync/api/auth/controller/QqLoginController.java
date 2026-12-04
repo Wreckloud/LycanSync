@@ -9,6 +9,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
@@ -17,6 +18,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -27,6 +29,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.net.URI;
 import java.time.Duration;
 import java.util.Arrays;
+import java.util.UUID;
 
 /**
  * 系统浏览器 QQ 授权入口，原始 QQ 令牌不返回页面。
@@ -46,6 +49,7 @@ public class QqLoginController {
     @Schema(description = "一次性授权任务与原发起端凭据")
     public record ExchangeRequest(@Pattern(regexp = "[A-Za-z0-9_-]{43}") String request,
                                   @Pattern(regexp = "[A-Za-z0-9_-]{43}") String verifier) { }
+    public record UnlinkRequest(@Schema(description = "用户确认解除的 QQ 绑定版本") @NotNull UUID revision) { }
 
     @PostMapping("/start")
     @Operation(summary = "创建 QQ 登录或绑定请求")
@@ -96,6 +100,13 @@ public class QqLoginController {
     @Operation(summary = "查看当前账号的 QQ 绑定状态")
     public ResponseEntity<QqLoginService.Binding> binding(@AuthenticationPrincipal AuthenticatedUser user) {
         return noStore(login.binding(user));
+    }
+
+    @DeleteMapping("/binding")
+    @Operation(summary = "解除当前账号的 QQ 绑定", description = "保留原账号和现有会话，服主须已经设置恢复密码")
+    public ResponseEntity<QqLoginService.Binding> unlink(@Valid @RequestBody UnlinkRequest request,
+                                                        @AuthenticationPrincipal AuthenticatedUser user) {
+        return noStore(login.unlinkBinding(user, request.revision()));
     }
 
     private String proof(String request, HttpServletRequest servletRequest) {

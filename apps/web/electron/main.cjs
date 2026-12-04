@@ -74,6 +74,7 @@ const apiRoutePolicies = new Map([
   ['POST /api/auth/qq/exchange', { public: true, savesSession: true }],
   ['POST /api/auth/qq/binding/confirm', {}],
   ['GET /api/auth/qq/binding', {}],
+  ['DELETE /api/auth/qq/binding', { jsonBody: true }],
   ['GET /api/auth/access/links', {}],
   ['POST /api/auth/access/links', {}],
   ['POST /api/auth/access/links/invite', {}],
@@ -696,7 +697,7 @@ async function serveApplication(request) {
     try {
       const streamingUpload = routePolicy.streamBody === true;
       const body = streamingUpload ? request.body
-        : ['POST', 'PUT'].includes(request.method) ? Buffer.from(await request.arrayBuffer()) : undefined;
+        : (routePolicy.jsonBody || ['POST', 'PUT'].includes(request.method)) ? Buffer.from(await request.arrayBuffer()) : undefined;
       if (body instanceof Buffer && body.byteLength > (routePolicy.maxBodyBytes ?? 4096)) {
         return Response.json({ code: 'REQUEST_TOO_LARGE', detail: '提交的内容过大，请缩小图片或减少内容后重试。' }, { status: 413 });
       }

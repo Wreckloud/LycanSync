@@ -21,6 +21,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -62,10 +63,28 @@ class QqLoginControllerTests {
         verifyNoInteractions(login);
         var user = new AuthenticatedUser(UUID.randomUUID(), "原账号", true);
         when(sessions.authenticate(PROOF)).thenReturn(user);
-        when(login.binding(user)).thenReturn(new QqLoginService.Binding(false, ""));
+        when(login.binding(user)).thenReturn(new QqLoginService.Binding(false, "", null));
         mvc.perform(get("/api/auth/qq/binding").header("Authorization", "Bearer " + PROOF))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.bound").value(false));
         verify(login).binding(user);
+    }
+
+    @Test
+    void unlinkRequiresBearerAndAConfirmedBindingVersion() throws Exception {
+        UUID revision = UUID.randomUUID();
+        String payload = "{\"revision\":\"" + revision + "\"}";
+        mvc.perform(delete("/api/auth/qq/binding").contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isUnauthorized());
+        verifyNoInteractions(login);
+        var user = new AuthenticatedUser(UUID.randomUUID(), "原账号", false);
+        when(sessions.authenticate(PROOF)).thenReturn(user);
+        mvc.perform(delete("/api/auth/qq/binding").header("Authorization", "Bearer " + PROOF)
+                .contentType(MediaType.APPLICATION_JSON).content("{}")).andExpect(status().isBadRequest());
+        when(login.unlinkBinding(user, revision)).thenReturn(new QqLoginService.Binding(false, "", null));
+        mvc.perform(delete("/api/auth/qq/binding").header("Authorization", "Bearer " + PROOF)
+                .contentType(MediaType.APPLICATION_JSON).content(payload))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.bound").value(false));
+        verify(login).unlinkBinding(user, revision);
     }
 
     @Test

@@ -64,7 +64,8 @@ class QqLoginServiceTests {
                 ((TransactionCallback<?>) invocation.getArgument(0)).doInTransaction(new SimpleTransactionStatus()));
         doAnswer(invocation -> { ((Consumer<org.springframework.transaction.TransactionStatus>) invocation.getArgument(0))
                 .accept(new SimpleTransactionStatus()); return null; }).when(transactions).executeWithoutResult(any());
-        service = new QqLoginService(new QqConfigurationService(settings, mock(QqConfigurationMapper.class)), client, identities, users, access, sessions, transactions, Clock.fixed(NOW, ZoneOffset.UTC));
+        service = new QqLoginService(new QqConfigurationService(settings, mock(QqConfigurationMapper.class)), client, identities, users, access, sessions,
+                mock(AccountLifecycleService.class), transactions, Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     private QqLoginService.Start start(boolean binding, AuthenticatedUser user) {
@@ -136,6 +137,7 @@ class QqLoginServiceTests {
     @Test
     void bindingRequiresSameOriginalAccountAndSessionAndNeverOverwritesAnotherIdentity() {
         var owner = new AuthenticatedUser(UUID.randomUUID(), "服主", true, "original-hash");
+        when(users.findSessionUser(owner.sessionHash(), NOW)).thenReturn(owner);
         var start = start(true, owner); ready(start);
         assertThatThrownBy(() -> service.exchange(start.request(), VERIFIER)).isInstanceOf(AuthException.class);
         assertThatThrownBy(() -> service.confirmBinding(start.request(), VERIFIER,

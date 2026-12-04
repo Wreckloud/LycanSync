@@ -17,7 +17,7 @@ test('邀请模式不展示测试密码注册入口', async ({ page }) => {
   await expect(page.getByLabel('密码', { exact: true })).toHaveCount(0);
 });
 
-test('账号绑定只在 QQ 可用时展示，慢刷新和暂时失败保留已确认昵称', async ({ page }, testInfo) => {
+test('QQ 关闭时保留已有绑定，慢刷新和暂时失败保留已确认昵称', async ({ page }, testInfo) => {
   const user = { id: 'member', nickname: '成员', avatar: '', signature: '', administrator: false };
   let available = false;
   let bound = false;
@@ -46,7 +46,7 @@ test('账号绑定只在 QQ 可用时展示，慢刷新和暂时失败保留已�
   const account = page.locator('.account-settings');
   await expect(account.getByText('绑定第三方账号', { exact: true })).toHaveCount(0);
   await expect(account.getByText(/未开启 QQ|查看 QQ 绑定说明/)).toHaveCount(0);
-  expect(bindingReads).toBe(0);
+  await expect.poll(() => bindingReads).toBe(1);
 
   async function reopen() {
     await page.getByRole('button', { name: '快捷键', exact: true }).click();
@@ -92,8 +92,84 @@ test('账号绑定只在 QQ 可用时展示，慢刷新和暂时失败保留已�
   const readsBeforeRetry = bindingReads;
   await account.getByRole('button', { name: '重试', exact: true }).click();
   await expect(account.getByText('无法读取登录方式', { exact: true })).toHaveCount(0);
-  await expect(account.getByText('绑定第三方账号', { exact: true })).toHaveCount(0);
-  expect(bindingReads).toBe(readsBeforeRetry);
+  await expect(account.getByText('已绑定 QQ · 朋友', { exact: true })).toBeVisible();
+  expect(bindingReads).toBe(readsBeforeRetry + 1);
+});
+
+test('账号设置可取消、重试并解除 QQ 绑定，保留当前会话', async ({ page }, testInfo) => {
+  const user = { id: 'member', nickname: '成员', avatar: '', signature: '', administrator: false };
+  const revision = '6736f580-4579-11ee-be56-0242ac120002';
+  let bound = true;
+  let available = true;
+  let deletes = 0;
+  await page.route('**/api/auth/options', route => route.fulfill({ json: { mode: 'invite', qqAvailable: available, initialized: true } }));
+  await page.route('**/api/auth/me', route => route.fulfill({ json: user }));
+  await page.route('**/api/auth/session', route => route.fulfill({ json: user }));
+  await page.route('**/api/groups', route => route.fulfill({ json: [] }));
+  await page.route('**/api/presence/heartbeat', route => route.fulfill({ status: 204 }));
+  await page.route('**/api/auth/account', route => route.fulfill({ json: {
+    administrator: false, recoveryConfigured: false, ownedGroups: [], candidates: [], incomingTransfer: null, transferTargetId: null,
+  } }));
+  await page.route('**/api/auth/qq/binding', route => {
+    if (route.request().method() === 'DELETE') {
+      expect(route.request().postDataJSON()).toEqual({ revision });
+      if (++deletes === 1) return route.fulfill({ status: 503, json: { detail: '解除失败，请重试' } });
+      bound = false;
+    }
+    return route.fulfill({ json: { bound, nickname: bound ? '朋友的 QQ' : '', revision: bound ? revision : null } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  const account = page.locator('.account-settings');
+  const unlink = account.getByRole('button', { name: '解除 QQ 绑定', exact: true });
+  await expect(unlink).toBeEnabled();
+  await account.screenshot({ path: testInfo.outputPath('qq-unlink-account.png'), animations: 'disabled' });
+  await unlink.click();
+  const dialog = page.getByRole('dialog', { name: '解除 QQ 绑定？' });
+  await expect(dialog).toContainText('联系服主获取恢复链接');
+  await dialog.screenshot({ path: testInfo.outputPath('qq-unlink-confirm.png'), animations: 'disabled' });
+  await dialog.getByRole('button', { name: '取消' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(deletes).toBe(0);
+  available = false;
+  await page.getByRole('button', { name: '快捷键', exact: true }).click();
+  await page.getByRole('button', { name: '账号设置', exact: true }).click();
+  await unlink.click();
+  await dialog.getByRole('button', { name: '解除绑定', exact: true }).click();
+  await expect(dialog.getByText('解除失败，请重试')).toBeVisible();
+  await dialog.getByRole('button', { name: '解除绑定', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText('已解除 QQ 绑定。', { exact: true })).toBeVisible();
+  await expect(account.getByRole('button', { name: '退出登录', exact: true })).toBeVisible();
+  await expect(unlink).toHaveCount(0);
+  await expect(account.getByRole('button', { name: '绑定 QQ', exact: true })).toHaveCount(0);
+  expect(deletes).toBe(2);
+});
+
+test('服主没有恢复密码时从解绑确认前往已有服主管理入口', async ({ page }) => {
+  const owner = { id: 'owner', nickname: '服主', avatar: '', signature: '', administrator: true };
+  let deletes = 0;
+  await page.route('**/api/auth/options', route => route.fulfill({ json: { mode: 'invite', qqAvailable: true, initialized: true } }));
+  await page.route('**/api/auth/me', route => route.fulfill({ json: owner }));
+  await page.route('**/api/auth/session', route => route.fulfill({ json: owner }));
+  await page.route('**/api/groups', route => route.fulfill({ json: [] }));
+  await page.route('**/api/presence/heartbeat', route => route.fulfill({ status: 204 }));
+  await page.route('**/api/auth/account', route => route.fulfill({ json: {
+    administrator: true, recoveryConfigured: false, ownedGroups: [], candidates: [], incomingTransfer: null, transferTargetId: null,
+  } }));
+  await page.route('**/api/auth/qq/binding', route => {
+    if (route.request().method() === 'DELETE') deletes++;
+    return route.fulfill({ json: { bound: true, nickname: '服主的 QQ', revision: '6736f580-4579-11ee-be56-0242ac120002' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: '解除 QQ 绑定', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '解除 QQ 绑定？' });
+  await expect(dialog.getByRole('button', { name: '前往服主管理' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '解除绑定', exact: true })).toHaveCount(0);
+  await dialog.getByRole('button', { name: '前往服主管理' }).click();
+  await expect(page.getByRole('button', { name: '设置恢复密码', exact: true })).toBeVisible();
+  expect(deletes).toBe(0);
 });
 
 test('服主摘要与日志跨栏目复用，重开、错误及撤权后仅展示有效数据', async ({ page }, testInfo) => {

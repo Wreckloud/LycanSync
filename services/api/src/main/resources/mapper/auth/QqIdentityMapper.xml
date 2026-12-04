@@ -7,8 +7,8 @@
     <select id="findUserId" resultType="string">
         SELECT user_id FROM auth_qq_identity WHERE app_id = #{appId} AND open_id = #{openId}
     </select>
-    <select id="findNickname" resultType="string">
-        SELECT nickname FROM auth_qq_identity WHERE user_id = #{userId}
+    <select id="findBinding" resultType="com.lycansync.api.auth.mapper.QqIdentityMapper$Binding">
+        SELECT binding_id::text AS id, nickname FROM auth_qq_identity WHERE user_id = #{userId}
     </select>
     <delete id="deleteByUserId">DELETE FROM auth_qq_identity WHERE user_id = #{userId}</delete>
     <insert id="insert">

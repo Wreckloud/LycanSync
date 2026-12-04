@@ -39,6 +39,7 @@ public class QqLoginService {
     private final AuthMapper users;
     private final AccessLinkMapper access;
     private final AuthService sessions;
+    private final AccountLifecycleService accounts;
     private final TransactionTemplate transactions;
     private final Clock systemClock;
     private final Map<String, Pending> pending = new HashMap<>();
@@ -47,7 +48,7 @@ public class QqLoginService {
     public record Start(String request, String authorizationUrl) { }
     public record Authorization(String url, String browserProof) { }
     public record Result(boolean ready, boolean desktop, String purpose, String nickname, String avatar, String error) { }
-    public record Binding(boolean bound, String nickname) { }
+    public record Binding(boolean bound, String nickname, String revision) { }
 
     private static final class Pending {
         final QqConfiguration configuration;
@@ -72,16 +73,26 @@ public class QqLoginService {
         }
     }
 
-    public synchronized Start start(String challenge, boolean desktop, boolean binding, AuthenticatedUser user) {
+    public Start start(String challenge, boolean desktop, boolean binding, AuthenticatedUser user) {
         QqConfiguration configuration = requireEnabled();
         if (challenge == null || !challenge.matches("[a-f0-9]{64}")) throw invalid("登录请求无效");
         if (binding && (user == null || user.sessionHash() == null)) throw invalid("请先登录原账号再绑定 QQ");
         if (!binding && user != null) throw invalid("请先退出当前账号，再登录其他账号");
+        if (!binding) return startPending(configuration, challenge, desktop, null);
+        return transactions.execute(status -> {
+            requireInitialized();
+            requireCurrentSession(user);
+            if (identities.findBinding(user.id()) != null) throw invalid("请先解除现有 QQ 绑定");
+            return startPending(configuration, challenge, desktop, user);
+        });
+    }
+
+    private synchronized Start startPending(QqConfiguration configuration, String challenge, boolean desktop, AuthenticatedUser user) {
         pending.entrySet().removeIf(entry -> !entry.getValue().expires.isAfter(now()));
         if (pending.size() >= 128) throw new AuthException(HttpStatus.TOO_MANY_REQUESTS,
                 ApiErrorCode.AUTH_RATE_LIMITED, "登录请求较多，请稍后再试");
         String request = AuthSecrets.generate();
-        pending.put(AuthSecrets.hash(request), new Pending(configuration, challenge, desktop, binding ? user : null, now().plus(Duration.ofMinutes(10))));
+        pending.put(AuthSecrets.hash(request), new Pending(configuration, challenge, desktop, user, now().plus(Duration.ofMinutes(10))));
         return new Start(request, configuration.publicUrl() + "/api/auth/qq/authorize?request=" + request);
     }
 
@@ -194,12 +205,11 @@ public class QqLoginService {
             requireReady(flow);
             transactions.executeWithoutResult(status -> {
                 requireInitialized();
-                requireCurrentConfiguration(flow);
-                var current = users.findSessionUser(user.sessionHash(), now());
-                if (current == null || !current.id().equals(user.id())) throw invalid("原账号会话已失效，请重新登录");
+                requireCurrentSession(user);
+                if (find(request) != flow) throw invalid("绑定已失效，请从设置重新发起");
                 String linked = identities.findUserId(flow.configuration.appId(), flow.identity.openId());
                 if (user.id().toString().equals(linked)) return;
-                if (linked != null || identities.findNickname(user.id()) != null) throw invalid("QQ 或当前账号已有关联，不能覆盖绑定");
+                if (linked != null || identities.findBinding(user.id()) != null) throw invalid("QQ 或当前账号已有关联，不能覆盖绑定");
                 if (identities.insert(flow.configuration.appId(), flow.identity.openId(), user.id(), flow.identity.nickname(), now()) != 1) {
                     throw invalid("QQ 或当前账号已有关联，请重新检查");
                 }
@@ -211,8 +221,35 @@ public class QqLoginService {
     }
 
     public Binding binding(AuthenticatedUser user) {
-        String nickname = identities.findNickname(user.id());
-        return new Binding(nickname != null, nickname == null ? "" : nickname);
+        var binding = identities.findBinding(user.id());
+        return binding == null ? new Binding(false, "", null) : new Binding(true, binding.nickname(), binding.id());
+    }
+
+    public Binding unlinkBinding(AuthenticatedUser user, UUID expectedBinding) {
+        return transactions.execute(status -> {
+            requireInitialized();
+            var current = requireCurrentSession(user);
+            var binding = identities.findBinding(user.id());
+            if (binding == null) return new Binding(false, "", null);
+            if (!binding.id().equals(expectedBinding.toString())) {
+                throw new AuthException(HttpStatus.CONFLICT, ApiErrorCode.INVALID_REQUEST, "QQ 绑定已变化，请重新确认");
+            }
+            if (current.administrator() && !accounts.hasOwnerRecovery(current.id())) {
+                throw invalid("请先在服主管理设置恢复密码，再解除 QQ 绑定");
+            }
+            if (identities.deleteByUserId(user.id()) != 1) throw new IllegalStateException("QQ 绑定未删除");
+            // 与绑定开始、确认共用事务锁，已取到旧任务的确认请求也会在锁内再次核对。
+            synchronized (this) {
+                pending.values().removeIf(flow -> flow.bindingUser != null && flow.bindingUser.id().equals(user.id()));
+            }
+            return new Binding(false, "", null);
+        });
+    }
+
+    private AuthenticatedUser requireCurrentSession(AuthenticatedUser user) {
+        var current = users.findSessionUser(user.sessionHash(), now());
+        if (current == null || !current.id().equals(user.id())) throw invalid("原账号会话已失效，请重新登录");
+        return current;
     }
 
     public String cookieName(String request) {

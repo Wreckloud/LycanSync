@@ -158,7 +158,7 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
             :mappings="activityMappings" :active="activeSection === 'account'"
             :error="activityError" @visibility="emit('activityVisibility', $event)" @last-online-visibility="emit('lastOnlineVisibility', $event)" />
           <AccountSettings :key="user.id" ref="accountSettings" @notice="emit('notice', $event)" :active="activeSection === 'account'" :leaving="leaving" :administrator="user.administrator" :user-id="user.id" :nickname="user.nickname" @logout="requestLogout"
-            @group-updated="emit('groupUpdated', $event)" @group-removed="emit('groupRemoved', $event)" />
+            @manage-recovery="selectSection('members')" @group-updated="emit('groupUpdated', $event)" @group-removed="emit('groupRemoved', $event)" />
         </div>
         <AudioSettings v-show="activeSection === 'audio'" :active="activeSection === 'audio'"
           :desktop="desktop" :preferences="preferences" :audio-output="audioOutput" :rtc="rtc" :microphone-test="microphoneTest" :microphone-devices="microphoneDevices"

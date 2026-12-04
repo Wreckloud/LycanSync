@@ -76,6 +76,11 @@ public class AccountLifecycleService {
         return state;
     }
 
+    public boolean hasOwnerRecovery(UUID userId) {
+        var current = state();
+        return userId.equals(current.ownerId()) && configured(current);
+    }
+
     public Status status(AuthenticatedUser user) {
         var current = active(user);
         var state = state();

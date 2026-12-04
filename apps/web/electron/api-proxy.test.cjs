@@ -33,6 +33,22 @@ function proxyFixture(overrides = {}) {
   return { serve, forwarded, context };
 }
 
+test('QQ 解绑仅转发绑定版本及当前会话，不清除本机凭据', async () => {
+  let localClears = 0;
+  const { serve, forwarded } = proxyFixture({ clearSession: async () => { localClears++; } });
+  const payload = { revision: '6736f580-4579-11ee-be56-0242ac120002' };
+  const result = await serve(new Request('lycan://app/api/auth/qq/binding', {
+    method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  }));
+  assert.equal(result.status, 201);
+  assert.equal(forwarded.length, 1);
+  assert.equal(forwarded[0].url, 'https://example.test/api/auth/qq/binding');
+  assert.equal(forwarded[0].options.method, 'DELETE');
+  assert.equal(forwarded[0].options.headers.Authorization, 'Bearer test-session');
+  assert.deepEqual(JSON.parse(forwarded[0].options.body.toString()), payload);
+  assert.equal(localClears, 0);
+});
+
 test('日志列表透过代理保留权限错误，读取元数据时不访问本地副本', async () => {
   let status = 403;
   let lookups = 0;

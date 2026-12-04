@@ -14,9 +14,11 @@ import java.util.UUID;
  */
 @Mapper
 public interface QqIdentityMapper {
+    record Binding(String id, String nickname) { }
+
     boolean hasOtherApplication(@Param("appId") String appId);
     String findUserId(@Param("appId") String appId, @Param("openId") String openId);
-    String findNickname(@Param("userId") UUID userId);
+    Binding findBinding(@Param("userId") UUID userId);
     int deleteByUserId(@Param("userId") UUID userId);
     int insert(@Param("appId") String appId, @Param("openId") String openId,
                @Param("userId") UUID userId, @Param("nickname") String nickname, @Param("at") Instant at);

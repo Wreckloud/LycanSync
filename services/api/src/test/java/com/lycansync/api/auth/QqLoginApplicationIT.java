@@ -141,7 +141,7 @@ class QqLoginApplicationIT {
     }
 
     @Test
-    void migrationFromVersion24ReleasesOnlyClosedAccountsQqBindings() {
+    void migrationsReleaseClosedAccountsAndVersionTheRemainingQqBinding() {
         String schema = "qq_migration_" + UUID.randomUUID().toString().replace("-", "");
         String jdbcUrl = POSTGRES.getJdbcUrl();
         var configuration = Flyway.configure().dataSource(jdbcUrl, POSTGRES.getUsername(), POSTGRES.getPassword())
@@ -163,6 +163,11 @@ class QqLoginApplicationIT {
             assertThat(configuration.target("25").load().migrate().migrationsExecuted).isEqualTo(1);
             assertThat(migrationJdbc.sql("SELECT user_id FROM auth_qq_identity").query(UUID.class).list()).containsExactly(active);
             assertThat(migrationJdbc.sql("SELECT id FROM app_user").query(UUID.class).list()).containsExactlyInAnyOrder(closed, active);
+            configuration.target("28").load().migrate();
+            assertThat(configuration.target("29").load().migrate().migrationsExecuted).isEqualTo(1);
+            assertThat(migrationJdbc.sql("SELECT user_id FROM auth_qq_identity WHERE binding_id IS NOT NULL")
+                    .query(UUID.class).list()).containsExactly(active);
+            assertThat(migrationJdbc.sql("SELECT nickname FROM auth_qq_identity").query(String.class).single()).isEqualTo("正常 QQ");
         } finally {
             migrationJdbc.sql("DROP SCHEMA " + schema + " CASCADE").update();
         }
@@ -177,6 +182,55 @@ class QqLoginApplicationIT {
         var result = login.exchange(ready(false).request(), VERIFIER);
         assertThat(result.user().id()).isEqualTo(owner.id());
         assertThat(result.user().administrator()).isTrue();
+    }
+
+    @Test
+    void unlinkKeepsSessionAndRejectsOldAuthorizationAndOldUnlinkAfterRebinding() {
+        var first = login.exchange(ready(false).request(), VERIFIER);
+        var member = sessions.authenticate(first.sessionToken());
+        var firstRevision = UUID.fromString(login.binding(member).revision());
+        assertThat(login.unlinkBinding(member, firstRevision).bound()).isFalse();
+        assertThat(login.unlinkBinding(member, firstRevision).bound()).isFalse();
+        assertThat(sessions.authenticate(first.sessionToken()).id()).isEqualTo(member.id());
+
+        var pending = login.start(AuthSecrets.hash(VERIFIER), false, true, member);
+        var browser = login.authorize(pending.request(), null);
+        login.callback(pending.request(), browser.browserProof(), "test-code", null);
+        var duplicate = login.start(AuthSecrets.hash(VERIFIER), false, true, member);
+        var duplicateBrowser = login.authorize(duplicate.request(), null);
+        login.callback(duplicate.request(), duplicateBrowser.browserProof(), "test-code", null);
+        var previous = login.confirmBinding(pending.request(), VERIFIER, member);
+        assertThat(previous.revision()).isNotEqualTo(firstRevision.toString());
+        assertThatThrownBy(() -> login.unlinkBinding(member, firstRevision))
+                .isInstanceOf(AuthException.class).hasMessageContaining("绑定已变化");
+        assertThat(login.binding(member)).isEqualTo(previous);
+        assertThat(login.unlinkBinding(member, UUID.fromString(previous.revision())).bound()).isFalse();
+        assertThatThrownBy(() -> login.confirmBinding(duplicate.request(), VERIFIER, member))
+                .isInstanceOf(AuthException.class);
+        assertThat(login.binding(member).bound()).isFalse();
+
+        var replacement = login.start(AuthSecrets.hash(VERIFIER), false, true, member);
+        var replacementBrowser = login.authorize(replacement.request(), null);
+        login.callback(replacement.request(), replacementBrowser.browserProof(), "test-code", null);
+        assertThat(login.confirmBinding(replacement.request(), VERIFIER, member).bound()).isTrue();
+        var signedInAgain = login.exchange(ready(false).request(), VERIFIER);
+        assertThat(signedInAgain.user().id()).isEqualTo(member.id());
+        assertThat(signedInAgain.newAccount()).isFalse();
+    }
+
+    @Test
+    void ownerNeedsRecoveryButCanUnlinkWhenQqLoginIsDisabled() {
+        var owner = sessions.authenticate(ownerToken);
+        var binding = login.confirmBinding(ready(true).request(), VERIFIER, owner);
+        var revision = UUID.fromString(binding.revision());
+        jdbc.sql("UPDATE system_state SET owner_recovery_user_id = NULL, owner_recovery_hash = NULL").update();
+        assertThatThrownBy(() -> login.unlinkBinding(owner, revision))
+                .isInstanceOf(AuthException.class).hasMessageContaining("设置恢复密码");
+        assertThat(login.binding(owner)).isEqualTo(binding);
+        accounts.saveRecovery(owner, null, "owner-recovery-test-password");
+        settings.saveQqSettings(owner, new QqConfigurationRequest(false, "1234567", "", "https://example.com/api/auth/qq/callback"));
+        assertThat(login.unlinkBinding(owner, revision).bound()).isFalse();
+        assertThat(sessions.authenticate(ownerToken).administrator()).isTrue();
     }
 
     @Test
