@@ -72,7 +72,7 @@ const inlinePanel = ref<InstanceType<typeof CallViewingPanel> | null>(null);
 const resizing = computed(() => inlinePanel.value?.resizing ?? false);
 const headerReveal = computed(() => inlinePanel.value?.memberBlend ?? 0);
 const inlineExpanded = computed(() => inlineWatching.value && !folded.value && !stageHidden.value);
-watch([() => props.inlineTarget, () => props.rtc.room, detached], () => { folded.value = false; stageHidden.value = false; });
+watch([() => props.rtc.room, detached], () => { folded.value = false; stageHidden.value = false; });
 watch(() => view.mode, mode => { if (mode === 'collapsed') stageHidden.value = false; });
 const returning = ref(false);
 let returnTimer: ReturnType<typeof setTimeout> | undefined;

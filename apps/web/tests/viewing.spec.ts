@@ -2077,6 +2077,10 @@ test('手柄点击展开与下拉到普通最大高度一致', async ({ page }) 
   await handle.click();
   await expect.poll(height, { timeout: 2000 }).toBe(maximum);
   await expect(page.locator('.call-viewing-panel')).not.toHaveClass(/is-expanded/);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.getByRole('button', { name: /^另一群组，/ }).click();
+  await page.getByRole('button', { name: /^观看测试，/ }).click();
+  await expect.poll(height).toBe(maximum);
 });
 
 test('聚焦上拖在成员交接区内松手继续收拢', async ({ page }) => {
@@ -2308,6 +2312,53 @@ test('聚焦共享后浏览其他群组仍显示标题，返回通话群组保�
   await page.getByRole('button', { name: '返回当前通话群组', exact: true }).click();
   await expect(page.locator('.group-header-region')).toHaveCSS('visibility', 'hidden');
   await expect(page.locator('.viewing-tile')).toHaveCount(1);
+});
+
+test('连续切群时手柄沿底边续接，折叠状态跟随当前通话', async ({ page }, testInfo) => {
+  const panel = page.locator('.voice-panel');
+  const handle = page.locator('.viewing-fold');
+  const first = page.getByRole('button', { name: /^观看测试，/ });
+  const second = page.getByRole('button', { name: /^另一群组，/ });
+  await expect(handle).toBeVisible();
+  await panel.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
+
+  await second.click();
+  const outgoingHeight = await panel.evaluate(element => {
+    const animation = element.getAnimations().find(item => item.effect instanceof KeyframeEffect
+      && item.effect.getKeyframes().some(frame => frame.height));
+    if (!animation) throw new Error('退场高度动画未启动');
+    animation.pause();
+    animation.currentTime = 40;
+    return element.getBoundingClientRect().height;
+  });
+  expect(outgoingHeight).toBeGreaterThan(16);
+  await first.click();
+  const current = await panel.evaluate(element => {
+    const animation = element.getAnimations().find(item => item.effect instanceof KeyframeEffect
+      && item.effect.getKeyframes().some(frame => frame.height));
+    if (!animation || !(animation.effect instanceof KeyframeEffect)) throw new Error('续接高度动画未启动');
+    animation.pause();
+    animation.currentTime = 45;
+    const bottom = element.getBoundingClientRect().bottom;
+    return { start: parseFloat(String(animation.effect.getKeyframes()[0]?.height)),
+      clip: getComputedStyle(element).clipPath, bottom, handleBottom: element.querySelector('.viewing-fold')?.getBoundingClientRect().bottom };
+  });
+  expect(current.start).toBeCloseTo(outgoingHeight, 0);
+  expect(current.handleBottom).toBe(current.bottom);
+  expect(current.clip).toBe('inset(0px)');
+  await page.screenshot({ path: testInfo.outputPath('voice-panel-mid-switch.png'), clip: {
+    x: 0, y: 0, width: 1440, height: Math.ceil(current.bottom + 50),
+  } });
+  await panel.evaluate(element => element.getAnimations().forEach(animation => animation.play()));
+
+  await handle.press('ArrowUp');
+  await expect(handle).toHaveAttribute('aria-expanded', 'false');
+  await expect.poll(() => panel.evaluate(element => element.getBoundingClientRect().height)).toBe(0);
+  await second.click();
+  await first.click();
+  await expect(handle).toHaveAttribute('aria-expanded', 'false');
+  await expect.poll(() => handle.evaluate(element => element.getBoundingClientRect().bottom))
+    .toBe((await page.locator('.group-header').boundingBox())!.y + (await page.locator('.group-header').boundingBox())!.height);
 });
 
 test('群资料和邀请窗口在网络读取完成前可操作', async ({ page }) => {

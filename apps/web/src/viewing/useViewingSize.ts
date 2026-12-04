@@ -29,6 +29,7 @@ export function useViewingSize(panel: Ref<HTMLElement | null>, options: ViewingS
     const owner = element.ownerDocument.defaultView!;
     const container = element.closest<HTMLElement>('.group-main');
     const overlay = element.closest<HTMLElement>('.voice-panel');
+    const conversation = container?.querySelector<HTMLElement>('.group-conversation');
     const composer = container?.querySelector<HTMLElement>('.composer');
     const callbar = container?.querySelector<HTMLElement>('.callbar');
     const personal = container?.querySelector<HTMLElement>('.personal-card');
@@ -49,7 +50,9 @@ export function useViewingSize(panel: Ref<HTMLElement | null>, options: ViewingS
         if (memberPanel) observer?.observe(memberPanel);
         observedMembers = memberPanel;
       }
-      const top = element.getBoundingClientRect().top;
+      // 最大吸附高度按布局锚点计算，外框动画的临时位移不能改变吸附落点。
+      const anchor = overlay?.classList.contains('is-viewing') ? container : conversation;
+      const top = (anchor ?? element).getBoundingClientRect().top;
       let availableHeight = Math.max(0, owner.innerHeight - top);
       if (options.expanded()) availableHeight = element.clientHeight;
       else if (!options.detached() && container) {

@@ -19,6 +19,7 @@ function fixture(duration = '210ms') {
   });
   const element = {
     isConnected: true, getClientRects: () => [{}], getBoundingClientRect: () => ({ height, top, bottom: top + height }), animate,
+    childElementCount: 0, classList: { add: vi.fn(), remove: vi.fn() },
     closest: () => ({ querySelector: () => conversation }),
     ownerDocument: { defaultView: {
       ResizeObserver: class {
@@ -123,7 +124,7 @@ it('等待 Teleport 填入成员后从零展开，内容先清理仍能按可见
   expect(f.animate).not.toHaveBeenCalled();
   f.setHeight(132);
   f.observers.at(-1)!.update();
-  expect(f.animate.mock.calls.at(-1)).toEqual([[{ height: '0px' }, { height: '132px' }], {
+  expect(f.animate.mock.calls.at(-1)).toEqual([[{ height: '0px', clipPath: 'inset(0)', opacity: 0 }, { height: '132px', clipPath: 'inset(0)', opacity: 1 }], {
     duration: 210, easing: 'cubic-bezier(.2, 0, 0, 1)',
   }]);
   f.animations[0]!.finish();
@@ -131,7 +132,7 @@ it('等待 Teleport 填入成员后从零展开，内容先清理仍能按可见
   f.setHeight(0);
   const removed = vi.fn();
   f.motion.leave(f.element as unknown as Element, removed);
-  expect(f.animate).toHaveBeenLastCalledWith([{ height: '132px' }, { height: '0px' }], {
+  expect(f.animate).toHaveBeenLastCalledWith([{ height: '132px', clipPath: 'inset(0)' }, { height: '0px', clipPath: 'inset(0)' }], {
     duration: 210, easing: 'cubic-bezier(.2, 0, 0, 1)',
   });
   f.target.value = null;
@@ -152,9 +153,30 @@ it('展开中途离开从当前可见高度收起，不跳回上一份较大的�
   await f.change(true, 132, 430);
   f.setHeight(70);
   f.motion.leave(f.element as unknown as Element, vi.fn());
-  expect(f.animate).toHaveBeenLastCalledWith([{ height: '70px' }, { height: '0px' }], {
+  expect(f.animate).toHaveBeenLastCalledWith([{ height: '70px', clipPath: 'inset(0)' }, { height: '0px', clipPath: 'inset(0)' }], {
     duration: 210, easing: 'cubic-bezier(.2, 0, 0, 1)',
   });
+  f.scope.stop();
+});
+
+it('快速切回时复用退场中的高度并保留聊天区占位', async () => {
+  const f = fixture();
+  const outgoing = f.element as unknown as HTMLElement;
+  const incoming = { ...f.element, getBoundingClientRect: () => ({ height: 132, top: 100, bottom: 232 }) } as unknown as HTMLElement;
+  f.setHeight(60);
+  const removed = vi.fn();
+  f.motion.leave(outgoing, removed);
+  f.target.value = null;
+  await nextTick();
+  f.setHeight(40);
+  f.target.value = incoming;
+  await nextTick();
+  await nextTick();
+  expect(f.animate).toHaveBeenLastCalledWith([
+    { height: '40px', clipPath: 'inset(0)', top: '-20px' }, { height: '132px', clipPath: 'inset(0)', top: '0px' },
+  ], { duration: 210, easing: 'cubic-bezier(.2, 0, 0, 1)' });
+  expect(removed).toHaveBeenCalledOnce();
+  expect(f.conversation.style.removeProperty).not.toHaveBeenCalled();
   f.scope.stop();
 });
 

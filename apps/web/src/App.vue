@@ -1286,7 +1286,7 @@ function participantListening(participant: Participant) {
           </div>
         </Transition>
         </div>
-        <Transition :css="false" @leave="voicePanelMotion.leave">
+        <Transition :css="false" @before-enter="voicePanelMotion.beforeEnter" @leave="voicePanelMotion.leave">
           <section v-if="showingJoinedGroup && groupParticipants.length > 0" ref="viewingTarget" class="voice-panel"
             :class="{ 'is-viewing': viewingWindows?.inlineExpanded }" aria-label="当前语音成员" />
         </Transition>
