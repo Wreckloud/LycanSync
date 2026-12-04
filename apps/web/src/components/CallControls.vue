@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
-import { ChevronDown, ChevronLeft, ChevronRight, Disc3, HeadphoneOff, Headphones, MicOff, MonitorPlay, MonitorUp, MonitorX, Settings, SlidersHorizontal, Volume2 } from '@lucide/vue';
+import { ChevronDown, ChevronLeft, ChevronRight, Disc3, HeadphoneOff, Headphones, MicOff, MonitorPlay, MonitorUp, MonitorX, Pencil, Settings, SlidersHorizontal, Volume2 } from '@lucide/vue';
 import VoiceLevelMic from './VoiceLevelMic.vue';
 import RangeValue from './RangeValue.vue';
 import { AUDIO_VOLUME_MAX, AUDIO_VOLUME_STEP } from '../rtc/audioPreferences';
@@ -284,35 +284,35 @@ onScopeDispose(() => {
             </svg>
             {{ recordingActive ? `停止录制 · ${recordingElapsed}` : sharing ? '开始录制' : '开始共享并录制' }}
           </button>
-          <button type="button" class="call-menu-action" :aria-expanded="submenu === 'call-share-settings'"
+          <button v-if="desktop" type="button" class="call-menu-action" :aria-expanded="submenu === 'call-share-settings'"
             aria-controls="call-share-settings" :disabled="shareBusy" @click="toggleSubmenu('call-share-settings')">
-            <SlidersHorizontal :size="15" />共享设置<span v-if="desktop">{{ SCREEN_SHARE_QUALITIES.find(preset => preset.id === quality)?.label }}</span><ChevronRight class="call-menu-chevron" :size="14" /></button>
+            <SlidersHorizontal :size="15" />共享设置<span>{{ SCREEN_SHARE_QUALITIES.find(preset => preset.id === quality)?.label }}</span><ChevronRight class="call-menu-chevron" :size="14" /></button>
+          <label class="call-menu-action"><Pencil :size="15" aria-hidden="true" />允许观看者绘制
+            <input type="checkbox" :checked="allowScreenAnnotations" @change="toggleScreenAnnotations" /></label>
           <button v-if="$slots.accompaniment" type="button" class="call-menu-action" :aria-expanded="submenu === 'call-accompaniment'"
             aria-controls="call-accompaniment" @click="toggleSubmenu('call-accompaniment')"><Disc3 :size="15" />播放伴奏<ChevronRight class="call-menu-chevron" :size="14" /></button>
           <button type="button" class="call-settings-entry" @click="emit('recordingSettings', opener!); closeMenu()"><Settings :size="15" />{{ settingsSectionTitle('recording') }}<ChevronRight class="call-menu-chevron" :size="14" /></button>
         </section>
         <Transition :name="submenuPlacement === 'right' ? 'surface-side' : 'surface-panel'">
-          <section v-if="submenu === 'call-share-settings'" id="call-share-settings" class="call-control-menu call-submenu" tabindex="-1" aria-label="共享设置">
+          <section v-if="submenu === 'call-share-settings' && desktop" id="call-share-settings" class="call-control-menu call-submenu" tabindex="-1" aria-label="共享设置">
             <header class="call-submenu-heading">
               <button v-if="submenuPlacement === 'compact'" type="button" class="call-menu-action call-submenu-back" aria-label="返回共享选项"
                 @click="toggleSubmenu('call-share-settings')"><ChevronLeft :size="14" /></button>
               共享设置
             </header>
-            <label v-if="desktop" class="call-share-audio"><span>共享音频</span><input type="checkbox" :checked="shareAudio"
+            <label class="call-share-audio"><span>共享音频</span><input type="checkbox" :checked="shareAudio"
               :disabled="shareBusy || shareAudioRestricted || !audioMode || audioMode === 'unavailable' || (audioMode === 'systemMix' && !sharing)"
               @change="toggleShareAudio" /></label>
-            <small v-if="desktop && sharing && shareAudioRestricted" class="call-audio-warning">远控画面不包含电脑声音，语音通话不受影响。</small>
-            <small v-else-if="desktop && audioMode === 'unavailable'" class="call-audio-warning">当前系统不支持共享音频。</small>
-            <label class="call-share-audio"><span>允许观看者绘制</span><input type="checkbox" :checked="allowScreenAnnotations"
-              @change="toggleScreenAnnotations" /></label>
-            <div v-if="desktop" class="call-quality-options" role="group" aria-label="画质预设">
+            <small v-if="sharing && shareAudioRestricted" class="call-audio-warning">远控画面不包含电脑声音，语音通话不受影响。</small>
+            <small v-else-if="audioMode === 'unavailable'" class="call-audio-warning">当前系统不支持共享音频。</small>
+            <div class="call-quality-options" role="group" aria-label="画质预设">
               <label v-for="preset in SCREEN_SHARE_QUALITIES" :key="preset.id">
                 <span>{{ preset.label }}<small>{{ screenShareQuality(preset.id, customQuality).description }}</small></span>
                 <input type="radio" name="call-share-quality" :value="preset.id" :checked="quality === preset.id" :disabled="shareBusy"
                   @change="chooseQuality(preset.id)" @click="quality === preset.id && chooseQuality(preset.id)" />
               </label>
             </div>
-            <ExpandSection v-if="desktop" :open="quality === 'custom'">
+            <ExpandSection :open="quality === 'custom'">
               <ScreenShareCustomQuality :model-value="customQuality" :disabled="shareBusy"
                 @update:model-value="emit('quality', 'custom', $event)" />
             </ExpandSection>
@@ -357,6 +357,7 @@ onScopeDispose(() => {
 .call-menu-action > span { margin-left: auto; color: var(--muted); font-size: 12px; }
 .call-menu-action > span + svg { margin-left: 0; }
 .call-menu-action > svg { flex-shrink: 0; }
+.call-menu-action > input[type='checkbox'] { flex-shrink: 0; margin: 0; margin-inline-start: auto; accent-color: var(--accent); }
 .call-menu-action.is-danger { color: var(--danger); }
 .call-settings-entry { border-top: 1px solid var(--border); border-radius: 0; padding-top: 12px; }
 .call-menu-stack { position: absolute; z-index: 30; right: 0; bottom: calc(100% + 8px); }

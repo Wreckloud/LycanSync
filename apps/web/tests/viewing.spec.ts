@@ -1663,13 +1663,11 @@ test('绘制权限默认关闭，菜单与设置共用保存状态', async ({ pa
   };
   const openMenu = async () => {
     await page.getByRole('button', { name: '共享选项', exact: true }).click();
-    await page.getByRole('button', { name: '共享设置', exact: true }).click();
-    return page.getByRole('region', { name: '共享设置', exact: true }).getByRole('checkbox', { name: '允许观看者绘制' });
+    return page.getByRole('region', { name: '共享选项', exact: true }).getByRole('checkbox', { name: '允许观看者绘制' });
   };
   const menu = await openMenu();
   await expect(menu).not.toBeChecked();
   await menu.check();
-  await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await expect(await openSettings()).toBeChecked();
   await page.reload();
