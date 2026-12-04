@@ -55,7 +55,7 @@ test('跨消息复制完整记录和附件说明，单段文字仍按选区复�
   await mockChatShell(page);
   const records = [chatMessage(1), { ...chatMessage(2), content: '**A消息** 2' }, imageMessage(3, 'image'),
     fileMessage('A04', 'video', '合练.mp4', '第二局'), fileMessage('A05', 'notes', '战术.txt'),
-    { ...chatMessage(6), senderUserId: 'friend', senderNickname: '队友' }];
+    { ...chatMessage(6), senderUserId: 'friend', senderNickname: '队友' }, chatMessage(7)];
   await page.route('**/api/groups**', route => {
     const url = new URL(route.request().url());
     if (url.pathname === '/api/groups') return route.fulfill({ json: [group] });
@@ -112,6 +112,7 @@ test('跨消息复制完整记录和附件说明，单段文字仍按选区复�
   expect(entries.at(-1)).toMatch(/^队友  .*:\d{2}:06\n/);
   await page.mouse.click(end.left, end.middle);
   await drag(end.right - 1, end.middle, end.right - 7, end.middle);
+  expect(await page.evaluate(() => getSelection()!.toString())).toBe('6');
   expect(await copy()).toBe('6');
   const name = await textBox('[data-message-id="A06"] .chat-message-meta strong');
   await drag(name.right + 3, name.middle, name.left, name.middle);
@@ -124,6 +125,25 @@ test('跨消息复制完整记录和附件说明，单段文字仍按选区复�
   });
   expect(await copy()).toBe('A消息');
   await page.locator('.message-list').screenshot({ path: testInfo.outputPath('markdown-chat-copy.png') });
+
+  const lastName = await textBox('[data-message-id="A06"] .chat-message-meta strong');
+  const line = await textBox(last);
+  const directions = [[line.right + 24, line.left - 4], [line.left, line.right + 24]] as const;
+  for (const [from, to] of directions) {
+    await drag(from, line.middle, to, lastName.middle);
+    expect((await page.evaluate(() => getSelection()!.toString())).trim()).toBe('A消息 6');
+    expect(await copy()).toBe('A消息 6');
+  }
+  const selectedRow = (await page.locator('[data-message-id="A06"]').boundingBox())!;
+  await page.screenshot({ path: testInfo.outputPath('single-message-selection.png'), clip: {
+    x: selectedRow.x, y: selectedRow.y, width: Math.min(380, selectedRow.width), height: selectedRow.height,
+  } });
+  await page.locator(last).evaluate(element => {
+    const nextHeader = document.querySelector('[data-message-id="A07"] .chat-message-meta time')!;
+    const focus = nextHeader.firstChild!;
+    window.getSelection()!.setBaseAndExtent(element.firstChild!, 2, focus, focus.textContent!.length);
+  });
+  expect(await copy()).toBe('息 6');
 });
 
 test('长文本输入和清空平滑伸缩，发送后随输入框收起完整抵达最新消息', async ({ page }) => {

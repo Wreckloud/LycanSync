@@ -349,6 +349,62 @@ function senderAvatar(message: ChatMessage) {
   return message.senderUserId === props.user.id ? props.user.avatar : members.value.get(message.senderUserId)?.avatar ?? message.senderAvatar ?? '';
 }
 
+let chatSelectionDrag: AbortController | undefined;
+
+function startChatSelection(event: PointerEvent) {
+  cancelScrollFollow();
+  chatSelectionDrag?.abort();
+  if (event.pointerType !== 'mouse' || event.button !== 0 || !(event.target instanceof Element)) return;
+  const content = event.target.closest('.chat-message-content');
+  const row = content?.closest('.chat-message');
+  if (!content || !row) return;
+  const drag = new AbortController();
+  chatSelectionDrag = drag;
+  const listener = { signal: drag.signal };
+  let pointer: PointerEvent | undefined;
+  const protectSelection = () => {
+    if (!pointer) return;
+    const selected = window.getSelection();
+    if (!selected?.anchorNode || !selected.focusNode || selected.isCollapsed
+        || !content.contains(selected.anchorNode) || content.contains(selected.focusNode)) return;
+    const rowBounds = row.getBoundingClientRect();
+    if (pointer.clientY < rowBounds.top || pointer.clientY >= rowBounds.bottom) return;
+    // 鼠标还在同一条消息里时，把越过昵称或正文边缘的落点映射回正文。
+    const bounds = content.getBoundingClientRect();
+    const x = Math.min(Math.max(pointer.clientX, bounds.left + 1), bounds.right - 1);
+    const y = Math.min(Math.max(pointer.clientY, bounds.top + 1), bounds.bottom - 1);
+    const caret = document.caretPositionFromPoint?.(x, y);
+    if (caret && content.contains(caret.offsetNode)) {
+      selected.setBaseAndExtent(selected.anchorNode, selected.anchorOffset, caret.offsetNode, caret.offset);
+    } else {
+      clampChatSelection(selected, content);
+    }
+  };
+  document.addEventListener('selectionchange', protectSelection, listener);
+  document.addEventListener('pointermove', (move) => {
+    if (move.pointerId === event.pointerId) pointer = move;
+  }, listener);
+  const finish = (up: PointerEvent) => {
+    if (up.pointerId !== event.pointerId) return;
+    if (pointer) {
+      pointer = up;
+      protectSelection();
+    }
+    drag.abort();
+  };
+  document.addEventListener('pointerup', finish, listener);
+  document.addEventListener('pointercancel', finish, listener);
+  window.addEventListener('blur', () => drag.abort(), listener);
+}
+
+function clampChatSelection(selected: Selection, content: Element) {
+  if (!selected.anchorNode || !selected.focusNode || content.contains(selected.focusNode)) return;
+  const bounds = new Range();
+  bounds.selectNodeContents(content);
+  const offset = bounds.comparePoint(selected.focusNode, selected.focusOffset) < 0 ? 0 : content.childNodes.length;
+  selected.setBaseAndExtent(selected.anchorNode, selected.anchorOffset, content, offset);
+}
+
 function copyChatSelection(event: ClipboardEvent) {
   const selected = window.getSelection();
   if (!event.clipboardData || !selected || selected.isCollapsed || !selected.rangeCount) return;
@@ -362,7 +418,24 @@ function copyChatSelection(event: ClipboardEvent) {
   if (element?.closest('.chat-message-main, .chat-message-meta')) return;
 
   const selectedIds = new Set(Array.from(list.querySelectorAll<HTMLElement>('article[data-message-id]'))
-    .filter(row => range.intersectsNode(row)).map(row => row.dataset.messageId));
+    .filter(row => range.intersectsNode(row) && Array.from(row.querySelector('.chat-message-main')?.children ?? []).some(content => {
+      if (!range.intersectsNode(content)) return false;
+      if (!content.classList.contains('chat-message-content')) return true;
+      const text = range.cloneRange();
+      if (!content.contains(text.startContainer)) text.setStart(content, 0);
+      if (!content.contains(text.endContainer)) text.setEnd(content, content.childNodes.length);
+      return Boolean(text.toString().trim());
+    })).map(row => row.dataset.messageId));
+  if (selectedIds.size < 2) {
+    const anchor = selected.anchorNode;
+    const content = (anchor instanceof Element ? anchor : anchor?.parentElement)?.closest('.chat-message-content');
+    if (content) {
+      clampChatSelection(selected, content);
+      event.clipboardData.setData('text/plain', selected.toString());
+      event.preventDefault();
+    }
+    return;
+  }
   const entries = messages.value.filter(message => selectedIds.has(message.id)).map(message => {
     const lines = [senderName(message) + '  ' + formatFullMessageTime(message.createdAt)];
     if (message.content) lines.push(message.content);
@@ -431,6 +504,7 @@ onScopeDispose(() => {
   window.removeEventListener('focus', refreshOnActivation);
   document.removeEventListener('copy', copyChatSelection);
   document.removeEventListener('visibilitychange', handleVisibilityChange);
+  chatSelectionDrag?.abort();
   selection.abort();
   transfers.listeners.delete(receiveSent);
   clearPendingAttachments();
@@ -447,7 +521,7 @@ onScopeDispose(() => {
     </div>
     <div class="chat-timeline">
       <div :ref="scroll.list" class="message-list" :class="{ 'group-content-ready': initialLoaded }"
-        @scroll="onScroll" @scrollend="onScrollEnd" @wheel="onWheel" @pointerdown="cancelScrollFollow"
+        @scroll="onScroll" @scrollend="onScrollEnd" @wheel="onWheel" @pointerdown="startChatSelection"
         @keydown="['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes($event.key) && cancelScrollFollow()">
         <div v-if="!initialLoaded && (pollError || initialLoadingHint)" class="chat-initial-state" :class="{ 'is-empty': !messages.length }">
           <template v-if="pollError">
