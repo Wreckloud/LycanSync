@@ -9,6 +9,14 @@ export interface ScreenSharePreferences {
 
 const STORAGE_KEY = 'lycansync.screen-share';
 
+export function readScreenAnnotationPreference(userId: string) {
+  return localStorage.getItem(`${STORAGE_KEY}.draw:${userId}`) === 'true';
+}
+
+export function saveScreenAnnotationPreference(userId: string, enabled: boolean) {
+  localStorage.setItem(`${STORAGE_KEY}.draw:${userId}`, String(enabled));
+}
+
 /** 当前设备的采集偏好只在新建共享会话时读取。 */
 export function readScreenSharePreferences(storage?: Pick<Storage, 'getItem'>): ScreenSharePreferences {
   const saved = (storage ?? globalThis.localStorage)?.getItem(STORAGE_KEY);

@@ -13,10 +13,10 @@ describe('远控确认与私密展示', () => {
     vi.stubGlobal('HTMLElement', class {});
     const html = await renderToString(createSSRApp(RemoteControlRequest, { name: '好友', busy: false }));
     expect(html).toContain('role="dialog"');
-    const [publicVideo, annotations] = html.match(/<input[^>]*type="checkbox"[^>]*>/g) ?? [];
+    const checkboxes = html.match(/<input[^>]*type="checkbox"[^>]*>/g) ?? [];
+    expect(checkboxes).toHaveLength(1);
+    const [publicVideo] = checkboxes;
     expect(publicVideo).toContain('checked');
-    expect(annotations).toBeDefined();
-    expect(annotations).not.toContain('checked');
     expect(html).toContain('频道成员都能观看，只有申请者能控制');
     expect(html.match(/<button[^>]*class="confirm-button"[^>]*>/)?.[0]).toContain('disabled');
     expect(html.indexOf('>拒绝</button>')).toBeLessThan(html.indexOf('>接受并共享</button>'));

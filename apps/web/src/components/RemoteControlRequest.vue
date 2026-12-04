@@ -4,11 +4,10 @@ import InlineFeedback from './InlineFeedback.vue';
 import { keepDialogFocus } from './dialogFocus';
 
 defineProps<{ name: string; busy: boolean }>();
-const emit = defineEmits<{ reject: []; allow: [sourceId: string, publicVideo: boolean, allowAnnotations: boolean] }>();
+const emit = defineEmits<{ reject: []; allow: [sourceId: string, publicVideo: boolean] }>();
 const monitors = ref<Array<{ sourceId: string; title: string; primary: boolean }>>([]);
 const sourceId = ref('');
 const publicVideo = ref(true);
-const allowAnnotations = ref(false);
 const loading = ref(false);
 const error = ref('');
 const dialog = ref<HTMLElement | null>(null);
@@ -51,14 +50,12 @@ onScopeDispose(() => {
       <label class="remote-request-option"><input v-model="publicVideo" type="checkbox" :disabled="busy">
         向语音频道其他成员公开画面</label>
       <p class="remote-scope-note">{{ publicVideo ? '频道成员都能观看，只有申请者能控制；语音通话不受影响。' : '只有申请者能观看和控制，其他成员只能看到控制状态；语音通话不受影响。' }}</p>
-      <label class="remote-request-option"><input v-model="allowAnnotations" type="checkbox" :disabled="busy">
-        允许申请者在本次控制中标记画面</label>
       <footer class="card-actions">
         <button type="button" @click="emit('reject')">{{ busy ? '取消准备' : '拒绝' }}</button>
         <InlineFeedback :message="error" :pending="busy ? '正在准备远程控制…' : loading ? '正在读取显示器…' : ''" />
         <button v-if="error" type="button" :disabled="busy || loading" @click="loadMonitors">重试</button>
         <button type="button" class="confirm-button" :disabled="busy || loading || !sourceId || Boolean(error)"
-          @click="emit('allow', sourceId, publicVideo, allowAnnotations)">接受并共享</button>
+          @click="emit('allow', sourceId, publicVideo)">接受并共享</button>
       </footer>
     </section>
   </div>

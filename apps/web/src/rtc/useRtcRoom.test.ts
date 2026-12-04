@@ -1,4 +1,4 @@
-import { computed, effectScope, watch } from 'vue';
+import { computed, effectScope, ref, watch } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LocalAudioTrack, Track } from 'livekit-client';
 import { useRtcRoom } from './useRtcRoom';
@@ -327,7 +327,7 @@ function receiveRemoteControl(identity: string, message: RemoteControlMessage) {
 
 function beginRemoteControlApproval(rtc: ReturnType<typeof useRtcRoom>, identity = 'viewer-a', publicVideo = true) {
   const request = rtc.remoteControlRequest.value!;
-  const approving = rtc.allowRemoteControl('monitor:1:0', publicVideo, false);
+  const approving = rtc.allowRemoteControl('monitor:1:0', publicVideo);
   receiveRemoteControl(identity, { type: 'controllerReady', requestId: request.requestId });
   return approving;
 }
@@ -2221,6 +2221,33 @@ describe('room media lifecycle', () => {
     }
   });
 
+  it('普通共享发布后即向观看者开放绘制，结束共享撤销当前轨道的笔迹', async () => {
+    configureNativeScreenDesktop();
+    const viewer = addRemoteParticipant('viewer-a');
+    addRemoteParticipant('viewer-b');
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom({ allowScreenAnnotations: () => true,
+      inputGain: 1, processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: false } }))!;
+    try {
+      await rtc.join('public-drawing');
+      const drawingPackets = () => rtcMocks.sentPackets.filter(packet => packet.options.topic === SCREEN_ANNOTATIONS_TOPIC);
+      expect(drawingPackets()).toEqual([]);
+      await rtc.setMediaEnabled(Track.Source.ScreenShare, true, { sourceId: 'window:test:0', shareAudio: false });
+      const grant = drawingPackets().at(-1)!;
+      expect(grant.options.destinationIdentities).toEqual(['viewer-a', 'viewer-b']);
+      const permit = JSON.parse(new TextDecoder().decode(grant.payload));
+      const stroke = new TextEncoder().encode(JSON.stringify({ ...permit, type: 'stroke', id: 'mark', points: [[1, 2], [3, 4]] }));
+      mockRoom().emit('dataReceived', stroke, { ...viewer }, 'reliable', SCREEN_ANNOTATIONS_TOPIC);
+      expect(rtc.annotations.strokes.value).toHaveLength(0);
+      mockRoom().emit('dataReceived', stroke, viewer, 'reliable', SCREEN_ANNOTATIONS_TOPIC);
+      expect(rtc.annotations.strokes.value).toHaveLength(1);
+      await rtc.setMediaEnabled(Track.Source.ScreenShare, false);
+      expect(rtc.annotations.strokes.value).toHaveLength(0);
+      mockRoom().emit('dataReceived', stroke, viewer, 'reliable', SCREEN_ANNOTATIONS_TOPIC);
+      expect(rtc.annotations.strokes.value).toHaveLength(0);
+    } finally { await rtc.leave(); scope.stop(); }
+  });
+
   it.each([true, false])('未共享时接受后自动开屏，公开=%s，临时共享结束即回收且不影响语音', async (publicVideo) => {
     configureNativeScreenDesktop();
     const authorize = vi.fn().mockResolvedValue({ changed: true });
@@ -2229,22 +2256,31 @@ describe('room media lifecycle', () => {
     addRemoteParticipant('viewer-a');
     addRemoteParticipant('bystander');
     const scope = effectScope();
-    const rtc = scope.run(() => useRtcRoom())!;
+    const allowAnnotations = ref(false);
+    const rtc = scope.run(() => useRtcRoom({ allowScreenAnnotations: () => allowAnnotations.value,
+      inputGain: 1, processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: false } }))!;
     try {
       await rtc.join('automatic-control');
       const microphone = mockRoom().localParticipant.getTrackPublication(Track.Source.Microphone);
       receiveRemoteControl('viewer-a', { type: 'request', requestId: 'control-request' });
       expect(rtcMocks.nativeStarts).not.toHaveBeenCalled();
-      const approving = rtc.allowRemoteControl('monitor:1:0', publicVideo, true);
+      const approving = rtc.allowRemoteControl('monitor:1:0', publicVideo);
       expect(rtcMocks.nativeStarts).not.toHaveBeenCalled();
       receiveRemoteControl('viewer-a', { type: 'controllerReady', requestId: 'control-request' });
       expect(await approving).toBe(true);
       const video = mockRoom().localParticipant.getTrackPublication(Track.Source.ScreenShare) as { trackSid: string; track: unknown };
       const annotationPackets = () => rtcMocks.sentPackets.filter(packet => packet.options.topic === SCREEN_ANNOTATIONS_TOPIC)
         .map(({ payload, options }) => ({ message: JSON.parse(new TextDecoder().decode(payload)), recipients: options.destinationIdentities }));
+      const drawingViewers = publicVideo ? ['viewer-a', 'bystander'] : ['viewer-a'];
+      expect(annotationPackets()).toEqual([]);
+      allowAnnotations.value = true;
       expect(annotationPackets()).toEqual([{
-        message: { type: 'permit', sid: video.trackSid, key: expect.any(String) }, recipients: ['viewer-a'],
+        message: { type: 'permit', sid: video.trackSid, key: expect.any(String) }, recipients: drawingViewers,
       }]);
+      allowAnnotations.value = false;
+      expect(annotationPackets().at(-1)).toEqual({
+        message: { type: 'permit', sid: video.trackSid, key: null }, recipients: drawingViewers,
+      });
       const permissions = rtcMocks.subscriptionPermissions.at(-1)!;
       expect(permissions.allowAll).toBe(false);
       const allowed = (identity: string) => (permissions.permissions as Array<{ participantIdentity: string; allowedTrackSids: string[] }>)
@@ -2267,9 +2303,6 @@ describe('room media lifecycle', () => {
       }
       expect(await rtc.revokeRemoteControl()).toBe(true);
       expect(annotationPackets()).toHaveLength(2);
-      expect(annotationPackets().at(-1)).toEqual({
-        message: { type: 'permit', sid: video.trackSid, key: null }, recipients: ['viewer-a'],
-      });
       expect(rtcMocks.nativeStops).toHaveBeenCalledExactlyOnceWith('monitor:1:0-session');
       expect(mockRoom().localParticipant.getTrackPublication(Track.Source.ScreenShare)).toBeUndefined();
       expect(mockRoom().localParticipant.getTrackPublication(Track.Source.Microphone)).toBe(microphone);
@@ -2289,7 +2322,7 @@ describe('room media lifecycle', () => {
     try {
       await rtc.join('cancel-before-video-start');
       receiveRemoteControl('viewer-a', { type: 'request', requestId: 'late-capture' });
-      const approving = rtc.allowRemoteControl('monitor:1:0', publicVideo, true);
+      const approving = rtc.allowRemoteControl('monitor:1:0', publicVideo);
       receiveRemoteControl('viewer-a', { type: 'controllerReady', requestId: 'late-capture' });
       await vi.waitFor(() => expect(rtcMocks.nativeStarts).toHaveBeenCalledOnce());
       await rtc.rejectRemoteControl();
@@ -2509,7 +2542,7 @@ describe('room media lifecycle', () => {
     try {
       await rtc.join('invalid-monitor');
       receiveRemoteControl('viewer-a', { type: 'request', requestId: 'expired' });
-      const invalid = rtc.allowRemoteControl('monitor:expired:0', false, false);
+      const invalid = rtc.allowRemoteControl('monitor:expired:0', false);
       receiveRemoteControl('viewer-a', { type: 'controllerReady', requestId: 'expired' });
       expect(await invalid).toBe(false);
       expect(rtcMocks.nativeStarts).not.toHaveBeenCalled();

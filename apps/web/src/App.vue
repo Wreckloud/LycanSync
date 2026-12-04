@@ -34,6 +34,7 @@ import { createGroup, updateGroup, findGroup, findGroups,
   type GroupDetail, type GroupMember, type GroupSummary } from './group/groupApi';
 import { useRtcRoom } from './rtc/useRtcRoom';
 import { screenAnnotationsKey } from './rtc/screenAnnotations';
+import { readScreenAnnotationPreference, saveScreenAnnotationPreference } from './settings/screenSharePreferences';
 import { useMicrophoneTest } from './rtc/useMicrophoneTest';
 import { useLocalVoiceActivity } from './rtc/useLocalVoiceActivity';
 import { useMicrophoneDevices } from './rtc/useMicrophoneDevices';
@@ -100,6 +101,18 @@ const desktop = window.lycanDesktop;
 const audioOutput = useAudioOutput(audioPreferences, navigator.mediaDevices, desktop);
 const callSounds = useCallSounds(outputVolume, callSoundPreferences, audioOutput);
 const { notice: viewerNotice, noticeEvent: viewerNoticeEvent } = useNotice();
+const allowScreenAnnotations = ref(false);
+try { allowScreenAnnotations.value = readScreenAnnotationPreference(props.user.id); }
+catch { viewerNotice.value = '无法读取画面绘制设置，已关闭该权限。'; }
+function setAllowScreenAnnotations(enabled: boolean) {
+  if (!enabled) allowScreenAnnotations.value = false;
+  try {
+    saveScreenAnnotationPreference(props.user.id, enabled);
+    allowScreenAnnotations.value = enabled;
+  } catch {
+    viewerNotice.value = enabled ? '画面绘制设置未能保存，请重试。' : '已关闭本次画面绘制，但下次启动可能恢复原设置。';
+  }
+}
 const mainWindowVisible = ref(true);
 const windowLayout = observeWindowLayoutRestore(window);
 watch(mainWindowVisible, visible => visible ? windowLayout.restore() : windowLayout.suspend(), { flush: 'sync' });
@@ -152,6 +165,7 @@ const rtc = reactive(useRtcRoom({
   inputDeviceId: audioPreferences.inputDeviceId.value,
   screenShareQuality: captureQuality.value,
   customScreenShareQuality: captureCustomQuality.value,
+  allowScreenAnnotations: () => allowScreenAnnotations.value,
   inputGain: inputGain.value,
   processing: audioProcessing,
   events: {
@@ -1339,6 +1353,7 @@ function participantListening(participant: Participant) {
                       :quality="rtc.screenShareActive ? rtc.currentScreenShareQuality : captureQuality"
                       :custom-quality="rtc.screenShareActive ? rtc.currentCustomScreenShareQuality : captureCustomQuality"
                       :share-audio="rtc.screenShareActive ? sharingAudio : preferredShareAudio"
+                      :allow-screen-annotations="allowScreenAnnotations" @allow-screen-annotations="setAllowScreenAnnotations"
                       :audio-mode="rtc.screenShareActive ? rtc.currentScreenShareAudioMode : preferredAudioMode"
                       :share-audio-restricted="rtc.screenShareAudioRestricted"
                       :recording-active="recording.active.value" :recording-busy="recording.busy.value" :recording-elapsed="recording.elapsed.value"
@@ -1407,6 +1422,7 @@ function participantListening(participant: Participant) {
       :share-quality="rtc.screenShareActive ? rtc.currentScreenShareQuality : captureQuality"
       :custom-share-quality="rtc.screenShareActive ? rtc.currentCustomScreenShareQuality : captureCustomQuality"
       :change-share-quality="changeScreenShareQuality" :change-share-audio="changeScreenShareAudio" :shared-audio="sharingAudio"
+      :allow-screen-annotations="allowScreenAnnotations" :change-screen-annotations="setAllowScreenAnnotations"
       :recording="recording" :preferences="audioPreferences" :audio-output="audioOutput" :rtc="rtc" :microphone-test="microphoneTest" :microphone-devices="microphoneDevices" :diagnostic-report="diagnosticReport" :input-level-percent="localInputLevelPercent"
       :activity="currentActivity" :presence-status="publicPresenceStatus" :show-activity="showActivity" :show-last-online="showLastOnline" :activity-error="activityVisibilityError || presenceSyncError"
       :presence-mode="presenceMode" :presence-ready="presenceReady" :presence-syncing="presenceSyncing"

@@ -11,9 +11,12 @@ import InlineFeedback from '../InlineFeedback.vue';
 
 const props = defineProps<{
   active: boolean;
+  desktop: boolean;
   rtc: Pick<UnwrapNestedRefs<ReturnType<typeof useRtcRoom>>, 'screenShareActive' | 'currentScreenShareAudioMode'
     | 'screenShareQualityBusy' | 'screenShareSourceBusy' | 'busySources' | 'notice' | 'screenShareAudioRestricted'>;
   sharedAudio: boolean;
+  allowScreenAnnotations: boolean;
+  changeScreenAnnotations: (enabled: boolean) => void;
   quality: ScreenShareQualityId; customQuality: CustomScreenShareQuality;
   changeQuality: (quality: ScreenShareQualityId, customQuality?: CustomScreenShareQuality) => Promise<boolean>;
   changeAudio: (enabled: boolean) => Promise<boolean>;
@@ -57,8 +60,14 @@ function toggleCursor(event: Event) {
   } catch { cursorError.value = '光标设置未能保存，请重试。'; }
   input.checked = hideCursor.value;
 }
+function toggleScreenAnnotations(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const enabled = input.checked;
+  input.checked = props.allowScreenAnnotations;
+  props.changeScreenAnnotations(enabled);
+}
 watch(() => [props.active, props.rtc.screenShareActive], ([active]) => {
-  if (!active) return;
+  if (!active || !props.desktop) return;
   cursorError.value = '';
   try { hideCursor.value = readScreenSharePreferences().hideCursor; }
   catch { cursorError.value = '无法读取光标设置，请重新选择。'; }
@@ -72,23 +81,29 @@ watch(() => [props.active, props.rtc.screenShareActive], ([active]) => {
   <section class="settings-section">
     <section class="settings-block">
       <h2>共享画面</h2>
-      <p>调整当前及下次共享的画质。录像画质可单独设置。</p>
-      <SegmentedControl :model-value="quality" :options="SCREEN_SHARE_QUALITIES" label="共享画质"
-        :disabled="shareBusy" :aria-busy="shareBusy" @update:model-value="selectQuality" />
-      <p class="share-quality-description"><strong>{{ selectedQuality.description }}</strong><span>{{ selectedQuality.guidance }}</span></p>
-      <ExpandSection :open="quality === 'custom'">
-        <ScreenShareCustomQuality :model-value="customQuality" :disabled="shareBusy" @update:model-value="selectQuality('custom', $event)" />
-      </ExpandSection>
-      <InlineFeedback :message="qualityError" />
+      <template v-if="desktop">
+        <p>调整当前及下次共享的画质。录像画质可单独设置。</p>
+        <SegmentedControl :model-value="quality" :options="SCREEN_SHARE_QUALITIES" label="共享画质"
+          :disabled="shareBusy" :aria-busy="shareBusy" @update:model-value="selectQuality" />
+        <p class="share-quality-description"><strong>{{ selectedQuality.description }}</strong><span>{{ selectedQuality.guidance }}</span></p>
+        <ExpandSection :open="quality === 'custom'">
+          <ScreenShareCustomQuality :model-value="customQuality" :disabled="shareBusy" @update:model-value="selectQuality('custom', $event)" />
+        </ExpandSection>
+        <InlineFeedback :message="qualityError" />
+      </template>
       <div class="settings-toggle-group">
-        <div v-if="rtc.screenShareActive" class="settings-toggle">
+        <div v-if="desktop && rtc.screenShareActive" class="settings-toggle">
           <span><strong>共享声音</strong><small>{{ rtc.screenShareAudioRestricted ? '远控画面不包含电脑声音，语音通话不受影响。'
             : audioMode === 'systemMix' ? '当前系统将共享全部电脑声音。'
               : audioMode === 'process' ? '共享所选应用的声音，与录制声音分开控制。' : '当前系统不支持共享声音。' }}</small></span>
           <input type="checkbox" aria-label="共享声音" :checked="sharedAudio" :disabled="shareBusy || audioMode === 'unavailable' || rtc.screenShareAudioRestricted" @change="toggleAudio" />
         </div>
         <InlineFeedback :message="audioError" />
-        <div class="settings-toggle">
+        <label class="settings-toggle">
+          <span><strong>允许观看者绘制</strong><small>能看到你共享画面的成员可以直接使用画笔。设置会用于当前和之后的共享。</small></span>
+          <input type="checkbox" aria-label="允许观看者绘制" :checked="allowScreenAnnotations" @change="toggleScreenAnnotations" />
+        </label>
+        <div v-if="desktop" class="settings-toggle">
           <span><strong>隐藏共享画面中的光标</strong><small>开启后，下次共享时朋友看不到你的指针。</small></span>
           <input type="checkbox" aria-label="隐藏共享画面中的光标" :checked="hideCursor" @change="toggleCursor" />
         </div>

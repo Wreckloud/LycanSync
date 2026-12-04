@@ -79,6 +79,7 @@ interface RtcRoomOptions {
   inputDeviceId?: string;
   screenShareQuality?: ScreenShareQualityId;
   customScreenShareQuality?: CustomScreenShareQuality;
+  allowScreenAnnotations?: () => boolean;
   inputGain: number;
   processing: AudioProcessingSettings;
   events?: RtcRoomEvents;
@@ -227,18 +228,21 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   });
   const stopNativeRemoteControlListener = window.lycanDesktop?.onNativeRemoteControlStopped?.(target => remoteControl.stopFromDesktop(target));
   onScopeDispose(() => stopNativeRemoteControlListener?.());
+  function annotationShare() {
+    void revision.value;
+    const currentRoom = activeRoom.value;
+    if (!options?.allowScreenAnnotations?.() || status.value !== 'connected' || !currentRoom
+        || screenShareResource?.stopping || screenShareResource?.sourceChanging) return null;
+    const publication = currentRoom.localParticipant.getTrackPublication(Track.Source.ScreenShare);
+    const registry = tracksByRoom.get(currentRoom);
+    if (!publication?.track || !registry || registry.publishedSids.get(publication.track) !== publication.trackSid) return null;
+    return { sid: publication.trackSid, onlyViewer: registry.controllers.get(publication.track) };
+  }
   const annotations = markRaw(useScreenAnnotations({
     room: () => status.value === 'connected' ? activeRoom.value : null,
-    localShare: () => {
-      void revision.value;
-      const publication = activeRoom.value?.localParticipant.getTrackPublication(Track.Source.ScreenShare);
-      if (!publication?.track || screenShareResource?.stopping || screenShareResource?.sourceChanging) return null;
-      return { sid: publication.trackSid, onlyViewer: screenShareResource?.controllerIdentity };
-    },
+    localShare: annotationShare,
   }));
-  watch(remoteControl.owner, owner => {
-    annotations.setRecipient(owner?.annotationTrackSid ? { identity: owner.identity, sid: owner.annotationTrackSid } : null);
-  }, { flush: 'sync' });
+  watch(annotationShare, annotations.updateLocalShare, { flush: 'sync' });
 
   function updateTrackSubscriptionPermissions(currentRoom: Room) {
     if (activeRoom.value !== currentRoom) return;
@@ -500,7 +504,9 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       currentRoom.on(RoomEvent.DataReceived, (payload, sender, _kind, topic) => {
         if (!remoteEventsEnabled || !sender?.identity || activeRoom.value !== currentRoom) return;
         if (topic === REMOTE_CONTROL_TOPIC) remoteControl.handleData(currentRoom, sender.identity, payload);
-        else if (topic === SCREEN_ANNOTATIONS_TOPIC) annotations.receive(currentRoom, sender.identity, payload);
+        else if (topic === SCREEN_ANNOTATIONS_TOPIC && currentRoom.remoteParticipants.get(sender.identity) === sender) {
+          annotations.receive(currentRoom, sender.identity, payload);
+        }
       });
       // 3. SDK 实例保持原样；事件更新数组与版本，驱动 Vue 重读成员和轨道状态。
       const applyRemoteAudioSubscription = (participant: RemoteParticipant) => {
@@ -1293,8 +1299,8 @@ export function useRtcRoom(options?: RtcRoomOptions) {
             && currentRoom.state === ConnectionState.Connected && shareResource?.liveKitTrackId != null,
           onGameSourceChanging: async () => {
             if (!shareResource || screenShareResource !== shareResource || shareResource.stopping) throw new Error('nativeVideoSessionStopped');
-            annotations.setRecipient(null);
             shareResource.sourceChanging = true;
+            annotations.updateLocalShare();
             if (!await applyScreenShareAudioEnabled(false, true)) throw new Error('nativeAudioStopNotConfirmed');
             await remoteControl.endShare(currentRoom, shareResource.remoteShare);
           },
@@ -1901,7 +1907,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     discardQueuedRemotePointer: () => remoteControl.discardQueuedPointer(),
     retryRemoteControlCleanup: () => remoteControl.retryCleanup(),
     remoteControlCleanupPending: remoteControl.cleanupPending,
-    allowRemoteControl: (sourceId: string, publicVideo: boolean, allowAnnotations: boolean) => remoteControl.allow(sourceId, publicVideo, allowAnnotations),
+    allowRemoteControl: (sourceId: string, publicVideo: boolean) => remoteControl.allow(sourceId, publicVideo),
     rejectRemoteControl: () => remoteControl.reject(),
     cancelPendingRemoteControl: (identity?: string) => remoteControl.cancelPending(identity),
     cancelPendingScreenShareSelection };

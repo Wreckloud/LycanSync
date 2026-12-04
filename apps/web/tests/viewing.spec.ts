@@ -217,8 +217,8 @@ export function useRtcRoom() {
     sendRemoteControlInput(input) { inputs.push(input); },
     async exitRemoteControl() { remoteControlActive.value = null; },
     async revokeRemoteControl() {}, async retryRemoteControlCleanup() {},
-    async allowRemoteControl(sourceId, publicVideo, allowAnnotations) {
-      controlApprovals.push({ sourceId, publicVideo, allowAnnotations });
+    async allowRemoteControl(sourceId, publicVideo) {
+      controlApprovals.push({ sourceId, publicVideo });
       remoteControlRequest.value = null;
     },
     async rejectRemoteControl() { remoteControlRequest.value = null; }, async cancelPendingRemoteControl() { remoteControlPending.value = null; }, cancelPendingScreenShareSelection() {}
@@ -1622,37 +1622,64 @@ test('收到远控请求后误点遮罩保留请求，明确拒绝才关闭', as
   await expect(dialog).toHaveCount(0);
 });
 
-test('被控方每次单独勾选画面标记，关闭请求后下一次默认不勾选', async ({ page }, testInfo) => {
+test('远控确认只选择显示器与观看范围，画笔设置有单独入口', async ({ page }, testInfo) => {
   await page.evaluate(() => {
     Object.assign(window, { lycanDesktop: {
       async listNativeVideoSources() { return { sources: [{ sourceId: 'monitor:primary', kind: 'monitor', primary: true }] }; },
     } });
   });
-  type Approval = { sourceId: string; publicVideo: boolean; allowAnnotations: boolean };
+  type Approval = { sourceId: string; publicVideo: boolean };
   type RequestHarness = { __viewingTest: { requestControl(id: string): void; controlApprovals(): Approval[] } };
   const request = (id: string) => page.evaluate(identity => (window as unknown as RequestHarness).__viewingTest.requestControl(identity), id);
   const dialog = page.getByRole('dialog', { name: /申请远程控制/ });
-  const permit = dialog.getByRole('checkbox', { name: '允许申请者在本次控制中标记画面' });
+  const publicVideo = dialog.getByRole('checkbox', { name: '向语音频道其他成员公开画面' });
   const accept = dialog.getByRole('button', { name: '接受并共享' });
   await request('A');
   await expect(accept).toBeEnabled();
-  await expect(permit).not.toBeChecked();
-  await permit.check();
-  await dialog.screenshot({ path: testInfo.outputPath('control-annotations-checked.png'), animations: 'disabled' });
+  await expect(dialog.getByRole('checkbox')).toHaveCount(1);
+  await expect(publicVideo).toBeChecked();
+  await publicVideo.uncheck();
   await accept.click();
   await expect(dialog).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 520 });
   await request('B');
   await expect(accept).toBeEnabled();
-  await expect(permit).not.toBeChecked();
+  await expect(publicVideo).toBeChecked();
   await expect(accept).toBeInViewport();
-  await dialog.screenshot({ path: testInfo.outputPath('control-annotations-default.png'), animations: 'disabled' });
+  await dialog.screenshot({ path: testInfo.outputPath('control-permissions.png'), animations: 'disabled' });
   await accept.click();
   const approvals = await page.evaluate(() => (window as unknown as RequestHarness).__viewingTest.controlApprovals());
   expect(approvals).toEqual([
-    { sourceId: 'monitor:primary', publicVideo: true, allowAnnotations: true },
-    { sourceId: 'monitor:primary', publicVideo: true, allowAnnotations: false },
+    { sourceId: 'monitor:primary', publicVideo: false },
+    { sourceId: 'monitor:primary', publicVideo: true },
   ]);
+});
+
+test('绘制权限默认关闭，菜单与设置共用保存状态', async ({ page }, testInfo) => {
+  const openSettings = async () => {
+    await page.getByRole('button', { name: '设置', exact: true }).click();
+    await page.getByRole('button', { name: '共享与录制', exact: true }).click();
+    return page.getByRole('main', { name: '设置', exact: true }).getByRole('checkbox', { name: '允许观看者绘制' });
+  };
+  const openMenu = async () => {
+    await page.getByRole('button', { name: '共享选项', exact: true }).click();
+    await page.getByRole('button', { name: '共享设置', exact: true }).click();
+    return page.getByRole('region', { name: '共享设置', exact: true }).getByRole('checkbox', { name: '允许观看者绘制' });
+  };
+  const menu = await openMenu();
+  await expect(menu).not.toBeChecked();
+  await menu.check();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(await openSettings()).toBeChecked();
+  await page.reload();
+  const setting = await openSettings();
+  await expect(setting).toBeChecked();
+  await setting.locator('xpath=../../..').screenshot({ path: testInfo.outputPath('screen-annotation-settings.png'), animations: 'disabled' });
+  await setting.uncheck();
+  await page.getByRole('button', { name: '返回应用', exact: true }).click();
+  await page.getByRole('button', { name: /^观看测试，/ }).dblclick();
+  await expect(await openMenu()).not.toBeChecked();
 });
 
 test('远控授权和画面匹配后才打开专用控制窗，普通观看关窗不撤销控制', async ({ page, context }) => {

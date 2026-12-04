@@ -20,6 +20,7 @@ const props = withDefaults(defineProps<{
   memberVolumes?: { identity: string; name: string; volume: number }[];
   sharing: boolean; shareBusy: boolean; choosingSource: boolean; shareLimitReached: boolean;
   quality: ScreenShareQualityId; shareAudio: boolean; audioMode?: NativeScreenAudioMode;
+  allowScreenAnnotations?: boolean;
   waitingForGame?: boolean;
   shareAudioRestricted?: boolean;
   recordingActive?: boolean; recordingBusy?: boolean; recordingElapsed?: string;
@@ -30,6 +31,7 @@ const props = withDefaults(defineProps<{
 }>(), { customQuality: () => ({ ...DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY }) });
 const emit = defineEmits<{
   microphone: []; listening: []; share: []; prepareShare: []; changeSource: []; shareAudio: [enabled: boolean];
+  allowScreenAnnotations: [enabled: boolean];
   quality: [quality: ScreenShareQualityId, customQuality?: CustomScreenShareQuality]; inputGain: [volume: number]; outputVolume: [volume: number];
   settings: [opener: HTMLElement]; recording: []; recordingSettings: [opener: HTMLElement];
   voiceMode: [mode: VoiceMode, opener: HTMLElement]; processing: [enabled: boolean];
@@ -148,6 +150,12 @@ function toggleShareAudio(event: Event) {
   const enabled = input.checked;
   input.checked = props.shareAudio;
   emit('shareAudio', enabled);
+}
+function toggleScreenAnnotations(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const enabled = input.checked;
+  input.checked = Boolean(props.allowScreenAnnotations);
+  emit('allowScreenAnnotations', enabled);
 }
 function escape(event: KeyboardEvent) {
   if (!menu.value) return;
@@ -276,33 +284,35 @@ onScopeDispose(() => {
             </svg>
             {{ recordingActive ? `停止录制 · ${recordingElapsed}` : sharing ? '开始录制' : '开始共享并录制' }}
           </button>
-          <button v-if="desktop" type="button" class="call-menu-action" :aria-expanded="submenu === 'call-share-settings'"
+          <button type="button" class="call-menu-action" :aria-expanded="submenu === 'call-share-settings'"
             aria-controls="call-share-settings" :disabled="shareBusy" @click="toggleSubmenu('call-share-settings')">
-            <SlidersHorizontal :size="15" />共享设置<span>{{ SCREEN_SHARE_QUALITIES.find(preset => preset.id === quality)?.label }}</span><ChevronRight class="call-menu-chevron" :size="14" /></button>
+            <SlidersHorizontal :size="15" />共享设置<span v-if="desktop">{{ SCREEN_SHARE_QUALITIES.find(preset => preset.id === quality)?.label }}</span><ChevronRight class="call-menu-chevron" :size="14" /></button>
           <button v-if="$slots.accompaniment" type="button" class="call-menu-action" :aria-expanded="submenu === 'call-accompaniment'"
             aria-controls="call-accompaniment" @click="toggleSubmenu('call-accompaniment')"><Disc3 :size="15" />播放伴奏<ChevronRight class="call-menu-chevron" :size="14" /></button>
-          <button v-if="desktop" type="button" class="call-settings-entry" @click="emit('recordingSettings', opener!); closeMenu()"><Settings :size="15" />{{ settingsSectionTitle('recording') }}<ChevronRight class="call-menu-chevron" :size="14" /></button>
+          <button type="button" class="call-settings-entry" @click="emit('recordingSettings', opener!); closeMenu()"><Settings :size="15" />{{ settingsSectionTitle('recording') }}<ChevronRight class="call-menu-chevron" :size="14" /></button>
         </section>
         <Transition :name="submenuPlacement === 'right' ? 'surface-side' : 'surface-panel'">
-          <section v-if="submenu === 'call-share-settings' && desktop" id="call-share-settings" class="call-control-menu call-submenu" tabindex="-1" aria-label="共享设置">
+          <section v-if="submenu === 'call-share-settings'" id="call-share-settings" class="call-control-menu call-submenu" tabindex="-1" aria-label="共享设置">
             <header class="call-submenu-heading">
               <button v-if="submenuPlacement === 'compact'" type="button" class="call-menu-action call-submenu-back" aria-label="返回共享选项"
                 @click="toggleSubmenu('call-share-settings')"><ChevronLeft :size="14" /></button>
               共享设置
             </header>
-            <label class="call-share-audio"><span>共享音频</span><input type="checkbox" :checked="shareAudio"
+            <label v-if="desktop" class="call-share-audio"><span>共享音频</span><input type="checkbox" :checked="shareAudio"
               :disabled="shareBusy || shareAudioRestricted || !audioMode || audioMode === 'unavailable' || (audioMode === 'systemMix' && !sharing)"
               @change="toggleShareAudio" /></label>
-            <small v-if="sharing && shareAudioRestricted" class="call-audio-warning">远控画面不包含电脑声音，语音通话不受影响。</small>
-            <small v-else-if="audioMode === 'unavailable'" class="call-audio-warning">当前系统不支持共享音频。</small>
-            <div class="call-quality-options" role="group" aria-label="画质预设">
+            <small v-if="desktop && sharing && shareAudioRestricted" class="call-audio-warning">远控画面不包含电脑声音，语音通话不受影响。</small>
+            <small v-else-if="desktop && audioMode === 'unavailable'" class="call-audio-warning">当前系统不支持共享音频。</small>
+            <label class="call-share-audio"><span>允许观看者绘制</span><input type="checkbox" :checked="allowScreenAnnotations"
+              @change="toggleScreenAnnotations" /></label>
+            <div v-if="desktop" class="call-quality-options" role="group" aria-label="画质预设">
               <label v-for="preset in SCREEN_SHARE_QUALITIES" :key="preset.id">
                 <span>{{ preset.label }}<small>{{ screenShareQuality(preset.id, customQuality).description }}</small></span>
                 <input type="radio" name="call-share-quality" :value="preset.id" :checked="quality === preset.id" :disabled="shareBusy"
                   @change="chooseQuality(preset.id)" @click="quality === preset.id && chooseQuality(preset.id)" />
               </label>
             </div>
-            <ExpandSection :open="quality === 'custom'">
+            <ExpandSection v-if="desktop" :open="quality === 'custom'">
               <ScreenShareCustomQuality :model-value="customQuality" :disabled="shareBusy"
                 @update:model-value="emit('quality', 'custom', $event)" />
             </ExpandSection>

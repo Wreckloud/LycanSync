@@ -44,6 +44,8 @@ const props = defineProps<{
   shareQuality: ScreenShareQualityId;
   customShareQuality: CustomScreenShareQuality;
   sharedAudio: boolean;
+  allowScreenAnnotations: boolean;
+  changeScreenAnnotations: (enabled: boolean) => void;
   changeShareQuality: (quality: ScreenShareQualityId, custom?: CustomScreenShareQuality) => Promise<boolean>;
   changeShareAudio: (enabled: boolean) => Promise<boolean>;
   overlay?: ReturnType<typeof useVoiceOverlay>;
@@ -77,7 +79,6 @@ const leaving = ref(false);
 const sectionTitle = computed(() => settingsSectionTitle(activeSection.value));
 const sectionDescription = computed(() => SETTINGS_SECTIONS.find(item => item.id === activeSection.value)!.description);
 const visibleSections = computed(() => SETTINGS_SECTIONS.filter((item) => (item.id !== 'members' || props.user.administrator)
-  && (item.id !== 'recording' || (props.desktop && props.recording))
   && (item.id !== 'overlay' || (props.desktop && props.overlay))));
 const interactionBlocked = computed(() => Boolean(props.blocked || profileSettings.value?.cropping
   || activitySettings.value?.editingName || clientSettings.value?.confirmingUpdate || clientSettings.value?.confirmingCache));
@@ -167,10 +168,11 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
           :preferences="callSoundPreferences" :sounds="callSounds" />
         <ShortcutSettings v-show="activeSection === 'shortcuts'" :active="activeSection === 'shortcuts'" :shortcuts="audioShortcuts" />
         <OverlaySettings v-if="desktop && overlay" v-show="activeSection === 'overlay'" :overlay="overlay" :active="activeSection === 'overlay'" />
-        <div v-if="recording" v-show="activeSection === 'recording'" class="settings-recording-page">
-          <ScreenShareSettings v-if="desktop" :active="activeSection === 'recording'" :rtc="rtc" :shared-audio="sharedAudio" :quality="shareQuality" :custom-quality="customShareQuality"
-            :change-quality="changeShareQuality" :change-audio="changeShareAudio" />
-          <RecordingSettings :recording="recording" :desktop="desktop" @open-library="emit('recordingLibrary')" />
+        <div v-show="activeSection === 'recording'" class="settings-recording-page">
+          <ScreenShareSettings :active="activeSection === 'recording'" :desktop="desktop" :rtc="rtc" :shared-audio="sharedAudio" :quality="shareQuality" :custom-quality="customShareQuality"
+            :change-quality="changeShareQuality" :change-audio="changeShareAudio"
+            :allow-screen-annotations="allowScreenAnnotations" :change-screen-annotations="changeScreenAnnotations" />
+          <RecordingSettings v-if="desktop && recording" :recording="recording" :desktop="desktop" @open-library="emit('recordingLibrary')" />
         </div>
         <ClientSettings ref="clientSettings" v-show="activeSection === 'client'" :desktop="desktop" :active="activeSection === 'client'" :user-id="user.id"
           :room="rtc.room" :report="diagnosticReport" />

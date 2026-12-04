@@ -28,6 +28,7 @@ createApp({ setup() {
     onInputGain:value => {state.inputGain=value;}, onOutputVolume:value => {state.outputVolume=value;},
     onVoiceVolumeBalance:enabled => {state.voiceVolumeBalance=enabled;},
     onShareAudio:enabled => {state.shareAudio=enabled;},
+    onAllowScreenAnnotations:enabled => {state.allowScreenAnnotations=enabled;},
     onChangeSource:() => {state.choosingSource=true;},
     onShare:() => {state.sharing=!state.sharing;state.recordingActive=false;}
   }, { accompaniment: ({ close }) => h(AccompanimentPicker, { source:source.value,
@@ -113,6 +114,11 @@ test('共享菜单复用开始与关闭的位置，闲置时也能预设音频',
   const quality = page.getByRole('region', { name: '共享设置', exact: true });
   await expect(quality.getByRole('group', { name: '画质预设' }).getByRole('radio')).toHaveCount(4);
   await expect(quality.getByRole('checkbox', { name: '共享音频' })).toBeVisible();
+  const drawing = quality.getByRole('checkbox', { name: '允许观看者绘制' });
+  await expect(drawing).not.toBeChecked();
+  await quality.screenshot({ path: testInfo.outputPath('share-drawing-default.png'), animations: 'disabled' });
+  await drawing.check();
+  await expect(drawing).toBeChecked();
   await expect(menu).toBeHidden();
   await expect(quality.getByRole('button', { name: '返回共享选项' })).toBeVisible();
   await quality.screenshot({ path: testInfo.outputPath('share-quality-narrow.png'), animations: 'disabled' });

@@ -9,14 +9,14 @@ const strokeLimit = 20;
 
 export type AnnotationPoint = [x: number, y: number];
 type Permit = { sid: string; key: string };
-type AnnotationRecipient = { identity: string; sid: string };
+type AnnotationShare = { sid: string; onlyViewer?: string };
 type StrokeMessage = Permit & { type: 'stroke'; id: string; points: AnnotationPoint[] };
 type Message = { type: 'query'; sid: string } | { type: 'permit'; sid: string; key: string | null } | StrokeMessage;
 interface AnnotationStroke { owner: string; author: string; sid: string; id: string; points: AnnotationPoint[]; expires: number }
 
 interface AnnotationOptions {
   room(): Room | null;
-  localShare(): { sid: string; onlyViewer?: string } | null;
+  localShare(): AnnotationShare | null;
 }
 
 const encoder = new TextEncoder();
@@ -39,7 +39,7 @@ function decodeMessage(payload: Uint8Array): Message | null {
 }
 
 export function useScreenAnnotations({ room, localShare }: AnnotationOptions) {
-  let ownPermit: (Permit & AnnotationRecipient) | null = null;
+  let ownPermit: (Permit & AnnotationShare) | null = null;
   const permits = shallowRef(new Map<string, Permit>());
   const strokes = shallowRef<AnnotationStroke[]>([]);
   const received = new Map<string, { started: number; count: number }>();
@@ -80,20 +80,24 @@ export function useScreenAnnotations({ room, localShare }: AnnotationOptions) {
     scheduleExpiration();
   }
 
-  function setRecipient(recipient: AnnotationRecipient | null) {
+  function viewers(currentRoom: Room, share: AnnotationShare) {
+    return [...currentRoom.remoteParticipants.keys()].filter(identity => !share.onlyViewer || share.onlyViewer === identity);
+  }
+
+  function updateLocalShare() {
     const previous = ownPermit;
-    ownPermit = null;
     const currentRoom = room();
+    const share = localShare();
+    if (previous?.sid === share?.sid && previous?.onlyViewer === share?.onlyViewer) return;
+    ownPermit = null;
     if (!currentRoom) return;
     if (previous) {
       clearStrokes(currentRoom.localParticipant.identity, previous.sid);
-      send(currentRoom, [previous.identity], { type: 'permit', sid: previous.sid, key: null });
+      send(currentRoom, viewers(currentRoom, previous), { type: 'permit', sid: previous.sid, key: null });
     }
-    const share = localShare();
-    if (!recipient || share?.sid !== recipient.sid || (share.onlyViewer && share.onlyViewer !== recipient.identity)
-        || !currentRoom.remoteParticipants.has(recipient.identity)) return;
-    ownPermit = { ...recipient, key: crypto.randomUUID() };
-    send(currentRoom, [recipient.identity], { type: 'permit', sid: recipient.sid, key: ownPermit.key });
+    if (!share) return;
+    ownPermit = { ...share, key: crypto.randomUUID() };
+    send(currentRoom, viewers(currentRoom, share), { type: 'permit', sid: share.sid, key: ownPermit.key });
   }
 
   function disclose(identity: string, requestedSid: string) {
@@ -102,7 +106,7 @@ export function useScreenAnnotations({ room, localShare }: AnnotationOptions) {
     if (!currentRoom || share?.sid !== requestedSid
         || (share.onlyViewer && identity !== share.onlyViewer) || !currentRoom.remoteParticipants.has(identity)) return;
     const permit = ownPermit;
-    const key = permit?.identity === identity && permit.sid === share.sid ? permit.key : null;
+    const key = permit?.sid === share.sid && permit.onlyViewer === share.onlyViewer ? permit.key : null;
     send(currentRoom, [identity], { type: 'permit', sid: share.sid, key });
   }
 
@@ -156,7 +160,7 @@ export function useScreenAnnotations({ room, localShare }: AnnotationOptions) {
     }
     const share = localShare();
     const permit = ownPermit;
-    if (!share || share.sid !== message.sid || permit?.identity !== identity || permit.sid !== message.sid || permit.key !== message.key
+    if (!share || share.sid !== message.sid || permit?.sid !== message.sid || permit.onlyViewer !== share.onlyViewer || permit.key !== message.key
         || (share.onlyViewer && share.onlyViewer !== identity)) return;
     const now = Date.now();
     let rate = received.get(identity);
@@ -179,7 +183,7 @@ export function useScreenAnnotations({ room, localShare }: AnnotationOptions) {
     pendingPreview = undefined;
   }
 
-  return { strokes, setRecipient, canDraw, draw, query, receive, forgetPeer, ownTrackEnded, reset };
+  return { strokes, updateLocalShare, canDraw, draw, query, receive, forgetPeer, ownTrackEnded, reset };
 }
 
 export const screenAnnotationsKey: InjectionKey<ReturnType<typeof useScreenAnnotations>> = Symbol('screenAnnotations');
