@@ -35,6 +35,7 @@ import { createGroup, updateGroup, findGroup, findGroups,
 import { useRtcRoom } from './rtc/useRtcRoom';
 import { screenAnnotationsKey } from './rtc/screenAnnotations';
 import { useMicrophoneTest } from './rtc/useMicrophoneTest';
+import { useLocalVoiceActivity } from './rtc/useLocalVoiceActivity';
 import { useMicrophoneDevices } from './rtc/useMicrophoneDevices';
 import { useAudioOutput } from './rtc/useAudioOutput';
 import RecordingLibrary from './components/settings/RecordingLibrary.vue';
@@ -169,18 +170,19 @@ const rtc = reactive(useRtcRoom({
     selectNativeScreenSource: requestNativeScreenSource,
   },
 }));
+const publishedMicrophoneTrack = computed(() => {
+  void rtc.revision;
+  if (rtc.status !== 'connected' || !rtc.microphoneEnabled) return undefined;
+  const publication = rtc.room?.localParticipant.getTrackPublication(Track.Source.Microphone);
+  return publication && !publication.isMuted ? publication.track?.mediaStreamTrack : undefined;
+});
 const microphoneTest = reactive(useMicrophoneTest({
   preferences: audioPreferences,
   output: audioOutput,
   desktop,
   canStart: () => audioOutput.available.value && rtc.status !== 'joining' && rtc.status !== 'reconnecting'
     && !rtc.busySources.includes(Track.Source.Microphone),
-  publishedTrack: () => {
-    void rtc.revision;
-    if (rtc.status !== 'connected' || !rtc.microphoneEnabled) return undefined;
-    const publication = rtc.room?.localParticipant.getTrackPublication(Track.Source.Microphone);
-    return publication && !publication.isMuted ? publication.track?.mediaStreamTrack : undefined;
-  },
+  publishedTrack: () => publishedMicrophoneTrack.value,
 }));
 
 watch(() => rtc.remoteControlRequest?.requestId ?? null, (requestId) => desktop?.setRemoteControlRequestNotice(requestId),
@@ -747,13 +749,6 @@ const sharingAudio = computed(() => {
   void rtc.revision;
   return Boolean(localParticipant.value && screenAudioPublication(localParticipant.value)?.track);
 });
-const localMicrophoneLevel = computed(() => {
-  void rtc.speakerRevision;
-  const participant = localParticipant.value;
-  return rtc.microphoneEnabled && participant ? participant.audioLevel : 0;
-});
-const localInputLevel = computed(() => normalizeVoiceLevel(localMicrophoneLevel.value));
-const localInputLevelPercent = computed(() => Math.round(localInputLevel.value * 100));
 const connected = computed(() => rtc.status === 'connected');
 const pausedPreviewIdentities = ref<string[]>([]);
 watch([() => rtc.room, () => rtc.status], ([room, status], [previousRoom, previousStatus], onCleanup) => {
@@ -1066,6 +1061,14 @@ const audioShortcuts = reactive(useAudioShortcuts(props.user.id, {
   modeChanged: rtc.setMicrophoneVoiceMode,
   transmissionChanged: rtc.setPushToTalkHeld,
 }));
+const microphoneTransmitting = computed(() => Boolean(publishedMicrophoneTrack.value)
+  && (audioShortcuts.voiceMode === 'voice' || audioShortcuts.held));
+const { level: localMicrophoneLevel, speaking: localSpeaking } = useLocalVoiceActivity({
+  context: () => rtc.playbackContext,
+  track: () => publishedMicrophoneTrack.value,
+  transmitting: () => microphoneTransmitting.value,
+});
+const localInputLevelPercent = computed(() => Math.round(normalizeVoiceLevel(localMicrophoneLevel.value) * 100));
 
 function participantVolume(identity: string) {
   return audioPreferences.participantVolume(identity);
@@ -1319,7 +1322,7 @@ function participantListening(participant: Participant) {
                     <IconButton v-if="joinedGroup && selectedGroupId !== joinedGroup.id" label="返回当前通话群组" @click="previewGroup(joinedGroup.id)"><CornerUpLeft :size="17" /></IconButton>
                     <CallControls :connected="connected" :desktop="Boolean(desktop)"
                       :microphone-enabled="rtc.microphoneEnabled" :microphone-intent="rtc.microphoneIntent" :microphone-busy="microphoneBusy"
-                      :microphone-level="localMicrophoneLevel" :input-level-percent="localInputLevelPercent"
+                      :microphone-level="localMicrophoneLevel" :microphone-transmitting="microphoneTransmitting" :input-level-percent="localInputLevelPercent"
                       :listening="listening" :input-gain="inputGain" :output-volume="outputVolume"
                       :member-volumes="memberVolumes" @member-volume="updateParticipantVolume"
                       :voice-volume-balance="voiceVolumeBalance" @voice-volume-balance="audioPreferences.setVoiceVolumeBalance"
@@ -1452,6 +1455,7 @@ function participantListening(participant: Participant) {
           :revision="rtc.revision" :speaker-revision="rtc.speakerRevision" :avatar="participantAvatar(participant.identity)" :is-local="participant === localParticipant"
           :recording-elapsed="recording.state.value.phase === 'recording' ? recording.elapsed.value : undefined"
           :is-listening="participantListening(participant)" :local-microphone-enabled="rtc.microphoneEnabled"
+          :local-speaking="participant === localParticipant && localSpeaking"
           :private-control="remoteControlPlaceholder(participant.identity)"
           :playback-volume="participantVolume(participant.identity)"
           :share-audio="remoteAudioTracks.some(item => item.participantIdentity === participant.identity && item.source === Track.Source.ScreenShareAudio)"

@@ -5,7 +5,7 @@ import { MicrophoneAudioProcessor } from './microphoneAudioProcessor';
 import { MicrophoneLoopback } from './microphoneLoopback';
 import { NativeMicrophoneAudioSession, type NativeMicrophoneDesktopBridge } from './nativeMicrophoneAudio';
 import type { useAudioPreferences } from './useAudioPreferences';
-import { normalizeVoiceLevel } from './voiceLevel';
+import { createVoiceLevelMeter, normalizeVoiceLevel } from './voiceLevel';
 import type { AudioOutputBinding, AudioOutputRouting } from './useAudioOutput';
 
 interface MicrophoneTestOptions {
@@ -25,7 +25,7 @@ interface TestSession {
   browserTrack?: LocalAudioTrack;
   processor?: MicrophoneAudioProcessor;
   removeEndedListener?: () => void;
-  meterSource?: MediaStreamAudioSourceNode;
+  meter?: ReturnType<typeof createVoiceLevelMeter>;
   meterTimer?: ReturnType<typeof setInterval>;
   starting?: Promise<void>;
   outputBinding?: AudioOutputBinding;
@@ -78,7 +78,7 @@ export function useMicrophoneTest(options: MicrophoneTestOptions) {
         playbackStop,
         nativeStop,
         Promise.resolve().then(() => previous.removeEndedListener?.()),
-        Promise.resolve().then(() => previous.meterSource?.disconnect()),
+        Promise.resolve().then(() => previous.meter?.disconnect()),
         Promise.resolve().then(async () => {
           // 处理器不拥有浏览器原始采集；两者都释放，不停止借来的通话音轨。
           try { await previous.processor?.destroy(); }
@@ -194,16 +194,10 @@ export function useMicrophoneTest(options: MicrophoneTestOptions) {
   }
 
   function startMeter(current: TestSession) {
-    const analyser = current.context.createAnalyser();
-    analyser.fftSize = 512;
-    current.meterSource = current.context.createMediaStreamSource(new MediaStream([current.sourceTrack!]));
-    current.meterSource.connect(analyser);
-    const samples = new Float32Array(analyser.fftSize);
+    const meter = current.meter = createVoiceLevelMeter(current.context, current.sourceTrack!);
     current.meterTimer = setInterval(() => {
       if (session !== current) return;
-      analyser.getFloatTimeDomainData(samples);
-      const rms = Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length);
-      inputLevelPercent.value = Math.round(normalizeVoiceLevel(rms) * 100);
+      inputLevelPercent.value = Math.round(normalizeVoiceLevel(meter.read()) * 100);
     }, 120);
   }
 

@@ -21,6 +21,7 @@ const props = withDefaults(defineProps<{
   recordingElapsed?: string;
   isListening: boolean | null;
   localMicrophoneEnabled?: boolean;
+  localSpeaking?: boolean;
   avatar?: string;
   variant?: 'card' | 'viewer';
   inputBlocked?: boolean;
@@ -86,6 +87,7 @@ const media = computed(() => {
   };
 });
 const speaking = computed(() => {
+  if (props.isLocal) return media.value.microphone && props.localSpeaking === true;
   void props.speakerRevision;
   return media.value.microphone && props.participant.isSpeaking;
 });
