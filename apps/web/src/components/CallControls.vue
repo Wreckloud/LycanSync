@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
-import { ChevronDown, ChevronLeft, ChevronRight, Disc3, HeadphoneOff, Headphones, MicOff, MonitorPlay, MonitorUp, MonitorX, Pencil, Settings, SlidersHorizontal, Volume2 } from '@lucide/vue';
+import { ChevronDown, ChevronLeft, ChevronRight, Disc3, HeadphoneOff, Headphones, MicOff, MonitorPlay, MonitorUp, MonitorX, Settings, SlidersHorizontal, Volume2 } from '@lucide/vue';
 import VoiceLevelMic from './VoiceLevelMic.vue';
 import RangeValue from './RangeValue.vue';
 import { AUDIO_VOLUME_MAX, AUDIO_VOLUME_STEP } from '../rtc/audioPreferences';
@@ -287,8 +287,8 @@ onScopeDispose(() => {
           <button v-if="desktop" type="button" class="call-menu-action" :aria-expanded="submenu === 'call-share-settings'"
             aria-controls="call-share-settings" :disabled="shareBusy" @click="toggleSubmenu('call-share-settings')">
             <SlidersHorizontal :size="15" />共享设置<span>{{ SCREEN_SHARE_QUALITIES.find(preset => preset.id === quality)?.label }}</span><ChevronRight class="call-menu-chevron" :size="14" /></button>
-          <label class="call-menu-action"><Pencil :size="15" aria-hidden="true" />允许观看者绘制
-            <input type="checkbox" :checked="allowScreenAnnotations" @change="toggleScreenAnnotations" /></label>
+          <label class="call-share-audio"><span>允许观看者绘制</span><input type="checkbox" :checked="allowScreenAnnotations"
+            @change="toggleScreenAnnotations" /></label>
           <button v-if="$slots.accompaniment" type="button" class="call-menu-action" :aria-expanded="submenu === 'call-accompaniment'"
             aria-controls="call-accompaniment" @click="toggleSubmenu('call-accompaniment')"><Disc3 :size="15" />播放伴奏<ChevronRight class="call-menu-chevron" :size="14" /></button>
           <button type="button" class="call-settings-entry" @click="emit('recordingSettings', opener!); closeMenu()"><Settings :size="15" />{{ settingsSectionTitle('recording') }}<ChevronRight class="call-menu-chevron" :size="14" /></button>
@@ -357,7 +357,6 @@ onScopeDispose(() => {
 .call-menu-action > span { margin-left: auto; color: var(--muted); font-size: 12px; }
 .call-menu-action > span + svg { margin-left: 0; }
 .call-menu-action > svg { flex-shrink: 0; }
-.call-menu-action > input[type='checkbox'] { flex-shrink: 0; margin: 0; margin-inline-start: auto; accent-color: var(--accent); }
 .call-menu-action.is-danger { color: var(--danger); }
 .call-settings-entry { border-top: 1px solid var(--border); border-radius: 0; padding-top: 12px; }
 .call-menu-stack { position: absolute; z-index: 30; right: 0; bottom: calc(100% + 8px); }
