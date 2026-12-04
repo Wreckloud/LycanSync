@@ -73,7 +73,8 @@ export function useRtcRoom() {
     screenSources.set(identity, { canvas, source, video });
     const audio = { isLocal: false, getRTCStatsReport: async () => reports[identity] || new Map() };
     const publication = isLocal ? { track: video, trackSid: 'share-' + identity, isMuted: false } : new RemoteTrackPublication(Track.Kind.Video,
-      { sid: 'share-' + identity, name: 'share', type: 1, source: 3, simulcast: true }, true);
+      { sid: 'share-' + identity, name: 'share', type: 1, source: 3, simulcast: true,
+        layers: identity === 'D' ? [{ quality: 0 }, { quality: 2 }] : [{ quality: 0 }, { quality: 1 }, { quality: 2 }] }, true);
     if (!isLocal) {
       publication.setTrack(video);
       publication.on(TrackEvent.UpdateSettings, (settings) => {
@@ -679,6 +680,29 @@ test('从缩略图进入聚焦只提升选中的实际订阅，退出后恢复�
   await expect(preview).toHaveCSS('animation-name', 'viewing-picture-in');
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(preview).toHaveCSS('animation-name', 'none');
+});
+
+test('窄网格保留刚聚焦画面的中层，其余画面维持低层', async ({ page }) => {
+  await page.setViewportSize({ width: 1060, height: 820 });
+  await sharing(page, ['A', 'B', 'C', 'D']);
+  const quality = () => page.evaluate(() =>
+    (window as unknown as { __viewingTest: { quality(): Record<string, number> } }).__viewingTest.quality());
+  await page.getByRole('button', { name: '观看成员A的共享画面', exact: true }).click();
+  await expect.poll(quality).toMatchObject({ A: 2, B: 0 });
+  const stage = page.locator('.viewing-stage');
+  await stage.hover();
+  await stage.getByRole('button', { name: '查看全部共享画面', exact: true }).click();
+  await expect.poll(quality).toMatchObject({ A: 1, B: 0, C: 0, D: 0 });
+  await stage.getByRole('button', { name: '聚焦成员B', exact: true }).click();
+  await expect.poll(quality).toMatchObject({ B: 2 });
+  await stage.hover();
+  await stage.getByRole('button', { name: '查看全部共享画面', exact: true }).click();
+  await expect.poll(quality).toMatchObject({ A: 0, B: 1, C: 0, D: 0 });
+  await stage.getByRole('button', { name: '聚焦成员D', exact: true }).click();
+  await expect.poll(quality).toMatchObject({ D: 2 });
+  await stage.hover();
+  await stage.getByRole('button', { name: '查看全部共享画面', exact: true }).click();
+  await expect.poll(quality).toMatchObject({ A: 0, B: 0, C: 0, D: 0 });
 });
 
 test('观看状态使用实际往返延迟，滚轮进网格且网格选中一路后放大', async ({ page }, testInfo) => {

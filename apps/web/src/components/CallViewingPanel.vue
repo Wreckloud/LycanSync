@@ -310,10 +310,14 @@ const gridStyle = computed(() => ({
   '--view-grid-gap': `${gridGap}px`,
   '--view-tile-height': `${sizing.value.width / gridAspect}px`,
 }));
-const quality = computed(() => {
+function qualityForShare(share: ViewedShare) {
   if (focus.value || singleStage.value) return VideoQuality.HIGH;
-  return sizing.value.width > 640 ? VideoQuality.MEDIUM : VideoQuality.LOW;
-});
+  if (sizing.value.width > 640) return VideoQuality.MEDIUM;
+  // 两层共享请求中层可能收到主层；窄网格只保留刚聚焦画面已发布的中层。
+  if (share.key === props.view.focused && share.participant.getTrackPublication(Track.Source.ScreenShare)
+    ?.trackInfo?.layers?.some(layer => layer.quality === VideoQuality.MEDIUM)) return VideoQuality.MEDIUM;
+  return VideoQuality.LOW;
+}
 
 function tileStyle(index: number) {
   if (focus.value || singleStage.value) return { width: `${width.value}px`, height: `${stageHeight.value}px` };
@@ -491,7 +495,7 @@ onScopeDispose(() => {
                 :avatar="avatar(share.participant.identity)" :is-local="share.participant === room?.localParticipant"
                 :recording-elapsed="recordingElapsed"
                 :is-listening="listening" :input-blocked="true" :show-fullscreen="false"
-                :private-control="privateControl(share.participant.identity)" :view-quality="quality"
+                :private-control="privateControl(share.participant.identity)" :view-quality="qualityForShare(share)"
                 :annotation-mode="drawing && drawingTarget === share.key"
                 @notice="emit('notice', $event)" />
             </div>

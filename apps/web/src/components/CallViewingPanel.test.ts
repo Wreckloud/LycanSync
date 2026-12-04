@@ -3,7 +3,7 @@ import { runInNewContext } from 'node:vm';
 import { parse } from '@vue/compiler-sfc';
 import ts from 'typescript';
 import { computed, effectScope, nextTick, onScopeDispose, reactive, ref, watch } from 'vue';
-import { VideoQuality } from 'livekit-client';
+import { Track, VideoQuality } from 'livekit-client';
 import { screenAnnotationsKey } from '../rtc/screenAnnotations';
 import { motionDurationMs } from '../styles/motion';
 import { expect, it, vi } from 'vitest';
@@ -12,7 +12,7 @@ const script = parse(readFileSync(new URL('./CallViewingPanel.vue', import.meta.
 const source = ts.createSourceFile('CallViewingPanel.ts', script, ts.ScriptTarget.Latest, true);
 const callbacks = source.statements.filter(statement => !ts.isImportDeclaration(statement))
   .map(statement => statement.getText(source)).join('\n');
-const compiled = ts.transpile(callbacks + '\nglobalThis.api = { panel, toggleExpanded, toggleMembers, escape, elapsed, now, select, quality, sizing, tileStyle };', { target: ts.ScriptTarget.ES2022 });
+const compiled = ts.transpile(callbacks + '\nglobalThis.api = { panel, toggleExpanded, toggleMembers, escape, elapsed, now, select, qualityForShare, sizing, tileStyle };', { target: ts.ScriptTarget.ES2022 });
 
 function fixture(width = 600, height = 300) {
   const page = { exitFullscreen: vi.fn(), documentElement: { requestFullscreen: vi.fn() },
@@ -23,9 +23,10 @@ function fixture(width = 600, height = 300) {
   const context = { withDefaults: (props: object, defaults: object) => ({ ...defaults, ...props }), defineProps: () => ({ view }), defineEmits: () => emit, defineExpose: vi.fn(),
     useViewingSize: () => ({ width: ref(width), height: ref(height), maximumHeight: ref(420), resizing: ref(false) }),
     computed, ref, watch, nextTick, onScopeDispose, inject: () => undefined, screenAnnotationsKey,
-    setInterval, clearInterval, setTimeout, clearTimeout, onMounted: () => {}, VideoQuality, performance, motionDurationMs,
+    setInterval, clearInterval, setTimeout, clearTimeout, onMounted: () => {}, Track, VideoQuality, performance, motionDurationMs,
     api: null as unknown as { panel: { value: unknown }; toggleExpanded(): void; toggleMembers(): void;
-      quality: { value: VideoQuality }; sizing: { value: { columns: number } };
+      qualityForShare(share: { key: number; participant: { getTrackPublication(): unknown } }): VideoQuality;
+      sizing: { value: { columns: number } };
       tileStyle(index: number): { width: string; height: string; gridColumnStart?: number };
       select(share: { participant: { identity: string } }): void; escape(event: KeyboardEvent): void; elapsed(share: { observedAt: number }): string; now: { value: number } } };
   const scope = effectScope();
@@ -55,9 +56,12 @@ it.each([[800, 300, VideoQuality.LOW], [2000, 700, VideoQuality.MEDIUM]])(
     const f = fixture(width, height);
     try {
       f.view.displayed = [{ key: 1 }, { key: 2 }];
-      expect(f.quality.value).toBe(gridQuality);
+      const withMiddleLayer = { getTrackPublication: () => ({ trackInfo: { layers: [{ quality: VideoQuality.MEDIUM }] } }) };
+      expect(f.qualityForShare({ key: 1, participant: withMiddleLayer })).toBe(VideoQuality.MEDIUM);
+      expect(f.qualityForShare({ key: 1, participant: { getTrackPublication: () => undefined } })).toBe(gridQuality);
+      expect(f.qualityForShare({ key: 2, participant: withMiddleLayer })).toBe(gridQuality);
       f.view.mode = 'focus';
-      expect(f.quality.value).toBe(VideoQuality.HIGH);
+      expect(f.qualityForShare({ key: 1, participant: withMiddleLayer })).toBe(VideoQuality.HIGH);
     } finally { f.scope.stop(); }
   });
 
