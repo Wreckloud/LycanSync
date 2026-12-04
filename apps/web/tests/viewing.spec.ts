@@ -60,21 +60,21 @@ export function useRtcRoom() {
     });
   };
   const currentScreenShareQuality = ref('standard');
-  const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 180;
-  canvas.getContext('2d').fillRect(0, 0, 320, 180);
-  const stream = canvas.captureStream(0);
-  const track = new LocalVideoTrack(stream.getVideoTracks()[0], undefined, true);
-  const visibility = {}, quality = {}, remoteTracks = [], reports = {};
+  const screenSources = new Map();
+  const visibility = {}, quality = {}, reports = {};
   const shareAudioTracks = new Map();
   let shareAudioContext;
   const makeParticipant = (identity, name, isLocal = false) => {
-    const video = isLocal ? track : new RemoteVideoTrack(stream.getVideoTracks()[0].clone(), 'share-' + identity,
+    const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 180;
+    canvas.getContext('2d').fillRect(0, 0, 320, 180);
+    const source = canvas.captureStream(0).getVideoTracks()[0];
+    const video = isLocal ? new LocalVideoTrack(source, undefined, true) : new RemoteVideoTrack(source, 'share-' + identity,
       { getStats: async () => reports[identity] || new Map() });
+    screenSources.set(identity, { canvas, source, video });
     const audio = { isLocal: false, getRTCStatsReport: async () => reports[identity] || new Map() };
     const publication = isLocal ? { track: video, trackSid: 'share-' + identity, isMuted: false } : new RemoteTrackPublication(Track.Kind.Video,
       { sid: 'share-' + identity, name: 'share', type: 1, source: 3, simulcast: true }, true);
     if (!isLocal) {
-      remoteTracks.push(video);
       publication.setTrack(video);
       publication.on(TrackEvent.UpdateSettings, (settings) => {
         visibility[identity] = !settings.disabled; quality[identity] = settings.quality;
@@ -124,10 +124,22 @@ export function useRtcRoom() {
       revision.value++;
     },
     paint(width, height, color) {
+      for (const identity of screenSources.keys()) this.paintShare(identity, width, height, color);
+    },
+    paintShare(identity, width, height, color, label) {
+      const { canvas, source } = screenSources.get(identity);
       canvas.width = width; canvas.height = height;
-      canvas.getContext('2d').fillStyle = color;
-      canvas.getContext('2d').fillRect(0, 0, width, height);
-      stream.getVideoTracks()[0].requestFrame();
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, width, height);
+      if (label) {
+        ctx.strokeStyle = '#bbcde260'; ctx.lineWidth = 2;
+        ctx.strokeRect(8, 8, width - 16, height - 16);
+        ctx.fillStyle = '#e5edf5'; ctx.textAlign = 'center';
+        ctx.font = '600 ' + Math.round(Math.min(width, height) / 12) + 'px system-ui';
+        ctx.fillText(label, width / 2, height / 2);
+      }
+      source.requestFrame();
     },
     async diagnostics() {
       const { createMediaDiagnosticsSampler } = await import('/src/diagnostics/mediaDiagnostics.ts');
@@ -172,9 +184,7 @@ export function useRtcRoom() {
   window.addEventListener('pagehide', () => {
     shareAudioTracks.forEach(audio => audio.mediaStreamTrack.stop());
     void shareAudioContext?.close();
-    remoteTracks.forEach((track) => track.stop());
-    track.stop();
-    stream.getTracks().forEach((track) => track.stop());
+    for (const { video, source } of screenSources.values()) { video.stop(); source.stop(); }
   }, { once: true });
   return { revision, status, room, participants, notice: ref(''), busySources: ref([]),
     async startApplicationAudio() { throw new Error('此观看测试未模拟应用声音采集'); },
@@ -983,6 +993,8 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 960, height: 760
           samples.push(read());
           if (reverse && i === 4) surface.click();
         }
+        await Promise.allSettled(element.getAnimations().map(animation => animation.finished));
+        samples.push(read());
         return samples;
       }, reverse);
       for (const sample of samples) {
@@ -1230,6 +1242,94 @@ async function openWatching(page: Page) {
   await expect(viewer.getByRole('region', { name: '多人观看窗口' })).toBeVisible();
   return viewer;
 }
+
+test('混合宽高比的三路和四路共享等格排列，主窗和弹出窗复用聚焦过渡', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1412, height: 1000 });
+  const sources = [
+    { id: 'A', width: 640, height: 360, color: '#253e57' },
+    { id: 'B', width: 640, height: 400, color: '#393d5a' },
+    { id: 'C', width: 480, height: 360, color: '#415443' },
+    { id: 'D', width: 270, height: 480, color: '#4e3f52' },
+  ];
+  const paint = (selected: typeof sources) => page.evaluate(items => {
+    const rtc = (window as unknown as { __viewingTest: { paintShare(id: string, width: number, height: number, color: string, label: string): void } }).__viewingTest;
+    for (const item of items) rtc.paintShare(item.id, item.width, item.height, item.color, `成员 ${item.id} · ${item.width} × ${item.height}`);
+  }, selected);
+  const tiles = (window: Page) => window.locator('.viewing-grid > .viewing-tile:not([inert])');
+  const geometry = (window: Page) => tiles(window).evaluateAll(cards => cards.map(card => {
+    const { x, y, width, height } = card.getBoundingClientRect();
+    return { x, y, width, height };
+  }));
+  async function checkGrid(window: Page, count: 3 | 4, name = `grid-${window === page ? 'inline' : 'detached'}-${count}`) {
+    await expect(tiles(window)).toHaveCount(count);
+    await expect.poll(() => tiles(window).locator('video').evaluateAll(videos => videos.map(video => {
+      const media = video as HTMLVideoElement;
+      return [media.videoWidth, media.videoHeight, getComputedStyle(media).objectFit];
+    }))).toEqual(sources.slice(0, count).map(item => [item.width, item.height, 'contain']));
+    await expect.poll(async () => {
+      const rects = await geometry(window);
+      const [a, b, c, d] = rects;
+      if (!a || !b || !c || !a.width || !a.height) return false;
+      return rects.every(rect => Math.abs(rect.width - a.width) < 1 && Math.abs(rect.height - a.height) < 1)
+        && Math.abs(a.y - b.y) < 1 && c.y > a.y
+        && (d ? Math.abs(c.x - a.x) < 1 && Math.abs(d.x - b.x) < 1 : Math.abs(c.x - (a.x + b.x) / 2) < 1);
+    }).toBe(true);
+    await window.locator('.viewing-stage').screenshot({ path: testInfo.outputPath(`${name}.png`), animations: 'disabled' });
+  }
+  async function checkMotion(window: Page, expanded = false) {
+    await expect(window.locator('html')).not.toHaveClass(/is-restoring-layout/);
+    const target = tiles(window).nth(1);
+    const { retained, moved, resized } = await target.evaluate(async tile => {
+      const video = tile.querySelector('video');
+      tile.querySelector<HTMLElement>('.viewing-surface')!.click();
+      await new Promise(requestAnimationFrame);
+      const frames = tile.getAnimations().flatMap(animation => (animation.effect as KeyframeEffect | null)?.getKeyframes() ?? []);
+      return { moved: frames.some(frame => frame.translate), resized: frames.some(frame => frame.translate && frame.width),
+        retained: tile.querySelector('video') === video && video?.isConnected };
+    });
+    expect(moved).toBe(true);
+    expect(retained).toBe(true);
+    if (expanded) expect(resized).toBe(true);
+    await expect(tiles(window)).toHaveCount(1);
+    await tiles(window).locator('.viewing-surface').hover();
+    await window.getByRole('button', { name: '查看全部共享画面', exact: true }).click();
+    await expect(tiles(window)).toHaveCount(4);
+  }
+  await sharing(page, ['A', 'B', 'C']);
+  await paint(sources.slice(0, 3));
+  await page.getByRole('button', { name: '观看成员A的共享画面', exact: true }).click();
+  await page.getByRole('button', { name: '查看全部共享画面', exact: true }).click();
+  await checkGrid(page, 3);
+  await sharing(page, ['A', 'B', 'C', 'D']);
+  await paint(sources.slice(3));
+  await checkGrid(page, 4);
+  const before = await geometry(page);
+  await paint([{ ...sources[1]!, width: 840, height: 360 }]);
+  await expect.poll(() => tiles(page).nth(1).locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBe(840);
+  expect(await geometry(page)).toEqual(before);
+  await paint(sources.slice(1, 2));
+  await checkMotion(page);
+  await tiles(page).first().locator('.viewing-surface').hover();
+  await tiles(page).first().getByRole('button', { name: '占满窗口' }).click();
+  await expect(page.locator('.call-viewing-panel.is-expanded')).toBeVisible();
+  await expect.poll(() => page.locator('.call-viewing-panel.is-expanded').evaluate(element => element.getAnimations({ subtree: true }).length)).toBe(0);
+  await checkMotion(page, true);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.call-viewing-panel.is-expanded')).toHaveCount(0);
+
+  await tiles(page).first().locator('.viewing-surface').hover();
+  const popup = page.waitForEvent('popup');
+  await tiles(page).first().getByRole('button', { name: '弹出观看区' }).click();
+  const viewer = await popup;
+  await viewer.setViewportSize({ width: 1412, height: 820 });
+  await viewer.bringToFront();
+  await checkGrid(viewer, 4);
+  await checkMotion(viewer);
+  await sharing(page, ['A', 'B', 'C']);
+  await checkGrid(viewer, 3);
+  await viewer.setViewportSize({ width: 760, height: 680 });
+  await checkGrid(viewer, 3, 'grid-detached-narrow-3');
+});
 
 test('网格与弹出卸载重复视频，顶部收回保留卡片实例和语音连接', async ({ page }) => {
   await sharing(page, ['A', 'B']);

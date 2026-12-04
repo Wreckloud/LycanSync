@@ -57,7 +57,6 @@ const emit = defineEmits<{
   cancelControl: [];
   stopControl: [];
   remoteInput: [input: RemoteControlInput];
-  videoSize: [size: { width: number; height: number }];
 }>();
 const videoElement = ref<HTMLVideoElement | null>(null);
 const cardElement = ref<HTMLElement | null>(null);
@@ -114,10 +113,7 @@ const viewingQuality = computed(() => props.viewQuality ?? (props.variant === 'v
 watch([videoElement, () => media.value.track, () => media.value.publication, () => props.isLocal], ([element, track, publication, isLocal], _, onCleanup) => {
   videoReady.value = false;
   if (!element || !track) return;
-  const loaded = () => {
-    videoReady.value = true;
-    if (element.videoWidth && element.videoHeight) emit('videoSize', { width: element.videoWidth, height: element.videoHeight });
-  };
+  const loaded = () => { videoReady.value = true; };
   element.addEventListener('loadeddata', loaded);
   element.addEventListener('resize', loaded);
   // 本地仅绑定采集轨道，远端由观看需求统一选择层；不创建第二份订阅。

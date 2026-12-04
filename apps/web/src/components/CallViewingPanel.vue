@@ -47,9 +47,10 @@ const drawingTarget = computed(() => {
   if (share && sid && annotations?.canDraw(share.participant.identity, sid)) return share.key;
 });
 watch(drawingTarget, () => { drawing.value = false; }, { flush: 'sync' });
-const ratios = ref<Record<number, number>>({});
 const framing = ref(false);
 let panelAnimation: Animation | undefined;
+let modeAnimation: Animation | undefined;
+let modeGeneration = 0;
 let contentAnimations: Animation[] = [];
 let panelGeneration = 0;
 let motionPreference: MediaQueryList | undefined;
@@ -62,7 +63,12 @@ function stopPanelMotion() {
   framing.value = false;
 }
 function reducePanelMotion() {
-  if (motionPreference?.matches) stopPanelMotion();
+  if (motionPreference?.matches) { stopPanelMotion(); stopModeMotion(); }
+}
+function stopModeMotion() {
+  modeGeneration++;
+  modeAnimation?.cancel();
+  modeAnimation = undefined;
 }
 let clock: ReturnType<typeof setInterval> | undefined;
 const now = ref(performance.now());
@@ -137,6 +143,7 @@ function movePull(event: PointerEvent) {
   if (drag.stageHidden && distance < 16) return;
   panelGeneration++;
   stopPanelMotion();
+  stopModeMotion();
   resizing.value = true;
   if (props.stageHidden) {
     if ((!focus.value || !props.view.membersVisible) && membersOnlyHeight) {
@@ -273,37 +280,48 @@ function nudgeHeight(event: KeyboardEvent, delta: number) {
   else if (!props.folded) emit('update:folded', true);
 }
 watch(() => [props.view.mode, props.view.focused, props.view.expanded, props.hidden, props.room], () => cancelPull());
+watch(() => [props.active, props.view.expanded, props.room], stopModeMotion);
 
+const gridGap = 8;
+const gridAspect = 16 / 9;
 const sizing = computed(() => {
-  const maxHeight = Math.max(100, stageHeight.value);
+  const maxHeight = Math.max(0, stageHeight.value);
   const count = props.view.displayed.length;
-  if (focus.value) return { width: width.value, ratio: 16 / 9, rows: 1 };
-  let fitted: { width: number; ratio: number; rows: number } | undefined;
+  let fitted: { width: number; columns: number } | undefined;
   for (let rows = 1; rows <= Math.min(count, props.detached || props.view.expanded ? 3 : 2); rows++) {
     const columns = Math.ceil(count / rows);
-    // CSS 按列排列，同列宽度由最宽画面决定；按真实比例计算，避免超宽画面溢出或窄画面留下多余空隙。
-    const columnRatios = Array.from({ length: columns }, (_, column) => Math.max(...props.view.displayed
-      .slice(column * rows, (column + 1) * rows).map(ratio)));
-    const tileWidth = Math.min((width.value - 8 * (columns - 1)) / columnRatios.reduce((sum, aspect) => sum + aspect, 0),
-      (maxHeight - 8 * (rows - 1)) / rows) * 16 / 9;
-    if (tileWidth >= 210 && (!fitted || tileWidth > fitted.width)) fitted = { width: tileWidth, ratio: 16 / 9, rows };
+    const tileWidth = Math.floor(Math.min((width.value - gridGap * (columns - 1)) / columns,
+      (maxHeight - gridGap * (rows - 1)) / rows * gridAspect));
+    // 三、四路优先使用两列，浅窗口里单排明显更大时再采用单排。
+    if ((count === 3 || count === 4) && columns === 2 && tileWidth >= 210 && (!fitted || tileWidth >= fitted.width * .85)) {
+      return { width: tileWidth, columns };
+    }
+    if (tileWidth >= 210 && (!fitted || tileWidth > fitted.width)) fitted = { width: tileWidth, columns };
   }
   if (fitted) return fitted;
   const rows = count > 2 && maxHeight >= 322 ? 2 : 1;
-  return { width: Math.min(Math.max(210, maxHeight / rows * 16 / 9), Math.max(180, width.value - 56)), ratio: 16 / 9, rows };
+  // 空间不足时保留横向浏览，只在垂直方向受限时缩小卡片。
+  return { width: Math.floor(Math.min((maxHeight - gridGap * (rows - 1)) / rows * gridAspect, Math.max(180, width.value - 56))),
+    columns: Math.max(1, Math.ceil(count / rows)) };
 });
+const gridStyle = computed(() => ({
+  '--view-grid-width': `${sizing.value.columns * (sizing.value.width + gridGap) - gridGap}px`,
+  '--view-grid-tracks': sizing.value.columns * 2,
+  '--view-grid-gap': `${gridGap}px`,
+  '--view-tile-height': `${sizing.value.width / gridAspect}px`,
+}));
 const quality = computed(() => {
   if (focus.value || singleStage.value) return VideoQuality.HIGH;
   return sizing.value.width > 640 ? VideoQuality.MEDIUM : VideoQuality.LOW;
 });
 
-function ratio(share: ViewedShare) { return ratios.value[share.key] ?? 16 / 9; }
-
-function tileStyle(share: ViewedShare) {
-  const aspect = ratio(share);
-  const fillStage = focus.value || singleStage.value;
-  const tileWidth = fillStage ? width.value : sizing.value.width / (16 / 9) * aspect;
-  return { width: tileWidth + 'px', height: (fillStage ? stageHeight.value : tileWidth / aspect) + 'px' };
+function tileStyle(index: number) {
+  if (focus.value || singleStage.value) return { width: `${width.value}px`, height: `${stageHeight.value}px` };
+  const { width: tileWidth, columns } = sizing.value;
+  const remaining = props.view.displayed.length % columns;
+  // 不满一行时，两边各留半列宽。卡片顺序仍按行从左到右。
+  const start = remaining && index === props.view.displayed.length - remaining ? columns - remaining + 1 : undefined;
+  return { width: `${tileWidth}px`, height: `${tileWidth / gridAspect}px`, gridColumnStart: start };
 }
 
 function elapsed(share: ViewedShare) {
@@ -311,11 +329,6 @@ function elapsed(share: ViewedShare) {
   const hours = Math.floor(seconds / 3600);
   const minutes = String(Math.floor(seconds / 60) % 60).padStart(2, '0');
   return (hours ? hours + ':' : '') + minutes + ':' + String(seconds % 60).padStart(2, '0');
-}
-
-function videoSize(key: number, size: { width: number; height: number }) {
-  const aspect = size.width / size.height;
-  if (ratios.value[key] !== aspect) ratios.value = { ...ratios.value, [key]: aspect };
 }
 
 function toggleExpanded() {
@@ -372,10 +385,36 @@ function trapFocus(event: KeyboardEvent) {
   if (next && panel.value.ownerDocument.activeElement === edge) { next.focus(); event.preventDefault(); }
 }
 
-watch(() => props.view.shares.map(share => share.key).join(','), () => {
-  const keys = new Set(props.view.shares.map(share => String(share.key)));
-  ratios.value = Object.fromEntries(Object.entries(ratios.value).filter(([key]) => keys.has(key)));
-});
+watch(() => props.view.mode, async (mode, previous) => {
+  const element = panel.value;
+  const tile = props.active && mode !== 'collapsed' && previous !== 'collapsed' && props.view.shares.length > 1
+    ? element?.querySelector<HTMLElement>(`.viewing-tile[data-view-key="${props.view.focused}"]`) : undefined;
+  // 折返时以画面当前可见的坐标为起点，视频按原比例显示。
+  const from = tile?.getBoundingClientRect();
+  stopModeMotion();
+  const current = modeGeneration;
+  if (!element || !tile || !from || motionPreference?.matches) return;
+  await nextTick();
+  if (current !== modeGeneration || !tile.isConnected || tile.inert || props.view.mode !== mode
+      || motionPreference?.matches || element.ownerDocument.documentElement.classList.contains('is-restoring-layout')) return;
+  const to = tile.getBoundingClientRect();
+  const x = from.left + from.width / 2 - to.left - to.width / 2;
+  const y = from.top + from.height / 2 - to.top - to.height / 2;
+  const style = element.ownerDocument.defaultView!.getComputedStyle(element);
+  const duration = motionDurationMs(style.getPropertyValue('--motion-layout-duration'));
+  if (!duration || !from.width || !from.height || !to.width || !to.height) return;
+  const fromFrame: Keyframe = { translate: `${x}px ${y}px` };
+  const toFrame: Keyframe = { translate: '0px 0px' };
+  // 占满窗口常态关闭尺寸过渡，手动切换模式时才补上同一段宽高变化。
+  if (props.view.expanded) {
+    Object.assign(fromFrame, { width: `${from.width}px`, height: `${from.height}px` });
+    Object.assign(toFrame, { width: `${to.width}px`, height: `${to.height}px` });
+  } else if (Math.abs(x) < 1 && Math.abs(y) < 1) return;
+  const animation = tile.animate([fromFrame, toFrame],
+    { duration, easing: style.getPropertyValue('--motion-ease').trim() });
+  modeAnimation = animation;
+  void animation.finished.then(() => { if (modeAnimation === animation) modeAnimation = undefined; }, () => {});
+}, { flush: 'pre' });
 
 watch(() => props.active, (active) => {
   if (clock) clearInterval(clock);
@@ -427,6 +466,7 @@ onScopeDispose(() => {
   stopWindowRestore?.();
   panelGeneration++;
   stopPanelMotion();
+  stopModeMotion();
   if (clock) clearInterval(clock);
   motionPreference?.removeEventListener('change', reducePanelMotion);
 });
@@ -438,9 +478,10 @@ onScopeDispose(() => {
     <div class="viewing-stage" @wheel.capture="layoutWheel" :class="{ 'is-focus-stage': focus, 'is-single-stage': singleStage }" :style="{ height: (active && !folded ? stageHeight : 0) + 'px', opacity: memberBlend ? 1 - memberBlend : undefined }" :inert="!active || folded">
       <span v-if="reconnecting" class="viewing-reconnecting" role="status">正在重连…</span>
       <HorizontalScroll label="共享画面网格">
-        <TransitionGroup v-if="active" name="view-tile" tag="div" class="viewing-grid" :class="{ 'is-focus': focus, 'is-single': singleStage }" :style="{ '--view-rows': sizing.rows }"
+        <TransitionGroup v-if="active" name="view-tile" tag="div" class="viewing-grid"
+          :class="{ 'is-focus': focus, 'is-single': singleStage, 'is-multiple': view.displayed.length > 1 }" :style="gridStyle"
           @before-leave="($event as HTMLElement).inert = true">
-          <div v-for="share in view.displayed" :key="share.key" class="viewing-tile" :style="tileStyle(share)"
+          <div v-for="(share, index) in view.displayed" :key="share.key" class="viewing-tile" :data-view-key="share.key" :style="tileStyle(index)"
             :class="{ 'is-annotating': drawing && drawingTarget === share.key }">
             <div class="viewing-surface" role="button" tabindex="0"
               :aria-label="focus ? '放大聚焦画面' : '聚焦' + share.participant.name"
@@ -452,7 +493,7 @@ onScopeDispose(() => {
                 :is-listening="listening" :input-blocked="true" :show-fullscreen="false"
                 :private-control="privateControl(share.participant.identity)" :view-quality="quality"
                 :annotation-mode="drawing && drawingTarget === share.key"
-                @video-size="videoSize(share.key, $event)" @notice="emit('notice', $event)" />
+                @notice="emit('notice', $event)" />
             </div>
             <slot v-if="focus" name="control" :identity="share.participant.identity" />
             <div class="viewing-actions">
