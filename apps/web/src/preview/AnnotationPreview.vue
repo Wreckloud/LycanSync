@@ -6,29 +6,37 @@ import '../viewing/viewer.css';
 
 const layouts = [{ id: 'focus', label: '聚焦' }, { id: 'remote', label: '远控' }] as const;
 const inputs = [{ id: 'pointer', label: '鼠标' }, { id: 'brush', label: '画笔' }] as const;
-const modes = [{ id: 'fade', label: '渐隐' }, { id: 'keep', label: '留痕' }] as const;
+const modes = [
+  { id: 'fade', label: '淡出', title: '松手后自动淡出' },
+  { id: 'keep', label: '保留', title: '保留笔迹，可擦除或清屏' },
+] as const;
+const widths = [
+  { id: '3', label: '3 像素' }, { id: '5', label: '5 像素' },
+  { id: '8', label: '8 像素' }, { id: '12', label: '12 像素' },
+] as const;
 const authors = [{ id: 'me', label: '我' }, { id: 'teammate', label: '队友' }, { id: 'host', label: '共享者' }] as const;
 type Layout = typeof layouts[number]['id'];
 type Mode = typeof modes[number]['id'];
 type Author = typeof authors[number]['id'];
 type Point = [x: number, y: number];
-type Stroke = { id: number; author: Author; mode: Mode; color: string; points: Point[]; fadeDelay?: number };
+type Stroke = { id: number; author: Author; mode: Mode; color: string; width: number; points: Point[]; fadeDelay?: number };
 type PenCaption = Pick<Stroke, 'author' | 'color'> & { point: Point };
 const fadeDuration = 1000;
 const nameHold = 600;
 const sampleDistance = 4;
+const hueTone = '80% 66%';
 
 const names: Record<Author, string> = { me: '维克罗德', teammate: '归芒', host: 'Airthead' };
-const avatarColors: Record<Author, { color: string; hue: number }> = {
-  me: { color: '#75c89d', hue: 149 }, teammate: { color: '#9cb5df', hue: 217 }, host: { color: '#c7a1e6', hue: 273 },
-};
+const avatarHues: Record<Author, number> = { me: 149, teammate: 217, host: 273 };
 const presets = [
   { label: '黄色', color: '#fff0a3', hue: 50 }, { label: '红色', color: '#ff737e', hue: 355 },
   { label: '橙色', color: '#ffab63', hue: 28 }, { label: '绿色', color: '#75dda6', hue: 148 },
   { label: '蓝色', color: '#77bcff', hue: 209 }, { label: '紫色', color: '#cf9dff', hue: 271 },
+  { label: '白色', color: '#f5f7fa', hue: 0 },
 ];
 const layout = ref<Layout>('focus');
 const mode = ref<Mode>('fade');
+const width = ref<typeof widths[number]['id']>('3');
 const author = ref<Author>('me');
 const drawing = ref(true);
 const tool = ref<'brush' | 'eraser'>('brush');
@@ -37,7 +45,11 @@ const confirmClear = ref(false);
 const colorButton = ref<HTMLButtonElement>();
 const picked = ref<Partial<Record<Author, { color: string; hue: number }>>>({});
 const draftHue = ref<number>();
-const brush = computed(() => picked.value[author.value] ?? avatarColors[author.value]);
+const avatarBrush = computed(() => {
+  const hue = avatarHues[author.value];
+  return { hue, color: hueColor(hue) };
+});
+const brush = computed(() => picked.value[author.value] ?? avatarBrush.value);
 const swatch = computed(() => draftHue.value === undefined ? brush.value.color : hueColor(draftHue.value));
 const strokes = ref<Stroke[]>([]);
 const canvas = ref<SVGSVGElement>();
@@ -50,12 +62,13 @@ const caption = computed<PenCaption | undefined>(() => {
 });
 const eligible = (stroke: Stroke) => stroke.mode === 'keep' && (author.value === 'host' || stroke.author === author.value);
 const canClear = computed(() => strokes.value.some(eligible));
+const menuMotion = computed(() => layout.value === 'focus' ? 'surface-panel' : 'group-menu');
 const expiry = new Set<number>();
 let nextStroke = 0;
 let pointerId: number | undefined;
 let captionTimer: number | undefined;
 
-function hueColor(hue: number) { return `hsl(${hue} 80% 66%)`; }
+function hueColor(hue: number) { return `hsl(${hue} ${hueTone})`; }
 
 function pick(color?: { color: string; hue: number }, close = true) {
   picked.value[author.value] = color;
@@ -133,7 +146,7 @@ function start(event: PointerEvent) {
   }
   resetCaption();
   activeStroke.value = { id: ++nextStroke, author: author.value, mode: mode.value, color: brush.value.color,
-    points: [point], tip: point, startedAt: performance.now() };
+    width: Number(width.value), points: [point], tip: point, startedAt: performance.now() };
 }
 
 function move(event: PointerEvent, finish = false) {
@@ -189,10 +202,10 @@ function finish(event: PointerEvent) {
     strokes.value = strokes.value.filter(stroke => stroke.id !== hit || !eligible(stroke));
   } else if (activeStroke.value) {
     move(event, true);
-    const { id, author, mode, color, points, tip, startedAt } = activeStroke.value;
+    const { id, author, mode, color, width, points, tip, startedAt } = activeStroke.value;
     const last = points.at(-1)!;
     if (last[0] !== tip[0] || last[1] !== tip[1]) points.push(tip);
-    const stroke: Stroke = { id, author, mode, color, points };
+    const stroke: Stroke = { id, author, mode, color, width, points };
     if (mode === 'fade') stroke.fadeDelay = Math.min(3600, Math.round(2000 + (performance.now() - startedAt) * .65));
     strokes.value.push(stroke);
     if (stroke.fadeDelay !== undefined) {
@@ -268,40 +281,48 @@ onScopeDispose(() => {
                 <PenLine v-if="tool === 'eraser'" :size="15" aria-hidden="true" />
                 <Eraser v-else :size="15" aria-hidden="true" />
               </button>
-              <div class="annotation-preview-clear">
-                <button type="button" class="annotation-preview-tool" aria-label="清屏" title="清屏"
-                  :disabled="!canClear" :aria-expanded="confirmClear"
-                  @click="palette = false; confirmClear = !confirmClear"><Trash2 :size="14" /></button>
-                <div v-if="confirmClear" class="annotation-brush-panel annotation-preview-confirm">
-                  <span>{{ author === 'host' ? '清空这路画面的全部留痕？' : '清空自己的留痕？' }}</span>
-                  <div>
-                    <button type="button" @click="confirmClear = false">取消</button>
-                    <button type="button" @click="clearMarks">清空</button>
-                  </div>
-                </div>
-              </div>
+              <button type="button" class="annotation-preview-tool" aria-label="清屏" title="清屏"
+                :disabled="!canClear" :aria-expanded="confirmClear"
+                @click="palette = false; confirmClear = !confirmClear"><Trash2 :size="14" /></button>
             </template>
           </template>
-          <div v-if="drawing && palette" class="annotation-brush-panel annotation-preview-palette" role="group" aria-label="选择画笔颜色">
-            <div class="annotation-presets">
-              <button type="button" aria-label="头像色" title="头像色" :aria-pressed="!picked[author]" @click="pick()">
-                <span class="annotation-brush-dot" :style="{ '--brush-color': avatarColors[author].color }" aria-hidden="true" />
-              </button>
-              <button v-for="preset in presets" :key="preset.color" type="button" :aria-label="preset.label" :title="preset.label"
-                :aria-pressed="picked[author]?.color === preset.color" @click="pick(preset)">
-                <span class="annotation-brush-dot" :style="{ '--brush-color': preset.color }" aria-hidden="true" />
-              </button>
+          <Transition :name="menuMotion">
+            <div v-if="drawing && palette" class="annotation-brush-panel annotation-preview-palette" role="group" aria-label="画笔粗细和颜色">
+              <SegmentedControl v-model="width" class="annotation-preview-widths" label="画笔粗细" :options="widths">
+                <template #default="{ option }">
+                  <span class="annotation-preview-sr">{{ option.label }}</span>
+                  <span class="annotation-preview-width-dot" :style="{ '--stroke-size': `${option.id}px` }" aria-hidden="true" />
+                </template>
+              </SegmentedControl>
+              <div class="annotation-presets">
+                <button type="button" aria-label="头像色" title="头像色" :aria-pressed="!picked[author]" @click="pick()">
+                  <span class="annotation-brush-dot" :style="{ '--brush-color': avatarBrush.color }" aria-hidden="true" />
+                </button>
+                <button v-for="preset in presets" :key="preset.color" type="button" :aria-label="preset.label" :title="preset.label"
+                  :aria-pressed="picked[author]?.color === preset.color" @click="pick(preset)">
+                  <span class="annotation-brush-dot" :style="{ '--brush-color': preset.color }" aria-hidden="true" />
+                </button>
+              </div>
+              <div class="annotation-preview-color-row" :style="{ '--brush-color': swatch, '--hue-tone': hueTone }">
+                <input type="range" min="0" max="359" :value="draftHue ?? brush.hue" aria-label="画笔色带"
+                  @input="draftHue = Number(($event.target as HTMLInputElement).value)" @change="commitHue" />
+                <span class="annotation-brush-dot" role="img" aria-label="当前预览色" />
+              </div>
             </div>
-            <div class="annotation-preview-color-row" :style="{ '--brush-color': swatch }">
-              <input type="range" min="0" max="359" :value="draftHue ?? brush.hue" aria-label="画笔色带"
-                @input="draftHue = Number(($event.target as HTMLInputElement).value)" @change="commitHue" />
-              <span class="annotation-brush-dot" role="img" aria-label="当前预览色" />
+          </Transition>
+          <Transition :name="menuMotion">
+            <div v-if="drawing && mode === 'keep' && confirmClear" class="annotation-brush-panel annotation-preview-confirm">
+              <span>{{ author === 'host' ? '清空这路画面的全部留痕？' : '清空自己的留痕？' }}</span>
+              <div>
+                <button type="button" @click="confirmClear = false">取消</button>
+                <button type="button" @click="clearMarks">清空</button>
+              </div>
             </div>
-          </div>
+          </Transition>
         </div>
       </div>
       <svg ref="canvas" class="annotation-preview-map"
-        :class="{ 'is-drawing': drawing, 'is-erasing': drawing && tool === 'eraser', 'is-stroking': activeStroke }"
+        :class="{ 'is-drawing': drawing, 'is-erasing': drawing && tool === 'eraser' }"
         viewBox="0 0 760 400" aria-label="共享画面练习区" @pointerdown="start" @pointermove="move" @pointerup="finish"
         @pointercancel="cancel" @lostpointercapture="cancel" @pointerleave="erasingId = undefined">
         <defs>
@@ -324,12 +345,13 @@ onScopeDispose(() => {
         </g>
         <g v-for="stroke in strokes" :key="stroke.id" :class="{ 'is-fading': stroke.mode === 'fade', 'is-erase-target': erasingId === stroke.id }"
           :style="stroke.fadeDelay === undefined ? undefined : { animationDelay: `${stroke.fadeDelay}ms`, animationDuration: `${fadeDuration}ms` }">
-          <polyline class="annotation-preview-line" :points="pathPoints(stroke.points)" :stroke="stroke.color" />
+          <polyline class="annotation-preview-line" :points="pathPoints(stroke.points)" :stroke="stroke.color" :stroke-width="stroke.width" />
           <polyline v-if="drawing && tool === 'eraser' && eligible(stroke)" class="annotation-preview-hit"
             :points="pathPoints(stroke.points)" :data-eraser-hit="stroke.id" />
         </g>
         <g v-if="activeStroke" class="annotation-preview-active">
-          <polyline class="annotation-preview-line" :points="pathPoints(activeStroke.points, activeStroke.tip)" :stroke="activeStroke.color" />
+          <polyline class="annotation-preview-line" :points="pathPoints(activeStroke.points, activeStroke.tip)"
+            :stroke="activeStroke.color" :stroke-width="activeStroke.width" />
           <circle class="annotation-preview-tip" :cx="activeStroke.tip[0]" :cy="activeStroke.tip[1]" r="4.5" :fill="activeStroke.color" />
         </g>
         <Transition name="annotation-preview-caption">
@@ -356,7 +378,7 @@ onScopeDispose(() => {
 .annotation-preview-toolbar.viewing-actions { position: absolute; inset: auto 0 0; transform: none; opacity: 1; pointer-events: auto; }
 .annotation-preview-caption { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .annotation-preview-tools { position: relative; display: flex; flex: 0 1 302px; min-width: 0; align-items: center; gap: 4px; }
-.annotation-preview-tools > :is(button, .segmented-control, .annotation-preview-clear) { flex: none; }
+.annotation-preview-tools > :is(button, .segmented-control) { flex: none; }
 .annotation-preview-tools :deep(.segmented-control > button) { width: auto; min-height: 22px; height: 22px; padding: 0 6px; font-size: 12px; }
 .annotation-preview-tool {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 26px; min-height: 26px;
@@ -370,38 +392,49 @@ onScopeDispose(() => {
   border: 1px solid var(--text); background: var(--brush-color); pointer-events: none; }
 .viewing-actions .annotation-brush-panel button { height: auto; }
 .annotation-preview-palette { --annotation-panel-height: calc(100dvh - 120px); }
-.annotation-preview-toolbar .annotation-presets button { width: 24px; min-width: 0; min-height: 25px; }
-.annotation-preview-toolbar .annotation-presets > button:first-child { margin-right: 4px; }
+.annotation-preview-toolbar .annotation-presets { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); padding-top: 0; }
+.annotation-preview-toolbar .annotation-presets button { width: 100%; min-width: 0; min-height: 25px; }
+.annotation-preview-palette .annotation-preview-widths { gap: 0; padding: 0 2px; background: none; }
+.annotation-preview-widths :deep(.segmented-slider) {
+  top: 50%; left: calc(2px + (100% - 4px) * (var(--segment-index) + .5) / 4);
+  width: 22px; height: 22px; border: 1px solid var(--border); border-radius: 50%; transform: translate(-50%, -50%);
+  transition: left var(--motion-expand-duration) var(--motion-ease);
+}
+.annotation-preview-palette .annotation-preview-widths :deep(button) { width: 100%; min-height: 26px; padding: 0; }
+.annotation-preview-widths :deep(button:hover) { background: transparent; color: var(--text); }
+.annotation-preview-width-dot { display: block; width: var(--stroke-size); height: var(--stroke-size); border-radius: 50%; background: currentColor; }
+.annotation-preview-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .annotation-preview-color-row { --hue-track-height: 14px; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 0 4px; }
 .annotation-preview-color-row input {
-  --annotation-hue-gradient: linear-gradient(90deg, hsl(0 80% 66%), hsl(60 80% 66%), hsl(120 80% 66%), hsl(180 80% 66%), hsl(240 80% 66%), hsl(300 80% 66%), hsl(360 80% 66%));
+  --thumb-radius: calc(var(--hue-track-height) / 2);
+  --annotation-hue-gradient: linear-gradient(90deg in srgb,
+    hsl(0 var(--hue-tone)) var(--thumb-radius), hsl(60 var(--hue-tone)), hsl(120 var(--hue-tone)),
+    hsl(180 var(--hue-tone)), hsl(240 var(--hue-tone)), hsl(300 var(--hue-tone)), hsl(359 var(--hue-tone)) calc(100% - var(--thumb-radius)));
   width: 100%; height: 25px; padding: 0; margin: 0; appearance: none; border: 0; background: transparent; cursor: pointer; touch-action: none;
 }
 .annotation-preview-color-row input::-webkit-slider-runnable-track { height: var(--hue-track-height); border-radius: 4px; background: var(--annotation-hue-gradient); }
 .annotation-preview-color-row input::-webkit-slider-thumb { appearance: none; box-sizing: border-box;
-  width: var(--hue-track-height); height: var(--hue-track-height); border: 2px solid var(--text);
-  border-radius: 50%; background: var(--brush-color); }
+  width: var(--hue-track-height); height: var(--hue-track-height); border: 0; border-radius: 50%;
+  background: var(--brush-color); box-shadow: 0 0 0 2px var(--text), 0 0 0 3px var(--panel-raised); }
 .annotation-preview-color-row input::-moz-range-track { height: var(--hue-track-height); border-radius: 4px; background: var(--annotation-hue-gradient); }
 .annotation-preview-color-row input::-moz-range-thumb { box-sizing: border-box; width: var(--hue-track-height); height: var(--hue-track-height);
-  border: 2px solid var(--text); border-radius: 50%; background: var(--brush-color); }
+  border: 0; border-radius: 50%; background: var(--brush-color);
+  box-shadow: 0 0 0 2px var(--text), 0 0 0 3px var(--panel-raised); }
 .annotation-preview-color-row .annotation-brush-dot { width: var(--hue-track-height); height: var(--hue-track-height); }
-.annotation-preview-clear { position: relative; }
-.annotation-preview-confirm { bottom: calc(100% + 9px); top: auto; gap: 8px; }
-.is-remote .annotation-preview-confirm { bottom: auto; top: calc(100% + 9px); }
+.annotation-preview-confirm { gap: 8px; }
 .annotation-preview-confirm > div { display: flex; justify-content: end; gap: 6px; }
 .annotation-preview-confirm button { width: auto; padding: 1px 6px; color: var(--text); font-size: 12px; }
 .annotation-preview-map { display: block; width: 100%; height: auto; min-height: 200px; max-height: 510px; background: #10191d; user-select: none; }
 .annotation-preview-map.is-drawing { touch-action: none;
-  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' fill='none' stroke-linejoin='round' stroke-linecap='round'%3E%3Cdefs%3E%3Cpath id='shape' d='M3 21l1.5-5.5L17 3a2.8 2.8 0 0 1 4 4L8.5 19.5 3 21ZM14.5 5.5l4 4'/%3E%3C/defs%3E%3Cuse href='%23shape' stroke='%2310151a' stroke-width='4'/%3E%3Cuse href='%23shape' stroke='white' stroke-width='1.6'/%3E%3C/svg%3E") 3 21, default; }
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke-linejoin='round' stroke-linecap='round'%3E%3Cdefs%3E%3Cpath id='shape' d='M3 21l1.5-5.5L17 3a2.8 2.8 0 0 1 4 4L8.5 19.5 3 21ZM14.5 5.5l4 4'/%3E%3C/defs%3E%3Cuse href='%23shape' stroke='%2310151a' stroke-width='4'/%3E%3Cuse href='%23shape' stroke='white' stroke-width='1.6'/%3E%3C/svg%3E") 3 18, default; }
 .annotation-preview-map.is-erasing {
-  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' fill='none' stroke-linejoin='round' stroke-linecap='round'%3E%3Cdefs%3E%3Cpath id='shape' d='M9 21l-5.5-5.5a2 2 0 0 1 0-2.8l9-9a2 2 0 0 1 2.8 0l5 5a2 2 0 0 1 0 2.8L11 21ZM6 10.2l7.5 7.5'/%3E%3C/defs%3E%3Cuse href='%23shape' stroke='%2310151a' stroke-width='4'/%3E%3Cuse href='%23shape' stroke='white' stroke-width='1.6'/%3E%3C/svg%3E") 9 21, default; }
-.annotation-preview-map.is-stroking { cursor: none; }
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke-linejoin='round' stroke-linecap='round'%3E%3Cdefs%3E%3Cpath id='shape' d='M9 21l-5.5-5.5a2 2 0 0 1 0-2.8l9-9a2 2 0 0 1 2.8 0l5 5a2 2 0 0 1 0 2.8L11 21ZM6 10.2l7.5 7.5'/%3E%3C/defs%3E%3Cuse href='%23shape' stroke='%2310151a' stroke-width='4'/%3E%3Cuse href='%23shape' stroke='white' stroke-width='1.6'/%3E%3C/svg%3E") 8 18, default; }
 .annotation-preview-map-labels { pointer-events: none; }
 .annotation-preview-map-labels circle { fill: #9ca89b; stroke: #344b49; stroke-width: 3; }
 .annotation-preview-map-labels text { fill: #becbc2; font: 13px system-ui, sans-serif; text-anchor: middle; }
 .annotation-preview-map :is(.annotation-preview-line, .annotation-preview-hit) {
   fill: none; vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; }
-.annotation-preview-line { stroke-width: 3; pointer-events: none; filter: drop-shadow(0 1px 1px #10151a); }
+.annotation-preview-line { pointer-events: none; filter: drop-shadow(0 1px 1px #10151a); }
 .annotation-preview-hit { stroke: transparent; stroke-width: 22; pointer-events: stroke; }
 .is-erase-target .annotation-preview-line { opacity: .4; }
 .annotation-preview-active, .annotation-preview-name { pointer-events: none; }
