@@ -377,6 +377,7 @@ async function loadGroup(groupId: string, keepExisting = false) {
     if (summary) {
       summary.suspendedAt = detail.suspendedAt;
       summary.suspensionReason = detail.suspensionReason;
+      summary.membersCanInvite = detail.membersCanInvite;
     }
     if (detail.suspendedAt && (joinedGroupId.value === groupId || joiningGroupId.value === groupId)) leaveVoice();
     if (joinedGroupId.value === groupId || joiningGroupId.value === groupId) joinedGroupDetail.value = detail;

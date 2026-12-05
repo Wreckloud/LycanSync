@@ -42,6 +42,7 @@ public class QqLoginService {
     private final AccountLifecycleService accounts;
     private final TransactionTemplate transactions;
     private final Clock systemClock;
+    private final AccessLinkService invitations;
     private final Map<String, Pending> pending = new HashMap<>();
     private final Semaphore exchanging = new Semaphore(4);
 
@@ -56,6 +57,7 @@ public class QqLoginService {
         final boolean desktop;
         final AuthenticatedUser bindingUser;
         final Instant expires;
+        final String invitationHash;
         String browserHash;
         String status = "PENDING";
         String error = "";
@@ -64,35 +66,42 @@ public class QqLoginService {
         boolean newAccount;
         Instant completed;
 
-        Pending(QqConfiguration configuration, String challenge, boolean desktop, AuthenticatedUser bindingUser, Instant expires) {
+        Pending(QqConfiguration configuration, String challenge, boolean desktop, AuthenticatedUser bindingUser, Instant expires, String invitationHash) {
             this.configuration = configuration;
             this.challenge = challenge;
             this.desktop = desktop;
             this.bindingUser = bindingUser;
             this.expires = expires;
+            this.invitationHash = invitationHash;
         }
     }
 
     public Start start(String challenge, boolean desktop, boolean binding, AuthenticatedUser user) {
+        return start(challenge, desktop, binding, user, null);
+    }
+
+    public Start start(String challenge, boolean desktop, boolean binding, AuthenticatedUser user, String inviteToken) {
         QqConfiguration configuration = requireEnabled();
         if (challenge == null || !challenge.matches("[a-f0-9]{64}")) throw invalid("登录请求无效");
         if (binding && (user == null || user.sessionHash() == null)) throw invalid("请先登录原账号再绑定 QQ");
         if (!binding && user != null) throw invalid("请先退出当前账号，再登录其他账号");
-        if (!binding) return startPending(configuration, challenge, desktop, null);
+        if (binding && inviteToken != null) throw invalid("绑定 QQ 不使用邀请链接");
+        if (!binding) return startPending(configuration, challenge, desktop, null,
+                inviteToken == null ? null : invitations.registrationInviteHash(inviteToken));
         return transactions.execute(status -> {
             requireInitialized();
             requireCurrentSession(user);
             if (identities.findBinding(user.id()) != null) throw invalid("请先解除现有 QQ 绑定");
-            return startPending(configuration, challenge, desktop, user);
+            return startPending(configuration, challenge, desktop, user, null);
         });
     }
 
-    private synchronized Start startPending(QqConfiguration configuration, String challenge, boolean desktop, AuthenticatedUser user) {
+    private synchronized Start startPending(QqConfiguration configuration, String challenge, boolean desktop, AuthenticatedUser user, String invitationHash) {
         pending.entrySet().removeIf(entry -> !entry.getValue().expires.isAfter(now()));
         if (pending.size() >= 128) throw new AuthException(HttpStatus.TOO_MANY_REQUESTS,
                 ApiErrorCode.AUTH_RATE_LIMITED, "登录请求较多，请稍后再试");
         String request = AuthSecrets.generate();
-        pending.put(AuthSecrets.hash(request), new Pending(configuration, challenge, desktop, user, now().plus(Duration.ofMinutes(10))));
+        pending.put(AuthSecrets.hash(request), new Pending(configuration, challenge, desktop, user, now().plus(Duration.ofMinutes(10)), invitationHash));
         return new Start(request, configuration.publicUrl() + "/api/auth/qq/authorize?request=" + request);
     }
 
@@ -164,6 +173,7 @@ public class QqLoginService {
                 String userId = identities.findUserId(flow.configuration.appId(), flow.identity.openId());
                 AuthUser user;
                 if (userId == null) {
+                    var invitation = invitations.requireRegistrationInvite(flow.invitationHash);
                     String nickname = flow.identity.nickname();
                     int end = 0;
                     int width = 0;
@@ -175,11 +185,13 @@ public class QqLoginService {
                         end += Character.charCount(codePoint);
                     }
                     nickname = nickname.substring(0, end).stripTrailing();
-                    user = new AuthUser(UUID.randomUUID(), nickname, flow.identity.avatar(), false, "", now());
-                    users.insertUser(user, now());
+                    Instant registeredAt = now();
+                    user = new AuthUser(UUID.randomUUID(), nickname, flow.identity.avatar(), false, "", registeredAt);
+                    users.insertUser(user, registeredAt);
                     if (identities.insert(flow.configuration.appId(), flow.identity.openId(), user.id(), flow.identity.nickname(), now()) != 1) {
                         throw invalid("QQ 已关联其他账号，请重新登录");
                     }
+                    invitations.completeInvitation(invitation, user, flow.challenge, registeredAt);
                 } else {
                     user = users.findUserProfile(UUID.fromString(userId));
                     if (user == null) throw invalid("关联账号已不存在，请联系服主");

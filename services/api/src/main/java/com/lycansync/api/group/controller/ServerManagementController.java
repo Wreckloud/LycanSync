@@ -7,6 +7,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
@@ -34,6 +35,19 @@ import java.util.UUID;
 @Tag(name = "服主管理", description = "仅服主可管理全服群组和账号")
 public class ServerManagementController {
     private final ServerManagementService management;
+    public record InvitationPolicy(@NotNull Boolean groupOwnersCanInviteNewAccounts) { }
+
+    @GetMapping("/invitations")
+    @Operation(summary = "查看服务器新人邀请权限")
+    public ResponseEntity<InvitationPolicy> invitations(@AuthenticationPrincipal AuthenticatedUser user) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new InvitationPolicy(management.groupOwnerInvitationsAllowed(user)));
+    }
+
+    @PutMapping("/invitations")
+    @Operation(summary = "设置是否允许群主邀请新账号")
+    public InvitationPolicy setInvitations(@AuthenticationPrincipal AuthenticatedUser user, @Valid @RequestBody InvitationPolicy policy) {
+        return new InvitationPolicy(management.setGroupOwnerInvitations(user, policy.groupOwnersCanInviteNewAccounts()));
+    }
 
     @GetMapping("/creation")
     @Operation(summary = "读取普通成员建群权限")

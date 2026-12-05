@@ -8,6 +8,8 @@ import com.lycansync.api.auth.mapper.AuthMapper;
 import com.lycansync.api.auth.model.AccessLink;
 import com.lycansync.api.auth.model.AuthUser;
 import com.lycansync.api.auth.model.AuthenticatedUser;
+import com.lycansync.api.group.mapper.GroupMapper;
+import org.springframework.context.ApplicationEventPublisher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.support.SimpleTransactionStatus;
@@ -59,14 +61,15 @@ class AccessLinkServiceTests {
         when(links.lockInitialization()).thenReturn(true);
         when(links.consume(any(), any(), anyString(), any())).thenReturn(1);
         when(sessions.issueSession(any(), anyString())).thenAnswer(invocation -> invocation.getArgument(1));
-        service = new AccessLinkService(links, users, sessions, settings, transactions, Clock.fixed(NOW, ZoneOffset.UTC), mock(AccountLifecycleService.class));
+        service = new AccessLinkService(links, users, sessions, settings, transactions, Clock.fixed(NOW, ZoneOffset.UTC),
+                mock(AccountLifecycleService.class), mock(GroupMapper.class), mock(ApplicationEventPublisher.class));
     }
 
     @Test
     void shouldReadCurrentAccountDetailsOnlyForOwner() {
         UUID id = UUID.randomUUID();
         AccessLink used = new AccessLink(id, "INVITE", owner.id(), null, "手写备注", NOW.minusSeconds(60),
-                NOW.plusSeconds(60), NOW, null, member.id(), null, null, null, null);
+                NOW.plusSeconds(60), NOW, null, member.id(), null, null, null, null, null);
         when(links.findById(id)).thenReturn(used);
         when(users.findUserProfile(member.id())).thenReturn(member);
         when(users.findUserProfile(owner.id())).thenReturn(new AuthUser(owner.id(), owner.nickname(), "/avatars/owner", true, "", NOW));
@@ -200,7 +203,7 @@ class AccessLinkServiceTests {
     void shouldIssueIdenticalCredentialOnlyForOriginalRetryWithinTwoMinutes() {
         AccessLink pending = link("RECOVERY", null, NOW.plusSeconds(600));
         AccessLink completed = new AccessLink(pending.id(), "RECOVERY", owner.id(), member.id(), "", NOW,
-                pending.expiresAt(), NOW.minusSeconds(60), null, member.id(), null, null, null, null);
+                pending.expiresAt(), NOW.minusSeconds(60), null, member.id(), null, null, null, null, null);
         when(links.lockByHash(anyString())).thenReturn(pending, completed);
         when(users.findUserProfile(member.id())).thenReturn(member);
         when(links.redemptionKeyHash(pending.id())).thenReturn(AuthSecrets.hash(KEY));
@@ -225,7 +228,7 @@ class AccessLinkServiceTests {
     @Test
     void shouldNotResurrectLoggedOutSessionUsingRetryCredential() {
         AccessLink completed = new AccessLink(UUID.randomUUID(), "INVITE", owner.id(), null, "", NOW.minusSeconds(100),
-                NOW.plusSeconds(600), NOW.minusSeconds(10), null, member.id(), null, null, null, null);
+                NOW.plusSeconds(600), NOW.minusSeconds(10), null, member.id(), null, null, null, null, null);
         when(links.lockByHash(anyString())).thenReturn(completed);
         when(links.redemptionKeyHash(completed.id())).thenReturn(AuthSecrets.hash(KEY));
         when(users.findUserProfile(member.id())).thenReturn(member);
@@ -236,7 +239,7 @@ class AccessLinkServiceTests {
     @Test
     void shouldRejectOriginalRetryAfterTwoMinuteWindow() {
         AccessLink completed = new AccessLink(UUID.randomUUID(), "INVITE", owner.id(), null, "", NOW.minusSeconds(200),
-                NOW.plusSeconds(600), NOW.minusSeconds(120), null, member.id(), null, null, null, null);
+                NOW.plusSeconds(600), NOW.minusSeconds(120), null, member.id(), null, null, null, null, null);
         when(links.lockByHash(anyString())).thenReturn(completed);
         assertThatThrownBy(() -> service.redeem(TOKEN, KEY, null)).isInstanceOf(AuthException.class);
         verifyNoInteractions(sessions);
@@ -265,6 +268,6 @@ class AccessLinkServiceTests {
 
     private AccessLink link(String kind, Instant consumed, Instant expires) {
         return new AccessLink(UUID.randomUUID(), kind, owner.id(), "RECOVERY".equals(kind) ? member.id() : null,
-                "", NOW.minusSeconds(100), expires, consumed, null, consumed == null ? null : member.id(), null, null, null, null);
+                "", NOW.minusSeconds(100), expires, consumed, null, consumed == null ? null : member.id(), null, null, null, null, null);
     }
 }

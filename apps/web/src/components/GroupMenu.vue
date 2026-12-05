@@ -38,7 +38,10 @@ onScopeDispose(() => document.removeEventListener('pointerdown', dismiss));
           <button type="button" class="group-danger" @click="choose('dissolve')"><Trash2 :size="15" aria-hidden="true" />解散群聊</button>
         </div>
       </template>
-      <button v-else type="button" class="group-danger" @click="choose('leave')"><LogOut :size="15" aria-hidden="true" />退出群聊</button>
+      <template v-else>
+        <button v-if="group.membersCanInvite" type="button" :disabled="!!group.suspendedAt" @click="choose('invite')"><UserPlus :size="15" aria-hidden="true" />邀请成员</button>
+        <button type="button" class="group-danger" @click="choose('leave')"><LogOut :size="15" aria-hidden="true" />退出群聊</button>
+      </template>
     </div>
     </Transition>
   </div>

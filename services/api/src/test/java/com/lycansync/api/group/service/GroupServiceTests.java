@@ -71,7 +71,7 @@ class GroupServiceTests {
         when(mapper.findGroup(any(UUID.class), eq(user.id()))).thenAnswer(invocation -> {
             ChatGroup group = inserted.getValue();
             return new GroupView(group.id(), group.name(), group.description(), group.avatar(),
-                    GroupRole.OWNER, 1, group.createdAt(), group.updatedAt(), null, null);
+                    GroupRole.OWNER, 1, group.createdAt(), group.updatedAt(), null, null, false);
         });
         when(mapper.findMembers(any(UUID.class))).thenReturn(List.of());
         ByteArrayOutputStream output = new ByteArrayOutputStream();

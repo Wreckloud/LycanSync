@@ -13,6 +13,6 @@ import java.util.UUID;
 public record AccessLink(UUID id, String kind, UUID creatorId, UUID targetId, String note,
                          Instant createdAt, Instant expiresAt, Instant consumedAt, Instant revokedAt,
                          UUID resultUserId, String lastFailure, Instant lastFailureAt,
-                         @JsonIgnore UUID revokedById, @JsonIgnore RevocationReason revocationReason) {
-    public enum RevocationReason { MANUAL, REPLACED, ACCOUNT_CLOSED, OWNER_TRANSFERRED }
+                         @JsonIgnore UUID revokedById, @JsonIgnore RevocationReason revocationReason, UUID inviteGroupId) {
+    public enum RevocationReason { MANUAL, REPLACED, ACCOUNT_CLOSED, OWNER_TRANSFERRED, INVITE_SCOPE_CHANGED }
 }

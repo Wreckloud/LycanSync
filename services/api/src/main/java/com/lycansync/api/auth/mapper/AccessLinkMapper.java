@@ -22,6 +22,11 @@ public interface AccessLinkMapper {
     void insert(@Param("link") AccessLink link, @Param("hash") String hash, @Param("token") String token);
     String pendingToken(@Param("id") UUID id);
     AccessLink pendingInvitation(@Param("now") Instant now);
+    boolean groupOwnerInvitationsAllowed();
+    void setGroupOwnerInvitationsAllowed(@Param("allowed") boolean allowed);
+    void revokeDelegatedGroupInvites(@Param("now") Instant now);
+    void revokeGroupInvitesByCreator(@Param("creatorId") UUID creatorId, @Param("now") Instant now);
+    List<AccessLink> groupInvitations(@Param("groupId") UUID groupId, @Param("offset") int offset);
     int updateNote(@Param("id") UUID id, @Param("note") String note);
     AccessLink lockByHash(@Param("hash") String hash);
     AccessLink lockById(@Param("id") UUID id);

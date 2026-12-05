@@ -1,5 +1,6 @@
 import { authenticatedFetch, readApiError } from '../auth/authApi';
 import type { UserActivityType, UserPresenceStatus } from '../presence/presenceApi';
+import type { AccessLinkRecord } from '../auth/accountAccess';
 
 export type GroupRole = 'OWNER' | 'MEMBER';
 
@@ -14,6 +15,7 @@ export interface GroupSummary {
   updatedAt: string;
   suspendedAt?: string | null;
   suspensionReason?: 'SERVICE_ENDED' | 'MODERATION' | null;
+  membersCanInvite?: boolean;
 }
 
 export interface GroupMember {
@@ -142,4 +144,18 @@ export const transferGroupOwner = (groupId: string, userId: string) =>
   groupRequest<GroupDetail>(`/${encodeURIComponent(groupId)}/owner`, 'POST', { userId });
 export const getGroupInviteCode = (groupId: string, refresh = false) =>
   groupRequest<{ code: string }>(`/${encodeURIComponent(groupId)}/invite-code${refresh ? '/refresh' : ''}`, 'POST');
+export const setGroupMemberInvitations = (groupId: string, membersCanInvite: boolean) =>
+  groupRequest<GroupDetail>(`/${encodeURIComponent(groupId)}/member-invitations`, 'PUT', { membersCanInvite });
+export interface GroupAccountInvitation { record: AccessLinkRecord; usedByNickname: string | null }
+const accountInvitationsPath = (groupId: string) => `/${encodeURIComponent(groupId)}/account-invitations`;
+export const getGroupAccountInvitationPolicy = (groupId: string, signal: AbortSignal) =>
+  groupRequest<{ canInviteNewAccounts: boolean }>(`${accountInvitationsPath(groupId)}/policy`, 'GET', undefined, signal);
+export const listGroupAccountInvitations = (groupId: string, offset: number, signal: AbortSignal) =>
+  groupRequest<GroupAccountInvitation[]>(`${accountInvitationsPath(groupId)}?offset=${offset}`, 'GET', undefined, signal);
+export const createGroupAccountInvitation = (groupId: string, signal: AbortSignal) =>
+  groupRequest<{ record: AccessLinkRecord; url: string }>(accountInvitationsPath(groupId), 'POST', undefined, signal);
+export const readGroupAccountInvitation = (groupId: string, linkId: string, signal: AbortSignal) =>
+  groupRequest<{ record: AccessLinkRecord; url: string }>(`${accountInvitationsPath(groupId)}/${encodeURIComponent(linkId)}/url`, 'GET', undefined, signal);
+export const revokeGroupAccountInvitation = (groupId: string, linkId: string, signal: AbortSignal) =>
+  groupRequest<void>(`${accountInvitationsPath(groupId)}/${encodeURIComponent(linkId)}`, 'DELETE', undefined, signal);
 export const dissolveGroup = (groupId: string) => groupRequest<void>('/' + encodeURIComponent(groupId), 'DELETE');

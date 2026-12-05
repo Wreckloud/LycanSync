@@ -2,6 +2,7 @@ package com.lycansync.api.auth;
 
 import com.lycansync.api.auth.exception.AuthException;
 import com.lycansync.api.auth.dto.QqConfigurationRequest;
+import com.lycansync.api.auth.dto.AccessLinkRequest;
 import com.lycansync.api.auth.config.QqLoginProperties;
 import com.lycansync.api.auth.mapper.QqConfigurationMapper;
 import com.lycansync.api.auth.service.OwnerSettingsService;
@@ -14,6 +15,8 @@ import com.lycansync.api.auth.service.AuthService;
 import com.lycansync.api.auth.service.DefaultAvatar;
 import com.lycansync.api.auth.service.QqIdentityClient;
 import com.lycansync.api.auth.service.QqLoginService;
+import com.lycansync.api.group.dto.CreateGroupRequest;
+import com.lycansync.api.group.service.GroupService;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -73,6 +76,7 @@ class QqLoginApplicationIT {
     @Autowired private AccountLifecycleService accounts;
     @Autowired private AuthService sessions;
     @Autowired private QqLoginService login;
+    @Autowired private GroupService groups;
     @Autowired private QqIdentityMapper identities;
     @Autowired private OwnerSettingsService settings;
     @Autowired private QqConfigurationMapper configurations;
@@ -91,18 +95,33 @@ class QqLoginApplicationIT {
     }
 
     private QqLoginService.Start ready(boolean binding) {
-        var flow = login.start(AuthSecrets.hash(VERIFIER), false, binding, binding ? sessions.authenticate(ownerToken) : null);
+        return ready(binding, null);
+    }
+
+    private QqLoginService.Start ready(boolean binding, String inviteToken) {
+        var flow = login.start(AuthSecrets.hash(VERIFIER), false, binding, binding ? sessions.authenticate(ownerToken) : null, inviteToken);
         var browser = login.authorize(flow.request(), null);
         login.callback(flow.request(), browser.browserProof(), "test-code", null);
         return flow;
     }
 
+    private String token(AccessLinkService.GeneratedLink invite) { return invite.url().split("#token=", 2)[1]; }
+
+    private QqLoginService.Start readyWithInvitation() {
+        var invite = links.create(sessions.authenticate(ownerToken), new AccessLinkRequest("INVITE", null, ""));
+        return ready(false, token(invite));
+    }
+
     @Test
-    void newQqUserIsOrdinaryAndHasNoGroupAndCanLoginAgain() {
-        var first = login.exchange(ready(false).request(), VERIFIER);
+    void newQqUserJoinsInvitedGroupAndCanLoginAgainWithoutAnInvite() {
+        var owner = sessions.authenticate(ownerToken);
+        var group = groups.createGroup(owner, new CreateGroupRequest("邀请指定群", "", ""));
+        var invite = links.createGroupInvitation(owner, group.id());
+        var first = login.exchange(ready(false, token(invite)).request(), VERIFIER);
         assertThat(first.user().administrator()).isFalse();
         assertThat(first.newAccount()).isTrue();
-        assertThat(jdbc.sql("SELECT count(*) FROM group_member WHERE user_id = :id").param("id", first.user().id()).query(Long.class).single()).isZero();
+        assertThat(groups.findGroups(sessions.authenticate(first.sessionToken()))).extracting(view -> view.id()).containsExactly(group.id());
+        assertThat(links.preview(token(invite)).status()).isEqualTo("COMPLETED");
         assertThat(identities.findUserId("1234567", OPEN_ID)).isEqualTo(first.user().id().toString());
         var second = login.exchange(ready(false).request(), VERIFIER);
         assertThat(second.user().id()).isEqualTo(first.user().id());
@@ -110,8 +129,27 @@ class QqLoginApplicationIT {
     }
 
     @Test
-    void closingAccountReleasesQqOnlyOnCommitAndAllowsRegistrationAgain() {
+    void firstQqLoginWithoutAnInviteCannotCreateAnAccount() {
         var flow = ready(false);
+        assertThatThrownBy(() -> login.exchange(flow.request(), VERIFIER)).isInstanceOf(AuthException.class).hasMessageContaining("需要邀请");
+        assertThat(identities.findUserId("1234567", OPEN_ID)).isNull();
+        assertThat(jdbc.sql("SELECT count(*) FROM app_user").query(Long.class).single()).isEqualTo(1);
+    }
+
+    @Test
+    void removedInvitationIsCheckedAgainAfterQqAuthorization() {
+        var owner = sessions.authenticate(ownerToken);
+        var group = groups.createGroup(owner, new CreateGroupRequest("邀请指定群", "", ""));
+        var invite = links.createGroupInvitation(owner, group.id());
+        var flow = ready(false, token(invite));
+        links.revokeGroupInvitation(owner, group.id(), invite.record().id());
+        assertThatThrownBy(() -> login.exchange(flow.request(), VERIFIER)).isInstanceOf(AuthException.class).hasMessageContaining("撤销");
+        assertThat(identities.findUserId("1234567", OPEN_ID)).isNull();
+    }
+
+    @Test
+    void closingAccountReleasesQqOnlyOnCommitAndAllowsRegistrationAgain() {
+        var flow = readyWithInvitation();
         var first = login.exchange(flow.request(), VERIFIER);
         var member = sessions.authenticate(first.sessionToken());
 
@@ -131,7 +169,7 @@ class QqLoginApplicationIT {
         assertThatThrownBy(() -> sessions.authenticate(first.sessionToken())).isInstanceOf(AuthException.class);
         assertThatThrownBy(() -> login.exchange(flow.request(), VERIFIER)).isInstanceOf(AuthException.class);
 
-        var replacement = login.exchange(ready(false).request(), VERIFIER);
+        var replacement = login.exchange(readyWithInvitation().request(), VERIFIER);
         assertThat(replacement.newAccount()).isTrue();
         assertThat(replacement.user().id()).isNotEqualTo(member.id());
         assertThat(replacement.user().administrator()).isFalse();
@@ -186,7 +224,7 @@ class QqLoginApplicationIT {
 
     @Test
     void unlinkKeepsSessionAndRejectsOldAuthorizationAndOldUnlinkAfterRebinding() {
-        var first = login.exchange(ready(false).request(), VERIFIER);
+        var first = login.exchange(readyWithInvitation().request(), VERIFIER);
         var member = sessions.authenticate(first.sessionToken());
         var firstRevision = UUID.fromString(login.binding(member).revision());
         assertThat(login.unlinkBinding(member, firstRevision).bound()).isFalse();
@@ -244,7 +282,7 @@ class QqLoginApplicationIT {
         settings.saveQqSettings(owner, new QqConfigurationRequest(true, "1234567", "rotated-key", "https://example.com/api/auth/qq/callback"));
         assertThat(restored.isEnabled()).isTrue();
         assertThat(restored.current().appKey()).isEqualTo("rotated-key");
-        login.exchange(ready(false).request(), VERIFIER);
+        login.exchange(readyWithInvitation().request(), VERIFIER);
         assertThatThrownBy(() -> settings.saveQqSettings(owner,
                 new QqConfigurationRequest(true, "7654321", "other-key", "https://example.com/api/auth/qq/callback")))
                 .isInstanceOf(AuthException.class).hasMessageContaining("已有成员绑定");

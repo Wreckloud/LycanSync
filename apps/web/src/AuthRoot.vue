@@ -74,6 +74,7 @@ let logoutInProgress = false;
 let initializationRequest: AbortController | null = null;
 const qq = useQqLogin(async (account, newAccount) => {
   acceptSession({ user: account });
+  accessOffer.value = null;
   onboarding.value = newAccount;
   autoLogin.value = true;
   manualEntryRequired.value = true;
@@ -100,7 +101,7 @@ function expired(event?: Event) {
 }
 const removeAccessLink = desktop?.onAccessLink((offer) => {
   // 当前确认未结束前不切换链接，避免两次兑换的响应互相覆盖。
-  if (!user.value && !entryUser.value && !logoutInProgress && !removing.value && !accessOffer.value) accessOffer.value = offer;
+  if (!user.value && !entryUser.value && !logoutInProgress && !removing.value && !accessOffer.value && !qq.busy.value) accessOffer.value = offer;
 });
 const removeMaximizedChange = desktop?.onMaximizedChange((maximized) => { windowMaximized.value = maximized; });
 const removeUpdateState = desktop?.onUpdateState((state) => { updateState.value = state; });
@@ -487,7 +488,8 @@ onMounted(async () => {
     <WelcomeProfile v-else-if="entryUser && onboarding" key="profile" :user="entryUser" :save-profile="saveProfile" @finish="onboarding = false" />
     <main v-else :key="accessOffer ? 'invitation' : recoveryOpen ? 'recovery' : 'account'" class="auth-screen">
       <AccountAccessPrompt v-if="accessOffer && ready" :offer="accessOffer" :current-user="user ?? entryUser" :current-server="serverAddress || pageOrigin"
-        @cancel="accessOffer = null" @joined="completeAccess" />
+        :qq-available="qqAvailable && !!desktop" :qq-busy="qq.busy.value" :qq-finishing="qq.finishing.value" :qq-error="qq.error.value"
+        @qq-login="qq.start(false, $event)" @cancel="qq.cancel(); accessOffer = null" @joined="completeAccess" />
       <OwnerRecoveryCard v-else-if="recoveryOpen && !entryUser" @cancel="recoveryOpen = false"
         @recovered="recoveryOpen = false; completeAccess($event, 'RECOVERY')" />
       <section v-else class="auth-card">
@@ -503,7 +505,7 @@ onMounted(async () => {
           <template v-if="!entryUser">
             <div class="auth-guest">
               <p v-if="initialized === false">服务器尚未激活，请等待服主完成激活。</p>
-              <p v-else-if="initialized === true && qqAvailable">通过 QQ 登录；已有账号请先登录，再在账号设置中绑定 QQ。</p>
+              <p v-else-if="initialized === true && qqAvailable">已绑定 QQ 的账号可直接登录。首次注册请先打开邀请链接。</p>
               <p v-else-if="initialized === true">使用服主分享的邀请链接即可加入。更换设备或需要重新登录时，请向服主获取新的恢复链接。</p>
               <p v-else>暂时无法确认服务器是否已激活，请重新连接。</p>
               <p>推荐设置备用登录方式，以便在服主账号无法登录时恢复权限。</p>

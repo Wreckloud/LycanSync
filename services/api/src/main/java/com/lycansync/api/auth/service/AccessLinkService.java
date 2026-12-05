@@ -10,9 +10,12 @@ import com.lycansync.api.auth.model.AccessLink;
 import com.lycansync.api.auth.model.AuthUser;
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.common.error.ApiErrorCode;
+import com.lycansync.api.group.event.GroupChangedEvent;
+import com.lycansync.api.group.mapper.GroupMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -42,9 +45,13 @@ public class AccessLinkService {
     private final TransactionTemplate transactions;
     private final Clock systemClock;
     private final AccountLifecycleService lifecycle;
+    private final GroupMapper groups;
+    private final ApplicationEventPublisher events;
 
     public record GeneratedLink(AccessLink record, String url) { }
-    public record LinkPreview(String kind, String status, String serverName) { }
+    public record LinkPreview(String kind, String status, String serverName, String groupName) { }
+    public record GroupInvitationPolicy(boolean canInviteNewAccounts) { }
+    public record GroupInvitation(AccessLink record, String usedByNickname) { }
 
     /**
      * 服主展开单条链接时所需的成员资料。
@@ -87,9 +94,59 @@ public class AccessLinkService {
             AccessLink previous = links.lockById(id);
             if (previous == null || "ACTIVATE".equals(previous.kind())) throw notFound();
             if (previous.consumedAt() != null) throw invalid("已使用邀请不能重新生成；请为该成员创建恢复链接");
+            if (previous.inviteGroupId() != null) {
+                requireGroupInvitationScope(previous);
+                links.revoke(previous.id(), now(), null, AccessLink.RevocationReason.REPLACED);
+                return generate("INVITE", previous.creatorId(), null, previous.note(), previous.inviteGroupId());
+            }
             if (previous.targetId() != null) links.revokeRecovery(previous.targetId(), now());
             links.revoke(previous.id(), now(), null, AccessLink.RevocationReason.REPLACED);
             return generate(previous.kind(), administrator.id(), previous.targetId(), previous.note());
+        });
+    }
+
+    public GroupInvitationPolicy groupInvitationPolicy(AuthenticatedUser user, UUID groupId) {
+        if (!groups.memberExists(groupId, user.id())) throw notFound();
+        var group = groups.invitationGroup(groupId);
+        return new GroupInvitationPolicy(group != null && !group.suspended() && user.id().equals(group.ownerId()) && canInviteForGroup(user.id()));
+    }
+
+    public GeneratedLink createGroupInvitation(AuthenticatedUser user, UUID groupId) {
+        return transactions.execute(status -> {
+            requireInitialized();
+            var group = requireGroupOwner(user, groupId, true);
+            if (group.suspended() || !canInviteForGroup(user.id())) throw invalid("本群目前不能邀请新账号，请联系服主");
+            return generate("INVITE", user.id(), null, "邀请加入「" + group.name() + "」", groupId);
+        });
+    }
+
+    public List<GroupInvitation> groupInvitations(AuthenticatedUser user, UUID groupId, int offset) {
+        requireGroupOwner(user, groupId, false);
+        if (offset < 0) throw invalid("分页位置无效");
+        return links.groupInvitations(groupId, offset).stream().map(link -> {
+            AuthUser usedBy = link.resultUserId() == null ? null : users.findUserProfile(link.resultUserId());
+            return new GroupInvitation(link, usedBy == null ? null : usedBy.nickname());
+        }).toList();
+    }
+
+    public GeneratedLink readGroupInvitation(AuthenticatedUser user, UUID groupId, UUID id) {
+        return transactions.execute(status -> {
+            requireInitialized();
+            requireGroupOwner(user, groupId, true);
+            AccessLink link = requirePending(id);
+            if (!groupId.equals(link.inviteGroupId())) throw notFound();
+            return pendingUrl(link);
+        });
+    }
+
+    public void revokeGroupInvitation(AuthenticatedUser user, UUID groupId, UUID id) {
+        transactions.executeWithoutResult(status -> {
+            requireInitialized();
+            requireGroupOwner(user, groupId, true);
+            AccessLink link = links.lockById(id);
+            if (link == null || !groupId.equals(link.inviteGroupId())) throw notFound();
+            if (link.consumedAt() != null) throw invalid("链接已使用，可在群成员管理中移出该成员");
+            links.revoke(id, now(), user.id(), AccessLink.RevocationReason.MANUAL);
         });
     }
 
@@ -143,10 +200,15 @@ public class AccessLinkService {
             requireInitialized();
             requireAdministrator(administrator);
             AccessLink link = requirePending(id);
-            String token = links.pendingToken(id);
-            if (token == null) throw invalid("这个旧链接无法再次复制，请在链接管理中重新生成。");
-            return new GeneratedLink(link, linkUrl(token));
+            return pendingUrl(link);
         });
+    }
+
+    private GeneratedLink pendingUrl(AccessLink link) {
+        requireGroupInvitationScope(link);
+        String token = links.pendingToken(link.id());
+        if (token == null) throw invalid("这个旧链接无法再次复制，请在链接管理中重新生成。");
+        return new GeneratedLink(link, linkUrl(token));
     }
 
     public void updateNote(AuthenticatedUser administrator, UUID id, String note) {
@@ -179,7 +241,10 @@ public class AccessLinkService {
         return transactions.execute(status -> {
             AccessLink link = links.lockByHash(hash);
             if (link == null) throw notFound();
-            return new LinkPreview(link.kind(), linkStatus(link, now()), settings.getServerName());
+            var group = link.inviteGroupId() == null ? null : groups.invitationGroup(link.inviteGroupId());
+            String state = linkStatus(link, now());
+            if ("PENDING".equals(state) && link.inviteGroupId() != null && !validGroupInvitation(link, group)) state = "REVOKED";
+            return new LinkPreview(link.kind(), state, settings.getServerName(), group == null ? null : group.name());
         });
     }
 
@@ -224,6 +289,7 @@ public class AccessLinkService {
             return new LoginResponse(sessionToken, previous);
         }
         if (!"PENDING".equals(linkStatus(link, now))) throw invalid("链接已使用、过期或撤销，请联系服主");
+        requireGroupInvitationScope(link);
         AuthUser user;
         if ("RECOVERY".equals(link.kind())) {
             user = users.findUserProfile(link.targetId());
@@ -236,7 +302,7 @@ public class AccessLinkService {
             users.insertUser(user, now);
             if (administrator) lifecycle.initializeRecovery(user.id(), recoveryPassword);
         }
-        if (links.consume(link.id(), user.id(), keyHash, now) != 1) throw invalid("链接已被使用，请重新检查");
+        completeInvitation(link, user, keyHash, now);
         return new LoginResponse(sessions.issueSession(user, sessionToken), user);
     }
 
@@ -249,15 +315,66 @@ public class AccessLinkService {
     }
 
     private GeneratedLink generate(String kind, UUID creator, UUID target, String note) {
+        return generate(kind, creator, target, note, null);
+    }
+
+    private GeneratedLink generate(String kind, UUID creator, UUID target, String note, UUID groupId) {
         if (settings.getPublicUrl().isBlank()) throw invalid("服务器尚未配置公开入口地址");
         validateNote(note);
         Instant now = now();
         Duration lifetime = "INVITE".equals(kind) ? Duration.ofDays(3) : Duration.ofHours(12);
         AccessLink link = new AccessLink(UUID.randomUUID(), kind, creator, target, note == null ? "" : note.strip(), now,
-                now.plus(lifetime), null, null, null, null, null, null, null);
+                now.plus(lifetime), null, null, null, null, null, null, null, groupId);
         String token = AuthSecrets.generate();
         links.insert(link, AuthSecrets.hash(token), "ACTIVATE".equals(kind) ? null : token);
         return new GeneratedLink(link, linkUrl(token));
+    }
+
+    String registrationInviteHash(String token) { return token == null ? null : tokenHash(token); }
+
+    AccessLink requireRegistrationInvite(String hash) {
+        if (hash == null) throw invalid("首次使用 QQ 登录需要邀请，请先打开收到的邀请链接");
+        AccessLink link = links.lockByHash(hash);
+        if (link == null || !"INVITE".equals(link.kind()) || !"PENDING".equals(linkStatus(link, now()))) {
+            throw invalid("邀请链接已使用、过期或撤销，请获取新邀请");
+        }
+        requireGroupInvitationScope(link);
+        return link;
+    }
+
+    void completeInvitation(AccessLink link, AuthUser user, String keyHash, Instant now) {
+        UUID groupId = link.inviteGroupId();
+        if (groupId != null) {
+            if (groups.addMember(groupId, user.id(), now) != 1) throw invalid("无法加入邀请指定的群组，请重新检查链接");
+            groups.touchGroup(groupId, now);
+            events.publishEvent(new GroupChangedEvent(groupId, false));
+        }
+        if (links.consume(link.id(), user.id(), keyHash, now) != 1) throw invalid("链接已被使用或已过期，请重新检查");
+    }
+
+    private GroupMapper.InvitationGroup requireGroupOwner(AuthenticatedUser user, UUID groupId, boolean lock) {
+        if (lock && groups.lockOwner(groupId) == null) throw notFound();
+        var group = groups.invitationGroup(groupId);
+        if (group == null || !groups.memberExists(groupId, user.id())) throw notFound();
+        if (!user.id().equals(group.ownerId())) throw new AuthException(HttpStatus.FORBIDDEN, ApiErrorCode.ACCESS_DENIED, "只有群主可以管理本群新人邀请");
+        return group;
+    }
+
+    private void requireGroupInvitationScope(AccessLink link) {
+        UUID groupId = link.inviteGroupId();
+        if (groupId == null) return;
+        if (groups.lockOwner(groupId) == null || !validGroupInvitation(link, groups.invitationGroup(groupId))) {
+            throw invalid("群组或邀请权限已变化，请联系群主获取新邀请");
+        }
+    }
+
+    private boolean validGroupInvitation(AccessLink link, GroupMapper.InvitationGroup group) {
+        return group != null && !group.suspended() && group.ownerId().equals(link.creatorId())
+                && groups.memberExists(link.inviteGroupId(), link.creatorId()) && canInviteForGroup(link.creatorId());
+    }
+
+    private boolean canInviteForGroup(UUID userId) {
+        return links.groupOwnerInvitationsAllowed() || groups.serverOwner(userId);
     }
 
     private void validateNote(String note) {

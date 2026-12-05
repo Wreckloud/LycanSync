@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import type { AccessLinkRevocationReason } from '../src/auth/accountAccess';
+import type { AccessLinkRecord, AccessLinkRevocationReason } from '../src/auth/accountAccess';
 import type { ManagedGroup, ManagedMember, ManagementEvent, SuspensionReason } from '../src/settings/serverManagement';
 
 test.beforeEach(async ({ page }) => {
@@ -9,6 +9,107 @@ test.beforeEach(async ({ page }) => {
     enabled: false, appId: '', callbackUrl: '', appKeyConfigured: false, configurationError: '',
   } }));
   await page.route('**/api/auth/server-management/creation', route => route.fulfill({ json: { membersCanCreateGroups: false } }));
+  await page.route('**/api/auth/server-management/invitations', route => route.fulfill({ json: { groupOwnersCanInviteNewAccounts: false } }));
+});
+
+test('两级邀请权限在服主、群主和普通群成员界面下分别生效', async ({ page }, testInfo) => {
+  const date = new Date().toISOString();
+  const owner = { id: 'owner', nickname: '服主', avatar: '', administrator: true };
+  const member = { id: 'member', nickname: '风铃', avatar: '', administrator: false };
+  let current = owner;
+  let groupOwnersCanInviteNewAccounts = false;
+  let membersCanInvite = false;
+  let link: AccessLinkRecord | undefined;
+  const url = `https://example.com/join#token=${'a'.repeat(43)}`;
+  let copied = '';
+  let generated = 0;
+  await page.exposeFunction('recordInvitationClipboard', (text: string) => { copied = text; });
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: (text: string) =>
+    (window as unknown as { recordInvitationClipboard: (value: string) => Promise<void> }).recordInvitationClipboard(text) } }));
+  const group = () => ({ id: 'friends', name: '周末联机', description: '', avatar: '', role: current.administrator ? 'OWNER' : 'MEMBER',
+    createdAt: date, updatedAt: date, membersCanInvite, memberCount: 2, members: [] });
+  await page.route('**/api/auth/me', route => route.fulfill({ json: current }));
+  await page.route('**/api/auth/session', route => route.fulfill({ json: current }));
+  await page.route('**/api/auth/options', route => route.fulfill({ json: { initialized: true, mode: 'invite', qqAvailable: false } }));
+  await page.route('**/api/system/initialization', route => route.fulfill({ json: { initialized: true } }));
+  await page.route('**/api/presence/heartbeat', route => route.fulfill({ status: 204 }));
+  await page.route('**/api/auth/account', route => route.fulfill({ json: { administrator: true, recoveryConfigured: true, ownedGroups: [], candidates: [] } }));
+  await page.route('**/api/auth/server-settings', route => route.fulfill({ json: { serverName: '测试服', publicUrlConfigured: true, mediaConfigured: true } }));
+  await page.route('**/api/auth/server-management/invitations', route => {
+    if (route.request().method() === 'PUT') groupOwnersCanInviteNewAccounts = route.request().postDataJSON().groupOwnersCanInviteNewAccounts;
+    return route.fulfill({ json: { groupOwnersCanInviteNewAccounts } });
+  });
+  await page.route('**/api/groups', route => route.fulfill({ json: [group()] }));
+  await page.route('**/api/groups/friends', route => route.fulfill({ json: group() }));
+  await page.route('**/api/groups/friends/candidates?*', route => route.fulfill({ json: { members: [], hasMore: false } }));
+  await page.route('**/api/groups/friends/invite-code', route => route.fulfill({ json: { code: 'ROOM-ONLY-CODE' } }));
+  await page.route('**/api/groups/friends/member-invitations', route => {
+    membersCanInvite = route.request().postDataJSON().membersCanInvite;
+    return route.fulfill({ json: group() });
+  });
+  await page.route('**/api/groups/friends/account-invitations**', route => {
+    const request = route.request();
+    if (request.url().endsWith('/policy')) return route.fulfill({ json: { canInviteNewAccounts: groupOwnersCanInviteNewAccounts } });
+    if (request.method() === 'POST') {
+      generated++;
+      link = { id: 'one-use', kind: 'INVITE', inviteGroupId: 'friends', targetId: null, note: '', createdAt: date,
+        expiresAt: new Date(Date.now() + 86_400_000).toISOString(), consumedAt: null, revokedAt: null, resultUserId: null, lastFailure: null };
+      return route.fulfill({ json: { record: link, url } });
+    }
+    if (request.method() === 'DELETE') {
+      link!.revokedAt = date;
+      return route.fulfill({ status: 204 });
+    }
+    if (request.url().endsWith('/url')) return route.fulfill({ json: { record: link, url } });
+    return route.fulfill({ json: link ? [{ record: link, usedByNickname: null }] : [] });
+  });
+
+  const menu = page.getByRole('button', { name: '群组菜单' });
+  const invite = page.getByRole('button', { name: '邀请成员', exact: true });
+  const dialog = page.getByRole('dialog', { name: '邀请成员' });
+  await page.goto('/');
+  await menu.click();
+  await invite.click();
+  await expect(dialog.getByText(/本群目前不能邀请新账号/)).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '生成新人邀请链接' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: '关闭' }).click();
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: '服主管理', exact: true }).click();
+  const policy = page.getByRole('combobox', { name: '谁可以邀请新人加入服务器' });
+  await expect(policy).toHaveValue('owner');
+  await policy.selectOption('group-owners');
+  await expect(policy).toHaveValue('group-owners');
+  await page.locator('.settings-block').filter({ has: policy }).screenshot({ path: testInfo.outputPath('invitation-policy.png'), animations: 'disabled' });
+  await page.reload();
+  await menu.click();
+  await invite.click();
+  const memberPolicy = dialog.getByRole('checkbox', { name: '允许群成员邀请朋友进群' });
+  await expect(memberPolicy).not.toBeChecked();
+  await memberPolicy.click();
+  await expect(memberPolicy).toBeChecked();
+  await dialog.getByRole('button', { name: '生成新人邀请链接' }).click();
+  await expect(dialog.getByLabel('新人邀请链接')).toHaveValue(url);
+  expect(copied).toBe('');
+  await dialog.getByRole('button', { name: '展开邀请记录' }).click();
+  await expect(dialog.getByText(/^待使用/)).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 740 });
+  await dialog.screenshot({ path: testInfo.outputPath('group-invitations-narrow.png'), animations: 'disabled' });
+  expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await dialog.getByRole('button', { name: '复制链接' }).first().click();
+  await expect.poll(() => copied).toBe(url);
+  await dialog.getByRole('button', { name: '撤销', exact: true }).click();
+  await dialog.getByRole('button', { name: '确认撤销' }).click();
+  await expect(dialog.getByText(/^已撤销/)).toBeVisible();
+  expect(generated).toBe(1);
+
+  current = member;
+  await page.reload();
+  await menu.click();
+  await invite.click();
+  await expect(dialog.getByLabel('群组邀请码')).toHaveValue('ROOM-ONLY-CODE');
+  await expect(dialog.getByRole('button', { name: '生成新人邀请链接' })).toHaveCount(0);
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+  await dialog.screenshot({ path: testInfo.outputPath('member-invitations-narrow.png'), animations: 'disabled' });
 });
 
 test('服主可开通建群、停用恢复群组、确认解散及封禁解封', async ({ page }, testInfo) => {

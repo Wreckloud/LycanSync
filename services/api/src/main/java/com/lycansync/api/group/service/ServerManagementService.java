@@ -109,17 +109,37 @@ public class ServerManagementService {
             var roomKeys = new ArrayList<UUID>();
             // 顺序锁定相关群，等已进入写入阶段的消息和入房请求结束，再撤销账号资格。
             for (UUID groupId : groups.findGroupIdsByMember(id).stream().map(UUID::fromString).sorted().toList()) {
-                if (groups.lockOwner(groupId) != null) roomKeys.add(UUID.fromString(groups.findRtcRoomKey(groupId)));
+                if (groups.lockOwner(groupId) != null) {
+                    roomKeys.add(UUID.fromString(groups.findRtcRoomKey(groupId)));
+                    if (groups.membersCanInvite(groupId)) groupService.rotateInviteCode(groupId);
+                }
             }
             rtc.removeParticipantFromRooms(roomKeys, id, Duration.ofSeconds(10));
             management.ban(id, Instant.now(clock));
             accounts.revokeSessions(id);
+            accessLinks.revokeGroupInvitesByCreator(id, Instant.now(clock));
             var state = accounts.state();
             if (state != null && id.equals(state.transferTargetId())) accounts.clearTransfer();
         } else {
             management.unban(id);
         }
         append(actor, id, banned ? "BAN_MEMBER" : "UNBAN_MEMBER", null);
+    }
+
+    public boolean groupOwnerInvitationsAllowed(AuthenticatedUser actor) {
+        requireOwner(actor);
+        return accessLinks.groupOwnerInvitationsAllowed();
+    }
+
+    @Transactional
+    public boolean setGroupOwnerInvitations(AuthenticatedUser actor, boolean allowed) {
+        lockServer(actor);
+        if (accessLinks.groupOwnerInvitationsAllowed() != allowed) {
+            accessLinks.setGroupOwnerInvitationsAllowed(allowed);
+            if (!allowed) accessLinks.revokeDelegatedGroupInvites(Instant.now(clock));
+            append(actor, null, allowed ? "ALLOW_OWNER_INVITES" : "RESTRICT_OWNER_INVITES", null);
+        }
+        return allowed;
     }
 
     private ServerManagement.Group lockGroup(AuthenticatedUser actor, UUID id) {

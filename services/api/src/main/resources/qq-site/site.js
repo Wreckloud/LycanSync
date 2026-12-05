@@ -30,7 +30,7 @@ function account(user) {
   identity(user.nickname, user.avatar);
   document.body.classList.add('account-page');
   byId('account-title').textContent = '你的 LycanSync 账号';
-  byId('account-description').textContent = 'QQ 身份已确认，你可以修改昵称和签名。新账号不会自动加入群组。';
+  byId('account-description').textContent = 'QQ 身份已确认，你可以修改昵称和签名。';
   byId('qq-login').hidden = true;
   byId('result-actions').hidden = true;
   byId('profile-form').hidden = false;
@@ -143,7 +143,7 @@ async function initialize() {
   if (location.pathname === '/account') document.title = 'LycanSync · 账号';
   const options = await api('auth/options');
   byId('qq-login').disabled = !options.qqAvailable;
-  feedback(options.qqAvailable ? '在 QQ 官方页面完成授权，LycanSync 不接收你的 QQ 密码。' : '服务器尚未开启 QQ 登录，请稍后再试。');
+  feedback(options.qqAvailable ? '已绑定 QQ 的账号可直接登录。首次注册请打开邀请链接，并在客户端继续。' : '服务器尚未开启 QQ 登录，请稍后再试。');
 }
 
 byId('qq-login').addEventListener('click', start);

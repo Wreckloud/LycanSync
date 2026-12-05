@@ -5,8 +5,8 @@ import InlineFeedback from './InlineFeedback.vue';
 import PasswordField from './PasswordField.vue';
 import { authRequest, type AuthUser } from '../auth/authApi';
 import { redemptionKey, type AccessOffer, type AccessPreview } from '../auth/accountAccess';
-const props = defineProps<{ offer: AccessOffer; currentUser: AuthUser | null; currentServer: string }>();
-const emit = defineEmits<{ cancel: []; joined: [result: { sessionToken?: string; user: AuthUser }, kind: string] }>();
+const props = defineProps<{ offer: AccessOffer; currentUser: AuthUser | null; currentServer: string; qqAvailable?: boolean; qqBusy?: boolean; qqFinishing?: boolean; qqError?: string }>();
+const emit = defineEmits<{ cancel: []; joined: [result: { sessionToken?: string; user: AuthUser }, kind: string]; 'qq-login': [token: string] }>();
 const preview = ref<AccessPreview | null>(null);
 const error = ref('');
 const busy = ref(false);
@@ -19,7 +19,7 @@ const title = computed(() => {
   if (props.currentUser) return server;
   if (preview.value?.kind === 'ACTIVATE') return `激活 ${server}`;
   if (preview.value?.kind === 'RECOVERY') return `恢复登录 · ${server}`;
-  return `加入 ${server}`;
+  return `加入 ${preview.value?.groupName || server}`;
 });
 const subtitle = computed(() => preview.value?.kind === 'RECOVERY' ? '回到熟悉的小队'
   : preview.value?.kind === 'ACTIVATE' ? '让朋友们有个相聚的地方' : '一起开黑，一起看');
@@ -46,13 +46,13 @@ async function checkLink() {
   } catch (exception) { if (task === generation) error.value = exception instanceof Error ? exception.message : '链接检查失败'; }
 }
 
-function close() { if (!busy.value) emit('cancel'); }
+function close() { if (!busy.value && !props.qqFinishing) emit('cancel'); }
 watch(() => [props.offer.token, props.offer.server, props.currentServer], () => { void checkLink(); }, { immediate: true });
 onMounted(() => heading.value?.focus());
 onScopeDispose(() => { generation++; controller.abort(); recoveryPassword.value = ''; recoveryConfirmation.value = ''; });
 
 async function join() {
-  if (busy.value || props.currentUser || !canRedeem.value || !preview.value) return;
+  if (busy.value || props.qqBusy || props.currentUser || !canRedeem.value || !preview.value) return;
   busy.value = true;
   error.value = '';
   const token = props.offer.token;
@@ -100,7 +100,9 @@ async function switchServer() {
       </template>
       <template v-else-if="preview">
         <p v-if="!canRedeem">链接已使用、过期或撤销，请联系服主获取新链接。</p>
-        <p v-else>{{ preview.kind === 'ACTIVATE' ? '即将确认并成为本服务器的服主，即可邀请并管理成员。' : preview.kind === 'RECOVERY' ? '即将确认并恢复账号资料，旧设备将退出登录。' : '这是你的专属邀请，使用并加入 LycanSync 吧！' }}</p>
+        <p v-else>{{ preview.kind === 'ACTIVATE' ? '即将确认并成为本服务器的服主，即可邀请并管理成员。' : preview.kind === 'RECOVERY' ? '即将确认并恢复账号资料，旧设备将退出登录。' : preview.groupName ? `注册后会直接加入 ${preview.serverName} 的「${preview.groupName}」。` : '这是你的专属邀请，使用并加入 LycanSync 吧！' }}</p>
+        <button v-if="qqAvailable && preview.kind === 'INVITE' && preview.status === 'PENDING'" type="button" class="settings-button invitation-qq"
+          :disabled="busy || qqBusy" @click="emit('qq-login', offer.token)">用 QQ 注册</button>
         <div v-if="preview.kind === 'ACTIVATE' && canRedeem" class="activation-passwords">
           <PasswordField id="activation-password" v-model="recoveryPassword" label="恢复密码（至少 6 位）" :disabled="busy" new-password required />
           <PasswordField id="activation-password-confirm" v-model="recoveryConfirmation" label="确认恢复密码" :disabled="busy" new-password required />
@@ -112,10 +114,10 @@ async function switchServer() {
     </div>
     <InlineFeedback v-if="closeInHeader" :message="error" :pending="busy ? '正在处理…' : ''" />
     <footer v-else class="card-actions">
-      <button type="button" class="settings-button" :disabled="busy" @click="close">取消</button>
-      <InlineFeedback class="card-feedback" :message="error" :pending="busy ? '正在处理…' : ''" />
+      <button type="button" class="settings-button" :disabled="busy || qqFinishing" @click="close">取消</button>
+      <InlineFeedback class="card-feedback" :message="error || qqError" :pending="qqBusy ? '请在浏览器完成 QQ 授权…' : busy ? '正在处理…' : ''" />
       <button v-if="offer.server !== currentServer" type="button" class="confirm-button card-actions-end" :disabled="busy" @click="switchServer">连接并重启</button>
-      <button v-else-if="canRedeem" type="button" class="confirm-button card-actions-end" :disabled="busy" @click="join">{{ preview?.kind === 'ACTIVATE' ? '确认激活' : preview?.kind === 'RECOVERY' ? '恢复登录' : '确认加入' }}</button>
+      <button v-else-if="canRedeem" type="button" class="confirm-button card-actions-end" :disabled="busy || qqBusy" @click="join">{{ preview?.kind === 'ACTIVATE' ? '确认激活' : preview?.kind === 'RECOVERY' ? '恢复登录' : '确认加入' }}</button>
       <button v-else-if="error" type="button" class="confirm-button card-actions-end" :disabled="busy" @click="checkLink">重新检查</button>
     </footer>
   </section>
@@ -129,6 +131,7 @@ async function switchServer() {
 .access-header p { margin: 4px 0 0; font-size: 13px; line-height: 20px; }
 .access-body { min-height: 64px; margin: 20px 0; }
 .access-body p { margin: 0; color: var(--muted); font-size: 14px; line-height: 22px; overflow-wrap: anywhere; }
+.invitation-qq { margin-top: 10px; }
 .activation-passwords { display: grid; gap: 12px; margin-top: 16px; }
 @media (max-width: 420px) { .access-prompt { padding: 20px; } .access-header h1 { font-size: 20px; } }
 </style>

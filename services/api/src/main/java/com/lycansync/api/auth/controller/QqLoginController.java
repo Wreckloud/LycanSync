@@ -45,7 +45,8 @@ public class QqLoginController {
     private final QqLoginService login;
 
     @Schema(description = "原发起端持有随机 verifier，仅向服务端提交其 SHA-256 摘要")
-    public record StartRequest(@Pattern(regexp = "[a-f0-9]{64}") String challenge, boolean desktop, boolean binding) { }
+    public record StartRequest(@Pattern(regexp = "[a-f0-9]{64}") String challenge, boolean desktop, boolean binding,
+                               @Pattern(regexp = "[A-Za-z0-9_-]{43}") String inviteToken) { }
     @Schema(description = "一次性授权任务与原发起端凭据")
     public record ExchangeRequest(@Pattern(regexp = "[A-Za-z0-9_-]{43}") String request,
                                   @Pattern(regexp = "[A-Za-z0-9_-]{43}") String verifier) { }
@@ -55,7 +56,7 @@ public class QqLoginController {
     @Operation(summary = "创建 QQ 登录或绑定请求")
     public ResponseEntity<QqLoginService.Start> start(@Valid @RequestBody StartRequest request,
                                                      @AuthenticationPrincipal AuthenticatedUser user) {
-        return noStore(login.start(request.challenge(), request.desktop(), request.binding(), user));
+        return noStore(login.start(request.challenge(), request.desktop(), request.binding(), user, request.inviteToken()));
     }
 
     @GetMapping("/authorize")

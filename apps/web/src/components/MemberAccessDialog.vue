@@ -42,6 +42,7 @@ const revocationText: Record<Exclude<AccessLinkRevocationReason, 'MANUAL'>, stri
   REPLACED: '生成了新链接，旧链接随即被停用',
   ACCOUNT_CLOSED: '关联账号注销，链接也随之被停用',
   OWNER_TRANSFERRED: '完成服主交接，链接随之被停用',
+  INVITE_SCOPE_CHANGED: '邀请权限发生变化，链接随之被停用',
 };
 const linkDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'medium', hourCycle: 'h23' });
 const detailClockOptions = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } satisfies Intl.DateTimeFormatOptions;

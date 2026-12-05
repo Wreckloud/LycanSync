@@ -4,9 +4,10 @@ import { ArrowRight, X } from '@lucide/vue';
 import MemberIdentity from './MemberIdentity.vue';
 import InlineFeedback from './InlineFeedback.vue';
 import MemberPicker, { type MemberOption } from './MemberPicker.vue';
+import GroupAccountInvitations from './GroupAccountInvitations.vue';
 import { motionDurationMs } from '../styles/motion';
 import { addGroupMember, dissolveGroup, findGroup, findGroupCandidates, getGroupInviteCode,
-  removeGroupMember, transferGroupOwner, type GroupDetail, type GroupSummary } from '../group/groupApi';
+  removeGroupMember, setGroupMemberInvitations, transferGroupOwner, type GroupDetail, type GroupSummary } from '../group/groupApi';
 import { useBackdropDismiss } from './useBackdropDismiss';
 import { keepDialogFocus } from './dialogFocus';
 
@@ -81,9 +82,26 @@ async function addMember(member: MemberOption) {
 
 async function copyCode() {
   await action(async () => {
-    if (window.lycanDesktop) await window.lycanDesktop.copyText(code.value);
-    else await navigator.clipboard.writeText(code.value);
+    const result = await getGroupInviteCode(props.group.id);
+    if (disposed) return;
+    code.value = result.code;
+    if (window.lycanDesktop) await window.lycanDesktop.copyText(result.code);
+    else await navigator.clipboard.writeText(result.code);
     if (!disposed) emit('notice', '邀请码已复制。');
+  });
+}
+
+async function updateMemberInvitations(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const enabled = input.checked;
+  input.checked = !!props.group.membersCanInvite;
+  await action(async () => {
+    const updated = await setGroupMemberInvitations(props.group.id, enabled);
+    if (disposed) return;
+    emit('updated', updated);
+    code.value = '';
+    const result = await getGroupInviteCode(props.group.id);
+    if (!disposed) code.value = result.code;
   });
 }
 
@@ -142,7 +160,9 @@ watch(pageKey, async () => {
   } else element.style.removeProperty('height');
   page.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true });
 });
-watch(() => props.group.role, (role) => { if (role !== 'OWNER' && mode.value !== 'leave') emit('close'); });
+watch(() => [props.group.role, props.group.membersCanInvite, props.group.suspendedAt] as const, ([role, allowed, suspended]) => {
+  if (mode.value === 'invite' && suspended || role !== 'OWNER' && mode.value !== 'leave' && !(mode.value === 'invite' && allowed)) emit('close');
+});
 
 
 onMounted(() => {
@@ -198,14 +218,20 @@ onScopeDispose(() => {
         <template v-else><strong>移出 {{ confirmation?.nickname }}？</strong><p>对方将失去群访问权限，并断开语音、共享和远控；邀请码会更换，其他成员不受影响。</p></template>
       </div>
       <div v-else class="management-body">
-        <MemberPicker v-if="mode === 'invite'" v-model:search="search" :load="loadCandidates" :disabled="busy" action="添加" label="搜索服务器成员"
+        <MemberPicker v-if="mode === 'invite' && group.role === 'OWNER'" v-model:search="search" class="invite-member-picker" :load="loadCandidates" :disabled="busy" action="添加" label="搜索服务器成员"
           :joined-ids="group.members?.map(member => member.userId)" @select="addMember" />
-        <MemberPicker v-else v-model:search="search" :members="group.members" :pending-members="!group.members" :members-error="!group.members ? membersError : undefined"
+        <MemberPicker v-else-if="mode !== 'invite'" v-model:search="search" :members="group.members" :pending-members="!group.members" :members-error="!group.members ? membersError : undefined"
           @retry-members="emit('retry-members')" :selected="confirmation?.userId" :disabled="busy" :action="mode === 'transfer' ? '选择' : '移出'" @select="selectMember" />
         <div v-if="mode === 'invite'" class="management-code"><label for="group-invite-code">群组邀请码</label>
           <div><input id="group-invite-code" :value="code" :placeholder="loadingCode ? '正在读取…' : undefined" readonly /><button type="button" :disabled="busy || !code" @click="copyCode">复制</button></div>
-          <small>服务器成员持有此码即可入群。<button type="button" :disabled="busy || loadingCode" @click="refreshCode">更换邀请码</button></small>
+          <small>已有本服账号的朋友可以用这个码加入。<button v-if="group.role === 'OWNER'" type="button" :disabled="busy || loadingCode" @click="refreshCode">更换邀请码</button></small>
         </div>
+        <template v-if="mode === 'invite' && group.role === 'OWNER'">
+          <label class="settings-toggle"><span><strong>允许群成员邀请朋友进群</strong><small>仅限已有本服账号。关闭后会更换本群邀请码。</small></span>
+            <input type="checkbox" aria-label="允许群成员邀请朋友进群" :checked="group.membersCanInvite ?? false" :disabled="busy" @change="updateMemberInvitations" />
+          </label>
+          <GroupAccountInvitations :group-id="group.id" @notice="emit('notice', $event)" />
+        </template>
       </div>
       </div>
       </Transition>
@@ -228,6 +254,7 @@ onScopeDispose(() => {
 h2 { margin: 0; font-size: 22px; line-height: 32px; }
 header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
 .management-body { display: grid; gap: 12px; margin: 20px 0; }
+.invite-member-picker :deep(.member-picker-list) { height: min(112px, 18dvh); }
 .management-body > p { margin: 0; color: var(--muted); }
 .management-body input, .management-dissolve input { height: 40px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; }
 .management-body input:focus, .management-dissolve input:focus { border-color: var(--subtle); }

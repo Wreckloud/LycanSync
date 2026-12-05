@@ -60,7 +60,8 @@ async function checkLink() {
     }
     document.getElementById('title').textContent = result.serverName;
     document.getElementById('kind').textContent = `· ${kinds[result.kind].label}`;
-    document.getElementById('subtitle').textContent = kinds[result.kind].subtitle;
+    document.getElementById('subtitle').textContent = result.kind === 'INVITE' && typeof result.groupName === 'string' && result.groupName
+      ? `注册后直接加入「${result.groupName}」` : kinds[result.kind].subtitle;
     document.title = `LycanSync · ${kinds[result.kind].label}`;
     status.textContent = labels[result.status];
     open.disabled = result.status !== 'PENDING';

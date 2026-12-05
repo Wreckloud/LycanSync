@@ -23,6 +23,7 @@ public record GroupSummaryResponse(
         Instant createdAt,
         Instant updatedAt,
         Instant suspendedAt,
-        String suspensionReason
+        String suspensionReason,
+        boolean membersCanInvite
 ) {
 }

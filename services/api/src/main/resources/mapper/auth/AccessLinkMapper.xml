@@ -4,14 +4,14 @@
     <sql id="columns">id, kind, creator_id AS creatorId, target_id AS targetId, note, created_at AS createdAt,
         expires_at AS expiresAt, consumed_at AS consumedAt, revoked_at AS revokedAt,
         result_user_id AS resultUserId, last_failure AS lastFailure, last_failure_at AS lastFailureAt,
-        revoked_by AS revokedById, revocation_reason AS revocationReason</sql>
+        revoked_by AS revokedById, revocation_reason AS revocationReason, invite_group_id AS inviteGroupId</sql>
     <select id="lockInitialization" resultType="java.lang.Boolean">
         SELECT initialized_at IS NOT NULL FROM system_state WHERE id = 1 FOR UPDATE
     </select>
     <select id="nextGuestNumber" resultType="long">SELECT nextval('account_guest_number')</select>
     <insert id="insert">
-        INSERT INTO auth_access_link(id, token_hash, pending_token, kind, creator_id, target_id, note, created_at, expires_at)
-        VALUES (#{link.id}, #{hash}, #{token}, #{link.kind}, #{link.creatorId}, #{link.targetId}, #{link.note}, #{link.createdAt}, #{link.expiresAt})
+        INSERT INTO auth_access_link(id, token_hash, pending_token, kind, creator_id, target_id, note, created_at, expires_at, invite_group_id)
+        VALUES (#{link.id}, #{hash}, #{token}, #{link.kind}, #{link.creatorId}, #{link.targetId}, #{link.note}, #{link.createdAt}, #{link.expiresAt}, #{link.inviteGroupId})
     </insert>
     <select id="lockByHash" resultType="com.lycansync.api.auth.model.AccessLink">
         SELECT <include refid="columns"/> FROM auth_access_link WHERE token_hash = #{hash} FOR UPDATE
@@ -25,8 +25,29 @@
     <select id="pendingToken" resultType="java.lang.String">SELECT pending_token FROM auth_access_link WHERE id = #{id}</select>
     <select id="pendingInvitation" resultType="com.lycansync.api.auth.model.AccessLink">
         SELECT <include refid="columns"/> FROM auth_access_link
-        WHERE kind = 'INVITE' AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > #{now}
+        WHERE kind = 'INVITE' AND invite_group_id IS NULL AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > #{now}
         ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE
+    </select>
+    <select id="groupOwnerInvitationsAllowed" resultType="boolean" useCache="false">
+        SELECT group_owners_can_invite_new_accounts FROM system_state WHERE id = 1
+    </select>
+    <update id="setGroupOwnerInvitationsAllowed">
+        UPDATE system_state SET group_owners_can_invite_new_accounts = #{allowed} WHERE id = 1
+    </update>
+    <sql id="revokePendingGroupInvites">
+        UPDATE auth_access_link SET revoked_at = #{now}, pending_token = NULL, revocation_reason = 'INVITE_SCOPE_CHANGED'
+        WHERE invite_group_id IS NOT NULL AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at &gt; #{now}
+    </sql>
+    <update id="revokeDelegatedGroupInvites">
+        <include refid="revokePendingGroupInvites"/>
+        AND NOT EXISTS (SELECT 1 FROM app_user WHERE id = creator_id AND administrator AND deleted_at IS NULL AND banned_at IS NULL)
+    </update>
+    <update id="revokeGroupInvitesByCreator">
+        <include refid="revokePendingGroupInvites"/> AND creator_id = #{creatorId}
+    </update>
+    <select id="groupInvitations" resultType="com.lycansync.api.auth.model.AccessLink">
+        SELECT <include refid="columns"/> FROM auth_access_link WHERE invite_group_id = #{groupId}
+        ORDER BY created_at DESC, id DESC LIMIT 20 OFFSET #{offset}
     </select>
     <update id="updateNote">UPDATE auth_access_link SET note = #{note} WHERE id = #{id}</update>
     <update id="consume">UPDATE auth_access_link SET consumed_at = #{now}, pending_token = NULL, result_user_id = #{userId}, redemption_key_hash = #{keyHash}

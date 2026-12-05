@@ -9,10 +9,11 @@ export interface AccessLinkRecord {
   revokedAt: string | null;
   resultUserId: string | null;
   lastFailure: string | null;
+  inviteGroupId?: string | null;
 }
 
-export interface AccessPreview { kind: string; status: string; serverName: string }
-export type AccessLinkRevocationReason = 'MANUAL' | 'REPLACED' | 'ACCOUNT_CLOSED' | 'OWNER_TRANSFERRED';
+export interface AccessPreview { kind: string; status: string; serverName: string; groupName?: string | null }
+export type AccessLinkRevocationReason = 'MANUAL' | 'REPLACED' | 'ACCOUNT_CLOSED' | 'OWNER_TRANSFERRED' | 'INVITE_SCOPE_CHANGED';
 export interface AccessLinkDetails {
   creatorNickname: string | null;
   creatorAvatar?: string | null;

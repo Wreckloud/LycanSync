@@ -90,6 +90,56 @@ class ServerManagementApplicationIT {
     }
 
     @Test
+    void groupOwnerInvitationsAreScopedAndMemberSharingNeverCreatesAccounts() {
+        var leader = sessions.authenticate(invite());
+        var member = sessions.authenticate(invite());
+        var colleague = sessions.authenticate(invite());
+        var group = groups.createGroup(owner, new CreateGroupRequest("周末联机", "", ""));
+        var otherGroup = groups.createGroup(owner, new CreateGroupRequest("读书会", "", ""));
+        groups.addMember(group.id(), owner, leader.id());
+        groups.addMember(group.id(), owner, member.id());
+        groups.transferOwner(group.id(), owner, leader.id());
+        assertThat(management.groupOwnerInvitationsAllowed(owner)).isFalse();
+        assertThatThrownBy(() -> links.createGroupInvitation(leader, group.id())).isInstanceOf(AuthException.class);
+        assertThatThrownBy(() -> groups.inviteCode(group.id(), member, false)).isInstanceOf(GroupException.class);
+        assertThatThrownBy(() -> groups.setMemberInvitations(group.id(), member, true)).isInstanceOf(GroupException.class);
+
+        assertThat(groups.setMemberInvitations(group.id(), leader, true).membersCanInvite()).isTrue();
+        String code = groups.inviteCode(group.id(), member, false);
+        groups.joinByCode(colleague, code);
+        assertThat(groups.findGroups(colleague)).extracting(view -> view.id()).containsExactly(group.id());
+        assertThatThrownBy(() -> groups.inviteCode(group.id(), member, true)).isInstanceOf(GroupException.class);
+        assertThatThrownBy(() -> management.setGroupOwnerInvitations(leader, true)).isInstanceOf(GroupException.class);
+        management.setGroupOwnerInvitations(owner, true);
+        assertThatThrownBy(() -> links.createGroupInvitation(member, group.id())).isInstanceOf(AuthException.class);
+
+        var oneUse = links.createGroupInvitation(leader, group.id());
+        assertThat(links.preview(token(oneUse)).groupName()).isEqualTo("周末联机");
+        assertThatThrownBy(() -> links.readGroupInvitation(owner, otherGroup.id(), oneUse.record().id())).isInstanceOf(AuthException.class);
+        assertThat(links.invitation(owner).record().inviteGroupId()).isNull();
+        var newcomer = links.redeem(token(oneUse), AuthSecrets.generate(), null);
+        assertThat(groups.findGroups(sessions.authenticate(newcomer.sessionToken()))).extracting(view -> view.id()).containsExactly(group.id());
+        assertThatThrownBy(() -> links.redeem(token(oneUse), AuthSecrets.generate(), null)).isInstanceOf(AuthException.class);
+        assertThat(links.groupInvitations(leader, group.id(), 0).get(0).usedByNickname()).isEqualTo(newcomer.user().nickname());
+
+        var revoked = links.createGroupInvitation(leader, group.id());
+        management.setGroupOwnerInvitations(owner, false);
+        management.setGroupOwnerInvitations(owner, true);
+        assertThat(links.preview(token(revoked)).status()).isEqualTo("REVOKED");
+        groups.setMemberInvitations(group.id(), leader, false);
+        assertThat(groups.inviteCode(group.id(), leader, false)).isNotEqualTo(code);
+        assertThatThrownBy(() -> groups.inviteCode(group.id(), member, false)).isInstanceOf(GroupException.class);
+        assertThat(groups.findGroups(colleague)).hasSize(1);
+
+        var beforeTransfer = links.createGroupInvitation(leader, group.id());
+        groups.transferOwner(group.id(), leader, member.id());
+        assertThat(links.preview(token(beforeTransfer)).status()).isEqualTo("REVOKED");
+        var beforeBan = links.createGroupInvitation(member, group.id());
+        management.setBan(owner, member.id(), true);
+        assertThat(links.preview(token(beforeBan)).status()).isEqualTo("REVOKED");
+    }
+
+    @Test
     void suspendedGroupKeepsHistoryAndBlocksWritesAdmissionAndJoin() {
         var member = sessions.authenticate(invite());
         var invitee = sessions.authenticate(invite());

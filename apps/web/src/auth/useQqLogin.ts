@@ -16,7 +16,7 @@ export function useQqLogin(onLogin: (user: AuthUser, newAccount: boolean) => Pro
     generation++; pending = null; busy.value = false; clearTimeout(timer);
   }
 
-  async function start(binding = false) {
+  async function start(binding = false, inviteToken?: string) {
     if (busy.value) return;
     if (!desktop?.openQqLogin || !desktop.onQqLogin) { error.value = '当前客户端不支持 QQ 登录，请使用支持 QQ 登录的 Windows 客户端。'; return; }
     busy.value = true;
@@ -27,7 +27,9 @@ export function useQqLogin(onLogin: (user: AuthUser, newAccount: boolean) => Pro
       const verifier = btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
       const challenge = [...new Uint8Array(digest)].map(value => value.toString(16).padStart(2, '0')).join('');
-      const response = await authRequest<{ request: string; authorizationUrl: string }>('qq/start', 'POST', { challenge, desktop: true, binding });
+      const response = await authRequest<{ request: string; authorizationUrl: string }>('qq/start', 'POST', {
+        challenge, desktop: true, binding, ...(inviteToken ? { inviteToken } : {}),
+      });
       if (generation !== attempt) return;
       if (!/^[A-Za-z0-9_-]{43}$/.test(response.request)) throw new Error('暂时无法开始 QQ 登录。');
       pending = { request: response.request, verifier, binding };

@@ -102,7 +102,7 @@ public class GroupService {
                 .toList();
         return new GroupDetailResponse(
                 group.id(), group.name(), group.description(), group.avatar(), group.role(),
-                group.memberCount(), group.createdAt(), group.updatedAt(), group.suspendedAt(), group.suspensionReason(), members);
+                group.memberCount(), group.createdAt(), group.updatedAt(), group.suspendedAt(), group.suspensionReason(), group.membersCanInvite(), members);
     }
 
     public void requireMember(UUID groupId, AuthenticatedUser user) {
@@ -207,7 +207,7 @@ public class GroupService {
         // 持有群行锁时只断开目标成员；连接入口也取这把锁，撤权进行中不能放行重连。
         rtcAccess.removeParticipant(roomKey(groupId), memberId);
         mapper.removeMember(groupId, memberId);
-        if (!user.id().equals(memberId)) mapper.updateInviteCode(groupId, newCode());
+        if (!user.id().equals(memberId) || mapper.membersCanInvite(groupId)) rotateInviteCode(groupId);
         mapper.touchGroup(groupId, Instant.now(systemClock));
         changed(groupId, false);
     }
@@ -220,7 +220,8 @@ public class GroupService {
             throw invalid("请选择群内的其他成员");
         }
         mapper.transferOwner(groupId, memberId, Instant.now(systemClock));
-        mapper.updateInviteCode(groupId, newCode());
+        mapper.revokeGroupAccountInvitations(groupId, Instant.now(systemClock));
+        rotateInviteCode(groupId);
         changed(groupId, false);
         return findGroup(groupId, user);
     }
@@ -228,7 +229,10 @@ public class GroupService {
     @Transactional
     public String inviteCode(UUID groupId, AuthenticatedUser user, boolean refresh) {
         lockAccountState(user);
-        requireOwner(groupId, user);
+        String owner = mapper.lockOwner(groupId);
+        if (owner == null) throw missing();
+        requireMember(groupId, user);
+        if (!owner.equals(user.id().toString()) && (refresh || !mapper.membersCanInvite(groupId))) throw denied();
         requireOpen(groupId);
         String code = mapper.findInviteCode(groupId);
         if (refresh || code == null) {
@@ -236,6 +240,18 @@ public class GroupService {
             mapper.updateInviteCode(groupId, code);
         }
         return code;
+    }
+
+    @Transactional
+    public GroupDetailResponse setMemberInvitations(UUID groupId, AuthenticatedUser user, boolean allowed) {
+        lockAccountState(user);
+        requireOwner(groupId, user);
+        if (mapper.membersCanInvite(groupId) != allowed) {
+            mapper.setMembersCanInvite(groupId, allowed, Instant.now(systemClock));
+            if (!allowed) rotateInviteCode(groupId);
+            changed(groupId, false);
+        }
+        return findGroup(groupId, user);
     }
 
     @Transactional
@@ -269,6 +285,7 @@ public class GroupService {
 
     void deleteGroup(UUID groupId) {
         rtcAccess.closeRoom(roomKey(groupId));
+        mapper.revokeGroupAccountInvitations(groupId, Instant.now(systemClock));
         mapper.deleteGroup(groupId);
         changed(groupId, true);
     }
@@ -288,6 +305,10 @@ public class GroupService {
 
     private String newCode() {
         return AuthSecrets.generate().substring(0, 16);
+    }
+
+    void rotateInviteCode(UUID groupId) {
+        mapper.updateInviteCode(groupId, newCode());
     }
 
     private void lockAccountState(AuthenticatedUser user) {
@@ -330,7 +351,7 @@ public class GroupService {
     private GroupSummaryResponse toSummary(GroupView group) {
         return new GroupSummaryResponse(
                 group.id(), group.name(), group.description(), group.avatar(), group.role(),
-                group.memberCount(), group.createdAt(), group.updatedAt(), group.suspendedAt(), group.suspensionReason());
+                group.memberCount(), group.createdAt(), group.updatedAt(), group.suspendedAt(), group.suspensionReason(), group.membersCanInvite());
     }
 
     private GroupMemberResponse toMember(GroupMember member) {

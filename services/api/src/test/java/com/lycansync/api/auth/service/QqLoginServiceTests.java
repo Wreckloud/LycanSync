@@ -65,7 +65,7 @@ class QqLoginServiceTests {
         doAnswer(invocation -> { ((Consumer<org.springframework.transaction.TransactionStatus>) invocation.getArgument(0))
                 .accept(new SimpleTransactionStatus()); return null; }).when(transactions).executeWithoutResult(any());
         service = new QqLoginService(new QqConfigurationService(settings, mock(QqConfigurationMapper.class)), client, identities, users, access, sessions,
-                mock(AccountLifecycleService.class), transactions, Clock.fixed(NOW, ZoneOffset.UTC));
+                mock(AccountLifecycleService.class), transactions, Clock.fixed(NOW, ZoneOffset.UTC), mock(AccessLinkService.class));
     }
 
     private QqLoginService.Start start(boolean binding, AuthenticatedUser user) {

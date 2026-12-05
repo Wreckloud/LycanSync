@@ -25,8 +25,11 @@ afterEach(() => { scopes.splice(0).forEach(scope => scope.stop()); vi.unstubAllG
 
 it('只有匹配原请求的返回事件能兑换，重复事件不重复登录', async () => {
   const f = setup();
-  await f.flow.start();
+  const inviteToken = 'i'.repeat(43);
+  await f.flow.start(false, inviteToken);
+  expect(authRequest).toHaveBeenCalledWith('qq/start', 'POST', expect.objectContaining({ binding: false, inviteToken }));
   expect(f.desktop.openQqLogin).toHaveBeenCalledWith(response.authorizationUrl);
+  expect(response.authorizationUrl).not.toContain(inviteToken);
   await f.complete('x'.repeat(43));
   expect(authRequest).toHaveBeenCalledTimes(1);
   const user = { id: 'user', nickname: '昵称', avatar: '', administrator: false };
