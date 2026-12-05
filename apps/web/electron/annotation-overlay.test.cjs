@@ -37,10 +37,11 @@ function fixture(readWindowPlacement) {
     destroy() { this.destroyed = true; this.visible = false; this.emit('closed'); }
   }
   const displays = [{ bounds }, { bounds: { x: 0, y: 0, width: 1920, height: 1080 } }];
+  const scaleRect = (rect, scale) => Object.fromEntries(Object.entries(rect).map(([key, value]) => [key, Math.round(value * scale)]));
   const manager = createAnnotationOverlay({ BrowserWindow: Window, getVideo: () => capture, readWindowPlacement,
     session: { fromPartition: name => name }, screen: { getAllDisplays: () => displays,
-      dipToScreenRect: (_window, rect) => rect === bounds ? physical : rect,
-      screenToDipRect: (_window, rect) => rect },
+      dipToScreenRect: (_window, rect) => rect.x < 0 ? scaleRect(rect, 1.5) : rect,
+      screenToDipRect: (_window, rect) => rect.x < 0 ? scaleRect(rect, 1 / 1.5) : rect },
     onFailure: reason => failures.push(reason) });
   function ready(window) {
     manager.ready({ sender: window.webContents, senderFrame: window.webContents.mainFrame });
@@ -157,6 +158,58 @@ test('窗口查询迟到时清除笔迹并等待同一个查询，撤销后不�
   await settled();
   assert.equal(window.isVisible(), false);
   f.manager.stop('share');
+});
+
+test('从 100% 主屏跨到 150% 副屏时清除旧笔迹，拓扑变化后同一会话仍可绘制', async context => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  let placement = { bounds: { x: 300, y: 150, width: 600, height: 300 }, dpi: 96 };
+  let blockPlacement;
+  let queries = 0;
+  const f = fixture(() => { queries++; return blockPlacement ?? Promise.resolve(placement); });
+  context.after(() => f.manager.stop(f.capture.sessionId));
+  Object.assign(f.capture, { sourceKind: 'window', annotationFrameSize: { width: 600, height: 300 } });
+  const settled = () => new Promise(resolve => setImmediate(resolve));
+  const next = async () => { context.mock.timers.tick(80); await settled(); };
+  f.manager.update('share', paths);
+  await settled();
+  await next();
+  const [window] = f.windows;
+  f.ready(window);
+  assert.equal(window.isVisible(), true);
+
+  placement = { ...placement, bounds: { ...placement.bounds, x: -180 } };
+  await next();
+  assert.equal(window.isVisible(), false);
+  placement = { bounds: { ...placement.bounds, x: -1200 }, dpi: 144 };
+  await next();
+  await next();
+  assert.equal(window.isVisible(), false);
+  const nextPath = { ...paths[0], id: 'secondary' };
+  f.manager.update('share', [...paths, nextPath]);
+  assert.equal(window.isVisible(), true);
+  assert.deepEqual(window.getContentBounds(), { x: -800, y: 100, width: 400, height: 200 });
+  assert.deepEqual(window.message.paths, [nextPath]);
+
+  let finishPlacement;
+  blockPlacement = new Promise(resolve => { finishPlacement = resolve; });
+  await next();
+  f.manager.invalidateDisplay();
+  assert.equal(window.isVisible(), false);
+  const beforeResult = queries;
+  finishPlacement(placement);
+  blockPlacement = undefined;
+  await settled();
+  assert.equal(window.isVisible(), false);
+  const afterDisplayChange = { ...nextPath, id: 'after-display-change' };
+  f.manager.update('share', [...paths, nextPath, afterDisplayChange]);
+  await next();
+  assert.equal(window.isVisible(), false);
+  assert.equal(queries, beforeResult + 1);
+  await next();
+  assert.equal(window.isVisible(), true);
+  assert.deepEqual(window.message.paths, [afterDisplayChange]);
+  assert.equal(f.windows.length, 1);
+  assert.equal(queries, beforeResult + 2);
 });
 
 test('显示器失配或变更时隐藏旧会话，后续会话须重新确认屏幕', context => {

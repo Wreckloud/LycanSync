@@ -133,14 +133,14 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
         && physical && frame?.width === physical.width && frame.height === physical.height;
       const bounds = matching ? windowBounds(screen, physical) : undefined;
       const previous = overlay.sample;
-      if (previous && (!placement || placement.dpi !== previous.dpi || physical.width !== previous.bounds.width
+      if (previous && (!bounds || placement.dpi !== previous.dpi || physical.width !== previous.bounds.width
           || physical.height !== previous.bounds.height)) {
         for (const path of overlay.paths) overlay.discardedIds.add(path.id);
       }
       overlay.sample = bounds ? placement : null;
       clearTimeout(overlay.lease);
       // 等两次采样都在同一位置才显示，拖动窗口期间不把笔迹留在上一处。
-      if (bounds && placement.dpi === previous?.dpi && sameBounds(physical, previous.bounds)) {
+      if (bounds && previous && placement.dpi === previous.dpi && sameBounds(physical, previous.bounds)) {
         place(overlay, bounds);
         overlay.lease = setTimeout(() => {
           overlay.placementValid = false;
@@ -204,6 +204,18 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
   function invalidateDisplay() {
     const capture = getVideo();
     if (!capture) return;
+    if (capture.sourceKind === 'window') {
+      const overlay = current;
+      if (!overlay || overlay.sessionId !== capture.sessionId) return;
+      // 窗口可以重新测量。旧桌面笔迹和已发出的测量必须同时失效。
+      clearTimeout(overlay.lease);
+      overlay.sample = undefined;
+      overlay.placementValid = false;
+      overlay.placementVersion += 1;
+      for (const path of overlay.paths) overlay.discardedIds.add(path.id);
+      conceal(overlay);
+      return;
+    }
     unavailableSessionId = capture.sessionId;
     stop(capture.sessionId);
   }
