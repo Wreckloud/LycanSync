@@ -28,6 +28,7 @@ export interface VideoLayerStats {
   roundTripMs: number | null;
   transportRoundTripMs: number | null;
   receiverReportedLossPercent: number | null;
+  receiverReportedLostPackets?: number | null;
   feedbackAgeMs: number | null;
   receiveLossPercent: number | null;
   jitterBufferMs: number | null;
@@ -110,7 +111,7 @@ export function readTransportFeedback(report: RTCStatsReport, transportId: strin
   return { candidatePairId, candidatePairResponses, milliseconds };
 }
 
-type ReceiverReport = { timestamp?: number; roundTripTime?: number; fractionLost?: number };
+type ReceiverReport = { timestamp?: number; roundTripTime?: number; fractionLost?: number; packetsLost?: number };
 
 /** RTCP 回报只描述关联的发送流。部分浏览器仅提供回报到本地流的反向关联。 */
 export function findReceiverReport(report: RTCStatsReport, outbound: { id: string; remoteId?: string }): ReceiverReport | undefined {
@@ -224,6 +225,9 @@ export function readVideoLayers(
       transportRoundTripMs: milliseconds !== null ? Math.round(milliseconds) : null,
       receiverReportedLossPercent: hasNewFeedback && fractionLost !== null
         && fractionLost >= 0 && fractionLost <= 1 ? Math.round(fractionLost * 10_000) / 100 : null,
+      ...(direction === 'outbound-rtp' && {
+        receiverReportedLostPackets: hasNewFeedback ? finite(remote?.packetsLost) : null,
+      }),
       feedbackAgeMs: feedbackTimestamp !== null && stat.timestamp >= feedbackTimestamp
         ? Math.round(stat.timestamp - feedbackTimestamp) : null,
       receiveLossPercent: receivedDelta !== null && lostDelta !== null && receivedDelta + lostDelta > 0

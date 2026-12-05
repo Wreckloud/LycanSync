@@ -58,6 +58,18 @@ it('导出仅包含校验后的共享诊断编号，保留旧报告的可选字�
   expect(diagnosticReportSample(sample, new Map()).streams[0]).not.toHaveProperty('shareReference');
 });
 
+it('仅在完整报告的发送轨保留服务端累计丢包，迟到修正值原样导出', () => {
+  const sample = snapshot();
+  const stream = sample.streams[0];
+  stream.layers[0].receiverReportedLostPackets = -1;
+  const exported = () => diagnosticReportSample(sample, new Map()).streams[0].layers[0];
+  expect(exported().receiverReportedLostPackets).toBe(-1);
+  stream.layers[0].receiverReportedLostPackets = null;
+  expect(exported().receiverReportedLostPackets).toBeNull();
+  stream.direction = '接收';
+  expect(exported()).not.toHaveProperty('receiverReportedLostPackets');
+});
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal('document', { hidden: false });

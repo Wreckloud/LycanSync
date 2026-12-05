@@ -105,6 +105,22 @@ describe('屏幕共享媒体统计', () => {
     });
   });
 
+  it('仅在新发送端接收报告中保留允许回落的累计丢包数', () => {
+    const previous = new Map();
+    const sample = (timestamp: number, feedbackTimestamp: number, packetsLost: number) => report([
+      { id: 'out', type: 'outbound-rtp', kind: 'video', timestamp },
+      { id: 'in', type: 'inbound-rtp', kind: 'video', timestamp },
+      { id: 'rr', type: 'remote-inbound-rtp', localId: 'out', timestamp: feedbackTimestamp, fractionLost: 0, packetsLost },
+    ]);
+    expect(readVideoLayers(sample(1000, 900, 8), 'outbound-rtp', previous, 'track')[0]).toMatchObject({
+      receiverReportedLossPercent: 0, receiverReportedLostPackets: 8,
+    });
+    expect(readVideoLayers(sample(2000, 900, 8), 'outbound-rtp', previous, 'track')[0].receiverReportedLostPackets).toBeNull();
+    expect(readVideoLayers(sample(3000, 2900, -1), 'outbound-rtp', previous, 'track')[0].receiverReportedLostPackets).toBe(-1);
+    expect(readVideoLayers(sample(4000, 3900, NaN), 'outbound-rtp', previous, 'track')[0].receiverReportedLostPackets).toBeNull();
+    expect(readVideoLayers(sample(4000, 3900, 8), 'inbound-rtp', previous, 'track')[0]).not.toHaveProperty('receiverReportedLostPackets');
+  });
+
   it('接收丢包与缓冲等待按实际区间计算，首次、无包及计数回退不制造有效数据', () => {
     const previous = new Map();
     const sample = (timestamp: number, packetsReceived: number, packetsLost: number, jitterBufferDelay: number,
