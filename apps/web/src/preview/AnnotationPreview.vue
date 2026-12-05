@@ -72,6 +72,7 @@ const menuMotion = computed(() => layout.value === 'focus' ? 'surface-panel' : '
 const expiry = new Set<number>();
 let nextStroke = 0;
 let pointerId: number | undefined;
+let eraserPosition: Point | undefined;
 let captionTimer: number | undefined;
 let sizePreviewTimer: number | undefined;
 let lastWheelStep = -Infinity;
@@ -159,8 +160,23 @@ function hitStroke(event: PointerEvent) {
 }
 
 function eraseAtPointer(event: PointerEvent) {
-  const hit = hitStroke(event);
-  if (hit !== undefined) strokes.value = strokes.value.filter(stroke => stroke.id !== hit || !canErase(stroke));
+  const { clientX, clientY } = event;
+  const [lastX, lastY] = eraserPosition ?? [clientX, clientY];
+  eraserPosition = [clientX, clientY];
+  if (!strokes.value.length) return;
+  const dx = clientX - lastX;
+  const dy = clientY - lastY;
+  // Sample closer together than the 22px stroke hit area, even when pointer events are far apart.
+  const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 8));
+  const hits = new Set<number>();
+  for (let step = 1; step <= steps; step++) {
+    const fraction = step / steps;
+    for (const element of document.elementsFromPoint(lastX + dx * fraction, lastY + dy * fraction)) {
+      const id = element.getAttribute('data-eraser-hit');
+      if (id) hits.add(Number(id));
+    }
+  }
+  if (hits.size) strokes.value = strokes.value.filter(stroke => !hits.has(stroke.id) || !canErase(stroke));
 }
 
 function clearSizePreview() {
@@ -189,14 +205,11 @@ function start(event: PointerEvent) {
   clearSizePreview();
   (event.currentTarget as SVGSVGElement).setPointerCapture(event.pointerId);
   pointerId = event.pointerId;
-  if (event.button === 2) {
-    shortcutErase.value = true;
+  if (event.button === 2 || tool.value === 'eraser') {
+    shortcutErase.value = event.button === 2;
+    erasingId.value = undefined;
     resetCaption();
     eraseAtPointer(event);
-    return;
-  }
-  if (tool.value === 'eraser') {
-    erasingId.value = hitStroke(event);
     return;
   }
   resetCaption();
@@ -207,12 +220,9 @@ function start(event: PointerEvent) {
 function move(event: PointerEvent, finish = false) {
   if (!drawing.value || !event.isPrimary) return;
   if (sizePreview.value) sizePreview.value = mapPoint(event);
-  if (shortcutErase.value) {
+  if (shortcutErase.value || tool.value === 'eraser') {
     if (event.pointerId === pointerId) eraseAtPointer(event);
-    return;
-  }
-  if (tool.value === 'eraser') {
-    erasingId.value = hitStroke(event);
+    else if (pointerId === undefined) erasingId.value = hitStroke(event);
     return;
   }
   const stroke = activeStroke.value;
@@ -248,6 +258,7 @@ function discardGesture() {
   activeStroke.value = undefined;
   erasingId.value = undefined;
   shortcutErase.value = false;
+  eraserPosition = undefined;
   if (captured !== undefined && canvas.value?.hasPointerCapture(captured)) canvas.value.releasePointerCapture(captured);
 }
 
