@@ -32,7 +32,9 @@ let wheelPixels = 0;
 
 function setVolume(channel: Channel, value: number, animate = false) {
   animatedVolume.value = animate ? channel : undefined;
-  const next = normalizeAudioVolume(value, maxima[channel]);
+  // 按轨道比例对齐竖条的步幅，语音和共享声音仍使用各自的音量上限。
+  const scale = mode.value === 'vertical' ? maxima[channel] / AUDIO_VOLUME_MAX : 1;
+  const next = normalizeAudioVolume(value / scale, maxima[channel] / scale) * scale;
   volume.value[channel] = next;
   if (next > 0) lastAudible[channel] = next;
 }
@@ -216,7 +218,7 @@ onScopeDispose(close);
                           :style="{ '--level': volume[channel] / maxima[channel] }" />
                       </span>
                       <input class="volume-track volume-rail-input" type="range" min="0"
-                        :max="maxima[channel]" :step="AUDIO_VOLUME_STEP" :value="volume[channel]"
+                        :max="maxima[channel]" :step="AUDIO_VOLUME_STEP * maxima[channel] / AUDIO_VOLUME_MAX" :value="volume[channel]"
                         :aria-label="names[channel] + '音量'" aria-orientation="vertical" :aria-valuetext="Math.round(volume[channel] * 100) + '%'"
                         @pointerdown="beginRail" @pointerup="finishRail" @pointercancel="finishRail" @lostpointercapture="finishRail"
                         @input="setVolume(channel, ($event.target as HTMLInputElement).valueAsNumber)"
