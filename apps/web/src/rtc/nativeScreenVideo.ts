@@ -49,6 +49,7 @@ const SUSPENDED_HINT_INTERVAL_MS = 1_000;
 const DEMAND_CHECK_INTERVAL_MS = 500;
 const LOWER_LAYER_DEMAND_DELAY_MS = 3_000;
 const RESIZE_SETTLE_MS = 500;
+const MAX_PENDING_FRAME_AGE_MS = 100;
 
 const nativeVideoInputs = new WeakMap<MediaStreamTrack, NativeScreenVideoSession>();
 
@@ -116,6 +117,7 @@ export class NativeScreenVideoSession {
   private writePromise?: Promise<void>;
   private unconfirmedFrame?: VideoFrame;
   private writingFrame?: VideoFrame;
+  private pendingFrame?: { frame: VideoFrame; receivedAt: number };
   private unconfirmedFrameSessionId?: string;
   private lastTimestamp = Number.NEGATIVE_INFINITY;
   private timestampClock?: { localMicros: number; frameMicros: number; offset: number };
@@ -446,6 +448,8 @@ export class NativeScreenVideoSession {
     this.unconfirmedFrame?.close();
     this.unconfirmedFrame = undefined;
     this.unconfirmedFrameSessionId = undefined;
+    this.pendingFrame?.frame.close();
+    this.pendingFrame = undefined;
     this.stopPromise = this.stopResources(endFollow, this.gameFollowId).finally(() => {
       window.removeEventListener('message', this.onWindowMessage);
     });
@@ -507,7 +511,6 @@ export class NativeScreenVideoSession {
   };
 
   private acceptFrame(frame: VideoFrame): void {
-    // helper 已按目标帧率输出；页面只保留写入背压，避免重复限帧误丢正常帧。
     if (this.stopped) {
       frame.close();
       return;
@@ -515,12 +518,24 @@ export class NativeScreenVideoSession {
     this.receivedFrames++;
     // 借现有帧到达低频检查，不另开轮询或依赖诊断面板才能节流。
     this.refreshCaptureFrameRate();
-    if (this.suspended || this.writing) {
-      if (this.suspended) this.suspendedDroppedFrames++;
-      else this.backpressureDroppedFrames++;
+    if (this.suspended) {
+      this.suspendedDroppedFrames++;
       frame.close();
       return;
     }
+    if (this.writing) {
+      // 只保留最新待写帧，避免写入耗时略超一帧时每隔一帧才送进编码器。
+      if (this.pendingFrame) {
+        this.pendingFrame.frame.close();
+        this.backpressureDroppedFrames++;
+      }
+      this.pendingFrame = { frame, receivedAt: this.now() };
+      return;
+    }
+    this.submitFrame(frame);
+  }
+
+  private submitFrame(frame: VideoFrame): void {
     this.gameFirstFrameResolve?.();
     this.gameFirstFrameResolve = undefined;
     const init: VideoFrameInit = {};
@@ -581,6 +596,11 @@ export class NativeScreenVideoSession {
     this.lastDemandCheck = Number.NEGATIVE_INFINITY;
     this.clearSuspensionTimer();
     if (suspended) {
+      if (this.pendingFrame) {
+        this.pendingFrame.frame.close();
+        this.pendingFrame = undefined;
+        this.suspendedDroppedFrames++;
+      }
       this.writeSuspendedFrame();
       if (this.stopped) return;
       this.suspensionTimer = setInterval(() => this.writeSuspendedFrame(), SUSPENDED_HINT_INTERVAL_MS);
@@ -667,6 +687,15 @@ export class NativeScreenVideoSession {
     }).finally(() => {
       frame.close();
       if (this.writingFrame === frame) this.writingFrame = undefined;
+      const pending = this.pendingFrame;
+      if (!pending) return;
+      this.pendingFrame = undefined;
+      if (this.now() - pending.receivedAt > MAX_PENDING_FRAME_AGE_MS) {
+        pending.frame.close();
+        this.backpressureDroppedFrames++;
+      } else {
+        this.submitFrame(pending.frame);
+      }
     });
   }
 

@@ -305,6 +305,7 @@ describe('NativeScreenVideoSession', () => {
   it('诊断区分真实帧提交、写入背压和最小化提示，停止后撤销轨道统计', async () => {
     const target = installWindowMessageTarget();
     const writeGate = deferred<void>();
+    const writes: VideoFrame[] = [];
     let suspended!: (status: { sessionId: string; suspended: boolean }) => void;
     const desktop: NativeVideoDesktopBridge = {
       recordScreenShareStartupTiming: vi.fn(),
@@ -316,7 +317,10 @@ describe('NativeScreenVideoSession', () => {
     };
     let now = 100;
     const session = new NativeScreenVideoSession(desktop, { maxFps: 120, now: () => now,
-      createGenerator: () => ({ writable: new WritableStream<VideoFrame>({ write: () => writeGate.promise }),
+      createGenerator: () => ({ writable: new WritableStream<VideoFrame>({ write: (frame) => {
+        writes.push(frame);
+        if (writes.length === 1) return writeGate.promise;
+      } }),
         stop: vi.fn() }) as never,
       createLocalTrack: (track) => ({ mediaStreamTrack: track, stop: vi.fn() }) as never,
       createSuspendedFrame: () => createFrame(),
@@ -329,17 +333,22 @@ describe('NativeScreenVideoSession', () => {
     dispatchFrame(target, createFrame(), 'diagnostic-session');
     await ready;
     const dropped = createFrame();
+    const latest = createFrame();
     dispatchFrame(target, dropped, 'diagnostic-session');
+    dispatchFrame(target, latest, 'diagnostic-session');
     dispatchFrame(target, createFrame(), 'old-session');
-    expect(readNativeVideoInput(track)).toMatchObject({ receivedFrames: 2, submittedFrames: 1,
+    expect(readNativeVideoInput(track)).toMatchObject({ receivedFrames: 3, submittedFrames: 1,
       backpressureDroppedFrames: 1, completedWrites: 0, pendingWrite: true, firstFrameMs: 25 });
     expect(desktop.recordScreenShareStartupTiming).toHaveBeenCalledExactlyOnceWith('diagnostic-session', 'screenVideoFirstFrame', 25);
     expect(dropped.close).toHaveBeenCalledOnce();
+    expect(latest.close).not.toHaveBeenCalled();
     writeGate.resolve();
     await vi.waitFor(() => expect(readNativeVideoInput(track)?.pendingWrite).toBe(false));
+    expect(writes[1]).toBe(latest);
+    expect(latest.close).toHaveBeenCalledOnce();
     suspended({ sessionId: 'diagnostic-session', suspended: true });
     dispatchFrame(target, createFrame(), 'diagnostic-session');
-    expect(readNativeVideoInput(track)).toMatchObject({ receivedFrames: 3, submittedFrames: 1,
+    expect(readNativeVideoInput(track)).toMatchObject({ receivedFrames: 4, submittedFrames: 2,
       suspendedDroppedFrames: 1, placeholderFrames: 1, backpressureDroppedFrames: 1 });
     expect(desktop.recordScreenShareStartupTiming).toHaveBeenCalledOnce();
     await session.stop();
@@ -600,7 +609,7 @@ describe('NativeScreenVideoSession', () => {
     expect(nextFrame.close).not.toHaveBeenCalled();
   });
 
-  it.each([30, 60, 120])('目标 %s FPS 只按写入背压丢帧，不在页面重复限帧', async (maxFps) => {
+  it.each([30, 60, 120])('目标 %s FPS 写入空闲后立即送出最新帧，不在页面重复限帧', async (maxFps) => {
     const target = installWindowMessageTarget();
     let finishWrite!: () => void;
     const writes: VideoFrame[] = [];
@@ -634,22 +643,91 @@ describe('NativeScreenVideoSession', () => {
 
     const first = createFrame();
     dispatchFrame(target, first, 'session-2');
-    const inFlight = createFrame();
-    dispatchFrame(target, inFlight, 'session-2');
-    expect(inFlight.close).toHaveBeenCalledOnce();
+    const pending = createFrame();
+    dispatchFrame(target, pending, 'session-2');
+    expect(pending.close).not.toHaveBeenCalled();
     expect(writes).toEqual([first]);
 
     await ready;
     expect(desktop.startNativeVideo).toHaveBeenCalledWith('window:1:0', maxFps, { hideCursor: false, hideBorder: false }, { width: 1920, height: 1080 }, undefined);
     expect(first.close).not.toHaveBeenCalled();
     finishWrite();
-    await vi.waitFor(() => expect(first.close).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(writes).toEqual([first, pending]));
+    expect(first.close).toHaveBeenCalledOnce();
+    finishWrite();
+    await vi.waitFor(() => expect(pending.close).toHaveBeenCalledOnce());
     now = 5;
     const next = createFrame();
     dispatchFrame(target, next, 'session-2');
-    await vi.waitFor(() => expect(writes).toEqual([first, next]));
+    await vi.waitFor(() => expect(writes).toEqual([first, pending, next]));
     finishWrite();
     await session.stop();
+  });
+
+  it.each(['expired', 'suspended', 'stopped'])('写入恢复时释放失效的待交付帧：%s', async (state) => {
+    const target = installWindowMessageTarget();
+    const writeGate = deferred<void>();
+    const write = vi.fn(() => writeGate.promise);
+    let suspend!: (status: { sessionId: string; suspended: boolean }) => void;
+    const desktop: NativeVideoDesktopBridge = {
+      recordScreenShareStartupTiming: vi.fn(),
+      startNativeVideo: async () => ({ sessionId: 'pending-session', changed: true }),
+      stopNativeVideo: async () => ({ changed: true }),
+      configureNativeVideo: async () => ({ changed: true }),
+      onNativeVideoError: () => () => {},
+      onNativeVideoSuspended: (callback) => { suspend = callback; return () => {}; },
+    };
+    let now = 0;
+    const session = new NativeScreenVideoSession(desktop, { maxFps: 30, now: () => now,
+      createGenerator: () => ({ writable: new WritableStream<VideoFrame>({ write }), stop: vi.fn() }) as never,
+      createLocalTrack: () => ({ stop: vi.fn() }) as never,
+      createSuspendedFrame: () => createFrame(),
+    });
+    const ready = session.start('window:1:0');
+    await Promise.resolve();
+    const first = createFrame();
+    const pending = createFrame();
+    dispatchFrame(target, first, 'pending-session');
+    await ready;
+    dispatchFrame(target, pending, 'pending-session');
+    if (state === 'suspended') suspend({ sessionId: 'pending-session', suspended: true });
+    if (state === 'stopped') void session.stop();
+    if (state === 'expired') now = 101;
+    writeGate.resolve();
+    await vi.waitFor(() => expect(first.close).toHaveBeenCalledOnce());
+    expect(pending.close).toHaveBeenCalledOnce();
+    expect(write).toHaveBeenCalledExactlyOnceWith(first, expect.anything());
+    await session.stop();
+  });
+
+  it('30 FPS 来源遇到 45 毫秒慢写入时，交付速率接近写入容量', async () => {
+    vi.useFakeTimers();
+    const target = installWindowMessageTarget();
+    const write = vi.fn(() => new Promise<void>(resolve => setTimeout(resolve, 45)));
+    const desktop: NativeVideoDesktopBridge = {
+      recordScreenShareStartupTiming: vi.fn(),
+      startNativeVideo: async () => ({ sessionId: 'cadence-session', changed: true }),
+      stopNativeVideo: async () => ({ changed: true }),
+      configureNativeVideo: async () => ({ changed: true }),
+      onNativeVideoError: () => () => {},
+      onNativeVideoSuspended: () => () => {},
+    };
+    const session = new NativeScreenVideoSession(desktop, { maxFps: 30, now: () => Date.now(),
+      createGenerator: () => ({ writable: new WritableStream<VideoFrame>({ write }), stop: vi.fn() }) as never,
+      createLocalTrack: (track) => ({ mediaStreamTrack: track, stop: vi.fn() }) as never,
+    });
+    const ready = session.start('window:1:0');
+    await Promise.resolve();
+    for (let index = 0; index < 30; index++) {
+      dispatchFrame(target, createFrame(), 'cadence-session');
+      await vi.advanceTimersByTimeAsync(33);
+    }
+    await ready;
+    const result = readNativeVideoInput(session.track.mediaStreamTrack);
+    expect(result).toMatchObject({ receivedFrames: 30, submittedFrames: 23, completedWrites: 22, backpressureDroppedFrames: 7 });
+    const stopped = session.stop();
+    await vi.advanceTimersByTimeAsync(45);
+    await stopped;
   });
 
   it.each([60, 120])('目标 %s FPS 的帧保持来源比例并按所选尺寸缩小', async (maxFps) => {
