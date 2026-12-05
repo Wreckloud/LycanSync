@@ -43,6 +43,7 @@ const props = withDefaults(defineProps<{
   privateControl?: string;
   showFullscreen?: boolean;
   viewQuality?: VideoQuality;
+  viewQualityUnderLimit?: VideoQuality;
 }>(), { variant: 'card', playbackVolume: 1, shareVolume: 1, showFullscreen: true, viewActive: true, previewMounted: true });
 const emit = defineEmits<{
   select: [];
@@ -129,10 +130,10 @@ watch([videoElement, () => media.value.track, () => media.value.publication, () 
   const viewing = !isLocal && publication
     ? observeScreenShareView(publication as RemoteTrackPublication, element,
       viewingQuality.value, props.viewActive, props.variant === 'card'
-        ? paused => { networkPreviewPaused.value = paused; } : undefined)
+        ? paused => { networkPreviewPaused.value = paused; } : undefined, props.viewQualityUnderLimit)
     : undefined;
-  const stopQualityWatch = watch(viewingQuality, quality => {
-    viewing?.setQuality(quality);
+  const stopQualityWatch = watch([viewingQuality, () => props.viewQualityUnderLimit], ([quality, qualityUnderLimit]) => {
+    viewing?.setQuality(quality, qualityUnderLimit);
     updateLocalPreviewDemand();
   });
   const stopVisibilityWatch = watch(() => props.viewActive, active => {

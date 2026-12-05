@@ -73,6 +73,30 @@ it('聚焦关闭后恢复网格中层，只剩缩略图时再降到预览', () =
   card.stop();
 });
 
+it('限流时窄网格退回低层，独立观看仍按原上限合并', () => {
+  const main = viewing();
+  const grid = observeScreenShareView(main.publication, main.element(), VideoQuality.MEDIUM, true, undefined, VideoQuality.LOW);
+  expect(main.publication.videoQuality).toBe(VideoQuality.MEDIUM);
+  limitScreenShareReceiving(main.publication, false, VideoQuality.MEDIUM);
+  expect(main.publication.videoQuality).toBe(VideoQuality.LOW);
+  expect(readScreenShareViewing(main.publication)?.requestedQuality).toBe('low');
+  expect(main.publication.isDesired).toBe(true);
+  expect(main.publication.isEnabled).toBe(true);
+
+  const popup = observeScreenShareView(main.publication, main.element(), VideoQuality.HIGH);
+  expect(main.publication.videoQuality).toBe(VideoQuality.MEDIUM);
+  popup.stop();
+  expect(main.publication.videoQuality).toBe(VideoQuality.LOW);
+  grid.setQuality(VideoQuality.HIGH);
+  expect(main.publication.videoQuality).toBe(VideoQuality.MEDIUM);
+
+  grid.setQuality(VideoQuality.MEDIUM, VideoQuality.LOW);
+  expect(main.publication.videoQuality).toBe(VideoQuality.LOW);
+  limitScreenShareReceiving(main.publication, false);
+  expect(main.publication.videoQuality).toBe(VideoQuality.MEDIUM);
+  grid.stop();
+});
+
 it('设置覆盖只撤销主界面的观看需求，独立窗继续观看；返回保留订阅和画质', () => {
   const main = viewing(), auxiliary = viewing();
   const inline = observeScreenShareView(main.publication, main.element(), VideoQuality.HIGH);

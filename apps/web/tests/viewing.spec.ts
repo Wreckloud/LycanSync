@@ -146,10 +146,10 @@ export function useRtcRoom() {
       const { createMediaDiagnosticsSampler } = await import('/src/diagnostics/mediaDiagnostics.ts');
       return createMediaDiagnosticsSampler().collect(room.value, participants.value);
     },
-    async limitShare(identity, paused) {
+    async limitShare(identity, paused, quality) {
       const { limitScreenShareReceiving } = await import('/src/rtc/screenShareViewing.ts');
       const publication = friends.find(member => member.identity === identity).getTrackPublication('screen_share');
-      limitScreenShareReceiving(publication, paused);
+      limitScreenShareReceiving(publication, paused, quality);
     },
     sharing(ids) {
       for (const member of [local, ...friends]) member.isScreenShareEnabled = ids.includes(member.identity);
@@ -692,6 +692,18 @@ test('窄网格保留刚聚焦画面的中层，其余画面维持低层', async
   const stage = page.locator('.viewing-stage');
   await stage.hover();
   await stage.getByRole('button', { name: '查看全部共享画面', exact: true }).click();
+  await expect.poll(quality).toMatchObject({ A: 1, B: 0, C: 0, D: 0 });
+  const limit = (quality?: number) => page.evaluate(quality =>
+    (window as unknown as { __viewingTest: { limitShare(id: string, paused: boolean, quality?: number): Promise<void> } })
+      .__viewingTest.limitShare('A', false, quality), quality);
+  await limit(1);
+  await expect.poll(quality).toMatchObject({ A: 0, B: 0, C: 0, D: 0 });
+  await stage.getByRole('button', { name: '聚焦成员A', exact: true }).click();
+  await expect.poll(quality).toMatchObject({ A: 1 });
+  await stage.hover();
+  await stage.getByRole('button', { name: '查看全部共享画面', exact: true }).click();
+  await expect.poll(quality).toMatchObject({ A: 0 });
+  await limit();
   await expect.poll(quality).toMatchObject({ A: 1, B: 0, C: 0, D: 0 });
   await stage.getByRole('button', { name: '聚焦成员B', exact: true }).click();
   await expect.poll(quality).toMatchObject({ B: 2 });

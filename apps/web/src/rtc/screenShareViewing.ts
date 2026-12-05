@@ -1,21 +1,24 @@
 import { VideoQuality, type RemoteTrackPublication } from 'livekit-client';
 
 interface ViewDemand { element: HTMLVideoElement; reason: 'visible' | 'inactive' | 'window-hidden' | 'offscreen' | null; quality: VideoQuality;
-  onNetworkPause?: (paused: boolean) => void }
+  qualityUnderLimit?: VideoQuality; onNetworkPause?: (paused: boolean) => void }
 interface ViewingState { demands: Set<ViewDemand>; revision: number; pausePreviews?: boolean; limit?: VideoQuality }
 const viewingDemands = new WeakMap<RemoteTrackPublication, ViewingState>();
 const qualityNames = { [VideoQuality.LOW]: 'low', [VideoQuality.MEDIUM]: 'medium', [VideoQuality.HIGH]: 'high' } as const;
 
-function visibleQuality(visible: ViewDemand[]) {
-  return visible.reduce<VideoQuality | null>((highest, demand) =>
-    highest === null || demand.quality > highest ? demand.quality : highest, null);
+function visibleQuality(visible: ViewDemand[], limit?: VideoQuality) {
+  return visible.reduce<VideoQuality | null>((highest, demand) => {
+    const quality = limit === undefined ? demand.quality
+      : Math.min(demand.quality, demand.qualityUnderLimit ?? limit, limit) as VideoQuality;
+    return highest === null || quality > highest ? quality : highest;
+  }, null);
 }
 
 function updateViewing(publication: RemoteTrackPublication, state: ViewingState) {
   state.revision++;
   const visible = [...state.demands].filter((demand) => isForwarded(demand, state));
-  const quality = visibleQuality(visible);
-  if (quality !== null) publication.setVideoQuality(Math.min(quality, state.limit ?? VideoQuality.HIGH));
+  const quality = visibleQuality(visible, state.limit);
+  if (quality !== null) publication.setVideoQuality(quality);
   // 保留订阅及轨道；SDK 重连时会重发此设置，dynacast 按全房间需求暂停发送层。
   publication.setEnabled(visible.length > 0);
   for (const demand of state.demands) demand.onNetworkPause?.(demand.reason === 'visible' && Boolean(state.pausePreviews));
@@ -52,12 +55,12 @@ export function readScreenShareViewing(publication: object) {
   const demands = [...state.demands];
   const visible = demands.filter(demand => demand.reason === 'visible');
   const forwarded = visible.filter(demand => isForwarded(demand, state));
-  const quality = visibleQuality(forwarded);
+  const quality = visibleQuality(forwarded, state.limit);
   return { revision: state.revision, registeredViews: demands.length, visibleViews: visible.length,
     inactiveViews: demands.filter(demand => demand.reason === 'inactive').length,
     hiddenWindowViews: demands.filter(demand => demand.reason === 'window-hidden').length,
     offscreenViews: demands.filter(demand => demand.reason === 'offscreen').length,
-    requestedQuality: quality === null ? null : qualityNames[Math.min(quality, state.limit ?? VideoQuality.HIGH) as VideoQuality],
+    requestedQuality: quality === null ? null : qualityNames[quality],
     ...(state.pausePreviews ? { networkPausedViews: visible.length - forwarded.length } : {}),
     ...(state.limit !== undefined ? { networkQualityLimit: qualityNames[state.limit] } : {}) };
 }
@@ -69,14 +72,14 @@ export function isScreenShareViewVisible(publication: object, element: HTMLVideo
 }
 
 export function observeScreenShareView(publication: RemoteTrackPublication, element: HTMLVideoElement,
-  quality: VideoQuality, initiallyActive = true, onNetworkPause?: (paused: boolean) => void) {
+  quality: VideoQuality, initiallyActive = true, onNetworkPause?: (paused: boolean) => void, qualityUnderLimit?: VideoQuality) {
   const page = element.ownerDocument;
   const viewWindow = page.defaultView;
   if (!viewWindow) throw new Error('screenShareViewWindowUnavailable');
   let disposed = false;
   let active = initiallyActive;
   let intersecting = element.getClientRects().length > 0;
-  const demand: ViewDemand = { element, reason: null, quality, onNetworkPause };
+  const demand: ViewDemand = { element, reason: null, quality, qualityUnderLimit, onNetworkPause };
   let state = viewingDemands.get(publication);
   if (!state) { state = { demands: new Set(), revision: 0 }; viewingDemands.set(publication, state); }
   const currentState = state;
@@ -120,9 +123,10 @@ export function observeScreenShareView(publication: RemoteTrackPublication, elem
       active = enabled;
       updateVisibility();
     },
-    setQuality(next: VideoQuality) {
-      if (disposed || demand.quality === next) return;
+    setQuality(next: VideoQuality, nextUnderLimit?: VideoQuality) {
+      if (disposed || (demand.quality === next && demand.qualityUnderLimit === nextUnderLimit)) return;
       demand.quality = next;
+      demand.qualityUnderLimit = nextUnderLimit;
       updateViewing(publication, currentState);
     },
     stop,

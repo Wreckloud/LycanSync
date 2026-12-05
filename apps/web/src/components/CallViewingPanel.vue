@@ -310,9 +310,10 @@ const gridStyle = computed(() => ({
   '--view-grid-gap': `${gridGap}px`,
   '--view-tile-height': `${sizing.value.width / gridAspect}px`,
 }));
+const narrowGrid = computed(() => !focus.value && !singleStage.value && sizing.value.width <= 640);
 function qualityForShare(share: ViewedShare) {
   if (focus.value || singleStage.value) return VideoQuality.HIGH;
-  if (sizing.value.width > 640) return VideoQuality.MEDIUM;
+  if (!narrowGrid.value) return VideoQuality.MEDIUM;
   // 两层共享请求中层可能收到主层；窄网格只保留刚聚焦画面已发布的中层。
   if (share.key === props.view.focused && share.participant.getTrackPublication(Track.Source.ScreenShare)
     ?.trackInfo?.layers?.some(layer => layer.quality === VideoQuality.MEDIUM)) return VideoQuality.MEDIUM;
@@ -496,6 +497,7 @@ onScopeDispose(() => {
                 :recording-elapsed="recordingElapsed"
                 :is-listening="listening" :input-blocked="true" :show-fullscreen="false"
                 :private-control="privateControl(share.participant.identity)" :view-quality="qualityForShare(share)"
+                :view-quality-under-limit="narrowGrid ? VideoQuality.LOW : undefined"
                 :annotation-mode="drawing && drawingTarget === share.key"
                 @notice="emit('notice', $event)" />
             </div>
