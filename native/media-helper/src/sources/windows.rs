@@ -1,13 +1,20 @@
 //! Windows 来源发现及窗口身份校验；采集前再次核对身份，防止 HWND 重用指向别的窗口。
 
 use super::{CaptureTarget, DiscoveredSource, MAX_VIDEO_SOURCES, clean_title};
-use crate::protocol::{Capability, ErrorCode, VideoSource, VideoSourceKind};
+use crate::protocol::{
+    AnnotationWindow, Capability, ErrorCode, MonitorBounds, VideoSource, VideoSourceKind,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
-use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, RECT};
-use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+use windows::Win32::Foundation::{
+    CloseHandle, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, POINT, RECT,
+};
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
+};
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORENUMPROC, MONITORINFOEXW,
+    ClientToScreen, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORENUMPROC,
+    MONITORINFOEXW,
 };
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -17,13 +24,15 @@ use windows::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext,
+    DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow,
+    SetThreadDpiAwarenessContext,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GCW_ATOM, GWL_EXSTYLE, GWL_STYLE, GetClassLongPtrW, GetClassNameW,
-    GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
-    IsIconic, IsWindow, IsWindowVisible, MONITORINFOF_PRIMARY, WINDOWPLACEMENT, WNDENUMPROC,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_MAXIMIZE, WS_MINIMIZE,
+    EnumWindows, GCW_ATOM, GW_HWNDPREV, GWL_EXSTYLE, GWL_STYLE, GetClassLongPtrW, GetClassNameW,
+    GetClientRect, GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowPlacement,
+    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
+    MONITORINFOF_PRIMARY, WINDOWPLACEMENT, WNDENUMPROC, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_MAXIMIZE, WS_MINIMIZE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
@@ -411,6 +420,94 @@ pub(super) fn window_video_target(
             || prefers_game_window_capture(&executable, &identity.class_name),
         executable,
     })
+}
+
+pub(super) fn annotation_window(
+    window: HWND,
+    identity: &WindowIdentity,
+    overlay: Option<usize>,
+) -> Option<AnnotationWindow> {
+    const MAX_OCCLUSION_WINDOWS: usize = 128;
+    let _dpi_context = ThreadDpiAwarenessContext::per_monitor_v2().ok()?;
+    if unsafe { GetForegroundWindow() } != window
+        || !unsafe { IsWindowVisible(window) }.as_bool()
+        || unsafe { IsIconic(window) }.as_bool()
+        || is_cloaked(window)
+        || !window_matches_identity(window, identity)
+    {
+        return None;
+    }
+
+    let mut client = RECT::default();
+    unsafe { GetClientRect(window, &mut client) }.ok()?;
+    let mut origin = POINT {
+        x: client.left,
+        y: client.top,
+    };
+    let mut end = POINT {
+        x: client.right,
+        y: client.bottom,
+    };
+    if !unsafe { ClientToScreen(window, &mut origin) }.as_bool()
+        || !unsafe { ClientToScreen(window, &mut end) }.as_bool()
+        || end.x - origin.x < 2
+        || end.y - origin.y < 2
+    {
+        return None;
+    }
+    let mut frame = RECT::default();
+    // WGC 会把超出 DWM 帧左上角的裁切起点夹回帧内，遇到这种来源不能用客户区原点。
+    unsafe {
+        DwmGetWindowAttribute(
+            window,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&mut frame as *mut RECT).cast(),
+            std::mem::size_of::<RECT>() as u32,
+        )
+    }
+    .ok()?;
+    if origin.x < frame.left || origin.y < frame.top {
+        return None;
+    }
+
+    // 前台窗口仍可能被不抢焦点的置顶窗遮挡。只排除本次自己的绘图窗。
+    let mut above = window;
+    for _ in 0..MAX_OCCLUSION_WINDOWS {
+        let Ok(next) = (unsafe { GetWindow(above, GW_HWNDPREV) }) else {
+            let dpi = unsafe { GetDpiForWindow(window) };
+            if dpi == 0 || unsafe { GetForegroundWindow() } != window || !identity.lifetime.valid()
+            {
+                return None;
+            }
+            return Some(AnnotationWindow {
+                bounds: MonitorBounds {
+                    x: origin.x,
+                    y: origin.y,
+                    width: end.x - origin.x,
+                    height: end.y - origin.y,
+                },
+                dpi,
+            });
+        };
+        above = next;
+        if overlay == Some(above.0 as usize)
+            || !unsafe { IsWindowVisible(above) }.as_bool()
+            || unsafe { IsIconic(above) }.as_bool()
+            || is_cloaked(above)
+        {
+            continue;
+        }
+        let mut bounds = RECT::default();
+        unsafe { GetWindowRect(above, &mut bounds) }.ok()?;
+        if bounds.left < end.x
+            && bounds.top < end.y
+            && bounds.right > origin.x
+            && bounds.bottom > origin.y
+        {
+            return None;
+        }
+    }
+    None
 }
 
 fn prefers_game_window_capture(executable: &str, class_name: &str) -> bool {

@@ -96,7 +96,9 @@ test('OBS 真实宿主固定三槽背压、恢复和正常停止，不含 Electr
 test('OBS 真实来源纹理经生产入口到页面轨道，重复停止及故障后可重开', { skip: deviceTestSkip, timeout: 140_000 }, async (context) => {
   assert.equal(process.platform, 'win32');
   const projectRoot = resolve(__dirname, '../../..');
-  const host = resolve(projectRoot, 'release/build-cache/obs-32.2.2/prepared/bin/64bit/lycansync-obs-capture-host.exe');
+  const isolatedBuild = process.env.LYCANSYNC_CAPTURE_TEST_NATIVE_BUILD;
+  const runtime = isolatedBuild ? resolve(isolatedBuild, 'runtime') : resolve(projectRoot, 'release/build-cache/obs-32.2.2/prepared');
+  const host = resolve(runtime, 'bin/64bit/lycansync-obs-capture-host.exe');
   assert.ok(existsSync(host), '先执行 native/obs-capture-host/build.ps1');
   const monitor = primaryMonitorName();
   const { build } = await import('vite');
@@ -159,6 +161,8 @@ test('OBS 真实来源纹理经生产入口到页面轨道，重复停止及故�
       assert.ok(result.cases.every(entry => entry.freshPixelsChecked && entry.hostRetained), details);
       assert.ok(result.cases.every(entry => Number.isFinite(entry.firstPresentedMs)
         && entry.firstPresentedMs >= entry.firstFrameMs && entry.resources.intervalMs >= 4000), details);
+    } else if (process.env.LYCANSYNC_CAPTURE_WINDOW_ANNOTATION_CHECK === '1') {
+      assert.deepEqual(result.cases, [{ mode: 'window-annotation', exactCaptureSize: true, moved: true, covered: true, minimized: true }], details);
     } else if (process.env.LYCANSYNC_CAPTURE_WINDOW_CHECK === '1' || process.env.LYCANSYNC_CAPTURE_GAME_CHECK === '1') {
       assert.equal(result.cases[0].mode, process.env.LYCANSYNC_CAPTURE_GAME_CHECK === '1' ? 'controlled-d3d-game' : 'window', details);
       assert.equal(result.cases[0].actualMethod, process.env.LYCANSYNC_CAPTURE_GAME_CHECK === '1' ? 'game'

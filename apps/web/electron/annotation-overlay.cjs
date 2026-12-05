@@ -2,6 +2,13 @@ const { resolve } = require('node:path');
 
 const ANNOTATION_URL = 'lycan://overlay/annotation-overlay.html';
 const MAX_IDLE_MS = 5_500;
+const WINDOW_REFRESH_MS = 80;
+const WINDOW_PLACEMENT_LEASE_MS = 160;
+const RECT_KEYS = ['x', 'y', 'width', 'height'];
+
+function sameBounds(left, right) {
+  return Boolean(left && right && RECT_KEYS.every(key => left[key] === right[key]));
+}
 
 function validPaths(paths) {
   return Array.isArray(paths) && paths.length <= 20 && paths.every(points =>
@@ -12,12 +19,26 @@ function validPaths(paths) {
 function displayBounds(screen, captureBounds) {
   const matches = screen.getAllDisplays().filter(display => {
     const physical = screen.dipToScreenRect(null, display.bounds);
-    return ['x', 'y', 'width', 'height'].every(key => Math.abs(physical[key] - captureBounds[key]) <= 1);
+    return RECT_KEYS.every(key => Math.abs(physical[key] - captureBounds[key]) <= 1);
   });
   return matches.length === 1 ? matches[0].bounds : undefined;
 }
 
-function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, onFailure }) {
+function windowBounds(screen, physical) {
+  const displays = screen.getAllDisplays().filter(display => {
+    const bounds = screen.dipToScreenRect(null, display.bounds);
+    return physical.x >= bounds.x && physical.y >= bounds.y
+      && physical.x + physical.width <= bounds.x + bounds.width
+      && physical.y + physical.height <= bounds.y + bounds.height;
+  });
+  if (displays.length !== 1) return undefined;
+  const bounds = screen.screenToDipRect(null, physical);
+  const converted = screen.dipToScreenRect(null, bounds);
+  return RECT_KEYS.every(key => Math.abs(converted[key] - physical[key]) <= 1)
+    ? bounds : undefined;
+}
+
+function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, readWindowPlacement, onFailure }) {
   let current;
   let unavailableSessionId;
 
@@ -26,7 +47,9 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, onF
     const previous = current;
     current = undefined;
     clearTimeout(previous.timer);
-    if (!previous.window.isDestroyed()) previous.window.destroy();
+    clearTimeout(previous.refresh);
+    clearTimeout(previous.lease);
+    if (previous.window && !previous.window.isDestroyed()) previous.window.destroy();
   }
 
   function fail(sessionId, reason) {
@@ -35,75 +58,160 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, onF
     onFailure(reason);
   }
 
-  function hide(overlay) {
-    clearTimeout(overlay.timer);
-    overlay.paths = [];
+  function conceal(overlay) {
+    if (!overlay.window) return;
     overlay.window.hide();
     if (overlay.ready) overlay.window.webContents.send('annotation-overlay:paths', []);
   }
 
+  function hide(overlay) {
+    clearTimeout(overlay.timer);
+    clearTimeout(overlay.refresh);
+    clearTimeout(overlay.lease);
+    overlay.refresh = undefined;
+    overlay.paths = [];
+    overlay.strokeIds = [];
+    overlay.discardedIds?.clear();
+    overlay.placementValid = false;
+    overlay.sample = undefined;
+    overlay.placementVersion += 1;
+    conceal(overlay);
+  }
+
   function show(overlay) {
-    if (!overlay.ready || !overlay.paths.length) return;
-    overlay.window.webContents.send('annotation-overlay:paths', overlay.paths);
+    if (!overlay.ready || !overlay.placementValid || !overlay.paths.length) return;
+    const paths = overlay.mode === 'window'
+      ? overlay.paths.filter((_path, index) => !overlay.discardedIds.has(overlay.strokeIds[index]))
+      : overlay.paths;
+    if (!paths.length) { conceal(overlay); return; }
+    overlay.window.webContents.send('annotation-overlay:paths', paths);
     if (!overlay.window.isVisible()) overlay.window.showInactive();
   }
 
-  function update(sessionId, paths) {
+  function place(overlay, bounds) {
+    const creating = !overlay.window;
+    if (creating) {
+      const window = overlay.window = new BrowserWindow({ ...bounds, show: false, frame: false, thickFrame: false, transparent: true,
+        hasShadow: false, resizable: false, movable: false, fullscreenable: false, skipTaskbar: true, focusable: false,
+        webPreferences: { session: session.fromPartition('voice-overlay'), preload: resolve(__dirname, 'annotation-overlay-preload.cjs'),
+          contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false },
+      });
+      window.setMenu(null);
+      window.setContentProtection(true);
+      window.setIgnoreMouseEvents(true);
+      if (overlay.mode === 'monitor') window.setAlwaysOnTop(true, 'screen-saver');
+      window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      window.webContents.on('will-navigate', event => event.preventDefault());
+      window.webContents.on('will-attach-webview', event => event.preventDefault());
+      const rendererFailed = () => { if (current === overlay) fail(overlay.sessionId, 'rendererUnavailable'); };
+      window.webContents.on('render-process-gone', rendererFailed);
+      window.on('closed', rendererFailed);
+      void window.loadURL(ANNOTATION_URL).catch(rendererFailed);
+    }
+    // Windows 创建窗体时可能按工作区夹紧。
+    if (creating || !sameBounds(overlay.window.getContentBounds(), bounds)) overlay.window.setBounds(bounds);
+    if (!sameBounds(overlay.window.getContentBounds(), bounds)) throw new Error('overlayBoundsMismatch');
+    overlay.placementValid = true;
+  }
+
+  async function refreshWindow(overlay) {
+    if (overlay.reading || overlay.refresh || !overlay.paths.length) return;
+    overlay.reading = true;
+    const requestedAt = performance.now();
+    const placementVersion = overlay.placementVersion;
+    try {
+      const handle = overlay.window?.getNativeWindowHandle();
+      const windowId = handle && (handle.length === 8 ? handle.readBigUInt64LE() : handle.readUInt32LE()).toString();
+      const placement = await readWindowPlacement(overlay.sessionId, windowId);
+      if (current !== overlay || placementVersion !== overlay.placementVersion || !overlay.paths.length) return;
+      const capture = getVideo();
+      const physical = placement?.bounds;
+      const frame = capture?.annotationFrameSize;
+      const timely = performance.now() - requestedAt < WINDOW_PLACEMENT_LEASE_MS;
+      const matching = timely && capture?.sessionId === overlay.sessionId && !capture.stopping && !capture.suspended
+        && physical && frame?.width === physical.width && frame.height === physical.height;
+      const bounds = matching ? windowBounds(screen, physical) : undefined;
+      const previous = overlay.sample;
+      if (previous && (!placement || placement.dpi !== previous.dpi || physical.width !== previous.bounds.width
+          || physical.height !== previous.bounds.height)) {
+        for (const id of overlay.strokeIds) overlay.discardedIds.add(id);
+      }
+      overlay.sample = bounds ? placement : null;
+      clearTimeout(overlay.lease);
+      // 等两次采样都在同一位置才显示，拖动窗口期间不把笔迹留在上一处。
+      if (bounds && placement.dpi === previous?.dpi && sameBounds(physical, previous.bounds)) {
+        place(overlay, bounds);
+        overlay.lease = setTimeout(() => {
+          overlay.placementValid = false;
+          conceal(overlay);
+        }, WINDOW_PLACEMENT_LEASE_MS - (performance.now() - requestedAt));
+        if (!overlay.window.isVisible()) show(overlay);
+      } else {
+        overlay.placementValid = false;
+        conceal(overlay);
+      }
+    } catch (error) {
+      if (current === overlay) fail(overlay.sessionId, error.message === 'overlayBoundsMismatch' ? error.message : 'windowPlacementUnavailable');
+    } finally {
+      overlay.reading = false;
+      if (current === overlay && overlay.paths.length) {
+        overlay.refresh = setTimeout(() => {
+          overlay.refresh = undefined;
+          void refreshWindow(overlay);
+        }, WINDOW_REFRESH_MS);
+      }
+    }
+  }
+
+  function update(sessionId, paths, strokeIds) {
     const capture = getVideo();
-    if (!capture || capture.sessionId !== sessionId || capture.starting || capture.stopping || capture.sourceKind !== 'monitor'
-        || !capture.monitorBounds || unavailableSessionId === sessionId || !validPaths(paths)) return;
+    if (!capture || capture.sessionId !== sessionId || capture.starting || capture.stopping
+        || unavailableSessionId === sessionId || !validPaths(paths)) return;
+    const mode = capture.sourceKind;
+    const monitor = mode === 'monitor' && capture.monitorBounds;
+    const window = mode === 'window' && readWindowPlacement && capture.helperState?.captureMethod === 'wgc-window';
+    if (!monitor && !window) return;
     if (current && current.sessionId !== sessionId) stop(current.sessionId);
     if (!paths.length) { if (current) hide(current); return; }
+    if (window && (!Array.isArray(strokeIds) || strokeIds.length !== paths.length
+        || strokeIds.some(id => typeof id !== 'string' || id.length < 1 || id.length > 257))) return;
     try {
-      if (!current) {
+      const overlay = current ??= { sessionId, mode, paths: [], placementVersion: 0,
+        discardedIds: window ? new Set() : undefined };
+      if (window) {
+        overlay.strokeIds = strokeIds;
+        for (const id of overlay.discardedIds) {
+          if (!strokeIds.includes(id)) overlay.discardedIds.delete(id);
+        }
+      } else if (!overlay.window) {
         const bounds = displayBounds(screen, capture.monitorBounds);
         if (!bounds) { fail(sessionId, 'displayMismatch'); return; }
-        const window = new BrowserWindow({ ...bounds, show: false, frame: false, thickFrame: false, transparent: true,
-          hasShadow: false, resizable: false, movable: false, fullscreenable: false, skipTaskbar: true, focusable: false,
-          webPreferences: { session: session.fromPartition('voice-overlay'), preload: resolve(__dirname, 'annotation-overlay-preload.cjs'),
-            contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false },
-        });
-        const overlay = current = { sessionId, window, ready: false, paths: [], timer: undefined };
-        // Windows 创建窗体时可能按工作区夹紧，画笔需要覆盖包含任务栏的整块显示器。
-        window.setBounds(bounds);
-        const content = window.getContentBounds();
-        if (['x', 'y', 'width', 'height'].some(key => content[key] !== bounds[key])) {
-          fail(sessionId, 'overlayBoundsMismatch');
-          return;
-        }
-        window.setMenu(null);
-        window.setContentProtection(true);
-        window.setIgnoreMouseEvents(true);
-        window.setAlwaysOnTop(true, 'screen-saver');
-        window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-        window.webContents.on('will-navigate', event => event.preventDefault());
-        window.webContents.on('will-attach-webview', event => event.preventDefault());
-        const rendererFailed = () => { if (current === overlay) fail(sessionId, 'rendererUnavailable'); };
-        window.webContents.on('render-process-gone', rendererFailed);
-        window.on('closed', rendererFailed);
-        void window.loadURL(ANNOTATION_URL).catch(rendererFailed);
+        place(overlay, bounds);
       }
-      const overlay = current;
       overlay.paths = paths;
       clearTimeout(overlay.timer);
       overlay.timer = setTimeout(() => {
         if (current !== overlay) return;
-        if (overlay.ready) hide(overlay);
+        if (overlay.ready || !overlay.window) hide(overlay);
         else fail(sessionId, 'rendererTimeout');
       }, MAX_IDLE_MS);
+      if (window) void refreshWindow(overlay);
+      else overlay.placementValid = true;
       show(overlay);
-    } catch { fail(sessionId, 'windowUnavailable'); }
+    } catch (error) {
+      fail(sessionId, error.message === 'overlayBoundsMismatch' ? error.message : 'windowUnavailable');
+    }
   }
 
   function invalidateDisplay() {
     const capture = getVideo();
-    if (capture?.sourceKind !== 'monitor') return;
+    if (!capture) return;
     unavailableSessionId = capture.sessionId;
     stop(capture.sessionId);
   }
 
   function ready(event) {
-    if (!current || event.sender !== current.window.webContents || event.senderFrame !== current.window.webContents.mainFrame
+    if (!current?.window || event.sender !== current.window.webContents || event.senderFrame !== current.window.webContents.mainFrame
         || event.senderFrame.url !== ANNOTATION_URL) throw new Error('请求来源无效');
     current.ready = true;
     show(current);

@@ -144,6 +144,17 @@ impl CaptureTarget {
         Err(ErrorCode::InvalidRequest)
     }
 
+    pub(super) fn annotation_window(
+        &self,
+        _overlay: Option<usize>,
+    ) -> Result<Option<crate::protocol::AnnotationWindow>, ErrorCode> {
+        #[cfg(target_os = "windows")]
+        if let Self::Window(window, identity) = self {
+            return Ok(windows::annotation_window(*window, identity, _overlay));
+        }
+        Err(ErrorCode::InvalidRequest)
+    }
+
     #[cfg(target_os = "windows")]
     pub(super) fn monitor_handle(&self) -> Option<usize> {
         match self {

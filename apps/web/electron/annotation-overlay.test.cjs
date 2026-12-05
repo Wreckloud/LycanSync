@@ -7,7 +7,7 @@ const paths = [[[0, 1000], [500, 500]]];
 const bounds = { x: -1280, y: 0, width: 1280, height: 720 };
 const physical = { x: -1920, y: 0, width: 1920, height: 1080 };
 
-function fixture() {
+function fixture(readWindowPlacement) {
   const windows = [];
   const failures = [];
   const capture = { sessionId: 'share', sourceKind: 'monitor', monitorBounds: physical };
@@ -25,6 +25,7 @@ function fixture() {
     setIgnoreMouseEvents(value) { this.ignoresMouse = value; }
     setContentProtection(value) { this.protected = value; }
     setAlwaysOnTop(value) { this.topmost = value; }
+    getNativeWindowHandle() { return Buffer.from([42, 0, 0, 0, 0, 0, 0, 0]); }
     async loadURL(url) { this.webContents.mainFrame = { url }; }
     isDestroyed() { return this.destroyed === true; }
     isVisible() { return this.visible === true; }
@@ -36,9 +37,10 @@ function fixture() {
     destroy() { this.destroyed = true; this.visible = false; this.emit('closed'); }
   }
   const displays = [{ bounds }, { bounds: { x: 0, y: 0, width: 1920, height: 1080 } }];
-  const manager = createAnnotationOverlay({ BrowserWindow: Window, getVideo: () => capture,
+  const manager = createAnnotationOverlay({ BrowserWindow: Window, getVideo: () => capture, readWindowPlacement,
     session: { fromPartition: name => name }, screen: { getAllDisplays: () => displays,
-      dipToScreenRect: (_window, rect) => rect === bounds ? physical : rect },
+      dipToScreenRect: (_window, rect) => rect === bounds ? physical : rect,
+      screenToDipRect: (_window, rect) => rect },
     onFailure: reason => failures.push(reason) });
   function ready(window) {
     manager.ready({ sender: window.webContents, senderFrame: window.webContents.mainFrame });
@@ -75,6 +77,84 @@ test('绑定采集中的实际副屏边界，透明、穿透、置顶，收到�
   f.manager.update('share', paths);
   assert.equal(f.windows.length, 1);
   assert.equal(window.isDestroyed(), true);
+});
+
+test('WGC 仅在采集尺寸和窗口位置匹配时显示，移动时先撤下，变尺寸后丢弃旧笔迹', async context => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  let placement = { bounds: { x: 200, y: 100, width: 800, height: 450 }, dpi: 96 };
+  let overlayWindowId;
+  const f = fixture(async (_sessionId, id) => { overlayWindowId = id; return placement; });
+  context.after(() => f.manager.stop(f.capture.sessionId));
+  Object.assign(f.capture, { sourceKind: 'window', helperState: { captureMethod: 'wgc-window' },
+    annotationFrameSize: { width: 800, height: 450 } });
+  const settled = () => new Promise(resolve => setImmediate(resolve));
+  const next = async () => { context.mock.timers.tick(80); await settled(); };
+  f.manager.update('share', paths, ['old']);
+  await settled();
+  assert.equal(f.windows.length, 0);
+  await next();
+  const [window] = f.windows;
+  f.ready(window);
+  assert.equal(window.isVisible(), true);
+  assert.notEqual(window.topmost, true);
+
+  placement = { ...placement, bounds: { ...placement.bounds, x: 220 } };
+  await next();
+  assert.equal(overlayWindowId, '42');
+  assert.equal(window.isVisible(), false);
+  await next();
+  assert.equal(window.isVisible(), true);
+  assert.deepEqual(window.getContentBounds(), placement.bounds);
+
+  placement = { ...placement, bounds: { ...placement.bounds, width: 840 } };
+  await next();
+  assert.equal(window.isVisible(), false);
+  await next();
+  assert.equal(window.isVisible(), false);
+  f.capture.annotationFrameSize = { width: 840, height: 450 };
+  await next();
+  await next();
+  assert.equal(window.isVisible(), false);
+  f.manager.update('share', [...paths, [[200, 200]]], ['old', 'new']);
+  assert.equal(window.isVisible(), true);
+  assert.deepEqual(window.message.paths, [[[200, 200]]]);
+
+  placement = null;
+  await next();
+  assert.equal(window.isVisible(), false);
+  f.manager.update('share', []);
+  placement = { bounds: { x: 220, y: 100, width: 840, height: 450 }, dpi: 96 };
+  f.manager.update('share', paths, ['restored']);
+  await settled();
+  await next();
+  assert.equal(window.isVisible(), true);
+});
+
+test('窗口查询迟到时清除笔迹并等待同一个查询，撤销后不会迟到显示', async context => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const placement = { bounds: { x: 200, y: 100, width: 800, height: 450 }, dpi: 96 };
+  let pending;
+  let requests = 0;
+  const f = fixture(() => ++requests <= 2 ? Promise.resolve(placement) : new Promise(resolve => { pending = resolve; }));
+  Object.assign(f.capture, { sourceKind: 'window', helperState: { captureMethod: 'wgc-window' },
+    annotationFrameSize: { width: 800, height: 450 } });
+  const settled = () => new Promise(resolve => setImmediate(resolve));
+  f.manager.update('share', paths, ['stroke']);
+  await settled();
+  context.mock.timers.tick(80);
+  await settled();
+  const [window] = f.windows;
+  f.ready(window);
+  assert.equal(window.isVisible(), true);
+  context.mock.timers.tick(200);
+  await settled();
+  assert.equal(window.isVisible(), false);
+  assert.equal(requests, 3);
+  f.manager.update('share', []);
+  pending(placement);
+  await settled();
+  assert.equal(window.isVisible(), false);
+  f.manager.stop('share');
 });
 
 test('显示器失配或变更时隐藏旧会话，后续会话须重新确认屏幕', context => {

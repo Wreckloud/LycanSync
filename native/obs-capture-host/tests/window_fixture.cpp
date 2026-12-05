@@ -45,6 +45,20 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM word, LPARAM para
         UpdateWindow(g_target);
         event = "colorChanged";
         break;
+      case 11:
+        ShowWindow(g_target, SW_RESTORE);
+        event = SetForegroundWindow(g_target) && GetForegroundWindow() == g_target ? "activated" : "activationDenied";
+        break;
+      case 12: {
+        RECT current{};
+        event = GetWindowRect(g_target, &current) && SetWindowPos(g_target, nullptr, current.left + 40, current.top + 20,
+            0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) ? "moved" : "moveFailed";
+        break;
+      }
+      case 13:
+        ShowWindow(g_other, SW_HIDE);
+        event = "uncovered";
+        break;
       case 7: {
         RECT client{}; POINT center{};
         if (!GetClientRect(g_target, &client)) return 0;
@@ -140,7 +154,8 @@ int wmain(int argc, wchar_t **argv) {
         continue;
       }
       const WPARAM code = command == "rename" ? 1 : command == "minimize" ? 2 : command == "restore" ? 3
-          : command == "close" ? 4 : command == "quit" ? 5 : command == "toggle-color" ? 6 : 0;
+          : command == "close" ? 4 : command == "quit" ? 5 : command == "toggle-color" ? 6
+          : command == "activate" ? 11 : command == "move" ? 12 : command == "uncover" ? 13 : 0;
       if (code) PostMessageW(g_other, kCommand, code, 0);
       if (code == 5) return;
     }

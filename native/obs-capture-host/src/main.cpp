@@ -288,7 +288,8 @@ void write_diagnostics_event(std::string_view request_id, const ScreenAudioSnaps
   std::cout.flush();
 }
 
-void write_frame_event(size_t slot_index, const TextureSlot &slot, uint64_t timestamp_micros) {
+void write_frame_event(size_t slot_index, const TextureSlot &slot, uint64_t timestamp_micros,
+                       uint32_t source_width, uint32_t source_height) {
   const auto handle = reinterpret_cast<uintptr_t>(slot.shared_handle);
   const std::lock_guard<std::mutex> lock(g_output_mutex);
   std::cout << "{\"event\":\"sharedTextureFrame\",\"sessionId\":\"" << g_host.session_id
@@ -299,7 +300,11 @@ void write_frame_event(size_t slot_index, const TextureSlot &slot, uint64_t time
             << g_host.content_height << "},\"timestampMicros\":" << timestamp_micros
             << ",\"renderedFrames\":" << g_host.rendered_frames
             << ",\"bridgeFrames\":" << g_host.frame_count << ",\"bridgeDroppedFrames\":"
-            << g_host.dropped_frames << "}\n";
+            << g_host.dropped_frames;
+  if (std::string_view(g_host.capture_method) == "wgc-window") {
+    std::cout << ",\"sourceSize\":{\"width\":" << source_width << ",\"height\":" << source_height << "}";
+  }
+  std::cout << "}\n";
   std::cout.flush();
 }
 
@@ -543,7 +548,7 @@ void render_shared_frame(void *parameter) {
   const auto elapsed = std::chrono::steady_clock::now() - g_host.started_at;
   const auto timestamp_micros = std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
   ++g_host.frame_count;
-  write_frame_event(slot_index, slot, static_cast<uint64_t>(timestamp_micros));
+  write_frame_event(slot_index, slot, static_cast<uint64_t>(timestamp_micros), source_width, source_height);
 }
 
 struct MonitorLookup {

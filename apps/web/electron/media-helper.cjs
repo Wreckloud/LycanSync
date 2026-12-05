@@ -177,6 +177,24 @@ class MediaHelperManager {
   }
 
 
+  readAnnotationWindow(sessionId, overlayWindowId) {
+    const active = this.videoCapture;
+    if (!active || active.sessionId !== sessionId || active.starting || active.stopping
+        || !active.sourceId.startsWith('window:')) return Promise.resolve(null);
+    // 绘图窗有独立的显示时限；可选的几何查询超时不能结束采集或反复排队。
+    active.annotationWindowRequest ??= this.sendRequest(active.state, 'readAnnotationWindow', 'annotationWindowRead',
+      null, { sessionId, overlayWindowId }).then(response => {
+      if (this.videoCapture !== active || active.stopping) return null;
+      const placement = response.placement;
+      if (response.sessionId !== sessionId || (placement !== null && (!readPhysicalBounds(placement?.bounds)
+          || !Number.isInteger(placement.dpi) || placement.dpi < 1 || placement.dpi > 960))) {
+        throw new Error('mediaHelperInvalidAnnotationWindow');
+      }
+      return placement;
+    }).finally(() => { active.annotationWindowRequest = undefined; });
+    return active.annotationWindowRequest;
+  }
+
   async setRemoteControl(sessionId, controlSessionId, controllerIdentity) {
     const active = this.videoCapture;
     if (!active || active.sessionId !== sessionId || active.starting || active.stopping || !active.sourceId.startsWith('monitor:')) {
@@ -412,7 +430,7 @@ class MediaHelperManager {
     if (!state.alive) return Promise.reject(new Error('mediaHelperUnavailable'));
     const requestId = this.createRequestId();
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const timer = timeoutMs === null ? undefined : setTimeout(() => {
         this.failState(state, new Error(`mediaHelperTimeout:${command}`));
       }, timeoutMs);
       state.pending.set(requestId, { expectedEvent, command, resolve, reject, timer });
@@ -737,14 +755,17 @@ function normalizeRemoteInput(input) {
   return null;
 }
 
+function readPhysicalBounds(bounds) {
+  return bounds && [bounds.x, bounds.y].every(value => Number.isInteger(value) && Math.abs(value) <= 2147483647)
+    && [bounds.width, bounds.height].every(value => Number.isInteger(value) && value > 0 && value <= 32768)
+    ? { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height } : undefined;
+}
+
 function readVideoTarget(target, sourceId) {
   if (target?.kind === 'monitor' && sourceId.startsWith('monitor:')
       && typeof target.monitorName === 'string' && /^\\\\\.\\DISPLAY[1-9]\d*$/i.test(target.monitorName)) {
-    const bounds = target.monitorBounds;
     // 老的采集宿主仍可共享；没有可信边界时不启动桌面画笔。
-    const monitorBounds = bounds && [bounds.x, bounds.y].every(value => Number.isInteger(value) && Math.abs(value) <= 2147483647)
-      && [bounds.width, bounds.height].every(value => Number.isInteger(value) && value > 0 && value <= 32768)
-      ? { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height } : undefined;
+    const monitorBounds = readPhysicalBounds(target.monitorBounds);
     return { kind: 'monitor', monitorName: target.monitorName, ...(monitorBounds && { monitorBounds }) };
   }
   if (target?.kind !== 'window' || !sourceId.startsWith('window:')

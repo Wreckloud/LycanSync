@@ -189,7 +189,7 @@ interface Window {
     onPaths(callback: (paths: import('./rtc/screenAnnotations').AnnotationPoint[][]) => void): void;
   };
   lycanDesktop?: {
-    updateScreenAnnotationOverlay(sessionId: string, paths: import('./rtc/screenAnnotations').AnnotationPoint[][]): void;
+    updateScreenAnnotationOverlay(sessionId: string, paths: import('./rtc/screenAnnotations').AnnotationPoint[][], strokeIds?: string[]): void;
     copyText(text: string): Promise<void>;
     runStartupUpdate(): Promise<StartupUpdateState>;
     getUpdateState(): Promise<StartupUpdateState>;

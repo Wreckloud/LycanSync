@@ -250,16 +250,22 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     const desktop = window.lycanDesktop;
     if (!desktop?.updateScreenAnnotationOverlay) return;
     const capture = screenShareResource;
-    const share = capture?.kind === 'monitor' && annotationShare();
+    const share = capture?.captureSessionId && annotationShare();
     const localIdentity = activeRoom.value?.localParticipant.identity;
-    const paths = share ? strokes.filter(stroke => stroke.owner === localIdentity && stroke.sid === share.sid)
-      .map(stroke => stroke.points) : [];
+    const localStrokes = share ? strokes.filter(stroke => stroke.owner === localIdentity && stroke.sid === share.sid) : [];
+    const paths = localStrokes.map(stroke => stroke.points);
     const sessionId = paths.length ? capture?.captureSessionId ?? undefined : undefined;
     if (annotatedCaptureSession && annotatedCaptureSession !== sessionId) {
       desktop.updateScreenAnnotationOverlay(annotatedCaptureSession, []);
     }
     annotatedCaptureSession = sessionId;
-    if (sessionId) desktop.updateScreenAnnotationOverlay(sessionId, paths);
+    if (sessionId) {
+      if (capture?.kind === 'window') {
+        desktop.updateScreenAnnotationOverlay(sessionId, paths, localStrokes.map(stroke => `${stroke.author}:${stroke.id}`));
+      } else {
+        desktop.updateScreenAnnotationOverlay(sessionId, paths);
+      }
+    }
   }, { flush: 'sync' });
 
   function updateTrackSubscriptionPermissions(currentRoom: Room) {

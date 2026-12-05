@@ -14,12 +14,15 @@ const { createMediaBackgroundPolicy } = require('../media-background.cjs');
 if (process.env.LYCANSYNC_RUN_OBS_CAPTURE_TEST !== '1') throw new Error('captureDeviceTestNotEnabled');
 
 const projectRoot = resolve(__dirname, '../../../..');
-const prepared = resolve(projectRoot, 'release/build-cache/obs-32.2.2/prepared');
+const isolatedBuild = process.env.LYCANSYNC_CAPTURE_TEST_NATIVE_BUILD;
+const prepared = isolatedBuild ? resolve(isolatedBuild, 'runtime') : resolve(projectRoot, 'release/build-cache/obs-32.2.2/prepared');
 const helperPath = resolve(prepared, 'bin/64bit/lycansync-obs-capture-host.exe');
 const monitorName = process.argv.at(-1);
 const resourceCheck = process.env.LYCANSYNC_CAPTURE_RESOURCE_CHECK === '1';
 const qualityCheck = process.env.LYCANSYNC_CAPTURE_QUALITY_CHECK === '1';
 const windowCheck = process.env.LYCANSYNC_CAPTURE_WINDOW_CHECK === '1';
+const windowAnnotationCheck = process.env.LYCANSYNC_CAPTURE_WINDOW_ANNOTATION_CHECK === '1';
+if (windowAnnotationCheck && !windowCheck) throw new Error('windowAnnotationCheckRequiresTestWindow');
 const gameCheck = process.env.LYCANSYNC_CAPTURE_GAME_CHECK === '1';
 const repeatCheck = process.env.LYCANSYNC_CAPTURE_REPEAT_CHECK === '1';
 if (repeatCheck && !windowCheck && !gameCheck) throw new Error('repeatCheckRequiresTestWindow');
@@ -29,7 +32,7 @@ if (![1, 2, 3].includes(applicationRepeats)) throw new Error('invalidApplication
 const startupCheck = process.env.LYCANSYNC_CAPTURE_STARTUP_CHECK === '1';
 const annotationCheck = process.env.LYCANSYNC_CAPTURE_ANNOTATION_CHECK === '1';
 if ([resourceCheck, qualityCheck, windowCheck, applicationCheck, gameCheck, startupCheck, annotationCheck].filter(Boolean).length > 1) throw new Error('captureTestModesConflict');
-if (annotationCheck) protocol.registerSchemesAsPrivileged([{ scheme: 'lycan', privileges: { standard: true, secure: true } }]);
+if (annotationCheck || windowAnnotationCheck) protocol.registerSchemesAsPrivileged([{ scheme: 'lycan', privileges: { standard: true, secure: true } }]);
 const rustPath = resolve(projectRoot, 'native/media-helper/target/release/lycansync-media.exe');
 const cases = [];
 const failures = [];
@@ -238,7 +241,8 @@ app.whenReady().then(async () => {
   production.activityMonitor = { isCaptureGame: async () => gameCheck };
   await window.loadFile(resolve(projectRoot, 'release/build-cache/obs-32.2.2/smoke-page/renderer.html'));
   process.stdout.write('{"phase":"pageLoaded"}\n');
-  window.showInactive();
+  if (windowAnnotationCheck) window.show();
+  else window.showInactive();
   const gpuInfo = await app.getGPUInfo('complete');
   gpuDiagnostics = { devices: gpuInfo.gpuDevice?.map(device => ({ vendorId: device.vendorId, deviceId: device.deviceId, active: device.active })),
     renderer: gpuInfo.auxAttributes?.glRenderer, features: app.getGPUFeatureStatus() };
@@ -516,6 +520,7 @@ $coverWindow = [ApplicationCaptureCenter]::GetAncestor([ApplicationCaptureCenter
         let coveredPresented;
         try {
           window.setContentBounds({ ...previousBounds, x: point.x - 48, y: point.y - 48 });
+          await until(async () => (await readCenter()).Covered, 1500);
           assert((await readCenter()).Covered, 'applicationMarkerDidNotCoverTarget');
           for (const color of ['Magenta', 'Cyan']) {
             testPhase = `application-occlusion-${color.toLowerCase()}`;
@@ -599,7 +604,9 @@ $coverWindow = [ApplicationCaptureCenter]::GetAncestor([ApplicationCaptureCenter
       await manager.prepare(true);
     }
     testPhase = 'fixture-start';
-    const fixturePath = resolve(projectRoot, 'release/build-cache/obs-32.2.2/cmake-build/test-tools',
+    const fixtureDirectory = isolatedBuild ? resolve(isolatedBuild, 'build/test-tools')
+      : resolve(projectRoot, 'release/build-cache/obs-32.2.2/cmake-build/test-tools');
+    const fixturePath = resolve(fixtureDirectory,
       gameCheck ? 'lycansync-obs-test-d3d.exe' : 'lycansync-obs-test-windows.exe');
     assert(existsSync(fixturePath), 'buildWithBuildTestWindowsFirst');
     const events = [];
@@ -698,6 +705,61 @@ $coverWindow = [ApplicationCaptureCenter]::GetAncestor([ApplicationCaptureCenter
       targetFixture.stdin.write(`${text}\n`);
       return until(() => events.slice(before).find((entry) => entry.event === event));
     };
+    if (windowAnnotationCheck) {
+      const { createAnnotationOverlay } = require('../annotation-overlay.cjs');
+      const { createOverlayPage } = require('../voice-overlay.cjs');
+      const overlaySession = session.fromPartition('voice-overlay');
+      overlaySession.protocol.handle('lycan', createOverlayPage({ rendererRoot: resolve(__dirname, '../../dist'), fetch: url => net.fetch(url) }));
+      let overlayError;
+      const overlay = createAnnotationOverlay({ BrowserWindow, screen, session, getVideo: () => production.nativeVideo.current,
+        readWindowPlacement: (sessionId, overlayWindowId) => targetHelper.readAnnotationWindow(sessionId, overlayWindowId),
+        onFailure: reason => { overlayError = reason; } });
+      ipcMain.handle('annotation-overlay:ready', event => overlay.ready(event));
+      const capture = production.nativeVideo.current;
+      const paths = [[[250, 500], [750, 500]]];
+      try {
+        testPhase = 'window-annotation-activate';
+        let activated = false;
+        for (let attempt = 0; attempt < 3 && !activated; attempt += 1) {
+          const before = events.length;
+          targetFixture.stdin.write('activate\n');
+          const activation = await until(() => events.slice(before).find(event => ['activated', 'activationDenied'].includes(event.event)));
+          activated = activation.event === 'activated';
+          if (!activated) await sleep(150);
+        }
+        assert(activated, 'windowAnnotationForegroundDenied');
+        const placement = await until(async () => {
+          const measured = await targetHelper.readAnnotationWindow(capture.sessionId);
+          return measured && capture.annotationFrameSize?.width === measured.bounds.width
+            && capture.annotationFrameSize.height === measured.bounds.height && measured;
+        });
+        const getBounds = () => screen.screenToDipRect(null, placement.bounds);
+        testPhase = 'window-annotation-show';
+        overlay.update(capture.sessionId, paths, ['first']);
+        const layer = await until(() => BrowserWindow.getAllWindows().find(candidate => candidate !== window && candidate.isVisible()));
+        const overlayBounds = layer.getContentBounds();
+        const expectedBounds = getBounds();
+        assert(['x', 'y', 'width', 'height'].every(key => overlayBounds[key] === expectedBounds[key]), 'windowAnnotationBoundsMismatch');
+        await until(() => layer.webContents.executeJavaScript('document.querySelectorAll("polyline").length === 1'));
+        await until(selectedColorMatches);
+        testPhase = 'window-annotation-move';
+        await command('move', 'moved');
+        await until(() => layer.isVisible() && layer.getContentBounds().x !== getBounds().x);
+        testPhase = 'window-annotation-cover';
+        assert((await command(`place-cover:${ready.windowId}`, 'fullCoverChecked')).covered, 'testTargetNotCovered');
+        await until(() => !layer.isVisible());
+        await command('uncover', 'uncovered');
+        overlay.update(capture.sessionId, paths, ['after-cover']);
+        await until(() => layer.isVisible());
+        testPhase = 'window-annotation-minimize';
+        await command('minimize', 'minimized');
+        await until(() => !layer.isVisible());
+        assert(!overlayError, overlayError);
+        cases.push({ mode: 'window-annotation', exactCaptureSize: true, moved: true, covered: true, minimized: true });
+      } finally { overlay.stop(capture.sessionId); }
+      await finish({ ok: true });
+      return;
+    }
     const frameRateChanges = [];
     const identityState = targetHelper.videoCapture;
     // 检查四档对应的原生节奏及回到标准；每次切换后变色，不能用旧纹理冒充恢复。

@@ -36,6 +36,7 @@ function createNativeVideoTextures({ getVideo, getBridge, getWindow, sharedTextu
     }
     video.frameWidth = frame.contentSize.width;
     video.frameHeight = frame.contentSize.height;
+    video.annotationFrameSize = state.captureMethod === 'wgc-window' ? frame.sourceSize : undefined;
     let helperBridge = helperProcessBridges.get(state);
     let owned;
     let imported;

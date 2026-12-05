@@ -50,6 +50,12 @@ pub enum CommandEnvelope {
         request_id: String,
         source_id: String,
     },
+    ReadAnnotationWindow {
+        protocol_version: u16,
+        request_id: String,
+        session_id: String,
+        overlay_window_id: Option<String>,
+    },
     SetRemoteControl {
         protocol_version: u16,
         request_id: String,
@@ -99,6 +105,9 @@ impl CommandEnvelope {
             | Self::InspectVideoSource {
                 protocol_version, ..
             }
+            | Self::ReadAnnotationWindow {
+                protocol_version, ..
+            }
             | Self::SetRemoteControl {
                 protocol_version, ..
             }
@@ -123,6 +132,7 @@ impl CommandEnvelope {
             | Self::ListVideoSources { request_id, .. }
             | Self::ReserveVideo { request_id, .. }
             | Self::InspectVideoSource { request_id, .. }
+            | Self::ReadAnnotationWindow { request_id, .. }
             | Self::SetRemoteControl { request_id, .. }
             | Self::RemoteInput { request_id, .. }
             | Self::ClearRemoteControl { request_id, .. }
@@ -253,6 +263,13 @@ pub struct MonitorBounds {
     pub height: i32,
 }
 
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct AnnotationWindow {
+    pub bounds: MonitorBounds,
+    pub dpi: u32,
+}
+
 #[derive(Clone, Serialize, Debug, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct VideoSource {
@@ -371,6 +388,12 @@ pub enum OutboundEvent {
         session_id: String,
         source_id: String,
         target: ReservedVideoTarget,
+    },
+    AnnotationWindowRead {
+        protocol_version: u16,
+        request_id: String,
+        session_id: String,
+        placement: Option<AnnotationWindow>,
     },
     Acknowledged {
         protocol_version: u16,

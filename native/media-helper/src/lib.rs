@@ -141,6 +141,25 @@ fn handle_command(runtime: &mut Runtime, envelope: &CommandEnvelope) -> Outbound
                 code.public_message(),
             ),
         },
+        CommandEnvelope::ReadAnnotationWindow {
+            request_id,
+            session_id,
+            overlay_window_id,
+            ..
+        } => match runtime.read_annotation_window(session_id, overlay_window_id.as_deref()) {
+            Ok(placement) => OutboundEvent::AnnotationWindowRead {
+                protocol_version: PROTOCOL_VERSION,
+                request_id: request_id.clone(),
+                session_id: session_id.clone(),
+                placement,
+            },
+            Err(code) => error(
+                runtime,
+                Some(request_id.clone()),
+                code,
+                code.public_message(),
+            ),
+        },
         CommandEnvelope::ListVideoSources { request_id, .. } => match runtime.refresh_sources() {
             Ok((revision, sources)) => OutboundEvent::VideoSources {
                 protocol_version: PROTOCOL_VERSION,
@@ -349,6 +368,23 @@ impl Runtime {
 
     fn state(&self) -> SessionState {
         self.session.state()
+    }
+
+    fn read_annotation_window(
+        &self,
+        session_id: &str,
+        overlay_window_id: Option<&str>,
+    ) -> Result<Option<protocol::AnnotationWindow>, ErrorCode> {
+        if self.session_id() != Some(session_id) || self.state() != SessionState::Running {
+            return Err(ErrorCode::CaptureSessionMismatch);
+        }
+        let overlay = overlay_window_id
+            .map(|id| id.parse::<usize>().map_err(|_| ErrorCode::InvalidRequest))
+            .transpose()?;
+        self.video_target
+            .as_ref()
+            .ok_or(ErrorCode::InvalidRequest)?
+            .annotation_window(overlay)
     }
 
     fn session_id(&self) -> Option<&str> {

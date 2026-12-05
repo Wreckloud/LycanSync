@@ -396,6 +396,7 @@ const nativeScreenAudio = createNativeScreenAudio({ host: obsCaptureHost, getVid
   capability: screenShareAudioCapability, writeDiagnostic: writeMediaDiagnostic });
 
 const annotationOverlay = createAnnotationOverlay({ BrowserWindow, screen, session, getVideo: () => nativeVideo.current,
+  readWindowPlacement: (sessionId, overlayWindowId) => mediaHelper.readAnnotationWindow(sessionId, overlayWindowId),
   onFailure: reason => { void writeMediaDiagnostic({ stage: 'annotationOverlayUnavailable', reason }); } });
 const nativeVideo = createNativeVideoSession({ host: obsCaptureHost, mediaHelper,
   getSources: () => nativeVideoSourcesById, isCaptureGame: executable => activityMonitor.isCaptureGame(executable),
@@ -1741,8 +1742,8 @@ ipcMain.handle('audio-shortcuts:hold', (event, owner, roomId, sequence) => { req
 ipcMain.handle('audio-shortcuts:activate', (event, owner, roomId) => { requireShortcutSender(event); audioShortcuts.activate(owner, roomId); });
 ipcMain.handle('audio-shortcuts:capture', (event, owner, enabled) => { requireShortcutSender(event); audioShortcuts.capture(owner, enabled); });
 ipcMain.handle('audio-shortcuts:end', (event, owner) => { if (!trustedSender(event)) throw new Error('请求来源无效'); audioShortcuts.end(owner); });
-ipcMain.on('annotation-overlay:update', (event, sessionId, paths) => {
-  if (trustedSender(event) && !closing) annotationOverlay.update(sessionId, paths);
+ipcMain.on('annotation-overlay:update', (event, sessionId, paths, strokeIds) => {
+  if (trustedSender(event) && !closing) annotationOverlay.update(sessionId, paths, strokeIds);
 });
 ipcMain.handle('annotation-overlay:ready', event => annotationOverlay.ready(event));
 ipcMain.handle('voice-overlay:begin', (event) => {
