@@ -194,7 +194,7 @@ onScopeDispose(() => window.removeEventListener('focus', refreshOnReturn));
           aria-describedby="recording-delete-description" tabindex="-1" @keydown="keepDialogFocus">
           <header><h2 id="recording-delete-title">{{ deletion.action === 'delete' ? '删除这段录像？' : '移除这条记录？' }}</h2><p>{{ title(deletion.entry) }}</p></header>
           <p id="recording-delete-description" class="delete-description">{{ deletion.action === 'delete'
-            ? '本机这份会永久删除。发到群里的还能看。' : '只移除列表记录，保留本机文件。' }}</p>
+            ? '这段录像将从本机永久删除。群聊中已发送的录像仍可查看。' : '这条记录将从录像列表移除，电脑上现有的文件会保留。' }}</p>
           <footer class="card-actions">
             <button ref="cancelDelete" type="button" @click="dismissDeletion">取消</button>
             <button type="button" class="confirm-button is-danger card-actions-end" :disabled="!!pendingId || exporting?.sourceId === deletion.entry.id" @click="confirmDeletion">{{ deletion.action === 'delete' ? '删除录像' : '移除记录' }}</button>
