@@ -8,7 +8,7 @@ import { AUDIO_VOLUME_MAX, AUDIO_VOLUME_STEP, SHARE_VOLUME_MAX, normalizeAudioVo
 
 type Channel = 'voice' | 'share';
 const modes = [
-  { id: 'vertical', label: '下拉竖条' }, { id: 'horizontal', label: '现有横条' },
+  { id: 'vertical', label: '上拉竖条' }, { id: 'horizontal', label: '现有横条' },
   { id: 'ticks', label: '两侧刻度' }, { id: 'ring', label: '图标环' }, { id: 'line', label: '底部细线' },
 ] as const;
 const mode = ref<typeof modes[number]['id']>('vertical');
@@ -265,14 +265,14 @@ onScopeDispose(close);
 .volume-icon-off, .volume-icon.is-muted .volume-icon-on { opacity: 0; }
 .volume-icon.is-muted .volume-icon-off { opacity: 1; }
 .volume-rail {
-  position: absolute; z-index: 1; top: calc(50% - 12px); left: 50%; translate: -50% 0;
+  position: absolute; z-index: 1; bottom: calc(50% - 12px); left: 50%; translate: -50% 0;
   width: 24px; height: 78px;
 }
 .volume-rail-surface {
   position: relative; display: block; width: 100%; height: 100%; overflow: hidden;
   border: 1px solid var(--border); border-radius: 5px; background: var(--panel-raised);
 }
-.volume-rail-slider { position: absolute; inset: 28px 0 4px; }
+.volume-rail-slider { position: absolute; inset: 4px 0 28px; }
 .volume-rail-slider:has(:focus-visible) { outline: 1px solid var(--accent); outline-offset: -1px; border-radius: 4px; }
 .volume-rail-track {
   position: absolute; inset-block: 0; left: 50%; translate: -50% 0;
@@ -313,7 +313,7 @@ onScopeDispose(close);
     transition: clip-path var(--motion-expand-duration) var(--motion-ease);
   }
   .volume-rail-enter-from .volume-rail-surface, .volume-rail-leave-to .volume-rail-surface {
-    clip-path: inset(0 0 calc(100% - 24px));
+    clip-path: inset(calc(100% - 24px) 0 0);
   }
   .volume-rail-enter-to .volume-rail-surface, .volume-rail-leave-from .volume-rail-surface { clip-path: inset(0); }
 }
