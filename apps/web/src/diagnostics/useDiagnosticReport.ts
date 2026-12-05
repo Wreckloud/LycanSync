@@ -738,7 +738,7 @@ export function useDiagnosticReport(options: {
           iceProtocol: 'selected-ice-pair-remote-candidate-protocol',
           receiverReportedLossPercent: 'new-rtcp-report-fractionLost-not-local-sample-interval',
           receiverReportedLostPackets: 'signed-cumulative-lost-packets-from-new-sfu-rtcp-receiver-report',
-          discardedPackets: 'interval-rtp-packets-discarded-by-audio-jitter-buffer-due-to-early-or-late-arrival',
+          discardedPackets: 'browser audio jitter-buffer counter delta; can rise with RED during clean playback',
           receiveLossPercent: 'interval-lost-divided-by-received-plus-lost; reset-or-late-recovery-is-null',
           jitterBufferMs: 'interval-buffer-delay-divided-by-emitted-frames-not-end-to-end',
           feedbackAgeMs: 'local-stats-timestamp-minus-last-receiver-report-timestamp' },
