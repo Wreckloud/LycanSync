@@ -17,6 +17,39 @@ it('未入房的自动诊断只读取进程统计，不访问旧成员轨道或�
   expect(track.getRTCStatsReport).not.toHaveBeenCalled();
 });
 
+it('收发两端共享诊断编号相同，重新发布后更换编号', async () => {
+  const { room, local, track } = setup();
+  const publishing = { track, trackSid: 'TR_VSabcdefgh1234' };
+  const receiving = { trackSid: publishing.trackSid, isEnabled: false, isSubscribed: false };
+  local.getTrackPublication = source => source === Track.Source.ScreenShare ? publishing : undefined;
+  const remote = { identity: 'remote', getTrackPublication: (source: Track.Source) =>
+    source === Track.Source.ScreenShare ? receiving : undefined };
+  const participants = [local, remote] as unknown as Participant[];
+  const senderSampler = createMediaDiagnosticsSampler();
+  const receiverSampler = createMediaDiagnosticsSampler();
+  const sample = async () => {
+    const [sent, received] = await Promise.all([
+      senderSampler.collect(room, [participants[0]]), receiverSampler.collect(room, [participants[1]]),
+    ]);
+    return {
+      sent: sent.streams.find(stream => stream.direction === '发送'),
+      received: received.streams.find(stream => stream.direction === '接收'),
+    };
+  };
+  const first = await sample();
+  const reference = first.sent?.shareReference;
+  expect(reference).toMatch(/^[0-9a-f]{24}$/);
+  expect(first.received?.shareReference).toBe(reference);
+  expect(first.received?.subscription.subscribed).toBe(false);
+
+  publishing.trackSid = 'TR_VSabcdefgh5678';
+  receiving.trackSid = publishing.trackSid;
+  const next = await sample();
+  expect(next.sent?.shareReference).toMatch(/^[0-9a-f]{24}$/);
+  expect(next.sent?.shareReference).not.toBe(reference);
+  expect(next.received?.shareReference).toBe(next.sent?.shareReference);
+});
+
 it('播放统计读取独立窗口的视频，不误用后台主窗口的大画面', async () => {
   const { room, local, track } = setup();
   let now = 1000, frames = 20;

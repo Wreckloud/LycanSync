@@ -1,4 +1,4 @@
-import { Track, type LocalVideoTrack, type Participant, type Room } from 'livekit-client';
+import { Track, type LocalVideoTrack, type Participant, type Room, type TrackPublication } from 'livekit-client';
 import { readTrackTarget, readVideoLayers, readVideoSourceSample, type TrackTarget, type VideoLayerStats } from '../rtc/mediaStats';
 import { readNativeVideoInput } from '../rtc/nativeScreenVideo';
 import { audioCounters, readAudioQuality, readMicrophoneUplink } from './audioQuality';
@@ -22,6 +22,8 @@ export interface StreamStats {
     receivedFps: number; submittedFps: number; backpressureDropRate: number | null } | null;
   /** 仅供本次报告识别轨道重建；不得导出。 */
   sessionKey: string | null;
+  /** 同次发布在收发两端相同，不使用成员账号或设备标识。 */
+  shareReference?: string;
   subscription: { subscribed: boolean | null; enabled: boolean | null; muted: boolean | null };
   viewing: ReturnType<typeof readScreenShareViewing>;
 }
@@ -55,8 +57,23 @@ export function createMediaDiagnosticsSampler() {
   const previousPlayback = new WeakMap<HTMLVideoElement, { trackId: string; viewingRevision: number | null; frames: number; timestamp: number }>();
   const previousNativeInput = new Map<string, { receivedFrames: number; submittedFrames: number;
     backpressureDroppedFrames: number; timestamp: number }>();
+  const shareReferences = new WeakMap<TrackPublication, { sid: string; value: Promise<string | undefined> }>();
   let previousNative: { signature: string; framesReceived: number; framesProcessed: number; timestamp: number } | null = null;
   let previousObsRender: { signature: string; counters: ObsRenderDiagnostics } | null = null;
+
+  function shareReferenceFor(publication?: TrackPublication) {
+    const sid = publication?.trackSid;
+    const subtle = globalThis.crypto?.subtle;
+    if (!publication || !sid || !/^TR_VS[a-zA-Z0-9]{12}$/.test(sid) || !subtle) return undefined;
+    const cached = shareReferences.get(publication);
+    if (cached?.sid === sid) return cached.value;
+    const input = new TextEncoder().encode('lycansync-diagnostic-share-v1:' + sid);
+    // 摘要不可用时仍记录帧与网络统计。
+    const value = subtle.digest('SHA-256', input).then(hash =>
+      Array.from(new Uint8Array(hash, 0, 12), byte => byte.toString(16).padStart(2, '0')).join(''), () => undefined);
+    shareReferences.set(publication, { sid, value });
+    return value;
+  }
 
   function readObsRenderInterval(native: NativeCaptureDiagnostics | null): MediaDiagnosticsSnapshot['obsRenderInterval'] {
     const current = native?.obsRender;
@@ -139,6 +156,7 @@ export function createMediaDiagnosticsSampler() {
         const subscription = { subscribed: local ? null : publication?.isSubscribed ?? null,
           enabled: remote ? remote.isEnabled : null, muted: publication?.isMuted ?? null };
         const viewing = source === Track.Source.ScreenShare && remote ? readScreenShareViewing(remote) : null;
+        const shareReference = source === Track.Source.ScreenShare ? shareReferenceFor(publication) : undefined;
         if (!track) {
           // 未订阅的共享也保留状态，避免把“尚未接收”误看成房间里没有共享。
           if (source === Track.Source.ScreenShare && publication) {
@@ -146,7 +164,7 @@ export function createMediaDiagnosticsSampler() {
               direction, target: null, sourceFrames: null, sourceFps: null, playbackFrames: null, playbackFps: null,
               playbackDrops: null,
               sourceIntervalMs: null, playbackIntervalMs: null, nativeInput: null, nativeInputInterval: null,
-              sessionKey: null, subscription, viewing, layers: [] });
+              sessionKey: null, shareReference: await shareReference, subscription, viewing, layers: [] });
           }
           return;
         }
@@ -191,6 +209,7 @@ export function createMediaDiagnosticsSampler() {
               playbackDrops: playback.dropped,
               nativeInput, nativeInputInterval,
               sessionKey: local ? `${trackId}:${nativeInput?.sessionId ?? ''}` : trackId,
+              shareReference: await shareReference,
               subscription, viewing,
               layers: report ? readVideoLayers(report, local ? 'outbound-rtp' : 'inbound-rtp', previous, trackId, encodings) : [] });
           } else {

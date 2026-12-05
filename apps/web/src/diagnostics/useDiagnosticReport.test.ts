@@ -45,6 +45,19 @@ function setup(automaticDefault = false) {
     automaticDefault, settings: () => ({ ...settings }) }))!;
   return { scope, room, settings, report, exportDiagnosticReport };
 }
+
+it('导出仅包含校验后的共享诊断编号，保留旧报告的可选字段格式', () => {
+  const sample = snapshot();
+  const share = sample.streams[0];
+  share.shareReference = '0123456789abcdef01234567';
+  share.sessionKey = 'private-capture-session';
+  const exported = diagnosticReportSample(sample, new Map()).streams[0];
+  expect(exported.shareReference).toBe(share.shareReference);
+  expect(exported).not.toHaveProperty('sessionKey');
+  share.shareReference = 'private-track-sid';
+  expect(diagnosticReportSample(sample, new Map()).streams[0]).not.toHaveProperty('shareReference');
+});
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal('document', { hidden: false });
