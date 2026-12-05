@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import type { AccessLinkRevocationReason } from '../src/auth/accountAccess';
 
 test.beforeEach(async ({ page }) => {
   // 未提供模拟的业务请求明确失败，不能落到 Vite 的真实服务器代理。
@@ -502,6 +503,7 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
   const records: { id: string; kind: string; targetId: string | null; note: string; createdAt: string; expiresAt: string; consumedAt: string | null; revokedAt: string | null; resultUserId: string | null; lastFailure: string | null }[] = [];
   const memberQueries: string[] = [];
   const detailRequests: string[] = [];
+  const revocations = new Map<string, AccessLinkRevocationReason>();
   let failGeneration = true;
   let failList = false;
   let generationCount = 0;
@@ -543,7 +545,9 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
       if (url.pathname.endsWith('/details')) {
         detailRequests.push(current!.id);
         const avatar = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"%3E%3Crect width="24" height="24" fill="%23436579"/%3E%3Ccircle cx="12" cy="12" r="6" fill="%23cddde8"/%3E%3C/svg%3E';
+        const revocationReason = revocations.get(current!.id);
         return route.fulfill({ json: { creatorNickname: user.nickname, creatorAvatar: avatar.replace('436579', '775b85'),
+          revocationReason, revokedBy: revocationReason === 'MANUAL' ? { nickname: '新服主', avatar } : null,
           usedBy: current!.consumedAt ? { nickname: '实际使用人', avatar } : null } });
       }
       if (failList) return route.fulfill({ status: 503, json: { detail: '暂时无法读取链接' } });
@@ -558,14 +562,19 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
       current!.note = request.postDataJSON().note.trim(); return route.fulfill({ status: 204 });
     }
     if (request.method() === 'DELETE') {
-      current!.revokedAt = new Date().toISOString(); return route.fulfill({ status: 204 });
+      current!.revokedAt = new Date().toISOString();
+      revocations.set(current!.id, 'MANUAL');
+      return route.fulfill({ status: 204 });
     }
     if (failGeneration) return route.fulfill({ status: 503, json: { detail: '暂时无法生成链接' } });
     const ensure = url.pathname.endsWith('/invite');
     const pending = records.find(record => record.kind === 'INVITE' && !record.consumedAt && !record.revokedAt);
     if (ensure && pending) return route.fulfill({ json: result(pending) });
     generationCount++;
-    if (current) current.revokedAt = new Date().toISOString();
+    if (current) {
+      current.revokedAt = new Date().toISOString();
+      revocations.set(current.id, 'REPLACED');
+    }
     const payload = current ?? (ensure ? { kind: 'INVITE', targetId: null, note: '' } : request.postDataJSON());
     if (payload.kind === 'RECOVERY') records.filter(record => record.targetId === payload.targetId && !record.consumedAt && !record.revokedAt).forEach(record => { record.revokedAt = new Date().toISOString(); });
     const record = { ...payload, id: `link-${generationCount}`, createdAt: new Date().toISOString(),
@@ -746,7 +755,12 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
   delayList = false;
   await management.getByRole('tab', { name: '已撤销', exact: true }).click();
   await management.locator('[data-link-id="link-4"]').getByRole('button', { name: /展开详情/ }).click();
-  await expect(management.locator('#access-details-link-4 p')).toHaveText(/创建了恢复链接，无人使用，于 .* 被撤销。/);
+  const revokedDetails = management.locator('#access-details-link-4');
+  await expect(revokedDetails.locator('p')).toHaveText(/创建了恢复链接，无人使用，由\s*新服主在 .* 撤销。/);
+  await expect(revokedDetails.locator('.access-account')).toHaveText(['服主', '新服主']);
+  await page.setViewportSize({ width: 390, height: 740 });
+  await management.screenshot({ path: testInfo.outputPath('link-management-manual-revocation-narrow.png'), animations: 'disabled' });
+  await page.setViewportSize({ width: 1440, height: 1000 });
   await management.getByRole('tab', { name: '全部', exact: true }).click();
   await expect(management.locator('.access-record')).toHaveCount(4);
   await management.screenshot({ path: testInfo.outputPath('link-management.png') });
@@ -798,6 +812,22 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
   await expect(management.locator('#access-details-link-5 p')).toHaveText(/创建了邀请链接，还没人使用，将于 .* 到期。/);
   await management.getByRole('button', { name: '展开详情，到期的邀请' }).click();
   await expect(management.locator('#access-details-expired-link p')).toHaveText(/创建了邀请链接，无人使用，于 .* 到期失效。/);
+  const historical = { ...pendingRecord, createdAt: '2025-01-01T00:00:00Z', expiresAt: '2025-01-02T00:00:00Z' };
+  records.unshift({ ...historical, id: 'legacy-revoked', note: '旧记录', revokedAt: '2025-01-01T12:00:00Z' },
+    { ...historical, id: 'closed-link', note: '账号注销', revokedAt: '2025-01-01T12:00:00Z' },
+    { ...historical, id: 'transferred-link', note: '服主交接', revokedAt: '2025-01-03T00:00:00Z' });
+  revocations.set('closed-link', 'ACCOUNT_CLOSED');
+  revocations.set('transferred-link', 'OWNER_TRANSFERRED');
+  await management.getByRole('tab', { name: '已撤销', exact: true }).click();
+  for (const [id, text] of [
+    ['link-2', /无人使用，于 .* 被新链接替换。/],
+    ['legacy-revoked', /无人使用，于 .* 被撤销。/],
+    ['closed-link', /无人使用，于 .* 因关联账号注销而停用。/],
+    ['transferred-link', /无人使用，已于 .* 到期，随后于 .* 因服主交接而停用。/],
+  ] as const) {
+    await management.locator(`[data-link-id="${id}"]`).getByRole('button', { name: /展开详情/ }).click();
+    await expect(management.locator(`#access-details-${id} p`)).toContainText(text);
+  }
 });
 
 for (const configured of [true, false]) test(`注销保留账号页，密码配置为 ${configured} 时通过弹窗完成交接`, async ({ page }, testInfo) => {

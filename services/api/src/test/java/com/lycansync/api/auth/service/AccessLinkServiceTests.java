@@ -66,7 +66,7 @@ class AccessLinkServiceTests {
     void shouldReadCurrentAccountDetailsOnlyForOwner() {
         UUID id = UUID.randomUUID();
         AccessLink used = new AccessLink(id, "INVITE", owner.id(), null, "手写备注", NOW.minusSeconds(60),
-                NOW.plusSeconds(60), NOW, null, member.id(), null, null);
+                NOW.plusSeconds(60), NOW, null, member.id(), null, null, null, null);
         when(links.findById(id)).thenReturn(used);
         when(users.findUserProfile(member.id())).thenReturn(member);
         when(users.findUserProfile(owner.id())).thenReturn(new AuthUser(owner.id(), owner.nickname(), "/avatars/owner", true, "", NOW));
@@ -83,6 +83,14 @@ class AccessLinkServiceTests {
     }
 
     @Test
+    void shouldAttributeManualRevocationToActingOwner() {
+        var link = link("INVITE", null, NOW.plusSeconds(60));
+        when(links.lockById(link.id())).thenReturn(link);
+        service.revoke(owner, link.id());
+        verify(links).revoke(link.id(), NOW, owner.id(), AccessLink.RevocationReason.MANUAL);
+    }
+
+    @Test
     void shouldReusePendingInvitationAndKeepLegacyLinkValid() {
         AccessLink pending = link("INVITE", null, NOW.plusSeconds(60));
         when(links.pendingInvitation(NOW)).thenReturn(pending);
@@ -92,7 +100,7 @@ class AccessLinkServiceTests {
         when(links.pendingToken(pending.id())).thenReturn(null);
         assertThat(service.invitation(owner).url()).isNull();
         verify(links, never()).insert(any(), anyString(), any());
-        verify(links, never()).revoke(any(), any());
+        verify(links, never()).revoke(any(), any(), any(), any());
     }
 
     @Test
@@ -113,7 +121,7 @@ class AccessLinkServiceTests {
         assertThat(service.read(owner, pending.id()).url()).contains(TOKEN);
         verify(links).updateNote(pending.id(), "新备注");
         verify(links, never()).insert(any(), anyString(), any());
-        verify(links, never()).revoke(any(), any());
+        verify(links, never()).revoke(any(), any(), any(), any());
         when(links.lockById(pending.id())).thenReturn(link("INVITE", null, NOW.minusSeconds(1)));
         assertThatThrownBy(() -> service.read(owner, pending.id())).isInstanceOf(AuthException.class);
         assertThatThrownBy(() -> service.updateNote(owner, pending.id(), "失效备注")).isInstanceOf(AuthException.class);
@@ -192,7 +200,7 @@ class AccessLinkServiceTests {
     void shouldIssueIdenticalCredentialOnlyForOriginalRetryWithinTwoMinutes() {
         AccessLink pending = link("RECOVERY", null, NOW.plusSeconds(600));
         AccessLink completed = new AccessLink(pending.id(), "RECOVERY", owner.id(), member.id(), "", NOW,
-                pending.expiresAt(), NOW.minusSeconds(60), null, member.id(), null, null);
+                pending.expiresAt(), NOW.minusSeconds(60), null, member.id(), null, null, null, null);
         when(links.lockByHash(anyString())).thenReturn(pending, completed);
         when(users.findUserProfile(member.id())).thenReturn(member);
         when(links.redemptionKeyHash(pending.id())).thenReturn(AuthSecrets.hash(KEY));
@@ -217,7 +225,7 @@ class AccessLinkServiceTests {
     @Test
     void shouldNotResurrectLoggedOutSessionUsingRetryCredential() {
         AccessLink completed = new AccessLink(UUID.randomUUID(), "INVITE", owner.id(), null, "", NOW.minusSeconds(100),
-                NOW.plusSeconds(600), NOW.minusSeconds(10), null, member.id(), null, null);
+                NOW.plusSeconds(600), NOW.minusSeconds(10), null, member.id(), null, null, null, null);
         when(links.lockByHash(anyString())).thenReturn(completed);
         when(links.redemptionKeyHash(completed.id())).thenReturn(AuthSecrets.hash(KEY));
         when(users.findUserProfile(member.id())).thenReturn(member);
@@ -228,7 +236,7 @@ class AccessLinkServiceTests {
     @Test
     void shouldRejectOriginalRetryAfterTwoMinuteWindow() {
         AccessLink completed = new AccessLink(UUID.randomUUID(), "INVITE", owner.id(), null, "", NOW.minusSeconds(200),
-                NOW.plusSeconds(600), NOW.minusSeconds(120), null, member.id(), null, null);
+                NOW.plusSeconds(600), NOW.minusSeconds(120), null, member.id(), null, null, null, null);
         when(links.lockByHash(anyString())).thenReturn(completed);
         assertThatThrownBy(() -> service.redeem(TOKEN, KEY, null)).isInstanceOf(AuthException.class);
         verifyNoInteractions(sessions);
@@ -251,12 +259,12 @@ class AccessLinkServiceTests {
         AccessLink previous = link("INVITE", null, NOW.minusSeconds(1));
         when(links.lockById(previous.id())).thenReturn(previous);
         var renewed = service.renew(owner, previous.id());
-        verify(links).revoke(previous.id(), NOW);
+        verify(links).revoke(previous.id(), NOW, null, AccessLink.RevocationReason.REPLACED);
         assertThat(renewed.record().id()).isNotEqualTo(previous.id());
     }
 
     private AccessLink link(String kind, Instant consumed, Instant expires) {
         return new AccessLink(UUID.randomUUID(), kind, owner.id(), "RECOVERY".equals(kind) ? member.id() : null,
-                "", NOW.minusSeconds(100), expires, consumed, null, consumed == null ? null : member.id(), null, null);
+                "", NOW.minusSeconds(100), expires, consumed, null, consumed == null ? null : member.id(), null, null, null, null);
     }
 }

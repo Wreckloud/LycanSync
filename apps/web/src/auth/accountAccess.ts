@@ -12,10 +12,13 @@ export interface AccessLinkRecord {
 }
 
 export interface AccessPreview { kind: string; status: string; serverName: string }
+export type AccessLinkRevocationReason = 'MANUAL' | 'REPLACED' | 'ACCOUNT_CLOSED' | 'OWNER_TRANSFERRED';
 export interface AccessLinkDetails {
   creatorNickname: string | null;
   creatorAvatar?: string | null;
   usedBy: { nickname: string; avatar: string } | null;
+  revocationReason?: AccessLinkRevocationReason | null;
+  revokedBy?: { nickname: string; avatar: string } | null;
 }
 export interface AccessOffer { server: string; token: string }
 

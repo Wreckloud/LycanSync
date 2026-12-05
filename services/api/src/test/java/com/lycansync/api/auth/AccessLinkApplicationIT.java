@@ -2,10 +2,13 @@ package com.lycansync.api.auth;
 
 import com.lycansync.api.auth.dto.AccessLinkRequest;
 import com.lycansync.api.auth.exception.AuthException;
+import com.lycansync.api.auth.mapper.AccountLifecycleMapper;
+import com.lycansync.api.auth.model.AccessLink.RevocationReason;
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.auth.service.AccessLinkService;
 import com.lycansync.api.auth.service.AuthSecrets;
 import com.lycansync.api.auth.service.AuthService;
+import java.time.Instant;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
@@ -46,6 +49,7 @@ class AccessLinkApplicationIT {
     }
     @Autowired private AccessLinkService links;
     @Autowired private AuthService sessions;
+    @Autowired private AccountLifecycleMapper accounts;
     @Autowired private JdbcClient jdbc;
     private AuthenticatedUser owner;
 
@@ -108,10 +112,12 @@ class AccessLinkApplicationIT {
         var invitation = links.create(owner, new AccessLinkRequest("INVITE", null, ""));
         var renewed = links.renew(owner, invitation.record().id());
         assertThat(links.preview(token(invitation)).status()).isEqualTo("REVOKED");
+        assertThat(links.details(owner, invitation.record().id()).revocationReason()).isEqualTo(RevocationReason.REPLACED);
         var member = links.redeem(token(renewed), AuthSecrets.generate(), null).user();
         var first = links.create(owner, new AccessLinkRequest("RECOVERY", member.id(), ""));
         var second = links.create(owner, new AccessLinkRequest("RECOVERY", member.id(), ""));
         assertThat(links.preview(token(first)).status()).isEqualTo("REVOKED");
+        assertThat(links.details(owner, first.record().id()).revocationReason()).isEqualTo(RevocationReason.REPLACED);
         assertThat(links.preview(token(second)).status()).isEqualTo("PENDING");
     }
 
@@ -143,8 +149,33 @@ class AccessLinkApplicationIT {
         assertThat(links.read(owner, renewed.record().id()).url()).isEqualTo(renewed.url());
         assertThat(links.list(owner, 0, "REVOKED", "")).hasSize(1);
         links.revoke(owner, renewed.record().id());
+        links.revoke(owner, invitation.record().id());
+        var details = links.details(owner, renewed.record().id());
+        assertThat(details.revocationReason()).isEqualTo(RevocationReason.MANUAL);
+        assertThat(details.revokedBy().nickname()).isEqualTo(owner.nickname());
+        assertThat(links.details(owner, invitation.record().id()).revocationReason()).isEqualTo(RevocationReason.REPLACED);
         assertThat(links.list(owner, 0, "PENDING", "")).isEmpty();
         assertThat(jdbc.sql("SELECT count(*) FROM auth_access_link WHERE pending_token IS NOT NULL").query(Long.class).single()).isZero();
+    }
+
+    @Test
+    void shouldKeepLegacyRevocationAndDistinguishAccountLifecycleInvalidation() {
+        var legacy = links.create(owner, new AccessLinkRequest("INVITE", null, "旧链接"));
+        var invitation = links.create(owner, new AccessLinkRequest("INVITE", null, ""));
+        var member = links.redeem(token(invitation), AuthSecrets.generate(), null).user();
+        var recovery = links.create(owner, new AccessLinkRequest("RECOVERY", member.id(), ""));
+        var pending = links.create(owner, new AccessLinkRequest("INVITE", null, ""));
+        jdbc.sql("UPDATE auth_access_link SET revoked_at = now() WHERE id = :id").param("id", legacy.record().id()).update();
+        accounts.revokeLinks(member.id(), Instant.now());
+        accounts.revokePendingLinks(Instant.now());
+
+        var legacyDetails = links.details(owner, legacy.record().id());
+        assertThat(legacyDetails.revocationReason()).isNull();
+        assertThat(legacyDetails.revokedBy()).isNull();
+        assertThat(links.details(owner, recovery.record().id()).revocationReason()).isEqualTo(RevocationReason.ACCOUNT_CLOSED);
+        assertThat(links.details(owner, pending.record().id()).revocationReason()).isEqualTo(RevocationReason.OWNER_TRANSFERRED);
+        assertThat(links.details(owner, pending.record().id()).revokedBy()).isNull();
+        assertThat(links.preview(token(invitation)).status()).isEqualTo("COMPLETED");
     }
 
     private boolean redeemOnce(String token) {

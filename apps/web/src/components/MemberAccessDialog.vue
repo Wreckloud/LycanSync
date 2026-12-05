@@ -9,7 +9,7 @@ import MemberPicker, { type MemberOption } from './MemberPicker.vue';
 import MemberIdentity from './MemberIdentity.vue';
 import SegmentedControl from './SegmentedControl.vue';
 import { loadServerMembers } from '../settings/loadServerMembers';
-import { accessLinkStatus, type AccessLinkRecord } from '../auth/accountAccess';
+import { accessLinkStatus, type AccessLinkRecord, type AccessLinkRevocationReason } from '../auth/accountAccess';
 import { useMemberAccess, type MemberAccessMode, type AccessLinkFilter } from '../settings/useMemberAccess';
 import { useBackdropDismiss } from './useBackdropDismiss';
 import { keepDialogFocus } from './dialogFocus';
@@ -38,6 +38,12 @@ const title = computed(() => ({ invite: '邀请新朋友', recovery: '恢复成�
 const pending = (link: AccessLinkRecord) => accessLinkStatus(link, currentTime.value) === '待使用';
 const linkKind = (link: AccessLinkRecord) => link.kind === 'RECOVERY' ? '恢复链接' : '邀请链接';
 const linkName = (link: AccessLinkRecord) => link.note || linkKind(link);
+const revocationText: Record<AccessLinkRevocationReason, string> = {
+  MANUAL: '被撤销',
+  REPLACED: '被新链接替换',
+  ACCOUNT_CLOSED: '因关联账号注销而停用',
+  OWNER_TRANSFERRED: '因服主交接而停用',
+};
 const linkDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'medium', hourCycle: 'h23' });
 const detailDate = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const formatLinkTime = (value: string) => linkDate.format(new Date(value));
@@ -223,7 +229,10 @@ onMounted(() => dialog.value?.focus());
                     <template v-else>随后在 </template>
                     <time :datetime="link.consumedAt" :title="formatLinkTime(link.consumedAt)">{{ formatDetailTime(link.consumedAt) }}</time> {{ details.usedBy ? '使用' : '被使用（账号资料不可用）' }}。
                   </template>
-                  <template v-else-if="link.revokedAt">无人使用，于 <time :datetime="link.revokedAt" :title="formatLinkTime(link.revokedAt)">{{ formatDetailTime(link.revokedAt) }}</time> 被撤销。</template>
+                  <template v-else-if="link.revokedAt">无人使用，<template v-if="details.revocationReason && Date.parse(link.expiresAt) < Date.parse(link.revokedAt)">已于 <time :datetime="link.expiresAt" :title="formatLinkTime(link.expiresAt)">{{ formatDetailTime(link.expiresAt) }}</time> 到期，随后</template><template v-if="details.revokedBy">由<span class="access-account" :title="details.revokedBy.nickname"><Avatar v-if="details.revokedBy.avatar" :src="details.revokedBy.avatar"
+                    :icon-size="16" /><strong>{{ details.revokedBy.nickname }}</strong></span>在 </template><template v-else>于 </template>
+                    <time :datetime="link.revokedAt" :title="formatLinkTime(link.revokedAt)">{{ formatDetailTime(link.revokedAt) }}</time> {{ details.revokedBy ? '撤销' : revocationText[details.revocationReason ?? 'MANUAL'] }}。
+                  </template>
                   <template v-else>{{ pending(link) ? '还没人使用，将于' : '无人使用，于' }} <time :datetime="link.expiresAt" :title="formatLinkTime(link.expiresAt)">{{ formatDetailTime(link.expiresAt) }}</time> {{ pending(link) ? '到期' : '到期失效' }}。</template>
                 </p>
                 <small v-if="link.lastFailure" class="error">{{ link.lastFailure }}</small>

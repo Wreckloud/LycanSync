@@ -51,14 +51,15 @@ public class AccessLinkService {
      * @author Wreckloud
      * @since 2026-12-06
      */
-    public record LinkDetails(String creatorNickname, String creatorAvatar, UsedAccount usedBy) { }
+    public record LinkDetails(String creatorNickname, String creatorAvatar, LinkAccount usedBy,
+                              AccessLink.RevocationReason revocationReason, LinkAccount revokedBy) { }
 
     /**
-     * 已使用链接的账号展示信息。
+     * 链接详情中的账号展示信息。
      * @author Wreckloud
      * @since 2026-12-06
      */
-    public record UsedAccount(String nickname, String avatar) { }
+    public record LinkAccount(String nickname, String avatar) { }
 
     public GeneratedLink create(AuthenticatedUser administrator, AccessLinkRequest request) {
         requireAdministrator(administrator);
@@ -86,7 +87,7 @@ public class AccessLinkService {
             if (previous == null || "ACTIVATE".equals(previous.kind())) throw notFound();
             if (previous.consumedAt() != null) throw invalid("已使用邀请不能重新生成；请为该成员创建恢复链接");
             if (previous.targetId() != null) links.revokeRecovery(previous.targetId(), now());
-            links.revoke(previous.id(), now());
+            links.revoke(previous.id(), now(), null, AccessLink.RevocationReason.REPLACED);
             return generate(previous.kind(), administrator.id(), previous.targetId(), previous.note());
         });
     }
@@ -99,7 +100,7 @@ public class AccessLinkService {
             AccessLink link = links.lockById(id);
             if (link == null || "ACTIVATE".equals(link.kind())) throw notFound();
             if (link.consumedAt() != null) throw invalid("已使用链接不能撤销成员账号");
-            links.revoke(id, now());
+            links.revoke(id, now(), administrator.id(), AccessLink.RevocationReason.MANUAL);
         });
     }
 
@@ -116,8 +117,10 @@ public class AccessLinkService {
         if (link == null) throw notFound();
         AuthUser creator = link.creatorId() == null ? null : users.findUserProfile(link.creatorId());
         AuthUser usedBy = link.resultUserId() == null ? null : users.findUserProfile(link.resultUserId());
+        AuthUser revokedBy = link.revokedById() == null ? null : users.findUserProfile(link.revokedById());
         return new LinkDetails(creator == null ? null : creator.nickname(), creator == null ? null : creator.avatar(),
-                usedBy == null ? null : new UsedAccount(usedBy.nickname(), usedBy.avatar()));
+                usedBy == null ? null : new LinkAccount(usedBy.nickname(), usedBy.avatar()), link.revocationReason(),
+                revokedBy == null ? null : new LinkAccount(revokedBy.nickname(), revokedBy.avatar()));
     }
 
     public GeneratedLink invitation(AuthenticatedUser administrator) {
@@ -250,7 +253,7 @@ public class AccessLinkService {
         Instant now = now();
         Duration lifetime = "INVITE".equals(kind) ? Duration.ofDays(3) : Duration.ofHours(12);
         AccessLink link = new AccessLink(UUID.randomUUID(), kind, creator, target, note == null ? "" : note.strip(), now,
-                now.plus(lifetime), null, null, null, null, null);
+                now.plus(lifetime), null, null, null, null, null, null, null);
         String token = AuthSecrets.generate();
         links.insert(link, AuthSecrets.hash(token), "ACTIVATE".equals(kind) ? null : token);
         return new GeneratedLink(link, linkUrl(token));

@@ -28,7 +28,8 @@ public interface AccessLinkMapper {
     AccessLink findById(@Param("id") UUID id);
     int consume(@Param("id") UUID id, @Param("userId") UUID userId, @Param("keyHash") String keyHash, @Param("now") Instant now);
     String redemptionKeyHash(@Param("id") UUID id);
-    int revoke(@Param("id") UUID id, @Param("now") Instant now);
+    int revoke(@Param("id") UUID id, @Param("now") Instant now, @Param("revokedBy") UUID revokedBy,
+               @Param("reason") AccessLink.RevocationReason reason);
     int revokeActivation(@Param("now") Instant now);
     int revokeRecovery(@Param("userId") UUID userId, @Param("now") Instant now);
     int recordFailure(@Param("hash") String hash, @Param("failure") String failure, @Param("now") Instant now);
