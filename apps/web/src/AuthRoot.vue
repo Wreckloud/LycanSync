@@ -517,7 +517,8 @@ onMounted(async () => {
         <section v-if="ready" class="auth-server-settings">
           <template v-if="!entryUser">
             <div v-if="qqAvailable" class="auth-qq-login">
-              <button type="button" class="auth-qq-button" :disabled="qq.busy.value || submitting || removing" @click="qq.start()"><img src="/qq-login.png" width="170" height="32" alt="QQ 登录" /></button>
+              <button type="button" class="settings-button qq-login-button"
+                :disabled="qq.busy.value || submitting || removing" @click="qq.start()">QQ 登录</button>
               <button v-if="qq.busy.value" type="button" :disabled="qq.finishing.value" @click="qq.cancel">{{ qq.finishing.value ? '正在确认账号…' : '取消授权等待' }}</button>
               <InlineFeedback :message="qq.error.value" :status="qq.busy.value ? '请在系统浏览器确认 QQ 授权' : ''" />
             </div>
@@ -576,8 +577,6 @@ onMounted(async () => {
 .auth-qq-login { display: grid; justify-items: start; gap: 8px; margin-bottom: 18px; }
 .auth-recovery-link { padding: 0; border: 0; border-radius: 0; color: var(--link); background: transparent; text-decoration: underline; text-underline-offset: 3px; }
 .auth-recovery-link:is(:hover, :focus-visible):not(:disabled) { color: var(--link-hover); }
-.auth-qq-button { padding: 0; border: 0; border-radius: 0; background: transparent; }
-.auth-qq-button img { display: block; }
 .account-preview { display: flex; align-items: center; gap: 12px; margin: 20px 0; min-width: 0; }
 .account-avatar-placeholder { display: grid; place-items: center; width: 48px; height: 48px; flex-shrink: 0; border-radius: 50%; background: var(--panel-raised); color: var(--muted); }
 .account-preview img { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; }

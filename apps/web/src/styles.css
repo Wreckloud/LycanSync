@@ -61,6 +61,12 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
   border-color: var(--accent);
   background: var(--panel-soft);
 }
+:is(.qq-login-button, .invitation-qq) { gap: 8px; min-height: 36px; padding: 7px 14px; border-radius: 5px; background: var(--background); line-height: 1.7; }
+:is(.qq-login-button, .invitation-qq)::before {
+  content: ''; width: 16px; height: 16px; flex: none;
+  background: center / contain no-repeat url('../../../services/api/src/main/resources/qq-site/qq-login.png?inline');
+}
+:is(.qq-login-button, .invitation-qq):not(:disabled):hover { background-color: var(--panel); }
 
 .app-shell {
   height: 100dvh;
