@@ -91,7 +91,7 @@ function updateMarker(path: AnnotationOverlayPath) {
   }
   window.clearTimeout(marker.removal);
   marker.removal = undefined;
-  marker.tip.classList.remove('is-leaving');
+  marker.tip.classList.toggle('is-leaving', !path.active);
   marker.anchor.classList.remove('is-leaving');
   marker.tip.style.setProperty('--annotation-tip-width', `${path.width ?? 3}px`);
   marker.tip.style.backgroundColor = path.color;
@@ -120,16 +120,17 @@ window.lycanAnnotationView?.onPaths(paths => {
     strokes.delete(id);
   }
 
-  const active = new Set<string>();
+  const visibleMarkers = new Map<string, AnnotationOverlayPath>();
   for (const path of paths) {
     updateStroke(path);
-    if (!path.active) continue;
-    active.add(path.author ?? path.id);
-    updateMarker(path);
+    if (!path.active && !path.name) continue;
+    const key = path.author ?? path.id;
+    if (path.active || !visibleMarkers.get(key)?.active) visibleMarkers.set(key, path);
   }
+  visibleMarkers.forEach(updateMarker);
   for (const [key, marker] of markers) {
     if (!paths.length) { removeMarker(key, marker); continue; }
-    if (active.has(key) || marker.removal !== undefined) continue;
+    if (visibleMarkers.has(key) || marker.removal !== undefined) continue;
     marker.tip.classList.add('is-leaving');
     marker.anchor.classList.add('is-leaving');
     marker.removal = window.setTimeout(() => removeMarker(key, marker), markerFadeMs);

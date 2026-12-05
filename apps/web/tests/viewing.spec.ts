@@ -175,10 +175,10 @@ export function useRtcRoom(options) {
         type: 'permit', sid: 'share-' + identity, key: allowed ? 'permit-for-test' : null,
       })));
     },
-    relayFirstAnnotation(owner, author) {
+    relayFirstAnnotation(owner, author, phase) {
       const stroke = annotationPackets.find(({ message }) => message.type === 'stroke' && message.phase === 'complete')?.message;
       if (!stroke) throw new Error('测试未发送完整笔迹');
-      annotations.receive(room.value, owner, new TextEncoder().encode(JSON.stringify({ ...stroke, type: 'ink', author })));
+      annotations.receive(room.value, owner, new TextEncoder().encode(JSON.stringify({ ...stroke, type: 'ink', author, phase })));
     },
     disconnected(identity) {
       participants.value = participants.value.filter((member) => member.identity !== identity);
@@ -1903,7 +1903,7 @@ test('远控授权和画面匹配后才打开专用控制窗，普通观看关�
 
 test('共享画笔受当前画面授权，在聚焦和远控保留相同画笔并释放键鼠', { tag: '@annotation-colors' }, async ({ page }, testInfo) => {
   type TestRtc = { grant(id: string): void; control(id: string): void; permitAnnotation(id: string, allowed: boolean): void;
-    relayFirstAnnotation(owner: string, author: string): void;
+    relayFirstAnnotation(owner: string, author: string, phase: 'preview' | 'complete'): void;
     paint(width: number, height: number, color: string): void;
     inputEvents(): Array<{ kind: string; key: string }>;
     annotationPackets(): Array<{ message: { type: string; id: string; points: number[][]; color: string; width: number; mode: string; phase: string };
@@ -2037,11 +2037,13 @@ test('共享画笔受当前画面授权，在聚焦和远控保留相同画笔�
   const drawAt = async (y: number) => {
     await controller.mouse.move(from.x, y);
     await controller.mouse.down();
+    await expect(canvas.locator('.screen-annotation-caption')).toHaveCount(0);
     await controller.mouse.move(from.x + 58, y - 25, { steps: 8 });
     await controller.mouse.move(from.x + 96, y + 14, { steps: 8 });
     await controller.mouse.up();
   };
   await drawAt(from.y);
+  await expect(canvas.locator('.screen-annotation-caption')).toHaveCount(0);
   const inkPaths = canvas.locator('.screen-annotation-ink[stroke="#77bcff"]');
   await expect(inkPaths).toHaveCount(1);
   await expect(inkPaths.first()).toHaveAttribute('stroke-width', '12');
@@ -2073,7 +2075,19 @@ test('共享画笔受当前画面授权，在聚焦和远控保留相同画笔�
   await confirmation.getByRole('button', { name: '清空', exact: true }).click();
   await expect(inkPaths).toHaveCount(0);
 
-  await page.evaluate(() => (window as unknown as { __viewingTest: TestRtc }).__viewingTest.relayFirstAnnotation('A', 'B'));
+  const relayTeammate = (phase: 'preview' | 'complete') => page.evaluate(phase =>
+    (window as unknown as { __viewingTest: TestRtc }).__viewingTest.relayFirstAnnotation('A', 'B', phase), phase);
+  const focusTag = page.locator('.viewing-tile .screen-annotation-anchor');
+  const remoteTag = canvas.locator('.screen-annotation-anchor');
+  await relayTeammate('preview');
+  await expect(focusTag).toBeVisible();
+  await expect(remoteTag).toBeVisible();
+  await relayTeammate('complete');
+  await expect(focusTag).not.toHaveClass(/leave-active/);
+  await expect(remoteTag).not.toHaveClass(/leave-active/);
+  await controller.locator('.participant-media').screenshot({ animations: 'disabled', path: testInfo.outputPath('teammate-annotation-tag.png') });
+  await expect(focusTag).toHaveCount(0);
+  await expect(remoteTag).toHaveCount(0);
   const teammateInk = page.locator('.viewing-tile .screen-annotation-ink');
   await expect(teammateInk).toHaveAttribute('d', publishedPath!);
   await expect(teammateInk).toHaveAttribute('stroke', '#77bcff');

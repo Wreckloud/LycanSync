@@ -1,6 +1,7 @@
 import type { Room } from 'livekit-client';
 import { describe, expect, it, vi } from 'vitest';
 import { SCREEN_ANNOTATIONS_TOPIC, useScreenAnnotations, type AnnotationPoint } from './screenAnnotations';
+import { ANNOTATION_CAPTION_HOLD_MS } from './annotationGeometry';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -63,6 +64,14 @@ describe('共享画面标记', () => {
       painter.annotations.draw('owner', sid, 'hill', first, 'segment', '#77bcff', { ...style, part: 0 });
       expect(teammate.annotations.strokes.value[0]?.active).toBe(true);
       painter.annotations.draw('owner', sid, 'hill', last, 'complete', '#77bcff', { ...style, part: 1 });
+      const recent = () => teammate.annotations.strokes.value.find(stroke => stroke.captionUntil !== undefined);
+      expect(recent()).toMatchObject({ points: last, part: 1, active: false, captionUntil: Date.now() + ANNOTATION_CAPTION_HOLD_MS });
+      expect(owner.annotations.strokes.value.find(stroke => stroke.captionUntil !== undefined)?.captionUntil).toBe(recent()?.captionUntil);
+      expect(painter.annotations.strokes.value.every(stroke => stroke.captionUntil === undefined)).toBe(true);
+      vi.advanceTimersByTime(ANNOTATION_CAPTION_HOLD_MS - 1);
+      expect(recent()).toBeDefined();
+      vi.advanceTimersByTime(1);
+      expect(recent()).toBeUndefined();
       const geometry = (client: typeof owner | { annotations: typeof owner.annotations }) =>
         client.annotations.strokes.value.map(({ id, part, author, points, color, width, active }) => ({ id, part, author, points, color, width, active }));
       expect(geometry(teammate)).toEqual(geometry(owner));

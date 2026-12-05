@@ -1,6 +1,7 @@
 export type StrokePoint = readonly [x: number, y: number];
 export type StrokeStyle = 'original' | 'smooth';
 export const ANNOTATION_FADE_MS = 1000;
+export const ANNOTATION_CAPTION_HOLD_MS = 600;
 
 const sharpCornerCosine = .65;
 const maxCornerInset = 4;

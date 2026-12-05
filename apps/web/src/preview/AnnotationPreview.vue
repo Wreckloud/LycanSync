@@ -5,7 +5,7 @@ import ExpandSection from '../components/ExpandSection.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import defaultAvatar from '../../../../services/api/src/main/resources/account/default.png';
 import AnnotationStrokeComparison from './AnnotationStrokeComparison.vue';
-import { ANNOTATION_FADE_MS, annotationPath, type StrokePoint as Point, type StrokeStyle } from '../rtc/annotationGeometry';
+import { ANNOTATION_CAPTION_HOLD_MS, ANNOTATION_FADE_MS, annotationPath, type StrokePoint as Point, type StrokeStyle } from '../rtc/annotationGeometry';
 import '../viewing/viewer.css';
 
 const layouts = [{ id: 'focus', label: '聚焦' }, { id: 'remote', label: '远控' }] as const;
@@ -26,7 +26,6 @@ type StrokeIdentity = { id: number; author: Author; mode: Mode; color: string; w
 type Stroke = StrokeIdentity & { paths: Record<StrokeStyle, string>; fade?: { startedAt: number; delay: number } };
 type PenCaption = Pick<Stroke, 'author' | 'color'> & { point: Point };
 const fadeDuration = ANNOTATION_FADE_MS;
-const nameHold = 600;
 const sampleDistance = 4;
 const hueTone = '80% 66%';
 
@@ -83,10 +82,9 @@ const visibleTip = computed(() => hoverPoint.value && {
 const recentCaption = ref<PenCaption>();
 const erasingId = ref<number>();
 const shortcutErase = ref(false);
-const captions = computed<Record<Perspective, PenCaption | undefined>>(() => {
+const teammateCaption = computed(() => {
   const stroke = activeStroke.value;
-  const live = stroke && hoverPoint.value ? { author: stroke.author, color: stroke.color, point: stroke.tip } : undefined;
-  return { self: stroke ? live : recentCaption.value, teammate: live };
+  return stroke ? { author: stroke.author, color: stroke.color, point: stroke.tip } : recentCaption.value;
 });
 const canErase = (stroke: Stroke) => author.value === 'host' || stroke.author === author.value;
 const eligible = (stroke: Stroke) => stroke.mode === 'keep' && canErase(stroke);
@@ -321,10 +319,8 @@ function finish(event: PointerEvent) {
       }, stroke.fade.delay + fadeDuration);
       expiry.add(timer);
     }
-    if (hoverPoint.value) {
-      recentCaption.value = { author, color, point: tip };
-      captionTimer = window.setTimeout(resetCaption, nameHold);
-    }
+    recentCaption.value = { author, color, point: tip };
+    captionTimer = window.setTimeout(resetCaption, ANNOTATION_CAPTION_HOLD_MS);
   }
   discardGesture();
   if (event.pointerType === 'touch') leaveCanvas();
@@ -339,14 +335,14 @@ function strokeFadeStyle(stroke: Stroke, perspective: Perspective) {
   return { animationDelay: `${fade.delay - lateBy}ms`, animationDuration: `${fadeDuration}ms` };
 }
 
-function captionAnchor(point: Point, perspective: Perspective) {
+function captionAnchor(point: Point) {
   const [x, y] = point;
-  const rightLimit = 750 - captionWidth * (perspective === 'self' ? 1 : 2);
+  const rightLimit = 750 - captionWidth * 2;
   return `translate(${Math.min(x + 11, rightLimit)} ${y})`;
 }
 
-function captionOffset(y: number, perspective: Perspective) {
-  const distance = perspective === 'self' ? 26 : 48;
+function captionOffset(y: number) {
+  const distance = 48;
   return `translateY(${y < distance + 3 ? 8 : -distance}px)`;
 }
 
@@ -502,15 +498,15 @@ onScopeDispose(() => {
             :d="annotationPath([visibleTip.point], 'original')" :stroke="visibleTip.color" :stroke-width="visibleTip.width" aria-hidden="true" />
         </Transition>
         <Transition name="annotation-preview-marker">
-          <g v-if="captions[perspective]" class="annotation-preview-name" :transform="captionAnchor(captions[perspective].point, perspective)">
-            <g class="annotation-preview-name-offset" :style="{ transform: captionOffset(captions[perspective].point[1], perspective) }">
+          <g v-if="perspective === 'teammate' && teammateCaption" class="annotation-preview-name" :transform="captionAnchor(teammateCaption.point)">
+            <g class="annotation-preview-name-offset" :style="{ transform: captionOffset(teammateCaption.point[1]) }">
               <g class="annotation-preview-name-label">
                 <rect :width="captionWidth" height="22" rx="4" />
                 <g class="annotation-preview-name-avatar" aria-hidden="true">
-                  <circle cx="11" cy="11" r="6" :fill="hueColor(avatarHues[captions[perspective].author])" />
+                  <circle cx="11" cy="11" r="6" :fill="hueColor(avatarHues[teammateCaption.author])" />
                   <image :href="defaultAvatar" x="5" y="5" width="12" height="12" :clip-path="`url(#${captionAvatarClipId}-${perspective})`" />
                 </g>
-                <text x="22" y="11" dominant-baseline="central" :fill="captions[perspective].color">{{ names[captions[perspective].author] }}</text>
+                <text x="22" y="11" dominant-baseline="central" :fill="teammateCaption.color">{{ names[teammateCaption.author] }}</text>
               </g>
             </g>
           </g>

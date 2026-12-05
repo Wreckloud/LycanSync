@@ -36,16 +36,13 @@ const emit = defineEmits<{
 const videoSize = shallowRef({ width: 0, height: 0 });
 const viewport = shallowRef({ width: 0, height: 0 });
 const hoverTip = shallowRef<PenTip>();
-const localCaption = shallowRef<PenCaption>();
 const eraseHover = shallowRef<string>();
 const erasing = shallowRef(false);
 const pointScale = ANNOTATION_COORDINATE_MAX / 65535;
 const viewBox = `0 0 ${ANNOTATION_COORDINATE_MAX} ${ANNOTATION_COORDINATE_MAX}`;
 const sampleDistance = 4;
 const previewInterval = 83;
-const captionDelay = 600;
 let press: DrawPress | ErasePress | undefined;
-let captionTimeout: ReturnType<typeof setTimeout> | undefined;
 let lastWheelStep = -Infinity;
 
 const canvas = computed(() => {
@@ -69,16 +66,18 @@ const paths = computed(() => props.strokes.map(stroke => {
   return { stroke, path, style: fadeStyle.get(stroke) };
 }));
 
-const peerTips = computed(() => {
-  const tips = new Map<string, PenCaption>();
+const peerMarkers = computed(() => {
+  const markers = new Map<string, PenCaption & { active: boolean }>();
   for (const stroke of props.strokes) {
-    if (!stroke.active || stroke.author === props.localAuthor) continue;
+    if ((!stroke.active && stroke.captionUntil === undefined) || stroke.author === props.localAuthor) continue;
+    if (!stroke.active && markers.get(stroke.author)?.active) continue;
     const point = stroke.points.at(-1);
-    if (point) tips.set(stroke.author, { author: stroke.author, point, color: stroke.color, width: stroke.width });
+    if (point) markers.set(stroke.author, { author: stroke.author, point, color: stroke.color, width: stroke.width, active: stroke.active });
   }
-  return [...tips.values()];
+  return [...markers.values()];
 });
-const captions = computed(() => [...peerTips.value, ...(localCaption.value ? [localCaption.value] : [])].map(caption => ({
+const peerTips = computed(() => peerMarkers.value.filter(marker => marker.active));
+const captions = computed(() => peerMarkers.value.map(caption => ({
   ...caption,
   profile: props.authorFor?.(caption.author) ?? { name: caption.author, avatar: undefined },
 })));
@@ -126,11 +125,6 @@ function showHover(point?: AnnotationPoint, stroke?: DrawPress, width = props.br
   hoverTip.value = point && { point, color: stroke?.color ?? props.brushColor, width: stroke?.width ?? width };
 }
 
-function setLocalCaption(tip?: PenTip) {
-  clearTimeout(captionTimeout);
-  localCaption.value = tip && props.localAuthor ? { ...tip, author: props.localAuthor } : undefined;
-}
-
 function targetKey({ author, id }: AnnotationTarget) { return `${author.length}:${author}:${id}`; }
 
 function eraseAt(event: PointerEvent, stroke: ErasePress) {
@@ -169,7 +163,6 @@ function startPress(event: PointerEvent) {
   const target = event.currentTarget as SVGSVGElement;
   target.setPointerCapture(event.pointerId);
   const base = { pointer: event.pointerId, target, button: event.button === 2 ? 2 : 1 };
-  setLocalCaption();
   if (event.button === 2 || props.brushTool === 'eraser') {
     erasing.value = true;
     showHover();
@@ -181,7 +174,6 @@ function startPress(event: PointerEvent) {
   press = { ...base, kind: 'draw', id: crypto.randomUUID(), key: props.drawingKey, part: 0, points: [point], tip: point, startedAt: now,
     sentAt: now, color: props.brushColor, width: props.brushWidth, mode: props.brushMode };
   showHover(point, press);
-  setLocalCaption(hoverTip.value);
   publish(press, 'preview');
 }
 
@@ -240,9 +232,7 @@ function movePointer(event: PointerEvent) {
   }
   const point = toVideoPoint(event);
   showHover(event.pointerType !== 'touch' || press ? point : undefined, press);
-  if (!press) return;
-  setLocalCaption(hoverTip.value);
-  if (point) moveInk(press, point);
+  if (press && point) moveInk(press, point);
 }
 
 function releaseCapture() {
@@ -259,8 +249,6 @@ function finishPress(event: PointerEvent) {
   else {
     moveInk(press, point ?? press.tip, true);
     publish(press, 'complete');
-    setLocalCaption(point ? { point, color: press.color, width: press.width } : undefined);
-    if (localCaption.value) captionTimeout = setTimeout(() => setLocalCaption(), captionDelay);
   }
   releaseCapture();
   showHover(event.pointerType !== 'touch' && props.brushTool === 'brush' ? point : undefined);
@@ -269,7 +257,6 @@ function finishPress(event: PointerEvent) {
 function leaveCanvas() {
   showHover();
   eraseHover.value = undefined;
-  if (!press) setLocalCaption();
 }
 
 function cancelPress() {

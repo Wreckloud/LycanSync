@@ -262,7 +262,8 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     const paths = localStrokes.map((stroke): AnnotationOverlayPath => ({
       id: `${stroke.author}:${stroke.id}:${stroke.part}`, points: stroke.points, color: stroke.color,
       width: stroke.width, fadeAt: stroke.fadeAt, active: stroke.active,
-      ...(stroke.active && { author: stroke.author, ...annotations.authorFor(stroke.author) }),
+      ...((stroke.active || stroke.captionUntil !== undefined) && stroke.author !== localIdentity
+        && { author: stroke.author, ...annotations.authorFor(stroke.author) }),
     }));
     const sessionId = paths.length ? capture?.captureSessionId ?? undefined : undefined;
     if (annotatedCaptureSession && annotatedCaptureSession !== sessionId) {

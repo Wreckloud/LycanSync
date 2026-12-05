@@ -4,7 +4,7 @@ import {
   ANNOTATION_WIDTHS, DEFAULT_ANNOTATION_COLOR, normalizeAnnotationColor, useAnnotationBrush,
   type AnnotationMode, type AnnotationWidth,
 } from './annotationBrush';
-import { ANNOTATION_FADE_MS } from './annotationGeometry';
+import { ANNOTATION_CAPTION_HOLD_MS, ANNOTATION_FADE_MS } from './annotationGeometry';
 
 export const SCREEN_ANNOTATIONS_TOPIC = 'lycan-screen-annotations-v1';
 export const ANNOTATION_POINT_LIMIT = 64;
@@ -35,7 +35,7 @@ type Message = { type: 'query'; sid: string; sync?: true }
 
 export interface AnnotationStroke extends AnnotationTarget {
   owner: string; sid: string; part: number; active: boolean; width: AnnotationWidth; mode: AnnotationMode;
-  points: AnnotationPoint[]; color: string; phase: Phase; fadeAt?: number; expires: number;
+  points: AnnotationPoint[]; color: string; phase: Phase; fadeAt?: number; captionUntil?: number; expires: number;
 }
 
 interface AnnotationOptions {
@@ -108,11 +108,12 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
 
   function scheduleExpiration() {
     clearTimeout(expiration);
-    const nextExpiration = Math.min(...strokes.value.map(stroke => stroke.expires));
+    const nextExpiration = Math.min(...strokes.value.map(stroke => Math.min(stroke.expires, stroke.captionUntil ?? Infinity)));
     if (!Number.isFinite(nextExpiration)) return;
     expiration = setTimeout(() => {
       const now = Date.now();
-      strokes.value = strokes.value.filter(stroke => stroke.expires > now);
+      strokes.value = strokes.value.filter(stroke => stroke.expires > now)
+        .map(stroke => stroke.captionUntil !== undefined && stroke.captionUntil <= now ? { ...stroke, captionUntil: undefined } : stroke);
       scheduleExpiration();
     }, Math.max(1, nextExpiration - Date.now()));
   }
@@ -155,9 +156,12 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
     const expires = finished ? (fadeAt === undefined ? Infinity : fadeAt + ANNOTATION_FADE_MS) : now + activeLifetimeMs;
     if (expires <= now) return;
     const latestPart = Math.max(part, ...parts.map(stroke => stroke.part));
+    // Only a live peer gesture has a caption to keep after completion. Retained history has no active part.
+    const captionUntil = phase === 'complete' && part === latestPart && author !== localAuthor() && parts.some(stroke => stroke.active)
+      ? now + ANNOTATION_CAPTION_HOLD_MS : older?.captionUntil;
     const stroke: AnnotationStroke = { owner, author, sid: message.sid, id: message.id, part, phase, active: !finished && part === latestPart,
       points: message.points, color: parts[0]?.color ?? normalizeAnnotationColor(message.color) ?? DEFAULT_ANNOTATION_COLOR,
-      width: parts[0]?.width ?? message.width ?? 3, mode, fadeAt, expires };
+      width: parts[0]?.width ?? message.width ?? 3, mode, fadeAt, captionUntil, expires };
     let next = strokes.value.map(entry => entry === older ? stroke : sameStroke(entry)
       ? { ...entry, active: !finished && entry.part === latestPart, fadeAt, expires } : entry);
     if (!older) next.push(stroke);

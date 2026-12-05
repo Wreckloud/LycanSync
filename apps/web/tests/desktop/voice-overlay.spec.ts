@@ -70,7 +70,13 @@ test('整屏画笔独立于主窗口、按显示器坐标绘制，撤权和停�
     await page.screenshot({ path: test.info().outputPath('desktop-annotations.png'), omitBackground: true });
     await app.evaluate((_electron, paths) => {
       global.voiceOverlayTest.annotation.update(global.voiceOverlayTest.capture.sessionId, paths);
-    }, [retained, { ...live, active: false, fadeAt: Date.now() + 300 }]);
+    }, [retained, { ...live, active: false }]);
+    await expect(page.locator('.annotation-caption-anchor')).not.toHaveClass(/is-leaving/);
+    await expect(page.locator('.annotation-tip')).toHaveClass(/is-leaving/);
+    await expect(page.locator('.annotation-name')).toHaveText('测试队友');
+    await app.evaluate((_electron, paths) => {
+      global.voiceOverlayTest.annotation.update(global.voiceOverlayTest.capture.sessionId, paths);
+    }, [retained, { ...live, active: false, name: undefined, avatar: undefined, fadeAt: Date.now() + 300 }]);
     await expect(page.locator('.annotation-caption-anchor')).toHaveCount(0);
     await expect.poll(() => livePath.evaluate(path => Number(getComputedStyle(path).opacity))).toBeLessThan(0.95);
     await expect(livePath).toHaveCount(0);

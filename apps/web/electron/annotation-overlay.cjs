@@ -227,9 +227,9 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
       }
       overlay.activeUntil = Date.now() + ACTIVE_STROKE_IDLE_MS;
       overlay.paths = paths.map(({ id, points, color, width, fadeAt, active, author, name, avatar }) => {
-        const portrait = active ? safeAvatar(avatar) : undefined;
+        const portrait = name ? safeAvatar(avatar) : undefined;
         return { id, points, color, ...(width !== undefined && { width }), ...(fadeAt !== undefined && { fadeAt }),
-          ...(active && { active, author, name, avatar: portrait }) };
+          ...(active && { active }), ...((active || name) && { author, name, avatar: portrait }) };
       });
       pruneTransientPaths(overlay);
       if (!overlay.paths.length) return;
