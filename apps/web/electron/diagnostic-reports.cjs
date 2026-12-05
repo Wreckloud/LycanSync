@@ -87,11 +87,13 @@ async function compactSavedSamples(report, savedReports) {
   return compacted;
 }
 
-function hasScreenMedia(sample) {
-  return Array.isArray(sample?.streams) && sample.streams.length > 0 || sample?.native?.state === 'running';
+function hasScreenActivity(sample) {
+  // 后台停收仍有轨道记录，只有明确无可见位置且已禁用时才跳过。
+  return sample?.native?.state === 'running' || Array.isArray(sample?.streams) && sample.streams.some(stream =>
+    stream?.direction !== '接收' || stream.subscription?.enabled !== false || stream.viewing?.visibleViews !== 0);
 }
 function lastScreenActivity(report) {
-  const sample = report?.samples.findLast(hasScreenMedia);
+  const sample = report?.samples.findLast(hasScreenActivity);
   const time = Date.parse(sample?.time);
   return Number.isFinite(time) ? time : null;
 }
@@ -166,7 +168,7 @@ function createDiagnosticReportStore(directory, state = { savedThisRun: false, r
       if (prior) await retainScreenReport(prior.report);
     }
     // 首个无画面的快照固定完整使用窗口，后续空闲不能逐步冲掉它。
-    if (!hasScreenMedia(report.samples.at(-1))) await retainScreenReport(report);
+    if (!hasScreenActivity(report.samples.at(-1))) await retainScreenReport(report);
     await writeFile(temporary, text, 'utf8');
     if (!state.savedThisRun) {
       try { await rename(current, previous); }
@@ -237,4 +239,5 @@ function createDiagnosticReportStore(directory, state = { savedThisRun: false, r
   };
 }
 
-module.exports = { prepareCheckpoint, validateReportText, compactSavedSamples, createDiagnosticReportStore, parseDiagnosticReport, receivedReportPath, reportIdPattern };
+module.exports = { prepareCheckpoint, validateReportText, compactSavedSamples, createDiagnosticReportStore, parseDiagnosticReport,
+  hasScreenActivity, receivedReportPath, reportIdPattern };

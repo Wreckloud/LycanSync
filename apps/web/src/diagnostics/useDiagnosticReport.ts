@@ -612,7 +612,7 @@ export function useDiagnosticReport(options: {
         if (automaticRecording) trimAutomaticSamples(sample.elapsedMs);
         sampleCount.value = samples.length;
         if (!automaticRecording && samples.length >= MAX_SAMPLES) stop('limit');
-        void checkpoint(hasScreenMedia(samples.at(-2)) && !hasScreenMedia(sample));
+        void checkpoint(hasScreenActivity(samples.at(-2)) && !hasScreenActivity(sample));
       }
     } catch { if (!disposed && attempt === generation) error.value = '媒体统计暂时无法读取，记录中可能存在缺口。'; }
     finally { polling = false; }
@@ -765,11 +765,12 @@ export function useDiagnosticReport(options: {
     return report;
   }
 
-  function hasScreenMedia(sample: DiagnosticSample | undefined) {
-    return Boolean(sample && (sample.streams.length > 0 || sample.native?.state === 'running'));
+  function hasScreenActivity(sample: DiagnosticSample | undefined) {
+    return sample !== undefined && (sample.native?.state === 'running' || sample.streams.some(stream =>
+      stream.direction !== '接收' || stream.subscription.enabled !== false || stream.viewing?.visibleViews !== 0));
   }
   function hasUsage(sample: DiagnosticSample) {
-    return hasScreenMedia(sample) || sample.roomState !== null && sample.roomState !== 'disconnected'
+    return sample.native?.state === 'running' || sample.roomState !== null && sample.roomState !== 'disconnected'
       || sample.streams.length > 0 || sample.audio.length > 0 || sample.failures.length > 0;
   }
 

@@ -212,6 +212,28 @@ it('画面消失立即复用现有流程补存，空闲采样继续，不增加�
   expect(bridge.saveDiagnosticSnapshot).toHaveBeenCalledTimes(2);
 });
 
+it('后台已停收但轨道仍存在时，立即补存前台观看的统计', async () => {
+  const sample = snapshot();
+  const stream = sample.streams[0];
+  stream.direction = '接收';
+  stream.subscription = { subscribed: true, enabled: true, muted: false };
+  stream.viewing = { revision: 1, registeredViews: 1, visibleViews: 1, inactiveViews: 0,
+    hiddenWindowViews: 0, offscreenViews: 0, requestedQuality: 'high' };
+  collect.mockImplementation(async () => structuredClone(sample));
+  const { report } = setup();
+  const bridge = persistenceBridge();
+  report.setAutomatic(true);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(bridge.saveDiagnosticSnapshot).toHaveBeenCalledOnce();
+  sample.pageVisible = false;
+  stream.subscription.enabled = false;
+  stream.viewing = { ...stream.viewing, revision: 2, visibleViews: 0, hiddenWindowViews: 1, requestedQuality: null };
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(bridge.saveDiagnosticSnapshot).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(bridge.saveDiagnosticSnapshot).toHaveBeenCalledTimes(2);
+});
+
 it('资源阶段只导出状态与所选声音，不把录制路径或身份带入报告', () => {
   const input = snapshot();
   input.native = { state: 'running', recording: { phase: 'recording', holdingResources: true,

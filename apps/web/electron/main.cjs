@@ -27,7 +27,8 @@ const { createLoginPreferences } = require('./login-preferences.cjs');
 const { createRecordingEditor } = require('./recording-editor.cjs');
 const { createRecordingVoice } = require('./recording-voice.cjs');
 const { createMediaDiagnostics, readDiagnosticEvents, createProcessMetricsReader, observeVoiceSignalFailures } = require('./media-diagnostics.cjs');
-const { validateReportText, compactSavedSamples, createDiagnosticReportStore, parseDiagnosticReport, reportIdPattern } = require('./diagnostic-reports.cjs');
+const { validateReportText, compactSavedSamples, createDiagnosticReportStore, parseDiagnosticReport,
+  hasScreenActivity, reportIdPattern } = require('./diagnostic-reports.cjs');
 const { loadServerSettings, saveServerSettings } = require('./server-settings.cjs');
 const { createNativeThumbnailCache, monitorDisplayId } = require('./native-video-thumbnails.cjs');
 const { createSourceThumbnailLoader } = require('./native-window-thumbnails.cjs');
@@ -1150,7 +1151,7 @@ async function prepareDiagnosticReport(event, text, upload) {
     let report = current;
     let unavailableCount = 0;
     const hasMediaOrMarker = entry => entry.problemMarkers?.length
-      || entry.samples.some(sample => sample?.audio?.length || sample?.streams?.length);
+      || entry.samples.some(sample => sample?.audio?.length || hasScreenActivity(sample));
     if (!upload || !hasMediaOrMarker(current)) {
       const retained = await savedDiagnosticReports.all();
       if (!trustedSender(event) || closing || revision !== sessionRevision) return { saved: false };

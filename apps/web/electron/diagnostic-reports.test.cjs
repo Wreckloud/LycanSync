@@ -2,7 +2,8 @@ const assert = require('node:assert/strict');
 const { mkdir, mkdtemp, readFile, rename, rm, writeFile } = require('node:fs/promises');
 const { join, resolve } = require('node:path');
 const { test } = require('node:test');
-const { compactSavedSamples, createDiagnosticReportStore, parseDiagnosticReport, prepareCheckpoint, validateReportText, receivedReportPath } = require('./diagnostic-reports.cjs');
+const { compactSavedSamples, createDiagnosticReportStore, parseDiagnosticReport, prepareCheckpoint, validateReportText,
+  hasScreenActivity, receivedReportPath } = require('./diagnostic-reports.cjs');
 const { createDiagnosticCopies } = require('./diagnostic-copies.cjs');
 const { readFileSync } = require('node:fs');
 const { runInNewContext } = require('node:vm');
@@ -197,7 +198,7 @@ function ipcFixture() {
     diagnosticReportsGeneration: 0, diagnosticStartedAt: Date.parse('2026-10-26T00:00:00Z'),
     saveDirectories: { exportDirectory: async () => resolve('/private', 'exports') },
     gzipReport: require('node:util').promisify(require('node:zlib').gzip),
-    trustedSender: event => event.trusted, parseDiagnosticReport, validateReportText, compactSavedSamples,
+    trustedSender: event => event.trusted, parseDiagnosticReport, validateReportText, compactSavedSamples, hasScreenActivity,
     writeMediaDiagnostic: Object.assign(async entry => failures.push(entry), { flush: async () => {} }),
     Date, JSON, Error, resolve, mainWindow: {}, sessionRevision: 1, AbortController, diagnosticFileTask: undefined,
     diagnosticCopies: { async submit(json, check) { check(); const path = '/managed/report.json'; await state.writeFile(path, json); return path; } },
@@ -244,6 +245,36 @@ test('刚重开没有通话样本时，主动上传最近可排障报告并使�
   const body = JSON.parse(require('node:zlib').gunzipSync(result.gzip));
   assert.deepEqual(body, { ...previous, notes: 'new note' });
   assert.deepEqual(body, f.writes[0].report);
+});
+
+test('后台停收的轨道占满滚动窗口后，主动上传仍能取得最近的观看现场', async context => {
+  const { store } = await fixture(context);
+  const time = '2026-10-26T00:05:00Z';
+  const watching = { time, streams: [{ direction: '接收', subscription: { enabled: false }, viewing: { visibleViews: 1 } }] };
+  const paused = { time: '2026-10-26T00:05:02Z', pageVisible: false,
+    streams: [{ direction: '接收', subscription: { enabled: false }, viewing: { visibleViews: 0 } }] };
+  await store.save({ ...savedReport('watching'), endedAt: paused.time, samples: [watching, paused] });
+  const background = { ...savedReport('background'), endedAt: '2026-10-26T00:35:02Z',
+    samples: Array.from({ length: 900 }, (_, index) => ({ ...paused,
+      time: new Date(Date.parse(paused.time) + index * 2000).toISOString() })) };
+  await store.save(background);
+  const f = ipcFixture();
+  f.state.savedDiagnosticReports = store;
+  const upload = async entry => {
+    const result = await f.handlers.get('diagnostics:prepare-upload')({ trusted: true }, JSON.stringify(entry));
+    return JSON.parse(require('node:zlib').gunzipSync(result.gzip));
+  };
+  const body = await upload({ ...background, notes: '刚才看画面时一直等待' });
+  assert.equal(body.persistence?.lastScreenActivityAt, new Date(time).toISOString());
+  assert.deepEqual(body.samples, [watching, paused]);
+  assert.equal(body.notes, '刚才看画面时一直等待');
+  assert.deepEqual(body, f.writes[0].report);
+  assert.equal(body.savedReports, undefined);
+  const marker = { time: background.endedAt, category: 'no-audio', recording: true };
+  const marked = await upload({ ...background, problemMarkers: [marker] });
+  assert.deepEqual(marked.problemMarkers, [marker]);
+  const voice = await upload({ ...background, samples: [{ ...paused, audio: [{ packetsLost: 4 }] }] });
+  assert.deepEqual(voice.samples[0].audio, [{ packetsLost: 4 }]);
 });
 
 test('合并导出可逐条还原重叠窗口和旧版快照，同一时刻不同内容分别保留', async () => {
