@@ -1,7 +1,14 @@
 const { execFile } = require('node:child_process');
 const { win32 } = require('node:path');
 
-function createCaptureAccess({ executablePath, runFile = execFile, platform = process.platform }) {
+const captureAccessPrompt = {
+  type: 'question', title: '尝试无黄框共享',
+  message: '这个游戏以管理员身份运行',
+  detail: '点击「继续授权」后，Windows 会询问是否允许采集组件使用管理员权限。LycanSync 会尝试无黄框采集，不会开启长期授权。\n\n跳过也会继续共享这个窗口，Win10 可能显示系统黄框。',
+  buttons: ['跳过并共享', '继续授权'], defaultId: 0, cancelId: 0, noLink: true,
+};
+
+function createCaptureAccess({ executablePath, confirmTemporaryAccess, runFile = execFile, platform = process.platform }) {
   let preparing;
   let changing = false;
 
@@ -12,7 +19,9 @@ function createCaptureAccess({ executablePath, runFile = execFile, platform = pr
         cwd: win32.dirname(executablePath), windowsHide: true, timeout, maxBuffer: 16 * 1024,
       }, (error, stdout) => {
         if (error) {
-          reject(new Error(error.code === 1223 ? 'captureAccessCancelled' : 'captureAccessUnavailable'));
+          const code = error.code === 1223 ? 'captureAccessCancelled'
+            : error.code === 3 && operation === 'prepare' ? 'captureAccessConsentRequired' : 'captureAccessUnavailable';
+          reject(new Error(code));
           return;
         }
         resolve(stdout);
@@ -40,13 +49,19 @@ function createCaptureAccess({ executablePath, runFile = execFile, platform = pr
     } finally { changing = false; }
   }
 
-  function prepare() {
+  function prepare(signal) {
     if (changing) return Promise.reject(new Error('captureAccessBusy'));
-    if (!preparing) preparing = run('prepare', 180_000).finally(() => { preparing = undefined; });
+    if (!preparing) preparing = run('prepare').catch(async error => {
+      if (error.message !== 'captureAccessConsentRequired') throw error;
+      if (signal?.aborted || !await confirmTemporaryAccess?.(signal) || signal?.aborted) {
+        throw new Error('captureAccessCancelled');
+      }
+      await run('prepare-interactive', 180_000);
+    }).finally(() => { preparing = undefined; });
     return preparing;
   }
 
   return { status, setEnabled, prepare };
 }
 
-module.exports = { createCaptureAccess };
+module.exports = { createCaptureAccess, captureAccessPrompt };

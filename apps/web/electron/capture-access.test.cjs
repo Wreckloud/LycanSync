@@ -2,9 +2,10 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { createCaptureAccess } = require('./capture-access.cjs');
 
-function fixture() {
+function fixture(confirmTemporaryAccess) {
   const pending = [];
   const access = createCaptureAccess({ executablePath: 'C:\\Program Files\\LycanSync\\host.exe', platform: 'win32',
+    confirmTemporaryAccess,
     runFile: (path, args, options, done) => pending.push({ path, args, options, done }) });
   return { access, pending };
 }
@@ -18,6 +19,34 @@ test('授权状态来自系统，拒绝缺失或伪造的成功状态', async ()
   const invalid = access.status();
   pending.shift().done(null, '{}');
   await assert.rejects(invalid, /captureAccessStatusInvalid/);
+});
+
+test('需要 UAC 时先解释，只有继续授权才启动交互命令', async () => {
+  for (const decision of ['allow', 'skip', 'stop']) {
+    const controller = new AbortController();
+    let answer;
+    const { access, pending } = fixture(signal => new Promise(resolve => {
+      assert.equal(signal, controller.signal);
+      answer = resolve;
+    }));
+    const preparing = access.prepare(controller.signal);
+    const outcome = decision === 'allow' ? preparing : assert.rejects(preparing, /captureAccessCancelled/);
+    const silent = pending.shift();
+    assert.deepEqual(silent.args, ['--capture-access', 'prepare']);
+    silent.done({ code: 3 });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(pending.length, 0);
+    if (decision === 'stop') controller.abort();
+    answer(decision !== 'skip');
+    await new Promise(resolve => setImmediate(resolve));
+    if (decision === 'allow') {
+      const interactive = pending.shift();
+      assert.deepEqual(interactive.args, ['--capture-access', 'prepare-interactive']);
+      interactive.done(null, '');
+    }
+    await outcome;
+    assert.equal(pending.length, 0);
+  }
 });
 
 test('同一次临时授权合并请求，取消不缓存为授权成功', async () => {

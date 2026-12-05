@@ -14,7 +14,7 @@ const { validNativeAudioSessionId } = require('./native-audio-session.cjs');
 const { createApplicationAudioSources } = require('./application-audio-sources.cjs');
 const { createNativeScreenAudio } = require('./native-screen-audio.cjs');
 const { createNativeVideoSession } = require('./native-video-session.cjs');
-const { createCaptureAccess } = require('./capture-access.cjs');
+const { createCaptureAccess, captureAccessPrompt } = require('./capture-access.cjs');
 const { createDiagnosticCopies } = require('./diagnostic-copies.cjs');
 const { createSaveDirectories } = require('./save-directories.cjs');
 const { createRecording } = require('./recording.cjs');
@@ -401,7 +401,13 @@ const nativeScreenAudio = createNativeScreenAudio({ host: obsCaptureHost, getVid
 const annotationOverlay = createAnnotationOverlay({ BrowserWindow, screen, session, getVideo: () => nativeVideo.current,
   readWindowPlacement: (sessionId, overlayWindowId) => mediaHelper.readAnnotationWindow(sessionId, overlayWindowId),
   onFailure: reason => { void writeMediaDiagnostic({ stage: 'annotationOverlayUnavailable', reason }); } });
-const captureAccess = createCaptureAccess({ executablePath: obsHostSettings.executablePath });
+const captureAccess = createCaptureAccess({ executablePath: obsHostSettings.executablePath,
+  confirmTemporaryAccess: async signal => {
+    if (!mainWindow || mainWindow.isDestroyed() || closing || signal?.aborted) return false;
+    const { response } = await dialog.showMessageBox(mainWindow, { ...captureAccessPrompt, signal });
+    return response === 1;
+  },
+});
 const nativeVideo = createNativeVideoSession({ host: obsCaptureHost, mediaHelper, captureAccess,
   getSources: () => nativeVideoSourcesById, isCaptureGame: executable => activityMonitor.isCaptureGame(executable),
   getBridge: () => nativeMediaBridge ??= loadNativeMediaBridge(), getWindow: () => mainWindow, sharedTexture,

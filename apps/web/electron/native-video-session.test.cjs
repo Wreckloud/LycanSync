@@ -459,20 +459,16 @@ test('管理员游戏只在确认共享后请求权限，沿用原窗口身份',
     lifetimeName: f.target.lifetimeName, processId: 123, processCreationTime: '456', elevated: true });
 });
 
-test('自动模式取消权限保留窗口共享，手动游戏取消则不启动', async () => {
+test('跳过授权后使用原窗口共享，包括手动选游戏采集时', async () => {
   for (const method of ['auto', 'game']) {
     const f = gameRoutingFixture(async () => true, undefined, false,
       { prepare: async () => { throw new Error('captureAccessCancelled'); } });
     f.target.requiresElevation = true;
-    const starting = f.start({ hideCursor: false, hideBorder: false, windowMethod: method });
-    if (method === 'auto') {
-      await starting;
-      assert.equal(f.calls.find(call => call.action === 'start').target.kind, 'window');
-    } else {
-      await assert.rejects(starting, /captureAccessCancelled/);
-      assert.ok(!f.calls.some(call => call.action === 'start'));
-      assert.ok(f.calls.some(call => call.action === 'release'));
-    }
+    await f.start({ hideCursor: false, hideBorder: true, windowMethod: method });
+    const capture = f.calls.find(call => call.action === 'start');
+    assert.equal(capture.target.kind, 'window');
+    assert.equal(capture.target.windowId, f.target.windowId);
+    assert.deepEqual(capture.settings, { hideCursor: false, hideBorder: false, windowMethod: 'window' });
   }
 });
 

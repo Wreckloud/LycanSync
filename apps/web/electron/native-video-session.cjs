@@ -148,15 +148,18 @@ function createNativeVideoSession({ host: obsCaptureHost, mediaHelper, getSource
         const { windowId, lifetimeName, processId, processCreationTime } = target;
         let elevated = game && target.requiresElevation === true;
         if (elevated) {
+          const permissionPrompt = new AbortController();
+          video.permissionPrompt = permissionPrompt;
           try {
             if (!captureAccess) throw new Error('captureAccessUnavailable');
-            await captureAccess.prepare();
-          }
-          catch (error) {
-            if (method !== 'auto' || !['captureAccessCancelled', 'captureAccessUnavailable'].includes(error.message)) throw error;
+            await captureAccess.prepare(permissionPrompt.signal);
+          } catch (error) {
+            if (error.message !== 'captureAccessCancelled'
+                && (method !== 'auto' || error.message !== 'captureAccessUnavailable')) throw error;
             void writeMediaDiagnostic({ stage: 'screenCaptureSelectionUnavailable', code: error.message });
             game = false; elevated = false;
-          }
+            settings = { ...settings, windowMethod: 'window', hideBorder: false };
+          } finally { video.permissionPrompt = undefined; }
           if (isClosing() || video.stopping || nativeVideoSession !== video) throw new Error('nativeVideoSessionStopped');
         }
         target = { kind: game ? 'game' : 'window', windowId, lifetimeName, processId, processCreationTime,
@@ -256,6 +259,7 @@ function createNativeVideoSession({ host: obsCaptureHost, mediaHelper, getSource
     if (!preserveGameFollow && video.gameFollowId) getGameFollow().end(video.gameFollowId);
     if (video.stopPromise) return video.stopPromise;
     video.stopping = true;
+    video.permissionPrompt?.abort();
     onCaptureStopping?.(sessionId);
     const startedAt = performance.now();
     video.stopPromise = (async () => {

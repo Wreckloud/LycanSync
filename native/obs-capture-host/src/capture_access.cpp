@@ -245,12 +245,13 @@ std::optional<int> capture_access_command(int argc, wchar_t **argv) {
           }
         }
         code = 0;
-      } else if (operation == L"prepare") {
+      } else if (operation == L"prepare" || operation == L"prepare-interactive") {
         if (elevated_capture_broker_ready()) code = 0;
         else if (registered(scheduler)) {
           VARIANT empty{}; ComPtr<IRunningTask> running;
           check(scheduler.task()->Run(empty, &running)); code = 0;
-        } else {
+        } else if (operation == L"prepare" && can_authorize()) code = 3;
+        else if (operation == L"prepare-interactive" && can_authorize()) {
           // 临时授权只启动受限采集入口，不注册任务或修改系统 UAC 设置。
           SHELLEXECUTEINFOW launch{sizeof(launch)};
           launch.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC; launch.lpVerb = L"runas";
