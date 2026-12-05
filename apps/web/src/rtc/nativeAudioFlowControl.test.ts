@@ -144,16 +144,18 @@ async function mainAudio(channels: number, publishing = true) {
     drops: async () => channels === 1 ? (await capture.diagnostics()).microphoneCaptureDroppedChunks : capture.droppedChunks };
 }
 describe.each([1, 2])('native audio %i-channel pipe buffering', (channels) => {
-  it('retains ten combined packets and sends one at a time until acknowledged', async () => {
+  const inFlightLimit = channels === 1 ? 3 : 1;
+  const playbackQueueLimit = 3 + inFlightLimit;
+
+  it('retains ten combined packets and fills the send window as packets are acknowledged', async () => {
     const main = await mainAudio(channels);
     const { sent, receive, packet, acknowledge } = main;
     receive(Buffer.concat(Array.from({ length: 10 }, (_, index) => packet(index + 1))));
-    expect(sent).toHaveLength(1);
+    expect(sent).toHaveLength(inFlightLimit);
     expect(sent[0].sessionId).toBe('session-b');
     expect(await main.drops()).toBe(0);
-    for (let index = 1; index < 10; index++) acknowledge();
+    for (let sequence = 1; sequence <= 10; sequence++) acknowledge('session-b', sequence);
     expect(sent.map((message) => Buffer.from(message.pcm).readFloatLE())).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    acknowledge();
     expect(sent).toHaveLength(10);
   });
   it('connects pipe acknowledgements to playback without gaps or an unbounded renderer backlog', async () => {
@@ -174,7 +176,7 @@ describe.each([1, 2])('native audio %i-channel pipe buffering', (channels) => {
     };
     main.receive(Buffer.concat(Array.from({ length: 10 }, (_, index) => main.packet(index + 1))));
     deliver();
-    expect(playback.processor.queue).toHaveLength(4);
+    expect(playback.processor.queue).toHaveLength(playbackQueueLimit);
     const samples: number[] = [];
     for (let quantum = 0; quantum < 38; quantum++) {
       samples.push(...playback.render(128)[0]);
@@ -183,7 +185,7 @@ describe.each([1, 2])('native audio %i-channel pipe buffering', (channels) => {
         main.acknowledge('session-b', acknowledgement.sequence, acknowledgement.droppedChunks);
       }
       deliver();
-      expect(playback.processor.queue.length).toBeLessThanOrEqual(4);
+      expect(playback.processor.queue.length).toBeLessThanOrEqual(playbackQueueLimit);
     }
     expect(samples.slice(0, 4800)).toEqual(Array.from({ length: 10 }, (_, index) => Array(480).fill(index + 1)).flat());
     expect(await main.drops()).toBe(0);
@@ -207,28 +209,26 @@ describe.each([1, 2])('native audio %i-channel pipe buffering', (channels) => {
   it('rejects a late acknowledgement from another session with the same sequence', async () => {
     const main = await mainAudio(channels);
     const { sent, receive, packet, acknowledge } = main;
-    receive(Buffer.concat([packet(1), packet(2)]));
-    expect(sent.at(-1)?.sequence).toBe(1);
+    receive(Buffer.concat(Array.from({ length: inFlightLimit + 1 }, (_, index) => packet(index + 1))));
+    expect(sent[0].sequence).toBe(1);
 
     acknowledge('session-a', 1, 7);
-    expect(sent.at(-1)?.sequence).toBe(1);
     expect(await main.drops()).toBe(0);
-    expect(sent).toHaveLength(1);
+    expect(sent).toHaveLength(inFlightLimit);
 
     acknowledge('session-b', 1, 2);
-    expect(sent.at(-1)?.sequence).toBe(2);
+    expect(sent.at(-1)?.sequence).toBe(inFlightLimit + 1);
     expect(await main.drops()).toBe(2);
-    expect(sent).toHaveLength(2);
-    expect(sent[1].sessionId).toBe('session-b');
+    expect(sent).toHaveLength(inFlightLimit + 1);
+    expect(sent.at(-1)?.sessionId).toBe('session-b');
   });
   it('rejects missing or invalid acknowledgement session identifiers', async () => {
     const main = await mainAudio(channels);
     const { sent, receive, packet, acknowledge } = main;
-    receive(Buffer.concat([packet(1), packet(2)]));
+    receive(Buffer.concat(Array.from({ length: inFlightLimit + 1 }, (_, index) => packet(index + 1))));
     acknowledge('', 1, 5);
-    expect(sent.at(-1)?.sequence).toBe(1);
     expect(await main.drops()).toBe(0);
-    expect(sent).toHaveLength(1);
+    expect(sent).toHaveLength(inFlightLimit);
   });
 });
 
