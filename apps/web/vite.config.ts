@@ -9,7 +9,7 @@ const projectRoot = fileURLToPath(new URL('../..', import.meta.url));
 export default defineConfig(({ mode }) => ({
   envDir: projectRoot,
   plugins: [vue()],
-  build: { rollupOptions: { input: { app: 'index.html', overlay: 'overlay.html', viewer: 'viewer.html' } } },
+  build: { rollupOptions: { input: { app: 'index.html', overlay: 'overlay.html', annotations: 'annotation-overlay.html', viewer: 'viewer.html' } } },
   server: {
     host: '127.0.0.1',
     port: webPort,

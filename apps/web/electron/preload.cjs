@@ -236,6 +236,7 @@ contextBridge.exposeInMainWorld('lycanDesktop', {
   getNativeVideoSourceThumbnails: (sources) => ipcRenderer.invoke('media:video-source-thumbnails', sources),
   getScreenShareSupport: () => ipcRenderer.invoke('settings:screen-share:support'),
   startNativeVideo: (sourceId, maxFps, settings, resolution, discoveryId) => ipcRenderer.invoke('media:native-video:start', sourceId, maxFps, settings, resolution, discoveryId),
+  updateScreenAnnotationOverlay: (sessionId, paths) => ipcRenderer.send('annotation-overlay:update', sessionId, paths),
   findNativeGameSource: (id) => ipcRenderer.invoke('media:game-follow:source', id),
   switchNativeGameVideo: (id, sourceId, maxFps, settings, resolution) => {
     stopReceivingNativeVideo(nativeVideoCanvasSessionId);

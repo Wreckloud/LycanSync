@@ -37,6 +37,7 @@ const { applyRuntimePaths } = require('./runtime-paths.cjs');
 const { createActivityHelper } = require('./activity-helper.cjs');
 const { createLeagueCaptureFollow } = require('./league-capture.cjs');
 const { createVoiceOverlay } = require('./voice-overlay.cjs');
+const { createAnnotationOverlay } = require('./annotation-overlay.cjs');
 const { initialWindowBounds } = require('./window-layout.cjs');
 const { createScreenShareWindows } = require('./screen-share-windows.cjs');
 
@@ -394,11 +395,14 @@ const nativeScreenAudio = createNativeScreenAudio({ host: obsCaptureHost, getVid
   getRecording: () => recording, getWindow: () => mainWindow, isClosing: () => closing,
   capability: screenShareAudioCapability, writeDiagnostic: writeMediaDiagnostic });
 
+const annotationOverlay = createAnnotationOverlay({ BrowserWindow, screen, session, getVideo: () => nativeVideo.current,
+  onFailure: reason => { void writeMediaDiagnostic({ stage: 'annotationOverlayUnavailable', reason }); } });
 const nativeVideo = createNativeVideoSession({ host: obsCaptureHost, mediaHelper,
   getSources: () => nativeVideoSourcesById, isCaptureGame: executable => activityMonitor.isCaptureGame(executable),
   getBridge: () => nativeMediaBridge ??= loadNativeMediaBridge(), getWindow: () => mainWindow, sharedTexture,
   getRecording: () => recording, screenAudio: nativeScreenAudio, getGameFollow: () => leagueCaptureFollow,
-  isClosing: () => closing, setMediaBackgroundActive, writeDiagnostic: writeMediaDiagnostic, recordFailure: recordVideoFailure });
+  isClosing: () => closing, setMediaBackgroundActive, writeDiagnostic: writeMediaDiagnostic, recordFailure: recordVideoFailure,
+  onCaptureStopping: annotationOverlay.stop });
 
 const recordingVoice = createRecordingVoice();
 const recording = createRecording({
@@ -894,6 +898,9 @@ if (!app.requestSingleInstanceLock()) {
     screen.on('display-added', voiceOverlay.correctPlacement);
     screen.on('display-removed', voiceOverlay.correctPlacement);
     screen.on('display-metrics-changed', voiceOverlay.correctPlacement);
+    screen.on('display-added', annotationOverlay.invalidateDisplay);
+    screen.on('display-removed', annotationOverlay.invalidateDisplay);
+    screen.on('display-metrics-changed', annotationOverlay.invalidateDisplay);
     powerMonitor.on('resume', voiceOverlay.correctPlacement);
     powerMonitor.on('unlock-screen', voiceOverlay.correctPlacement);
     powerMonitor.on('lock-screen', () => audioShortcuts.block('lock', true));
@@ -1734,6 +1741,10 @@ ipcMain.handle('audio-shortcuts:hold', (event, owner, roomId, sequence) => { req
 ipcMain.handle('audio-shortcuts:activate', (event, owner, roomId) => { requireShortcutSender(event); audioShortcuts.activate(owner, roomId); });
 ipcMain.handle('audio-shortcuts:capture', (event, owner, enabled) => { requireShortcutSender(event); audioShortcuts.capture(owner, enabled); });
 ipcMain.handle('audio-shortcuts:end', (event, owner) => { if (!trustedSender(event)) throw new Error('请求来源无效'); audioShortcuts.end(owner); });
+ipcMain.on('annotation-overlay:update', (event, sessionId, paths) => {
+  if (trustedSender(event) && !closing) annotationOverlay.update(sessionId, paths);
+});
+ipcMain.handle('annotation-overlay:ready', event => annotationOverlay.ready(event));
 ipcMain.handle('voice-overlay:begin', (event) => {
   if (!trustedSender(event) || closing) throw new Error('请求来源无效');
   return voiceOverlay.begin();

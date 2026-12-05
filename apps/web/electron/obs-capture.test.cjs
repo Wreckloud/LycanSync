@@ -19,7 +19,7 @@ function primaryMonitorName() {
 }
 
 test('OBS 真实宿主固定三槽背压、恢复和正常停止，不含 Electron 导入验收',
-  { skip: windowOnly ? '本次为窗口测试，不采集显示器' : deviceTestSkip, timeout: 35_000 }, async (context) => {
+  { skip: windowOnly || process.env.LYCANSYNC_CAPTURE_ANNOTATION_CHECK === '1' ? '本次只验证指定场景' : deviceTestSkip, timeout: 35_000 }, async (context) => {
   assert.equal(process.platform, 'win32');
   const prepared = resolve(__dirname, '../../../release/build-cache/obs-32.2.2/prepared');
   const failures = [], diagnostics = [];
@@ -133,8 +133,12 @@ test('OBS 真实来源纹理经生产入口到页面轨道，重复停止及故�
     const expectedCases = process.env.LYCANSYNC_CAPTURE_REPEAT_CHECK === '1' ? repeatModes.length : process.env.LYCANSYNC_CAPTURE_APPLICATION_CHECK === '1'
       ? (process.env.LYCANSYNC_CAPTURE_APPLICATION_WINDOW_ID ? Number(process.env.LYCANSYNC_CAPTURE_APPLICATION_REPEATS ?? 1) : 2)
       : process.env.LYCANSYNC_CAPTURE_RESOURCE_CHECK === '1' || process.env.LYCANSYNC_CAPTURE_QUALITY_CHECK === '1'
+        || process.env.LYCANSYNC_CAPTURE_ANNOTATION_CHECK === '1'
         || process.env.LYCANSYNC_CAPTURE_WINDOW_CHECK === '1' || process.env.LYCANSYNC_CAPTURE_GAME_CHECK === '1' ? 1 : 6;
     assert.equal(result.cases.length, expectedCases, details);
+    if (process.env.LYCANSYNC_CAPTURE_ANNOTATION_CHECK === '1') {
+      assert.deepEqual(result.cases, [{ mode: 'annotation-exclusion', pixelsChecked: true }], details);
+    }
     if (process.env.LYCANSYNC_CAPTURE_STARTUP_CHECK === '1') {
       assert.deepEqual(result.cases.map(entry => [entry.mode, entry.requestedHeight, entry.requestedFps]), [
         ['cold', 1080, 60], ['prewarmed', 1080, 60], ['restart', 1080, 60],

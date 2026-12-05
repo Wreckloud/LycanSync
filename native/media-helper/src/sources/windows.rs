@@ -466,6 +466,7 @@ fn requires_window_capture(process_id: u32) -> Result<bool, ErrorCode> {
 pub(super) fn monitor_video_target(
     monitor: HMONITOR,
 ) -> Result<crate::protocol::ReservedVideoTarget, ErrorCode> {
+    let _dpi_context = ThreadDpiAwarenessContext::per_monitor_v2()?;
     let mut info = MONITORINFOEXW::default();
     info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
     if !is_live_monitor(monitor)
@@ -473,10 +474,17 @@ pub(super) fn monitor_video_target(
     {
         return Err(ErrorCode::InvalidRequest);
     }
+    let rect = info.monitorInfo.rcMonitor;
     Ok(crate::protocol::ReservedVideoTarget::Monitor {
         monitor_name: String::from_utf16_lossy(&info.szDevice)
             .trim_end_matches('\0')
             .to_owned(),
+        monitor_bounds: crate::protocol::MonitorBounds {
+            x: rect.left,
+            y: rect.top,
+            width: rect.right - rect.left,
+            height: rect.bottom - rect.top,
+        },
     })
 }
 

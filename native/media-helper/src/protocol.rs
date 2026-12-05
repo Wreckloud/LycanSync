@@ -245,6 +245,14 @@ pub struct MonitorOrigin {
     pub y: i32,
 }
 
+#[derive(Serialize, Debug)]
+pub struct MonitorBounds {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
 #[derive(Clone, Serialize, Debug, Eq, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct VideoSource {
@@ -272,6 +280,7 @@ pub struct VideoSource {
 pub enum ReservedVideoTarget {
     Monitor {
         monitor_name: String,
+        monitor_bounds: MonitorBounds,
     },
     Window {
         window_id: String,
@@ -506,10 +515,17 @@ mod tests {
         assert_eq!(value["target"]["kind"], "window");
         let monitor = serde_json::to_value(super::ReservedVideoTarget::Monitor {
             monitor_name: "\\\\.\\DISPLAY1".to_owned(),
+            monitor_bounds: super::MonitorBounds {
+                x: -1920,
+                y: 0,
+                width: 1920,
+                height: 1080,
+            },
         })
         .unwrap();
         assert_eq!(monitor["kind"], "monitor");
         assert_eq!(monitor["monitorName"], "\\\\.\\DISPLAY1");
+        assert_eq!(monitor["monitorBounds"]["x"], -1920);
         assert!(monitor.get("windowId").is_none());
         assert!(serde_json::from_str::<super::CommandEnvelope>(
             r#"{"command":"reserveWindowVideo","protocolVersion":1,"requestId":"old","sessionId":"video","sourceId":"window:1:0"}"#

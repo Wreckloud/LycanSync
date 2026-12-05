@@ -6,6 +6,7 @@ const { createNativeVideoTextures } = require('./native-video-textures.cjs');
 function createNativeVideoSession({ host: obsCaptureHost, mediaHelper, getSources, isCaptureGame,
   getBridge, getWindow, sharedTexture, getRecording, screenAudio: nativeScreenAudio, getGameFollow,
   isClosing, setMediaBackgroundActive, writeDiagnostic: writeMediaDiagnostic, recordFailure: recordVideoFailure,
+  onCaptureStopping,
   platform = process.platform }) {
   let nativeVideoSession;
   let nativeVideoPreparation;
@@ -116,6 +117,7 @@ function createNativeVideoSession({ host: obsCaptureHost, mediaHelper, getSource
       video.targetState = mediaHelper.videoCapture?.state;
       let target = await reservation;
       video.executable = target.executable;
+      video.monitorBounds = target.kind === 'monitor' ? target.monitorBounds : undefined;
       if (isClosing() || video.stopping || nativeVideoSession !== video) throw new Error('nativeVideoSessionStopped');
       if (settings?.followGame !== undefined && settings.followGame !== 'league') throw new Error('nativeGameFollowTargetInvalid');
       if (settings?.followGame === 'league') {
@@ -238,6 +240,7 @@ function createNativeVideoSession({ host: obsCaptureHost, mediaHelper, getSource
     if (!preserveGameFollow && video.gameFollowId) getGameFollow().end(video.gameFollowId);
     if (video.stopPromise) return video.stopPromise;
     video.stopping = true;
+    onCaptureStopping?.(sessionId);
     const startedAt = performance.now();
     video.stopPromise = (async () => {
       const controlFailure = video.retryCaptureStop ? undefined : await stopVideoConsumers(video);

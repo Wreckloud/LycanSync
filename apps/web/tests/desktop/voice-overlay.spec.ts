@@ -8,6 +8,8 @@ declare global {
     owner: string;
     mainId: number;
     failures: string[];
+    capture: { sessionId: string; stopping?: boolean };
+    annotation: { update(sessionId: string, paths: number[][][]): void; stop(sessionId: string): void };
     manager: {
       configure(owner: string, settings: VoiceOverlaySettings): void;
       update(owner: string, snapshot: VoiceOverlaySnapshot): void;
@@ -22,6 +24,47 @@ const settings: VoiceOverlaySettings = { enabled: true, captureExcluded: false, 
 const snapshot: VoiceOverlaySnapshot = { sequence: 1, roomId: 'synthetic-room', status: 'connected',
   members: [{ identity: 'one', name: '测试成员', microphone: true, listening: true, speaking: true }],
   portraits: [{ identity: 'one', avatar: '' }] };
+
+test('整屏画笔独立于主窗口、按显示器坐标绘制，撤权和停止后立即隐藏', async () => {
+  const env = desktopTestEnvironment(test.info().outputDir, 'http://127.0.0.1:1');
+  if (process.env.LYCANSYNC_OVERLAY_TEST_DEV_URL) env.LYCANSYNC_DEV_RENDERER_URL = process.env.LYCANSYNC_OVERLAY_TEST_DEV_URL;
+  const app = await electron.launch({ args: [resolve('tests/desktop/fixtures/voiceOverlayApp.cjs'),
+    '--user-data-dir=' + test.info().outputPath('profile')], env });
+  try {
+    await expect.poll(() => app.evaluate(() => Boolean(global.voiceOverlayTest))).toBe(true);
+    const paths = [[[100, 150], [500, 500], [800, 750]]];
+    await app.evaluate(({ BrowserWindow }, paths) => {
+      const { annotation, capture, mainId } = global.voiceOverlayTest;
+      const main = BrowserWindow.fromId(mainId)!;
+      main.show();
+      main.minimize();
+      annotation.update(capture.sessionId, paths);
+    }, paths);
+    const overlayPage = () => app.windows().find(window => window.url().endsWith('/annotation-overlay.html'));
+    await expect.poll(() => Boolean(overlayPage())).toBe(true);
+    const page = overlayPage()!;
+    await expect(page.locator('polyline')).toHaveAttribute('points', '100,150 500,500 800,750');
+    const displayBounds = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().bounds);
+    await expect.poll(() => app.evaluate(({ BrowserWindow }) => {
+      const main = BrowserWindow.fromId(global.voiceOverlayTest.mainId)!;
+      const overlay = BrowserWindow.getAllWindows().find(window => window !== main)!;
+      return { minimized: main.isMinimized(), visible: overlay.isVisible(), topmost: overlay.isAlwaysOnTop(),
+        display: overlay.getContentBounds(),
+        inactive: !overlay.isFocusable(), isolated: overlay.webContents.session !== main.webContents.session };
+    })).toEqual({ minimized: true, visible: true, topmost: true, display: displayBounds, inactive: true, isolated: true });
+    expect(await page.evaluate(() => typeof window.lycanDesktop)).toBe('undefined');
+    await page.screenshot({ path: test.info().outputPath('desktop-annotations.png'), omitBackground: true });
+    await app.evaluate(({ BrowserWindow }) => {
+      const { annotation, capture, mainId } = global.voiceOverlayTest;
+      annotation.update(capture.sessionId, []);
+      const overlay = BrowserWindow.getAllWindows().find(window => window.id !== mainId)!;
+      if (overlay.isVisible()) throw new Error('撤权后浮层仍在显示');
+      capture.stopping = true;
+      annotation.stop(capture.sessionId);
+    });
+    await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
+  } finally { await app.close(); }
+});
 
 test('隔离覆盖页：真实协议与preload、说话展示、权限隔离、最小化、模式切换及清理', async () => {
   const env = desktopTestEnvironment(test.info().outputDir, 'http://127.0.0.1:1');

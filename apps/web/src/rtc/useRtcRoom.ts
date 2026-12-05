@@ -245,6 +245,22 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     localShare: annotationShare,
   }));
   watch(annotationShare, annotations.updateLocalShare, { flush: 'sync' });
+  let annotatedCaptureSession: string | undefined;
+  watch(annotations.strokes, strokes => {
+    const desktop = window.lycanDesktop;
+    if (!desktop?.updateScreenAnnotationOverlay) return;
+    const capture = screenShareResource;
+    const share = capture?.kind === 'monitor' && annotationShare();
+    const localIdentity = activeRoom.value?.localParticipant.identity;
+    const paths = share ? strokes.filter(stroke => stroke.owner === localIdentity && stroke.sid === share.sid)
+      .map(stroke => stroke.points) : [];
+    const sessionId = paths.length ? capture?.captureSessionId ?? undefined : undefined;
+    if (annotatedCaptureSession && annotatedCaptureSession !== sessionId) {
+      desktop.updateScreenAnnotationOverlay(annotatedCaptureSession, []);
+    }
+    annotatedCaptureSession = sessionId;
+    if (sessionId) desktop.updateScreenAnnotationOverlay(sessionId, paths);
+  }, { flush: 'sync' });
 
   function updateTrackSubscriptionPermissions(currentRoom: Room) {
     if (activeRoom.value !== currentRoom) return;

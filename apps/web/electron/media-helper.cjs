@@ -740,7 +740,12 @@ function normalizeRemoteInput(input) {
 function readVideoTarget(target, sourceId) {
   if (target?.kind === 'monitor' && sourceId.startsWith('monitor:')
       && typeof target.monitorName === 'string' && /^\\\\\.\\DISPLAY[1-9]\d*$/i.test(target.monitorName)) {
-    return { kind: 'monitor', monitorName: target.monitorName };
+    const bounds = target.monitorBounds;
+    // 老的采集宿主仍可共享；没有可信边界时不启动桌面画笔。
+    const monitorBounds = bounds && [bounds.x, bounds.y].every(value => Number.isInteger(value) && Math.abs(value) <= 2147483647)
+      && [bounds.width, bounds.height].every(value => Number.isInteger(value) && value > 0 && value <= 32768)
+      ? { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height } : undefined;
+    return { kind: 'monitor', monitorName: target.monitorName, ...(monitorBounds && { monitorBounds }) };
   }
   if (target?.kind !== 'window' || !sourceId.startsWith('window:')
       || (target.minimized !== undefined && typeof target.minimized !== 'boolean')

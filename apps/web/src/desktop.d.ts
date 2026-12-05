@@ -184,7 +184,12 @@ interface Window {
     ready(): Promise<void>;
     onView(callback: (view: import('./overlay/types').VoiceOverlayView) => void): () => void;
   };
+  lycanAnnotationView?: {
+    ready(): Promise<void>;
+    onPaths(callback: (paths: import('./rtc/screenAnnotations').AnnotationPoint[][]) => void): void;
+  };
   lycanDesktop?: {
+    updateScreenAnnotationOverlay(sessionId: string, paths: import('./rtc/screenAnnotations').AnnotationPoint[][]): void;
     copyText(text: string): Promise<void>;
     runStartupUpdate(): Promise<StartupUpdateState>;
     getUpdateState(): Promise<StartupUpdateState>;

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, sharedTexture, screen, session } = require('electron');
+const { app, BrowserWindow, ipcMain, net, protocol, sharedTexture, screen, session } = require('electron');
 const { readFileSync, existsSync } = require('node:fs');
 const { Module } = require('node:module');
 const { resolve } = require('node:path');
@@ -27,7 +27,9 @@ const applicationCheck = process.env.LYCANSYNC_CAPTURE_APPLICATION_CHECK === '1'
 const applicationRepeats = Number(process.env.LYCANSYNC_CAPTURE_APPLICATION_REPEATS ?? 1);
 if (![1, 2, 3].includes(applicationRepeats)) throw new Error('invalidApplicationTestRepeats');
 const startupCheck = process.env.LYCANSYNC_CAPTURE_STARTUP_CHECK === '1';
-if ([resourceCheck, qualityCheck, windowCheck, applicationCheck, gameCheck, startupCheck].filter(Boolean).length > 1) throw new Error('captureTestModesConflict');
+const annotationCheck = process.env.LYCANSYNC_CAPTURE_ANNOTATION_CHECK === '1';
+if ([resourceCheck, qualityCheck, windowCheck, applicationCheck, gameCheck, startupCheck, annotationCheck].filter(Boolean).length > 1) throw new Error('captureTestModesConflict');
+if (annotationCheck) protocol.registerSchemesAsPrivileged([{ scheme: 'lycan', privileges: { standard: true, secure: true } }]);
 const rustPath = resolve(projectRoot, 'native/media-helper/target/release/lycansync-media.exe');
 const cases = [];
 const failures = [];
@@ -246,6 +248,47 @@ app.whenReady().then(async () => {
   const point = { x: Math.round((bounds.x + 48 - display.bounds.x) / display.bounds.width * 1920),
     y: Math.round((bounds.y + 48 - display.bounds.y) / display.bounds.height * 1080) };
   const probe = () => renderer(`probe(${point.x},${point.y})`);
+  if (annotationCheck) {
+    const { createAnnotationOverlay } = require('../annotation-overlay.cjs');
+    const { createOverlayPage } = require('../voice-overlay.cjs');
+    const overlaySession = session.fromPartition('voice-overlay');
+    overlaySession.protocol.handle('lycan', createOverlayPage({ rendererRoot: resolve(__dirname, '../../dist'), fetch: url => net.fetch(url) }));
+    let overlayError;
+    const overlay = createAnnotationOverlay({ BrowserWindow, screen, session, getVideo: () => production.nativeVideo.current,
+      onFailure: reason => { overlayError = reason; } });
+    ipcMain.handle('annotation-overlay:ready', event => overlay.ready(event));
+    await renderer(`start(${JSON.stringify(sourceId)})`);
+    const capture = production.nativeVideo.current;
+    try {
+      assert(capture.monitorBounds, 'annotationMonitorBoundsMissing');
+      testPhase = 'annotation-baseline';
+      let sampledPixel;
+      const markerMatches = async (coarseRgb) => {
+        const { pixel } = await probe();
+        sampledPixel = pixel;
+        return pixel && coarseRgb(pixel);
+      };
+      await until(() => markerMatches(([r, g, b]) => r > 150 && g < 80 && b > 100));
+      const x = Math.round(point.x / 1920 * 1000), y = Math.round(point.y / 1080 * 1000);
+      testPhase = 'annotation-create-overlay';
+      overlay.update(capture.sessionId, [[[x - 15, y], [x + 15, y]], [[x - 15, y + 2], [x + 15, y + 2]]]);
+      const layer = await until(() => BrowserWindow.getAllWindows().find(candidate => candidate !== window && candidate.isVisible()));
+      await until(() => layer.webContents.executeJavaScript('document.querySelectorAll("polyline").length === 2'));
+      // 正对同一个合成色块。先验证生产的首次显示路径，再取消排除作为坐标命中的对照。
+      testPhase = 'annotation-protected';
+      await renderer('markerCyan()');
+      await until(() => markerMatches(([r, g, b]) => r < 80 && g > 130 && b > 130), 2100)
+        .catch(() => { throw new Error(`annotationProtectedPixel:${sampledPixel}`); });
+      testPhase = 'annotation-unprotected';
+      layer.setContentProtection(false);
+      await until(() => markerMatches(([r, g, b]) => r > 170 && g > 140 && b < 205), 2100)
+        .catch(() => { throw new Error(`annotationUnprotectedPixel:${sampledPixel}`); });
+      assert(!overlayError, overlayError);
+      cases.push({ mode: 'annotation-exclusion', pixelsChecked: true });
+    } finally { overlay.stop(capture.sessionId); }
+    await finish({ ok: true });
+    return;
+  }
   if (startupCheck) {
     const markerVisible = async () => {
       const windowHandle = window.getNativeWindowHandle().readBigUInt64LE().toString();

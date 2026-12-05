@@ -57,7 +57,7 @@ function createOverlayPage({ rendererRoot, devRendererUrl, fetch }) {
     try { path = decodeURIComponent(url.pathname); }
     catch { return new Response(null, { status: 400 }); }
     if (path.split(/[\\/]/).includes('..')) return new Response(null, { status: 403 });
-    const allowed = path === '/overlay.html' || /^\/assets\/[\w.-]+$/.test(path)
+    const allowed = path === '/overlay.html' || path === '/annotation-overlay.html' || /^\/assets\/[\w.-]+$/.test(path)
       || (devRendererUrl && (path.startsWith('/src/overlay/') || path === '/src/components/Avatar.vue'
         || path.startsWith('/node_modules/.vite/')
         || path === '/@vite/client' || path === '/@id/__x00__plugin-vue:export-helper'
