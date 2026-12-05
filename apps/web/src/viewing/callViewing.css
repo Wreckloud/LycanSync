@@ -135,9 +135,9 @@
   border-radius: 50%; background-color: var(--brush-preview) !important; opacity: 1; cursor: default; pointer-events: none; }
 .annotation-color-wheel .rcp__well::before, .annotation-color-wheel .rcp__ripple { display: none; }
 .annotation-color-wheel .rcp__well.pressed { animation: none; }
-.annotation-presets { display: flex; justify-content: space-between; padding: 3px 2px; border-block: 1px solid var(--border); }
-.annotation-brush-panel .annotation-presets button { display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 1px solid transparent; background: none; }
-.annotation-presets button[aria-pressed=true] { border-color: var(--text); }
+.annotation-presets { display: flex; justify-content: space-between; padding: 4px 2px 3px; border-block-end: 1px solid var(--border); }
+.annotation-brush-panel .annotation-presets button { display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; background: none; }
+.annotation-presets button[aria-pressed=true] .annotation-brush-dot { outline: 1px solid var(--muted); outline-offset: 2px; }
 .annotation-brush-panel button:hover, .annotation-brush-panel button:focus-visible { background: var(--panel-soft); }
 .viewing-grid:not(.is-focus):not(.is-single) .viewing-tile { container: grid-tile / inline-size; min-width: 60px; }
 .viewing-grid.is-multiple video { background: var(--panel); }
