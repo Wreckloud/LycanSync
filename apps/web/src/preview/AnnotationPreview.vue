@@ -3,6 +3,7 @@ import { computed, onMounted, onScopeDispose, ref, useId, watch } from 'vue';
 import { ChevronRight, Eraser, MousePointer2, Palette, Pencil, PenLine, Trash2 } from '@lucide/vue';
 import ExpandSection from '../components/ExpandSection.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
+import defaultAvatar from '../../../../services/api/src/main/resources/account/default.png';
 import '../viewing/viewer.css';
 
 const layouts = [{ id: 'focus', label: '聚焦' }, { id: 'remote', label: '远控' }] as const;
@@ -46,6 +47,8 @@ const tool = ref<'brush' | 'eraser'>('brush');
 const palette = ref(false);
 const customOpen = ref(false);
 const customColorId = useId();
+const captionAvatarClipId = useId();
+const captionWidth = 80;
 const confirmClear = ref(false);
 const colorButtons = ref<HTMLButtonElement[]>([]);
 const picked = ref<Partial<Record<Author, BrushColor & { source: 'preset' | 'custom' }>>>({});
@@ -317,7 +320,7 @@ function pathPoints(points: Point[], tip?: Point) {
 function captionPosition(point: Point, perspective: Perspective) {
   const [x, y] = point;
   const offset = perspective === 'self' ? 26 : 48;
-  const rightLimit = perspective === 'self' ? 685 : 620;
+  const rightLimit = 750 - captionWidth * (perspective === 'self' ? 1 : 2);
   return `translate(${Math.min(x + 11, rightLimit)} ${y < offset + 3 ? y + 8 : y - offset})`;
 }
 
@@ -440,6 +443,9 @@ onScopeDispose(() => {
           <pattern :id="`annotation-preview-map-grid-${perspective}`" width="30" height="30" patternUnits="userSpaceOnUse">
             <path d="M30 0H0V30" fill="none" stroke="#27353a" stroke-width="1" />
           </pattern>
+          <clipPath :id="`${captionAvatarClipId}-${perspective}`">
+            <circle cx="11" cy="11" r="5.25" />
+          </clipPath>
         </defs>
         <rect width="760" height="400" fill="#19272b" />
         <path d="M0 5L215 0 336 118 301 236 148 292 0 240ZM760 121L611 100 560 181 631 221 560 400H760Z" fill="#223b36" />
@@ -469,8 +475,12 @@ onScopeDispose(() => {
         <Transition name="annotation-preview-caption" :css="perspective === 'self'">
           <g v-if="captions[perspective]" class="annotation-preview-name" :transform="captionPosition(captions[perspective].point, perspective)">
             <g class="annotation-preview-name-label">
-              <rect width="65" height="22" rx="4" />
-              <text x="32.5" y="15" :fill="captions[perspective].color">{{ names[captions[perspective].author] }}</text>
+              <rect :width="captionWidth" height="22" rx="4" />
+              <g class="annotation-preview-name-avatar" aria-hidden="true">
+                <circle cx="11" cy="11" r="6" :fill="hueColor(avatarHues[captions[perspective].author])" />
+                <image :href="defaultAvatar" x="5" y="5" width="12" height="12" :clip-path="`url(#${captionAvatarClipId}-${perspective})`" />
+              </g>
+              <text x="22" y="11" dominant-baseline="central" :fill="captions[perspective].color">{{ names[captions[perspective].author] }}</text>
             </g>
           </g>
         </Transition>
@@ -585,7 +595,7 @@ onScopeDispose(() => {
 .is-erase-target .annotation-preview-line { opacity: .4; }
 .annotation-preview-active, .annotation-preview-name { pointer-events: none; }
 .annotation-preview-name rect { fill: var(--media-toolbar-tint); }
-.annotation-preview-name text { text-anchor: middle; font: 12px system-ui, sans-serif; }
+.annotation-preview-name text { font: 12px system-ui, sans-serif; }
 .annotation-preview-caption-leave-active { transition: opacity 160ms ease; }
 .annotation-preview-caption-leave-to { opacity: 0; }
 .annotation-preview-remote-footer { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px;
