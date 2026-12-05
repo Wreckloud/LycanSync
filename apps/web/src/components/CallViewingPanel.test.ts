@@ -56,12 +56,19 @@ it.each([[800, 300, VideoQuality.LOW], [2000, 700, VideoQuality.MEDIUM]])(
     const f = fixture(width, height);
     try {
       f.view.displayed = [{ key: 1 }, { key: 2 }];
-      const withMiddleLayer = { getTrackPublication: () => ({ trackInfo: { layers: [{ quality: VideoQuality.MEDIUM }] } }) };
+      const withMiddleLayer = { getTrackPublication: () => ({ trackInfo: { layers: [
+        { quality: VideoQuality.LOW }, { quality: VideoQuality.MEDIUM }, { quality: VideoQuality.HIGH },
+      ] } }) };
+      const withTwoLayers = { getTrackPublication: () => ({ trackInfo: { layers: [
+        { quality: VideoQuality.LOW }, { quality: VideoQuality.MEDIUM },
+      ] } }) };
       expect(f.qualityForShare({ key: 1, participant: withMiddleLayer })).toBe(VideoQuality.MEDIUM);
+      expect(f.qualityForShare({ key: 1, participant: withTwoLayers })).toBe(gridQuality);
       expect(f.qualityForShare({ key: 1, participant: { getTrackPublication: () => undefined } })).toBe(gridQuality);
       expect(f.qualityForShare({ key: 2, participant: withMiddleLayer })).toBe(gridQuality);
       f.view.mode = 'focus';
       expect(f.qualityForShare({ key: 1, participant: withMiddleLayer })).toBe(VideoQuality.HIGH);
+      expect(f.qualityForShare({ key: 1, participant: withTwoLayers })).toBe(VideoQuality.HIGH);
     } finally { f.scope.stop(); }
   });
 
