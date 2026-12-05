@@ -243,26 +243,23 @@ onScopeDispose(() => {
           <SegmentedControl v-if="layout === 'remote'" class="annotation-preview-input-mode"
             :model-value="drawing ? 'brush' : 'pointer'" label="远控输入" :options="inputs" @update:model-value="selectInput">
             <template #default="{ option }">
-              <span class="annotation-preview-input-icon">
-                <component :is="option.id === 'brush' ? Pencil : MousePointer2" :size="14" aria-hidden="true" />
-                <span v-if="option.id === 'brush' && drawing" class="annotation-preview-ink" :style="{ '--brush-color': swatch }" aria-hidden="true" />
-              </span>
+              <component :is="option.id === 'brush' ? Pencil : MousePointer2" :size="14" aria-hidden="true" />
               {{ option.label }}
             </template>
           </SegmentedControl>
           <button v-else type="button" class="annotation-preview-tool" :aria-pressed="drawing"
             :aria-label="drawing ? '退出绘制' : '开启画笔'" :title="drawing ? '退出绘制' : '开启画笔'"
             @click="selectInput(drawing ? 'pointer' : 'brush')">
-            <span class="annotation-preview-input-icon">
-              <Pencil :size="15" aria-hidden="true" />
-              <span v-if="drawing" class="annotation-preview-ink" :style="{ '--brush-color': swatch }" aria-hidden="true" />
-            </span>
+            <Pencil :size="15" aria-hidden="true" />
           </button>
           <template v-if="drawing">
             <SegmentedControl :model-value="mode" label="绘制模式" :options="modes" @update:model-value="selectMode" />
             <button ref="colorButton" type="button" class="annotation-preview-tool" aria-label="画笔颜色" title="画笔颜色"
               :aria-expanded="palette" @click="draftHue = undefined; confirmClear = false; palette = !palette">
-              <Palette :size="15" aria-hidden="true" />
+              <span class="annotation-preview-color-icon" :style="{ '--brush-color': swatch }" aria-hidden="true">
+                <Palette :size="15" />
+                <span class="annotation-preview-ink" />
+              </span>
             </button>
             <template v-if="mode === 'keep'">
               <button type="button" class="annotation-preview-tool" :title="tool === 'eraser' ? '返回画笔' : '擦除整笔'"
@@ -333,9 +330,7 @@ onScopeDispose(() => {
         </g>
         <g v-if="activeStroke" class="annotation-preview-active">
           <polyline class="annotation-preview-line" :points="pathPoints(activeStroke.points, activeStroke.tip)" :stroke="activeStroke.color" />
-          <g class="annotation-preview-crosshair" :stroke="activeStroke.color" :transform="`translate(${activeStroke.tip.join(' ')})`">
-            <circle r="4.5" /><path d="M-7.5 0h2m11 0h2M0 -7.5v2m0 11v2" />
-          </g>
+          <circle class="annotation-preview-tip" :cx="activeStroke.tip[0]" :cy="activeStroke.tip[1]" r="4.5" :fill="activeStroke.color" />
         </g>
         <Transition name="annotation-preview-caption">
           <g v-if="caption" class="annotation-preview-name"
@@ -360,7 +355,8 @@ onScopeDispose(() => {
   min-height: 42px; padding: 4px 10px; color: var(--muted); font-size: 12px; }
 .annotation-preview-toolbar.viewing-actions { position: absolute; inset: auto 0 0; transform: none; opacity: 1; pointer-events: auto; }
 .annotation-preview-caption { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.annotation-preview-tools { position: relative; display: flex; flex-shrink: 0; align-items: center; gap: 4px; }
+.annotation-preview-tools { position: relative; display: flex; flex: 0 1 302px; min-width: 0; align-items: center; gap: 4px; }
+.annotation-preview-tools > :is(button, .segmented-control, .annotation-preview-clear) { flex: none; }
 .annotation-preview-tools :deep(.segmented-control > button) { width: auto; min-height: 22px; height: 22px; padding: 0 6px; font-size: 12px; }
 .annotation-preview-tool {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 26px; min-height: 26px;
@@ -368,34 +364,37 @@ onScopeDispose(() => {
 .annotation-preview-tool:is([aria-pressed=true], [aria-expanded=true]) { color: var(--accent); background: var(--panel-soft); }
 .annotation-preview-tool:hover:not(:disabled) { background: var(--panel-soft); color: var(--text); }
 .annotation-preview-input-mode { margin-right: 4px; }
-.annotation-preview-input-icon { position: relative; display: inline-flex; }
+.annotation-preview-color-icon { position: relative; display: inline-flex; }
+.annotation-preview-color-icon svg { mask-image: radial-gradient(circle at calc(100% - 1.5px) calc(100% - 1.5px), transparent 4.5px, #000 4.5px); }
 .annotation-preview-ink { position: absolute; right: -2px; bottom: -2px; width: 7px; height: 7px; border-radius: 50%;
-  border: 1px solid var(--panel-soft); background: var(--brush-color); pointer-events: none; }
+  border: 1px solid var(--text); background: var(--brush-color); pointer-events: none; }
 .viewing-actions .annotation-brush-panel button { height: auto; }
 .annotation-preview-palette { --annotation-panel-height: calc(100dvh - 120px); }
 .annotation-preview-toolbar .annotation-presets button { width: 24px; min-width: 0; min-height: 25px; }
 .annotation-preview-toolbar .annotation-presets > button:first-child { margin-right: 4px; }
-.annotation-preview-color-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 0 4px; }
+.annotation-preview-color-row { --hue-track-height: 14px; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 0 4px; }
 .annotation-preview-color-row input {
   --annotation-hue-gradient: linear-gradient(90deg, hsl(0 80% 66%), hsl(60 80% 66%), hsl(120 80% 66%), hsl(180 80% 66%), hsl(240 80% 66%), hsl(300 80% 66%), hsl(360 80% 66%));
   width: 100%; height: 25px; padding: 0; margin: 0; appearance: none; border: 0; background: transparent; cursor: pointer; touch-action: none;
 }
-.annotation-preview-color-row input::-webkit-slider-runnable-track { height: 12px; border-radius: 4px;
-  background: var(--annotation-hue-gradient); }
-.annotation-preview-color-row input::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; border: 2px solid var(--text);
+.annotation-preview-color-row input::-webkit-slider-runnable-track { height: var(--hue-track-height); border-radius: 4px; background: var(--annotation-hue-gradient); }
+.annotation-preview-color-row input::-webkit-slider-thumb { appearance: none; box-sizing: border-box;
+  width: var(--hue-track-height); height: var(--hue-track-height); border: 2px solid var(--text);
   border-radius: 50%; background: var(--brush-color); }
-.annotation-preview-color-row input::-moz-range-track { height: 12px; border-radius: 4px;
-  background: var(--annotation-hue-gradient); }
-.annotation-preview-color-row input::-moz-range-thumb { width: 8px; height: 8px; border: 2px solid var(--text); border-radius: 50%; background: var(--brush-color); }
-.annotation-preview-color-row .annotation-brush-dot { width: 15px; height: 15px; }
+.annotation-preview-color-row input::-moz-range-track { height: var(--hue-track-height); border-radius: 4px; background: var(--annotation-hue-gradient); }
+.annotation-preview-color-row input::-moz-range-thumb { box-sizing: border-box; width: var(--hue-track-height); height: var(--hue-track-height);
+  border: 2px solid var(--text); border-radius: 50%; background: var(--brush-color); }
+.annotation-preview-color-row .annotation-brush-dot { width: var(--hue-track-height); height: var(--hue-track-height); }
 .annotation-preview-clear { position: relative; }
 .annotation-preview-confirm { bottom: calc(100% + 9px); top: auto; gap: 8px; }
 .is-remote .annotation-preview-confirm { bottom: auto; top: calc(100% + 9px); }
 .annotation-preview-confirm > div { display: flex; justify-content: end; gap: 6px; }
 .annotation-preview-confirm button { width: auto; padding: 1px 6px; color: var(--text); font-size: 12px; }
 .annotation-preview-map { display: block; width: 100%; height: auto; min-height: 200px; max-height: 510px; background: #10191d; user-select: none; }
-.annotation-preview-map.is-drawing { cursor: crosshair; touch-action: none; }
-.annotation-preview-map.is-erasing { cursor: cell; }
+.annotation-preview-map.is-drawing { touch-action: none;
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' fill='none' stroke-linejoin='round' stroke-linecap='round'%3E%3Cdefs%3E%3Cpath id='shape' d='M3 21l1.5-5.5L17 3a2.8 2.8 0 0 1 4 4L8.5 19.5 3 21ZM14.5 5.5l4 4'/%3E%3C/defs%3E%3Cuse href='%23shape' stroke='%2310151a' stroke-width='4'/%3E%3Cuse href='%23shape' stroke='white' stroke-width='1.6'/%3E%3C/svg%3E") 3 21, default; }
+.annotation-preview-map.is-erasing {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' fill='none' stroke-linejoin='round' stroke-linecap='round'%3E%3Cdefs%3E%3Cpath id='shape' d='M9 21l-5.5-5.5a2 2 0 0 1 0-2.8l9-9a2 2 0 0 1 2.8 0l5 5a2 2 0 0 1 0 2.8L11 21ZM6 10.2l7.5 7.5'/%3E%3C/defs%3E%3Cuse href='%23shape' stroke='%2310151a' stroke-width='4'/%3E%3Cuse href='%23shape' stroke='white' stroke-width='1.6'/%3E%3C/svg%3E") 9 21, default; }
 .annotation-preview-map.is-stroking { cursor: none; }
 .annotation-preview-map-labels { pointer-events: none; }
 .annotation-preview-map-labels circle { fill: #9ca89b; stroke: #344b49; stroke-width: 3; }
@@ -406,7 +405,6 @@ onScopeDispose(() => {
 .annotation-preview-hit { stroke: transparent; stroke-width: 22; pointer-events: stroke; }
 .is-erase-target .annotation-preview-line { opacity: .4; }
 .annotation-preview-active, .annotation-preview-name { pointer-events: none; }
-.annotation-preview-crosshair { fill: none; stroke-width: 1.2; filter: drop-shadow(0 1px 1px #10151a); }
 .annotation-preview-name rect { fill: var(--media-toolbar-tint); }
 .annotation-preview-name text { text-anchor: middle; font: 12px system-ui, sans-serif; }
 .annotation-preview-caption-leave-active { transition: opacity 160ms ease; }
