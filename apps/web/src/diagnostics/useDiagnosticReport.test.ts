@@ -70,6 +70,20 @@ it('仅在完整报告的发送轨保留服务端累计丢包，迟到修正值�
   expect(exported()).not.toHaveProperty('receiverReportedLostPackets');
 });
 
+it('完整报告只导出 ICE 协议，不导出候选地址或端口', () => {
+  const sample = snapshot();
+  const stream = sample.streams[0];
+  stream.layers[0] = Object.assign(stream.layers[0], {
+    iceProtocol: 'tcp' as const, address: '192.0.2.1', port: 7991,
+  });
+  const exported = () => diagnosticReportSample(sample, new Map()).streams[0].layers[0];
+  expect(exported()).toHaveProperty('iceProtocol', 'tcp');
+  expect(exported()).not.toHaveProperty('address');
+  expect(exported()).not.toHaveProperty('port');
+  stream.layers[0].iceProtocol = undefined;
+  expect(exported()).not.toHaveProperty('iceProtocol');
+});
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.stubGlobal('document', { hidden: false });

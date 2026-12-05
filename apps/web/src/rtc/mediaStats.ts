@@ -27,6 +27,7 @@ export interface VideoLayerStats {
   droppedFrames: number | null;
   roundTripMs: number | null;
   transportRoundTripMs: number | null;
+  iceProtocol?: 'udp' | 'tcp';
   receiverReportedLossPercent: number | null;
   receiverReportedLostPackets?: number | null;
   feedbackAgeMs: number | null;
@@ -99,6 +100,9 @@ export function readTransportFeedback(report: RTCStatsReport, transportId: strin
   const transport = report.get(transportId);
   const pair = transport?.type === 'transport' ? report.get(transport.selectedCandidatePairId) : undefined;
   const selectedPair = pair?.type === 'candidate-pair' && pair.state === 'succeeded' ? pair : undefined;
+  const remoteCandidate = selectedPair && report.get(selectedPair.remoteCandidateId);
+  const protocol = remoteCandidate?.type === 'remote-candidate' ? remoteCandidate.protocol : undefined;
+  const iceProtocol: VideoLayerStats['iceProtocol'] = protocol === 'udp' || protocol === 'tcp' ? protocol : undefined;
   const candidatePairId = typeof selectedPair?.id === 'string' ? selectedPair.id : null;
   const responses = finite(selectedPair?.responsesReceived);
   const candidatePairResponses = responses !== null && Number.isSafeInteger(responses) && responses >= 0 ? responses : null;
@@ -108,7 +112,7 @@ export function readTransportFeedback(report: RTCStatsReport, transportId: strin
       || candidatePairResponses > last.candidatePairResponses);
   const milliseconds = hasNewTransportFeedback && transportRoundTripTime !== null && transportRoundTripTime >= 0
     ? transportRoundTripTime * 1000 : null;
-  return { candidatePairId, candidatePairResponses, milliseconds };
+  return { candidatePairId, candidatePairResponses, milliseconds, iceProtocol };
 }
 
 type ReceiverReport = { timestamp?: number; roundTripTime?: number; fractionLost?: number; packetsLost?: number };
@@ -148,7 +152,7 @@ export function readVideoLayers(
       || last?.feedbackTimestamp === undefined || feedbackTimestamp > last.feedbackTimestamp);
     const roundTripTime = finite(remote?.roundTripTime);
     const fractionLost = finite(remote?.fractionLost);
-    const { candidatePairId, candidatePairResponses, milliseconds } = readTransportFeedback(report, stat.transportId, last);
+    const { candidatePairId, candidatePairResponses, milliseconds, iceProtocol } = readTransportFeedback(report, stat.transportId, last);
     const packetsReceived = direction === 'inbound-rtp' ? finite(stat.packetsReceived) : null;
     const packetsLost = direction === 'inbound-rtp' ? finite(stat.packetsLost) : null;
     const jitterBufferDelay = direction === 'inbound-rtp' ? finite(stat.jitterBufferDelay) : null;
@@ -223,6 +227,7 @@ export function readVideoLayers(
       roundTripMs: hasNewFeedback && roundTripTime !== null && roundTripTime >= 0
         ? Math.round(roundTripTime * 1000) : null,
       transportRoundTripMs: milliseconds !== null ? Math.round(milliseconds) : null,
+      iceProtocol,
       receiverReportedLossPercent: hasNewFeedback && fractionLost !== null
         && fractionLost >= 0 && fractionLost <= 1 ? Math.round(fractionLost * 10_000) / 100 : null,
       ...(direction === 'outbound-rtp' && {

@@ -62,6 +62,23 @@ describe('屏幕共享媒体统计', () => {
     }
   });
 
+  it('只记录已选远端 ICE 候选的协议，无须等待新的 RTT 回报', () => {
+    const previous = new Map();
+    const read = (remoteCandidateId: string, state = 'succeeded') => readVideoLayers(report([
+      { id: 'in', type: 'inbound-rtp', kind: 'video', timestamp: 2000, transportId: 'transport' },
+      { id: 'transport', type: 'transport', selectedCandidatePairId: 'pair' },
+      { id: 'pair', type: 'candidate-pair', state, remoteCandidateId },
+      { id: 'udp', type: 'remote-candidate', protocol: 'udp' },
+      { id: 'tcp', type: 'remote-candidate', protocol: 'tcp' },
+      { id: 'unknown', type: 'remote-candidate', protocol: 'unknown' },
+    ]), 'inbound-rtp', previous, 'track')[0];
+    expect(read('udp')).toMatchObject({ iceProtocol: 'udp', transportRoundTripMs: null });
+    expect(read('tcp').iceProtocol).toBe('tcp');
+    expect(read('tcp', 'in-progress').iceProtocol).toBeUndefined();
+    expect(read('missing').iceProtocol).toBeUndefined();
+    expect(read('unknown').iceProtocol).toBeUndefined();
+  });
+
   it('按编码层关联SFU接收报告，旧报告不重复计为新反馈，并保留报告年龄', () => {
     const previous = new Map();
     const sample = (timestamp: number, feedbackTimestamp: number) => report([
