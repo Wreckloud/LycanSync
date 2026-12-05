@@ -213,10 +213,9 @@ onScopeDispose(close);
                   @pointerenter="show(channel)" @pointerleave="leave">
                   <span class="volume-rail-surface">
                     <span class="volume-rail-slider">
-                      <span class="volume-rail-track" aria-hidden="true">
-                        <span class="volume-rail-thumb" :class="{ 'is-animated': animatedVolume === channel }"
-                          :style="{ '--level': volume[channel] / maxima[channel] }" />
-                      </span>
+                      <span class="volume-rail-track" aria-hidden="true" />
+                      <span class="volume-rail-thumb" :class="{ 'is-animated': animatedVolume === channel }" aria-hidden="true"
+                        :style="{ '--level': volume[channel] / maxima[channel] }" />
                       <input class="volume-track volume-rail-input" type="range" min="0"
                         :max="maxima[channel]" :step="AUDIO_VOLUME_STEP * maxima[channel] / AUDIO_VOLUME_MAX" :value="volume[channel]"
                         :aria-label="names[channel] + '音量'" aria-orientation="vertical" :aria-valuetext="Math.round(volume[channel] * 100) + '%'"
@@ -272,15 +271,15 @@ onScopeDispose(close);
   position: relative; display: block; width: 100%; height: 100%; overflow: hidden;
   border: 1px solid var(--border); border-radius: 5px; background: var(--panel-raised);
 }
-.volume-rail-slider { position: absolute; inset: 4px 0 28px; }
+.volume-rail-slider { position: absolute; inset: 7px 0 25px; }
 .volume-rail-slider:has(:focus-visible) { outline: 1px solid var(--accent); outline-offset: -1px; border-radius: 4px; }
 .volume-rail-track {
   position: absolute; inset-block: 0; left: 50%; translate: -50% 0;
   width: 3px; border-radius: 2px; background: var(--muted);
 }
 .volume-rail-thumb {
-  position: absolute; left: 50%; top: calc(4.5px + (100% - 9px) * (1 - var(--level))); translate: -50% -50%;
-  width: 9px; height: 9px; border-radius: 50%; background: var(--text);
+  position: absolute; inset-inline: 0; top: calc(4.5px + (100% - 9px) * (1 - var(--level))); translate: 0 -50%;
+  height: 9px; background: radial-gradient(circle at center, var(--text) 4px, transparent 4.5px);
 }
 .volume-rail-input {
   position: absolute; inset: 0; width: 100%; height: 100%; margin: 0;
