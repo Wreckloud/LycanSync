@@ -9,13 +9,16 @@
   Var lycanInstallStartedAt
 
   !macro customInstallMode
-    ; 只有唯一旧安装时继承范围；首次安装或两种范围并存仍由用户选择。
+    ; 首装默认当前用户；唯一旧安装继承范围，两种范围并存时显示选择。
     ${If} $hasPerUserInstallation == "1"
     ${AndIf} $hasPerMachineInstallation == "0"
       StrCpy $isForceCurrentInstall "1"
     ${ElseIf} $hasPerUserInstallation == "0"
     ${AndIf} $hasPerMachineInstallation == "1"
       StrCpy $isForceMachineInstall "1"
+    ${ElseIf} $hasPerUserInstallation == "0"
+    ${AndIf} $hasPerMachineInstallation == "0"
+      StrCpy $isForceCurrentInstall "1"
     ${EndIf}
   !macroend
 
@@ -37,6 +40,8 @@
   !macroend
 
   !macro LycanDirectoryPage
+    !define MUI_DIRECTORYPAGE_TEXT_TOP "可直接使用默认位置。更新或修复请沿用原安装目录，账号设置和本地录像会保留。"
+    !define MUI_DIRECTORYPAGE_TEXT_DESTINATION "安装位置"
     !define MUI_PAGE_CUSTOMFUNCTION_PRE LycanDirectoryPagePre
     !insertmacro MUI_PAGE_DIRECTORY
 
@@ -122,7 +127,7 @@
 
 !macro customWelcomePage
   !define MUI_PAGE_CUSTOMFUNCTION_PRE LycanWelcomePagePre
-  !define MUI_WELCOMEPAGE_TEXT "此向导将安装 LycanSync。$\r$\n$\r$\n升级请沿用原安装目录，data 中的账号与设置会保留。$\r$\n$\r$\n单击“下一步”继续。"
+  !define MUI_WELCOMEPAGE_TEXT "单击“下一步”确认安装位置。$\r$\n$\r$\n已有 LycanSync？选择原来的位置即可更新或修复，账号设置和本地录像会保留。"
   !define MUI_PAGE_CUSTOMFUNCTION_SHOW LycanWelcomeOptionsShow
   !define MUI_PAGE_CUSTOMFUNCTION_LEAVE LycanWelcomeOptionsLeave
   !insertmacro MUI_PAGE_WELCOME
@@ -134,8 +139,10 @@
   FunctionEnd
 
   Function LycanWelcomeOptionsShow
-    ${NSD_CreateCheckbox} 120u 165u 195u 14u "创建桌面快捷方式"
+    ${NSD_CreateCheckbox} 120u 110u 195u 14u "创建桌面快捷方式"
     Pop $lycanDesktopShortcutCheckbox
+    ; 欢迎页正文标签较高，将选项置于其上，避免标签盖住复选框。
+    System::Call 'user32::SetWindowPos(p $lycanDesktopShortcutCheckbox, p 0, i 0, i 0, i 0, i 0, i 19)'
     SetCtlColors $lycanDesktopShortcutCheckbox "${MUI_TEXTCOLOR}" "${MUI_BGCOLOR}"
     ${NSD_SetState} $lycanDesktopShortcutCheckbox $lycanDesktopShortcut
   FunctionEnd
@@ -179,6 +186,8 @@ Function EnsureVisualCppRuntime
   ${AndIf} $2 != 2
     Return
   ${EndIf}
+  MessageBox MB_OKCANCEL|MB_ICONINFORMATION "这台电脑需要安装或更新 Microsoft Visual C++ 运行库。接下来 Windows 会请求管理员权限，批准微软安装程序后即可继续。" /SD IDOK IDOK +2
+  Abort
   SetDetailsPrint textonly
   DetailPrint "正在安装 Microsoft Visual C++ 运行库…"
   SetDetailsPrint lastused

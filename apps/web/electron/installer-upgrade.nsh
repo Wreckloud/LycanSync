@@ -85,7 +85,24 @@ Function RestoreApplicationReplacement
     RMDir /r "$lycanBackupRoot"
     StrCpy $lycanReplacementPending "0"
   ${Else}
-    MessageBox MB_OK|MB_ICONSTOP "旧版程序未能完整恢复，请保留 $lycanBackupRoot 和 data 文件夹，不要卸载或删除目录。" /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "无法恢复程序文件：$lycanReplacementFailure。请完全退出 LycanSync 后重试。请保留 data 和升级备份。" /SD IDOK
+  ${EndIf}
+FunctionEnd
+
+Function PreserveUnknownReplacementBackup
+  ; 无法识别的备份不参与回退或自动删除，只在用户确认后移开。
+  !insertmacro LycanCheckEntry ".lycan-repair-backup" directory
+  ${If} ${FileExists} "$INSTDIR\.lycan-repair-backup"
+    MessageBox MB_OK|MB_ICONSTOP "此目录已有一份保留的修复备份。请先把 .lycan-repair-backup 移到安全位置，再重试。请保留 data。" /SD IDOK
+    Abort
+  ${EndIf}
+  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "上次升级未完成。是否修复安装？修复会重新安装程序，保留账号设置、录像和旧备份。" /SD IDNO IDYES +2
+  Abort
+  ClearErrors
+  Rename "$lycanBackupRoot" "$INSTDIR\.lycan-repair-backup"
+  ${If} ${Errors}
+    MessageBox MB_OK|MB_ICONSTOP "无法移开旧升级备份。请关闭打开该目录的程序，确认目录可写后重试。" /SD IDOK
+    Abort
   ${EndIf}
 FunctionEnd
 
@@ -149,9 +166,11 @@ Function PrepareApplicationReplacement
         StrCpy $lycanReplacementPrepared "1"
       ${EndIf}
       Call RestoreApplicationReplacement
+    ${Else}
+      Call PreserveUnknownReplacementBackup
     ${EndIf}
     ${If} ${FileExists} "$lycanBackupRoot"
-      MessageBox MB_OK|MB_ICONSTOP "上次升级的备份未能恢复，请保留 .lycan-update-backup 和 data 文件夹，暂时不要卸载。" /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "上次升级的备份仍无法处理。请关闭 LycanSync 并确认安装目录可写后重试。请保留 data 和升级备份。" /SD IDOK
       Abort
     ${EndIf}
   ${EndIf}

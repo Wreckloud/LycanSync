@@ -60,7 +60,7 @@ SectionEnd
   const modeBuild = run(compiler, ['/V2', '/INPUTCHARSET', 'UTF8', modeSource]);
   assert.equal(modeBuild.status, 0, modeBuild.stdout + modeBuild.stderr);
   assert.equal(run(modeExecutable, []).status, 0);
-  assert.equal(readFileSync(modeResults, 'utf8').replaceAll('\r\n', '\n'), '0,0\n1,0\n0,1\n0,0\n');
+  assert.equal(readFileSync(modeResults, 'utf8').replaceAll('\r\n', '\n'), '1,0\n1,0\n0,1\n0,0\n');
 
   // 执行正式静默分支，仅把真正提权替换为记录；不触发 UAC 或写系统安装记录。
   const patchedScript = upgradeInstallerScript(readFileSync(join(templates, 'installer.nsi'), 'utf8'));
@@ -190,6 +190,14 @@ SectionEnd
   const updatedApp = compileFixtureApp('updated', `\${GetParameters} $1\nFileOpen $0 "${restarted}" w\nFileWrite $0 "$1"\nFileClose $0`);
   function compile(mode) {
     const executable = join(directory, `${mode}.exe`);
+    let replacement = join(__dirname, 'installer-upgrade.nsh');
+    if (mode === 'repair' || mode === 'repair-quit') {
+      const source = readFileSync(replacement, 'utf8');
+      const prompt = /^  MessageBox MB_YESNO\|MB_ICONQUESTION\|MB_DEFBUTTON2 .* \/SD IDNO IDYES \+2\r?$/m;
+      assert.match(source, prompt);
+      replacement = join(directory, 'confirmed-repair.nsh');
+      writeFileSync(replacement, source.replace(prompt, '  Goto +2'));
+    }
     const script = `Unicode true
 RequestExecutionLevel user
 SilentInstall silent
@@ -201,7 +209,7 @@ OutFile "${executable}"
 !define UNINSTALL_REGISTRY_KEY "Software\\LycanSyncInstallerRegressionNeverRegistered"
 !include "${join(__dirname, 'installer.nsh')}"
 !include "${join(directory, 'installer-util.nsh')}"
-!include "${join(__dirname, 'installer-upgrade.nsh')}"
+!include "${replacement}"
 Function EnsureVisualCppRuntime
 FunctionEnd
 ${mode === 'running' ? `!undef BUILD_UNINSTALLER
@@ -232,7 +240,7 @@ ${mode === 'uninstall' ? '  !insertmacro customRemoveFiles' : `  !insertmacro un
   FileWrite $0 "new-package"
   FileClose $0
 ${mode === 'running' ? `  File /oname=${fixtureExe} "${updatedApp}"` : ''}
-${mode === 'abort' ? '  Abort' : mode === 'quit' ? '  SetErrorLevel 2\n  Quit' : '  Call FinishApplicationReplacement'}
+${mode === 'abort' ? '  Abort' : ['quit', 'repair-quit'].includes(mode) ? '  SetErrorLevel 2\n  Quit' : '  Call FinishApplicationReplacement'}
 ${mode === 'running' ? `  ExecWait '"$INSTDIR\\${fixtureExe}" --updated' $0
   SetErrorLevel $0` : ''}`}
 SectionEnd
@@ -324,6 +332,22 @@ SectionEnd
   const terminated = fixture('terminated', quit); const terminatedData = dataHashes(terminated);
   assert.notEqual(run(join(terminated, 'data/updater/pending/installer.exe'), [`/D=${terminated}`]).status, 0);
   assert.deepEqual(dataHashes(terminated), terminatedData);
+
+  const repair = compile('repair'); const repairQuit = compile('repair-quit');
+  const unknown = fixture('repair-unknown', upgrade); const unknownData = dataHashes(unknown);
+  const unknownBackup = join(unknown, '.lycan-update-backup');
+  mkdirSync(unknownBackup);
+  writeFileSync(join(unknownBackup, 'old-file'), 'untouched');
+  assert.notEqual(run(upgrade, [`/D=${unknown}`]).status, 0);
+  assert.equal(readFileSync(join(unknownBackup, 'old-file'), 'utf8'), 'untouched');
+  assert.notEqual(run(repairQuit, [`/D=${unknown}`]).status, 0);
+  assert.equal(readFileSync(join(unknown, '.lycan-repair-backup', 'old-file'), 'utf8'), 'untouched');
+  assert.equal(readFileSync(join(unknownBackup, 'state'), 'utf8'), 'staged');
+  assert.equal(run(repair, [`/D=${unknown}`]).status, 0);
+  assert.ok(!existsSync(unknownBackup));
+  assert.equal(readFileSync(join(unknown, 'LycanSync.exe'), 'utf8'), 'new-application');
+  assert.equal(readFileSync(join(unknown, '.lycan-repair-backup', 'old-file'), 'utf8'), 'untouched');
+  assert.deepEqual(dataHashes(unknown), unknownData);
 
   const partial = fixture('partial-restore', quit); const partialData = dataHashes(partial);
   assert.notEqual(run(join(partial, 'data/updater/pending/installer.exe'), [`/D=${partial}`]).status, 0);
