@@ -407,13 +407,15 @@ test('音频分包重组保留发言代次，有界队列丢弃最旧块，仅�
   assert.equal(f.messages[0][1].frames, 480);
   assert.equal(Buffer.from(f.messages[0][1].pcm).readFloatLE(0), 0.25);
   socket.emit('data', Buffer.concat(Array.from({ length: 14 }, (_, i) => microphonePacket(i + 1))));
-  assert.equal(f.messages.length, 1);
+  assert.deepEqual(f.messages.map(([, packet]) => packet.transmissionEpoch), [0xffffffff, 3, 4]);
   f.capture.acknowledge('other', 1, 0); f.capture.acknowledge('voice-session', 99, 0);
-  f.capture.acknowledge('voice-session', 1, -1); assert.equal(f.messages.length, 1);
+  f.capture.acknowledge('voice-session', 1, -1); assert.equal(f.messages.length, 3);
+  f.capture.acknowledge('voice-session', 3, 1, 4);
+  assert.equal(f.messages[3][1].transmissionEpoch, 5);
+  f.capture.acknowledge('voice-session', 3, 100, 100);
+  assert.equal(f.messages.length, 4);
   f.capture.acknowledge('voice-session', 1, 1, 4);
-  assert.equal(f.messages[1][1].transmissionEpoch, 3);
-  f.capture.acknowledge('voice-session', 2, 1);
-  assert.equal(f.messages[2][1].transmissionEpoch, 4);
+  assert.equal(f.messages[4][1].transmissionEpoch, 6);
   f.host.getDiagnostics = async () => ({ droppedChunks: 3, sourceState: 1, sourceFrames: 15, framesReceived: 15,
     pushToTalk: true, transmissionAllowed: true, processingMetrics: { samples: 480 } });
   const diagnostic = await f.capture.diagnostics();
@@ -423,8 +425,8 @@ test('音频分包重组保留发言代次，有界队列丢弃最旧块，仅�
     delivery.workletDroppedChunks, delivery.pipeReadPackets], [3, 2, 1, 4, 15]);
   assert.equal(diagnostic.microphoneCapture.processingMetrics.samples, 480);
   const stopping = f.capture.stop('voice-session');
-  socket.emit('data', microphonePacket()); f.capture.acknowledge('voice-session', 3, 1, 4);
-  assert.equal(f.messages.length, 3);
+  socket.emit('data', microphonePacket()); f.capture.acknowledge('voice-session', 2, 1, 4);
+  assert.equal(f.messages.length, 5);
   f.stopped(); await stopping;
   assert.equal(socket.destroyed, true);
   assert.equal((await f.capture.diagnostics()).microphoneCaptureDroppedChunks, 10);
@@ -438,6 +440,26 @@ test('麦克风停止等待期间不接收迟到的管道连接', async () => {
     assert.equal(socket.destroyed, true);
     assert.equal(f.capture.sessionId, 'voice-session');
   } finally {
+    f.stopped(); await stopping;
+  }
+});
+
+test('已有三块待确认时，麦克风总积压仍保留最新十三块以内', async () => {
+  const f = microphoneBridge(); await startMicrophoneBridge(f);
+  const socket = connectMicrophonePipe(f);
+  try {
+    const send = (first, count) =>
+      socket.emit('data', Buffer.concat(Array.from({ length: count }, (_, i) => microphonePacket(first + i))));
+    send(1, 3);
+    send(4, 12);
+    assert.equal(f.messages.length, 3);
+    const delivery = (await f.capture.diagnostics()).microphoneDelivery;
+    assert.equal(delivery.queuedChunks, 10);
+    assert.equal(delivery.mainDroppedChunks, 2);
+    f.capture.acknowledge('voice-session', 2, 0);
+    assert.equal(f.messages[3][1].transmissionEpoch, 6);
+  } finally {
+    const stopping = f.capture.stop('voice-session');
     f.stopped(); await stopping;
   }
 });
@@ -490,7 +512,7 @@ test('管道恢复与故障快照保留主循环停顿和清理前的队列', as
   await startMicrophoneBridge(f);
   const socket = connectMicrophonePipe(f);
   try {
-    socket.emit('data', microphonePacket());
+    socket.emit('data', Buffer.concat([microphonePacket(), microphonePacket(), microphonePacket()]));
     // 只阻塞独立 Node 测试进程，覆盖心跳回调尚未执行就收到数据或故障的顺序。
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 620);
     socket.emit('data', microphonePacket());
@@ -498,7 +520,7 @@ test('管道恢复与故障快照保留主循环停顿和清理前的队列', as
     assert.deepEqual(events.map(event => event.stage), ['microphonePipeReadResumed', 'microphoneCaptureFailed']);
     assert.ok(events[0].lastPipeReadAgeMs >= 500);
     assert.ok(events[0].lastMainStallMs >= 300);
-    assert.equal(events[1].pipeReadPackets, 2);
+    assert.equal(events[1].pipeReadPackets, 4);
     assert.equal(events[1].queuedChunks, 1);
     assert.equal(events[1].hostDroppedChunks, null);
   } finally {

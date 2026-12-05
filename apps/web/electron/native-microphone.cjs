@@ -3,6 +3,9 @@ const { randomUUID } = require('node:crypto');
 
 const { validNativeAudioSessionId } = require('./native-audio-session.cjs');
 const LOOP_SAMPLE_MS = 250;
+const MAX_MICROPHONE_QUEUED_CHUNKS = 12;
+const MAX_MICROPHONE_PENDING_CHUNKS = 13;
+const MAX_MICROPHONE_IN_FLIGHT_CHUNKS = 3;
 
 function microphoneDelivery(audio, now = performance.now()) {
   const overdue = Math.max(0, Math.round(now - audio.loopTick - LOOP_SAMPLE_MS));
@@ -41,7 +44,7 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, isClosing, writ
     clearInterval(audio.loopTimer);
     audio.stopping = true;
     audio.queue.length = 0;
-    audio.inFlight = undefined;
+    audio.inFlight.clear();
     audio.buffer = Buffer.alloc(0);
     if (audio.socket && !audio.socket.destroyed) {
       if (destroy) audio.socket.destroy(); else audio.socket.end();
@@ -69,7 +72,7 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, isClosing, writ
       audio.pipeReadPackets++;
       const pcm = Uint8Array.from(audio.buffer.subarray(8, packetBytes));
       audio.buffer = audio.buffer.subarray(packetBytes);
-      if (audio.queue.length === 12) {
+      if (audio.queue.length >= Math.min(MAX_MICROPHONE_QUEUED_CHUNKS, MAX_MICROPHONE_PENDING_CHUNKS - audio.inFlight.size)) {
         audio.queue.shift();
         audio.droppedChunks++;
       }
@@ -79,19 +82,22 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, isClosing, writ
       notifyNativeMicrophoneError(audio, 'microphoneCaptureBufferOverflow');
       return;
     }
-    sendNextNativeMicrophoneChunk(audio);
+    drainNativeMicrophoneQueue(audio);
   }
 
-  function sendNextNativeMicrophoneChunk(audio) {
+  function drainNativeMicrophoneQueue(audio) {
     const mainWindow = getWindow();
-    if (nativeMicrophoneSession !== audio || audio.stopping || audio.inFlight || !audio.queue.length
+    if (nativeMicrophoneSession !== audio || audio.stopping
         || !mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return;
-    const sequence = ++audio.sequence;
-    const packet = audio.queue.shift();
-    audio.inFlight = sequence;
-    mainWindow.webContents.send('media:native-microphone-frame', {
-      sessionId: audio.sessionId, sequence, frames: packet.frames, sampleRate: 48_000, channels: 1, pcm: packet.pcm, transmissionEpoch: packet.transmissionEpoch,
-    });
+    // 每块仍由 Worklet 确认，流水发送让正常音频不受单次跨进程往返阻塞。
+    while (audio.queue.length && audio.inFlight.size < MAX_MICROPHONE_IN_FLIGHT_CHUNKS) {
+      const sequence = ++audio.sequence;
+      const packet = audio.queue.shift();
+      audio.inFlight.add(sequence);
+      mainWindow.webContents.send('media:native-microphone-frame', {
+        sessionId: audio.sessionId, sequence, frames: packet.frames, sampleRate: 48_000, channels: 1, pcm: packet.pcm, transmissionEpoch: packet.transmissionEpoch,
+      });
+    }
   }
 
   function acknowledgeNativeMicrophoneChunk(sessionId, sequence, droppedChunks, workletDropped = 0) {
@@ -99,11 +105,10 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, isClosing, writ
         || !Number.isSafeInteger(droppedChunks) || droppedChunks < 0
         || !Number.isSafeInteger(workletDropped) || workletDropped < 0) return;
     const audio = nativeMicrophoneSession;
-    if (!audio || audio.sessionId !== sessionId || audio.inFlight !== sequence) return;
+    if (!audio || audio.sessionId !== sessionId || !audio.inFlight.delete(sequence)) return;
     audio.rendererDroppedChunks = Math.max(audio.rendererDroppedChunks, droppedChunks);
     audio.workletDroppedChunks = Math.max(audio.workletDroppedChunks, workletDropped);
-    audio.inFlight = undefined;
-    sendNextNativeMicrophoneChunk(audio);
+    drainNativeMicrophoneQueue(audio);
   }
 
   function notifyNativeMicrophoneError(audio, code) {
@@ -136,7 +141,7 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, isClosing, writ
     const server = createPipeServer();
     const audio = {
       sessionId, pipeId, server, socket: undefined, buffer: Buffer.alloc(0), queue: [],
-      inFlight: undefined, sequence: 0, droppedChunks: 0, rendererDroppedChunks: 0,
+      inFlight: new Set(), sequence: 0, droppedChunks: 0, rendererDroppedChunks: 0,
       stopping: false, failureNotified: false, hostDroppedChunks: null, hostStarted: false, hostReady: false,
       hostSampleAt: null, pipeReadPackets: 0, lastRead: null, maxReadGap: null, workletDroppedChunks: 0,
       loopTick: performance.now(), lastStallMs: null, lastStallAt: null,
