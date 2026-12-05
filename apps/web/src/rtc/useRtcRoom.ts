@@ -523,7 +523,11 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       const refresh = () => {
         if (activeRoom.value !== currentRoom) return;
         const microphone = currentRoom.localParticipant.getTrackPublication(Track.Source.Microphone);
-        if (microphoneEnabled.value && microphone?.isMuted) forbidMicrophone();
+        if (microphoneEnabled.value && microphone?.isMuted) {
+          // 退出已静音的发布，避免手动开麦时误把旧轨道当成正常采集。
+          void setMediaEnabled(Track.Source.Microphone, false);
+          notice.value = '麦克风已停止发送。你可以重新开麦。';
+        }
         revision.value++;
         participants.value = [currentRoom.localParticipant, ...currentRoom.remoteParticipants.values()];
         screenShareActive.value = Boolean(currentRoom.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track);
@@ -945,7 +949,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     if (enabled && microphoneEnabled.value && listening.value) return Promise.resolve();
     if (microphoneTask?.room === activeRoom.value && microphoneIntent.value === enabled
       && (!enabled || listening.value)) return microphoneTask.promise;
-    // 意愿只由明确的开关麦动作改变，停止收听不会覆盖它。
+    // 停止收听只挂起发送，保留开麦意愿。
     microphoneIntent.value = enabled;
     microphoneVersion++;
     if (!enabled) forbidMicrophone();

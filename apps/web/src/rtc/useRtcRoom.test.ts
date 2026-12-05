@@ -1440,6 +1440,35 @@ describe('room media lifecycle', () => {
     } finally { await rtc.leave(); scope.stop(); }
   });
 
+  it('SDK 使麦克风静音后撤销旧发布，立即重开也要等旧设备释放', async () => {
+    configureNativeMicrophoneDesktop();
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom())!;
+    const stop = deferred<void>();
+    try {
+      await rtc.join('sdk-muted-reopen');
+      const room = mockRoom();
+      const publication = room.localParticipant.getTrackPublication(Track.Source.Microphone) as {
+        isMuted?: boolean; track: { mediaStreamTrack: { enabled: boolean } };
+      };
+      rtcMocks.microphoneStopped.mockReturnValueOnce(stop.promise);
+      publication.isMuted = true;
+      room.emit('trackMuted', publication);
+      expect(publication.track.mediaStreamTrack.enabled).toBe(false);
+      expect(rtc.listening.value).toBe(true);
+      expect(rtc.microphoneEnabled.value).toBe(false);
+      expect(rtc.microphoneIntent.value).toBe(false);
+      const reopening = rtc.toggleMedia(Track.Source.Microphone);
+      expect(rtcMocks.microphoneStarted).toHaveBeenCalledOnce();
+      stop.resolve();
+      await reopening;
+      expect(rtc.microphoneEnabled.value).toBe(true);
+      expect(rtcMocks.microphoneStarted).toHaveBeenCalledTimes(2);
+      expect(room.localParticipant.getTrackPublication(Track.Source.Microphone)).not.toBe(publication);
+      expect(publication.track.mediaStreamTrack.enabled).toBe(false);
+    } finally { stop.resolve(); await rtc.leave(); scope.stop(); }
+  });
+
   it.each(['先恢复再失败', '先失败再恢复', '旧发布迟到成功', '重连中关麦'] as const)('首次发布遇到断线（%s）时遵循当前开麦意愿', async (scenario) => {
     configureNativeMicrophoneDesktop();
     const publish = deferred<void>();
