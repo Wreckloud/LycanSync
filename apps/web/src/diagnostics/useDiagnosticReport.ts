@@ -326,7 +326,8 @@ export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, alias
         ? { microphoneReference: audio.microphoneReference } : {}),
       sampleRate: numeric(audio.sampleRate), channels: numeric(audio.channels), packetsLost: numeric(audio.packetsLost),
       uplink: audio.uplink && { intervalMs: numeric(audio.uplink.intervalMs), sentPackets: numeric(audio.uplink.sentPackets),
-        receiverReportedLossPercent: numeric(audio.uplink.receiverReportedLossPercent), feedbackAgeMs: numeric(audio.uplink.feedbackAgeMs) },
+        receiverReportedLossPercent: numeric(audio.uplink.receiverReportedLossPercent),
+        receiverReportedLostPackets: numeric(audio.uplink.receiverReportedLostPackets), feedbackAgeMs: numeric(audio.uplink.feedbackAgeMs) },
       jitterMs: numeric(audio.jitterMs), quality: audio.quality ? {
         intervalMs: numeric(audio.quality.intervalMs), receivedPackets: numeric(audio.quality.receivedPackets),
         lostPackets: numeric(audio.quality.lostPackets), lossPercent: numeric(audio.quality.lossPercent),
@@ -706,6 +707,7 @@ export function useDiagnosticReport(options: {
       measurements: {
         audio: { receiveScope: 'local-receiver-from-SFU', firstOrResetInterval: null,
           uplink: 'microphone-to-SFU; sentPackets over intervalMs; latest RTCP loss percent and age in ms; missing fields are unknown',
+          uplinkReportedLostPackets: 'cumulative RTCP count for the current outbound stream; late arrivals may reduce it',
           concealment: 'synthesized-samples-not-a-perceptual-quality-score', jitterBuffer: 'interval-delay-per-emitted-sample-not-end-to-end',
           microphone: 'native-48k-mono-blocks-since-last-query; RMS-and-peak-linear; limitedSamples-final-limiter-attenuation; fullScaleSamples-input-at-or-above-one-not-proof-of-hardware-clipping',
           includesAudioContent: false },

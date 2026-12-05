@@ -461,7 +461,7 @@ it('语音报告只保存有效配对摘要和区间丢弃计数', () => {
 });
 
 it('自动记录超过三十分钟持续滚动且不超过900份，导出窗口首样本不混入窗外基线', async () => {
-  const uplink = { sentPackets: 72, intervalMs: 2000, receiverReportedLossPercent: 0, feedbackAgeMs: 230 };
+  const uplink = { sentPackets: 72, intervalMs: 2000, receiverReportedLossPercent: 0, receiverReportedLostPackets: 30, feedbackAgeMs: 230 };
   collect.mockImplementation(async () => {
     const next = snapshot();
     next.audio.push({ identity: 'local', source: 'microphone', direction: '发送', sampleRate: 48000, channels: 1,

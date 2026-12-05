@@ -38,11 +38,14 @@ export function readMicrophoneUplink(report: RTCStatsReport, stat: RTCOutboundRt
   const feedback = findReceiverReport(report, stat);
   const age = feedback?.timestamp === undefined ? null : stat.timestamp - feedback.timestamp;
   const fraction = feedback?.fractionLost;
+  const lostPackets = feedback?.packetsLost;
   const feedbackAgeMs = age !== null && Number.isFinite(age) && age >= 0 ? Math.round(age) : null;
   return { intervalMs: comparable ? Math.round(stat.timestamp - previous.timestamp) : null,
     sentPackets: comparable ? sent - before : null,
     receiverReportedLossPercent: feedbackAgeMs !== null && typeof fraction === 'number' && fraction >= 0 && fraction <= 1
       ? Math.round(fraction * 10_000) / 100 : null,
+    receiverReportedLostPackets: feedbackAgeMs !== null && typeof lostPackets === 'number' && Number.isSafeInteger(lostPackets)
+      ? lostPackets : null,
     feedbackAgeMs };
 }
 
