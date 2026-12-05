@@ -94,14 +94,15 @@ function captureErrorMessage(error: unknown, source: MediaSource): string {
     if (error.name === 'NotAllowedError') return `${label}未获授权或已取消，请允许后重试。`;
     if (error.name === 'NotFoundError') return `未找到可用的${label}设备。`;
     if (error.name === 'NotReadableError') return `无法使用${label}，请检查系统权限或是否被其他程序占用。`;
+    const code = error.message.match(/(?:^|: )([a-z][A-Za-z0-9]{0,63})$/)?.[1];
     if (source === Track.Source.Microphone && window.lycanDesktop) {
-      if (error.message === 'microphoneDeviceUnavailable') return '所选麦克风不可用，请检查设备连接或 Windows 录音权限。';
-      if (error.message === 'microphoneProcessingFailed') return '麦克风声音处理失败，请重新开启麦克风。';
-      if (error.message === 'platformUnsupported') return '当前系统不支持此麦克风采集方式。';
+      if (code === 'microphoneCaptureStartTimedOut') return '麦克风启动超时。你仍可收听，想发言时可重新开麦或换一个输入设备。';
+      if (code === 'microphoneDeviceUnavailable') return '所选麦克风不可用，请检查设备连接或 Windows 录音权限。';
+      if (code === 'microphoneProcessingFailed') return '麦克风声音处理失败，请重新开启麦克风。';
+      if (code === 'platformUnsupported') return '当前系统不支持此麦克风采集方式。';
       return '无法使用麦克风，请检查所选设备和 Windows 录音权限。';
     }
     if (source === Track.Source.ScreenShare) {
-      const code = error.message.match(/(?:^|: )([a-z][A-Za-z0-9]{0,63})$/)?.[1];
       if (code === 'nativeVideoStopNotConfirmed' || code === 'obsCaptureStopUnconfirmed') return SCREEN_SHARE_STOP_NOTICE;
       if (code === 'nativeVideoFirstFrameTimeout') return '未能取得共享画面，已停止共享。请重新选择窗口或屏幕。';
       if (code === 'dxgiMonitorUnavailable') return '所选显示器暂不支持无边框共享，请确认显示器连接后重试。';

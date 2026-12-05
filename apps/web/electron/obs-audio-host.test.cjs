@@ -332,9 +332,12 @@ test('不合法配置及错误会话不能启动或更改设备', async context 
 function microphoneBridge({ host, writeDiagnostic = async () => {}, window, platform = 'win32', isClosing = () => false } = {}) {
   const servers = [], requests = [], messages = [];
   window ??= { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: (...args) => messages.push(args) } };
-  let resolveStart, resolveStop, stopPromise;
+  let resolveStart, rejectStart, resolveStop, stopPromise;
   host ??= {
-    start: (_pipe, session) => { requests.push(['start', session]); return new Promise(resolve => { resolveStart = resolve; }); },
+    start: (_pipe, session) => {
+      requests.push(['start', session]);
+      return new Promise((resolve, reject) => { resolveStart = resolve; rejectStart = reject; });
+    },
     stop: session => {
       if (!stopPromise) {
         requests.push(['stop', session]); stopPromise = new Promise(resolve => { resolveStop = resolve; });
@@ -353,6 +356,7 @@ function microphoneBridge({ host, writeDiagnostic = async () => {}, window, plat
   const listen = () => { servers.at(-1).listening = true; servers.at(-1).emit('listening'); };
   return { capture, host, servers, requests, messages, window, listen,
     ready: () => resolveStart({ sampleRate: 48000, channels: 1, bitsPerSample: 32, nominalChunkMs: 10 }),
+    failStart: code => rejectStart(new Error(code)),
     stopped: () => resolveStop({ changed: true }) };
 }
 
@@ -436,6 +440,48 @@ test('麦克风停止等待期间不接收迟到的管道连接', async () => {
   } finally {
     f.stopped(); await stopping;
   }
+});
+
+test('启动时管道先关闭，保留宿主的具体失败原因', async () => {
+  const diagnostics = [];
+  const f = microphoneBridge({ writeDiagnostic: event => diagnostics.push(event) });
+  const failed = assert.rejects(f.capture.start('voice-session', settings, 'default', false), /microphoneCaptureStartTimedOut/);
+  f.listen(); await delay(0);
+  const pipe = connectMicrophonePipe(f);
+  try {
+    pipe.destroy();
+    assert.deepEqual(f.requests, [['start', 'voice-session']]);
+    assert.deepEqual(f.messages, []);
+  } finally {
+    f.failStart('microphoneCaptureStartTimedOut');
+    await delay(0);
+    f.stopped();
+    await failed;
+  }
+  assert.deepEqual(diagnostics.map(({ stage, code }) => [stage, code]), [
+    ['microphoneStartFailed', 'microphoneCaptureStartTimedOut'],
+  ]);
+  assert.equal(f.capture.sessionId, undefined);
+});
+
+test('管道在启动中关闭后，即使宿主报告就绪也拒绝开麦', async () => {
+  const f = microphoneBridge();
+  const failed = assert.rejects(f.capture.start('voice-session', settings, 'default', false), /microphoneCapturePipeClosed/);
+  f.listen(); await delay(0);
+  connectMicrophonePipe(f).destroy();
+  f.ready(); await delay(0);
+  f.stopped();
+  await failed;
+  assert.equal(f.capture.sessionId, undefined);
+});
+
+test('宿主在就绪前意外退出只拒绝启动，避免同时发送运行中断通知', async context => {
+  const f = fixture(context);
+  const failed = assert.rejects(f.start(), /microphoneCaptureFailed/);
+  f.children[0].emit('close', 1);
+  await failed;
+  assert.deepEqual(f.failures, []);
+  assert.equal(f.manager.state, undefined);
 });
 
 test('管道恢复与故障快照保留主循环停顿和清理前的队列', async () => {

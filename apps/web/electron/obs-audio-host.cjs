@@ -282,7 +282,7 @@ class ObsAudioHostManager {
     state.alive = false;
     this.finishStartup(state, 'exited');
     clearTimeout(state.startTimer); clearTimeout(state.stopTimer); clearTimeout(state.killTimer);
-    state.rejectStart(new Error(state.failed || 'microphoneCaptureSessionStopped'));
+    state.rejectStart(new Error(state.failed || (state.stopping ? 'microphoneCaptureSessionStopped' : 'microphoneCaptureFailed')));
     this.rejectRequests(state, 'microphoneCaptureSessionStopped');
     if (this.state === state) this.state = undefined;
     this.lastStopped = state.sessionId;
@@ -291,7 +291,7 @@ class ObsAudioHostManager {
     this.onDiagnostic({ stage: 'microphoneHostExited', stopMode: expected ? 'graceful' : state.killed ? 'forced' : 'unexpected',
       ...(Number.isInteger(code) ? { exitCode: code } : {}),
       ...(state.stopStartedAt !== undefined ? { durationMs: Math.round(performance.now() - state.stopStartedAt) } : {}) });
-    if (!expected && !state.stopping && !state.failed) this.onFailure(state.sessionId, 'microphoneCaptureFailed');
+    if (state.ready && !state.stopping && !state.failed) this.onFailure(state.sessionId, 'microphoneCaptureFailed');
   }
 
   stop(sessionId) {

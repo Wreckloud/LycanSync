@@ -1304,6 +1304,26 @@ describe('room media lifecycle', () => {
     } finally { await rtc.leave(); scope.stop(); }
   });
 
+  it('原生麦克风启动超时保留收听并提示可重试，不误报权限问题', async () => {
+    configureNativeMicrophoneDesktop();
+    rtcMocks.microphoneStarted.mockRejectedValueOnce(
+      new Error("Error invoking remote method 'media:native-microphone:start': Error: microphoneCaptureStartTimedOut"),
+    );
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom())!;
+    try {
+      expect(await rtc.join('microphone-start-timeout')).toBe(true);
+      expect(rtc.status.value).toBe('connected');
+      expect(rtc.listening.value).toBe(true);
+      expect(rtc.microphoneEnabled.value).toBe(false);
+      expect(rtc.notice.value).toContain('麦克风启动超时');
+      expect(rtcMocks.microphoneStarted).toHaveBeenCalledOnce();
+      await rtc.toggleMedia(Track.Source.Microphone);
+      expect(rtc.microphoneEnabled.value).toBe(true);
+      expect(rtcMocks.microphoneStarted).toHaveBeenCalledTimes(2);
+    } finally { await rtc.leave(); scope.stop(); }
+  });
+
   it('恢复启动失败保留意愿，但不能显示成功开麦；明确开麦可重试', async () => {
     configureNativeMicrophoneDesktop();
     const scope = effectScope();

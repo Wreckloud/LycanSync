@@ -137,7 +137,7 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, isClosing, writ
     const audio = {
       sessionId, pipeId, server, socket: undefined, buffer: Buffer.alloc(0), queue: [],
       inFlight: undefined, sequence: 0, droppedChunks: 0, rendererDroppedChunks: 0,
-      stopping: false, failureNotified: false, hostDroppedChunks: null, hostStarted: false,
+      stopping: false, failureNotified: false, hostDroppedChunks: null, hostStarted: false, hostReady: false,
       hostSampleAt: null, pipeReadPackets: 0, lastRead: null, maxReadGap: null, workletDroppedChunks: 0,
       loopTick: performance.now(), lastStallMs: null, lastStallAt: null,
     };
@@ -157,7 +157,8 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, isClosing, writ
       socket.on('data', (chunk) => handleNativeMicrophonePipeData(audio, chunk));
       socket.once('error', () => notifyNativeMicrophoneError(audio, 'microphoneCapturePipeFailed'));
       socket.once('close', () => {
-        if (nativeMicrophoneSession === audio && !audio.stopping) {
+        // 启动阶段宿主可能先关闭管道，再通过控制流给出实际失败原因。
+        if (audio.hostReady) {
           notifyNativeMicrophoneError(audio, 'microphoneCapturePipeClosed');
         }
       });
@@ -176,6 +177,8 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, isClosing, writ
         audio.hostStarted = true;
         const format = await obsAudioHost.start(pipeId, sessionId, settings, deviceId, pushToTalk);
         if (nativeMicrophoneSession !== audio || audio.stopping) throw new Error('microphoneCaptureSessionStopped');
+        if (audio.socket?.destroyed) throw new Error('microphoneCapturePipeClosed');
+        audio.hostReady = true;
         return format;
       } catch (error) {
         finishNativeMicrophonePipe(audio, { destroy: true });
