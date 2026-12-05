@@ -1420,6 +1420,49 @@ describe('room media lifecycle', () => {
     } finally { await rtc.leave(); scope.stop(); }
   });
 
+  it.each(['先恢复再失败', '先失败再恢复', '旧发布迟到成功', '重连中关麦'] as const)('首次发布遇到断线（%s）时遵循当前开麦意愿', async (scenario) => {
+    configureNativeMicrophoneDesktop();
+    const publish = deferred<void>();
+    rtcMocks.published.mockReturnValueOnce(publish.promise);
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom())!;
+    try {
+      const joining = rtc.join('reconnect-first-publish');
+      await vi.waitFor(() => expect(rtcMocks.published).toHaveBeenCalledOnce());
+      const room = rtc.room.value!;
+      const [oldTrack] = rtcMocks.published.mock.calls[0];
+      Object.assign(room, { state: 'reconnecting' });
+      mockRoom().emit('connectionStateChanged', 'reconnecting');
+      const restoreConnection = () => {
+        Object.assign(room, { state: 'connected' });
+        mockRoom().emit('connectionStateChanged', 'connected');
+      };
+      const muted = scenario === '重连中关麦' ? rtc.setMediaEnabled(Track.Source.Microphone, false) : undefined;
+      if (scenario === '先恢复再失败') restoreConnection();
+      if (scenario === '旧发布迟到成功') publish.resolve();
+      else publish.reject(new Error('connection interrupted during publication'));
+      expect(await joining).toBe(true);
+      expect(oldTrack.mediaStreamTrack.enabled).toBe(false);
+      expect(oldTrack.stop).toHaveBeenCalledOnce();
+      if (scenario !== '先恢复再失败') {
+        expect(rtc.microphoneEnabled.value).toBe(false);
+        expect(rtcMocks.microphoneStarted).toHaveBeenCalledOnce();
+        restoreConnection();
+      }
+      if (muted) {
+        await muted;
+        expect(rtc.microphoneIntent.value).toBe(false);
+        expect(rtc.microphoneEnabled.value).toBe(false);
+        expect(rtcMocks.microphoneStarted).toHaveBeenCalledOnce();
+      } else {
+        await vi.waitFor(() => expect(rtc.microphoneEnabled.value).toBe(true));
+        expect(rtcMocks.microphoneStarted).toHaveBeenCalledTimes(2);
+        expect(rtcMocks.microphoneStopped).toHaveBeenCalledOnce();
+        expect(rtc.room.value).toBe(room);
+      }
+    } finally { await rtc.leave(); scope.stop(); }
+  });
+
   it('SDK 静音确认迟到时保持禁发，恢复必须等清理确认', async () => {
     configureNativeMicrophoneDesktop();
     const scope = effectScope();

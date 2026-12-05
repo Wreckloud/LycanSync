@@ -321,7 +321,9 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       let appliedVersion: number;
       do {
         appliedVersion = microphoneVersion;
-        const enabled = listening.value && microphoneIntent.value && !microphoneDeviceChanging && status.value === 'connected';
+        const wantsMicrophone = listening.value && microphoneIntent.value && !microphoneDeviceChanging;
+        if (wantsMicrophone && status.value === 'reconnecting') return;
+        const enabled = wantsMicrophone && status.value === 'connected';
         if (enabled && microphoneCleanupFailed) {
           notice.value = MICROPHONE_STOP_NOTICE;
           return;
@@ -641,12 +643,17 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       currentRoom.on(RoomEvent.ActiveSpeakersChanged, () => {
         if (activeRoom.value === currentRoom) speakerRevision.value++;
       });
+      let resumeInterruptedMicrophone = false;
       currentRoom.on(RoomEvent.ConnectionStateChanged, (connectionState) => {
         if (activeRoom.value !== currentRoom) return;
         if (connectionState === ConnectionState.Connected) {
           const reconnected = status.value === 'reconnecting';
           status.value = 'connected';
           if (reconnected) {
+            if (resumeInterruptedMicrophone) {
+              resumeInterruptedMicrophone = false;
+              if (listening.value && microphoneIntent.value && !microphoneDeviceChanging) void synchronizeMicrophone();
+            }
             updateTrackSubscriptionPermissions(currentRoom);
             remoteControl.queryParticipants(currentRoom);
             currentRoom.remoteParticipants.forEach(participant => {
@@ -657,6 +664,12 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         }
         else if (connectionState === ConnectionState.Reconnecting
           || connectionState === ConnectionState.SignalReconnecting) {
+          if (!resumeInterruptedMicrophone && microphoneTask?.room === currentRoom
+            && listening.value && microphoneIntent.value && !microphoneEnabled.value && !microphoneDeviceChanging) {
+            // 网络切换打断的发布应在回连后重试，迟到结果不能打开旧轨道。
+            resumeInterruptedMicrophone = true;
+            microphoneVersion++;
+          }
           status.value = 'reconnecting';
           screenShareIntentVersion++;
           remoteControl.connectionReconnecting(currentRoom);
