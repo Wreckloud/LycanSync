@@ -520,7 +520,6 @@ $coverWindow = [ApplicationCaptureCenter]::GetAncestor([ApplicationCaptureCenter
         let coveredPresented;
         try {
           window.setContentBounds({ ...previousBounds, x: point.x - 48, y: point.y - 48 });
-          await until(async () => (await readCenter()).Covered, 1500);
           assert((await readCenter()).Covered, 'applicationMarkerDidNotCoverTarget');
           for (const color of ['Magenta', 'Cyan']) {
             testPhase = `application-occlusion-${color.toLowerCase()}`;
