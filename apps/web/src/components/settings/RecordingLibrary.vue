@@ -26,6 +26,9 @@ const canPreview = (entry: RecordingLibraryEntry) => entry.state !== 'recording'
 const dialog = ref<HTMLElement | null>(null);
 const content = ref<HTMLElement | null>(null);
 const backdropEvents = useBackdropDismiss(() => emit('close'));
+const deletion = ref<{ entry: RecordingLibraryEntry; opener: HTMLElement; action: 'delete' | 'removeRecord' } | null>(null);
+const cancelDelete = ref<HTMLButtonElement | null>(null);
+const deleteBackdropEvents = useBackdropDismiss(() => void dismissDeletion());
 const { task: exporting, lastSavedId } = props.clipExport;
 const resumePosition = exporting.value?.position;
 const library = useRecordingLibrary(resumePosition?.kind);
@@ -79,6 +82,27 @@ function openExternalPreview() {
   preview.value = null;
   void library.file(entry, 'play');
 }
+async function requestDeletion(entry: RecordingLibraryEntry, event: MouseEvent, action: 'delete' | 'removeRecord' = 'delete') {
+  const opener = event.currentTarget as HTMLElement;
+  deletion.value = { entry, opener, action };
+  await nextTick();
+  if (deletion.value?.opener === opener) cancelDelete.value?.focus();
+}
+async function dismissDeletion() {
+  const target = deletion.value;
+  if (!target) return;
+  deletion.value = null;
+  await nextTick();
+  if (deletion.value) return;
+  if (target.opener.isConnected && !target.opener.matches(':disabled')) target.opener.focus({ preventScroll: true });
+  else dialog.value?.focus({ preventScroll: true });
+}
+function confirmDeletion() {
+  const target = deletion.value;
+  if (!target || pendingId.value || exporting.value?.sourceId === target.entry.id) return;
+  void library.file(target.entry, target.action);
+  void dismissDeletion();
+}
 function duration(milliseconds: number | null) {
   if (milliseconds === null) return '时长未知';
   const seconds = Math.floor(milliseconds / 1000);
@@ -112,7 +136,7 @@ onScopeDispose(() => window.removeEventListener('focus', refreshOnReturn));
 
 <template>
   <div class="dialog-backdrop" v-on="backdropEvents" @keydown.esc.stop="emit('close')">
-    <section ref="dialog" class="recording-library-dialog" role="dialog" aria-modal="true" aria-labelledby="recording-library-title" tabindex="-1" @keydown="keepDialogFocus">
+    <section ref="dialog" class="recording-library-dialog" role="dialog" aria-modal="true" aria-labelledby="recording-library-title" :inert="!!deletion" tabindex="-1" @keydown="keepDialogFocus">
       <header class="library-heading">
         <h2 id="recording-library-title">本地录像管理器</h2>
         <button type="button" class="dialog-close" @click="emit('close')"><X :size="16" aria-hidden="true" /><span>关闭</span></button>
@@ -145,7 +169,7 @@ onScopeDispose(() => window.removeEventListener('focus', refreshOnReturn));
               <button v-if="exporting?.sourceId === entry.id" :disabled="exporting.cancelling" @click="clipExport.cancel()">取消导出</button>
               <button type="button" aria-label="分享" title="分享" :disabled="!canPreview(entry)" @click="share?.select(entry)"><Forward :size="16" /><span>分享</span></button>
               <button type="button" class="settings-button library-icon" aria-label="在文件夹中显示" title="在文件夹中显示" :disabled="!!pendingId || !canPreview(entry)" @click="library.file(entry, 'reveal')"><FolderOpen :size="16" /></button>
-              <button type="button" class="settings-button library-icon library-delete" aria-label="删除录像" title="删除录像" :disabled="!!pendingId || entry.state === 'recording' || exporting?.sourceId === entry.id" @click="library.file(entry, 'delete')"><Trash2 :size="16" /></button>
+              <button type="button" class="settings-button library-icon library-delete" aria-label="删除录像" title="删除录像" :disabled="!!pendingId || entry.state === 'recording' || exporting?.sourceId === entry.id" @click="requestDeletion(entry, $event)"><Trash2 :size="16" /></button>
             </div>
           </article>
         </section>
@@ -155,7 +179,7 @@ onScopeDispose(() => window.removeEventListener('focus', refreshOnReturn));
               <div class="library-description"><strong>{{ title(entry) }}</strong><small>{{ new Date(entry.createdAt).toLocaleDateString() }} · {{ state(entry) }}</small></div>
               <button v-if="entry.availability === 'changed'" :disabled="!!pendingId" @click="library.file(entry, 'relink')">重新关联</button>
               <button v-if="exporting?.sourceId === entry.id" :disabled="exporting.cancelling" @click="clipExport.cancel()">取消导出</button>
-              <button :disabled="!!pendingId || exporting?.sourceId === entry.id" @click="library.file(entry, 'delete')">移除记录</button>
+              <button :disabled="!!pendingId || exporting?.sourceId === entry.id" @click="requestDeletion(entry, $event, 'removeRecord')">移除记录</button>
             </article>
             <button v-if="unavailable.some(entry => ['missing', 'changed'].includes(entry.availability))" :disabled="!!pendingId || unavailable.some(entry => entry.id === exporting?.sourceId)" @click="library.file(unavailable[0]!, 'clearUnavailable')">清理失效记录</button>
           </ExpandSection>
@@ -164,6 +188,20 @@ onScopeDispose(() => window.removeEventListener('focus', refreshOnReturn));
         <button v-if="hasMore" :disabled="loading || !!pendingId" @click="library.load(true)">加载更多</button>
       </div>
     </section>
+    <DialogTransition>
+      <div v-if="deletion" class="dialog-backdrop" v-on="deleteBackdropEvents" @keydown.esc.stop="dismissDeletion">
+        <section class="dialog-panel" role="dialog" aria-modal="true" aria-labelledby="recording-delete-title"
+          aria-describedby="recording-delete-description" tabindex="-1" @keydown="keepDialogFocus">
+          <header><h2 id="recording-delete-title">{{ deletion.action === 'delete' ? '删除这段录像？' : '移除这条记录？' }}</h2><p>{{ title(deletion.entry) }}</p></header>
+          <p id="recording-delete-description" class="delete-description">{{ deletion.action === 'delete'
+            ? '本机这份会永久删除。发到群里的还能看。' : '只移除列表记录，保留本机文件。' }}</p>
+          <footer class="card-actions">
+            <button ref="cancelDelete" type="button" @click="dismissDeletion">取消</button>
+            <button type="button" class="confirm-button is-danger card-actions-end" :disabled="!!pendingId || exporting?.sourceId === deletion.entry.id" @click="confirmDeletion">{{ deletion.action === 'delete' ? '删除录像' : '移除记录' }}</button>
+          </footer>
+        </section>
+      </div>
+    </DialogTransition>
     <DialogTransition>
       <div v-if="preview" class="dialog-backdrop">
         <RecordingPreview :key="preview.entry.id" :entry="preview.entry" :source="recordingSource(preview.entry.id)" :autoplay="preview.autoplay" :export-busy="!!exporting" @back="returnToList" @external="openExternalPreview" @export-clip="exportSelection" />
@@ -176,6 +214,7 @@ onScopeDispose(() => window.removeEventListener('focus', refreshOnReturn));
 .recording-library-dialog { display: flex; flex-direction: column; gap: 16px; width: min(760px, calc(100vw - 32px)); height: min(700px, calc(100vh - 48px)); box-sizing: border-box; padding: 24px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
 h2 { margin: 0; font-size: 22px; line-height: 32px; }
 .library-intro { margin: 0; color: var(--muted); font-size: 13px; }
+.delete-description { margin: 16px 0; color: var(--muted); }
 .recording-library-content { flex: 1; min-height: 0; overflow-y: auto; padding-right: 8px; }
 .library-empty { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .library-heading { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 12px; }

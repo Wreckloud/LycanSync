@@ -148,13 +148,15 @@ function createRecordingLibrary({ dataDirectory, isActive, io = fs }) {
         return items.filter((_item, index) => keep[index]);
       });
     },
-    remove(id) {
+    remove(id, { deleteFile = true } = {}) {
       return change(async items => {
         const entry = await find(id);
         if (isActive(id)) throw new Error('recordingBusy');
-        const file = await inspect(entry);
-        if (file.availability === 'available') await io.unlink(entry.path);
-        else if (!['missing', 'changed'].includes(file.availability)) throw new Error('recordingFileUnavailable');
+        if (deleteFile) {
+          const file = await inspect(entry);
+          if (file.availability === 'available') await io.unlink(entry.path);
+          else if (!['missing', 'changed'].includes(file.availability)) throw new Error('recordingFileUnavailable');
+        }
         return items.filter(item => item.id !== id);
       });
     },

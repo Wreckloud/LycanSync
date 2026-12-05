@@ -1531,7 +1531,7 @@ ipcMain.handle('recording:duration', (event, id, durationMs) => {
   return recording.library.updateDuration(id, durationMs);
 });
 ipcMain.handle('recording:file', async (event, id, action) => {
-  if (!trustedSender(event) || closing || !['play', 'reveal', 'delete', 'relink', 'clearUnavailable'].includes(action)) throw new Error('请求来源无效');
+  if (!trustedSender(event) || closing || !['play', 'reveal', 'delete', 'removeRecord', 'relink', 'clearUnavailable'].includes(action)) throw new Error('请求来源无效');
   if (action === 'relink' || action === 'clearUnavailable') {
     const result = await dialog.showMessageBox(mainWindow, { type: 'question', title: '整理录像记录',
       message: action === 'relink' ? '将原位置的文件重新关联到这条录像记录？' : '移除找不到原片或文件身份已变化的记录？',
@@ -1541,12 +1541,8 @@ ipcMain.handle('recording:file', async (event, id, action) => {
     if (action === 'relink') await recording.library.relink(id); else await recording.library.clearUnavailable();
     return true;
   }
-  if (action === 'delete') {
-    const result = await dialog.showMessageBox(mainWindow, { type: 'warning', title: '删除本地录像',
-      message: '永久删除这个录像文件？', detail: '此操作不能撤销。已发送到群聊的副本不受影响；文件已丢失或被替换时，只移除列表记录。',
-      buttons: ['取消', '删除'], defaultId: 0, cancelId: 0, noLink: true });
-    if (result.response !== 1 || closing) return false;
-    await recording.library.remove(id); return true;
+  if (action === 'delete' || action === 'removeRecord') {
+    await recording.library.remove(id, { deleteFile: action === 'delete' }); return true;
   }
   const path = await recording.library.filePath(id);
   if (action === 'reveal') shell.showItemInFolder(path);

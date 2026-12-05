@@ -48,12 +48,12 @@ export function useRecordingLibrary(initialKind: 'all' | NonNullable<RecordingLi
     try { await desktop.updateRecordingDuration(entry.id, durationMs); }
     catch { if (!disposed && version === revision) notice.value = '视频时长已读取，但未能保存到录像索引。'; }
   }
-  async function file(entry: RecordingLibraryEntry, action: 'play' | 'reveal' | 'delete' | 'relink' | 'clearUnavailable') {
+  async function file(entry: RecordingLibraryEntry, action: Parameters<NonNullable<typeof desktop>['recordingFile']>[1]) {
     if (!desktop || pendingId.value || entry.state === 'recording') return;
     pendingId.value = entry.id; notice.value = '';
     try {
       const changed = await desktop.recordingFile(entry.id, action);
-      if (!disposed && ['delete', 'relink', 'clearUnavailable'].includes(action) && changed) {
+      if (!disposed && ['delete', 'removeRecord', 'relink', 'clearUnavailable'].includes(action) && changed) {
         forgetRecordingThumbnail(entry.id);
         await load();
       }
@@ -61,7 +61,7 @@ export function useRecordingLibrary(initialKind: 'all' | NonNullable<RecordingLi
       if (!disposed) notice.value = action === 'play' ? '无法打开录像，请确认原片仍存在，并安装支持 MKV 的播放器。'
         : action === 'delete' ? '录像未能删除，请关闭正在使用该文件的程序后重试。'
           : action === 'relink' ? '无法重新关联，请确认原位置的录像文件仍然可用。'
-            : action === 'clearUnavailable' ? '记录未能清理，请稍后重试。' : '无法定位录像，请确认原片仍在原位置。';
+            : action === 'clearUnavailable' || action === 'removeRecord' ? '记录未能移除，请稍后重试。' : '无法定位录像，请确认原片仍在原位置。';
     } finally { if (!disposed) pendingId.value = ''; }
   }
   onScopeDispose(() => { disposed = true; revision++; });

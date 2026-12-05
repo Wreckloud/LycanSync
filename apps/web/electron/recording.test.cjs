@@ -321,16 +321,16 @@ test('列表分页只检查本页已登记文件，不读取视频内容', async
   await assert.rejects(library.list(-1), /recordingEntryMissing/);
 });
 
-test('文件IPC只信任主窗口和条目ID，删除取消不写文件，确认后再次检查活动状态', async context => {
+test('文件IPC只信任主窗口和条目ID，删除不调系统窗口且再次检查活动状态', async context => {
   const f = await fixture(context); await f.recording.start(); await f.recording.stop();
   const id = f.recording.snapshot().recordingId;
-  const handlers = new Map(); let response = 0; const opened = [];
+  const handlers = new Map(); const opened = [];
   const { readFileSync } = require('node:fs');
   const { runInNewContext } = require('node:vm');
   const source = readFileSync(join(__dirname, 'main.cjs'), 'utf8');
   const sandbox = { ipcMain: { handle: (name, handler) => handlers.set(name, handler) },
     trustedSender: event => event.trusted === true, closing: false, mainWindow: {}, recording: f.recording,
-    dialog: { showMessageBox: async () => ({ response }) },
+    dialog: { showMessageBox: async () => assert.fail('删除确认由录像管理器显示') },
     shell: { openPath: async path => { opened.push(path); return ''; }, showItemInFolder: path => opened.push(path) }, Error };
   runInNewContext(source.slice(source.indexOf("ipcMain.handle('recording:library'"),
     source.indexOf("ipcMain.handle('media:remote-control:authorize'")), sandbox);
@@ -339,13 +339,16 @@ test('文件IPC只信任主窗口和条目ID，删除取消不写文件，确认
   await assert.rejects(operation({}, id, 'play'), /请求来源无效/);
   await assert.rejects(operation(trusted, await f.recording.library.filePath(id), 'play'), /recordingEntryMissing/);
   await assert.rejects(operation(trusted, id, 'execute'), /请求来源无效/);
-  assert.equal(await operation(trusted, id, 'delete'), false);
   assert.equal((await f.recording.library.list()).items.length, 1);
   await operation(trusted, id, 'play'); assert.equal(opened.length, 1);
-  response = 1;
   const starting = await f.recording.start();
   await assert.rejects(operation(trusted, starting.recordingId, 'delete'), /recordingBusy/);
+  await assert.rejects(operation(trusted, starting.recordingId, 'removeRecord'), /recordingBusy/);
   await f.recording.stop();
+  const savedPath = await f.recording.library.filePath(starting.recordingId);
+  assert.equal(await operation(trusted, starting.recordingId, 'removeRecord'), true);
+  assert.equal(await readFile(savedPath, 'utf8'), 'controlled-recorded-content');
+  await assert.rejects(f.recording.library.entry(starting.recordingId), /recordingEntryMissing/);
   sandbox.closing = true;
   await assert.rejects(operation(trusted, id, 'play'), /请求来源无效/);
   sandbox.closing = false;
