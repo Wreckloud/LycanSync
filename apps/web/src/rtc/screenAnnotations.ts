@@ -1,5 +1,6 @@
 import { shallowRef, type InjectionKey } from 'vue';
 import { Track, type Room } from 'livekit-client';
+import { DEFAULT_ANNOTATION_COLOR, normalizeAnnotationColor, useAnnotationBrush } from './annotationBrush';
 
 export const SCREEN_ANNOTATIONS_TOPIC = 'lycan-screen-annotations-v1';
 export const ANNOTATION_POINT_LIMIT = 64;
@@ -8,15 +9,17 @@ const strokeLifetimeMs = 5_000;
 const strokeLimit = 20;
 
 export type AnnotationPoint = [x: number, y: number];
+export type AnnotationOverlayPath = { id: string; points: AnnotationPoint[]; color: string };
 type Permit = { sid: string; key: string };
 type AnnotationShare = { sid: string; onlyViewer?: string };
-type StrokeMessage = Permit & { type: 'stroke'; id: string; points: AnnotationPoint[] };
+type StrokeMessage = Permit & { type: 'stroke'; id: string; points: AnnotationPoint[]; color?: string };
 type Message = { type: 'query'; sid: string } | { type: 'permit'; sid: string; key: string | null } | StrokeMessage;
-interface AnnotationStroke { owner: string; author: string; sid: string; id: string; points: AnnotationPoint[]; expires: number }
+interface AnnotationStroke extends AnnotationOverlayPath { owner: string; author: string; sid: string; expires: number }
 
 interface AnnotationOptions {
   room(): Room | null;
   localShare(): AnnotationShare | null;
+  avatar?: () => string;
 }
 
 const encoder = new TextEncoder();
@@ -32,13 +35,15 @@ function decodeMessage(payload: Uint8Array): Message | null {
     if (message.type === 'query') return message;
     if (message.type === 'permit' && (message.key === null || validId(message.key))) return message;
     if (message.type === 'stroke' && validId(message.key) && validId(message.id) && Array.isArray(message.points)
+        && (message.color === undefined || normalizeAnnotationColor(message.color))
         && message.points.length >= 1 && message.points.length <= ANNOTATION_POINT_LIMIT
         && message.points.every((point: unknown) => Array.isArray(point) && point.length === 2 && point.every(validCoordinate))) return message;
     return null;
   } catch { return null; }
 }
 
-export function useScreenAnnotations({ room, localShare }: AnnotationOptions) {
+export function useScreenAnnotations({ room, localShare, avatar }: AnnotationOptions) {
+  const brush = useAnnotationBrush(avatar);
   let ownPermit: (Permit & AnnotationShare) | null = null;
   const permits = shallowRef(new Map<string, Permit>());
   const strokes = shallowRef<AnnotationStroke[]>([]);
@@ -71,7 +76,8 @@ export function useScreenAnnotations({ room, localShare }: AnnotationOptions) {
     const older = strokes.value.find(stroke => stroke.owner === owner && stroke.author === author && stroke.id === message.id);
     if (older && older.points.length >= message.points.length) return;
     strokes.value = [...strokes.value.filter(stroke => stroke !== older).slice(-(strokeLimit - 1)),
-      { owner, author, sid: message.sid, id: message.id, points: message.points, expires: Date.now() + strokeLifetimeMs }];
+      { owner, author, sid: message.sid, id: message.id, points: message.points,
+        color: older?.color ?? normalizeAnnotationColor(message.color) ?? DEFAULT_ANNOTATION_COLOR, expires: Date.now() + strokeLifetimeMs }];
     scheduleExpiration();
   }
 
@@ -120,11 +126,12 @@ export function useScreenAnnotations({ room, localShare }: AnnotationOptions) {
     return permits.value.get(identity)?.sid === sid && publication?.trackSid === sid && Boolean(publication.track);
   }
 
-  function draw(identity: string, sid: string, id: string, points: AnnotationPoint[], delivery: 'local' | 'preview' | 'complete') {
+  function draw(identity: string, sid: string, id: string, points: AnnotationPoint[],
+    delivery: 'local' | 'preview' | 'complete', color = brush.current.value) {
     const currentRoom = room();
     const permit = permits.value.get(identity);
     if (!currentRoom || !permit || !canDraw(identity, sid)) return;
-    const message: StrokeMessage = { type: 'stroke', ...permit, id, points };
+    const message: StrokeMessage = { type: 'stroke', ...permit, id, points, color };
     putStroke(identity, currentRoom.localParticipant.identity, message);
     if (delivery !== 'local') send(currentRoom, [identity], message, delivery === 'complete');
   }
@@ -183,7 +190,7 @@ export function useScreenAnnotations({ room, localShare }: AnnotationOptions) {
     pendingPreview = undefined;
   }
 
-  return { strokes, updateLocalShare, canDraw, draw, query, receive, forgetPeer, ownTrackEnded, reset };
+  return { brush, strokes, updateLocalShare, canDraw, draw, query, receive, forgetPeer, ownTrackEnded, reset };
 }
 
 export const screenAnnotationsKey: InjectionKey<ReturnType<typeof useScreenAnnotations>> = Symbol('screenAnnotations');

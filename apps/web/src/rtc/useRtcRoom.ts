@@ -80,6 +80,7 @@ interface RtcRoomOptions {
   screenShareQuality?: ScreenShareQualityId;
   customScreenShareQuality?: CustomScreenShareQuality;
   allowScreenAnnotations?: () => boolean;
+  annotationAvatar?: () => string;
   inputGain: number;
   processing: AudioProcessingSettings;
   events?: RtcRoomEvents;
@@ -245,6 +246,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   const annotations = markRaw(useScreenAnnotations({
     room: () => status.value === 'connected' ? activeRoom.value : null,
     localShare: annotationShare,
+    avatar: options?.annotationAvatar,
   }));
   watch(annotationShare, annotations.updateLocalShare, { flush: 'sync' });
   let annotatedCaptureSession: string | undefined;
@@ -255,19 +257,13 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     const share = capture?.captureSessionId && annotationShare();
     const localIdentity = activeRoom.value?.localParticipant.identity;
     const localStrokes = share ? strokes.filter(stroke => stroke.owner === localIdentity && stroke.sid === share.sid) : [];
-    const paths = localStrokes.map(stroke => stroke.points);
+    const paths = localStrokes.map(stroke => ({ id: `${stroke.author}:${stroke.id}`, points: stroke.points, color: stroke.color }));
     const sessionId = paths.length ? capture?.captureSessionId ?? undefined : undefined;
     if (annotatedCaptureSession && annotatedCaptureSession !== sessionId) {
       desktop.updateScreenAnnotationOverlay(annotatedCaptureSession, []);
     }
     annotatedCaptureSession = sessionId;
-    if (sessionId) {
-      if (capture?.kind === 'window') {
-        desktop.updateScreenAnnotationOverlay(sessionId, paths, localStrokes.map(stroke => `${stroke.author}:${stroke.id}`));
-      } else {
-        desktop.updateScreenAnnotationOverlay(sessionId, paths);
-      }
-    }
+    if (sessionId) desktop.updateScreenAnnotationOverlay(sessionId, paths);
   }, { flush: 'sync' });
 
   function updateTrackSubscriptionPermissions(currentRoom: Room) {

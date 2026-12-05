@@ -166,6 +166,7 @@ const rtc = reactive(useRtcRoom({
   screenShareQuality: captureQuality.value,
   customScreenShareQuality: captureCustomQuality.value,
   allowScreenAnnotations: () => allowScreenAnnotations.value,
+  annotationAvatar: () => props.user.avatar,
   inputGain: inputGain.value,
   processing: audioProcessing,
   events: {

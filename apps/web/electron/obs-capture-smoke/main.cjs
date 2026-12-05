@@ -137,7 +137,7 @@ async function waitForAnnotationBounds(capture) {
 }
 
 async function showTestAnnotation(overlay, capture, bounds) {
-  overlay.update(capture.sessionId, [[[250, 500], [750, 500]]], ['first']);
+  overlay.update(capture.sessionId, [{ id: 'first', points: [[250, 500], [750, 500]], color: '#fff0a3' }]);
   const layer = await until(() => BrowserWindow.getAllWindows().find(candidate => candidate !== window && candidate.isVisible()));
   const overlayBounds = layer.getContentBounds();
   assert(['x', 'y', 'width', 'height'].every(key => overlayBounds[key] === bounds[key]), 'windowAnnotationBoundsMismatch');
@@ -375,7 +375,10 @@ app.whenReady().then(async () => {
       await until(() => markerMatches(([r, g, b]) => r > 150 && g < 80 && b > 100));
       const x = Math.round(point.x / 1920 * 1000), y = Math.round(point.y / 1080 * 1000);
       testPhase = 'annotation-create-overlay';
-      overlay.update(capture.sessionId, [[[x - 15, y], [x + 15, y]], [[x - 15, y + 2], [x + 15, y + 2]]]);
+      overlay.update(capture.sessionId, [
+        { id: 'first', points: [[x - 15, y], [x + 15, y]], color: '#fff0a3' },
+        { id: 'second', points: [[x - 15, y + 2], [x + 15, y + 2]], color: '#fff0a3' },
+      ]);
       const layer = await until(() => BrowserWindow.getAllWindows().find(candidate => candidate !== window && candidate.isVisible()));
       await until(() => layer.webContents.executeJavaScript('document.querySelectorAll("polyline").length === 2'));
       // 正对同一个合成色块。先验证生产的首次显示路径，再取消排除作为坐标命中的对照。
@@ -868,7 +871,7 @@ $coverWindow = [ApplicationCaptureCenter]::GetAncestor([ApplicationCaptureCenter
       const annotation = createTestAnnotationOverlay();
       const { overlay } = annotation;
       const capture = production.nativeVideo.current;
-      const paths = [[[250, 500], [750, 500]]];
+      const paths = [{ id: 'after-cover', points: [[250, 500], [750, 500]], color: '#fff0a3' }];
       try {
         testPhase = 'window-annotation-activate';
         let activated = false;
@@ -891,7 +894,7 @@ $coverWindow = [ApplicationCaptureCenter]::GetAncestor([ApplicationCaptureCenter
         assert((await command(`place-cover:${ready.windowId}`, 'fullCoverChecked')).covered, 'testTargetNotCovered');
         await until(() => !layer.isVisible());
         await command('uncover', 'uncovered');
-        overlay.update(capture.sessionId, paths, ['after-cover']);
+        overlay.update(capture.sessionId, paths);
         await until(() => layer.isVisible());
         testPhase = 'window-annotation-minimize';
         await command('minimize', 'minimized');

@@ -10,11 +10,13 @@ const groups = ['观看测试', '另一群组'].map((name, index) => ({
 }));
 
 // 只替换网络和 RTC 边界；App、窗口登记、设置和成员组件使用生产实现。
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page }, testInfo) => {
+  const avatar = testInfo.tags.includes('@annotation-colors') ? 'data:image/svg+xml,' + encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><rect width="12" height="12" fill="#42cfa3"/></svg>') : user.avatar;
   await page.route(url => url.pathname.startsWith('/api/'), async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/auth/options') return route.fulfill({ json: { mode: 'invite' } });
-    if (path === '/api/auth/me' || path === '/api/auth/session') return route.fulfill({ json: user });
+    if (path === '/api/auth/me' || path === '/api/auth/session') return route.fulfill({ json: { ...user, avatar } });
     if (path === '/api/presence/heartbeat') return route.fulfill({ status: 204 });
     if (path === '/api/groups') return route.fulfill({ json: groups.map(({ members, ...summary }) => summary) });
     if (path.endsWith('/messages')) return route.fulfill({ json: { messages: [], hasMore: false } });
@@ -39,7 +41,7 @@ test.beforeEach(async ({ page }) => {
 import { ref, shallowRef, markRaw } from ${JSON.stringify(vuePath)};
 import { LocalVideoTrack, RemoteAudioTrack, RemoteVideoTrack, RemoteTrackPublication, Track, TrackEvent, RoomEvent } from ${JSON.stringify(livekitPath)};
 import { useScreenAnnotations } from '/src/rtc/screenAnnotations.ts';
-export function useRtcRoom() {
+export function useRtcRoom(options) {
   const revision = ref(0), status = ref('idle'), room = shallowRef(null), participants = shallowRef([]);
   const listening = ref(true), microphoneIntent = ref(false), microphoneEnabled = ref(false);
   const remoteControlShares = ref({}), remoteControlActive = ref(null), remoteControlPending = ref(null);
@@ -50,7 +52,7 @@ export function useRtcRoom() {
     void revision.value;
     const publication = local.getTrackPublication(Track.Source.ScreenShare);
     return publication ? { sid: publication.trackSid } : null;
-  } }));
+  }, avatar: options?.annotationAvatar }));
   const makeRoom = () => {
     const callbacks = new Map();
     return markRaw({ localParticipant: local, remoteParticipants: new Map(friends.map((member) => [member.identity, member])), state: 'connected',
@@ -1893,11 +1895,11 @@ test('远控授权和画面匹配后才打开专用控制窗，普通观看关�
   await expect(page.getByRole('button', { name: '请求远程控制', exact: true })).toHaveCSS('opacity', '1');
 });
 
-test('共享画笔受当前画面授权，在远控窗标记时释放按键且不发送输入', async ({ page }, testInfo) => {
+test('共享画笔受当前画面授权，在远控窗标记时释放按键且不发送输入', { tag: '@annotation-colors' }, async ({ page }, testInfo) => {
   type TestRtc = { grant(id: string): void; control(id: string): void; permitAnnotation(id: string, allowed: boolean): void;
     paint(width: number, height: number, color: string): void;
     inputEvents(): Array<{ kind: string; key: string }>;
-    annotationPackets(): Array<{ message: { type: string; id: string; points: number[][] }; options: { reliable: boolean; destinationIdentities: string[] } }>; };
+    annotationPackets(): Array<{ message: { type: string; id: string; points: number[][]; color: string }; options: { reliable: boolean; destinationIdentities: string[] } }>; };
   await sharing(page, ['user-viewing-user']);
   const shareOptions = page.getByRole('button', { name: '共享选项' });
   await shareOptions.click();
@@ -1916,6 +1918,13 @@ test('共享画笔受当前画面授权，在远控窗标记时释放按键且�
   await page.evaluate(() => (window as unknown as { __viewingTest: TestRtc }).__viewingTest.permitAnnotation('A', true));
   await focusPen.click();
   await expect(page.locator('.viewing-tile')).toHaveClass(/is-annotating/);
+  const colorPicker = page.getByRole('button', { name: '画笔颜色', exact: true });
+  await expect(colorPicker.locator('span')).toHaveCSS('background-color', 'rgb(84, 212, 172)');
+  await colorPicker.click();
+  const palette = page.getByRole('group', { name: '选择画笔颜色' });
+  await expect(palette.getByRole('button', { name: '使用头像色' })).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('.call-viewing-panel').screenshot({ path: testInfo.outputPath('focused-annotation-colors.png') });
+  await palette.getByRole('button', { name: '蓝色' }).click();
   await page.keyboard.press('Escape');
   await expect(page.locator('.viewing-tile')).not.toHaveClass(/is-annotating/);
 
@@ -1930,6 +1939,8 @@ test('共享画笔受当前画面授权，在远控窗标记时释放按键且�
   await controller.getByRole('button', { name: '画笔', exact: true }).click();
   await expect.poll(inputs).toContainEqual({ kind: 'keyUp', key: 'letterB' });
   await expect(controller.getByText('画笔模式 · Esc 返回键鼠', { exact: true })).toBeVisible();
+  const controllerColor = controller.getByRole('button', { name: '画笔颜色', exact: true });
+  await expect(controllerColor.locator('span')).toHaveCSS('background-color', 'rgb(119, 188, 255)');
   const beforeDrawing = (await inputs()).length;
   const canvas = controller.locator('.screen-annotation-layer.is-drawing');
   const bounds = await canvas.boundingBox();
@@ -1941,12 +1952,16 @@ test('共享画笔受当前画面授权，在远控窗标记时释放按键且�
   await controller.mouse.move(from.x + 96, from.y + 29, { steps: 8 });
   await controller.mouse.up();
   await expect(canvas.locator('polyline')).toHaveCount(1);
+  await expect(canvas.locator('polyline')).toHaveAttribute('stroke', '#77bcff');
   await controller.keyboard.press('c');
   expect((await inputs()).length).toBe(beforeDrawing);
   const readPackets = () => page.evaluate(() => (window as unknown as { __viewingTest: TestRtc }).__viewingTest.annotationPackets());
   const packets = await readPackets();
   expect(packets.some(({ message, options }) => message.type === 'stroke' && options.reliable
-    && options.destinationIdentities.join() === 'A')).toBe(true);
+    && message.color === '#77bcff' && options.destinationIdentities.join() === 'A')).toBe(true);
+  await controllerColor.click();
+  await controller.screenshot({ path: testInfo.outputPath('remote-control-annotation-colors.png') });
+  await controller.getByLabel('自定义颜色').fill('#ed55aa');
   await controller.screenshot({ path: testInfo.outputPath('remote-control-annotation.png') });
 
   await controller.mouse.move(from.x - 145, from.y + 70);
@@ -1958,6 +1973,11 @@ test('共享画笔受当前画面授权，在远控窗标记时释放按键且�
   expect(segments[0]!.message.points).toHaveLength(64);
   expect(segments[1]!.message.points[0]).toEqual(segments[0]!.message.points.at(-1));
   expect(segments[1]!.message.points.length).toBeGreaterThan(1);
+  expect(segments.map(packet => packet.message.color)).toEqual(['#ed55aa', '#ed55aa']);
+  await controllerColor.click();
+  await controller.getByRole('button', { name: '使用头像色' }).click();
+  await expect(controllerColor.locator('span')).toHaveCSS('background-color', 'rgb(84, 212, 172)');
+  await expect(canvas.locator('polyline').last()).toHaveAttribute('stroke', '#ed55aa');
 
   await controller.keyboard.press('Escape');
   await expect(controller.getByRole('button', { name: '画笔', exact: true })).toBeVisible();

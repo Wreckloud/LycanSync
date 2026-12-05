@@ -8,6 +8,7 @@ import { Track, VideoQuality, type Room } from 'livekit-client';
 import type { useScreenShareLayout, ViewedShare } from '../viewing/useScreenShareLayout';
 import { useViewingSize } from '../viewing/useViewingSize';
 import ParticipantCard from './ParticipantCard.vue';
+import AnnotationBrushPicker from './AnnotationBrushPicker.vue';
 import MemberVolumeButton from './MemberVolumeButton.vue';
 import { SHARE_VOLUME_MAX } from '../rtc/audioPreferences';
 import { screenAudioPublication } from '../rtc/applicationAudio';
@@ -515,6 +516,7 @@ onScopeDispose(() => {
                 <button v-if="drawingTarget === share.key" type="button" :aria-pressed="drawing"
                   :aria-label="drawing ? '退出画笔' : '画笔'" :title="drawing ? '退出画笔 · Esc' : '画笔'"
                   class="viewing-annotation-toggle" @click="drawing = !drawing"><Pencil :size="15" /></button>
+                <AnnotationBrushPicker v-if="drawing && drawingTarget === share.key" above />
                 <MemberVolumeButton v-if="focus && listening && share.participant !== room?.localParticipant && screenAudioPublication(share.participant)?.track"
                   slider-label="共享画面音量" :volume="shareVolume(share.participant.identity)" :max="SHARE_VOLUME_MAX"
                   :label="shareVolume(share.participant.identity) ? '静音这路共享声音' : '恢复这路共享声音'"

@@ -5,6 +5,7 @@ import { Track } from 'livekit-client';
 import type { ControlWindow } from '../viewing/useScreenShareWindows';
 import type { RemoteControlInput } from '../rtc/remoteControl';
 import ParticipantCard from './ParticipantCard.vue';
+import AnnotationBrushPicker from './AnnotationBrushPicker.vue';
 import { screenAnnotationsKey } from '../rtc/screenAnnotations';
 
 const props = defineProps<{
@@ -80,6 +81,7 @@ onScopeDispose(() => { disposed = true; stopState?.(); });
       <button v-if="canDraw" type="button" class="viewer-action viewer-annotation-action" :class="{ 'is-active': drawing }" :aria-pressed="drawing"
         :title="drawing ? '返回键鼠' : '画笔'" @click="toggleDrawing">
         <Keyboard v-if="drawing" :size="15" /><Pencil v-else :size="15" />{{ drawing ? '返回键鼠' : '画笔' }}</button>
+      <AnnotationBrushPicker v-if="drawing" />
       <button v-if="!isLocal && shareAudio && !ended" type="button" class="viewer-action"
         :disabled="!listening" :aria-label="shareMuted ? '恢复这路共享声音' : '静音这路共享声音'"
         :aria-pressed="shareMuted" @click="emit('toggleShareAudio')">

@@ -1,6 +1,7 @@
 import { _electron as electron, expect, test } from '@playwright/test';
 import { resolve } from 'node:path';
 import type { VoiceOverlaySettings, VoiceOverlaySnapshot } from '../../src/overlay/types';
+import type { AnnotationOverlayPath } from '../../src/rtc/screenAnnotations';
 import { desktopTestEnvironment } from './fixtures/desktopTestEnvironment';
 
 declare global {
@@ -9,7 +10,7 @@ declare global {
     mainId: number;
     failures: string[];
     capture: { sessionId: string; stopping?: boolean };
-    annotation: { update(sessionId: string, paths: number[][][]): void; stop(sessionId: string): void };
+    annotation: { update(sessionId: string, paths: AnnotationOverlayPath[]): void; stop(sessionId: string): void };
     manager: {
       configure(owner: string, settings: VoiceOverlaySettings): void;
       update(owner: string, snapshot: VoiceOverlaySnapshot): void;
@@ -32,7 +33,10 @@ test('整屏画笔独立于主窗口、按显示器坐标绘制，撤权和停�
     '--user-data-dir=' + test.info().outputPath('profile')], env });
   try {
     await expect.poll(() => app.evaluate(() => Boolean(global.voiceOverlayTest))).toBe(true);
-    const paths = [[[100, 150], [500, 500], [800, 750]]];
+    const paths: AnnotationOverlayPath[] = [
+      { id: 'blue', points: [[100, 150], [500, 500], [800, 750]], color: '#77bcff' },
+      { id: 'red', points: [[200, 450], [600, 650]], color: '#ff737e' },
+    ];
     await app.evaluate(({ BrowserWindow }, paths) => {
       const { annotation, capture, mainId } = global.voiceOverlayTest;
       const main = BrowserWindow.fromId(mainId)!;
@@ -43,7 +47,9 @@ test('整屏画笔独立于主窗口、按显示器坐标绘制，撤权和停�
     const overlayPage = () => app.windows().find(window => window.url().endsWith('/annotation-overlay.html'));
     await expect.poll(() => Boolean(overlayPage())).toBe(true);
     const page = overlayPage()!;
-    await expect(page.locator('polyline')).toHaveAttribute('points', '100,150 500,500 800,750');
+    await expect(page.locator('polyline').first()).toHaveAttribute('points', '100,150 500,500 800,750');
+    await expect(page.locator('polyline').first()).toHaveAttribute('stroke', '#77bcff');
+    await expect(page.locator('polyline').last()).toHaveAttribute('stroke', '#ff737e');
     const displayBounds = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().bounds);
     await expect.poll(() => app.evaluate(({ BrowserWindow }) => {
       const main = BrowserWindow.fromId(global.voiceOverlayTest.mainId)!;

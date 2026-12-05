@@ -11,8 +11,10 @@ function sameBounds(left, right) {
 }
 
 function validPaths(paths) {
-  return Array.isArray(paths) && paths.length <= 20 && paths.every(points =>
-    Array.isArray(points) && points.length >= 1 && points.length <= 64 && points.every(point =>
+  return Array.isArray(paths) && paths.length <= 20 && paths.every(path =>
+    typeof path?.id === 'string' && path.id.length >= 1 && path.id.length <= 257
+    && typeof path.color === 'string' && /^#[0-9a-f]{6}$/i.test(path.color)
+    && Array.isArray(path.points) && path.points.length >= 1 && path.points.length <= 64 && path.points.every(point =>
       Array.isArray(point) && point.length === 2 && point.every(value => Number.isInteger(value) && value >= 0 && value <= 1000)));
 }
 
@@ -70,7 +72,6 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
     clearTimeout(overlay.lease);
     overlay.refresh = undefined;
     overlay.paths = [];
-    overlay.strokeIds = [];
     overlay.discardedIds?.clear();
     overlay.placementValid = false;
     overlay.sample = undefined;
@@ -81,7 +82,7 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
   function show(overlay) {
     if (!overlay.ready || !overlay.placementValid || !overlay.paths.length) return;
     const paths = overlay.mode === 'window'
-      ? overlay.paths.filter((_path, index) => !overlay.discardedIds.has(overlay.strokeIds[index]))
+      ? overlay.paths.filter(path => !overlay.discardedIds.has(path.id))
       : overlay.paths;
     if (!paths.length) { conceal(overlay); return; }
     overlay.window.webContents.send('annotation-overlay:paths', paths);
@@ -134,7 +135,7 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
       const previous = overlay.sample;
       if (previous && (!placement || placement.dpi !== previous.dpi || physical.width !== previous.bounds.width
           || physical.height !== previous.bounds.height)) {
-        for (const id of overlay.strokeIds) overlay.discardedIds.add(id);
+        for (const path of overlay.paths) overlay.discardedIds.add(path.id);
       }
       overlay.sample = bounds ? placement : null;
       clearTimeout(overlay.lease);
@@ -163,7 +164,7 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
     }
   }
 
-  function update(sessionId, paths, strokeIds) {
+  function update(sessionId, paths) {
     const capture = getVideo();
     if (!capture || capture.sessionId !== sessionId || capture.starting || capture.stopping
         || unavailableSessionId === sessionId || !validPaths(paths)) return;
@@ -173,15 +174,12 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
     const window = mode === 'window' && readWindowPlacement && capture.annotationFrameSize;
     if (!monitor && !window) return;
     if (current && current.sessionId !== sessionId) stop(current.sessionId);
-    if (window && (!Array.isArray(strokeIds) || strokeIds.length !== paths.length
-        || strokeIds.some(id => typeof id !== 'string' || id.length < 1 || id.length > 257))) return;
     try {
       const overlay = current ??= { sessionId, mode, paths: [], placementVersion: 0,
         discardedIds: window ? new Set() : undefined };
       if (window) {
-        overlay.strokeIds = strokeIds;
         for (const id of overlay.discardedIds) {
-          if (!strokeIds.includes(id)) overlay.discardedIds.delete(id);
+          if (!paths.some(path => path.id === id)) overlay.discardedIds.delete(id);
         }
       } else if (!overlay.window) {
         const bounds = displayBounds(screen, capture.monitorBounds);

@@ -15,6 +15,7 @@ it('复用同一头像的取色结果，释放临时画布；更换头像重新�
     ownerDocument: { createElement: () => canvas } } as unknown as HTMLImageElement;
   expect(readAvatarTint(image)).toBe('rgb(17, 82, 26)');
   expect(readAvatarTint(image)).toBe('rgb(17, 82, 26)');
+  expect(readAvatarTint(image, 'brush')).toBe('#29ff29');
   expect(drawImage).toHaveBeenCalledTimes(1);
   expect(canvas.width).toBe(0);
   expect(canvas.height).toBe(0);

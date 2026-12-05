@@ -45,11 +45,13 @@ describe('共享画面标记', () => {
       expect(f.lastPacket().message).toEqual(permit);
       f.receive('outsider', stroke);
       f.receive('viewer', { ...stroke, points: [[1001, 0]] });
+      f.receive('viewer', { ...stroke, color: 'url(#invalid)' });
       expect(f.annotations.strokes.value).toHaveLength(0);
       f.receive('viewer', stroke);
-      f.receive('other', stroke);
+      f.receive('other', { ...stroke, color: '#77BCFF' });
       f.receive('newcomer', stroke);
       expect(f.annotations.strokes.value.map(entry => entry.author)).toEqual(['viewer', 'other', 'newcomer']);
+      expect(f.annotations.strokes.value.map(entry => entry.color)).toEqual(['#fff0a3', '#77bcff', '#fff0a3']);
       vi.advanceTimersByTime(5_000);
       expect(f.annotations.strokes.value).toHaveLength(0);
       f.receive('viewer', stroke);
@@ -105,10 +107,11 @@ describe('共享画面标记', () => {
       expect(f.annotations.canDraw('other', 'viewer-video')).toBe(false);
       f.receive('viewer', { type: 'permit', sid: 'viewer-video', key: 'viewer-permit' });
       expect(f.annotations.canDraw('viewer', 'viewer-video')).toBe(true);
-      f.annotations.draw('viewer', 'viewer-video', 'first-mark', [[70, 90]], 'local');
+      f.annotations.draw('viewer', 'viewer-video', 'first-mark', [[70, 90]], 'local', '#77bcff');
       expect(f.publishData).not.toHaveBeenCalled();
-      f.annotations.draw('viewer', 'viewer-video', 'first-mark', [[70, 90]], 'complete');
+      f.annotations.draw('viewer', 'viewer-video', 'first-mark', [[70, 90]], 'complete', '#77bcff');
       expect(f.publishData.mock.calls[0]?.[1]).toEqual({ destinationIdentities: ['viewer'], topic: SCREEN_ANNOTATIONS_TOPIC, reliable: true });
+      expect(f.lastPacket().message.color).toBe('#77bcff');
       f.viewerVideo.trackSid = 'replacement';
       expect(f.annotations.canDraw('viewer', 'viewer-video')).toBe(false);
       f.receive('viewer', { type: 'permit', sid: 'replacement', key: 'new-permit' });

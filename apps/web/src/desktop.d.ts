@@ -186,10 +186,10 @@ interface Window {
   };
   lycanAnnotationView?: {
     ready(): Promise<void>;
-    onPaths(callback: (paths: import('./rtc/screenAnnotations').AnnotationPoint[][]) => void): void;
+    onPaths(callback: (paths: import('./rtc/screenAnnotations').AnnotationOverlayPath[]) => void): void;
   };
   lycanDesktop?: {
-    updateScreenAnnotationOverlay(sessionId: string, paths: import('./rtc/screenAnnotations').AnnotationPoint[][], strokeIds?: string[]): void;
+    updateScreenAnnotationOverlay(sessionId: string, paths: import('./rtc/screenAnnotations').AnnotationOverlayPath[]): void;
     copyText(text: string): Promise<void>;
     runStartupUpdate(): Promise<StartupUpdateState>;
     getUpdateState(): Promise<StartupUpdateState>;

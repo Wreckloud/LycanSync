@@ -95,9 +95,9 @@ const annotationStrokes = computed(() => (props.isLocal || props.variant === 'vi
   ? annotations.strokes.value.filter(stroke => stroke.owner === props.participant.identity && stroke.sid === media.value.publication?.trackSid)
   : []);
 
-function annotate(id: string, points: AnnotationPoint[], delivery: 'local' | 'preview' | 'complete') {
+function annotate(id: string, points: AnnotationPoint[], delivery: 'local' | 'preview' | 'complete', color: string) {
   const sid = media.value.publication?.trackSid;
-  if (sid && props.annotationMode) annotations?.draw(props.participant.identity, sid, id, points, delivery);
+  if (sid && props.annotationMode) annotations?.draw(props.participant.identity, sid, id, points, delivery, color);
 }
 const audioStatusId = useId();
 const showAudioStatus = computed(() => props.variant === 'card' && !props.isLocal && !media.value.microphone);
@@ -285,7 +285,8 @@ onBeforeUnmount(() => {
         <template v-else-if="previewMounted">
           <video ref="videoElement" :class="{ 'is-video-ready': videoReady && !networkPreviewPaused }" autoplay muted playsinline :aria-label="media.name + '的共享画面'" />
           <ScreenAnnotationLayer v-if="videoElement && videoReady && !networkPreviewPaused && (annotationMode || annotationStrokes.length)"
-            :video="videoElement" :drawing="Boolean(annotationMode)" :strokes="annotationStrokes" @stroke="annotate" />
+            :video="videoElement" :drawing="Boolean(annotationMode)" :strokes="annotationStrokes"
+            :brush-color="annotations?.brush.current.value" @stroke="annotate" />
           <span v-if="networkPreviewPaused" class="video-placeholder">网络波动，已暂停预览</span>
           <span v-else-if="!videoReady || !media.track || media.muted" class="video-placeholder">等待共享画面…</span>
         </template>

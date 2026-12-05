@@ -3,7 +3,7 @@ const { EventEmitter } = require('node:events');
 const { test } = require('node:test');
 const { createAnnotationOverlay } = require('./annotation-overlay.cjs');
 
-const paths = [[[0, 1000], [500, 500]]];
+const paths = [{ id: 'first', points: [[0, 1000], [500, 500]], color: '#77bcff' }];
 const bounds = { x: -1280, y: 0, width: 1280, height: 720 };
 const physical = { x: -1920, y: 0, width: 1920, height: 1080 };
 
@@ -53,7 +53,8 @@ test('绑定采集中的实际副屏边界，透明、穿透、置顶，收到�
   context.after(() => f.manager.stop(f.capture.sessionId));
   f.manager.update('share', []);
   f.manager.update('old-share', paths);
-  for (const invalid of [[[[1001, 10]]], [[[1, 10, 100]]], Array(21).fill(paths[0])]) f.manager.update('share', invalid);
+  for (const invalid of [[{ ...paths[0], points: [[1001, 10]] }], [{ ...paths[0], color: 'url(#invalid)' }],
+    [{ ...paths[0], points: [[1, 10, 100]] }], Array(21).fill(paths[0])]) f.manager.update('share', invalid);
   assert.deepEqual(f.windows, []);
   f.manager.update('share', paths);
   const [window] = f.windows;
@@ -89,7 +90,7 @@ test('WGC 仅在采集尺寸和窗口位置匹配时显示，移动时先撤下�
     annotationFrameSize: { width: 800, height: 450 } });
   const settled = () => new Promise(resolve => setImmediate(resolve));
   const next = async () => { context.mock.timers.tick(80); await settled(); };
-  f.manager.update('share', paths, ['old']);
+  f.manager.update('share', paths);
   await settled();
   assert.equal(f.windows.length, 0);
   await next();
@@ -115,16 +116,17 @@ test('WGC 仅在采集尺寸和窗口位置匹配时显示，移动时先撤下�
   await next();
   await next();
   assert.equal(window.isVisible(), false);
-  f.manager.update('share', [...paths, [[200, 200]]], ['old', 'new']);
+  const nextPath = { id: 'new', points: [[200, 200]], color: '#ff737e' };
+  f.manager.update('share', [...paths, nextPath]);
   assert.equal(window.isVisible(), true);
-  assert.deepEqual(window.message.paths, [[[200, 200]]]);
+  assert.deepEqual(window.message.paths, [nextPath]);
 
   placement = null;
   await next();
   assert.equal(window.isVisible(), false);
   f.manager.update('share', []);
   placement = { bounds: { x: 220, y: 100, width: 840, height: 450 }, dpi: 96 };
-  f.manager.update('share', paths, ['restored']);
+  f.manager.update('share', paths);
   await settled();
   await next();
   assert.equal(window.isVisible(), true);
@@ -139,7 +141,7 @@ test('窗口查询迟到时清除笔迹并等待同一个查询，撤销后不�
   Object.assign(f.capture, { sourceKind: 'window', helperState: { captureMethod: 'wgc-window' },
     annotationFrameSize: { width: 800, height: 450 } });
   const settled = () => new Promise(resolve => setImmediate(resolve));
-  f.manager.update('share', paths, ['stroke']);
+  f.manager.update('share', paths);
   await settled();
   context.mock.timers.tick(80);
   await settled();

@@ -106,9 +106,24 @@
 .viewing-actions .viewing-annotation-toggle[aria-pressed=true] { color: var(--accent); background: var(--panel-soft); }
 .screen-annotation-layer { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: hidden; }
 .screen-annotation-layer.is-drawing { pointer-events: auto; cursor: crosshair; touch-action: none; }
-.screen-annotation-layer :is(circle, polyline) { vector-effect: non-scaling-stroke; stroke: #fff0a3; stroke-width: 3px; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 1px 1px #10151a); }
+.screen-annotation-layer :is(circle, polyline) { vector-effect: non-scaling-stroke; stroke-width: 3px; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 1px 1px #10151a); }
 .screen-annotation-layer polyline { fill: none; }
-.screen-annotation-layer circle { fill: #fff0a3; }
+.annotation-brush { position: relative; display: flex; align-items: center; }
+.annotation-brush-trigger { display: grid; place-items: center; }
+.annotation-brush-dot { display: block; width: 12px; height: 12px; border: 1px solid var(--border); border-radius: 50%; background: var(--brush-color); }
+.annotation-brush-panel { position: absolute; z-index: 3; top: calc(100% + 6px); right: 0; width: 194px; display: grid; gap: 5px; padding: 7px;
+  color: var(--text); background: var(--panel-raised); border: 1px solid var(--border); border-radius: var(--control-radius); pointer-events: auto; }
+.opens-above .annotation-brush-panel { top: auto; bottom: calc(100% + 6px); }
+.annotation-brush-panel .annotation-automatic-color,
+.annotation-brush-panel .annotation-custom-color { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 27px;
+  padding: 2px 6px; text-align: left; border: 0; font-size: 12px; color: var(--text); }
+.annotation-automatic-color { background: transparent; border-radius: var(--control-radius); cursor: pointer; }
+.annotation-automatic-color > span:nth-child(2), .annotation-custom-color > span { flex: 1; }
+.annotation-custom-color > input { width: 22px; height: 20px; padding: 0; border: 0; background: none; cursor: pointer; }
+.annotation-presets { display: flex; justify-content: space-between; padding: 3px 2px; border-block: 1px solid var(--border); }
+.annotation-brush-panel .annotation-presets button { display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 1px solid transparent; background: none; }
+.annotation-presets button[aria-pressed=true] { border-color: var(--text); }
+.annotation-brush-panel button:hover, .annotation-brush-panel button:focus-visible { background: var(--panel-soft); }
 .viewing-grid:not(.is-focus):not(.is-single) .viewing-tile { container: grid-tile / inline-size; min-width: 60px; }
 .viewing-grid.is-multiple video { background: var(--panel); }
 @container grid-tile (max-width: 240px) {
