@@ -315,10 +315,11 @@ const narrowGrid = computed(() => !focus.value && !singleStage.value && sizing.v
 function qualityForShare(share: ViewedShare) {
   if (focus.value || singleStage.value) return VideoQuality.HIGH;
   if (!narrowGrid.value) return VideoQuality.MEDIUM;
-  // 两层共享请求中层可能收到主层；窄网格只保留刚聚焦画面已发布的中层。
-  if (share.key === props.view.focused && share.participant.getTrackPublication(Track.Source.ScreenShare)
-    ?.trackInfo?.layers?.some(layer => layer.quality === VideoQuality.MEDIUM)) return VideoQuality.MEDIUM;
-  return VideoQuality.LOW;
+  if (share.key !== props.view.focused) return VideoQuality.LOW;
+  const layers = share.participant.getTrackPublication(Track.Source.ScreenShare)?.trackInfo?.layers;
+  // 双层共享的主层也可能标为 MEDIUM，只有同时发布 HIGH 才能在窄网格保留中层。
+  return layers?.some(layer => layer.quality === VideoQuality.HIGH)
+    && layers.some(layer => layer.quality === VideoQuality.MEDIUM) ? VideoQuality.MEDIUM : VideoQuality.LOW;
 }
 
 function tileStyle(index: number) {

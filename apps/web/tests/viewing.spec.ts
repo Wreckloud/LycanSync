@@ -76,7 +76,8 @@ export function useRtcRoom(options) {
     const audio = { isLocal: false, getRTCStatsReport: async () => reports[identity] || new Map() };
     const publication = isLocal ? { track: video, trackSid: 'share-' + identity, isMuted: false } : new RemoteTrackPublication(Track.Kind.Video,
       { sid: 'share-' + identity, name: 'share', type: 1, source: 3, simulcast: true,
-        layers: identity === 'D' ? [{ quality: 0 }, { quality: 2 }] : [{ quality: 0 }, { quality: 1 }, { quality: 2 }] }, true);
+        layers: identity === 'D' ? [{ quality: 0, width: 640, height: 360 }, { quality: 1, width: 1920, height: 1080 }]
+          : [{ quality: 0 }, { quality: 1 }, { quality: 2 }] }, true);
     if (!isLocal) {
       publication.setTrack(video);
       publication.on(TrackEvent.UpdateSettings, (settings) => {
