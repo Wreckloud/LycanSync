@@ -38,7 +38,12 @@ const pending = (link: AccessLinkRecord) => accessLinkStatus(link, currentTime.v
 const linkKind = (link: AccessLinkRecord) => link.kind === 'RECOVERY' ? '恢复链接' : '邀请链接';
 const linkName = (link: AccessLinkRecord) => link.note || linkKind(link);
 const linkDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'medium', hourCycle: 'h23' });
+const detailDate = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const formatLinkTime = (value: string) => linkDate.format(new Date(value));
+const formatDetailTime = (value: string) => {
+  const date = new Date(value);
+  return (date.getFullYear() === new Date(currentTime.value).getFullYear() ? detailDate : linkDate).format(date);
+};
 const recoveryTargets = computed(() => new Set(links.value.filter(pending).map(link => link.targetId)));
 const existingRecovery = computed(() => !!selectedMember.value && recoveryTargets.value.has(selectedMember.value.userId));
 const confirmationTitle = computed(() => {
@@ -203,18 +208,16 @@ onMounted(() => dialog.value?.focus());
             <div v-if="expandedId === link.id" :id="`access-details-${link.id}`" class="access-details" :aria-busy="loadingDetails">
               <InlineFeedback :message="detailsError" :pending="loadingDetails ? '正在读取详情…' : ''" />
               <button v-if="detailsError" type="button" @click="loadDetails(link.id)">重试</button>
-              <dl v-if="details">
-                <template v-if="link.consumedAt">
-                  <dt>使用账号</dt><dd class="access-account"><Avatar v-if="details.usedBy" :src="details.usedBy.avatar" :icon-size="14" placeholder-class="access-avatar-placeholder" />{{ details.usedBy?.nickname ?? '账号资料不可用' }}</dd>
-                  <dt>使用时间</dt><dd><time :datetime="link.consumedAt">{{ formatLinkTime(link.consumedAt) }}</time></dd>
-                </template>
-                <dt>创建人</dt><dd>{{ details.creatorNickname ?? '暂无记录' }}</dd>
-                <dt>创建时间</dt><dd><time :datetime="link.createdAt">{{ formatLinkTime(link.createdAt) }}</time></dd>
-                <template v-if="link.revokedAt">
-                  <dt>撤销时间</dt><dd><time :datetime="link.revokedAt">{{ formatLinkTime(link.revokedAt) }}</time></dd>
-                </template>
-                <template v-if="link.note"><dt>链接类型</dt><dd>{{ linkKind(link) }}</dd></template>
-              </dl>
+              <template v-if="details">
+                <p v-if="link.consumedAt" class="access-used">
+                  <template v-if="details.usedBy"><span class="access-account" :title="details.usedBy.nickname"><Avatar :src="details.usedBy.avatar"
+                    :icon-size="16" /><strong>{{ details.usedBy.nickname }}</strong></span>在 <time :datetime="link.consumedAt" :title="formatLinkTime(link.consumedAt)">{{ formatDetailTime(link.consumedAt) }}</time> 使用了{{ linkKind(link) }}。</template>
+                  <template v-else>{{ linkKind(link) }}已在 <time :datetime="link.consumedAt" :title="formatLinkTime(link.consumedAt)">{{ formatDetailTime(link.consumedAt) }}</time> 使用，暂无账号资料。</template>
+                </p>
+                <p><template v-if="details.creatorNickname">{{ details.creatorNickname }}在 <time :datetime="link.createdAt" :title="formatLinkTime(link.createdAt)">{{ formatDetailTime(link.createdAt) }}</time> 创建了{{ link.consumedAt ? '链接' : linkKind(link) }}。</template>
+                  <template v-else>创建于 <time :datetime="link.createdAt" :title="formatLinkTime(link.createdAt)">{{ formatDetailTime(link.createdAt) }}</time>，暂无创建人记录。</template></p>
+                <p v-if="link.revokedAt">链接已在 <time :datetime="link.revokedAt" :title="formatLinkTime(link.revokedAt)">{{ formatDetailTime(link.revokedAt) }}</time> 撤销。</p>
+              </template>
               <small v-if="link.lastFailure" class="error">{{ link.lastFailure }}</small>
             </div>
             <div v-if="!link.consumedAt" class="button-actions">
@@ -296,13 +299,13 @@ small { font-size: 12px; }
 .access-icon, .access-disclosure { display: inline-flex; flex-shrink: 0; align-items: center; gap: 6px; min-height: 32px; padding: 4px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
 .access-icon:hover:not(:disabled), .access-disclosure:hover { color: var(--text); background: var(--panel-raised); }
 .access-disclosure[aria-expanded='true'] svg { transform: rotate(180deg); }
-.access-details { padding: 10px 12px; border-radius: 6px; background: var(--background); overflow-wrap: anywhere; }
-.access-details dl { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px 12px; margin: 0; font-size: 13px; }
-.access-details dt { color: var(--muted); }
-.access-details dd { margin: 0; }
-.access-account { display: flex; align-items: center; gap: 8px; }
-.access-account img, .access-avatar-placeholder { width: 24px; height: 24px; flex-shrink: 0; border-radius: 50%; object-fit: cover; }
-.access-avatar-placeholder { display: grid; place-items: center; background: var(--panel-raised); color: var(--muted); }
+.access-details { overflow-wrap: anywhere; }
+.access-details p + p { margin-top: 4px; }
+.access-details .access-used { color: var(--text); }
+.access-details time { white-space: nowrap; }
+.access-account { display: inline-flex; max-width: 100%; align-items: center; gap: 4px; margin-right: 4px; vertical-align: middle; }
+.access-account strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.access-account img, .access-account svg { width: 16px; height: 16px; flex-shrink: 0; border-radius: 50%; object-fit: cover; }
 .access-record .button-actions, .access-pagination { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .access-record .button-actions button { display: inline-flex; align-items: center; gap: 5px; }
 .access-revoke { color: var(--danger); }

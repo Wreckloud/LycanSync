@@ -725,7 +725,10 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
   await expect(usedDetails.locator('.access-account')).toHaveText('实际使用人');
   await expect(usedDetails.locator('.access-account img')).toBeVisible();
   await expect.poll(() => usedDetails.locator('.access-account img').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
-  for (const text of ['使用时间', '创建时间', '创建人', '服主']) await expect(usedDetails.getByText(text, { exact: true })).toBeVisible();
+  await expect(usedDetails.locator('.access-used')).toContainText('使用了邀请链接');
+  await expect(usedDetails.getByText(/服主在.*创建了链接/)).toBeVisible();
+  await expect(usedDetails.locator('time')).toHaveCount(2);
+  await expect(usedDetails).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   expect(detailRequests).toEqual(['link-1']);
   await management.screenshot({ path: testInfo.outputPath('link-management-used-details.png') });
   await page.setViewportSize({ width: 390, height: 740 });
