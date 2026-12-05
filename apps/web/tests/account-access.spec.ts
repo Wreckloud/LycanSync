@@ -681,7 +681,12 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
   expect(generationCount).toBe(4);
   await recovery.getByRole('button', { name: '关闭', exact: true }).click();
   await expect(recovery).toHaveCount(0);
-  records.find(record => record.id === 'link-1')!.consumedAt = new Date().toISOString();
+  const usedRecord = records.find(record => record.id === 'link-1')!;
+  const usedDay = new Date();
+  usedDay.setHours(19, 0, 0, 0);
+  usedRecord.createdAt = usedDay.toISOString();
+  usedDay.setMinutes(12);
+  usedRecord.consumedAt = usedDay.toISOString();
   failList = true;
   await page.getByRole('button', { name: '链接管理', exact: true }).click();
   const management = page.getByRole('dialog', { name: '链接管理', exact: true });
@@ -735,16 +740,18 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
   const usedDetails = management.locator('#access-details-link-1');
   await expect(usedDetails.locator('.access-account')).toHaveText(['服主', '实际使用人']);
   await expect.poll(() => usedDetails.locator('.access-account img').evaluateAll(images => images.filter(img => (img as HTMLImageElement).naturalWidth > 0).length)).toBe(2);
-  await expect(usedDetails.locator('p')).toHaveText(/服主在.*创建了邀请链接，\s*随后由\s*实际使用人在.*使用。/);
+  await expect(usedDetails.locator('p')).toHaveText(/服主\s*.*19:00 创建了邀请链接，\s*实际使用人\s*19:12 接受了邀请。/);
   const times = usedDetails.locator('time');
-  const usedRecord = records.find(record => record.id === 'link-1')!;
   await expect(times.first()).toHaveAttribute('datetime', usedRecord.createdAt);
+  await expect(times.first()).toHaveText(/\d+月\d+日 19:00/);
   await expect(times.last()).toHaveAttribute('datetime', usedRecord.consumedAt!);
+  await expect(times.last()).toHaveText('19:12');
+  await expect(times.last()).toHaveAttribute('title', /19:12:00/);
   await expect(usedDetails).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   expect(detailRequests).toEqual(['link-1']);
   await management.screenshot({ path: testInfo.outputPath('link-management-used-details.png') });
   await page.setViewportSize({ width: 390, height: 740 });
-  await management.screenshot({ path: testInfo.outputPath('link-management-used-details-narrow.png') });
+  await management.screenshot({ path: testInfo.outputPath('link-management-used-details-narrow.png'), animations: 'disabled' });
   expect(await management.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await page.setViewportSize({ width: 1440, height: 1000 });
   const collapse = management.getByRole('button', { name: /收起详情，一起开黑/ });
@@ -756,7 +763,7 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
   await management.getByRole('tab', { name: '已撤销', exact: true }).click();
   await management.locator('[data-link-id="link-4"]').getByRole('button', { name: /展开详情/ }).click();
   const revokedDetails = management.locator('#access-details-link-4');
-  await expect(revokedDetails.locator('p')).toHaveText(/创建了恢复链接，无人使用，由\s*新服主在 .* 撤销。/);
+  await expect(revokedDetails.locator('p')).toHaveText(/创建了恢复链接，\s*新服主\s*\d{2}:\d{2} 撤销了链接。/);
   await expect(revokedDetails.locator('.access-account')).toHaveText(['服主', '新服主']);
   await page.setViewportSize({ width: 390, height: 740 });
   await management.screenshot({ path: testInfo.outputPath('link-management-manual-revocation-narrow.png'), animations: 'disabled' });
@@ -806,24 +813,25 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
   await expect(management.locator('[data-link-id="link-5"]')).toBeVisible();
   expect(generationCount).toBe(5);
   const pendingRecord = records.find(record => record.id === 'link-5')!;
-  records.unshift({ ...pendingRecord, id: 'expired-link', note: '到期的邀请', createdAt: '2025-01-01T00:00:00Z', expiresAt: '2025-01-02T00:00:00Z' });
+  const historical = { ...pendingRecord, createdAt: new Date(2025, 0, 1, 19).toISOString(), expiresAt: new Date(2025, 0, 2, 19).toISOString() };
+  records.unshift({ ...historical, id: 'expired-link', note: '到期的邀请' });
   await management.getByRole('tab', { name: '全部', exact: true }).click();
   await management.locator('[data-link-id="link-5"]').getByRole('button', { name: /展开详情/ }).click();
-  await expect(management.locator('#access-details-link-5 p')).toHaveText(/创建了邀请链接，还没人使用，将于 .* 到期。/);
+  await expect(management.locator('#access-details-link-5 p')).toHaveText(/创建了邀请链接，还没人用，\s*.* 到期。/);
   await management.getByRole('button', { name: '展开详情，到期的邀请' }).click();
-  await expect(management.locator('#access-details-expired-link p')).toHaveText(/创建了邀请链接，无人使用，于 .* 到期失效。/);
-  const historical = { ...pendingRecord, createdAt: '2025-01-01T00:00:00Z', expiresAt: '2025-01-02T00:00:00Z' };
-  records.unshift({ ...historical, id: 'legacy-revoked', note: '旧记录', revokedAt: '2025-01-01T12:00:00Z' },
-    { ...historical, id: 'closed-link', note: '账号注销', revokedAt: '2025-01-01T12:00:00Z' },
-    { ...historical, id: 'transferred-link', note: '服主交接', revokedAt: '2025-01-03T00:00:00Z' });
+  await expect(management.locator('#access-details-expired-link p')).toHaveText(/创建了邀请链接，到 1月2日 .* 过期时，还是没人用。/);
+  const revokedOnFirstDay = new Date(2025, 0, 1, 20, 10).toISOString();
+  records.unshift({ ...historical, id: 'legacy-revoked', note: '旧记录', revokedAt: revokedOnFirstDay },
+    { ...historical, id: 'closed-link', note: '账号注销', revokedAt: revokedOnFirstDay },
+    { ...historical, id: 'transferred-link', note: '服主交接', revokedAt: new Date(2025, 0, 3, 20, 10).toISOString() });
   revocations.set('closed-link', 'ACCOUNT_CLOSED');
   revocations.set('transferred-link', 'OWNER_TRANSFERRED');
   await management.getByRole('tab', { name: '已撤销', exact: true }).click();
   for (const [id, text] of [
-    ['link-2', /无人使用，于 .* 被新链接替换。/],
-    ['legacy-revoked', /无人使用，于 .* 被撤销。/],
-    ['closed-link', /无人使用，于 .* 因关联账号注销而停用。/],
-    ['transferred-link', /无人使用，已于 .* 到期，随后于 .* 因服主交接而停用。/],
+    ['link-2', /创建了邀请链接，\s*.* 生成了新链接，旧链接随即被停用。/],
+    ['legacy-revoked', /创建了邀请链接，链接在 \d{2}:\d{2} 被撤销。/],
+    ['closed-link', /创建了邀请链接，\s*\d{2}:\d{2} 关联账号注销，链接也随之被停用。/],
+    ['transferred-link', /链接在 1月2日 .* 到期，\s*1月3日 .* 完成服主交接，链接随之被停用。/],
   ] as const) {
     await management.locator(`[data-link-id="${id}"]`).getByRole('button', { name: /展开详情/ }).click();
     await expect(management.locator(`#access-details-${id} p`)).toContainText(text);

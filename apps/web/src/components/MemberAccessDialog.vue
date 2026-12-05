@@ -38,19 +38,25 @@ const title = computed(() => ({ invite: '邀请新朋友', recovery: '恢复成�
 const pending = (link: AccessLinkRecord) => accessLinkStatus(link, currentTime.value) === '待使用';
 const linkKind = (link: AccessLinkRecord) => link.kind === 'RECOVERY' ? '恢复链接' : '邀请链接';
 const linkName = (link: AccessLinkRecord) => link.note || linkKind(link);
-const revocationText: Record<AccessLinkRevocationReason, string> = {
-  MANUAL: '被撤销',
-  REPLACED: '被新链接替换',
-  ACCOUNT_CLOSED: '因关联账号注销而停用',
-  OWNER_TRANSFERRED: '因服主交接而停用',
+const revocationText: Record<Exclude<AccessLinkRevocationReason, 'MANUAL'>, string> = {
+  REPLACED: '生成了新链接，旧链接随即被停用',
+  ACCOUNT_CLOSED: '关联账号注销，链接也随之被停用',
+  OWNER_TRANSFERRED: '完成服主交接，链接随之被停用',
 };
 const linkDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'medium', hourCycle: 'h23' });
-const detailDate = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const detailClockOptions = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' } satisfies Intl.DateTimeFormatOptions;
+const detailClock = new Intl.DateTimeFormat('zh-CN', detailClockOptions);
+const detailDate = new Intl.DateTimeFormat('zh-CN', { ...detailClockOptions, month: 'long', day: 'numeric' });
+const detailDateWithYear = new Intl.DateTimeFormat('zh-CN', { ...detailClockOptions, year: 'numeric', month: 'long', day: 'numeric' });
 const formatLinkTime = (value: string) => linkDate.format(new Date(value));
-const formatDetailTime = (value: string) => {
+const formatDetailTime = (value: string, previous?: string) => {
   const date = new Date(value);
-  return (date.getFullYear() === new Date(currentTime.value).getFullYear() ? detailDate : linkDate).format(date);
+  const reference = new Date(previous ?? currentTime.value);
+  if (previous && date.toDateString() === reference.toDateString()) return detailClock.format(date);
+  return (date.getFullYear() === reference.getFullYear() ? detailDate : detailDateWithYear).format(date);
 };
+const expiredBeforeRevocation = (link: AccessLinkRecord) => !!details.value?.revocationReason && !!link.revokedAt
+  && Date.parse(link.expiresAt) < Date.parse(link.revokedAt);
 const recoveryTargets = computed(() => new Set(links.value.filter(pending).map(link => link.targetId)));
 const existingRecovery = computed(() => !!selectedMember.value && recoveryTargets.value.has(selectedMember.value.userId));
 const confirmationTitle = computed(() => {
@@ -220,20 +226,33 @@ onMounted(() => dialog.value?.focus());
                 <InlineFeedback :message="detailsError" :pending="loadingDetails ? '正在读取详情…' : ''" />
                 <button v-if="detailsError" type="button" @click="loadDetails(link.id)">重试</button>
                 <p v-if="details">
-                  <template v-if="details.creatorNickname"><span class="access-account" :title="details.creatorNickname"><Avatar v-if="details.creatorAvatar" :src="details.creatorAvatar" :icon-size="16" /><strong>{{ details.creatorNickname }}</strong></span>在 </template>
-                  <template v-else>{{ linkKind(link) }}创建于 </template>
-                  <time :datetime="link.createdAt" :title="formatLinkTime(link.createdAt)">{{ formatDetailTime(link.createdAt) }}</time>
+                  <span class="access-event">
+                    <span v-if="details.creatorNickname" class="access-account" :title="details.creatorNickname"><Avatar v-if="details.creatorAvatar" :src="details.creatorAvatar" :icon-size="16" /><strong>{{ details.creatorNickname }}</strong></span>
+                    <template v-else>{{ linkKind(link) }}创建于 </template>
+                    <time :datetime="link.createdAt" :title="formatLinkTime(link.createdAt)">{{ formatDetailTime(link.createdAt) }}</time>
+                  </span>
                   <template v-if="details.creatorNickname"> 创建了{{ linkKind(link) }}</template>，<template v-if="link.consumedAt">
-                    <template v-if="details.usedBy">随后由<span class="access-account" :title="details.usedBy.nickname"><Avatar v-if="details.usedBy.avatar" :src="details.usedBy.avatar"
-                      :icon-size="16" /><strong>{{ details.usedBy.nickname }}</strong></span>在 </template>
-                    <template v-else>随后在 </template>
-                    <time :datetime="link.consumedAt" :title="formatLinkTime(link.consumedAt)">{{ formatDetailTime(link.consumedAt) }}</time> {{ details.usedBy ? '使用' : '被使用（账号资料不可用）' }}。
+                    <span class="access-event">
+                      <span v-if="details.usedBy" class="access-account" :title="details.usedBy.nickname"><Avatar v-if="details.usedBy.avatar" :src="details.usedBy.avatar"
+                        :icon-size="16" /><strong>{{ details.usedBy.nickname }}</strong></span>
+                      <template v-else>链接在 </template>
+                      <time :datetime="link.consumedAt" :title="formatLinkTime(link.consumedAt)">{{ formatDetailTime(link.consumedAt, link.createdAt) }}</time>
+                    </span>
+                    {{ !details.usedBy ? '被使用' : link.kind === 'RECOVERY' ? '用这条链接恢复了登录' : '接受了邀请' }}。
                   </template>
-                  <template v-else-if="link.revokedAt">无人使用，<template v-if="details.revocationReason && Date.parse(link.expiresAt) < Date.parse(link.revokedAt)">已于 <time :datetime="link.expiresAt" :title="formatLinkTime(link.expiresAt)">{{ formatDetailTime(link.expiresAt) }}</time> 到期，随后</template><template v-if="details.revokedBy">由<span class="access-account" :title="details.revokedBy.nickname"><Avatar v-if="details.revokedBy.avatar" :src="details.revokedBy.avatar"
-                    :icon-size="16" /><strong>{{ details.revokedBy.nickname }}</strong></span>在 </template><template v-else>于 </template>
-                    <time :datetime="link.revokedAt" :title="formatLinkTime(link.revokedAt)">{{ formatDetailTime(link.revokedAt) }}</time> {{ details.revokedBy ? '撤销' : revocationText[details.revocationReason ?? 'MANUAL'] }}。
+                  <template v-else-if="link.revokedAt">
+                    <template v-if="expiredBeforeRevocation(link)">链接在 <time :datetime="link.expiresAt" :title="formatLinkTime(link.expiresAt)">{{ formatDetailTime(link.expiresAt, link.createdAt) }}</time> 到期，</template>
+                    <span class="access-event">
+                      <span v-if="details.revokedBy" class="access-account" :title="details.revokedBy.nickname"><Avatar v-if="details.revokedBy.avatar" :src="details.revokedBy.avatar"
+                        :icon-size="16" /><strong>{{ details.revokedBy.nickname }}</strong></span>
+                      <template v-else-if="!details.revocationReason || details.revocationReason === 'MANUAL'">链接在 </template>
+                      <time :datetime="link.revokedAt" :title="formatLinkTime(link.revokedAt)">{{ formatDetailTime(link.revokedAt, expiredBeforeRevocation(link) ? link.expiresAt : link.createdAt) }}</time>
+                    </span>
+                    {{ details.revokedBy ? '撤销了链接' : !details.revocationReason || details.revocationReason === 'MANUAL' ? '被撤销' : revocationText[details.revocationReason] }}。
                   </template>
-                  <template v-else>{{ pending(link) ? '还没人使用，将于' : '无人使用，于' }} <time :datetime="link.expiresAt" :title="formatLinkTime(link.expiresAt)">{{ formatDetailTime(link.expiresAt) }}</time> {{ pending(link) ? '到期' : '到期失效' }}。</template>
+                  <template v-else-if="pending(link)">还没人用，<time :datetime="link.expiresAt" :title="formatLinkTime(link.expiresAt)">{{ formatDetailTime(link.expiresAt, link.createdAt) }}</time> 到期。</template>
+                  <template v-else>到 <time :datetime="link.expiresAt" :title="formatLinkTime(link.expiresAt)">{{ formatDetailTime(link.expiresAt, link.createdAt) }}</time> 过期时，还是没人用。
+                  </template>
                 </p>
                 <small v-if="link.lastFailure" class="error">{{ link.lastFailure }}</small>
               </div>
@@ -318,8 +337,8 @@ small { font-size: 12px; }
 .access-record .disclosure-trigger { font-size: 12px; }
 .access-details { overflow-wrap: anywhere; }
 .access-details time { white-space: nowrap; }
-.access-account { display: inline-flex; max-width: 100%; align-items: center; gap: 4px; margin-inline: 3px; vertical-align: middle; color: var(--text); }
-.access-account:first-child { margin-inline-start: 0; }
+.access-event { display: inline-flex; max-width: 100%; align-items: baseline; gap: 4px; }
+.access-account { display: inline-flex; min-width: 0; align-items: center; gap: 4px; color: var(--text); }
 .access-account strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .access-account img, .access-account svg { width: 16px; height: 16px; flex-shrink: 0; border-radius: 50%; object-fit: cover; }
 .access-record .button-actions, .access-pagination { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
