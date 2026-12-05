@@ -49,13 +49,17 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM word, LPARAM para
       case 4: close_window(g_target); event = "targetClosed"; break;
       case 5: PostQuitMessage(0); event = "quitting"; break;
       case 6: g_target_cyan = !g_target_cyan; event = "colorChanged"; break;
-      case 7:
+      case 7: {
+        RECT client{};
+        if (!GetClientRect(g_target.window, &client)) break;
         std::cout << "{\"event\":\"statistics\",\"presentCalls\":" << g_target.present_calls
                   << ",\"elapsedMs\":" << std::chrono::duration_cast<std::chrono::milliseconds>(
                       std::chrono::steady_clock::now() - g_started).count()
                   << ",\"width\":" << g_target.width << ",\"height\":" << g_target.height
+                  << ",\"clientWidth\":" << client.right << ",\"clientHeight\":" << client.bottom
                   << ",\"motion\":" << (g_benchmark ? "true" : "false") << "}\n" << std::flush;
         return 0;
+      }
     }
     std::cout << "{\"event\":\"" << event << "\"}\n" << std::flush;
     return 0;

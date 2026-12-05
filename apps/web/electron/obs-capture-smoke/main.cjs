@@ -854,6 +854,16 @@ $coverWindow = [ApplicationCaptureCenter]::GetAncestor([ApplicationCaptureCenter
       targetFixture.stdin.write(`${text}\n`);
       return until(() => events.slice(before).find((entry) => entry.event === event));
     };
+    let gameMapping;
+    if (gameCheck) {
+      const dimensions = await command('statistics', 'statistics');
+      const source = captureEvidence.find(entry => entry.stage === 'obsSourceReady' && entry.captureMethod === 'game');
+      assert(dimensions.width === source.sourceWidth && dimensions.height === source.sourceHeight
+        && dimensions.clientWidth > 0 && dimensions.clientHeight > 0, 'gameSurfaceDimensionsUnavailable');
+      const matches = dimensions.width === dimensions.clientWidth && dimensions.height === dimensions.clientHeight;
+      if (!matches) assert(!production.nativeVideo.current.annotationFrameSize, 'unmappedGameSurfaceAdvertisedForAnnotations');
+      gameMapping = { source: [dimensions.width, dimensions.height], client: [dimensions.clientWidth, dimensions.clientHeight] };
+    }
     if (windowAnnotationCheck) {
       const annotation = createTestAnnotationOverlay();
       const { overlay } = annotation;
@@ -1015,6 +1025,7 @@ $coverWindow = [ApplicationCaptureCenter]::GetAncestor([ApplicationCaptureCenter
     assert(failures.length === 1 && failures[0].code === 'captureTargetClosed', 'unexpectedWindowFailure');
     cases.push({ mode: gameCheck ? 'controlled-d3d-game' : 'window', actualMethod: gameCheck ? 'game' : ordinaryMethod,
       pixelsChecked: true, diagnosticsChecked: true, firstFrameMs: started.firstFrameMs, frameRateChanges, windowCoverage,
+      ...(gameMapping && { gameMapping }),
       windowActions: ['same-title', 'rename-and-refresh', 'minimize', 'restore', 'stop-and-reopen', 'close-without-takeover'],
       helperExitCode: state.child.exitCode, helperSignal: state.child.signalCode,
       handleCount: bridge.currentProcessHandleCount() });
