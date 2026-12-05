@@ -419,10 +419,11 @@ onScopeDispose(() => {
           </template>
           <Transition :name="menuMotion">
             <div v-if="drawing && palette" class="annotation-brush-panel annotation-preview-palette" role="group" aria-label="画笔粗细和颜色">
-              <div class="annotation-preview-widths">
-                <span class="annotation-preview-width-selection" :style="{ '--stop-index': widthIndex }" aria-hidden="true" />
-                <span v-for="(size, index) in widths" :key="size" class="annotation-preview-width-dot" :class="{ 'is-current': width === size }"
-                  :style="{ '--stroke-size': `${size}px`, '--stop-index': index }" aria-hidden="true" />
+              <div class="annotation-brush-width">
+                <span class="annotation-brush-width-ring" :data-stop="widthIndex"
+                  :style="{ '--stop-index': widthIndex, '--stroke-size': `${width}px` }" aria-hidden="true" />
+                <span v-for="(size, index) in widths" :key="size" class="annotation-brush-width-dot" :class="{ 'is-current': width === size }"
+                  :data-stop="index" :style="{ '--stroke-size': `${size}px`, '--stop-index': index }" aria-hidden="true" />
                 <input v-model.number="widthIndex" type="range" min="0" :max="widths.length - 1" step="1" aria-label="画笔粗细"
                   :aria-valuetext="`${width} 像素`" title="画笔粗细" />
               </div>
@@ -553,36 +554,6 @@ onScopeDispose(() => {
 .annotation-preview-palette { --annotation-panel-height: calc(100dvh - 120px); }
 .annotation-preview-toolbar .annotation-presets { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); padding-top: 0; }
 .annotation-preview-toolbar .annotation-presets button { width: 100%; min-width: 0; min-height: 25px; }
-.annotation-preview-widths {
-  /* Both ends use the centers of the first and last color cells below. */
-  --stop-inset: 6.25%;
-  --stop-span: calc(100% - 2 * var(--stop-inset));
-  position: relative; min-height: 26px; margin: 0 2px; border-radius: var(--control-radius);
-}
-.annotation-preview-widths::before {
-  content: ''; position: absolute; inset-inline: var(--stop-inset); top: 50%; height: var(--annotation-rail-width); border-radius: 1px;
-  background: var(--annotation-rail-color); transform: translateY(-50%);
-}
-.annotation-preview-width-selection, .annotation-preview-width-dot {
-  position: absolute; top: 50%; left: calc(var(--stop-inset) + var(--stop-span) * var(--stop-index) / 3);
-  border-radius: 50%; transform: translate(-50%, -50%);
-}
-.annotation-preview-width-selection {
-  width: 22px; height: 22px; border: var(--annotation-rail-width) solid var(--annotation-rail-color); background: var(--panel-raised);
-  transition: left var(--motion-expand-duration) var(--motion-ease);
-}
-.annotation-preview-width-dot {
-  width: var(--stroke-size); height: var(--stroke-size);
-  color: var(--muted); background: currentColor; box-shadow: 0 0 0 3px var(--panel-raised);
-}
-.annotation-preview-width-dot.is-current { color: var(--text); }
-.annotation-preview-widths:has(input:focus-visible) { outline: 1px solid var(--accent); outline-offset: 1px; }
-.annotation-preview-widths input {
-  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0;
-  appearance: none; opacity: 0; touch-action: none;
-}
-.annotation-preview-widths input::-webkit-slider-thumb { appearance: none; width: calc(2 * var(--stop-inset)); height: 26px; }
-.annotation-preview-widths input::-moz-range-thumb { width: calc(2 * var(--stop-inset)); height: 26px; border: 0; }
 .annotation-preview-palette .annotation-preview-custom-color {
   display: flex; align-items: center; gap: 6px; width: 100%; min-height: 26px; padding: 2px 5px;
   border: 0; border-radius: var(--control-radius); background: transparent; color: var(--muted); font-size: 12px; text-align: left;

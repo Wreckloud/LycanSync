@@ -1952,6 +1952,28 @@ test('共享画笔受当前画面授权，在聚焦和远控保留相同画笔�
   const railColor = await palette.locator('.annotation-brush-width').evaluate(el => getComputedStyle(el, '::before').backgroundColor);
   await expect(palette.locator('.annotation-brush-width-ring')).toHaveCSS('border-top-color', railColor);
   await expect(avatarColor.locator('.annotation-brush-dot')).toHaveCSS('outline-color', railColor);
+  const { dots, left, right } = await palette.evaluate(element => {
+    const bounds = (selector: string) => [...element.querySelectorAll(selector)].map(node => node.getBoundingClientRect());
+    const swatches = bounds('.annotation-presets .annotation-brush-dot');
+    return {
+      dots: bounds('.annotation-brush-width-dot').map(({ x, width, top, height }) => ({ x, width, y: top + height / 2 })),
+      left: swatches[0]!.left,
+      right: swatches.at(-1)!.right,
+    };
+  });
+  expect(Math.abs(dots[0]!.x - left)).toBeLessThan(1);
+  expect(Math.abs(dots[3]!.x + dots[3]!.width - right)).toBeLessThan(1);
+  for (const index of [1, 2]) {
+    const { x, width: diameter } = dots[index]!;
+    expect(Math.abs(x + diameter / 2 - (left + (right - left) * index / 3))).toBeLessThan(1);
+  }
+  for (const index of [0, 3, 1, 2]) {
+    const { x, y, width: diameter } = dots[index]!;
+    await page.mouse.click(x + diameter / 2, y);
+    await expect(width).toHaveAttribute('aria-valuetext', `${diameter} 像素`);
+  }
+  await width.press('ArrowRight');
+  await width.press('ArrowLeft');
   await page.locator('.call-viewing-panel').screenshot({ animations: 'disabled', path: testInfo.outputPath('focused-annotation-colors.png') });
   await palette.screenshot({ animations: 'disabled', path: testInfo.outputPath('brush-picker-detail.png') });
 

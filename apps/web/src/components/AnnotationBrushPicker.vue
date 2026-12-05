@@ -156,9 +156,10 @@ function escape(event: KeyboardEvent) {
     <Transition :name="menuMotion" @before-leave="($event as HTMLElement).inert = true">
       <div v-if="drawing && menu === 'palette'" :id="paletteId" class="annotation-brush-panel" role="group" aria-label="画笔粗细和颜色">
         <div class="annotation-brush-width">
-          <span class="annotation-brush-width-ring" :style="{ '--stop-index': widthIndex }" aria-hidden="true" />
+          <span class="annotation-brush-width-ring" :data-stop="widthIndex"
+            :style="{ '--stop-index': widthIndex, '--stroke-size': `${brush.width.value}px` }" aria-hidden="true" />
           <span v-for="(size, index) in ANNOTATION_WIDTHS" :key="size" class="annotation-brush-width-dot" :class="{ 'is-current': brush.width.value === size }"
-            :style="{ '--stroke-size': `${size}px`, '--stop-index': index }" aria-hidden="true" />
+            :data-stop="index" :style="{ '--stroke-size': `${size}px`, '--stop-index': index }" aria-hidden="true" />
           <input type="range" min="0" :max="ANNOTATION_WIDTHS.length - 1" step="1" :value="widthIndex" aria-label="画笔粗细"
             :aria-valuetext="`${brush.width.value} 像素`" title="画笔粗细" @input="setWidth" />
         </div>
