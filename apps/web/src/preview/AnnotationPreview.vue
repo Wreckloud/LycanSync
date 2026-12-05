@@ -6,7 +6,7 @@ import SegmentedControl from '../components/SegmentedControl.vue';
 import '../viewing/viewer.css';
 
 const layouts = [{ id: 'focus', label: '聚焦' }, { id: 'remote', label: '远控' }] as const;
-const inputs = [{ id: 'pointer', label: '鼠标' }, { id: 'brush', label: '画笔' }] as const;
+const inputs = [{ id: 'brush', label: '画笔' }, { id: 'pointer', label: '鼠标' }] as const;
 const modes = [
   { id: 'fade', label: '淡出', title: '松手后自动淡出' },
   { id: 'keep', label: '保留', title: '保留笔迹，可擦除或清屏' },
@@ -404,7 +404,7 @@ onScopeDispose(() => {
   min-height: 42px; padding: 4px 10px; color: var(--muted); font-size: 12px; }
 .annotation-preview-toolbar.viewing-actions { position: absolute; inset: auto 0 0; transform: none; opacity: 1; pointer-events: auto; }
 .annotation-preview-caption { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.annotation-preview-tools { position: relative; display: flex; flex: none; align-items: center; gap: 4px; }
+.annotation-preview-tools { position: relative; display: flex; flex: none; flex-direction: row-reverse; align-items: center; gap: 4px; }
 .annotation-preview-tools > :is(button, .segmented-control) { flex: none; }
 .annotation-preview-tools :deep(.segmented-control > button) { width: auto; min-height: 22px; height: 22px; padding: 0 6px; font-size: 12px; }
 .annotation-preview-tool {
@@ -412,7 +412,7 @@ onScopeDispose(() => {
   padding: 0 6px; font-size: 12px; color: var(--muted); border: 0; background: transparent; }
 .annotation-preview-tool:is([aria-pressed=true], [aria-expanded=true]) { color: var(--accent); background: var(--panel-soft); }
 .annotation-preview-tool:hover:not(:disabled) { background: var(--panel-soft); color: var(--text); }
-.annotation-preview-input-mode:has(+ .segmented-control) { margin-right: 4px; }
+.annotation-preview-input-mode:has(+ .segmented-control) { margin-left: 4px; }
 .annotation-preview-color-icon { position: relative; display: inline-flex; }
 .annotation-preview-color-icon svg { mask-image: radial-gradient(circle at calc(100% - 1.5px) calc(100% - 1.5px), transparent 4.5px, #000 4.5px); }
 .annotation-preview-ink { position: absolute; right: -2px; bottom: -2px; width: 7px; height: 7px; border-radius: 50%;
@@ -502,7 +502,7 @@ onScopeDispose(() => {
   .annotation-preview-toolbar { gap: 3px; padding-inline: 6px; }
   .annotation-preview-tools { gap: 3px; }
   .annotation-preview-tools :deep(.segmented-control > button) { padding-inline: 3px; }
-  .annotation-preview-input-mode:has(+ .segmented-control) { margin-right: 2px; }
+  .annotation-preview-input-mode:has(+ .segmented-control) { margin-left: 2px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .is-fading { animation: none; }
