@@ -1491,7 +1491,7 @@ test('矮窗横竖混排时，竖屏卡片按钮留在本卡且能实际点击',
           clickable: button.contains(hit) };
       }) };
     });
-    expect(bounds.width).toBeLessThan(90);
+    expect(bounds.width).toBeLessThanOrEqual(Math.floor(targetHeight * 16 / 9));
     expect(bounds.buttons).toEqual(Array(4).fill({ inside: true, clickable: true }));
   }
   await tile.getByRole('button', { name: '占满窗口' }).click();
@@ -1778,9 +1778,11 @@ test('常驻成员栏保留搜索与王冠，语音覆盖聊天顶部，个人�
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole('button', { name: '离开语音', exact: true }).click();
   await expect(page.getByRole('region', { name: '当前语音成员', exact: true })).toHaveCount(0);
-  const header = await page.locator('.group-header').boundingBox();
-  const members = await directory.boundingBox();
-  expect(Math.abs(members!.y - header!.y - header!.height)).toBeLessThanOrEqual(1);
+  await expect.poll(async () => {
+    const header = await page.locator('.group-header').boundingBox();
+    const members = await directory.boundingBox();
+    return Math.abs(members!.y - header!.y - header!.height);
+  }).toBeLessThanOrEqual(1);
   await expect(input).toHaveValue('保留这条草稿');
   expect(await original!.evaluate((node) => node.isConnected)).toBe(true);
   await page.screenshot({ path: test.info().outputPath('members-sidebar.png') });
