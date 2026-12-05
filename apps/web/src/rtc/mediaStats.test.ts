@@ -134,6 +134,22 @@ describe('屏幕共享媒体统计', () => {
     expect(inbound({ framesReceived: 0 })).toMatchObject({ framesReceived: 0, jitterBufferEmittedCount: null });
   });
 
+  it('按传输方向读取实际关键帧与恢复计数，区分零与浏览器未提供', () => {
+    const feedback = { nackCount: 23, pliCount: 0, retransmittedPacketsReceived: 19 };
+    const layers = report([
+      { id: 'remote', type: 'inbound-rtp', kind: 'video', keyFramesDecoded: 2, keyFramesEncoded: 99, ...feedback },
+      { id: 'local', type: 'outbound-rtp', kind: 'video', keyFramesEncoded: 3, keyFramesDecoded: 99, ...feedback },
+      { id: 'invalid', type: 'inbound-rtp', kind: 'video', keyFramesDecoded: -1, nackCount: 1.5, pliCount: '0' },
+    ]);
+    const incoming = readVideoLayers(layers, 'inbound-rtp', new Map(), 'remote');
+    expect(incoming.find(layer => layer.id === 'remote')).toMatchObject({ keyFrames: 2, ...feedback });
+    expect(incoming.find(layer => layer.id === 'invalid')).toMatchObject({ keyFrames: null, nackCount: null,
+      pliCount: null, retransmittedPacketsReceived: null });
+    const [outgoing] = readVideoLayers(layers, 'outbound-rtp', new Map(), 'local');
+    expect(outgoing).toMatchObject({ keyFrames: 3, nackCount: 23, pliCount: 0 });
+    expect(outgoing).not.toHaveProperty('retransmittedPacketsReceived');
+  });
+
   it('按RID匹配真实编码层开关，不把缺失状态或接收轨道伪造成启用', () => {
     const stats = report([
       { id: 'high', rid: 'h', type: 'outbound-rtp', kind: 'video', frameWidth: 1920, frameHeight: 1080 },

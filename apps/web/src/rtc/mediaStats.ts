@@ -4,8 +4,12 @@ export interface VideoLayerStats {
   active: boolean | null;
   size: string;
   frameCount: number | null;
+  keyFrames?: number | null;
   framesReceived?: number | null;
   jitterBufferEmittedCount?: number | null;
+  retransmittedPacketsReceived?: number | null;
+  nackCount?: number | null;
+  pliCount?: number | null;
   fps: number | null;
   intervalMs: number | null;
   bitrateKbps: number | null;
@@ -181,9 +185,13 @@ export function readVideoLayers(
       active,
       size: stat.frameWidth && stat.frameHeight ? `${stat.frameWidth}×${stat.frameHeight}` : '未知',
       frameCount: typeof frames === 'number' ? frames : null,
+      keyFrames: nonNegativeCounter(direction === 'inbound-rtp' ? stat.keyFramesDecoded : stat.keyFramesEncoded),
+      nackCount: nonNegativeCounter(stat.nackCount),
+      pliCount: nonNegativeCounter(stat.pliCount),
       ...(direction === 'inbound-rtp' && {
-        framesReceived: Number.isSafeInteger(stat.framesReceived) && stat.framesReceived >= 0 ? stat.framesReceived : null,
+        framesReceived: nonNegativeCounter(stat.framesReceived),
         jitterBufferEmittedCount: jitterBufferEmittedCount !== null && jitterBufferEmittedCount >= 0 ? jitterBufferEmittedCount : null,
+        retransmittedPacketsReceived: nonNegativeCounter(stat.retransmittedPacketsReceived),
       }),
       fps,
       intervalMs: hasComparableFrames ? Math.round(elapsedSeconds * 1000) : null,
@@ -229,6 +237,10 @@ export function readVideoLayers(
 
 function finite(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function nonNegativeCounter(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
 function counterDelta(current: number | null, previous: number | null | undefined): number | null {

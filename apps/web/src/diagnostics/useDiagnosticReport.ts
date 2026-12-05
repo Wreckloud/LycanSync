@@ -302,8 +302,10 @@ export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, alias
       layers: stream.layers.map((layer, index) => ({ layer: index + 1, rid: layer.rid ?? null, size: layer.size, codec: label(layer.codec),
         active: layer.active,
         frameCount: numeric(layer.frameCount), fps: numeric(layer.fps), intervalMs: numeric(layer.intervalMs),
+        keyFrames: numeric(layer.keyFrames), nackCount: numeric(layer.nackCount), pliCount: numeric(layer.pliCount),
         ...(stream.direction === '接收' && { framesReceived: numeric(layer.framesReceived),
-          jitterBufferEmittedCount: numeric(layer.jitterBufferEmittedCount) }),
+          jitterBufferEmittedCount: numeric(layer.jitterBufferEmittedCount),
+          retransmittedPacketsReceived: numeric(layer.retransmittedPacketsReceived) }),
         bitrateKbps: numeric(layer.bitrateKbps), encoder: label(layer.encoder),
         decoder: label(layer.decoder), averageDecodeMs: numeric(layer.averageDecodeMs),
         powerEfficientDecoder: typeof layer.powerEfficientDecoder === 'boolean' ? layer.powerEfficientDecoder : null,
@@ -548,7 +550,9 @@ export function useDiagnosticReport(options: {
             ...stream.layers.flatMap((layer) => {
               const prior = previousStream.layers.find((item) => reportLayerKey(item) === reportLayerKey(layer));
               return [[layer.frameCount, prior?.frameCount], [layer.framesReceived, prior?.framesReceived],
-                [layer.jitterBufferEmittedCount, prior?.jitterBufferEmittedCount]];
+                [layer.jitterBufferEmittedCount, prior?.jitterBufferEmittedCount], [layer.keyFrames, prior?.keyFrames],
+                [layer.nackCount, prior?.nackCount], [layer.pliCount, prior?.pliCount],
+                [layer.retransmittedPacketsReceived, prior?.retransmittedPacketsReceived]];
             }),
           ].some(([current, prior]) => typeof current === 'number' && typeof prior === 'number' && current < prior);
           let segmentReason = previousSegment ? 'continuation' : 'initial';
@@ -717,6 +721,7 @@ export function useDiagnosticReport(options: {
           placeholderFrames: 'excluded-from-real-frame-submissions' },
         layerActive: 'outbound-rtp-active-or-matching-sender-encoding',
         layerRid: 'browser-reported-outbound-simulcast-rid; layer-number-is-display-order',
+        videoRecovery: 'per-layer cumulative counters; keyFrames encoded for outbound, decoded for inbound; NACK/PLI sent by receiver or received by sender; retransmittedPacketsReceived inbound only',
         shareReference: '96-bit-hash-of-ephemeral-screen-video-publication; matches-sender-and-receivers-of-that-publication',
         remoteParticipantCount: 'room-members-not-viewers',
         network: { roundTripMs: 'new-rtcp-receiver-report-client-to-sfu-not-end-to-end',
