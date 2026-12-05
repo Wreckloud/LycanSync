@@ -50,6 +50,24 @@ it('收发两端共享诊断编号相同，重新发布后更换编号', async (
   expect(next.received?.shareReference).toBe(next.sent?.shareReference);
 });
 
+it('同一次麦克风发布可以跨报告配对，重新发布更换编号', async () => {
+  const { room, local, track } = setup();
+  const publishing = { track, trackSid: 'TR_AMabcdefgh1234' };
+  const receiving = { track, trackSid: publishing.trackSid };
+  local.getTrackPublication = source => source === Track.Source.Microphone ? publishing : undefined;
+  const remote = { identity: 'other', getTrackPublication: (source: Track.Source) =>
+    source === Track.Source.Microphone ? receiving : undefined } as unknown as Participant;
+  const sender = createMediaDiagnosticsSampler();
+  const receiver = createMediaDiagnosticsSampler();
+  const first = (await sender.collect(room, [local] as unknown as Participant[])).audio[0].microphoneReference;
+  expect(first).toMatch(/^[0-9a-f]{24}$/);
+  expect((await receiver.collect(room, [remote])).audio[0].microphoneReference).toBe(first);
+  receiving.trackSid = 'TR_AMabcdefgh5678';
+  expect((await receiver.collect(room, [remote])).audio[0].microphoneReference).not.toBe(first);
+  receiving.trackSid = 'TR_VSabcdefgh1234';
+  expect((await receiver.collect(room, [remote])).audio[0].microphoneReference).toBeUndefined();
+});
+
 it('播放统计读取独立窗口的视频，不误用后台主窗口的大画面', async () => {
   const { room, local, track } = setup();
   let now = 1000, frames = 20;
@@ -280,7 +298,7 @@ it('只采样有限成员并说明省略数量，音频格式和丢包读取自�
 it('语音补偿区间在统计失败、静音和轨道移除后重新建立，避免把缺口算成正常', async () => {
   const { room } = setup();
   let stats = { id: 'audio-stats', timestamp: 1000, type: 'inbound-rtp', kind: 'audio',
-    packetsReceived: 100, packetsLost: 0, totalSamplesReceived: 48000, concealedSamples: 0 };
+    packetsReceived: 100, packetsLost: 0, packetsDiscarded: 5, totalSamplesReceived: 48000, concealedSamples: 0 };
   const track = { mediaStreamTrack: { id: 'voice-track', getSettings: () => ({}) },
     getRTCStatsReport: vi.fn(async () => new Map([['audio', stats]])) };
   const publication = { track, isMuted: false };
@@ -288,8 +306,8 @@ it('语音补偿区间在统计失败、静音和轨道移除后重新建立，�
     source === Track.Source.Microphone ? publication : undefined } as unknown as Participant;
   const sampler = createMediaDiagnosticsSampler();
   expect((await sampler.collect(room, [remote])).audio[0].quality?.lossPercent).toBeNull();
-  stats = { ...stats, timestamp: 3000, packetsReceived: 190, packetsLost: 10, totalSamplesReceived: 144000, concealedSamples: 4800 };
-  expect((await sampler.collect(room, [remote])).audio[0].quality).toMatchObject({ lossPercent: 10, concealmentPercent: 5 });
+  stats = { ...stats, timestamp: 3000, packetsReceived: 190, packetsLost: 10, packetsDiscarded: 8, totalSamplesReceived: 144000, concealedSamples: 4800 };
+  expect((await sampler.collect(room, [remote])).audio[0].quality).toMatchObject({ lossPercent: 10, concealmentPercent: 5, discardedPackets: 3 });
   track.getRTCStatsReport.mockRejectedValueOnce(new Error('unavailable'));
   expect((await sampler.collect(room, [remote])).failures).toContain('audioStatsUnavailable');
   stats = { ...stats, timestamp: 7000, packetsReceived: 390 };

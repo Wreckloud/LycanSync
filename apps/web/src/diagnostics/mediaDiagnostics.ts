@@ -38,6 +38,7 @@ export interface MediaDiagnosticsSnapshot {
   omittedParticipants: number;
   streams: StreamStats[];
   audio: { identity: string; source: 'microphone' | 'screen_share_audio'; direction: '发送' | '接收';
+    microphoneReference?: string;
     sampleRate: number | null; channels: number | null; packetsLost: number | null; jitterMs: number | null;
     quality?: ReturnType<typeof readAudioQuality> | null; uplink?: ReturnType<typeof readMicrophoneUplink> }[];
   process: DesktopProcessMetrics | null;
@@ -57,21 +58,22 @@ export function createMediaDiagnosticsSampler() {
   const previousPlayback = new WeakMap<HTMLVideoElement, { trackId: string; viewingRevision: number | null; frames: number; timestamp: number }>();
   const previousNativeInput = new Map<string, { receivedFrames: number; submittedFrames: number;
     backpressureDroppedFrames: number; timestamp: number }>();
-  const shareReferences = new WeakMap<TrackPublication, { sid: string; value: Promise<string | undefined> }>();
+  const publicationReferences = new WeakMap<TrackPublication, { sid: string; value: Promise<string | undefined> }>();
   let previousNative: { signature: string; framesReceived: number; framesProcessed: number; timestamp: number } | null = null;
   let previousObsRender: { signature: string; counters: ObsRenderDiagnostics } | null = null;
 
-  function shareReferenceFor(publication?: TrackPublication) {
+  function publicationReferenceFor(publication: TrackPublication | undefined, kind: 'share' | 'microphone') {
     const sid = publication?.trackSid;
     const subtle = globalThis.crypto?.subtle;
-    if (!publication || !sid || !/^TR_VS[a-zA-Z0-9]{12}$/.test(sid) || !subtle) return undefined;
-    const cached = shareReferences.get(publication);
+    const sidPattern = kind === 'share' ? /^TR_VS[a-zA-Z0-9]{12}$/ : /^TR_AM[a-zA-Z0-9]{12}$/;
+    if (!publication || !sid || !sidPattern.test(sid) || !subtle) return undefined;
+    const cached = publicationReferences.get(publication);
     if (cached?.sid === sid) return cached.value;
-    const input = new TextEncoder().encode('lycansync-diagnostic-share-v1:' + sid);
-    // 摘要不可用时仍记录帧与网络统计。
+    const input = new TextEncoder().encode(`lycansync-diagnostic-${kind}-v1:${sid}`);
+    // 摘要不可用时仍记录媒体统计。
     const value = subtle.digest('SHA-256', input).then(hash =>
       Array.from(new Uint8Array(hash, 0, 12), byte => byte.toString(16).padStart(2, '0')).join(''), () => undefined);
-    shareReferences.set(publication, { sid, value });
+    publicationReferences.set(publication, { sid, value });
     return value;
   }
 
@@ -156,7 +158,7 @@ export function createMediaDiagnosticsSampler() {
         const subscription = { subscribed: local ? null : publication?.isSubscribed ?? null,
           enabled: remote ? remote.isEnabled : null, muted: publication?.isMuted ?? null };
         const viewing = source === Track.Source.ScreenShare && remote ? readScreenShareViewing(remote) : null;
-        const shareReference = source === Track.Source.ScreenShare ? shareReferenceFor(publication) : undefined;
+        const shareReference = source === Track.Source.ScreenShare ? publicationReferenceFor(publication, 'share') : undefined;
         if (!track) {
           // 未订阅的共享也保留状态，避免把“尚未接收”误看成房间里没有共享。
           if (source === Track.Source.ScreenShare && publication) {
@@ -240,6 +242,7 @@ export function createMediaDiagnosticsSampler() {
             }
             snapshot.audio.push({ identity: participant.identity, source: source === Track.Source.Microphone
               ? 'microphone' : 'screen_share_audio', direction, sampleRate: settings.sampleRate ?? null,
+              ...(source === Track.Source.Microphone && { microphoneReference: await publicationReferenceFor(publication, 'microphone') }),
               channels: settings.channelCount ?? null, packetsLost, jitterMs, quality, uplink });
             if (!quality && !uplink) previousAudio.delete(trackId);
           }

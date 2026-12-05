@@ -3,6 +3,7 @@ import { DisconnectReason, type Room } from 'livekit-client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { MediaDiagnosticsSnapshot } from './mediaDiagnostics';
 import { diagnosticReportSample, useDiagnosticReport } from './useDiagnosticReport';
+import { readAudioQuality } from './audioQuality';
 import type { CustomScreenShareQuality } from '../rtc/screenShareQuality';
 
 const { collect, yieldSerialization } = vi.hoisted(() => ({ collect: vi.fn(), yieldSerialization: vi.fn<() => Promise<void>>() }));
@@ -443,6 +444,20 @@ it('设置读取失败保守停用；写入失败仍允许本次关闭并说明�
   expect(report.error.value).toContain('本次自动诊断选择已生效');
   await report.save('');
   expect(exportDiagnosticReport).toHaveBeenCalledOnce();
+});
+
+it('语音报告只保存有效配对摘要和区间丢弃计数', () => {
+  const next = snapshot();
+  const before = { id: 'audio', timestamp: 1000, packetsDiscarded: 8 };
+  const microphone = { identity: 'private-microphone-owner', source: 'microphone' as const, direction: '接收' as const,
+    sampleRate: 48000, channels: 1, packetsLost: null, jitterMs: null,
+    microphoneReference: '1234567890abcdef12345678',
+    quality: readAudioQuality({ ...before, timestamp: 3000, packetsDiscarded: 11 }, before) };
+  next.audio.push(microphone, { ...microphone, microphoneReference: 'TR_AMabcdefgh1234' });
+  const report = diagnosticReportSample(next, new Map());
+  expect(report.audio[0]).toMatchObject({ microphoneReference: microphone.microphoneReference, quality: { discardedPackets: 3 } });
+  expect(report.audio[1]).not.toHaveProperty('microphoneReference');
+  expect(JSON.stringify(report)).not.toContain(microphone.identity);
 });
 
 it('自动记录超过三十分钟持续滚动且不超过900份，导出窗口首样本不混入窗外基线', async () => {

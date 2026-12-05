@@ -1,6 +1,7 @@
 import { findReceiverReport } from '../rtc/mediaStats';
 
 type AudioCounters = { id: string; timestamp: number; packetsSent?: number; packetsReceived?: number; packetsLost?: number;
+  packetsDiscarded?: number;
   totalSamplesReceived?: number; concealedSamples?: number; silentConcealedSamples?: number;
   concealmentEvents?: number; jitterBufferDelay?: number; jitterBufferEmittedCount?: number };
 
@@ -17,6 +18,7 @@ export function readAudioQuality(current: AudioCounters, previous: AudioCounters
   return {
     intervalMs: elapsed > 0 ? elapsed : null,
     receivedPackets: received, lostPackets: lost,
+    discardedPackets: delta('packetsDiscarded'),
     lossPercent: received !== null && lost !== null && received + lost > 0 ? lost * 100 / (received + lost) : null,
     concealedSamples: concealed, silentConcealedSamples: delta('silentConcealedSamples'),
     concealmentEvents: delta('concealmentEvents'),
@@ -48,7 +50,7 @@ export function readMicrophoneUplink(report: RTCStatsReport, stat: RTCOutboundRt
 export function audioCounters(stat: RTCStats): AudioCounters {
   const source = stat as RTCStats & Record<string, unknown>;
   const counters: AudioCounters = { id: stat.id, timestamp: stat.timestamp };
-  for (const key of ['packetsSent', 'packetsReceived', 'packetsLost', 'totalSamplesReceived', 'concealedSamples',
+  for (const key of ['packetsSent', 'packetsReceived', 'packetsLost', 'packetsDiscarded', 'totalSamplesReceived', 'concealedSamples',
     'silentConcealedSamples', 'concealmentEvents', 'jitterBufferDelay', 'jitterBufferEmittedCount'] as const) {
     const value = source[key];
     if (typeof value === 'number' && Number.isFinite(value)) counters[key] = value;
