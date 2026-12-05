@@ -377,7 +377,7 @@ onScopeDispose(() => {
   min-height: 42px; padding: 4px 10px; color: var(--muted); font-size: 12px; }
 .annotation-preview-toolbar.viewing-actions { position: absolute; inset: auto 0 0; transform: none; opacity: 1; pointer-events: auto; }
 .annotation-preview-caption { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.annotation-preview-tools { position: relative; display: flex; flex: 0 1 302px; min-width: 0; align-items: center; gap: 4px; }
+.annotation-preview-tools { position: relative; display: flex; flex: none; align-items: center; gap: 4px; }
 .annotation-preview-tools > :is(button, .segmented-control) { flex: none; }
 .annotation-preview-tools :deep(.segmented-control > button) { width: auto; min-height: 22px; height: 22px; padding: 0 6px; font-size: 12px; }
 .annotation-preview-tool {
@@ -385,7 +385,7 @@ onScopeDispose(() => {
   padding: 0 6px; font-size: 12px; color: var(--muted); border: 0; background: transparent; }
 .annotation-preview-tool:is([aria-pressed=true], [aria-expanded=true]) { color: var(--accent); background: var(--panel-soft); }
 .annotation-preview-tool:hover:not(:disabled) { background: var(--panel-soft); color: var(--text); }
-.annotation-preview-input-mode { margin-right: 4px; }
+.annotation-preview-input-mode:has(+ .segmented-control) { margin-right: 4px; }
 .annotation-preview-color-icon { position: relative; display: inline-flex; }
 .annotation-preview-color-icon svg { mask-image: radial-gradient(circle at calc(100% - 1.5px) calc(100% - 1.5px), transparent 4.5px, #000 4.5px); }
 .annotation-preview-ink { position: absolute; right: -2px; bottom: -2px; width: 7px; height: 7px; border-radius: 50%;
@@ -451,7 +451,7 @@ onScopeDispose(() => {
   .annotation-preview-toolbar { gap: 3px; padding-inline: 6px; }
   .annotation-preview-tools { gap: 3px; }
   .annotation-preview-tools :deep(.segmented-control > button) { padding-inline: 3px; }
-  .annotation-preview-input-mode { margin-right: 2px; }
+  .annotation-preview-input-mode:has(+ .segmented-control) { margin-right: 2px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .is-fading { animation: none; }
