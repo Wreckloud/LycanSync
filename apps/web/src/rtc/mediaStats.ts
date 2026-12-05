@@ -14,6 +14,7 @@ export interface VideoLayerStats {
   intervalMs: number | null;
   bitrateKbps: number | null;
   codec: string;
+  h264ProfileLevelId?: string;
   limitation: string | null;
   lostPackets: number | null;
   encoder: string | null;
@@ -38,7 +39,7 @@ export interface VideoLayerStats {
 }
 
 type PreviousSample = { bytes: number | null; frames: number | null; timestamp: number; encodeTime: number | null;
-  encodedQpSum: number | null; codecId: string | undefined;
+  encodedQpSum: number | null; codecId: string | undefined; h264ProfileLevelId: string | undefined;
   decodeTime: number | null;
   packetsReceived: number | null; packetsLost: number | null; jitterBufferDelay: number | null;
   jitterBufferEmittedCount: number | null; feedbackTimestamp: number | null;
@@ -149,6 +150,11 @@ export function readVideoLayers(
     const encodedQpSum = direction === 'outbound-rtp' ? nonNegativeCounter(stat.qpSum) : null;
     const targetBitrate = direction === 'outbound-rtp' ? finite(stat.targetBitrate) : null;
     const codecId = typeof stat.codecId === 'string' ? stat.codecId : undefined;
+    const codecStats = codecId ? report.get(codecId) : undefined;
+    const codec = codecStats?.mimeType;
+    const fmtp = codecStats?.sdpFmtpLine;
+    const h264ProfileLevelId = typeof codec === 'string' && codec.toLowerCase() === 'video/h264' && typeof fmtp === 'string'
+      ? /(?:^|;)\s*profile-level-id\s*=\s*([0-9a-f]{6})\s*(?:;|$)/i.exec(fmtp)?.[1].toLowerCase() : undefined;
     const decodeTime = direction === 'inbound-rtp' ? finite(stat.totalDecodeTime) : null;
     const sampleKey = `${trackId}:${stat.id}`;
     const last = previous.get(sampleKey);
@@ -166,7 +172,7 @@ export function readVideoLayers(
     previous.set(sampleKey, {
       bytes: finite(bytes),
       frames: typeof frames === 'number' ? frames : null, timestamp: stat.timestamp, encodeTime, decodeTime,
-      encodedQpSum, codecId,
+      encodedQpSum, codecId, h264ProfileLevelId,
       packetsReceived, packetsLost, jitterBufferDelay, jitterBufferEmittedCount, feedbackTimestamp,
       candidatePairId, candidatePairResponses,
     });
@@ -181,10 +187,9 @@ export function readVideoLayers(
       && frames >= last.frames && elapsedSeconds > 0;
     const fps = hasComparableFrames && last && last.frames !== null && typeof frames === 'number'
       ? Math.round((frames - last.frames) / elapsedSeconds) : null;
-    const codec = report.get(stat.codecId)?.mimeType;
     const frameDelta = last && last.frames !== null && typeof frames === 'number'
       ? frames - last.frames : 0;
-    const encodedQpDelta = hasComparableFrames && codecId && codecId === last.codecId
+    const encodedQpDelta = hasComparableFrames && codecId && codecId === last.codecId && h264ProfileLevelId === last.h264ProfileLevelId
       ? counterDelta(encodedQpSum, last.encodedQpSum) : null;
     const encoding = direction === 'outbound-rtp' ? encodings?.find((encoding) =>
       typeof stat.rid === 'string' ? encoding.rid === stat.rid : encodings.length === 1) : undefined;
@@ -211,6 +216,7 @@ export function readVideoLayers(
       intervalMs: hasComparableFrames ? Math.round(elapsedSeconds * 1000) : null,
       bitrateKbps,
       codec: typeof codec === 'string' ? codec.replace(/^video\//i, '').toUpperCase() : '未知',
+      ...(h264ProfileLevelId && { h264ProfileLevelId }),
       limitation: direction === 'outbound-rtp' && stat.qualityLimitationReason !== 'none'
         ? stat.qualityLimitationReason ?? null : null,
       lostPackets: direction === 'inbound-rtp' && typeof stat.packetsLost === 'number'

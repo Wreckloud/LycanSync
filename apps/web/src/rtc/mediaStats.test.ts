@@ -6,6 +6,23 @@ function report(stats: Record<string, unknown>[]): RTCStatsReport {
 }
 
 describe('屏幕共享媒体统计', () => {
+  it('从收发层实际使用的 H.264 参数读取格式编号，格式改变时不合并编码 QP', () => {
+    const previous = new Map();
+    const sample = (timestamp: number, frames: number, profile: string, mimeType = 'video/H264') => report([
+      { id: 'codec', type: 'codec', mimeType, sdpFmtpLine: `packetization-mode=1; profile-level-id=${profile};level-asymmetry-allowed=1` },
+      { id: 'send', type: 'outbound-rtp', kind: 'video', codecId: 'codec', timestamp, framesEncoded: frames, qpSum: frames * 35 },
+      { id: 'receive', type: 'inbound-rtp', kind: 'video', codecId: 'codec', timestamp, framesDecoded: frames },
+    ]);
+    const sent = (stats: RTCStatsReport) => readVideoLayers(stats, 'outbound-rtp', previous, 'share')[0];
+    expect(sent(sample(1000, 10, '42E01F'))).toMatchObject({ codec: 'H264', h264ProfileLevelId: '42e01f' });
+    expect(sent(sample(3000, 110, '42e01f')).averageEncodeQp).toBe(35);
+    const changed = sample(5000, 210, '42001f');
+    expect(sent(changed)).not.toHaveProperty('averageEncodeQp');
+    expect(readVideoLayers(changed, 'inbound-rtp', previous, 'share')[0].h264ProfileLevelId).toBe('42001f');
+    expect(sent(sample(7000, 310, '42001f0'))).not.toHaveProperty('h264ProfileLevelId');
+    expect(sent(sample(9000, 410, '42001f', 'video/VP8'))).not.toHaveProperty('h264ProfileLevelId');
+  });
+
   it('只比较同一发送层和编码的压缩强度，并分别记录目标码率', () => {
     const previous = new Map();
     const sample = (timestamp: number, framesEncoded: number, qpSum?: number, codecId = 'h264') => report([

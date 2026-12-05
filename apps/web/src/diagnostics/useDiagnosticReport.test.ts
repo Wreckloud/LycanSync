@@ -85,6 +85,24 @@ it('完整报告仅导出发送层提供的压缩强度和目标码率', () => {
   expect(exported()).not.toHaveProperty('targetEncodeKbps');
 });
 
+it('完整报告对收发两端只导出有效的 H.264 格式编号', () => {
+  const sample = snapshot();
+  const stream = sample.streams[0];
+  const layer = Object.assign(stream.layers[0], { sdpFmtpLine: 'profile-level-id=42001f;packetization-mode=1' });
+  const exported = () => diagnosticReportSample(sample, new Map()).streams[0].layers[0];
+  expect(exported()).not.toHaveProperty('h264ProfileLevelId');
+  layer.h264ProfileLevelId = '42001f';
+  expect(exported()).toHaveProperty('h264ProfileLevelId', '42001f');
+  stream.direction = '接收';
+  expect(exported()).toHaveProperty('h264ProfileLevelId', '42001f');
+  expect(exported()).not.toHaveProperty('sdpFmtpLine');
+  layer.h264ProfileLevelId = layer.sdpFmtpLine;
+  expect(exported()).not.toHaveProperty('h264ProfileLevelId');
+  layer.h264ProfileLevelId = '42001f';
+  layer.codec = 'VP8';
+  expect(exported()).not.toHaveProperty('h264ProfileLevelId');
+});
+
 it('完整报告只导出 ICE 协议，不导出候选地址或端口', () => {
   const sample = snapshot();
   const stream = sample.streams[0];

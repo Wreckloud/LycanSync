@@ -301,6 +301,8 @@ export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, alias
         backpressureDropRate: numeric(stream.nativeInputInterval.backpressureDropRate),
       },
       layers: stream.layers.map((layer, index) => ({ layer: index + 1, rid: layer.rid ?? null, size: layer.size, codec: label(layer.codec),
+        ...(layer.codec === 'H264' && layer.h264ProfileLevelId && /^[0-9a-f]{6}$/.test(layer.h264ProfileLevelId)
+          && { h264ProfileLevelId: layer.h264ProfileLevelId }),
         active: layer.active,
         frameCount: numeric(layer.frameCount), fps: numeric(layer.fps), intervalMs: numeric(layer.intervalMs),
         keyFrames: numeric(layer.keyFrames), nackCount: numeric(layer.nackCount), pliCount: numeric(layer.pliCount),
