@@ -720,6 +720,7 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
   expect(detailRequests).toEqual([]);
   await expect(management.getByText('实际使用人')).toHaveCount(0);
   const disclosure = management.getByRole('button', { name: /展开详情，一起开黑/ });
+  await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
   await disclosure.click();
   const usedDetails = management.locator('#access-details-link-1');
   await expect(usedDetails.locator('.access-account')).toHaveText('实际使用人');
@@ -735,7 +736,10 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
   await management.screenshot({ path: testInfo.outputPath('link-management-used-details-narrow.png') });
   expect(await management.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await management.getByRole('button', { name: /收起详情，一起开黑/ }).click();
+  const collapse = management.getByRole('button', { name: /收起详情，一起开黑/ });
+  await expect(collapse).toHaveAttribute('aria-controls', 'access-details-link-1');
+  await collapse.press('Enter');
+  await expect(disclosure).toBeFocused();
   await expect(usedDetails).toHaveCount(0);
   delayList = false;
   await management.getByRole('tab', { name: '已撤销', exact: true }).click();

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
-import { ArrowRight, ChevronDown, Copy, Pencil, RefreshCw, Trash2, X } from '@lucide/vue';
+import { ArrowRight, ChevronRight, Copy, Pencil, RefreshCw, Trash2, X } from '@lucide/vue';
 import Avatar from './Avatar.vue';
+import ExpandSection from './ExpandSection.vue';
 import InlineFeedback from './InlineFeedback.vue';
 import { motionDurationMs } from '../styles/motion';
 import MemberPicker, { type MemberOption } from './MemberPicker.vue';
@@ -198,34 +199,38 @@ onMounted(() => dialog.value?.focus());
               <strong v-else :title="linkName(link)">{{ linkName(link) }}</strong>
               <button v-if="pending(link)" v-show="editingNoteId !== link.id" type="button" class="access-icon" aria-label="修改备注" title="修改备注"
                 :disabled="locked" @click="editNote(link, $event)"><Pencil :size="15" aria-hidden="true" /></button>
-              <button type="button" class="access-disclosure" :aria-label="`${expandedId === link.id ? '收起' : '展开'}详情，${linkName(link)}`"
-                :aria-expanded="expandedId === link.id" :aria-controls="`access-details-${link.id}`" @click="toggleDetails(link.id)">
-                <small>{{ link.consumedAt ? '已使用' : accessLinkStatus(link, currentTime) }}</small><ChevronDown :size="16" aria-hidden="true" />
-              </button>
+              <small>{{ link.consumedAt ? '已使用' : accessLinkStatus(link, currentTime) }}</small>
             </div>
             <InlineFeedback v-if="editingNoteId === link.id" :message="error" :pending="busy ? '正在保存备注…' : ''" />
             <small v-if="pending(link)">到期：{{ formatLinkTime(link.expiresAt) }}</small>
-            <div v-if="expandedId === link.id" :id="`access-details-${link.id}`" class="access-details" :aria-busy="loadingDetails">
-              <InlineFeedback :message="detailsError" :pending="loadingDetails ? '正在读取详情…' : ''" />
-              <button v-if="detailsError" type="button" @click="loadDetails(link.id)">重试</button>
-              <template v-if="details">
-                <p v-if="link.consumedAt" class="access-used">
-                  <template v-if="details.usedBy"><span class="access-account" :title="details.usedBy.nickname"><Avatar :src="details.usedBy.avatar"
-                    :icon-size="16" /><strong>{{ details.usedBy.nickname }}</strong></span>在 <time :datetime="link.consumedAt" :title="formatLinkTime(link.consumedAt)">{{ formatDetailTime(link.consumedAt) }}</time> 使用了{{ linkKind(link) }}。</template>
-                  <template v-else>{{ linkKind(link) }}已在 <time :datetime="link.consumedAt" :title="formatLinkTime(link.consumedAt)">{{ formatDetailTime(link.consumedAt) }}</time> 使用，暂无账号资料。</template>
-                </p>
-                <p><template v-if="details.creatorNickname">{{ details.creatorNickname }}在 <time :datetime="link.createdAt" :title="formatLinkTime(link.createdAt)">{{ formatDetailTime(link.createdAt) }}</time> 创建了{{ link.consumedAt ? '链接' : linkKind(link) }}。</template>
-                  <template v-else>创建于 <time :datetime="link.createdAt" :title="formatLinkTime(link.createdAt)">{{ formatDetailTime(link.createdAt) }}</time>，暂无创建人记录。</template></p>
-                <p v-if="link.revokedAt">链接已在 <time :datetime="link.revokedAt" :title="formatLinkTime(link.revokedAt)">{{ formatDetailTime(link.revokedAt) }}</time> 撤销。</p>
-              </template>
-              <small v-if="link.lastFailure" class="error">{{ link.lastFailure }}</small>
-            </div>
             <div v-if="!link.consumedAt" class="button-actions">
               <button v-if="pending(link)" type="button" :disabled="locked" @click="copy(link.id)"><Copy :size="15" aria-hidden="true" />复制链接</button>
               <button type="button" :disabled="locked" @click="edit(link, 'renew')"><RefreshCw :size="15" aria-hidden="true" />重新生成</button>
               <button v-if="!link.revokedAt" type="button" class="settings-button access-revoke" aria-label="撤销链接" title="撤销链接"
                 :disabled="locked" @click="edit(link, 'revoke')"><Trash2 :size="15" aria-hidden="true" /></button>
             </div>
+            <ExpandSection :open="expandedId === link.id" :id="`access-details-${link.id}`" unmount-on-close>
+              <div class="access-details" :aria-busy="loadingDetails">
+                <InlineFeedback :message="detailsError" :pending="loadingDetails ? '正在读取详情…' : ''" />
+                <button v-if="detailsError" type="button" @click="loadDetails(link.id)">重试</button>
+                <template v-if="details">
+                  <p v-if="link.consumedAt" class="access-used">
+                    <template v-if="details.usedBy"><span class="access-account" :title="details.usedBy.nickname"><Avatar :src="details.usedBy.avatar"
+                      :icon-size="16" /><strong>{{ details.usedBy.nickname }}</strong></span>在 <time :datetime="link.consumedAt" :title="formatLinkTime(link.consumedAt)">{{ formatDetailTime(link.consumedAt) }}</time> 使用了{{ linkKind(link) }}。</template>
+                    <template v-else>{{ linkKind(link) }}已在 <time :datetime="link.consumedAt" :title="formatLinkTime(link.consumedAt)">{{ formatDetailTime(link.consumedAt) }}</time> 使用，暂无账号资料。</template>
+                  </p>
+                  <p><template v-if="details.creatorNickname">{{ details.creatorNickname }}在 <time :datetime="link.createdAt" :title="formatLinkTime(link.createdAt)">{{ formatDetailTime(link.createdAt) }}</time> 创建了{{ link.consumedAt ? '链接' : linkKind(link) }}。</template>
+                    <template v-else>创建于 <time :datetime="link.createdAt" :title="formatLinkTime(link.createdAt)">{{ formatDetailTime(link.createdAt) }}</time>，暂无创建人记录。</template></p>
+                  <p v-if="link.revokedAt">链接已在 <time :datetime="link.revokedAt" :title="formatLinkTime(link.revokedAt)">{{ formatDetailTime(link.revokedAt) }}</time> 撤销。</p>
+                </template>
+                <small v-if="link.lastFailure" class="error">{{ link.lastFailure }}</small>
+              </div>
+            </ExpandSection>
+            <button type="button" class="disclosure-trigger" :aria-label="`${expandedId === link.id ? '收起' : '展开'}详情，${linkName(link)}`"
+              :aria-expanded="expandedId === link.id" :aria-controls="expandedId === link.id ? `access-details-${link.id}` : undefined" @click="toggleDetails(link.id)">
+              <ChevronRight :size="12" aria-hidden="true" class="disclosure-arrow" :class="{ 'is-open': expandedId === link.id }" />
+              {{ expandedId === link.id ? '收起详情' : '展开详情' }}
+            </button>
           </article>
           <InlineFeedback :message="recordsError" :pending="!recordsLoaded && refreshing ? '正在读取链接…' : ''" />
           <button v-if="recordsError" type="button" :disabled="locked" @click="refresh">重试</button>
@@ -296,9 +301,9 @@ small { font-size: 12px; }
 .access-record-heading strong, .access-note-input { flex: 1; min-width: 0; }
 .access-record-heading strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .access-record-heading small { flex-shrink: 0; }
-.access-icon, .access-disclosure { display: inline-flex; flex-shrink: 0; align-items: center; gap: 6px; min-height: 32px; padding: 4px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
-.access-icon:hover:not(:disabled), .access-disclosure:hover { color: var(--text); background: var(--panel-raised); }
-.access-disclosure[aria-expanded='true'] svg { transform: rotate(180deg); }
+.access-icon { display: inline-flex; flex-shrink: 0; align-items: center; min-height: 32px; padding: 4px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
+.access-icon:hover:not(:disabled) { color: var(--text); background: var(--panel-raised); }
+.access-record .disclosure-trigger { font-size: 12px; }
 .access-details { overflow-wrap: anywhere; }
 .access-details p + p { margin-top: 4px; }
 .access-details .access-used { color: var(--text); }
