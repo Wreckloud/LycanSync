@@ -43,6 +43,8 @@ module.exports = {
     'electron/preload.cjs',
     'electron/voice-overlay.cjs',
     'electron/voice-overlay-preload.cjs',
+    'electron/annotation-overlay.cjs',
+    'electron/annotation-overlay-preload.cjs',
     'electron/media-helper.cjs',
     'electron/obs-capture-host.cjs',
     'electron/obs-audio-host.cjs',
