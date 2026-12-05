@@ -612,10 +612,15 @@ test('聚焦边缘按网格顺序循环切换并保留观看布局', async ({ pa
   await expect(previous).toHaveCSS('opacity', '1');
   await expect(next).toHaveCSS('opacity', '0');
   await expect(caption).toHaveText('成员A');
-  const paint = (color: string) => page.evaluate(fill =>
-    (window as unknown as { __viewingTest: { paint(w: number, h: number, color: string): void } }).__viewingTest.paint(640, 360, fill), color);
-  await paint('#405767');
-  await expect(stage.locator('video.is-video-ready')).toHaveCount(1);
+  const stageSize = await stage.evaluate(el => ({ width: el.clientWidth, height: el.clientHeight }));
+  const paint = (id: string, color: string) => stage.locator('.viewing-tile:not([inert]) video').evaluate((video: HTMLVideoElement, frame) => {
+    const rtc = (window as unknown as { __viewingTest: { paintShare(id: string, width: number, height: number, color: string, label: string): void } }).__viewingTest;
+    return new Promise<void>(resolve => {
+      video.requestVideoFrameCallback(() => resolve());
+      rtc.paintShare(frame.id, frame.width, frame.height, frame.color, `成员${frame.id} · 模拟共享画面`);
+    });
+  }, { ...stageSize, id, color });
+  await paint('A', '#89a2b2');
   await page.screenshot({ path: testInfo.outputPath('focus-left.png') });
   await previous.click();
   await expect(caption).toHaveText('成员C');
@@ -625,8 +630,7 @@ test('聚焦边缘按网格顺序循环切换并保留观看布局', async ({ pa
   await expect(caption).toHaveText('成员C');
   await expect(next).toHaveCSS('opacity', '1');
   await expect(previous).toHaveCSS('opacity', '0');
-  await paint('#535d4d');
-  await expect(stage.locator('video.is-video-ready')).toHaveCount(1);
+  await paint('C', '#51664f');
   await page.screenshot({ path: testInfo.outputPath('focus-right.png') });
   await next.click();
   await expect(caption).toHaveText('成员A');
