@@ -80,7 +80,8 @@ function deferred<T>() {
 
 function setup() {
   const request = deferred<GroupDetail>();
-  const state = { selectedGroupId: ref<string | null>('one'), selectedGroupDetail: ref<GroupDetail | null>(detail('one')),
+  const state = { groups: ref([detail('one'), detail('two')]),
+    selectedGroupId: ref<string | null>('one'), selectedGroupDetail: ref<GroupDetail | null>(detail('one')),
     selectedGroup: ref<GroupDetail | null>(detail('one')),
     accountCache: { read: vi.fn(async (): Promise<GroupDetail | null> => null), write: vi.fn(), revokeGroup: vi.fn() },
     voicePreview: { forget: vi.fn() },
@@ -210,4 +211,17 @@ it('当前群正常刷新同步预览、通话资料与同群管理窗口', asyn
   expect(state.joinedGroupDetail.value?.name).toBe('新群名');
   expect(state.management.value?.group.name).toBe('新群名');
   expect(state.groupError.value).toBe('');
+});
+
+it('正在语音的群被停用时退出通话，保留聊天预览并更新群状态', async () => {
+  const { state, load, request } = setup();
+  state.selectedGroupId.value = 'two';
+  state.selectedGroupDetail.value = detail('two');
+  const reading = load('one', true);
+  const suspendedAt = '2026-12-06T00:00:00Z';
+  request.resolve({ ...detail('one'), suspendedAt, suspensionReason: 'MODERATION' });
+  await reading;
+  expect(state.leaveVoice).toHaveBeenCalledOnce();
+  expect(state.groups.value[0]).toMatchObject({ suspendedAt, suspensionReason: 'MODERATION' });
+  expect(state.selectedGroupDetail.value?.id).toBe('two');
 });

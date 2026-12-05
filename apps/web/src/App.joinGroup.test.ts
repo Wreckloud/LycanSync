@@ -21,6 +21,7 @@ function deferred<T>() {
 function joining() {
   const context = {
     performance, AbortController, Error, ApiRequestError: class extends Error {},
+    groups: { value: [] as { id: string; suspendedAt?: string }[] }, showAppNotice: vi.fn(),
     detailRequests: new Map<string, AbortController>(), groupLoading: { value: false }, groupError: { value: '' },
     management: { value: null }, accountCache: { revision: 0, read: vi.fn(async () => null), write: vi.fn() },
     joinAttempt: 0, selectCaptureSource: vi.fn(), viewingWindows: { value: { closeAll: vi.fn() } },
@@ -43,6 +44,17 @@ function joining() {
   runInNewContext(script, context);
   return context;
 }
+
+it('已停用的群保留原语音连接并提示无法加入', async () => {
+  const context = joining();
+  context.joinedGroupId.value = 'current';
+  context.groups.value.push({ id: 'paused', suspendedAt: '2026-12-06T00:00:00Z' });
+  await context.joinGroup('paused');
+  expect(context.joinedGroupId.value).toBe('current');
+  expect(context.rtc.leave).not.toHaveBeenCalled();
+  expect(context.rtc.join).not.toHaveBeenCalled();
+  expect(context.showAppNotice).toHaveBeenCalledWith('群组已停用，暂时无法加入语音。', 'rtc');
+});
 
 it('房间连接后直接完成界面加入，旧麦克风任务结束不影响切房', async () => {
   const context = joining();
