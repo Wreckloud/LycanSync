@@ -27,7 +27,7 @@ onScopeDispose(() => { void props.overlay.edit(false); });
     <section class="settings-block">
       <h2>屏幕覆盖</h2>
       <div class="settings-toggle">
-        <span><strong>开启屏幕覆盖</strong><small>加入语音时显示，离开后隐藏。</small></span>
+        <span><strong>开启屏幕覆盖</strong><small>加入语音时置顶显示，离开后隐藏。覆盖设置保存在本机。</small></span>
         <input type="checkbox" aria-label="开启屏幕覆盖" :checked="overlay.settings.value.enabled" :disabled="!overlay.ready.value || overlay.busy.value"
           @change="toggleSetting('enabled', $event)" />
       </div>
@@ -48,7 +48,7 @@ onScopeDispose(() => { void props.overlay.edit(false); });
     </section>
     <section class="settings-block">
       <h2>位置与大小</h2>
-      <label class="settings-range-row"><span class="overlay-setting-copy">显示器<small id="overlay-display-description">多屏使用时，可将通话成员放到指定屏幕上。</small></span><select aria-label="覆盖显示器" aria-describedby="overlay-display-description"
+      <label class="settings-range-row"><span class="overlay-setting-copy">显示器<small id="overlay-display-description">默认在加入语音或开始编辑时选用主窗口所在的屏幕，也可指定屏幕。</small></span><select aria-label="覆盖显示器" aria-describedby="overlay-display-description"
         :value="overlay.settings.value.displayId ?? ''" :disabled="!overlay.ready.value || overlay.busy.value"
         @change="overlay.configure({ displayId: ($event.target as HTMLSelectElement).value === '' ? null : Number(($event.target as HTMLSelectElement).value) })">
         <option value="">主窗口所在屏幕（默认）</option><option v-for="display in overlay.displays.value" :key="display.id" :value="display.id">{{ display.label }}</option>

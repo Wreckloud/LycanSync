@@ -29,8 +29,8 @@ Object.assign(window, { overlaySettingsTest: { calls,
 } });
 createApp(defineComponent({
   setup() {
-    const overlay = useVoiceOverlay({ userId: 'synthetic', room: () => null, revision: () => 0, status: () => 'idle',
-      microphone: () => false, listening: () => true, avatar: () => '', bridge,
+    const overlay = useVoiceOverlay({ legacyUserId: 'synthetic', room: () => null, revision: () => 0, status: () => 'idle',
+      microphone: () => false, listening: () => true, localSpeaking: () => false, avatar: () => '', bridge,
       storage: { getItem: () => null, setItem: (_key, value) => { saved = JSON.parse(value) as VoiceOverlaySettings; } },
     });
     return () => mounted.value ? h('main', { style: 'height:100%;overflow:auto;padding:24px;max-width:820px' }, [

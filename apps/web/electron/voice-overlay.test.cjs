@@ -18,6 +18,7 @@ function fixture() {
   const handlers = {};
   const displays = [{ id: 1, workArea: { x: -1280, y: 0, width: 1280, height: 900 } },
     { id: 2, workArea: { x: 0, y: 0, width: 1920, height: 1080 } }];
+  let mainDisplay = 2;
   class MockWindow extends EventEmitter {
     constructor(options) {
       super();
@@ -54,7 +55,7 @@ function fixture() {
   const manager = createVoiceOverlay({ BrowserWindow: MockWindow,
     session: { fromPartition: (partition) => { assert.equal(partition, 'voice-overlay'); return overlaySession; } },
     screen: { getAllDisplays: () => displays, getPrimaryDisplay: () => displays[0], getDisplayMatching: () => displays[0] },
-    defaultDisplay: () => 2, net: { fetch: async () => new Response('static') }, rendererRoot: resolve('dist'),
+    defaultDisplay: () => mainDisplay, net: { fetch: async () => new Response('static') }, rendererRoot: resolve('dist'),
     onError: (message) => failures.push(message), onPlacement: (settings) => placements.push(settings),
     onEditingChange: (editing) => editChanges.push(editing), onDiagnostic: (entry) => diagnostics.push(entry),
   });
@@ -66,7 +67,8 @@ function fixture() {
     manager.ready({ sender: window.webContents, senderFrame: window.webContents.mainFrame });
     return window;
   }
-  return { manager, owner, configure, update, ready, windows, failures, placements, handlers, displays, editChanges, diagnostics };
+  return { manager, owner, configure, update, ready, windows, failures, placements, handlers, displays, editChanges, diagnostics,
+    moveMainWindowTo: (id) => { mainDisplay = id; } };
 }
 
 test('加入语音后才显示已开启的覆盖，默认允许捕获并靠左偏下', () => {
@@ -90,6 +92,31 @@ test('加入语音后才显示已开启的覆盖，默认允许捕获并靠左�
   assert.equal(f.diagnostics.at(-1).captureExcluded, false);
   assert.equal(window.message.payload.portraits[0].avatar, portrait.avatar);
   f.manager.clear();
+});
+
+test('默认显示器在入房或开始编辑时读取，同屏拖动只改变位置', (context) => {
+  const f = fixture();
+  context.after(() => f.manager.clear());
+  f.configure({});
+  f.moveMainWindowTo(1);
+  f.update();
+  const window = f.ready();
+  assert.equal(window.bounds.x, -1280);
+  f.manager.edit(f.owner, true);
+  window.emit('will-move');
+  window.bounds = { ...window.bounds, x: -1260 };
+  window.emit('moved');
+  assert.equal(f.placements.at(-1).displayId, null);
+  f.manager.edit(f.owner, false);
+  f.moveMainWindowTo(2);
+  f.update(1);
+  assert.equal(window.bounds.x, -1260);
+  f.manager.edit(f.owner, true);
+  assert.ok(window.bounds.x >= 0);
+  f.manager.edit(f.owner, false);
+  f.configure({ displayId: 1 });
+  f.update(2, { roomId: 'room-b' });
+  assert.ok(window.bounds.x < 0);
 });
 
 test('可在首次显示前排除捕获，也可在当前窗口开关保护', () => {

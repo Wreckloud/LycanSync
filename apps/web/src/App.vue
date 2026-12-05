@@ -861,11 +861,6 @@ const memberStatusLabel = (member: GroupMember) => {
 };
 const participantAvatar = (identity: string) => identity === `user-${props.user.id}` ? props.user.avatar
   : currentMembers.value.find((member) => `user-${member.userId}` === identity)?.avatar ?? '';
-const voiceOverlay = useVoiceOverlay({
-  userId: props.user.id, room: () => rtc.room, revision: () => rtc.revision,
-  status: () => rtc.status, microphone: () => rtc.microphoneEnabled, listening: () => rtc.listening,
-  avatar: participantAvatar, bridge: window.lycanVoiceOverlay,
-});
 const previewParticipantName = (identity: string, displayName: string) =>
   selectedGroupDetail.value?.members.find((member) => `user-${member.userId}` === identity)?.nickname ?? displayName;
 const previewParticipantAvatar = (identity: string) =>
@@ -1085,6 +1080,11 @@ const { level: localMicrophoneLevel, speaking: localSpeaking } = useLocalVoiceAc
   transmitting: () => microphoneTransmitting.value,
 });
 const localInputLevelPercent = computed(() => Math.round(normalizeVoiceLevel(localMicrophoneLevel.value) * 100));
+const voiceOverlay = useVoiceOverlay({
+  legacyUserId: props.user.id, room: () => rtc.room, revision: () => rtc.revision,
+  status: () => rtc.status, microphone: () => rtc.microphoneEnabled, listening: () => rtc.listening,
+  localSpeaking: () => localSpeaking.value, avatar: participantAvatar, bridge: window.lycanVoiceOverlay,
+});
 
 function participantVolume(identity: string) {
   return audioPreferences.participantVolume(identity);

@@ -94,7 +94,7 @@ function createVoiceOverlay({ BrowserWindow, screen, session, net, rendererRoot,
   let appliedBounds;
   let editDisplay;
   let userMoving = false;
-  let initialDisplay;
+  let automaticDisplay;
   let holdTimer;
   let readyTimer;
   const speakingUntil = new Map();
@@ -109,7 +109,7 @@ function createVoiceOverlay({ BrowserWindow, screen, session, net, rendererRoot,
   }
 
   function display() {
-    return screen.getAllDisplays().find((item) => item.id === (settings.displayId ?? initialDisplay))
+    return screen.getAllDisplays().find((item) => item.id === (settings.displayId ?? automaticDisplay))
       ?? screen.getPrimaryDisplay();
   }
 
@@ -226,7 +226,7 @@ function createVoiceOverlay({ BrowserWindow, screen, session, net, rendererRoot,
         const x = left <= 24 && (changedDisplay || deltaX < 0) ? 0
           : freeWidth - left <= 24 && (changedDisplay || deltaX > 0) ? 1
             : Math.max(0, Math.min(1, left / freeWidth));
-        const placement = { ...settings, displayId: target.id,
+        const placement = { ...settings, displayId: settings.displayId === null && !changedDisplay ? null : target.id,
           x,
           y: Math.max(0, Math.min(1, (bounds.y - area.y) / Math.max(1, area.height - bounds.height))) };
         settings = placement;
@@ -322,7 +322,7 @@ function createVoiceOverlay({ BrowserWindow, screen, session, net, rendererRoot,
     initialize,
     begin() {
       if (!initialized) throw new Error('屏幕覆盖初始化失败');
-      clear(); initialDisplay = defaultDisplay(); owner = randomUUID(); return owner;
+      clear(); automaticDisplay = defaultDisplay(); owner = randomUUID(); return owner;
     },
     end(token) { if (token === owner) clear(); },
     clear,
@@ -330,7 +330,7 @@ function createVoiceOverlay({ BrowserWindow, screen, session, net, rendererRoot,
       requireOwner(token);
       const next = validateSettings(value);
       if (failed && next.enabled) throw new Error('请先关闭覆盖再重新开启');
-      if (!settings.enabled || (next.displayId === null && settings.displayId !== null)) initialDisplay = defaultDisplay();
+      if (next.displayId === null && (!settings.enabled || settings.displayId !== null)) automaticDisplay = defaultDisplay();
       if (!next.enabled) {
         editing = false;
         failed = false;
@@ -352,7 +352,10 @@ function createVoiceOverlay({ BrowserWindow, screen, session, net, rendererRoot,
       if (!settings.enabled) return;
       const next = validateSnapshot(value);
       if (next.sequence <= snapshot.sequence) return;
-      if (snapshot.roomId !== next.roomId) { portraits.clear(); speakingUntil.clear(); lastView = undefined; }
+      if (snapshot.roomId !== next.roomId) {
+        if (next.roomId && !editing && settings.displayId === null) automaticDisplay = defaultDisplay();
+        portraits.clear(); speakingUntil.clear(); lastView = undefined;
+      }
       if (next.portraits) {
         portraits = new Map(next.portraits.map((item) => [item.identity, item.avatar]));
         portraitRevision++;
@@ -374,6 +377,12 @@ function createVoiceOverlay({ BrowserWindow, screen, session, net, rendererRoot,
       requireOwner(token);
       if (typeof enabled !== 'boolean') throw new Error('编辑状态无效');
       if (failed && enabled) throw new Error('请先关闭覆盖再重新开启');
+      const entering = !editing && settings.enabled && enabled;
+      if (entering && settings.displayId === null) {
+        const previousDisplay = display().id;
+        automaticDisplay = defaultDisplay();
+        if (display().id !== previousDisplay) appliedBounds = undefined;
+      }
       editing = settings.enabled && enabled;
       if (editing) editDisplay = display().id;
       else userMoving = false;

@@ -14,17 +14,19 @@ function roomFixture() {
 
 async function settle() { for (let turn = 0; turn < 8; turn++) await nextTick(); }
 
-function setup(stored: string | null = JSON.stringify({ ...DEFAULT_OVERLAY_SETTINGS, enabled: true })) {
+function setup(stored: string | null = JSON.stringify({ ...DEFAULT_OVERLAY_SETTINGS, enabled: true }), legacy: string | null = null) {
   const scope = effectScope();
   const room = shallowRef<Room | null>(roomFixture());
   const status = ref('connected');
   const revision = ref(0);
   const microphone = ref(true);
   const listening = ref(true);
+  const localSpeaking = ref(true);
   const errors = { callback: (_message: string) => {} };
   const placement = { callback: (_settings: VoiceOverlaySettings) => {} };
   const snapshots: VoiceOverlaySnapshot[] = [];
-  const storage = { getItem: vi.fn(() => stored), setItem: vi.fn<(key: string, value: string) => void>() };
+  const storage = { getItem: vi.fn((key: string) => key === 'lycansync.voice-overlay.v1' ? stored : legacy),
+    setItem: vi.fn<(key: string, value: string) => void>() };
   const bridge = {
     begin: vi.fn(async () => 'owner-1'),
     configure: vi.fn(async (_owner: string, settings: VoiceOverlaySettings) => settings),
@@ -34,13 +36,13 @@ function setup(stored: string | null = JSON.stringify({ ...DEFAULT_OVERLAY_SETTI
     onPlacement: vi.fn((callback: (settings: VoiceOverlaySettings) => void) => { placement.callback = callback; return vi.fn(); }),
     onEditingChange: vi.fn((_callback: (editing: boolean) => void) => vi.fn()),
   } satisfies VoiceOverlayBridge;
-  const model = scope.run(() => useVoiceOverlay({ userId: 'one', room: () => room.value, revision: () => revision.value,
-    status: () => status.value, microphone: () => microphone.value, listening: () => listening.value,
+  const model = scope.run(() => useVoiceOverlay({ legacyUserId: 'one', room: () => room.value, revision: () => revision.value,
+    status: () => status.value, microphone: () => microphone.value, listening: () => listening.value, localSpeaking: () => localSpeaking.value,
     avatar: () => 'data:image/png;base64,AA==', storage, bridge }))!;
-  return { scope, room, status, revision, microphone, listening, bridge, storage, snapshots, model, errors, placement };
+  return { scope, room, status, revision, microphone, listening, localSpeaking, bridge, storage, snapshots, model, errors, placement };
 }
 
-it('默认关闭不发送成员快照；开启后才投影当前房间，按账号记忆设置', async () => {
+it('默认关闭不发送成员快照；开启后才投影当前房间，按本机记忆设置', async () => {
   const f = setup(null);
   try {
     await settle();
@@ -48,18 +50,26 @@ it('默认关闭不发送成员快照；开启后才投影当前房间，按账�
     await f.model.configure({ enabled: true });
     expect(f.snapshots.at(-1)?.members.map((member) => member.name)).toEqual(['自己', '朋友']);
     expect(f.snapshots.at(-1)?.portraits).toHaveLength(2);
-    expect(f.storage.setItem).toHaveBeenCalledWith('lycansync.voice-overlay.v1.one', expect.any(String));
+    expect(f.storage.setItem).toHaveBeenLastCalledWith('lycansync.voice-overlay.v1', expect.stringContaining('"enabled":true'));
   } finally { f.scope.stop(); }
 });
 
-it('旧设置保留已保存位置并默认允许捕获，用户开启保护后按账号保存', async () => {
+it('首次迁移已保存的位置，之后优先读取本机偏好', async () => {
   const stored = { enabled: true, mode: 'all', scale: 125, displayId: 2, x: 1, y: 0.5 };
-  const f = setup(JSON.stringify(stored));
+  const f = setup(null, JSON.stringify(stored));
   try {
     await settle();
     expect(f.bridge.configure).toHaveBeenCalledWith('owner-1', { ...stored, captureExcluded: false });
+    expect(f.storage.setItem).toHaveBeenCalledExactlyOnceWith('lycansync.voice-overlay.v1', expect.any(String));
+    expect(JSON.parse(f.storage.setItem.mock.lastCall![1])).toEqual({ ...stored, captureExcluded: false });
     await f.model.configure({ captureExcluded: true });
-    expect(JSON.parse(f.storage.setItem.mock.calls[0]![1])).toEqual({ ...stored, captureExcluded: true });
+    const local = f.storage.setItem.mock.lastCall![1];
+    const g = setup(local, JSON.stringify(DEFAULT_OVERLAY_SETTINGS));
+    try {
+      await settle();
+      expect(g.model.settings.value).toEqual({ ...stored, captureExcluded: true });
+      expect(g.storage.getItem).toHaveBeenCalledExactlyOnceWith('lycansync.voice-overlay.v1');
+    } finally { g.scope.stop(); }
   } finally { f.scope.stop(); }
 });
 
@@ -83,6 +93,11 @@ it('停止收听或禁麦立即撤销自己的说话标记；重连时也不保�
   const f = setup();
   try {
     await settle();
+    f.localSpeaking.value = false;
+    expect(f.room.value!.localParticipant.isSpeaking).toBe(true);
+    expect(f.snapshots.at(-1)?.members[0].speaking).toBe(false);
+    f.localSpeaking.value = true;
+    expect(f.snapshots.at(-1)?.members[0].speaking).toBe(true);
     f.listening.value = false;
     expect(f.snapshots.at(-1)?.members[0]).toMatchObject({ microphone: false, listening: false, speaking: false });
     f.listening.value = true;

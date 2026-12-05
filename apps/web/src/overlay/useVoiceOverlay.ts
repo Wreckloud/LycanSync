@@ -4,6 +4,7 @@ import type { VoiceOverlayBridge, VoiceOverlaySettings, VoiceOverlaySnapshot } f
 
 export const DEFAULT_OVERLAY_SETTINGS: VoiceOverlaySettings = { enabled: false, captureExcluded: false, mode: 'all', scale: 100,
   displayId: null, x: 0, y: 0.75 };
+const OVERLAY_STORAGE_KEY = 'lycansync.voice-overlay.v1';
 
 type StoredOverlaySettings = Omit<VoiceOverlaySettings, 'captureExcluded'> & { captureExcluded?: boolean };
 
@@ -17,12 +18,13 @@ function validStoredSettings(value: StoredOverlaySettings) {
 }
 
 export function useVoiceOverlay(options: {
-  userId: string;
+  legacyUserId: string;
   room: () => Room | null;
   revision: () => number;
   status: () => string;
   microphone: () => boolean;
   listening: () => boolean;
+  localSpeaking: () => boolean;
   avatar: (identity: string) => string;
   bridge?: VoiceOverlayBridge;
   storage?: Pick<Storage, 'getItem' | 'setItem'>;
@@ -35,7 +37,6 @@ export function useVoiceOverlay(options: {
   const ready = ref(false);
   const editing = ref(false);
   const updateFailure = '屏幕覆盖状态更新失败，请关闭后重新开启；语音不受影响。';
-  const key = `lycansync.voice-overlay.v1.${options.userId}`;
   let owner: string | undefined;
   let disposed = false;
   let sequence = 0;
@@ -46,7 +47,7 @@ export function useVoiceOverlay(options: {
 
   function saveSettings(next: VoiceOverlaySettings) {
     settings.value = next;
-    try { (options.storage ?? localStorage).setItem(key, JSON.stringify(next)); }
+    try { (options.storage ?? localStorage).setItem(OVERLAY_STORAGE_KEY, JSON.stringify(next)); }
     catch { error.value = '本次屏幕覆盖设置已生效，但未能保存。'; }
   }
 
@@ -65,7 +66,7 @@ export function useVoiceOverlay(options: {
         const listening = local ? options.listening() : member.attributes['lycansync.listening'] !== 'false';
         const microphone = listening && (local ? options.microphone() : member.isMicrophoneEnabled);
         return { identity: member.identity, name: member.name || member.identity,
-          microphone, listening, speaking: connected && microphone && member.isSpeaking };
+          microphone, listening, speaking: connected && microphone && (local ? options.localSpeaking() : member.isSpeaking) };
       }),
     };
     const nextPortraits = members.map((member) => ({ identity: member.identity, avatar: options.avatar(member.identity) }));
@@ -104,6 +105,7 @@ export function useVoiceOverlay(options: {
     void options.status();
     void options.microphone();
     void options.listening();
+    void options.localSpeaking();
     const room = options.room();
     return room ? [room.localParticipant, ...room.remoteParticipants.values()].map((member) => options.avatar(member.identity)) : [];
   }, publish, { flush: 'sync' });
@@ -114,21 +116,27 @@ export function useVoiceOverlay(options: {
 
   async function initialize() {
     if (!bridge) return;
+    let saveDeviceSettings = false;
     try {
-      const stored = (options.storage ?? localStorage).getItem(key);
+      const storage = options.storage ?? localStorage;
+      const deviceSettings = storage.getItem(OVERLAY_STORAGE_KEY);
+      // 只在本机尚无偏好时接续旧设置，此后切换账号也读取同一份。
+      const stored = deviceSettings ?? storage.getItem(`${OVERLAY_STORAGE_KEY}.${options.legacyUserId}`);
       if (stored !== null) {
         const parsed = JSON.parse(stored) as StoredOverlaySettings;
         if (!validStoredSettings(parsed)) throw new Error('invalid overlay preference');
         const { enabled, captureExcluded = DEFAULT_OVERLAY_SETTINGS.captureExcluded, mode, scale, displayId, x, y } = parsed;
         settings.value = { enabled, captureExcluded, mode, scale, displayId, x, y };
       }
+      saveDeviceSettings = deviceSettings === null;
     } catch { error.value = '无法读取屏幕覆盖设置，暂时保持关闭。'; }
     try {
       const token = await bridge.begin();
       if (disposed) { await bridge.end(token); return; }
       owner = token;
-      await bridge.configure(token, settings.value);
+      const applied = await bridge.configure(token, settings.value);
       if (disposed) return;
+      if (saveDeviceSettings) saveSettings(applied);
       ready.value = true;
       publish();
       displays.value = await bridge.displays();
