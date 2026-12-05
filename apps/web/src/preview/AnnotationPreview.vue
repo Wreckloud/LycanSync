@@ -59,17 +59,20 @@ const canvas = ref<SVGSVGElement>();
 const activeStroke = ref<(Stroke & { startedAt: number; tip: Point })>();
 const recentCaption = ref<PenCaption>();
 const erasingId = ref<number>();
+const shortcutErase = ref(false);
 const caption = computed<PenCaption | undefined>(() => {
   const stroke = activeStroke.value;
   return stroke ? { author: stroke.author, color: stroke.color, point: stroke.tip } : recentCaption.value;
 });
-const eligible = (stroke: Stroke) => stroke.mode === 'keep' && (author.value === 'host' || stroke.author === author.value);
+const canErase = (stroke: Stroke) => author.value === 'host' || stroke.author === author.value;
+const eligible = (stroke: Stroke) => stroke.mode === 'keep' && canErase(stroke);
 const canClear = computed(() => strokes.value.some(eligible));
 const menuMotion = computed(() => layout.value === 'focus' ? 'surface-panel' : 'group-menu');
 const expiry = new Set<number>();
 let nextStroke = 0;
 let pointerId: number | undefined;
 let captionTimer: number | undefined;
+let lastWheelStep = -Infinity;
 
 function hueColor(hue: number) { return `hsl(${hue} ${hueTone})`; }
 
@@ -153,13 +156,33 @@ function hitStroke(event: PointerEvent) {
   return hit ? Number(hit) : undefined;
 }
 
+function eraseAtPointer(event: PointerEvent) {
+  const hit = hitStroke(event);
+  if (hit !== undefined) strokes.value = strokes.value.filter(stroke => stroke.id !== hit || !canErase(stroke));
+}
+
+function adjustWidth(event: WheelEvent) {
+  if (!drawing.value || event.ctrlKey || event.metaKey || event.shiftKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+  event.preventDefault();
+  // Small trackpad pulses should not cross several discrete widths in a single flick.
+  if (event.deltaMode === WheelEvent.DOM_DELTA_PIXEL && Math.abs(event.deltaY) < 50 && event.timeStamp - lastWheelStep < 75) return;
+  lastWheelStep = event.timeStamp;
+  widthIndex.value = Math.max(0, Math.min(widths.length - 1, widthIndex.value - Math.sign(event.deltaY)));
+}
+
 function start(event: PointerEvent) {
   dismissMenus();
-  if (!drawing.value || !event.isPrimary || event.button !== 0 || pointerId !== undefined) return;
+  if (!drawing.value || !event.isPrimary || (event.button !== 0 && event.button !== 2) || pointerId !== undefined) return;
   const point = mapPoint(event);
   if (!point) return;
   (event.currentTarget as SVGSVGElement).setPointerCapture(event.pointerId);
   pointerId = event.pointerId;
+  if (event.button === 2) {
+    shortcutErase.value = true;
+    resetCaption();
+    eraseAtPointer(event);
+    return;
+  }
   if (tool.value === 'eraser') {
     erasingId.value = hitStroke(event);
     return;
@@ -171,6 +194,10 @@ function start(event: PointerEvent) {
 
 function move(event: PointerEvent, finish = false) {
   if (!drawing.value || !event.isPrimary) return;
+  if (shortcutErase.value) {
+    if (event.pointerId === pointerId) eraseAtPointer(event);
+    return;
+  }
   if (tool.value === 'eraser') {
     erasingId.value = hitStroke(event);
     return;
@@ -207,6 +234,7 @@ function discardGesture() {
   pointerId = undefined;
   activeStroke.value = undefined;
   erasingId.value = undefined;
+  shortcutErase.value = false;
   if (captured !== undefined && canvas.value?.hasPointerCapture(captured)) canvas.value.releasePointerCapture(captured);
 }
 
@@ -217,9 +245,8 @@ function resetGesture() {
 
 function finish(event: PointerEvent) {
   if (pointerId !== event.pointerId) return;
-  if (tool.value === 'eraser') {
-    const hit = hitStroke(event);
-    strokes.value = strokes.value.filter(stroke => stroke.id !== hit || !eligible(stroke));
+  if (shortcutErase.value || tool.value === 'eraser') {
+    eraseAtPointer(event);
   } else if (activeStroke.value) {
     move(event, true);
     const { id, author, mode, color, width, points, tip, startedAt } = activeStroke.value;
@@ -262,7 +289,7 @@ onScopeDispose(() => {
     <div class="annotation-preview-heading">
       <div class="preview-section-heading">
         <h2>画面标记</h2>
-        <p>按住鼠标在地图上画一笔。切换身份试多人留痕，切换布局对照工具的位置。</p>
+        <p>左键画笔，按住右键擦除，滚轮调整粗细。切换身份可试多人笔迹。</p>
       </div>
       <div class="annotation-preview-selectors">
         <SegmentedControl v-model="layout" label="观看布局" :options="layouts" @update:model-value="dismissMenus" />
@@ -287,6 +314,16 @@ onScopeDispose(() => {
           </button>
           <template v-if="drawing">
             <SegmentedControl :model-value="mode" label="绘制模式" :options="modes" @update:model-value="selectMode" />
+            <template v-if="mode === 'keep'">
+              <button type="button" class="annotation-preview-tool" aria-label="清屏" title="清屏"
+                :disabled="!canClear" :aria-expanded="confirmClear" @click="toggleClear"><Trash2 :size="14" /></button>
+              <button type="button" class="annotation-preview-tool" :title="tool === 'eraser' ? '返回画笔' : '擦除整笔'"
+                :aria-label="tool === 'eraser' ? '返回画笔' : '擦除整笔'" :aria-pressed="tool === 'eraser'"
+                @click="selectTool(tool === 'eraser' ? 'brush' : 'eraser')">
+                <PenLine v-if="tool === 'eraser'" :size="15" aria-hidden="true" />
+                <Eraser v-else :size="15" aria-hidden="true" />
+              </button>
+            </template>
             <button ref="colorButton" type="button" class="annotation-preview-tool" aria-label="画笔颜色" title="画笔颜色"
               :aria-expanded="palette" @click="togglePalette">
               <span class="annotation-preview-color-icon" :style="{ '--brush-color': swatch }" aria-hidden="true">
@@ -294,23 +331,13 @@ onScopeDispose(() => {
                 <span class="annotation-preview-ink" />
               </span>
             </button>
-            <template v-if="mode === 'keep'">
-              <button type="button" class="annotation-preview-tool" :title="tool === 'eraser' ? '返回画笔' : '擦除整笔'"
-                :aria-label="tool === 'eraser' ? '返回画笔' : '擦除整笔'" :aria-pressed="tool === 'eraser'"
-                @click="selectTool(tool === 'eraser' ? 'brush' : 'eraser')">
-                <PenLine v-if="tool === 'eraser'" :size="15" aria-hidden="true" />
-                <Eraser v-else :size="15" aria-hidden="true" />
-              </button>
-              <button type="button" class="annotation-preview-tool" aria-label="清屏" title="清屏"
-                :disabled="!canClear" :aria-expanded="confirmClear" @click="toggleClear"><Trash2 :size="14" /></button>
-            </template>
           </template>
           <Transition :name="menuMotion">
             <div v-if="drawing && palette" class="annotation-brush-panel annotation-preview-palette" role="group" aria-label="画笔粗细和颜色">
-              <div class="annotation-preview-widths" :style="{ '--width-index': widthIndex }">
-                <span class="annotation-preview-width-selection" aria-hidden="true" />
-                <span v-for="size in widths" :key="size" class="annotation-preview-width-dot" :class="{ 'is-current': width === size }"
-                  :style="{ '--stroke-size': `${size}px` }" aria-hidden="true" />
+              <div class="annotation-preview-widths">
+                <span class="annotation-preview-width-selection" :style="{ '--stop-index': widthIndex }" aria-hidden="true" />
+                <span v-for="(size, index) in widths" :key="size" class="annotation-preview-width-dot" :class="{ 'is-current': width === size }"
+                  :style="{ '--stroke-size': `${size}px`, '--stop-index': index }" aria-hidden="true" />
                 <input v-model.number="widthIndex" type="range" min="0" :max="widths.length - 1" step="1" aria-label="画笔粗细"
                   :aria-valuetext="`${width} 像素`" title="画笔粗细" />
               </div>
@@ -349,9 +376,10 @@ onScopeDispose(() => {
         </div>
       </div>
       <svg ref="canvas" class="annotation-preview-map"
-        :class="{ 'is-drawing': drawing, 'is-erasing': drawing && tool === 'eraser' }"
+        :class="{ 'is-drawing': drawing, 'is-erasing': drawing && (shortcutErase || tool === 'eraser') }"
         viewBox="0 0 760 400" aria-label="共享画面练习区" @pointerdown="start" @pointermove="move" @pointerup="finish"
-        @pointercancel="cancel" @lostpointercapture="cancel" @pointerleave="erasingId = undefined">
+        @pointercancel="cancel" @lostpointercapture="cancel" @pointerleave="erasingId = undefined"
+        @contextmenu="drawing && $event.preventDefault()" @wheel="adjustWidth">
         <defs>
           <pattern id="annotation-preview-map-grid" width="30" height="30" patternUnits="userSpaceOnUse">
             <path d="M30 0H0V30" fill="none" stroke="#27353a" stroke-width="1" />
@@ -373,7 +401,7 @@ onScopeDispose(() => {
         <g v-for="stroke in strokes" :key="stroke.id" :class="{ 'is-fading': stroke.mode === 'fade', 'is-erase-target': erasingId === stroke.id }"
           :style="stroke.fadeDelay === undefined ? undefined : { animationDelay: `${stroke.fadeDelay}ms`, animationDuration: `${fadeDuration}ms` }">
           <polyline class="annotation-preview-line" :points="pathPoints(stroke.points)" :stroke="stroke.color" :stroke-width="stroke.width" />
-          <polyline v-if="drawing && tool === 'eraser' && eligible(stroke)" class="annotation-preview-hit"
+          <polyline v-if="drawing && canErase(stroke)" class="annotation-preview-hit"
             :points="pathPoints(stroke.points)" :data-eraser-hit="stroke.id" />
         </g>
         <g v-if="activeStroke" class="annotation-preview-active">
@@ -422,20 +450,25 @@ onScopeDispose(() => {
 .annotation-preview-toolbar .annotation-presets { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); padding-top: 0; }
 .annotation-preview-toolbar .annotation-presets button { width: 100%; min-width: 0; min-height: 25px; }
 .annotation-preview-widths {
-  position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); place-items: center;
-  min-height: 26px; margin: 0 2px; border-radius: var(--control-radius);
+  /* Both ends use the centers of the first and last color cells below. */
+  --stop-inset: 6.25%;
+  --stop-span: calc(100% - 2 * var(--stop-inset));
+  position: relative; min-height: 26px; margin: 0 2px; border-radius: var(--control-radius);
 }
 .annotation-preview-widths::before {
-  content: ''; position: absolute; inset-inline: 12.5%; top: 50%; height: 1px; background: var(--border);
+  content: ''; position: absolute; inset-inline: var(--stop-inset); top: 50%; height: 2px; border-radius: 1px;
+  background: color-mix(in srgb, var(--muted) 45%, var(--panel-raised)); transform: translateY(-50%);
+}
+.annotation-preview-width-selection, .annotation-preview-width-dot {
+  position: absolute; top: 50%; left: calc(var(--stop-inset) + var(--stop-span) * var(--stop-index) / 3);
+  border-radius: 50%; transform: translate(-50%, -50%);
 }
 .annotation-preview-width-selection {
-  position: absolute; top: 50%; left: calc((var(--width-index) + .5) * 25%);
-  width: 22px; height: 22px; border: 1px solid var(--muted); border-radius: 50%;
-  background: var(--panel-raised); transform: translate(-50%, -50%);
+  width: 22px; height: 22px; border: 1px solid var(--muted); background: var(--panel-raised);
   transition: left var(--motion-expand-duration) var(--motion-ease);
 }
 .annotation-preview-width-dot {
-  position: relative; width: var(--stroke-size); height: var(--stroke-size); border-radius: 50%;
+  width: var(--stroke-size); height: var(--stroke-size);
   color: var(--muted); background: currentColor; box-shadow: 0 0 0 3px var(--panel-raised);
 }
 .annotation-preview-width-dot.is-current { color: var(--text); }
@@ -444,9 +477,8 @@ onScopeDispose(() => {
   position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0;
   appearance: none; opacity: 0; cursor: ew-resize; touch-action: none;
 }
-/* A quarter-width thumb keeps its travel centered on the first and last quarter of the row. */
-.annotation-preview-widths input::-webkit-slider-thumb { appearance: none; width: 25%; height: 26px; }
-.annotation-preview-widths input::-moz-range-thumb { width: 25%; height: 26px; border: 0; }
+.annotation-preview-widths input::-webkit-slider-thumb { appearance: none; width: calc(2 * var(--stop-inset)); height: 26px; }
+.annotation-preview-widths input::-moz-range-thumb { width: calc(2 * var(--stop-inset)); height: 26px; border: 0; }
 .annotation-preview-palette .annotation-preview-custom-color {
   display: flex; align-items: center; gap: 6px; width: 100%; min-height: 26px; padding: 2px 5px;
   border: 0; border-radius: var(--control-radius); background: transparent; color: var(--muted); font-size: 12px; text-align: left;
