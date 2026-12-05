@@ -344,9 +344,15 @@ SectionEnd
   assert.equal(readFileSync(join(unknown, '.lycan-repair-backup', 'old-file'), 'utf8'), 'untouched');
   assert.equal(readFileSync(join(unknownBackup, 'state'), 'utf8'), 'staged');
   assert.equal(run(repair, [`/D=${unknown}`]).status, 0);
-  assert.ok(!existsSync(unknownBackup));
+  if (existsSync(unknownBackup)) assert.deepEqual(readdirSync(unknownBackup), []);
   assert.equal(readFileSync(join(unknown, 'LycanSync.exe'), 'utf8'), 'new-application');
   assert.equal(readFileSync(join(unknown, '.lycan-repair-backup', 'old-file'), 'utf8'), 'untouched');
+  assert.deepEqual(dataHashes(unknown), unknownData);
+  // 上一次清理只留下空目录时，既有修复备份不会拦住下一次静默升级。
+  mkdirSync(unknownBackup, { recursive: true });
+  assert.equal(run(upgrade, [`/D=${unknown}`]).status, 0);
+  assert.equal(readFileSync(join(unknown, '.lycan-repair-backup', 'old-file'), 'utf8'), 'untouched');
+  assert.equal(readFileSync(join(unknown, 'LycanSync.exe'), 'utf8'), 'new-application');
   assert.deepEqual(dataHashes(unknown), unknownData);
 
   const partial = fixture('partial-restore', quit); const partialData = dataHashes(partial);
