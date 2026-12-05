@@ -314,16 +314,6 @@ onScopeDispose(() => {
           </button>
           <template v-if="drawing">
             <SegmentedControl :model-value="mode" label="绘制模式" :options="modes" @update:model-value="selectMode" />
-            <template v-if="mode === 'keep'">
-              <button type="button" class="annotation-preview-tool" aria-label="清屏" title="清屏"
-                :disabled="!canClear" :aria-expanded="confirmClear" @click="toggleClear"><Trash2 :size="14" /></button>
-              <button type="button" class="annotation-preview-tool" :title="tool === 'eraser' ? '返回画笔' : '擦除整笔'"
-                :aria-label="tool === 'eraser' ? '返回画笔' : '擦除整笔'" :aria-pressed="tool === 'eraser'"
-                @click="selectTool(tool === 'eraser' ? 'brush' : 'eraser')">
-                <PenLine v-if="tool === 'eraser'" :size="15" aria-hidden="true" />
-                <Eraser v-else :size="15" aria-hidden="true" />
-              </button>
-            </template>
             <button ref="colorButton" type="button" class="annotation-preview-tool" aria-label="画笔颜色" title="画笔颜色"
               :aria-expanded="palette" @click="togglePalette">
               <span class="annotation-preview-color-icon" :style="{ '--brush-color': swatch }" aria-hidden="true">
@@ -331,6 +321,16 @@ onScopeDispose(() => {
                 <span class="annotation-preview-ink" />
               </span>
             </button>
+            <template v-if="mode === 'keep'">
+              <button type="button" class="annotation-preview-tool" :title="tool === 'eraser' ? '返回画笔' : '擦除整笔'"
+                :aria-label="tool === 'eraser' ? '返回画笔' : '擦除整笔'" :aria-pressed="tool === 'eraser'"
+                @click="selectTool(tool === 'eraser' ? 'brush' : 'eraser')">
+                <PenLine v-if="tool === 'eraser'" :size="15" aria-hidden="true" />
+                <Eraser v-else :size="15" aria-hidden="true" />
+              </button>
+              <button type="button" class="annotation-preview-tool" aria-label="清屏" title="清屏"
+                :disabled="!canClear" :aria-expanded="confirmClear" @click="toggleClear"><Trash2 :size="14" /></button>
+            </template>
           </template>
           <Transition :name="menuMotion">
             <div v-if="drawing && palette" class="annotation-brush-panel annotation-preview-palette" role="group" aria-label="画笔粗细和颜色">
