@@ -425,7 +425,7 @@ test('成员卡片保留底部麦克风，闭麦时可预调并在画面右下�
       const { x, width } = element.querySelector(selector)!.getBoundingClientRect();
       return x + width / 2;
     };
-    return [centerX('.member-audio-status'), centerX('.member-audio-status svg'), centerX('.member-audio-controls button:last-of-type svg')];
+    return [centerX('.member-audio-status'), centerX('.member-audio-status svg'), centerX('.member-volume-anchor:last-child button svg')];
   });
   expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(0.5);
   await expect(card('C').locator('.participant-media').getByRole('img', { name: '已停止接收声音' })).toBeVisible();
@@ -457,6 +457,46 @@ test('成员卡片保留底部麦克风，闭麦时可预调并在画面右下�
   await expect(card('B').locator('.member-audio-status')).toHaveCount(0);
   expect(await reopened.boundingBox()).toEqual(position);
   await expect(reopened).toHaveAttribute('aria-description', /105%/);
+});
+
+test('成员卡片的两路音量向上展开，同距离拖动保持相同比例', async ({ page }, testInfo) => {
+  await sharing(page, ['B']);
+  await page.evaluate(() => (window as unknown as { __viewingTest: { addShareAudio(ids: string[]): void } }).__viewingTest.addShareAudio(['B']));
+  const card = page.getByTestId('participant-card').filter({ hasText: '成员B' });
+  const cardBounds = await card.boundingBox();
+  const channels = [
+    { button: '静音这路共享声音', muted: '恢复这路共享声音', slider: '成员B的媒体音量', file: 'shared-volume-up.png', max: 1, dragged: '0.725' },
+    { button: /点击取消收听/, muted: /点击恢复收听/, slider: '成员B的语音音量', file: 'voice-volume-up.png', max: 2, dragged: '1.45' },
+  ];
+  for (const channel of channels) {
+    const trigger = card.getByRole('button', { name: channel.button });
+    const slider = card.getByRole('slider', { name: channel.slider });
+    await trigger.hover();
+    await expect(slider).toBeVisible();
+    await expect(card.locator('.volume-rail-enter-active')).toHaveCount(0);
+    const icon = (await trigger.locator('.member-volume-icon').boundingBox())!;
+    const track = (await slider.boundingBox())!;
+    const x = track.x + track.width / 2, y = Math.round(track.y + track.height / 2);
+    expect(track.y + track.height).toBeLessThan(icon.y);
+    expect(track.height).toBe(44);
+    expect(Math.abs(x - icon.x - icon.width / 2)).toBeLessThan(1);
+    await page.mouse.click(x, y);
+    await expect(slider).toHaveValue(String(channel.max / 2));
+    await page.mouse.down();
+    await page.mouse.move(x, y - 8, { steps: 8 });
+    await page.mouse.up();
+    await expect(slider).toHaveValue(channel.dragged);
+    await trigger.click();
+    await expect(slider).toHaveValue('0');
+    await expect(card.locator('.volume-rail-thumb')).toHaveClass(/is-animated/);
+    await card.getByRole('button', { name: channel.muted }).click();
+    await expect(slider).toHaveValue(channel.dragged);
+    expect(await card.boundingBox()).toEqual(cardBounds);
+    await card.screenshot({ path: testInfo.outputPath(channel.file), animations: 'disabled' });
+    await slider.press('Escape');
+    await expect(slider).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  }
 });
 
 test('聊天和网格混合背景声音，聚焦和独立窗口降低其他媒体声音', async ({ page }, testInfo) => {
@@ -923,13 +963,13 @@ test('成员卡片短按静音、拖动调节后与底部收听面板同步', as
   const x = box.x + box.width / 2, y = box.y + box.height / 2;
   await page.mouse.move(x, y);
   await page.mouse.down();
-  const control = remote.locator('.member-volume-slider');
+  const control = remote.locator('.volume-rail');
   await expect(control).toHaveCSS('opacity', '1');
   await expect(voice).toHaveAttribute('aria-description', /200%/);
   await page.mouse.move(x, y + 42);
   await expect(voice).toHaveAttribute('aria-description', /100%/);
   await page.mouse.up();
-  await expect(control).toHaveCSS('opacity', '0');
+  await expect(control).toHaveCount(0);
   await expect(voice).toHaveAttribute('aria-pressed', 'false');
   await voice.hover();
   const strip = remote.locator('xpath=ancestor::*[contains(@class,"horizontal-viewport")][1]');
@@ -939,7 +979,7 @@ test('成员卡片短按静音、拖动调节后与底部收听面板同步', as
   await page.mouse.wheel(0, 100);
   await expect(voice).toHaveAttribute('aria-description', /100%/);
   await page.mouse.move(0, 0);
-  await expect(control).toHaveCSS('opacity', '0');
+  await expect(control).toHaveCount(0);
   expect(await strip.evaluate(element => element.scrollLeft)).toBe(beforeWheel);
   await page.getByRole('button', { name: '收听选项', exact: true }).click();
   await page.getByRole('button', { name: '成员音量', exact: true }).click();

@@ -122,8 +122,8 @@ describe('useAudioPreferences', () => {
     const scope = effectScope();
     const preferences = scope.run(() => useAudioPreferences('listener', storage))!;
     preferences.setParticipantVolume('user-a', 1.4);
-    preferences.setParticipantShareVolume('user-a', 0.4);
-    preferences.setParticipantShareVolume('user-b', 0.7);
+    preferences.setParticipantShareVolume('user-a', 0.425);
+    preferences.setParticipantShareVolume('user-b', 0.725);
     preferences.toggleParticipantShareVolume('user-a');
     scope.stop();
 
@@ -131,10 +131,10 @@ describe('useAudioPreferences', () => {
     const restored = next.run(() => useAudioPreferences('listener', storage))!;
     const otherAccount = next.run(() => useAudioPreferences('other', storage))!;
     expect(restored.participantShareVolume('user-a')).toBe(0);
-    expect(restored.participantShareVolume('user-b')).toBe(0.7);
+    expect(restored.participantShareVolume('user-b')).toBe(0.725);
     expect(otherAccount.participantShareVolume('user-a')).toBe(1);
     restored.toggleParticipantShareVolume('user-a');
-    expect(restored.participantShareVolume('user-a')).toBe(0.4);
+    expect(restored.participantShareVolume('user-a')).toBe(0.425);
     expect(restored.participantVolume('user-a')).toBe(1.4);
     next.stop();
   });

@@ -10,7 +10,7 @@ import { useViewingSize } from '../viewing/useViewingSize';
 import ParticipantCard from './ParticipantCard.vue';
 import AnnotationBrushPicker from './AnnotationBrushPicker.vue';
 import MemberVolumeButton from './MemberVolumeButton.vue';
-import { SHARE_VOLUME_MAX } from '../rtc/audioPreferences';
+import { PARTICIPANT_SHARE_VOLUME_STEP, SHARE_VOLUME_MAX } from '../rtc/audioPreferences';
 import { screenAudioPublication } from '../rtc/applicationAudio';
 import ViewingConnectionStatus from './ViewingConnectionStatus.vue';
 import HorizontalScroll from './HorizontalScroll.vue';
@@ -522,7 +522,7 @@ onScopeDispose(() => {
                   :owner="share.participant.identity" :sid="drawingTarget.sid" :own-share="share.participant === room?.localParticipant"
                   @toggle="drawing = !drawing" />
                 <MemberVolumeButton v-if="focus && listening && share.participant !== room?.localParticipant && screenAudioPublication(share.participant)?.track"
-                  slider-label="共享画面音量" :volume="shareVolume(share.participant.identity)" :max="SHARE_VOLUME_MAX"
+                  slider-label="共享画面音量" :volume="shareVolume(share.participant.identity)" :max="SHARE_VOLUME_MAX" :step="PARTICIPANT_SHARE_VOLUME_STEP"
                   :label="shareVolume(share.participant.identity) ? '静音这路共享声音' : '恢复这路共享声音'"
                   @toggle="emit('toggleShareAudio', share.participant.identity)" @change="emit('changeShareVolume', share.participant.identity, $event)">
                   <Volume2 v-if="shareVolume(share.participant.identity)" :size="15" /><VolumeX v-else :size="15" />

@@ -2,7 +2,8 @@
 import { onBeforeUnmount, ref } from 'vue';
 import { AUDIO_VOLUME_MAX, AUDIO_VOLUME_STEP, normalizeAudioVolume } from '../rtc/audioPreferences';
 
-const props = withDefaults(defineProps<{ volume: number; label: string; max?: number; sliderLabel?: string }>(), { max: AUDIO_VOLUME_MAX });
+const props = withDefaults(defineProps<{ volume: number; label: string; max?: number; step?: number; sliderLabel?: string }>(),
+  { max: AUDIO_VOLUME_MAX, step: AUDIO_VOLUME_STEP });
 const emit = defineEmits<{ toggle: []; change: [volume: number]; activate: [] }>();
 const dragging = ref(false);
 let gesture: { id: number; x: number; y: number; initial: number } | undefined;
@@ -13,7 +14,7 @@ let held = false;
 onBeforeUnmount(() => clearTimeout(touchHold));
 
 function change(value: number) {
-  const next = normalizeAudioVolume(value, props.max);
+  const next = normalizeAudioVolume(value, props.max, props.step);
   if (next !== props.volume) emit('change', next);
 }
 
@@ -81,7 +82,7 @@ function stepVolume(delta: number) {
     <button type="button" :aria-label="label" :aria-pressed="volume === 0" @click.stop="emit('toggle')">
       <slot />
     </button>
-    <input class="inline-volume-slider volume-track" type="range" min="0" :max="max" :step="AUDIO_VOLUME_STEP" :value="volume"
+    <input class="inline-volume-slider volume-track" type="range" min="0" :max="max" :step="step" :value="volume"
       :aria-label="sliderLabel" :aria-valuetext="Math.round(volume * 100) + '%'"
       @input="change(($event.target as HTMLInputElement).valueAsNumber)" />
   </span>

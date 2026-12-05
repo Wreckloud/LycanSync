@@ -1,5 +1,5 @@
 import { onScopeDispose, reactive, ref } from 'vue';
-import { loadAudioPreferences, normalizeAudioVolume, normalizeMediaVolume, saveAudioPreferences, SHARE_VOLUME_MAX,
+import { loadAudioPreferences, normalizeAudioVolume, normalizeMediaVolume, PARTICIPANT_SHARE_VOLUME_STEP, saveAudioPreferences, SHARE_VOLUME_MAX,
   type AudioPreferences, type AudioProcessingSettings, type FocusedMediaBackground } from './audioPreferences';
 
 const SAVE_DELAY_MS = 150;
@@ -101,7 +101,7 @@ export function useAudioPreferences(userId: string,
   }
 
   function setParticipantShareVolume(identity: string, value: number) {
-    const current = normalizeAudioVolume(value, SHARE_VOLUME_MAX);
+    const current = normalizeAudioVolume(value, SHARE_VOLUME_MAX, PARTICIPANT_SHARE_VOLUME_STEP);
     if (current === participantShareVolume(identity)) return false;
     participantShareVolumes.set(identity, current);
     if (current > 0) participantLastAudibleShareVolumes.set(identity, current);

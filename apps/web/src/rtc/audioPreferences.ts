@@ -27,7 +27,7 @@ export const SHARE_VOLUME_MAX = 1;
 const LEGACY_SHARE_VOLUME_DEFAULT = 0.35;
 export const MEDIA_VOLUME_STEP = 0.01;
 export const AUDIO_VOLUME_STEP = 0.05;
-const AUDIO_VOLUME_SCALE = 1 / AUDIO_VOLUME_STEP;
+export const PARTICIPANT_SHARE_VOLUME_STEP = AUDIO_VOLUME_STEP * SHARE_VOLUME_MAX / AUDIO_VOLUME_MAX;
 
 export const DEFAULT_AUDIO_PREFERENCES: AudioPreferences = {
   inputDeviceId: 'default',
@@ -50,9 +50,10 @@ export const DEFAULT_AUDIO_PREFERENCES: AudioPreferences = {
 
 const STORAGE_PREFIX = 'lycansync.audio-preferences.v1.';
 
-export function normalizeAudioVolume(value: number, maximum = AUDIO_VOLUME_MAX) {
+export function normalizeAudioVolume(value: number, maximum = AUDIO_VOLUME_MAX, step = AUDIO_VOLUME_STEP) {
   if (!Number.isFinite(value)) return 1;
-  return Math.min(maximum, Math.max(0, Math.round(value * AUDIO_VOLUME_SCALE) / AUDIO_VOLUME_SCALE));
+  const scale = 1 / step;
+  return Math.min(maximum, Math.max(0, Math.round(value * scale) / scale));
 }
 
 export function normalizeMediaVolume(value: number, fallback: number) {
@@ -82,11 +83,11 @@ function defaultAudioPreferences(): AudioPreferences {
   };
 }
 
-function readVolumeMap(value: unknown, maximum = AUDIO_VOLUME_MAX) {
+function readVolumeMap(value: unknown, maximum = AUDIO_VOLUME_MAX, step = AUDIO_VOLUME_STEP) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   return Object.fromEntries(Object.entries(value)
     .filter((entry): entry is [string, number] => typeof entry[1] === 'number' && Number.isFinite(entry[1]))
-    .map(([identity, volume]) => [identity, normalizeAudioVolume(volume, maximum)]));
+    .map(([identity, volume]) => [identity, normalizeAudioVolume(volume, maximum, step)]));
 }
 
 export function loadAudioPreferences(userId: string, storage: Pick<Storage, 'getItem'> = localStorage): AudioPreferences {
@@ -114,8 +115,8 @@ export function loadAudioPreferences(userId: string, storage: Pick<Storage, 'get
       voiceEnhancement: stored.voiceEnhancement !== false,
       participantVolumes: readVolumeMap(stored.participantVolumes),
       participantLastAudibleVolumes: readVolumeMap(stored.participantLastAudibleVolumes),
-      participantShareVolumes: readVolumeMap(stored.participantShareVolumes, SHARE_VOLUME_MAX),
-      participantLastAudibleShareVolumes: readVolumeMap(stored.participantLastAudibleShareVolumes, SHARE_VOLUME_MAX),
+      participantShareVolumes: readVolumeMap(stored.participantShareVolumes, SHARE_VOLUME_MAX, PARTICIPANT_SHARE_VOLUME_STEP),
+      participantLastAudibleShareVolumes: readVolumeMap(stored.participantLastAudibleShareVolumes, SHARE_VOLUME_MAX, PARTICIPANT_SHARE_VOLUME_STEP),
     };
   } catch {
     return defaultAudioPreferences();

@@ -4,11 +4,11 @@ import { MicOff, Monitor, Volume2, VolumeX } from '@lucide/vue';
 import MemberAudioControls from '../components/MemberAudioControls.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import VoiceLevelMic from '../components/VoiceLevelMic.vue';
-import { AUDIO_VOLUME_MAX, AUDIO_VOLUME_STEP, SHARE_VOLUME_MAX, normalizeAudioVolume } from '../rtc/audioPreferences';
+import { AUDIO_VOLUME_MAX, AUDIO_VOLUME_STEP, PARTICIPANT_SHARE_VOLUME_STEP, SHARE_VOLUME_MAX, normalizeAudioVolume } from '../rtc/audioPreferences';
 
 type Channel = 'voice' | 'share';
 const modes = [
-  { id: 'vertical', label: '上拉竖条' }, { id: 'horizontal', label: '现有横条' },
+  { id: 'vertical', label: '上拉竖条' },
   { id: 'ticks', label: '两侧刻度' }, { id: 'ring', label: '图标环' }, { id: 'line', label: '底部细线' },
 ] as const;
 const mode = ref<typeof modes[number]['id']>('vertical');
@@ -20,29 +20,22 @@ const maxima = { voice: AUDIO_VOLUME_MAX, share: SHARE_VOLUME_MAX };
 const volume = ref({ voice: .25, share: .25 });
 const lastAudible = { ...volume.value };
 const active = ref<Channel>();
-const animatedVolume = ref<Channel>();
 // 手势行程独立于图形宽度，短刻度仍然允许稳定拖动。
 const dragTravel = 84;
-const railCloseDelay = 100;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let iconDrag: { id: number; x: number; y: number; initial: number; moved: boolean } | undefined;
-let railPointer: number | undefined;
 let suppressClick = false;
 let wheelPixels = 0;
 
-function setVolume(channel: Channel, value: number, animate = false) {
-  animatedVolume.value = animate ? channel : undefined;
-  // 按轨道比例对齐竖条的步幅，语音和共享声音仍使用各自的音量上限。
-  const scale = mode.value === 'vertical' ? maxima[channel] / AUDIO_VOLUME_MAX : 1;
-  const next = normalizeAudioVolume(value / scale, maxima[channel] / scale) * scale;
+function setVolume(channel: Channel, value: number) {
+  const step = mode.value === 'vertical' && channel === 'share' ? PARTICIPANT_SHARE_VOLUME_STEP : AUDIO_VOLUME_STEP;
+  const next = normalizeAudioVolume(value, maxima[channel], step);
   volume.value[channel] = next;
   if (next > 0) lastAudible[channel] = next;
 }
 function close() {
   clearTimeout(timer);
   active.value = undefined;
-  animatedVolume.value = undefined;
-  railPointer = undefined;
   wheelPixels = 0;
 }
 function show(channel: Channel) {
@@ -51,43 +44,19 @@ function show(channel: Channel) {
   active.value = channel;
 }
 function enter(channel: Channel, event: PointerEvent) {
-  if (event.pointerType === 'touch' || iconDrag || railPointer !== undefined) return;
-  if (mode.value === 'ring' || mode.value === 'vertical') { show(channel); return; }
+  if (event.pointerType === 'touch' || iconDrag) return;
+  if (mode.value === 'ring') { show(channel); return; }
   clearTimeout(timer);
   timer = setTimeout(() => show(channel), 180);
 }
 function leave(event: PointerEvent) {
-  if (iconDrag || railPointer !== undefined) return;
+  if (iconDrag) return;
   clearTimeout(timer);
   if ((event.currentTarget as HTMLElement).matches(':focus-visible, :has(:focus-visible)')) return;
   if (mode.value === 'ring') close();
-  else timer = setTimeout(close, mode.value === 'vertical' ? railCloseDelay : 250);
+  else timer = setTimeout(close, 250);
 }
 
-function blur(channel: Channel, event: FocusEvent) {
-  if (active.value !== channel) return;
-  const anchor = (event.currentTarget as HTMLElement).closest('.volume-anchor');
-  if (mode.value === 'vertical' && event.relatedTarget instanceof Node && anchor?.contains(event.relatedTarget)) return;
-  close();
-}
-
-function exitRail(event: KeyboardEvent) {
-  (event.currentTarget as HTMLElement).closest('.volume-anchor')?.querySelector('button')?.focus();
-  close();
-}
-
-function beginRail(event: PointerEvent) {
-  if (!event.isPrimary || event.button !== 0) return;
-  railPointer = event.pointerId;
-  clearTimeout(timer);
-  (event.currentTarget as HTMLInputElement).setPointerCapture(event.pointerId);
-}
-
-function finishRail(event: PointerEvent) {
-  if (event.pointerId !== railPointer) return;
-  railPointer = undefined;
-  if (!(event.currentTarget as HTMLElement).matches(':hover, :focus-visible')) timer = setTimeout(close, railCloseDelay);
-}
 function arrow(channel: Channel, event: KeyboardEvent) {
   const maximum = maxima[channel];
   const values: Record<string, number> = {
@@ -131,14 +100,14 @@ function finish(channel: Channel, event: PointerEvent) {
   if (event.pointerType === 'touch' || !target.matches(':hover, :focus-visible')) timer = setTimeout(close, 250);
 }
 function toggleMute(channel: Channel) {
-  setVolume(channel, volume.value[channel] ? 0 : lastAudible[channel], true);
+  setVolume(channel, volume.value[channel] ? 0 : lastAudible[channel]);
 }
 function click(channel: Channel, event: MouseEvent) {
   if (!suppressClick || event.detail === 0) toggleMute(channel);
   suppressClick = false;
 }
 function wheel(channel: Channel, event: WheelEvent) {
-  if (iconDrag || railPointer !== undefined || event.ctrlKey || event.shiftKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+  if (iconDrag || event.ctrlKey || event.shiftKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
   event.preventDefault();
   show(channel);
   const delta = event.deltaMode === 0 ? event.deltaY : Math.sign(event.deltaY) * 24;
@@ -167,7 +136,7 @@ onScopeDispose(close);
         </div>
         <div class="participant-meta">
           <strong class="participant-name">林间</strong>
-          <MemberAudioControls v-if="mode === 'horizontal'" name="林间" :share-audio="sharing" :speaking="false"
+          <MemberAudioControls v-if="mode === 'vertical'" name="林间" :share-audio="sharing" :speaking="false"
             :share-volume="volume.share" :voice-volume="volume.voice"
             :voice-label="volume.voice ? '静音成员语音' : '恢复成员语音'"
             @toggle-media="toggleMute('share')" @change-media="setVolume('share', $event)"
@@ -179,7 +148,7 @@ onScopeDispose(close);
                 :aria-label="names[channel] + '，' + Math.round(volume[channel] * 100) + '%'" :aria-pressed="volume[channel] === 0"
                 aria-description="向上拖动增大音量，向下拖动减小音量，滚轮或方向键微调，单击静音或恢复"
                 @pointerenter="enter(channel, $event)" @pointerleave="leave" @wheel="wheel(channel, $event)"
-                @focus="($event.currentTarget as HTMLElement).matches(':focus-visible') && show(channel)" @blur="blur(channel, $event)"
+                @focus="($event.currentTarget as HTMLElement).matches(':focus-visible') && show(channel)" @blur="close"
                 @keydown="arrow(channel, $event)" @keydown.esc.prevent="close"
                 @pointerdown="begin(channel, $event)" @pointermove="move(channel, $event)"
                 @pointerup="finish(channel, $event)" @pointercancel="finish(channel, $event)" @lostpointercapture="finish(channel, $event)" @click="click(channel, $event)">
@@ -192,7 +161,7 @@ onScopeDispose(close);
                   </span>
                 </span>
                 <Transition name="volume-feedback">
-                  <span v-if="active === channel && mode !== 'vertical'" class="volume-mark" :class="mode" aria-hidden="true"
+                  <span v-if="active === channel" class="volume-mark" :class="mode" aria-hidden="true"
                     :style="{ '--level': volume[channel] / maxima[channel] }">
                     <template v-if="mode === 'ticks'">
                       <span v-for="side in ['left', 'right']" :key="side" class="tick-bank" :class="side">
@@ -208,24 +177,6 @@ onScopeDispose(close);
                   </span>
                 </Transition>
               </button>
-              <Transition name="volume-rail">
-                <span v-if="mode === 'vertical' && active === channel" class="volume-rail"
-                  @pointerenter="show(channel)" @pointerleave="leave">
-                  <span class="volume-rail-surface">
-                    <span class="volume-rail-slider">
-                      <span class="volume-rail-track" aria-hidden="true" />
-                      <span class="volume-rail-thumb" :class="{ 'is-animated': animatedVolume === channel }" aria-hidden="true"
-                        :style="{ '--level': volume[channel] / maxima[channel] }" />
-                      <input class="volume-track volume-rail-input" type="range" min="0"
-                        :max="maxima[channel]" :step="AUDIO_VOLUME_STEP * maxima[channel] / AUDIO_VOLUME_MAX" :value="volume[channel]"
-                        :aria-label="names[channel] + '音量'" aria-orientation="vertical" :aria-valuetext="Math.round(volume[channel] * 100) + '%'"
-                        @pointerdown="beginRail" @pointerup="finishRail" @pointercancel="finishRail" @lostpointercapture="finishRail"
-                        @input="setVolume(channel, ($event.target as HTMLInputElement).valueAsNumber)"
-                        @wheel="wheel(channel, $event)" @blur="blur(channel, $event)" @keydown.esc.prevent="exitRail" />
-                    </span>
-                  </span>
-                </span>
-              </Transition>
             </span>
           </template>
         </div>
@@ -263,32 +214,6 @@ onScopeDispose(close);
 .volume-icon > span { display: grid; place-items: center; grid-area: 1 / 1; }
 .volume-icon-off, .volume-icon.is-muted .volume-icon-on { opacity: 0; }
 .volume-icon.is-muted .volume-icon-off { opacity: 1; }
-.volume-rail {
-  position: absolute; z-index: 1; bottom: calc(50% - 12px); left: 50%; translate: -50% 0;
-  width: 24px; height: 78px;
-}
-.volume-rail-surface {
-  position: relative; display: block; width: 100%; height: 100%; overflow: hidden;
-  border: 1px solid var(--border); border-radius: 5px; background: var(--panel-raised);
-}
-.volume-rail-slider { position: absolute; inset: 7px 0 25px; }
-.volume-rail-slider:has(:focus-visible) { outline: 1px solid var(--accent); outline-offset: -1px; border-radius: 4px; }
-.volume-rail-track {
-  position: absolute; inset-block: 0; left: 50%; translate: -50% 0;
-  width: 3px; border-radius: 2px; background: var(--muted);
-}
-.volume-rail-thumb {
-  position: absolute; inset-inline: 0; top: calc(4.5px + (100% - 9px) * (1 - var(--level))); translate: 0 -50%;
-  height: 9px; background: radial-gradient(circle at center, var(--text) 4px, transparent 4.5px);
-}
-.volume-rail-input {
-  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0;
-  opacity: 0; writing-mode: vertical-lr; direction: rtl; touch-action: none;
-}
-.volume-rail-input::-webkit-slider-runnable-track { height: 100%; width: 3px; }
-.volume-rail-input::-webkit-slider-thumb { margin: 0; margin-block-start: -3px; }
-.volume-rail-input::-moz-range-thumb { width: 9px; height: 9px; border: 0; }
-.volume-rail-leave-active { pointer-events: none; }
 .volume-mark { position: absolute; top: 50%; left: 50%; translate: -50% -50%; pointer-events: none; color: var(--text); }
 .volume-mark.ticks { width: 48px; height: 12px; display: flex; align-items: center; justify-content: space-between; }
 .tick-bank { display: flex; align-items: center; gap: 1px; background: var(--panel); }
@@ -303,18 +228,8 @@ onScopeDispose(close);
 .line-track i { display: block; height: 100%; background: var(--muted); transform-origin: left; transform: scaleX(var(--level)); }
 @media (prefers-reduced-motion: no-preference) {
   .volume-icon > span { transition: opacity var(--motion-expand-duration) ease; }
-  .volume-rail-thumb.is-animated { transition: top var(--motion-expand-duration) var(--motion-ease); }
   .volume-feedback-enter-active, .volume-feedback-leave-active { transition: opacity 120ms var(--motion-ease), scale 120ms var(--motion-ease); }
   .volume-feedback-enter-from, .volume-feedback-leave-to { opacity: 0; scale: .8; }
-  .volume-rail-enter-active, .volume-rail-leave-active { transition: opacity var(--motion-expand-duration) ease; }
-  .volume-rail-enter-from, .volume-rail-leave-to { opacity: 0; }
-  .volume-rail-enter-active .volume-rail-surface, .volume-rail-leave-active .volume-rail-surface {
-    transition: clip-path var(--motion-expand-duration) var(--motion-ease);
-  }
-  .volume-rail-enter-from .volume-rail-surface, .volume-rail-leave-to .volume-rail-surface {
-    clip-path: inset(calc(100% - 24px) 0 0);
-  }
-  .volume-rail-enter-to .volume-rail-surface, .volume-rail-leave-from .volume-rail-surface { clip-path: inset(0); }
 }
 .volume-options { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px 22px; align-items: center; }
 .volume-options button[aria-pressed=true] { border-color: var(--accent); }

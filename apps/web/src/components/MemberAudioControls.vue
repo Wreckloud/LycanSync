@@ -1,80 +1,94 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { MicOff, Volume2, VolumeX } from '@lucide/vue';
-import { AUDIO_VOLUME_MAX, AUDIO_VOLUME_STEP, SHARE_VOLUME_MAX } from '../rtc/audioPreferences';
+import { AUDIO_VOLUME_MAX, AUDIO_VOLUME_STEP, PARTICIPANT_SHARE_VOLUME_STEP, SHARE_VOLUME_MAX } from '../rtc/audioPreferences';
 import MemberVolumeButton from './MemberVolumeButton.vue';
 import VoiceLevelMic from './VoiceLevelMic.vue';
 
 type Channel = 'media' | 'voice';
 const props = defineProps<{ name: string; shareAudio: boolean; shareVolume: number; voiceVolume: number; voiceLabel: string; speaking: boolean }>();
 const emit = defineEmits<{ toggleMedia: []; toggleVoice: []; changeMedia: [volume: number]; changeVoice: [volume: number] }>();
-const active = ref<Channel>('voice');
-const expanded = ref(false);
+const ranges = {
+  media: { max: SHARE_VOLUME_MAX, step: PARTICIPANT_SHARE_VOLUME_STEP, name: '媒体' },
+  voice: { max: AUDIO_VOLUME_MAX, step: AUDIO_VOLUME_STEP, name: '语音' },
+};
+const channels = computed<Channel[]>(() => props.shareAudio ? ['media', 'voice'] : ['voice']);
+const volumes = computed(() => ({ media: props.shareVolume, voice: props.voiceVolume }));
+const active = ref<Channel>();
+const animatedVolume = ref<Channel>();
 const controls = ref<HTMLElement | null>(null);
-const sliderVolume = computed(() => active.value === 'voice' ? props.voiceVolume : props.shareVolume);
-const volumeText = computed(() => `${Math.round(sliderVolume.value * 100)}%`);
 let closeTimer: ReturnType<typeof setTimeout> | undefined;
-let sliderDragging = false;
+let sliderPointer: number | undefined;
 let restoringFocus = false;
 
 function open(channel: Channel) {
   clearTimeout(closeTimer);
-  if (sliderDragging || restoringFocus) return;
+  if (sliderPointer !== undefined || restoringFocus) return;
+  if (active.value !== channel) animatedVolume.value = undefined;
   active.value = channel;
-  expanded.value = true;
 }
 
 function close() {
   clearTimeout(closeTimer);
-  sliderDragging = false;
-  expanded.value = false;
+  sliderPointer = undefined;
+  active.value = undefined;
+  animatedVolume.value = undefined;
 }
 
 function closeSoon() {
   clearTimeout(closeTimer);
   closeTimer = setTimeout(() => {
-    if (!sliderDragging && !controls.value?.matches(':hover, :has(:focus-visible)')) close();
+    if (sliderPointer === undefined && !controls.value?.matches(':hover, :has(:focus-visible)')) close();
   }, 100);
-}
-
-function leaveSlider() {
-  sliderDragging = false;
-  closeSoon();
-}
-
-function beginSlider(event: PointerEvent) {
-  if (!event.isPrimary || event.button !== 0) return;
-  sliderDragging = true;
-  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
 }
 
 function keepOpen() { clearTimeout(closeTimer); }
 
+function beginSlider(event: PointerEvent) {
+  if (!event.isPrimary || event.button !== 0) return;
+  clearTimeout(closeTimer);
+  sliderPointer = event.pointerId;
+  (event.currentTarget as HTMLInputElement).setPointerCapture(event.pointerId);
+}
+
+function finishSlider(event: PointerEvent) {
+  if (event.pointerId !== sliderPointer) return;
+  sliderPointer = undefined;
+  closeSoon();
+}
+
 function closeWithKeyboard(event: KeyboardEvent) {
-  if (!expanded.value) return;
+  if (!active.value) return;
   event.stopPropagation();
   restoringFocus = true;
-  controls.value?.querySelector<HTMLElement>('.is-volume-anchor')?.focus();
+  controls.value?.querySelector<HTMLElement>('.is-volume-anchor button')?.focus();
   restoringFocus = false;
   close();
 }
 
-function setSliderVolume(volume: number) {
-  if (active.value === 'voice') emit('changeVoice', volume);
+function setVolume(channel: Channel, volume: number) {
+  animatedVolume.value = undefined;
+  if (channel === 'voice') emit('changeVoice', volume);
   else emit('changeMedia', volume);
 }
 
-function wheel(event: WheelEvent) {
-  if (sliderDragging || event.ctrlKey || event.shiftKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+function toggleVolume(channel: Channel) {
+  animatedVolume.value = channel;
+  if (channel === 'voice') emit('toggleVoice');
+  else emit('toggleMedia');
+}
+
+function wheel(channel: Channel, event: WheelEvent) {
+  if (sliderPointer !== undefined || event.ctrlKey || event.shiftKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
   event.preventDefault();
   event.stopPropagation();
-  setSliderVolume(sliderVolume.value - Math.sign(event.deltaY) * AUDIO_VOLUME_STEP);
+  setVolume(channel, volumes.value[channel] - Math.sign(event.deltaY) * AUDIO_VOLUME_STEP);
 }
 
 watch(() => props.shareAudio, available => { if (!available && active.value === 'media') close(); });
-watch(expanded, (openNow, _, onCleanup) => {
+watch(() => active.value !== undefined, (expanded, _, onCleanup) => {
   const element = controls.value;
-  if (!openNow || !element) return;
+  if (!expanded || !element) return;
   const closeOutside = (event: PointerEvent) => { if (!event.composedPath().includes(element)) close(); };
   element.ownerDocument.addEventListener('pointerdown', closeOutside, true);
   onCleanup(() => element.ownerDocument.removeEventListener('pointerdown', closeOutside, true));
@@ -85,41 +99,87 @@ onBeforeUnmount(() => clearTimeout(closeTimer));
 <template>
   <span ref="controls" class="member-audio-controls" @pointerenter="keepOpen" @pointerleave="closeSoon"
     @focusout="closeSoon" @keydown.esc="closeWithKeyboard">
-    <MemberVolumeButton v-if="shareAudio" :class="{ 'is-volume-anchor': active === 'media' }" :max="SHARE_VOLUME_MAX"
-      :volume="shareVolume" :label="shareVolume === 0 ? '恢复这路共享声音' : '静音这路共享声音'"
-      @activate="open('media')" @toggle="emit('toggleMedia')" @change="emit('changeMedia', $event)">
-      <VolumeX v-if="shareVolume === 0" :size="14" /><Volume2 v-else :size="14" />
-    </MemberVolumeButton>
-    <MemberVolumeButton :class="{ 'is-volume-anchor': active === 'voice' }" :volume="voiceVolume" :label="voiceLabel"
-      @activate="open('voice')" @toggle="emit('toggleVoice')" @change="emit('changeVoice', $event)">
-      <VoiceLevelMic v-if="voiceVolume > 0" :size="14" :level="speaking ? 1 : 0" :steps="1" /><MicOff v-else :size="14" />
-    </MemberVolumeButton>
-    <span class="member-volume-slider" :class="{ 'is-open': expanded, 'is-voice': active === 'voice' }"
-      :aria-hidden="!expanded" :inert="!expanded" @wheel="wheel" @click.stop>
-      <input class="volume-track" type="range" min="0" :max="active === 'voice' ? AUDIO_VOLUME_MAX : SHARE_VOLUME_MAX"
-        :step="AUDIO_VOLUME_STEP" :value="sliderVolume" :aria-label="`${name}的${active === 'voice' ? '语音' : '媒体'}音量`"
-        :aria-valuetext="volumeText" @input="setSliderVolume(($event.target as HTMLInputElement).valueAsNumber)"
-        @pointerdown="beginSlider"
-        @lostpointercapture="leaveSlider" />
-      <output>{{ volumeText }}</output>
+    <span v-for="channel in channels" :key="channel" class="member-volume-anchor" :class="{ 'is-volume-anchor': active === channel }">
+      <MemberVolumeButton class="member-volume-trigger" :max="ranges[channel].max" :step="ranges[channel].step" :volume="volumes[channel]"
+        :label="channel === 'voice' ? voiceLabel : volumes.media === 0 ? '恢复这路共享声音' : '静音这路共享声音'"
+        @activate="open(channel)" @toggle="toggleVolume(channel)" @change="setVolume(channel, $event)">
+        <span class="member-volume-icon" :class="{ 'is-muted': volumes[channel] === 0 }" aria-hidden="true">
+          <span class="member-volume-icon-on">
+            <VoiceLevelMic v-if="channel === 'voice'" :size="14" :level="speaking ? 1 : 0" :steps="1" /><Volume2 v-else :size="14" />
+          </span>
+          <span class="member-volume-icon-off">
+            <MicOff v-if="channel === 'voice'" :size="14" /><VolumeX v-else :size="14" />
+          </span>
+        </span>
+      </MemberVolumeButton>
+      <Transition name="volume-rail">
+        <span v-if="active === channel" class="volume-rail" @click.stop>
+          <span class="volume-rail-surface">
+            <span class="volume-rail-slider">
+              <span class="volume-rail-track" aria-hidden="true" />
+              <span class="volume-rail-thumb" :class="{ 'is-animated': animatedVolume === channel }" aria-hidden="true"
+                :style="{ '--level': volumes[channel] / ranges[channel].max }" />
+              <input class="volume-track volume-rail-input" type="range" min="0"
+                :max="ranges[channel].max" :step="ranges[channel].step" :value="volumes[channel]"
+                :aria-label="name + '的' + ranges[channel].name + '音量'" aria-orientation="vertical"
+                :aria-valuetext="Math.round(volumes[channel] * 100) + '%'"
+                @pointerdown="beginSlider" @lostpointercapture="finishSlider" @wheel="wheel(channel, $event)"
+                @input="setVolume(channel, ($event.target as HTMLInputElement).valueAsNumber)" />
+            </span>
+          </span>
+        </span>
+      </Transition>
     </span>
   </span>
 </template>
 
 <style scoped>
 .member-audio-controls { display: inline-flex; gap: 6px; align-items: center; }
-.is-volume-anchor { position: relative; z-index: 2; }
-.member-volume-slider {
-  position: absolute; z-index: 1; inset-block-start: 50%; right: 32px; transform: translateY(-50%);
-  display: flex; align-items: center; gap: 5px; width: min(116px, calc(100% - 40px)); height: 28px;
-  padding: 0 26px 0 8px; overflow: hidden; border: 1px solid var(--border); border-radius: 5px;
-  background: var(--panel-raised); font-size: 11px;
-  opacity: 0; clip-path: inset(0 0 0 calc(100% - 24px)); pointer-events: none;
-  transition: clip-path var(--motion-expand-duration) var(--motion-ease), opacity var(--motion-expand-duration) ease;
+.member-audio-controls:has(.volume-rail) { position: relative; z-index: 4; }
+.member-volume-anchor { position: relative; display: inline-flex; align-items: center; flex: none; }
+.member-volume-trigger { z-index: 2; }
+.member-volume-trigger:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+.member-volume-icon { display: grid; place-items: center; width: 14px; height: 14px; }
+.member-volume-icon > span { display: grid; place-items: center; grid-area: 1 / 1; }
+.member-volume-icon-off, .member-volume-icon.is-muted .member-volume-icon-on { opacity: 0; }
+.member-volume-icon.is-muted .member-volume-icon-off { opacity: 1; }
+.volume-rail {
+  position: absolute; z-index: 1; bottom: calc(50% - 12px); left: 50%; translate: -50% 0;
+  width: 24px; height: 78px;
 }
-.member-volume-slider.is-voice { right: 6px; width: min(130px, calc(100% - 14px)); }
-.member-volume-slider.is-open { clip-path: inset(0); opacity: 1; pointer-events: auto; }
-.member-volume-slider input { flex: 1; min-width: 0; margin: 0; }
-.member-volume-slider input:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; border-radius: 4px; }
-.member-volume-slider output { flex: 0 0 calc(3ch + 1em); min-width: 0; white-space: nowrap; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.volume-rail-surface {
+  position: relative; display: block; width: 100%; height: 100%; overflow: hidden;
+  border: 1px solid var(--border); border-radius: 5px; background: var(--panel-raised);
+}
+.volume-rail-slider { position: absolute; inset: 7px 0 25px; }
+.volume-rail-slider:has(:focus-visible) { outline: 1px solid var(--accent); outline-offset: -1px; border-radius: 4px; }
+.volume-rail-track {
+  position: absolute; inset-block: 0; left: 50%; translate: -50% 0;
+  width: 3px; border-radius: 2px; background: var(--muted);
+}
+.volume-rail-thumb {
+  position: absolute; inset-inline: 0; top: calc(4.5px + (100% - 9px) * (1 - var(--level))); translate: 0 -50%;
+  height: 9px; background: radial-gradient(circle at center, var(--text) 4px, transparent 4.5px);
+}
+.volume-rail-input {
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0;
+  opacity: 0; writing-mode: vertical-lr; direction: rtl; touch-action: none;
+}
+.volume-rail-input::-webkit-slider-runnable-track { height: 100%; width: 3px; }
+.volume-rail-input::-webkit-slider-thumb { margin: 0; margin-block-start: -3px; }
+.volume-rail-input::-moz-range-thumb { width: 9px; height: 9px; border: 0; }
+.volume-rail-leave-active { pointer-events: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .member-volume-icon > span { transition: opacity var(--motion-expand-duration) ease; }
+  .volume-rail-thumb.is-animated { transition: top var(--motion-expand-duration) var(--motion-ease); }
+  .volume-rail-enter-active, .volume-rail-leave-active { transition: opacity var(--motion-expand-duration) ease; }
+  .volume-rail-enter-from, .volume-rail-leave-to { opacity: 0; }
+  .volume-rail-enter-active .volume-rail-surface, .volume-rail-leave-active .volume-rail-surface {
+    transition: clip-path var(--motion-expand-duration) var(--motion-ease);
+  }
+  .volume-rail-enter-from .volume-rail-surface, .volume-rail-leave-to .volume-rail-surface {
+    clip-path: inset(calc(100% - 24px) 0 0);
+  }
+  .volume-rail-enter-to .volume-rail-surface, .volume-rail-leave-from .volume-rail-surface { clip-path: inset(0); }
+}
 </style>
