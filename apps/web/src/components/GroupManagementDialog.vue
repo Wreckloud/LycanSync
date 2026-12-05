@@ -10,14 +10,16 @@ import { addGroupMember, dissolveGroup, findGroup, findGroupCandidates, getGroup
   removeGroupMember, setGroupMemberInvitations, transferGroupOwner, type GroupDetail, type GroupSummary } from '../group/groupApi';
 import { useBackdropDismiss } from './useBackdropDismiss';
 import { keepDialogFocus } from './dialogFocus';
+import { groupInvitationUrl } from '../group/groupInvitation';
 
-const props = defineProps<{ group: GroupSummary & Partial<Pick<GroupDetail, 'members'>>; userId: string; mode: 'invite' | 'members' | 'transfer' | 'leave' | 'dissolve' | 'resolve'; remaining?: number; pending?: boolean; membersError?: string }>();
+const props = defineProps<{ group: GroupSummary & Partial<Pick<GroupDetail, 'members'>>; userId: string; mode: 'invite' | 'members' | 'transfer' | 'leave' | 'dissolve' | 'resolve'; remaining?: number; pending?: boolean; membersError?: string; serverOrigin?: string }>();
 const disposition = ref<'transfer' | 'dissolve' | null>(null);
 const mode = computed(() => props.mode === 'resolve' ? disposition.value ?? 'resolve' : props.mode);
 const emit = defineEmits<{ 'retry-members': []; close: []; updated: [group: GroupDetail]; removed: [groupId: string]; notice: [message: string] }>();
 const dialog = ref<HTMLElement | null>(null);
 const search = ref('');
 const code = ref('');
+const invitationUrl = computed(() => code.value && props.serverOrigin ? groupInvitationUrl(props.serverOrigin, code.value) : '');
 const loadingCode = ref(false);
 const error = ref('');
 const busy = ref(false);
@@ -80,14 +82,16 @@ async function addMember(member: MemberOption) {
   });
 }
 
-async function copyCode() {
+async function copyInvitation() {
   await action(async () => {
     const result = await getGroupInviteCode(props.group.id);
     if (disposed) return;
     code.value = result.code;
-    if (window.lycanDesktop) await window.lycanDesktop.copyText(result.code);
-    else await navigator.clipboard.writeText(result.code);
-    if (!disposed) emit('notice', '邀请码已复制。');
+    const url = invitationUrl.value;
+    if (!url) throw new Error('无法读取服务器地址，请重新连接后重试。');
+    if (window.lycanDesktop) await window.lycanDesktop.copyText(url);
+    else await navigator.clipboard.writeText(url);
+    if (!disposed) emit('notice', '入群链接已复制。');
   });
 }
 
@@ -222,12 +226,12 @@ onScopeDispose(() => {
           :joined-ids="group.members?.map(member => member.userId)" @select="addMember" />
         <MemberPicker v-else-if="mode !== 'invite'" v-model:search="search" :members="group.members" :pending-members="!group.members" :members-error="!group.members ? membersError : undefined"
           @retry-members="emit('retry-members')" :selected="confirmation?.userId" :disabled="busy" :action="mode === 'transfer' ? '选择' : '移出'" @select="selectMember" />
-        <div v-if="mode === 'invite'" class="management-code"><label for="group-invite-code">群组邀请码</label>
-          <div><input id="group-invite-code" :value="code" :placeholder="loadingCode ? '正在读取…' : undefined" readonly /><button type="button" :disabled="busy || !code" @click="copyCode">复制</button></div>
-          <small>已有本服账号的朋友可以用这个码加入。<button v-if="group.role === 'OWNER'" type="button" :disabled="busy || loadingCode" @click="refreshCode">更换邀请码</button></small>
+        <div v-if="mode === 'invite'" class="management-code"><label for="group-invite-code">入群链接</label>
+          <div><input id="group-invite-code" :value="invitationUrl" :placeholder="loadingCode ? '正在读取…' : undefined" readonly /><button type="button" :disabled="busy || !invitationUrl" @click="copyInvitation">复制入群链接</button></div>
+          <small>已有本服账号的朋友可打开链接或粘贴到「加入群组」。<button v-if="group.role === 'OWNER'" type="button" :disabled="busy || loadingCode" @click="refreshCode">更换入群链接</button></small>
         </div>
         <template v-if="mode === 'invite' && group.role === 'OWNER'">
-          <label class="settings-toggle"><span><strong>允许群成员邀请朋友进群</strong><small>仅限已有本服账号。关闭后会更换本群邀请码。</small></span>
+          <label class="settings-toggle"><span><strong>允许群成员邀请朋友进群</strong><small>仅限已有本服账号。关闭后，之前分享的入群链接会失效。</small></span>
             <input type="checkbox" aria-label="允许群成员邀请朋友进群" :checked="group.membersCanInvite ?? false" :disabled="busy" @change="updateMemberInvitations" />
           </label>
           <GroupAccountInvitations :group-id="group.id" @notice="emit('notice', $event)" />

@@ -42,7 +42,7 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
   await page.route('**/api/groups', route => route.fulfill({ json: [group()] }));
   await page.route('**/api/groups/friends', route => route.fulfill({ json: group() }));
   await page.route('**/api/groups/friends/candidates?*', route => route.fulfill({ json: { members: [], hasMore: false } }));
-  await page.route('**/api/groups/friends/invite-code', route => route.fulfill({ json: { code: 'ROOM-ONLY-CODE' } }));
+  await page.route('**/api/groups/friends/invite-code', route => route.fulfill({ json: { code: 'SameServerCode00' } }));
   await page.route('**/api/groups/friends/member-invitations', route => {
     membersCanInvite = route.request().postDataJSON().membersCanInvite;
     return route.fulfill({ json: group() });
@@ -106,7 +106,7 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
   await page.reload();
   await menu.click();
   await invite.click();
-  await expect(dialog.getByLabel('群组邀请码')).toHaveValue('ROOM-ONLY-CODE');
+  await expect(dialog.getByLabel('入群链接')).toHaveValue(/\/join#group=SameServerCode00$/);
   await expect(dialog.getByRole('button', { name: '生成新人邀请链接' })).toHaveCount(0);
   await expect(dialog.getByRole('checkbox')).toHaveCount(0);
   await dialog.screenshot({ path: testInfo.outputPath('member-invitations-narrow.png'), animations: 'disabled' });

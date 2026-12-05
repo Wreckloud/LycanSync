@@ -22,6 +22,7 @@ export interface AccessLinkDetails {
   revokedBy?: { nickname: string; avatar: string } | null;
 }
 export interface AccessOffer { server: string; token: string }
+export type EntryOffer = AccessOffer | { server: string; groupCode: string };
 
 export function accessLinkStatus(link: AccessLinkRecord, now: number) {
   if (link.consumedAt) return '已完成';

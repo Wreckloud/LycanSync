@@ -33,7 +33,7 @@ const { validateReportText, compactSavedSamples, createDiagnosticReportStore, pa
 const { loadServerSettings, saveServerSettings } = require('./server-settings.cjs');
 const { createNativeThumbnailCache, monitorDisplayId } = require('./native-video-thumbnails.cjs');
 const { createSourceThumbnailLoader } = require('./native-window-thumbnails.cjs');
-const { parseAccessLink, accessLinkFromArguments, parseManualAccessLink } = require('./access-links.cjs');
+const { parseAccessLink, formatAccessLink, accessLinkFromArguments, parseManualAccessLink } = require('./access-links.cjs');
 const { qqLoginFromArguments, validateQqAuthorization } = require('./qq-login.cjs');
 const { createStartupUpdate, parseInstallTiming } = require('./startup-update.cjs');
 const { applyRuntimePaths } = require('./runtime-paths.cjs');
@@ -236,7 +236,7 @@ const startupUpdate = createStartupUpdate({
     if (closing || (startupReady && intent !== 'manual')) throw new Error('当前不能安装更新');
     if (pendingAccessLink) {
       if (!safeStorage.isEncryptionAvailable()) throw new Error('无法保存待确认的邀请链接。');
-      const link = `lycansync://access?server=${encodeURIComponent(pendingAccessLink.server)}#token=${pendingAccessLink.token}`;
+      const link = formatAccessLink(pendingAccessLink);
       await mkdir(app.getPath('userData'), { recursive: true });
       await writeFile(accessLinkFile, safeStorage.encryptString(link));
     }

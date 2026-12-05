@@ -23,6 +23,17 @@ function preview(kind = 'INVITE', status = 'PENDING') {
 }
 
 describe('浏览器账号入口', () => {
+  test('普通成员的链接可以打开入群确认，浏览器不调用注册接口', () => {
+    const fetchMock = vi.fn();
+    const group = 'Room-Only-Code01';
+    const { elements, location } = entry(fetchMock, `#group=${group}`);
+    expect(elements.status.textContent).toContain('请向服主获取注册邀请');
+    expect(elements.open.disabled).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+    elements.open.listeners.click();
+    expect(location.href).toBe(`lycansync://access?server=https%3A%2F%2Ffriends.example#group=${group}`);
+  });
+
   test('同一网页从旧链接切到新恢复链接，重新检查并使用新凭据唤起', async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(preview('ACTIVATE', 'COMPLETED'))
       .mockResolvedValue(preview('RECOVERY'));

@@ -207,12 +207,12 @@ interface Window {
     returnToAccountEntry(): Promise<void>;
     getAutoLogin(accountId: string): Promise<{ enabled: boolean; manualEntryRequired: boolean }>;
     setAutoLogin(accountId: string, enabled: boolean, manualEntryRequired: boolean): Promise<boolean>;
-    getAccessLink(): Promise<import('./auth/accountAccess').AccessOffer | null>;
+    getAccessLink(): Promise<import('./auth/accountAccess').EntryOffer | null>;
     openQqLogin(url: string): Promise<void>;
     onQqLogin(callback: (request: string) => void): () => void;
-    parseAccessLink(value: string): Promise<import('./auth/accountAccess').AccessOffer>;
+    parseAccessLink(value: string): Promise<import('./auth/accountAccess').EntryOffer>;
     prepareAccessLink(offer: import('./auth/accountAccess').AccessOffer): Promise<void>;
-    onAccessLink(callback: (offer: import('./auth/accountAccess').AccessOffer) => void): () => void;
+    onAccessLink(callback: (offer: import('./auth/accountAccess').EntryOffer) => void): () => void;
     getServerSettings(): Promise<{ apiUrl: string; editable: boolean }>;
     setServerAddress(value: string): Promise<void>;
     minimize(): void;

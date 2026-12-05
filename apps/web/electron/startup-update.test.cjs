@@ -7,6 +7,7 @@ const { dirname, join, resolve } = require('node:path');
 const { test } = require('node:test');
 const { runInNewContext } = require('node:vm');
 const { DownloadedUpdateHelper } = require('electron-updater/out/DownloadedUpdateHelper');
+const { formatAccessLink } = require('./access-links.cjs');
 const { createStartupUpdate, updateFeedUrl, parseInstallTiming, removeInstalledUpdateDownload } = require('./startup-update.cjs');
 
 function deferred() {
@@ -559,7 +560,7 @@ test('真实主进程安装前加密保留邀请并允许直接退出，不传�
   const order = [];
   const context = {
     app: { isPackaged: true, getVersion: () => '0.0.3', getPath: () => 'test-user-directory' },
-    process: { platform: 'win32' }, createStartupUpdate, resolve, writeMediaDiagnostic: async () => {},
+    process: { platform: 'win32' }, createStartupUpdate, formatAccessLink, resolve, writeMediaDiagnostic: async () => {},
     require: (name) => { assert.equal(name, 'electron-updater'); return { autoUpdater: f.updater }; },
     mainWindow: undefined, closing: false, startupReady: false, canClose: false, allowQuitAfterMediaHelper: false,
     pendingAccessLink: { server: 'https://example.test', token: 'test-invitation' }, accessLinkFile: 'pending-access.bin',

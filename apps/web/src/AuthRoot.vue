@@ -12,7 +12,8 @@ import RecoveryPasswordDialog from './components/RecoveryPasswordDialog.vue';
 import DialogTransition from './components/DialogTransition.vue';
 import ExpandSection from './components/ExpandSection.vue';
 import OwnerRecoveryCard from './components/OwnerRecoveryCard.vue';
-import type { AccessOffer } from './auth/accountAccess';
+import type { AccessOffer, EntryOffer } from './auth/accountAccess';
+import { groupInvitationUrl } from './group/groupInvitation';
 import {
   authRequest,
   authenticatedFetch,
@@ -47,6 +48,7 @@ const qqAvailable = ref(false);
 const initialized = ref<boolean | null>(null);
 const recoveryOpen = ref(false);
 const accessOffer = ref<AccessOffer | null>(null);
+const groupInvitation = ref('');
 const onboarding = ref(false);
 const error = ref('');
 const submitting = ref(false);
@@ -99,9 +101,19 @@ function expired(event?: Event) {
   onboarding.value = false;
   if (event && event instanceof CustomEvent && typeof event.detail === 'string') error.value = event.detail;
 }
-const removeAccessLink = desktop?.onAccessLink((offer) => {
+function receiveEntryOffer(offer: EntryOffer) {
+  if ('groupCode' in offer) {
+    groupInvitation.value = groupInvitationUrl(offer.server, offer.groupCode);
+    return;
+  }
   // 当前确认未结束前不切换链接，避免两次兑换的响应互相覆盖。
   if (!user.value && !entryUser.value && !logoutInProgress && !removing.value && !accessOffer.value && !qq.busy.value) accessOffer.value = offer;
+}
+const removeAccessLink = desktop?.onAccessLink((offer) => {
+  if (!('groupCode' in offer)) { receiveEntryOffer(offer); return; }
+  // 领取主进程的邀请，避免下次启动更新或重建窗口时重新弹出。
+  void desktop.getAccessLink().then((pending) => { if (pending && !disposed) receiveEntryOffer(pending); })
+    .catch(() => { error.value = '无法读取邀请链接，请从网页重新打开。'; });
 });
 const removeMaximizedChange = desktop?.onMaximizedChange((maximized) => { windowMaximized.value = maximized; });
 const removeUpdateState = desktop?.onUpdateState((state) => { updateState.value = state; });
@@ -416,7 +428,7 @@ async function openManualAccessLink() {
     const offer = await desktop.parseAccessLink(manualAccessLink.value);
     if (disposed || user.value || entryUser.value || accessOffer.value) return;
     manualAccessLink.value = '';
-    accessOffer.value = offer;
+    receiveEntryOffer(offer);
   } catch (exception) {
     if (!disposed && !user.value && !accessOffer.value) {
       manualAccessError.value = exception instanceof Error
@@ -439,7 +451,7 @@ onMounted(async () => {
   }
   // 更新期间不读走邀请、不恢复登录，也不挂载房间或启动心跳。
   void initialize(true);
-  void desktop?.getAccessLink().then((offer) => { if (!user.value && !entryUser.value && offer && !accessOffer.value) accessOffer.value = offer; })
+  void desktop?.getAccessLink().then((offer) => { if (offer && !disposed) receiveEntryOffer(offer); })
     .catch(() => { error.value = '无法读取邀请链接，请从网页重新打开。'; });
   void desktop?.getServerSettings?.().then((settings) => {
     serverAddress.value = settings.apiUrl;
@@ -451,6 +463,8 @@ onMounted(async () => {
 <template>
   <App v-if="user && !onboarding" v-show="!accessOffer" ref="application" :user="user" :window-maximized="windowMaximized" :save-profile="saveProfile"
     :interaction-blocked="Boolean(accessOffer || logoutTarget || manualUpdateActive)"
+    :server-origin="desktop ? serverAddress : pageOrigin" :group-invitation="applicationReady ? groupInvitation : ''"
+    @group-invitation-opened="groupInvitation = ''"
     :startup-update-warning="updateWarning" @dismiss-update-warning="updateWarning = ''" @logout="requestLogout" @ready="applicationReady = true" />
   <DialogTransition>
     <div v-if="manualUpdateActive" class="dialog-backdrop">
@@ -495,6 +509,7 @@ onMounted(async () => {
       <section v-else class="auth-card">
         <h1>一起开黑，一起看</h1>
         <p>登录 LycanSync，继续和朋友一起玩。</p>
+        <p v-if="groupInvitation">登录本服账号后，可以确认加入邀请中的群组。</p>
         <p v-if="!ready">正在连接服务器…</p>
         <template v-else-if="ready">
           <div v-if="entryUser" class="account-preview" data-identity="account">

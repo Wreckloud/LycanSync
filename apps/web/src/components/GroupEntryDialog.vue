@@ -5,18 +5,20 @@ import AvatarCropDialog from './AvatarCropDialog.vue';
 import DialogTransition from './DialogTransition.vue';
 import InlineFeedback from './InlineFeedback.vue';
 import { joinGroupByCode, type GroupDetail, type GroupSummary } from '../group/groupApi';
+import { groupCodeFromInput } from '../group/groupInvitation';
 import { useAvatarCrop } from '../profile/useAvatarCrop';
 import { useBackdropDismiss } from './useBackdropDismiss';
 import { keepDialogFocus } from './dialogFocus';
 import { motionDurationMs } from '../styles/motion';
 
-const props = defineProps<{ createGroup: (name: string, description: string, avatar: string) => Promise<void>; group?: GroupSummary }>();
+const props = defineProps<{ createGroup: (name: string, description: string, avatar: string) => Promise<void>;
+  serverOrigin: string; group?: GroupSummary; invitation?: string }>();
 const emit = defineEmits<{ close: []; joined: [group: GroupDetail] }>();
-const mode = ref<'create' | 'join'>('create');
+const mode = ref<'create' | 'join'>(props.invitation ? 'join' : 'create');
 let modeAnimation: Animation | undefined;
 let modePreference: MediaQueryList | undefined;
 let modeGeneration = 0;
-const code = ref('');
+const code = ref(props.invitation ?? '');
 const name = ref(props.group?.name ?? '');
 const description = ref(props.group?.description ?? '');
 const avatar = ref(props.group?.avatar ?? '');
@@ -43,10 +45,10 @@ async function submit() {
   busy.value = true;
   error.value = '';
   try {
-    if (mode.value === 'join') emit('joined', await joinGroupByCode(code.value.trim()));
+    if (mode.value === 'join') emit('joined', await joinGroupByCode(groupCodeFromInput(code.value, props.serverOrigin)));
     else await props.createGroup(name.value.trim(), description.value.trim(), avatar.value);
   } catch (exception) {
-    error.value = exception instanceof Error ? exception.message : '创建群组失败，请重试。';
+    error.value = exception instanceof Error ? exception.message : mode.value === 'join' ? '加入群组失败，请重试。' : '创建群组失败，请重试。';
   } finally {
     busy.value = false;
   }
@@ -153,8 +155,8 @@ onMounted(() => {
         </div>
       </div>
       <div v-else class="entry-body entry-join-body">
-        <label class="entry-field">群组邀请码<input v-model="code" aria-label="群组邀请码" maxlength="16" autocomplete="off" :readonly="busy" placeholder="输入群主提供的邀请码" /></label>
-        <p>邀请码仅适用于当前服务器。已在群内时会直接打开群聊，加入群组也不会自动连接语音。</p>
+        <label class="entry-field">入群链接或邀请码<input v-model="code" maxlength="2048" autocomplete="off" :readonly="busy" placeholder="粘贴群成员分享的链接或邀请码" /></label>
+        <p>仅适用于当前服务器。已在群内时会直接打开群聊，加入群组后可自行连接语音。</p>
       </div>
       </div>
       </Transition>

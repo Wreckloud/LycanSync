@@ -79,8 +79,10 @@ const props = defineProps<{
   saveProfile: (profile: ProfileUpdate) => Promise<AuthUser>;
   startupUpdateWarning?: string;
   interactionBlocked?: boolean;
+  serverOrigin: string;
+  groupInvitation?: string;
 }>();
-const emit = defineEmits<{ logout: []; dismissUpdateWarning: []; ready: [] }>();
+const emit = defineEmits<{ logout: []; dismissUpdateWarning: []; ready: []; groupInvitationOpened: [] }>();
 const accountCache = createAccountCache(props.user.id);
 const cacheCleanup = new AbortController();
 void clearOtherAccountContentCaches(props.user.id, cacheCleanup.signal).catch(() => {
@@ -303,6 +305,7 @@ const initialLoading = useInitialLoading(() => initialGroupsLoaded.value && !gro
 watch(initialLoading, loading => { if (!loading) emit('ready'); }, { flush: 'sync' });
 const editorOpen = ref(false);
 const editingGroup = ref<GroupSummary | null>(null);
+const groupEntryInvitation = ref('');
 const management = ref<{ group: GroupSummary & Partial<Pick<GroupDetail, 'members'>>; mode: 'invite' | 'members' | 'transfer' | 'leave' | 'dissolve' } | null>(null);
 const detailRequests = new Map<string, AbortController>();
 let listRequest: AbortController | null = null;
@@ -539,7 +542,16 @@ function closeGroupEditor() {
   groupEditorGeneration++;
   editorOpen.value = false;
   editingGroup.value = null;
+  groupEntryInvitation.value = '';
 }
+
+watch(() => [props.groupInvitation, editorOpen.value, management.value, props.interactionBlocked] as const,
+  ([invitation, editing, managing, blocked]) => {
+    if (!invitation || editing || managing || blocked) return;
+    groupEntryInvitation.value = invitation;
+    editorOpen.value = true;
+    emit('groupInvitationOpened');
+  }, { immediate: true });
 
 async function createGroupFromDialog(name: string, description: string, avatar: string) {
   const generation = groupEditorGeneration;
@@ -1439,10 +1451,11 @@ function participantListening(participant: Participant) {
     </div>
     <DialogTransition>
     <GroupEntryDialog v-if="editorOpen" :group="editingGroup ?? undefined" :create-group="createGroupFromDialog"
+      :server-origin="serverOrigin" :invitation="groupEntryInvitation"
       @joined="joinedFromCode" @close="closeGroupEditor" />
     </DialogTransition>
     <DialogTransition>
-    <GroupManagementDialog v-if="management" :group="management.group" :mode="management.mode" :user-id="user.id"
+    <GroupManagementDialog v-if="management" :group="management.group" :mode="management.mode" :user-id="user.id" :server-origin="serverOrigin"
       :members-error="groupError" @retry-members="retryGroupSync"
       @notice="showAppNotice($event, 'group', 'success')" @updated="applyGroupDetail" @removed="removedFromGroup" @close="management = null" />
     </DialogTransition>

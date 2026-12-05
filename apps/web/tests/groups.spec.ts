@@ -1,4 +1,5 @@
 import { expect, test, type Route } from '@playwright/test';
+import { fileURLToPath } from 'node:url';
 
 const groupId = '01b08c29-d1e5-4bca-987f-64946541e93b';
 const userId = '2d983469-4442-44f5-b5a8-f3819f16a611';
@@ -20,6 +21,73 @@ test.beforeEach(async ({ page }) => {
   await page.route(url => url.pathname.startsWith('/api/'), (route) => route.fulfill({ status: 503, json: { detail: '未提供的测试接口' } }));
   await page.route('**/api/presence/heartbeat', (route) => route.fulfill({ status: 204 }));
   await page.route('**/api/rtc/room-occupancies', (route) => route.fulfill({ json: [] }));
+});
+
+test('普通成员可复制入群链接，收件人确认后才加入本服群组', async ({ page }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const account = { id: userId, nickname: '群成员', avatar: '', administrator: false };
+  const invitedGroup = { id: groupId, name: '周末联机', description: '', avatar: '', role: 'MEMBER',
+    membersCanInvite: true, memberCount: 2, members: [], createdAt: '2026-12-06T00:00:00Z', updatedAt: '2026-12-06T00:00:00Z' };
+  const code = 'Room-Only-Code01';
+  let groups = [invitedGroup];
+  let copied = '';
+  let attempts = 0;
+  await page.exposeFunction('recordGroupInvite', (value: string) => { copied = value; });
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: (value: string) =>
+    (window as unknown as { recordGroupInvite: (text: string) => Promise<void> }).recordGroupInvite(value) } }));
+  await page.route('**/api/auth/options', route => route.fulfill({ json: { mode: 'invite', initialized: true } }));
+  await page.route('**/api/auth/me', route => route.fulfill({ json: account }));
+  await page.route('**/api/auth/session', route => route.fulfill({ json: account }));
+  await page.route('**/api/groups', route => route.fulfill({ json: groups }));
+  await page.route(`**/api/groups/${groupId}`, route => route.fulfill({ json: invitedGroup }));
+  await page.route(`**/api/groups/${groupId}/invite-code`, route => route.fulfill({ json: { code } }));
+  await page.route(`**/api/groups/${groupId}/messages**`, route => route.fulfill({ json: { messages: [], hasMore: false } }));
+  await page.route('**/api/rtc/room-summary*', route => route.fulfill({ json: { participantCount: 0, participants: [] } }));
+  await page.route(`**/api/groups/${groupId}/presence-changes*`, holdPresencePoll);
+  await page.route('**/api/groups/join', route => {
+    attempts++;
+    expect(route.request().postDataJSON()).toEqual({ code });
+    groups = [invitedGroup];
+    return route.fulfill({ json: invitedGroup });
+  });
+
+  await page.goto('/');
+  const link = `${new URL(page.url()).origin}/join#group=${code}`;
+  await expect(page.locator('.app-loading')).toHaveCount(0);
+  await page.getByRole('button', { name: '群组菜单' }).click();
+  await page.getByRole('button', { name: '邀请成员', exact: true }).press('Enter');
+  const share = page.getByRole('dialog', { name: '邀请成员' });
+  await expect(share.getByLabel('入群链接')).toHaveValue(link);
+  await expect(share.getByRole('button', { name: '生成新人邀请链接' })).toHaveCount(0);
+  await share.getByRole('button', { name: '复制入群链接' }).click();
+  await expect.poll(() => copied).toBe(link);
+  await share.screenshot({ path: testInfo.outputPath('member-group-invitation.png'), animations: 'disabled' });
+  const landing = await page.context().newPage();
+  const accountPage = new URL('../../../services/api/src/main/resources/account/', import.meta.url);
+  try {
+    await landing.route('**/join', route => route.fulfill({ path: fileURLToPath(new URL('join.html', accountPage)) }));
+    await landing.route('**/join.js', route => route.fulfill({ path: fileURLToPath(new URL('join.js', accountPage)) }));
+    await landing.goto(copied);
+    await expect(landing.getByRole('heading', { name: '群组邀请' })).toBeVisible();
+    await expect(landing.getByRole('button', { name: '打开应用' })).toBeEnabled();
+    await expect(landing.getByRole('link', { name: '下载 Windows 应用' })).toBeVisible();
+    await landing.screenshot({ path: testInfo.outputPath('browser-group-invitation.png'), animations: 'disabled' });
+  } finally { await landing.close(); }
+
+  groups = [];
+  await page.reload();
+  await page.getByRole('button', { name: '创建群组' }).click();
+  await page.getByRole('button', { name: '加入群聊', exact: true }).click();
+  const join = page.getByRole('dialog', { name: '加入群组' });
+  await join.getByLabel('入群链接或邀请码').fill(`https://other.example/join#group=${code}`);
+  await join.getByRole('button', { name: '加入群组' }).click();
+  await expect(join.getByText('此邀请来自其他服务器，请登录该服务器后重试。')).toBeVisible();
+  expect(attempts).toBe(0);
+  await join.getByLabel('入群链接或邀请码').fill(copied);
+  await join.screenshot({ path: testInfo.outputPath('confirm-group-invitation.png'), animations: 'disabled' });
+  await join.getByRole('button', { name: '加入群组' }).click();
+  await expect(page.getByRole('heading', { name: '周末联机' })).toBeVisible();
+  expect(attempts).toBe(1);
 });
 
 test('双击入房并行读取成员资料，切走预览后仍处理原群的成员资格变更', async ({ page }) => {

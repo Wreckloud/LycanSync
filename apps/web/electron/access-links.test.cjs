@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { parseAccessLink, accessLinkFromArguments, parseManualAccessLink } = require('./access-links.cjs');
+const { parseAccessLink, formatAccessLink, accessLinkFromArguments, parseManualAccessLink } = require('./access-links.cjs');
 const token = 'a'.repeat(43);
 
 function clipboardHandler(trusted = true, closing = false, writeText = async () => {}) {
@@ -43,6 +43,16 @@ test('invitation selects only HTTPS server and an exact credential', () => {
   assert.deepEqual(offer, { server: 'https://example.com', token });
   assert.deepEqual(accessLinkFromArguments(['app.exe', `lycansync://access?server=https%3A%2F%2Fexample.com#token=${token}`]), offer);
   assert.deepEqual(accessLinkFromArguments(['app.exe', `lycansync://access/?server=https%3A%2F%2Fexample.com#token=${token}`]), offer);
+});
+
+test('入群链接可从浏览器或启动参数恢复，凭据不能同时用于注册', () => {
+  const offer = { server: 'https://example.com:8443', groupCode: 'Room-Only-Code01' };
+  const protocol = formatAccessLink(offer);
+  assert.deepEqual(accessLinkFromArguments(['app.exe', protocol]), offer);
+  assert.deepEqual(parseManualAccessLink(`${offer.server}/join#group=${offer.groupCode}`), offer);
+  for (const trailer of [`&token=${token}`, '&group=Room-Only-Code02', '&unknown=1']) {
+    assert.throws(() => parseAccessLink(protocol + trailer), /凭据无效/);
+  }
 });
 test('rejects host, credentials, duplicate fields, paths and insecure servers', () => {
   for (const link of [

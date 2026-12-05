@@ -1,5 +1,5 @@
 'use strict';
-let token;
+let checkedFragment;
 let generation = 0;
 let previewController;
 // 保留片段以支持安装后刷新；片段不会随 HTTP 请求或 Referer 发往服务器。
@@ -16,8 +16,8 @@ const labels = { PENDING: '链接有效，请在应用中确认。', COMPLETED: 
 document.getElementById('server').textContent = location.host;
 
 open.addEventListener('click', () => {
-  if (open.disabled || token !== new URLSearchParams(location.hash.slice(1)).get('token')) return;
-  location.href = `lycansync://access?server=${encodeURIComponent(location.origin)}#token=${token}`;
+  if (open.disabled || checkedFragment !== location.hash) return;
+  location.href = `lycansync://access?server=${encodeURIComponent(location.origin)}${checkedFragment}`;
 });
 document.getElementById('download').addEventListener('click', () => {
   document.getElementById('instruction').textContent = '安装完成后，点击本页“打开应用”继续。';
@@ -28,9 +28,9 @@ window.addEventListener('hashchange', checkLink);
 checkLink();
 
 async function checkLink() {
-  const currentToken = new URLSearchParams(location.hash.slice(1)).get('token');
-  if (retry.disabled && currentToken === token) return;
-  token = currentToken;
+  const currentFragment = location.hash;
+  if (retry.disabled && currentFragment === checkedFragment) return;
+  checkedFragment = currentFragment;
   const task = ++generation;
   previewController?.abort();
   previewController = undefined;
@@ -38,8 +38,21 @@ async function checkLink() {
   retry.hidden = true;
   open.disabled = true;
   error.textContent = '';
-  if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
-    status.textContent = '链接不完整，请重新打开服主发来的链接。';
+  const fields = new URLSearchParams(currentFragment.slice(1));
+  const token = fields.get('token') ?? '';
+  const groupCode = fields.get('group') ?? '';
+  if (fields.size === 1 && /^[A-Za-z0-9_-]{16}$/.test(groupCode)) {
+    document.getElementById('title').textContent = '群组邀请';
+    document.getElementById('kind').textContent = '· 加入群组';
+    document.getElementById('subtitle').textContent = '打开应用，用本服账号确认加入。';
+    document.title = 'LycanSync · 加入群组';
+    status.textContent = '还没有本服账号？请向服主获取注册邀请。';
+    open.disabled = false;
+    retry.disabled = false;
+    return;
+  }
+  if (fields.size !== 1 || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+    status.textContent = '链接不完整，请重新打开收到的邀请。';
     retry.disabled = false;
     return;
   }

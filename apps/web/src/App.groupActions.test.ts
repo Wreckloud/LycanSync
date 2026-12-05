@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { parse } from '@vue/compiler-sfc';
 import ts from 'typescript';
-import { effectScope, nextTick, onScopeDispose, ref, watch } from 'vue';
+import { effectScope, nextTick, onScopeDispose, reactive, ref, watch } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { GroupDetail } from './group/groupApi';
 
@@ -14,7 +14,8 @@ const callbacks = sourceFile.statements.filter((statement) => {
   if (ts.isVariableStatement(statement)) return statement.declarationList.declarations
     .some((declaration) => declaration.name.getText(sourceFile) === 'groupEditorGeneration');
   const text = statement.getText(sourceFile);
-  return text.startsWith('watch(selectedGroupId,') || (text.startsWith('onScopeDispose(') && text.includes('joinAttempt++'));
+  return text.startsWith('watch(selectedGroupId,') || text.startsWith('watch(() => [props.groupInvitation,')
+    || (text.startsWith('onScopeDispose(') && text.includes('joinAttempt++'));
 }).map((statement) => statement.getText(sourceFile)).join('\n');
 const compiled = ts.transpile(callbacks, { target: ts.ScriptTarget.ES2022 });
 const scopes: ReturnType<typeof effectScope>[] = [];
@@ -35,9 +36,11 @@ function deferred<T>() {
 function setup() {
   const scope = effectScope();
   scopes.push(scope);
+  const props = reactive({ groupInvitation: '', interactionBlocked: false });
+  const emit = vi.fn(() => { props.groupInvitation = ''; });
   const state = { selectedGroupId: ref<string | null>('one'), selectedGroupDetail: ref<GroupDetail | null>(detail('one')),
     joiningGroupId: ref<string | null>(null), joinedGroupId: ref<string | null>(null), joinedGroupDetail: ref<GroupDetail | null>(null), groups: ref([detail('one')]),
-    editorOpen: ref(false), editingGroup: ref<GroupDetail | null>(null),
+    editorOpen: ref(false), editingGroup: ref<GroupDetail | null>(null), groupEntryInvitation: ref(''),
     management: ref<{ group: GroupDetail; mode: string } | null>(null), groupError: ref(''), groupLoading: ref(false),
     accountCache: { revision: 0, read: vi.fn(async () => null), write: vi.fn() }, ApiRequestError: class extends Error {},
     viewingWindows: { value: { closeAll: vi.fn() } },
@@ -49,14 +52,32 @@ function setup() {
   };
   // 执行 App 正式弹窗回调、切群监听及销毁清理；只替代 HTTP 和 RTC 边界。
   const app = scope.run(() => runInNewContext(`${compiled}\n({ ${functionNames.join(', ')} })`, {
-    ...state, selectedGroup: { get value() { const group = state.groups.value.find(group => group.id === state.selectedGroupId.value);
+    ...state, props, emit, selectedGroup: { get value() { const group = state.groups.value.find(group => group.id === state.selectedGroupId.value);
       if (group) { const { members, ...summary } = group; return summary; } } }, AbortController, onScopeDispose, watch,
   })) as {
     loadGroup(id: string): Promise<void>; openEditor(): void; closeGroupEditor(): void; createGroupFromDialog(name: string, description: string, avatar: string): Promise<void>;
     openGroupAction(action: 'edit' | 'members' | 'invite'): Promise<void>; joinedFromCode(group: GroupDetail): void;
   };
-  return { state, app, scope };
+  return { state, app, scope, props, emit };
 }
+
+it('启动邀请等待现有弹窗关闭，打开待确认的入群框且只领取一次', async () => {
+  const { state, app, props, emit } = setup();
+  app.openEditor();
+  const invitation = 'https://friends.example/join#group=Room-Only-Code01';
+  props.groupInvitation = invitation;
+  await nextTick();
+  expect(state.groupEntryInvitation.value).toBe('');
+  expect(emit).not.toHaveBeenCalled();
+  app.closeGroupEditor();
+  await nextTick();
+  expect(state.editorOpen.value).toBe(true);
+  expect(state.groupEntryInvitation.value).toBe(invitation);
+  expect(emit).toHaveBeenCalledExactlyOnceWith('groupInvitationOpened');
+  app.closeGroupEditor();
+  await nextTick();
+  expect(state.editorOpen.value).toBe(false);
+});
 
 it('切群时取消旧管理请求，旧失败不覆盖新群错误', async () => {
   const { state, app } = setup();
