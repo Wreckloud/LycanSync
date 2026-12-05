@@ -220,10 +220,10 @@ function createStartupUpdate({ enabled, version, createUpdater, onChange, before
           publish({ intent: 'startup' });
           void checkAndInstall(++generation);
         }
-        // 登录入口先放行。只有本次已加载的更新器才需要检查自己的安装缓存。
+        // 登录入口先放行；初始化本地下载缓存不等于联网检查。
         void startupPromise.then(async () => {
-          if (!enabled || !updaterCachePath || !updater) return;
-          const { cacheDir } = await updater.getOrCreateDownloadHelper();
+          if (!enabled || !updaterCachePath) return;
+          const { cacheDir } = await getUpdater().getOrCreateDownloadHelper();
           await removeInstalledUpdateDownload(updaterCachePath, cacheDir, version);
         }).catch(error => console.warn('本次未能回收已安装的更新下载包', error.code ?? error.name));
       }

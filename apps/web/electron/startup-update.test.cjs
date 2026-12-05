@@ -149,6 +149,19 @@ test('启动立即放行，后台只回收已安装版本的副本并保留差�
   await removeInstalledUpdateDownload(disk.root, disk.helper.cacheDir, disk.version);
 });
 
+test('关闭自动更新后，启动仍能回收重复安装包且不联网', async t => {
+  const disk = await installedUpdateFixture(t);
+  const settingsPath = join(disk.root, 'update-settings.json');
+  await writeFile(settingsPath, JSON.stringify({ autoUpdate: false }));
+  const f = fixture({ updaterCachePath: disk.root, settingsPath });
+  f.updater.getOrCreateDownloadHelper = async () => disk.helper;
+  assert.equal((await f.startup.start()).autoUpdate, false);
+  await t.waitFor(() => assert.equal(existsSync(disk.downloaded), false));
+  assert.deepEqual(await readFile(disk.baseline), disk.contents);
+  assert.equal(f.counts().checkCount, 0);
+  assert.equal(f.counts().downloadCount, 0);
+});
+
 test('安装失败仍运行旧版时，SDK 下次仍可复用已校验的新包', async t => {
   const disk = await installedUpdateFixture(t);
   await removeInstalledUpdateDownload(disk.root, disk.helper.cacheDir, '0.0.2');
