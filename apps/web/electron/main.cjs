@@ -14,7 +14,8 @@ const { validNativeAudioSessionId } = require('./native-audio-session.cjs');
 const { createApplicationAudioSources } = require('./application-audio-sources.cjs');
 const { createNativeScreenAudio } = require('./native-screen-audio.cjs');
 const { createNativeVideoSession } = require('./native-video-session.cjs');
-const { createCaptureAccess, captureAccessPrompt } = require('./capture-access.cjs');
+const { randomUUID } = require('node:crypto');
+const { createCaptureAccess } = require('./capture-access.cjs');
 const { createDiagnosticCopies } = require('./diagnostic-copies.cjs');
 const { createSaveDirectories } = require('./save-directories.cjs');
 const { createRecording } = require('./recording.cjs');
@@ -401,13 +402,38 @@ const nativeScreenAudio = createNativeScreenAudio({ host: obsCaptureHost, getVid
 const annotationOverlay = createAnnotationOverlay({ BrowserWindow, screen, session, getVideo: () => nativeVideo.current,
   readWindowPlacement: (sessionId, overlayWindowId) => mediaHelper.readAnnotationWindow(sessionId, overlayWindowId),
   onFailure: reason => { void writeMediaDiagnostic({ stage: 'annotationOverlayUnavailable', reason }); } });
+function confirmTemporaryCaptureAccess(signal) {
+  if (!mainWindow || mainWindow.isDestroyed() || closing || signal?.aborted) return false;
+  const contents = mainWindow.webContents;
+  const frame = contents.mainFrame;
+  const requestId = randomUUID();
+  return new Promise(resolve => {
+    function finish(allowed) {
+      ipcMain.removeListener('media:capture-access:answer', answer);
+      signal?.removeEventListener('abort', cancel);
+      contents.removeListener('destroyed', cancel);
+      contents.removeListener('render-process-gone', cancel);
+      contents.removeListener('did-navigate', cancel);
+      resolve(allowed);
+      if (!contents.isDestroyed() && !contents.isCrashed() && !frame.detached && contents.mainFrame === frame) {
+        frame.send('media:capture-access:prompt', requestId, false);
+      }
+    }
+    function cancel() { finish(false); }
+    function answer(event, id, allowed) {
+      if (id === requestId && event.senderFrame === frame && trustedSender(event) && typeof allowed === 'boolean') finish(allowed);
+    }
+    ipcMain.on('media:capture-access:answer', answer);
+    signal?.addEventListener('abort', cancel, { once: true });
+    contents.once('destroyed', cancel);
+    contents.once('render-process-gone', cancel);
+    contents.once('did-navigate', cancel);
+    if (frame.detached) cancel();
+    else frame.send('media:capture-access:prompt', requestId, true);
+  });
+}
 const captureAccess = createCaptureAccess({ executablePath: obsHostSettings.executablePath,
-  confirmTemporaryAccess: async signal => {
-    if (!mainWindow || mainWindow.isDestroyed() || closing || signal?.aborted) return false;
-    const { response } = await dialog.showMessageBox(mainWindow, { ...captureAccessPrompt, signal });
-    return response === 1;
-  },
-});
+  confirmTemporaryAccess: confirmTemporaryCaptureAccess });
 const nativeVideo = createNativeVideoSession({ host: obsCaptureHost, mediaHelper, captureAccess,
   getSources: () => nativeVideoSourcesById, isCaptureGame: executable => activityMonitor.isCaptureGame(executable),
   getBridge: () => nativeMediaBridge ??= loadNativeMediaBridge(), getWindow: () => mainWindow, sharedTexture,

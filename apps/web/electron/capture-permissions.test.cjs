@@ -2,8 +2,36 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { test } = require('node:test');
+const { EventEmitter } = require('node:events');
 const { runInNewContext } = require('node:vm');
 const { matchNativeVideoSourceThumbnails, monitorDisplayId, createNativeThumbnailCache } = require('./native-video-thumbnails.cjs');
+
+test('授权说明只接收当前主页面的本次答复，停止后清理监听', async () => {
+  const source = readFileSync(join(__dirname, 'main.cjs'), 'utf8');
+  const start = source.indexOf('function confirmTemporaryCaptureAccess(');
+  const end = source.indexOf('const captureAccess =', start);
+  const ipcMain = new EventEmitter(), contents = new EventEmitter(), messages = [];
+  const frame = { detached: false, send: (...args) => messages.push(args) };
+  Object.assign(contents, { mainFrame: frame, isDestroyed: () => false, isCrashed: () => false });
+  const context = { ipcMain, mainWindow: { isDestroyed: () => false, webContents: contents }, closing: false,
+    randomUUID: () => 'current-request', trustedSender: event => event.sender === contents };
+  runInNewContext(source.slice(start, end), context);
+  const controller = new AbortController();
+  const response = context.confirmTemporaryCaptureAccess(controller.signal);
+  assert.deepEqual(messages, [['media:capture-access:prompt', 'current-request', true]]);
+  const channel = 'media:capture-access:answer';
+  ipcMain.emit(channel, { sender: contents, senderFrame: {} }, 'current-request', true);
+  ipcMain.emit(channel, { sender: contents, senderFrame: frame }, 'old-request', true);
+  assert.equal(ipcMain.listenerCount(channel), 1);
+  controller.abort();
+  assert.equal(await response, false);
+  assert.equal(ipcMain.listenerCount(channel), 0);
+  assert.deepEqual(messages.at(-1), ['media:capture-access:prompt', 'current-request', false]);
+  const allowed = context.confirmTemporaryCaptureAccess(new AbortController().signal);
+  ipcMain.emit(channel, { sender: contents, senderFrame: frame }, 'current-request', true);
+  assert.equal(await allowed, true);
+  assert.equal(ipcMain.listenerCount(channel), 0);
+});
 
 test('共享来源 IPC 保留最小化的普通窗口及其身份', async () => {
   const source = readFileSync(join(__dirname, 'main.cjs'), 'utf8');

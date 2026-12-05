@@ -22,6 +22,7 @@ import SettingsView from './components/SettingsView.vue';
 import AppNotice from './components/AppNotice.vue';
 import GroupEntryDialog from './components/GroupEntryDialog.vue';
 import DialogTransition from './components/DialogTransition.vue';
+import CaptureAccessDialog from './components/CaptureAccessDialog.vue';
 import GroupMenu from './components/GroupMenu.vue';
 import ViewingConnectionStatus from './components/ViewingConnectionStatus.vue';
 import GroupManagementDialog from './components/GroupManagementDialog.vue';
@@ -98,6 +99,21 @@ const { inputGain, outputVolume, backgroundMediaVolume, focusedShareVolume, focu
 const audioProcessing = audioPreferences.processing;
 const callSoundPreferences = useCallSoundPreferences(props.user.id);
 const desktop = window.lycanDesktop;
+const captureAccessRequestId = ref<string | null>(null);
+const removeCaptureAccessListener = desktop?.onCaptureAccessPrompt?.((requestId, open) => {
+  if (open) captureAccessRequestId.value = requestId;
+  else if (captureAccessRequestId.value === requestId) captureAccessRequestId.value = null;
+});
+function answerCaptureAccessPrompt(allowed: boolean) {
+  const requestId = captureAccessRequestId.value;
+  if (!requestId) return;
+  captureAccessRequestId.value = null;
+  desktop?.answerCaptureAccessPrompt(requestId, allowed);
+}
+onScopeDispose(() => {
+  answerCaptureAccessPrompt(false);
+  removeCaptureAccessListener?.();
+});
 const audioOutput = useAudioOutput(audioPreferences, navigator.mediaDevices, desktop);
 const callSounds = useCallSounds(outputVolume, callSoundPreferences, audioOutput);
 const { notice: viewerNotice, noticeEvent: viewerNoticeEvent } = useNotice();
@@ -1512,6 +1528,11 @@ function participantListening(participant: Participant) {
         </div>
       </template>
     </ScreenShareWindows>
+    <Teleport to="body">
+      <DialogTransition>
+        <CaptureAccessDialog v-if="captureAccessRequestId" :key="captureAccessRequestId" @answer="answerCaptureAccessPrompt" />
+      </DialogTransition>
+    </Teleport>
     <RemoteAudio v-for="item in remoteAudioTracks" :key="item.track.sid" :track="item.track"
       :shared-audio="item.source === Track.Source.ScreenShareAudio"
       :output="audioOutput"

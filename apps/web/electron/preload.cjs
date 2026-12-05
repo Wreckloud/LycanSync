@@ -225,6 +225,12 @@ contextBridge.exposeInMainWorld('lycanDesktop', {
   getSystemIdleState: () => ipcRenderer.invoke('presence:system-idle-state'),
   getAutoStart: () => ipcRenderer.invoke('settings:auto-start:get'),
   getCaptureAccess: () => ipcRenderer.invoke('settings:capture-access:get'),
+  onCaptureAccessPrompt: callback => {
+    const listener = (_event, requestId, open) => callback(requestId, open);
+    ipcRenderer.on('media:capture-access:prompt', listener);
+    return () => ipcRenderer.removeListener('media:capture-access:prompt', listener);
+  },
+  answerCaptureAccessPrompt: (requestId, allowed) => ipcRenderer.send('media:capture-access:answer', requestId, allowed),
   setCaptureAccess: enabled => ipcRenderer.invoke('settings:capture-access:set', enabled),
   setAutoStart: (enabled) => ipcRenderer.invoke('settings:auto-start:set', enabled),
   getTraySettings: () => ipcRenderer.invoke('settings:tray:get'),

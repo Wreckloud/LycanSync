@@ -250,6 +250,8 @@ interface Window {
     getSystemIdleState(): Promise<{ state: 'active' | 'idle' | 'locked' | 'unknown'; idleSeconds: number }>;
     getAutoStart(): Promise<{ supported: boolean; enabled: boolean }>;
     getCaptureAccess(): Promise<{ enabled: boolean; available: boolean }>;
+    onCaptureAccessPrompt(callback: (requestId: string, open: boolean) => void): () => void;
+    answerCaptureAccessPrompt(requestId: string, allowed: boolean): void;
     setCaptureAccess(enabled: boolean): Promise<{ enabled: boolean; available: boolean }>;
     setAutoStart(enabled: boolean): Promise<{ supported: boolean; enabled: boolean }>;
     getTraySettings(): Promise<{ supported: boolean; enabled: boolean; error: string }>;

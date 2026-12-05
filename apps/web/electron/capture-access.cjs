@@ -1,13 +1,6 @@
 const { execFile } = require('node:child_process');
 const { win32 } = require('node:path');
 
-const captureAccessPrompt = {
-  type: 'question', title: '尝试无黄框共享',
-  message: '这个游戏以管理员身份运行',
-  detail: '点击「继续授权」后，Windows 会询问是否允许采集组件使用管理员权限。LycanSync 会尝试无黄框采集，不会开启长期授权。\n\n跳过也会继续共享这个窗口，Win10 可能显示系统黄框。',
-  buttons: ['跳过并共享', '继续授权'], defaultId: 0, cancelId: 0, noLink: true,
-};
-
 function createCaptureAccess({ executablePath, confirmTemporaryAccess, runFile = execFile, platform = process.platform }) {
   let preparing;
   let changing = false;
@@ -64,4 +57,4 @@ function createCaptureAccess({ executablePath, confirmTemporaryAccess, runFile =
   return { status, setEnabled, prepare };
 }
 
-module.exports = { createCaptureAccess, captureAccessPrompt };
+module.exports = { createCaptureAccess };
