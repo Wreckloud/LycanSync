@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
-import { ArrowRight, X } from '@lucide/vue';
+import { ArrowRight, ChevronDown, Copy, Pencil, RefreshCw, Trash2, X } from '@lucide/vue';
+import Avatar from './Avatar.vue';
 import InlineFeedback from './InlineFeedback.vue';
 import { motionDurationMs } from '../styles/motion';
 import MemberPicker, { type MemberOption } from './MemberPicker.vue';
@@ -22,25 +23,31 @@ let animation: Animation | undefined;
 let motion = 0;
 const linkInput = ref<HTMLInputElement | null>(null);
 const selectedMember = ref<MemberOption | null>(null);
-const operation = ref<'recovery' | 'note' | 'revoke' | 'renew' | null>(null);
+const operation = ref<'recovery' | 'revoke' | 'renew' | null>(null);
 const selectedLink = ref<AccessLinkRecord | null>(null);
 const editingNote = ref('');
+const editingNoteId = ref('');
+let noteButton: HTMLElement | null = null;
 const generatedForConfirmation = ref(false);
 const { links, offset, filter, note, target, generatedUrl, generatedRecord, error, recordsError,
   recordsLoaded, busy, refreshing, locked, currentTime, refresh, prepareInvitation,
-  generate, revoke, copyLink, saveNote, page } = useMemberAccess(computed(() => props.active), props.mode, message => emit('notice', message));
+  generate, revoke, copyLink, saveNote, page, expandedId, details, detailsError, loadingDetails,
+  loadDetails, collapseDetails } = useMemberAccess(computed(() => props.active), props.mode, message => emit('notice', message));
 const title = computed(() => ({ invite: '邀请新朋友', recovery: '恢复成员登录', links: '链接管理' })[props.mode]);
 const pending = (link: AccessLinkRecord) => accessLinkStatus(link, currentTime.value) === '待使用';
+const linkKind = (link: AccessLinkRecord) => link.kind === 'RECOVERY' ? '恢复链接' : '邀请链接';
+const linkName = (link: AccessLinkRecord) => link.note || linkKind(link);
+const linkDate = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'medium', hourCycle: 'h23' });
+const formatLinkTime = (value: string) => linkDate.format(new Date(value));
 const recoveryTargets = computed(() => new Set(links.value.filter(pending).map(link => link.targetId)));
 const existingRecovery = computed(() => !!selectedMember.value && recoveryTargets.value.has(selectedMember.value.userId));
 const confirmationTitle = computed(() => {
   if (generatedForConfirmation.value) return operation.value === 'recovery' ? '恢复链接已生成' : '链接已重新生成';
   if (operation.value === 'recovery') return existingRecovery.value ? '重新生成恢复链接' : '确认恢复成员登录';
-  return operation.value === 'note' ? '修改备注' : operation.value === 'revoke' ? '撤销链接' : '重新生成链接';
+  return operation.value === 'revoke' ? '撤销链接' : '重新生成链接';
 });
 const confirmationAction = computed(() => {
   if (generatedForConfirmation.value) return '复制链接';
-  if (operation.value === 'note') return '保存备注';
   if (operation.value === 'revoke') return '确认撤销';
   if (operation.value === 'renew') return '重新生成';
   return existingRecovery.value ? '重新生成恢复链接' : '生成恢复链接';
@@ -62,8 +69,7 @@ function cancelOperation() { if (!locked.value) { operation.value = null; error.
 async function confirmOperation() {
   if (locked.value) return;
   let done = false;
-  if (operation.value === 'note' && selectedLink.value) done = await saveNote(selectedLink.value.id, editingNote.value);
-  else if (operation.value === 'revoke' && selectedLink.value) done = await revoke(selectedLink.value.id);
+  if (operation.value === 'revoke' && selectedLink.value) done = await revoke(selectedLink.value.id);
   else {
     // 生成与复制分开操作，复制失败后保留结果，不重复生成或使刚发出的链接失效。
     if (generatedForConfirmation.value) done = await copyLink();
@@ -83,10 +89,35 @@ async function copy(id?: string) {
   if (!copied && generatedUrl.value) { linkInput.value?.focus(); linkInput.value?.select(); }
   else if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true });
 }
-function edit(link: AccessLinkRecord, action: 'note' | 'revoke' | 'renew') {
-  selectedLink.value = link; editingNote.value = link.note; generatedForConfirmation.value = false;
+function edit(link: AccessLinkRecord, action: 'revoke' | 'renew') {
+  selectedLink.value = link; generatedForConfirmation.value = false;
   error.value = ''; operation.value = action; void focusConfirmation();
 }
+async function editNote(link: AccessLinkRecord, event: MouseEvent) {
+  noteButton = event.currentTarget as HTMLElement;
+  editingNote.value = link.note; editingNoteId.value = link.id; error.value = '';
+  await nextTick();
+  const input = dialog.value?.querySelector<HTMLInputElement>('.access-note-input');
+  input?.focus(); input?.select();
+}
+async function endNoteEdit(restoreFocus: boolean) {
+  const opener = noteButton;
+  editingNoteId.value = ''; noteButton = null;
+  if (restoreFocus) {
+    await nextTick(); opener?.focus({ preventScroll: true });
+  }
+}
+async function submitNote(link: AccessLinkRecord, restoreFocus = false) {
+  if (editingNoteId.value !== link.id || locked.value) return;
+  if (editingNote.value.trim() === link.note || await saveNote(link.id, editingNote.value)) await endNoteEdit(restoreFocus);
+}
+function cancelNote() { if (!locked.value) { error.value = ''; void endNoteEdit(true); } }
+function toggleDetails(id: string) {
+  if (expandedId.value === id) collapseDetails(); else void loadDetails(id);
+}
+watch(links, (records) => {
+  if (editingNoteId.value && !records.some(link => link.id === editingNoteId.value && pending(link))) void endNoteEdit(false);
+});
 async function saveInvitationNote() {
   if (generatedRecord.value && await saveNote(generatedRecord.value.id, note.value)) emit('notice', '备注已保存。');
 }
@@ -156,22 +187,47 @@ onMounted(() => dialog.value?.focus());
         <div id="access-records" class="access-records" role="tabpanel" :aria-labelledby="`access-filter-${filter}`" :aria-busy="!recordsLoaded && refreshing">
           <p v-if="recordsLoaded && !links.length && !recordsError">暂无{{ filter === 'PENDING' ? '待使用的链接' : '记录' }}</p>
           <article v-for="link in links" :key="link.id" class="access-record" :data-link-id="link.id">
-            <div class="access-record-heading"><strong>{{ link.note || (link.kind === 'RECOVERY' ? '恢复链接' : '邀请链接') }}</strong><small>{{ accessLinkStatus(link, currentTime) === '已完成' ? '已使用' : accessLinkStatus(link, currentTime) }}</small></div>
-            <small>{{ link.kind === 'RECOVERY' ? '恢复登录' : '邀请加入' }} · {{ pending(link) ? '到期' : '创建' }}：{{ new Date(pending(link) ? link.expiresAt : link.createdAt).toLocaleString() }}</small>
-            <small v-if="link.lastFailure" class="error">{{ link.lastFailure }}</small>
+            <div class="access-record-heading">
+              <input v-if="editingNoteId === link.id" v-model="editingNote" class="access-note-input" aria-label="备注" maxlength="100"
+                :readonly="locked" placeholder="朋友的名字或用途" @blur="submitNote(link)" @keydown.enter.prevent="submitNote(link, true)" @keydown.esc.stop.prevent="cancelNote" />
+              <strong v-else :title="linkName(link)">{{ linkName(link) }}</strong>
+              <button v-if="pending(link)" v-show="editingNoteId !== link.id" type="button" class="access-icon" aria-label="修改备注" title="修改备注"
+                :disabled="locked" @click="editNote(link, $event)"><Pencil :size="15" aria-hidden="true" /></button>
+              <button type="button" class="access-disclosure" :aria-label="`${expandedId === link.id ? '收起' : '展开'}详情，${linkName(link)}`"
+                :aria-expanded="expandedId === link.id" :aria-controls="`access-details-${link.id}`" @click="toggleDetails(link.id)">
+                <small>{{ link.consumedAt ? '已使用' : accessLinkStatus(link, currentTime) }}</small><ChevronDown :size="16" aria-hidden="true" />
+              </button>
+            </div>
+            <InlineFeedback v-if="editingNoteId === link.id" :message="error" :pending="busy ? '正在保存备注…' : ''" />
+            <small v-if="pending(link)">到期：{{ formatLinkTime(link.expiresAt) }}</small>
+            <div v-if="expandedId === link.id" :id="`access-details-${link.id}`" class="access-details" :aria-busy="loadingDetails">
+              <InlineFeedback :message="detailsError" :pending="loadingDetails ? '正在读取详情…' : ''" />
+              <button v-if="detailsError" type="button" @click="loadDetails(link.id)">重试</button>
+              <dl v-if="details">
+                <template v-if="link.consumedAt">
+                  <dt>使用账号</dt><dd class="access-account"><Avatar v-if="details.usedBy" :src="details.usedBy.avatar" :icon-size="14" placeholder-class="access-avatar-placeholder" />{{ details.usedBy?.nickname ?? '账号资料不可用' }}</dd>
+                  <dt>使用时间</dt><dd><time :datetime="link.consumedAt">{{ formatLinkTime(link.consumedAt) }}</time></dd>
+                </template>
+                <dt>创建人</dt><dd>{{ details.creatorNickname ?? '暂无记录' }}</dd>
+                <dt>创建时间</dt><dd><time :datetime="link.createdAt">{{ formatLinkTime(link.createdAt) }}</time></dd>
+                <template v-if="link.revokedAt">
+                  <dt>撤销时间</dt><dd><time :datetime="link.revokedAt">{{ formatLinkTime(link.revokedAt) }}</time></dd>
+                </template>
+                <template v-if="link.note"><dt>链接类型</dt><dd>{{ linkKind(link) }}</dd></template>
+              </dl>
+              <small v-if="link.lastFailure" class="error">{{ link.lastFailure }}</small>
+            </div>
             <div v-if="!link.consumedAt" class="button-actions">
-              <template v-if="pending(link)">
-                <button type="button" :disabled="locked" @click="copy(link.id)">复制链接</button>
-                <button type="button" :disabled="locked" @click="edit(link, 'note')">修改备注</button>
-              </template>
-              <button type="button" :disabled="locked" @click="edit(link, 'renew')">重新生成</button>
-              <button v-if="!link.revokedAt" type="button" :disabled="locked" @click="edit(link, 'revoke')">撤销</button>
+              <button v-if="pending(link)" type="button" :disabled="locked" @click="copy(link.id)"><Copy :size="15" aria-hidden="true" />复制链接</button>
+              <button type="button" :disabled="locked" @click="edit(link, 'renew')"><RefreshCw :size="15" aria-hidden="true" />重新生成</button>
+              <button v-if="!link.revokedAt" type="button" class="settings-button access-revoke" aria-label="撤销链接" title="撤销链接"
+                :disabled="locked" @click="edit(link, 'revoke')"><Trash2 :size="15" aria-hidden="true" /></button>
             </div>
           </article>
           <InlineFeedback :message="recordsError" :pending="!recordsLoaded && refreshing ? '正在读取链接…' : ''" />
           <button v-if="recordsError" type="button" :disabled="locked" @click="refresh">重试</button>
         </div>
-        <InlineFeedback :message="operation ? '' : error" />
+        <InlineFeedback :message="operation || editingNoteId ? '' : error" />
         <label v-if="!operation && error && generatedUrl" class="settings-field">链接<input ref="linkInput" :value="generatedUrl" readonly aria-label="手动复制链接" /></label>
         <div v-if="offset || links.length === 100" class="access-pagination">
           <button type="button" :disabled="locked || offset === 0" @click="page(-1)">上一页记录</button>
@@ -194,9 +250,6 @@ onMounted(() => dialog.value?.focus());
               <MemberIdentity v-if="selectedMember" :member="selectedMember" :description="existingRecovery ? '已有待使用的恢复链接' : '尚未生成恢复链接'" />
               <p>{{ existingRecovery ? '重新生成后，之前的恢复链接将失效。' : '恢复链接 12 小时有效，请仅发给这位成员。' }}对方使用后，旧设备将退出登录。</p>
               <label class="settings-field" for="recovery-note"><span>备注 <small>选填，仅服主可见</small></span><input id="recovery-note" v-model="note" maxlength="100" :disabled="locked" /></label>
-            </template>
-            <template v-else-if="operation === 'note'">
-              <label class="settings-field" for="access-note"><span>备注 <small>选填，仅服主可见</small></span><input id="access-note" v-model="editingNote" maxlength="100" :disabled="locked" placeholder="朋友的名字或用途" /></label>
             </template>
             <template v-else>
               <strong v-if="selectedLink?.note">{{ selectedLink.note }}</strong>
@@ -236,8 +289,22 @@ small { font-size: 12px; }
 .access-records { height: min(360px, 45dvh); overflow-y: auto; scrollbar-gutter: stable; }
 .access-record { display: grid; gap: 8px; padding: 16px 0; border-bottom: 1px solid var(--border-soft); }
 .access-record:first-child { padding-top: 0; }
-.access-record-heading strong { min-width: 0; overflow-wrap: anywhere; }
+.access-record-heading { gap: 8px; }
+.access-record-heading strong, .access-note-input { flex: 1; min-width: 0; }
+.access-record-heading strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .access-record-heading small { flex-shrink: 0; }
+.access-icon, .access-disclosure { display: inline-flex; flex-shrink: 0; align-items: center; gap: 6px; min-height: 32px; padding: 4px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
+.access-icon:hover:not(:disabled), .access-disclosure:hover { color: var(--text); background: var(--panel-raised); }
+.access-disclosure[aria-expanded='true'] svg { transform: rotate(180deg); }
+.access-details { padding: 10px 12px; border-radius: 6px; background: var(--background); overflow-wrap: anywhere; }
+.access-details dl { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px 12px; margin: 0; font-size: 13px; }
+.access-details dt { color: var(--muted); }
+.access-details dd { margin: 0; }
+.access-account { display: flex; align-items: center; gap: 8px; }
+.access-account img, .access-avatar-placeholder { width: 24px; height: 24px; flex-shrink: 0; border-radius: 50%; object-fit: cover; }
+.access-avatar-placeholder { display: grid; place-items: center; background: var(--panel-raised); color: var(--muted); }
 .access-record .button-actions, .access-pagination { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.access-record .button-actions button { display: inline-flex; align-items: center; gap: 5px; }
+.access-revoke { color: var(--danger); }
 @media (max-width: 420px) { .member-access-dialog { padding: 20px; } .invitation-note { grid-template-columns: minmax(0, 1fr); } }
 </style>

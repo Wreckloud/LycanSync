@@ -46,6 +46,20 @@ public class AccessLinkService {
     public record GeneratedLink(AccessLink record, String url) { }
     public record LinkPreview(String kind, String status, String serverName) { }
 
+    /**
+     * 服主展开单条链接时所需的成员资料。
+     * @author Wreckloud
+     * @since 2026-12-06
+     */
+    public record LinkDetails(String creatorNickname, UsedAccount usedBy) { }
+
+    /**
+     * 已使用链接的账号展示信息。
+     * @author Wreckloud
+     * @since 2026-12-06
+     */
+    public record UsedAccount(String nickname, String avatar) { }
+
     public GeneratedLink create(AuthenticatedUser administrator, AccessLinkRequest request) {
         requireAdministrator(administrator);
         if (!"INVITE".equals(request.kind()) && !"RECOVERY".equals(request.kind())) throw invalid("请选择邀请或恢复登录");
@@ -94,6 +108,16 @@ public class AccessLinkService {
         if (offset < 0 || !List.of("ALL", "PENDING", "USED", "REVOKED").contains(status)
                 || !List.of("", "INVITE", "RECOVERY").contains(kind)) throw invalid("链接筛选条件无效");
         return links.list(offset, status, kind, now());
+    }
+
+    public LinkDetails details(AuthenticatedUser administrator, UUID id) {
+        requireAdministrator(administrator);
+        AccessLink link = links.findById(id);
+        if (link == null) throw notFound();
+        AuthUser creator = link.creatorId() == null ? null : users.findUserProfile(link.creatorId());
+        AuthUser usedBy = link.resultUserId() == null ? null : users.findUserProfile(link.resultUserId());
+        return new LinkDetails(creator == null ? null : creator.nickname(),
+                usedBy == null ? null : new UsedAccount(usedBy.nickname(), usedBy.avatar()));
     }
 
     public GeneratedLink invitation(AuthenticatedUser administrator) {

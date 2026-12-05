@@ -12,6 +12,10 @@ export interface AccessLinkRecord {
 }
 
 export interface AccessPreview { kind: string; status: string; serverName: string }
+export interface AccessLinkDetails {
+  creatorNickname: string | null;
+  usedBy: { nickname: string; avatar: string } | null;
+}
 export interface AccessOffer { server: string; token: string }
 
 export function accessLinkStatus(link: AccessLinkRecord, now: number) {

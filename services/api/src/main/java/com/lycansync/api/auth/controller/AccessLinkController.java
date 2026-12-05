@@ -100,6 +100,12 @@ public class AccessLinkController {
         return noStore(links.read(user, id));
     }
 
+    @GetMapping("/access/links/{id}/details")
+    @Operation(summary = "服主查看单条链接详情", description = "读取创建者和使用账号的展示资料")
+    public ResponseEntity<AccessLinkService.LinkDetails> details(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID id) {
+        return noStore(links.details(user, id));
+    }
+
     @PutMapping("/access/links/{id}/note")
     @Operation(summary = "修改待使用链接备注", description = "仅服主可见，不更换链接或延长有效期")
     public ResponseEntity<Void> updateNote(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID id,

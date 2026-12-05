@@ -18,6 +18,9 @@
     <select id="lockById" resultType="com.lycansync.api.auth.model.AccessLink">
         SELECT <include refid="columns"/> FROM auth_access_link WHERE id = #{id} FOR UPDATE
     </select>
+    <select id="findById" resultType="com.lycansync.api.auth.model.AccessLink">
+        SELECT <include refid="columns"/> FROM auth_access_link WHERE id = #{id} AND kind != 'ACTIVATE'
+    </select>
     <select id="pendingToken" resultType="java.lang.String">SELECT pending_token FROM auth_access_link WHERE id = #{id}</select>
     <select id="pendingInvitation" resultType="com.lycansync.api.auth.model.AccessLink">
         SELECT <include refid="columns"/> FROM auth_access_link

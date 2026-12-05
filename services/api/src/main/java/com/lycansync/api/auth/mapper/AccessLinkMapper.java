@@ -25,6 +25,7 @@ public interface AccessLinkMapper {
     int updateNote(@Param("id") UUID id, @Param("note") String note);
     AccessLink lockByHash(@Param("hash") String hash);
     AccessLink lockById(@Param("id") UUID id);
+    AccessLink findById(@Param("id") UUID id);
     int consume(@Param("id") UUID id, @Param("userId") UUID userId, @Param("keyHash") String keyHash, @Param("now") Instant now);
     String redemptionKeyHash(@Param("id") UUID id);
     int revoke(@Param("id") UUID id, @Param("now") Instant now);

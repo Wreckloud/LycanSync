@@ -63,6 +63,24 @@ class AccessLinkServiceTests {
     }
 
     @Test
+    void shouldReadCurrentAccountDetailsOnlyForOwner() {
+        UUID id = UUID.randomUUID();
+        AccessLink used = new AccessLink(id, "INVITE", owner.id(), null, "手写备注", NOW.minusSeconds(60),
+                NOW.plusSeconds(60), NOW, null, member.id(), null, null);
+        when(links.findById(id)).thenReturn(used);
+        when(users.findUserProfile(member.id())).thenReturn(member);
+
+        assertThatThrownBy(() -> service.details(new AuthenticatedUser(member.id(), member.nickname(), false), id))
+                .isInstanceOf(AuthException.class);
+        verify(links, never()).findById(id);
+        var details = service.details(owner, id);
+        assertThat(details.creatorNickname()).isEqualTo(owner.nickname());
+        assertThat(details.usedBy().nickname()).isEqualTo(member.nickname());
+        assertThat(details.usedBy().avatar()).isEqualTo(member.avatar());
+        assertThatThrownBy(() -> service.details(owner, UUID.randomUUID())).isInstanceOf(AuthException.class);
+    }
+
+    @Test
     void shouldReusePendingInvitationAndKeepLegacyLinkValid() {
         AccessLink pending = link("INVITE", null, NOW.plusSeconds(60));
         when(links.pendingInvitation(NOW)).thenReturn(pending);

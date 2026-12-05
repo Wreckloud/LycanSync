@@ -54,6 +54,25 @@ afterEach(() => {
 });
 
 describe('成员访问链接', () => {
+  it('只展开时查询详情，切换或收起后丢弃迟到的账号资料', async () => {
+    serverLinks.push(link({ id: 'link-b' }));
+    const { state } = await open();
+    expect(request.mock.calls.some(([path]) => path.endsWith('/details'))).toBe(false);
+    let finish!: (value: { creatorNickname: string; usedBy: null }) => void;
+    request.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const first = state.loadDetails('link-a');
+    const firstSignal = request.mock.calls.at(-1)?.[3];
+    request.mockResolvedValueOnce({ creatorNickname: '第二条创建人', usedBy: null });
+    await state.loadDetails('link-b');
+    expect(firstSignal?.aborted).toBe(true);
+    finish({ creatorNickname: '第一条创建人', usedBy: null });
+    await first;
+    expect(state.expandedId.value).toBe('link-b');
+    expect(state.details.value?.creatorNickname).toBe('第二条创建人');
+    state.collapseDetails();
+    expect(state.details.value).toBeNull();
+  });
+
   it('已有邀请时展示最新链接，只在点击生成时创建额外链接', async () => {
     const { state } = await open(ref(true), 'invite');
     expect(state.generatedUrl.value).toBe(url);

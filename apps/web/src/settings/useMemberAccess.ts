@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, ref, watch, type Ref } from 'vue';
 import { authRequest } from '../auth/authApi';
-import { accessLinkStatus, type AccessLinkRecord } from '../auth/accountAccess';
+import { accessLinkStatus, type AccessLinkDetails, type AccessLinkRecord } from '../auth/accountAccess';
 
 export type MemberAccessMode = 'invite' | 'recovery' | 'links';
 export type AccessLinkFilter = 'PENDING' | 'USED' | 'REVOKED' | 'ALL';
@@ -21,15 +21,37 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
   const refreshing = ref(false);
   const copying = ref(false);
   const currentTime = ref(Date.now());
+  const expandedId = ref('');
+  const details = ref<AccessLinkDetails | null>(null);
+  const detailsError = ref('');
+  const loadingDetails = ref(false);
   const locked = computed(() => busy.value || copying.value);
   let controller = new AbortController();
   let listRequest: AbortController | undefined;
+  let detailsRequest: AbortController | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function current(request: AbortController) { return request === controller && !request.signal.aborted && active.value; }
   function visible() { return current(controller) && document.visibilityState === 'visible'; }
   function requestSignal(request: AbortController) { return AbortSignal.any([request.signal, AbortSignal.timeout(15_000)]); }
   function message(exception: unknown) { return exception instanceof Error ? exception.message : '操作失败，请重试。'; }
+  function collapseDetails() {
+    detailsRequest?.abort(); detailsRequest = undefined;
+    expandedId.value = ''; details.value = null; detailsError.value = ''; loadingDetails.value = false;
+  }
+  async function loadDetails(id: string) {
+    if (!current(controller) || !links.value.some(link => link.id === id)) return;
+    collapseDetails(); expandedId.value = id; loadingDetails.value = true;
+    const request = new AbortController(); detailsRequest = request;
+    try {
+      const result = await authRequest<AccessLinkDetails>(`access/links/${id}/details`, 'GET', undefined, requestSignal(request));
+      if (detailsRequest === request) details.value = result;
+    } catch (exception) {
+      if (detailsRequest === request) detailsError.value = message(exception);
+    } finally {
+      if (detailsRequest === request) loadingDetails.value = false;
+    }
+  }
   function scheduleRefresh() {
     clearTimeout(timer);
     if (!visible()) return;
@@ -167,6 +189,13 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
     // 生成流程会统一刷新，避免切回待使用分类时重复读取列表。
     if (!busy.value) void refresh();
   }, { flush: 'sync' });
+  watch([filter, offset, active], collapseDetails, { flush: 'sync' });
+  watch(links, (records, previous) => {
+    if (!expandedId.value) return;
+    const link = records.find(item => item.id === expandedId.value);
+    if (!link) { collapseDetails(); return; }
+    if (link.consumedAt !== previous.find(item => item.id === link.id)?.consumedAt) void loadDetails(link.id);
+  });
   function visibilityChanged() { if (visible()) void refresh(); else clearTimeout(timer); }
   watch(active, enabled => {
     controller.abort(); listRequest?.abort(); clearTimeout(timer);
@@ -180,9 +209,10 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
   }, { immediate: true, flush: 'sync' });
   document.addEventListener('visibilitychange', visibilityChanged);
   onScopeDispose(() => {
-    controller.abort(); listRequest?.abort(); clearTimeout(timer);
+    controller.abort(); listRequest?.abort(); collapseDetails(); clearTimeout(timer);
     document.removeEventListener('visibilitychange', visibilityChanged);
   });
   return { links, offset, filter, note, target, generatedUrl, generatedRecord, error, recordsError, recordsLoaded,
-    busy, refreshing, copying, locked, currentTime, refresh, prepareInvitation, generate, revoke, copyLink, saveNote, page };
+    busy, refreshing, copying, locked, currentTime, refresh, prepareInvitation, generate, revoke, copyLink, saveNote, page,
+    expandedId, details, detailsError, loadingDetails, loadDetails, collapseDetails };
 }

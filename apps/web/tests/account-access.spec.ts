@@ -501,6 +501,7 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
   const member = { id: 'member-b', nickname: '朋友乙', avatar: '', signature: '', administrator: false };
   const records: { id: string; kind: string; targetId: string | null; note: string; createdAt: string; expiresAt: string; consumedAt: string | null; revokedAt: string | null; resultUserId: string | null; lastFailure: string | null }[] = [];
   const memberQueries: string[] = [];
+  const detailRequests: string[] = [];
   let failGeneration = true;
   let failList = false;
   let generationCount = 0;
@@ -539,6 +540,11 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
     const result = (record: typeof records[number]) => ({ record, url: `https://example.com/join#token=${record.id}` });
     if (request.method() === 'GET') {
       if (url.pathname.endsWith('/url')) return route.fulfill({ json: result(current!) });
+      if (url.pathname.endsWith('/details')) {
+        detailRequests.push(current!.id);
+        return route.fulfill({ json: { creatorNickname: user.nickname,
+          usedBy: current!.consumedAt ? { nickname: '实际使用人', avatar: 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"%3E%3Crect width="24" height="24" fill="%23436579"/%3E%3Ccircle cx="12" cy="12" r="6" fill="%23cddde8"/%3E%3C/svg%3E' } : null } });
+      }
       if (failList) return route.fulfill({ status: 503, json: { detail: '暂时无法读取链接' } });
       if (delayList) await new Promise(resolve => setTimeout(resolve, 400));
       const status = url.searchParams.get('status');
@@ -690,13 +696,18 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
   } finally { resumeRefresh(); }
   const initialBox = await management.boundingBox();
   await management.locator('[data-link-id="link-2"]').getByRole('button', { name: '修改备注', exact: true }).click();
-  const noteDialog = page.getByRole('dialog', { name: '修改备注', exact: true });
-  await noteDialog.getByLabel('备注', { exact: false }).fill('管理页备注');
-  await noteDialog.getByRole('button', { name: '保存备注', exact: true }).click();
-  await expect(noteDialog).toHaveCount(0);
+  const noteInput = management.getByRole('textbox', { name: '备注', exact: true });
+  await expect(noteInput).toBeFocused();
+  await noteInput.fill('已放弃的备注');
+  await noteInput.press('Escape');
+  await expect(management.locator('[data-link-id="link-2"]').getByRole('button', { name: '修改备注', exact: true })).toBeFocused();
+  await management.locator('[data-link-id="link-2"]').getByRole('button', { name: '修改备注', exact: true }).click();
+  await noteInput.fill('管理页备注');
+  await noteInput.press('Enter');
+  await expect(noteInput).toHaveCount(0);
   await expect(management.getByText('管理页备注', { exact: true })).toBeVisible();
   await expect.poll(async () => (await management.boundingBox())!.height).toBe(initialBox!.height);
-  await management.locator('[data-link-id="link-4"]').getByRole('button', { name: '撤销', exact: true }).click();
+  await management.locator('[data-link-id="link-4"]').getByRole('button', { name: '撤销链接', exact: true }).click();
   await page.getByRole('dialog', { name: '撤销链接', exact: true }).getByRole('button', { name: '确认撤销', exact: true }).click();
   await expect(management.locator('.access-record')).toHaveCount(1);
   delayList = true;
@@ -706,6 +717,23 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
   await expect(management.locator('.access-record')).toHaveCount(1);
   expect(await management.boundingBox()).toEqual(initialBox);
   await expect(management.getByRole('button', { name: '复制链接', exact: true })).toHaveCount(0);
+  expect(detailRequests).toEqual([]);
+  await expect(management.getByText('实际使用人')).toHaveCount(0);
+  const disclosure = management.getByRole('button', { name: /展开详情，一起开黑/ });
+  await disclosure.click();
+  const usedDetails = management.locator('#access-details-link-1');
+  await expect(usedDetails.locator('.access-account')).toHaveText('实际使用人');
+  await expect(usedDetails.locator('.access-account img')).toBeVisible();
+  await expect.poll(() => usedDetails.locator('.access-account img').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  for (const text of ['使用时间', '创建时间', '创建人', '服主']) await expect(usedDetails.getByText(text, { exact: true })).toBeVisible();
+  expect(detailRequests).toEqual(['link-1']);
+  await management.screenshot({ path: testInfo.outputPath('link-management-used-details.png') });
+  await page.setViewportSize({ width: 390, height: 740 });
+  await management.screenshot({ path: testInfo.outputPath('link-management-used-details-narrow.png') });
+  expect(await management.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await management.getByRole('button', { name: /收起详情，一起开黑/ }).click();
+  await expect(usedDetails).toHaveCount(0);
   delayList = false;
   await management.getByRole('tab', { name: '已撤销', exact: true }).click();
   await expect(management.locator('[data-link-id="link-4"]')).toBeVisible();
