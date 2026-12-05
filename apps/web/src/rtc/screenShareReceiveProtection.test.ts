@@ -123,16 +123,23 @@ function receiving({ freeze = 0, reportFreeze = true, secondPrimary = false } = 
     expect(main.quality).toBe(VideoQuality.MEDIUM);
     expect(preview.paused).toBe(true);
   }
-  async function recoveryProbe({ receivedFrames = 0, decodedFrames = 0, lost = 0, second = false } = {}) {
-    const probed = second ? previewCounters : counters;
+  function advanceRecoveryStats(probed: typeof counters, { receivedFrames = 0, decodedFrames = 0, lost = 0 } = {}) {
     probed.timestamp += 180;
     probed.packetsReceived += 30;
     probed.packetsLost += lost;
     probed.framesReceived += receivedFrames;
     probed.framesDecoded += decodedFrames;
+  }
+  async function recoveryProbe({ second = false, ...sample }: Parameters<typeof advanceRecoveryStats>[1] & { second?: boolean } = {}) {
+    advanceRecoveryStats(second ? previewCounters : counters, sample);
     await vi.advanceTimersByTimeAsync(180);
   }
-  return { main, preview, counters, tick, recoveryProbe, reduce, stop, missing: () => { missing = true; } };
+  async function probeBoth(mainSample?: Parameters<typeof advanceRecoveryStats>[1]) {
+    advanceRecoveryStats(counters, mainSample);
+    advanceRecoveryStats(previewCounters);
+    await vi.advanceTimersByTimeAsync(180);
+  }
+  return { main, preview, counters, tick, recoveryProbe, probeBoth, reduce, stop, missing: () => { missing = true; } };
 }
 
 it('下行收包恢复但没有收到完整帧时，只刷新受影响的观看轨道一次', async () => {
@@ -175,6 +182,16 @@ it('第一条轨道已观察过且仍冻结时，下次观察可以选择其他�
     await f.tick(stalled);
     for (let i = 0; i < 5; i++) await f.recoveryProbe({ second: true });
     expect(refresh).toHaveBeenCalledExactlyOnceWith(f.preview, expect.any(AbortSignal));
+  } finally { f.stop(); }
+});
+
+it.each([true, false])('两路同时冻结时，先恢复收包的一路得到刷新且全房只刷新一次（第一路仍丢包：%s）', async continuedLoss => {
+  const f = receiving({ secondPrimary: true });
+  try {
+    await f.tick();
+    await f.tick({ packets: 75, lost: 25, frames: 0 });
+    for (let i = 0; i < 5; i++) await f.probeBoth({ lost: continuedLoss ? 12 : 0 });
+    expect(refresh).toHaveBeenCalledExactlyOnceWith(continuedLoss ? f.preview : f.main, expect.any(AbortSignal));
   } finally { f.stop(); }
 });
 

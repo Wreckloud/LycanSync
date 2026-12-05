@@ -6,6 +6,7 @@ const SAMPLE_MS = 2_000;
 const BAD_WINDOWS = 3;
 const RECOVERY_WINDOWS = 10;
 const MAX_TRACKS_PER_KIND = 8;
+const MAX_RECOVERY_PROBES = 2;
 const RECOVERY_POLL_MS = 180;
 const RECOVERY_OBSERVATION_MS = 750;
 const RECOVERY_PROBE_MS = 6_000;
@@ -98,8 +99,7 @@ export function startScreenShareReceiveProtection(room: Room) {
   const previous = new WeakMap<Track, ReceiveCounters>();
   const lastProbe = new WeakMap<Track, ReceiveCounters>();
   const recoveryLifetime = new AbortController();
-  let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
-  let recovering = false;
+  const recoveryProbes = new Map<Track, ReturnType<typeof setTimeout>>();
   let refreshAvailableAt = 0;
   let stopped = false;
   let polling = false;
@@ -128,20 +128,21 @@ export function startScreenShareReceiveProtection(room: Room) {
   }
 
   function watchForStalledRecovery(publication: RemoteTrackPublication, track: Track) {
-    if (recovering || room.state !== ConnectionState.Connected || performance.now() < refreshAvailableAt) return false;
+    if (recoveryProbes.has(track) || recoveryProbes.size >= MAX_RECOVERY_PROBES
+      || room.state !== ConnectionState.Connected || performance.now() < refreshAvailableAt) return;
     const start = previous.get(track);
     const last = lastProbe.get(track);
     if (!start || start.frames === undefined || start.completeFrames === undefined
-      || (last?.counters.id === start.counters.id && start.frames === last.frames)) return false;
+      || (last?.counters.id === start.counters.id && start.frames === last.frames)) return;
     const revision = readScreenShareViewing(publication)?.revision;
-    if (revision === undefined || !screenShareViewKinds(publication).primary) return false;
+    if (revision === undefined || !screenShareViewKinds(publication).primary) return;
     // 同一条轨道在重新解码前只观察一次，避免长时间断流时持续高频采样。
     lastProbe.set(track, start);
-    recovering = true;
     const samples = [start];
     const until = performance.now() + RECOVERY_PROBE_MS;
 
-    const stillWatching = () => !stopped && performance.now() < until && room.state === ConnectionState.Connected
+    const stillWatching = () => !stopped && performance.now() < until && performance.now() >= refreshAvailableAt
+      && room.state === ConnectionState.Connected
       && publication.track === track && publication.isEnabled && !publication.isMuted
       && readScreenShareViewing(publication)?.revision === revision;
 
@@ -149,12 +150,12 @@ export function startScreenShareReceiveProtection(room: Room) {
       const current = stillWatching() ? await readInbound(track, 'video') : null;
       if (!current || !stillWatching() || current.counters.id !== start.counters.id
         || current.frames !== start.frames || current.completeFrames !== start.completeFrames) {
-        recovering = false;
+        recoveryProbes.delete(track);
         return;
       }
       const timestamp = current.counters.timestamp;
       if (!Number.isFinite(timestamp) || timestamp < samples[samples.length - 1].counters.timestamp) {
-        recovering = false;
+        recoveryProbes.delete(track);
         return;
       }
       while (samples.length > 1 && timestamp - samples[1].counters.timestamp >= RECOVERY_OBSERVATION_MS) samples.shift();
@@ -162,16 +163,16 @@ export function startScreenShareReceiveProtection(room: Room) {
       if (interval.intervalMs !== null && interval.intervalMs >= RECOVERY_OBSERVATION_MS
         && interval.receivedPackets !== null && interval.receivedPackets >= 20
         && interval.lossPercent !== null && interval.lossPercent < 2) {
+        // 共用刷新冷却，避免几路同时恢复时一起请求关键帧。
         if (refreshVisibleScreenShare(publication, recoveryLifetime.signal)) refreshAvailableAt = performance.now() + REFRESH_COOLDOWN_MS;
-        recovering = false;
+        recoveryProbes.delete(track);
         return;
       }
       if (timestamp > samples[samples.length - 1].counters.timestamp) samples.push(current);
-      recoveryTimer = setTimeout(() => void probe(), RECOVERY_POLL_MS);
+      recoveryProbes.set(track, setTimeout(() => void probe(), RECOVERY_POLL_MS));
     };
 
-    recoveryTimer = setTimeout(() => void probe(), RECOVERY_POLL_MS);
-    return true;
+    recoveryProbes.set(track, setTimeout(() => void probe(), RECOVERY_POLL_MS));
   }
 
   async function poll() {
@@ -218,7 +219,7 @@ export function startScreenShareReceiveProtection(room: Room) {
       for (const [index, sample] of video.entries()) {
         const { primary, publication, track } = videoShares[index];
         if (primary && sample?.framesDecoded === 0 && sample.lost !== null && sample.lost >= 3
-          && sample.loss !== null && sample.loss >= 15 && watchForStalledRecovery(publication, track)) break;
+          && sample.loss !== null && sample.loss >= 15) watchForStalledRecovery(publication, track);
       }
     } finally { polling = false; }
   }
@@ -227,7 +228,8 @@ export function startScreenShareReceiveProtection(room: Room) {
   return () => {
     stopped = true;
     clearInterval(timer);
-    clearTimeout(recoveryTimer);
+    for (const timer of recoveryProbes.values()) clearTimeout(timer);
+    recoveryProbes.clear();
     recoveryLifetime.abort();
     for (const publication of limited) limitScreenShareReceiving(publication, false);
     limited.clear();
