@@ -2313,28 +2313,47 @@ describe('room media lifecycle', () => {
     }
   });
 
-  it('普通共享发布后即向观看者开放绘制，结束共享撤销当前轨道的笔迹', async () => {
+  it.each(['monitor:1:0', 'window:test:0'])('普通共享 %s 传递笔色，撤权及结束时清空桌面笔迹', async (sourceId) => {
     configureNativeScreenDesktop();
+    const updateOverlay = vi.fn();
+    Object.assign(window.lycanDesktop!, { updateScreenAnnotationOverlay: updateOverlay });
     const viewer = addRemoteParticipant('viewer-a');
     addRemoteParticipant('viewer-b');
     const scope = effectScope();
-    const rtc = scope.run(() => useRtcRoom({ allowScreenAnnotations: () => true,
+    const allowed = ref(true);
+    const rtc = scope.run(() => useRtcRoom({ allowScreenAnnotations: () => allowed.value,
       inputGain: 1, processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: false } }))!;
     try {
       await rtc.join('public-drawing');
       const drawingPackets = () => rtcMocks.sentPackets.filter(packet => packet.options.topic === SCREEN_ANNOTATIONS_TOPIC);
       expect(drawingPackets()).toEqual([]);
-      await rtc.setMediaEnabled(Track.Source.ScreenShare, true, { sourceId: 'window:test:0', shareAudio: false });
+      await rtc.setMediaEnabled(Track.Source.ScreenShare, true, { sourceId, shareAudio: false });
       const grant = drawingPackets().at(-1)!;
       expect(grant.options.destinationIdentities).toEqual(['viewer-a', 'viewer-b']);
       const permit = JSON.parse(new TextDecoder().decode(grant.payload));
-      const stroke = new TextEncoder().encode(JSON.stringify({ ...permit, type: 'stroke', id: 'mark', points: [[1, 2], [3, 4]] }));
+      const points = [[1, 2], [3, 4]];
+      const color = '#77bcff';
+      const stroke = new TextEncoder().encode(JSON.stringify({ ...permit, type: 'stroke', id: 'mark', points, color }));
       mockRoom().emit('dataReceived', stroke, { ...viewer }, 'reliable', SCREEN_ANNOTATIONS_TOPIC);
       expect(rtc.annotations.strokes.value).toHaveLength(0);
+      expect(updateOverlay).not.toHaveBeenCalled();
       mockRoom().emit('dataReceived', stroke, viewer, 'reliable', SCREEN_ANNOTATIONS_TOPIC);
       expect(rtc.annotations.strokes.value).toHaveLength(1);
+      const captureId = `${sourceId}-session`;
+      expect(updateOverlay).toHaveBeenLastCalledWith(captureId, [{ id: 'viewer-a:mark', points, color }]);
+      allowed.value = false;
+      expect(updateOverlay).toHaveBeenLastCalledWith(captureId, []);
+      mockRoom().emit('dataReceived', stroke, viewer, 'reliable', SCREEN_ANNOTATIONS_TOPIC);
+      expect(rtc.annotations.strokes.value).toHaveLength(0);
+      allowed.value = true;
+      const refreshedPermit = JSON.parse(new TextDecoder().decode(drawingPackets().at(-1)!.payload));
+      mockRoom().emit('dataReceived', new TextEncoder().encode(JSON.stringify({
+        ...refreshedPermit, type: 'stroke', id: 'mark-2', points, color,
+      })), viewer, 'reliable', SCREEN_ANNOTATIONS_TOPIC);
+      expect(updateOverlay).toHaveBeenLastCalledWith(captureId, [{ id: 'viewer-a:mark-2', points, color }]);
       await rtc.setMediaEnabled(Track.Source.ScreenShare, false);
       expect(rtc.annotations.strokes.value).toHaveLength(0);
+      expect(updateOverlay).toHaveBeenLastCalledWith(captureId, []);
       mockRoom().emit('dataReceived', stroke, viewer, 'reliable', SCREEN_ANNOTATIONS_TOPIC);
       expect(rtc.annotations.strokes.value).toHaveLength(0);
     } finally { await rtc.leave(); scope.stop(); }
