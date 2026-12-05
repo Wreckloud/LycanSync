@@ -71,6 +71,20 @@ it('仅在完整报告的发送轨保留服务端累计丢包，迟到修正值�
   expect(exported()).not.toHaveProperty('receiverReportedLostPackets');
 });
 
+it('完整报告仅导出发送层提供的压缩强度和目标码率', () => {
+  const sample = snapshot();
+  const stream = sample.streams[0];
+  const layer = stream.layers[0];
+  const exported = () => diagnosticReportSample(sample, new Map()).streams[0].layers[0];
+  expect(exported()).not.toHaveProperty('averageEncodeQp');
+  layer.averageEncodeQp = 35;
+  layer.targetEncodeKbps = 1550;
+  expect(exported()).toMatchObject({ averageEncodeQp: 35, targetEncodeKbps: 1550, bitrateKbps: 8000 });
+  stream.direction = '接收';
+  expect(exported()).not.toHaveProperty('averageEncodeQp');
+  expect(exported()).not.toHaveProperty('targetEncodeKbps');
+});
+
 it('完整报告只导出 ICE 协议，不导出候选地址或端口', () => {
   const sample = snapshot();
   const stream = sample.streams[0];
@@ -464,6 +478,8 @@ it('自动记录超过三十分钟持续滚动且不超过900份，导出窗口�
   const uplink = { sentPackets: 72, intervalMs: 2000, receiverReportedLossPercent: 0, receiverReportedLostPackets: 30, feedbackAgeMs: 230 };
   collect.mockImplementation(async () => {
     const next = snapshot();
+    next.streams[0].layers[0].averageEncodeQp = 35;
+    next.streams[0].layers[0].targetEncodeKbps = 1550;
     next.audio.push({ identity: 'local', source: 'microphone', direction: '发送', sampleRate: 48000, channels: 1,
       packetsLost: null, jitterMs: null, uplink });
     return next;
@@ -478,6 +494,9 @@ it('自动记录超过三十分钟持续滚动且不超过900份，导出窗口�
   expect(result.samples).toHaveLength(900);
   expect(result.samples[0]).toMatchObject({ elapsedMs: 0, actualIntervalMs: null, nativeInterval: null, obsRenderInterval: null });
   expect(result.samples[0].streams[0]).toMatchObject({ segmentReason: 'retained-window', sourceFps: null, layers: [{ fps: null, bitrateKbps: null }] });
+  expect(result.samples[0].streams[0].layers[0]).not.toHaveProperty('averageEncodeQp');
+  expect(result.samples[0].streams[0].layers[0].targetEncodeKbps).toBe(1550);
+  expect(result.samples[1].streams[0].layers[0].averageEncodeQp).toBe(35);
   expect(result.samples[0].audio[0].uplink).toEqual({ ...uplink, intervalMs: null, sentPackets: null });
   expect(result.samples[1].audio[0].uplink).toEqual(uplink);
   expect(result.samples.at(-1).streams[0].segmentReason).toBe('continuation');
@@ -743,6 +762,8 @@ it.each(['quality-change', 'dimensions-change', 'source-change', 'sampling-gap']
       receivedFps: 90, processedFps: 90 };
     if (change === 'dimensions-change') boundary.streams[0].layers[0].size = '1280×720';
     if (change === 'source-change') boundary.streams[0].sessionKey = 'private-new-session';
+    boundary.streams[0].layers[0].averageEncodeQp = 35;
+    boundary.streams[0].layers[0].targetEncodeKbps = 1550;
     const following = structuredClone(boundary);
     collect.mockResolvedValueOnce(initial);
     if (change === 'sampling-gap') collect.mockResolvedValueOnce({ ...snapshot(), streams: [] });
@@ -760,6 +781,8 @@ it.each(['quality-change', 'dimensions-change', 'source-change', 'sampling-gap']
     expect(result.samples[boundaryIndex].streams[0]).toMatchObject({ segmentReason: change,
       sourceFrames: 200, sourceFps: null, sourceIntervalMs: null, nativeInputInterval: null,
       layers: [{ frameCount: 180, fps: null, intervalMs: null, bitrateKbps: null, averageEncodeMs: null }] });
+    expect(result.samples[boundaryIndex].streams[0].layers[0]).not.toHaveProperty('averageEncodeQp');
+    expect(result.samples[boundaryIndex].streams[0].layers[0].targetEncodeKbps).toBe(1550);
     expect(result.samples[boundaryIndex + 1].streams[0]).toMatchObject({ segmentReason: 'continuation',
       sourceFps: 59, nativeInputInterval: { receivedFrames: 200, submittedFrames: 150 } });
     expect(result.summary.segments[1]).toMatchObject({ sampleCount: 2, validSampleCounts: { sourceFps: 1 },

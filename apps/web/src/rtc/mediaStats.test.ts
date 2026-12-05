@@ -6,6 +6,23 @@ function report(stats: Record<string, unknown>[]): RTCStatsReport {
 }
 
 describe('屏幕共享媒体统计', () => {
+  it('只比较同一发送层和编码的压缩强度，并分别记录目标码率', () => {
+    const previous = new Map();
+    const sample = (timestamp: number, framesEncoded: number, qpSum?: number, codecId = 'h264') => report([
+      { id: 'video', type: 'outbound-rtp', kind: 'video', codecId, timestamp, framesEncoded, qpSum, targetBitrate: 1_550_400 },
+      { id: 'received', type: 'inbound-rtp', kind: 'video', codecId, timestamp, framesDecoded: framesEncoded, qpSum, targetBitrate: 1_550_400 },
+    ]);
+    const read = (stats: RTCStatsReport) => readVideoLayers(stats, 'outbound-rtp', previous, 'screen')[0];
+    expect(read(sample(1000, 10, 300))).toMatchObject({ targetEncodeKbps: 1550 });
+    expect(read(sample(3000, 110, 3800)).averageEncodeQp).toBe(35);
+    expect(read(sample(5000, 110, 3800))).not.toHaveProperty('averageEncodeQp');
+    expect(read(sample(7000, 120, 100))).not.toHaveProperty('averageEncodeQp');
+    expect(read(sample(9000, 130, 400, 'vp9'))).not.toHaveProperty('averageEncodeQp');
+    expect(read(sample(11000, 140, undefined, 'vp9'))).not.toHaveProperty('averageEncodeQp');
+    const [received] = readVideoLayers(sample(3000, 110, 3800), 'inbound-rtp', previous, 'screen');
+    expect(received).not.toHaveProperty('targetEncodeKbps');
+    expect(received).not.toHaveProperty('averageEncodeQp');
+  });
   it('只识别实际发送报告的允许 RID，接收层与内部统计 ID 不作为 RID', () => {
     for (const direction of ['inbound-rtp', 'outbound-rtp'] as const) {
       for (const rid of ['q', 'h', 'f', 'private', undefined]) {

@@ -19,6 +19,8 @@ export interface VideoLayerStats {
   encoder: string | null;
   powerEfficientEncoder: boolean | null;
   averageEncodeMs: number | null;
+  averageEncodeQp?: number;
+  targetEncodeKbps?: number;
   decoder: string | null;
   powerEfficientDecoder: boolean | null;
   averageDecodeMs: number | null;
@@ -36,6 +38,7 @@ export interface VideoLayerStats {
 }
 
 type PreviousSample = { bytes: number | null; frames: number | null; timestamp: number; encodeTime: number | null;
+  encodedQpSum: number | null; codecId: string | undefined;
   decodeTime: number | null;
   packetsReceived: number | null; packetsLost: number | null; jitterBufferDelay: number | null;
   jitterBufferEmittedCount: number | null; feedbackTimestamp: number | null;
@@ -143,6 +146,9 @@ export function readVideoLayers(
     const frames = direction === 'outbound-rtp' ? stat.framesEncoded : stat.framesDecoded;
     const encodeTime = direction === 'outbound-rtp' && typeof stat.totalEncodeTime === 'number'
       ? stat.totalEncodeTime : null;
+    const encodedQpSum = direction === 'outbound-rtp' ? nonNegativeCounter(stat.qpSum) : null;
+    const targetBitrate = direction === 'outbound-rtp' ? finite(stat.targetBitrate) : null;
+    const codecId = typeof stat.codecId === 'string' ? stat.codecId : undefined;
     const decodeTime = direction === 'inbound-rtp' ? finite(stat.totalDecodeTime) : null;
     const sampleKey = `${trackId}:${stat.id}`;
     const last = previous.get(sampleKey);
@@ -160,6 +166,7 @@ export function readVideoLayers(
     previous.set(sampleKey, {
       bytes: finite(bytes),
       frames: typeof frames === 'number' ? frames : null, timestamp: stat.timestamp, encodeTime, decodeTime,
+      encodedQpSum, codecId,
       packetsReceived, packetsLost, jitterBufferDelay, jitterBufferEmittedCount, feedbackTimestamp,
       candidatePairId, candidatePairResponses,
     });
@@ -177,6 +184,8 @@ export function readVideoLayers(
     const codec = report.get(stat.codecId)?.mimeType;
     const frameDelta = last && last.frames !== null && typeof frames === 'number'
       ? frames - last.frames : 0;
+    const encodedQpDelta = hasComparableFrames && codecId && codecId === last.codecId
+      ? counterDelta(encodedQpSum, last.encodedQpSum) : null;
     const encoding = direction === 'outbound-rtp' ? encodings?.find((encoding) =>
       typeof stat.rid === 'string' ? encoding.rid === stat.rid : encodings.length === 1) : undefined;
     let active: boolean | null = null;
@@ -232,6 +241,9 @@ export function readVideoLayers(
         && fractionLost >= 0 && fractionLost <= 1 ? Math.round(fractionLost * 10_000) / 100 : null,
       ...(direction === 'outbound-rtp' && {
         receiverReportedLostPackets: hasNewFeedback ? finite(remote?.packetsLost) : null,
+        ...(encodedQpDelta !== null && frameDelta > 0 && Number.isFinite(frameDelta)
+          && { averageEncodeQp: Math.round(encodedQpDelta / frameDelta * 10) / 10 }),
+        ...(targetBitrate !== null && targetBitrate >= 0 && { targetEncodeKbps: Math.round(targetBitrate / 1000) }),
       }),
       feedbackAgeMs: feedbackTimestamp !== null && stat.timestamp >= feedbackTimestamp
         ? Math.round(stat.timestamp - feedbackTimestamp) : null,

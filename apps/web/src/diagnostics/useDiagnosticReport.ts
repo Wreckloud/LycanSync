@@ -315,7 +315,11 @@ export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, alias
         roundTripMs: numeric(layer.roundTripMs), transportRoundTripMs: numeric(layer.transportRoundTripMs),
         ...((layer.iceProtocol === 'udp' || layer.iceProtocol === 'tcp') && { iceProtocol: layer.iceProtocol }),
         receiverReportedLossPercent: numeric(layer.receiverReportedLossPercent),
-        ...(stream.direction === '发送' && { receiverReportedLostPackets: numeric(layer.receiverReportedLostPackets) }),
+        ...(stream.direction === '发送' && {
+          receiverReportedLostPackets: numeric(layer.receiverReportedLostPackets),
+          ...(numeric(layer.averageEncodeQp) !== null && { averageEncodeQp: layer.averageEncodeQp }),
+          ...(numeric(layer.targetEncodeKbps) !== null && { targetEncodeKbps: layer.targetEncodeKbps }),
+        }),
         feedbackAgeMs: numeric(layer.feedbackAgeMs), receiveLossPercent: numeric(layer.receiveLossPercent),
         jitterBufferMs: numeric(layer.jitterBufferMs),
         limitation: label(layer.limitation), averageEncodeMs: numeric(layer.averageEncodeMs),
@@ -588,7 +592,7 @@ export function useDiagnosticReport(options: {
             stream.playbackFps = null; stream.playbackIntervalMs = null;
             stream.nativeInputInterval = null;
             stream.layers = stream.layers.map((layer) => ({ ...layer, fps: null, intervalMs: null,
-              bitrateKbps: null, averageEncodeMs: null, averageDecodeMs: null, receiveLossPercent: null, jitterBufferMs: null }));
+              bitrateKbps: null, averageEncodeMs: null, averageEncodeQp: undefined, averageDecodeMs: null, receiveLossPercent: null, jitterBufferMs: null }));
             if (stream.direction === '发送') { exported.nativeInterval = null; exported.obsRenderInterval = null; }
           }
           return { ...stream, segmentId: segment.segmentId, segmentReason };
@@ -677,7 +681,7 @@ export function useDiagnosticReport(options: {
         streams: first.streams.map((stream) => ({ ...stream, segmentReason: 'retained-window',
           sourceFps: null, sourceIntervalMs: null, playbackFps: null, playbackIntervalMs: null, nativeInputInterval: null,
           layers: stream.layers.map((layer) => ({ ...layer, fps: null, intervalMs: null, bitrateKbps: null,
-            averageEncodeMs: null, averageDecodeMs: null, receiveLossPercent: null, jitterBufferMs: null })) })) };
+            averageEncodeMs: null, averageEncodeQp: undefined, averageDecodeMs: null, receiveLossPercent: null, jitterBufferMs: null })) })) };
       for (let index = 0; index < exportedSamples.length; index++) {
         exportedSamples[index] = { ...exportedSamples[index], elapsedMs: exportedSamples[index].elapsedMs - first.elapsedMs };
       }
@@ -729,6 +733,8 @@ export function useDiagnosticReport(options: {
           placeholderFrames: 'excluded-from-real-frame-submissions' },
         layerActive: 'outbound-rtp-active-or-matching-sender-encoding',
         layerRid: 'browser-reported-outbound-simulcast-rid; layer-number-is-display-order',
+        encoderCompression: { averageEncodeQp: 'delta-qpSum/delta-framesEncoded-for-the-same-outbound-layer-and-codec',
+          targetEncodeKbps: 'outbound-encoder-target-bitrate-not-measured-throughput' },
         videoRecovery: 'per-layer cumulative counters; keyFrames encoded for outbound, decoded for inbound; NACK/PLI sent by receiver or received by sender; retransmittedPacketsReceived inbound only',
         shareReference: '96-bit-hash-of-ephemeral-screen-video-publication; matches-sender-and-receivers-of-that-publication',
         microphoneReference: '96-bit-hash-of-ephemeral-microphone-publication; matches-sender-and-receivers-of-that-publication',
