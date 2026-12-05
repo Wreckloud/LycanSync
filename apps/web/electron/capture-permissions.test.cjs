@@ -33,7 +33,7 @@ for (const platform of ['win32', 'linux']) test(`${platform} 缩略图 IPC 保�
   runInNewContext(source.slice(start, end), {
     ipcMain: { handle: (_name, callback) => { handler = callback; } },
     trustedSender: () => true, closing: false, performance, Buffer, screen: {}, process: { platform },
-    windowThumbnails: { load: async (_state, source) => { windowCalls++;
+    nativeSourceThumbnails: { load: async (_state, source) => { windowCalls++;
       assert.ok(sources.includes(source));
       return [{ sourceId: source.sourceId, thumbnail: 'data:image/jpeg;base64,' + Buffer.from(source.windowId).toString('base64') }];
     } },
@@ -56,6 +56,36 @@ for (const platform of ['win32', 'linux']) test(`${platform} 缩略图 IPC 保�
   await assert.rejects(handler({}, [{ ...sources[0], windowId: '-1' }]), /请求参数无效/);
   assert.equal(calls, platform === 'win32' ? 0 : 1);
   assert.equal(windowCalls, platform === 'win32' ? 2 : 0);
+});
+
+test('Windows 显示器预览只使用当前发现的显示器，坐标失效时丢弃旧结果', async () => {
+  const main = readFileSync(join(__dirname, 'main.cjs'), 'utf8');
+  const start = main.indexOf("ipcMain.handle('media:video-source-thumbnails'");
+  const end = main.indexOf("ipcMain.handle('settings:screen-share:support'", start);
+  const display = { sourceId: 'monitor:1:0', kind: 'monitor', title: 'Display', width: 1920, height: 1080,
+    monitorOrigin: { x: -1920, y: 0 } };
+  const registry = new Map([[display.sourceId, display]]);
+  let handler, finish;
+  runInNewContext(main.slice(start, end), {
+    ipcMain: { handle: (_name, callback) => { handler = callback; } },
+    trustedSender: () => true, closing: false, performance, process: { platform: 'win32' },
+    mediaHelper: { videoSourceSnapshot: { state: { alive: true } } }, nativeVideoSourcesById: registry,
+    writeMediaDiagnostic: () => assert.fail('Preview should not fail'),
+    nativeSourceThumbnails: { load: (_state, source) => {
+      assert.equal(source, display);
+      return new Promise(resolve => { finish = () => resolve([{ sourceId: display.sourceId, thumbnail: 'preview' }]); });
+    } },
+  });
+  const current = handler({}, [display]);
+  finish();
+  assert.deepEqual(Array.from(await current), [{ sourceId: display.sourceId, thumbnail: 'preview' }]);
+  const stale = handler({}, [display]);
+  registry.set(display.sourceId, { ...display, monitorOrigin: { x: 0, y: 0 } });
+  finish();
+  assert.deepEqual(Array.from(await stale), []);
+  finish = undefined;
+  assert.deepEqual(Array.from(await handler({}, [display])), []);
+  assert.equal(finish, undefined);
 });
 
 test('桌面误调用 Chromium 共享时明确拒绝，不枚举来源或启动采集', () => {

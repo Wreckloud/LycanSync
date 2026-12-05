@@ -5,8 +5,12 @@ mod thumbnail;
 
 fn main() {
     #[cfg(target_os = "windows")]
-    if std::env::args().nth(1).as_deref() == Some("--window-thumbnail") {
-        if let Err(error) = thumbnail::run() {
+    if let Some(result) = match std::env::args().nth(1).as_deref() {
+        Some("--window-thumbnail") => Some(thumbnail::run()),
+        Some("--monitor-thumbnail") => Some(thumbnail::run_monitor()),
+        _ => None,
+    } {
+        if let Err(error) = result {
             eprintln!("{error}");
             std::process::exit(1);
         }

@@ -29,7 +29,7 @@ const { createMediaDiagnostics, readDiagnosticEvents, createProcessMetricsReader
 const { validateReportText, compactSavedSamples, createDiagnosticReportStore, parseDiagnosticReport, reportIdPattern } = require('./diagnostic-reports.cjs');
 const { loadServerSettings, saveServerSettings } = require('./server-settings.cjs');
 const { createNativeThumbnailCache, monitorDisplayId } = require('./native-video-thumbnails.cjs');
-const { createWindowThumbnailLoader } = require('./native-window-thumbnails.cjs');
+const { createSourceThumbnailLoader } = require('./native-window-thumbnails.cjs');
 const { parseAccessLink, accessLinkFromArguments, parseManualAccessLink } = require('./access-links.cjs');
 const { qqLoginFromArguments, validateQqAuthorization } = require('./qq-login.cjs');
 const { createStartupUpdate, parseInstallTiming } = require('./startup-update.cjs');
@@ -192,12 +192,12 @@ const audioShortcuts = createAudioShortcuts({ getWindow: () => mainWindow,
 let nativeVideoSourcesById = new Map();
 const loadNativeThumbnailBatch = createNativeThumbnailCache();
 const writeMediaDiagnostic = createMediaDiagnostics(resolve(app.getPath('userData'), 'screen-share-error.log'));
-const windowThumbnails = createWindowThumbnailLoader({ executablePath: mediaHelperPath,
+const nativeSourceThumbnails = createSourceThumbnailLoader({ executablePath: mediaHelperPath,
   inspectSource: sourceId => mediaHelper.inspectVideoSource(sourceId),
   encode: ({ bitmap, width, height }) => 'data:image/jpeg;base64,'
     + nativeImage.createFromBitmap(bitmap, { width, height }).toJPEG(80).toString('base64'),
   onTiming: entry => { void writeMediaDiagnostic(entry); } });
-app.on('will-quit', () => windowThumbnails.dispose());
+app.on('will-quit', () => nativeSourceThumbnails.dispose());
 const savedDiagnosticReports = createDiagnosticReportStore(resolve(app.getPath('userData'), 'diagnostics'));
 const diagnosticCopies = createDiagnosticCopies(app.getPath('userData'));
 let diagnosticFileTask;
@@ -1321,12 +1321,19 @@ ipcMain.handle('media:video-source-thumbnails', async (event, sources) => {
   try {
     const state = mediaHelper.videoSourceSnapshot?.state;
     if (!state?.alive || state.closed) return [];
+    const matchingSource = source => {
+      const current = nativeVideoSourcesById.get(source.sourceId);
+      if (!current || current.kind !== source.kind || current.title !== source.title || current.windowId !== source.windowId) return null;
+      if (current.kind === 'monitor' && (current.width !== source.width || current.height !== source.height
+          || current.monitorOrigin?.x !== source.monitorOrigin.x || current.monitorOrigin?.y !== source.monitorOrigin.y)) return null;
+      return current;
+    };
     const batches = await Promise.all([...new Set(sources.map(source => source.kind))].map(kind => {
-      if (kind === 'window' && process.platform === 'win32') {
+      if (process.platform === 'win32') {
+        // 即使关闭截图，Electron 枚举显示器也会阻塞主线程，导致麦克风断续。
         return Promise.all(sources.filter(source => source.kind === kind).map(source => {
-          const current = nativeVideoSourcesById.get(source.sourceId);
-          return current && current.title === source.title && current.windowId === source.windowId
-            ? windowThumbnails.load(state, current) : [];
+          const current = matchingSource(source);
+          return current ? nativeSourceThumbnails.load(state, current) : [];
         })).then(results => results.flat());
       }
       const currentSources = [...nativeVideoSourcesById.values()].filter(source => source.kind === kind)
@@ -1348,10 +1355,7 @@ ipcMain.handle('media:video-source-thumbnails', async (event, sources) => {
       }, new Set(sources.filter(source => source.kind === kind).map(source => source.sourceId)));
     }));
     if (mediaHelper.videoSourceSnapshot?.state !== state || !state.alive || state.closed) return [];
-    const requested = new Set(sources.filter(source => {
-      const current = nativeVideoSourcesById.get(source.sourceId);
-      return current && current.title === source.title && current.windowId === source.windowId;
-    }).map(source => source.sourceId));
+    const requested = new Set(sources.filter(matchingSource).map(source => source.sourceId));
     return batches.flat().filter(source => requested.has(source.sourceId));
   } catch (error) {
     void writeMediaDiagnostic({ stage: 'sourceThumbnailsFailed', message: String(error.message).slice(0, 500) });

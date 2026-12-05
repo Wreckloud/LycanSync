@@ -2,19 +2,19 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
-const { captureWindowThumbnail, createWindowThumbnailLoader } = require('./native-window-thumbnails.cjs');
+const { captureSourceThumbnail, createSourceThumbnailLoader } = require('./native-window-thumbnails.cjs');
 
 const source = index => ({ sourceId: `window:1:${index}`, windowId: String(index + 1), title: 'window' });
 const tick = () => new Promise(setImmediate);
 function fixture() {
   let time = 0;
   const captures = [], events = [];
-  const loader = createWindowThumbnailLoader({ executablePath: () => 'helper', now: () => time,
+  const loader = createSourceThumbnailLoader({ executablePath: () => 'helper', now: () => time,
     inspectSource: async id => ({ id }), encode: () => 'data:image/jpeg;base64,YQ==',
-    onTiming: event => events.push(event), capture: (_path, target) => {
+    onTiming: event => events.push(event), capture: (_path, target, options) => {
       let resolve, reject;
       const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
-      captures.push({ target, resolve, reject });
+      captures.push({ target, options, resolve, reject });
       return { promise, cancel: () => reject(new Error('thumbnailCancelled')) };
     } });
   return { loader, captures, events, setTime: value => { time = value; } };
@@ -33,6 +33,26 @@ test('两个窗口独立出图，慢任务不阻挡另一槽位，重复请求�
   f.captures[2].resolve({}); await third;
   f.captures[0].resolve({});
   assert.deepEqual(await slow, await duplicate);
+  f.loader.dispose();
+});
+
+test('显示器预览直接使用已发现的物理坐标，显示器移位后重新截图', async () => {
+  const f = fixture(), owner = {};
+  const source = { sourceId: 'monitor:1:0', kind: 'monitor', title: 'DISPLAY', width: 1920, height: 1080,
+    monitorOrigin: { x: -1920, y: 0 } };
+  const first = f.loader.load(owner, source);
+  await tick();
+  assert.deepEqual(f.captures[0].target, { device: 'DISPLAY', x: -1920, y: 0, width: 1920, height: 1080 });
+  assert.equal(f.captures[0].options.monitor, true);
+  f.captures[0].resolve({});
+  assert.equal((await first).length, 1);
+  await tick();
+  const moved = f.loader.load(owner, { ...source, monitorOrigin: { x: 0, y: 0 } });
+  await tick();
+  assert.equal(f.captures[1].target.x, 0);
+  f.captures[1].resolve({});
+  assert.equal((await moved).length, 1);
+  assert.equal(f.events.at(-1).stage, 'sourceMonitorThumbnail');
   f.loader.dispose();
 });
 
@@ -79,12 +99,12 @@ test('截图任务超时杀死自身进程并等待退出，畸形位图不能�
     child.kill = () => { setImmediate(() => child.emit('close', null)); return true; };
     return child;
   };
-  const timeout = captureWindowThumbnail('helper', {}, { spawnProcess, timeoutMs: 5 });
+  const timeout = captureSourceThumbnail('helper', {}, { spawnProcess, timeoutMs: 5 });
   await assert.rejects(timeout.promise, /thumbnailTimeout/);
-  const malformed = captureWindowThumbnail('helper', {}, { spawnProcess });
+  const malformed = captureSourceThumbnail('helper', {}, { spawnProcess });
   child.stdout.write(Buffer.alloc(8)); child.emit('close', 0);
   await assert.rejects(malformed.promise, /thumbnailOutputInvalid/);
-  const valid = captureWindowThumbnail('helper', {}, { spawnProcess });
+  const valid = captureSourceThumbnail('helper', {}, { spawnProcess });
   const bytes = Buffer.alloc(12); bytes.writeUInt32LE(1, 0); bytes.writeUInt32LE(1, 4);
   child.stdout.write(bytes); child.emit('close', 0);
   assert.equal((await valid.promise).bitmap.length, 4);

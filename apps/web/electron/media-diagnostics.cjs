@@ -97,7 +97,7 @@ async function readDiagnosticEvents(path, startedAt, endedAt) {
         const hresults = [...new Set(message.match(/\b0x[0-9a-fA-F]{8}\b/g) ?? [])].slice(0, 8);
         const audioTiming = {};
         const details = {};
-        if (stage.startsWith('screenPicker') || stage === 'sourceWindowThumbnail') {
+        if (stage.startsWith('screenPicker') || stage === 'sourceWindowThumbnail' || stage === 'sourceMonitorThumbnail') {
           for (const key of ['pickerId', 'sourceCount', 'readyCount']) {
             if (Number.isSafeInteger(entry[key]) && entry[key] >= 0) details[key] = entry[key];
           }

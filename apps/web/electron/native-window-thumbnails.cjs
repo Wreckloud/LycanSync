@@ -2,9 +2,10 @@ const { spawn } = require('node:child_process');
 
 const MAX_PREVIEW_BYTES = 256 * 144 * 4 + 8;
 
-// PrintWindow 无法取消；只在短命子进程中调用，超时不会卡住主进程或来源注册表。
-function captureWindowThumbnail(executablePath, target, { spawnProcess = spawn, timeoutMs = 1200 } = {}) {
-  const child = spawnProcess(executablePath, ['--window-thumbnail'], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+// 截图在短命子进程中执行，超时不会卡住主进程或来源注册表。
+function captureSourceThumbnail(executablePath, target, { spawnProcess = spawn, timeoutMs = 1200, monitor = false } = {}) {
+  const child = spawnProcess(executablePath, [monitor ? '--monitor-thumbnail' : '--window-thumbnail'],
+    { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   let failure;
   const promise = new Promise((resolve, reject) => {
     const chunks = [];
@@ -35,11 +36,14 @@ function captureWindowThumbnail(executablePath, target, { spawnProcess = spawn, 
   return { promise, cancel: () => { failure ??= new Error('thumbnailCancelled'); child.kill(); } };
 }
 
-function createWindowThumbnailLoader({ executablePath, inspectSource, encode,
-  onTiming = () => {}, capture = captureWindowThumbnail, now = Date.now }) {
+function createSourceThumbnailLoader({ executablePath, inspectSource, encode,
+  onTiming = () => {}, capture = captureSourceThumbnail, now = Date.now }) {
   let owner, disposed = false;
   const cache = new Map(), pending = new Map(), queue = [], active = new Set();
-  const sameSource = (entry, source) => entry && entry.title === source.title && entry.windowId === source.windowId;
+  const sameSource = (entry, source) => entry && entry.title === source.title && entry.kind === source.kind
+    && entry.windowId === source.windowId && (source.kind !== 'monitor' || (entry.width === source.width
+      && entry.height === source.height && entry.monitorOrigin?.x === source.monitorOrigin?.x
+      && entry.monitorOrigin?.y === source.monitorOrigin?.y));
   function reset() {
     cache.clear(); pending.clear();
     for (const job of queue.splice(0)) job.resolve([]);
@@ -61,9 +65,12 @@ function createWindowThumbnailLoader({ executablePath, inspectSource, encode,
     const current = () => !disposed && owner === job.owner;
     let result = [], outcome = 'failed';
     try {
-      const target = await inspectSource(job.source.sourceId);
+      const { source } = job;
+      const monitor = source.kind === 'monitor';
+      const target = monitor ? { ...source.monitorOrigin, width: source.width, height: source.height, device: source.title }
+        : await inspectSource(source.sourceId);
       if (!current()) return;
-      job.worker = capture(executablePath(), target);
+      job.worker = capture(executablePath(), target, { monitor });
       const image = await job.worker.promise;
       if (!current()) return;
       const thumbnail = encode(image);
@@ -79,7 +86,8 @@ function createWindowThumbnailLoader({ executablePath, inspectSource, encode,
         cache.delete(job.source.sourceId);
         cache.set(job.source.sourceId, { ...job.source, result, failures, createdAt: now() });
         while (cache.size > 24) cache.delete(cache.keys().next().value);
-        onTiming({ stage: 'sourceWindowThumbnail', durationMs: now() - started, outcome, sourceCount: 1 });
+        onTiming({ stage: job.source.kind === 'monitor' ? 'sourceMonitorThumbnail' : 'sourceWindowThumbnail',
+          durationMs: now() - started, outcome, sourceCount: 1 });
       }
       job.resolve(current() ? result : []);
     }
@@ -110,4 +118,4 @@ function createWindowThumbnailLoader({ executablePath, inspectSource, encode,
   return { load, dispose() { disposed = true; reset(); } };
 }
 
-module.exports = { captureWindowThumbnail, createWindowThumbnailLoader };
+module.exports = { captureSourceThumbnail, createSourceThumbnailLoader };

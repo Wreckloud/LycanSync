@@ -505,8 +505,8 @@ $coverWindow = [ApplicationCaptureCenter]::GetAncestor([ApplicationCaptureCenter
       if (existingWindowId && expectsPrint) {
         // 真实应用没有固定色卡；将输出与独立单次窗口预览的亮度分布比较，拒绝黑图及颠倒的纹理。
         const target = await targetHelper.inspectVideoSource(source.sourceId);
-        const { captureWindowThumbnail } = require('../native-window-thumbnails.cjs');
-        const reference = await captureWindowThumbnail(rustPath, target).promise;
+        const { captureSourceThumbnail } = require('../native-window-thumbnails.cjs');
+        const reference = await captureSourceThumbnail(rustPath, target).promise;
         function luminanceGrid(pixels, width, height, red, blue) {
           const sums = new Float64Array(32*24), counts = new Uint32Array(32*24);
           for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
