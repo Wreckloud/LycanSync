@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, inject, ref, useId, watch } from 'vue';
 import { Check, Pencil } from '@lucide/vue';
-import { ChromePicker } from 'vue-color';
-import { DEFAULT_ANNOTATION_COLOR, normalizeAnnotationColor } from '../rtc/annotationBrush';
+import RadialColorPicker from '@radial-color-picker/vue-color-picker';
+import { DEFAULT_ANNOTATION_COLOR } from '../rtc/annotationBrush';
 import { screenAnnotationsKey } from '../rtc/screenAnnotations';
 
 const props = defineProps<{ above?: boolean; drawing: boolean }>();
@@ -21,11 +21,17 @@ const panelId = useId();
 const root = ref<HTMLElement>();
 const trigger = ref<HTMLButtonElement>();
 const open = ref(false);
-const draft = ref<string>();
-const pickerColor = computed(() => draft.value ?? brush?.avatarColor.value ?? DEFAULT_ANNOTATION_COLOR);
+const draftHue = ref<number>();
+const wheelSaturation = 80;
+const wheelLightness = 66;
+const avatarColor = computed(() => brush?.avatarColor.value ?? DEFAULT_ANNOTATION_COLOR);
+const hue = computed(() => draftHue.value ?? hueOf(avatarColor.value));
+const previewColor = computed(() => draftHue.value === undefined ? avatarColor.value : colorAtHue(draftHue.value));
+const keyboardSelection = ref(false);
 
 function togglePalette() {
-  draft.value = undefined;
+  draftHue.value = undefined;
+  keyboardSelection.value = false;
   open.value = !open.value;
 }
 
@@ -45,13 +51,30 @@ function choose(color?: string) {
   trigger.value?.focus();
 }
 
-function preview(color: unknown) {
-  const normalized = normalizeAnnotationColor(color);
-  if (normalized) draft.value = normalized;
+function hueOf(color: string) {
+  const red = parseInt(color.slice(1, 3), 16);
+  const green = parseInt(color.slice(3, 5), 16);
+  const blue = parseInt(color.slice(5, 7), 16);
+  const brightest = Math.max(red, green, blue);
+  const range = brightest - Math.min(red, green, blue);
+  if (!range) return 0;
+  const sector = brightest === red ? (green - blue) / range
+    : brightest === green ? 2 + (blue - red) / range : 4 + (red - green) / range;
+  return (Math.round(sector * 60) + 360) % 360;
 }
 
-function applyDraft() {
-  if (draft.value) choose(draft.value);
+function colorAtHue(angle: number) {
+  const lightness = wheelLightness / 100;
+  const chroma = (wheelSaturation / 100) * Math.min(lightness, 1 - lightness);
+  return '#' + [0, 8, 4].map((offset) => {
+    const sector = (offset + angle / 30) % 12;
+    const channel = lightness - chroma * Math.max(-1, Math.min(sector - 3, 9 - sector, 1));
+    return Math.round(channel * 255).toString(16).padStart(2, '0');
+  }).join('');
+}
+
+function commitWheel() {
+  if (open.value) choose(draftHue.value === undefined ? undefined : previewColor.value);
 }
 
 function escape(event: KeyboardEvent) {
@@ -72,7 +95,7 @@ function escape(event: KeyboardEvent) {
     </button>
     <button ref="trigger" type="button" class="annotation-brush-trigger"
       aria-label="画笔颜色" title="画笔颜色" :aria-expanded="open" :aria-controls="open ? panelId : undefined" @click="togglePalette">
-      <span class="annotation-brush-dot" :style="{ '--brush-color': (open && draft) || brush.current.value }" aria-hidden="true"></span>
+      <span class="annotation-brush-dot" :style="{ '--brush-color': open && draftHue !== undefined ? previewColor : brush.current.value }" aria-hidden="true"></span>
     </button>
     <div v-if="open" :id="panelId" class="annotation-brush-panel" role="group" aria-label="选择画笔颜色">
       <button type="button" class="annotation-automatic-color" :aria-pressed="!brush.selected.value" @click="choose()">
@@ -86,11 +109,12 @@ function escape(event: KeyboardEvent) {
           <span class="annotation-brush-dot" :style="{ '--brush-color': swatch.color }" aria-hidden="true"></span>
         </button>
       </div>
-      <form class="annotation-color-editor" @submit.prevent="applyDraft">
-        <ChromePicker :model-value="pickerColor" :formats="['hex']" disable-alpha
-          aria-label="自定义画笔色" @update:model-value="preview" />
-        <button type="submit" :disabled="!draft">使用</button>
-      </form>
+      <RadialColorPicker class="annotation-color-wheel" variant="persistent" :step="5" :hue="hue"
+        :saturation="wheelSaturation" :luminosity="wheelLightness" aria-label="画笔色环" aria-roledescription="色相滑块"
+        :aria-valuetext="draftHue === undefined ? '头像色' : `色相 ${Math.round(hue)} 度`" aria-label-color-well="当前画笔颜色"
+        :style="{ '--brush-preview': previewColor, '--brush-wheel-tone': `${wheelSaturation}% ${wheelLightness}%` }"
+        @input="draftHue = $event" @change="!keyboardSelection && commitWheel()" @select="commitWheel"
+        @keydown.capture="keyboardSelection = true" @pointerdown.capture="keyboardSelection = false" />
     </div>
   </div>
 </template>

@@ -1,4 +1,4 @@
-@import 'vue-color/style.css';
+@import '@radial-color-picker/vue-color-picker/dist/vue-color-picker.min.css';
 
 .horizontal-scroll { display: flex; align-items: center; min-width: 0; }
 .horizontal-viewport { --fade-left: 0px; --fade-right: 0px; flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; touch-action: pan-x pinch-zoom; overscroll-behavior-x: contain; mask-image: linear-gradient(to right, transparent, #000 var(--fade-left), #000 calc(100% - var(--fade-right)), transparent); }
@@ -125,15 +125,16 @@
   padding: 2px 6px; text-align: left; border: 0; font-size: 12px; color: var(--text); }
 .annotation-automatic-color { background: transparent; border-radius: var(--control-radius); cursor: pointer; }
 .annotation-automatic-color > span:nth-child(2) { flex: 1; }
-.annotation-color-editor { display: grid; gap: 5px; }
-.annotation-color-editor .vc-chrome-picker[class] { width: 100%; border-radius: 0; box-shadow: none; font-family: inherit;
-  --vc-body-bg: var(--panel-raised); --vc-input-bg: var(--panel); --vc-input-text: var(--text);
-  --vc-input-label: var(--muted); --vc-input-border: var(--border); }
-.annotation-color-editor .vc-chrome-picker > .saturation[class] { padding-bottom: 0; height: 84px; border-radius: var(--control-radius); }
-.annotation-color-editor .vc-chrome-picker > .body[class] { padding: 7px 0 0; }
-.annotation-brush-panel .annotation-color-editor > button { justify-self: end; width: auto; height: 26px;
-  padding: 0 10px; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--panel-soft); color: var(--text); font-size: 12px; }
-.annotation-brush-panel .annotation-color-editor > button:not(:disabled):hover { border-color: var(--accent); }
+.annotation-brush-panel .annotation-color-wheel { width: 112px; margin: 6px auto; transform: none; transition: none; }
+.annotation-brush-panel .annotation-color-wheel:active { transform: none; }
+.annotation-color-wheel .rcp__palette { background-image: conic-gradient(
+  hsl(0 var(--brush-wheel-tone)), hsl(60 var(--brush-wheel-tone)), hsl(120 var(--brush-wheel-tone)),
+  hsl(180 var(--brush-wheel-tone)), hsl(240 var(--brush-wheel-tone)), hsl(300 var(--brush-wheel-tone)), hsl(360 var(--brush-wheel-tone))); }
+.annotation-color-wheel .rcp__rotator { cursor: crosshair; touch-action: none; }
+.annotation-brush-panel .annotation-color-wheel .rcp__well { width: 28%; height: auto; min-height: 0; border: 1px solid var(--border);
+  border-radius: 50%; background-color: var(--brush-preview) !important; opacity: 1; cursor: default; pointer-events: none; }
+.annotation-color-wheel .rcp__well::before, .annotation-color-wheel .rcp__ripple { display: none; }
+.annotation-color-wheel .rcp__well.pressed { animation: none; }
 .annotation-presets { display: flex; justify-content: space-between; padding: 3px 2px; border-block: 1px solid var(--border); }
 .annotation-brush-panel .annotation-presets button { display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 1px solid transparent; background: none; }
 .annotation-presets button[aria-pressed=true] { border-color: var(--text); }
