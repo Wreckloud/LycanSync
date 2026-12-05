@@ -4,6 +4,8 @@ import { ChevronRight, Eraser, MousePointer2, Palette, Pencil, PenLine, Trash2 }
 import ExpandSection from '../components/ExpandSection.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import defaultAvatar from '../../../../services/api/src/main/resources/account/default.png';
+import AnnotationStrokeComparison from './AnnotationStrokeComparison.vue';
+import { annotationPath, type StrokePoint as Point, type StrokeStyle } from './annotationPreviewPath';
 import '../viewing/viewer.css';
 
 const layouts = [{ id: 'focus', label: '聚焦' }, { id: 'remote', label: '远控' }] as const;
@@ -13,15 +15,15 @@ const modes = [
   { id: 'keep', label: '保留', title: '保留笔迹，可擦除或清屏' },
 ] as const;
 const widths = [3, 5, 8, 12] as const;
+const styles = [{ id: 'original', label: '原版' }, { id: 'smooth', label: '轻度平滑' }] as const;
 const authors = [{ id: 'me', label: '我' }, { id: 'teammate', label: '队友' }, { id: 'host', label: '共享者' }] as const;
 type Layout = typeof layouts[number]['id'];
 type Mode = typeof modes[number]['id'];
 type Author = typeof authors[number]['id'];
 type Perspective = 'self' | 'teammate';
-type Point = [x: number, y: number];
 type BrushColor = { color: string; hue: number };
-type Stroke = { id: number; author: Author; mode: Mode; color: string; width: number; points: Point[];
-  fade?: { startedAt: number; delay: number } };
+type StrokeIdentity = { id: number; author: Author; mode: Mode; color: string; width: number };
+type Stroke = StrokeIdentity & { paths: Record<StrokeStyle, string>; fade?: { startedAt: number; delay: number } };
 type PenCaption = Pick<Stroke, 'author' | 'color'> & { point: Point };
 const fadeDuration = 1000;
 const nameHold = 600;
@@ -38,6 +40,7 @@ const presets = [
 ];
 const layout = ref<Layout>('focus');
 const mode = ref<Mode>('fade');
+const strokeStyle = ref<StrokeStyle>('original');
 const widthIndex = ref(1);
 const width = computed(() => widths[widthIndex.value]!);
 const author = ref<Author>('me');
@@ -63,7 +66,14 @@ const brush = computed(() => picked.value[author.value] ?? avatarBrush.value);
 const swatch = computed(() => draftHue.value === undefined ? brush.value.color : hueColor(draftHue.value));
 const usingCustomColor = computed(() => draftHue.value !== undefined || picked.value[author.value]?.source === 'custom');
 const strokes = ref<Stroke[]>([]);
-const activeStroke = ref<(Stroke & { startedAt: number; tip: Point })>();
+const activeStroke = ref<StrokeIdentity & { points: Point[]; startedAt: number; tip: Point }>();
+const activePath = computed(() => {
+  const stroke = activeStroke.value;
+  if (!stroke) return '';
+  const last = stroke.points.at(-1)!;
+  const points = last[0] === stroke.tip[0] && last[1] === stroke.tip[1] ? stroke.points : [...stroke.points, stroke.tip];
+  return annotationPath(points, strokeStyle.value);
+});
 const hoverPoint = ref<Point>();
 const visibleTip = computed(() => hoverPoint.value && {
   point: hoverPoint.value,
@@ -297,7 +307,8 @@ function finish(event: PointerEvent) {
     const { id, author, mode, color, width, points, tip, startedAt } = activeStroke.value;
     const last = points.at(-1)!;
     if (last[0] !== tip[0] || last[1] !== tip[1]) points.push(tip);
-    const stroke: Stroke = { id, author, mode, color, width, points };
+    const stroke: Stroke = { id, author, mode, color, width,
+      paths: { original: annotationPath(points, 'original'), smooth: annotationPath(points, 'smooth') } };
     if (mode === 'fade') {
       const now = performance.now();
       stroke.fade = { startedAt: now, delay: Math.min(3600, Math.round(2000 + (now - startedAt) * .65)) };
@@ -318,13 +329,6 @@ function finish(event: PointerEvent) {
   discardGesture();
   if (event.pointerType === 'touch') leaveCanvas();
   else if (resumeBrush) hoverPoint.value = mapPoint(event);
-}
-
-function pathPoints(points: Point[], tip?: Point) {
-  const last = points.at(-1)!;
-  const visible = tip && (last[0] !== tip[0] || last[1] !== tip[1]) ? [...points, tip]
-    : points.length === 1 ? [...points, last] : points;
-  return visible.map(point => point.join(',')).join(' ');
 }
 
 function strokeFadeStyle(stroke: Stroke, perspective: Perspective) {
@@ -372,6 +376,7 @@ onScopeDispose(() => {
       <div class="annotation-preview-selectors">
         <SegmentedControl v-model="layout" label="观看布局" :options="layouts" @update:model-value="dismissMenus" />
         <SegmentedControl v-model="author" label="模拟身份" :options="authors" @update:model-value="dismissMenus" />
+        <SegmentedControl v-model="strokeStyle" label="试画效果" :options="styles" @update:model-value="dismissMenus" />
         <button type="button" class="annotation-preview-perspective" :aria-pressed="showTeammate" @click="toggleTeammate">队友视角</button>
       </div>
     </div>
@@ -483,17 +488,17 @@ onScopeDispose(() => {
         </g>
         <g v-for="stroke in strokes" :key="stroke.id" :class="{ 'is-fading': stroke.fade, 'is-erase-target': perspective === 'self' && erasingId === stroke.id }"
           :style="strokeFadeStyle(stroke, perspective)">
-          <polyline class="annotation-preview-line" :points="pathPoints(stroke.points)" :stroke="stroke.color" :stroke-width="stroke.width" />
-          <polyline v-if="perspective === 'self' && drawing && canErase(stroke)" class="annotation-preview-hit"
-            :points="pathPoints(stroke.points)" :data-eraser-hit="stroke.id" />
+          <path class="annotation-preview-line" :d="stroke.paths[strokeStyle]" :stroke="stroke.color" :stroke-width="stroke.width" />
+          <path v-if="perspective === 'self' && drawing && canErase(stroke)" class="annotation-preview-hit"
+            :d="stroke.paths[strokeStyle]" :data-eraser-hit="stroke.id" />
         </g>
         <g v-if="activeStroke" class="annotation-preview-active">
-          <polyline class="annotation-preview-line" :points="pathPoints(activeStroke.points, activeStroke.tip)"
+          <path class="annotation-preview-line" :d="activePath"
             :stroke="activeStroke.color" :stroke-width="activeStroke.width" />
         </g>
         <Transition name="annotation-preview-marker" :css="perspective === 'teammate'">
-          <polyline v-if="visibleTip && (perspective === 'self' || activeStroke)" class="annotation-preview-line annotation-preview-tip"
-            :points="pathPoints([visibleTip.point])" :stroke="visibleTip.color" :stroke-width="visibleTip.width" aria-hidden="true" />
+          <path v-if="visibleTip && (perspective === 'self' || activeStroke)" class="annotation-preview-line annotation-preview-tip"
+            :d="annotationPath([visibleTip.point], 'original')" :stroke="visibleTip.color" :stroke-width="visibleTip.width" aria-hidden="true" />
         </Transition>
         <Transition name="annotation-preview-marker">
           <g v-if="captions[perspective]" class="annotation-preview-name" :transform="captionAnchor(captions[perspective].point, perspective)">
@@ -512,6 +517,7 @@ onScopeDispose(() => {
       </svg>
       <div v-if="perspective === 'self' && layout === 'remote'" class="annotation-preview-remote-footer">Airthead <span>{{ drawing ? '画笔模式' : '鼠标模式预览' }}</span></div>
     </div>
+    <AnnotationStrokeComparison />
   </section>
 </template>
 
