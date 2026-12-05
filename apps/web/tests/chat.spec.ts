@@ -161,6 +161,51 @@ test('跨消息复制完整记录和附件说明，单段文字仍按选区复�
   } });
 });
 
+test('回复引用按聊天宽度展开，同一行优先显示完整昵称', async ({ page }, testInfo) => {
+  await mockChatShell(page);
+  const quote = { id: 'original', available: true, senderNickname: 'Airthead', preview: null, fileName: null, type: 'IMAGE' } as const;
+  const replies: ChatMessage[] = [
+    { ...chatMessage(1), content: '这个截图很清楚。', replyTo: quote },
+    { ...chatMessage(2), content: '我也从北门过去。', replyTo: { ...quote, type: 'TEXT',
+      preview: '今晚到北门集合，穿过桥之后沿着河往前走，在路边的石头旁等其他人。'.repeat(3) } },
+  ];
+  await page.route('**/api/groups**', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/groups') return route.fulfill({ json: [group] });
+    if (url.pathname === `/api/groups/${groupId}`) return route.fulfill({ json: group });
+    if (url.pathname === `/api/groups/${groupId}/messages`) return route.fulfill({ json: {
+      messages: url.searchParams.has('afterMessageId') ? [] : replies, hasMore: false, replySupported: true,
+    } });
+    return route.fulfill({ status: 404 });
+  });
+  const quoteLinks = page.locator('.chat-reply-link');
+  const layouts = async (width: number) => {
+    await page.setViewportSize({ width, height: 760 });
+    await expect(quoteLinks).toHaveCount(2);
+    const measurements = await quoteLinks.evaluateAll(links => links.map(link => {
+      const nickname = link.querySelector('strong')!;
+      const summary = link.querySelector('span')!;
+      return { quoteWidth: link.clientWidth, quoteHeight: link.clientHeight,
+        nicknameClipped: nickname.scrollWidth > nickname.clientWidth, summaryClipped: summary.scrollWidth > summary.clientWidth };
+    }));
+    const messages = page.locator('.chat-message');
+    const first = (await messages.first().boundingBox())!;
+    const last = (await messages.last().boundingBox())!;
+    await page.screenshot({ path: testInfo.outputPath(`reply-width-${width}.png`), animations: 'disabled',
+      clip: { x: first.x, y: first.y - 6, width: first.width, height: last.y + last.height - first.y + 12 } });
+    return measurements;
+  };
+  await page.goto('/');
+  await expect(page.locator('.app-content')).not.toHaveAttribute('inert');
+  const [shortNarrow, longNarrow] = await layouts(650);
+  const [shortWide, longWide] = await layouts(1050);
+  expect(shortNarrow).toMatchObject({ nicknameClipped: false, summaryClipped: false });
+  expect(shortWide).toEqual(shortNarrow);
+  expect(longNarrow).toMatchObject({ nicknameClipped: false, summaryClipped: true, quoteHeight: shortNarrow!.quoteHeight });
+  expect(longWide!.quoteWidth).toBeGreaterThan(longNarrow!.quoteWidth);
+  expect(longWide!.quoteHeight).toBe(shortNarrow!.quoteHeight);
+});
+
 test('群聊回复保留原文和目标，失败重试后仍可跳到原消息', async ({ page }, testInfo) => {
   await mockChatShell(page);
   await page.setViewportSize({ width: 650, height: 760 });
