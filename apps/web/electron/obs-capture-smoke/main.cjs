@@ -883,6 +883,7 @@ $coverWindow = [ApplicationCaptureCenter]::GetAncestor([ApplicationCaptureCenter
           if (!activated) await sleep(150);
         }
         assert(activated, 'windowAnnotationForegroundDenied');
+        testPhase = 'window-annotation-position';
         const bounds = await waitForAnnotationBounds(capture);
         testPhase = 'window-annotation-show';
         const layer = await showTestAnnotation(overlay, capture, bounds);
@@ -896,11 +897,22 @@ $coverWindow = [ApplicationCaptureCenter]::GetAncestor([ApplicationCaptureCenter
         await command('uncover', 'uncovered');
         overlay.update(capture.sessionId, paths);
         await until(() => layer.isVisible());
+        testPhase = 'window-annotation-resize';
+        await command('resize', 'resized');
+        await until(() => !layer.isVisible());
+        const resized = await waitForAnnotationBounds(capture);
+        assert(resized.width > bounds.width && resized.height > bounds.height, 'windowAnnotationResizeNotObserved');
+        const nextPath = { id: 'after-resize', points: [[250, 250], [750, 250]], color: '#ff737e' };
+        overlay.update(capture.sessionId, [...paths, nextPath]);
+        await until(() => layer.isVisible() && layer.getContentBounds().width === resized.width
+          && layer.getContentBounds().height === resized.height);
+        await until(() => layer.webContents.executeJavaScript(`Array.from(document.querySelectorAll('polyline'))
+          .map(line => line.getAttribute('stroke')).join() === '#ff737e'`));
         testPhase = 'window-annotation-minimize';
         await command('minimize', 'minimized');
         await until(() => !layer.isVisible());
         assert(!annotation.failure, annotation.failure);
-        cases.push({ mode: 'window-annotation', exactCaptureSize: true, moved: true, covered: true, minimized: true });
+        cases.push({ mode: 'window-annotation', exactCaptureSize: true, moved: true, covered: true, resized: true, minimized: true });
       } finally { overlay.stop(capture.sessionId); }
       await finish({ ok: true });
       return;

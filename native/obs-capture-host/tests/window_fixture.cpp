@@ -59,6 +59,13 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM word, LPARAM para
         ShowWindow(g_other, SW_HIDE);
         event = "uncovered";
         break;
+      case 14: {
+        RECT current{};
+        event = GetWindowRect(g_target, &current) && SetWindowPos(g_target, nullptr, 0, 0,
+            current.right - current.left + 80, current.bottom - current.top + 40,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE) ? "resized" : "resizeFailed";
+        break;
+      }
       case 7: {
         RECT client{}; POINT center{};
         if (!GetClientRect(g_target, &client)) return 0;
@@ -155,7 +162,8 @@ int wmain(int argc, wchar_t **argv) {
       }
       const WPARAM code = command == "rename" ? 1 : command == "minimize" ? 2 : command == "restore" ? 3
           : command == "close" ? 4 : command == "quit" ? 5 : command == "toggle-color" ? 6
-          : command == "activate" ? 11 : command == "move" ? 12 : command == "uncover" ? 13 : 0;
+          : command == "activate" ? 11 : command == "move" ? 12 : command == "uncover" ? 13
+          : command == "resize" ? 14 : 0;
       if (code) PostMessageW(g_other, kCommand, code, 0);
       if (code == 5) return;
     }

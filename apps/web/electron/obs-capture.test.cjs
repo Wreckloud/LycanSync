@@ -166,7 +166,8 @@ test('OBS 真实来源纹理经生产入口到页面轨道，重复停止及故�
       assert.ok(result.cases.every(entry => Number.isFinite(entry.firstPresentedMs)
         && entry.firstPresentedMs >= entry.firstFrameMs && entry.resources.intervalMs >= 4000), details);
     } else if (process.env.LYCANSYNC_CAPTURE_WINDOW_ANNOTATION_CHECK === '1' && process.env.LYCANSYNC_CAPTURE_WINDOW_CHECK === '1') {
-      assert.deepEqual(result.cases, [{ mode: 'window-annotation', exactCaptureSize: true, moved: true, covered: true, minimized: true }], details);
+      assert.deepEqual(result.cases, [{ mode: 'window-annotation', exactCaptureSize: true, moved: true, covered: true,
+        resized: true, minimized: true }], details);
     } else if (process.env.LYCANSYNC_CAPTURE_WINDOW_CHECK === '1' || process.env.LYCANSYNC_CAPTURE_GAME_CHECK === '1') {
       assert.equal(result.cases[0].mode, process.env.LYCANSYNC_CAPTURE_GAME_CHECK === '1' ? 'controlled-d3d-game' : 'window', details);
       assert.equal(result.cases[0].actualMethod, process.env.LYCANSYNC_CAPTURE_GAME_CHECK === '1' ? 'game'
