@@ -51,7 +51,7 @@ public class AccessLinkService {
      * @author Wreckloud
      * @since 2026-12-06
      */
-    public record LinkDetails(String creatorNickname, UsedAccount usedBy) { }
+    public record LinkDetails(String creatorNickname, String creatorAvatar, UsedAccount usedBy) { }
 
     /**
      * 已使用链接的账号展示信息。
@@ -116,7 +116,7 @@ public class AccessLinkService {
         if (link == null) throw notFound();
         AuthUser creator = link.creatorId() == null ? null : users.findUserProfile(link.creatorId());
         AuthUser usedBy = link.resultUserId() == null ? null : users.findUserProfile(link.resultUserId());
-        return new LinkDetails(creator == null ? null : creator.nickname(),
+        return new LinkDetails(creator == null ? null : creator.nickname(), creator == null ? null : creator.avatar(),
                 usedBy == null ? null : new UsedAccount(usedBy.nickname(), usedBy.avatar()));
     }
 

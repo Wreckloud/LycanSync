@@ -542,8 +542,9 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
       if (url.pathname.endsWith('/url')) return route.fulfill({ json: result(current!) });
       if (url.pathname.endsWith('/details')) {
         detailRequests.push(current!.id);
-        return route.fulfill({ json: { creatorNickname: user.nickname,
-          usedBy: current!.consumedAt ? { nickname: '实际使用人', avatar: 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"%3E%3Crect width="24" height="24" fill="%23436579"/%3E%3Ccircle cx="12" cy="12" r="6" fill="%23cddde8"/%3E%3C/svg%3E' } : null } });
+        const avatar = 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"%3E%3Crect width="24" height="24" fill="%23436579"/%3E%3Ccircle cx="12" cy="12" r="6" fill="%23cddde8"/%3E%3C/svg%3E';
+        return route.fulfill({ json: { creatorNickname: user.nickname, creatorAvatar: avatar.replace('436579', '775b85'),
+          usedBy: current!.consumedAt ? { nickname: '实际使用人', avatar } : null } });
       }
       if (failList) return route.fulfill({ status: 503, json: { detail: '暂时无法读取链接' } });
       if (delayList) await new Promise(resolve => setTimeout(resolve, 400));
@@ -723,12 +724,13 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
   await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
   await disclosure.click();
   const usedDetails = management.locator('#access-details-link-1');
-  await expect(usedDetails.locator('.access-account')).toHaveText('实际使用人');
-  await expect(usedDetails.locator('.access-account img')).toBeVisible();
-  await expect.poll(() => usedDetails.locator('.access-account img').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
-  await expect(usedDetails.locator('.access-used')).toContainText('使用了邀请链接');
-  await expect(usedDetails.getByText(/服主在.*创建了链接/)).toBeVisible();
-  await expect(usedDetails.locator('time')).toHaveCount(2);
+  await expect(usedDetails.locator('.access-account')).toHaveText(['服主', '实际使用人']);
+  await expect.poll(() => usedDetails.locator('.access-account img').evaluateAll(images => images.filter(img => (img as HTMLImageElement).naturalWidth > 0).length)).toBe(2);
+  await expect(usedDetails.locator('p')).toHaveText(/服主在.*创建了邀请链接，\s*随后由\s*实际使用人在.*使用。/);
+  const times = usedDetails.locator('time');
+  const usedRecord = records.find(record => record.id === 'link-1')!;
+  await expect(times.first()).toHaveAttribute('datetime', usedRecord.createdAt);
+  await expect(times.last()).toHaveAttribute('datetime', usedRecord.consumedAt!);
   await expect(usedDetails).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   expect(detailRequests).toEqual(['link-1']);
   await management.screenshot({ path: testInfo.outputPath('link-management-used-details.png') });
@@ -743,7 +745,8 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
   await expect(usedDetails).toHaveCount(0);
   delayList = false;
   await management.getByRole('tab', { name: '已撤销', exact: true }).click();
-  await expect(management.locator('[data-link-id="link-4"]')).toBeVisible();
+  await management.locator('[data-link-id="link-4"]').getByRole('button', { name: /展开详情/ }).click();
+  await expect(management.locator('#access-details-link-4 p')).toHaveText(/创建了恢复链接，无人使用，于 .* 被撤销。/);
   await management.getByRole('tab', { name: '全部', exact: true }).click();
   await expect(management.locator('.access-record')).toHaveCount(4);
   await management.screenshot({ path: testInfo.outputPath('link-management.png') });
@@ -788,6 +791,13 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
   await expect.poll(() => copied).toBe('https://example.com/join#token=link-5');
   await expect(management.locator('[data-link-id="link-5"]')).toBeVisible();
   expect(generationCount).toBe(5);
+  const pendingRecord = records.find(record => record.id === 'link-5')!;
+  records.unshift({ ...pendingRecord, id: 'expired-link', note: '到期的邀请', createdAt: '2025-01-01T00:00:00Z', expiresAt: '2025-01-02T00:00:00Z' });
+  await management.getByRole('tab', { name: '全部', exact: true }).click();
+  await management.locator('[data-link-id="link-5"]').getByRole('button', { name: /展开详情/ }).click();
+  await expect(management.locator('#access-details-link-5 p')).toHaveText(/创建了邀请链接，还没人使用，将于 .* 到期。/);
+  await management.getByRole('button', { name: '展开详情，到期的邀请' }).click();
+  await expect(management.locator('#access-details-expired-link p')).toHaveText(/创建了邀请链接，无人使用，于 .* 到期失效。/);
 });
 
 for (const configured of [true, false]) test(`注销保留账号页，密码配置为 ${configured} 时通过弹窗完成交接`, async ({ page }, testInfo) => {

@@ -69,12 +69,14 @@ class AccessLinkServiceTests {
                 NOW.plusSeconds(60), NOW, null, member.id(), null, null);
         when(links.findById(id)).thenReturn(used);
         when(users.findUserProfile(member.id())).thenReturn(member);
+        when(users.findUserProfile(owner.id())).thenReturn(new AuthUser(owner.id(), owner.nickname(), "/avatars/owner", true, "", NOW));
 
         assertThatThrownBy(() -> service.details(new AuthenticatedUser(member.id(), member.nickname(), false), id))
                 .isInstanceOf(AuthException.class);
         verify(links, never()).findById(id);
         var details = service.details(owner, id);
         assertThat(details.creatorNickname()).isEqualTo(owner.nickname());
+        assertThat(details.creatorAvatar()).isEqualTo("/avatars/owner");
         assertThat(details.usedBy().nickname()).isEqualTo(member.nickname());
         assertThat(details.usedBy().avatar()).isEqualTo(member.avatar());
         assertThatThrownBy(() -> service.details(owner, UUID.randomUUID())).isInstanceOf(AuthException.class);

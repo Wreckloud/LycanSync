@@ -213,16 +213,19 @@ onMounted(() => dialog.value?.focus());
               <div class="access-details" :aria-busy="loadingDetails">
                 <InlineFeedback :message="detailsError" :pending="loadingDetails ? '正在读取详情…' : ''" />
                 <button v-if="detailsError" type="button" @click="loadDetails(link.id)">重试</button>
-                <template v-if="details">
-                  <p v-if="link.consumedAt" class="access-used">
-                    <template v-if="details.usedBy"><span class="access-account" :title="details.usedBy.nickname"><Avatar :src="details.usedBy.avatar"
-                      :icon-size="16" /><strong>{{ details.usedBy.nickname }}</strong></span>在 <time :datetime="link.consumedAt" :title="formatLinkTime(link.consumedAt)">{{ formatDetailTime(link.consumedAt) }}</time> 使用了{{ linkKind(link) }}。</template>
-                    <template v-else>{{ linkKind(link) }}已在 <time :datetime="link.consumedAt" :title="formatLinkTime(link.consumedAt)">{{ formatDetailTime(link.consumedAt) }}</time> 使用，暂无账号资料。</template>
-                  </p>
-                  <p><template v-if="details.creatorNickname">{{ details.creatorNickname }}在 <time :datetime="link.createdAt" :title="formatLinkTime(link.createdAt)">{{ formatDetailTime(link.createdAt) }}</time> 创建了{{ link.consumedAt ? '链接' : linkKind(link) }}。</template>
-                    <template v-else>创建于 <time :datetime="link.createdAt" :title="formatLinkTime(link.createdAt)">{{ formatDetailTime(link.createdAt) }}</time>，暂无创建人记录。</template></p>
-                  <p v-if="link.revokedAt">链接已在 <time :datetime="link.revokedAt" :title="formatLinkTime(link.revokedAt)">{{ formatDetailTime(link.revokedAt) }}</time> 撤销。</p>
-                </template>
+                <p v-if="details">
+                  <template v-if="details.creatorNickname"><span class="access-account" :title="details.creatorNickname"><Avatar v-if="details.creatorAvatar" :src="details.creatorAvatar" :icon-size="16" /><strong>{{ details.creatorNickname }}</strong></span>在 </template>
+                  <template v-else>{{ linkKind(link) }}创建于 </template>
+                  <time :datetime="link.createdAt" :title="formatLinkTime(link.createdAt)">{{ formatDetailTime(link.createdAt) }}</time>
+                  <template v-if="details.creatorNickname"> 创建了{{ linkKind(link) }}</template>，<template v-if="link.consumedAt">
+                    <template v-if="details.usedBy">随后由<span class="access-account" :title="details.usedBy.nickname"><Avatar v-if="details.usedBy.avatar" :src="details.usedBy.avatar"
+                      :icon-size="16" /><strong>{{ details.usedBy.nickname }}</strong></span>在 </template>
+                    <template v-else>随后在 </template>
+                    <time :datetime="link.consumedAt" :title="formatLinkTime(link.consumedAt)">{{ formatDetailTime(link.consumedAt) }}</time> {{ details.usedBy ? '使用' : '被使用（账号资料不可用）' }}。
+                  </template>
+                  <template v-else-if="link.revokedAt">无人使用，于 <time :datetime="link.revokedAt" :title="formatLinkTime(link.revokedAt)">{{ formatDetailTime(link.revokedAt) }}</time> 被撤销。</template>
+                  <template v-else>{{ pending(link) ? '还没人使用，将于' : '无人使用，于' }} <time :datetime="link.expiresAt" :title="formatLinkTime(link.expiresAt)">{{ formatDetailTime(link.expiresAt) }}</time> {{ pending(link) ? '到期' : '到期失效' }}。</template>
+                </p>
                 <small v-if="link.lastFailure" class="error">{{ link.lastFailure }}</small>
               </div>
             </ExpandSection>
@@ -305,10 +308,9 @@ small { font-size: 12px; }
 .access-icon:hover:not(:disabled) { color: var(--text); background: var(--panel-raised); }
 .access-record .disclosure-trigger { font-size: 12px; }
 .access-details { overflow-wrap: anywhere; }
-.access-details p + p { margin-top: 4px; }
-.access-details .access-used { color: var(--text); }
 .access-details time { white-space: nowrap; }
-.access-account { display: inline-flex; max-width: 100%; align-items: center; gap: 4px; margin-right: 4px; vertical-align: middle; }
+.access-account { display: inline-flex; max-width: 100%; align-items: center; gap: 4px; margin-inline: 3px; vertical-align: middle; color: var(--text); }
+.access-account:first-child { margin-inline-start: 0; }
 .access-account strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .access-account img, .access-account svg { width: 16px; height: 16px; flex-shrink: 0; border-radius: 50%; object-fit: cover; }
 .access-record .button-actions, .access-pagination { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
