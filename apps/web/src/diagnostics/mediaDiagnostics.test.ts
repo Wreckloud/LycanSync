@@ -308,6 +308,14 @@ it('语音补偿区间在统计失败、静音和轨道移除后重新建立，�
   expect((await sampler.collect(room, [remote])).audio[0].quality?.lossPercent).toBeNull();
   stats = { ...stats, timestamp: 3000, packetsReceived: 190, packetsLost: 10, packetsDiscarded: 8, totalSamplesReceived: 144000, concealedSamples: 4800 };
   expect((await sampler.collect(room, [remote])).audio[0].quality).toMatchObject({ lossPercent: 10, concealmentPercent: 5, discardedPackets: 3 });
+  stats = { ...stats, timestamp: 4000, packetsReceived: 235 };
+  track.getRTCStatsReport.mockResolvedValueOnce(new Map([
+    ['old', { ...stats, id: 'previous-rtp-stream', packetsReceived: 1000 }],
+    ['audio', stats],
+  ]));
+  expect((await sampler.collect(room, [remote])).audio[0]).toMatchObject({ quality: null, packetsLost: null, jitterMs: null });
+  stats = { ...stats, timestamp: 5000, packetsReceived: 290 };
+  expect((await sampler.collect(room, [remote])).audio[0].quality?.intervalMs).toBeNull();
   track.getRTCStatsReport.mockRejectedValueOnce(new Error('unavailable'));
   expect((await sampler.collect(room, [remote])).failures).toContain('audioStatsUnavailable');
   stats = { ...stats, timestamp: 7000, packetsReceived: 390 };

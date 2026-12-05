@@ -221,6 +221,7 @@ export function createMediaDiagnosticsSampler() {
             let quality: ReturnType<typeof readAudioQuality> | null = null;
             let uplink: ReturnType<typeof readMicrophoneUplink> | undefined;
             const senders: RTCOutboundRtpStreamStats[] = [];
+            const receivers: RTCInboundRtpStreamStats[] = [];
             report?.forEach((stat) => {
               if (stat.kind !== 'audio') return;
               if (subscription.muted || subscription.enabled === false || subscription.subscribed === false) return;
@@ -228,13 +229,17 @@ export function createMediaDiagnosticsSampler() {
                 if (stat.active !== false) senders.push(stat);
                 return;
               }
-              if (stat.type !== 'inbound-rtp') return;
+              if (!local && stat.type === 'inbound-rtp') receivers.push(stat);
+            });
+            // 接收端重建时可能同时出现新旧流，不能按报告顺序选取计数。
+            if (receivers.length === 1) {
+              const [stat] = receivers;
               const counters = audioCounters(stat);
-              quality = readAudioQuality(counters, previousAudio.get(track.mediaStreamTrack.id));
-              previousAudio.set(track.mediaStreamTrack.id, counters);
+              quality = readAudioQuality(counters, previousAudio.get(trackId));
+              previousAudio.set(trackId, counters);
               if (typeof stat.packetsLost === 'number') packetsLost = stat.packetsLost;
               if (typeof stat.jitter === 'number') jitterMs = Math.round(stat.jitter * 1000);
-            });
+            }
             // 重发布时若仍有两个发送流，不能任选其一作为麦克风的上行。
             if (report && senders.length === 1) {
               uplink = readMicrophoneUplink(report, senders[0], previousAudio.get(trackId));
