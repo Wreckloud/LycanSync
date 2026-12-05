@@ -29,7 +29,7 @@ import MarkdownText from './MarkdownText.vue';
 
 type PendingAttachment = DraftAttachment & {
   preparing: boolean;
-  originalFile?: File; optimizedImage?: File; sendOriginal?: boolean; originalLimit?: number; imageError?: boolean;
+  originalFile?: File; optimizedImage?: File; sendOriginal?: boolean; originalLimit?: number;
   thumbnailRequest?: AbortController;
   originalSizeError?: string;
 };
@@ -137,7 +137,7 @@ function retrySync() {
 const initialLoadingHint = useLoadingHint(() => !initialLoaded.value && !messages.value.length && !pollError.value);
 const historyLoadingHint = useLoadingHint(() => loadingOlder.value);
 const attachmentPreparingHint = useLoadingHint(() => preparing.value);
-const canSend = computed(() => !preparing.value && !pendingAttachments.value.some(item => item.imageError && !item.sendOriginal)
+const canSend = computed(() => !preparing.value
   && (text.value.trim().length > 0 || pendingAttachments.value.length > 0));
 
 function sizeError(file: Pick<File, 'name' | 'size'>, limit: number) {
@@ -212,14 +212,13 @@ async function prepareAttachment(item: PendingAttachment) {
       // 大图逐张解码，后加入的普通文件可以先就绪。
       imagePreparation = imagePreparation.then(async () => {
         if (!pendingAttachments.value.includes(item)) return;
-        try {
-          const optimized = await compressChatImage(original);
-          if (!pendingAttachments.value.includes(item)) return;
+        const optimized = await compressChatImage(original).catch(() => undefined);
+        if (!pendingAttachments.value.includes(item)) return;
+        // 优化结果发不了时，保留原文件并走统一的文件限额校验。
+        if (optimized && optimized.size <= maxFileBytes) {
           item.optimizedImage = new File([optimized], original.name, { type: optimized.type });
           item.file = item.optimizedImage;
-        } catch {
-          item.imageError = true;
-        }
+        } else item.sendOriginal = true;
       });
       await imagePreparation;
       if (!pendingAttachments.value.includes(item)) return;
@@ -672,11 +671,11 @@ onScopeDispose(() => {
                   <span class="composer-attachment-name">{{ item.file.name }}</span>
                 </button>
                 <small>{{ formatAttachmentSize(item.file.size) }}</small>
-                <label v-if="item.sendOriginal !== undefined" class="composer-original">
-                  <input type="checkbox" :disabled="item.preparing" :checked="item.sendOriginal" @change="selectOriginal(item, $event)" />发送原文件
+                <label v-if="item.optimizedImage" class="composer-original">
+                  <input type="checkbox" :checked="item.sendOriginal" @change="selectOriginal(item, $event)" />发送原文件
                 </label>
                 <button type="button" :aria-label="`移除 ${item.file.name}`" @click="clearAttachmentErrors(); removePendingAttachment(item.id)"><X :size="13" /></button>
-                <span v-if="item.originalSizeError || (item.imageError && !item.sendOriginal)" class="composer-attachment-error" role="alert">{{ item.originalSizeError || '图片无法优化，勾选「发送原文件」后可发送。' }}</span>
+                <span v-if="item.originalSizeError" class="composer-attachment-error" role="alert">{{ item.originalSizeError }}</span>
               </div>
             </div>
             <div v-if="attachmentErrors.length" class="composer-attachment composer-add-error">

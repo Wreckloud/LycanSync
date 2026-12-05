@@ -800,6 +800,37 @@ it('加号附件按图片视频音频分类，普通文件不建立预览 URL', 
   } finally { f.scope.stop(); }
 });
 
+it.each([false, true])('图片优化失败时发送原文件，粘贴或拖入方式为 %s', async asImageMessage => {
+  const f = setup();
+  const original = new File(['original'], '原图.png', { type: 'image/png' });
+  f.compressChatImage.mockRejectedValueOnce(new Error('无法优化图片'));
+  try {
+    f.chat.text.value = '原图在这里';
+    await f.chat.enqueueFiles([original], asImageMessage);
+    expect(f.chat.attachmentErrors.value).toEqual([]);
+    expect(f.chat.canSend.value).toBe(true);
+    await f.chat.submit();
+    await vi.waitFor(() => expect(f.sendFile).toHaveBeenCalledOnce());
+    expect(f.sendFile.mock.calls[0]?.[1]).toBe(original);
+    expect(f.sendFile.mock.calls[0]?.[2]).toBe('原图在这里');
+    expect(f.sendMessage).not.toHaveBeenCalled();
+  } finally { f.scope.stop(); }
+});
+
+it('压好的图片超过限额时优先使用合规原图，原图也超限时仍提示', async () => {
+  const f = setup();
+  const original = new File(['123'], '小图.png', { type: 'image/png' });
+  const expanded = new File(['12345'], '优化图.png', { type: 'image/png' });
+  f.uploadLimits.mockResolvedValue({ maxFileBytes: 4 });
+  f.compressChatImage.mockResolvedValueOnce(expanded).mockRejectedValueOnce(new Error('无法优化图片'));
+  try {
+    await f.chat.enqueueFiles([original, expanded], true);
+    expect(f.chat.pendingAttachments.value.map(item => item.file)).toEqual([original]);
+    expect(f.chat.attachmentErrors.value).toEqual(['优化图.png（5 B）超过单文件上限 4 B']);
+    expect(f.chat.canSend.value).toBe(true);
+  } finally { f.scope.stop(); }
+});
+
 it('附件被拒后切到后台，返回群聊仍有完整阅读时间', async () => {
   vi.useFakeTimers();
   const f = setup();

@@ -40,7 +40,7 @@ export async function compressChatImage(file: File): Promise<File> {
     const chunks = new DataView(await file.arrayBuffer());
     for (let offset = 8; offset + 12 <= chunks.byteLength; offset += 12 + chunks.getUint32(offset)) {
       const type = chunks.getUint32(offset + 4);
-      if (type === 0x6163544c) throw new ChatImageError('请勾选“发送原文件”以保留动画。'); // acTL
+      if (type === 0x6163544c) throw new ChatImageError('跳过 APNG 优化以保留动画。'); // acTL
       if (type === 0x49444154) break; // IDAT
     }
   }
@@ -74,7 +74,7 @@ export async function compressChatImage(file: File): Promise<File> {
         }
       }
     }
-    throw new ChatImageError('图片无法压缩到 2 MB 以内，请点击加号，将原图作为文件发送。');
+    throw new ChatImageError('图片无法压缩到 2 MB 以内。');
   } finally {
     source.close();
   }

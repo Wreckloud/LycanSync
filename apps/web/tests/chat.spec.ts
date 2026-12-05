@@ -1173,6 +1173,59 @@ test('服主修改单文件上限后，选中文件立即按新限额提示', as
   expect(uploads).toBe(0);
 });
 
+test('原图优化失败时，回复草稿可以直接发送', async ({ page }, testInfo) => {
+  await mockChatShell(page);
+  const original = { ...chatMessage(1), content: '请把原图发来。' };
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  await page.route('**/api/groups**', route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.pathname === '/api/groups') return route.fulfill({ json: [group] });
+    if (url.pathname === `/api/groups/${groupId}`) return route.fulfill({ json: group });
+    if (url.pathname === `/api/groups/${groupId}/messages` && request.method() === 'GET') return route.fulfill({ json: {
+      messages: url.searchParams.has('afterMessageId') ? [] : [original], hasMore: false, replySupported: true,
+    } });
+    if (url.pathname.includes('/files/transfers')) return mockFileDeclaration(route);
+    if (url.pathname === `/api/groups/${groupId}/files` && request.method() === 'POST') {
+      const headers = request.headers();
+      const uploaded = fileMessage(headers['x-file-message'], 'original-image', '原图.png');
+      uploaded.attachment!.byteSize = png.length;
+      return route.fulfill({ status: 201, json: uploaded });
+    }
+    return route.fulfill({ status: 404 });
+  });
+  await page.addInitScript(() => {
+    const decode = window.createImageBitmap;
+    let rejectOptimization = true;
+    window.createImageBitmap = ((source: ImageBitmapSource, ...args: unknown[]) => {
+      if (rejectOptimization && source instanceof File && source.name === '原图.png') {
+        rejectOptimization = false;
+        return Promise.reject(new DOMException('模拟优化时解码失败', 'InvalidStateError'));
+      }
+      return Reflect.apply(decode, window, [source, ...args]);
+    }) as typeof createImageBitmap;
+  });
+  await page.goto('/');
+  await page.locator('[data-message-id="A01"]').hover();
+  await page.getByRole('button', { name: '回复群主的消息' }).click();
+  await page.locator('input[type="file"]').setInputFiles({ name: '原图.png', mimeType: 'image/png', buffer: png });
+  const draft = page.locator('.composer-attachment');
+  const send = page.getByRole('button', { name: '发送消息' });
+  await expect(draft).toContainText('原图.png');
+  await expect(send).toBeEnabled();
+  await expect(draft.getByLabel('发送原文件')).toHaveCount(0);
+  await expect(page.locator('.composer [role="alert"]')).toHaveCount(0);
+  await expect(page.locator('.chat-reply-draft')).toContainText(original.content);
+  await page.locator('.composer').screenshot({ path: testInfo.outputPath('original-image-ready.png') });
+  const declaration = page.waitForRequest(request => request.method() === 'POST' && request.url().includes('/files/transfers/'));
+  const upload = page.waitForResponse(response => response.status() === 201 && response.url().endsWith('/files'));
+  await send.click();
+  expect((await declaration).postDataJSON()).toMatchObject({ encodedName: Buffer.from('原图.png').toString('base64url'),
+    byteSize: png.length, replyToMessageId: original.id });
+  await upload;
+  await expect(draft).toHaveCount(0);
+});
+
 test('多选文件按顺序发送，只有第一条携带正文和回复引用', async ({ page }) => {
   await mockChatShell(page);
   // 流式 fetch 在路由拦截器中没有 postData；仅旁读本用例两个小文件的流副本。
