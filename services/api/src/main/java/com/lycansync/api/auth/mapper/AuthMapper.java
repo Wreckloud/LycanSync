@@ -31,6 +31,7 @@ public interface AuthMapper {
     AuthenticatedUser findSessionUser(@Param("hash") String hash, @Param("now") Instant now);
 
     AuthUser findUserProfile(@Param("id") UUID id);
+    boolean banned(@Param("id") UUID id);
 
     int extendSession(@Param("hash") String hash, @Param("now") Instant now, @Param("expires") Instant expires);
 

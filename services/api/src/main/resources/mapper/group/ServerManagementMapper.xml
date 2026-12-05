@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lycansync.api.group.mapper.ServerManagementMapper">
+    <update id="setGroupCreation">
+        UPDATE system_state SET members_can_create_groups = #{allowed} WHERE id = 1
+    </update>
+    <sql id="groupFields">
+        g.id, g.name, g.avatar, u.nickname AS owner_nickname, u.avatar AS owner_avatar,
+        (SELECT COUNT(*) FROM group_member gm JOIN app_user member ON member.id = gm.user_id
+            WHERE gm.group_id = g.id AND member.deleted_at IS NULL) AS member_count,
+        g.created_at, g.suspended_at, g.suspension_reason
+        FROM chat_group g JOIN app_user u ON u.id = g.owner_user_id
+    </sql>
+    <select id="groups" resultType="com.lycansync.api.group.dto.ServerManagement$Group">
+        SELECT <include refid="groupFields"/>
+        WHERE #{search} = '' OR position(lower(#{search}) in lower(g.name)) &gt; 0
+            OR position(lower(#{search}) in lower(u.nickname)) &gt; 0
+        ORDER BY g.created_at DESC, g.id LIMIT #{limit} OFFSET #{offset}
+    </select>
+    <select id="group" resultType="com.lycansync.api.group.dto.ServerManagement$Group">
+        SELECT <include refid="groupFields"/> WHERE g.id = #{id}
+    </select>
+    <sql id="memberFields">id, nickname, avatar, administrator, created_at, banned_at, deleted_at</sql>
+    <select id="members" resultType="com.lycansync.api.group.dto.ServerManagement$Member">
+        SELECT <include refid="memberFields"/> FROM app_user
+        WHERE #{search} = '' OR position(lower(#{search}) in lower(nickname)) &gt; 0
+            OR position(lower(#{search}) in id::text) &gt; 0
+        ORDER BY administrator DESC, created_at, id LIMIT #{limit} OFFSET #{offset}
+    </select>
+    <select id="member" resultType="com.lycansync.api.group.dto.ServerManagement$Member">
+        SELECT <include refid="memberFields"/> FROM app_user WHERE id = #{id}
+    </select>
+    <update id="suspend">
+        UPDATE chat_group SET suspended_at = #{now}, suspension_reason = #{reason}, updated_at = #{now} WHERE id = #{id}
+    </update>
+    <update id="resume">
+        UPDATE chat_group SET suspended_at = NULL, suspension_reason = NULL, updated_at = #{now} WHERE id = #{id}
+    </update>
+    <update id="ban">UPDATE app_user SET banned_at = #{now} WHERE id = #{id}</update>
+    <update id="unban">UPDATE app_user SET banned_at = NULL WHERE id = #{id}</update>
+    <insert id="appendEvent">
+        INSERT INTO server_management_event(actor_id, target_id, action, reason, created_at)
+        VALUES (#{actor}, #{target}, #{action}, #{reason}, #{now})
+    </insert>
+    <select id="events" resultType="com.lycansync.api.group.dto.ServerManagement$Event">
+        SELECT u.nickname AS actor_nickname, e.action, e.reason, e.created_at FROM server_management_event e
+        JOIN app_user u ON u.id = e.actor_id WHERE e.target_id = #{target} ORDER BY e.id DESC LIMIT 10
+    </select>
+</mapper>

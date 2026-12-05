@@ -21,6 +21,8 @@ public record GroupSummaryResponse(
         GroupRole role,
         long memberCount,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        Instant suspendedAt,
+        String suspensionReason
 ) {
 }

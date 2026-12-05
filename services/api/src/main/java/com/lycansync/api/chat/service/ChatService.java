@@ -74,7 +74,7 @@ public class ChatService {
     @Transactional
     public ChatMessageResponse sendMessage(UUID groupId, AuthenticatedUser user, String content, MultipartFile image,
                                            UUID requestedId, UUID replyToMessageId) {
-        groupService.requireMember(groupId, user);
+        groupService.requireWritable(groupId, user);
         String text = normalizeContent(content);
         ChatImageValidator.ValidatedImage validatedImage = null;
         if (image != null) {
@@ -93,7 +93,7 @@ public class ChatService {
             ChatMessageView existing = mapper.findSubmittedMessage(groupId, requestedId, user.id());
             if (existing != null) {
                 // 重试虽不写入新消息，也不能绕过锁后的成员资格检查。
-                groupService.requireMember(groupId, user);
+                groupService.requireWritable(groupId, user);
                 if ((image == null) != (existing.type() == ChatMessageType.TEXT) || !text.equals(existing.content())
                         || !Objects.equals(replyToMessageId, existing.replyToMessageId())) {
                     throw invalid("消息 ID 已被占用");
@@ -107,7 +107,7 @@ public class ChatService {
         Long sequenceNumber = mapper.allocateMessageSequence(groupId);
         if (sequenceNumber == null) throw new GroupException(HttpStatus.NOT_FOUND, ApiErrorCode.GROUP_NOT_FOUND, "群组不存在");
         // 分配序号已锁定群组行，重新确认资格，避免退群与发送交错后仍写入。
-        groupService.requireMember(groupId, user);
+        groupService.requireWritable(groupId, user);
         Instant now = Instant.now(systemClock);
         UUID messageId = requestedId == null ? UUID.randomUUID() : requestedId;
         ChatReplyResponse replyTo = replies.requireTarget(groupId, replyToMessageId);

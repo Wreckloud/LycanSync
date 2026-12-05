@@ -12,6 +12,7 @@ import UploadSettings from './UploadSettings.vue';
 import QqLoginSettings from './QqLoginSettings.vue';
 import DialogTransition from '../DialogTransition.vue';
 import ReceivedDiagnosticReports from './ReceivedDiagnosticReports.vue';
+import OwnerServerManagement from './OwnerServerManagement.vue';
 
 const props = defineProps<{ active: boolean; leaving: boolean; userId: string }>();
 const emit = defineEmits<{ notice: [message: string]; qqSettingsSaved: [] }>();
@@ -70,6 +71,7 @@ watch(() => props.active, active => {
     <button type="button" class="settings-button" :disabled="loading" @click="refreshOwner">重试</button>
   </section>
   <section v-else-if="active" class="settings-section owner-settings">
+    <OwnerServerManagement @denied="revokeAccess" />
     <MemberAccessSettings :active="active" @notice="emit('notice', $event)" />
     <section class="settings-block">
       <h2>成员日志</h2>

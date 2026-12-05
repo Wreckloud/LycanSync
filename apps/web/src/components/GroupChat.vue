@@ -137,7 +137,7 @@ function retrySync() {
 const initialLoadingHint = useLoadingHint(() => !initialLoaded.value && !messages.value.length && !pollError.value);
 const historyLoadingHint = useLoadingHint(() => loadingOlder.value);
 const attachmentPreparingHint = useLoadingHint(() => preparing.value);
-const canSend = computed(() => !preparing.value
+const canSend = computed(() => !props.group.suspendedAt && !preparing.value
   && (text.value.trim().length > 0 || pendingAttachments.value.length > 0));
 
 function sizeError(file: Pick<File, 'name' | 'size'>, limit: number) {
@@ -242,6 +242,7 @@ async function prepareAttachment(item: PendingAttachment) {
 }
 
 async function enqueueFiles(files: File[], sendAsImageMessage: boolean) {
+  if (props.group.suspendedAt) return;
   if (!files.length) return;
   clearAttachmentErrors();
   await Promise.all(files.map(file => {
@@ -374,6 +375,7 @@ function replySummary(reply: ChatReply) {
 }
 
 function startReply(message: ChatMessage) {
+  if (props.group.suspendedAt) return;
   replying.value = { id: message.id, available: true, senderNickname: senderName(message), type: message.type,
     preview: Array.from(message.content.trim().replace(/\s+/g, ' ')).slice(0, 120).join(''),
     fileName: message.attachment?.fileName ?? null };
@@ -654,7 +656,8 @@ onScopeDispose(() => {
       </div>
     </div>
     <div class="composer-shell">
-      <form class="composer" @submit.prevent="submit()">
+      <p v-if="group.suspendedAt" class="chat-suspended" role="status">{{ group.suspensionReason === 'SERVICE_ENDED' ? '群组服务已到期' : '群组已由服主停用' }}，目前仅可查看历史消息。</p>
+      <form v-else class="composer" @submit.prevent="submit()">
         <input ref="fileInput" type="file" hidden multiple @change="chooseFiles" />
         <button type="button" aria-label="添加文件" @click="fileInput?.click()"><Plus :size="16" /></button>
         <div ref="composerViewport" class="composer-content">

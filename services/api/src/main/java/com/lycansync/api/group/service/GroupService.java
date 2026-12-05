@@ -20,6 +20,7 @@ import com.lycansync.api.group.model.GroupRtcRoom;
 import com.lycansync.api.group.model.GroupView;
 import com.lycansync.api.rtc.service.GroupRtcAccessService;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,6 +46,8 @@ public class GroupService {
     private final ApplicationEventPublisher events;
     private final GroupRtcAccessService rtcAccess;
     private final ConcurrentMap<UUID, Instant> joinAttempts = new ConcurrentHashMap<>();
+    @Value("${lycansync.groups.hosted:false}")
+    private boolean hosted;
 
     public GroupService(GroupMapper mapper, Clock systemClock, ApplicationEventPublisher events,
                         GroupRtcAccessService rtcAccess) {
@@ -67,6 +70,9 @@ public class GroupService {
     @Transactional
     public GroupDetailResponse createGroup(AuthenticatedUser user, CreateGroupRequest request) {
         lockAccountState(user);
+        if (!membersCanCreateGroups() && !mapper.serverOwner(user.id())) {
+            throw new GroupException(HttpStatus.FORBIDDEN, ApiErrorCode.ACCESS_DENIED, "本服仅由服主开通群组");
+        }
         // 避免保存只有空白或包含控制字符的名称与描述。
         String name = normalizeName(request.name());
         String description = normalizeDescription(request.description());
@@ -96,7 +102,7 @@ public class GroupService {
                 .toList();
         return new GroupDetailResponse(
                 group.id(), group.name(), group.description(), group.avatar(), group.role(),
-                group.memberCount(), group.createdAt(), group.updatedAt(), members);
+                group.memberCount(), group.createdAt(), group.updatedAt(), group.suspendedAt(), group.suspensionReason(), members);
     }
 
     public void requireMember(UUID groupId, AuthenticatedUser user) {
@@ -120,7 +126,7 @@ public class GroupService {
 
     public UUID lockMemberRoomKey(UUID groupId, AuthenticatedUser user) {
         if (mapper.lockOwner(groupId) == null) throw missing();
-        requireMember(groupId, user);
+        requireWritable(groupId, user);
         return roomKey(groupId);
     }
 
@@ -135,6 +141,22 @@ public class GroupService {
         if (group == null) throw missing();
         if (group.role() != GroupRole.OWNER) throw denied();
         return mapper.findCandidates(groupId, search.strip(), offset);
+    }
+
+    public void requireWritable(UUID groupId, AuthenticatedUser user) {
+        requireMember(groupId, user);
+        requireOpen(groupId);
+    }
+
+    public boolean membersCanCreateGroups() {
+        Boolean configured = mapper.membersCanCreateGroups();
+        return configured == null ? !hosted : configured;
+    }
+
+    private void requireOpen(UUID groupId) {
+        if (mapper.suspended(groupId)) {
+            throw new GroupException(HttpStatus.FORBIDDEN, ApiErrorCode.ACCESS_DENIED, "群组已停用，暂时只能查看历史消息");
+        }
     }
 
     @Transactional
@@ -163,6 +185,7 @@ public class GroupService {
     }
 
     private void addMember(UUID groupId, UUID memberId) {
+        requireOpen(groupId);
         if (mapper.memberExists(groupId, memberId)) return;
         Instant now = Instant.now(systemClock);
         if (mapper.addMember(groupId, memberId, now) != 1) {
@@ -180,7 +203,7 @@ public class GroupService {
         requireMember(groupId, user);
         if (!user.id().equals(memberId) && !owner.equals(user.id().toString())) throw denied();
         if (owner.equals(memberId.toString())) throw invalid("群主需要先转让群主，或解散群聊");
-        if (!mapper.memberExists(groupId, memberId)) throw invalid("此成员已不在群聊中");
+        if (!mapper.membershipExists(groupId, memberId)) throw invalid("此成员已不在群聊中");
         // 持有群行锁时只断开目标成员；连接入口也取这把锁，撤权进行中不能放行重连。
         rtcAccess.removeParticipant(roomKey(groupId), memberId);
         mapper.removeMember(groupId, memberId);
@@ -206,6 +229,7 @@ public class GroupService {
     public String inviteCode(UUID groupId, AuthenticatedUser user, boolean refresh) {
         lockAccountState(user);
         requireOwner(groupId, user);
+        requireOpen(groupId);
         String code = mapper.findInviteCode(groupId);
         if (refresh || code == null) {
             code = newCode();
@@ -240,6 +264,10 @@ public class GroupService {
     public void dissolve(UUID groupId, AuthenticatedUser user) {
         lockAccountState(user);
         requireOwner(groupId, user);
+        deleteGroup(groupId);
+    }
+
+    void deleteGroup(UUID groupId) {
         rtcAccess.closeRoom(roomKey(groupId));
         mapper.deleteGroup(groupId);
         changed(groupId, true);
@@ -302,7 +330,7 @@ public class GroupService {
     private GroupSummaryResponse toSummary(GroupView group) {
         return new GroupSummaryResponse(
                 group.id(), group.name(), group.description(), group.avatar(), group.role(),
-                group.memberCount(), group.createdAt(), group.updatedAt());
+                group.memberCount(), group.createdAt(), group.updatedAt(), group.suspendedAt(), group.suspensionReason());
     }
 
     private GroupMemberResponse toMember(GroupMember member) {

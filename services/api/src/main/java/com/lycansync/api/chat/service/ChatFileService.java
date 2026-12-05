@@ -92,7 +92,7 @@ public class ChatFileService {
     public ChatMessageResponse upload(UUID groupId, AuthenticatedUser user, UUID uploadId,
                                       String encodedFileName, String content, long expectedSize, InputStream input,
                                       UUID declaredMessageId, boolean optimizeVideo) {
-        groupService.requireMember(groupId, user);
+        groupService.requireWritable(groupId, user);
         ChatMessageView previousUpload = mapper.findFileMessage(groupId, uploadId, user.id());
         if (previousUpload != null) {
             if (declaredMessageId != null && !declaredMessageId.equals(previousUpload.id())) throw deliveryConflict();
@@ -166,11 +166,11 @@ public class ChatFileService {
     @Transactional
     public ChatMessageResponse declare(UUID groupId, AuthenticatedUser user, UUID id, UUID attempt,
                                        String encodedFileName, long byteSize, String content, UUID replyToMessageId) {
-        groupService.requireMember(groupId, user);
+        groupService.requireWritable(groupId, user);
         String fileName = decodeFileName(encodedFileName);
         String text = normalizeContent(content);
         if (mapper.lockGroupForMessageSend(groupId) == null) throw deliveryConflict();
-        groupService.requireMember(groupId, user);
+        groupService.requireWritable(groupId, user);
         ChatMessageView existing = declaration(groupId, id);
         if (existing != null) {
             if (!Objects.equals(replyToMessageId, existing.replyToMessageId())) throw deliveryConflict();
@@ -252,7 +252,7 @@ public class ChatFileService {
         String normalizedContent = normalizeContent(decodeHeaderText(content));
         if (declaredMessageId != null) {
             if (mapper.lockGroupForMessageSend(groupId) == null) throw deliveryConflict();
-            groupService.requireMember(groupId, user);
+            groupService.requireWritable(groupId, user);
             if (mapper.finishDelivery(declaredMessageId, uploadId) != 1) throw deliveryConflict();
             messageId = declaredMessageId;
         } else {
@@ -260,7 +260,7 @@ public class ChatFileService {
             if (sequenceNumber == null) {
                 throw new GroupException(HttpStatus.NOT_FOUND, ApiErrorCode.GROUP_NOT_FOUND, "群组不存在");
             }
-            groupService.requireMember(groupId, user);
+            groupService.requireWritable(groupId, user);
             messageId = UUID.randomUUID();
             mapper.insertMessage(new ChatMessage(messageId, groupId, user.id(), ChatMessageType.FILE,
                     normalizedContent, createdAt, sequenceNumber, null));

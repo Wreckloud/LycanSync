@@ -69,7 +69,7 @@ class PrivateGroupServiceTests {
 
     @Test
     void removingMemberOnlyDisconnectsTargetAndRefreshesInviteCode() {
-        when(mapper.memberExists(groupId, member.id())).thenReturn(true);
+        when(mapper.membershipExists(groupId, member.id())).thenReturn(true);
         service.removeMember(groupId, owner, member.id());
         var order = inOrder(rtc, mapper);
         order.verify(rtc).removeParticipant(roomKey, member.id());
@@ -80,7 +80,7 @@ class PrivateGroupServiceTests {
 
     @Test
     void roomFailureDoesNotRemoveMembership() {
-        when(mapper.memberExists(groupId, member.id())).thenReturn(true);
+        when(mapper.membershipExists(groupId, member.id())).thenReturn(true);
         doThrow(new IllegalStateException("房间暂时不可用")).when(rtc).removeParticipant(roomKey, member.id());
         assertThatThrownBy(() -> service.removeMember(groupId, owner, member.id())).hasMessage("房间暂时不可用");
         verify(mapper, never()).removeMember(any(), any());

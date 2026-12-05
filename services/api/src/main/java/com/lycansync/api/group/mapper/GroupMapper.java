@@ -23,6 +23,9 @@ import java.util.UUID;
 public interface GroupMapper {
     Long lockAccountState();
     boolean activeUser(@Param("userId") UUID userId);
+    boolean serverOwner(@Param("userId") UUID userId);
+    Boolean membersCanCreateGroups();
+    boolean suspended(@Param("groupId") UUID groupId);
 
     int insertGroup(@Param("group") ChatGroup group);
 
@@ -43,6 +46,7 @@ public interface GroupMapper {
 
     String lockOwner(@Param("groupId") UUID groupId);
     boolean memberExists(@Param("groupId") UUID groupId, @Param("userId") UUID userId);
+    boolean membershipExists(@Param("groupId") UUID groupId, @Param("userId") UUID userId);
     int addMember(@Param("groupId") UUID groupId, @Param("userId") UUID userId, @Param("now") Instant now);
     int removeMember(@Param("groupId") UUID groupId, @Param("userId") UUID userId);
     List<GroupCandidateResponse> findCandidates(@Param("groupId") UUID groupId,

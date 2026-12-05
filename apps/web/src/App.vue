@@ -373,6 +373,12 @@ async function loadGroup(groupId: string, keepExisting = false) {
   try {
     const detail = await findGroup(groupId, request.signal);
     if (request.signal.aborted) return;
+    const summary = groups.value.find(group => group.id === groupId);
+    if (summary) {
+      summary.suspendedAt = detail.suspendedAt;
+      summary.suspensionReason = detail.suspensionReason;
+    }
+    if (detail.suspendedAt && (joinedGroupId.value === groupId || joiningGroupId.value === groupId)) leaveVoice();
     if (joinedGroupId.value === groupId || joiningGroupId.value === groupId) joinedGroupDetail.value = detail;
     if (selectedGroupId.value === groupId) {
       selectedGroupDetail.value = detail;
@@ -931,6 +937,10 @@ watch([listening, remoteAudioTracks], ([enabled, tracks]) => {
   if (!enabled) tracks.forEach((item) => setRemotePlaybackVolume(item.track, 0));
 }, { flush: 'sync' });
 async function joinGroup(groupId: string) {
+  if (groups.value.some(group => group.id === groupId && group.suspendedAt)) {
+    showAppNotice('群组已停用，暂时无法加入语音。', 'rtc');
+    return;
+  }
   const startedAt = performance.now();
   selectCaptureSource(null);
   viewingWindows.value?.closeAll();
@@ -983,6 +993,11 @@ function requestJoin(groupId: string) {
   if (joiningGroupId.value !== null) return;
   selectedGroupId.value = groupId;
   viewerNotice.value = '';
+  if (groups.value.some(group => group.id === groupId && group.suspendedAt)) {
+    pendingSwitchGroupId.value = null;
+    showAppNotice('群组已停用，暂时无法加入语音。', 'rtc');
+    return;
+  }
 
   if (joinedGroupId.value === groupId) {
     pendingSwitchGroupId.value = null;
@@ -1268,12 +1283,13 @@ function participantListening(participant: Participant) {
               <div :key="selectedGroup.id" class="group-copy group-content-ready">
                 <div class="group-title-row">
                   <GroupMenu :key="selectedGroup.id" :group="selectedGroup" @select="openGroupAction" />
+                  <small v-if="selectedGroup.suspendedAt" class="group-suspended-label">已停用</small>
                 </div>
                 <p :title="selectedGroup.description || undefined">{{ selectedGroup.description }}</p>
               </div>
               <IconButton :label="showingJoinedGroup && viewingWindows?.detached ? '收回画面' : joinedGroupId === selectedGroup.id ? '离开当前群组语音' : '加入当前群组语音'"
                 :class="{ 'is-danger': joinedGroupId === selectedGroup.id && !viewingWindows?.detached }"
-                :disabled="joiningGroupId !== null || showingJoinedGroup && viewingWindows?.returning"
+                :disabled="!!selectedGroup.suspendedAt || joiningGroupId !== null || showingJoinedGroup && viewingWindows?.returning"
                 @click="showingJoinedGroup && viewingWindows?.detached ? viewingWindows.returnWatching() : joinedGroupId === selectedGroup.id ? leaveVoice() : requestJoin(selectedGroup.id)">
                 <CornerUpLeft v-if="showingJoinedGroup && viewingWindows?.detached" :size="18" />
                 <LogOut v-else-if="joinedGroupId === selectedGroup.id" :size="18" /><Headphones v-else :size="18" />

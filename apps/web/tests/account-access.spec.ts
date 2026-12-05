@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import type { AccessLinkRevocationReason } from '../src/auth/accountAccess';
+import type { ManagedGroup, ManagedMember, ManagementEvent, SuspensionReason } from '../src/settings/serverManagement';
 
 test.beforeEach(async ({ page }) => {
   // 未提供模拟的业务请求明确失败，不能落到 Vite 的真实服务器代理。
@@ -7,6 +8,119 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/api/auth/server-settings/qq', route => route.fulfill({ json: {
     enabled: false, appId: '', callbackUrl: '', appKeyConfigured: false, configurationError: '',
   } }));
+  await page.route('**/api/auth/server-management/creation', route => route.fulfill({ json: { membersCanCreateGroups: false } }));
+});
+
+test('服主可开通建群、停用恢复群组、确认解散及封禁解封', async ({ page }, testInfo) => {
+  const owner = { id: 'owner', nickname: '服主', avatar: '', administrator: true };
+  const timestamp = '2026-12-06T11:00:00Z';
+  const groups: ManagedGroup[] = [
+    { id: 'friends', name: '周末联机', avatar: '', ownerNickname: '风铃', ownerAvatar: '', memberCount: 8, createdAt: timestamp, suspendedAt: null, suspensionReason: null },
+    { id: 'drawing', name: '一起画画', avatar: '', ownerNickname: '小满', ownerAvatar: '', memberCount: 5, createdAt: timestamp, suspendedAt: timestamp, suspensionReason: 'SERVICE_ENDED' },
+  ];
+  const members: ManagedMember[] = [
+    { ...owner, createdAt: timestamp, bannedAt: null, deletedAt: null },
+    { id: 'member', nickname: '风铃', avatar: '', administrator: false, createdAt: timestamp, bannedAt: null, deletedAt: null },
+    { id: 'closed', nickname: '账号已注销', avatar: '', administrator: false, createdAt: timestamp, bannedAt: null, deletedAt: timestamp },
+  ];
+  const events = new Map<string, ManagementEvent[]>();
+  let canCreate = false;
+  const record = (id: string, action: string) => events.set(id, [{ actorNickname: owner.nickname, action, createdAt: timestamp }, ...(events.get(id) ?? [])]);
+  await page.route('**/api/auth/me', route => route.fulfill({ json: owner }));
+  await page.route('**/api/auth/session', route => route.fulfill({ json: owner }));
+  await page.route('**/api/auth/options', route => route.fulfill({ json: { initialized: true, mode: 'invite', qqAvailable: false } }));
+  await page.route('**/api/system/initialization', route => route.fulfill({ json: { initialized: true } }));
+  await page.route('**/api/groups', route => route.fulfill({ json: [] }));
+  await page.route('**/api/auth/account', route => route.fulfill({ json: { administrator: true, recoveryConfigured: true, ownedGroups: [], candidates: [] } }));
+  await page.route('**/api/auth/server-settings', route => route.fulfill({ json: { serverName: '测试服', publicUrlConfigured: true, mediaConfigured: true } }));
+  await page.route('**/api/auth/server-management/**', route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const [resource, id, detail] = url.pathname.split('/').slice(4);
+    if (resource === 'creation') {
+      if (request.method() === 'PUT') canCreate = request.postDataJSON().membersCanCreateGroups;
+      return route.fulfill({ json: { membersCanCreateGroups: canCreate } });
+    }
+    if (resource === 'events') return route.fulfill({ json: events.get(id) ?? [] });
+    if (!id) {
+      const search = url.searchParams.get('search') ?? '';
+      const items = resource === 'groups' ? groups.filter(group => group.name.includes(search)) : members.filter(member => member.nickname.includes(search));
+      return route.fulfill({ json: { items, hasMore: false } });
+    }
+    if (resource === 'groups') {
+      const group = groups.find(item => item.id === id)!;
+      if (detail === 'suspension') {
+        const suspended = request.method() === 'PUT';
+        group.suspendedAt = suspended ? timestamp : null;
+        group.suspensionReason = suspended ? request.postDataJSON().reason as SuspensionReason : null;
+        record(id, suspended ? 'SUSPEND_GROUP' : 'RESUME_GROUP');
+      } else {
+        expect(request.postDataJSON().confirmation).toBe(group.name);
+        groups.splice(groups.indexOf(group), 1);
+      }
+    } else {
+      const member = members.find(item => item.id === id)!;
+      const banned = request.method() === 'PUT';
+      member.bannedAt = banned ? timestamp : null;
+      record(id, banned ? 'BAN_MEMBER' : 'UNBAN_MEMBER');
+    }
+    return route.fulfill({ status: 204 });
+  });
+
+  await page.goto('/');
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: '服主管理', exact: true }).click();
+  const creation = page.getByRole('checkbox', { name: '允许普通成员创建群聊' });
+  await expect(creation).not.toBeChecked();
+  await creation.click();
+  await expect(creation).toBeChecked();
+  await creation.click();
+  await expect(creation).not.toBeChecked();
+  await page.locator('.settings-block').filter({ has: creation }).screenshot({ path: testInfo.outputPath('server-management-entry.png'), animations: 'disabled' });
+
+  await page.getByRole('button', { name: '群组管理', exact: true }).click();
+  const groupDialog = page.getByRole('dialog', { name: '群组管理' });
+  await expect(groupDialog.getByText('解散群聊', { exact: true })).toHaveCount(0);
+  await groupDialog.getByRole('button', { name: '展开详情，周末联机' }).click();
+  await groupDialog.getByRole('button', { name: '停用群组', exact: true }).click();
+  await groupDialog.getByLabel('停用原因').selectOption('SERVICE_ENDED');
+  await groupDialog.getByRole('button', { name: '确认停用群组' }).click();
+  await expect(groupDialog.getByText(/停用 · 服务到期/)).toBeVisible();
+  await expect(groupDialog.getByText(/服主.*停用群组/)).toBeVisible();
+  await groupDialog.screenshot({ path: testInfo.outputPath('server-management-groups.png'), animations: 'disabled' });
+  await groupDialog.getByRole('button', { name: '恢复群组', exact: true }).click();
+  await groupDialog.getByRole('button', { name: '确认恢复群组' }).click();
+  await expect(groupDialog.getByText('群组已恢复。')).toBeVisible();
+  await groupDialog.getByRole('button', { name: '解散群聊', exact: true }).click();
+  const confirm = groupDialog.getByRole('button', { name: '确认解散群聊' });
+  await expect(confirm).toBeDisabled();
+  await groupDialog.getByLabel('输入完整群名确认').fill('周末联');
+  await expect(confirm).toBeDisabled();
+  await groupDialog.getByLabel('输入完整群名确认').fill('周末联机');
+  await expect(confirm).toBeEnabled();
+  await page.setViewportSize({ width: 390, height: 740 });
+  await groupDialog.screenshot({ path: testInfo.outputPath('server-management-dissolve-narrow.png'), animations: 'disabled' });
+  await confirm.click();
+  await expect(groupDialog.getByText('周末联机', { exact: true })).toHaveCount(0);
+  await groupDialog.getByRole('button', { name: '关闭' }).click();
+
+  await page.getByRole('button', { name: '成员管理', exact: true }).click();
+  const memberDialog = page.getByRole('dialog', { name: '成员管理' });
+  await memberDialog.getByRole('button', { name: '展开详情，服主' }).click();
+  await expect(memberDialog.getByRole('button', { name: '封禁本服账号' })).toHaveCount(0);
+  await memberDialog.getByRole('button', { name: '展开详情，风铃' }).click();
+  await memberDialog.getByRole('button', { name: '封禁本服账号', exact: true }).click();
+  await memberDialog.getByRole('button', { name: '确认封禁本服账号' }).click();
+  await expect(memberDialog.getByText('已封禁', { exact: true })).toBeVisible();
+  await expect(memberDialog.getByText(/服主.*封禁账号/)).toBeVisible();
+  await memberDialog.screenshot({ path: testInfo.outputPath('server-management-members-narrow.png'), animations: 'disabled' });
+  expect(await memberDialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await memberDialog.getByRole('button', { name: '解除本服封禁', exact: true }).click();
+  await memberDialog.getByRole('button', { name: '确认解除本服封禁' }).click();
+  await expect(memberDialog.getByText('已封禁', { exact: true })).toHaveCount(0);
+  await memberDialog.getByRole('searchbox', { name: '搜索成员' }).fill('风铃');
+  await memberDialog.getByRole('button', { name: '搜索', exact: true }).click();
+  await expect(memberDialog.getByText('账号已注销', { exact: true })).toHaveCount(0);
 });
 
 test('邀请模式不展示测试密码注册入口', async ({ page }) => {

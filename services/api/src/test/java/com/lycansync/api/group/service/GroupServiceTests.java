@@ -65,12 +65,13 @@ class GroupServiceTests {
         GroupMapper mapper = mock(GroupMapper.class);
         when(mapper.lockAccountState()).thenReturn(1L);
         when(mapper.activeUser(any())).thenReturn(true);
+        when(mapper.membersCanCreateGroups()).thenReturn(true);
         AuthenticatedUser user = new AuthenticatedUser(UUID.randomUUID(), "群主", false);
         ArgumentCaptor<ChatGroup> inserted = ArgumentCaptor.forClass(ChatGroup.class);
         when(mapper.findGroup(any(UUID.class), eq(user.id()))).thenAnswer(invocation -> {
             ChatGroup group = inserted.getValue();
             return new GroupView(group.id(), group.name(), group.description(), group.avatar(),
-                    GroupRole.OWNER, 1, group.createdAt(), group.updatedAt());
+                    GroupRole.OWNER, 1, group.createdAt(), group.updatedAt(), null, null);
         });
         when(mapper.findMembers(any(UUID.class))).thenReturn(List.of());
         ByteArrayOutputStream output = new ByteArrayOutputStream();
@@ -95,6 +96,7 @@ class GroupServiceTests {
         GroupMapper mapper = mock(GroupMapper.class);
         when(mapper.lockAccountState()).thenReturn(1L);
         when(mapper.activeUser(any())).thenReturn(true);
+        when(mapper.membersCanCreateGroups()).thenReturn(true);
         GroupService service = new GroupService(mapper, Clock.systemUTC(), mock(ApplicationEventPublisher.class), mock(GroupRtcAccessService.class));
         AuthenticatedUser user = new AuthenticatedUser(UUID.randomUUID(), "群主", false);
 

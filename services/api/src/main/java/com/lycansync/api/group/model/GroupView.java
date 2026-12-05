@@ -17,6 +17,8 @@ public record GroupView(
         GroupRole role,
         long memberCount,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        Instant suspendedAt,
+        String suspensionReason
 ) {
 }

@@ -23,6 +23,8 @@ public record GroupDetailResponse(
         long memberCount,
         Instant createdAt,
         Instant updatedAt,
+        Instant suspendedAt,
+        String suspensionReason,
         List<GroupMemberResponse> members
 ) {
 }

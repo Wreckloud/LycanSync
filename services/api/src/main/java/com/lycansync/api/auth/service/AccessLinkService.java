@@ -72,6 +72,7 @@ public class AccessLinkService {
                 AuthUser target = users.findUserProfile(request.targetId());
                 if (target == null || target.deletedAt() != null) throw notFound();
                 if (target.administrator()) throw invalid("此入口只恢复普通成员登录");
+                if (users.banned(target.id())) throw invalid("请先解除本服封禁，再为该成员恢复登录");
                 links.revokeRecovery(request.targetId(), now());
             }
             return generate(request.kind(), administrator.id(), request.targetId(), request.note());

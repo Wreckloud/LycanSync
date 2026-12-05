@@ -139,6 +139,7 @@ button.chat-file-summary { cursor: pointer; }
 .chat-file-error { color: var(--danger) !important; }
 
 .composer-shell { position: relative; min-width: 0; }
+.chat-suspended { margin: 0; padding: 12px; color: var(--muted); font-size: 13px; }
 .chat-error {
   display: flex;
   align-items: center;

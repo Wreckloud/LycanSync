@@ -154,7 +154,7 @@ public class AccountLifecycleService {
             lockState();
             verifyTransferPassword(user, password);
             AuthUser target = users.findUserProfile(targetId);
-            if (target == null || target.deletedAt() != null || target.administrator() || target.id().equals(user.id())) {
+            if (target == null || target.deletedAt() != null || target.administrator() || target.id().equals(user.id()) || users.banned(targetId)) {
                 throw invalid("请选择本服务器仍有效的普通成员");
             }
             accounts.offerTransfer(targetId, now().plus(Duration.ofHours(24)));
@@ -256,7 +256,7 @@ public class AccountLifecycleService {
     }
     private AuthUser active(AuthenticatedUser user) {
         AuthUser current = user == null ? null : users.findUserProfile(user.id());
-        if (current == null || current.deletedAt() != null) throw denied();
+        if (current == null || current.deletedAt() != null || users.banned(current.id())) throw denied();
         return current;
     }
     private void requireOwner(AuthenticatedUser user) {

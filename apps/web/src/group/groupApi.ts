@@ -12,6 +12,8 @@ export interface GroupSummary {
   memberCount: number;
   createdAt: string;
   updatedAt: string;
+  suspendedAt?: string | null;
+  suspensionReason?: 'SERVICE_ENDED' | 'MODERATION' | null;
 }
 
 export interface GroupMember {
