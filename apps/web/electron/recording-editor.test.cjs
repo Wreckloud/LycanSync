@@ -9,7 +9,7 @@ const { spawnSync } = require('node:child_process');
 const { createRecordingLibrary, recordingFileName } = require('./recording-library.cjs');
 const { createRecordingEditor } = require('./recording-editor.cjs');
 
-async function fixture(context) {
+async function fixture(context, io = fs) {
   const cache = resolve(__dirname, '../../../release/test-cache/recording-editor');
   await fs.mkdir(cache, { recursive: true });
   const root = await fs.mkdtemp(join(cache, 'case-'));
@@ -17,7 +17,7 @@ async function fixture(context) {
   const id = randomUUID();
   const path = join(root, recordingFileName('Krita', 'recording', id));
   await fs.writeFile(path, 'source');
-  const library = createRecordingLibrary({ dataDirectory: root, isActive: () => false });
+  const library = createRecordingLibrary({ dataDirectory: root, isActive: () => false, io });
   await library.register({ id, librarySessionId: id, path, applicationName: 'Krita', kind: 'recording' });
   await library.finish({ id, saved: true, durationMs: 5000, width: 640, height: 360 });
   return { root, id, path, library };
@@ -33,14 +33,59 @@ test('输出重建后记录最终文件身份，重启仍可预览；旧记录�
   await next.relink(f.id);
   assert.equal(await next.filePath(f.id), f.path);
   assert.equal(await fs.readFile(f.path, 'utf8'), 'replaced');
+  await fs.rename(f.path, f.path + '.relinked'); await fs.writeFile(f.path, 'keep replacement');
+  await next.remove(f.id);
+  assert.equal(await fs.readFile(f.path, 'utf8'), 'keep replacement');
+  assert.deepEqual((await next.list()).items, []);
 });
+
+test('64 位文件编号即使转换为 Number 后相同，也不能打开或删除替换文件', async context => {
+  let inode = 2n ** 53n;
+  const io = { ...fs, async lstat(path, options) {
+    const file = await fs.lstat(path, options);
+    file.ino = options?.bigint ? inode : Number(inode);
+    return file;
+  } };
+  const f = await fixture(context, io);
+  await fs.rename(f.path, f.path + '.old'); await fs.writeFile(f.path, 'keep replacement');
+  inode++;
+  assert.equal(Number(inode), Number(inode - 1n));
+  assert.equal((await f.library.list()).items[0].availability, 'changed');
+  await assert.rejects(f.library.filePath(f.id), /recordingFileUnavailable/);
+  await f.library.remove(f.id);
+  assert.equal(await fs.readFile(f.path, 'utf8'), 'keep replacement');
+});
+
+test('旧索引可精确核对时继续使用，编号有歧义时须重新关联', async context => {
+  let inode = 42n;
+  const io = { ...fs, async lstat(path, options) {
+    return Object.assign(await fs.lstat(path, options), { dev: 1n, ino: inode });
+  } };
+  const f = await fixture(context, io);
+  const indexPath = join(f.root, 'recording-library.json');
+  const index = JSON.parse(await fs.readFile(indexPath, 'utf8'));
+  index.entries[0].fileIdentity = '1:42';
+  await fs.writeFile(indexPath, JSON.stringify(index));
+  const reopen = () => createRecordingLibrary({ dataDirectory: f.root, isActive: () => false, io });
+  assert.equal(await reopen().filePath(f.id), f.path);
+
+  inode = 2n ** 53n;
+  index.entries[0].fileIdentity = `1:${inode}`;
+  await fs.writeFile(indexPath, JSON.stringify(index));
+  const library = reopen();
+  assert.equal((await library.list()).items[0].availability, 'changed');
+  await assert.rejects(library.filePath(f.id), /recordingFileUnavailable/);
+  await library.relink(f.id);
+  assert.equal(await reopen().filePath(f.id), f.path);
+});
+
 test('按类型过滤、清理失效记录只影响索引，旧版回放前缀仍可识别', async context => {
   const f = await fixture(context);
   const id = randomUUID(), path = join(f.root, `LycanSync-Replay-${id}.mkv`);
   await fs.writeFile(path, 'old replay');
   const index = JSON.parse(await fs.readFile(join(f.root, 'recording-library.json'), 'utf8'));
-  const stat = await fs.stat(path);
-  index.entries.push({ ...index.entries[0], id, path, kind: undefined, fileIdentity: `${stat.dev}:${stat.ino}` });
+  const stat = await fs.stat(path, { bigint: true });
+  index.entries.push({ ...index.entries[0], id, path, kind: undefined, fileIdentity: `v2:${stat.dev}:${stat.ino}` });
   await fs.writeFile(join(f.root, 'recording-library.json'), JSON.stringify(index));
   const library = createRecordingLibrary({ dataDirectory: f.root, isActive: () => false });
   assert.equal((await library.list(0, 'replay')).items[0].id, id);

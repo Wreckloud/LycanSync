@@ -2,6 +2,11 @@ const fs = require('node:fs/promises');
 const { basename, isAbsolute, join } = require('node:path');
 
 const ID = /^[a-f0-9-]{36}$/i;
+const EXACT_FILE_ID_PREFIX = 'v2:';
+
+function fileIdentity(file) {
+  return `${EXACT_FILE_ID_PREFIX}${file.dev}:${file.ino}`;
+}
 
 // 只管理宿主创建并登记的原片；页面不能指定路径，也不扫描用户目录。
 function createRecordingLibrary({ dataDirectory, isActive, io = fs }) {
@@ -57,10 +62,13 @@ function createRecordingLibrary({ dataDirectory, isActive, io = fs }) {
   }
   async function inspect(entry) {
     try {
-      const file = await io.lstat(entry.path);
-      // 文件被替换或改成链接后，不再播放或删除它；保留记录让用户自行检查。
-      const unchanged = file.isFile() && `${file.dev}:${file.ino}` === entry.fileIdentity;
-      return { availability: unchanged ? 'available' : 'changed', bytes: unchanged ? file.size : null };
+      const file = await io.lstat(entry.path, { bigint: true });
+      // 旧索引的编号经 Number 写入；超出安全整数范围时无法证明文件身份，须重新关联。
+      const exact = fileIdentity(file);
+      const legacyMatches = entry.fileIdentity === exact.slice(EXACT_FILE_ID_PREFIX.length)
+        && Number.isSafeInteger(Number(file.dev)) && Number.isSafeInteger(Number(file.ino));
+      const unchanged = file.isFile() && (entry.fileIdentity === exact || legacyMatches);
+      return { availability: unchanged ? 'available' : 'changed', bytes: unchanged ? Number(file.size) : null };
     } catch (error) {
       return { availability: error.code === 'ENOENT' ? 'missing' : 'unavailable', bytes: null };
     }
@@ -76,25 +84,25 @@ function createRecordingLibrary({ dataDirectory, isActive, io = fs }) {
   return {
     ready: load,
     async register(current) {
-      const file = await io.lstat(current.path);
+      const file = await io.lstat(current.path, { bigint: true });
       // 剪辑在成品落盘后才登记；录制和回放仍先预留记录，结束时再确认。
       const completed = current.kind === 'clip';
       if (completed && (!file.isFile() || !file.size)) throw new Error('剪辑工具未生成有效的片段文件。');
       const createdAt = Date.now();
       await change(items => [...items, { id: current.id, sessionId: current.librarySessionId,
-        path: current.path, kind: current.kind || 'recording', applicationName: current.applicationName || '', fileIdentity: `${file.dev}:${file.ino}`, createdAt,
+        path: current.path, kind: current.kind || 'recording', applicationName: current.applicationName || '', fileIdentity: fileIdentity(file), createdAt,
         durationMs: completed ? current.durationMs : null, width: completed ? current.width : null,
         height: completed ? current.height : null, state: completed ? 'saved' : 'pending' }]);
-      return { createdAt, bytes: file.size };
+      return { createdAt, bytes: Number(file.size) };
     },
     finish(current) {
       return change(async items => {
         const existing = await find(current.id);
         // OBS 会重建预留文件，保存完成后才记录最终输出的文件身份。
-        const file = current.saved ? await io.lstat(existing.path) : null;
+        const file = current.saved ? await io.lstat(existing.path, { bigint: true }) : null;
         if (file && !file.isFile()) throw new Error('recordingFileUnavailable');
         return items.map(entry => entry.id === current.id ? { ...entry,
-          fileIdentity: file ? `${file.dev}:${file.ino}` : entry.fileIdentity,
+          fileIdentity: file ? fileIdentity(file) : entry.fileIdentity,
           state: current.saved ? 'saved' : 'interrupted', durationMs: current.durationMs ?? null,
           width: current.width ?? null, height: current.height ?? null } : entry);
       });
@@ -129,9 +137,9 @@ function createRecordingLibrary({ dataDirectory, isActive, io = fs }) {
       return change(async items => {
         const entry = await find(id);
         if (isActive(id)) throw new Error('recordingBusy');
-        const file = await io.lstat(entry.path);
-        if (!file.isFile() || file.size === 0) throw new Error('recordingFileUnavailable');
-        return items.map(item => item.id === id ? { ...item, fileIdentity: `${file.dev}:${file.ino}` } : item);
+        const file = await io.lstat(entry.path, { bigint: true });
+        if (!file.isFile() || file.size === 0n) throw new Error('recordingFileUnavailable');
+        return items.map(item => item.id === id ? { ...item, fileIdentity: fileIdentity(file) } : item);
       });
     },
     clearUnavailable() {
