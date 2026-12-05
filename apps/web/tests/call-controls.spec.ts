@@ -15,7 +15,7 @@ window.lycanDesktop = { listApplicationAudioSources: async () => [
   { id:'music', application:'qqmusic', name:'QQ 音乐' }, { id:'other', application:'other', name:'测试播放器' },
 ] };
 createApp({ setup() {
-  const state = reactive({ voiceMode:'voice', pushToTalkBinding:'F2', processingEnabled:true, sharing:true, shareAudio:true, audioMode:'process', recordingActive:true, voiceVolumeBalance:true, gameName:'饥荒联机版', inputGain:1.4, outputVolume:0.8 });
+  const state = reactive({ voiceMode:'voice', pushToTalkBinding:'F2', processingEnabled:true, sharing:true, shareAudio:true, audioMode:'process', recordingActive:true, voiceVolumeBalance:true, gameName:'饥荒联机版', inputGain:1.4, outputVolume:0.8, memberVolumes:[{identity:'member',name:'成员A',volume:1}] });
   window.quickControlsTest = state;
   const source = shallowRef(null);
   return () => h('div', { class:'callbar', style:'position:fixed;bottom:20px;right:20px' }, [h(CallControls, {
@@ -136,6 +136,23 @@ test('共享菜单复用开始与关闭的位置，闲置时也能预设音频',
   await menu.getByRole('button', { name: '关闭共享', exact: true }).click();
   await opener.click();
   await expect(menu.getByRole('button')).toHaveText(['开始共享', '快速共享 饥荒联机版', '开始共享并录制', '共享设置标准', '播放伴奏', '共享与录制']);
+  await expect(menu.getByRole('separator')).toHaveCount(2);
+  const [start, quick, settings, accompaniment, permission, footer] = await menu.locator(':scope > button, :scope > label').evaluateAll(rows =>
+    [rows[0]!, rows[1]!, rows[3]!, rows[4]!, rows[5]!, rows[6]!].map(row => {
+      const text = [...row.childNodes].find(node => node.textContent?.trim()
+        && !(node instanceof SVGElement) && !(node instanceof HTMLInputElement))!;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      return { y: row.getBoundingClientRect().y, textX: range.getBoundingClientRect().x, icons: row.querySelectorAll('svg').length };
+    }));
+  expect(quick!.icons).toBe(0);
+  expect(quick!.textX).toBeCloseTo(start!.textX, 0);
+  expect(footer!.textX).toBeCloseTo(start!.textX, 0);
+  const divider = (await menu.getByRole('separator').first().boundingBox())!;
+  expect(settings!.y).toBeLessThan(divider.y);
+  expect(divider.y).toBeLessThan(accompaniment!.y);
+  expect(accompaniment!.y).toBeLessThan(permission!.y);
+  await menu.screenshot({ path: testInfo.outputPath('share-menu-arranged.png'), animations: 'disabled' });
   await menu.getByRole('button', { name: '共享设置' }).click();
   const audio = quality.getByRole('checkbox', { name: '共享音频' });
   await expect(audio).toBeChecked();
@@ -247,7 +264,7 @@ for (const compact of [false, true]) {
   });
 }
 
-test('未绑定显示括号标记，收听音量平衡可直接切换', async ({ page }) => {
+test('未绑定显示括号标记，收听音量平衡可直接切换', async ({ page }, testInfo) => {
   await page.evaluate(() => {
     (window as unknown as { quickControlsTest: { pushToTalkBinding: string } }).quickControlsTest.pushToTalkBinding = '';
   });
@@ -267,6 +284,10 @@ test('未绑定显示括号标记，收听音量平衡可直接切换', async ({
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: '收听选项', exact: true }).click();
   const balance = page.getByRole('checkbox', { name: '平衡成员语音音量' });
+  const memberVolume = page.getByRole('button', { name: '成员音量', exact: true });
+  expect((await memberVolume.boundingBox())!.y).toBeLessThan((await balance.boundingBox())!.y);
+  await page.getByRole('region', { name: '收听选项', exact: true })
+    .screenshot({ path: testInfo.outputPath('listening-menu-arranged.png'), animations: 'disabled' });
   await expect(balance).toBeChecked();
   await balance.uncheck();
   await expect(balance).not.toBeChecked();
