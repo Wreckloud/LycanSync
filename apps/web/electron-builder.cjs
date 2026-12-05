@@ -14,6 +14,7 @@ module.exports = {
   productName: 'LycanSync',
   protocols: [{ name: 'LycanSync 邀请', schemes: ['lycansync'] }],
   electronDist: 'node_modules/electron/dist',
+  electronLanguages: ['zh-CN', 'zh-TW', 'en-US'],
   directories: { output: outputDirectory, buildResources },
   extraMetadata: { main: 'electron/main.cjs' },
   afterPack: context => prepareInstallerFiles(context.appOutDir, context.packager.info.buildResourcesDir),
