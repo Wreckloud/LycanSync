@@ -103,14 +103,18 @@
 .viewing-expand-members svg { transition: transform var(--motion-surface-duration) var(--motion-ease); }
 .viewing-expand-members[aria-expanded=true] svg { transform: rotate(180deg); }
 .viewing-actions button { width: 24px; height: 24px; min-height: 24px; padding: 0; background: transparent; border: 0; color: var(--muted); }
-.viewing-actions .viewing-annotation-toggle[aria-pressed=true] { color: var(--accent); background: var(--panel-soft); }
+.viewing-actions .annotation-brush-toggle { width: 30px; padding-right: 4px; }
+.viewing-actions .annotation-brush-toggle.is-active { color: var(--accent); background: var(--panel-soft); }
 .screen-annotation-layer { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: hidden; }
 .screen-annotation-layer.is-drawing { pointer-events: auto; cursor: crosshair; touch-action: none; }
 .screen-annotation-layer :is(circle, polyline) { vector-effect: non-scaling-stroke; stroke-width: 3px; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 1px 1px #10151a); }
 .screen-annotation-layer polyline { fill: none; }
 .annotation-brush { position: relative; display: flex; align-items: center; }
-.annotation-brush-trigger { display: grid; place-items: center; }
+.annotation-brush .annotation-brush-trigger { position: absolute; right: 0; bottom: -1px; display: grid; place-items: center;
+  width: 14px; height: 13px; min-height: 0; padding: 0; border: 0; background: transparent; }
 .annotation-brush-dot { display: block; width: 12px; height: 12px; border: 1px solid var(--border); border-radius: 50%; background: var(--brush-color); }
+.annotation-brush-trigger .annotation-brush-dot { width: 8px; height: 8px; border-color: var(--panel); }
+.annotation-brush-trigger:is(:hover, :focus-visible, [aria-expanded=true]) .annotation-brush-dot { border-color: var(--text); }
 .annotation-brush-panel { position: absolute; z-index: 3; top: calc(100% + 6px); right: 0; width: 194px; display: grid; gap: 5px; padding: 7px;
   color: var(--text); background: var(--panel-raised); border: 1px solid var(--border); border-radius: var(--control-radius); pointer-events: auto; }
 .opens-above .annotation-brush-panel { top: auto; bottom: calc(100% + 6px); }

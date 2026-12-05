@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { inject, ref, useId, watch } from 'vue';
-import { Check } from '@lucide/vue';
+import { computed, inject, ref, useId, watch } from 'vue';
+import { Check, Pencil } from '@lucide/vue';
 import { screenAnnotationsKey } from '../rtc/screenAnnotations';
 
-defineProps<{ above?: boolean }>();
+const props = defineProps<{ above?: boolean; drawing: boolean }>();
+const emit = defineEmits<{ toggle: [] }>();
 const brush = inject(screenAnnotationsKey, undefined)?.brush;
+const toggleLabel = computed(() => props.drawing ? (props.above ? '退出画笔' : '返回键鼠') : '画笔');
 const swatches = [
   { label: '黄色', color: '#fff0a3' },
   { label: '红色', color: '#ff737e' },
@@ -49,7 +51,12 @@ function escape(event: KeyboardEvent) {
 
 <template>
   <div v-if="brush" ref="root" class="annotation-brush" :class="{ 'opens-above': above }" @keydown.esc="escape">
-    <button ref="trigger" type="button" class="annotation-brush-trigger" :class="{ 'viewer-action': !above }"
+    <button type="button" class="annotation-brush-toggle" :class="{ 'viewer-action is-labeled': !above, 'is-active': drawing }"
+      :aria-pressed="drawing" :aria-label="toggleLabel" :title="drawing ? toggleLabel + ' · Esc' : toggleLabel"
+      @click="open = false; emit('toggle')">
+      <Pencil :size="15" aria-hidden="true" /><template v-if="!above">{{ toggleLabel }}</template>
+    </button>
+    <button ref="trigger" type="button" class="annotation-brush-trigger"
       aria-label="画笔颜色" title="画笔颜色" :aria-expanded="open" :aria-controls="open ? panelId : undefined" @click="open = !open">
       <span class="annotation-brush-dot" :style="{ '--brush-color': brush.current.value }" aria-hidden="true"></span>
     </button>

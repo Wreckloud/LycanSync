@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, onMounted, onScopeDispose, ref, watch } from 'vue';
-import { Keyboard, Pencil, Pin, PinOff, Volume2, VolumeX } from '@lucide/vue';
+import { Pin, PinOff, Volume2, VolumeX } from '@lucide/vue';
 import { Track } from 'livekit-client';
 import type { ControlWindow } from '../viewing/useScreenShareWindows';
 import type { RemoteControlInput } from '../rtc/remoteControl';
@@ -78,10 +78,7 @@ onScopeDispose(() => { disposed = true; stopState?.(); });
   <section class="screen-share-viewer" :aria-label="name + '的远程控制窗口'" @keydown.esc.stop="escape">
     <header class="viewer-toolbar">
       <span>{{ groupName }}<small v-if="reconnecting">正在重连…</small></span>
-      <button v-if="canDraw" type="button" class="viewer-action viewer-annotation-action" :class="{ 'is-active': drawing }" :aria-pressed="drawing"
-        :title="drawing ? '返回键鼠' : '画笔'" @click="toggleDrawing">
-        <Keyboard v-if="drawing" :size="15" /><Pencil v-else :size="15" />{{ drawing ? '返回键鼠' : '画笔' }}</button>
-      <AnnotationBrushPicker v-if="drawing" />
+      <AnnotationBrushPicker v-if="canDraw" :drawing="drawing" @toggle="toggleDrawing" />
       <button v-if="!isLocal && shareAudio && !ended" type="button" class="viewer-action"
         :disabled="!listening" :aria-label="shareMuted ? '恢复这路共享声音' : '静音这路共享声音'"
         :aria-pressed="shareMuted" @click="emit('toggleShareAudio')">

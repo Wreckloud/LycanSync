@@ -1915,10 +1915,15 @@ test('共享画笔受当前画面授权，在远控窗标记时释放按键且�
   await page.locator('.viewing-tile').hover();
   const focusPen = page.getByRole('button', { name: '画笔', exact: true });
   await expect(focusPen).toHaveCount(0);
+  const colorPicker = page.getByRole('button', { name: '画笔颜色', exact: true });
+  await expect(colorPicker).toHaveCount(0);
   await page.evaluate(() => (window as unknown as { __viewingTest: TestRtc }).__viewingTest.permitAnnotation('A', true));
+  await colorPicker.click();
+  await expect(focusPen).toHaveAttribute('aria-pressed', 'false');
+  await page.keyboard.press('Escape');
+  await expect(colorPicker).toHaveAttribute('aria-expanded', 'false');
   await focusPen.click();
   await expect(page.locator('.viewing-tile')).toHaveClass(/is-annotating/);
-  const colorPicker = page.getByRole('button', { name: '画笔颜色', exact: true });
   await expect(colorPicker.locator('span')).toHaveCSS('background-color', 'rgb(84, 212, 172)');
   await colorPicker.click();
   const palette = page.getByRole('group', { name: '选择画笔颜色' });
