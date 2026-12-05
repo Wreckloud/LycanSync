@@ -1,10 +1,11 @@
 import type { AnnotationOverlayPath } from '../rtc/screenAnnotations';
-import { ANNOTATION_FADE_MS, annotationPath } from '../rtc/annotationGeometry';
+import { ANNOTATION_CAPTION_GAP, ANNOTATION_FADE_MS, annotationCaptionPlacement, annotationPath,
+  type AnnotationCaptionPlacement } from '../rtc/annotationGeometry';
 import './annotationOverlay.css';
 
 const svgNamespace = 'http://www.w3.org/2000/svg';
 const strokeLayer = document.querySelector<SVGGElement>('#strokes')!;
-const labels = document.querySelector('#labels')!;
+const labels = document.querySelector<HTMLDivElement>('#labels')!;
 const markerFadeMs = 160;
 
 interface DesktopStroke {
@@ -21,11 +22,13 @@ interface DesktopMarker {
   avatar: HTMLSpanElement;
   portrait: HTMLImageElement;
   name: HTMLSpanElement;
+  placement?: AnnotationCaptionPlacement;
   removal?: number;
 }
 
 const strokes = new Map<string, DesktopStroke>();
 const markers = new Map<string, DesktopMarker>();
+labels.style.setProperty('--annotation-caption-gap', `${ANNOTATION_CAPTION_GAP}px`);
 
 function updateStroke(path: AnnotationOverlayPath) {
   let stroke = strokes.get(path.id);
@@ -92,6 +95,7 @@ function updateMarker(path: AnnotationOverlayPath) {
   window.clearTimeout(marker.removal);
   marker.removal = undefined;
   marker.tip.classList.toggle('is-leaving', !path.active);
+  marker.tip.hidden = Boolean(path.name);
   marker.anchor.classList.remove('is-leaving');
   marker.tip.style.setProperty('--annotation-tip-width', `${path.width ?? 3}px`);
   marker.tip.style.backgroundColor = path.color;
@@ -107,8 +111,12 @@ function updateMarker(path: AnnotationOverlayPath) {
   const [x, y] = point;
   marker.tip.style.left = marker.anchor.style.left = `${x / 10}%`;
   marker.tip.style.top = marker.anchor.style.top = `${y / 10}%`;
-  marker.label.classList.toggle('is-left', (1 - x / 1000) * innerWidth < 112);
-  marker.label.classList.toggle('is-below', y / 1000 * innerHeight < 27);
+  if (path.name) {
+    marker.placement = annotationCaptionPlacement([x / 1000 * innerWidth, y / 1000 * innerHeight],
+      { width: innerWidth, height: innerHeight }, marker.placement);
+    marker.label.classList.toggle('is-left', marker.placement.left);
+    marker.label.classList.toggle('is-below', marker.placement.below);
+  }
 }
 
 window.lycanAnnotationView?.onPaths(paths => {

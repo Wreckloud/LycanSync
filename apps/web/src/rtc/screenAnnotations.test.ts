@@ -91,6 +91,21 @@ describe('共享画面标记', () => {
       owner.annotations.receive(owner.room, 'painter', retained);
       for (const client of peers.values()) expect(geometry(client)).toHaveLength(0);
 
+      painter.annotations.draw('owner', sid, 'simultaneous', first, 'preview', '#77bcff', { ...style, part: 0 });
+      teammate.annotations.draw('owner', sid, 'simultaneous', last, 'preview', '#ff737e', { ...style, part: 0 });
+      const jointStrokes = () => newcomer.annotations.strokes.value;
+      expect(jointStrokes().filter(stroke => stroke.active).map(stroke => stroke.author)).toEqual(['painter', 'teammate']);
+      painter.annotations.draw('owner', sid, 'simultaneous', first, 'complete', '#77bcff', { ...style, part: 0 });
+      vi.advanceTimersByTime(ANNOTATION_CAPTION_HOLD_MS);
+      expect(jointStrokes()).toMatchObject([
+        { author: 'painter', points: first, active: false, captionUntil: undefined },
+        { author: 'teammate', points: last, active: true },
+      ]);
+      teammate.annotations.draw('owner', sid, 'simultaneous', last, 'complete', '#ff737e', { ...style, part: 0 });
+      painter.annotations.erase('owner', sid, [{ author: 'painter', id: 'simultaneous' }]);
+      for (const client of peers.values()) expect(geometry(client)).toMatchObject([{ author: 'teammate', points: last, color: '#ff737e' }]);
+      owner.annotations.clear('owner', sid);
+
       onlyViewer = 'painter';
       owner.annotations.updateLocalShare();
       painter.annotations.draw('owner', sid, 'private', first, 'complete', '#77bcff', { ...style, part: 0 });

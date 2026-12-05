@@ -175,10 +175,14 @@ export function useRtcRoom(options) {
         type: 'permit', sid: 'share-' + identity, key: allowed ? 'permit-for-test' : null,
       })));
     },
-    relayFirstAnnotation(owner, author, phase) {
+    relayFirstAnnotation(owner, author, phase, tip) {
       const stroke = annotationPackets.find(({ message }) => message.type === 'stroke' && message.phase === 'complete')?.message;
       if (!stroke) throw new Error('测试未发送完整笔迹');
-      annotations.receive(room.value, owner, new TextEncoder().encode(JSON.stringify({ ...stroke, type: 'ink', author, phase })));
+      const second = author === 'C';
+      const sourcePoints = second ? stroke.points.map(([x, y]) => [Math.max(0, x - 170), Math.min(1000, y + 270)]) : stroke.points;
+      const points = tip ? [...sourcePoints.slice(0, -1), tip] : sourcePoints;
+      const color = second ? '#ff737e' : stroke.color;
+      annotations.receive(room.value, owner, new TextEncoder().encode(JSON.stringify({ ...stroke, type: 'ink', author, phase, points, color })));
     },
     disconnected(identity) {
       participants.value = participants.value.filter((member) => member.identity !== identity);
@@ -1903,7 +1907,7 @@ test('远控授权和画面匹配后才打开专用控制窗，普通观看关�
 
 test('共享画笔受当前画面授权，在聚焦和远控保留相同画笔并释放键鼠', { tag: '@annotation-colors' }, async ({ page }, testInfo) => {
   type TestRtc = { grant(id: string): void; control(id: string): void; permitAnnotation(id: string, allowed: boolean): void;
-    relayFirstAnnotation(owner: string, author: string, phase: 'preview' | 'complete'): void;
+    relayFirstAnnotation(owner: string, author: string, phase: 'preview' | 'complete', tip?: [number, number]): void;
     paint(width: number, height: number, color: string): void;
     inputEvents(): Array<{ kind: string; key: string }>;
     annotationPackets(): Array<{ message: { type: string; id: string; points: number[][]; color: string; width: number; mode: string; phase: string };
@@ -2075,20 +2079,39 @@ test('共享画笔受当前画面授权，在聚焦和远控保留相同画笔�
   await confirmation.getByRole('button', { name: '清空', exact: true }).click();
   await expect(inkPaths).toHaveCount(0);
 
-  const relayTeammate = (phase: 'preview' | 'complete') => page.evaluate(phase =>
-    (window as unknown as { __viewingTest: TestRtc }).__viewingTest.relayFirstAnnotation('A', 'B', phase), phase);
-  const focusTag = page.locator('.viewing-tile .screen-annotation-anchor');
-  const remoteTag = canvas.locator('.screen-annotation-anchor');
-  await relayTeammate('preview');
+  const relayTeammate = (phase: 'preview' | 'complete', author = 'B', tip?: [number, number]) => page.evaluate(({ phase, author, tip }) =>
+    (window as unknown as { __viewingTest: TestRtc }).__viewingTest.relayFirstAnnotation('A', author, phase, tip), { phase, author, tip });
+  const focusTags = page.locator('.viewing-tile .screen-annotation-anchor');
+  const remoteTags = canvas.locator('.screen-annotation-anchor');
+  const focusTag = focusTags.filter({ hasText: '成员B' });
+  const remoteTag = remoteTags.filter({ hasText: '成员B' });
+  const secondTag = remoteTags.filter({ hasText: '成员C' });
+  await relayTeammate('preview', 'B', [985, 15]);
+  await relayTeammate('preview', 'C', [240, 700]);
   await expect(focusTag).toBeVisible();
-  await expect(remoteTag).toBeVisible();
+  await expect(focusTags).toHaveCount(2);
+  await expect(remoteTags).toHaveCount(2);
+  await expect(remoteTag).toHaveClass(/is-left/);
+  await expect(remoteTag).toHaveClass(/is-below/);
+  await expect(secondTag).not.toHaveClass(/is-left|is-below/);
+  await relayTeammate('preview', 'B', [500, 500]);
+  await expect(remoteTag).toHaveAttribute('style', /top: 50%/);
+  await expect(remoteTag).toHaveClass(/is-left/);
+  await expect(remoteTag).toHaveClass(/is-below/);
+  await relayTeammate('preview', 'B', [15, 985]);
+  await expect(remoteTag).not.toHaveClass(/is-left|is-below/);
+  await expect(canvas.locator('.screen-annotation-tip:not(.screen-annotation-hover-tip)')).toHaveCount(0);
   await relayTeammate('complete');
   await expect(focusTag).not.toHaveClass(/leave-active/);
   await expect(remoteTag).not.toHaveClass(/leave-active/);
   await controller.locator('.participant-media').screenshot({ animations: 'disabled', path: testInfo.outputPath('teammate-annotation-tag.png') });
   await expect(focusTag).toHaveCount(0);
   await expect(remoteTag).toHaveCount(0);
-  const teammateInk = page.locator('.viewing-tile .screen-annotation-ink');
+  await expect(secondTag).toBeVisible();
+  await relayTeammate('complete', 'C', [240, 700]);
+  await expect(remoteTags).toHaveCount(0);
+  await expect(canvas.locator('.screen-annotation-ink')).toHaveCount(2);
+  const teammateInk = page.locator('.viewing-tile .screen-annotation-ink[stroke="#77bcff"]');
   await expect(teammateInk).toHaveAttribute('d', publishedPath!);
   await expect(teammateInk).toHaveAttribute('stroke', '#77bcff');
   await expect(teammateInk).toHaveAttribute('stroke-width', '12');

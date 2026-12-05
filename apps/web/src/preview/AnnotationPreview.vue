@@ -5,7 +5,8 @@ import ExpandSection from '../components/ExpandSection.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import defaultAvatar from '../../../../services/api/src/main/resources/account/default.png';
 import AnnotationStrokeComparison from './AnnotationStrokeComparison.vue';
-import { ANNOTATION_CAPTION_HOLD_MS, ANNOTATION_FADE_MS, annotationPath, type StrokePoint as Point, type StrokeStyle } from '../rtc/annotationGeometry';
+import { ANNOTATION_CAPTION_GAP, ANNOTATION_CAPTION_HOLD_MS, ANNOTATION_FADE_MS, annotationCaptionPlacement, annotationPath,
+  type AnnotationCaptionPlacement, type StrokePoint as Point, type StrokeStyle } from '../rtc/annotationGeometry';
 import '../viewing/viewer.css';
 
 const layouts = [{ id: 'focus', label: '聚焦' }, { id: 'remote', label: '远控' }] as const;
@@ -53,6 +54,7 @@ const customOpen = ref(false);
 const customColorId = useId();
 const captionAvatarClipId = useId();
 const captionWidth = 80;
+const captionHeight = 22;
 const confirmClear = ref(false);
 const colorButtons = ref<HTMLButtonElement[]>([]);
 const picked = ref<Partial<Record<Author, BrushColor & { source: 'preset' | 'custom' }>>>({});
@@ -85,6 +87,10 @@ const shortcutErase = ref(false);
 const teammateCaption = computed(() => {
   const stroke = activeStroke.value;
   return stroke ? { author: stroke.author, color: stroke.color, point: stroke.tip } : recentCaption.value;
+});
+const teammatePlacement = computed<AnnotationCaptionPlacement | undefined>(previous => {
+  if (teammateCaption.value) return annotationCaptionPlacement(teammateCaption.value.point, { width: 760, height: 400 },
+    previous, { width: captionWidth * 2, height: captionHeight * 2 });
 });
 const canErase = (stroke: Stroke) => author.value === 'host' || stroke.author === author.value;
 const eligible = (stroke: Stroke) => stroke.mode === 'keep' && canErase(stroke);
@@ -335,17 +341,6 @@ function strokeFadeStyle(stroke: Stroke, perspective: Perspective) {
   return { animationDelay: `${fade.delay - lateBy}ms`, animationDuration: `${fadeDuration}ms` };
 }
 
-function captionAnchor(point: Point) {
-  const [x, y] = point;
-  const rightLimit = 750 - captionWidth * 2;
-  return `translate(${Math.min(x + 11, rightLimit)} ${y})`;
-}
-
-function captionOffset(y: number) {
-  const distance = 48;
-  return `translateY(${y < distance + 3 ? 8 : -distance}px)`;
-}
-
 const canvasEvents = {
   pointerdown: start, pointerenter: move, pointermove: move, pointerup: finish,
   pointercancel: cancel, lostpointercapture: cancel, pointerleave: leaveCanvas,
@@ -493,15 +488,16 @@ onScopeDispose(() => {
           <path class="annotation-preview-line" :d="activePath"
             :stroke="activeStroke.color" :stroke-width="activeStroke.width" />
         </g>
-        <Transition name="annotation-preview-marker" :css="perspective === 'teammate'">
-          <path v-if="visibleTip && (perspective === 'self' || activeStroke)" class="annotation-preview-line annotation-preview-tip"
-            :d="annotationPath([visibleTip.point], 'original')" :stroke="visibleTip.color" :stroke-width="visibleTip.width" aria-hidden="true" />
-        </Transition>
+        <path v-if="visibleTip && perspective === 'self'" class="annotation-preview-line annotation-preview-tip"
+          :d="annotationPath([visibleTip.point], 'original')" :stroke="visibleTip.color" :stroke-width="visibleTip.width" aria-hidden="true" />
         <Transition name="annotation-preview-marker">
-          <g v-if="perspective === 'teammate' && teammateCaption" class="annotation-preview-name" :transform="captionAnchor(teammateCaption.point)">
-            <g class="annotation-preview-name-offset" :style="{ transform: captionOffset(teammateCaption.point[1]) }">
+          <g v-if="perspective === 'teammate' && teammateCaption" class="annotation-preview-name"
+            :class="{ 'is-left': teammatePlacement?.left, 'is-below': teammatePlacement?.below }"
+            :style="{ transform: `translate(${teammateCaption.point[0]}px, ${teammateCaption.point[1]}px)`,
+              '--annotation-caption-gap': `${ANNOTATION_CAPTION_GAP}px` }">
+            <g class="annotation-preview-name-offset">
               <g class="annotation-preview-name-label">
-                <rect :width="captionWidth" height="22" rx="4" />
+                <rect :width="captionWidth" :height="captionHeight" rx="4" />
                 <g class="annotation-preview-name-avatar" aria-hidden="true">
                   <circle cx="11" cy="11" r="6" :fill="hueColor(avatarHues[teammateCaption.author])" />
                   <image :href="defaultAvatar" x="5" y="5" width="12" height="12" :clip-path="`url(#${captionAvatarClipId}-${perspective})`" />
@@ -592,10 +588,14 @@ onScopeDispose(() => {
 .annotation-preview-hit { stroke: transparent; stroke-width: 22; pointer-events: stroke; }
 .is-erase-target .annotation-preview-line { opacity: .4; }
 .annotation-preview-active, .annotation-preview-name { pointer-events: none; }
-.annotation-preview-name-offset { transition: transform var(--motion-expand-duration) var(--motion-ease); }
+.annotation-preview-name { --caption-x: var(--annotation-caption-gap); --caption-y: calc(-100% - var(--annotation-caption-gap));
+  transition: transform 80ms linear, opacity var(--motion-expand-duration) var(--motion-ease); }
+.annotation-preview-name.is-left { --caption-x: calc(-100% - var(--annotation-caption-gap)); }
+.annotation-preview-name.is-below { --caption-y: var(--annotation-caption-gap); }
+.annotation-preview-name-offset { transform-box: fill-box; transform: translate(var(--caption-x), var(--caption-y));
+  transition: transform var(--motion-expand-duration) var(--motion-ease); }
 .annotation-preview-name rect { fill: var(--media-toolbar-tint); }
 .annotation-preview-name text { font: 12px system-ui, sans-serif; }
-.annotation-preview-marker-leave-active { transition: opacity var(--motion-expand-duration) ease; }
 .annotation-preview-marker-leave-to { opacity: 0; }
 .annotation-preview-remote-footer { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px;
   min-height: 34px; font-size: 12px; border-top: 1px solid var(--border); }
@@ -617,6 +617,6 @@ onScopeDispose(() => {
 }
 @media (prefers-reduced-motion: reduce) {
   .is-fading { animation: none; }
-  .annotation-preview-name-offset, .annotation-preview-marker-leave-active { transition: none; }
+  .annotation-preview-name, .annotation-preview-name-offset { transition: none; }
 }
 </style>

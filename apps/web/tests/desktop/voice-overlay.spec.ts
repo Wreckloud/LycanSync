@@ -40,6 +40,9 @@ test('整屏画笔独立于主窗口、按显示器坐标绘制，撤权和停�
         [210, 500], [220, 573], [248, 634], [289, 676], [340, 690], [391, 676], [432, 634], [460, 573], [470, 500]] };
     const live: AnnotationOverlayPath = { id: 'red', points: [[520, 500], [700, 500], [665, 459], [700, 500], [665, 541]], color: '#ff737e', width: 5,
       active: true, author: 'viewer', name: '测试队友', avatar: portrait };
+    const pushPaths = (paths: AnnotationOverlayPath[]) => app.evaluate((_electron, paths) => {
+      global.voiceOverlayTest.annotation.update(global.voiceOverlayTest.capture.sessionId, paths);
+    }, paths);
     await app.evaluate(({ BrowserWindow }, paths) => {
       const { annotation, capture, mainId } = global.voiceOverlayTest;
       const main = BrowserWindow.fromId(mainId)!;
@@ -67,17 +70,24 @@ test('整屏画笔独立于主窗口、按显示器坐标绘制，撤权和停�
         inactive: !overlay.isFocusable(), isolated: overlay.webContents.session !== main.webContents.session };
     })).toEqual({ minimized: true, visible: true, topmost: true, display: displayBounds, inactive: true, isolated: true });
     expect(await page.evaluate(() => typeof window.lycanDesktop)).toBe('undefined');
+    const firstTag = page.locator('.annotation-caption').filter({ hasText: '测试队友' });
+    const second: AnnotationOverlayPath = { ...retained, active: true, author: 'second', name: '第二位队友' };
+    const secondTag = page.locator('.annotation-caption').filter({ hasText: '第二位队友' });
+    await pushPaths([second, { ...live, points: [[975, 10]] }]);
+    await expect(firstTag).toHaveClass(/is-left/);
+    await expect(firstTag).toHaveClass(/is-below/);
+    await expect(secondTag).not.toHaveClass(/is-left|is-below/);
+    await pushPaths([second, live]);
+    await expect(firstTag).toHaveClass(/is-left/);
+    await expect(firstTag).toHaveClass(/is-below/);
+    await expect(page.locator('.annotation-tip:visible')).toHaveCount(0);
     await page.screenshot({ path: test.info().outputPath('desktop-annotations.png'), omitBackground: true });
-    await app.evaluate((_electron, paths) => {
-      global.voiceOverlayTest.annotation.update(global.voiceOverlayTest.capture.sessionId, paths);
-    }, [retained, { ...live, active: false }]);
-    await expect(page.locator('.annotation-caption-anchor')).not.toHaveClass(/is-leaving/);
-    await expect(page.locator('.annotation-tip')).toHaveClass(/is-leaving/);
-    await expect(page.locator('.annotation-name')).toHaveText('测试队友');
-    await app.evaluate((_electron, paths) => {
-      global.voiceOverlayTest.annotation.update(global.voiceOverlayTest.capture.sessionId, paths);
-    }, [retained, { ...live, active: false, name: undefined, avatar: undefined, fadeAt: Date.now() + 300 }]);
-    await expect(page.locator('.annotation-caption-anchor')).toHaveCount(0);
+    await pushPaths([second, { ...live, active: false }]);
+    await expect(firstTag).toBeVisible();
+    await expect(secondTag).toBeVisible();
+    await pushPaths([second, { ...live, active: false, name: undefined, avatar: undefined, fadeAt: Date.now() + 300 }]);
+    await expect(firstTag).toHaveCount(0);
+    await expect(secondTag).toBeVisible();
     await expect.poll(() => livePath.evaluate(path => Number(getComputedStyle(path).opacity))).toBeLessThan(0.95);
     await expect(livePath).toHaveCount(0);
     await expect(keptPath).toHaveCount(1);

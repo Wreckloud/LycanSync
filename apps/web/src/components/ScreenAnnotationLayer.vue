@@ -2,13 +2,14 @@
 import { computed, onScopeDispose, shallowRef, watch } from 'vue';
 import defaultAvatar from '../../../../services/api/src/main/resources/account/default.png';
 import { ANNOTATION_WIDTHS, DEFAULT_ANNOTATION_COLOR, type AnnotationMode, type AnnotationWidth } from '../rtc/annotationBrush';
-import { ANNOTATION_FADE_MS, annotationPath } from '../rtc/annotationGeometry';
+import { ANNOTATION_CAPTION_GAP, ANNOTATION_FADE_MS, annotationCaptionPlacement, annotationPath,
+  type AnnotationCaptionPlacement } from '../rtc/annotationGeometry';
 import { mapRemotePointerToScreen } from '../rtc/remoteControl';
 import { ANNOTATION_COORDINATE_MAX, ANNOTATION_POINT_LIMIT, type AnnotationDelivery, type AnnotationPoint,
   type AnnotationStroke, type AnnotationStrokeDetails, type AnnotationTarget } from '../rtc/screenAnnotations';
 
 type PenTip = { point: AnnotationPoint; color: string; width: AnnotationWidth };
-type PenCaption = PenTip & { author: string };
+type PenCaption = { author: string; point: AnnotationPoint; color: string; active: boolean };
 type Press = { pointer: number; target: SVGSVGElement; button: number };
 type ErasePress = Press & { kind: 'erase'; previous: { x: number; y: number } };
 type DrawPress = Press & { kind: 'draw'; id: string; key?: string; part: number; points: AnnotationPoint[]; tip: AnnotationPoint;
@@ -67,20 +68,29 @@ const paths = computed(() => props.strokes.map(stroke => {
 }));
 
 const peerMarkers = computed(() => {
-  const markers = new Map<string, PenCaption & { active: boolean }>();
+  const markers = new Map<string, PenCaption>();
   for (const stroke of props.strokes) {
     if ((!stroke.active && stroke.captionUntil === undefined) || stroke.author === props.localAuthor) continue;
     if (!stroke.active && markers.get(stroke.author)?.active) continue;
     const point = stroke.points.at(-1);
-    if (point) markers.set(stroke.author, { author: stroke.author, point, color: stroke.color, width: stroke.width, active: stroke.active });
+    if (point) markers.set(stroke.author, { author: stroke.author, point, color: stroke.color, active: stroke.active });
   }
   return [...markers.values()];
 });
-const peerTips = computed(() => peerMarkers.value.filter(marker => marker.active));
-const captions = computed(() => peerMarkers.value.map(caption => ({
-  ...caption,
-  profile: props.authorFor?.(caption.author) ?? { name: caption.author, avatar: undefined },
-})));
+const captionPlacements = computed((previous?: Map<string, AnnotationCaptionPlacement>) => {
+  const size = canvas.value;
+  return new Map(peerMarkers.value.map(({ author, point: [x, y] }) => [author, annotationCaptionPlacement(
+    [size.width * x / ANNOTATION_COORDINATE_MAX, size.height * y / ANNOTATION_COORDINATE_MAX], size, previous?.get(author),
+  )]));
+});
+const captions = computed(() => {
+  const placements = captionPlacements.value;
+  return peerMarkers.value.map(caption => ({
+    ...caption,
+    placement: placements.get(caption.author),
+    profile: props.authorFor?.(caption.author) ?? { name: caption.author, avatar: undefined },
+  }));
+});
 
 watch(() => props.video, (video, _, onCleanup) => {
   const owner = video.ownerDocument.defaultView;
@@ -112,13 +122,6 @@ function toVideoPoint(event: MouseEvent): AnnotationPoint | undefined {
 
 function positionOnCanvas([x, y]: AnnotationPoint) {
   return { left: `${x / ANNOTATION_COORDINATE_MAX * 100}%`, top: `${y / ANNOTATION_COORDINATE_MAX * 100}%` };
-}
-
-function captionPlacement([x, y]: AnnotationPoint) {
-  return {
-    'is-left': canvas.value.width * (1 - x / ANNOTATION_COORDINATE_MAX) < 112,
-    'is-below': canvas.value.height * y / ANNOTATION_COORDINATE_MAX < 27,
-  };
 }
 
 function showHover(point?: AnnotationPoint, stroke?: DrawPress, width = props.brushWidth) {
@@ -305,15 +308,12 @@ watch([() => props.brushColor, () => props.brushWidth], () => {
           :d="path" :data-annotation-author="stroke.author" :data-annotation-id="stroke.id" />
       </g>
     </svg>
-    <TransitionGroup name="screen-annotation-marker">
-      <span v-for="tip in peerTips" :key="tip.author" class="screen-annotation-tip" :style="{ ...positionOnCanvas(tip.point),
-        '--annotation-tip-width': `${tip.width}px`, '--annotation-tip-color': tip.color }" />
-    </TransitionGroup>
     <span v-if="hoverTip" class="screen-annotation-tip screen-annotation-hover-tip" :style="{ ...positionOnCanvas(hoverTip.point),
       '--annotation-tip-width': `${hoverTip.width}px`, '--annotation-tip-color': hoverTip.color }" />
     <TransitionGroup name="screen-annotation-marker">
-      <span v-for="caption in captions" :key="caption.author" class="screen-annotation-anchor" :class="captionPlacement(caption.point)"
-        :style="positionOnCanvas(caption.point)">
+      <span v-for="caption in captions" :key="caption.author" class="screen-annotation-anchor"
+        :class="{ 'is-left': caption.placement?.left, 'is-below': caption.placement?.below }"
+        :style="{ ...positionOnCanvas(caption.point), '--annotation-caption-gap': `${ANNOTATION_CAPTION_GAP}px` }">
         <span class="screen-annotation-caption" :style="{ color: caption.color }">
           <img :src="caption.profile.avatar || defaultAvatar" alt="" :style="{ backgroundColor: caption.color }" />
           <span>{{ caption.profile.name }}</span>

@@ -2,6 +2,21 @@ export type StrokePoint = readonly [x: number, y: number];
 export type StrokeStyle = 'original' | 'smooth';
 export const ANNOTATION_FADE_MS = 1000;
 export const ANNOTATION_CAPTION_HOLD_MS = 600;
+export const ANNOTATION_CAPTION_GAP = 4;
+export type AnnotationCaptionPlacement = { left: boolean; below: boolean };
+
+const defaultCaptionSize = { width: 104, height: 20 };
+
+export function annotationCaptionPlacement([x, y]: StrokePoint, surface: { width: number; height: number },
+  previous?: AnnotationCaptionPlacement, size = defaultCaptionSize): AnnotationCaptionPlacement {
+  // Leave room between the two edge zones, including on narrow tiles.
+  const horizontalEdge = Math.min(size.width + ANNOTATION_CAPTION_GAP, surface.width * .45);
+  const verticalEdge = Math.min(size.height + ANNOTATION_CAPTION_GAP, surface.height * .45);
+  return {
+    left: previous?.left ? x >= horizontalEdge : surface.width - x < horizontalEdge,
+    below: previous?.below ? surface.height - y >= verticalEdge : y < verticalEdge,
+  };
+}
 
 const sharpCornerCosine = .65;
 const maxCornerInset = 4;
