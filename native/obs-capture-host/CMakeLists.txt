@@ -29,11 +29,21 @@ set_target_properties(lycansync_libobs PROPERTIES
   INTERFACE_INCLUDE_DIRECTORIES "${LYCANSYNC_OBS_SDK}/include;${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 add_executable(lycansync-obs-capture-host src/main.cpp src/window_capture.cpp src/print_window.cpp src/game_capture.cpp
+  src/capture_access.cpp src/elevated_game.cpp
   src/screen_audio.cpp src/screen_audio_pcm.cpp src/recording.cpp src/recording_audio.cpp src/bound_game_target.c)
 target_compile_features(lycansync-obs-capture-host PRIVATE cxx_std_20)
 target_compile_definitions(lycansync-obs-capture-host PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_link_libraries(lycansync-obs-capture-host PRIVATE lycansync_libobs d3d11 dxgi windowsapp ole32)
-target_compile_options(lycansync-obs-capture-host PRIVATE /utf-8)
+target_link_libraries(lycansync-obs-capture-host PRIVATE lycansync_libobs d3d11 dxgi windowsapp ole32
+  taskschd shell32 advapi32 bcrypt oleaut32)
+target_compile_options(lycansync-obs-capture-host PRIVATE /utf-8 /EHsc)
+
+add_executable(lycansync-elevated-capture WIN32 src/capture_access_main.cpp src/capture_access.cpp src/elevated_game.cpp
+  src/game_capture.cpp src/window_capture.cpp src/bound_game_target.c)
+target_compile_features(lycansync-elevated-capture PRIVATE cxx_std_20)
+target_compile_definitions(lycansync-elevated-capture PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(lycansync-elevated-capture PRIVATE /utf-8 /EHsc)
+target_link_libraries(lycansync-elevated-capture PRIVATE lycansync_libobs d3d11 dxgi windowsapp ole32
+  taskschd shell32 advapi32 bcrypt oleaut32)
 
 set(LYCANSYNC_VOICE_PROCESSING_LIBRARY "" CACHE FILEPATH "Built RNNoise and Sonora processing static library")
 if(NOT EXISTS "${LYCANSYNC_VOICE_PROCESSING_LIBRARY}")
@@ -70,6 +80,13 @@ target_link_libraries(lycansync-dxgi-window-probe PRIVATE user32 gdi32 d3d11 dxg
 set_target_properties(lycansync-dxgi-window-probe PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/test-tools")
 
 add_subdirectory(game-plugin)
+
+add_executable(lycansync-capture-access-tests EXCLUDE_FROM_ALL tests/capture_access_protocol.cpp)
+target_compile_features(lycansync-capture-access-tests PRIVATE cxx_std_20)
+target_compile_definitions(lycansync-capture-access-tests PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_options(lycansync-capture-access-tests PRIVATE /utf-8 /EHsc)
+target_link_libraries(lycansync-capture-access-tests PRIVATE advapi32)
+set_target_properties(lycansync-capture-access-tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}/test-tools")
 
 # 显式实测仅创建自己的色块窗，验证实际窗口源的遮挡隔离；不进入运行包。
 add_executable(lycansync-window-isolation-test EXCLUDE_FROM_ALL tests/window_isolation.cpp src/window_capture.cpp

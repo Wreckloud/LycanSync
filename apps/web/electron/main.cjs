@@ -14,6 +14,7 @@ const { validNativeAudioSessionId } = require('./native-audio-session.cjs');
 const { createApplicationAudioSources } = require('./application-audio-sources.cjs');
 const { createNativeScreenAudio } = require('./native-screen-audio.cjs');
 const { createNativeVideoSession } = require('./native-video-session.cjs');
+const { createCaptureAccess } = require('./capture-access.cjs');
 const { createDiagnosticCopies } = require('./diagnostic-copies.cjs');
 const { createSaveDirectories } = require('./save-directories.cjs');
 const { createRecording } = require('./recording.cjs');
@@ -346,6 +347,7 @@ const obsCaptureHost = new ObsCaptureHostManager({
     const code = ['captureTargetClosed', 'captureSettingsUnsupported', 'captureBorderUnsupported', 'captureBorderAccessDenied',
       'obsGameBindingUnavailable', 'obsGameTargetMismatch', 'obsWindowBindingUnavailable', 'obsWindowTargetMismatch',
       'obsWindowCaptureStartFailed', 'obsWindowRuntimeUnavailable', 'obsWindowSourceUnavailable',
+      'captureAccessUnavailable', 'captureAccessCaptureFailed',
       'sharedTextureGpuWaitFailed', 'sharedTextureGpuStalled', 'sharedTextureReleaseFailed', 'sharedTextureAcquireFailed',
       'dxgiMonitorUnavailable', 'dxgiAdapterMismatch', 'dxgiCaptureUnsupported'].includes(error.message)
       ? error.message : 'obsCaptureHostFailed';
@@ -398,7 +400,8 @@ const nativeScreenAudio = createNativeScreenAudio({ host: obsCaptureHost, getVid
 const annotationOverlay = createAnnotationOverlay({ BrowserWindow, screen, session, getVideo: () => nativeVideo.current,
   readWindowPlacement: (sessionId, overlayWindowId) => mediaHelper.readAnnotationWindow(sessionId, overlayWindowId),
   onFailure: reason => { void writeMediaDiagnostic({ stage: 'annotationOverlayUnavailable', reason }); } });
-const nativeVideo = createNativeVideoSession({ host: obsCaptureHost, mediaHelper,
+const captureAccess = createCaptureAccess({ executablePath: obsHostSettings.executablePath });
+const nativeVideo = createNativeVideoSession({ host: obsCaptureHost, mediaHelper, captureAccess,
   getSources: () => nativeVideoSourcesById, isCaptureGame: executable => activityMonitor.isCaptureGame(executable),
   getBridge: () => nativeMediaBridge ??= loadNativeMediaBridge(), getWindow: () => mainWindow, sharedTexture,
   getRecording: () => recording, screenAudio: nativeScreenAudio, getGameFollow: () => leagueCaptureFollow,
@@ -1244,6 +1247,15 @@ ipcMain.handle('settings:auto-start:set', (event, enabled) => {
 ipcMain.handle('settings:tray:get', (event) => {
   if (!trustedSender(event) || closing) throw new Error('当前无法读取托盘设置');
   return desktopTray.settings();
+});
+ipcMain.handle('settings:capture-access:get', (event) => {
+  if (!trustedSender(event) || closing) throw new Error('当前无法读取游戏兼容设置');
+  return captureAccess.status();
+});
+ipcMain.handle('settings:capture-access:set', (event, enabled) => {
+  if (!trustedSender(event) || closing || typeof enabled !== 'boolean') throw new Error('请求参数无效');
+  if (nativeVideo.current) throw new Error('请先停止画面共享或录制，再更改游戏兼容设置。');
+  return captureAccess.setEnabled(enabled);
 });
 ipcMain.handle('settings:tray:set', (event, enabled) => {
   if (!trustedSender(event) || closing || typeof enabled !== 'boolean') throw new Error('请求参数无效');

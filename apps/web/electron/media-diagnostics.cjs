@@ -106,6 +106,7 @@ async function readDiagnosticEvents(path, startedAt, endedAt) {
         }
         if (entry.stage === 'screenSourceReserved' && typeof entry.requiresWindowCapture === 'boolean') {
           details.requiresWindowCapture = entry.requiresWindowCapture;
+          if (typeof entry.requiresElevation === 'boolean') details.requiresElevation = entry.requiresElevation;
         }
         if (entry.stage === 'screenSourceReserved' && typeof entry.preparationReused === 'boolean') {
           details.preparationReused = entry.preparationReused;
@@ -129,6 +130,7 @@ async function readDiagnosticEvents(path, startedAt, endedAt) {
           'obsCaptureGameDetectionFailed', 'obsCaptureVersionUnsupported', 'dxgiMonitorUnavailable',
           'dxgiAdapterMismatch', 'dxgiCaptureUnsupported', 'obsGameTargetMismatch', 'obsGameBindingUnavailable',
           'captureSettingsUnsupported', 'captureMethodNotIsolated', 'captureBorderUnsupported', 'captureBorderAccessDenied', 'obsCaptureHostFailed',
+          'captureAccessUnavailable', 'captureAccessCancelled', 'captureAccessCaptureFailed',
           'obsCaptureHostDisposed', 'obsCaptureSlotReleaseUnavailable', 'obsCaptureAlreadyRunning', 'obsCaptureStopping',
           'obsCaptureProtocolLineTooLong', 'obsCaptureProtocolLineInvalid', 'obsCaptureProtocolJsonInvalid',
           'obsCaptureProtocolEventInvalid', 'obsCaptureFrameInvalid', 'obsCaptureFrameDeliveryFailed',

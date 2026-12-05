@@ -416,8 +416,8 @@ pub(super) fn window_video_target(
         process_creation_time: identity.process_creation_time.to_string(),
         minimized: unsafe { IsIconic(window) }.as_bool()
             || !unsafe { IsWindowVisible(window) }.as_bool(),
-        requires_window_capture: requires_window_capture(identity.process_id)?
-            || prefers_game_window_capture(&executable, &identity.class_name),
+        requires_window_capture: prefers_game_window_capture(&executable, &identity.class_name),
+        requires_elevation: requires_capture_elevation(identity.process_id)?,
         executable,
     })
 }
@@ -527,7 +527,7 @@ fn prefers_game_window_capture(executable: &str, class_name: &str) -> bool {
     class_name == "opengles2.0" && name.eq_ignore_ascii_case("dontstarve_steam_x64.exe")
 }
 
-fn requires_window_capture(process_id: u32) -> Result<bool, ErrorCode> {
+fn requires_capture_elevation(process_id: u32) -> Result<bool, ErrorCode> {
     use windows::Win32::Security::{
         GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
     };

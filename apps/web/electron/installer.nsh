@@ -246,6 +246,13 @@ FunctionEnd
 !macroend
 
 !macro customRemoveFiles
+  ${If} ${FileExists} "$INSTDIR\resources\obs-capture\bin\64bit\lycansync-obs-capture-host.exe"
+    ExecWait '"$INSTDIR\resources\obs-capture\bin\64bit\lycansync-obs-capture-host.exe" --capture-access uninstall' $0
+    ${If} $0 != 0
+      MessageBox MB_OK|MB_ICONSTOP "管理员游戏兼容授权未能移除，卸载已停止。请在设置中关闭该功能后重试。" /SD IDOK
+      Abort
+    ${EndIf}
+  ${EndIf}
   ; 永远不递归清理安装根目录；data 内的凭据、配置和正在运行的更新包不属于程序文件。
   !insertmacro LycanApplicationEntries LycanCheckEntry
   ClearErrors

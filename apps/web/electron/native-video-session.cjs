@@ -7,7 +7,7 @@ function createNativeVideoSession({ host: obsCaptureHost, mediaHelper, getSource
   getBridge, getWindow, sharedTexture, getRecording, screenAudio: nativeScreenAudio, getGameFollow,
   isClosing, setMediaBackgroundActive, writeDiagnostic: writeMediaDiagnostic, recordFailure: recordVideoFailure,
   onCaptureStopping,
-  platform = process.platform }) {
+  platform = process.platform, captureAccess }) {
   let nativeVideoSession;
   let nativeVideoPreparation;
   let lastStoppedNativeVideoSession;
@@ -134,17 +134,33 @@ function createNativeVideoSession({ host: obsCaptureHost, mediaHelper, getSource
         && prepared.target.processId === target.processId
         && prepared.target.processCreationTime === target.processCreationTime
         && prepared.target.requiresWindowCapture === target.requiresWindowCapture
+        && prepared.target.requiresElevation === target.requiresElevation
         && prepared.target.executable === target.executable;
       void writeMediaDiagnostic({ stage: 'screenSourceReserved', durationMs: Math.round(performance.now() - video.startedAt),
         preparationReused,
-        ...(target.kind === 'window' ? { requiresWindowCapture: target.requiresWindowCapture } : {}) });
+        ...(target.kind === 'window' ? { requiresWindowCapture: target.requiresWindowCapture,
+          requiresElevation: target.requiresElevation === true } : {}) });
       if (target.kind === 'window') {
         const method = settings?.windowMethod ?? 'auto';
-        const game = method === 'game' || (method === 'auto' && !target.requiresWindowCapture
+        let game = method === 'game' || (method === 'auto' && !target.requiresWindowCapture
           && (preparationReused ? prepared.game : await isCaptureGame(target.executable)));
         // 程序分类只决定采集方式；授权范围仍是注册表预留的精确窗口实例。
         const { windowId, lifetimeName, processId, processCreationTime } = target;
-        target = { kind: game ? 'game' : 'window', windowId, lifetimeName, processId, processCreationTime };
+        let elevated = game && target.requiresElevation === true;
+        if (elevated) {
+          try {
+            if (!captureAccess) throw new Error('captureAccessUnavailable');
+            await captureAccess.prepare();
+          }
+          catch (error) {
+            if (method !== 'auto' || !['captureAccessCancelled', 'captureAccessUnavailable'].includes(error.message)) throw error;
+            void writeMediaDiagnostic({ stage: 'screenCaptureSelectionUnavailable', code: error.message });
+            game = false; elevated = false;
+          }
+          if (isClosing() || video.stopping || nativeVideoSession !== video) throw new Error('nativeVideoSessionStopped');
+        }
+        target = { kind: game ? 'game' : 'window', windowId, lifetimeName, processId, processCreationTime,
+          ...(elevated ? { elevated: true } : {}) };
       }
       if (isClosing() || video.stopping || nativeVideoSession !== video) throw new Error('nativeVideoSessionStopped');
       const obsStartedAt = performance.now();

@@ -111,6 +111,8 @@ function captureErrorMessage(error: unknown, source: MediaSource): string {
       if (code === 'captureBorderUnsupported') return '当前窗口共享设置不可用，请重新选择窗口后重试。';
       if (code === 'captureSettingsUnsupported') return '当前系统不支持所选采集方式或光标设置，请在高级选项中调整后重试。';
       if (code === 'captureBorderAccessDenied') return '未获得窗口共享权限，请检查 Windows 权限后重试。';
+      if (code === 'captureAccessCancelled') return '已取消 Windows 授权。可在设置中开启管理员游戏兼容，或选择窗口采集。';
+      if (code === 'captureAccessUnavailable' || code === 'captureAccessCaptureFailed') return '管理员游戏采集暂不可用，请在设置中重新开启管理员游戏兼容，或选择窗口采集。';
       if (code === 'sharedTextureTransferTimedOut') return '未能收到共享画面，本次共享已停止。';
       if (code === 'obsWindowBindingUnavailable' || code === 'obsWindowTargetMismatch') {
         return '无法确认所选窗口，已停止共享。请重新选择后重试。';

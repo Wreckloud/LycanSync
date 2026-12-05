@@ -9,7 +9,7 @@ function mainRendererFixture() {
     getBackgroundThrottling: () => throttled, setBackgroundThrottling: value => { throttled = value; } } };
 }
 
-function gameRoutingFixture(classify, startFailure, requiresWindowCapture = false) {
+function gameRoutingFixture(classify, startFailure, requiresWindowCapture = false, captureAccess) {
   const calls = [];
   const targetState = { alive: true, closed: false };
   const target = { kind: 'window', windowId: '123', lifetimeName: 'Local\\LycanSync.WindowLifetime.1.2.3.123',
@@ -40,6 +40,7 @@ function gameRoutingFixture(classify, startFailure, requiresWindowCapture = fals
       startVideo: () => assert.fail('不能回退到 Rust') },
     recordVideoFailure: () => {} };
   sandbox.nativeVideo = createNativeVideoSession({ host: sandbox.obsCaptureHost, mediaHelper: sandbox.mediaHelper,
+    captureAccess,
     getSources: () => sandbox.nativeVideoSourcesById, isCaptureGame: executable => sandbox.activityMonitor.isCaptureGame(executable),
     getBridge: () => sandbox.nativeMediaBridge, getWindow: () => sandbox.mainWindow, sharedTexture: {},
     getRecording: () => sandbox.recording, screenAudio: sandbox.nativeScreenAudio,
@@ -446,7 +447,72 @@ test('手动窗口采集允许同一个游戏窗口避开游戏采集通道', as
   assert.equal(target.windowId, '123');
 });
 
-test('高权限窗口自动走普通窗口源，不尝试注入；手动游戏仍明确执行', async () => {
+test('管理员游戏只在确认共享后请求权限，沿用原窗口身份', async () => {
+  let authorizations = 0;
+  const f = gameRoutingFixture(async () => true, undefined, false, { prepare: async () => { authorizations++; } });
+  f.target.requiresElevation = true;
+  await f.sandbox.nativeVideo.prepare('window:7:0');
+  assert.equal(authorizations, 0);
+  await f.start({ hideCursor: false, hideBorder: false, windowMethod: 'auto' });
+  assert.equal(authorizations, 1);
+  assert.deepEqual(f.calls.find(call => call.action === 'start').target, { kind: 'game', windowId: '123',
+    lifetimeName: f.target.lifetimeName, processId: 123, processCreationTime: '456', elevated: true });
+});
+
+test('自动模式取消权限保留窗口共享，手动游戏取消则不启动', async () => {
+  for (const method of ['auto', 'game']) {
+    const f = gameRoutingFixture(async () => true, undefined, false,
+      { prepare: async () => { throw new Error('captureAccessCancelled'); } });
+    f.target.requiresElevation = true;
+    const starting = f.start({ hideCursor: false, hideBorder: false, windowMethod: method });
+    if (method === 'auto') {
+      await starting;
+      assert.equal(f.calls.find(call => call.action === 'start').target.kind, 'window');
+    } else {
+      await assert.rejects(starting, /captureAccessCancelled/);
+      assert.ok(!f.calls.some(call => call.action === 'start'));
+      assert.ok(f.calls.some(call => call.action === 'release'));
+    }
+  }
+});
+
+test('授权等待中停止后，迟到授权不能启动游戏采集', async () => {
+  let authorize;
+  const f = gameRoutingFixture(async () => true, undefined, false,
+    { prepare: () => new Promise(resolve => { authorize = resolve; }) });
+  f.target.requiresElevation = true;
+  const starting = f.start();
+  const rejected = assert.rejects(starting, /nativeVideoSessionStopped/);
+  await flush();
+  await f.sandbox.nativeVideo.stop(f.sandbox.nativeVideo.current.sessionId);
+  authorize(); await rejected;
+  assert.ok(!f.calls.some(call => call.action === 'start'));
+});
+
+test('自动授权组件不可用时仍能共享窗口，未知异常明确失败', async () => {
+  for (const code of ['captureAccessUnavailable', 'unexpectedFailure']) {
+    const f = gameRoutingFixture(async () => true, undefined, false,
+      { prepare: async () => { throw new Error(code); } });
+    f.target.requiresElevation = true;
+    const result = f.start({ hideCursor: false, hideBorder: false, windowMethod: 'auto' });
+    if (code === 'captureAccessUnavailable') {
+      await result;
+      assert.equal(f.calls.find(call => call.action === 'start').target.kind, 'window');
+    } else await assert.rejects(result, /unexpectedFailure/);
+  }
+});
+
+test('普通程序和已知兼容例外不因目标提权而申请游戏权限', async () => {
+  for (const compatibility of [false, true]) {
+    const f = gameRoutingFixture(async () => false, undefined, compatibility,
+      { prepare: () => assert.fail('ordinary window must not elevate') });
+    f.target.requiresElevation = true;
+    await f.start({ hideCursor: false, hideBorder: false, windowMethod: 'auto' });
+    assert.equal(f.calls.find(call => call.action === 'start').target.kind, 'window');
+  }
+});
+
+test('已知兼容例外自动走普通窗口源；手动游戏仍明确执行', async () => {
   for (const method of ['auto', 'game']) {
     const { calls, start } = gameRoutingFixture(() => assert.fail('权限受限时不依赖游戏分类'), undefined, true);
     await start({ hideCursor: false, hideBorder: true, windowMethod: method });

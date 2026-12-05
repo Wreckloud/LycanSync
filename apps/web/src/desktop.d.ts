@@ -249,6 +249,8 @@ interface Window {
     clearSavedDiagnosticReports(): Promise<void>;
     getSystemIdleState(): Promise<{ state: 'active' | 'idle' | 'locked' | 'unknown'; idleSeconds: number }>;
     getAutoStart(): Promise<{ supported: boolean; enabled: boolean }>;
+    getCaptureAccess(): Promise<{ enabled: boolean; available: boolean }>;
+    setCaptureAccess(enabled: boolean): Promise<{ enabled: boolean; available: boolean }>;
     setAutoStart(enabled: boolean): Promise<{ supported: boolean; enabled: boolean }>;
     getTraySettings(): Promise<{ supported: boolean; enabled: boolean; error: string }>;
     setCloseToTray(enabled: boolean): Promise<{ supported: boolean; enabled: boolean; error: string }>;

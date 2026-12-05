@@ -224,6 +224,8 @@ contextBridge.exposeInMainWorld('lycanDesktop', {
   clearSavedDiagnosticReports: () => ipcRenderer.invoke('diagnostics:clear-saved'),
   getSystemIdleState: () => ipcRenderer.invoke('presence:system-idle-state'),
   getAutoStart: () => ipcRenderer.invoke('settings:auto-start:get'),
+  getCaptureAccess: () => ipcRenderer.invoke('settings:capture-access:get'),
+  setCaptureAccess: enabled => ipcRenderer.invoke('settings:capture-access:set', enabled),
   setAutoStart: (enabled) => ipcRenderer.invoke('settings:auto-start:set', enabled),
   getTraySettings: () => ipcRenderer.invoke('settings:tray:get'),
   setCloseToTray: (enabled) => ipcRenderer.invoke('settings:tray:set', enabled),

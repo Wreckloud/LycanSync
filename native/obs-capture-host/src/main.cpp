@@ -5,6 +5,7 @@
 #include "window_capture.h"
 #include "print_window.h"
 #include "game_capture.h"
+#include "capture_access.h"
 #include "screen_audio.h"
 #include "recording.h"
 #include "gpu_frame_wait.h"
@@ -115,6 +116,7 @@ struct HostState {
   bool texture_setup_failed = false;
   bool window_source = false;
   bool game_source = false;
+  bool elevated_game = false;
   const char *capture_method = "dxgi";
   const char *selection_rejection = nullptr;
   std::string requested_method = "auto";
@@ -389,7 +391,8 @@ void release_busy_slot(size_t slot_index) {
 
 bool window_delivery_allowed(obs_source_t *source) {
   if (!g_host.window_source) return true;
-  const char *failure = g_host.game_source ? game_video_failure(source, g_host.window_target)
+  const char *failure = g_host.elevated_game ? elevated_game_failure(source, g_host.window_target)
+      : g_host.game_source ? game_video_failure(source, g_host.window_target)
       : std::string_view(g_host.capture_method) == "print-window"
           ? (!window_video_target_valid(g_host.window_target) ? "captureTargetClosed"
              : print_window_failed(source) ? "obsWindowCaptureStartFailed" : nullptr)
@@ -787,7 +790,8 @@ int capture(const std::array<std::string, 12> &arguments, const std::filesystem:
   // 目录只在启动时接收；采集命令只允许有界 ASCII 来源身份，不能指定插件或执行路径。
   const auto wide = [&](size_t index) { return std::wstring(arguments[index].begin(), arguments[index].end()); };
   const std::string_view source_kind(arguments[0]);
-  const bool game_source = source_kind == "game";
+  const bool elevated_game = source_kind == "elevated-game";
+  const bool game_source = source_kind == "game" || elevated_game;
   const bool window_source = source_kind == "window" || game_source;
   const std::string &session_id = arguments[4];
   const std::string &frame_rate_argument = arguments[5];
@@ -807,7 +811,7 @@ int capture(const std::array<std::string, 12> &arguments, const std::filesystem:
       || (window_method != "auto" && window_method != "game" && window_method != "window")
       || (source_kind == "monitor" && window_method != "auto")
       || (source_kind == "window" && window_method == "game")
-      || (source_kind == "game" && window_method != "auto" && window_method != "game")
+      || (game_source && window_method != "auto" && window_method != "game")
       || (source_kind != "monitor" && !window_source)
       || !valid_session_id(session_id)
       || parsed_frame_rate.ec != std::errc{} || parsed_frame_rate.ptr != frame_rate_argument.data() + frame_rate_argument.size()
@@ -827,6 +831,7 @@ int capture(const std::array<std::string, 12> &arguments, const std::filesystem:
   g_host.window_source = window_source;
   g_host.game_source = game_source;
   g_host.capture_method = game_source ? "game" : "dxgi";
+  g_host.elevated_game = elevated_game;
   g_host.requested_method = window_method;
   g_host.border_allowed = window_source && !game_source && hide_border_argument == "0";
   WindowVideoTarget window_target;
@@ -879,7 +884,9 @@ int capture(const std::array<std::string, 12> &arguments, const std::filesystem:
   obs_source_t *source = nullptr;
   const char *source_error = "obsDisplaySourceUnavailable";
   if (game_source) {
-    source = create_game_video_source(window_target, capture_cursor_argument == "0", source_error);
+    source = elevated_game
+        ? create_elevated_game_source(window_target, capture_cursor_argument == "0", frame_rate, g_adapter_index, source_error)
+        : create_game_video_source(window_target, capture_cursor_argument == "0", source_error);
   } else if (window_source) {
     if (window_method == "auto") source = try_auto_print_window_source(window_target, capture_cursor_argument == "1");
     if (source) {
@@ -1118,6 +1125,7 @@ int wmain(int argc, wchar_t **argv) {
     WindowVideoTarget target;
     const auto pid = to_utf8(argv[6]);
     const auto parsed = std::from_chars(pid.data(), pid.data() + pid.size(), target.process_id);
+  if (const auto result = capture_access_command(argc, argv)) return *result;
     target.process_creation = to_utf8(argv[7]);
     g_host.session_id = to_utf8(argv[5]);
     if (!valid_session_id(g_host.session_id) || !target.process_id || parsed.ec != std::errc{}
@@ -1163,6 +1171,7 @@ int wmain(int argc, wchar_t **argv) {
     obs_shutdown();
     return 1;
   }
+  register_elevated_game_source();
   write_event("coreReady");
   bool prepared = false;
   obs_video_info video{};

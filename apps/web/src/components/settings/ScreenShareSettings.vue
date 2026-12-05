@@ -26,6 +26,10 @@ const hideCursor = ref(false);
 const qualityError = ref('');
 const audioError = ref('');
 const cursorError = ref('');
+const captureAccess = ref(false);
+const captureAccessBusy = ref(false);
+const captureAccessError = ref('');
+const captureAccessAvailable = ref(false);
 const audioMode = computed(() => props.rtc.currentScreenShareAudioMode);
 const shareBusy = computed(() => busy.value || props.rtc.screenShareQualityBusy || props.rtc.screenShareSourceBusy
   || props.rtc.busySources.includes(Track.Source.ScreenShare));
@@ -66,6 +70,35 @@ function toggleScreenAnnotations(event: Event) {
   input.checked = props.allowScreenAnnotations;
   props.changeScreenAnnotations(enabled);
 }
+async function toggleCaptureAccess(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const enabled = input.checked;
+  input.checked = captureAccess.value;
+  if (captureAccessBusy.value || shareBusy.value || props.rtc.screenShareActive) return;
+  captureAccessBusy.value = true; captureAccessError.value = '';
+  try {
+    const updated = await window.lycanDesktop?.setCaptureAccess(enabled);
+    if (!updated) throw new Error('captureAccessUnavailable');
+    captureAccess.value = updated.enabled;
+  } catch (error) {
+    captureAccessError.value = String(error).includes('captureAccessCancelled')
+      ? '已取消 Windows 授权，设置未更改。'
+      : '游戏兼容设置未能更改，请确认使用当前 Windows 账号完成授权后重试。';
+    try {
+      const current = await window.lycanDesktop?.getCaptureAccess();
+      if (current) { captureAccess.value = current.enabled; captureAccessAvailable.value = current.available; }
+    } catch { captureAccessAvailable.value = false; captureAccessError.value = '无法确认当前授权状态，请重新进入此页面检查。'; }
+  } finally { captureAccessBusy.value = false; input.checked = captureAccess.value; }
+}
+watch(() => props.active, async active => {
+  if (!active || !props.desktop || typeof window === 'undefined' || !window.lycanDesktop?.getCaptureAccess) return;
+  captureAccessError.value = '';
+  try {
+    const updated = await window.lycanDesktop.getCaptureAccess();
+    captureAccess.value = updated.enabled; captureAccessAvailable.value = updated.available;
+    if (!updated.available) captureAccessError.value = '当前 Windows 账号没有管理员资格，暂不能开启此功能。';
+  } catch { captureAccessError.value = '无法读取游戏兼容授权，请更新客户端后重试。'; }
+}, { immediate: true });
 watch(() => [props.active, props.rtc.screenShareActive], ([active]) => {
   if (!active || !props.desktop) return;
   cursorError.value = '';
@@ -108,6 +141,13 @@ watch(() => [props.active, props.rtc.screenShareActive], ([active]) => {
           <input type="checkbox" aria-label="隐藏共享画面中的光标" :checked="hideCursor" @change="toggleCursor" />
         </div>
         <InlineFeedback :message="cursorError" />
+        <div v-if="desktop" class="settings-toggle">
+          <span><strong>管理员游戏兼容</strong><small>首次开启需 Windows 授权，之后自动共享以管理员身份运行的游戏，无须切换采集方式。关闭时也需授权，更新后可能需要重新开启。</small></span>
+          <input type="checkbox" aria-label="管理员游戏兼容" :checked="captureAccess"
+            :aria-busy="captureAccessBusy"
+            :disabled="!captureAccessAvailable || captureAccessBusy || shareBusy || rtc.screenShareActive" @change="toggleCaptureAccess" />
+        </div>
+        <InlineFeedback :message="captureAccessError" :pending="captureAccessBusy ? '正在更新游戏兼容设置…' : ''" />
       </div>
     </section>
   </section>

@@ -47,6 +47,7 @@ module.exports = {
     'electron/annotation-overlay-preload.cjs',
     'electron/media-helper.cjs',
     'electron/obs-capture-host.cjs',
+      'electron/capture-access.cjs',
     'electron/obs-audio-host.cjs',
     'electron/native-microphone.cjs',
     'electron/native-screen-audio.cjs',

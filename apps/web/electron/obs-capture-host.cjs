@@ -148,7 +148,7 @@ class ObsCaptureHostManager {
     void state.corePromise.then(() => {
       if (state.stopRequested || state.closed || state.failed || state.videoSessionId !== sessionId) return;
       state.startSent = true;
-      return writeLine(state.child, ['start', target.kind, target.kind === 'monitor' ? target.monitorName : target.windowId,
+      return writeLine(state.child, ['start', target.kind === 'game' && target.elevated ? 'elevated-game' : target.kind, target.kind === 'monitor' ? target.monitorName : target.windowId,
         settings.hideCursor ? '0' : '1', settings.hideBorder ? '1' : '0', sessionId, maxFps,
         target.kind !== 'monitor' ? target.lifetimeName : '', target.kind !== 'monitor' ? target.processId : '',
         resolution.width, resolution.height, state.requestedMethod,
@@ -797,6 +797,7 @@ function validTarget(target, sourceId) {
   if (target.kind === 'monitor') return sourceId.startsWith('monitor:')
     && typeof target.monitorName === 'string' && /^\\\\\.\\DISPLAY[1-9]\d*$/i.test(target.monitorName);
   return ['window', 'game'].includes(target.kind) && sourceId.startsWith('window:')
+    && (target.elevated === undefined || (target.kind === 'game' && target.elevated === true))
     && typeof target.windowId === 'string' && /^[1-9]\d{0,19}$/.test(target.windowId)
     && BigInt(target.windowId) <= 0xffffffffffffffffn
     && Number.isInteger(target.processId) && target.processId > 0 && target.processId <= 0xffffffff

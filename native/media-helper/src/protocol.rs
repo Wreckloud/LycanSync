@@ -306,6 +306,7 @@ pub enum ReservedVideoTarget {
         process_creation_time: String,
         minimized: bool,
         requires_window_capture: bool,
+        requires_elevation: bool,
         executable: String,
     },
 }
@@ -526,6 +527,7 @@ mod tests {
                 process_creation_time: u64::MAX.to_string(),
                 minimized: false,
                 requires_window_capture: true,
+                requires_elevation: true,
                 executable: "C:\\Games\\game.exe".to_owned(),
             },
         };

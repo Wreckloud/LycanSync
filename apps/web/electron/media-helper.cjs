@@ -778,13 +778,14 @@ function readVideoTarget(target, sourceId) {
       || !Number.isInteger(target.processId) || target.processId <= 0 || target.processId > 0xffffffff
       || typeof target.processCreationTime !== 'string' || !/^[1-9]\d{0,19}$/.test(target.processCreationTime)
       || BigInt(target.processCreationTime) > 0xffffffffffffffffn || typeof target.requiresWindowCapture !== 'boolean'
+      || (target.requiresElevation !== undefined && typeof target.requiresElevation !== 'boolean')
       || typeof target.executable !== 'string' || target.executable.length > 4096
       || !win32.isAbsolute(target.executable) || !/\.exe$/i.test(target.executable)
       || /[\u0000-\u001f\u007f]/.test(target.executable)) throw new Error('mediaHelperInvalidVideoTarget');
   return { kind: 'window', windowId: target.windowId, lifetimeName: target.lifetimeName,
     processId: target.processId, processCreationTime: target.processCreationTime,
     ...(target.minimized === true ? { minimized: true } : {}),
-    requiresWindowCapture: target.requiresWindowCapture, executable: target.executable };
+    requiresWindowCapture: target.requiresWindowCapture, requiresElevation: target.requiresElevation === true, executable: target.executable };
 }
 
 function waitForClose(closedPromise, timeoutMs) {
