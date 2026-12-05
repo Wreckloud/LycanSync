@@ -57,6 +57,7 @@ const usingCustomColor = computed(() => draftHue.value !== undefined || picked.v
 const strokes = ref<Stroke[]>([]);
 const canvas = ref<SVGSVGElement>();
 const activeStroke = ref<(Stroke & { startedAt: number; tip: Point })>();
+const sizePreview = ref<Point>();
 const recentCaption = ref<PenCaption>();
 const erasingId = ref<number>();
 const shortcutErase = ref(false);
@@ -72,6 +73,7 @@ const expiry = new Set<number>();
 let nextStroke = 0;
 let pointerId: number | undefined;
 let captionTimer: number | undefined;
+let sizePreviewTimer: number | undefined;
 let lastWheelStep = -Infinity;
 
 function hueColor(hue: number) { return `hsl(${hue} ${hueTone})`; }
@@ -143,7 +145,7 @@ function clearMarks() {
   resetCaption();
 }
 
-function mapPoint(event: PointerEvent): Point | undefined {
+function mapPoint(event: MouseEvent): Point | undefined {
   const svg = event.currentTarget as SVGSVGElement;
   const transform = svg.getScreenCTM();
   if (!transform) return;
@@ -161,6 +163,11 @@ function eraseAtPointer(event: PointerEvent) {
   if (hit !== undefined) strokes.value = strokes.value.filter(stroke => stroke.id !== hit || !canErase(stroke));
 }
 
+function clearSizePreview() {
+  window.clearTimeout(sizePreviewTimer);
+  sizePreview.value = undefined;
+}
+
 function adjustWidth(event: WheelEvent) {
   if (!drawing.value || event.ctrlKey || event.metaKey || event.shiftKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
   event.preventDefault();
@@ -168,6 +175,10 @@ function adjustWidth(event: WheelEvent) {
   if (event.deltaMode === WheelEvent.DOM_DELTA_PIXEL && Math.abs(event.deltaY) < 50 && event.timeStamp - lastWheelStep < 75) return;
   lastWheelStep = event.timeStamp;
   widthIndex.value = Math.max(0, Math.min(widths.length - 1, widthIndex.value - Math.sign(event.deltaY)));
+  if (pointerId !== undefined || tool.value !== 'brush') return;
+  clearSizePreview();
+  sizePreview.value = mapPoint(event);
+  if (sizePreview.value) sizePreviewTimer = window.setTimeout(clearSizePreview, 700);
 }
 
 function start(event: PointerEvent) {
@@ -175,6 +186,7 @@ function start(event: PointerEvent) {
   if (!drawing.value || !event.isPrimary || (event.button !== 0 && event.button !== 2) || pointerId !== undefined) return;
   const point = mapPoint(event);
   if (!point) return;
+  clearSizePreview();
   (event.currentTarget as SVGSVGElement).setPointerCapture(event.pointerId);
   pointerId = event.pointerId;
   if (event.button === 2) {
@@ -194,6 +206,7 @@ function start(event: PointerEvent) {
 
 function move(event: PointerEvent, finish = false) {
   if (!drawing.value || !event.isPrimary) return;
+  if (sizePreview.value) sizePreview.value = mapPoint(event);
   if (shortcutErase.value) {
     if (event.pointerId === pointerId) eraseAtPointer(event);
     return;
@@ -241,6 +254,7 @@ function discardGesture() {
 function resetGesture() {
   discardGesture();
   resetCaption();
+  clearSizePreview();
 }
 
 function finish(event: PointerEvent) {
@@ -280,6 +294,7 @@ onMounted(() => window.addEventListener('blur', resetGesture));
 onScopeDispose(() => {
   window.removeEventListener('blur', resetGesture);
   window.clearTimeout(captionTimer);
+  window.clearTimeout(sizePreviewTimer);
   expiry.forEach(timer => window.clearTimeout(timer));
 });
 </script>
@@ -378,7 +393,7 @@ onScopeDispose(() => {
       <svg ref="canvas" class="annotation-preview-map"
         :class="{ 'is-drawing': drawing, 'is-erasing': drawing && (shortcutErase || tool === 'eraser') }"
         viewBox="0 0 760 400" aria-label="共享画面练习区" @pointerdown="start" @pointermove="move" @pointerup="finish"
-        @pointercancel="cancel" @lostpointercapture="cancel" @pointerleave="erasingId = undefined"
+        @pointercancel="cancel" @lostpointercapture="cancel" @pointerleave="erasingId = undefined; clearSizePreview()"
         @contextmenu="drawing && $event.preventDefault()" @wheel="adjustWidth">
         <defs>
           <pattern id="annotation-preview-map-grid" width="30" height="30" patternUnits="userSpaceOnUse">
@@ -409,6 +424,8 @@ onScopeDispose(() => {
             :stroke="activeStroke.color" :stroke-width="activeStroke.width" />
           <circle class="annotation-preview-tip" :cx="activeStroke.tip[0]" :cy="activeStroke.tip[1]" r="4.5" :fill="activeStroke.color" />
         </g>
+        <polyline v-if="sizePreview" class="annotation-preview-line annotation-preview-size" :points="pathPoints([sizePreview])"
+          :stroke="brush.color" :stroke-width="width" aria-hidden="true" />
         <Transition name="annotation-preview-caption">
           <g v-if="caption" class="annotation-preview-name"
             :transform="`translate(${Math.min(caption.point[0] + 11, 685)} ${caption.point[1] < 29 ? caption.point[1] + 8 : caption.point[1] - 26})`">
