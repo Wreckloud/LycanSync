@@ -33,6 +33,60 @@ function proxyFixture(overrides = {}) {
   return { serve, forwarded, context };
 }
 
+test('0.9 管理和邀请接口按实际方法转发，保留本服会话及响应', async () => {
+  const { serve, forwarded } = proxyFixture();
+  const id = 'c2b79fe1-4b3e-4655-ac6b-484cbd7f79a1';
+  const linkId = '644d8203-6174-4e67-b156-51ce18b2a250';
+  const server = '/api/auth/server-management';
+  const group = `/api/groups/${id}`;
+  const routes = [
+    ['GET', `${server}/creation`], ['PUT', `${server}/creation`],
+    ['GET', `${server}/invitations`], ['PUT', `${server}/invitations`],
+    ['GET', `${server}/groups?offset=20`], ['GET', `${server}/members?search=member`],
+    ['GET', `${server}/events/${id}`],
+    ['PUT', `${server}/groups/${id}/suspension`], ['DELETE', `${server}/groups/${id}/suspension`],
+    ['DELETE', `${server}/groups/${id}`], ['PUT', `${server}/members/${id}/ban`], ['DELETE', `${server}/members/${id}/ban`],
+    ['GET', `/api/auth/access/links/${linkId}/details`],
+    ['PUT', `${group}/member-invitations`], ['GET', `${group}/account-invitations/policy`],
+    ['GET', `${group}/account-invitations?offset=20`], ['POST', `${group}/account-invitations`],
+    ['GET', `${group}/account-invitations/${linkId}/url`], ['DELETE', `${group}/account-invitations/${linkId}`],
+  ];
+  for (const [method, path] of routes) {
+    const dissolution = method === 'DELETE' && path === `${server}/groups/${id}`;
+    const body = dissolution ? JSON.stringify({ confirmation: '群名' }) : undefined;
+    const response = await serve(new Request('lycan://app' + path, { method, body }));
+    assert.equal(response.status, 201, `${method} ${path}`);
+    const request = forwarded.at(-1);
+    assert.equal(request.url, 'https://example.test' + path);
+    assert.equal(request.options.method, method);
+    assert.equal(request.options.headers.Authorization, 'Bearer test-session');
+    if (dissolution) assert.equal(request.options.body.toString(), body);
+  }
+  assert.equal(forwarded.length, routes.length);
+});
+
+test('管理和邀请代理仍拒绝未声明的路径、方法及会话', async () => {
+  const { serve, forwarded } = proxyFixture();
+  const id = 'c2b79fe1-4b3e-4655-ac6b-484cbd7f79a1';
+  const requests = [
+    ['POST', '/api/auth/server-management/creation'],
+    ['GET', '/api/auth/server-management/unlisted'],
+    ['PUT', '/api/auth/server-management/groups/not-an-id/suspension'],
+    ['DELETE', `/api/auth/access/links/${id}/details`],
+    ['POST', `/api/groups/${id}/member-invitations`],
+    ['DELETE', `/api/groups/${id}/account-invitations/policy`],
+  ];
+  for (const [method, path] of requests) {
+    assert.equal((await serve(new Request('lycan://app' + path, { method }))).status, 404);
+  }
+  const anonymous = proxyFixture({ loadSession: async () => null, net: { fetch: async (_url, options) => {
+    assert.equal(options.headers.Authorization, undefined);
+    return Response.json({ detail: '请先登录' }, { status: 401 });
+  } } });
+  assert.equal((await anonymous.serve(new Request('lycan://app/api/auth/server-management/creation'))).status, 401);
+  assert.equal(forwarded.length, 0);
+});
+
 test('QQ 解绑仅转发绑定版本及当前会话，不清除本机凭据', async () => {
   let localClears = 0;
   const { serve, forwarded } = proxyFixture({ clearSession: async () => { localClears++; } });

@@ -83,6 +83,12 @@ const apiRoutePolicies = new Map([
   ['POST /api/auth/access/links', {}],
   ['POST /api/auth/access/links/invite', {}],
   ['GET /api/auth/access/members', {}],
+  ['GET /api/auth/server-management/creation', {}],
+  ['PUT /api/auth/server-management/creation', {}],
+  ['GET /api/auth/server-management/invitations', {}],
+  ['PUT /api/auth/server-management/invitations', {}],
+  ['GET /api/auth/server-management/groups', {}],
+  ['GET /api/auth/server-management/members', {}],
   ['GET /api/system/initialization', { public: true }],
   ['GET /api/auth/me', {}],
   ['GET /api/auth/session', {}],
@@ -98,6 +104,19 @@ const apiRoutePolicies = new Map([
   // 后端接受最多 2 MiB 的裁剪图片，另留 Base64 膨胀、文本与 JSON 的空间。
   ['POST /api/groups', { maxBodyBytes: 3 * 1024 * 1024 }],
   ['POST /api/groups/join', {}],
+]);
+const routeUuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const groupInvitationRoute = `/api/groups/${routeUuid}`;
+const serverManagementRoute = '/api/auth/server-management';
+const serverGroupDissolution = new RegExp(`^${serverManagementRoute}/groups/${routeUuid}$`, 'i');
+const managementRoutePatterns = new Map([
+  ['GET', new RegExp(`^(?:${serverManagementRoute}/events/${routeUuid}|/api/auth/access/links/${routeUuid}/details`
+    + `|${groupInvitationRoute}/account-invitations(?:/policy|/${routeUuid}/url)?)$`, 'i')],
+  ['PUT', new RegExp(`^(?:${serverManagementRoute}/(?:groups/${routeUuid}/suspension|members/${routeUuid}/ban)`
+    + `|${groupInvitationRoute}/member-invitations)$`, 'i')],
+  ['POST', new RegExp(`^${groupInvitationRoute}/account-invitations$`, 'i')],
+  ['DELETE', new RegExp(`^(?:${serverManagementRoute}/(?:groups/${routeUuid}/suspension|members/${routeUuid}/ban)`
+    + `|${groupInvitationRoute}/account-invitations/${routeUuid})$`, 'i')],
 ]);
 const groupPath = /^\/api\/groups\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const groupManagementPath = /^\/api\/groups\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(?:candidates|members|owner|invite-code(?:\/refresh)?)$/i;
@@ -704,6 +723,8 @@ async function serveApplication(request) {
   }
   if (url.pathname.startsWith('/api/')) {
     const routePolicy = apiRoutePolicies.get(`${request.method} ${url.pathname}`)
+      ?? (managementRoutePatterns.get(request.method)?.test(url.pathname) ? {} : undefined)
+      ?? (request.method === 'DELETE' && serverGroupDissolution.test(url.pathname) ? { jsonBody: true } : undefined)
       ?? (/^\/api\/auth\/access\/links\/[0-9a-f-]{36}(?:\/renew|\/url|\/note)?$/i.test(url.pathname)
         && ((request.method === 'POST' && url.pathname.endsWith('/renew'))
           || (request.method === 'GET' && url.pathname.endsWith('/url'))
