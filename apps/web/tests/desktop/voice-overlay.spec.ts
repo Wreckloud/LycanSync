@@ -2,6 +2,7 @@ import { _electron as electron, expect, test } from '@playwright/test';
 import { resolve } from 'node:path';
 import type { VoiceOverlaySettings, VoiceOverlaySnapshot } from '../../src/overlay/types';
 import type { AnnotationOverlayPath } from '../../src/rtc/screenAnnotations';
+import { annotationPath } from '../../src/rtc/annotationGeometry';
 import { desktopTestEnvironment } from './fixtures/desktopTestEnvironment';
 
 declare global {
@@ -33,23 +34,30 @@ test('整屏画笔独立于主窗口、按显示器坐标绘制，撤权和停�
     '--user-data-dir=' + test.info().outputPath('profile')], env });
   try {
     await expect.poll(() => app.evaluate(() => Boolean(global.voiceOverlayTest))).toBe(true);
-    const paths: AnnotationOverlayPath[] = [
-      { id: 'blue', points: [[100, 150], [500, 500], [800, 750]], color: '#77bcff' },
-      { id: 'red', points: [[200, 450], [600, 650]], color: '#ff737e' },
-    ];
+    const portrait = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aUlQAAAAASUVORK5CYII=';
+    const retained: AnnotationOverlayPath = { id: 'blue', color: '#77bcff', width: 8,
+      points: [[470, 500], [460, 427], [432, 366], [391, 324], [340, 310], [289, 324], [248, 366], [220, 427],
+        [210, 500], [220, 573], [248, 634], [289, 676], [340, 690], [391, 676], [432, 634], [460, 573], [470, 500]] };
+    const live: AnnotationOverlayPath = { id: 'red', points: [[520, 500], [700, 500], [665, 459], [700, 500], [665, 541]], color: '#ff737e', width: 5,
+      active: true, author: 'viewer', name: '测试队友', avatar: portrait };
     await app.evaluate(({ BrowserWindow }, paths) => {
       const { annotation, capture, mainId } = global.voiceOverlayTest;
       const main = BrowserWindow.fromId(mainId)!;
       main.show();
       main.minimize();
       annotation.update(capture.sessionId, paths);
-    }, paths);
+    }, [retained, live]);
     const overlayPage = () => app.windows().find(window => window.url().endsWith('/annotation-overlay.html'));
     await expect.poll(() => Boolean(overlayPage())).toBe(true);
     const page = overlayPage()!;
-    await expect(page.locator('polyline').first()).toHaveAttribute('points', '100,150 500,500 800,750');
-    await expect(page.locator('polyline').first()).toHaveAttribute('stroke', '#77bcff');
-    await expect(page.locator('polyline').last()).toHaveAttribute('stroke', '#ff737e');
+    const keptPath = page.locator('[data-stroke-id="blue"]');
+    const livePath = page.locator('[data-stroke-id="red"]');
+    await expect(keptPath).toHaveAttribute('d', annotationPath(retained.points));
+    await expect(keptPath).toHaveAttribute('d', /Q460,427/);
+    await expect(keptPath).toHaveAttribute('stroke-width', '8');
+    await expect(livePath).toHaveAttribute('stroke', '#ff737e');
+    await expect(page.locator('.annotation-name')).toHaveText('测试队友');
+    await expect(page.locator('.annotation-avatar img')).toHaveAttribute('src', portrait);
     const displayBounds = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().bounds);
     await expect.poll(() => app.evaluate(({ BrowserWindow }) => {
       const main = BrowserWindow.fromId(global.voiceOverlayTest.mainId)!;
@@ -60,6 +68,13 @@ test('整屏画笔独立于主窗口、按显示器坐标绘制，撤权和停�
     })).toEqual({ minimized: true, visible: true, topmost: true, display: displayBounds, inactive: true, isolated: true });
     expect(await page.evaluate(() => typeof window.lycanDesktop)).toBe('undefined');
     await page.screenshot({ path: test.info().outputPath('desktop-annotations.png'), omitBackground: true });
+    await app.evaluate((_electron, paths) => {
+      global.voiceOverlayTest.annotation.update(global.voiceOverlayTest.capture.sessionId, paths);
+    }, [retained, { ...live, active: false, fadeAt: Date.now() + 300 }]);
+    await expect(page.locator('.annotation-caption-anchor')).toHaveCount(0);
+    await expect.poll(() => livePath.evaluate(path => Number(getComputedStyle(path).opacity))).toBeLessThan(0.95);
+    await expect(livePath).toHaveCount(0);
+    await expect(keptPath).toHaveCount(1);
     await app.evaluate(({ BrowserWindow }) => {
       const { annotation, capture, mainId } = global.voiceOverlayTest;
       annotation.update(capture.sessionId, []);

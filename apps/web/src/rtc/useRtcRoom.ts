@@ -18,7 +18,7 @@ import { NativeMicrophoneAudioSession, type NativeMicrophoneSettings } from './n
 import { nativeScreenAudioMode, type NativeScreenAudioMode } from './nativeScreenAudioMode';
 import { REMOTE_CONTROL_TOPIC, type RemoteControlInput } from './remoteControl';
 import { RemoteControlSession, type RemoteControlShare } from './remoteControlSession';
-import { SCREEN_ANNOTATIONS_TOPIC, useScreenAnnotations } from './screenAnnotations';
+import { SCREEN_ANNOTATIONS_TOPIC, useScreenAnnotations, type AnnotationOverlayPath } from './screenAnnotations';
 import { DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY, validateCustomScreenShareQuality, canPublishScreenShareMiddleLayer, screenShareContentHint, screenShareDegradationPreference, screenShareLowerLayers, screenShareQuality, screenShareThumbnailPreset, screenShareVideoPreset, type CustomScreenShareQuality, type ScreenShareQualityId } from './screenShareQuality';
 import { syncScreenShareViewing } from './screenShareViewing';
 import { startScreenShareReceiveProtection } from './screenShareReceiveProtection';
@@ -81,6 +81,7 @@ interface RtcRoomOptions {
   customScreenShareQuality?: CustomScreenShareQuality;
   allowScreenAnnotations?: () => boolean;
   annotationAvatar?: () => string;
+  annotationAvatarFor?: (identity: string) => string | undefined;
   inputGain: number;
   processing: AudioProcessingSettings;
   events?: RtcRoomEvents;
@@ -247,6 +248,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     room: () => status.value === 'connected' ? activeRoom.value : null,
     localShare: annotationShare,
     avatar: options?.annotationAvatar,
+    avatarFor: options?.annotationAvatarFor,
   }));
   watch(annotationShare, annotations.updateLocalShare, { flush: 'sync' });
   let annotatedCaptureSession: string | undefined;
@@ -257,7 +259,11 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     const share = capture?.captureSessionId && annotationShare();
     const localIdentity = activeRoom.value?.localParticipant.identity;
     const localStrokes = share ? strokes.filter(stroke => stroke.owner === localIdentity && stroke.sid === share.sid) : [];
-    const paths = localStrokes.map(stroke => ({ id: `${stroke.author}:${stroke.id}`, points: stroke.points, color: stroke.color }));
+    const paths = localStrokes.map((stroke): AnnotationOverlayPath => ({
+      id: `${stroke.author}:${stroke.id}:${stroke.part}`, points: stroke.points, color: stroke.color,
+      width: stroke.width, fadeAt: stroke.fadeAt, active: stroke.active,
+      ...(stroke.active && { author: stroke.author, ...annotations.authorFor(stroke.author) }),
+    }));
     const sessionId = paths.length ? capture?.captureSessionId ?? undefined : undefined;
     if (annotatedCaptureSession && annotatedCaptureSession !== sessionId) {
       desktop.updateScreenAnnotationOverlay(annotatedCaptureSession, []);

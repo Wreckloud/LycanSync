@@ -1,10 +1,11 @@
 export type StrokePoint = readonly [x: number, y: number];
 export type StrokeStyle = 'original' | 'smooth';
+export const ANNOTATION_FADE_MS = 1000;
 
 const sharpCornerCosine = .65;
 const maxCornerInset = 4;
 
-export function annotationPath(points: readonly StrokePoint[], style: StrokeStyle): string {
+export function annotationPath(points: readonly StrokePoint[], style: StrokeStyle = 'smooth'): string {
   const first = points[0];
   if (!first) return '';
   const start = `M${first.join(',')}`;

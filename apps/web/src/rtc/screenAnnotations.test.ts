@@ -1,6 +1,6 @@
 import type { Room } from 'livekit-client';
 import { describe, expect, it, vi } from 'vitest';
-import { SCREEN_ANNOTATIONS_TOPIC, useScreenAnnotations } from './screenAnnotations';
+import { SCREEN_ANNOTATIONS_TOPIC, useScreenAnnotations, type AnnotationPoint } from './screenAnnotations';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -29,6 +29,78 @@ function fixture(onlyViewer?: string) {
 }
 
 describe('共享画面标记', () => {
+  it('共享者将相同的分段笔迹同步给队友，迟到观看者收到留痕，擦除覆盖整个笔画', () => {
+    vi.useFakeTimers();
+    const peers = new Map<string, { room: Room; annotations: ReturnType<typeof useScreenAnnotations> }>();
+    let onlyViewer: string | undefined;
+    const publication = { trackSid: 'owner-video', track: {} };
+    function peer(identity: string) {
+      const remoteParticipants = new Map<string, { getTrackPublication: () => typeof publication | undefined }>();
+      for (const [remote, client] of peers) {
+        remoteParticipants.set(remote, { getTrackPublication: () => remote === 'owner' ? publication : undefined });
+        vi.mocked(client.room.remoteParticipants).set(identity, { getTrackPublication: () => undefined } as never);
+      }
+      const publishData = vi.fn(async (packet: Uint8Array, { destinationIdentities }: { destinationIdentities: string[] }) => {
+        for (const destination of destinationIdentities) {
+          const recipient = peers.get(destination);
+          if (recipient) recipient.annotations.receive(recipient.room, identity, packet);
+        }
+      });
+      const room = { localParticipant: { identity, publishData }, remoteParticipants } as unknown as Room;
+      const annotations = useScreenAnnotations({ room: () => room, localShare: () => identity === 'owner' ? { sid: publication.trackSid, onlyViewer } : null });
+      peers.set(identity, { room, annotations });
+      return { room, annotations, publishData };
+    }
+    try {
+      const owner = peer('owner');
+      const painter = peer('painter');
+      const teammate = peer('teammate');
+      owner.annotations.updateLocalShare();
+      const sid = publication.trackSid;
+      const first: AnnotationPoint[] = [[75, 150], [100, 156], [150, 160]];
+      const last: AnnotationPoint[] = [[150, 160], [160, 200]];
+      const style = { width: 8, mode: 'keep' } as const;
+      painter.annotations.draw('owner', sid, 'hill', first, 'segment', '#77bcff', { ...style, part: 0 });
+      expect(teammate.annotations.strokes.value[0]?.active).toBe(true);
+      painter.annotations.draw('owner', sid, 'hill', last, 'complete', '#77bcff', { ...style, part: 1 });
+      const geometry = (client: typeof owner | { annotations: typeof owner.annotations }) =>
+        client.annotations.strokes.value.map(({ id, part, author, points, color, width, active }) => ({ id, part, author, points, color, width, active }));
+      expect(geometry(teammate)).toEqual(geometry(owner));
+      expect(geometry(painter)).toEqual(geometry(owner));
+      expect(geometry(owner)).toEqual([
+        { id: 'hill', part: 0, author: 'painter', points: first, color: '#77bcff', width: 8, active: false },
+        { id: 'hill', part: 1, author: 'painter', points: last, color: '#77bcff', width: 8, active: false },
+      ]);
+      vi.advanceTimersByTime(20_000);
+      const newcomer = peer('newcomer');
+      newcomer.annotations.query('owner', sid);
+      expect(geometry(newcomer)).toEqual(geometry(owner));
+      teammate.annotations.erase('owner', sid, [{ author: 'painter', id: 'hill' }]);
+      expect(geometry(teammate)).toHaveLength(2);
+      const retained = painter.publishData.mock.calls.at(-1)![0];
+      painter.annotations.erase('owner', sid, [{ author: 'painter', id: 'hill' }]);
+      owner.annotations.receive(owner.room, 'painter', retained);
+      for (const client of peers.values()) expect(geometry(client)).toHaveLength(0);
+
+      onlyViewer = 'painter';
+      owner.annotations.updateLocalShare();
+      painter.annotations.draw('owner', sid, 'private', first, 'complete', '#77bcff', { ...style, part: 0 });
+      teammate.annotations.query('owner', sid);
+      expect(geometry(owner)).toHaveLength(1);
+      expect(geometry(teammate)).toHaveLength(0);
+      expect(geometry(newcomer)).toHaveLength(0);
+      expect(owner.annotations.canDraw('owner', sid)).toBe(true);
+      owner.annotations.draw('owner', sid, 'own-mark', last, 'complete', '#75dda6', { ...style, part: 0 });
+      expect(geometry(painter)).toEqual(geometry(owner));
+      expect(geometry(teammate)).toHaveLength(0);
+      owner.annotations.clear('owner', sid);
+      expect(geometry(painter)).toHaveLength(0);
+    } finally {
+      for (const client of peers.values()) client.annotations.reset();
+      vi.useRealTimers();
+    }
+  });
+
   it('默认关闭，开启后公开画面的当前和迟到观看者均可绘制，关闭立即撤销', () => {
     vi.useFakeTimers();
     const f = fixture();
@@ -112,6 +184,12 @@ describe('共享画面标记', () => {
       f.annotations.draw('viewer', 'viewer-video', 'first-mark', [[70, 90]], 'complete', '#77bcff');
       expect(f.publishData.mock.calls[0]?.[1]).toEqual({ destinationIdentities: ['viewer'], topic: SCREEN_ANNOTATIONS_TOPIC, reliable: true });
       expect(f.lastPacket().message.color).toBe('#77bcff');
+      const oldDrawingKey = f.annotations.drawingKey('viewer', 'viewer-video');
+      f.receive('viewer', { type: 'permit', sid: 'viewer-video', key: 'same-sid-new-source' });
+      f.annotations.draw('viewer', 'viewer-video', 'old-gesture', [[70, 90]], 'complete', '#77bcff',
+        { width: 5, mode: 'keep', part: 0, key: oldDrawingKey });
+      expect(f.publishData).toHaveBeenCalledTimes(1);
+      expect(f.annotations.strokes.value).toHaveLength(0);
       f.viewerVideo.trackSid = 'replacement';
       expect(f.annotations.canDraw('viewer', 'viewer-video')).toBe(false);
       f.receive('viewer', { type: 'permit', sid: 'replacement', key: 'new-permit' });

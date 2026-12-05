@@ -55,7 +55,7 @@ test('绑定采集中的实际副屏边界，透明、穿透、置顶，收到�
   f.manager.update('share', []);
   f.manager.update('old-share', paths);
   for (const invalid of [[{ ...paths[0], points: [[1001, 10]] }], [{ ...paths[0], color: 'url(#invalid)' }],
-    [{ ...paths[0], points: [[1, 10, 100]] }], Array(21).fill(paths[0])]) f.manager.update('share', invalid);
+    [{ ...paths[0], points: [[1, 10, 100]] }], [{ ...paths[0], width: 500 }], Array(65).fill(paths[0])]) f.manager.update('share', invalid);
   assert.deepEqual(f.windows, []);
   f.manager.update('share', paths);
   const [window] = f.windows;
@@ -79,6 +79,28 @@ test('绑定采集中的实际副屏边界，透明、穿透、置顶，收到�
   f.manager.update('share', paths);
   assert.equal(f.windows.length, 1);
   assert.equal(window.isDestroyed(), true);
+});
+
+test('保留笔迹不受旧空闲时限影响，按时清理淡出笔迹和临时笔尖', context => {
+  context.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10_000 });
+  const f = fixture();
+  context.after(() => f.manager.stop(f.capture.sessionId));
+  const retained = { ...paths[0], width: 8 };
+  const fading = { ...paths[0], id: 'fade', width: 5, fadeAt: Date.now() + 600 };
+  const active = { ...paths[0], id: 'tip', width: 12, name: '队友', author: 'viewer', active: true,
+    avatar: 'https://example.com/private-avatar.png' };
+  f.manager.update('share', [retained, fading, active]);
+  const [window] = f.windows;
+  f.ready(window);
+  assert.deepEqual(window.message.paths, [retained, fading, { ...active, avatar: undefined }]);
+  context.mock.timers.tick(1_600);
+  assert.equal(window.isVisible(), true);
+  assert.deepEqual(window.message.paths, [retained, { ...active, avatar: undefined }]);
+  context.mock.timers.tick(8_000);
+  assert.equal(window.isVisible(), true);
+  assert.deepEqual(window.message.paths, [retained]);
+  f.manager.update('share', []);
+  assert.equal(window.isVisible(), false);
 });
 
 test('WGC 仅在采集尺寸和窗口位置匹配时显示，移动时先撤下，变尺寸后丢弃旧笔迹', async context => {

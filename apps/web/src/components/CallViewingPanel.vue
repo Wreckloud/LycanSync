@@ -45,9 +45,9 @@ const drawingTarget = computed(() => {
   if (!props.active || !props.videoActive || props.folded || props.reconnecting || props.view.mode !== 'focus') return;
   const share = props.view.focusedShare;
   const sid = share?.participant.getTrackPublication(Track.Source.ScreenShare)?.trackSid;
-  if (share && sid && annotations?.canDraw(share.participant.identity, sid)) return share.key;
+  if (share && sid && annotations?.canDraw(share.participant.identity, sid)) return { key: share.key, sid };
 });
-watch(drawingTarget, () => { drawing.value = false; }, { flush: 'sync' });
+watch(() => drawingTarget.value?.sid, () => { drawing.value = false; }, { flush: 'sync' });
 const framing = ref(false);
 let panelAnimation: Animation | undefined;
 let modeAnimation: Animation | undefined;
@@ -324,7 +324,7 @@ function qualityForShare(share: ViewedShare) {
 
 function tileStyle(index: number) {
   if (focus.value || singleStage.value) return {
-    width: `${width.value}px`, height: `${stageHeight.value}px`, '--annotation-panel-height': `max(0px, ${stageHeight.value - 38}px)`,
+    width: `${width.value}px`, height: `${stageHeight.value}px`,
   };
   const { width: tileWidth, columns } = sizing.value;
   const remaining = props.view.displayed.length % columns;
@@ -484,14 +484,16 @@ onScopeDispose(() => {
 <template>
   <section ref="panel" :id="detached ? undefined : 'inline-call-view'" class="call-viewing-panel" :class="{ 'is-detached': detached, 'is-expanded': active && view.expanded, 'is-resizing': resizing, 'is-collapsed': !active, 'is-framing': framing }"
     :aria-label="active ? '共享观看区' : undefined" @keydown.esc="escape" @keydown.tab="trapFocus">
-    <div class="viewing-stage" @wheel.capture="layoutWheel" :class="{ 'is-focus-stage': focus, 'is-single-stage': singleStage }" :style="{ height: (active && !folded ? stageHeight : 0) + 'px', opacity: memberBlend ? 1 - memberBlend : undefined }" :inert="!active || folded">
+    <div class="viewing-stage" @wheel.capture="layoutWheel" :class="{ 'is-focus-stage': focus, 'is-single-stage': singleStage }"
+      :style="{ height: (active && !folded ? stageHeight : 0) + 'px', opacity: memberBlend ? 1 - memberBlend : undefined,
+        '--annotation-panel-height': `max(0px, ${stageHeight - 38}px)` }" :inert="!active || folded">
       <span v-if="reconnecting" class="viewing-reconnecting" role="status">正在重连…</span>
       <HorizontalScroll label="共享画面网格">
         <TransitionGroup v-if="active" name="view-tile" tag="div" class="viewing-grid"
           :class="{ 'is-focus': focus, 'is-single': singleStage, 'is-multiple': view.displayed.length > 1 }" :style="gridStyle"
           @before-leave="($event as HTMLElement).inert = true">
           <div v-for="(share, index) in view.displayed" :key="share.key" class="viewing-tile" :data-view-key="share.key" :style="tileStyle(index)"
-            :class="{ 'is-annotating': drawing && drawingTarget === share.key }">
+            :class="{ 'is-annotating': drawing && drawingTarget?.key === share.key }">
             <div class="viewing-surface" role="button" tabindex="0"
               :aria-label="focus ? '放大聚焦画面' : '聚焦' + share.participant.name"
               @click="select(share)" @keydown.enter.self.prevent="select(share)" @keydown.space.self.prevent="select(share)">
@@ -502,7 +504,7 @@ onScopeDispose(() => {
                 :is-listening="listening" :input-blocked="true" :show-fullscreen="false"
                 :private-control="privateControl(share.participant.identity)" :view-quality="qualityForShare(share)"
                 :view-quality-under-limit="narrowGrid ? VideoQuality.LOW : undefined"
-                :annotation-mode="drawing && drawingTarget === share.key"
+                :annotation-mode="drawing && drawingTarget?.key === share.key"
                 @notice="emit('notice', $event)" />
             </div>
             <slot v-if="focus" name="control" :identity="share.participant.identity" />
@@ -516,7 +518,9 @@ onScopeDispose(() => {
                 :aria-label="view.membersVisible ? '收起成员' : '展开成员'" :aria-expanded="view.membersVisible"
                 @click="toggleMembers"><ChevronDown :size="16" /></button>
               <div class="viewing-action-buttons">
-                <AnnotationBrushPicker v-if="drawingTarget === share.key" above :drawing="drawing" @toggle="drawing = !drawing" />
+                <AnnotationBrushPicker v-if="drawingTarget?.key === share.key" above :drawing="drawing"
+                  :owner="share.participant.identity" :sid="drawingTarget.sid" :own-share="share.participant === room?.localParticipant"
+                  @toggle="drawing = !drawing" />
                 <MemberVolumeButton v-if="focus && listening && share.participant !== room?.localParticipant && screenAudioPublication(share.participant)?.track"
                   slider-label="共享画面音量" :volume="shareVolume(share.participant.identity)" :max="SHARE_VOLUME_MAX"
                   :label="shareVolume(share.participant.identity) ? '静音这路共享声音' : '恢复这路共享声音'"

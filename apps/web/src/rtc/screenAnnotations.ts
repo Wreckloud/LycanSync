@@ -1,88 +1,178 @@
 import { shallowRef, type InjectionKey } from 'vue';
 import { Track, type Room } from 'livekit-client';
-import { DEFAULT_ANNOTATION_COLOR, normalizeAnnotationColor, useAnnotationBrush } from './annotationBrush';
+import {
+  ANNOTATION_WIDTHS, DEFAULT_ANNOTATION_COLOR, normalizeAnnotationColor, useAnnotationBrush,
+  type AnnotationMode, type AnnotationWidth,
+} from './annotationBrush';
+import { ANNOTATION_FADE_MS } from './annotationGeometry';
 
 export const SCREEN_ANNOTATIONS_TOPIC = 'lycan-screen-annotations-v1';
 export const ANNOTATION_POINT_LIMIT = 64;
 export const ANNOTATION_COORDINATE_MAX = 1_000;
-const strokeLifetimeMs = 5_000;
-const strokeLimit = 20;
+const activeLifetimeMs = 6_000;
+const strokeLimit = 64;
+const removalBatchSize = 8;
+const removalLifetimeMs = 15_000;
 
 export type AnnotationPoint = [x: number, y: number];
-export type AnnotationOverlayPath = { id: string; points: AnnotationPoint[]; color: string };
+export type AnnotationOverlayPath = {
+  id: string; points: AnnotationPoint[]; color: string; width?: AnnotationWidth; fadeAt?: number;
+  active?: boolean; author?: string; name?: string; avatar?: string;
+};
+export type AnnotationDelivery = 'local' | 'preview' | 'segment' | 'complete';
+export type AnnotationStrokeDetails = { part: number; width: AnnotationWidth; mode: AnnotationMode; holdMs?: number; key?: string };
+export type AnnotationTarget = { author: string; id: string };
 type Permit = { sid: string; key: string };
 type AnnotationShare = { sid: string; onlyViewer?: string };
-type StrokeMessage = Permit & { type: 'stroke'; id: string; points: AnnotationPoint[]; color?: string };
-type Message = { type: 'query'; sid: string } | { type: 'permit'; sid: string; key: string | null } | StrokeMessage;
-interface AnnotationStroke extends AnnotationOverlayPath { owner: string; author: string; sid: string; expires: number }
+type Phase = Exclude<AnnotationDelivery, 'local'>;
+type StrokePacket = { id: string; points: AnnotationPoint[]; color?: string; phase?: Phase } & Partial<Omit<AnnotationStrokeDetails, 'key'>>;
+type RelayPacket = StrokePacket & { author: string; remainingHoldMs?: number };
+type Message = { type: 'query'; sid: string; sync?: true }
+  | { type: 'permit'; sid: string; key: string | null; reset?: true }
+  | (Permit & ({ type: 'stroke' } & StrokePacket
+    | { type: 'ink' } & RelayPacket
+    | { type: 'erase' | 'removed'; targets: AnnotationTarget[] }));
+
+export interface AnnotationStroke extends AnnotationTarget {
+  owner: string; sid: string; part: number; active: boolean; width: AnnotationWidth; mode: AnnotationMode;
+  points: AnnotationPoint[]; color: string; phase: Phase; fadeAt?: number; expires: number;
+}
 
 interface AnnotationOptions {
   room(): Room | null;
   localShare(): AnnotationShare | null;
   avatar?: () => string;
+  avatarFor?: (identity: string) => string | undefined;
 }
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
 const validId = (id: unknown): id is string => typeof id === 'string' && /^[A-Za-z0-9:_-]{1,128}$/.test(id);
-const validCoordinate = (value: unknown) => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= ANNOTATION_COORDINATE_MAX;
+const validAuthor = (value: unknown) => typeof value === 'string' && value.length > 0 && value.length <= 128;
+const validInteger = (value: unknown, min: number, max: number) =>
+  typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+const validCoordinate = (value: unknown) => validInteger(value, 0, ANNOTATION_COORDINATE_MAX);
+
+function validStroke(message: StrokePacket) {
+  return validId(message.id) && Array.isArray(message.points)
+    && (message.color === undefined || normalizeAnnotationColor(message.color))
+    && (message.part === undefined || validInteger(message.part, 0, strokeLimit - 1))
+    && (message.width === undefined || ANNOTATION_WIDTHS.includes(message.width))
+    && (message.mode === undefined || message.mode === 'fade' || message.mode === 'keep')
+    && (message.phase === undefined || ['preview', 'segment', 'complete'].includes(message.phase))
+    && (message.holdMs === undefined || validInteger(message.holdMs, 2_000, 4_000))
+    && message.points.length >= 1 && message.points.length <= ANNOTATION_POINT_LIMIT
+    && message.points.every(point => Array.isArray(point) && point.length === 2 && point.every(validCoordinate));
+}
 
 function decodeMessage(payload: Uint8Array): Message | null {
-  if (payload.byteLength > 1024) return null;
+  if (payload.byteLength > 2_048) return null;
   try {
     const message = JSON.parse(decoder.decode(payload));
     if (!message || !validId(message.sid)) return null;
     if (message.type === 'query') return message;
-    if (message.type === 'permit' && (message.key === null || validId(message.key))) return message;
-    if (message.type === 'stroke' && validId(message.key) && validId(message.id) && Array.isArray(message.points)
-        && (message.color === undefined || normalizeAnnotationColor(message.color))
-        && message.points.length >= 1 && message.points.length <= ANNOTATION_POINT_LIMIT
-        && message.points.every((point: unknown) => Array.isArray(point) && point.length === 2 && point.every(validCoordinate))) return message;
+    if (message.type === 'permit') return message.key === null || validId(message.key) ? message : null;
+    if (!validId(message.key)) return null;
+    if (message.type === 'stroke' && validStroke(message)) return message;
+    if (message.type === 'ink' && validAuthor(message.author) && validStroke(message)
+        && (message.remainingHoldMs === undefined || validInteger(message.remainingHoldMs, -ANNOTATION_FADE_MS, 4_000))) return message;
+    if ((message.type === 'erase' || message.type === 'removed') && Array.isArray(message.targets)
+        && message.targets.length > 0 && message.targets.length <= removalBatchSize
+        && message.targets.every((target: AnnotationTarget | null) => target && validAuthor(target.author) && validId(target.id))) return message;
     return null;
   } catch { return null; }
 }
 
-export function useScreenAnnotations({ room, localShare, avatar }: AnnotationOptions) {
+export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: AnnotationOptions) {
   const brush = useAnnotationBrush(avatar);
-  let ownPermit: (Permit & AnnotationShare) | null = null;
+  const ownPermit = shallowRef<(Permit & AnnotationShare & { owner: string }) | null>(null);
   const permits = shallowRef(new Map<string, Permit>());
   const strokes = shallowRef<AnnotationStroke[]>([]);
   const received = new Map<string, { started: number; count: number }>();
+  const removed = new Map<string, number>();
+  const pendingPreviews = new Map<string, Promise<void>>();
   let expiration: ReturnType<typeof setTimeout> | undefined;
-  let pendingPreview: Promise<void> | undefined;
 
-  function send(currentRoom: Room, identities: string[], message: Message, reliable = true) {
-    if (!identities.length || (!reliable && pendingPreview)) return;
+  function send(currentRoom: Room, identities: string[], message: Message, previewAuthor?: string) {
+    if (!identities.length || (previewAuthor && pendingPreviews.has(previewAuthor))) return;
     const publication = currentRoom.localParticipant.publishData(encoder.encode(JSON.stringify(message)), {
-      reliable, destinationIdentities: identities, topic: SCREEN_ANNOTATIONS_TOPIC,
+      reliable: !previewAuthor, destinationIdentities: identities, topic: SCREEN_ANNOTATIONS_TOPIC,
     }).catch(() => {});
-    if (!reliable) {
-      pendingPreview = publication;
-      void publication.finally(() => { if (pendingPreview === publication) pendingPreview = undefined; });
+    if (previewAuthor) {
+      pendingPreviews.set(previewAuthor, publication);
+      void publication.finally(() => {
+        if (pendingPreviews.get(previewAuthor) === publication) pendingPreviews.delete(previewAuthor);
+      });
     }
   }
 
   function scheduleExpiration() {
     clearTimeout(expiration);
-    if (!strokes.value.length) return;
+    const nextExpiration = Math.min(...strokes.value.map(stroke => stroke.expires));
+    if (!Number.isFinite(nextExpiration)) return;
     expiration = setTimeout(() => {
       const now = Date.now();
       strokes.value = strokes.value.filter(stroke => stroke.expires > now);
       scheduleExpiration();
-    }, Math.max(1, Math.min(...strokes.value.map(stroke => stroke.expires)) - Date.now()));
+    }, Math.max(1, nextExpiration - Date.now()));
   }
 
-  function putStroke(owner: string, author: string, message: StrokeMessage) {
-    const older = strokes.value.find(stroke => stroke.owner === owner && stroke.author === author && stroke.id === message.id);
-    if (older && older.points.length >= message.points.length) return;
-    strokes.value = [...strokes.value.filter(stroke => stroke !== older).slice(-(strokeLimit - 1)),
-      { owner, author, sid: message.sid, id: message.id, points: message.points,
-        color: older?.color ?? normalizeAnnotationColor(message.color) ?? DEFAULT_ANNOTATION_COLOR, expires: Date.now() + strokeLifetimeMs }];
+  const removalKey = (owner: string, key: string, { author, id }: AnnotationTarget) => JSON.stringify([owner, key, author, id]);
+
+  function removeTargets(source: AnnotationStroke[], owner: string, permit: Permit, targets: AnnotationTarget[]) {
+    const now = Date.now();
+    for (const [key, expires] of removed) if (expires <= now) removed.delete(key);
+    for (const target of targets) removed.set(removalKey(owner, permit.key, target), now + removalLifetimeMs);
+    while (removed.size > 512) removed.delete(removed.keys().next().value!);
+    return source.filter(stroke => stroke.owner !== owner || stroke.sid !== permit.sid
+      || !targets.some(target => target.author === stroke.author && target.id === stroke.id));
+  }
+
+  function applyRemoval(owner: string, permit: Permit, targets: AnnotationTarget[]) {
+    const next = removeTargets(strokes.value, owner, permit, targets);
+    if (next.length === strokes.value.length) return;
+    strokes.value = next;
     scheduleExpiration();
   }
 
+  function putStroke(owner: string, author: string, message: Permit & StrokePacket, remainingHoldMs?: number) {
+    const now = Date.now();
+    const part = message.part ?? 0;
+    const phase = message.phase ?? 'complete';
+    if ((removed.get(removalKey(owner, message.key, { author, id: message.id })) ?? 0) > now) return;
+    const onBoard = (stroke: AnnotationStroke) => stroke.owner === owner && stroke.sid === message.sid;
+    const sameStroke = (stroke: AnnotationStroke) => onBoard(stroke) && stroke.author === author && stroke.id === message.id;
+    const parts = strokes.value.filter(sameStroke);
+    const older = parts.find(stroke => stroke.part === part);
+    if (phase === 'preview' && (parts.some(stroke => stroke.phase === 'complete' || stroke.part > part)
+        || (older && (older.phase !== 'preview' || older.points.length > message.points.length)))) return;
+    if (older?.phase === 'complete' && phase !== 'complete') return;
+    const mode = parts[0]?.mode ?? message.mode ?? 'fade';
+    const finished = phase === 'complete' || parts.some(stroke => stroke.phase === 'complete');
+    const fadeAt = finished && mode === 'fade'
+      ? parts.find(stroke => stroke.fadeAt !== undefined)?.fadeAt ?? now + (remainingHoldMs ?? message.holdMs ?? 4_000)
+      : undefined;
+    const expires = finished ? (fadeAt === undefined ? Infinity : fadeAt + ANNOTATION_FADE_MS) : now + activeLifetimeMs;
+    if (expires <= now) return;
+    const latestPart = Math.max(part, ...parts.map(stroke => stroke.part));
+    const stroke: AnnotationStroke = { owner, author, sid: message.sid, id: message.id, part, phase, active: !finished && part === latestPart,
+      points: message.points, color: parts[0]?.color ?? normalizeAnnotationColor(message.color) ?? DEFAULT_ANNOTATION_COLOR,
+      width: parts[0]?.width ?? message.width ?? 3, mode, fadeAt, expires };
+    let next = strokes.value.map(entry => entry === older ? stroke : sameStroke(entry)
+      ? { ...entry, active: !finished && entry.part === latestPart, fadeAt, expires } : entry);
+    if (!older) next.push(stroke);
+    const board = next.filter(onBoard);
+    const evicted = board.length > strokeLimit ? board[0] : undefined;
+    if (evicted) next = removeTargets(next, owner, message, [evicted]);
+    strokes.value = next;
+    scheduleExpiration();
+    return { stroke, evicted };
+  }
+
   function clearStrokes(owner: string, sid?: string) {
-    strokes.value = strokes.value.filter(stroke => stroke.owner !== owner || (sid && stroke.sid !== sid));
+    const next = strokes.value.filter(stroke => stroke.owner !== owner || (sid && stroke.sid !== sid));
+    if (next.length === strokes.value.length) return;
+    strokes.value = next;
     scheduleExpiration();
   }
 
@@ -91,49 +181,123 @@ export function useScreenAnnotations({ room, localShare, avatar }: AnnotationOpt
   }
 
   function updateLocalShare() {
-    const previous = ownPermit;
+    const previous = ownPermit.value;
     const currentRoom = room();
     const share = localShare();
     if (previous?.sid === share?.sid && previous?.onlyViewer === share?.onlyViewer) return;
-    ownPermit = null;
-    if (!currentRoom) return;
+    ownPermit.value = null;
     if (previous) {
-      clearStrokes(currentRoom.localParticipant.identity, previous.sid);
-      send(currentRoom, viewers(currentRoom, previous), { type: 'permit', sid: previous.sid, key: null });
+      clearStrokes(previous.owner, previous.sid);
+      if (currentRoom) send(currentRoom, viewers(currentRoom, previous), { type: 'permit', sid: previous.sid, key: null });
+      received.clear();
     }
-    if (!share) return;
-    ownPermit = { ...share, key: crypto.randomUUID() };
-    send(currentRoom, viewers(currentRoom, share), { type: 'permit', sid: share.sid, key: ownPermit.key });
+    if (!share || !currentRoom) return;
+    const key = crypto.randomUUID();
+    ownPermit.value = { ...share, owner: currentRoom.localParticipant.identity, key };
+    send(currentRoom, viewers(currentRoom, share), { type: 'permit', sid: share.sid, key });
   }
 
-  function disclose(identity: string, requestedSid: string) {
+  function disclose(identity: string, requestedSid: string, sync: boolean) {
     const currentRoom = room();
     const share = localShare();
     if (!currentRoom || share?.sid !== requestedSid
         || (share.onlyViewer && identity !== share.onlyViewer) || !currentRoom.remoteParticipants.has(identity)) return;
-    const permit = ownPermit;
+    const permit = ownPermit.value;
     const key = permit?.sid === share.sid && permit.onlyViewer === share.onlyViewer ? permit.key : null;
-    send(currentRoom, [identity], { type: 'permit', sid: share.sid, key });
+    send(currentRoom, [identity], { type: 'permit', sid: share.sid, key, ...(sync && { reset: true }) });
+    if (!sync || !key) return;
+    const now = Date.now();
+    // Reliable packets preserve the order of the board snapshot and subsequent erasures.
+    for (const stroke of strokes.value) {
+      if (stroke.owner !== permit?.owner || stroke.sid !== share.sid || stroke.expires <= now) continue;
+      send(currentRoom, [identity], {
+        type: 'ink', sid: stroke.sid, key, id: stroke.id, author: stroke.author, points: stroke.points,
+        color: stroke.color, width: stroke.width, mode: stroke.mode, part: stroke.part,
+        phase: stroke.fadeAt !== undefined || stroke.expires === Infinity ? 'complete' : stroke.phase,
+        ...(stroke.fadeAt !== undefined && { remainingHoldMs: Math.round(stroke.fadeAt - now) }),
+      });
+    }
   }
 
   function query(identity: string, sid: string) {
     const currentRoom = room();
-    if (currentRoom?.remoteParticipants.has(identity)) send(currentRoom, [identity], { type: 'query', sid });
+    if (currentRoom?.remoteParticipants.has(identity)) send(currentRoom, [identity], { type: 'query', sid, sync: true });
   }
 
   function canDraw(identity: string, sid: string) {
-    const publication = room()?.remoteParticipants.get(identity)?.getTrackPublication(Track.Source.ScreenShare);
+    const currentRoom = room();
+    if (currentRoom?.localParticipant.identity === identity) return ownPermit.value?.sid === sid;
+    const publication = currentRoom?.remoteParticipants.get(identity)?.getTrackPublication(Track.Source.ScreenShare);
     return permits.value.get(identity)?.sid === sid && publication?.trackSid === sid && Boolean(publication.track);
   }
 
-  function draw(identity: string, sid: string, id: string, points: AnnotationPoint[],
-    delivery: 'local' | 'preview' | 'complete', color = brush.current.value) {
+  const localAuthor = () => room()?.localParticipant.identity;
+
+  function drawingKey(owner: string, sid: string) {
+    if (!canDraw(owner, sid)) return;
+    return owner === ownPermit.value?.owner ? ownPermit.value.key : permits.value.get(owner)?.key;
+  }
+
+  function authorFor(identity: string) {
     const currentRoom = room();
-    const permit = permits.value.get(identity);
-    if (!currentRoom || !permit || !canDraw(identity, sid)) return;
-    const message: StrokeMessage = { type: 'stroke', ...permit, id, points, color };
-    putStroke(identity, currentRoom.localParticipant.identity, message);
-    if (delivery !== 'local') send(currentRoom, [identity], message, delivery === 'complete');
+    const participant = currentRoom?.localParticipant.identity === identity
+      ? currentRoom.localParticipant : currentRoom?.remoteParticipants.get(identity);
+    return { name: participant?.name || identity, avatar: avatarFor?.(identity) || undefined };
+  }
+
+  function draw(identity: string, sid: string, id: string, points: AnnotationPoint[],
+    delivery: AnnotationDelivery, color = brush.current.value, details?: AnnotationStrokeDetails) {
+    const currentRoom = room();
+    const own = ownPermit.value?.owner === identity ? ownPermit.value : null;
+    const permit = own ?? permits.value.get(identity);
+    if (!currentRoom || !permit || (details?.key && details.key !== permit.key) || !canDraw(identity, sid)) return;
+    const message = { type: 'stroke' as const, sid: permit.sid, key: permit.key, id, points, color,
+      part: details?.part, width: details?.width, mode: details?.mode, holdMs: details?.holdMs,
+      phase: delivery === 'local' ? 'preview' as const : delivery };
+    const author = currentRoom.localParticipant.identity;
+    if (own && delivery !== 'local') relayStroke(currentRoom, own, author, message);
+    else {
+      putStroke(identity, author, message);
+      if (delivery !== 'local') send(currentRoom, [identity], message, delivery === 'preview' ? author : undefined);
+    }
+  }
+
+  function canErase(owner: string, sid: string, author: string) {
+    const self = localAuthor();
+    return Boolean(self && (owner === self && ownPermit.value?.sid === sid || author === self && canDraw(owner, sid)));
+  }
+
+  function canClear(owner: string, sid: string) {
+    return strokes.value.some(stroke => stroke.owner === owner && stroke.sid === sid && canErase(owner, sid, stroke.author));
+  }
+
+  function publishRemoval(currentRoom: Room, owner: string, permit: Permit, targets: AnnotationTarget[], destinations: string[], relay: boolean) {
+    for (let index = 0; index < targets.length; index += removalBatchSize) {
+      const batch = targets.slice(index, index + removalBatchSize);
+      applyRemoval(owner, permit, batch);
+      send(currentRoom, destinations, { type: relay ? 'removed' : 'erase', sid: permit.sid, key: permit.key, targets: batch });
+    }
+  }
+
+  function erase(owner: string, sid: string, targets: AnnotationTarget[]) {
+    const currentRoom = room();
+    if (!currentRoom) return;
+    const own = owner === currentRoom.localParticipant.identity;
+    const share = own ? ownPermit.value : null;
+    const permit = share ?? permits.value.get(owner);
+    if (permit?.sid !== sid) return;
+    const allowed = targets.filter(target => canErase(owner, sid, target.author));
+    publishRemoval(currentRoom, owner, permit, allowed, share ? viewers(currentRoom, share) : [owner], own);
+  }
+
+  function clear(owner: string, sid: string) {
+    const targets = new Map<string, AnnotationTarget>();
+    for (const stroke of strokes.value) {
+      if (stroke.owner === owner && stroke.sid === sid && canErase(owner, sid, stroke.author)) {
+        targets.set(JSON.stringify([stroke.author, stroke.id]), { author: stroke.author, id: stroke.id });
+      }
+    }
+    erase(owner, sid, [...targets.values()]);
   }
 
   function forgetPeer(identity: string, sid?: string) {
@@ -144,11 +308,22 @@ export function useScreenAnnotations({ room, localShare, avatar }: AnnotationOpt
       permits.value = next;
     }
     clearStrokes(identity, sid);
-    if (!sid) {
-      received.delete(identity);
-      strokes.value = strokes.value.filter(stroke => stroke.author !== identity);
-      scheduleExpiration();
+    if (!sid) received.delete(identity);
+  }
+
+  function relayStroke(currentRoom: Room, permit: Permit & AnnotationShare & { owner: string }, author: string, message: StrokePacket & Permit) {
+    const result = putStroke(permit.owner, author, message);
+    if (!result) return;
+    const destinations = viewers(currentRoom, permit);
+    if (result.evicted) {
+      const { author: previousAuthor, id } = result.evicted;
+      send(currentRoom, destinations, { type: 'removed', sid: permit.sid, key: permit.key, targets: [{ author: previousAuthor, id }] });
+      if (previousAuthor === author && id === message.id) return;
     }
+    const { id, part, points, phase, color, width, mode } = result.stroke;
+    send(currentRoom, destinations.filter(viewer => viewer !== author),
+      { type: 'ink', sid: permit.sid, key: permit.key, author, id, part, points, phase, color, width, mode, holdMs: message.holdMs },
+      phase === 'preview' ? author : undefined);
   }
 
   function receive(currentRoom: Room, identity: string, payload: Uint8Array) {
@@ -156,41 +331,55 @@ export function useScreenAnnotations({ room, localShare, avatar }: AnnotationOpt
     if (!sender || currentRoom !== room()) return;
     const message = decodeMessage(payload);
     if (!message) return;
-    if (message.type === 'query') { disclose(identity, message.sid); return; }
+    if (message.type === 'query') { disclose(identity, message.sid, message.sync === true); return; }
     if (message.type === 'permit') {
       if (sender.getTrackPublication(Track.Source.ScreenShare)?.trackSid !== message.sid) return;
       const previous = permits.value.get(identity);
-      if (previous?.sid === message.sid && previous.key === message.key) return;
+      if (previous?.sid === message.sid && previous.key === message.key) {
+        if (message.reset === true) clearStrokes(identity, message.sid);
+        return;
+      }
       if (previous) forgetPeer(identity, previous.sid);
       if (message.key) permits.value = new Map(permits.value).set(identity, { sid: message.sid, key: message.key });
       return;
     }
+    if (message.type === 'ink' || message.type === 'removed') {
+      if (!canDraw(identity, message.sid) || permits.value.get(identity)?.key !== message.key) return;
+      if (message.type === 'ink') putStroke(identity, message.author, message, message.remainingHoldMs);
+      else applyRemoval(identity, message, message.targets);
+      return;
+    }
     const share = localShare();
-    const permit = ownPermit;
+    const permit = ownPermit.value;
     if (!share || share.sid !== message.sid || permit?.sid !== message.sid || permit.onlyViewer !== share.onlyViewer || permit.key !== message.key
         || (share.onlyViewer && share.onlyViewer !== identity)) return;
     const now = Date.now();
     let rate = received.get(identity);
     if (!rate || now - rate.started >= 1000) { rate = { started: now, count: 0 }; received.set(identity, rate); }
-    if (++rate.count > 30) return;
-    putStroke(currentRoom.localParticipant.identity, identity, message);
+    if (++rate.count > 60) return;
+    if (message.type === 'erase') {
+      const targets = message.targets.filter(target => target.author === identity);
+      publishRemoval(currentRoom, permit.owner, permit, targets, viewers(currentRoom, share), true);
+    } else if (message.type === 'stroke') relayStroke(currentRoom, permit, identity, message);
   }
 
   function ownTrackEnded(identity: string, sid: string) {
-    if (ownPermit?.sid === sid) ownPermit = null;
+    if (ownPermit.value?.sid === sid) ownPermit.value = null;
     clearStrokes(identity, sid);
   }
 
   function reset() {
-    ownPermit = null;
+    ownPermit.value = null;
     permits.value = new Map();
     strokes.value = [];
     received.clear();
+    removed.clear();
     clearTimeout(expiration);
-    pendingPreview = undefined;
+    pendingPreviews.clear();
   }
 
-  return { brush, strokes, updateLocalShare, canDraw, draw, query, receive, forgetPeer, ownTrackEnded, reset };
+  return { brush, strokes, updateLocalShare, canDraw, drawingKey, draw, canErase, canClear, erase, clear, authorFor, localAuthor,
+    query, receive, forgetPeer, ownTrackEnded, reset };
 }
 
 export const screenAnnotationsKey: InjectionKey<ReturnType<typeof useScreenAnnotations>> = Symbol('screenAnnotations');

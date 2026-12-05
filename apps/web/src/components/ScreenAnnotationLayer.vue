@@ -1,101 +1,337 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, shallowRef, watch } from 'vue';
+import defaultAvatar from '../../../../services/api/src/main/resources/account/default.png';
+import { ANNOTATION_WIDTHS, DEFAULT_ANNOTATION_COLOR, type AnnotationMode, type AnnotationWidth } from '../rtc/annotationBrush';
+import { ANNOTATION_FADE_MS, annotationPath } from '../rtc/annotationGeometry';
 import { mapRemotePointerToScreen } from '../rtc/remoteControl';
-import { ANNOTATION_COORDINATE_MAX, ANNOTATION_POINT_LIMIT, type AnnotationPoint } from '../rtc/screenAnnotations';
-import { DEFAULT_ANNOTATION_COLOR } from '../rtc/annotationBrush';
+import { ANNOTATION_COORDINATE_MAX, ANNOTATION_POINT_LIMIT, type AnnotationDelivery, type AnnotationPoint,
+  type AnnotationStroke, type AnnotationStrokeDetails, type AnnotationTarget } from '../rtc/screenAnnotations';
 
-const props = defineProps<{
+type PenTip = { point: AnnotationPoint; color: string; width: AnnotationWidth };
+type PenCaption = PenTip & { author: string };
+type Press = { pointer: number; target: SVGSVGElement; button: number };
+type ErasePress = Press & { kind: 'erase'; previous: { x: number; y: number } };
+type DrawPress = Press & { kind: 'draw'; id: string; key?: string; part: number; points: AnnotationPoint[]; tip: AnnotationPoint;
+  startedAt: number; sentAt: number; color: string; width: AnnotationWidth; mode: AnnotationMode };
+
+const props = withDefaults(defineProps<{
   video: HTMLVideoElement;
+  drawingKey?: string;
   drawing: boolean;
   brushColor?: string;
-  strokes: { id: string; author: string; points: AnnotationPoint[]; color: string }[];
+  brushWidth?: AnnotationWidth;
+  brushMode?: AnnotationMode;
+  brushTool?: 'brush' | 'eraser';
+  localAuthor?: string;
+  strokes: readonly AnnotationStroke[];
+  canErase?: (author: string) => boolean;
+  authorFor?: (identity: string) => { name: string; avatar?: string };
+}>(), { brushColor: DEFAULT_ANNOTATION_COLOR, brushWidth: 5, brushMode: 'fade', brushTool: 'brush' });
+const emit = defineEmits<{
+  stroke: [id: string, points: AnnotationPoint[], delivery: AnnotationDelivery, color: string, details: AnnotationStrokeDetails];
+  erase: [targets: AnnotationTarget[]];
+  brushWidth: [width: AnnotationWidth];
 }>();
-const emit = defineEmits<{ stroke: [id: string, points: AnnotationPoint[], delivery: 'local' | 'preview' | 'complete', color: string] }>();
-const size = shallowRef({ width: 0, height: 0 });
-const viewBox = computed(() => `0 0 ${size.value.width} ${size.value.height}`);
-let gesture: { pointer: number; target: SVGElement; id: string; points: AnnotationPoint[]; sentAt: number; color: string } | undefined;
+
+const videoSize = shallowRef({ width: 0, height: 0 });
+const viewport = shallowRef({ width: 0, height: 0 });
+const hoverTip = shallowRef<PenTip>();
+const localCaption = shallowRef<PenCaption>();
+const eraseHover = shallowRef<string>();
+const erasing = shallowRef(false);
+const pointScale = ANNOTATION_COORDINATE_MAX / 65535;
+const viewBox = `0 0 ${ANNOTATION_COORDINATE_MAX} ${ANNOTATION_COORDINATE_MAX}`;
+const sampleDistance = 4;
+const previewInterval = 83;
+const captionDelay = 600;
+let press: DrawPress | ErasePress | undefined;
+let captionTimeout: ReturnType<typeof setTimeout> | undefined;
+let lastWheelStep = -Infinity;
+
+const canvas = computed(() => {
+  const { width, height } = videoSize.value;
+  const box = viewport.value;
+  const scale = width && height ? Math.min(box.width / width, box.height / height) : 0;
+  return { width: width * scale, height: height * scale };
+});
+
+const strokePath = new WeakMap<AnnotationPoint[], string>();
+const fadeStyle = new WeakMap<AnnotationStroke, { animationDelay: string; animationDuration: string }>();
+const paths = computed(() => props.strokes.map(stroke => {
+  let path = strokePath.get(stroke.points);
+  if (!path) {
+    path = annotationPath(stroke.points);
+    strokePath.set(stroke.points, path);
+  }
+  if (stroke.fadeAt !== undefined && !fadeStyle.has(stroke)) {
+    fadeStyle.set(stroke, { animationDelay: `${stroke.fadeAt - Date.now()}ms`, animationDuration: `${ANNOTATION_FADE_MS}ms` });
+  }
+  return { stroke, path, style: fadeStyle.get(stroke) };
+}));
+
+const peerTips = computed(() => {
+  const tips = new Map<string, PenCaption>();
+  for (const stroke of props.strokes) {
+    if (!stroke.active || stroke.author === props.localAuthor) continue;
+    const point = stroke.points.at(-1);
+    if (point) tips.set(stroke.author, { author: stroke.author, point, color: stroke.color, width: stroke.width });
+  }
+  return [...tips.values()];
+});
+const captions = computed(() => [...peerTips.value, ...(localCaption.value ? [localCaption.value] : [])].map(caption => ({
+  ...caption,
+  profile: props.authorFor?.(caption.author) ?? { name: caption.author, avatar: undefined },
+})));
 
 watch(() => props.video, (video, _, onCleanup) => {
-  const resize = () => { size.value = { width: video.videoWidth, height: video.videoHeight }; };
-  video.addEventListener('loadedmetadata', resize);
-  video.addEventListener('resize', resize);
   const owner = video.ownerDocument.defaultView;
-  owner?.addEventListener('blur', cancelStroke);
-  onCleanup(() => {
-    video.removeEventListener('loadedmetadata', resize);
-    video.removeEventListener('resize', resize);
-    owner?.removeEventListener('blur', cancelStroke);
+  const metadata = () => { videoSize.value = { width: video.videoWidth, height: video.videoHeight }; };
+  const observer = new ResizeObserver(([entry]) => {
+    if (entry) viewport.value = { width: entry.contentRect.width, height: entry.contentRect.height };
   });
-  resize();
+  observer.observe(video);
+  viewport.value = { width: video.clientWidth, height: video.clientHeight };
+  metadata();
+  video.addEventListener('loadedmetadata', metadata);
+  video.addEventListener('resize', metadata);
+  owner?.addEventListener('blur', cancelPress);
+  onCleanup(() => {
+    observer.disconnect();
+    video.removeEventListener('loadedmetadata', metadata);
+    video.removeEventListener('resize', metadata);
+    owner?.removeEventListener('blur', cancelPress);
+    cancelPress();
+  });
 }, { immediate: true });
-watch(() => props.drawing, drawing => { if (!drawing) cancelStroke(); }, { flush: 'sync' });
-onScopeDispose(cancelStroke);
+watch([() => props.drawingKey, () => props.drawing, () => props.brushTool, () => props.brushMode], cancelPress, { flush: 'sync' });
+onScopeDispose(cancelPress);
 
-function toVideoPoint(event: PointerEvent): AnnotationPoint | null {
-  const point = mapRemotePointerToScreen(event.clientX, event.clientY, props.video.getBoundingClientRect(), size.value);
-  const scale = ANNOTATION_COORDINATE_MAX / 65535;
-  return point ? [Math.round(point.x * scale), Math.round(point.y * scale)] : null;
+function toVideoPoint(event: MouseEvent): AnnotationPoint | undefined {
+  const point = mapRemotePointerToScreen(event.clientX, event.clientY, props.video.getBoundingClientRect(), videoSize.value);
+  if (point) return [Math.round(point.x * pointScale), Math.round(point.y * pointScale)];
 }
 
-function startStroke(event: PointerEvent) {
-  if (!props.drawing || gesture || !event.isPrimary || event.button !== 0) return;
+function positionOnCanvas([x, y]: AnnotationPoint) {
+  return { left: `${x / ANNOTATION_COORDINATE_MAX * 100}%`, top: `${y / ANNOTATION_COORDINATE_MAX * 100}%` };
+}
+
+function captionPlacement([x, y]: AnnotationPoint) {
+  return {
+    'is-left': canvas.value.width * (1 - x / ANNOTATION_COORDINATE_MAX) < 112,
+    'is-below': canvas.value.height * y / ANNOTATION_COORDINATE_MAX < 27,
+  };
+}
+
+function showHover(point?: AnnotationPoint, stroke?: DrawPress, width = props.brushWidth) {
+  hoverTip.value = point && { point, color: stroke?.color ?? props.brushColor, width: stroke?.width ?? width };
+}
+
+function setLocalCaption(tip?: PenTip) {
+  clearTimeout(captionTimeout);
+  localCaption.value = tip && props.localAuthor ? { ...tip, author: props.localAuthor } : undefined;
+}
+
+function targetKey({ author, id }: AnnotationTarget) { return `${author.length}:${author}:${id}`; }
+
+function eraseAt(event: PointerEvent, stroke: ErasePress) {
+  const { clientX: x, clientY: y } = event;
+  const dx = x - stroke.previous.x;
+  const dy = y - stroke.previous.y;
+  const doc = stroke.target.ownerDocument;
+  const hits = new Map<string, AnnotationTarget>();
+  // 采样间隔小于 22px 命中区域的半径，快速跨过笔迹也能擦除。
+  const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 8));
+  for (let step = 1; step <= steps; step++) {
+    const fraction = step / steps;
+    for (const element of doc.elementsFromPoint(stroke.previous.x + dx * fraction, stroke.previous.y + dy * fraction)) {
+      if (!stroke.target.contains(element)) continue;
+      const id = element.getAttribute('data-annotation-id');
+      const author = element.getAttribute('data-annotation-author');
+      if (id && author) hits.set(targetKey({ author, id }), { author, id });
+    }
+  }
+  stroke.previous = { x, y };
+  if (hits.size) emit('erase', [...hits.values()]);
+}
+
+function publish(stroke: DrawPress, delivery: AnnotationDelivery, points = stroke.points, now = performance.now()) {
+  const holdMs = Math.min(3600, Math.round(2000 + (now - stroke.startedAt) * .65));
+  emit('stroke', stroke.id, points.slice(), delivery, stroke.color, {
+    key: stroke.key, part: stroke.part, width: stroke.width, mode: stroke.mode, holdMs: delivery === 'complete' ? holdMs : undefined,
+  });
+}
+
+function startPress(event: PointerEvent) {
+  if (!props.drawing || press || !event.isPrimary || (event.button !== 0 && event.button !== 2)) return;
   const point = toVideoPoint(event);
   if (!point) return;
-  const target = event.currentTarget as SVGElement;
+  event.preventDefault();
+  const target = event.currentTarget as SVGSVGElement;
   target.setPointerCapture(event.pointerId);
-  gesture = { pointer: event.pointerId, target, id: crypto.randomUUID(), points: [point], sentAt: performance.now(),
-    color: props.brushColor ?? DEFAULT_ANNOTATION_COLOR };
-  emit('stroke', gesture.id, gesture.points, 'preview', gesture.color);
-}
-
-function extendStroke(event: PointerEvent) {
-  if (!gesture || gesture.pointer !== event.pointerId) return;
-  const point = toVideoPoint(event);
-  const last = gesture.points.at(-1)!;
-  if (!point || Math.abs(point[0] - last[0]) + Math.abs(point[1] - last[1]) < 4) return;
-  if (gesture.points.length >= ANNOTATION_POINT_LIMIT) {
-    emit('stroke', gesture.id, gesture.points, 'complete', gesture.color);
-    gesture.id = crypto.randomUUID();
-    gesture.points = [last];
+  const base = { pointer: event.pointerId, target, button: event.button === 2 ? 2 : 1 };
+  setLocalCaption();
+  if (event.button === 2 || props.brushTool === 'eraser') {
+    erasing.value = true;
+    showHover();
+    press = { ...base, kind: 'erase', previous: { x: event.clientX, y: event.clientY } };
+    eraseAt(event, press);
+    return;
   }
-  gesture.points = [...gesture.points, point];
   const now = performance.now();
-  const deliver = now - gesture.sentAt >= 83;
-  if (deliver) gesture.sentAt = now;
-  emit('stroke', gesture.id, gesture.points, deliver ? 'preview' : 'local', gesture.color);
+  press = { ...base, kind: 'draw', id: crypto.randomUUID(), key: props.drawingKey, part: 0, points: [point], tip: point, startedAt: now,
+    sentAt: now, color: props.brushColor, width: props.brushWidth, mode: props.brushMode };
+  showHover(point, press);
+  setLocalCaption(hoverTip.value);
+  publish(press, 'preview');
 }
 
-function finishStroke(event: PointerEvent) {
-  if (!gesture || gesture.pointer !== event.pointerId) return;
-  extendStroke(event);
-  emit('stroke', gesture.id, gesture.points, 'complete', gesture.color);
-  cancelStroke();
+function openNextPart(stroke: DrawPress, now: number) {
+  const last = stroke.points.at(-1)!;
+  if (stroke.part < 63) {
+    publish(stroke, 'segment');
+    stroke.part++;
+  } else {
+    publish(stroke, 'complete', stroke.points, now);
+    stroke.id = crypto.randomUUID();
+    stroke.part = 0;
+    stroke.startedAt = now;
+  }
+  stroke.points = [last];
+  stroke.sentAt = now - previewInterval;
 }
 
-function cancelStroke() {
-  const current = gesture;
-  gesture = undefined;
-  if (current?.target.hasPointerCapture(current.pointer)) current.target.releasePointerCapture(current.pointer);
+function moveInk(stroke: DrawPress, point: AnnotationPoint, finishing = false) {
+  if (point[0] === stroke.tip[0] && point[1] === stroke.tip[1] && !finishing) return;
+  const now = performance.now();
+  const last = stroke.points.at(-1)!;
+  const [px, py] = stroke.tip;
+  const dx = px - last[0];
+  const dy = py - last[1];
+  const nextX = point[0] - px;
+  const nextY = point[1] - py;
+  const pending = Math.hypot(dx, dy);
+  const next = Math.hypot(nextX, nextY);
+  // 拐点的两条边较短时，保留可能被距离采样跳过的笔尖。
+  if (pending >= sampleDistance / 2 && next >= 1 && dx * nextX + dy * nextY < .65 * pending * next) {
+    if (stroke.points.length === ANNOTATION_POINT_LIMIT) openNextPart(stroke, now);
+    stroke.points.push(stroke.tip);
+  }
+  const anchor = stroke.points.at(-1)!;
+  const distance = Math.hypot(point[0] - anchor[0], point[1] - anchor[1]);
+  if (distance > 0 && stroke.points.length === ANNOTATION_POINT_LIMIT) openNextPart(stroke, now);
+  if (distance >= sampleDistance || (finishing && distance > 0)) stroke.points.push(point);
+  stroke.tip = point;
+  if (finishing) return;
+  const deliver = now - stroke.sentAt >= previewInterval;
+  if (deliver) stroke.sentAt = now;
+  publish(stroke, deliver ? 'preview' : 'local', distance > 0 && distance < sampleDistance ? [...stroke.points, point] : stroke.points);
 }
 
-function videoX(x: number) { return x * size.value.width / ANNOTATION_COORDINATE_MAX; }
-function videoY(y: number) { return y * size.value.height / ANNOTATION_COORDINATE_MAX; }
-
-function pointsOnVideo(points: AnnotationPoint[]) {
-  return points.map(([x, y]) => `${videoX(x)},${videoY(y)}`).join(' ');
+function movePointer(event: PointerEvent) {
+  if (!props.drawing || !event.isPrimary || (press && press.pointer !== event.pointerId)) return;
+  if (press && !(event.buttons & press.button)) { finishPress(event); return; }
+  if (press?.kind === 'erase') { eraseAt(event, press); return; }
+  if (props.brushTool === 'eraser') {
+    const element = event.target as Element;
+    const id = element.getAttribute('data-annotation-id');
+    const author = element.getAttribute('data-annotation-author');
+    eraseHover.value = id && author ? targetKey({ author, id }) : undefined;
+    return;
+  }
+  const point = toVideoPoint(event);
+  showHover(event.pointerType !== 'touch' || press ? point : undefined, press);
+  if (!press) return;
+  setLocalCaption(hoverTip.value);
+  if (point) moveInk(press, point);
 }
+
+function releaseCapture() {
+  const stroke = press;
+  press = undefined;
+  erasing.value = false;
+  if (stroke?.target.hasPointerCapture(stroke.pointer)) stroke.target.releasePointerCapture(stroke.pointer);
+}
+
+function finishPress(event: PointerEvent) {
+  if (!press || press.pointer !== event.pointerId) return;
+  const point = toVideoPoint(event);
+  if (press.kind === 'erase') eraseAt(event, press);
+  else {
+    moveInk(press, point ?? press.tip, true);
+    publish(press, 'complete');
+    setLocalCaption(point ? { point, color: press.color, width: press.width } : undefined);
+    if (localCaption.value) captionTimeout = setTimeout(() => setLocalCaption(), captionDelay);
+  }
+  releaseCapture();
+  showHover(event.pointerType !== 'touch' && props.brushTool === 'brush' ? point : undefined);
+}
+
+function leaveCanvas() {
+  showHover();
+  eraseHover.value = undefined;
+  if (!press) setLocalCaption();
+}
+
+function cancelPress() {
+  if (press?.kind === 'draw') {
+    moveInk(press, press.tip, true);
+    publish(press, 'complete');
+  }
+  releaseCapture();
+  leaveCanvas();
+}
+
+function cancelPointer(event: PointerEvent) {
+  if (press?.pointer === event.pointerId) cancelPress();
+}
+
+function adjustWidth(event: WheelEvent) {
+  if (!props.drawing || event.ctrlKey || event.metaKey || event.shiftKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.deltaMode === WheelEvent.DOM_DELTA_PIXEL && Math.abs(event.deltaY) < 50 && event.timeStamp - lastWheelStep < 75) return;
+  lastWheelStep = event.timeStamp;
+  const step = ANNOTATION_WIDTHS.indexOf(props.brushWidth) - Math.sign(event.deltaY);
+  const width = ANNOTATION_WIDTHS[Math.max(0, Math.min(ANNOTATION_WIDTHS.length - 1, step))]!;
+  emit('brushWidth', width);
+  if (!press && props.brushTool === 'brush') showHover(toVideoPoint(event), undefined, width);
+}
+
+watch([() => props.brushColor, () => props.brushWidth], () => {
+  if (!press && hoverTip.value) showHover(hoverTip.value.point);
+});
 </script>
 
 <template>
-  <svg v-if="size.width > 0 && size.height > 0" class="screen-annotation-layer" :class="{ 'is-drawing': drawing }" :viewBox="viewBox"
-    aria-hidden="true" @pointerdown.stop.prevent="startStroke" @pointermove.stop="extendStroke"
-    @pointerup.stop="finishStroke" @pointercancel.stop="cancelStroke" @lostpointercapture="cancelStroke"
-    @click.stop.prevent @contextmenu.stop.prevent>
-    <rect v-if="drawing" :width="size.width" :height="size.height" fill="transparent" />
-    <template v-for="stroke in strokes" :key="stroke.author + ':' + stroke.id">
-      <circle v-if="stroke.points.length === 1" :cx="videoX(stroke.points[0]![0])" :cy="videoY(stroke.points[0]![1])"
-        :fill="stroke.color" :stroke="stroke.color" r="2" />
-      <polyline v-else :points="pointsOnVideo(stroke.points)" :stroke="stroke.color" />
-    </template>
-  </svg>
+  <div v-if="canvas.width > 0 && canvas.height > 0" class="screen-annotation-layer"
+    :class="{ 'is-drawing': drawing, 'is-erasing': erasing || brushTool === 'eraser' }"
+    :style="{ width: `${canvas.width}px`, height: `${canvas.height}px` }" aria-hidden="true">
+    <svg :viewBox="viewBox" preserveAspectRatio="none" class="screen-annotation-canvas"
+      @pointerdown.stop="startPress" @pointerenter="movePointer" @pointermove.stop="movePointer" @pointerup.stop="finishPress"
+      @pointerleave="leaveCanvas" @pointercancel.stop="cancelPointer" @lostpointercapture="cancelPointer"
+      @wheel="adjustWidth" @click.stop.prevent @contextmenu.stop.prevent>
+      <rect v-if="drawing" class="screen-annotation-interaction" :width="ANNOTATION_COORDINATE_MAX" :height="ANNOTATION_COORDINATE_MAX" fill="transparent" />
+      <g v-for="{ stroke, path, style } in paths" :key="`${targetKey(stroke)}:${stroke.part}`"
+        :class="{ 'is-fading': style, 'is-erase-target': eraseHover === targetKey(stroke) }" :style="style">
+        <path class="screen-annotation-ink" :d="path" :stroke="stroke.color" :stroke-width="stroke.width" />
+        <path v-if="drawing && !stroke.active && canErase?.(stroke.author)" class="screen-annotation-hit"
+          :d="path" :data-annotation-author="stroke.author" :data-annotation-id="stroke.id" />
+      </g>
+    </svg>
+    <TransitionGroup name="screen-annotation-marker">
+      <span v-for="tip in peerTips" :key="tip.author" class="screen-annotation-tip" :style="{ ...positionOnCanvas(tip.point),
+        '--annotation-tip-width': `${tip.width}px`, '--annotation-tip-color': tip.color }" />
+    </TransitionGroup>
+    <span v-if="hoverTip" class="screen-annotation-tip screen-annotation-hover-tip" :style="{ ...positionOnCanvas(hoverTip.point),
+      '--annotation-tip-width': `${hoverTip.width}px`, '--annotation-tip-color': hoverTip.color }" />
+    <TransitionGroup name="screen-annotation-marker">
+      <span v-for="caption in captions" :key="caption.author" class="screen-annotation-anchor" :class="captionPlacement(caption.point)"
+        :style="positionOnCanvas(caption.point)">
+        <span class="screen-annotation-caption" :style="{ color: caption.color }">
+          <img :src="caption.profile.avatar || defaultAvatar" alt="" :style="{ backgroundColor: caption.color }" />
+          <span>{{ caption.profile.name }}</span>
+        </span>
+      </span>
+    </TransitionGroup>
+  </div>
 </template>

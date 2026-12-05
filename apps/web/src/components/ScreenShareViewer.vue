@@ -34,14 +34,14 @@ const bridge = props.entry.window.lycanViewerWindow;
 const name = computed(() => { void props.revision; return props.entry.participant.name || props.entry.participant.identity; });
 const annotations = inject(screenAnnotationsKey, undefined);
 const drawing = ref(false);
-const canDraw = computed(() => {
+const drawingSid = computed(() => {
   void props.revision;
   const participant = props.entry.participant;
   const sid = participant.getTrackPublication(Track.Source.ScreenShare)?.trackSid;
-  return !props.ended && !props.reconnecting && !props.inputBlocked && !props.privateControl
-    && Boolean(sid && annotations?.canDraw(participant.identity, sid));
+  if (!props.ended && !props.reconnecting && !props.inputBlocked && !props.privateControl
+    && sid && annotations?.canDraw(participant.identity, sid)) return sid;
 });
-watch(canDraw, (allowed) => { if (!allowed) drawing.value = false; }, { flush: 'sync' });
+watch(drawingSid, () => { drawing.value = false; }, { flush: 'sync' });
 let disposed = false;
 let stopState: (() => void) | undefined;
 
@@ -78,7 +78,8 @@ onScopeDispose(() => { disposed = true; stopState?.(); });
   <section class="screen-share-viewer" :aria-label="name + '的远程控制窗口'" @keydown.esc.stop="escape">
     <header class="viewer-toolbar">
       <span>{{ groupName }}<small v-if="reconnecting">正在重连…</small></span>
-      <AnnotationBrushPicker v-if="canDraw" :drawing="drawing" @toggle="toggleDrawing" />
+      <AnnotationBrushPicker v-if="drawingSid" :drawing="drawing" :owner="entry.participant.identity"
+        :sid="drawingSid" :own-share="isLocal" @toggle="toggleDrawing" />
       <button v-if="!isLocal && shareAudio && !ended" type="button" class="viewer-action"
         :disabled="!listening" :aria-label="shareMuted ? '恢复这路共享声音' : '静音这路共享声音'"
         :aria-pressed="shareMuted" @click="emit('toggleShareAudio')">

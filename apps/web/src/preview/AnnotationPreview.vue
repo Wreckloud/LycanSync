@@ -5,7 +5,7 @@ import ExpandSection from '../components/ExpandSection.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import defaultAvatar from '../../../../services/api/src/main/resources/account/default.png';
 import AnnotationStrokeComparison from './AnnotationStrokeComparison.vue';
-import { annotationPath, type StrokePoint as Point, type StrokeStyle } from './annotationPreviewPath';
+import { ANNOTATION_FADE_MS, annotationPath, type StrokePoint as Point, type StrokeStyle } from '../rtc/annotationGeometry';
 import '../viewing/viewer.css';
 
 const layouts = [{ id: 'focus', label: '聚焦' }, { id: 'remote', label: '远控' }] as const;
@@ -25,7 +25,7 @@ type BrushColor = { color: string; hue: number };
 type StrokeIdentity = { id: number; author: Author; mode: Mode; color: string; width: number };
 type Stroke = StrokeIdentity & { paths: Record<StrokeStyle, string>; fade?: { startedAt: number; delay: number } };
 type PenCaption = Pick<Stroke, 'author' | 'color'> & { point: Point };
-const fadeDuration = 1000;
+const fadeDuration = ANNOTATION_FADE_MS;
 const nameHold = 600;
 const sampleDistance = 4;
 const hueTone = '80% 66%';
@@ -560,15 +560,15 @@ onScopeDispose(() => {
   position: relative; min-height: 26px; margin: 0 2px; border-radius: var(--control-radius);
 }
 .annotation-preview-widths::before {
-  content: ''; position: absolute; inset-inline: var(--stop-inset); top: 50%; height: 2px; border-radius: 1px;
-  background: color-mix(in srgb, var(--muted) 45%, var(--panel-raised)); transform: translateY(-50%);
+  content: ''; position: absolute; inset-inline: var(--stop-inset); top: 50%; height: var(--annotation-rail-width); border-radius: 1px;
+  background: var(--annotation-rail-color); transform: translateY(-50%);
 }
 .annotation-preview-width-selection, .annotation-preview-width-dot {
   position: absolute; top: 50%; left: calc(var(--stop-inset) + var(--stop-span) * var(--stop-index) / 3);
   border-radius: 50%; transform: translate(-50%, -50%);
 }
 .annotation-preview-width-selection {
-  width: 22px; height: 22px; border: 1px solid var(--muted); background: var(--panel-raised);
+  width: 22px; height: 22px; border: var(--annotation-rail-width) solid var(--annotation-rail-color); background: var(--panel-raised);
   transition: left var(--motion-expand-duration) var(--motion-ease);
 }
 .annotation-preview-width-dot {

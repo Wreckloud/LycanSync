@@ -1,7 +1,10 @@
 const { resolve } = require('node:path');
 
 const ANNOTATION_URL = 'lycan://overlay/annotation-overlay.html';
-const MAX_IDLE_MS = 5_500;
+const RENDERER_READY_MS = 5_500;
+const ACTIVE_STROKE_IDLE_MS = 6_000;
+const STROKE_FADE_MS = 1_000;
+const BRUSH_WIDTHS = [3, 5, 8, 12];
 const WINDOW_REFRESH_MS = 80;
 const WINDOW_PLACEMENT_LEASE_MS = 160;
 const RECT_KEYS = ['x', 'y', 'width', 'height'];
@@ -11,11 +14,21 @@ function sameBounds(left, right) {
 }
 
 function validPaths(paths) {
-  return Array.isArray(paths) && paths.length <= 20 && paths.every(path =>
-    typeof path?.id === 'string' && path.id.length >= 1 && path.id.length <= 257
+  return Array.isArray(paths) && paths.length <= 64 && paths.every(path =>
+    typeof path?.id === 'string' && path.id.length >= 1 && path.id.length <= 384
     && typeof path.color === 'string' && /^#[0-9a-f]{6}$/i.test(path.color)
+    && (path.width === undefined || BRUSH_WIDTHS.includes(path.width))
+    && (path.fadeAt === undefined || (Number.isSafeInteger(path.fadeAt) && path.fadeAt > 0))
+    && (path.active === undefined || typeof path.active === 'boolean')
+    && (path.author === undefined || (typeof path.author === 'string' && path.author.length <= 256))
+    && (path.name === undefined || (typeof path.name === 'string' && path.name.length <= 256))
     && Array.isArray(path.points) && path.points.length >= 1 && path.points.length <= 64 && path.points.every(point =>
       Array.isArray(point) && point.length === 2 && point.every(value => Number.isInteger(value) && value >= 0 && value <= 1000)));
+}
+
+function safeAvatar(avatar) {
+  return typeof avatar === 'string' && avatar.length <= 512 * 1024
+    && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(avatar) ? avatar : undefined;
 }
 
 function displayBounds(screen, captureBounds) {
@@ -49,6 +62,7 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
     const previous = current;
     current = undefined;
     clearTimeout(previous.timer);
+    clearTimeout(previous.readyTimer);
     clearTimeout(previous.refresh);
     clearTimeout(previous.lease);
     if (previous.window && !previous.window.isDestroyed()) previous.window.destroy();
@@ -79,6 +93,27 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
     conceal(overlay);
   }
 
+  function pruneTransientPaths(overlay) {
+    clearTimeout(overlay.timer);
+    const now = Date.now();
+    let nextExpiry = Infinity;
+    overlay.paths = overlay.paths.filter(path => {
+      const expiry = path.fadeAt !== undefined ? path.fadeAt + STROKE_FADE_MS
+        : path.active ? overlay.activeUntil : Infinity;
+      if (expiry <= now) return false;
+      nextExpiry = Math.min(nextExpiry, expiry);
+      return true;
+    });
+    if (!overlay.paths.length) { hide(overlay); return; }
+    if (Number.isFinite(nextExpiry)) {
+      overlay.timer = setTimeout(() => {
+        if (current !== overlay) return;
+        pruneTransientPaths(overlay);
+        show(overlay);
+      }, Math.min(nextExpiry - now, 2_147_483_647));
+    }
+  }
+
   function show(overlay) {
     if (!overlay.ready || !overlay.placementValid || !overlay.paths.length) return;
     const paths = overlay.mode === 'window'
@@ -107,6 +142,9 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
       const rendererFailed = () => { if (current === overlay) fail(overlay.sessionId, 'rendererUnavailable'); };
       window.webContents.on('render-process-gone', rendererFailed);
       window.on('closed', rendererFailed);
+      overlay.readyTimer = setTimeout(() => {
+        if (current === overlay && !overlay.ready) fail(overlay.sessionId, 'rendererTimeout');
+      }, RENDERER_READY_MS);
       void window.loadURL(ANNOTATION_URL).catch(rendererFailed);
     }
     // Windows 创建窗体时可能按工作区夹紧。
@@ -178,21 +216,23 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
       const overlay = current ??= { sessionId, mode, paths: [], placementVersion: 0,
         discardedIds: window ? new Set() : undefined };
       if (window) {
+        const ids = new Set(paths.map(path => path.id));
         for (const id of overlay.discardedIds) {
-          if (!paths.some(path => path.id === id)) overlay.discardedIds.delete(id);
+          if (!ids.has(id)) overlay.discardedIds.delete(id);
         }
       } else if (!overlay.window) {
         const bounds = displayBounds(screen, capture.monitorBounds);
         if (!bounds) { fail(sessionId, 'displayMismatch'); return; }
         place(overlay, bounds);
       }
-      overlay.paths = paths;
-      clearTimeout(overlay.timer);
-      overlay.timer = setTimeout(() => {
-        if (current !== overlay) return;
-        if (overlay.ready || !overlay.window) hide(overlay);
-        else fail(sessionId, 'rendererTimeout');
-      }, MAX_IDLE_MS);
+      overlay.activeUntil = Date.now() + ACTIVE_STROKE_IDLE_MS;
+      overlay.paths = paths.map(({ id, points, color, width, fadeAt, active, author, name, avatar }) => {
+        const portrait = active ? safeAvatar(avatar) : undefined;
+        return { id, points, color, ...(width !== undefined && { width }), ...(fadeAt !== undefined && { fadeAt }),
+          ...(active && { active, author, name, avatar: portrait }) };
+      });
+      pruneTransientPaths(overlay);
+      if (!overlay.paths.length) return;
       if (window) void refreshWindow(overlay);
       else overlay.placementValid = true;
       show(overlay);
@@ -224,6 +264,7 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
     if (!current?.window || event.sender !== current.window.webContents || event.senderFrame !== current.window.webContents.mainFrame
         || event.senderFrame.url !== ANNOTATION_URL) throw new Error('请求来源无效');
     current.ready = true;
+    clearTimeout(current.readyTimer);
     show(current);
   }
 

@@ -1,0 +1,32 @@
+body { margin: 0; overflow: hidden; background: transparent; font-family: 'Segoe UI', 'Microsoft YaHei UI', sans-serif; }
+svg { display: block; width: 100vw; height: 100vh; }
+svg path {
+  fill: none; vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round;
+  filter: drop-shadow(0 1px 1px #10151a);
+}
+.annotation-tip, .annotation-caption-anchor { position: absolute; pointer-events: none; }
+.annotation-tip { width: var(--annotation-tip-width); height: var(--annotation-tip-width); border-radius: 50%;
+  transform: translate(-50%, -50%); box-shadow: 0 1px 2px #10151a; }
+.annotation-caption {
+  --caption-x: 8px;
+  --caption-y: -25px;
+  display: flex; align-items: center; gap: 4px; padding: 3px 5px; width: max-content; max-width: 104px;
+  box-sizing: border-box; border-radius: 4px; background: #10151bd9;
+  font-size: 12px; line-height: 14px;
+  transform: translate(var(--caption-x), var(--caption-y));
+  transition: transform 160ms cubic-bezier(.2, 0, 0, 1);
+}
+.annotation-caption[hidden] { display: none; }
+.annotation-caption.is-left { --caption-x: calc(-100% - 8px); }
+.annotation-caption.is-below { --caption-y: 8px; }
+.annotation-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.annotation-avatar { display: block; width: 14px; height: 14px; flex: none; border-radius: 50%; overflow: hidden; }
+.annotation-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.annotation-tip, .annotation-caption-anchor { opacity: 1; transition: opacity 160ms cubic-bezier(.2, 0, 0, 1); }
+@starting-style {
+  .annotation-tip, .annotation-caption-anchor { opacity: 0; }
+}
+.annotation-tip.is-leaving, .annotation-caption-anchor.is-leaving { opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .annotation-caption, .annotation-tip, .annotation-caption-anchor { transition: none; }
+}

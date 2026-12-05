@@ -41,7 +41,6 @@
     "@floating-ui/dom": "1.8.0",
     "@lucide/vue": "1.41.0",
     "@playwright/test": "1.62.1",
-    "@radial-color-picker/vue-color-picker": "file:../../vendor/radial-color-picker/vue-color-picker-6.0.0.tgz",
     "@types/node": "22.20.1",
     "@vitejs/plugin-vue": "6.0.8",
     "7zip-bin": "5.2.0",

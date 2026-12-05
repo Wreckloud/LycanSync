@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { annotationPath, type StrokePoint, type StrokeStyle } from './annotationPreviewPath';
+import { annotationPath, type StrokePoint, type StrokeStyle } from '../rtc/annotationGeometry';
 
 const examples: { label: string; strokes: StrokePoint[][] }[] = [
   { label: '圆', strokes: [[

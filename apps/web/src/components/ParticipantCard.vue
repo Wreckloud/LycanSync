@@ -10,7 +10,9 @@ import { observeLocalScreenPreview } from '../rtc/localScreenPreview';
 import { setNativeScreenPreviewDemand } from '../rtc/nativeScreenVideo';
 import { observeScreenShareView } from '../rtc/screenShareViewing';
 import { mapRemotePointerToScreen, RemoteInputPresses, remoteKeyFromCode, type RemoteControlInput } from '../rtc/remoteControl';
-import { screenAnnotationsKey, type AnnotationPoint } from '../rtc/screenAnnotations';
+import type { AnnotationWidth } from '../rtc/annotationBrush';
+import { screenAnnotationsKey, type AnnotationDelivery, type AnnotationPoint, type AnnotationStrokeDetails,
+  type AnnotationTarget } from '../rtc/screenAnnotations';
 import ScreenAnnotationLayer from './ScreenAnnotationLayer.vue';
 
 const props = withDefaults(defineProps<{
@@ -91,13 +93,31 @@ const speaking = computed(() => {
   void props.speakerRevision;
   return media.value.microphone && props.participant.isSpeaking;
 });
-const annotationStrokes = computed(() => (props.isLocal || props.variant === 'viewer') && annotations
+const annotationStrokes = computed(() => annotations
   ? annotations.strokes.value.filter(stroke => stroke.owner === props.participant.identity && stroke.sid === media.value.publication?.trackSid)
   : []);
-
-function annotate(id: string, points: AnnotationPoint[], delivery: 'local' | 'preview' | 'complete', color: string) {
+const annotationKey = computed(() => {
   const sid = media.value.publication?.trackSid;
-  if (sid && props.annotationMode) annotations?.draw(props.participant.identity, sid, id, points, delivery, color);
+  if (sid) return annotations?.drawingKey(props.participant.identity, sid);
+});
+
+function annotate(id: string, points: AnnotationPoint[], delivery: AnnotationDelivery, color: string, details: AnnotationStrokeDetails) {
+  const sid = media.value.publication?.trackSid;
+  if (sid && (props.annotationMode || delivery === 'complete')) annotations?.draw(props.participant.identity, sid, id, points, delivery, color, details);
+}
+
+function canEraseAnnotation(author: string) {
+  const sid = media.value.publication?.trackSid;
+  return Boolean(sid && props.annotationMode && annotations?.canErase(props.participant.identity, sid, author));
+}
+
+function eraseAnnotations(targets: AnnotationTarget[]) {
+  const sid = media.value.publication?.trackSid;
+  if (sid && props.annotationMode) annotations?.erase(props.participant.identity, sid, targets);
+}
+
+function changeAnnotationWidth(width: AnnotationWidth) {
+  if (annotations) annotations.brush.width.value = width;
 }
 const audioStatusId = useId();
 const showAudioStatus = computed(() => props.variant === 'card' && !props.isLocal && !media.value.microphone);
@@ -286,7 +306,11 @@ onBeforeUnmount(() => {
           <video ref="videoElement" :class="{ 'is-video-ready': videoReady && !networkPreviewPaused }" autoplay muted playsinline :aria-label="media.name + '的共享画面'" />
           <ScreenAnnotationLayer v-if="videoElement && videoReady && !networkPreviewPaused && (annotationMode || annotationStrokes.length)"
             :video="videoElement" :drawing="Boolean(annotationMode)" :strokes="annotationStrokes"
-            :brush-color="annotations?.brush.current.value" @stroke="annotate" />
+            :brush-color="annotations?.brush.current.value" :brush-width="annotations?.brush.width.value"
+            :brush-mode="annotations?.brush.mode.value" :brush-tool="annotations?.brush.tool.value"
+            :drawing-key="annotationKey" :local-author="annotations?.localAuthor()"
+            :author-for="annotations?.authorFor" :can-erase="canEraseAnnotation"
+            @stroke="annotate" @erase="eraseAnnotations" @brush-width="changeAnnotationWidth" />
           <span v-if="networkPreviewPaused" class="video-placeholder">网络波动，已暂停预览</span>
           <span v-else-if="!videoReady || !media.track || media.muted" class="video-placeholder">等待共享画面…</span>
         </template>
