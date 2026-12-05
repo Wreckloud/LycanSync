@@ -475,7 +475,7 @@ onScopeDispose(() => {
 .annotation-preview-widths:has(input:focus-visible) { outline: 1px solid var(--accent); outline-offset: 1px; }
 .annotation-preview-widths input {
   position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0;
-  appearance: none; opacity: 0; cursor: ew-resize; touch-action: none;
+  appearance: none; opacity: 0; touch-action: none;
 }
 .annotation-preview-widths input::-webkit-slider-thumb { appearance: none; width: calc(2 * var(--stop-inset)); height: 26px; }
 .annotation-preview-widths input::-moz-range-thumb { width: calc(2 * var(--stop-inset)); height: 26px; border: 0; }
