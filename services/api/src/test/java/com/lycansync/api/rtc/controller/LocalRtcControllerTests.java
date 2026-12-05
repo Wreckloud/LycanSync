@@ -31,6 +31,8 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.matchesPattern;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -77,6 +79,7 @@ class LocalRtcControllerTests {
         when(sharedVoiceTimeService.findOwnSeconds(AUTHENTICATED_USER.id())).thenReturn(460800L);
         mockMvc.perform(get("/api/rtc/voice-time").header(HttpHeaders.AUTHORIZATION, AUTHORIZATION))
                 .andExpect(status().isOk()).andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(header().doesNotExist("Server-Timing"))
                 .andExpect(jsonPath("$.seconds").value(460800));
         mockMvc.perform(get("/api/rtc/voice-time")).andExpect(status().isUnauthorized());
     }
@@ -98,7 +101,8 @@ class LocalRtcControllerTests {
                         .content("{\"groupId\":\"" + GROUP_ID + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", "no-store"))
-                .andExpect(header().string("Server-Timing", org.hamcrest.Matchers.matchesPattern("rtc;dur=\\d+")))
+                .andExpect(header().stringValues("Server-Timing",
+                        contains(matchesPattern("auth;dur=\\d+"), matchesPattern("rtc;dur=\\d+"))))
                 .andExpect(jsonPath("$.serverUrl").value("ws://127.0.0.1:7880"))
                 .andExpect(jsonPath("$.roomName").value("lycan-sync-group-" + GROUP_ID))
                 .andExpect(jsonPath("$.participantIdentity").value("user-" + AUTHENTICATED_USER.id()))

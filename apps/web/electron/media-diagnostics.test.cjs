@@ -57,13 +57,15 @@ test('语音分段耗时可导出，旧服务器缺少的计时保持缺省', as
   await writeFile(path, [
     { stage: 'microphoneStartupTiming', source: 'input', attempts: 2, failedPhase: 'openDevice', afterFailureMs: 3010,
       hresult: '0x88890004', outcome: 'firstPacket', deviceId: 'private-device' },
-    { stage: 'voiceTokenRequest', prepareMs: 5, upstreamHeadersMs: 400, httpStatus: 200, outcome: 'response', token: 'private-token' },
+    { stage: 'voiceTokenRequest', prepareMs: 5, upstreamHeadersMs: 400, serverAuthMs: 280,
+      httpStatus: 200, outcome: 'response', token: 'private-token' },
   ].map(entry => JSON.stringify({ time, ...entry })).join('\n'));
   const events = await readDiagnosticEvents(path, 0, Date.parse(time));
   assert.deepEqual(events, [
     { time, stage: 'microphoneStartupTiming', hresults: ['0x88890004'], source: 'input', attempts: 2,
       failedPhase: 'openDevice', afterFailureMs: 3010, outcome: 'firstPacket' },
-    { time, stage: 'voiceTokenRequest', hresults: [], prepareMs: 5, upstreamHeadersMs: 400, httpStatus: 200, outcome: 'response' },
+    { time, stage: 'voiceTokenRequest', hresults: [], prepareMs: 5, upstreamHeadersMs: 400, serverAuthMs: 280,
+      httpStatus: 200, outcome: 'response' },
   ]);
 });
 

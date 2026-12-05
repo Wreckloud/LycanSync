@@ -67,8 +67,8 @@ public class LocalRtcController {
     @Operation(summary = "签发群组语音凭证", description = "仅当前群成员可进入语音房间")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "凭证签发成功，不代表媒体连接成功",
-                    headers = @Header(name = "Server-Timing", description = "rtc 指标为成员校验与凭证签发的服务耗时（毫秒）",
-                            schema = @Schema(type = "string", example = "rtc;dur=12"))),
+                    headers = @Header(name = "Server-Timing", description = "auth 为会话验证耗时，rtc 为成员校验与凭证签发耗时（毫秒）",
+                            schema = @Schema(type = "string", example = "auth;dur=3, rtc;dur=12"))),
             @ApiResponse(responseCode = "400", description = "请求参数无效",
                     content = @Content(mediaType = "application/problem+json",
                             schema = @Schema(implementation = ProblemDetail.class))),
@@ -84,7 +84,7 @@ public class LocalRtcController {
                     .cacheControl(CacheControl.noStore())
                     .body(localRtcTokenService.issueToken(request.groupId(), user));
         } finally {
-            response.setHeader("Server-Timing", "rtc;dur=" + (System.nanoTime() - startedAt) / 1_000_000);
+            response.addHeader("Server-Timing", "rtc;dur=" + (System.nanoTime() - startedAt) / 1_000_000);
         }
     }
 

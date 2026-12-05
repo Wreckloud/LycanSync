@@ -732,8 +732,11 @@ async function serveApplication(request) {
       if (tokenRequest) {
         tokenRequest.headersAt = performance.now();
         tokenRequest.httpStatus = response.status;
-        const timing = /(?:^|,)\s*rtc;dur=(\d{1,6})(?=\s*(?:,|$))/.exec(response.headers.get('Server-Timing') ?? '');
-        if (timing) tokenRequest.serverIssueMs = Number(timing[1]);
+        const timing = response.headers.get('Server-Timing') ?? '';
+        const authentication = /(?:^|,)\s*auth;dur=(\d{1,6})(?=\s*(?:,|$))/.exec(timing);
+        const issuance = /(?:^|,)\s*rtc;dur=(\d{1,6})(?=\s*(?:,|$))/.exec(timing);
+        if (authentication) tokenRequest.serverAuthMs = Number(authentication[1]);
+        if (issuance) tokenRequest.serverIssueMs = Number(issuance[1]);
       }
       const currentSessionUnauthorized = !routePolicy.public && Boolean(token)
         && response.status === 401 && token === sessionToken;
@@ -785,11 +788,12 @@ async function serveApplication(request) {
     } finally {
       if (ownsLogin) sessionLoginInProgress = false;
       if (tokenRequest) {
-        const { startedAt, sentAt, headersAt, httpStatus, serverIssueMs } = tokenRequest;
+        const { startedAt, sentAt, headersAt, httpStatus, serverAuthMs, serverIssueMs } = tokenRequest;
         const end = headersAt ?? performance.now();
         void writeMediaDiagnostic({ stage: 'voiceTokenRequest', durationMs: Math.round(end - startedAt),
           prepareMs: Math.round((sentAt ?? end) - startedAt),
           ...(sentAt === undefined ? {} : { upstreamHeadersMs: Math.round(end - sentAt) }),
+          ...(serverAuthMs === undefined ? {} : { serverAuthMs }),
           ...(serverIssueMs === undefined ? {} : { serverIssueMs }),
           ...(httpStatus === undefined ? {} : { httpStatus }),
           outcome: headersAt !== undefined ? 'response' : request.signal.aborted ? 'cancelled'

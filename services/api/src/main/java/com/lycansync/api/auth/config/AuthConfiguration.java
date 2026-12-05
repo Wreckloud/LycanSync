@@ -110,7 +110,15 @@ public class AuthConfiguration {
                             try {
                                 if (!header.startsWith("Bearer ")) throw new AuthException(
                                         HttpStatus.UNAUTHORIZED, ApiErrorCode.INVALID_AUTHORIZATION, "认证格式无效");
+                                boolean measureRtcAuthentication = "/api/rtc/token".equals(path)
+                                        && "POST".equals(request.getMethod());
+                                long startedAt = measureRtcAuthentication ? System.nanoTime() : 0L;
                                 AuthenticatedUser user = service.authenticate(header.substring("Bearer ".length()));
+                                // 凭证控制器的计时从认证之后开始，单独记录已验证会话的校验耗时。
+                                if (measureRtcAuthentication) {
+                                    response.addHeader("Server-Timing", "auth;dur="
+                                            + (System.nanoTime() - startedAt) / 1_000_000);
+                                }
                                 SecurityContextHolder.getContext().setAuthentication(
                                         new PreAuthenticatedAuthenticationToken(user, null, List.of()));
                             } catch (AuthException exception) {

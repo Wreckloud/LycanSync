@@ -248,7 +248,7 @@ async function readDiagnosticEvents(path, startedAt, endedAt) {
           if (typeof entry.hresult === 'string' && /^0x[\da-f]{8}$/i.test(entry.hresult)) hresults.push(entry.hresult);
         }
         if (stage === 'voiceTokenRequest') {
-          for (const key of ['prepareMs', 'upstreamHeadersMs', 'serverIssueMs']) {
+          for (const key of ['prepareMs', 'upstreamHeadersMs', 'serverAuthMs', 'serverIssueMs']) {
             if (Number.isSafeInteger(entry[key]) && entry[key] >= 0) details[key] = entry[key];
           }
           if (Number.isInteger(entry.httpStatus) && entry.httpStatus >= 100 && entry.httpStatus <= 599) details.httpStatus = entry.httpStatus;

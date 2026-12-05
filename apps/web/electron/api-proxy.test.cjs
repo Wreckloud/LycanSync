@@ -74,18 +74,18 @@ test('语音凭证分开记录本地准备、响应头往返和同一响应的�
     loadSession: async () => { now += 12; return 'private-session'; },
     net: { fetch: async () => {
       now += 160;
-      return Response.json({ token: 'private-token' }, { headers: { 'Server-Timing': 'rtc;dur=45' } });
+      return Response.json({ token: 'private-token' }, { headers: { 'Server-Timing': 'auth;dur=32, rtc;dur=45' } });
     } },
   });
   const request = () => new Request('lycan://app/api/rtc/token', { method: 'POST', body: '{}' });
   const response = await serve(request());
   assert.equal((await response.json()).token, 'private-token');
   assert.deepEqual(entries[0], { stage: 'voiceTokenRequest', durationMs: 172, prepareMs: 12,
-    upstreamHeadersMs: 160, serverIssueMs: 45, httpStatus: 200, outcome: 'response' });
-  context.net.fetch = async () => new Response(null, { status: 403 });
+    upstreamHeadersMs: 160, serverAuthMs: 32, serverIssueMs: 45, httpStatus: 200, outcome: 'response' });
+  context.net.fetch = async () => Response.json({}, { status: 200, headers: { 'Server-Timing': 'rtc;dur=2' } });
   await serve(request());
-  assert.equal(entries[1].httpStatus, 403);
-  assert.equal(Object.hasOwn(entries[1], 'serverIssueMs'), false);
+  assert.equal(entries[1].serverIssueMs, 2);
+  assert.equal(Object.hasOwn(entries[1], 'serverAuthMs'), false);
   context.net.fetch = async () => { now += 70; throw Error('private connection details'); };
   await serve(request());
   assert.deepEqual(entries[2], { stage: 'voiceTokenRequest', durationMs: 82, prepareMs: 12, upstreamHeadersMs: 70, outcome: 'networkError' });
