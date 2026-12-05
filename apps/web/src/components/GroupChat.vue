@@ -635,7 +635,7 @@ onScopeDispose(() => {
               <ChatCopyButton v-if="message.content" :text="message.content"
                 @copy-error="messageActionError = '复制失败，请选中正文后手动复制。'" />
               <button v-if="replySupported && !message.attachment?.transferStatus && !transfers.outgoing.has(message.id)" type="button"
-                class="chat-message-action chat-reply-action" :aria-label="`回复${senderName(message)}的消息`" @click="startReply(message)">
+                class="chat-message-action chat-reply-action" :aria-label="`回复${senderName(message)}的消息`" title="回复" @click="startReply(message)">
                 <ChatReplyIcon />
               </button>
             </div>

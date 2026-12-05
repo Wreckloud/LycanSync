@@ -101,7 +101,7 @@ function jumpTo(message: PreviewMessage) {
             </div>
             <div class="chat-message-actions">
               <ChatCopyButton v-if="message.text" :text="message.text" @copy-error="copyError = true" />
-              <button type="button" class="chat-message-action chat-reply-action" :aria-label="`回复${message.author}的消息`" @click="reply(message)">
+              <button type="button" class="chat-message-action chat-reply-action" :aria-label="`回复${message.author}的消息`" title="回复" @click="reply(message)">
                 <ChatReplyIcon />
               </button>
             </div>
