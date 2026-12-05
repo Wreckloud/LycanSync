@@ -1,3 +1,5 @@
+@import 'vue-color/style.css';
+
 .horizontal-scroll { display: flex; align-items: center; min-width: 0; }
 .horizontal-viewport { --fade-left: 0px; --fade-right: 0px; flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; touch-action: pan-x pinch-zoom; overscroll-behavior-x: contain; mask-image: linear-gradient(to right, transparent, #000 var(--fade-left), #000 calc(100% - var(--fade-right)), transparent); }
 .horizontal-viewport.can-scroll-left { --fade-left: 28px; }
@@ -78,10 +80,10 @@
 .viewing-tile .participant-card { height: 100%; border: 0; border-radius: 0; }
 .viewing-tile .participant-meta { display: none; }
 .viewing-actions { position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 8px; background: var(--media-toolbar-tint); opacity: 0; transform: translateY(100%); pointer-events: none; transition: transform var(--motion-surface-duration) var(--motion-ease) var(--viewing-actions-hide-delay), opacity var(--motion-surface-duration) ease var(--viewing-actions-hide-delay); }
-.viewing-tile:is(:hover, :has(:focus-visible), .is-annotating) .viewing-actions,
+.viewing-tile:is(:hover, :has(:focus-visible, .annotation-brush-panel), .is-annotating) .viewing-actions,
 .call-viewing-panel:has(.viewing-tile:hover, .viewing-tile :focus-visible) ~ .viewing-fold-strip.is-under-focus::before { opacity: 1; transition-delay: 0s; }
-.viewing-tile:is(:hover, :has(:focus-visible), .is-annotating) .viewing-actions { transform: none; }
-.viewing-tile:is(:hover, :has(:focus-visible), .is-annotating) .viewing-actions button { pointer-events: auto; }
+.viewing-tile:is(:hover, :has(:focus-visible, .annotation-brush-panel), .is-annotating) .viewing-actions { transform: none; }
+.viewing-tile:is(:hover, :has(:focus-visible, .annotation-brush-panel), .is-annotating) .viewing-actions button { pointer-events: auto; }
 .viewing-connection { flex: none; display: inline-flex; align-items: baseline; gap: 3px; margin-left: 6px; color: var(--muted); font-size: 12px; font-weight: 400; }
 .viewing-caption { display: flex; align-items: baseline; min-width: 0; font-size: 12px; }
 .viewing-caption > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -116,14 +118,22 @@
 .annotation-brush-trigger .annotation-brush-dot { width: 8px; height: 8px; border-color: var(--panel); }
 .annotation-brush-trigger:is(:hover, :focus-visible, [aria-expanded=true]) .annotation-brush-dot { border-color: var(--text); }
 .annotation-brush-panel { position: absolute; z-index: 3; top: calc(100% + 6px); right: 0; width: 194px; display: grid; gap: 5px; padding: 7px;
+  max-height: calc(100dvh - 50px); overflow-y: auto; overscroll-behavior: contain;
   color: var(--text); background: var(--panel-raised); border: 1px solid var(--border); border-radius: var(--control-radius); pointer-events: auto; }
-.opens-above .annotation-brush-panel { top: auto; bottom: calc(100% + 6px); }
-.annotation-brush-panel .annotation-automatic-color,
-.annotation-brush-panel .annotation-custom-color { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 27px;
+.opens-above .annotation-brush-panel { top: auto; bottom: calc(100% + 6px); max-height: var(--annotation-panel-height); }
+.annotation-brush-panel .annotation-automatic-color { display: flex; align-items: center; gap: 7px; width: 100%; min-height: 27px;
   padding: 2px 6px; text-align: left; border: 0; font-size: 12px; color: var(--text); }
 .annotation-automatic-color { background: transparent; border-radius: var(--control-radius); cursor: pointer; }
-.annotation-automatic-color > span:nth-child(2), .annotation-custom-color > span { flex: 1; }
-.annotation-custom-color > input { width: 22px; height: 20px; padding: 0; border: 0; background: none; cursor: pointer; }
+.annotation-automatic-color > span:nth-child(2) { flex: 1; }
+.annotation-color-editor { display: grid; gap: 5px; }
+.annotation-color-editor .vc-chrome-picker[class] { width: 100%; border-radius: 0; box-shadow: none; font-family: inherit;
+  --vc-body-bg: var(--panel-raised); --vc-input-bg: var(--panel); --vc-input-text: var(--text);
+  --vc-input-label: var(--muted); --vc-input-border: var(--border); }
+.annotation-color-editor .vc-chrome-picker > .saturation[class] { padding-bottom: 0; height: 84px; border-radius: var(--control-radius); }
+.annotation-color-editor .vc-chrome-picker > .body[class] { padding: 7px 0 0; }
+.annotation-brush-panel .annotation-color-editor > button { justify-self: end; width: auto; height: 26px;
+  padding: 0 10px; border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--panel-soft); color: var(--text); font-size: 12px; }
+.annotation-brush-panel .annotation-color-editor > button:not(:disabled):hover { border-color: var(--accent); }
 .annotation-presets { display: flex; justify-content: space-between; padding: 3px 2px; border-block: 1px solid var(--border); }
 .annotation-brush-panel .annotation-presets button { display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 1px solid transparent; background: none; }
 .annotation-presets button[aria-pressed=true] { border-color: var(--text); }

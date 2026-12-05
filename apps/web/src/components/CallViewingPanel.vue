@@ -322,7 +322,9 @@ function qualityForShare(share: ViewedShare) {
 }
 
 function tileStyle(index: number) {
-  if (focus.value || singleStage.value) return { width: `${width.value}px`, height: `${stageHeight.value}px` };
+  if (focus.value || singleStage.value) return {
+    width: `${width.value}px`, height: `${stageHeight.value}px`, '--annotation-panel-height': `max(0px, ${stageHeight.value - 38}px)`,
+  };
   const { width: tileWidth, columns } = sizing.value;
   const remaining = props.view.displayed.length % columns;
   // 不满一行时，两边各留半列宽。卡片顺序仍按行从左到右。
@@ -362,7 +364,7 @@ function stepFocus(direction: -1 | 1) {
 
 let lastLayoutWheelAt = -Infinity;
 function layoutWheel(event: WheelEvent) {
-  if (drawing.value || (event.target as Element).closest('.inline-volume')) return;
+  if (drawing.value || (event.target as Element).closest('.inline-volume, .annotation-brush-panel')) return;
   if (event.ctrlKey || event.metaKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
   const now = performance.now();
   if (now - lastLayoutWheelAt >= 160) {

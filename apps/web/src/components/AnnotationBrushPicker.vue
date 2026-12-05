@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, inject, ref, useId, watch } from 'vue';
 import { Check, Pencil } from '@lucide/vue';
+import { ChromePicker } from 'vue-color';
+import { DEFAULT_ANNOTATION_COLOR, normalizeAnnotationColor } from '../rtc/annotationBrush';
 import { screenAnnotationsKey } from '../rtc/screenAnnotations';
 
 const props = defineProps<{ above?: boolean; drawing: boolean }>();
@@ -19,6 +21,13 @@ const panelId = useId();
 const root = ref<HTMLElement>();
 const trigger = ref<HTMLButtonElement>();
 const open = ref(false);
+const draft = ref<string>();
+const pickerColor = computed(() => draft.value ?? brush?.avatarColor.value ?? DEFAULT_ANNOTATION_COLOR);
+
+function togglePalette() {
+  draft.value = undefined;
+  open.value = !open.value;
+}
 
 watch(open, (visible, _, onCleanup) => {
   if (!visible || !root.value) return;
@@ -36,8 +45,13 @@ function choose(color?: string) {
   trigger.value?.focus();
 }
 
-function changeCustom(event: Event) {
-  choose((event.currentTarget as HTMLInputElement).value);
+function preview(color: unknown) {
+  const normalized = normalizeAnnotationColor(color);
+  if (normalized) draft.value = normalized;
+}
+
+function applyDraft() {
+  if (draft.value) choose(draft.value);
 }
 
 function escape(event: KeyboardEvent) {
@@ -57,8 +71,8 @@ function escape(event: KeyboardEvent) {
       <Pencil :size="15" aria-hidden="true" /><template v-if="!above">{{ toggleLabel }}</template>
     </button>
     <button ref="trigger" type="button" class="annotation-brush-trigger"
-      aria-label="画笔颜色" title="画笔颜色" :aria-expanded="open" :aria-controls="open ? panelId : undefined" @click="open = !open">
-      <span class="annotation-brush-dot" :style="{ '--brush-color': brush.current.value }" aria-hidden="true"></span>
+      aria-label="画笔颜色" title="画笔颜色" :aria-expanded="open" :aria-controls="open ? panelId : undefined" @click="togglePalette">
+      <span class="annotation-brush-dot" :style="{ '--brush-color': (open && draft) || brush.current.value }" aria-hidden="true"></span>
     </button>
     <div v-if="open" :id="panelId" class="annotation-brush-panel" role="group" aria-label="选择画笔颜色">
       <button type="button" class="annotation-automatic-color" :aria-pressed="!brush.selected.value" @click="choose()">
@@ -72,10 +86,11 @@ function escape(event: KeyboardEvent) {
           <span class="annotation-brush-dot" :style="{ '--brush-color': swatch.color }" aria-hidden="true"></span>
         </button>
       </div>
-      <label class="annotation-custom-color">
-        <span>自定义颜色</span>
-        <input type="color" :value="brush.current.value" @change="changeCustom" />
-      </label>
+      <form class="annotation-color-editor" @submit.prevent="applyDraft">
+        <ChromePicker :model-value="pickerColor" :formats="['hex']" disable-alpha
+          aria-label="自定义画笔色" @update:model-value="preview" />
+        <button type="submit" :disabled="!draft">使用</button>
+      </form>
     </div>
   </div>
 </template>
