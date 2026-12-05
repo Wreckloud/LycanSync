@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
-import { Eraser, MousePointer2, Palette, Pencil, PenLine, Trash2 } from '@lucide/vue';
+import { computed, onMounted, onScopeDispose, ref, useId, watch } from 'vue';
+import { ChevronRight, Eraser, MousePointer2, Palette, Pencil, PenLine, Trash2 } from '@lucide/vue';
+import ExpandSection from '../components/ExpandSection.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import '../viewing/viewer.css';
 
@@ -10,15 +11,13 @@ const modes = [
   { id: 'fade', label: '淡出', title: '松手后自动淡出' },
   { id: 'keep', label: '保留', title: '保留笔迹，可擦除或清屏' },
 ] as const;
-const widths = [
-  { id: '3', label: '3 像素' }, { id: '5', label: '5 像素' },
-  { id: '8', label: '8 像素' }, { id: '12', label: '12 像素' },
-] as const;
+const widths = [3, 5, 8, 12] as const;
 const authors = [{ id: 'me', label: '我' }, { id: 'teammate', label: '队友' }, { id: 'host', label: '共享者' }] as const;
 type Layout = typeof layouts[number]['id'];
 type Mode = typeof modes[number]['id'];
 type Author = typeof authors[number]['id'];
 type Point = [x: number, y: number];
+type BrushColor = { color: string; hue: number };
 type Stroke = { id: number; author: Author; mode: Mode; color: string; width: number; points: Point[]; fadeDelay?: number };
 type PenCaption = Pick<Stroke, 'author' | 'color'> & { point: Point };
 const fadeDuration = 1000;
@@ -36,14 +35,17 @@ const presets = [
 ];
 const layout = ref<Layout>('focus');
 const mode = ref<Mode>('fade');
-const width = ref<typeof widths[number]['id']>('3');
+const widthIndex = ref(1);
+const width = computed(() => widths[widthIndex.value]!);
 const author = ref<Author>('me');
 const drawing = ref(true);
 const tool = ref<'brush' | 'eraser'>('brush');
 const palette = ref(false);
+const customOpen = ref(false);
+const customColorId = useId();
 const confirmClear = ref(false);
 const colorButton = ref<HTMLButtonElement>();
-const picked = ref<Partial<Record<Author, { color: string; hue: number }>>>({});
+const picked = ref<Partial<Record<Author, BrushColor & { source: 'preset' | 'custom' }>>>({});
 const draftHue = ref<number>();
 const avatarBrush = computed(() => {
   const hue = avatarHues[author.value];
@@ -51,6 +53,7 @@ const avatarBrush = computed(() => {
 });
 const brush = computed(() => picked.value[author.value] ?? avatarBrush.value);
 const swatch = computed(() => draftHue.value === undefined ? brush.value.color : hueColor(draftHue.value));
+const usingCustomColor = computed(() => draftHue.value !== undefined || picked.value[author.value]?.source === 'custom');
 const strokes = ref<Stroke[]>([]);
 const canvas = ref<SVGSVGElement>();
 const activeStroke = ref<(Stroke & { startedAt: number; tip: Point })>();
@@ -70,24 +73,41 @@ let captionTimer: number | undefined;
 
 function hueColor(hue: number) { return `hsl(${hue} ${hueTone})`; }
 
-function pick(color?: { color: string; hue: number }, close = true) {
-  picked.value[author.value] = color;
-  draftHue.value = undefined;
-  if (close) {
-    palette.value = false;
-    colorButton.value?.focus();
-  }
+function pick(color?: BrushColor) {
+  picked.value[author.value] = color && { ...color, source: 'preset' };
+  dismissMenus();
+  colorButton.value?.focus();
 }
 
-function commitHue(event: Event) {
-  const hue = Number((event.target as HTMLInputElement).value);
-  pick({ hue, color: hueColor(hue) }, false);
+function commitHue() {
+  const hue = draftHue.value;
+  if (hue === undefined) return;
+  picked.value[author.value] = { hue, color: hueColor(hue), source: 'custom' };
+  draftHue.value = undefined;
 }
 
 function dismissMenus() {
   palette.value = false;
+  customOpen.value = false;
   confirmClear.value = false;
   draftHue.value = undefined;
+}
+
+function togglePalette() {
+  const open = !palette.value;
+  dismissMenus();
+  palette.value = open;
+}
+
+function toggleCustomColor() {
+  draftHue.value = undefined;
+  customOpen.value = !customOpen.value;
+}
+
+function toggleClear() {
+  const open = !confirmClear.value;
+  dismissMenus();
+  confirmClear.value = open;
 }
 
 function selectInput(value: typeof inputs[number]['id']) {
@@ -146,7 +166,7 @@ function start(event: PointerEvent) {
   }
   resetCaption();
   activeStroke.value = { id: ++nextStroke, author: author.value, mode: mode.value, color: brush.value.color,
-    width: Number(width.value), points: [point], tip: point, startedAt: performance.now() };
+    width: width.value, points: [point], tip: point, startedAt: performance.now() };
 }
 
 function move(event: PointerEvent, finish = false) {
@@ -268,7 +288,7 @@ onScopeDispose(() => {
           <template v-if="drawing">
             <SegmentedControl :model-value="mode" label="绘制模式" :options="modes" @update:model-value="selectMode" />
             <button ref="colorButton" type="button" class="annotation-preview-tool" aria-label="画笔颜色" title="画笔颜色"
-              :aria-expanded="palette" @click="draftHue = undefined; confirmClear = false; palette = !palette">
+              :aria-expanded="palette" @click="togglePalette">
               <span class="annotation-preview-color-icon" :style="{ '--brush-color': swatch }" aria-hidden="true">
                 <Palette :size="15" />
                 <span class="annotation-preview-ink" />
@@ -282,32 +302,39 @@ onScopeDispose(() => {
                 <Eraser v-else :size="15" aria-hidden="true" />
               </button>
               <button type="button" class="annotation-preview-tool" aria-label="清屏" title="清屏"
-                :disabled="!canClear" :aria-expanded="confirmClear"
-                @click="palette = false; confirmClear = !confirmClear"><Trash2 :size="14" /></button>
+                :disabled="!canClear" :aria-expanded="confirmClear" @click="toggleClear"><Trash2 :size="14" /></button>
             </template>
           </template>
           <Transition :name="menuMotion">
             <div v-if="drawing && palette" class="annotation-brush-panel annotation-preview-palette" role="group" aria-label="画笔粗细和颜色">
-              <SegmentedControl v-model="width" class="annotation-preview-widths" label="画笔粗细" :options="widths">
-                <template #default="{ option }">
-                  <span class="annotation-preview-sr">{{ option.label }}</span>
-                  <span class="annotation-preview-width-dot" :style="{ '--stroke-size': `${option.id}px` }" aria-hidden="true" />
-                </template>
-              </SegmentedControl>
+              <div class="annotation-preview-widths" :style="{ '--width-index': widthIndex }">
+                <span class="annotation-preview-width-selection" aria-hidden="true" />
+                <span v-for="size in widths" :key="size" class="annotation-preview-width-dot" :class="{ 'is-current': width === size }"
+                  :style="{ '--stroke-size': `${size}px` }" aria-hidden="true" />
+                <input v-model.number="widthIndex" type="range" min="0" :max="widths.length - 1" step="1" aria-label="画笔粗细"
+                  :aria-valuetext="`${width} 像素`" title="画笔粗细" />
+              </div>
               <div class="annotation-presets">
-                <button type="button" aria-label="头像色" title="头像色" :aria-pressed="!picked[author]" @click="pick()">
+                <button type="button" aria-label="头像色" title="头像色" :aria-pressed="!usingCustomColor && !picked[author]" @click="pick()">
                   <span class="annotation-brush-dot" :style="{ '--brush-color': avatarBrush.color }" aria-hidden="true" />
                 </button>
                 <button v-for="preset in presets" :key="preset.color" type="button" :aria-label="preset.label" :title="preset.label"
-                  :aria-pressed="picked[author]?.color === preset.color" @click="pick(preset)">
+                  :aria-pressed="!usingCustomColor && picked[author]?.color === preset.color" @click="pick(preset)">
                   <span class="annotation-brush-dot" :style="{ '--brush-color': preset.color }" aria-hidden="true" />
                 </button>
               </div>
-              <div class="annotation-preview-color-row" :style="{ '--brush-color': swatch, '--hue-tone': hueTone }">
-                <input type="range" min="0" max="359" :value="draftHue ?? brush.hue" aria-label="画笔色带"
-                  @input="draftHue = Number(($event.target as HTMLInputElement).value)" @change="commitHue" />
-                <span class="annotation-brush-dot" role="img" aria-label="当前预览色" />
-              </div>
+              <button type="button" class="annotation-preview-custom-color" :aria-expanded="customOpen" :aria-controls="customColorId" @click="toggleCustomColor">
+                <span>自定义颜色</span>
+                <span v-if="usingCustomColor && !customOpen" class="annotation-brush-dot" :style="{ '--brush-color': swatch }" aria-hidden="true" />
+                <ChevronRight :size="13" aria-hidden="true" />
+              </button>
+              <ExpandSection :open="customOpen" :id="customColorId">
+                <div class="annotation-preview-color-row" :style="{ '--brush-color': swatch, '--hue-tone': hueTone }">
+                  <input type="range" min="0" max="359" :value="draftHue ?? brush.hue" aria-label="画笔色带"
+                    @input="draftHue = Number(($event.target as HTMLInputElement).value)" @change="commitHue" @pointercancel="draftHue = undefined" />
+                  <span class="annotation-brush-dot" role="img" aria-label="当前预览色" />
+                </div>
+              </ExpandSection>
             </div>
           </Transition>
           <Transition :name="menuMotion">
@@ -394,16 +421,40 @@ onScopeDispose(() => {
 .annotation-preview-palette { --annotation-panel-height: calc(100dvh - 120px); }
 .annotation-preview-toolbar .annotation-presets { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); padding-top: 0; }
 .annotation-preview-toolbar .annotation-presets button { width: 100%; min-width: 0; min-height: 25px; }
-.annotation-preview-palette .annotation-preview-widths { gap: 0; padding: 0 2px; background: none; }
-.annotation-preview-widths :deep(.segmented-slider) {
-  top: 50%; left: calc(2px + (100% - 4px) * (var(--segment-index) + .5) / 4);
-  width: 22px; height: 22px; border: 1px solid var(--border); border-radius: 50%; transform: translate(-50%, -50%);
+.annotation-preview-widths {
+  position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); place-items: center;
+  min-height: 26px; margin: 0 2px; border-radius: var(--control-radius);
+}
+.annotation-preview-widths::before {
+  content: ''; position: absolute; inset-inline: 12.5%; top: 50%; height: 1px; background: var(--border);
+}
+.annotation-preview-width-selection {
+  position: absolute; top: 50%; left: calc((var(--width-index) + .5) * 25%);
+  width: 22px; height: 22px; border: 1px solid var(--muted); border-radius: 50%;
+  background: var(--panel-raised); transform: translate(-50%, -50%);
   transition: left var(--motion-expand-duration) var(--motion-ease);
 }
-.annotation-preview-palette .annotation-preview-widths :deep(button) { width: 100%; min-height: 26px; padding: 0; }
-.annotation-preview-widths :deep(button:hover) { background: transparent; color: var(--text); }
-.annotation-preview-width-dot { display: block; width: var(--stroke-size); height: var(--stroke-size); border-radius: 50%; background: currentColor; }
-.annotation-preview-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.annotation-preview-width-dot {
+  position: relative; width: var(--stroke-size); height: var(--stroke-size); border-radius: 50%;
+  color: var(--muted); background: currentColor; box-shadow: 0 0 0 3px var(--panel-raised);
+}
+.annotation-preview-width-dot.is-current { color: var(--text); }
+.annotation-preview-widths:has(input:focus-visible) { outline: 1px solid var(--accent); outline-offset: 1px; }
+.annotation-preview-widths input {
+  position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0;
+  appearance: none; opacity: 0; cursor: ew-resize; touch-action: none;
+}
+/* A quarter-width thumb keeps its travel centered on the first and last quarter of the row. */
+.annotation-preview-widths input::-webkit-slider-thumb { appearance: none; width: 25%; height: 26px; }
+.annotation-preview-widths input::-moz-range-thumb { width: 25%; height: 26px; border: 0; }
+.annotation-preview-palette .annotation-preview-custom-color {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-height: 26px; padding: 2px 5px;
+  border: 0; border-radius: var(--control-radius); background: transparent; color: var(--muted); font-size: 12px; text-align: left;
+}
+.annotation-preview-custom-color > span:first-child { flex: 1; }
+.annotation-preview-custom-color .annotation-brush-dot { width: 10px; height: 10px; }
+.annotation-preview-custom-color svg { transition: transform var(--motion-surface-duration) var(--motion-ease); }
+.annotation-preview-custom-color[aria-expanded='true'] svg { transform: rotate(90deg); }
 .annotation-preview-color-row { --hue-track-height: 14px; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 0 4px; }
 .annotation-preview-color-row input {
   --thumb-radius: calc(var(--hue-track-height) / 2);
