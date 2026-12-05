@@ -118,6 +118,7 @@ struct HostState {
   bool game_source = false;
   bool elevated_game = false;
   const char *capture_method = "dxgi";
+  bool annotation_client_area = false;
   const char *selection_rejection = nullptr;
   std::string requested_method = "auto";
   bool border_allowed = false;
@@ -303,7 +304,7 @@ void write_frame_event(size_t slot_index, const TextureSlot &slot, uint64_t time
             << ",\"renderedFrames\":" << g_host.rendered_frames
             << ",\"bridgeFrames\":" << g_host.frame_count << ",\"bridgeDroppedFrames\":"
             << g_host.dropped_frames;
-  if (std::string_view(g_host.capture_method) == "wgc-window") {
+  if (g_host.annotation_client_area) {
     std::cout << ",\"sourceSize\":{\"width\":" << source_width << ",\"height\":" << source_height << "}";
   }
   std::cout << "}\n";
@@ -888,13 +889,17 @@ int capture(const std::array<std::string, 12> &arguments, const std::filesystem:
         ? create_elevated_game_source(window_target, capture_cursor_argument == "0", frame_rate, g_adapter_index, source_error)
         : create_game_video_source(window_target, capture_cursor_argument == "0", source_error);
   } else if (window_source) {
-    if (window_method == "auto") source = try_auto_print_window_source(window_target, capture_cursor_argument == "1");
+    if (window_method == "auto")
+      source = try_auto_print_window_source(window_target, capture_cursor_argument == "1", g_host.annotation_client_area);
     if (source) {
       g_host.capture_method = "print-window";
     } else {
       source = create_window_video_source(window_target, capture_cursor_argument == "0",
           hide_border_argument == "1", window_method, source_error);
-      if (source) g_host.capture_method = window_video_method(source);
+      if (source) {
+        g_host.capture_method = window_video_method(source);
+        g_host.annotation_client_area = g_host.capture_method && std::string_view(g_host.capture_method) == "wgc-window";
+      }
     }
   } else {
     obs_data_t *settings = obs_data_create();

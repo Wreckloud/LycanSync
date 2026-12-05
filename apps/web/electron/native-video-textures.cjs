@@ -36,7 +36,8 @@ function createNativeVideoTextures({ getVideo, getBridge, getWindow, sharedTextu
     }
     video.frameWidth = frame.contentSize.width;
     video.frameHeight = frame.contentSize.height;
-    video.annotationFrameSize = state.captureMethod === 'wgc-window' ? frame.sourceSize : undefined;
+    // 宿主仅为可映射到窗口客户区的来源报告缩放前尺寸。
+    video.annotationFrameSize = frame.sourceSize;
     let helperBridge = helperProcessBridges.get(state);
     let owned;
     let imported;

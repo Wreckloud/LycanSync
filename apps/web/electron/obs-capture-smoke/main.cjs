@@ -22,11 +22,11 @@ const resourceCheck = process.env.LYCANSYNC_CAPTURE_RESOURCE_CHECK === '1';
 const qualityCheck = process.env.LYCANSYNC_CAPTURE_QUALITY_CHECK === '1';
 const windowCheck = process.env.LYCANSYNC_CAPTURE_WINDOW_CHECK === '1';
 const windowAnnotationCheck = process.env.LYCANSYNC_CAPTURE_WINDOW_ANNOTATION_CHECK === '1';
-if (windowAnnotationCheck && !windowCheck) throw new Error('windowAnnotationCheckRequiresTestWindow');
 const gameCheck = process.env.LYCANSYNC_CAPTURE_GAME_CHECK === '1';
 const repeatCheck = process.env.LYCANSYNC_CAPTURE_REPEAT_CHECK === '1';
 if (repeatCheck && !windowCheck && !gameCheck) throw new Error('repeatCheckRequiresTestWindow');
 const applicationCheck = process.env.LYCANSYNC_CAPTURE_APPLICATION_CHECK === '1';
+if (windowAnnotationCheck && !windowCheck && !applicationCheck) throw new Error('windowAnnotationCheckRequiresTestWindow');
 const applicationRepeats = Number(process.env.LYCANSYNC_CAPTURE_APPLICATION_REPEATS ?? 1);
 if (![1, 2, 3].includes(applicationRepeats)) throw new Error('invalidApplicationTestRepeats');
 const startupCheck = process.env.LYCANSYNC_CAPTURE_STARTUP_CHECK === '1';
@@ -113,6 +113,106 @@ function renderer(expression) {
     new Promise((_, reject) => { const timer = setTimeout(() => reject(new Error(`rendererOperationTimeout:${expression.split('(')[0]}`)), 12000); timer.unref(); })]);
 }
 function assert(condition, message) { if (!condition) throw new Error(message); }
+
+function createTestAnnotationOverlay() {
+  const { createAnnotationOverlay } = require('../annotation-overlay.cjs');
+  const { createOverlayPage } = require('../voice-overlay.cjs');
+  const overlaySession = session.fromPartition('voice-overlay');
+  overlaySession.protocol.handle('lycan', createOverlayPage({ rendererRoot: resolve(__dirname, '../../dist'), fetch: url => net.fetch(url) }));
+  const annotation = { failure: undefined, overlay: createAnnotationOverlay({ BrowserWindow, screen, session,
+    getVideo: () => production.nativeVideo.current,
+    readWindowPlacement: (sessionId, overlayWindowId) => targetHelper.readAnnotationWindow(sessionId, overlayWindowId),
+    onFailure: reason => { annotation.failure = reason; } }) };
+  ipcMain.handle('annotation-overlay:ready', event => annotation.overlay.ready(event));
+  return annotation;
+}
+
+async function waitForAnnotationBounds(capture) {
+  const bounds = await until(async () => {
+    const measured = await targetHelper.readAnnotationWindow(capture.sessionId);
+    return measured && capture.annotationFrameSize?.width === measured.bounds.width
+      && capture.annotationFrameSize.height === measured.bounds.height && measured.bounds;
+  });
+  return screen.screenToDipRect(null, bounds);
+}
+
+async function showTestAnnotation(overlay, capture, bounds) {
+  overlay.update(capture.sessionId, [[[250, 500], [750, 500]]], ['first']);
+  const layer = await until(() => BrowserWindow.getAllWindows().find(candidate => candidate !== window && candidate.isVisible()));
+  const overlayBounds = layer.getContentBounds();
+  assert(['x', 'y', 'width', 'height'].every(key => overlayBounds[key] === bounds[key]), 'windowAnnotationBoundsMismatch');
+  await until(() => layer.webContents.executeJavaScript('document.querySelectorAll("polyline").length === 1'));
+  return layer;
+}
+
+async function checkBrowserFixtureMapping(capture, windowId) {
+  assert(/^[1-9]\d{0,19}$/.test(windowId), 'applicationAnnotationFixtureMissing');
+  const measured = await targetHelper.readAnnotationWindow(capture.sessionId);
+  assert(measured, 'applicationAnnotationClientUnavailable');
+  const markers = await window.webContents.executeJavaScript(`(() => {
+    const video = document.querySelector('video');
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+    const context = canvas.getContext('2d');
+    context.drawImage(video, 0, 0);
+    const rgba = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    return [[255, 144, 0], [144, 64, 255]].map(color => {
+      let left = canvas.width, top = canvas.height, right = -1, bottom = -1;
+      for (let y = Math.floor(canvas.height / 8); y < canvas.height; y++) {
+        for (let x = 0; x < canvas.width; x++) {
+          const i = (y * canvas.width + x) * 4;
+          if (color.every((channel, index) => Math.abs(rgba[i + index] - channel) <= 25)) {
+            left = Math.min(left, x); top = Math.min(top, y);
+            right = Math.max(right, x); bottom = Math.max(bottom, y);
+          }
+        }
+      }
+      return right - left > 10 && bottom - top > 10 && {
+        left: left / canvas.width, right: (right + 1) / canvas.width,
+        top: top / canvas.height, bottom: (bottom + 1) / canvas.height,
+      };
+    });
+  })()`);
+  assert(markers.every(Boolean), 'applicationAnnotationFrameMarkersMissing');
+  const { x, y, width, height } = measured.bounds;
+  const coordinates = markers.map(marker => [x + Math.round(marker.left * width), y + Math.round(marker.top * height),
+    x + Math.round(marker.right * width), y + Math.round(marker.bottom * height)]);
+  // 只读取自建 Chrome 的色卡边界像素，返回匹配结果，不保存桌面画面。
+  const { stdout } = await promisify(execFile)('powershell.exe', ['-NoProfile', '-Command', `
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class AnnotationFixturePixels {
+  [StructLayout(LayoutKind.Sequential)] public struct Point { public int X; public int Y; }
+  [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(Point p);
+  [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window, uint flags);
+  [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr window);
+  [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr window, IntPtr dc);
+  [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+  [DllImport("gdi32.dll")] public static extern uint GetPixel(IntPtr dc, int x, int y);
+  private static bool Matches(IntPtr hwnd, IntPtr dc, int x, int y, int red, int green, int blue) {
+    if (GetAncestor(WindowFromPoint(new Point { X = x, Y = y }), 2) != hwnd) return false;
+    var rgb = GetPixel(dc, x, y);
+    return rgb != UInt32.MaxValue && Math.Abs((int)(rgb & 255) - red) <= 24
+      && Math.Abs((int)((rgb >> 8) & 255) - green) <= 24 && Math.Abs((int)((rgb >> 16) & 255) - blue) <= 24;
+  }
+  public static bool Aligns(long hwnd, int left, int top, int right, int bottom, int red, int green, int blue) {
+    if (SetThreadDpiAwarenessContext(new IntPtr(-4)) == IntPtr.Zero) return false;
+    var target = new IntPtr(hwnd);
+    var dc = GetDC(IntPtr.Zero);
+    if (dc == IntPtr.Zero) return false;
+    try {
+      return Matches(target, dc, left + 2, top + 2, red, green, blue)
+        && Matches(target, dc, right - 3, bottom - 3, red, green, blue);
+    } finally { ReleaseDC(IntPtr.Zero, dc); }
+  }
+}
+'@
+[AnnotationFixturePixels]::Aligns(${windowId}, ${coordinates[0].join(', ')}, 255, 144, 0) -and
+  [AnnotationFixturePixels]::Aligns(${windowId}, ${coordinates[1].join(', ')}, 144, 64, 255)
+`], { timeout: 5000, windowsHide: true });
+  assert(stdout.trim() === 'True', 'applicationAnnotationDesktopPixelsMismatch');
+}
 
 async function finish(result) {
   if (finishing) return;
@@ -383,6 +483,8 @@ $markerWindow = [IntPtr]::new([long]${windowHandle})
   }
   if (applicationCheck) {
     const existingWindowId = process.env.LYCANSYNC_CAPTURE_APPLICATION_WINDOW_ID;
+    if (windowAnnotationCheck && existingWindowId) throw new Error('windowAnnotationCheckRequiresSyntheticWindow');
+    const browserPages = [];
     const kritaAnimation = process.env.LYCANSYNC_CAPTURE_KRITA_ANIMATION === '1';
     if (kritaAnimation && (!existingWindowId || applicationRepeats !== 1)) throw new Error('kritaFixtureWindowRequired');
     if (existingWindowId && !/^[1-9]\d{0,19}$/.test(existingWindowId)) throw new Error('invalidApplicationTestWindow');
@@ -396,6 +498,23 @@ $markerWindow = [IntPtr]::new([long]${windowHandle})
       const [popup] = await Promise.all([page.waitForEvent('popup'), page.getByRole('button').click()]);
       for (const fixture of [page, popup]) {
         await fixture.waitForFunction(() => window.fixtureInfo?.webgl && window.fixtureInfo.frames > 1);
+        if (windowAnnotationCheck) {
+          const child = await fixture.evaluate(() => {
+            for (const [left, top, color] of [['20%', '22%', '#ff9000'], ['77%', '70%', '#9040ff']]) {
+              const marker = document.createElement('div');
+              Object.assign(marker.style, { position: 'fixed', pointerEvents: 'none', width: '24px', height: '24px',
+                left, top, background: color, zIndex: 10 });
+              document.body.append(marker);
+            }
+            return window.fixtureInfo.child;
+          });
+          const cdp = await fixture.context().newCDPSession(fixture);
+          try {
+            const { windowId } = await cdp.send('Browser.getWindowForTarget');
+            await cdp.send('Browser.setWindowBounds', { windowId, bounds: { left: child ? 650 : 40, top: 70 } });
+          } finally { await cdp.detach(); }
+          browserPages.push(fixture);
+        }
       }
     }
     const snapshot = await targetHelper.listVideoSources();
@@ -414,6 +533,12 @@ $markerWindow = [IntPtr]::new([long]${windowHandle})
         executablePath: () => resolve(projectRoot, 'native/activity-helper/target/release/lycansync-activity.exe'), onActivity: () => {} });
       await production.activityMonitor.configure([{ executable: target.executable, name: '本机采集验证' }]);
       assert(target.requiresWindowCapture || !await production.activityMonitor.isCaptureGame(target.executable), 'applicationMisclassifiedAsGame');
+    }
+    const annotation = windowAnnotationCheck ? createTestAnnotationOverlay() : undefined;
+    if (annotation) {
+      window.setAlwaysOnTop(false);
+      window.setPosition(display.workArea.x + Math.max(0, display.workArea.width - 480),
+        display.workArea.y + Math.max(0, display.workArea.height - 300));
     }
     for (const source of Array.from({ length: existingWindowId ? applicationRepeats : 1 }, () => sources).flat()) {
       testPhase = 'application-start';
@@ -548,6 +673,31 @@ $coverWindow = [ApplicationCaptureCenter]::GetAncestor([ApplicationCaptureCenter
       const expectsPrint = existingWindowId ? process.env.LYCANSYNC_EXPECT_PRINT_WINDOW === '1' : build >= 19041 && build < 20348;
       const expectedMethod = expectsPrint ? 'print-window' : 'wgc-window';
       assert(state.captureMethod === expectedMethod, 'applicationAutomaticMethodMissing');
+      if (annotation) {
+        testPhase = 'application-annotation-position';
+        assert(state.captureMethod === 'print-window', 'applicationAnnotationRequiresPrintWindow');
+        const [page, other] = browserKind === 'browser-main' ? browserPages : [...browserPages].reverse();
+        assert(page, 'applicationAnnotationFixtureMissing');
+        await page.bringToFront();
+        const capture = production.nativeVideo.current;
+        assert(capture.annotationFrameSize, 'applicationAnnotationFrameSizeUnavailable');
+        const bounds = await waitForAnnotationBounds(capture);
+        testPhase = 'application-annotation-pixels';
+        await checkBrowserFixtureMapping(capture, source.windowId);
+        try {
+          testPhase = 'application-annotation-show';
+          const layer = await showTestAnnotation(annotation.overlay, capture, bounds);
+          // 同一窗口退到后台时撤下笔迹，采集仍能继续读到同一测试来源。
+          testPhase = 'application-annotation-hide';
+          await other.bringToFront();
+          await until(() => !layer.isVisible() && renderer('probe(960,540)').then(sample => sample.presented > after.presented));
+          assert(!annotation.failure, annotation.failure);
+        } finally { annotation.overlay.stop(capture.sessionId); }
+        cases.push({ mode: browserKind, actualMethod: state.captureMethod, freshPixelsChecked: true, exactCaptureSize: true,
+          hiddenInBackground: true, hostRetained: manager.state === state && !state.closed });
+        await renderer('stop()');
+        continue;
+      }
       let contentCorrelation;
       if (existingWindowId && expectsPrint) {
         // 真实应用没有固定色卡；将输出与独立单次窗口预览的亮度分布比较，拒绝黑图及颠倒的纹理。
@@ -705,15 +855,8 @@ $coverWindow = [ApplicationCaptureCenter]::GetAncestor([ApplicationCaptureCenter
       return until(() => events.slice(before).find((entry) => entry.event === event));
     };
     if (windowAnnotationCheck) {
-      const { createAnnotationOverlay } = require('../annotation-overlay.cjs');
-      const { createOverlayPage } = require('../voice-overlay.cjs');
-      const overlaySession = session.fromPartition('voice-overlay');
-      overlaySession.protocol.handle('lycan', createOverlayPage({ rendererRoot: resolve(__dirname, '../../dist'), fetch: url => net.fetch(url) }));
-      let overlayError;
-      const overlay = createAnnotationOverlay({ BrowserWindow, screen, session, getVideo: () => production.nativeVideo.current,
-        readWindowPlacement: (sessionId, overlayWindowId) => targetHelper.readAnnotationWindow(sessionId, overlayWindowId),
-        onFailure: reason => { overlayError = reason; } });
-      ipcMain.handle('annotation-overlay:ready', event => overlay.ready(event));
+      const annotation = createTestAnnotationOverlay();
+      const { overlay } = annotation;
       const capture = production.nativeVideo.current;
       const paths = [[[250, 500], [750, 500]]];
       try {
@@ -727,23 +870,13 @@ $coverWindow = [ApplicationCaptureCenter]::GetAncestor([ApplicationCaptureCenter
           if (!activated) await sleep(150);
         }
         assert(activated, 'windowAnnotationForegroundDenied');
-        const placement = await until(async () => {
-          const measured = await targetHelper.readAnnotationWindow(capture.sessionId);
-          return measured && capture.annotationFrameSize?.width === measured.bounds.width
-            && capture.annotationFrameSize.height === measured.bounds.height && measured;
-        });
-        const getBounds = () => screen.screenToDipRect(null, placement.bounds);
+        const bounds = await waitForAnnotationBounds(capture);
         testPhase = 'window-annotation-show';
-        overlay.update(capture.sessionId, paths, ['first']);
-        const layer = await until(() => BrowserWindow.getAllWindows().find(candidate => candidate !== window && candidate.isVisible()));
-        const overlayBounds = layer.getContentBounds();
-        const expectedBounds = getBounds();
-        assert(['x', 'y', 'width', 'height'].every(key => overlayBounds[key] === expectedBounds[key]), 'windowAnnotationBoundsMismatch');
-        await until(() => layer.webContents.executeJavaScript('document.querySelectorAll("polyline").length === 1'));
+        const layer = await showTestAnnotation(overlay, capture, bounds);
         await until(selectedColorMatches);
         testPhase = 'window-annotation-move';
         await command('move', 'moved');
-        await until(() => layer.isVisible() && layer.getContentBounds().x !== getBounds().x);
+        await until(() => layer.isVisible() && layer.getContentBounds().x !== bounds.x);
         testPhase = 'window-annotation-cover';
         assert((await command(`place-cover:${ready.windowId}`, 'fullCoverChecked')).covered, 'testTargetNotCovered');
         await until(() => !layer.isVisible());
@@ -753,7 +886,7 @@ $coverWindow = [ApplicationCaptureCenter]::GetAncestor([ApplicationCaptureCenter
         testPhase = 'window-annotation-minimize';
         await command('minimize', 'minimized');
         await until(() => !layer.isVisible());
-        assert(!overlayError, overlayError);
+        assert(!annotation.failure, annotation.failure);
         cases.push({ mode: 'window-annotation', exactCaptureSize: true, moved: true, covered: true, minimized: true });
       } finally { overlay.stop(capture.sessionId); }
       await finish({ ok: true });

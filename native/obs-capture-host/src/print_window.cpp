@@ -207,7 +207,7 @@ struct WorkerBitmap {
     if (icon.hbmMask) DeleteObject(icon.hbmMask);
   }
 };
-enum class PrintWindowSupport { none, verified, probe_content };
+enum class PrintWindowSupport { none, verified, verified_client_mapping, probe_content };
 
 PrintWindowSupport print_window_support(const WindowVideoTarget &target) {
   win_version_info version{};
@@ -218,7 +218,9 @@ PrintWindowSupport print_window_support(const WindowVideoTarget &target) {
   if (!QueryFullProcessImageNameW(target.binding->process, 0, path, &length) || !GetClassNameW(target.window, cls, 128)) return PrintWindowSupport::none;
   const auto exe = std::filesystem::path(path).filename().wstring();
   if (!wcscmp(cls, L"Chrome_WidgetWin_1")) {
-    if (!_wcsicmp(exe.c_str(), L"ChatGPT.exe") || !_wcsicmp(exe.c_str(), L"chrome.exe")) return PrintWindowSupport::verified;
+    // PrintWindow 由应用绘制，能采到图像的来源也需要独立核对客户区映射。
+    if (!_wcsicmp(exe.c_str(), L"chrome.exe")) return PrintWindowSupport::verified_client_mapping;
+    if (!_wcsicmp(exe.c_str(), L"ChatGPT.exe")) return PrintWindowSupport::verified;
     if (FindWindowExW(target.window, nullptr, L"Chrome_RenderWidgetHostHWND", nullptr)) return PrintWindowSupport::probe_content;
   }
   if ((!_wcsicmp(exe.c_str(), L"krita.exe") && !wcscmp(cls, L"Qt5157QWindowIcon"))
@@ -246,12 +248,15 @@ void register_print_window_source() {
   obs_register_source(&info);
 }
 
-obs_source_t *try_auto_print_window_source(const WindowVideoTarget &target, bool show_cursor) {
+obs_source_t *try_auto_print_window_source(const WindowVideoTarget &target, bool show_cursor, bool &annotation_client_area) {
   const auto support = print_window_support(target);
   if (support == PrintWindowSupport::none) return nullptr;
   auto *source = obs_source_create_private(source_id, "LycanSync selected window", nullptr);
   auto *state = source ? static_cast<PrintSource *>(obs_obj_get_data(source)) : nullptr;
-  if (state && state->start(target, show_cursor, support == PrintWindowSupport::probe_content)) return source;
+  if (state && state->start(target, show_cursor, support == PrintWindowSupport::probe_content)) {
+    annotation_client_area = support == PrintWindowSupport::verified_client_mapping;
+    return source;
+  }
   obs_source_release(source);
   return nullptr;
 }

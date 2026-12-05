@@ -167,12 +167,12 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
     const capture = getVideo();
     if (!capture || capture.sessionId !== sessionId || capture.starting || capture.stopping
         || unavailableSessionId === sessionId || !validPaths(paths)) return;
+    if (!paths.length) { if (current?.sessionId === sessionId) hide(current); return; }
     const mode = capture.sourceKind;
     const monitor = mode === 'monitor' && capture.monitorBounds;
-    const window = mode === 'window' && readWindowPlacement && capture.helperState?.captureMethod === 'wgc-window';
+    const window = mode === 'window' && readWindowPlacement && capture.annotationFrameSize;
     if (!monitor && !window) return;
     if (current && current.sessionId !== sessionId) stop(current.sessionId);
-    if (!paths.length) { if (current) hide(current); return; }
     if (window && (!Array.isArray(strokeIds) || strokeIds.length !== paths.length
         || strokeIds.some(id => typeof id !== 'string' || id.length < 1 || id.length > 257))) return;
     try {
