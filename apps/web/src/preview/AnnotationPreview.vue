@@ -20,7 +20,8 @@ type Author = typeof authors[number]['id'];
 type Perspective = 'self' | 'teammate';
 type Point = [x: number, y: number];
 type BrushColor = { color: string; hue: number };
-type Stroke = { id: number; author: Author; mode: Mode; color: string; width: number; points: Point[]; fadeDelay?: number };
+type Stroke = { id: number; author: Author; mode: Mode; color: string; width: number; points: Point[];
+  fade?: { startedAt: number; delay: number } };
 type PenCaption = Pick<Stroke, 'author' | 'color'> & { point: Point };
 const fadeDuration = 1000;
 const nameHold = 600;
@@ -41,7 +42,8 @@ const widthIndex = ref(1);
 const width = computed(() => widths[widthIndex.value]!);
 const author = ref<Author>('me');
 const drawing = ref(true);
-const showTeammate = ref(false);
+const teammateShownAt = ref<number>();
+const showTeammate = computed(() => teammateShownAt.value !== undefined);
 const perspectives = computed<readonly Perspective[]>(() => showTeammate.value ? ['self', 'teammate'] : ['self']);
 const tool = ref<'brush' | 'eraser'>('brush');
 const palette = ref(false);
@@ -125,6 +127,11 @@ function toggleClear() {
   const open = !confirmClear.value;
   dismissMenus();
   confirmClear.value = open;
+}
+
+function toggleTeammate() {
+  teammateShownAt.value = showTeammate.value ? undefined : performance.now();
+  dismissMenus();
 }
 
 function selectInput(value: typeof inputs[number]['id']) {
@@ -291,13 +298,16 @@ function finish(event: PointerEvent) {
     const last = points.at(-1)!;
     if (last[0] !== tip[0] || last[1] !== tip[1]) points.push(tip);
     const stroke: Stroke = { id, author, mode, color, width, points };
-    if (mode === 'fade') stroke.fadeDelay = Math.min(3600, Math.round(2000 + (performance.now() - startedAt) * .65));
+    if (mode === 'fade') {
+      const now = performance.now();
+      stroke.fade = { startedAt: now, delay: Math.min(3600, Math.round(2000 + (now - startedAt) * .65)) };
+    }
     strokes.value.push(stroke);
-    if (stroke.fadeDelay !== undefined) {
+    if (stroke.fade) {
       const timer = window.setTimeout(() => {
         strokes.value = strokes.value.filter(item => item.id !== id);
         expiry.delete(timer);
-      }, stroke.fadeDelay + fadeDuration);
+      }, stroke.fade.delay + fadeDuration);
       expiry.add(timer);
     }
     if (hoverPoint.value) {
@@ -317,11 +327,23 @@ function pathPoints(points: Point[], tip?: Point) {
   return visible.map(point => point.join(',')).join(' ');
 }
 
-function captionPosition(point: Point, perspective: Perspective) {
+function strokeFadeStyle(stroke: Stroke, perspective: Perspective) {
+  const fade = stroke.fade;
+  if (!fade) return;
+  // A teammate panel opened mid-fade starts at the same progress as the original view.
+  const lateBy = perspective === 'teammate' ? Math.max(0, (teammateShownAt.value ?? 0) - fade.startedAt) : 0;
+  return { animationDelay: `${fade.delay - lateBy}ms`, animationDuration: `${fadeDuration}ms` };
+}
+
+function captionAnchor(point: Point, perspective: Perspective) {
   const [x, y] = point;
-  const offset = perspective === 'self' ? 26 : 48;
   const rightLimit = 750 - captionWidth * (perspective === 'self' ? 1 : 2);
-  return `translate(${Math.min(x + 11, rightLimit)} ${y < offset + 3 ? y + 8 : y - offset})`;
+  return `translate(${Math.min(x + 11, rightLimit)} ${y})`;
+}
+
+function captionOffset(y: number, perspective: Perspective) {
+  const distance = perspective === 'self' ? 26 : 48;
+  return `translateY(${y < distance + 3 ? 8 : -distance}px)`;
 }
 
 const canvasEvents = {
@@ -350,8 +372,7 @@ onScopeDispose(() => {
       <div class="annotation-preview-selectors">
         <SegmentedControl v-model="layout" label="观看布局" :options="layouts" @update:model-value="dismissMenus" />
         <SegmentedControl v-model="author" label="模拟身份" :options="authors" @update:model-value="dismissMenus" />
-        <button type="button" class="annotation-preview-perspective" :aria-pressed="showTeammate"
-          @click="showTeammate = !showTeammate; dismissMenus()">队友视角</button>
+        <button type="button" class="annotation-preview-perspective" :aria-pressed="showTeammate" @click="toggleTeammate">队友视角</button>
       </div>
     </div>
     <div v-for="perspective in perspectives" :key="perspective" class="annotation-preview-window" :data-perspective="perspective"
@@ -460,8 +481,8 @@ onScopeDispose(() => {
           <circle cx="570" cy="141" r="6" /><text x="570" y="121">山口</text>
           <circle cx="563" cy="317" r="6" /><text x="563" y="344">遗迹</text>
         </g>
-        <g v-for="stroke in strokes" :key="stroke.id" :class="{ 'is-fading': stroke.mode === 'fade', 'is-erase-target': perspective === 'self' && erasingId === stroke.id }"
-          :style="stroke.fadeDelay === undefined ? undefined : { animationDelay: `${stroke.fadeDelay}ms`, animationDuration: `${fadeDuration}ms` }">
+        <g v-for="stroke in strokes" :key="stroke.id" :class="{ 'is-fading': stroke.fade, 'is-erase-target': perspective === 'self' && erasingId === stroke.id }"
+          :style="strokeFadeStyle(stroke, perspective)">
           <polyline class="annotation-preview-line" :points="pathPoints(stroke.points)" :stroke="stroke.color" :stroke-width="stroke.width" />
           <polyline v-if="perspective === 'self' && drawing && canErase(stroke)" class="annotation-preview-hit"
             :points="pathPoints(stroke.points)" :data-eraser-hit="stroke.id" />
@@ -470,17 +491,21 @@ onScopeDispose(() => {
           <polyline class="annotation-preview-line" :points="pathPoints(activeStroke.points, activeStroke.tip)"
             :stroke="activeStroke.color" :stroke-width="activeStroke.width" />
         </g>
-        <polyline v-if="visibleTip && (perspective === 'self' || activeStroke)" class="annotation-preview-line annotation-preview-tip"
-          :points="pathPoints([visibleTip.point])" :stroke="visibleTip.color" :stroke-width="visibleTip.width" aria-hidden="true" />
-        <Transition name="annotation-preview-caption" :css="perspective === 'self'">
-          <g v-if="captions[perspective]" class="annotation-preview-name" :transform="captionPosition(captions[perspective].point, perspective)">
-            <g class="annotation-preview-name-label">
-              <rect :width="captionWidth" height="22" rx="4" />
-              <g class="annotation-preview-name-avatar" aria-hidden="true">
-                <circle cx="11" cy="11" r="6" :fill="hueColor(avatarHues[captions[perspective].author])" />
-                <image :href="defaultAvatar" x="5" y="5" width="12" height="12" :clip-path="`url(#${captionAvatarClipId}-${perspective})`" />
+        <Transition name="annotation-preview-marker" :css="perspective === 'teammate'">
+          <polyline v-if="visibleTip && (perspective === 'self' || activeStroke)" class="annotation-preview-line annotation-preview-tip"
+            :points="pathPoints([visibleTip.point])" :stroke="visibleTip.color" :stroke-width="visibleTip.width" aria-hidden="true" />
+        </Transition>
+        <Transition name="annotation-preview-marker">
+          <g v-if="captions[perspective]" class="annotation-preview-name" :transform="captionAnchor(captions[perspective].point, perspective)">
+            <g class="annotation-preview-name-offset" :style="{ transform: captionOffset(captions[perspective].point[1], perspective) }">
+              <g class="annotation-preview-name-label">
+                <rect :width="captionWidth" height="22" rx="4" />
+                <g class="annotation-preview-name-avatar" aria-hidden="true">
+                  <circle cx="11" cy="11" r="6" :fill="hueColor(avatarHues[captions[perspective].author])" />
+                  <image :href="defaultAvatar" x="5" y="5" width="12" height="12" :clip-path="`url(#${captionAvatarClipId}-${perspective})`" />
+                </g>
+                <text x="22" y="11" dominant-baseline="central" :fill="captions[perspective].color">{{ names[captions[perspective].author] }}</text>
               </g>
-              <text x="22" y="11" dominant-baseline="central" :fill="captions[perspective].color">{{ names[captions[perspective].author] }}</text>
             </g>
           </g>
         </Transition>
@@ -594,10 +619,11 @@ onScopeDispose(() => {
 .annotation-preview-hit { stroke: transparent; stroke-width: 22; pointer-events: stroke; }
 .is-erase-target .annotation-preview-line { opacity: .4; }
 .annotation-preview-active, .annotation-preview-name { pointer-events: none; }
+.annotation-preview-name-offset { transition: transform var(--motion-expand-duration) var(--motion-ease); }
 .annotation-preview-name rect { fill: var(--media-toolbar-tint); }
 .annotation-preview-name text { font: 12px system-ui, sans-serif; }
-.annotation-preview-caption-leave-active { transition: opacity 160ms ease; }
-.annotation-preview-caption-leave-to { opacity: 0; }
+.annotation-preview-marker-leave-active { transition: opacity var(--motion-expand-duration) ease; }
+.annotation-preview-marker-leave-to { opacity: 0; }
 .annotation-preview-remote-footer { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px;
   min-height: 34px; font-size: 12px; border-top: 1px solid var(--border); }
 .annotation-preview-remote-footer span { color: var(--muted); }
@@ -618,6 +644,6 @@ onScopeDispose(() => {
 }
 @media (prefers-reduced-motion: reduce) {
   .is-fading { animation: none; }
-  .annotation-preview-caption-leave-active { transition: none; }
+  .annotation-preview-name-offset, .annotation-preview-marker-leave-active { transition: none; }
 }
 </style>
