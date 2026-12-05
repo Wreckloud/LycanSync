@@ -1,8 +1,12 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { Track, VideoQuality, type Room } from 'livekit-client';
+import { ConnectionState, Track, VideoQuality, type Room } from 'livekit-client';
 import { classifyScreenShareReception, createScreenShareReceivePolicy, startScreenShareReceiveProtection } from './screenShareReceiveProtection';
 
+const { refresh } = vi.hoisted(() => ({ refresh: vi.fn(() => true) }));
+
 vi.mock('./screenShareViewing', () => ({
+  readScreenShareViewing: (publication: { revision: number }) => ({ revision: publication.revision }),
+  refreshVisibleScreenShare: refresh,
   screenShareViewKinds: (publication: { primary: boolean }) => ({ primary: publication.primary, preview: !publication.primary }),
   limitScreenShareReceiving: (publication: { isEnabled: boolean; paused: boolean; quality?: VideoQuality }, paused: boolean, quality?: VideoQuality) => {
     publication.isEnabled = !paused;
@@ -11,7 +15,10 @@ vi.mock('./screenShareViewing', () => ({
   },
 }));
 
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  refresh.mockClear();
+});
 
 const healthy = { loss: 0, packets: 100, lost: 0, concealment: 0, videoStalled: false, framesDecoded: 60, freezeDuration: 0 };
 
@@ -80,27 +87,29 @@ it('单路观看遇到持续拥塞可降层，不额外等待一个无法暂停�
   expect(policy.observe('bad', false)).toBe('reduced');
 });
 
-function receiving({ freeze = 0, reportFreeze = true } = {}) {
+function receiving({ freeze = 0, reportFreeze = true, secondPrimary = false } = {}) {
   vi.useFakeTimers();
-  const counters = { id: 'video', timestamp: 0, packetsReceived: 0, packetsLost: 0, framesDecoded: 0,
+  const counters = { id: 'video', timestamp: 0, packetsReceived: 0, packetsLost: 0, framesDecoded: 0, framesReceived: 0,
     totalFreezesDuration: reportFreeze ? freeze : undefined };
   const previewCounters = { ...counters, id: 'preview' };
   let missing = false;
   const makePublication = (primary: boolean, trackCounters: typeof counters) => ({
-    primary, isEnabled: true, isMuted: false, paused: false, quality: undefined as VideoQuality | undefined,
+    primary, revision: 0, isEnabled: true, isMuted: false, paused: false, quality: undefined as VideoQuality | undefined,
     track: { getRTCStatsReport: async () => new Map(missing ? [] : [['video', { ...trackCounters, type: 'inbound-rtp', kind: 'video' }]]) },
   });
-  const main = makePublication(true, counters), preview = makePublication(false, previewCounters);
+  const main = makePublication(true, counters), preview = makePublication(secondPrimary, previewCounters);
   const participant = (publication: ReturnType<typeof makePublication>) => ({
     getTrackPublication: (source: Track.Source) => source === Track.Source.ScreenShare ? publication : undefined,
   });
-  const room = { remoteParticipants: new Map([['main', participant(main)], ['preview', participant(preview)]]) } as unknown as Room;
+  const room = { state: ConnectionState.Connected,
+    remoteParticipants: new Map([['main', participant(main)], ['preview', participant(preview)]]) } as unknown as Room;
   const stop = startScreenShareReceiveProtection(room);
   function advance(trackCounters: typeof counters, { packets = 100, lost = 0, frames = 60, freeze = 0 } = {}) {
     trackCounters.timestamp += 2_000;
     trackCounters.packetsReceived += packets;
     trackCounters.packetsLost += lost;
     trackCounters.framesDecoded += frames;
+    trackCounters.framesReceived += frames;
     if (trackCounters.totalFreezesDuration !== undefined) trackCounters.totalFreezesDuration += freeze;
   }
   async function tick(mainSample?: Parameters<typeof advance>[1], previewSample = mainSample) {
@@ -114,8 +123,60 @@ function receiving({ freeze = 0, reportFreeze = true } = {}) {
     expect(main.quality).toBe(VideoQuality.MEDIUM);
     expect(preview.paused).toBe(true);
   }
-  return { main, preview, counters, tick, reduce, stop, missing: () => { missing = true; } };
+  async function recoveryProbe({ receivedFrames = 0, decodedFrames = 0, lost = 0, second = false } = {}) {
+    const probed = second ? previewCounters : counters;
+    probed.timestamp += 180;
+    probed.packetsReceived += 30;
+    probed.packetsLost += lost;
+    probed.framesReceived += receivedFrames;
+    probed.framesDecoded += decodedFrames;
+    await vi.advanceTimersByTimeAsync(180);
+  }
+  return { main, preview, counters, tick, recoveryProbe, reduce, stop, missing: () => { missing = true; } };
 }
+
+it('下行收包恢复但没有收到完整帧时，只刷新受影响的观看轨道一次', async () => {
+  const f = receiving();
+  try {
+    await f.tick();
+    await f.tick({ packets: 75, lost: 25, frames: 0 }, {});
+    for (let i = 0; i < 4; i++) await f.recoveryProbe();
+    expect(refresh).not.toHaveBeenCalled();
+    await f.recoveryProbe();
+    expect(refresh).toHaveBeenCalledExactlyOnceWith(f.main, expect.any(AbortSignal));
+    for (let i = 0; i < 4; i++) await f.tick({ packets: 75, lost: 25, frames: 0 }, {});
+    for (let i = 0; i < 5; i++) await f.recoveryProbe();
+    expect(refresh).toHaveBeenCalledTimes(1);
+  } finally { f.stop(); }
+});
+
+it.each(['frame', 'layout', 'stopped', 'continued-loss'] as const)('恢复观察遇到 %s 时不刷新', async reason => {
+  const f = receiving();
+  try {
+    await f.tick();
+    await f.tick({ packets: 75, lost: 25, frames: 0 }, {});
+    for (let i = 0; i < 3; i++) await f.recoveryProbe();
+    if (reason === 'layout') f.main.revision++;
+    if (reason === 'stopped') f.stop();
+    if (reason === 'frame') await f.recoveryProbe({ receivedFrames: 1 });
+    for (let i = 0; i < 5; i++) await f.recoveryProbe({ lost: reason === 'continued-loss' ? 12 : 0 });
+    expect(refresh).not.toHaveBeenCalled();
+  } finally { f.stop(); }
+});
+
+it('第一条轨道已观察过且仍冻结时，下次观察可以选择其他可见轨道', async () => {
+  const f = receiving({ secondPrimary: true });
+  const stalled = { packets: 75, lost: 25, frames: 0 };
+  try {
+    await f.tick();
+    await f.tick(stalled);
+    f.main.revision++;
+    await f.recoveryProbe();
+    await f.tick(stalled);
+    for (let i = 0; i < 5; i++) await f.recoveryProbe({ second: true });
+    expect(refresh).toHaveBeenCalledExactlyOnceWith(f.preview, expect.any(AbortSignal));
+  } finally { f.stop(); }
+});
 
 it('同一轮观看中，单路故障保留健康预览，多路受损仍进入保护', async () => {
   const f = receiving();

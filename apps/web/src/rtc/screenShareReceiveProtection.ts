@@ -1,11 +1,31 @@
-import { Track, VideoQuality, type RemoteTrackPublication, type Room } from 'livekit-client';
+import { ConnectionState, Track, VideoQuality, type RemoteTrackPublication, type Room } from 'livekit-client';
 import { audioCounters, readAudioQuality } from '../diagnostics/audioQuality';
-import { limitScreenShareReceiving, screenShareViewKinds } from './screenShareViewing';
+import { limitScreenShareReceiving, readScreenShareViewing, refreshVisibleScreenShare, screenShareViewKinds } from './screenShareViewing';
 
 const SAMPLE_MS = 2_000;
 const BAD_WINDOWS = 3;
 const RECOVERY_WINDOWS = 10;
 const MAX_TRACKS_PER_KIND = 8;
+const RECOVERY_POLL_MS = 180;
+const RECOVERY_OBSERVATION_MS = 750;
+const RECOVERY_PROBE_MS = 6_000;
+const REFRESH_COOLDOWN_MS = 20_000;
+
+function frameCounter(value: unknown) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+async function readInbound(track: Track, kind: 'audio' | 'video') {
+  const report = await track.getRTCStatsReport().catch(() => undefined);
+  const inbound = [...(report?.values() ?? [])].filter(stat => stat.type === 'inbound-rtp' && stat.kind === kind);
+  const stat = inbound.length === 1 ? inbound[0] : undefined;
+  if (!stat) return null;
+  const freeze = stat.totalFreezesDuration;
+  return { counters: audioCounters(stat), frames: frameCounter(stat.framesDecoded), completeFrames: frameCounter(stat.framesReceived),
+    freeze: freeze === undefined ? undefined : typeof freeze === 'number' && Number.isFinite(freeze) && freeze >= 0 ? freeze : null };
+}
+
+type ReceiveCounters = NonNullable<Awaited<ReturnType<typeof readInbound>>>;
 
 export function createScreenShareReceivePolicy() {
   let stage: 'normal' | 'previews-paused' | 'reduced' = 'normal';
@@ -75,23 +95,21 @@ export function classifyScreenShareReception(video: (MediaSample | null)[], micr
 export function startScreenShareReceiveProtection(room: Room) {
   const policy = createScreenShareReceivePolicy();
   const limited = new Set<RemoteTrackPublication>();
-  const previous = new WeakMap<Track, { counters: ReturnType<typeof audioCounters>; frames: number | undefined; freeze: number | null | undefined }>();
+  const previous = new WeakMap<Track, ReceiveCounters>();
+  const lastProbe = new WeakMap<Track, ReceiveCounters>();
+  const recoveryLifetime = new AbortController();
+  let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
+  let recovering = false;
+  let refreshAvailableAt = 0;
   let stopped = false;
   let polling = false;
 
   async function sampleTrack(track: Track, kind: 'audio' | 'video'): Promise<MediaSample | null> {
-    const report = await track.getRTCStatsReport().catch(() => undefined);
-    const inbound = [...(report?.values() ?? [])].filter(stat => stat.type === 'inbound-rtp' && stat.kind === kind);
-    if (stopped || inbound.length !== 1) { previous.delete(track); return null; }
-    const stat = inbound[0];
-    const counters = audioCounters(stat);
+    const current = await readInbound(track, kind);
+    if (stopped || current === null) { previous.delete(track); return null; }
+    const { counters, frames, freeze } = current;
     const last = previous.get(track);
-    const frames = typeof stat.framesDecoded === 'number' && Number.isFinite(stat.framesDecoded) && stat.framesDecoded >= 0
-      ? stat.framesDecoded : undefined;
-    const freeze = stat.totalFreezesDuration === undefined ? undefined
-      : typeof stat.totalFreezesDuration === 'number' && Number.isFinite(stat.totalFreezesDuration) && stat.totalFreezesDuration >= 0
-        ? stat.totalFreezesDuration : null;
-    previous.set(track, { counters, frames, freeze });
+    previous.set(track, current);
     const interval = readAudioQuality(counters, last?.counters);
     if (interval.intervalMs === null || interval.intervalMs < 1_000 || interval.intervalMs > 3_500) return null;
     if (kind === 'video' && [counters.packetsReceived, counters.packetsLost, last?.counters.packetsReceived, last?.counters.packetsLost]
@@ -109,6 +127,53 @@ export function startScreenShareReceiveProtection(room: Room) {
       concealment: interval.concealmentPercent, videoStalled, framesDecoded, freezeDuration };
   }
 
+  function watchForStalledRecovery(publication: RemoteTrackPublication, track: Track) {
+    if (recovering || room.state !== ConnectionState.Connected || performance.now() < refreshAvailableAt) return false;
+    const start = previous.get(track);
+    const last = lastProbe.get(track);
+    if (!start || start.frames === undefined || start.completeFrames === undefined
+      || (last?.counters.id === start.counters.id && start.frames === last.frames)) return false;
+    const revision = readScreenShareViewing(publication)?.revision;
+    if (revision === undefined || !screenShareViewKinds(publication).primary) return false;
+    // 同一条轨道在重新解码前只观察一次，避免长时间断流时持续高频采样。
+    lastProbe.set(track, start);
+    recovering = true;
+    const samples = [start];
+    const until = performance.now() + RECOVERY_PROBE_MS;
+
+    const stillWatching = () => !stopped && performance.now() < until && room.state === ConnectionState.Connected
+      && publication.track === track && publication.isEnabled && !publication.isMuted
+      && readScreenShareViewing(publication)?.revision === revision;
+
+    const probe = async () => {
+      const current = stillWatching() ? await readInbound(track, 'video') : null;
+      if (!current || !stillWatching() || current.counters.id !== start.counters.id
+        || current.frames !== start.frames || current.completeFrames !== start.completeFrames) {
+        recovering = false;
+        return;
+      }
+      const timestamp = current.counters.timestamp;
+      if (!Number.isFinite(timestamp) || timestamp < samples[samples.length - 1].counters.timestamp) {
+        recovering = false;
+        return;
+      }
+      while (samples.length > 1 && timestamp - samples[1].counters.timestamp >= RECOVERY_OBSERVATION_MS) samples.shift();
+      const interval = readAudioQuality(current.counters, samples[0].counters);
+      if (interval.intervalMs !== null && interval.intervalMs >= RECOVERY_OBSERVATION_MS
+        && interval.receivedPackets !== null && interval.receivedPackets >= 20
+        && interval.lossPercent !== null && interval.lossPercent < 2) {
+        if (refreshVisibleScreenShare(publication, recoveryLifetime.signal)) refreshAvailableAt = performance.now() + REFRESH_COOLDOWN_MS;
+        recovering = false;
+        return;
+      }
+      if (timestamp > samples[samples.length - 1].counters.timestamp) samples.push(current);
+      recoveryTimer = setTimeout(() => void probe(), RECOVERY_POLL_MS);
+    };
+
+    recoveryTimer = setTimeout(() => void probe(), RECOVERY_POLL_MS);
+    return true;
+  }
+
   async function poll() {
     if (stopped || polling) return;
     const participants = [...room.remoteParticipants.values()];
@@ -116,16 +181,19 @@ export function startScreenShareReceiveProtection(room: Room) {
       const publication = participant.getTrackPublication(Track.Source.ScreenShare);
       return publication ? [{ publication, ...screenShareViewKinds(publication) }] : [];
     });
-    const videoTracks = shares.flatMap(({ publication, preview, primary }) =>
-      (primary || preview) && publication.isEnabled && !publication.isMuted && publication.track ? [publication.track] : []);
-    const microphones = videoTracks.length ? participants.flatMap(participant => {
+    const videoShares = shares.flatMap(share => {
+      const { publication, preview, primary } = share;
+      return (primary || preview) && publication.isEnabled && !publication.isMuted && publication.track
+        ? [{ ...share, track: publication.track }] : [];
+    });
+    const microphones = videoShares.length ? participants.flatMap(participant => {
       const publication = participant.getTrackPublication(Track.Source.Microphone);
       return publication?.isEnabled && !publication.isMuted && publication.track ? [publication.track] : [];
     }) : [];
     polling = true;
     try {
       const [video, audio] = await Promise.all([
-        Promise.all(videoTracks.slice(0, MAX_TRACKS_PER_KIND).map(track => sampleTrack(track, 'video'))),
+        Promise.all(videoShares.slice(0, MAX_TRACKS_PER_KIND).map(({ track }) => sampleTrack(track, 'video'))),
         Promise.all(microphones.slice(0, MAX_TRACKS_PER_KIND).map(track => sampleTrack(track, 'audio'))),
       ]);
       if (stopped) return;
@@ -133,7 +201,7 @@ export function startScreenShareReceiveProtection(room: Room) {
       const visible = shares.map(({ publication }) => ({ publication, ...screenShareViewKinds(publication) }));
       const hasPrimary = visible.some(({ publication, primary }) => primary && publication.track && !publication.isMuted);
       const hasSecondary = hasPrimary && visible.some(share => share.preview && !share.primary);
-      const allTracksSampled = video.length === videoTracks.length && audio.length === microphones.length;
+      const allTracksSampled = video.length === videoShares.length && audio.length === microphones.length;
       const stage = policy.observe(classifyScreenShareReception(video, audio, allTracksSampled), hasSecondary);
       const next = new Set<RemoteTrackPublication>();
       for (const { publication, primary, preview } of visible) {
@@ -147,6 +215,11 @@ export function startScreenShareReceiveProtection(room: Room) {
       for (const publication of limited) if (!next.has(publication)) limitScreenShareReceiving(publication, false);
       limited.clear();
       for (const publication of next) limited.add(publication);
+      for (const [index, sample] of video.entries()) {
+        const { primary, publication, track } = videoShares[index];
+        if (primary && sample?.framesDecoded === 0 && sample.lost !== null && sample.lost >= 3
+          && sample.loss !== null && sample.loss >= 15 && watchForStalledRecovery(publication, track)) break;
+      }
     } finally { polling = false; }
   }
 
@@ -154,6 +227,8 @@ export function startScreenShareReceiveProtection(room: Room) {
   return () => {
     stopped = true;
     clearInterval(timer);
+    clearTimeout(recoveryTimer);
+    recoveryLifetime.abort();
     for (const publication of limited) limitScreenShareReceiving(publication, false);
     limited.clear();
   };

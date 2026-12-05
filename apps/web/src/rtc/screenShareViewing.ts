@@ -2,7 +2,7 @@ import { VideoQuality, type RemoteTrackPublication } from 'livekit-client';
 
 interface ViewDemand { element: HTMLVideoElement; reason: 'visible' | 'inactive' | 'window-hidden' | 'offscreen' | null; quality: VideoQuality;
   qualityUnderLimit?: VideoQuality; onNetworkPause?: (paused: boolean) => void }
-interface ViewingState { demands: Set<ViewDemand>; revision: number; pausePreviews?: boolean; limit?: VideoQuality }
+interface ViewingState { demands: Set<ViewDemand>; revision: number; pausePreviews?: boolean; limit?: VideoQuality; recoveryRefreshes?: number }
 const viewingDemands = new WeakMap<RemoteTrackPublication, ViewingState>();
 const qualityNames = { [VideoQuality.LOW]: 'low', [VideoQuality.MEDIUM]: 'medium', [VideoQuality.HIGH]: 'high' } as const;
 
@@ -48,6 +48,24 @@ export function syncScreenShareViewing(publication: RemoteTrackPublication) {
   updateViewing(publication, state);
 }
 
+export function refreshVisibleScreenShare(publication: RemoteTrackPublication, signal: AbortSignal) {
+  const state = viewingDemands.get(publication);
+  if (signal.aborted || !state || !publication.isEnabled
+    || ![...state.demands].some(demand => isForwarded(demand, state))) return false;
+  const revision = state.revision;
+  const finish = () => {
+    clearTimeout(timer);
+    signal.removeEventListener('abort', finish);
+    // 布局或可见性变化已重新应用观看需求，旧刷新不能覆盖它。
+    if (state.revision === revision) updateViewing(publication, state);
+  };
+  const timer = setTimeout(finish, 170);
+  signal.addEventListener('abort', finish, { once: true });
+  state.recoveryRefreshes = (state.recoveryRefreshes ?? 0) + 1;
+  publication.setEnabled(false);
+  return true;
+}
+
 /** 读取已有观看需求，不创建订阅；计数不包含窗口标题、账号或来源标识。 */
 export function readScreenShareViewing(publication: object) {
   const state = viewingDemands.get(publication as RemoteTrackPublication);
@@ -61,6 +79,7 @@ export function readScreenShareViewing(publication: object) {
     hiddenWindowViews: demands.filter(demand => demand.reason === 'window-hidden').length,
     offscreenViews: demands.filter(demand => demand.reason === 'offscreen').length,
     requestedQuality: quality === null ? null : qualityNames[quality],
+    ...(state.recoveryRefreshes !== undefined ? { recoveryRefreshes: state.recoveryRefreshes } : {}),
     ...(state.pausePreviews ? { networkPausedViews: visible.length - forwarded.length } : {}),
     ...(state.limit !== undefined ? { networkQualityLimit: qualityNames[state.limit] } : {}) };
 }

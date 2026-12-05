@@ -1,6 +1,7 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { RemoteTrackPublication, Room, Track, TrackEvent, VideoQuality } from 'livekit-client';
-import { isScreenShareViewVisible, limitScreenShareReceiving, observeScreenShareView, readScreenShareViewing, syncScreenShareViewing } from './screenShareViewing';
+import { isScreenShareViewVisible, limitScreenShareReceiving, observeScreenShareView, readScreenShareViewing, refreshVisibleScreenShare,
+  syncScreenShareViewing } from './screenShareViewing';
 
 function viewing() {
   const callbacks = new Map<Element, IntersectionObserverCallback>();
@@ -26,6 +27,32 @@ function viewing() {
   }
   return { page, observerWindow, publication, updates, element, visible, background, callbacks };
 }
+
+it('刷新沿用当前画质，关闭观看窗或取消刷新时只恢复仍可见的观看需求', async () => {
+  vi.useFakeTimers();
+  try {
+    const main = viewing();
+    const element = main.element();
+    const view = observeScreenShareView(main.publication, element, VideoQuality.HIGH);
+    const connection = new AbortController();
+    expect(refreshVisibleScreenShare(main.publication, connection.signal)).toBe(true);
+    expect(main.publication.isEnabled).toBe(false);
+    await vi.advanceTimersByTimeAsync(170);
+    expect(main.publication.isEnabled).toBe(true);
+    expect(readScreenShareViewing(main.publication)).toMatchObject({ requestedQuality: 'high', recoveryRefreshes: 1 });
+    expect(refreshVisibleScreenShare(main.publication, connection.signal)).toBe(true);
+    view.stop();
+    await vi.advanceTimersByTimeAsync(170);
+    expect(main.publication.isEnabled).toBe(false);
+
+    const next = observeScreenShareView(main.publication, main.element(), VideoQuality.MEDIUM);
+    expect(refreshVisibleScreenShare(main.publication, connection.signal)).toBe(true);
+    connection.abort();
+    expect(main.publication.isEnabled).toBe(true);
+    expect(readScreenShareViewing(main.publication)?.requestedQuality).toBe('medium');
+    next.stop();
+  } finally { vi.useRealTimers(); }
+});
 
 it('弱网只暂停卡片预览，主动打开的观看窗按上限接收且恢复后回到用户选择', () => {
   const main = viewing();

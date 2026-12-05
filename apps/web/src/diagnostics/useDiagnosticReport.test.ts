@@ -940,6 +940,7 @@ it('观看需求变化会分段，短暂暂停再恢复不混入平均帧率，�
   const { report, exportDiagnosticReport } = setup();
   report.start(); await vi.advanceTimersByTimeAsync(2000);
   sample.streams[0].viewing.revision = 3;
+  sample.streams[0].viewing.recoveryRefreshes = 1;
   await vi.advanceTimersByTimeAsync(2000);
   sample.streams[0].viewing = { ...sample.streams[0].viewing, revision: 4, visibleViews: 0,
     hiddenWindowViews: 1, requestedQuality: null };
@@ -954,7 +955,8 @@ it('观看需求变化会分段，短暂暂停再恢复不混入平均帧率，�
   expect(resumed.segmentReason).toBe('viewing-change');
   expect(resumed.layers[0].fps).toBeNull();
   expect(resumed.layers[0].averageDecodeMs).toBeNull();
-  expect(resumed.viewing).toMatchObject({ visibleViews: 1, requestedQuality: 'high' });
+  expect(result.samples[1].streams[0].viewing).not.toHaveProperty('recoveryRefreshes');
+  expect(resumed.viewing).toMatchObject({ visibleViews: 1, requestedQuality: 'high', recoveryRefreshes: 1 });
   expect(resumed.viewing).not.toHaveProperty('revision');
   expect(result.summary.segments.at(-1).warnings).toContain('本机没有可见观看位置，主动暂停接收，不作为卡顿。');
 });
