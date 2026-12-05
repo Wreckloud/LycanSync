@@ -659,6 +659,7 @@ test('管道故障导出固定阶段与系统错误，不将原始正文或非�
     { stage: 'microphoneSourceFailed', code: 'microphoneCapturePipeFailed', pipePhase: 'open', win32Error: -1 },
     { stage: 'microphoneSourceFailed', code: 'microphoneDeviceUnavailable', pipePhase: 'write', win32Error: 5 },
     { stage: 'microphonePipeReadResumed', maxPipeReadGapMs: 1240, lastMainStallMs: 970, workletDroppedChunks: -1,
+      mainStallWindowMs: 1220, mainStallThreadCpuMs: 24,
       mainDroppedChunks: 4, raw: 'private-audio' },
   ].map(entry => JSON.stringify({ time, ...entry })).join('\n'));
   const events = await readDiagnosticEvents(path, 0, Date.parse(time));
@@ -668,6 +669,7 @@ test('管道故障导出固定阶段与系统错误，不将原始正文或非�
   assert.equal(events[3].pipePhase, undefined); assert.equal(events[3].win32Error, undefined);
   assert.equal(events[0].hostDroppedChunks, 73);
   assert.equal(events[4].maxPipeReadGapMs, 1240); assert.equal(events[4].lastMainStallMs, 970);
+  assert.equal(events[4].mainStallWindowMs, 1220); assert.equal(events[4].mainStallThreadCpuMs, 24);
   assert.equal(events[4].mainDroppedChunks, 4); assert.equal(events[4].workletDroppedChunks, undefined);
   assert.doesNotMatch(JSON.stringify(events), /private-/);
 });

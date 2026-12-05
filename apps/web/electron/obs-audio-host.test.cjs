@@ -520,9 +520,32 @@ test('管道恢复与故障快照保留主循环停顿和清理前的队列', as
     assert.deepEqual(events.map(event => event.stage), ['microphonePipeReadResumed', 'microphoneCaptureFailed']);
     assert.ok(events[0].lastPipeReadAgeMs >= 500);
     assert.ok(events[0].lastMainStallMs >= 300);
+    assert.ok(events[0].mainStallWindowMs >= 620);
+    if (process.threadCpuUsage) assert.ok(events[0].mainStallThreadCpuMs < 100);
     assert.equal(events[1].pipeReadPackets, 4);
     assert.equal(events[1].queuedChunks, 1);
     assert.equal(events[1].hostDroppedChunks, null);
+  } finally {
+    const stopping = f.capture.stop('voice-session');
+    f.stopped(); await stopping;
+  }
+});
+
+test('主循环心跳已恢复后仍保留 CPU 忙等的时间窗口', { skip: !process.threadCpuUsage }, async () => {
+  const events = [];
+  const f = microphoneBridge({ writeDiagnostic: value => events.push(value) });
+  await startMicrophoneBridge(f);
+  const socket = connectMicrophonePipe(f);
+  try {
+    socket.emit('data', microphonePacket());
+    const until = performance.now() + 550;
+    while (performance.now() < until) { /* 模拟同步主线程任务 */ }
+    await delay(0);
+    socket.emit('data', microphonePacket());
+    const resumed = events.find(event => event.stage === 'microphonePipeReadResumed');
+    assert.ok(resumed.mainStallWindowMs >= 550);
+    assert.ok(resumed.mainStallThreadCpuMs >= 100);
+    assert.ok(resumed.mainStallThreadCpuMs <= resumed.mainStallWindowMs + 20);
   } finally {
     const stopping = f.capture.stop('voice-session');
     f.stopped(); await stopping;

@@ -7,15 +7,24 @@ const MAX_MICROPHONE_QUEUED_CHUNKS = 12;
 const MAX_MICROPHONE_PENDING_CHUNKS = 13;
 const MAX_MICROPHONE_IN_FLIGHT_CHUNKS = 3;
 
+function mainStallSinceHeartbeat(audio, now) {
+  const windowMs = Math.round(now - audio.loopTick);
+  const delayMs = windowMs - LOOP_SAMPLE_MS;
+  if (delayMs < 100) return null;
+  const cpu = audio.loopThreadCpu && process.threadCpuUsage(audio.loopThreadCpu);
+  return { at: now, delayMs, windowMs, threadCpuMs: cpu ? Math.round((cpu.user + cpu.system) / 1000) : null };
+}
+
 function microphoneDelivery(audio, now = performance.now()) {
-  const overdue = Math.max(0, Math.round(now - audio.loopTick - LOOP_SAMPLE_MS));
-  const pendingStall = overdue >= 100;
+  const stall = mainStallSinceHeartbeat(audio, now) ?? audio.lastStall;
   return {
     pipeReadPackets: audio.pipeReadPackets,
     lastPipeReadAgeMs: audio.lastRead === null ? null : Math.round(now - audio.lastRead),
     maxPipeReadGapMs: audio.maxReadGap,
-    lastMainStallMs: pendingStall ? overdue : audio.lastStallMs,
-    lastMainStallAgeMs: pendingStall ? 0 : audio.lastStallAt === null ? null : Math.round(now - audio.lastStallAt),
+    lastMainStallMs: stall?.delayMs ?? null,
+    lastMainStallAgeMs: stall ? Math.round(now - stall.at) : null,
+    mainStallWindowMs: stall?.windowMs ?? null,
+    mainStallThreadCpuMs: stall?.threadCpuMs ?? null,
     hostDroppedChunks: audio.hostDroppedChunks,
     hostDropSampleAgeMs: audio.hostSampleAt === null ? null : Math.round(now - audio.hostSampleAt),
     mainDroppedChunks: audio.droppedChunks, rendererDroppedChunks: audio.rendererDroppedChunks,
@@ -144,14 +153,14 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, isClosing, writ
       inFlight: new Set(), sequence: 0, droppedChunks: 0, rendererDroppedChunks: 0,
       stopping: false, failureNotified: false, hostDroppedChunks: null, hostStarted: false, hostReady: false,
       hostSampleAt: null, pipeReadPackets: 0, lastRead: null, maxReadGap: null, workletDroppedChunks: 0,
-      loopTick: performance.now(), lastStallMs: null, lastStallAt: null,
+      loopTick: performance.now(), loopThreadCpu: process.threadCpuUsage?.(), lastStall: null,
     };
-    // 单调时钟用来区分主进程调度停顿与单独的管道断流；只在本次采集期间采样。
+    // 用同一窗口的墙钟和主线程 CPU 时间区分忙算与等待；不为正常音频包额外采样。
     audio.loopTimer = setInterval(() => {
       const now = performance.now();
-      const late = Math.round(now - audio.loopTick - LOOP_SAMPLE_MS);
+      audio.lastStall = mainStallSinceHeartbeat(audio, now) ?? audio.lastStall;
       audio.loopTick = now;
-      if (late >= 100) { audio.lastStallMs = late; audio.lastStallAt = now; }
+      audio.loopThreadCpu = process.threadCpuUsage?.();
     }, LOOP_SAMPLE_MS);
     audio.loopTimer.unref();
     nativeMicrophoneSession = audio;
