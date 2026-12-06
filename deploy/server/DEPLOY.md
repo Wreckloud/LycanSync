@@ -30,7 +30,9 @@ python3 install.py
 
 ## 2. 配置并启动
 
-0.4.13 配套固定 LiveKit 客户端提交 `1ca3298` 与服务端提交 `0d762b4`（协议 19），用于修复重复共享停止后的资源累积。部署包的 `livekit/` 已包含经 SHA-256 校验的 Linux amd64 二进制、Dockerfile、来源记录与许可证；Compose 会构建此镜像，不依赖服务器安装 Go。升级先确认无人通话，备份原配置与 API，再运行 `docker compose build livekit api` 和 `docker compose up -d --no-deps livekit api`；健康及共享检查通过后再发布客户端。旧本机覆盖文件若固定了 1.13.6 镜像，必须同步移除该覆盖或更新为 `lycansync-livekit:1.13.11-0d762b4`。完整源码及重建方法见仓库 `vendor/livekit/README.md`；不能仅按 2.23.0 / 1.13.11 的版本号替换为同名普通发行版。
+配套固定 LiveKit 客户端提交 `1ca3298` 与服务端提交 `0d762b4`（协议 19），包含重复共享停止后的资源回收修复。服务端另应用 H.264 屏幕共享恢复补丁。部署包的 `livekit/` 包含经 SHA-256 校验的 Linux amd64 二进制、Dockerfile、来源记录与许可证，Compose 直接组装镜像。旧本机覆盖文件如果固定了其他 LiveKit 镜像，需同步移除覆盖或更新为 `lycansync-livekit:1.13.11-0d762b4-share-recovery`。源码和重建方法见仓库 `vendor/livekit/README.md`。
+
+只更新媒体服务时，先保留现行镜像与配置，运行 `docker compose build livekit`。确认语音房无人后，运行 `docker compose up -d --no-deps livekit`，再检查健康、入房与共享。涉及 API 配套升级时，同步备份并更新 API，验收后再发布所需客户端版本。
 
 房间编码配置保留原默认格式，并显式注册 H.264 Baseline `42001f`（packetization-mode=1），供双方能力协商。仅启用 H.264 MIME 不会注册固定服务端中需要精确格式的这一条目。该配置不保证所有设备都使用硬件编码，实际实现与输出画质仍需运行验证；原 Constrained Baseline 等格式继续保留。已有部署需在无人通话时更新并重启 LiveKit，重新建立连接后才会重新协商，单独替换 YAML 不会改变现有轨道。
 
@@ -321,3 +323,23 @@ curl --fail --cacert ./lycansync-local-ca.crt \
 物理主机及 Windows VM 各安装一个客户端：服主激活 → 邀请加入、跳过/保存资料 → 换电脑恢复登录与旧会话失效 → 同群聊天、图片和文件 → 双向语音 → 屏幕共享与共享声音 → 重复开关、退出重入 → 30 分钟持续运行。VM 的虚拟声卡、显卡和硬件编码能力与真实设备不同；音质和高帧率最终还需真实设备验收。
 
 部署包的实际内容和验证记录以对应发布批次为准，打包成功不代表已在 Linux、安装版或真实媒体设备上验收。Windows 10/11 的黄色边框、进程音频及设备兼容限制仍以当前实现和实际系统为准；NSIS 安装不会自动获得 MSIX 的系统能力声明。
+
+## 7. 对齐语音卡顿时间线
+
+用客户端现有诊断报告，每份报告用一个 `--report 标签=路径`。需要同时观察服务器时，在部署目录用 `docker compose ps -q livekit` 找到容器，再用 `docker inspect -f '{{.State.Pid}}' <容器>` 找到宿主 PID。`ip route show default` 可核对公网出口实际使用的网卡。
+
+在服务器上运行只读采样，观察 60 秒。读取 LiveKit 网络命名空间需要操作系统相应权限。
+
+```bash
+sudo python3 maintenance/sample-rtc-network.py --interface eth0 --livekit-pid <宿主PID> --seconds 60 > server.ndjson
+```
+
+将采样结果与客户端报告放到本机，从仓库根目录生成一张北京时间表。
+
+```powershell
+node scripts/rtc-timeline.cjs --report '发送端=sender.json' --report '听众甲=receiver-a.json' --report '听众乙=receiver-b.json' --server server.ndjson
+```
+
+可用带时区的 `--from` 和 `--to` 截取窗口。已有服务端入房等精确事件可通过 `--events` 加入，输入为 JSON 数组，每条至少有 `time`、`source` 和 `subject`。只有秒级精度的归档事件可写 `precision: "second"`。没有服务器样本时省略 `--server`。
+
+优先按相同麦克风脱敏引用在多个听众之间对照。单路在多个听众同时受损支持检查该发送端和共用路径。多路只在同一听众受损支持检查该听众路径。服务端主机网卡和 LiveKit IPv4 UDP 计数覆盖各自整个观测范围；通过接收端计数、发送端回报和这些系统计数仍可能无法定位到具体一跳。

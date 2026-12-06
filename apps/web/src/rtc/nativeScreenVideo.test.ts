@@ -7,6 +7,14 @@ function createFrame(): FakeVideoFrame {
   return { close: vi.fn() } as unknown as FakeVideoFrame;
 }
 
+function createFakeTrack() {
+  const track = { isMuted: false, stop: vi.fn(),
+    mute: vi.fn(async () => { track.isMuted = true; }),
+    unmute: vi.fn(async () => { track.isMuted = false; }),
+  };
+  return track;
+}
+
 function installWindowMessageTarget() {
   const target = new EventTarget() as EventTarget & { postMessage?: () => void };
   target.postMessage = () => {};
@@ -36,15 +44,15 @@ afterEach(() => {
 });
 
 describe('NativeScreenVideoSession', () => {
-  function gameFollowFixture(options: { holdSwitch?: boolean; holdCleanup?: boolean; rejectSwitch?: boolean; holdHintWrite?: boolean } = {}) {
+  function gameFollowFixture(options: { holdSwitch?: boolean; holdCleanup?: boolean; rejectSwitch?: boolean } = {}) {
     const target = installWindowMessageTarget();
     let reportError!: (failure: { sessionId: string; code: string }) => void;
     let nextSource: string | null = 'window:1:0';
     let nextSession = 1;
     const switched = deferred<{ sessionId: string; changed: boolean; gameFollowId: string }>();
     const cleanup = deferred<void>();
-    const hintWrite = deferred<void>();
-    const hints: FakeVideoFrame[] = [];
+    const frames: VideoFrame[] = [];
+    const track = createFakeTrack();
     const onError = vi.fn();
     const changed = vi.fn(async () => {});
     const changing = vi.fn(() => options.holdCleanup ? cleanup.promise : Promise.resolve());
@@ -62,15 +70,11 @@ describe('NativeScreenVideoSession', () => {
         return { sessionId: `capture-${++nextSession}`, changed: true, gameFollowId: 'league-1' };
       }),
     };
-    const generator = { writable: new WritableStream<VideoFrame>({ write: frame => {
-      if (options.holdHintWrite && hints.length >= 2 && hints.includes(frame as FakeVideoFrame)) {
-        return hintWrite.promise.then(() => { if ((frame as FakeVideoFrame).close.mock.calls.length) throw new Error('frameAlreadyClosed'); });
-      }
-    } }), stop: vi.fn() };
+    const generator = { writable: new WritableStream<VideoFrame>({ write: frame => { frames.push(frame); } }), stop: vi.fn() };
     const session = new NativeScreenVideoSession(desktop, { maxFps: 60,
       captureSettings: { hideBorder: true, hideCursor: false, followGame: 'league' },
-      createGenerator: () => generator as never, createLocalTrack: () => ({ stop: vi.fn() }) as never,
-      createSuspendedFrame: () => { const frame = createFrame(); hints.push(frame); return frame; }, onError, onGameSourceChanging: changing, onGameSourceChanged: changed });
+      createGenerator: () => generator as never, createLocalTrack: () => track as never,
+      onError, onGameSourceChanging: changing, onGameSourceChanged: changed });
     const start = async () => {
       const ready = session.start('window:1:0');
       await vi.advanceTimersByTimeAsync(0);
@@ -78,7 +82,7 @@ describe('NativeScreenVideoSession', () => {
       await ready;
       await vi.advanceTimersByTimeAsync(0);
     };
-    return { session, desktop, generator, target, hints, hintWrite, onError, changing, changed, start, switched, cleanup,
+    return { session, desktop, generator, target, frames, track, onError, changing, changed, start, switched, cleanup,
       next: (id: string | null) => { nextSource = id; },
       frame: (id: string) => dispatchFrame(target, createFrame(), id),
       closeTarget: (id: string) => reportError({ sessionId: id, code: 'captureTargetClosed' }) };
@@ -116,27 +120,26 @@ describe('NativeScreenVideoSession', () => {
     expect(f.desktop.endNativeGameFollow).toHaveBeenCalledWith('league-1');
   });
 
-  it('慢换窗期间提示帧与待确认帧分别释放，不提前关闭写入中的提示帧', async () => {
+  it('慢换窗期间只同步暂停，继续替换和释放待确认帧', async () => {
     vi.useFakeTimers();
-    const f = gameFollowFixture({ holdSwitch: true, holdHintWrite: true });
+    const f = gameFollowFixture({ holdSwitch: true });
     await f.start();
     f.next('window:2:0');
     await vi.advanceTimersByTimeAsync(750);
     const replaced = createFrame();
     dispatchFrame(f.target, replaced, 'capture-2');
     await vi.advanceTimersByTimeAsync(1000);
-    expect(f.hints).toHaveLength(2);
+    expect(f.track.isMuted).toBe(true);
+    expect(f.frames).toHaveLength(1);
     expect(replaced.close).not.toHaveBeenCalled();
     const latest = createFrame();
     dispatchFrame(f.target, latest, 'capture-2');
     expect(replaced.close).toHaveBeenCalledOnce();
-    expect(f.hints[1]!.close).not.toHaveBeenCalled();
-    f.hintWrite.resolve();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(f.hints[1]!.close).toHaveBeenCalledOnce();
     f.switched.resolve({ sessionId: 'capture-2', changed: true, gameFollowId: 'league-1' });
     await vi.advanceTimersByTimeAsync(0);
     expect(latest.close).toHaveBeenCalledOnce();
+    expect(f.track.isMuted).toBe(false);
+    expect(f.frames).toEqual([expect.anything(), latest]);
     expect(f.changed).toHaveBeenCalledWith('window:2:0', 'capture-2');
     expect(f.onError).not.toHaveBeenCalled();
     expect(f.generator.stop).not.toHaveBeenCalled();
@@ -302,7 +305,7 @@ describe('NativeScreenVideoSession', () => {
     expect(desktop.stopNativeVideo).not.toHaveBeenCalled();
   });
 
-  it('诊断区分真实帧提交、写入背压和最小化提示，停止后撤销轨道统计', async () => {
+  it('诊断区分真实帧提交、写入背压和暂停丢帧，停止后撤销轨道统计', async () => {
     const target = installWindowMessageTarget();
     const writeGate = deferred<void>();
     const writes: VideoFrame[] = [];
@@ -322,8 +325,7 @@ describe('NativeScreenVideoSession', () => {
         if (writes.length === 1) return writeGate.promise;
       } }),
         stop: vi.fn() }) as never,
-      createLocalTrack: (track) => ({ mediaStreamTrack: track, stop: vi.fn() }) as never,
-      createSuspendedFrame: () => createFrame(),
+      createLocalTrack: (track) => ({ ...createFakeTrack(), mediaStreamTrack: track }) as never,
     });
     const track = session.track.mediaStreamTrack;
     expect(readNativeVideoInput({} as MediaStreamTrack)).toBeNull();
@@ -349,7 +351,7 @@ describe('NativeScreenVideoSession', () => {
     suspended({ sessionId: 'diagnostic-session', suspended: true });
     dispatchFrame(target, createFrame(), 'diagnostic-session');
     expect(readNativeVideoInput(track)).toMatchObject({ receivedFrames: 4, submittedFrames: 2,
-      suspendedDroppedFrames: 1, placeholderFrames: 1, backpressureDroppedFrames: 1 });
+      suspendedDroppedFrames: 1, completedWrites: 2, backpressureDroppedFrames: 1 });
     expect(desktop.recordScreenShareStartupTiming).toHaveBeenCalledOnce();
     await session.stop();
     expect(readNativeVideoInput(track)).toBeNull();
@@ -680,8 +682,7 @@ describe('NativeScreenVideoSession', () => {
     let now = 0;
     const session = new NativeScreenVideoSession(desktop, { maxFps: 30, now: () => now,
       createGenerator: () => ({ writable: new WritableStream<VideoFrame>({ write }), stop: vi.fn() }) as never,
-      createLocalTrack: () => ({ stop: vi.fn() }) as never,
-      createSuspendedFrame: () => createFrame(),
+      createLocalTrack: () => createFakeTrack() as never,
     });
     const ready = session.start('window:1:0');
     await Promise.resolve();
@@ -836,11 +837,10 @@ describe('NativeScreenVideoSession', () => {
     expect(stopNativeVideo).toHaveBeenCalledWith('current-session');
   });
 
-  it('暂停提示沿宿主时钟递增，页面已运行较久时恢复仍保留真实帧间隔', async () => {
+  it('暂停期间只变更轨道状态，恢复时保留真实帧间隔', async () => {
     vi.useFakeTimers();
     const target = installWindowMessageTarget();
     const frames: VideoFrame[] = [];
-    const pauseFrames: VideoFrame[] = [];
     const adjustedFrames: VideoFrame[] = [];
     const onError = vi.fn();
     let reportSuspension!: (status: { sessionId: string; suspended: boolean }) => void;
@@ -856,16 +856,11 @@ describe('NativeScreenVideoSession', () => {
       },
     };
     let now = 10_000;
-    const createSuspendedFrame = vi.fn((_width: number, _height: number, timestamp: number) => {
-      const frame = Object.assign(createFrame(), { timestamp });
-      pauseFrames.push(frame);
-      return frame;
-    });
+    const track = createFakeTrack();
     const session = new NativeScreenVideoSession(desktop, {
       maxFps: 30,
       now: () => now,
       onError,
-      createSuspendedFrame,
       createAdjustedFrame: (frame, init) => {
         const adjusted = Object.assign({}, frame, init, { close: vi.fn() });
         adjustedFrames.push(adjusted);
@@ -876,7 +871,7 @@ describe('NativeScreenVideoSession', () => {
         writable: new WritableStream<VideoFrame>({ write: (frame) => { frames.push(frame); } }),
         stop: vi.fn(),
       }) as never,
-      createLocalTrack: () => ({ stop: vi.fn() } as never),
+      createLocalTrack: () => track as never,
     });
     const ready = session.start('window:1:0');
     await Promise.resolve();
@@ -884,19 +879,12 @@ describe('NativeScreenVideoSession', () => {
     await ready;
 
     reportSuspension({ sessionId: 'old-session', suspended: true });
-    expect(createSuspendedFrame).not.toHaveBeenCalled();
+    expect(track.mute).not.toHaveBeenCalled();
     reportSuspension({ sessionId: 'window-session', suspended: true });
-    await vi.waitFor(() => expect(frames).toHaveLength(2));
-    expect(createSuspendedFrame).toHaveBeenCalledWith(800, 500, 100_001, false);
-    await vi.waitFor(() => expect(pauseFrames[0].close).toHaveBeenCalledOnce());
-    now = 11_000;
-    await vi.advanceTimersByTimeAsync(1_000);
     now = 12_000;
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(frames).toHaveLength(4);
-    expect(pauseFrames.map((frame) => frame.timestamp)).toEqual([100_001, 1_100_000, 2_100_000]);
-    expect(pauseFrames[1].timestamp).toBeGreaterThan(pauseFrames[0].timestamp!);
-    expect(pauseFrames[2].timestamp).toBeGreaterThan(pauseFrames[1].timestamp!);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(track.isMuted).toBe(true);
+    expect(frames).toHaveLength(1);
     const staleFrame = createFrame();
     dispatchFrame(target, staleFrame, 'window-session');
     expect(staleFrame.close).toHaveBeenCalledOnce();
@@ -908,9 +896,10 @@ describe('NativeScreenVideoSession', () => {
       visibleRect: { x: 0, y: 0, width: 800, height: 500 },
     });
     dispatchFrame(target, resumedFrame, 'window-session');
-    await vi.waitFor(() => expect(frames).toHaveLength(5));
+    await vi.waitFor(() => expect(frames).toHaveLength(2));
+    expect(track.isMuted).toBe(false);
     expect(resumedFrame.close).toHaveBeenCalledOnce();
-    expect(frames[4]).toBe(adjustedFrames[0]);
+    expect(frames[1]).toBe(adjustedFrames[0]);
     expect(adjustedFrames[0].timestamp).toBe(2_300_000);
     expect(adjustedFrames[0].displayWidth).toBe(800);
     expect(adjustedFrames[0].displayHeight).toBe(500);
@@ -918,18 +907,18 @@ describe('NativeScreenVideoSession', () => {
     await vi.waitFor(() => expect(adjustedFrames[0].close).toHaveBeenCalledOnce());
     const nextFrame = Object.assign(createFrame(), { timestamp: 2_333_333, displayWidth: 800, displayHeight: 500 });
     dispatchFrame(target, nextFrame, 'window-session');
-    await vi.waitFor(() => expect(frames).toHaveLength(6));
-    expect(frames[5].timestamp! - frames[4].timestamp!).toBe(33_333);
+    await vi.waitFor(() => expect(frames).toHaveLength(3));
+    expect(frames[2].timestamp! - frames[1].timestamp!).toBe(33_333);
     await vi.advanceTimersByTimeAsync(2_000);
-    expect(frames).toHaveLength(6);
+    expect(frames).toHaveLength(3);
     expect(onError).not.toHaveBeenCalled();
     await session.stop();
   });
 
-  it('does not queue pause hints behind a blocked writer and clears the timer on stop', async () => {
+  it('已有真实帧写入受阻时，也能同步暂停且不产生新视频帧', async () => {
     vi.useFakeTimers();
     const target = installWindowMessageTarget();
-    let rejectHint!: (error: Error) => void;
+    const pendingWrite = deferred<void>();
     const writes: VideoFrame[] = [];
     let reportSuspension!: (status: { sessionId: string; suspended: boolean }) => void;
     const generator = {
@@ -937,12 +926,10 @@ describe('NativeScreenVideoSession', () => {
       writable: new WritableStream<VideoFrame>({
         write: (frame) => {
           writes.push(frame);
-          return writes.length === 2
-            ? new Promise<void>((_resolve, reject) => { rejectHint = reject; })
-            : undefined;
+          return pendingWrite.promise;
         },
       }),
-      stop: vi.fn(() => rejectHint?.(new Error('stopped'))),
+      stop: vi.fn(() => pendingWrite.reject(new Error('stopped'))),
     };
     const desktop: NativeVideoDesktopBridge = {
       recordScreenShareStartupTiming: vi.fn(),
@@ -952,33 +939,33 @@ describe('NativeScreenVideoSession', () => {
       onNativeVideoError: () => () => {},
       onNativeVideoSuspended: (callback) => { reportSuspension = callback; return () => {}; },
     };
+    const track = createFakeTrack();
     const session = new NativeScreenVideoSession(desktop, {
       maxFps: 30,
-      createSuspendedFrame: (_width, _height, timestamp) => Object.assign(createFrame(), { timestamp }),
       createGenerator: () => generator as never,
-      createLocalTrack: () => ({ stop: vi.fn() } as never),
+      createLocalTrack: () => track as never,
     });
     const ready = session.start('window:1:0');
     await Promise.resolve();
     dispatchFrame(target, Object.assign(createFrame(), { timestamp: 100_000 }), 'busy-session');
     await ready;
     reportSuspension({ sessionId: 'busy-session', suspended: true });
-    await vi.waitFor(() => expect(writes).toHaveLength(2));
     await vi.advanceTimersByTimeAsync(3_000);
-    expect(writes).toHaveLength(2);
+    expect(track.isMuted).toBe(true);
+    expect(writes).toHaveLength(1);
     await session.stop();
     await vi.advanceTimersByTimeAsync(2_000);
-    expect(writes).toHaveLength(2);
+    expect(writes).toHaveLength(1);
     expect(desktop.stopNativeVideo).toHaveBeenCalledWith('busy-session');
   });
 
-  it.each([true, false])('最小化提示可启动，恢复后的真实首帧到达=%s', async receivesFrame => {
+  it.each([true, false])('最小化时可发布暂停状态，恢复后的真实首帧到达=%s', async receivesFrame => {
     vi.useFakeTimers();
     const onError = vi.fn();
     const target = installWindowMessageTarget();
     let finishStart!: (value: { sessionId: string; changed: boolean }) => void;
     let reportSuspension!: (status: { sessionId: string; suspended: boolean }) => void;
-    const pauseFrame = Object.assign(createFrame(), { timestamp: 1 });
+    const frames: VideoFrame[] = [];
     const desktop: NativeVideoDesktopBridge = {
       recordScreenShareStartupTiming: vi.fn(),
       startNativeVideo: () => new Promise((resolve) => { finishStart = resolve; }),
@@ -990,13 +977,12 @@ describe('NativeScreenVideoSession', () => {
         return () => {};
       },
     };
-    const track = { stop: vi.fn() };
+    const track = createFakeTrack();
     const session = new NativeScreenVideoSession(desktop, {
       maxFps: 30, firstFrameTimeoutMs: 100, onError,
-      createSuspendedFrame: () => pauseFrame,
       createGenerator: () => ({
         contentHint: '',
-        writable: new WritableStream<VideoFrame>({ write: () => {} }),
+        writable: new WritableStream<VideoFrame>({ write: frame => { frames.push(frame); } }),
         stop: vi.fn(),
       }) as never,
       createLocalTrack: () => track as never,
@@ -1005,14 +991,17 @@ describe('NativeScreenVideoSession', () => {
     reportSuspension({ sessionId: 'early-session', suspended: true });
     finishStart({ sessionId: 'early-session', changed: true });
     expect(await ready).toBe(track);
+    expect(track.isMuted).toBe(true);
     await vi.advanceTimersByTimeAsync(200);
     expect(onError).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(pauseFrame.close).toHaveBeenCalledOnce());
+    expect(frames).toHaveLength(0);
     expect(desktop.recordScreenShareStartupTiming).not.toHaveBeenCalled();
     reportSuspension({ sessionId: 'early-session', suspended: false });
     if (receivesFrame) dispatchFrame(target, createFrame(), 'early-session');
     await vi.advanceTimersByTimeAsync(101);
     if (receivesFrame) {
+      expect(track.isMuted).toBe(false);
+      expect(frames).toHaveLength(1);
       expect(desktop.recordScreenShareStartupTiming).toHaveBeenCalledWith('early-session', 'screenVideoFirstFrame', expect.any(Number));
       expect(onError).not.toHaveBeenCalled();
     } else {

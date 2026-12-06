@@ -1,7 +1,7 @@
 import { computed, markRaw, onScopeDispose, ref, shallowRef, watch } from 'vue';
 import { useNotice } from '../feedback/useNotice';
 import {
-  AudioPresets, ConnectionState, DisconnectReason, LocalAudioTrack, Room, RoomEvent, Track,
+  AudioPresets, ConnectionState, DisconnectReason, LocalAudioTrack, Room, RoomEvent, Track, TrackEvent,
   type LocalTrack, type Participant, type RemoteParticipant,
   type ParticipantTrackPermission,
 } from 'livekit-client';
@@ -252,11 +252,11 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   }));
   watch(annotationShare, annotations.updateLocalShare, { flush: 'sync' });
   let annotatedCaptureSession: string | undefined;
-  watch(annotations.strokes, strokes => {
+  watch([annotations.strokes, annotations.ownAnnotationsVisible], ([strokes, visible]) => {
     const desktop = window.lycanDesktop;
     if (!desktop?.updateScreenAnnotationOverlay) return;
     const capture = screenShareResource;
-    const share = capture?.captureSessionId && annotationShare();
+    const share = visible && capture?.captureSessionId && annotationShare();
     const localIdentity = activeRoom.value?.localParticipant.identity;
     const localStrokes = share ? strokes.filter(stroke => stroke.owner === localIdentity && stroke.sid === share.sid) : [];
     const paths = localStrokes.map((stroke): AnnotationOverlayPath => ({
@@ -609,6 +609,13 @@ export function useRtcRoom(options?: RtcRoomOptions) {
           && roomTracks.publishedSids.get(publication.track) !== publication.trackSid) {
           roomTracks.publishedSids.set(publication.track, publication.trackSid);
           updateTrackSubscriptionPermissions(currentRoom);
+        }
+        const track = publication.track;
+        if (track && screenShareResource && !screenShareResource.stopping
+            && track === screenShareResource.videoSession?.track && publication.trackInfo
+            && track.isMuted !== publication.trackInfo.muted) {
+          // 发布请求发送后、SID 分配前的暂停变化要在发布完成后重新同步。
+          track.emit(track.isMuted ? TrackEvent.Muted : TrackEvent.Unmuted, track);
         }
         if (publication.source === Track.Source.ScreenShare) options?.events?.screenShareStarted?.();
         refresh();

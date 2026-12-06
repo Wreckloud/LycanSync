@@ -19,14 +19,19 @@ $files = @($installerName, "$installerName.blockmap", $sourceName, $noticeName, 
 $original = @{}
 $livekitBinary = Join-Path $fixtureRoot 'release/livekit/livekit-server'
 $livekitProvenance = Join-Path $fixtureRoot 'vendor/livekit/provenance.json'
+$livekitPatch = Join-Path $fixtureRoot 'vendor/livekit/server-screen-share-recovery.patch'
 New-Item -ItemType Directory -Force -Path (Split-Path $livekitBinary -Parent), (Split-Path $livekitProvenance -Parent) | Out-Null
 foreach ($name in $files) { $original[$name] = [Text.Encoding]::UTF8.GetBytes("synthetic $name") }
 $installerSha = [Convert]::ToBase64String([Security.Cryptography.SHA512]::Create().ComputeHash($original[$installerName]))
 $original['latest.yml'] = [Text.Encoding]::UTF8.GetBytes("version: $version`npath: $installerName`nsha512: $installerSha`n")
 function Reset-Fixture {
     [IO.File]::WriteAllText($livekitBinary, 'synthetic LiveKit; not executed')
-    @{ sdkCommit = 'tested-sdk'; serverCommit = 'tested-server'; protocol = 19; serverBinarySha256 = (Get-FileHash -LiteralPath $livekitBinary -Algorithm SHA256).Hash.ToLowerInvariant() } `
-        | ConvertTo-Json | Set-Content -LiteralPath $livekitProvenance -Encoding utf8
+    [IO.File]::WriteAllText($livekitPatch, 'synthetic LiveKit source patch')
+    @{
+        sdkCommit = 'tested-sdk'; serverCommit = 'tested-server'; protocol = 19
+        serverPatchSha256 = (Get-FileHash -LiteralPath $livekitPatch -Algorithm SHA256).Hash.ToLowerInvariant()
+        serverBinarySha256 = (Get-FileHash -LiteralPath $livekitBinary -Algorithm SHA256).Hash.ToLowerInvariant()
+    } | ConvertTo-Json | Set-Content -LiteralPath $livekitProvenance -Encoding utf8
     foreach ($name in $files) { [IO.File]::WriteAllBytes((Join-Path $client $name), $original[$name]) }
     $entries = foreach ($name in $files) {
         $bytes = $original[$name]
@@ -61,6 +66,7 @@ $zip = [IO.Compression.ZipFile]::OpenRead($archive)
 try {
     $names = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
     if ('maintenance/maintain-releases.py' -cnotin $names) { throw '部署 ZIP 缺少发布维护工具' }
+    if ('maintenance/sample-rtc-network.py' -cnotin $names) { throw '部署 ZIP 缺少 RTC 网络采样工具' }
     if ('install.py' -cnotin $names) { throw '部署 ZIP 缺少首次安装入口' }
     if ('QUICKSTART.md' -cnotin $names) { throw '部署 ZIP 缺少服主首次安装手册' }
     if ($zip.Entries | Where-Object { $_.FullName.Contains('\') }) { throw 'ZIP 含非 Linux 目录分隔符' }
@@ -104,6 +110,8 @@ Require-Rejected { [IO.File]::WriteAllText($installer, 'wrong installer') } 'SHA
 Require-Rejected { Remove-Item -LiteralPath (Join-Path $client $recordName) } '缺少同版本分发校验记录'
 Require-Rejected { [IO.File]::WriteAllText($livekitBinary, 'wrong binary') } 'LiveKit 服务端缺失或校验失败'
 Require-Rejected { Remove-Item -LiteralPath $livekitBinary } 'LiveKit 服务端缺失或校验失败'
+Require-Rejected { [IO.File]::WriteAllText($livekitPatch, 'wrong patch') } 'LiveKit 服务端源码补丁缺失或与来源记录不符'
+Require-Rejected { Remove-Item -LiteralPath $livekitPatch } 'LiveKit 服务端源码补丁缺失或与来源记录不符'
 Require-Rejected {
     $path = Join-Path $client $recordName
     $record = Get-Content -LiteralPath $path -Raw | ConvertFrom-Json

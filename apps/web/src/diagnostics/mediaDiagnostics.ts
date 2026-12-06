@@ -1,5 +1,5 @@
 import { Track, type LocalVideoTrack, type Participant, type Room, type TrackPublication } from 'livekit-client';
-import { readTrackTarget, readVideoLayers, readVideoSourceSample, type TrackTarget, type VideoLayerStats } from '../rtc/mediaStats';
+import { readTrackTarget, readTransportFeedback, readVideoLayers, readVideoSourceSample, type TrackTarget, type VideoLayerStats } from '../rtc/mediaStats';
 import { readNativeVideoInput } from '../rtc/nativeScreenVideo';
 import { audioCounters, readAudioQuality, readMicrophoneUplink } from './audioQuality';
 import { isScreenShareViewVisible, readScreenShareViewing } from '../rtc/screenShareViewing';
@@ -39,6 +39,7 @@ export interface MediaDiagnosticsSnapshot {
   streams: StreamStats[];
   audio: { identity: string; source: 'microphone' | 'screen_share_audio'; direction: '发送' | '接收';
     microphoneReference?: string;
+    iceProtocol?: VideoLayerStats['iceProtocol'];
     sampleRate: number | null; channels: number | null; packetsLost: number | null; jitterMs: number | null;
     quality?: ReturnType<typeof readAudioQuality> | null; uplink?: ReturnType<typeof readMicrophoneUplink> }[];
   process: DesktopProcessMetrics | null;
@@ -218,6 +219,7 @@ export function createMediaDiagnosticsSampler() {
             const settings = track.mediaStreamTrack.getSettings();
             let packetsLost: number | null = null;
             let jitterMs: number | null = null;
+            let iceProtocol: VideoLayerStats['iceProtocol'];
             let quality: ReturnType<typeof readAudioQuality> | null = null;
             let uplink: ReturnType<typeof readMicrophoneUplink> | undefined;
             const senders: RTCOutboundRtpStreamStats[] = [];
@@ -232,8 +234,9 @@ export function createMediaDiagnosticsSampler() {
               if (!local && stat.type === 'inbound-rtp') receivers.push(stat);
             });
             // 接收端重建时可能同时出现新旧流，不能按报告顺序选取计数。
-            if (receivers.length === 1) {
+            if (report && receivers.length === 1) {
               const [stat] = receivers;
+              if (stat.transportId) iceProtocol = readTransportFeedback(report, stat.transportId).iceProtocol;
               const counters = audioCounters(stat);
               quality = readAudioQuality(counters, previousAudio.get(trackId));
               previousAudio.set(trackId, counters);
@@ -242,13 +245,15 @@ export function createMediaDiagnosticsSampler() {
             }
             // 重发布时若仍有两个发送流，不能任选其一作为麦克风的上行。
             if (report && senders.length === 1) {
-              uplink = readMicrophoneUplink(report, senders[0], previousAudio.get(trackId));
-              previousAudio.set(trackId, audioCounters(senders[0]));
+              const [stat] = senders;
+              if (stat.transportId) iceProtocol = readTransportFeedback(report, stat.transportId).iceProtocol;
+              uplink = readMicrophoneUplink(report, stat, previousAudio.get(trackId));
+              previousAudio.set(trackId, audioCounters(stat));
             }
             snapshot.audio.push({ identity: participant.identity, source: source === Track.Source.Microphone
               ? 'microphone' : 'screen_share_audio', direction, sampleRate: settings.sampleRate ?? null,
               ...(source === Track.Source.Microphone && { microphoneReference: await publicationReferenceFor(publication, 'microphone') }),
-              channels: settings.channelCount ?? null, packetsLost, jitterMs, quality, uplink });
+              channels: settings.channelCount ?? null, packetsLost, jitterMs, quality, uplink, iceProtocol });
             if (!quality && !uplink) previousAudio.delete(trackId);
           }
         } catch {

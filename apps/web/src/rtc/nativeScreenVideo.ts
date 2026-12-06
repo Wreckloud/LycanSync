@@ -1,6 +1,5 @@
 import { readScreenSharePreferences, type ScreenSharePreferences } from '../settings/screenSharePreferences';
 import { LocalVideoTrack } from 'livekit-client';
-import { createScreenStatusFrame } from './screenStatusFrame';
 import { DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY, SCREEN_SHARE_LOWER_LAYER_FPS, screenShareContentHint, screenShareDegradationPreference, screenShareLowerLayers, screenShareQuality, type CustomScreenShareQuality, type ScreenShareQualityId } from './screenShareQuality';
 import { applyScreenShareEncoding, hasScreenShareSimulcast, readScreenShareEncoding, screenShareEncodingLimits } from './screenShareEncoding';
 
@@ -32,7 +31,6 @@ interface NativeScreenVideoOptions {
   firstFrameTimeoutMs?: number;
   createGenerator?: () => GeneratedVideoTrack;
   createLocalTrack?: (track: MediaStreamTrack) => LocalVideoTrack;
-  createSuspendedFrame?: (width: number, height: number, timestamp: number, waitingForGame?: boolean) => VideoFrame;
   createAdjustedFrame?: (frame: VideoFrame, init: VideoFrameInit) => VideoFrame;
   onError?: (code: string) => void;
   canChangeGameSource?: () => boolean;
@@ -45,7 +43,6 @@ interface NativeScreenVideoOptions {
 }
 
 const FIRST_FRAME_TIMEOUT_MS = 8_000;
-const SUSPENDED_HINT_INTERVAL_MS = 1_000;
 const DEMAND_CHECK_INTERVAL_MS = 500;
 const LOWER_LAYER_DEMAND_DELAY_MS = 3_000;
 const RESIZE_SETTLE_MS = 500;
@@ -100,7 +97,6 @@ export class NativeScreenVideoSession {
   private readonly firstFrameTimeoutMs: number;
   private readonly now: () => number;
   private readonly onError?: (code: string) => void;
-  private readonly createSuspendedFrame: (width: number, height: number, timestamp: number, waitingForGame?: boolean) => VideoFrame;
   private readonly createAdjustedFrame: (frame: VideoFrame, init: VideoFrameInit) => VideoFrame;
   private removeHelperErrorListener?: () => void;
   private removeSuspensionListener?: () => void;
@@ -113,14 +109,14 @@ export class NativeScreenVideoSession {
   private nativeStopUnconfirmed = false;
   private startupResolve?: () => void;
   private startupReject?: (error: Error) => void;
-  private suspensionTimer?: ReturnType<typeof setInterval>;
+  private suspensionUpdate?: Promise<void>;
   private writePromise?: Promise<void>;
   private unconfirmedFrame?: VideoFrame;
   private writingFrame?: VideoFrame;
   private pendingFrame?: { frame: VideoFrame; receivedAt: number };
   private unconfirmedFrameSessionId?: string;
   private lastTimestamp = Number.NEGATIVE_INFINITY;
-  private timestampClock?: { localMicros: number; frameMicros: number; offset: number };
+  private timestampOffset?: number;
   private frameWidth = 1280;
   private frameHeight = 720;
   private layerResizeTimer?: ReturnType<typeof setTimeout>;
@@ -135,7 +131,6 @@ export class NativeScreenVideoSession {
   private submittedFrames = 0;
   private completedWrites = 0;
   private writeFailures = 0;
-  private placeholderFrames = 0;
   private startedAt: number | undefined;
   private firstFrameMs: number | null = null;
   private gameFollowId?: string;
@@ -175,23 +170,23 @@ export class NativeScreenVideoSession {
     this.canChangeGameSource = options.canChangeGameSource;
     this.onGameSourceChanging = options.onGameSourceChanging;
     this.onGameSourceChanged = options.onGameSourceChanged;
-    this.createSuspendedFrame = options.createSuspendedFrame ?? createSuspendedFrame;
     this.createAdjustedFrame = options.createAdjustedFrame
       ?? ((frame, init) => new VideoFrame(frame, init));
     this.generator = (options.createGenerator ?? createVideoGenerator)();
     this.generator.contentHint = options.contentHint ?? 'motion';
     this.writer = this.generator.writable.getWriter();
-    this.track = (options.createLocalTrack ?? ((track) => new LocalVideoTrack(track, {}, true)))(this.generator);
+    this.track = options.createLocalTrack?.(this.generator) ?? new NativeScreenTrack(this.generator,
+      () => this.suspended ? this.frameDimensions ?? this.resolution : undefined);
     nativeVideoInputs.set(this.generator, this);
   }
 
   readDiagnostics() {
-    // 真实来源帧与最小化提示分开累计；写入完成数包含两者，不代表编码或网络确认。
+    // 写入完成是页面轨道的计数，不代表编码或网络送达。
     return { sessionId: this.sessionId ?? null, receivedFrames: this.receivedFrames,
       backpressureDroppedFrames: this.backpressureDroppedFrames,
       suspendedDroppedFrames: this.suspendedDroppedFrames, submittedFrames: this.submittedFrames,
       completedWrites: this.completedWrites, writeFailures: this.writeFailures,
-      placeholderFrames: this.placeholderFrames, pendingWrite: this.writing, firstFrameMs: this.firstFrameMs,
+      pendingWrite: this.writing, firstFrameMs: this.firstFrameMs,
       requestedFrameRate: this.maxFps, captureFrameRate: this.captureFrameRate,
       deliveryFrameRate: this.deliveryFrameRate,
       frameRateAdjustmentFailed: this.frameRateAdjustmentFailed };
@@ -439,7 +434,7 @@ export class NativeScreenVideoSession {
     this.removeHelperErrorListener = undefined;
     this.removeSuspensionListener?.();
     this.removeSuspensionListener = undefined;
-    this.clearSuspensionTimer();
+    clearTimeout(this.restoreTimer);
     this.startupReject?.(new Error('nativeVideoSessionStopped'));
     this.gameFirstFrameReject?.(new Error('nativeVideoSessionStopped'));
     this.gameFirstFrameReject = undefined;
@@ -523,7 +518,7 @@ export class NativeScreenVideoSession {
       frame.close();
       return;
     }
-    if (this.writing) {
+    if (this.writing || this.suspensionUpdate) {
       // 只保留最新待写帧，避免写入耗时略超一帧时每隔一帧才送进编码器。
       if (this.pendingFrame) {
         this.pendingFrame.frame.close();
@@ -551,12 +546,8 @@ export class NativeScreenVideoSession {
       }
     }
     if (Number.isFinite(frame.timestamp)) {
-      if (!this.timestampClock) {
-        const aligned = Math.max(frame.timestamp!, this.lastTimestamp + 1);
-        this.timestampClock = { localMicros: Math.round(this.now() * 1000), frameMicros: aligned,
-          offset: aligned - frame.timestamp! };
-      }
-      const timestamp = Math.max(frame.timestamp! + this.timestampClock.offset, this.lastTimestamp + 1);
+      this.timestampOffset ??= Math.max(0, this.lastTimestamp + 1 - frame.timestamp!);
+      const timestamp = Math.max(frame.timestamp! + this.timestampOffset, this.lastTimestamp + 1);
       if (timestamp !== frame.timestamp) init.timestamp = timestamp;
     }
     if (init.displayWidth !== undefined || init.timestamp !== undefined) {
@@ -594,20 +585,30 @@ export class NativeScreenVideoSession {
     this.suspended = suspended;
     this.lowerLayerDemandSince = undefined;
     this.lastDemandCheck = Number.NEGATIVE_INFINITY;
-    this.clearSuspensionTimer();
+    clearTimeout(this.restoreTimer);
+    this.restoreTimer = undefined;
     if (suspended) {
       if (this.pendingFrame) {
         this.pendingFrame.frame.close();
         this.pendingFrame = undefined;
         this.suspendedDroppedFrames++;
       }
-      this.writeSuspendedFrame();
-      if (this.stopped) return;
-      this.suspensionTimer = setInterval(() => this.writeSuspendedFrame(), SUSPENDED_HINT_INTERVAL_MS);
-    } else if (this.placeholderFrames && this.firstFrameMs === null) {
+    } else if (!this.startupResolve && this.firstFrameMs === null) {
       // 从最小化启动的会话在恢复后才开始计算真实首帧超时。
       this.restoreTimer = setTimeout(() => this.fail('nativeVideoFirstFrameTimeout'), this.firstFrameTimeoutMs);
     }
+    // 轨道静音状态会随发布信息送到后来加入的观看者，暂停期间不给视频轨道补画面。
+    const update = (suspended ? this.track.mute() : this.track.unmute()).then(() => {
+      if (suspended && this.suspended && !this.stopped) {
+        this.startupResolve?.();
+        this.startupResolve = undefined;
+      }
+    }).catch(() => this.fail('nativeVideoSuspensionFailed')).finally(() => {
+      if (this.suspensionUpdate !== update) return;
+      this.suspensionUpdate = undefined;
+      this.flushPendingFrame();
+    });
+    this.suspensionUpdate = update;
   }
 
   private scheduleLayerResize(): void {
@@ -655,27 +656,6 @@ export class NativeScreenVideoSession {
     if (encodings.length > 1) options.screenShareSimulcastLayers = layers;
   }
 
-  private writeSuspendedFrame(): void {
-    if (this.stopped || !this.suspended || this.writing) return;
-    const scale = Math.min(1, this.resolution.width / this.frameWidth, this.resolution.height / this.frameHeight);
-    const width = Math.max(1, Math.round(this.frameWidth * scale));
-    const height = Math.max(1, Math.round(this.frameHeight * scale));
-    // 提示帧沿用当前宿主帧的时钟；页面运行时长不能让恢复画面跳到未来。
-    const localMicros = Math.round(this.now() * 1000);
-    const frameMicros = this.timestampClock
-      ? this.timestampClock.frameMicros + Math.max(0, localMicros - this.timestampClock.localMicros) : localMicros;
-    const timestamp = Math.max(frameMicros, this.lastTimestamp + 1);
-    try {
-      this.writeFrame(this.createSuspendedFrame(width, height, timestamp,
-        Boolean(this.gameFollowId && (this.gameTargetClosed || this.gameSourceChanging))));
-      this.placeholderFrames++;
-      this.startupResolve?.();
-      this.startupResolve = undefined;
-    } catch {
-      this.fail('nativeVideoPauseFrameFailed');
-    }
-  }
-
   private writeFrame(frame: VideoFrame): void {
     if (Number.isFinite(frame.timestamp)) this.lastTimestamp = Math.max(this.lastTimestamp, frame.timestamp);
     this.writingFrame = frame;
@@ -687,23 +667,21 @@ export class NativeScreenVideoSession {
     }).finally(() => {
       frame.close();
       if (this.writingFrame === frame) this.writingFrame = undefined;
-      const pending = this.pendingFrame;
-      if (!pending) return;
-      this.pendingFrame = undefined;
-      if (this.now() - pending.receivedAt > MAX_PENDING_FRAME_AGE_MS) {
-        pending.frame.close();
-        this.backpressureDroppedFrames++;
-      } else {
-        this.submitFrame(pending.frame);
-      }
+      this.flushPendingFrame();
     });
   }
 
-  private clearSuspensionTimer(): void {
-    clearTimeout(this.restoreTimer);
-    this.restoreTimer = undefined;
-    if (this.suspensionTimer !== undefined) clearInterval(this.suspensionTimer);
-    this.suspensionTimer = undefined;
+  private flushPendingFrame(): void {
+    if (this.stopped || this.suspended || this.writing || this.suspensionUpdate) return;
+    const pending = this.pendingFrame;
+    if (!pending) return;
+    this.pendingFrame = undefined;
+    if (this.now() - pending.receivedAt > MAX_PENDING_FRAME_AGE_MS) {
+      pending.frame.close();
+      this.backpressureDroppedFrames++;
+    } else {
+      this.submitFrame(pending.frame);
+    }
   }
 
   private scheduleGameFollow(): void {
@@ -747,7 +725,7 @@ export class NativeScreenVideoSession {
         throw error;
       });
       this.sessionId = started.sessionId;
-      this.timestampClock = undefined;
+      this.timestampOffset = undefined;
       if (this.stopped) return;
       if (started.changed !== true || !started.sessionId || started.gameFollowId !== id) throw new Error('nativeGameFollowUnavailable');
       this.sourceId = next.sourceId;
@@ -796,13 +774,15 @@ export class NativeScreenVideoSession {
   }
 }
 
-function createSuspendedFrame(width: number, height: number, timestamp: number, waitingForGame = false): VideoFrame {
-  return createScreenStatusFrame(width, height, timestamp, waitingForGame ? {
-    title: '正在切换英雄联盟画面', description: '等待大厅或对局窗口就绪',
-  } : {
-    title: '共享窗口已最小化',
-    description: '恢复窗口后继续共享',
-  });
+class NativeScreenTrack extends LocalVideoTrack {
+  constructor(track: MediaStreamTrack, private readonly pausedDimensions: () => { width: number; height: number } | undefined) {
+    super(track, {}, true);
+  }
+
+  async waitForDimensions(timeout?: number) {
+    // 先发布已暂停的共享，恢复后由真实画面更新分层尺寸。
+    return this.pausedDimensions() ?? super.waitForDimensions(timeout);
+  }
 }
 
 function createVideoGenerator(): GeneratedVideoTrack {

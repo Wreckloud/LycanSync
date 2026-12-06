@@ -48,6 +48,7 @@ export function useRtcRoom(options) {
   const remoteControlAvailable = ref({}), remoteControlRequest = ref(null);
   const controlApprovals = [];
   const inputs = [], annotationPackets = [];
+  const annotationOwners = new Map();
   const annotations = markRaw(useScreenAnnotations({ room: () => room.value, localShare: () => {
     void revision.value;
     const publication = local.getTrackPublication(Track.Source.ScreenShare);
@@ -99,6 +100,10 @@ export function useRtcRoom(options) {
   const local = makeParticipant('user-viewing-user', '自己', true);
   local.publishData = async (payload, options) => {
     annotationPackets.push({ message: JSON.parse(new TextDecoder().decode(payload)), options });
+    for (const identity of options?.destinationIdentities ?? []) {
+      const owner = annotationOwners.get(identity);
+      if (owner) owner.annotations.receive(owner.room, local.identity, payload);
+    }
   };
   const friends = ['A','B','C','D','E','F','G','H'].map((id) => makeParticipant(id, '成员' + id));
   window.__viewingTest = {
@@ -158,6 +163,17 @@ export function useRtcRoom(options) {
       for (const member of [local, ...friends]) member.isScreenShareEnabled = ids.includes(member.identity);
       revision.value++;
     },
+    sharePaused(identity, paused) {
+      const member = [local, ...friends].find(candidate => candidate.identity === identity);
+      member.isScreenShareEnabled = true;
+      const publication = member.getTrackPublication('screen_share');
+      if (publication instanceof RemoteTrackPublication) {
+        publication.updateInfo({ ...publication.trackInfo, muted: paused });
+      } else {
+        publication.isMuted = paused;
+      }
+      revision.value++;
+    },
     microphones(ids) {
       for (const member of friends) member.isMicrophoneEnabled = ids.includes(member.identity);
       revision.value++;
@@ -170,9 +186,26 @@ export function useRtcRoom(options) {
     grant(identity) { remoteControlPending.value = null; remoteControlActive.value = { identity, shareSessionId: identity + '-share', controlSessionId: identity + '-control', trackSid: 'share-' + identity }; },
     inputEvents() { return inputs.slice(); },
     annotationPackets() { return annotationPackets.slice(); },
+    authorizeAnnotationOwner(identity) {
+      const ownerRoom = { localParticipant: { identity, publishData: async (payload, { destinationIdentities }) => {
+        if (destinationIdentities.includes(local.identity)) annotations.receive(room.value, identity, payload);
+      } }, remoteParticipants: new Map([[local.identity, local]]) };
+      const owner = useScreenAnnotations({ room: () => ownerRoom, localShare: () => ({ sid: 'share-' + identity }) });
+      annotationOwners.set(identity, { room: ownerRoom, annotations: owner });
+      owner.updateLocalShare();
+    },
     permitAnnotation(identity, allowed) {
       annotations.receive(room.value, identity, new TextEncoder().encode(JSON.stringify({
         type: 'permit', sid: 'share-' + identity, key: allowed ? 'permit-for-test' : null,
+      })));
+    },
+    drawOnOwnShare(author, id) {
+      annotations.updateLocalShare();
+      const grant = annotationPackets.findLast(({ message }) => message.type === 'permit' && message.key)?.message;
+      if (!grant) throw new Error('分享者未向观看者发放画笔权限');
+      const points = id === 'first-line' ? [[300, 350], [650, 420]] : [[350, 640], [700, 570]];
+      annotations.receive(room.value, author, new TextEncoder().encode(JSON.stringify({
+        ...grant, type: 'stroke', id, points, color: '#75dda6', width: 8, mode: 'keep', phase: 'complete',
       })));
     },
     relayFirstAnnotation(owner, author, phase, tip) {
@@ -195,6 +228,7 @@ export function useRtcRoom(options) {
     reorder() { participants.value = [local, ...friends.slice().reverse()]; revision.value++; }
   };
   window.addEventListener('pagehide', () => {
+    for (const owner of annotationOwners.values()) owner.annotations.reset();
     shareAudioTracks.forEach(audio => audio.mediaStreamTrack.stop());
     void shareAudioContext?.close();
     for (const { video, source } of screenSources.values()) { video.stop(); source.stop(); }
@@ -257,6 +291,46 @@ export function useRtcRoom(options) {
 async function sharing(page: Page, ids: string[]) {
   await page.evaluate((identities) => (window as unknown as { __viewingTest: { sharing(ids: string[]): void } }).__viewingTest.sharing(identities), ids);
 }
+
+test('观看端打开已暂停的共享时本地显示提示，并在同一轨道恢复真实画面', async ({ page }, testInfo) => {
+  const sourcePaused = (paused: boolean) => page.evaluate((value) => {
+    (window as unknown as { __viewingTest: { sharePaused(id: string, paused: boolean): void } }).__viewingTest.sharePaused('A', value);
+  }, paused);
+  const sendFrame = (color: string) => page.evaluate((value) => {
+    (window as unknown as { __viewingTest: { paintShare(id: string, width: number, height: number, color: string): void } })
+      .__viewingTest.paintShare('A', 320, 180, value);
+  }, color);
+  await sourcePaused(true);
+  const member = page.getByTestId('participant-card').filter({ hasText: '成员A' });
+  await expect(member.getByRole('status').filter({ hasText: '等待对方恢复画面' })).toBeVisible();
+  await member.getByRole('button', { name: '观看成员A的共享画面' }).click();
+  const player = page.locator('.viewing-tile');
+  await expect(player.getByText('共享画面已暂停')).toBeVisible();
+  const screenshot = testInfo.outputPath('share-paused.png');
+  await player.screenshot({ path: screenshot });
+  const video = player.locator('video');
+  await expect(video).not.toHaveClass(/is-video-ready/);
+  await sourcePaused(false);
+  await sendFrame('#3aa475');
+  await expect(player.getByText('共享画面已暂停')).toHaveCount(0);
+  await expect(video).toHaveClass(/is-video-ready/);
+  const trackId = () => video.evaluate(element => ((element as HTMLVideoElement).srcObject as MediaStream).getVideoTracks()[0].id);
+  const originalTrackId = await trackId();
+  await sourcePaused(true);
+  await expect(player.getByText('等待对方恢复画面')).toBeVisible();
+  await expect(video).not.toHaveClass(/is-video-ready/);
+  await video.evaluate(async (element) => {
+    const cachedFrame = new Promise<void>(resolve => (element as HTMLVideoElement).requestVideoFrameCallback(() => resolve()));
+    (window as unknown as { __viewingTest: { sharePaused(id: string, paused: boolean): void } }).__viewingTest.sharePaused('A', false);
+    await cachedFrame;
+  });
+  await expect(player.getByText('等待对方恢复画面')).toBeVisible();
+  await expect(video).not.toHaveClass(/is-video-ready/);
+  await sendFrame('#477ad1');
+  await expect(player.getByText('共享画面已暂停')).toHaveCount(0);
+  await expect(video).toHaveClass(/is-video-ready/);
+  expect(await trackId()).toBe(originalTrackId);
+});
 
 test('群头像绿标只显示本人所在的语音群组', async ({ page }, testInfo) => {
   const first = page.getByRole('button', { name: /^观看测试，/ });
@@ -1374,6 +1448,45 @@ async function openWatching(page: Page) {
   return viewer;
 }
 
+test('暂停提示在成员卡片、窄网格和聚焦画面使用同一套样式并调整字号', async ({ page }, testInfo) => {
+  await sharing(page, ['A', 'B', 'C', 'D']);
+  await page.evaluate(() => {
+    (window as unknown as { __viewingTest: { sharePaused(id: string, paused: boolean): void } }).__viewingTest.sharePaused('A', true);
+  });
+  const member = page.getByTestId('participant-card').filter({ hasText: '成员A' });
+  const card = member.locator('.share-pause-placeholder');
+  await expect(card).toBeVisible();
+  const readTitleSize = (hint: typeof card) => hint.getByText('共享画面已暂停', { exact: true })
+    .evaluate(title => Number.parseFloat(getComputedStyle(title).fontSize));
+  const cardFont = await readTitleSize(card);
+  const background = await card.evaluate(element => getComputedStyle(element).backgroundImage);
+  expect(background).not.toBe('none');
+  await member.screenshot({ path: testInfo.outputPath('pause-member-card.png') });
+
+  const viewer = await openWatching(page);
+  await viewer.emulateMedia({ reducedMotion: 'reduce' });
+  await viewer.setViewportSize({ width: 760, height: 520 });
+  const tiles = viewer.locator('.viewing-tile:not([inert])');
+  await expect(tiles).toHaveCount(4);
+  const tile = tiles.filter({ hasText: '等待对方恢复画面' });
+  const hint = tile.locator('.share-pause-placeholder');
+  await expect(hint).toBeVisible();
+  const gridFont = await readTitleSize(hint);
+  await expect(hint).toHaveCSS('background-image', background);
+  expect(gridFont).toBeGreaterThan(cardFont);
+  expect(await hint.evaluate(element => element.scrollHeight <= element.clientHeight)).toBe(true);
+  await viewer.locator('.viewing-grid').screenshot({ path: testInfo.outputPath('pause-narrow-grid.png') });
+
+  await viewer.setViewportSize({ width: 1280, height: 800 });
+  await tile.getByRole('button', { name: '聚焦成员A' }).click();
+  await expect(tiles).toHaveCount(1);
+  await expect.poll(() => readTitleSize(hint)).toBeGreaterThan(gridFont);
+  await expect(hint).toHaveCSS('background-image', background);
+  expect(await hint.evaluate(element => element.scrollHeight <= element.clientHeight)).toBe(true);
+  await tile.screenshot({ path: testInfo.outputPath('pause-large-focus.png') });
+  await viewer.close();
+});
+
 test('混合宽高比的三路和四路共享等格排列，主窗和弹出窗复用聚焦过渡', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1412, height: 1000 });
   const sources = [
@@ -1888,7 +2001,7 @@ test('远控确认只选择显示器与观看范围，画笔设置有单独入�
   ]);
 });
 
-test('绘制权限默认关闭，菜单与设置共用保存状态', async ({ page }, testInfo) => {
+test('绘制权限默认开启，菜单与设置共用保存状态', async ({ page }, testInfo) => {
   const openSettings = async () => {
     await page.getByRole('button', { name: '设置', exact: true }).click();
     await page.getByRole('button', { name: '共享与录制', exact: true }).click();
@@ -1899,18 +2012,62 @@ test('绘制权限默认关闭，菜单与设置共用保存状态', async ({ pa
     return page.getByRole('region', { name: '共享选项', exact: true }).getByRole('checkbox', { name: '允许观看者绘制' });
   };
   const menu = await openMenu();
-  await expect(menu).not.toBeChecked();
-  await menu.check();
+  await expect(menu).toBeChecked();
+  await menu.uncheck();
   await page.keyboard.press('Escape');
-  await expect(await openSettings()).toBeChecked();
+  await expect(await openSettings()).not.toBeChecked();
   await page.reload();
   const setting = await openSettings();
-  await expect(setting).toBeChecked();
+  await expect(setting).not.toBeChecked();
+  await setting.check();
   await setting.locator('xpath=../../..').screenshot({ path: testInfo.outputPath('screen-annotation-settings.png'), animations: 'disabled' });
-  await setting.uncheck();
   await page.getByRole('button', { name: '返回应用', exact: true }).click();
   await page.getByRole('button', { name: /^观看测试，/ }).dblclick();
-  await expect(await openMenu()).not.toBeChecked();
+  await expect(await openMenu()).toBeChecked();
+});
+
+test('自己的共享只有本机笔迹开关，隐藏期间收到的笔迹仍可重新显示', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 760, height: 820 });
+  await sharing(page, ['user-viewing-user', 'A']);
+  const ownCard = page.getByRole('button', { name: '观看自己的共享画面', exact: true });
+  await expect(ownCard).toBeVisible();
+  await ownCard.click();
+  const tile = page.locator('.viewing-tile:not([inert])');
+  const visibility = tile.getByRole('button', { name: '本机笔迹', exact: true });
+  const status = visibility.locator('.annotation-visibility-status');
+  const ink = tile.locator('.screen-annotation-ink');
+  const draw = (id: string) => page.evaluate(strokeId => {
+    const rtc = (window as unknown as { __viewingTest: {
+      drawOnOwnShare(author: string, id: string): void; paintShare(id: string, width: number, height: number, color: string): void;
+    } }).__viewingTest;
+    rtc.paintShare('user-viewing-user', 320, 180, '#304554');
+    rtc.drawOnOwnShare('A', strokeId);
+  }, id);
+  await tile.hover();
+  await expect(visibility).toHaveAttribute('aria-pressed', 'true');
+  await expect(tile.getByRole('button', { name: '开启画笔', exact: true })).toHaveCount(0);
+  await draw('first-line');
+  await expect(ink).toHaveCount(1);
+  await visibility.click();
+  await expect(visibility).toHaveAttribute('aria-pressed', 'false');
+  await draw('second-line');
+  await expect(ink).toHaveCount(0);
+  await tile.hover();
+  const hiddenColor = await status.evaluate(element => getComputedStyle(element).backgroundColor);
+  await tile.screenshot({ path: testInfo.outputPath('own-annotations-hidden.png'), animations: 'disabled' });
+  await visibility.click();
+  await expect(ink).toHaveCount(2);
+  await tile.hover();
+  await expect(status).not.toHaveCSS('background-color', hiddenColor);
+  await tile.screenshot({ path: testInfo.outputPath('own-annotations-visible.png'), animations: 'disabled' });
+
+  await tile.getByRole('button', { name: '查看全部共享画面' }).click();
+  await page.getByRole('button', { name: '聚焦成员A', exact: true }).click();
+  await page.evaluate(() => (window as unknown as { __viewingTest: {
+    permitAnnotation(id: string, allowed: boolean): void;
+  } }).__viewingTest.permitAnnotation('A', true));
+  await expect(tile.getByRole('button', { name: '开启画笔', exact: true })).toBeVisible();
+  await expect(visibility).toHaveCount(0);
 });
 
 test('远控授权和画面匹配后才打开专用控制窗，普通观看关窗不撤销控制', async ({ page, context }) => {
@@ -1943,6 +2100,102 @@ test('远控授权和画面匹配后才打开专用控制窗，普通观看关�
   await page.getByRole('button', { name: '聚焦成员A', exact: true }).click();
   await page.locator('.viewing-tile').hover();
   await expect(page.getByRole('button', { name: '请求远程控制', exact: true })).toHaveCSS('opacity', '1');
+});
+
+test('共享画笔切换不撑高底栏，Ctrl+Z 恢复上一次笔迹操作', async ({ page }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await sharing(page, ['A']);
+  await page.evaluate(() => {
+    const rtc = (window as unknown as { __viewingTest: {
+      authorizeAnnotationOwner(id: string): void; paintShare(id: string, width: number, height: number, color: string): void;
+    } }).__viewingTest;
+    rtc.authorizeAnnotationOwner('A');
+    rtc.paintShare('A', 320, 180, '#304554');
+  });
+  const share = page.getByRole('button', { name: '观看成员A的共享画面', exact: true });
+  await expect(share).toBeVisible();
+  await share.click();
+  const tile = page.locator('.viewing-tile:not([inert])');
+  const toolbar = tile.locator('.viewing-actions');
+  const canvas = tile.locator('.screen-annotation-interaction');
+  const ink = tile.locator('.screen-annotation-ink');
+  const pen = tile.getByRole('button', { name: '开启画笔', exact: true });
+  const stop = tile.getByRole('button', { name: '退出绘制', exact: true });
+  const palette = tile.getByRole('group', { name: '画笔粗细和颜色' });
+  const undo = () => page.keyboard.press('Control+z');
+  const restore = tile.getByRole('button', { name: '保留', exact: true });
+
+  for (const width of [1440, 760]) {
+    await page.setViewportSize({ width, height: 820 });
+    await tile.hover();
+    await expect(pen).toBeInViewport();
+    const initial = await toolbar.evaluate(element => element.getBoundingClientRect().height);
+    await toolbar.screenshot({ path: testInfo.outputPath(`brush-toolbar-${width}-closed.png`) });
+    await pen.click();
+    expect(await toolbar.evaluate(element => element.getBoundingClientRect().height)).toBe(initial);
+    await restore.click();
+    expect(await toolbar.evaluate(element => element.getBoundingClientRect().height)).toBe(initial);
+    await tile.getByRole('button', { name: '画笔颜色', exact: true }).click();
+    await expect(palette).toBeInViewport();
+    expect(await toolbar.evaluate(element => element.getBoundingClientRect().height)).toBe(initial);
+    await toolbar.screenshot({ path: testInfo.outputPath(`brush-toolbar-${width}-open.png`) });
+    await tile.getByRole('button', { name: '画笔颜色', exact: true }).click();
+    await stop.click();
+  }
+
+  await pen.click();
+  await expect(canvas).toBeVisible();
+  const bounds = (await canvas.boundingBox())!;
+  const x = bounds.x + bounds.width * .25;
+  const y = bounds.y + bounds.height * .3;
+  const step = Math.min(55, bounds.height * .15);
+  const draw = async (row: number, pause = false) => {
+    await page.mouse.move(x, row);
+    await page.mouse.down();
+    if (pause) {
+      await page.mouse.move(x + step, row, { steps: 5 });
+      const path = await ink.first().getAttribute('d');
+      await page.waitForTimeout(6_400);
+      await expect(ink).toHaveCount(1);
+      await expect(ink.first()).toHaveAttribute('d', path!);
+    }
+    await page.mouse.move(x + 2 * step, row, { steps: 10 });
+    await page.mouse.up();
+  };
+  await draw(y, true);
+  await draw(y + step);
+  await expect(ink).toHaveCount(2);
+  await expect(ink.first()).toHaveCSS('filter', 'none');
+  await undo();
+  await expect(ink).toHaveCount(1);
+  await undo();
+  await expect(ink).toHaveCount(1);
+  await draw(y + step);
+  await page.mouse.move(x + step, y - 12);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(x + step, y + step + 12, { steps: 12 });
+  await page.mouse.up({ button: 'right' });
+  await expect(ink).toHaveCount(0);
+  await undo();
+  await expect(ink).toHaveCount(2);
+
+  await tile.getByRole('button', { name: '清屏', exact: true }).click();
+  await tile.getByRole('button', { name: '清空', exact: true }).click();
+  await expect(ink).toHaveCount(0);
+  await undo();
+  await expect(ink).toHaveCount(2);
+  await tile.screenshot({ path: testInfo.outputPath('brush-after-undo.png') });
+
+  const longY = y + step * 2;
+  await page.mouse.move(x, longY);
+  await page.mouse.down();
+  for (let segment = 0; segment < 10; segment++) {
+    await page.mouse.move(x + (segment % 2 === 0 ? step * 3 : 0), longY + segment * 4, { steps: 12 });
+  }
+  await page.mouse.up();
+  await expect.poll(() => ink.count()).toBeGreaterThan(3);
+  await undo();
+  await expect(ink).toHaveCount(2);
 });
 
 test('共享画笔受当前画面授权，在聚焦和远控保留相同画笔并释放键鼠', { tag: '@annotation-colors' }, async ({ page }, testInfo) => {
@@ -2096,6 +2349,10 @@ test('共享画笔受当前画面授权，在聚焦和远控保留相同画笔�
   await controller.keyboard.press('c');
   expect((await inputs()).length).toBe(beforeDrawing);
   const readPackets = () => page.evaluate(() => (window as unknown as { __viewingTest: TestRtc }).__viewingTest.annotationPackets());
+  await controller.keyboard.press('Control+z');
+  expect((await inputs()).length).toBe(beforeDrawing);
+  await expect.poll(async () => (await readPackets()).some(({ message, options }) => message.type === 'undo' && options.reliable
+    && options.destinationIdentities.join() === 'A')).toBe(true);
   await expect.poll(async () => (await readPackets()).some(({ message, options }) => message.type === 'stroke' && message.phase === 'complete'
     && message.color === '#77bcff' && message.width === 12 && message.mode === 'keep' && options.reliable
     && options.destinationIdentities.join() === 'A')).toBe(true);
@@ -2850,10 +3107,8 @@ test('群资料和邀请窗口在网络读取完成前可操作', async ({ page 
     await page.keyboard.press('Escape');
     await menu.click();
     await page.getByRole('button', { name: '邀请成员' }).click();
-    await expect(dialog.getByPlaceholder('搜索成员')).toHaveCount(0);
-    await expect(dialog.getByRole('button', { name: '复制入群链接', exact: true })).toBeDisabled();
-    await dialog.getByRole('button', { name: '详情设置', exact: true }).click();
     await expect(dialog.getByPlaceholder('搜索成员')).toBeEnabled();
+    await expect(dialog.getByRole('button', { name: '复制入群链接', exact: true })).toBeDisabled();
     await dialog.getByRole('button', { name: '关闭' }).click();
     await expect(dialog).toHaveCount(0);
   } finally { release(); }

@@ -16,7 +16,7 @@ function countPresented(onFirst) {
   callback = video.requestVideoFrameCallback(() => { presented++; onFirst?.(); countPresented(); });
 }
 window.obsCaptureTest = {
-  async start(sourceId = 'monitor:1:0', resolution = { width: 1920, height: 1080 }, maxFps = 60, captureSettings) {
+  async start(sourceId = 'monitor:1:0', resolution = { width: 1920, height: 1080 }, maxFps = 60, captureSettings, startPaused = false) {
     const startedAt = performance.now();
     errors = []; presented = 0;
     marker.style.background = '#f010c0';
@@ -27,8 +27,13 @@ window.obsCaptureTest = {
     track.sender = senderConnection.addTrack(track.mediaStreamTrack);
     await senderConnection.setLocalDescription(await senderConnection.createOffer());
     video.srcObject = new MediaStream([track.mediaStreamTrack]);
-    await video.play();
-    await new Promise(resolve => countPresented(resolve));
+    if (startPaused) {
+      void video.play().catch(() => {});
+      countPresented();
+    } else {
+      await video.play();
+      await new Promise(resolve => countPresented(resolve));
+    }
     return { readyState: track.mediaStreamTrack.readyState, firstPresentedMs: performance.now() - startedAt,
       ...session.readDiagnostics() };
   },
@@ -39,7 +44,7 @@ window.obsCaptureTest = {
       pixel = [...context.getImageData(0, 0, 1, 1).data];
     }
     return { pixel, presented, errors, width: video.videoWidth, height: video.videoHeight,
-      input: session?.readDiagnostics(), readyState: track?.mediaStreamTrack.readyState };
+      input: session?.readDiagnostics(), readyState: track?.mediaStreamTrack.readyState, muted: track?.isMuted };
   },
   markerCyan() { marker.style.background = '#10d8f0'; },
   markerMagenta() { marker.style.background = '#f010c0'; },

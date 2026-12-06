@@ -15,7 +15,7 @@ window.lycanDesktop = { listApplicationAudioSources: async () => [
   { id:'music', application:'qqmusic', name:'QQ 音乐' }, { id:'other', application:'other', name:'测试播放器' },
 ] };
 createApp({ setup() {
-  const state = reactive({ voiceMode:'voice', pushToTalkBinding:'F2', processingEnabled:true, sharing:true, shareAudio:true, audioMode:'process', recordingActive:true, voiceVolumeBalance:true, gameName:'饥荒联机版', inputGain:1.4, outputVolume:0.8, memberVolumes:[{identity:'member',name:'成员A',volume:1}] });
+  const state = reactive({ voiceMode:'voice', pushToTalkBinding:'F2', processingEnabled:true, sharing:true, shareAudio:true, audioMode:'process', recordingActive:true, voiceVolumeBalance:true, gameName:'饥荒联机版', inputGain:1.4, outputVolume:0.8, allowScreenAnnotations:true, memberVolumes:[{identity:'member',name:'成员A',volume:1}] });
   window.quickControlsTest = state;
   const source = shallowRef(null);
   return () => h('div', { class:'callbar', style:'position:fixed;bottom:20px;right:20px' }, [h(CallControls, {
@@ -111,10 +111,10 @@ test('共享菜单复用开始与关闭的位置，闲置时也能预设音频',
   await expect(menu.getByRole('button')).toHaveText(['关闭共享', '更改共享画面…', '停止录制 · 03:24', '共享设置标准', '播放伴奏', '共享与录制']);
   await expect(menu.getByRole('checkbox', { name: '共享音频' })).toBeHidden();
   const drawing = menu.getByRole('checkbox', { name: '允许观看者绘制' });
-  await expect(drawing).not.toBeChecked();
-  await menu.screenshot({ path: testInfo.outputPath('share-drawing-default.png'), animations: 'disabled' });
-  await drawing.check();
   await expect(drawing).toBeChecked();
+  await menu.screenshot({ path: testInfo.outputPath('share-drawing-default.png'), animations: 'disabled' });
+  await drawing.uncheck();
+  await expect(drawing).not.toBeChecked();
   await menu.getByRole('button', { name: '共享设置' }).click();
   const quality = page.getByRole('region', { name: '共享设置', exact: true });
   await expect(quality.getByRole('group', { name: '画质预设' }).getByRole('radio')).toHaveCount(4);

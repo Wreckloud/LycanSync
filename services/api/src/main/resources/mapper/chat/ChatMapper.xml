@@ -211,6 +211,31 @@
             </foreach>
         ) page ORDER BY page.sequence_number
     </select>
+    <select id="findGroupActivity" resultType="com.lycansync.api.chat.dto.ChatGroupActivityResponse" useCache="false">
+        SELECT g.id AS group_id, g.next_message_sequence - 1 AS cursor,
+        <choose>
+            <when test="cursors != null and !cursors.isEmpty()">
+                CASE WHEN baseline.sequence IS NOT NULL AND baseline.sequence &lt; g.next_message_sequence - 1 THEN (
+                    SELECT COUNT(*) FROM chat_message m
+                    WHERE m.group_id = g.id AND m.sequence_number &gt; baseline.sequence
+                        AND m.sender_user_id != #{userId} AND m.deletion_sequence IS NULL
+                        AND m.type IN ('TEXT', 'IMAGE', 'FILE')
+                ) ELSE 0 END
+            </when>
+            <otherwise>CAST(0 AS BIGINT)</otherwise>
+        </choose> AS new_messages
+        FROM chat_group g
+        JOIN group_member membership ON membership.group_id = g.id AND membership.user_id = #{userId}
+        JOIN app_user u ON u.id = membership.user_id AND u.deleted_at IS NULL AND u.banned_at IS NULL
+        <if test="cursors != null and !cursors.isEmpty()">
+            LEFT JOIN (VALUES
+                <foreach collection="cursors" index="groupId" item="sequence" separator=",">
+                    (CAST(#{groupId, typeHandler=org.apache.ibatis.type.ObjectTypeHandler} AS UUID), CAST(#{sequence} AS BIGINT))
+                </foreach>
+            ) baseline(group_id, sequence) ON baseline.group_id = g.id
+        </if>
+        WHERE g.suspended_at IS NULL
+    </select>
     <select id="findMessages" resultType="com.lycansync.api.chat.model.ChatMessageView">
         SELECT page.id, page.sender_user_id, page.sender_nickname, page.type, page.content, page.created_at,
                page.attachment_id, page.attachment_content_type, page.attachment_width,

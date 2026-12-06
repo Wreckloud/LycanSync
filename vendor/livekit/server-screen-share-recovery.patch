@@ -1,0 +1,479 @@
+diff --git a/pkg/sfu/streamallocator/streamallocator.go b/pkg/sfu/streamallocator/streamallocator.go
+index 31d58f10..38a31f52 100644
+--- a/pkg/sfu/streamallocator/streamallocator.go
++++ b/pkg/sfu/streamallocator/streamallocator.go
+@@ -52,7 +52,8 @@ const (
+ 	cFlagAllowOvershootInCatchup                 = false
+ 	cFlagAllowOvershootInBoost                   = true
+ 
+-	cRTTPullInterval = 30 * time.Second
++	cRTTPullInterval          = 30 * time.Second
++	cCheaperLayerRecoveryHold = 6 * time.Second
+ 
+ 	cPingLong  = cRTTPullInterval / 2
+ 	cPingShort = 100 * time.Millisecond
+@@ -250,7 +251,9 @@ type StreamAllocator struct {
+ 
+ 	eventsQueue *utils.TypedOpsQueue[Event]
+ 
+-	lastRTTTime time.Time
++	lastRTTTime          time.Time
++	congestionClearedAt  time.Time
++	recheckedCheaperHigh bool
+ 
+ 	pingGeneration atomic.Uint32
+ 
+@@ -765,6 +768,12 @@ func (s *StreamAllocator) handleSignalPeriodicPing(Event) {
+ 		}
+ 	}
+ 
++	// The normal boost path ignores tracks that were marked satisfied while recovering.
++	if s.state == streamAllocatorStateStable && !s.recheckedCheaperHigh && s.canPreferCheaperHigh() {
++		s.recheckedCheaperHigh = true
++		s.recheckCheaperScreenShares()
++	}
++
+ 	// probe if necessary and timing is right
+ 	if s.state == streamAllocatorStateDeficient {
+ 		s.maybeProbe()
+@@ -855,6 +864,12 @@ func (s *StreamAllocator) handleSignalSetChannelCapacity(event Event) {
+ 
+ func (s *StreamAllocator) handleSignalCongestionStateChange(event Event) {
+ 	cscd := event.congestionStateChangeData
++	s.recheckedCheaperHigh = false
++	if cscd.toState == bwe.CongestionStateNone {
++		s.congestionClearedAt = time.Now()
++	} else {
++		s.congestionClearedAt = time.Time{}
++	}
+ 	if cscd.toState != bwe.CongestionStateNone {
+ 		// end/abort any running probe if channel is not clear
+ 		s.maybeStopProbe()
+@@ -1099,6 +1114,26 @@ func (s *StreamAllocator) maybeStopProbe() {
+ 	s.prober.Reset(pci)
+ }
+ 
++func (s *StreamAllocator) canPreferCheaperHigh() bool {
++	// A probe can mark congestion clear briefly while the path is still losing packets.
++	return !s.congestionClearedAt.IsZero() && time.Since(s.congestionClearedAt) >= cCheaperLayerRecoveryHold &&
++		s.params.BWE.CongestionState() == bwe.CongestionStateNone
++}
++
++func (s *StreamAllocator) recheckCheaperScreenShares() {
++	update := NewStreamStateUpdate()
++	for _, track := range s.getVideoTracks() {
++		if !track.IsManaged() || track.source != livekit.TrackSource_SCREEN_SHARE || track.IsDeficient() {
++			continue
++		}
++		allocation, boosted := track.AllocateNextHigher(min(int64(0), s.getAvailableHeadroom(false)), false, true)
++		if boosted {
++			updateStreamStateChange(track, allocation, update)
++		}
++	}
++	s.maybeSendUpdate(update)
++}
++
+ func (s *StreamAllocator) maybeBoostDeficientTracks() {
+ 	availableChannelCapacity := s.getAvailableHeadroom(false)
+ 	if availableChannelCapacity <= 0 {
+@@ -1113,11 +1148,12 @@ func (s *StreamAllocator) maybeBoostDeficientTracks() {
+ 
+ 	update := NewStreamStateUpdate()
+ 
++	preferCheaperHigh := s.canPreferCheaperHigh()
+ 	sortedTracks := s.getMaxDistanceSortedDeficientVideoTracks()
+ boost_loop:
+ 	for {
+ 		for idx, track := range sortedTracks {
+-			allocation, boosted := track.AllocateNextHigher(availableChannelCapacity, cFlagAllowOvershootInCatchup)
++			allocation, boosted := track.AllocateNextHigher(availableChannelCapacity, cFlagAllowOvershootInCatchup, preferCheaperHigh)
+ 			if !boosted {
+ 				if idx == len(sortedTracks)-1 {
+ 					// all tracks tried
+@@ -1339,7 +1375,7 @@ func (s *StreamAllocator) maybeProbe() {
+ func (s *StreamAllocator) maybeProbeWithMedia() {
+ 	// boost deficient track farthest from desired layer
+ 	for _, track := range s.getMaxDistanceSortedDeficientVideoTracks() {
+-		allocation, boosted := track.AllocateNextHigher(cChannelCapacityInfinity, cFlagAllowOvershootInBoost)
++		allocation, boosted := track.AllocateNextHigher(cChannelCapacityInfinity, cFlagAllowOvershootInBoost, false)
+ 		if !boosted {
+ 			continue
+ 		}
+diff --git a/pkg/sfu/streamallocator/track.go b/pkg/sfu/streamallocator/track.go
+index a094aa50..726565ad 100644
+--- a/pkg/sfu/streamallocator/track.go
++++ b/pkg/sfu/streamallocator/track.go
+@@ -166,8 +166,8 @@ func (t *Track) ProvisionalAllocateCommit() sfu.VideoAllocation {
+ 	return t.downTrack.ProvisionalAllocateCommit()
+ }
+ 
+-func (t *Track) AllocateNextHigher(availableChannelCapacity int64, allowOvershoot bool) (sfu.VideoAllocation, bool) {
+-	return t.downTrack.AllocateNextHigher(availableChannelCapacity, allowOvershoot)
++func (t *Track) AllocateNextHigher(availableChannelCapacity int64, allowOvershoot, preferCheaperHigh bool) (sfu.VideoAllocation, bool) {
++	return t.downTrack.AllocateNextHigher(availableChannelCapacity, allowOvershoot, preferCheaperHigh && t.source == livekit.TrackSource_SCREEN_SHARE)
+ }
+ 
+ func (t *Track) GetNextHigherTransition(allowOvershoot bool) (sfu.VideoTransition, bool) {
+diff --git a/pkg/sfu/downtrack.go b/pkg/sfu/downtrack.go
+index f4156700..0e8667e6 100644
+--- a/pkg/sfu/downtrack.go
++++ b/pkg/sfu/downtrack.go
+@@ -1785,9 +1785,9 @@ func (d *DownTrack) ProvisionalAllocateCommit() VideoAllocation {
+ 	return allocation
+ }
+ 
+-func (d *DownTrack) AllocateNextHigher(availableChannelCapacity int64, allowOvershoot bool) (VideoAllocation, bool) {
++func (d *DownTrack) AllocateNextHigher(availableChannelCapacity int64, allowOvershoot, preferCheaperHigh bool) (VideoAllocation, bool) {
+ 	al, brs := d.Receiver().GetLayeredBitrate()
+-	allocation, available := d.forwarder.AllocateNextHigher(availableChannelCapacity, al, brs, allowOvershoot)
++	allocation, available := d.forwarder.AllocateNextHigher(availableChannelCapacity, al, brs, allowOvershoot, preferCheaperHigh)
+ 	d.postKeyFrameRequestEvent()
+ 	d.maybeAddTransition(allocation.BandwidthNeeded, allocation.DistanceToDesired, allocation.PauseReason)
+ 	return allocation, available
+diff --git a/pkg/sfu/forwarder.go b/pkg/sfu/forwarder.go
+index 8c294d74..eacf16de 100644
+--- a/pkg/sfu/forwarder.go
++++ b/pkg/sfu/forwarder.go
+@@ -1506,7 +1506,7 @@ func (f *Forwarder) ProvisionalAllocateCommit() VideoAllocation {
+ 	return f.updateAllocation(alloc, "cooperative")
+ }
+ 
+-func (f *Forwarder) AllocateNextHigher(availableChannelCapacity int64, availableLayers []int32, brs Bitrates, allowOvershoot bool) (VideoAllocation, bool) {
++func (f *Forwarder) AllocateNextHigher(availableChannelCapacity int64, availableLayers []int32, brs Bitrates, allowOvershoot, preferCheaperHigh bool) (VideoAllocation, bool) {
+ 	f.lock.Lock()
+ 	defer f.lock.Unlock()
+ 
+@@ -1514,11 +1514,6 @@ func (f *Forwarder) AllocateNextHigher(availableChannelCapacity int64, available
+ 		return f.lastAllocation, false
+ 	}
+ 
+-	// if not deficient, nothing to do
+-	if !f.isDeficientLocked() {
+-		return f.lastAllocation, false
+-	}
+-
+ 	maxLayer := f.vls.GetMax()
+ 	maxSeenLayer := f.vls.GetMaxSeen()
+ 	optimalBandwidthNeeded := getOptimalBandwidthNeeded(f.muted, f.pubMuted, maxSeenLayer.Spatial, brs, maxLayer)
+@@ -1529,6 +1524,23 @@ func (f *Forwarder) AllocateNextHigher(availableChannelCapacity int64, available
+ 		alreadyAllocated = brs[targetLayer.Spatial][targetLayer.Temporal]
+ 	}
+ 
++	// A lower layer can have been marked as satisfied before recovery was confirmed.
++	recheckCheaperHigh := func() (int32, bool) {
++		if !preferCheaperHigh || f.mime != mime.MimeTypeH264 || !targetLayer.IsValid() ||
++			targetLayer != f.vls.GetCurrent() || targetLayer.Spatial >= maxLayer.Spatial ||
++			alreadyAllocated <= 0 || f.lastAllocation.BandwidthRequested <= 0 {
++			return 0, false
++		}
++
++		for temporal := maxLayer.Temporal; temporal >= 0; temporal-- {
++			topRate := brs[maxLayer.Spatial][temporal]
++			if topRate != 0 {
++				return temporal, topRate <= min(alreadyAllocated, f.lastAllocation.BandwidthRequested)
++			}
++		}
++		return 0, false
++	}
++
+ 	doAllocation := func(
+ 		minSpatial, maxSpatial int32,
+ 		minTemporal, maxTemporal int32,
+@@ -1540,6 +1552,11 @@ func (f *Forwarder) AllocateNextHigher(availableChannelCapacity int64, available
+ 					continue
+ 				}
+ 
++				if preferCheaperHigh && f.mime == mime.MimeTypeH264 && s < maxLayer.Spatial &&
++					brs[maxLayer.Spatial][0] > 0 && bandwidthRequested >= brs[maxLayer.Spatial][0] {
++					continue
++				}
++
+ 				if (!allowOvershoot || !f.vls.IsOvershootOkay()) && bandwidthRequested-alreadyAllocated > availableChannelCapacity {
+ 					// next higher available layer does not fit, return
+ 					return true, f.lastAllocation, false
+@@ -1576,6 +1593,14 @@ func (f *Forwarder) AllocateNextHigher(availableChannelCapacity int64, available
+ 		return false, VideoAllocation{}, false
+ 	}
+ 
++	if !f.isDeficientLocked() {
++		if temporal, ok := recheckCheaperHigh(); ok {
++			_, allocation, boosted := doAllocation(maxLayer.Spatial, maxLayer.Spatial, temporal, temporal)
++			return allocation, boosted
++		}
++		return f.lastAllocation, false
++	}
++
+ 	done := false
+ 	var allocation VideoAllocation
+ 	boosted := false
+diff --git a/pkg/sfu/forwarder_test.go b/pkg/sfu/forwarder_test.go
+index a23a68b7..883920bf 100644
+--- a/pkg/sfu/forwarder_test.go
++++ b/pkg/sfu/forwarder_test.go
+@@ -1005,7 +1005,7 @@ func TestForwarderAllocateNextHigher(t *testing.T) {
+ 		{0, 7, 0, 0},
+ 	}
+ 
+-	result, boosted := f.AllocateNextHigher(100_000_000, nil, bitrates, false)
++	result, boosted := f.AllocateNextHigher(100_000_000, nil, bitrates, false, false)
+ 	require.Equal(t, VideoAllocationDefault, result) // no layer for audio
+ 	require.False(t, boosted)
+ 
+@@ -1016,7 +1016,7 @@ func TestForwarderAllocateNextHigher(t *testing.T) {
+ 	f.SetMaxTemporalLayerSeen(buffer.DefaultMaxLayerTemporal)
+ 
+ 	// when not in deficient state, does not boost
+-	result, boosted = f.AllocateNextHigher(100_000_000, nil, bitrates, false)
++	result, boosted = f.AllocateNextHigher(100_000_000, nil, bitrates, false, false)
+ 	require.Equal(t, VideoAllocationDefault, result)
+ 	require.False(t, boosted)
+ 
+@@ -1025,7 +1025,7 @@ func TestForwarderAllocateNextHigher(t *testing.T) {
+ 		Spatial:  0,
+ 		Temporal: 0,
+ 	})
+-	result, boosted = f.AllocateNextHigher(100_000_000, nil, bitrates, false)
++	result, boosted = f.AllocateNextHigher(100_000_000, nil, bitrates, false, false)
+ 	require.Equal(t, VideoAllocationDefault, result)
+ 	require.False(t, boosted)
+ 
+@@ -1051,14 +1051,14 @@ func TestForwarderAllocateNextHigher(t *testing.T) {
+ 		MaxLayer:            buffer.DefaultMaxLayer,
+ 		DistanceToDesired:   2.0,
+ 	}
+-	result, boosted = f.AllocateNextHigher(100_000_000, nil, bitrates, false)
++	result, boosted = f.AllocateNextHigher(100_000_000, nil, bitrates, false, false)
+ 	require.Equal(t, expectedResult, result)
+ 	require.Equal(t, expectedResult, f.lastAllocation)
+ 	require.Equal(t, expectedTargetLayer, f.TargetLayer())
+ 	require.True(t, boosted)
+ 
+ 	// empty bitrates cannot increase layer, i. e. last allocation is left unchanged
+-	result, boosted = f.AllocateNextHigher(100_000_000, nil, emptyBitrates, false)
++	result, boosted = f.AllocateNextHigher(100_000_000, nil, emptyBitrates, false, false)
+ 	require.Equal(t, expectedResult, result)
+ 	require.False(t, boosted)
+ 
+@@ -1079,7 +1079,7 @@ func TestForwarderAllocateNextHigher(t *testing.T) {
+ 		MaxLayer:            buffer.DefaultMaxLayer,
+ 		DistanceToDesired:   1.25,
+ 	}
+-	result, boosted = f.AllocateNextHigher(100_000_000, nil, bitrates, false)
++	result, boosted = f.AllocateNextHigher(100_000_000, nil, bitrates, false, false)
+ 	require.Equal(t, expectedResult, result)
+ 	require.Equal(t, expectedResult, f.lastAllocation)
+ 	require.Equal(t, expectedTargetLayer, f.TargetLayer())
+@@ -1102,7 +1102,7 @@ func TestForwarderAllocateNextHigher(t *testing.T) {
+ 		MaxLayer:            buffer.DefaultMaxLayer,
+ 		DistanceToDesired:   0.5,
+ 	}
+-	result, boosted = f.AllocateNextHigher(100_000_000, nil, bitrates, false)
++	result, boosted = f.AllocateNextHigher(100_000_000, nil, bitrates, false, false)
+ 	require.Equal(t, expectedResult, result)
+ 	require.Equal(t, expectedResult, f.lastAllocation)
+ 	require.Equal(t, expectedTargetLayer, f.TargetLayer())
+@@ -1124,7 +1124,7 @@ func TestForwarderAllocateNextHigher(t *testing.T) {
+ 		MaxLayer:            buffer.DefaultMaxLayer,
+ 		DistanceToDesired:   0.0,
+ 	}
+-	result, boosted = f.AllocateNextHigher(100_000_000, nil, bitrates, false)
++	result, boosted = f.AllocateNextHigher(100_000_000, nil, bitrates, false, false)
+ 	require.Equal(t, expectedResult, result)
+ 	require.Equal(t, expectedResult, f.lastAllocation)
+ 	require.Equal(t, expectedTargetLayer, f.TargetLayer())
+@@ -1132,7 +1132,7 @@ func TestForwarderAllocateNextHigher(t *testing.T) {
+ 
+ 	// ask again, should return not boosted as there is no room to go higher
+ 	f.vls.SetCurrent(buffer.VideoLayer{Spatial: 2, Temporal: 1})
+-	result, boosted = f.AllocateNextHigher(100_000_000, nil, bitrates, false)
++	result, boosted = f.AllocateNextHigher(100_000_000, nil, bitrates, false, false)
+ 	require.Equal(t, expectedResult, result)
+ 	require.Equal(t, expectedResult, f.lastAllocation)
+ 	require.Equal(t, expectedTargetLayer, f.TargetLayer())
+@@ -1158,7 +1158,7 @@ func TestForwarderAllocateNextHigher(t *testing.T) {
+ 		MaxLayer:            buffer.DefaultMaxLayer,
+ 		DistanceToDesired:   2.25,
+ 	}
+-	result, boosted = f.AllocateNextHigher(100_000_000, nil, bitrates, false)
++	result, boosted = f.AllocateNextHigher(100_000_000, nil, bitrates, false, false)
+ 	require.Equal(t, expectedResult, result)
+ 	require.Equal(t, expectedResult, f.lastAllocation)
+ 	require.Equal(t, expectedTargetLayer, f.TargetLayer())
+@@ -1176,7 +1176,7 @@ func TestForwarderAllocateNextHigher(t *testing.T) {
+ 		MaxLayer:            buffer.DefaultMaxLayer,
+ 		DistanceToDesired:   2.25,
+ 	}
+-	result, boosted = f.AllocateNextHigher(0, nil, bitrates, false)
++	result, boosted = f.AllocateNextHigher(0, nil, bitrates, false, false)
+ 	require.Equal(t, expectedResult, result)
+ 	require.Equal(t, expectedResult, f.lastAllocation)
+ 	require.Equal(t, expectedTargetLayer, f.TargetLayer())
+@@ -1211,7 +1211,7 @@ func TestForwarderAllocateNextHigher(t *testing.T) {
+ 		DistanceToDesired:   -1.0,
+ 	}
+ 	// overshoot should return (1, 0) even if there is not enough capacity
+-	result, boosted = f.AllocateNextHigher(bitrates[1][0]-1, nil, bitrates, true)
++	result, boosted = f.AllocateNextHigher(bitrates[1][0]-1, nil, bitrates, true, false)
+ 	require.Equal(t, expectedResult, result)
+ 	require.Equal(t, expectedResult, f.lastAllocation)
+ 	require.Equal(t, expectedTargetLayer, f.TargetLayer())
+@@ -3140,3 +3140,107 @@ func TestForwarderSkipReferenceTSRestartNoOffset(t *testing.T) {
+ 	require.GreaterOrEqual(t, advance, int64(0))
+ 	require.Less(t, advance, int64(90000), "timestamp jumped %d ticks (%.1f s) on the switch after restart", advance, float64(advance)/90000)
+ }
++
++func TestForwarderCheaperSpatialRecovery(t *testing.T) {
++	for _, tc := range []struct {
++		name              string
++		preferCheaperHigh bool
++		requested         int32
++		topRate, headroom int64
++		wantLayer         int32
++		wantBoosted       bool
++	}{
++		{"normal catchup while unstable", false, 2, 1505308, 1300000, 1, true},
++		{"cheaper requested high layer", true, 2, 1505308, 1300000, 2, true},
++		{"enough headroom only for high", true, 2, 1505308, 800000, 2, true},
++		{"insufficient headroom", true, 2, 1505308, 700000, 0, false},
++		{"highest layer unavailable", true, 2, 0, 1300000, 1, true},
++		{"ordinary bitrate ordering", true, 2, 2500000, 1300000, 1, true},
++		{"viewer only requests the middle layer", true, 1, 1505308, 1300000, 1, true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			f := newForwarder(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264, ClockRate: 90000}, webrtc.RTPCodecTypeVideo)
++			f.SetMaxSpatialLayer(tc.requested)
++			f.SetMaxTemporalLayer(0)
++			f.SetMaxPublishedLayer(2)
++			f.SetMaxTemporalLayerSeen(0)
++			low := buffer.VideoLayer{Spatial: 0, Temporal: 0}
++			f.vls.SetTarget(low)
++			f.vls.SetCurrent(low)
++			f.lastAllocation.IsDeficient = true
++			f.lastAllocation.TargetLayer = low
++			rates := Bitrates{{724118}, {1882868}, {tc.topRate}}
++			allocation, boosted := f.AllocateNextHigher(tc.headroom, []int32{0, 1, 2}, rates, false, tc.preferCheaperHigh)
++			require.Equal(t, tc.wantBoosted, boosted)
++			require.Equal(t, tc.wantLayer, allocation.TargetLayer.Spatial)
++		})
++	}
++}
++
++func TestForwarderCheaperSpatialRecoveryAcrossHold(t *testing.T) {
++	f := newForwarder(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264, ClockRate: 90000}, webrtc.RTPCodecTypeVideo)
++	f.SetMaxSpatialLayer(2)
++	f.SetMaxTemporalLayer(0)
++	f.SetMaxPublishedLayer(2)
++	f.SetMaxTemporalLayerSeen(0)
++	low := buffer.VideoLayer{Spatial: 0, Temporal: 0}
++	f.vls.SetTarget(low)
++	f.vls.SetCurrent(low)
++	f.lastAllocation.IsDeficient = true
++	f.lastAllocation.TargetLayer = low
++	rates := Bitrates{{724118}, {1882868}, {1505308}}
++	layers := []int32{0, 1, 2}
++	beforeHold, boostedBeforeHold := f.AllocateNextHigher(1300000, layers, rates, false, false)
++	require.True(t, boostedBeforeHold)
++	require.Equal(t, int32(1), beforeHold.TargetLayer.Spatial)
++	f.vls.SetCurrent(beforeHold.TargetLayer)
++	afterHold, boostedAfterHold := f.AllocateNextHigher(0, layers, rates, false, true)
++	t.Logf("before hold: layer=%d deficient=%v; after hold: layer=%d boosted=%v",
++		beforeHold.TargetLayer.Spatial, beforeHold.IsDeficient, afterHold.TargetLayer.Spatial, boostedAfterHold)
++	require.True(t, boostedAfterHold, "a cheaper higher layer should be reconsidered once the link is stable")
++	require.Equal(t, int32(2), afterHold.TargetLayer.Spatial)
++}
++
++func TestForwarderCheaperSpatialRecheckBounds(t *testing.T) {
++	cases := []struct {
++		name, codec           string
++		stable, currentMiddle bool
++		headroom, reserved    int64
++		top                   [4]int64
++		want                  bool
++	}{
++		{"cheaper active high with no headroom", webrtc.MimeTypeH264, true, true, 0, 1882868, [4]int64{1505308}, true},
++		{"budget shortfall stays respected", webrtc.MimeTypeH264, true, true, -500000, 1882868, [4]int64{1505308}, false},
++		{"still waiting for recovery", webrtc.MimeTypeH264, false, true, 0, 1882868, [4]int64{1505308}, false},
++		{"middle switch still pending", webrtc.MimeTypeH264, true, false, 0, 1882868, [4]int64{1505308}, false},
++		{"top layer stopped", webrtc.MimeTypeH264, true, true, 0, 1882868, [4]int64{}, false},
++		{"top layer requires higher temporal bitrate", webrtc.MimeTypeH264, true, true, 0, 1882868, [4]int64{1505308, 2200000}, false},
++		{"top layer exceeds the existing reservation", webrtc.MimeTypeH264, true, true, 500000, 1300000, [4]int64{1505308}, false},
++		{"other codec", webrtc.MimeTypeVP8, true, true, 0, 1882868, [4]int64{1505308}, false},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			f := newForwarder(webrtc.RTPCodecCapability{MimeType: tc.codec, ClockRate: 90000}, webrtc.RTPCodecTypeVideo)
++			f.SetMaxSpatialLayer(2)
++			f.SetMaxTemporalLayer(1)
++			f.SetMaxPublishedLayer(2)
++			f.SetMaxTemporalLayerSeen(1)
++			middle := buffer.VideoLayer{Spatial: 1, Temporal: 0}
++			f.vls.SetTarget(middle)
++			if tc.currentMiddle {
++				f.vls.SetCurrent(middle)
++			}
++			f.lastAllocation.TargetLayer = middle
++			f.lastAllocation.BandwidthRequested = tc.reserved
++			rates := Bitrates{{724118}, {1882868}, tc.top}
++			allocation, boosted := f.AllocateNextHigher(tc.headroom, []int32{0, 1, 2}, rates, false, tc.stable)
++			require.Equal(t, tc.want, boosted)
++			if tc.want {
++				require.Equal(t, int32(2), allocation.TargetLayer.Spatial)
++				require.LessOrEqual(t, allocation.BandwidthDelta, int64(0))
++			} else {
++				require.Equal(t, middle, allocation.TargetLayer)
++			}
++		})
++	}
++}
+diff --git a/pkg/sfu/streamallocator/cheaper_screen_share_recheck_test.go b/pkg/sfu/streamallocator/cheaper_screen_share_recheck_test.go
+new file mode 100644
+--- /dev/null
++++ b/pkg/sfu/streamallocator/cheaper_screen_share_recheck_test.go
+@@ -0,0 +1,47 @@
++package streamallocator
++
++import (
++	"testing"
++	"time"
++
++	"github.com/livekit/livekit-server/pkg/sfu/bwe"
++	"github.com/livekit/livekit-server/pkg/sfu/ccutils"
++	"github.com/stretchr/testify/require"
++)
++
++type recoveryTestBWE struct {
++	bwe.NullBWE
++	state bwe.CongestionState
++}
++
++func (*recoveryTestBWE) Type() bwe.BWEType                      { return 0 }
++func (b *recoveryTestBWE) CongestionState() bwe.CongestionState { return b.state }
++
++func TestCheaperScreenShareRecheckFollowsClearWindow(t *testing.T) {
++	estimator := &recoveryTestBWE{state: bwe.CongestionStateNone}
++	s := &StreamAllocator{
++		params:               StreamAllocatorParams{BWE: estimator},
++		state:                streamAllocatorStateStable,
++		activeProbeClusterId: ccutils.ProbeClusterIdInvalid,
++	}
++	s.handleSignalPeriodicPing(Event{})
++	require.False(t, s.recheckedCheaperHigh, "a healthy new connection needs no recheck")
++	s.handleSignalCongestionStateChange(Event{congestionStateChangeData: congestionStateChangeData{toState: bwe.CongestionStateNone}})
++	s.handleSignalPeriodicPing(Event{})
++	require.False(t, s.recheckedCheaperHigh, "the clear window must actually elapse")
++	s.congestionClearedAt = time.Now().Add(-cCheaperLayerRecoveryHold)
++	estimator.state = bwe.CongestionStateCongested
++	s.handleSignalPeriodicPing(Event{})
++	require.False(t, s.recheckedCheaperHigh, "fresh congestion must still block a recheck")
++	estimator.state = bwe.CongestionStateNone
++	s.handleSignalPeriodicPing(Event{})
++	require.True(t, s.recheckedCheaperHigh)
++	clearTime := s.congestionClearedAt
++	s.handleSignalPeriodicPing(Event{})
++	require.True(t, s.recheckedCheaperHigh)
++	require.Equal(t, clearTime, s.congestionClearedAt)
++	s.handleSignalCongestionStateChange(Event{congestionStateChangeData: congestionStateChangeData{toState: bwe.CongestionStateNone}})
++	require.False(t, s.recheckedCheaperHigh)
++	s.handleSignalPeriodicPing(Event{})
++	require.False(t, s.recheckedCheaperHigh, "a new clear state starts a fresh hold")
++}

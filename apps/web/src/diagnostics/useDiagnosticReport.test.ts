@@ -505,11 +505,13 @@ it('语音报告只保存有效配对摘要和区间丢弃计数', () => {
   const before = { id: 'audio', timestamp: 1000, packetsDiscarded: 8 };
   const microphone = { identity: 'private-microphone-owner', source: 'microphone' as const, direction: '接收' as const,
     sampleRate: 48000, channels: 1, packetsLost: null, jitterMs: null,
-    microphoneReference: '1234567890abcdef12345678',
+    microphoneReference: '1234567890abcdef12345678', iceProtocol: 'udp' as const, address: '192.0.2.1',
     quality: readAudioQuality({ ...before, timestamp: 3000, packetsDiscarded: 11 }, before) };
   next.audio.push(microphone, { ...microphone, microphoneReference: 'TR_AMabcdefgh1234' });
   const report = diagnosticReportSample(next, new Map());
-  expect(report.audio[0]).toMatchObject({ microphoneReference: microphone.microphoneReference, quality: { discardedPackets: 3 } });
+  expect(report.audio[0]).toMatchObject({ microphoneReference: microphone.microphoneReference, iceProtocol: 'udp',
+    quality: { discardedPackets: 3 } });
+  expect(report.audio[0]).not.toHaveProperty('address');
   expect(report.audio[1]).not.toHaveProperty('microphoneReference');
   expect(JSON.stringify(report)).not.toContain(microphone.identity);
 });
@@ -898,7 +900,7 @@ it.each(['capture', 'unsubscribed', 'disabled', 'muted'])(
     normal.nativeInterval = { elapsedMs: 2000, framesReceived: 120, framesProcessed: 100, receivedFps: 60, processedFps: 50 };
     normal.streams[0].nativeInput = { sessionId: 'private-native-session', receivedFrames: 200, submittedFrames: 150,
       backpressureDroppedFrames: 50, suspendedDroppedFrames: 0, completedWrites: 150, writeFailures: 0,
-      placeholderFrames: 0, pendingWrite: false, firstFrameMs: 20,
+      pendingWrite: false, firstFrameMs: 20,
       requestedFrameRate: 120, captureFrameRate: 30, deliveryFrameRate: 30, frameRateAdjustmentFailed: false };
     if (pause !== 'capture') normal.streams[0].direction = '接收';
     normal.streams[0].playbackFps = 60;
@@ -979,14 +981,14 @@ it('新增诊断只导出版本、后端和计数，不导出会话、帧对象�
   input.native = { helperVersion: '32.2.2', captureBackend: 'obsLibobs', state: 'running',
     sessionId: 'private-native-session', available: true, sourceKind: 'window' } as NativeCaptureDiagnostics;
   input.streams[0].nativeInput = { sessionId: 'private-session', receivedFrames: 10, submittedFrames: 7, completedWrites: 6,
-    backpressureDroppedFrames: 2, suspendedDroppedFrames: 1, writeFailures: 0, placeholderFrames: 3,
+    backpressureDroppedFrames: 2, suspendedDroppedFrames: 1, writeFailures: 0,
     pendingWrite: true, firstFrameMs: 20, requestedFrameRate: 120, captureFrameRate: 30, deliveryFrameRate: 30, frameRateAdjustmentFailed: true };
   Object.assign(input.streams[0].nativeInput!, { frame: { secret: 'private-frame' }, sessionId: 'private-session' });
   Object.assign(input.streams[0].subscription, { identity: 'private-identity' });
   const exported = diagnosticReportSample(input, new Map());
   expect(exported.native).toMatchObject({ helperVersion: '32.2.2', captureBackend: 'obsLibobs' });
   expect(exported.streams[0].nativeInput).toEqual({ receivedFrames: 10, submittedFrames: 7, completedWrites: 6,
-    backpressureDroppedFrames: 2, suspendedDroppedFrames: 1, writeFailures: 0, placeholderFrames: 3,
+    backpressureDroppedFrames: 2, suspendedDroppedFrames: 1, writeFailures: 0,
     pendingWrite: true, firstFrameMs: 20, requestedFrameRate: 120, captureFrameRate: 30, deliveryFrameRate: 30, frameRateAdjustmentFailed: true });
   expect(exported.streams[0].layers[0].active).toBe(true);
   expect(JSON.stringify(exported)).not.toMatch(/private|secret|sessionId/);
@@ -1027,7 +1029,7 @@ it('观看需求变化会分段，短暂暂停再恢复不混入平均帧率，�
 it('自动恢复失败保留最后确认帧率并在摘要提示，不把用户目标当作已应用', async () => {
   const next = snapshot();
   next.streams[0].nativeInput = { sessionId: 'session', receivedFrames: 10, submittedFrames: 7, completedWrites: 6,
-    backpressureDroppedFrames: 2, suspendedDroppedFrames: 1, writeFailures: 0, placeholderFrames: 0,
+    backpressureDroppedFrames: 2, suspendedDroppedFrames: 1, writeFailures: 0,
     pendingWrite: false, firstFrameMs: 20, requestedFrameRate: 120, captureFrameRate: 30, deliveryFrameRate: 30, frameRateAdjustmentFailed: true };
   collect.mockResolvedValue(next);
   const { report, exportDiagnosticReport } = setup();
@@ -1055,7 +1057,7 @@ it('OBS 摘要分开记录宿主、页面和编码帧率，纹理桥丢帧只取
   first.streams[0].sessionKey = 'private-obs-session';
   first.streams[0].nativeInput = { sessionId: 'private-obs-session', receivedFrames: 180, submittedFrames: 160,
     backpressureDroppedFrames: 20, suspendedDroppedFrames: 0, completedWrites: 160, writeFailures: 0,
-    placeholderFrames: 0, pendingWrite: false, firstFrameMs: 30,
+    pendingWrite: false, firstFrameMs: 30,
     requestedFrameRate: 120, captureFrameRate: 30, deliveryFrameRate: 30, frameRateAdjustmentFailed: false };
   const next = structuredClone(first);
   Object.assign(next.native!, { framesReceived: 320, framesProcessed: 270, obsBridgeDroppedFrames: 50 });

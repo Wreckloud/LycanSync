@@ -5,9 +5,9 @@ import { createGroupAccountInvitation, getGroupAccountInvitationPolicy, listGrou
   revokeGroupAccountInvitation, type GroupAccountInvitation } from '../group/groupApi';
 import InlineFeedback from './InlineFeedback.vue';
 
-const props = defineProps<{ groupId: string; view: 'create' | 'history' }>();
+const props = defineProps<{ groupId: string }>();
 const emit = defineEmits<{ notice: [message: string] }>();
-const draft = defineModel<{ id: string; url: string } | null>({ required: true });
+const draft = ref<{ id: string; url: string } | null>(null);
 const allowed = ref<boolean>();
 const links = ref<GroupAccountInvitation[]>([]);
 const busy = ref(false);
@@ -44,6 +44,7 @@ function generate() {
     const result = await createGroupAccountInvitation(props.groupId, lifetime.signal);
     if (lifetime.signal.aborted) return;
     draft.value = { id: result.record.id, url: result.url };
+    await readPage(0);
   });
 }
 function copy(id: string) {
@@ -69,7 +70,7 @@ function revoke(id: string) {
 function load() {
   void run(async () => {
     await readPolicy();
-    if (props.view === 'history' && !lifetime.signal.aborted) await readPage(offset.value);
+    if (!lifetime.signal.aborted) await readPage(offset.value);
   });
 }
 onMounted(load);
@@ -77,18 +78,16 @@ onScopeDispose(() => lifetime.abort());
 </script>
 
 <template>
-  <section class="group-account-invitations" :aria-label="view === 'create' ? '邀请新账号' : '新人邀请记录'">
-    <template v-if="view === 'create'">
-      <strong>邀请还没有本服账号的朋友</strong>
-      <small v-if="allowed">链接只能用一次，注册后会直接加入这个群。</small>
-      <small v-else-if="allowed === false">本群目前不能邀请新账号。如需开通，请联系服主。</small>
-      <button v-if="allowed" type="button" class="settings-button" :disabled="busy" @click="generate">生成新人邀请链接</button>
-      <div v-if="draft && allowed" class="new-invitation-url">
-        <input :value="draft.url" aria-label="新人邀请链接" readonly />
-        <button type="button" class="settings-button" :disabled="busy" @click="copy(draft.id)">复制链接</button>
-      </div>
-    </template>
-    <template v-else>
+  <section class="group-account-invitations" aria-label="邀请新账号">
+    <strong>邀请还没有本服账号的朋友</strong>
+    <small v-if="allowed">链接只能用一次，注册后会直接加入这个群。</small>
+    <small v-else-if="allowed === false">本群目前不能邀请新账号。如需开通，请联系服主。</small>
+    <button v-if="allowed" type="button" class="settings-button" :disabled="busy" @click="generate">生成新人邀请链接</button>
+    <div v-if="draft && allowed" class="new-invitation-url">
+      <input :value="draft.url" aria-label="新人邀请链接" readonly />
+      <button type="button" class="settings-button" :disabled="busy" @click="copy(draft.id)">复制链接</button>
+    </div>
+    <div class="group-invitation-history">
       <strong>新人邀请记录</strong>
       <p v-if="!links.length && !busy && !error" class="group-invitation-empty">暂无新人邀请记录。</p>
       <div v-for="entry in links" :key="entry.record.id" class="group-invitation-record">
@@ -99,7 +98,7 @@ onScopeDispose(() => lifetime.abort());
             <button type="button" :disabled="busy" @click="revoke(entry.record.id)">确认撤销</button>
           </template>
           <template v-else>
-            <button v-if="allowed" type="button" :disabled="busy" @click="copy(entry.record.id)">复制链接</button>
+            <button v-if="allowed && draft?.id !== entry.record.id" type="button" :disabled="busy" @click="copy(entry.record.id)">复制链接</button>
             <button type="button" :disabled="busy" @click="selectedForRevocation = entry.record.id">撤销</button>
           </template>
         </div>
@@ -108,14 +107,15 @@ onScopeDispose(() => lifetime.abort());
         <button type="button" :disabled="busy || !offset" @click="run(() => readPage(offset - pageSize))">上一页</button>
         <button type="button" :disabled="busy || links.length < pageSize" @click="run(() => readPage(offset + pageSize))">下一页</button>
       </div>
-    </template>
+    </div>
     <InlineFeedback :message="error" :pending="busy ? '正在处理邀请…' : ''" />
-    <button v-if="error && (allowed === undefined || view === 'history')" type="button" :disabled="busy" @click="load">重新读取{{ view === 'history' ? '邀请记录' : '邀请权限' }}</button>
+    <button v-if="error" type="button" :disabled="busy" @click="load">重新读取邀请设置</button>
   </section>
 </template>
 
 <style scoped>
 .group-account-invitations { display: grid; gap: 7px; justify-items: start; border-top: 1px solid var(--border-soft); padding-top: 12px; }
+.group-invitation-history { display: grid; gap: 7px; width: 100%; margin-top: 5px; padding-top: 12px; border-top: 1px solid var(--border-soft); }
 .group-account-invitations small, .group-invitation-empty { color: var(--muted); font-size: 12px; }
 .new-invitation-url, .group-invitation-record, .group-invitation-actions { display: flex; align-items: center; gap: 6px; }
 .new-invitation-url, .group-invitation-record { width: 100%; min-width: 0; }

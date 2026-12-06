@@ -5,9 +5,11 @@
 - 客户端：[client-sdk-js 1ca3298](https://github.com/livekit/client-sdk-js/commit/1ca329862a0ca62db82147ad11bf751c570b406b)，包含 [#2221](https://github.com/livekit/client-sdk-js/pull/2221)。
 - 服务端：[livekit 0d762b4](https://github.com/livekit/livekit/commit/0d762b4e5062c4407712fef74f473dbc5a16cfac)，包含 [#5122](https://github.com/livekit/livekit/pull/5122)。
 
-包内版本仍是 2.23.0 / 1.13.11，不能据此替换为同名发行版。SDK 仅在服务端协议至少为 19 时停止已取消发布的 transceiver；服务端配套修复防止复用时错误匹配媒体。升级先部署服务端，再发布客户端。后续官方版本包含两项修复并通过回归后，统一替换并移除此目录，不保留双实现。
+包内版本仍是 2.23.0 / 1.13.11。SDK 仅在服务端协议至少为 19 时停止已取消发布的 transceiver，服务端配套修复防止复用时错误匹配媒体。涉及协议配套的升级先部署服务端，再发布客户端。后续官方版本覆盖配套修复和共享升档修复并通过回归后，可统一替换。
 
-`provenance.json` 固定源码归档、SDK 安装包、SDK ESM 和 Linux amd64 服务端的 SHA-256。SDK 安装包纳入 Git，npm lock 同时锁定其完整性。服务端二进制放在忽略的 `release/livekit/livekit-server`，部署打包时验证后收入 ZIP。
+服务端应用 `server-screen-share-recovery.patch`。对于 H.264 屏幕共享，拥塞解除并稳定后，转发器复查已经降至中间层的画面。如果请求的更高层正在发送，且切换符合现有带宽预算，就可以恢复到更高清晰度。此改动沿用协议 19。
+
+`provenance.json` 固定源码归档、服务端补丁、SDK 安装包、SDK ESM 和 Linux amd64 服务端的 SHA-256。SDK 安装包纳入 Git，npm lock 同时锁定其完整性。服务端二进制放在忽略的 `release/livekit/livekit-server`，部署打包时验证补丁和二进制，ZIP 收入二进制及来源记录。
 
 ## 重建
 
@@ -15,12 +17,15 @@
 
 SDK 使用 Node 22.22.3、pnpm 10.34.7 和上游冻结锁文件。Windows 上应用 `sdk-windows-build.patch`，只修正 Rollup 对绝对路径的判断，不修改运行逻辑。运行 `pnpm install --frozen-lockfile`、`pnpm build`、`pnpm pack`；核对生成的 `dist/livekit-client.esm.mjs` 与安装包校验值。归档的文件时间可能使重新打包后的 tgz 校验值不同，不能直接更新校验值跳过审查，需比较实际内容。
 
-服务端使用 Go 1.27.3；进入已校验源码目录，执行：
+服务端使用 Go 1.27.3。将已校验的上游归档解到独立源码目录，避免在 LycanSync 的 Git 工作区内部执行 `git apply`。将补丁的绝对路径设为 `rtc_patch`，对照 `serverPatchSha256` 校验后，在独立源码目录执行下列命令。
 
 ```sh
 export GOTOOLCHAIN=local GOMAXPROCS=1 GOMEMLIMIT=850MiB
 test "$(go env GOVERSION)" = go1.27.3
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -p=1 -trimpath -o livekit-server ./cmd/server
+git apply --whitespace=error-all --check "$rtc_patch"
+git apply --whitespace=error-all "$rtc_patch"
+go test -mod=readonly ./pkg/sfu ./pkg/sfu/streamallocator -run '^(TestForwarder|TestCheaperScreenShareRecheck)'
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -p=1 -trimpath -buildvcs=false -o livekit-server ./cmd/server
 sha256sum livekit-server
 ```
 

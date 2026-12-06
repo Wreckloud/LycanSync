@@ -298,14 +298,20 @@ it('只采样有限成员并说明省略数量，音频格式和丢包读取自�
 it('语音补偿区间在统计失败、静音和轨道移除后重新建立，避免把缺口算成正常', async () => {
   const { room } = setup();
   let stats = { id: 'audio-stats', timestamp: 1000, type: 'inbound-rtp', kind: 'audio',
-    packetsReceived: 100, packetsLost: 0, packetsDiscarded: 5, totalSamplesReceived: 48000, concealedSamples: 0 };
+    packetsReceived: 100, packetsLost: 0, packetsDiscarded: 5, totalSamplesReceived: 48000, concealedSamples: 0,
+    transportId: 'audio-transport' };
   const track = { mediaStreamTrack: { id: 'voice-track', getSettings: () => ({}) },
-    getRTCStatsReport: vi.fn(async () => new Map([['audio', stats]])) };
+    getRTCStatsReport: vi.fn(async () => new Map<string, object>([['audio', stats],
+      ['audio-transport', { type: 'transport', selectedCandidatePairId: 'audio-pair' }],
+      ['audio-pair', { type: 'candidate-pair', state: 'succeeded', remoteCandidateId: 'audio-remote' }],
+      ['audio-remote', { type: 'remote-candidate', protocol: 'tcp', address: '192.0.2.1' }]])) };
   const publication = { track, isMuted: false };
   const remote = { identity: 'remote', name: '', getTrackPublication: (source: Track.Source) =>
     source === Track.Source.Microphone ? publication : undefined } as unknown as Participant;
   const sampler = createMediaDiagnosticsSampler();
-  expect((await sampler.collect(room, [remote])).audio[0].quality?.lossPercent).toBeNull();
+  const initial = (await sampler.collect(room, [remote])).audio[0];
+  expect(initial.iceProtocol).toBe('tcp');
+  expect(initial.quality?.lossPercent).toBeNull();
   stats = { ...stats, timestamp: 3000, packetsReceived: 190, packetsLost: 10, packetsDiscarded: 8, totalSamplesReceived: 144000, concealedSamples: 4800 };
   expect((await sampler.collect(room, [remote])).audio[0].quality).toMatchObject({ lossPercent: 10, concealmentPercent: 5, discardedPackets: 3 });
   stats = { ...stats, timestamp: 4000, packetsReceived: 235 };

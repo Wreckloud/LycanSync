@@ -17,6 +17,7 @@ public:
       std::function<bool()> window_suspended = {});
   ~RecordingOutput();
   bool start(std::string id, std::string path, bool voices, obs_source_t *source, const std::string &pipeline_id, uint32_t height, uint32_t fps);
+  bool replace_capture_source(obs_source_t *source);
   void stop();
   bool shutdown();
   bool active() const;
@@ -32,6 +33,7 @@ private:
   std::string plugin_directory_, data_directory_, id_;
   Emit emit_;
   std::function<bool()> window_suspended_;
+  obs_sceneitem_t *capture_item_ = nullptr;
   obs_sceneitem_t *suspension_hint_ = nullptr;
   obs_output_t *output_ = nullptr;
   std::string pipeline_error_;

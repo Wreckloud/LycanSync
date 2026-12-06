@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { applicationAudioName, screenAudioPublication } from './rtc/applicationAudio';
 import { computed, nextTick, onMounted, onScopeDispose, provide, reactive, ref, watch } from 'vue';
+import { useChatActivity } from './chat/useChatActivity';
 import { ACCOUNT_CACHE, clearOtherAccountContentCaches, createAccountCache } from './cache/localCache';
 import { useNotice } from './feedback/useNotice';
 import { useInitialLoading } from './profile/useInitialLoading';
@@ -310,7 +311,7 @@ watch(initialLoading, loading => { if (!loading) emit('ready'); }, { flush: 'syn
 const editorOpen = ref(false);
 const editingGroup = ref<GroupSummary | null>(null);
 const groupEntryInvitation = ref('');
-const management = ref<{ group: GroupSummary & Partial<Pick<GroupDetail, 'members'>>; mode: 'invite' | 'members' | 'transfer' | 'leave' | 'dissolve' } | null>(null);
+const management = ref<{ group: GroupSummary & Partial<Pick<GroupDetail, 'members'>>; mode: 'invite' | 'invitationSettings' | 'members' | 'transfer' | 'leave' | 'dissolve' } | null>(null);
 const detailRequests = new Map<string, AbortController>();
 let listRequest: AbortController | null = null;
 let groupEditorGeneration = 0;
@@ -591,7 +592,7 @@ function joinedFromCode(detail: GroupDetail) {
   closeGroupEditor();
 }
 
-async function openGroupAction(action: 'edit' | 'invite' | 'members' | 'transfer' | 'leave' | 'dissolve') {
+async function openGroupAction(action: 'edit' | NonNullable<typeof management.value>['mode']) {
   const groupId = selectedGroupId.value;
   if (!groupId) return;
   management.value = null;
@@ -631,6 +632,22 @@ const settingsPresented = ref(false);
 const settingsView = ref<InstanceType<typeof SettingsView> | null>(null);
 // 覆盖只影响绘制；保留聊天和观看尺寸，视频需求由各个观看位置单独控制。
 const settingsCovered = ref(false);
+const chatWindowFocused = ref(document.hasFocus());
+function syncChatWindowFocus() { chatWindowFocused.value = document.hasFocus() && document.visibilityState !== 'hidden'; }
+window.addEventListener('focus', syncChatWindowFocus);
+window.addEventListener('blur', syncChatWindowFocus);
+document.addEventListener('visibilitychange', syncChatWindowFocus);
+onScopeDispose(() => {
+  window.removeEventListener('focus', syncChatWindowFocus);
+  window.removeEventListener('blur', syncChatWindowFocus);
+  document.removeEventListener('visibilitychange', syncChatWindowFocus);
+});
+const { unread: unreadGroups } = useChatActivity({ desktop,
+  getReadingGroup: () => chatWindowFocused.value && mainWindowVisible.value && !settingsOpen.value && !initialLoading.value
+    ? selectedGroupId.value : null,
+  getGroupName: groupId => groups.value.find(group => group.id === groupId)?.name,
+  openGroup: groupId => { void openChatFromNotice(groupId); },
+});
 const personalMenuOpen = ref(false);
 const profileCardsBlocked = computed(() => Boolean(props.interactionBlocked || settingsOpen.value || !mainWindowVisible.value
   || editorOpen.value || management.value || captureRequest.value || pendingSwitchGroupId.value || rtc.remoteControlRequest));
@@ -1196,6 +1213,28 @@ function toggleSharedAudio(identity: string) {
   audioPreferences.toggleParticipantShareVolume(identity);
 }
 
+async function openChatFromNotice(groupId: string) {
+  if (!groups.value.some(group => group.id === groupId)) await refreshGroups(false, false);
+  if (appDisposed || !groups.value.some(group => group.id === groupId && !group.suspendedAt)) return;
+  if (settingsOpen.value) void closeSettings();
+  previewGroup(groupId);
+}
+
+function groupUnreadLabel(groupId: string) {
+  const count = unreadGroups.get(groupId);
+  return count ? `${count} 条新消息未读` : '';
+}
+
+function groupUnreadBadge(groupId: string) {
+  const count = unreadGroups.get(groupId);
+  return count !== undefined && count > 99 ? '99+' : count;
+}
+
+function groupRailDetail(groupId: string) {
+  const voice = joinedGroupId.value === groupId ? '语音中' : groupHasVoiceActivity(groupId) ? '双击加入语音' : '';
+  return [groupUnreadLabel(groupId), voice].filter(Boolean).join(' · ') || undefined;
+}
+
 function previewGroup(groupId: string) {
   const changed = selectedGroupId.value !== groupId;
   selectedGroupId.value = groupId;
@@ -1290,16 +1329,17 @@ function participantListening(participant: Participant) {
           <span v-if="selectedGroupIndex >= 0" class="group-selection-marker" aria-hidden="true"
             :style="{ '--selected-group-index': selectedGroupIndex }" />
           <HoverHint boundary=".group-rail" v-for="group in groups" :key="group.id" :text="group.name"
-             :detail="joinedGroupId === group.id ? '语音中' : groupHasVoiceActivity(group.id) ? '双击加入语音' : undefined"
+             :detail="groupRailDetail(group.id)"
             :disabled="settingsOpen || editorOpen || !!management || !mainWindowVisible || initialLoading || !!rtc.remoteControlRequest">
           <template #default="{ descriptionId }">
           <button type="button" class="group-button"
             :class="{ 'is-selected': selectedGroupId === group.id, 'is-in-call': joinedGroupId === group.id }"
-            :aria-label="`${group.name}${groupHasVoiceActivity(group.id) ? '，当前有语音成员' : ''}，单击预览，双击加入语音`" :aria-pressed="selectedGroupId === group.id"
+            :aria-label="`${group.name}${groupUnreadLabel(group.id) ? '，' + groupUnreadLabel(group.id) : ''}${groupHasVoiceActivity(group.id) ? '，当前有语音成员' : ''}，单击预览，双击加入语音`" :aria-pressed="selectedGroupId === group.id"
             :aria-describedby="descriptionId"
             @click="$event.detail < 2 && previewGroup(group.id)" @dblclick="requestJoin(group.id)" @keydown.enter.prevent="requestJoin(group.id)">
             <img v-if="group.avatar" :src="group.avatar" class="group-rail-avatar" alt="" />
             <span v-else>{{ group.name.slice(0, 1) }}</span>
+            <span v-if="unreadGroups.has(group.id)" class="group-unread-badge" aria-hidden="true">{{ groupUnreadBadge(group.id) }}</span>
             <span v-if="joinedGroupId === group.id" class="group-call-badge" aria-hidden="true"><Volume2 :size="12" :stroke-width="2.6" /></span>
           </button>
           </template>

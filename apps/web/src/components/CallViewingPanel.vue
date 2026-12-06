@@ -3,7 +3,7 @@ import { motionDurationMs } from '../styles/motion';
 import { computed, inject, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
 import type { UnwrapNestedRefs } from 'vue';
 import type { MediaDiagnosticsSnapshot } from '../diagnostics/mediaDiagnostics';
-import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Grid2X2, Focus, Maximize, Minimize, Volume2, VolumeX, X } from '@lucide/vue';
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Grid2X2, Focus, Maximize, Minimize, Pencil, Volume2, VolumeX, X } from '@lucide/vue';
 import { Track, VideoQuality, type Room } from 'livekit-client';
 import type { useScreenShareLayout, ViewedShare } from '../viewing/useScreenShareLayout';
 import { useViewingSize } from '../viewing/useViewingSize';
@@ -518,8 +518,19 @@ onScopeDispose(() => {
                 :aria-label="view.membersVisible ? '收起成员' : '展开成员'" :aria-expanded="view.membersVisible"
                 @click="toggleMembers"><ChevronDown :size="16" /></button>
               <div class="viewing-action-buttons">
-                <AnnotationBrushPicker v-if="drawingTarget?.key === share.key" above :drawing="drawing"
-                  :owner="share.participant.identity" :sid="drawingTarget.sid" :own-share="share.participant === room?.localParticipant"
+                <div v-if="focus && annotations && share.participant === room?.localParticipant" class="annotation-brush">
+                  <button type="button" class="annotation-brush-tool annotation-visibility" aria-label="本机笔迹"
+                    :aria-pressed="annotations.ownAnnotationsVisible.value"
+                    :title="annotations.ownAnnotationsVisible.value ? '隐藏本机笔迹' : '显示本机笔迹'"
+                    @click="annotations.toggleOwnAnnotations">
+                    <span class="annotation-brush-swatch" aria-hidden="true">
+                      <Pencil :size="15" />
+                      <span class="annotation-brush-ink annotation-visibility-status" />
+                    </span>
+                  </button>
+                </div>
+                <AnnotationBrushPicker v-else-if="drawingTarget?.key === share.key" above :drawing="drawing"
+                  :owner="share.participant.identity" :sid="drawingTarget.sid"
                   @toggle="drawing = !drawing" />
                 <MemberVolumeButton v-if="focus && listening && share.participant !== room?.localParticipant && screenAudioPublication(share.participant)?.track"
                   slider-label="共享画面音量" :volume="shareVolume(share.participant.identity)" :max="SHARE_VOLUME_MAX" :step="PARTICIPANT_SHARE_VOLUME_STEP"

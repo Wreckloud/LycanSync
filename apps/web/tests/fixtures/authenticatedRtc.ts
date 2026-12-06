@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { createServer } from 'node:http';
+import { createServer, type ServerResponse } from 'node:http';
 import type { BrowserContext } from '@playwright/test';
 
 // 测试专用 API 替身：身份接口固定测试账号，媒体仍连接真实本机 LiveKit。
@@ -127,7 +127,7 @@ export function setTestAvatar(context: BrowserContext, avatar: string) {
   if (!user) throw new Error('请先安装测试身份');
   user.avatar = avatar;
 }
-export async function startDesktopApi(nickname = '测试小狼') {
+export async function startDesktopApi(nickname = '测试小狼', chatActivity?: (body: string, response: ServerResponse) => Promise<void>) {
   const user = testUser(nickname);
   const invitationToken = randomBytes(32).toString('base64url');
   let sessionToken: string | undefined;
@@ -175,6 +175,16 @@ export async function startDesktopApi(nickname = '测试小狼') {
         response.end();
         return;
       }
+      if (path === '/api/chat/activity') {
+        if (chatActivity) await chatActivity(body, response);
+        else { response.writeHead(404); response.end(); }
+        return;
+      }
+      if (chatActivity && (path === '/api/rtc/room-occupancies' || path.startsWith('/api/rtc/room-summary'))) {
+        response.setHeader('Content-Type', 'application/json');
+        response.end(path === '/api/rtc/room-occupancies' ? '[]' : '{"participantCount":0,"participants":[]}');
+        return;
+      }
       if (/^\/api\/groups\/[0-9a-f-]+\/presence-changes\?/i.test(path)) {
         resolvePresencePollStarted();
         await new Promise<void>((resolve) => response.once('close', resolve));
@@ -191,6 +201,7 @@ export async function startDesktopApi(nickname = '测试小狼') {
   if (!address || typeof address === 'string') throw new Error('测试 API 未启动');
   const url = 'http://127.0.0.1:' + address.port;
   return { url, accessOffer: { server: url, token: invitationToken }, presenceHeartbeats, presencePollStarted,
+    groupIds: [testGroupId, testOtherGroupId] as const,
     cancelledPresencePollCount: () => cancelledPresencePolls,
     close: () => new Promise<void>((done, reject) => server.close((error) => error ? reject(error) : done())) };
 }

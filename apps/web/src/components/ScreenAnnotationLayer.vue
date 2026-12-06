@@ -10,7 +10,7 @@ import { ANNOTATION_COORDINATE_MAX, ANNOTATION_POINT_LIMIT, type AnnotationDeliv
 
 type PenTip = { point: AnnotationPoint; color: string; width: AnnotationWidth };
 type PenCaption = { author: string; point: AnnotationPoint; color: string; active: boolean };
-type Press = { pointer: number; target: SVGSVGElement; button: number };
+type Press = { pointer: number; target: SVGSVGElement; button: number; operationId: string };
 type ErasePress = Press & { kind: 'erase'; previous: { x: number; y: number } };
 type DrawPress = Press & { kind: 'draw'; id: string; key?: string; part: number; points: AnnotationPoint[]; tip: AnnotationPoint;
   startedAt: number; sentAt: number; color: string; width: AnnotationWidth; mode: AnnotationMode };
@@ -30,7 +30,8 @@ const props = withDefaults(defineProps<{
 }>(), { brushColor: DEFAULT_ANNOTATION_COLOR, brushWidth: 5, brushMode: 'fade', brushTool: 'brush' });
 const emit = defineEmits<{
   stroke: [id: string, points: AnnotationPoint[], delivery: AnnotationDelivery, color: string, details: AnnotationStrokeDetails];
-  erase: [targets: AnnotationTarget[]];
+  erase: [targets: AnnotationTarget[], operationId: string];
+  undo: [];
   brushWidth: [width: AnnotationWidth];
 }>();
 
@@ -43,7 +44,9 @@ const pointScale = ANNOTATION_COORDINATE_MAX / 65535;
 const viewBox = `0 0 ${ANNOTATION_COORDINATE_MAX} ${ANNOTATION_COORDINATE_MAX}`;
 const sampleDistance = 4;
 const previewInterval = 83;
+const heldStrokeRefreshMs = 2_000;
 let press: DrawPress | ErasePress | undefined;
+let heldStrokeRefresh: ReturnType<typeof setInterval> | undefined;
 let lastWheelStep = -Infinity;
 
 const canvas = computed(() => {
@@ -104,11 +107,13 @@ watch(() => props.video, (video, _, onCleanup) => {
   video.addEventListener('loadedmetadata', metadata);
   video.addEventListener('resize', metadata);
   owner?.addEventListener('blur', cancelPress);
+  video.ownerDocument.addEventListener('keydown', undoShortcut, true);
   onCleanup(() => {
     observer.disconnect();
     video.removeEventListener('loadedmetadata', metadata);
     video.removeEventListener('resize', metadata);
     owner?.removeEventListener('blur', cancelPress);
+    video.ownerDocument.removeEventListener('keydown', undoShortcut, true);
     cancelPress();
   });
 }, { immediate: true });
@@ -148,13 +153,17 @@ function eraseAt(event: PointerEvent, stroke: ErasePress) {
     }
   }
   stroke.previous = { x, y };
-  if (hits.size) emit('erase', [...hits.values()]);
+  if (hits.size) emit('erase', [...hits.values()], stroke.operationId);
 }
 
-function publish(stroke: DrawPress, delivery: AnnotationDelivery, points = stroke.points, now = performance.now()) {
+function publish(stroke: DrawPress, delivery: AnnotationDelivery, now = performance.now()) {
   const holdMs = Math.min(3600, Math.round(2000 + (now - stroke.startedAt) * .65));
-  emit('stroke', stroke.id, points.slice(), delivery, stroke.color, {
-    key: stroke.key, part: stroke.part, width: stroke.width, mode: stroke.mode, holdMs: delivery === 'complete' ? holdMs : undefined,
+  const points = stroke.points;
+  const [x, y] = points.at(-1)!;
+  const hasPendingTip = (delivery === 'local' || delivery === 'preview') && (x !== stroke.tip[0] || y !== stroke.tip[1]);
+  emit('stroke', stroke.id, hasPendingTip ? [...points, stroke.tip] : points.slice(), delivery, stroke.color, {
+    key: stroke.key, part: stroke.part, width: stroke.width, mode: stroke.mode,
+    ...(delivery === 'complete' && { holdMs, operationId: stroke.operationId }),
   });
 }
 
@@ -165,7 +174,7 @@ function startPress(event: PointerEvent) {
   event.preventDefault();
   const target = event.currentTarget as SVGSVGElement;
   target.setPointerCapture(event.pointerId);
-  const base = { pointer: event.pointerId, target, button: event.button === 2 ? 2 : 1 };
+  const base = { pointer: event.pointerId, target, button: event.button === 2 ? 2 : 1, operationId: crypto.randomUUID() };
   if (event.button === 2 || props.brushTool === 'eraser') {
     erasing.value = true;
     showHover();
@@ -174,10 +183,18 @@ function startPress(event: PointerEvent) {
     return;
   }
   const now = performance.now();
-  press = { ...base, kind: 'draw', id: crypto.randomUUID(), key: props.drawingKey, part: 0, points: [point], tip: point, startedAt: now,
+  const stroke: DrawPress = { ...base, kind: 'draw', id: base.operationId, key: props.drawingKey, part: 0, points: [point], tip: point, startedAt: now,
     sentAt: now, color: props.brushColor, width: props.brushWidth, mode: props.brushMode };
-  showHover(point, press);
-  publish(press, 'preview');
+  press = stroke;
+  showHover(point, stroke);
+  publish(stroke, 'preview');
+  // 按住不动时也刷新现有预览，避免接收端把尚未松手的笔迹当成断线残留。
+  heldStrokeRefresh = setInterval(() => {
+    const now = performance.now();
+    if (now - stroke.sentAt < heldStrokeRefreshMs) return;
+    stroke.sentAt = now;
+    publish(stroke, 'preview');
+  }, heldStrokeRefreshMs);
 }
 
 function openNextPart(stroke: DrawPress, now: number) {
@@ -186,7 +203,7 @@ function openNextPart(stroke: DrawPress, now: number) {
     publish(stroke, 'segment');
     stroke.part++;
   } else {
-    publish(stroke, 'complete', stroke.points, now);
+    publish(stroke, 'complete', now);
     stroke.id = crypto.randomUUID();
     stroke.part = 0;
     stroke.startedAt = now;
@@ -219,7 +236,7 @@ function moveInk(stroke: DrawPress, point: AnnotationPoint, finishing = false) {
   if (finishing) return;
   const deliver = now - stroke.sentAt >= previewInterval;
   if (deliver) stroke.sentAt = now;
-  publish(stroke, deliver ? 'preview' : 'local', distance > 0 && distance < sampleDistance ? [...stroke.points, point] : stroke.points);
+  publish(stroke, deliver ? 'preview' : 'local');
 }
 
 function movePointer(event: PointerEvent) {
@@ -239,6 +256,8 @@ function movePointer(event: PointerEvent) {
 }
 
 function releaseCapture() {
+  clearInterval(heldStrokeRefresh);
+  heldStrokeRefresh = undefined;
   const stroke = press;
   press = undefined;
   erasing.value = false;
@@ -273,6 +292,16 @@ function cancelPress() {
 
 function cancelPointer(event: PointerEvent) {
   if (press?.pointer === event.pointerId) cancelPress();
+}
+
+function undoShortcut(event: KeyboardEvent) {
+  if (!props.drawing || !event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || event.isComposing
+      || event.key.toLowerCase() !== 'z') return;
+  const target = event.target as Element | null;
+  if (target?.closest?.('textarea, input:not([type=range]), [contenteditable]:not([contenteditable=false])')) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (!event.repeat && !press) emit('undo');
 }
 
 function adjustWidth(event: WheelEvent) {

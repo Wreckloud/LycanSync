@@ -488,7 +488,7 @@ it.each([false, true])('跳转首条未读，不跳过后续未读，减少动�
     findMessages.mockResolvedValueOnce({ messages: incoming, hasMore: false });
     await chat.refresh();
     expect(chat.showMessageJump.value).toBe(true);
-    expect(chat.messageJumpLabel.value).toBe('2 条新消息 · 跳转到未读');
+    expect(chat.messageJumpLabel.value).toBe('2 条新消息');
     await chat.jumpToMessages();
     expect(element.scrollTo).toHaveBeenLastCalledWith({ top: 1200, behavior: reduce ? 'auto' : 'smooth' });
     if (!reduce) {

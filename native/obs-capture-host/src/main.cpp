@@ -93,6 +93,7 @@ constexpr size_t kTextureSlotCount = 3;
 constexpr uint32_t kIdleFrameRate = 5;
 constexpr auto kGpuFenceTimeout = std::chrono::milliseconds(250);
 constexpr auto kGpuStallTimeout = std::chrono::seconds(5);
+constexpr auto kWindowFallbackTimeout = std::chrono::seconds(5);
 
 struct TextureSlot {
   Microsoft::WRL::ComPtr<ID3D11Texture2D> d3d_texture;
@@ -122,10 +123,13 @@ struct HostState {
   const char *selection_rejection = nullptr;
   std::string requested_method = "auto";
   bool border_allowed = false;
+  bool window_fallback_allowed = false;
   bool gpu_wait_reported = false;
   size_t next_slot = 0;
   std::optional<std::chrono::steady_clock::time_point> mutex_wait_started;
   WindowVideoTarget window_target;
+  bool window_fallback_requested = false;
+  std::optional<std::chrono::steady_clock::time_point> window_fallback_ready_by;
   bool suspended = false;
   bool recording_suspended = false;
   bool configuration_paused = false;
@@ -359,7 +363,7 @@ bool initialize_textures() {
 
 void record_gpu_wait_timeout() {
   ++g_host.dropped_frames;
-  if (!g_host.gpu_wait_reported) {
+  if (!g_host.gpu_wait_reported && !g_host.window_fallback_ready_by) {
     g_host.gpu_wait_reported = true;
     write_capture_evidence("gpuDelayed");
   }
@@ -390,6 +394,16 @@ void release_busy_slot(size_t slot_index) {
   if (slot_index < g_host.slots.size()) g_host.slots[slot_index].busy = false;
 }
 
+void set_window_capture_suspended(bool suspended) {
+  if (g_host.suspended == suspended) return;
+  g_host.suspended = suspended;
+  if (suspended) g_host.recording_suspended = true;
+  const std::lock_guard<std::mutex> lock(g_output_mutex);
+  std::cout << "{\"event\":\"captureSuspended\",\"sessionId\":\"" << g_host.session_id
+            << "\",\"suspended\":" << (suspended ? "true" : "false") << "}\n";
+  std::cout.flush();
+}
+
 bool window_delivery_allowed(obs_source_t *source) {
   if (!g_host.window_source) return true;
   const char *failure = g_host.elevated_game ? elevated_game_failure(source, g_host.window_target)
@@ -399,6 +413,12 @@ bool window_delivery_allowed(obs_source_t *source) {
              : print_window_failed(source) ? "obsWindowCaptureStartFailed" : nullptr)
           : window_video_failure(source, g_host.window_target);
   if (failure) {
+    if (std::string_view(g_host.capture_method) == "print-window" && g_host.window_fallback_allowed
+        && std::string_view(failure) == "obsWindowCaptureStartFailed") {
+      // WGC 初始化会等待 OBS 图形线程，由命令线程替换来源。
+      g_host.window_fallback_requested = true;
+      return false;
+    }
     g_host.texture_setup_failed = true;
     write_event(failure);
     return false;
@@ -406,15 +426,23 @@ bool window_delivery_allowed(obs_source_t *source) {
   const bool suspended = g_host.game_source
       ? IsIconic(g_host.window_target.window) || !IsWindowVisible(g_host.window_target.window)
       : window_video_suspended(g_host.window_target);
-  if (suspended != g_host.suspended) {
-    g_host.suspended = suspended;
-    if (suspended) g_host.recording_suspended = true;
-    const std::lock_guard<std::mutex> lock(g_output_mutex);
-    std::cout << "{\"event\":\"captureSuspended\",\"sessionId\":\"" << g_host.session_id
-              << "\",\"suspended\":" << (suspended ? "true" : "false") << "}\n";
-    std::cout.flush();
+  if (suspended) {
+    set_window_capture_suspended(true);
+    if (g_host.window_fallback_ready_by)
+      g_host.window_fallback_ready_by = std::chrono::steady_clock::now() + kWindowFallbackTimeout;
   }
   return !suspended;
+}
+
+void report_capture_source_dimensions(uint32_t width, uint32_t height) {
+  if (!g_host.rendering_reported) {
+    g_host.rendering_reported = true;
+    write_capture_evidence("rendering", width, height);
+  }
+  if (width && height && !g_host.source_ready_reported) {
+    g_host.source_ready_reported = true;
+    write_capture_evidence("sourceReady", width, height);
+  }
 }
 
 void render_shared_frame(void *parameter) {
@@ -428,16 +456,23 @@ void render_shared_frame(void *parameter) {
   // 初始化时主画布已能渲染，但来源尚未就绪，不能把空画布计作首帧交付。
   const auto source_width = obs_source_get_width(capture_source);
   const auto source_height = obs_source_get_height(capture_source);
-  if (!g_host.rendering_reported) {
-    g_host.rendering_reported = true;
-    write_capture_evidence("rendering", source_width, source_height);
+  if (g_host.window_fallback_ready_by) {
+    RECT client{};
+    // 恢复时 WGC 可能先交付最小化动画的小纹理。只接受与当前客户区匹配的帧。
+    const bool matches_client = !g_host.suspended || (GetClientRect(g_host.window_target.window, &client)
+        && source_width == static_cast<uint32_t>(client.right) && source_height == static_cast<uint32_t>(client.bottom));
+    if (!source_width || !source_height || !matches_client) {
+      if (std::chrono::steady_clock::now() >= *g_host.window_fallback_ready_by) {
+        g_host.texture_setup_failed = true;
+        write_event("obsWindowCaptureStartFailed");
+      }
+      return;
+    }
+  } else {
+    report_capture_source_dimensions(source_width, source_height);
   }
   if (!source_width || !source_height) return;
   g_host.recording_suspended = false;
-  if (!g_host.source_ready_reported) {
-    g_host.source_ready_reported = true;
-    write_capture_evidence("sourceReady", source_width, source_height);
-  }
   if (g_host.delivery_fps < g_host.render_fps) {
     const auto now = std::chrono::steady_clock::now();
     if (g_host.next_delivery && now < *g_host.next_delivery) return;
@@ -549,6 +584,13 @@ void render_shared_frame(void *parameter) {
     return;
   }
 
+  if (g_host.window_fallback_ready_by) {
+    g_host.window_fallback_ready_by.reset();
+    write_capture_evidence("windowFallback", source_width, source_height);
+    report_capture_source_dimensions(source_width, source_height);
+  }
+  // 先通知接收端解除暂停，然后交付已完成复制的同一帧。
+  set_window_capture_suspended(false);
   const auto elapsed = std::chrono::steady_clock::now() - g_host.started_at;
   const auto timestamp_micros = std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
   ++g_host.frame_count;
@@ -889,10 +931,16 @@ int capture(const std::array<std::string, 12> &arguments, const std::filesystem:
         ? create_elevated_game_source(window_target, capture_cursor_argument == "0", frame_rate, g_adapter_index, source_error)
         : create_game_video_source(window_target, capture_cursor_argument == "0", source_error);
   } else if (window_source) {
-    if (window_method == "auto")
-      source = try_auto_print_window_source(window_target, capture_cursor_argument == "1", g_host.annotation_client_area);
+    const auto print_window = window_method == "auto"
+        ? try_auto_print_window_source(window_target, capture_cursor_argument == "1") : PrintWindowAttempt{};
+    source = print_window.source;
+    // 已验证的 Krita 自动共享固定无边框，采集失败后也不得换成带黄框的 WGC。
+    g_host.window_fallback_allowed = g_host.border_allowed && !print_window.requires_borderless;
     if (source) {
       g_host.capture_method = "print-window";
+      g_host.annotation_client_area = print_window.annotation_client_area;
+    } else if (print_window.requires_borderless) {
+      source_error = "obsWindowCaptureStartFailed";
     } else {
       source = create_window_video_source(window_target, capture_cursor_argument == "0",
           hide_border_argument == "1", window_method, source_error);
@@ -981,6 +1029,7 @@ int capture(const std::array<std::string, 12> &arguments, const std::filesystem:
   bool keep_host = false;
   bool awaiting_monitor_source = !window_source;
   bool monitor_unsupported = false;
+  const char *window_fallback_error = nullptr;
   while (true) {
     recording.poll();
     if (awaiting_monitor_source) {
@@ -993,7 +1042,38 @@ int capture(const std::array<std::string, 12> &arguments, const std::filesystem:
         break;
       }
     }
-    if (!commands.next(command, recording.active() || awaiting_monitor_source)) { if (commands.closed()) break; continue; }
+    bool replace_print_window = false;
+    if (!pending_configuration && std::string_view(g_host.capture_method) == "print-window") {
+      const std::lock_guard<std::mutex> lock(g_render_mutex);
+      replace_print_window = g_host.window_fallback_requested;
+    }
+    if (replace_print_window) {
+      obs_remove_main_rendered_callback(render_shared_frame, source);
+      auto *replacement = create_window_video_source(window_target, capture_cursor_argument == "0", false,
+          window_method, window_fallback_error);
+      auto *replacement_item = replacement ? obs_scene_add(scene, replacement) : nullptr;
+      if (!replacement_item || !recording.replace_capture_source(replacement)) {
+        if (replacement_item) obs_sceneitem_remove(replacement_item);
+        obs_source_release(replacement);
+        if (!window_fallback_error) window_fallback_error = "obsDisplaySceneAddFailed";
+        break;
+      }
+      obs_sceneitem_get_info2(item, &transform);
+      obs_sceneitem_set_info2(replacement_item, &transform);
+      obs_sceneitem_remove(item);
+      obs_source_release(source);
+      source = replacement;
+      item = replacement_item;
+      g_host.capture_method = "wgc-window";
+      g_host.annotation_client_area = true;
+      g_host.window_fallback_ready_by = std::chrono::steady_clock::now() + kWindowFallbackTimeout;
+      obs_add_main_rendered_callback(render_shared_frame, source);
+    }
+    const bool awaiting_print_window_failure = std::string_view(g_host.capture_method) == "print-window" && g_host.window_fallback_allowed;
+    if (!commands.next(command, recording.active() || awaiting_monitor_source || awaiting_print_window_failure)) {
+      if (commands.closed()) break;
+      continue;
+    }
     if (command == "shutdown") break;
     if (command == "stop:" + g_host.session_id) { keep_host = true; break; }
     if (command == "prepare") { write_event("enginePrepared"); continue; }
@@ -1108,6 +1188,7 @@ int capture(const std::array<std::string, 12> &arguments, const std::filesystem:
   // 父进程收到错误会立即终止宿主，必须先完成共享资源清理。
   if (!recording_stopped) { write_event("recordingStopUnconfirmed"); return 1; }
   if (monitor_unsupported) { write_event("dxgiCaptureUnsupported"); return 3; }
+  if (window_fallback_error) { write_event(window_fallback_error); return 3; }
   // 热态仅保留小画布与低频图形循环，不保留采集、共享纹理或声音设备。
   video.base_width = video.output_width = 320;
   video.base_height = video.output_height = 180;

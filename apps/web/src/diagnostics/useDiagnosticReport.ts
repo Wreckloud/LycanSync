@@ -126,7 +126,6 @@ function summarizeSegments(samples: DiagnosticSample[], clientVersion: string, d
         warnings.add('记录期间存在暂停或静音状态。');
         warnings.add('明确暂停及恢复边界区间不计入摘要帧率和页面背压比例；原始样本仍保留。');
       }
-      if (stream.nativeInput?.placeholderFrames) warnings.add('最小化提示画面单独计数，不纳入真实帧提交 FPS。');
       if (stream.layers.some((layer) => layer.active === false)) warnings.add('部分编码层处于停用状态。');
       if (stream.segmentReason === 'counter-reset') warnings.add('计数器重置后已另起分段。');
     }
@@ -284,7 +283,7 @@ export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, alias
         backpressureDroppedFrames: numeric(stream.nativeInput.backpressureDroppedFrames),
         suspendedDroppedFrames: numeric(stream.nativeInput.suspendedDroppedFrames),
         completedWrites: numeric(stream.nativeInput.completedWrites), writeFailures: numeric(stream.nativeInput.writeFailures),
-        placeholderFrames: numeric(stream.nativeInput.placeholderFrames), pendingWrite: stream.nativeInput.pendingWrite,
+        pendingWrite: stream.nativeInput.pendingWrite,
         firstFrameMs: numeric(stream.nativeInput.firstFrameMs),
         requestedFrameRate: numeric(stream.nativeInput.requestedFrameRate),
         captureFrameRate: numeric(stream.nativeInput.captureFrameRate),
@@ -331,6 +330,7 @@ export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, alias
       ...(audio.source === 'microphone' && audio.microphoneReference && /^[0-9a-f]{24}$/.test(audio.microphoneReference)
         ? { microphoneReference: audio.microphoneReference } : {}),
       sampleRate: numeric(audio.sampleRate), channels: numeric(audio.channels), packetsLost: numeric(audio.packetsLost),
+      iceProtocol: audio.iceProtocol === 'udp' || audio.iceProtocol === 'tcp' ? audio.iceProtocol : null,
       uplink: audio.uplink && { intervalMs: numeric(audio.uplink.intervalMs), sentPackets: numeric(audio.uplink.sentPackets),
         receiverReportedLossPercent: numeric(audio.uplink.receiverReportedLossPercent),
         receiverReportedLostPackets: numeric(audio.uplink.receiverReportedLostPackets), feedbackAgeMs: numeric(audio.uplink.feedbackAgeMs) },
@@ -731,8 +731,7 @@ export function useDiagnosticReport(options: {
           intervalFps: '(delta-totalFrames-minus-delta-laggedFrames)/native-monotonic-seconds',
           averages: 'OBS approximately-one-second-rolling-render-loop; not-source-or-encoder-latency' },
         nativeInput: { scope: 'current-track-session', firstFrameMs: 'start-request-to-first-real-frame-submitted',
-          completedWrites: 'all-real-and-placeholder-writes-resolved-not-network-delivered',
-          placeholderFrames: 'excluded-from-real-frame-submissions' },
+          completedWrites: 'real-frame-writes-resolved-not-network-delivered' },
         layerActive: 'outbound-rtp-active-or-matching-sender-encoding',
         layerRid: 'browser-reported-outbound-simulcast-rid; layer-number-is-display-order',
         encoderCompression: { averageEncodeQp: 'delta-qpSum/delta-framesEncoded-for-the-same-outbound-layer-and-codec',

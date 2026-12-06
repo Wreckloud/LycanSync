@@ -10,7 +10,8 @@ export interface ScreenSharePreferences {
 const STORAGE_KEY = 'lycansync.screen-share';
 
 export function readScreenAnnotationPreference(userId: string) {
-  return localStorage.getItem(`${STORAGE_KEY}.draw:${userId}`) === 'true';
+  const saved = localStorage.getItem(`${STORAGE_KEY}.draw:${userId}`);
+  return saved === null || saved === 'true';
 }
 
 export function saveScreenAnnotationPreference(userId: string, enabled: boolean) {
