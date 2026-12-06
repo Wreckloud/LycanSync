@@ -505,11 +505,13 @@ it('语音报告只保存有效配对摘要和区间丢弃计数', () => {
   const before = { id: 'audio', timestamp: 1000, packetsDiscarded: 8 };
   const microphone = { identity: 'private-microphone-owner', source: 'microphone' as const, direction: '接收' as const,
     sampleRate: 48000, channels: 1, packetsLost: null, jitterMs: null,
-    microphoneReference: '1234567890abcdef12345678',
+    microphoneReference: '1234567890abcdef12345678', iceProtocol: 'udp' as const, address: '192.0.2.1',
     quality: readAudioQuality({ ...before, timestamp: 3000, packetsDiscarded: 11 }, before) };
   next.audio.push(microphone, { ...microphone, microphoneReference: 'TR_AMabcdefgh1234' });
   const report = diagnosticReportSample(next, new Map());
-  expect(report.audio[0]).toMatchObject({ microphoneReference: microphone.microphoneReference, quality: { discardedPackets: 3 } });
+  expect(report.audio[0]).toMatchObject({ microphoneReference: microphone.microphoneReference, iceProtocol: 'udp',
+    quality: { discardedPackets: 3 } });
+  expect(report.audio[0]).not.toHaveProperty('address');
   expect(report.audio[1]).not.toHaveProperty('microphoneReference');
   expect(JSON.stringify(report)).not.toContain(microphone.identity);
 });

@@ -323,3 +323,23 @@ curl --fail --cacert ./lycansync-local-ca.crt \
 物理主机及 Windows VM 各安装一个客户端：服主激活 → 邀请加入、跳过/保存资料 → 换电脑恢复登录与旧会话失效 → 同群聊天、图片和文件 → 双向语音 → 屏幕共享与共享声音 → 重复开关、退出重入 → 30 分钟持续运行。VM 的虚拟声卡、显卡和硬件编码能力与真实设备不同；音质和高帧率最终还需真实设备验收。
 
 部署包的实际内容和验证记录以对应发布批次为准，打包成功不代表已在 Linux、安装版或真实媒体设备上验收。Windows 10/11 的黄色边框、进程音频及设备兼容限制仍以当前实现和实际系统为准；NSIS 安装不会自动获得 MSIX 的系统能力声明。
+
+## 7. 对齐语音卡顿时间线
+
+用客户端现有诊断报告，每份报告用一个 `--report 标签=路径`。需要同时观察服务器时，在部署目录用 `docker compose ps -q livekit` 找到容器，再用 `docker inspect -f '{{.State.Pid}}' <容器>` 找到宿主 PID。`ip route show default` 可核对公网出口实际使用的网卡。
+
+在服务器上运行只读采样，观察 60 秒。读取 LiveKit 网络命名空间需要操作系统相应权限。
+
+```bash
+sudo python3 sample-rtc-network.py --interface eth0 --livekit-pid <宿主PID> --seconds 60 > server.ndjson
+```
+
+将采样结果与客户端报告放到本机，从仓库根目录生成一张北京时间表。
+
+```powershell
+node scripts/rtc-timeline.cjs --report '发送端=sender.json' --report '听众甲=receiver-a.json' --report '听众乙=receiver-b.json' --server server.ndjson
+```
+
+可用带时区的 `--from` 和 `--to` 截取窗口。已有服务端入房等精确事件可通过 `--events` 加入，输入为 JSON 数组，每条至少有 `time`、`source` 和 `subject`。只有秒级精度的归档事件可写 `precision: "second"`。没有服务器样本时省略 `--server`。
+
+优先按相同麦克风脱敏引用在多个听众之间对照。单路在多个听众同时受损支持检查该发送端和共用路径。多路只在同一听众受损支持检查该听众路径。服务端主机网卡和 LiveKit IPv4 UDP 计数覆盖各自整个观测范围；通过接收端计数、发送端回报和这些系统计数仍可能无法定位到具体一跳。
