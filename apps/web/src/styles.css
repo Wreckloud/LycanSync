@@ -197,10 +197,9 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
 }
 
 .group-call-badge, .group-unread-badge {
+  --group-badge-offset: -5px;
   position: absolute;
-  right: -5px;
-  min-width: 20px;
-  height: 20px;
+  right: var(--group-badge-offset);
   display: grid;
   place-items: center;
   border: 2px solid #0d1116;
@@ -209,19 +208,19 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
   box-shadow: 0 1px 4px #0008;
   pointer-events: none;
 }
-.group-button.is-selected :is(.group-call-badge, .group-unread-badge) { right: -6px; }
-.group-call-badge { bottom: -5px; background: var(--good); }
-.group-button.is-selected .group-call-badge { bottom: -6px; }
+.group-button.is-selected :is(.group-call-badge, .group-unread-badge) { --group-badge-offset: -6px; }
+.group-call-badge { bottom: var(--group-badge-offset); min-width: 20px; height: 20px; background: var(--good); }
 
 .group-unread-badge {
-  top: -5px;
+  top: var(--group-badge-offset);
+  min-width: 16px;
+  height: 16px;
   padding-inline: 2px;
   background: color-mix(in srgb, var(--danger) 84%, #000);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
-.group-button.is-selected .group-unread-badge { top: -6px; }
 
 .group-button:disabled { opacity: .4; }
 .group-rail-avatar { display: block; width: 100%; height: 100%; border-radius: 5px; object-fit: cover; }
