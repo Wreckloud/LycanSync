@@ -154,7 +154,7 @@ class LycanSyncApiApplicationIT {
                 .param("id", report).param("member", member).param("report", new byte[]{1}).update();
 
         var upgrade = Flyway.configure().dataSource(POSTGRESQL.getJdbcUrl(), POSTGRESQL.getUsername(), POSTGRESQL.getPassword())
-                .schemas(schema).defaultSchema(schema).load();
+                .schemas(schema).defaultSchema(schema).target("27").load();
         assertThat(upgrade.migrate().migrationsExecuted).isEqualTo(1);
         assertThat(migrated.sql("SELECT automatic FROM diagnostic_report WHERE id = :id")
                 .param("id", report).query(Boolean.class).single()).isFalse();

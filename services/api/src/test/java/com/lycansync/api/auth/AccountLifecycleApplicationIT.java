@@ -83,7 +83,8 @@ class AccountLifecycleApplicationIT {
         accounts.closeAccount(owner, first.user().nickname());
         assertThatThrownBy(() -> sessions.authenticate(recovered.sessionToken())).isInstanceOf(AuthException.class);
         assertThat(groups.findGroup(group.id(), member).members()).hasSize(1);
-        var historical = chat.findMessages(group.id(), member, null, null).messages().get(0);
+        var historical = chat.findMessages(group.id(), member, null, null).messages().stream()
+                .filter(item -> message.id().equals(item.id())).findFirst().orElseThrow();
         assertThat(historical.id()).isEqualTo(message.id());
         assertThat(historical.senderNickname()).isEqualTo("账号已注销");
         assertThat(historical.senderAvatar()).isEmpty();

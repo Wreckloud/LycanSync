@@ -60,7 +60,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * @since 2026-09-03
  */
 @Testcontainers
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "lycansync.account.public-url=https://synthetic.invalid")
 @AutoConfigureMockMvc
 @ActiveProfiles("rtc-local")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
