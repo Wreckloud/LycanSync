@@ -310,7 +310,7 @@ watch(initialLoading, loading => { if (!loading) emit('ready'); }, { flush: 'syn
 const editorOpen = ref(false);
 const editingGroup = ref<GroupSummary | null>(null);
 const groupEntryInvitation = ref('');
-const management = ref<{ group: GroupSummary & Partial<Pick<GroupDetail, 'members'>>; mode: 'invite' | 'members' | 'transfer' | 'leave' | 'dissolve' } | null>(null);
+const management = ref<{ group: GroupSummary & Partial<Pick<GroupDetail, 'members'>>; mode: 'invite' | 'invitationSettings' | 'members' | 'transfer' | 'leave' | 'dissolve' } | null>(null);
 const detailRequests = new Map<string, AbortController>();
 let listRequest: AbortController | null = null;
 let groupEditorGeneration = 0;
@@ -591,7 +591,7 @@ function joinedFromCode(detail: GroupDetail) {
   closeGroupEditor();
 }
 
-async function openGroupAction(action: 'edit' | 'invite' | 'members' | 'transfer' | 'leave' | 'dissolve') {
+async function openGroupAction(action: 'edit' | NonNullable<typeof management.value>['mode']) {
   const groupId = selectedGroupId.value;
   if (!groupId) return;
   management.value = null;

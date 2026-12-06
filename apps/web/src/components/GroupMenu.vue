@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { onMounted, onScopeDispose, ref } from 'vue';
-import { ArrowRightLeft, ChevronDown, LogOut, Pencil, Trash2, UserPlus, UsersRound } from '@lucide/vue';
+import { ArrowRightLeft, ChevronDown, LogOut, Pencil, Settings, Trash2, UserPlus, UsersRound } from '@lucide/vue';
 import type { GroupSummary } from '../group/groupApi';
 
 defineProps<{ group: GroupSummary }>();
-const emit = defineEmits<{ select: [action: 'edit' | 'invite' | 'members' | 'transfer' | 'leave' | 'dissolve'] }>();
+type GroupAction = 'edit' | 'invite' | 'invitationSettings' | 'members' | 'transfer' | 'leave' | 'dissolve';
+const emit = defineEmits<{ select: [action: GroupAction] }>();
 const root = ref<HTMLElement | null>(null);
 const trigger = ref<HTMLButtonElement | null>(null);
 const open = ref(false);
@@ -12,7 +13,7 @@ function dismiss(event: PointerEvent) { if (!root.value?.contains(event.target a
 function dismissAfterFocus(event: FocusEvent) {
   if (event.relatedTarget && !root.value?.contains(event.relatedTarget as Node)) open.value = false;
 }
-function choose(action: 'edit' | 'invite' | 'members' | 'transfer' | 'leave' | 'dissolve') {
+function choose(action: GroupAction) {
   open.value = false;
   // 菜单项会卸载，后续对话框应记住仍存在的菜单入口。
   trigger.value?.focus();
@@ -32,6 +33,7 @@ onScopeDispose(() => document.removeEventListener('pointerdown', dismiss));
       <template v-if="group.role === 'OWNER'">
         <button type="button" @click="choose('edit')"><Pencil :size="15" aria-hidden="true" />编辑群组资料</button>
         <button type="button" :disabled="!!group.suspendedAt" @click="choose('invite')"><UserPlus :size="15" aria-hidden="true" />邀请成员</button>
+        <button type="button" :disabled="!!group.suspendedAt" @click="choose('invitationSettings')"><Settings :size="15" aria-hidden="true" />邀请设置</button>
         <button type="button" @click="choose('members')"><UsersRound :size="15" aria-hidden="true" />管理成员</button>
         <button type="button" @click="choose('transfer')"><ArrowRightLeft :size="15" aria-hidden="true" />转让群主</button>
         <div class="group-menu-session">

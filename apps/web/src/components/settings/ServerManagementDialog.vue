@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onScopeDispose, ref } from 'vue';
-import { ChevronRight, Trash2, X } from '@lucide/vue';
+import { ChevronRight, Trash2, UsersRound, X } from '@lucide/vue';
 import { ApiRequestError } from '../../auth/authApi';
 import { managementRequest, suspensionLabels, type ManagedGroup, type ManagedMember, type ManagementEvent, type ManagementPage, type SuspensionReason } from '../../settings/serverManagement';
 import Avatar from '../Avatar.vue';
@@ -161,7 +161,11 @@ onScopeDispose(() => { lifetime.abort(); listRequest?.abort(); eventRequest?.abo
         <p v-if="page && !page.items.length" class="management-meta">{{ query ? '没有找到匹配的记录。' : '暂无记录。' }}</p>
         <article v-for="item in page?.items" :key="item.id" class="management-row">
           <div class="management-heading">
-            <Avatar class="management-avatar" :src="item.avatar" :icon-size="20" />
+            <span v-if="'name' in item" class="management-group-avatar">
+              <img v-if="item.avatar" :src="item.avatar" alt="" />
+              <UsersRound v-else :size="18" aria-hidden="true" />
+            </span>
+            <Avatar v-else class="management-avatar" :src="item.avatar" :icon-size="20" />
             <div class="management-identity">
               <strong :title="name(item)">{{ name(item) }}</strong>
               <small v-if="'ownerNickname' in item" class="management-meta">群主 {{ item.ownerNickname }} · {{ item.memberCount }} 人</small>
@@ -228,6 +232,8 @@ onScopeDispose(() => { lifetime.abort(); listRequest?.abort(); eventRequest?.abo
 .management-identity { display: grid; flex: 1; min-width: 0; }
 .management-identity strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .management-heading :deep(.management-avatar) { width: 32px; height: 32px; flex-shrink: 0; border-radius: 50%; object-fit: cover; }
+.management-group-avatar { display: grid; place-items: center; width: 32px; height: 32px; flex-shrink: 0; overflow: hidden; border-radius: 6px; background: var(--panel-raised); color: var(--muted); }
+.management-group-avatar img { width: 100%; height: 100%; object-fit: cover; }
 .management-meta, .management-history { color: var(--muted); font-size: 12px; line-height: 1.5; }
 .management-status, .management-danger { color: var(--danger); }
 .management-details, .management-confirm { display: grid; gap: 8px; padding: 4px 0; }

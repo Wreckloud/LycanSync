@@ -2850,10 +2850,8 @@ test('群资料和邀请窗口在网络读取完成前可操作', async ({ page 
     await page.keyboard.press('Escape');
     await menu.click();
     await page.getByRole('button', { name: '邀请成员' }).click();
-    await expect(dialog.getByPlaceholder('搜索成员')).toHaveCount(0);
-    await expect(dialog.getByRole('button', { name: '复制入群链接', exact: true })).toBeDisabled();
-    await dialog.getByRole('button', { name: '详情设置', exact: true }).click();
     await expect(dialog.getByPlaceholder('搜索成员')).toBeEnabled();
+    await expect(dialog.getByRole('button', { name: '复制入群链接', exact: true })).toBeDisabled();
     await dialog.getByRole('button', { name: '关闭' }).click();
     await expect(dialog).toHaveCount(0);
   } finally { release(); }
