@@ -7,6 +7,7 @@ const layers = new Map<HTMLElement, number>();
 import { onScopeDispose, watch } from 'vue';
 
 const props = defineProps<{ deferOpen?: boolean; focusFallback?: HTMLElement }>();
+const emit = defineEmits<{ closed: [] }>();
 const sessions = new Map<HTMLElement, { background: Set<HTMLElement>; focus: HTMLElement | null; zIndex: string }>();
 let waiting: Element | null = null;
 
@@ -71,11 +72,16 @@ function restore(element: Element) {
 }
 
 onScopeDispose(() => { for (const surface of sessions.keys()) restore(surface); });
+
+function afterLeave(element: Element) {
+  restore(element);
+  emit('closed');
+}
 </script>
 
 <template>
   <Teleport to="body">
-    <Transition name="dialog" appear @before-enter="enter" @before-leave="retire" @after-leave="restore">
+    <Transition name="dialog" appear @before-enter="enter" @before-leave="retire" @after-leave="afterLeave">
       <slot />
     </Transition>
   </Teleport>

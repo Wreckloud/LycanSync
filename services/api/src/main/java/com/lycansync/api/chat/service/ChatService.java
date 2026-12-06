@@ -1,10 +1,12 @@
 package com.lycansync.api.chat.service;
 
 import com.lycansync.api.auth.model.AuthenticatedUser;
+import com.lycansync.api.auth.service.AuthSecrets;
 import com.lycansync.api.chat.dto.ChatAttachmentResponse;
 import com.lycansync.api.chat.dto.ChatMessagePageResponse;
 import com.lycansync.api.chat.dto.ChatMessageResponse;
 import com.lycansync.api.chat.dto.ChatReplyResponse;
+import com.lycansync.api.chat.dto.ChatReeditDraft;
 import com.lycansync.api.chat.event.ChatMessageCreatedEvent;
 import com.lycansync.api.chat.event.ChatMessageDeletedEvent;
 import com.lycansync.api.chat.mapper.ChatMapper;
@@ -12,6 +14,7 @@ import com.lycansync.api.chat.model.ChatAttachment;
 import com.lycansync.api.chat.model.ChatAttachmentContent;
 import com.lycansync.api.chat.model.ChatMessage;
 import com.lycansync.api.chat.model.ChatMessageDeletion;
+import com.lycansync.api.chat.model.ChatMessageReedit;
 import com.lycansync.api.chat.model.ChatMessageType;
 import com.lycansync.api.chat.model.ChatMessageView;
 import com.lycansync.api.common.error.ApiErrorCode;
@@ -24,6 +27,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
@@ -39,6 +43,8 @@ import java.util.UUID;
 public class ChatService {
 
     private static final int PAGE_SIZE = 30;
+    private static final Duration REEDIT_WINDOW = Duration.ofMinutes(5);
+    private static final Duration REEDIT_DRAFT_WINDOW = Duration.ofMinutes(30);
     private final ChatMapper mapper;
     private final GroupService groupService;
     private final ChatUploadSettingsService settings;
@@ -89,16 +95,112 @@ public class ChatService {
 
     @Transactional
     public void deleteMessage(UUID groupId, UUID messageId, AuthenticatedUser user) {
+        deleteMessage(groupId, messageId, user, null);
+    }
+
+    @Transactional
+    public Instant deleteMessage(UUID groupId, UUID messageId, AuthenticatedUser user, UUID reeditKey) {
         groupService.requireWritable(groupId, user);
+        if (mapper.lockGroupForMessageSend(groupId) == null) {
+            throw new GroupException(HttpStatus.NOT_FOUND, ApiErrorCode.GROUP_NOT_FOUND, "群组不存在");
+        }
+        groupService.requireWritable(groupId, user);
+        Instant now = Instant.now(systemClock);
+        String keyHash = reeditKey == null ? null : reeditKeyHash(reeditKey, user);
+        if (mapper.isOwnDeletedMessage(groupId, messageId, user.id())) {
+            ChatMessageReedit previous = keyHash == null ? null
+                    : mapper.lockReedit(groupId, messageId, user.id(), keyHash, user.sessionHash(), now);
+            return previous == null || previous.sentMessageId() != null ? null : previous.expiresAt();
+        }
         Long sequence = mapper.allocateMessageSequence(groupId);
-        if (sequence == null) throw new GroupException(HttpStatus.NOT_FOUND, ApiErrorCode.GROUP_NOT_FOUND, "群组不存在");
-        groupService.requireWritable(groupId, user);
-        if (mapper.markMessageDeleted(groupId, messageId, user.id(), sequence) != 1) {
+        if (sequence == null || mapper.markMessageDeleted(groupId, messageId, user.id(), sequence) != 1) {
             throw new GroupException(HttpStatus.NOT_FOUND, ApiErrorCode.CHAT_MESSAGE_NOT_FOUND, "消息不存在或无法删除");
+        }
+        if (keyHash != null) {
+            Instant expiresAt = now.plus(REEDIT_WINDOW);
+            if (mapper.keepForReedit(messageId, keyHash, user.sessionHash(), expiresAt) != 1) throw reeditUnavailable();
+            mapper.recordDeletedUpload(messageId);
+            events.publishEvent(new ChatMessageDeletedEvent(groupId, null));
+            return expiresAt;
         }
         mapper.deleteImageAttachment(messageId);
         String savedFileId = mapper.deleteFileAttachment(messageId);
         events.publishEvent(new ChatMessageDeletedEvent(groupId, savedFileId == null ? null : UUID.fromString(savedFileId)));
+        return null;
+    }
+
+    @Transactional
+    public ChatReeditDraft claimReedit(UUID groupId, UUID sourceId, UUID key, UUID replyId, AuthenticatedUser user) {
+        groupService.requireWritable(groupId, user);
+        Instant now = Instant.now(systemClock);
+        ChatMessageReedit reedit = requireReedit(groupId, sourceId, key, user, now);
+        if (reedit.sentMessageId() != null) throw reeditUnavailable();
+        Instant expiresAt = reedit.expiresAt();
+        if (!reedit.claimed()) {
+            expiresAt = now.plus(REEDIT_DRAFT_WINDOW);
+            mapper.extendReedit(sourceId, expiresAt);
+        }
+        ChatAttachmentResponse attachment = reedit.attachmentId() == null ? null : new ChatAttachmentResponse(
+                reedit.attachmentId(), reedit.contentType(), reedit.width(), reedit.height(), reedit.byteSize(), reedit.fileName());
+        ChatReplyResponse reply = replyId == null ? null : mapper.findReplyTargets(groupId, List.of(replyId)).stream().findFirst().orElse(null);
+        return new ChatReeditDraft(expiresAt, attachment, reply);
+    }
+
+    public byte[] findReeditThumbnail(UUID groupId, UUID sourceId, UUID key, AuthenticatedUser user) {
+        groupService.requireWritable(groupId, user);
+        ChatMessageReedit reedit = requireReedit(groupId, sourceId, key, user, Instant.now(systemClock));
+        if (!reedit.claimed() || reedit.sentMessageId() != null || reedit.attachmentId() == null) throw reeditUnavailable();
+        if (reedit.type() == ChatMessageType.IMAGE) {
+            return media.attachmentThumbnail(groupId, reedit.attachmentId(), () -> {
+                ChatAttachmentContent image = mapper.findReeditImage(sourceId);
+                if (image == null) throw reeditUnavailable();
+                return image.data();
+            });
+        }
+        var file = mapper.findReeditFile(sourceId);
+        if (file == null) throw reeditUnavailable();
+        return media.fileThumbnail(file);
+    }
+
+    @Transactional
+    public ChatMessageResponse resendReedit(UUID groupId, UUID sourceId, UUID key, UUID messageId, UUID replyId,
+                                           boolean attachReply, AuthenticatedUser user) {
+        groupService.requireWritable(groupId, user);
+        if (mapper.lockGroupForMessageSend(groupId) == null) throw reeditUnavailable();
+        groupService.requireWritable(groupId, user);
+        Instant now = Instant.now(systemClock);
+        ChatMessageReedit reedit = requireReedit(groupId, sourceId, key, user, now);
+        if (messageId.equals(reedit.sentMessageId())) return replies.response(groupId, mapper.findMessage(groupId, messageId));
+        if (!reedit.claimed() || reedit.sentMessageId() != null || reedit.attachmentId() == null) throw reeditUnavailable();
+        if (mapper.messageIdExists(messageId)) throw invalid("消息 ID 已被占用");
+        if (replyId != null && mapper.findReplyTargets(groupId, List.of(replyId)).isEmpty()) {
+            throw new GroupException(HttpStatus.CONFLICT, ApiErrorCode.CHAT_REPLY_UNAVAILABLE, "原消息已不可用。已保留草稿，可以再次发送。");
+        }
+        Long sequence = mapper.allocateMessageSequence(groupId);
+        if (sequence == null) throw reeditUnavailable();
+        mapper.insertMessage(new ChatMessage(messageId, groupId, user.id(), reedit.type(), "", now, sequence, attachReply ? replyId : null));
+        UUID attachmentId = UUID.randomUUID();
+        int moved = reedit.type() == ChatMessageType.IMAGE ? mapper.moveReeditImage(sourceId, messageId, attachmentId)
+                : mapper.moveReeditFile(sourceId, messageId, attachmentId);
+        if (moved != 1) throw reeditUnavailable();
+        mapper.finishReedit(sourceId, messageId);
+        events.publishEvent(new ChatMessageCreatedEvent(groupId));
+        return replies.response(groupId, mapper.findMessage(groupId, messageId));
+    }
+
+    private ChatMessageReedit requireReedit(UUID groupId, UUID sourceId, UUID key, AuthenticatedUser user, Instant now) {
+        ChatMessageReedit reedit = mapper.lockReedit(groupId, sourceId, user.id(), reeditKeyHash(key, user), user.sessionHash(), now);
+        if (reedit == null) throw reeditUnavailable();
+        return reedit;
+    }
+
+    private String reeditKeyHash(UUID key, AuthenticatedUser user) {
+        if (user.sessionHash() == null) throw reeditUnavailable();
+        return AuthSecrets.hash(key.toString());
+    }
+
+    private GroupException reeditUnavailable() {
+        return new GroupException(HttpStatus.NOT_FOUND, ApiErrorCode.CHAT_MESSAGE_NOT_FOUND, "重新编辑已过期或不可用");
     }
 
     @Transactional

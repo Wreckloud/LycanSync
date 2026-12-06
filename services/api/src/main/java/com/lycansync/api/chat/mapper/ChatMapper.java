@@ -9,6 +9,7 @@ import com.lycansync.api.chat.model.ChatFileMetadata;
 import com.lycansync.api.chat.model.ChatFileUploadReservation;
 import com.lycansync.api.chat.model.ChatMessage;
 import com.lycansync.api.chat.model.ChatMessageDeletion;
+import com.lycansync.api.chat.model.ChatMessageReedit;
 import com.lycansync.api.chat.model.ChatMessageView;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -45,8 +46,23 @@ public interface ChatMapper {
     boolean messageIdExists(@Param("messageId") UUID messageId);
     int markMessageDeleted(@Param("groupId") UUID groupId, @Param("messageId") UUID messageId,
                            @Param("senderId") UUID senderId, @Param("sequenceNumber") long sequenceNumber);
+    boolean isOwnDeletedMessage(@Param("groupId") UUID groupId, @Param("messageId") UUID messageId, @Param("senderId") UUID senderId);
     int deleteImageAttachment(@Param("messageId") UUID messageId);
     String deleteFileAttachment(@Param("messageId") UUID messageId);
+    int recordDeletedUpload(@Param("messageId") UUID messageId);
+    int keepForReedit(@Param("messageId") UUID messageId, @Param("keyHash") String keyHash,
+                      @Param("sessionHash") String sessionHash, @Param("expiresAt") Instant expiresAt);
+    ChatMessageReedit lockReedit(@Param("groupId") UUID groupId, @Param("messageId") UUID messageId,
+                                @Param("senderId") UUID senderId, @Param("keyHash") String keyHash,
+                                @Param("sessionHash") String sessionHash, @Param("now") Instant now);
+    int extendReedit(@Param("messageId") UUID messageId, @Param("expiresAt") Instant expiresAt);
+    int finishReedit(@Param("messageId") UUID messageId, @Param("sentMessageId") UUID sentMessageId);
+    List<String> cleanExpiredReedits(@Param("now") Instant now);
+    int moveReeditImage(@Param("sourceId") UUID sourceId, @Param("messageId") UUID messageId, @Param("attachmentId") UUID attachmentId);
+    int moveReeditFile(@Param("sourceId") UUID sourceId, @Param("messageId") UUID messageId, @Param("attachmentId") UUID attachmentId);
+    ChatMessageView findMessage(@Param("groupId") UUID groupId, @Param("messageId") UUID messageId);
+    ChatAttachmentContent findReeditImage(@Param("messageId") UUID messageId);
+    ChatFileMetadata findReeditFile(@Param("messageId") UUID messageId);
     boolean wasFileUploadDeleted(@Param("groupId") UUID groupId, @Param("senderId") UUID senderId, @Param("uploadId") UUID uploadId);
     long latestDeletionSequence(@Param("groupId") UUID groupId);
     List<ChatMessageDeletion> findMessageDeletions(@Param("groupId") UUID groupId,

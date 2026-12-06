@@ -3,6 +3,7 @@ package com.lycansync.api.chat.service;
 import com.lycansync.api.audio.config.AudioProcessingProperties;
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.chat.dto.ChatMessageResponse;
+import com.lycansync.api.chat.model.ChatFileMetadata;
 import com.lycansync.api.common.error.ApiErrorCode;
 import com.lycansync.api.group.exception.GroupException;
 import lombok.extern.slf4j.Slf4j;
@@ -83,16 +84,20 @@ public class ChatFileMediaService {
 
     public byte[] findThumbnail(UUID groupId, UUID attachmentId, AuthenticatedUser user) {
         // 即使缓存命中，也先核对当前群成员资格与附件是否仍然存在。
-        var metadata = files.findMetadata(groupId, attachmentId, user);
+        return fileThumbnail(files.findMetadata(groupId, attachmentId, user));
+    }
+
+    byte[] fileThumbnail(ChatFileMetadata metadata) {
+        UUID attachmentId = metadata.id();
         if (imageFileName(metadata.fileName())) {
             if (metadata.byteSize() > MAX_IMAGE_BYTES) return null;
             return imageThumbnail("file:" + attachmentId, () ->
-                    new FileImageInputStream(files.findFile(attachmentId).getFile()));
+                    new FileImageInputStream(files.findFile(metadata.storageId()).getFile()));
         }
         String format = videoFormat(metadata.fileName());
         if (format == null) return null;
         try {
-            Path source = files.findFile(attachmentId).getFile().toPath();
+            Path source = files.findFile(metadata.storageId()).getFile().toPath();
             byte[] cached = cached(attachmentId.toString());
             if (cached != null) return cached.length == 0 ? null : cached;
             if (!processing.tryAcquire(8, TimeUnit.SECONDS)) {

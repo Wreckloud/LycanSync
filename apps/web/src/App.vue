@@ -28,6 +28,7 @@ import ViewingConnectionStatus from './components/ViewingConnectionStatus.vue';
 import GroupManagementDialog from './components/GroupManagementDialog.vue';
 import { CHAT_TRANSFERS, createChatTransfers } from './chat/useChatTransfers';
 import GroupChat from './components/GroupChat.vue';
+import { CHAT_REEDITS, createChatReedits } from './chat/chatReedits';
 import ScreenSharePicker from './components/ScreenSharePicker.vue';
 import { useInlineViewingMotion } from './viewing/useInlineViewingMotion';
 import { observeWindowLayoutRestore } from './viewing/windowLayoutRestore';
@@ -283,6 +284,9 @@ const recentGroups = useRecentGroups(groups, accountCache, props.user.id);
 const transfers = createChatTransfers(props.user, recentGroups.mark);
 provide(CHAT_TRANSFERS, transfers);
 onScopeDispose(transfers.dispose);
+const reedits = createChatReedits();
+provide(CHAT_REEDITS, reedits);
+onScopeDispose(reedits.dispose);
 const selectedGroupId = ref<string | null>(null);
 const recordingLibraryContext = ref<{ groupId?: string } | null>(null);
 const recordingShare = useRecordingShare(groupId => {

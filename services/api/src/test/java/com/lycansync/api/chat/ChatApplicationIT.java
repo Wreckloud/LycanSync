@@ -3,6 +3,7 @@ package com.lycansync.api.chat;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lycansync.api.auth.dto.LocalRegistrationRequest;
 import com.lycansync.api.auth.service.AuthService;
+import com.lycansync.api.auth.service.AuthSecrets;
 import com.lycansync.api.auth.service.LocalAuthService;
 import com.lycansync.api.chat.service.ChatFileQuotaService;
 import com.lycansync.api.chat.service.ChatFileStorageCleanup;
@@ -127,7 +128,7 @@ class ChatApplicationIT {
     @BeforeEach
     void resetDatabase() throws IOException {
         jdbc.sql("TRUNCATE diagnostic_automatic_upload, diagnostic_report, rtc_voice_time, system_state, auth_qq_identity, auth_access_link, user_presence, chat_attachment, chat_file_delivery, chat_file_attachment, chat_file_upload_reservation, "
-                + "chat_message, group_member, chat_group, auth_session, auth_local_credential, app_user").update();
+                + "chat_message_reedit, chat_message, group_member, chat_group, auth_session, auth_local_credential, app_user").update();
         jdbc.sql("UPDATE chat_file_storage_quota SET used_bytes = 0, reserved_bytes = 0, max_file_bytes = NULL, max_storage_bytes = NULL WHERE id = 1").update();
         jdbc.sql("INSERT INTO system_state(id) VALUES (1)").update();
         if (Files.exists(FILE_STORAGE)) {
@@ -135,6 +136,101 @@ class ChatApplicationIT {
                 for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
             }
         }
+    }
+
+    @Test
+    void reeditKeepsAFilePrivateAndResendsItWithAFreshAttachmentIdWithoutUploadingAgain() throws Exception {
+        String owner = localAuth.register(new LocalRegistrationRequest("ReeditOwner", PASSWORD)).sessionToken();
+        String member = localAuth.register(new LocalRegistrationRequest("ReeditMember", PASSWORD)).sessionToken();
+        String group = createGroup(owner);
+        addFriend(group, owner, member);
+        String base = "/api/groups/" + group;
+        byte[] original = { 31, 42, 73, 54 };
+        var source = objectMapper.readTree(sendFile(group, owner, UUID.randomUUID(), "archive.bin", "旧配文", original)
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+        String sourceId = source.path("id").asText();
+        String attachmentId = source.path("attachment").path("id").asText();
+        String reedit = base + "/messages/" + sourceId + "/reedit/";
+        UUID key = UUID.randomUUID();
+        String keyBody = objectMapper.writeValueAsString(java.util.Map.of("key", key));
+        mvc.perform(post(reedit + "delete").header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
+                        .contentType(MediaType.APPLICATION_JSON).content(keyBody))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.expiresAt").exists());
+        mvc.perform(delete(base + "/messages/" + sourceId).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                .andExpect(status().isNoContent());
+        mvc.perform(get(base + "/files/" + attachmentId).header(HttpHeaders.AUTHORIZATION, "Bearer " + member))
+                .andExpect(status().isNotFound());
+        mvc.perform(get(base + "/messages").header(HttpHeaders.AUTHORIZATION, "Bearer " + member))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.messages[1].content").value(""))
+                .andExpect(jsonPath("$.messages[1].attachment").doesNotExist());
+        mvc.perform(post(reedit + "claim").header(HttpHeaders.AUTHORIZATION, "Bearer " + member)
+                        .contentType(MediaType.APPLICATION_JSON).content(keyBody)).andExpect(status().isNotFound());
+        String otherSession = AuthSecrets.generate();
+        jdbc.sql("UPDATE auth_session SET token_hash = ? WHERE token_hash = ?")
+                .params(AuthSecrets.hash(otherSession), AuthSecrets.hash(owner)).update();
+        mvc.perform(post(reedit + "claim").header(HttpHeaders.AUTHORIZATION, "Bearer " + otherSession)
+                        .contentType(MediaType.APPLICATION_JSON).content(keyBody)).andExpect(status().isNotFound());
+        jdbc.sql("UPDATE auth_session SET token_hash = ? WHERE token_hash = ?")
+                .params(AuthSecrets.hash(owner), AuthSecrets.hash(otherSession)).update();
+        mvc.perform(post(reedit + "claim").header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
+                        .contentType(MediaType.APPLICATION_JSON).content(keyBody))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.attachment.fileName").value("archive.bin"));
+        String resendId = UUID.randomUUID().toString();
+        String sendBody = objectMapper.writeValueAsString(java.util.Map.of("key", key, "messageId", resendId));
+        var restored = objectMapper.readTree(mvc.perform(post(reedit + "send").header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
+                        .contentType(MediaType.APPLICATION_JSON).content(sendBody))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(resendId))
+                .andReturn().getResponse().getContentAsString());
+        String newAttachmentId = restored.path("attachment").path("id").asText();
+        assertThat(newAttachmentId).isNotEqualTo(attachmentId);
+        assertThat(FILE_STORAGE.resolve(attachmentId + ".bin")).exists();
+        assertThat(FILE_STORAGE.resolve(newAttachmentId + ".bin")).doesNotExist();
+        mvc.perform(post(reedit + "send").header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
+                        .contentType(MediaType.APPLICATION_JSON).content(sendBody))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.attachment.id").value(newAttachmentId));
+        byte[] downloaded = mvc.perform(get(base + "/files/" + newAttachmentId).header(HttpHeaders.AUTHORIZATION, "Bearer " + member))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray();
+        assertThat(downloaded).isEqualTo(original);
+        mvc.perform(delete(base + "/messages/" + resendId).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                .andExpect(status().isNoContent());
+        assertThat(FILE_STORAGE.resolve(attachmentId + ".bin")).doesNotExist();
+        assertThat(jdbc.sql("SELECT used_bytes FROM chat_file_storage_quota WHERE id = 1").query(Long.class).single()).isZero();
+    }
+
+    @Test
+    void expiredReeditRemovesImageAndReturnsNoPreviouslyDeletedQuote() throws Exception {
+        String owner = localAuth.register(new LocalRegistrationRequest("ReeditImage", PASSWORD)).sessionToken();
+        String base = "/api/groups/" + createGroup(owner);
+        var quote = objectMapper.readTree(mvc.perform(multipart(base + "/messages").param("content", "开一局")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)).andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString());
+        String quoteId = quote.path("id").asText();
+        var source = objectMapper.readTree(mvc.perform(multipart(base + "/messages")
+                        .file(new MockMultipartFile("image", "sample.png", "image/png", PNG)).param("replyToMessageId", quoteId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)).andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString());
+        String sourceId = source.path("id").asText();
+        String reedit = base + "/messages/" + sourceId + "/reedit/";
+        String body = objectMapper.writeValueAsString(java.util.Map.of("key", UUID.randomUUID(), "replyToMessageId", quoteId));
+        mvc.perform(post(reedit + "delete").header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
+                        .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk());
+        mvc.perform(get(base + "/attachments/" + source.path("attachment").path("id").asText() + "/thumbnail")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)).andExpect(status().isNotFound());
+        mvc.perform(post(reedit + "claim").header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
+                        .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.replyTo.id").value(quoteId));
+        mvc.perform(post(reedit + "thumbnail").header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
+                        .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk());
+        mvc.perform(delete(base + "/messages/" + quoteId).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                .andExpect(status().isNoContent());
+        mvc.perform(post(reedit + "claim").header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
+                        .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.replyTo").doesNotExist());
+        jdbc.sql("UPDATE chat_message_reedit SET expires_at = now() - interval '1 minute'").update();
+        fileStorageCleanup.cleanExpiredReedits();
+        assertThat(jdbc.sql("SELECT count(*) FROM chat_attachment").query(Long.class).single()).isZero();
+        mvc.perform(post(reedit + "claim").header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
+                        .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isNotFound());
     }
 
     @Test

@@ -3,6 +3,7 @@ package com.lycansync.api.chat.service;
 import com.lycansync.api.audio.config.AudioProcessingProperties;
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.chat.dto.ChatVideoPreviewResponse;
+import com.lycansync.api.chat.model.ChatFileMetadata;
 import com.lycansync.api.common.error.ApiErrorCode;
 import com.lycansync.api.group.exception.GroupException;
 import jakarta.annotation.PreDestroy;
@@ -65,14 +66,15 @@ public class ChatVideoPreviewService {
     }
 
     public synchronized ChatVideoPreviewResponse prepare(UUID group, UUID attachment, AuthenticatedUser user) {
-        String format = authorize(group, attachment, user);
+        ChatFileMetadata metadata = authorize(group, attachment, user);
+        String format = ChatFileMediaService.videoFormat(metadata.fileName());
         if (Files.isRegularFile(output(attachment))) return response("ready", null);
         if (attachment.equals(running)) return response("processing", null);
         if (running != null || worker.isShutdown()) {
             throw failure(HttpStatus.TOO_MANY_REQUESTS, "服务器正在转换其他视频，请稍后再试。");
         }
         try {
-            Path source = files.findFile(attachment).getFile().toPath();
+            Path source = files.findFile(metadata.storageId()).getFile().toPath();
             Files.createDirectories(directory());
             prune(MAX_OUTPUT_BYTES);
             if (Files.getFileStore(directory()).getUsableSpace() < MAX_OUTPUT_BYTES) {
@@ -96,11 +98,11 @@ public class ChatVideoPreviewService {
         return new FileSystemResource(output);
     }
 
-    private String authorize(UUID group, UUID attachment, AuthenticatedUser user) {
+    private ChatFileMetadata authorize(UUID group, UUID attachment, AuthenticatedUser user) {
         var metadata = files.findMetadata(group, attachment, user);
         String format = ChatFileMediaService.videoFormat(metadata.fileName());
         if (format == null) throw failure(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "这个文件暂不支持转换，可以下载后打开。");
-        return format;
+        return metadata;
     }
 
     private void convert(UUID attachment, Path source, String format) {

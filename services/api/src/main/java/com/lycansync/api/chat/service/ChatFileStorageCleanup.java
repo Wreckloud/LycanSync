@@ -9,11 +9,13 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.transaction.event.TransactionalEventListener;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -45,6 +47,7 @@ public class ChatFileStorageCleanup {
     private final ChatFileQuotaService quotaService;
     private final ChatMapper mapper;
     private final ChatFileStorageCoordinator coordinator;
+    private final Set<UUID> expiredReeditFiles = new HashSet<>();
 
     public ChatFileStorageCleanup(ChatFileProperties properties, ChatFileQuotaService quotaService,
                                   ChatMapper mapper, ChatFileStorageCoordinator coordinator) {
@@ -73,6 +76,15 @@ public class ChatFileStorageCleanup {
         if (event.fileAttachmentId() != null) {
             deleteForRecovery(properties.getStorageDirectory().toAbsolutePath().normalize().resolve(event.fileAttachmentId() + ".bin"));
         }
+    }
+
+    @Scheduled(fixedDelay = 30000, initialDelay = 30000)
+    public void cleanExpiredReedits() {
+        Path directory = properties.getStorageDirectory().toAbsolutePath().normalize();
+        for (String storageId : mapper.cleanExpiredReedits(Instant.now())) {
+            expiredReeditFiles.add(UUID.fromString(storageId));
+        }
+        expiredReeditFiles.removeIf(id -> deleteForRecovery(directory.resolve(id + ".bin")));
     }
 
     @TransactionalEventListener

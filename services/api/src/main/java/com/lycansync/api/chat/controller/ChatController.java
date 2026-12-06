@@ -3,6 +3,7 @@ package com.lycansync.api.chat.controller;
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.chat.dto.ChatMessagePageResponse;
 import com.lycansync.api.chat.dto.ChatMessageResponse;
+import com.lycansync.api.chat.dto.ChatReeditDraft;
 import com.lycansync.api.chat.dto.ChatVideoPreviewResponse;
 import com.lycansync.api.chat.model.ChatAttachmentContent;
 import com.lycansync.api.chat.model.ChatFileMetadata;
@@ -47,6 +48,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -104,6 +106,51 @@ public class ChatController {
         chatService.deleteMessage(groupId, messageId, user);
         return ResponseEntity.noContent().build();
     }
+
+    @Schema(description = "当前客户端生成的重新编辑凭据")
+    public record ReeditRequest(@NotNull UUID key, UUID replyToMessageId) { }
+
+    @Schema(description = "重新发送已取回的服务器附件")
+    public record ReeditSendRequest(@NotNull UUID key, @NotNull UUID messageId, UUID replyToMessageId, boolean attachReply) { }
+
+    @Schema(description = "重新编辑入口的有效期限")
+    public record ReeditDeletion(Instant expiresAt) { }
+
+    @PostMapping("/messages/{messageId}/reedit/delete")
+    @Operation(summary = "删除消息并为当前客户端保留编辑机会")
+    public ResponseEntity<ReeditDeletion> deleteForReedit(@PathVariable @Parameter(description = "群组 ID") UUID groupId,
+            @PathVariable @Parameter(description = "原消息 ID") UUID messageId, @Valid @RequestBody ReeditRequest request,
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(new ReeditDeletion(chatService.deleteMessage(groupId, messageId, user, request.key())));
+    }
+
+    @PostMapping("/messages/{messageId}/reedit/claim")
+    @Operation(summary = "取回当前会话可重新编辑的附件和引用")
+    public ResponseEntity<ChatReeditDraft> claimReedit(@PathVariable @Parameter(description = "群组 ID") UUID groupId,
+            @PathVariable @Parameter(description = "原消息 ID") UUID messageId, @Valid @RequestBody ReeditRequest request,
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(chatService.claimReedit(groupId, messageId, request.key(), request.replyToMessageId(), user));
+    }
+
+    @PostMapping("/messages/{messageId}/reedit/thumbnail")
+    @Operation(summary = "查看重新编辑草稿的附件封面")
+    public ResponseEntity<byte[]> findReeditThumbnail(@PathVariable @Parameter(description = "群组 ID") UUID groupId,
+            @PathVariable @Parameter(description = "原消息 ID") UUID messageId, @Valid @RequestBody ReeditRequest request,
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        return thumbnailResponse(chatService.findReeditThumbnail(groupId, messageId, request.key(), user));
+    }
+
+    @PostMapping("/messages/{messageId}/reedit/send")
+    @Operation(summary = "将已取回的附件作为一条新消息发送")
+    public ResponseEntity<ChatMessageResponse> resendReedit(@PathVariable @Parameter(description = "群组 ID") UUID groupId,
+            @PathVariable @Parameter(description = "原消息 ID") UUID messageId, @Valid @RequestBody ReeditSendRequest request,
+            @AuthenticationPrincipal AuthenticatedUser user) {
+        return ResponseEntity.status(201).cacheControl(CacheControl.noStore())
+                .body(chatService.resendReedit(groupId, messageId, request.key(), request.messageId(), request.replyToMessageId(), request.attachReply(), user));
+    }
+
     @PostMapping(value = "/messages", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(summary = "发送群聊消息", description = "一条消息可包含文本和一张 PNG/JPEG 图片")
     @ApiResponses({
@@ -275,7 +322,7 @@ public class ChatController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .header("X-Content-Type-Options", "nosniff")
                 .contentType(MediaType.parseMediaType(ChatFileMediaService.mediaType(metadata.fileName())))
-                .body(chatFileService.findFile(attachmentId));
+                .body(chatFileService.findFile(metadata.storageId()));
     }
 
     @GetMapping("/files/{attachmentId}")
@@ -286,7 +333,7 @@ public class ChatController {
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
         ChatFileMetadata metadata = chatFileService.findMetadata(groupId, attachmentId, user);
-        Resource file = chatFileService.findFile(attachmentId);
+        Resource file = chatFileService.findFile(metadata.storageId());
         ContentDisposition disposition = ContentDisposition.attachment()
                 .filename(metadata.fileName(), StandardCharsets.UTF_8).build();
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())

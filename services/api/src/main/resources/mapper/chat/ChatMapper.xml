@@ -64,20 +64,82 @@
     <update id="markMessageDeleted">
         UPDATE chat_message m
         SET content = '', reply_to_message_id = NULL,
-            deletion_sequence = COALESCE(deletion_sequence, #{sequenceNumber})
+            deletion_sequence = #{sequenceNumber}
         WHERE m.group_id = #{groupId} AND m.id = #{messageId} AND m.sender_user_id = #{senderId}
-          AND m.type IN ('TEXT', 'IMAGE', 'FILE')
+          AND m.deletion_sequence IS NULL AND m.type IN ('TEXT', 'IMAGE', 'FILE')
           AND NOT EXISTS (SELECT 1 FROM chat_file_delivery d WHERE d.message_id = m.id)
     </update>
+    <select id="isOwnDeletedMessage" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM chat_message WHERE id = #{messageId} AND group_id = #{groupId}
+            AND sender_user_id = #{senderId} AND deletion_sequence IS NOT NULL)
+    </select>
     <delete id="deleteImageAttachment">
         DELETE FROM chat_attachment WHERE message_id = #{messageId}
     </delete>
     <select id="deleteFileAttachment" resultType="string" affectData="true" flushCache="true" useCache="false">
         WITH removed AS (
-            DELETE FROM chat_file_attachment WHERE message_id = #{messageId} RETURNING id, upload_id
+            DELETE FROM chat_file_attachment WHERE message_id = #{messageId} RETURNING COALESCE(storage_id, id) AS disk_id, upload_id
         )
         UPDATE chat_message m SET deleted_upload_id = removed.upload_id
-        FROM removed WHERE m.id = #{messageId} RETURNING removed.id::text
+        FROM removed WHERE m.id = #{messageId} RETURNING removed.disk_id::text
+    </select>
+    <update id="recordDeletedUpload">
+        UPDATE chat_message m SET deleted_upload_id = f.upload_id
+        FROM chat_file_attachment f WHERE m.id = #{messageId} AND f.message_id = m.id
+    </update>
+    <insert id="keepForReedit">
+        INSERT INTO chat_message_reedit(message_id, key_hash, session_hash, expires_at)
+        VALUES (#{messageId}, #{keyHash}, #{sessionHash}, #{expiresAt})
+        ON CONFLICT (message_id) DO NOTHING
+    </insert>
+    <select id="lockReedit" resultType="com.lycansync.api.chat.model.ChatMessageReedit" useCache="false" flushCache="true">
+        SELECT r.expires_at, r.claimed, r.sent_message_id, m.type, COALESCE(i.id, f.id) AS attachment_id,
+               COALESCE(i.content_type, 'application/octet-stream') AS content_type, i.width, i.height,
+               COALESCE(i.byte_size, f.byte_size) AS byte_size, f.file_name
+        FROM chat_message_reedit r JOIN chat_message m ON m.id = r.message_id
+        LEFT JOIN chat_attachment i ON i.message_id = m.id
+        LEFT JOIN chat_file_attachment f ON f.message_id = m.id
+        WHERE r.message_id = #{messageId} AND m.group_id = #{groupId} AND m.sender_user_id = #{senderId}
+          AND r.key_hash = #{keyHash} AND r.session_hash = #{sessionHash} AND r.expires_at &gt; #{now}
+        FOR UPDATE OF r
+    </select>
+    <update id="extendReedit">
+        UPDATE chat_message_reedit SET claimed = TRUE, expires_at = #{expiresAt} WHERE message_id = #{messageId}
+    </update>
+    <update id="finishReedit">
+        UPDATE chat_message_reedit SET sent_message_id = #{sentMessageId} WHERE message_id = #{messageId}
+    </update>
+    <select id="cleanExpiredReedits" resultType="string" affectData="true" flushCache="true" useCache="false">
+        WITH expired AS (
+            SELECT message_id FROM chat_message_reedit WHERE expires_at &lt;= #{now}
+            ORDER BY expires_at LIMIT 64 FOR UPDATE SKIP LOCKED
+        ), removed AS (
+            DELETE FROM chat_message_reedit r USING expired WHERE r.message_id = expired.message_id RETURNING r.message_id
+        ), images AS (
+            DELETE FROM chat_attachment a USING removed WHERE a.message_id = removed.message_id
+        )
+        DELETE FROM chat_file_attachment f USING removed WHERE f.message_id = removed.message_id
+        RETURNING COALESCE(f.storage_id, f.id)::text
+    </select>
+    <update id="moveReeditImage">
+        UPDATE chat_attachment SET id = #{attachmentId}, message_id = #{messageId} WHERE message_id = #{sourceId}
+    </update>
+    <update id="moveReeditFile">
+        UPDATE chat_file_attachment SET storage_id = COALESCE(storage_id, id), id = #{attachmentId},
+            message_id = #{messageId}, upload_id = #{messageId} WHERE message_id = #{sourceId}
+    </update>
+    <select id="findReeditImage" resultType="com.lycansync.api.chat.model.ChatAttachmentContent">
+        SELECT id, content_type, data FROM chat_attachment WHERE message_id = #{messageId}
+    </select>
+    <select id="findReeditFile" resultType="com.lycansync.api.chat.model.ChatFileMetadata">
+        SELECT id, file_name, byte_size, COALESCE(storage_id, id) AS storage_id FROM chat_file_attachment WHERE message_id = #{messageId}
+    </select>
+    <select id="findMessage" resultType="com.lycansync.api.chat.model.ChatMessageView">
+        SELECT page.id, page.sender_user_id, page.sender_nickname, page.type, page.content, page.created_at,
+               page.attachment_id, page.attachment_content_type, page.attachment_width, page.attachment_height,
+               page.attachment_byte_size, page.attachment_file_name, page.sender_avatar, page.sender_deleted_at,
+               page.transfer_status, page.reply_to_message_id, page.deleted
+        FROM (<include refid="messageProjection"/> WHERE m.group_id = #{groupId} AND m.id = #{messageId}) page
     </select>
     <select id="wasFileUploadDeleted" resultType="boolean">
         SELECT EXISTS (SELECT 1 FROM chat_message WHERE group_id = #{groupId}
@@ -116,7 +178,7 @@
                message.reply_to_message_id, message.deletion_sequence IS NOT NULL AS deleted
         FROM chat_message message
         JOIN app_user users ON users.id = message.sender_user_id
-        LEFT JOIN chat_attachment attachment ON attachment.message_id = message.id
+        LEFT JOIN chat_attachment attachment ON attachment.message_id = message.id AND message.deletion_sequence IS NULL
         WHERE message.group_id = #{groupId} AND message.id = #{messageId}
           AND message.sender_user_id = #{senderUserId} AND message.type IN ('IMAGE', 'TEXT')
     </select>
@@ -133,8 +195,8 @@
                    m.deletion_sequence IS NOT NULL AS deleted
             FROM chat_message m
             JOIN app_user users ON users.id = m.sender_user_id
-            LEFT JOIN chat_attachment attachment ON attachment.message_id = m.id
-            LEFT JOIN chat_file_attachment file_attachment ON file_attachment.message_id = m.id
+            LEFT JOIN chat_attachment attachment ON attachment.message_id = m.id AND m.deletion_sequence IS NULL
+            LEFT JOIN chat_file_attachment file_attachment ON file_attachment.message_id = m.id AND m.deletion_sequence IS NULL
             LEFT JOIN chat_file_delivery delivery ON delivery.message_id = m.id
     </sql>
     <select id="findDeliveries" resultType="com.lycansync.api.chat.model.ChatMessageView">
@@ -173,18 +235,18 @@
     <select id="findAttachment" resultType="com.lycansync.api.chat.model.ChatAttachmentContent">
         SELECT attachment.id, attachment.content_type, attachment.data FROM chat_attachment attachment
         JOIN chat_message message ON message.id = attachment.message_id
-        WHERE message.group_id = #{groupId} AND attachment.id = #{attachmentId}
+        WHERE message.group_id = #{groupId} AND attachment.id = #{attachmentId} AND message.deletion_sequence IS NULL
     </select>
     <select id="imageAttachmentExists" resultType="boolean">
         SELECT EXISTS (SELECT 1 FROM chat_attachment attachment
             JOIN chat_message message ON message.id = attachment.message_id
-            WHERE message.group_id = #{groupId} AND attachment.id = #{attachmentId})
+            WHERE message.group_id = #{groupId} AND attachment.id = #{attachmentId} AND message.deletion_sequence IS NULL)
     </select>
     <select id="findFileMetadata" resultType="com.lycansync.api.chat.model.ChatFileMetadata">
-        SELECT attachment.id, attachment.file_name, attachment.byte_size
+        SELECT attachment.id, attachment.file_name, attachment.byte_size, COALESCE(attachment.storage_id, attachment.id) AS storage_id
         FROM chat_file_attachment attachment
         JOIN chat_message message ON message.id = attachment.message_id
-        WHERE message.group_id = #{groupId} AND attachment.id = #{attachmentId}
+        WHERE message.group_id = #{groupId} AND attachment.id = #{attachmentId} AND message.deletion_sequence IS NULL
     </select>
     <select id="findFileMessage" resultType="com.lycansync.api.chat.model.ChatMessageView">
         SELECT message.id, message.sender_user_id, users.nickname AS sender_nickname, message.type,
@@ -197,7 +259,7 @@
         JOIN chat_message message ON message.id = attachment.message_id
         JOIN app_user users ON users.id = message.sender_user_id
         WHERE message.group_id = #{groupId} AND attachment.upload_id = #{uploadId}
-          AND message.sender_user_id = #{senderUserId}
+          AND message.sender_user_id = #{senderUserId} AND message.deletion_sequence IS NULL
     </select>
     <insert id="insertFileAttachment">
         INSERT INTO chat_file_attachment (id, message_id, upload_id, file_name, byte_size)
@@ -242,7 +304,7 @@
         ORDER BY created_at, id
     </select>
     <select id="findExistingFileAttachmentIds" resultType="string">
-        SELECT id::text FROM chat_file_attachment WHERE id IN
+        SELECT COALESCE(storage_id, id)::text FROM chat_file_attachment WHERE COALESCE(storage_id, id) IN
         <foreach collection="attachmentIds" item="attachmentId" open="(" separator="," close=")">
             CAST(#{attachmentId} AS UUID)
         </foreach>
