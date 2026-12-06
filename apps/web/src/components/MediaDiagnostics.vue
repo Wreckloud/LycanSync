@@ -52,8 +52,7 @@ function formatFpsInterval(intervalMs: number | null) {
         {{ formatFpsInterval(stream.sourceIntervalMs) }}</small>
       <small v-if="stream.direction === '发送' && !stream.nativeInput">页面收到/提交计数：此采集来源未提供。</small>
       <small v-if="stream.nativeInput">页面累计提交 {{ stream.nativeInput.submittedFrames }} 帧 ·
-        写入背压丢弃 {{ stream.nativeInput.backpressureDroppedFrames }} 帧 ·
-        最小化提示画面 {{ stream.nativeInput.placeholderFrames }} 帧</small>
+        写入背压丢弃 {{ stream.nativeInput.backpressureDroppedFrames }} 帧</small>
       <small v-if="stream.nativeInput">用户帧率目标 {{ stream.nativeInput.requestedFrameRate }} FPS ·
         已确认采集目标 {{ stream.nativeInput.captureFrameRate }} FPS（非实测帧率）
         <template v-if="stream.nativeInput.frameRateAdjustmentFailed"> · 自动调整失败，请重新选择画质</template>

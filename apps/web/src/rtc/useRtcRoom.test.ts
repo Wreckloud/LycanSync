@@ -268,6 +268,7 @@ vi.mock('livekit-client', () => {
     Room: MockRoom,
     RoomEvent: events,
     Track: { Source: source },
+    TrackEvent: { Muted: 'muted', Unmuted: 'unmuted' },
     VideoPreset: MockVideoPreset,
     VideoQuality: { LOW: 0, MEDIUM: 1, HIGH: 2 },
   };
@@ -813,6 +814,26 @@ describe('room media lifecycle', () => {
       publication.track = undefined;
       await Promise.resolve();
       expect(tracks.value).toEqual([undefined]);
+    } finally { await rtc.leave(); scope.stop(); }
+  });
+
+  it.each([true, false])('视频发布途中暂停状态变为 %s 时，用已分配的轨道重新同步', async muted => {
+    configureNativeScreenDesktop({ screenAudio: false });
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom({ inputGain: 1,
+      processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: false },
+      events: { selectNativeScreenSource: rtcMocks.selectedSources },
+    }))!;
+    try {
+      await rtc.join('share-pause-publish');
+      await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
+      const room = mockRoom();
+      const publication = room.localParticipant.getTrackPublication(Track.Source.ScreenShare) as { track: object };
+      const track = Object.assign(publication.track, { isMuted: muted, emit: vi.fn() });
+      room.emit('localTrackPublished', { ...publication, trackInfo: { muted: !muted } });
+      expect(track.emit).toHaveBeenCalledExactlyOnceWith(muted ? 'muted' : 'unmuted', track);
+      room.emit('localTrackPublished', { ...publication, trackInfo: { muted } });
+      expect(track.emit).toHaveBeenCalledOnce();
     } finally { await rtc.leave(); scope.stop(); }
   });
 

@@ -158,6 +158,17 @@ export function useRtcRoom(options) {
       for (const member of [local, ...friends]) member.isScreenShareEnabled = ids.includes(member.identity);
       revision.value++;
     },
+    sharePaused(identity, paused) {
+      const member = [local, ...friends].find(candidate => candidate.identity === identity);
+      member.isScreenShareEnabled = true;
+      const publication = member.getTrackPublication('screen_share');
+      if (publication instanceof RemoteTrackPublication) {
+        publication.updateInfo({ ...publication.trackInfo, muted: paused });
+      } else {
+        publication.isMuted = paused;
+      }
+      revision.value++;
+    },
     microphones(ids) {
       for (const member of friends) member.isMicrophoneEnabled = ids.includes(member.identity);
       revision.value++;
@@ -257,6 +268,33 @@ export function useRtcRoom(options) {
 async function sharing(page: Page, ids: string[]) {
   await page.evaluate((identities) => (window as unknown as { __viewingTest: { sharing(ids: string[]): void } }).__viewingTest.sharing(identities), ids);
 }
+
+test('观看端打开已暂停的共享时本地显示提示，并在同一轨道恢复真实画面', async ({ page }, testInfo) => {
+  const sourcePaused = (paused: boolean) => page.evaluate((value) => {
+    const rtc = (window as unknown as { __viewingTest: {
+      sharePaused(id: string, paused: boolean): void;
+      paintShare(id: string, width: number, height: number, color: string): void;
+    } }).__viewingTest;
+    rtc.sharePaused('A', value);
+    if (!value) rtc.paintShare('A', 320, 180, '#3aa475');
+  }, paused);
+  await sourcePaused(true);
+  const member = page.getByTestId('participant-card').filter({ hasText: '成员A' });
+  await expect(member.getByRole('status').filter({ hasText: '等待对方恢复画面' })).toBeVisible();
+  await member.getByRole('button', { name: '观看成员A的共享画面' }).click();
+  const player = page.locator('.viewing-tile');
+  await expect(player.getByText('共享画面已暂停')).toBeVisible();
+  const screenshot = testInfo.outputPath('share-paused.png');
+  await player.screenshot({ path: screenshot });
+  const video = player.locator('video');
+  await expect(video).not.toHaveClass(/is-video-ready/);
+  await sourcePaused(false);
+  await expect(player.getByText('共享画面已暂停')).toHaveCount(0);
+  await expect(video).toHaveClass(/is-video-ready/);
+  await sourcePaused(true);
+  await expect(player.getByText('等待对方恢复画面')).toBeVisible();
+  await expect(video).not.toHaveClass(/is-video-ready/);
+});
 
 test('群头像绿标只显示本人所在的语音群组', async ({ page }, testInfo) => {
   const first = page.getByRole('button', { name: /^观看测试，/ });

@@ -67,8 +67,6 @@ const inputArmed = ref(false);
 const videoReady = ref(false);
 const networkPreviewPaused = ref(false);
 const ownerDocument = computed(() => cardElement.value?.ownerDocument);
-const remoteInputAllowed = computed(() => props.variant === 'viewer' && props.remoteControlActive
-  && !props.annotationMode && !props.inputBlocked && !props.privateControl && videoReady.value);
 const annotations = inject(screenAnnotationsKey, undefined);
 let ownerWindow: Window | null = null;
 const heldRemoteInputs = new RemoteInputPresses();
@@ -88,6 +86,8 @@ const media = computed(() => {
     name: props.participant.name || props.participant.identity,
   };
 });
+const remoteInputAllowed = computed(() => props.variant === 'viewer' && props.remoteControlActive
+  && !props.annotationMode && !props.inputBlocked && !props.privateControl && !media.value.muted && videoReady.value);
 const speaking = computed(() => {
   if (props.isLocal) return media.value.microphone && props.localSpeaking === true;
   void props.speakerRevision;
@@ -303,16 +303,20 @@ onBeforeUnmount(() => {
       <template v-else-if="media.sharing">
         <span v-if="previewMounted && pauseRemotePreview" class="video-placeholder">连接恢复中，已暂停预览</span>
         <template v-else-if="previewMounted">
-          <video ref="videoElement" :class="{ 'is-video-ready': videoReady && !networkPreviewPaused }" autoplay muted playsinline :aria-label="media.name + '的共享画面'" />
-          <ScreenAnnotationLayer v-if="videoElement && videoReady && !networkPreviewPaused && (annotationMode || annotationStrokes.length)"
+          <video ref="videoElement" :class="{ 'is-video-ready': videoReady && !media.muted && !networkPreviewPaused }" autoplay muted playsinline :aria-label="media.name + '的共享画面'" />
+          <ScreenAnnotationLayer v-if="videoElement && videoReady && !media.muted && !networkPreviewPaused && (annotationMode || annotationStrokes.length)"
             :video="videoElement" :drawing="Boolean(annotationMode)" :strokes="annotationStrokes"
             :brush-color="annotations?.brush.current.value" :brush-width="annotations?.brush.width.value"
             :brush-mode="annotations?.brush.mode.value" :brush-tool="annotations?.brush.tool.value"
             :drawing-key="annotationKey" :local-author="annotations?.localAuthor()"
             :author-for="annotations?.authorFor" :can-erase="canEraseAnnotation"
             @stroke="annotate" @erase="eraseAnnotations" @brush-width="changeAnnotationWidth" />
-          <span v-if="networkPreviewPaused" class="video-placeholder">网络波动，已暂停预览</span>
-          <span v-else-if="!videoReady || !media.track || media.muted" class="video-placeholder">等待共享画面…</span>
+          <span v-if="media.muted" class="video-placeholder share-pause-placeholder" role="status">
+            共享画面已暂停
+            <small>{{ isLocal ? '共享窗口恢复后继续共享' : '等待对方恢复画面' }}</small>
+          </span>
+          <span v-else-if="networkPreviewPaused" class="video-placeholder">网络波动，已暂停预览</span>
+          <span v-else-if="!videoReady || !media.track" class="video-placeholder">等待共享画面…</span>
         </template>
       </template>
       <div v-else class="large-avatar" aria-hidden="true">
@@ -373,6 +377,9 @@ onBeforeUnmount(() => {
 }
 .recording-indicator { position: absolute; top: 8px; right: 8px; z-index: 1; display: inline-flex; align-items: center; gap: 5px; padding: 3px 6px; border-radius: 4px; background: #0b0f14cc; color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; line-height: 16px; pointer-events: none; }
 .recording-indicator svg { color: var(--danger); flex-shrink: 0; }
-.private-control-placeholder { display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 12px; text-align: center; }
-.private-control-placeholder small { font-size: 12px; }
+.private-control-placeholder, .share-pause-placeholder { display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 12px; text-align: center; }
+.private-control-placeholder small, .share-pause-placeholder small { font-size: 12px; }
+.share-pause-placeholder { color: var(--text); font-weight: 600; }
+.is-viewer .share-pause-placeholder { font-size: 16px; }
+.share-pause-placeholder small { color: var(--muted); font-weight: 400; }
 </style>

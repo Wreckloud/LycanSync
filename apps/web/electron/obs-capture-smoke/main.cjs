@@ -1026,8 +1026,8 @@ Stop-Process -Id $worker[0].ProcessId -ErrorAction Stop
     const paused = await renderer('probe(960,540)');
     await sleep(1200);
     const pauseEnd = await renderer('probe(960,540)');
-    assert(pauseEnd.input.submittedFrames <= paused.input.submittedFrames + 1
-      && pauseEnd.input.placeholderFrames > paused.input.placeholderFrames, 'minimizedFramesNotSeparated');
+    assert(paused.muted && pauseEnd.muted && pauseEnd.input.submittedFrames === paused.input.submittedFrames
+      && pauseEnd.input.completedWrites === paused.input.completedWrites, 'minimizedWindowStillWritesFrames');
     testPhase = 'window-restore';
     await command('restore', 'restored');
     await until(() => statuses.at(-1) === false);
@@ -1060,9 +1060,15 @@ Stop-Process -Id $worker[0].ProcessId -ErrorAction Stop
     assert(manager.state === state && !state.videoSessionId && !state.closed, 'windowNormalStopWasForced');
     const reopenedSources = await targetHelper.listVideoSources();
     production.nativeVideoSourcesById = new Map(reopenedSources.sources.map((source) => [source.sourceId, source]));
-    testPhase = 'window-restart';
-    await renderer(`start(${JSON.stringify(selected.sourceId)})`);
+    testPhase = 'window-restart-minimized';
+    await command('minimize', 'minimized');
+    await renderer(`start(${JSON.stringify(selected.sourceId)}, undefined, undefined, undefined, true)`);
+    const minimizedStart = await renderer('probe(960,540)');
+    assert(minimizedStart.muted && minimizedStart.input.submittedFrames === 0 && minimizedStart.input.completedWrites === 0,
+      'minimizedStartupExpectedOnlyPauseStatus');
+    await command('restore', 'restored');
     await until(selectedColorMatches);
+    assert(!(await renderer('probe(960,540)')).muted, 'restoredWindowStillPaused');
     testPhase = 'window-close';
     await command('close', 'targetClosed');
     await until(() => !manager.state?.videoSessionId && !production.nativeVideo.current && !targetHelper.videoCapture);
