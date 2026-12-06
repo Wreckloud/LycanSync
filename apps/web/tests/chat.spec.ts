@@ -765,8 +765,8 @@ test('群头像右上角显示未读数，超过 99 显示 99+，打开群后清
   const badgeBounds = (await badge.boundingBox())!;
   const avatarBounds = (await firstGroup.boundingBox())!;
   const listBounds = (await page.locator('.group-list').boundingBox())!;
-  expect(badgeBounds.y - avatarBounds.y).toBe(1);
-  expect(avatarBounds.x + avatarBounds.width - badgeBounds.x - badgeBounds.width).toBe(1);
+  expect(avatarBounds.y - badgeBounds.y).toBe(4);
+  expect(badgeBounds.x + badgeBounds.width - avatarBounds.x - avatarBounds.width).toBe(4);
   expect(badgeBounds.y).toBeGreaterThanOrEqual(listBounds.y);
   await firstGroup.hover();
   await expect(page.getByRole('tooltip')).toContainText('100 条新消息未读');

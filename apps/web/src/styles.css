@@ -157,7 +157,7 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
   background: #0d1116;
 }
 
-.group-list { --group-list-gap: 10px; position: relative; display: flex; flex-direction: column; align-items: center; gap: var(--group-list-gap); flex: 1; width: 100%; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding-inline: 9px 3px; padding-bottom: 5px; }
+.group-list { --group-list-gap: 10px; --group-list-top: 4px; position: relative; display: flex; flex-direction: column; align-items: center; gap: var(--group-list-gap); flex: 1; width: 100%; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; margin-top: calc(-1 * var(--group-list-top)); padding: var(--group-list-top) 3px 5px 9px; }
 
 .group-button {
   position: relative;
@@ -186,7 +186,7 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
 
 .group-selection-marker {
   position: absolute;
-  top: calc((var(--rail-control-size) - 24px) / 2);
+  top: calc(var(--group-list-top) + (var(--rail-control-size) - 24px) / 2);
   left: 0;
   width: 3px;
   height: 24px;
@@ -197,7 +197,9 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
 }
 
 .group-call-badge, .group-unread-badge {
+  --group-badge-offset: -5px;
   position: absolute;
+  right: var(--group-badge-offset);
   display: grid;
   place-items: center;
   border: 2px solid #0d1116;
@@ -206,12 +208,11 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
   box-shadow: 0 1px 4px #0008;
   pointer-events: none;
 }
-.group-call-badge { right: -5px; bottom: -5px; min-width: 20px; height: 20px; background: var(--good); }
-.group-button.is-selected .group-call-badge { right: -6px; bottom: -6px; }
+.group-button.is-selected :is(.group-call-badge, .group-unread-badge) { --group-badge-offset: -6px; }
+.group-call-badge { bottom: var(--group-badge-offset); min-width: 20px; height: 20px; background: var(--good); }
 
 .group-unread-badge {
-  top: 0;
-  right: 0;
+  top: var(--group-badge-offset);
   min-width: 16px;
   height: 16px;
   padding-inline: 2px;
