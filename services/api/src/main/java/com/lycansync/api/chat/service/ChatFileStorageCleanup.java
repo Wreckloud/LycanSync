@@ -1,6 +1,7 @@
 package com.lycansync.api.chat.service;
 
 import com.lycansync.api.chat.config.ChatFileProperties;
+import com.lycansync.api.chat.event.ChatMessageDeletedEvent;
 import com.lycansync.api.chat.mapper.ChatMapper;
 import com.lycansync.api.chat.model.ChatFileUploadReservation;
 import com.lycansync.api.group.event.GroupChangedEvent;
@@ -64,6 +65,13 @@ public class ChatFileStorageCleanup {
             throw new IllegalStateException("无法清理群聊文件存储", exception);
         } finally {
             cleanupLock.unlock();
+        }
+    }
+
+    @TransactionalEventListener
+    public void messageDeleted(ChatMessageDeletedEvent event) {
+        if (event.fileAttachmentId() != null) {
+            deleteForRecovery(properties.getStorageDirectory().toAbsolutePath().normalize().resolve(event.fileAttachmentId() + ".bin"));
         }
     }
 

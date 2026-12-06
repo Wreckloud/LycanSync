@@ -73,11 +73,13 @@ public class ChatController {
     public DeferredResult<ChatMessagePageResponse> waitForMessages(
             @PathVariable @Parameter(description = "群组 ID") UUID groupId,
             @RequestParam(required = false) @Parameter(description = "已确认的最新消息游标") UUID afterMessageId,
+            @RequestParam(required = false) @PositiveOrZero @Parameter(description = "已确认的删除游标") Long afterDeletion,
             @RequestParam @Parameter(description = "当前客户端标识") UUID clientId,
             @RequestParam @Positive @Parameter(description = "递增请求序号") long requestId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
-        return chatMessageWaitService.await(groupId, user, afterMessageId, clientId, requestId);
+        return afterDeletion == null ? chatMessageWaitService.await(groupId, user, afterMessageId, clientId, requestId)
+                : chatMessageWaitService.await(groupId, user, afterMessageId, clientId, requestId, afterDeletion);
     }
 
     @GetMapping("/messages")
@@ -86,12 +88,22 @@ public class ChatController {
             @PathVariable @Parameter(description = "群组 ID") UUID groupId,
             @RequestParam(required = false) @Parameter(description = "查询更早消息的游标") UUID beforeMessageId,
             @RequestParam(required = false) @Parameter(description = "查询更新消息的游标") UUID afterMessageId,
+            @RequestParam(required = false) @PositiveOrZero @Parameter(description = "已确认的删除游标") Long afterDeletion,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(chatService.findMessages(groupId, user, beforeMessageId, afterMessageId));
+                .body(afterDeletion == null ? chatService.findMessages(groupId, user, beforeMessageId, afterMessageId)
+                        : chatService.findMessages(groupId, user, beforeMessageId, afterMessageId, afterDeletion));
     }
 
+    @DeleteMapping("/messages/{messageId}")
+    @Operation(summary = "删除自己的群聊消息", description = "删除对群内所有成员生效，原消息位置保留删除状态")
+    public ResponseEntity<Void> deleteMessage(@PathVariable @Parameter(description = "群组 ID") UUID groupId,
+                                              @PathVariable @Parameter(description = "消息 ID") UUID messageId,
+                                              @AuthenticationPrincipal AuthenticatedUser user) {
+        chatService.deleteMessage(groupId, messageId, user);
+        return ResponseEntity.noContent().build();
+    }
     @PostMapping(value = "/messages", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(summary = "发送群聊消息", description = "一条消息可包含文本和一张 PNG/JPEG 图片")
     @ApiResponses({

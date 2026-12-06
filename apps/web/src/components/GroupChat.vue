@@ -6,10 +6,10 @@ import { useComposerHeight } from '../chat/useComposerHeight';
 import { useGroupMessages } from '../chat/useGroupMessages';
 import { ACCOUNT_CACHE } from '../cache/localCache';
 import { useLoadingHint } from './useLoadingHint';
-import { ArrowDown, ChevronRight, LoaderCircle, MessageSquareText, Plus, Send, X } from '@lucide/vue';
+import { ArrowDown, ChevronRight, LoaderCircle, MessageSquareText, Plus, Send, Trash2, X } from '@lucide/vue';
 import defaultAvatar from '../../../../services/api/src/main/resources/account/default.png';
 import type { AuthUser } from '../auth/authApi';
-import { copyChatVideo, fetchAttachment, fetchFilePreview, uploadLimits, type ChatMessage, type ChatReply } from '../chat/chatApi';
+import { copyChatVideo, deleteChatMessage, fetchAttachment, fetchFilePreview, uploadLimits, type ChatMessage, type ChatReply } from '../chat/chatApi';
 import { CHAT_TRANSFERS, type DraftAttachment } from '../chat/useChatTransfers';
 import { chatImageClipboardPng, chatUploadImageThumbnail, compressChatImage } from '../chat/messageImage';
 import { formatFullMessageTime, formatMessageDateDivider, formatMessageTime, localDateKey } from '../chat/messageTime';
@@ -25,6 +25,9 @@ import ChatMediaViewer from './ChatMediaViewer.vue';
 import RecordingThumbnail from './settings/RecordingThumbnail.vue';
 import { chatMediaFormat, formatAttachmentSize } from '../chat/chatMedia';
 import DialogTransition from './DialogTransition.vue';
+import InlineFeedback from './InlineFeedback.vue';
+import { keepDialogFocus } from './dialogFocus';
+import { useBackdropDismiss } from './useBackdropDismiss';
 import MarkdownText from './MarkdownText.vue';
 
 type PendingAttachment = DraftAttachment & {
@@ -84,6 +87,13 @@ const selection = new AbortController();
 const preparing = computed(() => pendingAttachments.value.some(item => item.preparing));
 const messageActionError = ref('');
 let attachmentCopy: AbortController | undefined;
+let copyingMessageId: string | undefined;
+const deleteTarget = ref<string>();
+const deleteError = ref('');
+const deleting = ref(false);
+const deleteCancel = ref<HTMLButtonElement | null>(null);
+let deleteRequest: AbortController | undefined;
+const deleteBackdropEvents = useBackdropDismiss(closeDelete);
 
 function attachmentCopyTarget(message: ChatMessage) {
   if (!message.attachment || message.attachment.transferStatus || transfers.outgoing.has(message.id)) return;
@@ -100,6 +110,7 @@ function beginCopy() {
 async function writeAttachment(message: ChatMessage, lifetime: AbortSignal) {
   const attachment = message.attachment!;
   const controller = attachmentCopy = new AbortController();
+  copyingMessageId = message.id;
   const signal = AbortSignal.any([lifetime, controller.signal]);
   try {
     if (attachmentCopyTarget(message) === '视频文件') {
@@ -131,7 +142,10 @@ async function writeAttachment(message: ChatMessage, lifetime: AbortSignal) {
       throw new Error('复制图片失败，请重试或下载原图。', { cause: error });
     }
   } finally {
-    if (attachmentCopy === controller) attachmentCopy = undefined;
+    if (attachmentCopy === controller) {
+      attachmentCopy = undefined;
+      copyingMessageId = undefined;
+    }
   }
 }
 const attachmentErrors = ref<string[]>([]);
@@ -152,7 +166,7 @@ const { showMessageJump, messageJumpLabel, jumpToMessages, onScroll, onScrollEnd
 const synchronization = useGroupMessages({ getGroupId: () => props.group.id, getUserId: () => props.user.id, cache, scroll,
   onInitialLoad: groupId => emit('initialLoad', groupId) });
 const { messages: confirmed, initialLoaded, pollError, historyError, refreshing, loadingOlder, hasMore, replySupported,
-  appendMessages, loadOlder, retryRefresh } = synchronization;
+  deletionSupported, applyDeletions, isDeleted, redactDeleted, appendMessages, loadOlder, retryRefresh } = synchronization;
 const messages = computed(() => {
   if (!transfers.outgoing.size) return confirmed.value;
   const ids = new Set(confirmed.value.map(message => message.id));
@@ -161,6 +175,9 @@ const messages = computed(() => {
 });
 function receiveSent(groupId: string, message: ChatMessage) {
   if (groupId !== props.group.id) return;
+  if (isDeleted(message.id) && !message.deleted) return;
+  if (message.deleted) applyDeletions([message.id]);
+  message = redactDeleted(message);
   const item = transfers.outgoing.get(message.id)?.item;
   if (item && 'type' in item.file && message.attachment && !message.attachment.transferStatus
       && (message.type === 'IMAGE' || chatMediaFormat(message.attachment)?.kind === 'image') && item.file.size <= 8 * 1024 * 1024) {
@@ -179,6 +196,45 @@ watch(confirmed, snapshot => {
     if (job && !message.attachment?.transferStatus && message.senderUserId === props.user.id) transfers.acknowledge(job);
   }
 });
+
+watch(confirmed, () => {
+  if (viewedMedia.value && isDeleted(viewedMedia.value.id)) closeMedia();
+  if (copyingMessageId && isDeleted(copyingMessageId)) attachmentCopy?.abort();
+  if (replying.value && isDeleted(replying.value.id)) {
+    replying.value = undefined;
+    replyNotice.value = '原消息已删除。';
+  }
+  if (deleteTarget.value && isDeleted(deleteTarget.value)) closeDelete();
+});
+
+function openDelete(message: ChatMessage) {
+  deleteError.value = '';
+  deleteTarget.value = message.id;
+  void nextTick(() => deleteCancel.value?.focus());
+}
+
+function closeDelete() {
+  if (!deleting.value) deleteTarget.value = undefined;
+}
+
+async function confirmDelete() {
+  const id = deleteTarget.value;
+  if (!id || deleting.value || props.group.suspendedAt) return;
+  const request = deleteRequest = new AbortController();
+  deleting.value = true;
+  deleteError.value = '';
+  try {
+    await deleteChatMessage(props.group.id, id, request.signal);
+    if (request.signal.aborted) return;
+    applyDeletions([id]);
+    deleteTarget.value = undefined;
+  } catch (reason) {
+    if (!request.signal.aborted) deleteError.value = reason instanceof Error ? reason.message : '删除失败，请重试。';
+  } finally {
+    deleting.value = false;
+    deleteRequest = undefined;
+  }
+}
 // 首次消息读取失败仍在原读取区域展示，已有消息时与成员同步共用顶部反馈。
 const syncError = computed(() => initialLoaded.value || !pollError.value ? pollError.value || props.syncError : '');
 function retrySync() {
@@ -587,7 +643,7 @@ function startsNewMessageGroup(message: ChatMessage, index: number) {
   if (startsNewDate(message, index)) return true;
   const previous = messages.value[index - 1];
   const gap = Date.parse(message.createdAt) - Date.parse(previous.createdAt);
-  return previous.senderUserId !== message.senderUserId || gap < 0 || gap > MESSAGE_GROUP_MAX_GAP_MS;
+  return previous.deleted || previous.senderUserId !== message.senderUserId || gap < 0 || gap > MESSAGE_GROUP_MAX_GAP_MS;
 }
 
 function refreshOnActivation() {
@@ -617,6 +673,7 @@ onScopeDispose(() => {
   // 切群清理草稿和本群订阅；已提交的任务由账号持有。
   disposed = true;
   attachmentCopy?.abort();
+  deleteRequest?.abort();
   clearTimeout(attachmentErrorTimer);
   closeHistoricalProfile();
   if (calendarTimer) clearTimeout(calendarTimer);
@@ -660,7 +717,10 @@ onScopeDispose(() => {
         </div>
         <template v-for="(message, index) in messages" :key="message.id">
           <div v-if="startsNewDate(message, index)" class="chat-date-divider"><time :datetime="message.createdAt">{{ formatMessageDateDivider(message.createdAt) }}</time></div>
-          <article class="chat-message" :data-message-id="message.id" tabindex="-1" :class="{ 'is-own': message.senderUserId === user.id, 'is-text': message.type === 'TEXT', 'is-grouped': !startsNewMessageGroup(message, index) }">
+          <article v-if="message.deleted" class="chat-message chat-message-deleted" :data-message-id="message.id" tabindex="-1">
+            <span>消息已删除</span>
+          </article>
+          <article v-else class="chat-message" :data-message-id="message.id" tabindex="-1" :class="{ 'is-own': message.senderUserId === user.id, 'is-text': message.type === 'TEXT', 'is-grouped': !startsNewMessageGroup(message, index) }">
             <template v-if="startsNewMessageGroup(message, index)">
               <img v-if="senderAvatar(message)" class="chat-message-avatar" :src="senderAvatar(message)" alt="" />
               <span v-else class="chat-message-avatar chat-message-initial">{{ senderName(message).slice(0, 1) }}</span>
@@ -694,6 +754,11 @@ onScopeDispose(() => {
               <button v-if="replySupported && !message.attachment?.transferStatus && !transfers.outgoing.has(message.id)" type="button"
                 class="chat-message-action chat-reply-action" :aria-label="`回复${senderName(message)}的消息`" title="回复" @click="startReply(message)">
                 <ChatReplyIcon />
+              </button>
+              <button v-if="deletionSupported && !group.suspendedAt && message.senderUserId === user.id
+                && !message.attachment?.transferStatus && !transfers.outgoing.has(message.id)" type="button"
+                class="chat-message-action chat-delete-action" aria-label="删除消息" title="删除消息" @click="openDelete(message)">
+                <Trash2 :size="12" />
               </button>
             </div>
           </article>
@@ -752,6 +817,22 @@ onScopeDispose(() => {
         </button>
       </form>
     </div>
+    <DialogTransition :focus-fallback="messageInput ?? undefined">
+      <div v-if="deleteTarget" class="dialog-backdrop" v-on="deleteBackdropEvents" @keydown.esc.stop="closeDelete">
+        <section class="dialog-panel chat-delete-dialog" role="dialog" aria-modal="true"
+          aria-labelledby="chat-delete-title" aria-describedby="chat-delete-description" @keydown="keepDialogFocus">
+          <header>
+            <h2 id="chat-delete-title">删除这条消息？</h2>
+            <p id="chat-delete-description">删除后，群内所有成员都无法再查看这条消息。</p>
+          </header>
+          <footer class="card-actions">
+            <button ref="deleteCancel" type="button" :disabled="deleting" @click="closeDelete">取消</button>
+            <InlineFeedback class="card-feedback" :message="deleteError" :pending="deleting ? '正在删除…' : ''" />
+            <button type="button" class="confirm-button is-danger card-actions-end" :disabled="deleting" @click="confirmDelete">删除</button>
+          </footer>
+        </section>
+      </div>
+    </DialogTransition>
     <ProfilePopover :anchor="historicalAnchor" :profile-key="historicalSender?.senderUserId" placement="left" label="历史成员资料"
       :nickname="historicalSender?.senderNickname ?? ''" :avatar="historicalSender?.senderAvatar ?? ''"
       :deleted-at="historicalSender?.senderDeletedAt" :signature="historicalProfile?.signature" status="OFFLINE" status-label="已注销"

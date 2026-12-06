@@ -51,6 +51,67 @@ async function mockChatShell(page: Page) {
   await page.route('**/api/rtc/room-summary*', (route) => route.fulfill({ json: { participantCount: 0, participants: [] } }));
 }
 
+test('删除自己的消息需确认，两个客户端同步留痕并清空回复摘要', async ({ page, context }, testInfo) => {
+  const peer = await context.newPage();
+  const target = chatMessage(1);
+  const reply = { ...chatMessage(2), senderUserId: 'peer', senderNickname: '队友', content: '看到了',
+    replyTo: { id: target.id, available: true, senderNickname: user.nickname, type: target.type, preview: target.content, fileName: null } };
+  let deletions = 0;
+  for (const tab of [page, peer]) {
+    await mockChatShell(tab);
+    if (tab === peer) await tab.route('**/api/auth/me', route => route.fulfill({ json: { ...user, id: 'peer', nickname: '队友' } }));
+    await tab.route('**/api/groups**', route => {
+      const { pathname, searchParams } = new URL(route.request().url());
+      if (pathname === '/api/groups') return route.fulfill({ json: [group] });
+      if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
+      if (pathname.endsWith('/presences')) return route.fulfill({ json: [] });
+      if (pathname.endsWith('/presence-changes')) return route.fulfill({ json: { changed: false, version: 0, serverInstanceId: 'chat-delete' } });
+      if (pathname.endsWith('/messages/' + target.id) && route.request().method() === 'DELETE' && tab === page) {
+        deletions++;
+        return route.fulfill({ status: 204 });
+      }
+      if (pathname.endsWith('/messages')) {
+        const incremental = searchParams.has('afterMessageId');
+        const tombstone = { ...target, deleted: true, content: '' };
+        const replyRow = deletions ? { ...reply, replyTo: { ...reply.replyTo, available: false, preview: null } } : reply;
+        return route.fulfill({ json: { messages: incremental ? [] : [deletions ? tombstone : target, replyRow],
+          hasMore: false, replySupported: true, deletionCursor: deletions ? 3 : 0,
+          deletedMessageIds: deletions && incremental && searchParams.get('afterDeletion') === '0' ? [target.id] : [] } });
+      }
+      return route.fulfill({ status: 404 });
+    });
+    await tab.goto('/');
+    await expect(tab.getByText(target.content, { exact: true }).first()).toBeVisible();
+  }
+  await page.bringToFront();
+  const own = page.locator('[data-message-id="A01"]'), other = peer.locator('[data-message-id="A01"]');
+  await expect(other.getByRole('button', { name: '删除消息' })).toHaveCount(0);
+  await own.hover();
+  await expect(own.getByRole('button', { name: '删除消息' })).toHaveCSS('opacity', '1');
+  await own.screenshot({ path: testInfo.outputPath('delete-action.png'), animations: 'disabled' });
+  await own.getByRole('button', { name: '删除消息' }).click();
+  const dialog = page.getByRole('dialog', { name: '删除这条消息？' });
+  await expect(dialog.getByText('删除后，群内所有成员都无法再查看这条消息。')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '取消' })).toBeFocused();
+  await dialog.screenshot({ path: testInfo.outputPath('delete-confirm.png'), animations: 'disabled' });
+  await dialog.getByRole('button', { name: '取消' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(deletions).toBe(0);
+  await own.hover();
+  await own.getByRole('button', { name: '删除消息' }).click();
+  await dialog.getByRole('button', { name: '删除', exact: true }).click();
+  await expect(own).toHaveText('消息已删除');
+  expect(deletions).toBe(1);
+  await peer.bringToFront();
+  await expect(other).toHaveText('消息已删除');
+  for (const tab of [page, peer]) {
+    await expect(tab.locator('[data-message-id="A02"]').getByRole('button', { name: '原消息已不可用' })).toBeDisabled();
+    await expect(tab.locator('[data-message-id="A01"]').getByRole('button')).toHaveCount(0);
+  }
+  await other.screenshot({ path: testInfo.outputPath('deleted-message.png'), animations: 'disabled' });
+  await peer.close();
+});
+
 test('跨消息复制完整记录和附件说明，单段文字仍按选区复制', async ({ page }, testInfo) => {
   await mockChatShell(page);
   const records = [chatMessage(1), { ...chatMessage(2), content: '**A消息** 2' }, imageMessage(3, 'image'),

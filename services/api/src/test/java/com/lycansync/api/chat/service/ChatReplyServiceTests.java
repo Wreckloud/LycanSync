@@ -41,6 +41,6 @@ class ChatReplyServiceTests {
 
     private ChatMessageView message(UUID replyTo) {
         return new ChatMessageView(UUID.randomUUID(), UUID.randomUUID(), "发送者", ChatMessageType.TEXT, "收到", Instant.EPOCH,
-                null, null, null, null, null, null, "", null, null, replyTo);
+                null, null, null, null, null, null, "", null, null, replyTo, false);
     }
 }

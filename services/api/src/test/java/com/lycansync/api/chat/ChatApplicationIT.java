@@ -221,6 +221,85 @@ class ChatApplicationIT {
     }
 
     @Test
+    void deletionKeepsPositionAndHidesImageAndReplyPreviewFromBothMembers() throws Exception {
+        String owner = localAuth.register(new LocalRegistrationRequest("DeleteOwner", PASSWORD)).sessionToken();
+        String member = localAuth.register(new LocalRegistrationRequest("DeleteMember", PASSWORD)).sessionToken();
+        String group = createGroup(owner);
+        addFriend(group, owner, member);
+        String base = "/api/groups/" + group;
+        var image = objectMapper.readTree(mvc.perform(multipart(base + "/messages")
+                        .file(new MockMultipartFile("image", "sample.png", "image/png", PNG))
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + owner).param("content", "将被删除"))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+        String id = image.path("id").asText();
+        String attachment = base + "/attachments/" + image.path("attachment").path("id").asText();
+        var reply = objectMapper.readTree(mvc.perform(multipart(base + "/messages")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + member)
+                        .param("content", "收到").param("replyToMessageId", id))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+        String cursor = reply.path("id").asText();
+        mvc.perform(get(attachment + "/thumbnail").header(HttpHeaders.AUTHORIZATION, "Bearer " + member))
+                .andExpect(status().isOk());
+        mvc.perform(delete(base + "/messages/" + id).header(HttpHeaders.AUTHORIZATION, "Bearer " + member))
+                .andExpect(status().isNotFound());
+
+        for (int retry = 0; retry < 2; retry++) {
+            mvc.perform(delete(base + "/messages/" + id).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                    .andExpect(status().isNoContent());
+        }
+        for (String token : List.of(owner, member)) {
+            mvc.perform(get(base + "/messages").param("afterMessageId", cursor).param("afterDeletion", "0")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.messages.length()").value(0))
+                    .andExpect(jsonPath("$.deletedMessageIds[0]").value(id))
+                    .andExpect(jsonPath("$.deletedMessageIds.length()").value(1));
+            mvc.perform(get(base + "/messages").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.messages[0].id").value(id))
+                    .andExpect(jsonPath("$.messages[0].deleted").value(true))
+                    .andExpect(jsonPath("$.messages[0].content").value(""))
+                    .andExpect(jsonPath("$.messages[0].attachment").doesNotExist())
+                    .andExpect(jsonPath("$.messages[1].replyTo.available").value(false));
+            mvc.perform(get(attachment).header(HttpHeaders.AUTHORIZATION, "Bearer " + token)).andExpect(status().isNotFound());
+            mvc.perform(get(attachment + "/thumbnail").header(HttpHeaders.AUTHORIZATION, "Bearer " + token)).andExpect(status().isNotFound());
+        }
+        mvc.perform(multipart(base + "/messages").header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
+                        .param("content", "再回复").param("replyToMessageId", id))
+                .andExpect(status().isBadRequest());
+        mvc.perform(delete(base + "/messages/" + cursor).header(HttpHeaders.AUTHORIZATION, "Bearer " + member))
+                .andExpect(status().isNoContent());
+        mvc.perform(get(base + "/messages").header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.messages[1].id").value(cursor))
+                .andExpect(jsonPath("$.messages[1].deleted").value(true))
+                .andExpect(jsonPath("$.messages[1].content").value(""));
+    }
+
+    @Test
+    void deletingAFileRevokesItsDownloadAndPreventsLegacyUploadRetry() throws Exception {
+        String owner = localAuth.register(new LocalRegistrationRequest("DeleteFileOwner", PASSWORD)).sessionToken();
+        String member = localAuth.register(new LocalRegistrationRequest("DeleteFileReader", PASSWORD)).sessionToken();
+        String group = createGroup(owner);
+        addFriend(group, owner, member);
+        String base = "/api/groups/" + group;
+        UUID uploadId = UUID.randomUUID();
+        var upload = post(base + "/files").header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
+                .header("X-Upload-Id", uploadId).header("X-File-Name", encodeFileName("demo.webm"))
+                .header("X-File-Size", 3).contentType(MediaType.APPLICATION_OCTET_STREAM).content(new byte[] { 1, 2, 3 });
+        var message = objectMapper.readTree(mvc.perform(upload).andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString());
+        String fileId = message.path("attachment").path("id").asText();
+        Path path = FILE_STORAGE.resolve(fileId + ".bin");
+        assertThat(path).exists();
+        mvc.perform(delete(base + "/messages/" + message.path("id").asText()).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                .andExpect(status().isNoContent());
+        mvc.perform(get(base + "/files/" + fileId).header(HttpHeaders.AUTHORIZATION, "Bearer " + member))
+                .andExpect(status().isNotFound());
+        mvc.perform(upload).andExpect(status().isConflict());
+        assertThat(path).doesNotExist();
+        assertThat(jdbc.sql("SELECT used_bytes FROM chat_file_storage_quota WHERE id = 1").query(Long.class).single()).isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM chat_message").query(Long.class).single()).isEqualTo(1);
+    }
+
+    @Test
     void shouldReturnCommittedImageWhenRequestIsRetried() throws Exception {
         String ownerToken = localAuth.register(new LocalRegistrationRequest("Owner", PASSWORD)).sessionToken();
         String friendToken = localAuth.register(new LocalRegistrationRequest("Friend", PASSWORD)).sessionToken();

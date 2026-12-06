@@ -99,7 +99,10 @@ public class ChatFileService {
             return replies.response(groupId, previousUpload);
         }
         String fileName = decodeFileName(encodedFileName);
-        if (declaredMessageId == null) settings.checkFileSize(expectedSize);
+        if (declaredMessageId == null) {
+            rejectDeletedUpload(groupId, user, uploadId);
+            settings.checkFileSize(expectedSize);
+        }
         if (declaredMessageId != null) {
             ChatMessageView declaration = declaration(groupId, declaredMessageId);
             if (!matches(declaration, user, fileName, expectedSize, normalizeContent(decodeHeaderText(content)))
@@ -173,6 +176,7 @@ public class ChatFileService {
         groupService.requireWritable(groupId, user);
         ChatMessageView existing = declaration(groupId, id);
         if (existing != null) {
+            if (existing.deleted()) throw deliveryConflict();
             if (!Objects.equals(replyToMessageId, existing.replyToMessageId())) throw deliveryConflict();
             if (existing.transferStatus() == null && existing.senderUserId().equals(user.id())
                     && existing.content().equals(text) && existing.type() == ChatMessageType.FILE) return replies.response(groupId, existing);
@@ -220,6 +224,12 @@ public class ChatFileService {
         return new GroupException(HttpStatus.CONFLICT, ApiErrorCode.INVALID_REQUEST, "文件发送状态已改变，请重试。");
     }
 
+    private void rejectDeletedUpload(UUID groupId, AuthenticatedUser user, UUID uploadId) {
+        if (mapper.wasFileUploadDeleted(groupId, user.id(), uploadId)) {
+            throw new GroupException(HttpStatus.CONFLICT, ApiErrorCode.CHAT_MESSAGE_NOT_FOUND, "消息已删除");
+        }
+    }
+
     public ChatFileMetadata findMetadata(UUID groupId, UUID attachmentId, AuthenticatedUser user) {
         groupService.requireMember(groupId, user);
         ChatFileMetadata metadata = mapper.findFileMetadata(groupId, attachmentId);
@@ -261,6 +271,8 @@ public class ChatFileService {
                 throw new GroupException(HttpStatus.NOT_FOUND, ApiErrorCode.GROUP_NOT_FOUND, "群组不存在");
             }
             groupService.requireWritable(groupId, user);
+            // 旧客户端的文件请求可在传输期间遇到另一端删除，提交前再次核验。
+            rejectDeletedUpload(groupId, user, uploadId);
             messageId = UUID.randomUUID();
             mapper.insertMessage(new ChatMessage(messageId, groupId, user.id(), ChatMessageType.FILE,
                     normalizedContent, createdAt, sequenceNumber, null));

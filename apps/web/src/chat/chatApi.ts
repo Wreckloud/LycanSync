@@ -24,6 +24,7 @@ export interface ChatMessage {
   createdAt: string;
   attachment: ChatAttachment | null;
   replyTo?: ChatReply | null;
+  deleted?: boolean;
 }
 
 export interface ChatReply {
@@ -39,6 +40,8 @@ export interface ChatMessagePage {
   messages: ChatMessage[];
   hasMore: boolean;
   replySupported?: boolean;
+  deletionCursor?: number | null;
+  deletedMessageIds?: string[];
 }
 
 function messagePath(groupId: string) {
@@ -47,17 +50,30 @@ function messagePath(groupId: string) {
 
 export async function findMessages(groupId: string,
   cursor?: { beforeMessageId: string; afterMessageId?: never } | { afterMessageId: string; beforeMessageId?: never },
-  signal?: AbortSignal, wait = false): Promise<ChatMessagePage> {
-  const search = cursor?.beforeMessageId ? '?beforeMessageId=' + encodeURIComponent(cursor.beforeMessageId)
-    : cursor?.afterMessageId ? '?afterMessageId=' + encodeURIComponent(cursor.afterMessageId) : '';
+  signal?: AbortSignal, wait = false, afterDeletion?: number): Promise<ChatMessagePage> {
+  const search = new URLSearchParams();
+  if (cursor?.beforeMessageId) search.set('beforeMessageId', cursor.beforeMessageId);
+  if (cursor?.afterMessageId) search.set('afterMessageId', cursor.afterMessageId);
+  if (afterDeletion !== undefined) search.set('afterDeletion', String(afterDeletion));
   const waiter = wait ? nextPresenceWaitRequest() : null;
-  const waiting = waiter ? new URLSearchParams({ wait: 'true', clientId: waiter.clientId, requestId: String(waiter.requestId) }) : null;
-  const response = await authenticatedFetch(messagePath(groupId) + search + (waiting ? (search ? '&' : '?') + waiting : ''), {
+  if (waiter) {
+    search.set('wait', 'true');
+    search.set('clientId', waiter.clientId);
+    search.set('requestId', String(waiter.requestId));
+  }
+  const query = search.toString();
+  const response = await authenticatedFetch(messagePath(groupId) + (query ? '?' + query : ''), {
     headers: { Accept: 'application/json' },
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(wait ? 35_000 : 15_000)]) : AbortSignal.timeout(wait ? 35_000 : 15_000),
   });
   if (!response.ok) throw await readApiError(response);
   return response.json() as Promise<ChatMessagePage>;
+}
+
+export async function deleteChatMessage(groupId: string, messageId: string, signal: AbortSignal): Promise<void> {
+  const response = await authenticatedFetch(messagePath(groupId) + '/' + encodeURIComponent(messageId),
+    { method: 'DELETE', signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
+  if (!response.ok) throw await readApiError(response);
 }
 
 function trackBytes(stream: ReadableStream<Uint8Array<ArrayBuffer>>, progress: (bytes: number) => void) {

@@ -78,7 +78,7 @@ public class ChatFileMediaService {
     public byte[] pendingThumbnail(UUID groupId, UUID messageId, AuthenticatedUser user) {
         // 上传登记也属于群消息；先验证群成员和消息归属，再读取临时封面。
         var messages = files.deliveries(groupId, user, List.of(messageId));
-        return messages.isEmpty() ? null : cached("pending:" + messageId);
+        return messages.isEmpty() || messages.get(0).deleted() ? null : cached("pending:" + messageId);
     }
 
     public byte[] findThumbnail(UUID groupId, UUID attachmentId, AuthenticatedUser user) {
