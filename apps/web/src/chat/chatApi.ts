@@ -46,6 +46,7 @@ export interface ChatMessagePage {
   replySupported?: boolean;
   deletionCursor?: number | null;
   deletedMessageIds?: string[];
+  reeditSupported?: boolean;
 }
 
 function messagePath(groupId: string) {
@@ -78,6 +79,32 @@ export async function deleteChatMessage(groupId: string, messageId: string, sign
   const response = await authenticatedFetch(messagePath(groupId) + '/' + encodeURIComponent(messageId),
     { method: 'DELETE', signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]) });
   if (!response.ok) throw await readApiError(response);
+}
+
+export interface ChatReeditDraft {
+  expiresAt: string;
+  attachment: ChatAttachment | null;
+  replyTo: ChatReply | null;
+}
+
+async function requestReedit(groupId: string, id: string, action: 'delete' | 'claim' | 'send' | 'thumbnail',
+  body: { key: string; messageId?: string; replyToMessageId?: string; attachReply?: boolean }, signal: AbortSignal): Promise<Response> {
+  const response = await authenticatedFetch(`${messagePath(groupId)}/${encodeURIComponent(id)}/reedit/${action}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+  });
+  if (!response.ok) throw await readApiError(response);
+  return response;
+}
+
+export async function chatReeditRequest<T>(groupId: string, id: string, action: 'delete' | 'claim' | 'send',
+  body: { key: string; messageId?: string; replyToMessageId?: string; attachReply?: boolean }, signal: AbortSignal): Promise<T> {
+  return (await requestReedit(groupId, id, action, body, signal)).json() as Promise<T>;
+}
+
+export async function fetchReeditThumbnail(groupId: string, id: string, key: string, signal: AbortSignal): Promise<Blob | undefined> {
+  const response = await requestReedit(groupId, id, 'thumbnail', { key }, signal);
+  if (response.status !== 204) return response.blob();
 }
 
 function trackBytes(stream: ReadableStream<Uint8Array<ArrayBuffer>>, progress: (bytes: number) => void) {

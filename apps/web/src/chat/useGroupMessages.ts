@@ -30,6 +30,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
   const hasMore = ref(false);
   const replySupported = ref(false);
   const deletionSupported = ref(false);
+  const reeditSupported = ref(false);
   let deletionCursor: number | undefined;
   const deletedIds = new Set<string>();
   let pollRequest: AbortController | null = null;
@@ -181,6 +182,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
       }
       pollError.value = '';
       replySupported.value = page.replySupported === true;
+      reeditSupported.value = page.reeditSupported === true;
       const previousDeletionCursor = deletionCursor;
       deletionSupported.value = typeof page.deletionCursor === 'number';
       deletionCursor = page.deletionCursor ?? undefined;
@@ -231,6 +233,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
         loadingOlder.value = false;
         hasMore.value = false;
         replySupported.value = false;
+        reeditSupported.value = false;
         deletionSupported.value = false;
         deletionCursor = undefined;
         deletedIds.clear();
@@ -367,5 +370,5 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
   });
 
   return { messages, pollError, historyError, initialLoaded, refreshing, loadingOlder, hasMore, replySupported,
-    deletionSupported, applyDeletions, isDeleted, redactDeleted, refresh, loadOlder, appendMessages, pollMessages, retryRefresh, refreshAfterSend, refreshOnActivation, handleVisibilityChange };
+    deletionSupported, reeditSupported, applyDeletions, isDeleted, redactDeleted, refresh, loadOlder, appendMessages, pollMessages, retryRefresh, refreshAfterSend, refreshOnActivation, handleVisibilityChange };
 }

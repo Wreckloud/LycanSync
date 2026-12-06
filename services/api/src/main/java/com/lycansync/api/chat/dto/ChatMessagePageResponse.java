@@ -1,6 +1,7 @@
 package com.lycansync.api.chat.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
 import java.util.UUID;
 
@@ -20,4 +21,8 @@ public record ChatMessagePageResponse(
     public ChatMessagePageResponse(List<ChatMessageResponse> messages, boolean hasMore) {
         this(messages, hasMore, true, null, List.of());
     }
+
+    @JsonProperty("reeditSupported")
+    @Schema(description = "当前服务器支持同一登录会话重新编辑")
+    public boolean reeditSupported() { return true; }
 }

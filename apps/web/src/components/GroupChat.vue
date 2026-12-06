@@ -8,8 +8,9 @@ import { ACCOUNT_CACHE } from '../cache/localCache';
 import { useLoadingHint } from './useLoadingHint';
 import { ArrowDown, ChevronRight, LoaderCircle, MessageSquareText, Plus, Send, Trash2, X } from '@lucide/vue';
 import defaultAvatar from '../../../../services/api/src/main/resources/account/default.png';
-import type { AuthUser } from '../auth/authApi';
-import { copyChatVideo, deleteChatMessage, fetchAttachment, fetchFilePreview, isChatSystemNotice, uploadLimits, type ChatMessage, type ChatReply } from '../chat/chatApi';
+import { ApiRequestError, type AuthUser } from '../auth/authApi';
+import { chatReeditRequest, copyChatVideo, deleteChatMessage, fetchAttachment, fetchFilePreview, fetchReeditThumbnail, isChatSystemNotice, uploadLimits, type ChatAttachment, type ChatMessage, type ChatReeditDraft, type ChatReply } from '../chat/chatApi';
+import { CHAT_REEDITS } from '../chat/chatReedits';
 import { CHAT_TRANSFERS, type DraftAttachment } from '../chat/useChatTransfers';
 import { chatImageClipboardPng, chatUploadImageThumbnail, compressChatImage } from '../chat/messageImage';
 import { formatFullMessageTime, formatMessageDateDivider, formatMessageTime, localDateKey } from '../chat/messageTime';
@@ -83,6 +84,16 @@ const replyNotice = ref('');
 const findingReply = ref(false);
 const pendingAttachments = ref<PendingAttachment[]>([]);
 const transfers = inject(CHAT_TRANSFERS)!;
+const reedits = inject(CHAT_REEDITS, null);
+const reeditChoice = ref<string>();
+const reeditBusy = ref(false);
+const reeditError = ref('');
+const reeditThumbnail = ref('');
+let reeditThumbnailRequest: AbortController | undefined;
+const reeditChoiceCancel = ref<HTMLButtonElement | null>(null);
+const reeditChoiceBackdrop = useBackdropDismiss(() => { reeditChoice.value = undefined; });
+const editingDeleted = ref<{ id: string; key: string; resendId: string; expiresAt: number; attachment: ChatAttachment | null; fileLabel: string }>();
+let parkedDraft: { content: string; reply: ChatReply | undefined; attachments: PendingAttachment[] } | undefined;
 const selection = new AbortController();
 const preparing = computed(() => pendingAttachments.value.some(item => item.preparing));
 const messageActionError = ref('');
@@ -93,6 +104,8 @@ const deleteError = ref('');
 const deleting = ref(false);
 const deleteCancel = ref<HTMLButtonElement | null>(null);
 let deleteRequest: AbortController | undefined;
+let deleteKey: string | undefined;
+let deleteOriginal: ChatMessage | undefined;
 const deleteBackdropEvents = useBackdropDismiss(closeDelete);
 
 function attachmentCopyTarget(message: ChatMessage) {
@@ -166,7 +179,7 @@ const { showMessageJump, messageJumpLabel, jumpToMessages, onScroll, onScrollEnd
 const synchronization = useGroupMessages({ getGroupId: () => props.group.id, getUserId: () => props.user.id, cache, scroll,
   onInitialLoad: groupId => emit('initialLoad', groupId) });
 const { messages: confirmed, initialLoaded, pollError, historyError, refreshing, loadingOlder, hasMore, replySupported,
-  deletionSupported, applyDeletions, isDeleted, redactDeleted, appendMessages, loadOlder, retryRefresh } = synchronization;
+  deletionSupported, reeditSupported, applyDeletions, isDeleted, redactDeleted, appendMessages, loadOlder, retryRefresh } = synchronization;
 const messages = computed(() => {
   if (!transfers.outgoing.size) return confirmed.value;
   const ids = new Set(confirmed.value.map(message => message.id));
@@ -210,11 +223,16 @@ watch(confirmed, () => {
 function openDelete(message: ChatMessage) {
   deleteError.value = '';
   deleteTarget.value = message.id;
+  deleteKey = reeditSupported.value && reedits ? crypto.randomUUID() : undefined;
+  deleteOriginal = deleteKey ? message : undefined;
   void nextTick(() => deleteCancel.value?.focus());
 }
 
 function closeDelete() {
-  if (!deleting.value) deleteTarget.value = undefined;
+  if (!deleting.value) {
+    deleteTarget.value = undefined;
+    deleteOriginal = undefined;
+  }
 }
 
 async function confirmDelete() {
@@ -224,16 +242,94 @@ async function confirmDelete() {
   deleting.value = true;
   deleteError.value = '';
   try {
-    await deleteChatMessage(props.group.id, id, request.signal);
+    const original = deleteOriginal;
+    const key = deleteKey;
+    if (key && original) {
+      const result = await chatReeditRequest<{ expiresAt: string | null }>(props.group.id, id, 'delete', { key }, request.signal);
+      if (!request.signal.aborted && result.expiresAt) reedits?.add(id, { key, content: original.content,
+        replyTo: original.replyTo, expiresAt: Date.parse(result.expiresAt) });
+    } else await deleteChatMessage(props.group.id, id, request.signal);
     if (request.signal.aborted) return;
     applyDeletions([id]);
     deleteTarget.value = undefined;
+    deleteOriginal = undefined;
   } catch (reason) {
     if (!request.signal.aborted) deleteError.value = reason instanceof Error ? reason.message : '删除失败，请重试。';
   } finally {
     deleting.value = false;
     deleteRequest = undefined;
   }
+}
+
+function requestReedit(id: string) {
+  if (reeditBusy.value || editingDeleted.value || props.group.suspendedAt) return;
+  if (preparing.value) { messageActionError.value = '附件准备完成后即可重新编辑。'; return; }
+  if (text.value || replying.value || pendingAttachments.value.length) {
+    reeditChoice.value = id;
+    void nextTick(() => reeditChoiceCancel.value?.focus());
+  } else void beginReedit(id);
+}
+
+async function beginReedit(id: string) {
+  if (reeditBusy.value || preparing.value || props.group.suspendedAt) return;
+  const entry = reedits?.entries.get(id);
+  reeditChoice.value = undefined;
+  if (!entry || Date.now() >= entry.expiresAt) return;
+  reeditBusy.value = true;
+  messageActionError.value = '';
+  try {
+    const restored = await chatReeditRequest<ChatReeditDraft>(props.group.id, id, 'claim',
+      { key: entry.key, replyToMessageId: entry.replyTo?.id }, selection.signal);
+    if (disposed) return;
+    parkedDraft = { content: text.value, reply: replying.value, attachments: pendingAttachments.value };
+    pendingPreview.value = null;
+    pendingAttachments.value = [];
+    editingDeleted.value = { id, key: entry.key, resendId: crypto.randomUUID(), expiresAt: Date.parse(restored.expiresAt),
+      attachment: restored.attachment, fileLabel: restored.attachment?.fileName ?? '图片' };
+    text.value = entry.content;
+    replying.value = restored.replyTo ?? undefined;
+    reeditError.value = '';
+    replyNotice.value = entry.replyTo && !restored.replyTo ? '原消息已不可用。' : '';
+    const kind = restored.attachment && chatMediaFormat(restored.attachment)?.kind;
+    if (kind === 'image' || kind === 'video') {
+      const request = reeditThumbnailRequest = new AbortController();
+      void fetchReeditThumbnail(props.group.id, id, entry.key, request.signal).then(blob => {
+        if (blob && !request.signal.aborted) reeditThumbnail.value = URL.createObjectURL(blob);
+      }).catch(() => { /* 封面仅用于预览，失败时文件名仍可用于核对。 */ });
+    }
+    void nextTick(() => { resizeMessageInput(); messageInput.value?.focus(); });
+  } catch (error) {
+    if (!disposed) messageActionError.value = error instanceof Error ? error.message : '无法重新编辑，请重试。';
+  } finally { reeditBusy.value = false; }
+}
+
+function clearReeditThumbnail() {
+  reeditThumbnailRequest?.abort();
+  reeditThumbnailRequest = undefined;
+  if (reeditThumbnail.value) URL.revokeObjectURL(reeditThumbnail.value);
+  reeditThumbnail.value = '';
+}
+
+function removeReeditAttachment() {
+  if (!editingDeleted.value) return;
+  editingDeleted.value.attachment = null;
+  reeditError.value = '';
+  clearReeditThumbnail();
+}
+
+function leaveReedit(discard: boolean) {
+  if (!editingDeleted.value || !parkedDraft) return;
+  if (discard) clearPendingAttachments();
+  pendingPreview.value = null;
+  pendingAttachments.value = parkedDraft.attachments;
+  text.value = parkedDraft.content;
+  replying.value = parkedDraft.reply && !isDeleted(parkedDraft.reply.id) ? parkedDraft.reply : undefined;
+  parkedDraft = undefined;
+  editingDeleted.value = undefined;
+  clearReeditThumbnail();
+  reeditError.value = '';
+  replyNotice.value = '';
+  void nextTick(resizeMessageInput);
 }
 // 首次消息读取失败仍在原读取区域展示，已有消息时与成员同步共用顶部反馈。
 const syncError = computed(() => initialLoaded.value || !pollError.value ? pollError.value || props.syncError : '');
@@ -244,8 +340,8 @@ function retrySync() {
 const initialLoadingHint = useLoadingHint(() => !initialLoaded.value && !messages.value.length && !pollError.value);
 const historyLoadingHint = useLoadingHint(() => loadingOlder.value);
 const attachmentPreparingHint = useLoadingHint(() => preparing.value);
-const canSend = computed(() => !props.group.suspendedAt && !preparing.value
-  && (text.value.trim().length > 0 || pendingAttachments.value.length > 0));
+const canSend = computed(() => !props.group.suspendedAt && !preparing.value && !reeditBusy.value
+  && (text.value.trim().length > 0 || pendingAttachments.value.length > 0 || !!editingDeleted.value?.attachment));
 
 function sizeError(file: Pick<File, 'name' | 'size'>, limit: number) {
   return file.size <= limit ? '' : file.name + '（' + formatAttachmentSize(file.size) + '）超过单文件上限 ' + formatAttachmentSize(limit);
@@ -349,7 +445,7 @@ async function prepareAttachment(item: PendingAttachment) {
 }
 
 async function enqueueFiles(files: File[], sendAsImageMessage: boolean) {
-  if (props.group.suspendedAt) return;
+  if (props.group.suspendedAt || reeditBusy.value) return;
   if (!files.length) return;
   clearAttachmentErrors();
   await Promise.all(files.map(file => {
@@ -440,6 +536,43 @@ async function submit(restoreFocus = false) {
   const hasContent = content.trim().length > 0;
   const groupId = props.group.id;
   const replyTo = replying.value;
+  const reedit = editingDeleted.value;
+  if (reedit) {
+    reeditError.value = '';
+    if (reedit.attachment && Date.now() >= reedit.expiresAt) {
+      reeditError.value = '附件保留时间已结束。移除附件后仍可发送文字。';
+      return;
+    }
+    if (reedit.attachment || replyTo) {
+      reeditBusy.value = true;
+      try {
+        if (!reedit.attachment && replyTo && Date.now() < reedit.expiresAt) {
+          const current = await chatReeditRequest<ChatReeditDraft>(groupId, reedit.id, 'claim',
+            { key: reedit.key, replyToMessageId: replyTo.id }, selection.signal);
+          if (!current.replyTo) {
+            replying.value = undefined;
+            reeditError.value = '原消息已不可用。已保留草稿，可以再次发送。';
+            return;
+          }
+        }
+        if (reedit.attachment) {
+          const sent = await chatReeditRequest<ChatMessage>(groupId, reedit.id, 'send', { key: reedit.key,
+            messageId: reedit.resendId, replyToMessageId: replyTo?.id, attachReply: !hasContent && !queued.length }, selection.signal);
+          if (disposed) return;
+          appendMessages([sent], true);
+          synchronization.refreshAfterSend();
+        }
+      } catch (error) {
+        if (!disposed) {
+          if (error instanceof ApiRequestError && error.code === 'CHAT_REPLY_UNAVAILABLE') replying.value = undefined;
+          reeditError.value = error instanceof Error ? error.message : '重新发送失败，请重试。';
+        }
+        return;
+      } finally { reeditBusy.value = false; }
+    }
+    if (disposed) return;
+    reedits?.remove(reedit.id);
+  }
   replying.value = undefined;
   replyNotice.value = '';
   pendingAttachments.value = [];
@@ -455,6 +588,7 @@ async function submit(restoreFocus = false) {
     transfers.enqueue(groupId, '', attachment, !hasContent && index === 0 ? replyTo : undefined);
   });
   if (hasContent) transfers.enqueue(groupId, content, undefined, replyTo);
+  if (reedit) leaveReedit(false);
   await nextTick();
   if (disposed) return;
   resizeMessageInput();
@@ -483,7 +617,7 @@ function replySummary(reply: ChatReply) {
 }
 
 function startReply(message: ChatMessage) {
-  if (props.group.suspendedAt) return;
+  if (props.group.suspendedAt || reeditBusy.value) return;
   replying.value = { id: message.id, available: true, senderNickname: senderName(message), type: message.type,
     preview: Array.from(message.content.trim().replace(/\s+/g, ' ')).slice(0, 120).join(''),
     fileName: message.attachment?.fileName ?? null };
@@ -675,6 +809,7 @@ onScopeDispose(() => {
   disposed = true;
   attachmentCopy?.abort();
   deleteRequest?.abort();
+  clearReeditThumbnail();
   clearTimeout(attachmentErrorTimer);
   closeHistoricalProfile();
   if (calendarTimer) clearTimeout(calendarTimer);
@@ -685,6 +820,7 @@ onScopeDispose(() => {
   selection.abort();
   transfers.listeners.delete(receiveSent);
   clearPendingAttachments();
+  parkedDraft?.attachments.forEach(revokePreview);
 });
 </script>
 
@@ -720,6 +856,8 @@ onScopeDispose(() => {
           <div v-if="startsNewDate(message, index)" class="chat-date-divider"><time :datetime="message.createdAt">{{ formatMessageDateDivider(message.createdAt) }}</time></div>
           <article v-if="message.deleted || isChatSystemNotice(message)" class="chat-message chat-system-notice" :data-message-id="message.id" tabindex="-1">
             <span>{{ message.deleted ? '消息已删除' : message.content }}</span>
+            <button v-if="message.deleted && message.senderUserId === user.id && !group.suspendedAt && reedits?.entries.has(message.id)"
+              type="button" class="chat-reedit-link" :disabled="reeditBusy || !!editingDeleted" @click="requestReedit(message.id)">重新编辑</button>
           </article>
           <article v-else class="chat-message" :data-message-id="message.id" tabindex="-1" :class="{ 'is-own': message.senderUserId === user.id, 'is-text': message.type === 'TEXT', 'is-grouped': !startsNewMessageGroup(message, index) }">
             <template v-if="startsNewMessageGroup(message, index)">
@@ -781,14 +919,24 @@ onScopeDispose(() => {
       <p v-if="group.suspendedAt" class="chat-suspended" role="status">{{ group.suspensionReason === 'SERVICE_ENDED' ? '群组服务已到期' : '群组已由服主停用' }}，目前仅可查看历史消息。</p>
       <form v-else class="composer" @submit.prevent="submit()">
         <input ref="fileInput" type="file" hidden multiple @change="chooseFiles" />
-        <button type="button" aria-label="添加文件" @click="fileInput?.click()"><Plus :size="16" /></button>
+        <button type="button" aria-label="添加文件" :disabled="reeditBusy" @click="fileInput?.click()"><Plus :size="16" /></button>
         <div ref="composerViewport" class="composer-content">
           <div ref="composerContent">
+            <div v-if="editingDeleted" class="chat-reply-quote chat-reply-draft chat-reedit-draft">
+              <strong>重新编辑</strong><span v-if="reeditError" role="alert" class="chat-reedit-error">{{ reeditError }}</span>
+              <button type="button" class="chat-reply-dismiss" aria-label="退出重新编辑" :disabled="reeditBusy" @click="leaveReedit(true)"><X :size="14" /></button>
+            </div>
             <div v-if="replying" class="chat-reply-quote chat-reply-draft">
               <strong>回复 {{ replying.senderNickname }}</strong><span>{{ replySummary(replying) }}</span>
-              <button type="button" class="chat-reply-dismiss" aria-label="取消回复" @click="replying = undefined"><X :size="14" /></button>
+              <button type="button" class="chat-reply-dismiss" aria-label="取消回复" :disabled="reeditBusy" @click="replying = undefined"><X :size="14" /></button>
             </div>
-            <div v-if="pendingAttachments.length" class="composer-attachments">
+            <div v-if="pendingAttachments.length || editingDeleted?.attachment" class="composer-attachments">
+              <div v-if="editingDeleted?.attachment" class="composer-attachment">
+                <img v-if="reeditThumbnail" :src="reeditThumbnail" alt="" class="composer-reedit-thumbnail" />
+                <span class="composer-attachment-name">{{ editingDeleted.fileLabel }}</span>
+                <small>{{ formatAttachmentSize(editingDeleted.attachment.byteSize) }}</small>
+                <button type="button" :aria-label="`移除 ${editingDeleted.fileLabel}`" :disabled="reeditBusy" @click="removeReeditAttachment"><X :size="13" /></button>
+              </div>
               <div v-for="item in pendingAttachments" :key="item.id" class="composer-attachment">
                 <button type="button" class="composer-attachment-preview" :aria-label="`预览 ${item.file.name}`" :disabled="!attachmentKind(item) || !item.previewUrl" @click="pendingPreview = item">
                   <RecordingThumbnail v-if="attachmentKind(item) === 'video'" class="composer-video-cover" :source="item.previewUrl" :disabled="!item.previewUrl" hide-unavailable />
@@ -799,7 +947,7 @@ onScopeDispose(() => {
                 <label v-if="item.optimizedImage" class="composer-original">
                   <input type="checkbox" :checked="item.sendOriginal" @change="selectOriginal(item, $event)" />发送原文件
                 </label>
-                <button type="button" :aria-label="`移除 ${item.file.name}`" @click="clearAttachmentErrors(); removePendingAttachment(item.id)"><X :size="13" /></button>
+                <button type="button" :aria-label="`移除 ${item.file.name}`" :disabled="reeditBusy" @click="clearAttachmentErrors(); removePendingAttachment(item.id)"><X :size="13" /></button>
                 <span v-if="item.originalSizeError" class="composer-attachment-error" role="alert">{{ item.originalSizeError }}</span>
               </div>
             </div>
@@ -809,15 +957,30 @@ onScopeDispose(() => {
               </div>
               <button type="button" aria-label="关闭添加失败提示" @click="clearAttachmentErrors"><X :size="13" /></button>
             </div>
-            <textarea ref="messageInput" v-model="text" aria-label="消息内容" maxlength="2000" rows="1" spellcheck="false" autocorrect="off" placeholder="发送消息" @input="resizeMessageInput" @keydown="handleKeydown" @paste="handlePaste" />
+            <textarea ref="messageInput" v-model="text" aria-label="消息内容" maxlength="2000" rows="1" spellcheck="false" autocorrect="off" placeholder="发送消息" :readonly="reeditBusy" @input="resizeMessageInput" @keydown="handleKeydown" @paste="handlePaste" />
           </div>
         </div>
-        <button type="submit" aria-label="发送消息" :disabled="!canSend" :aria-busy="preparing" :title="attachmentPreparingHint ? '正在准备附件…' : undefined">
-          <LoaderCircle v-if="attachmentPreparingHint" class="chat-pending-icon" :size="15" aria-hidden="true" />
+        <button type="submit" aria-label="发送消息" :disabled="!canSend" :aria-busy="preparing || reeditBusy" :title="attachmentPreparingHint ? '正在准备附件…' : undefined">
+          <LoaderCircle v-if="attachmentPreparingHint || reeditBusy" class="chat-pending-icon" :size="15" aria-hidden="true" />
           <Send v-else :size="15" />
         </button>
       </form>
     </div>
+    <DialogTransition :focus-fallback="messageInput ?? undefined" @closed="editingDeleted && messageInput?.focus()">
+      <div v-if="reeditChoice" class="dialog-backdrop" v-on="reeditChoiceBackdrop" @keydown.esc.stop="reeditChoice = undefined">
+        <section class="dialog-panel chat-delete-dialog" role="dialog" aria-modal="true"
+          aria-labelledby="chat-reedit-title" aria-describedby="chat-reedit-description" @keydown="keepDialogFocus">
+          <header>
+            <h2 id="chat-reedit-title">暂存当前草稿？</h2>
+            <p id="chat-reedit-description">重新编辑结束后，会回到你现在的草稿。</p>
+          </header>
+          <footer class="card-actions">
+            <button ref="reeditChoiceCancel" type="button" @click="reeditChoice = undefined">取消</button>
+            <button type="button" class="confirm-button card-actions-end" @click="beginReedit(reeditChoice)">继续编辑</button>
+          </footer>
+        </section>
+      </div>
+    </DialogTransition>
     <DialogTransition :focus-fallback="messageInput ?? undefined">
       <div v-if="deleteTarget" class="dialog-backdrop" v-on="deleteBackdropEvents" @keydown.esc.stop="closeDelete">
         <section class="dialog-panel chat-delete-dialog" role="dialog" aria-modal="true"
