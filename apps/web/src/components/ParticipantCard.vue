@@ -317,8 +317,10 @@ onBeforeUnmount(() => {
             :author-for="annotations?.authorFor" :can-erase="canEraseAnnotation"
             @stroke="annotate" @erase="eraseAnnotations" @undo="undoAnnotation" @brush-width="changeAnnotationWidth" />
           <span v-if="media.muted" class="video-placeholder share-pause-placeholder" role="status">
-            <span class="share-pause-title">共享画面已暂停</span>
-            <small>{{ isLocal ? '共享窗口恢复后继续共享' : '等待对方恢复画面' }}</small>
+            <span class="share-pause-content">
+              <span class="share-pause-title">共享画面已暂停</span>
+              <small>{{ isLocal ? '共享窗口恢复后继续共享' : '等待对方恢复画面' }}</small>
+            </span>
           </span>
           <span v-else-if="networkPreviewPaused" class="video-placeholder">网络波动，已暂停预览</span>
           <span v-else-if="!videoReady || !media.track" class="video-placeholder">等待共享画面…</span>

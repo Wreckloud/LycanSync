@@ -1435,7 +1435,7 @@ async function openWatching(page: Page) {
   return viewer;
 }
 
-test('暂停提示按成员卡片、窄网格和聚焦画面的可用空间调整字号', async ({ page }, testInfo) => {
+test('暂停提示在成员卡片、窄网格和聚焦画面使用同一套样式并调整字号', async ({ page }, testInfo) => {
   await sharing(page, ['A', 'B', 'C', 'D']);
   await page.evaluate(() => {
     (window as unknown as { __viewingTest: { sharePaused(id: string, paused: boolean): void } }).__viewingTest.sharePaused('A', true);
@@ -1446,6 +1446,8 @@ test('暂停提示按成员卡片、窄网格和聚焦画面的可用空间调�
   const readTitleSize = (hint: typeof card) => hint.getByText('共享画面已暂停', { exact: true })
     .evaluate(title => Number.parseFloat(getComputedStyle(title).fontSize));
   const cardFont = await readTitleSize(card);
+  const background = await card.evaluate(element => getComputedStyle(element).backgroundImage);
+  expect(background).not.toBe('none');
   await member.screenshot({ path: testInfo.outputPath('pause-member-card.png') });
 
   const viewer = await openWatching(page);
@@ -1457,6 +1459,7 @@ test('暂停提示按成员卡片、窄网格和聚焦画面的可用空间调�
   const hint = tile.locator('.share-pause-placeholder');
   await expect(hint).toBeVisible();
   const gridFont = await readTitleSize(hint);
+  await expect(hint).toHaveCSS('background-image', background);
   expect(gridFont).toBeGreaterThan(cardFont);
   expect(await hint.evaluate(element => element.scrollHeight <= element.clientHeight)).toBe(true);
   await viewer.locator('.viewing-grid').screenshot({ path: testInfo.outputPath('pause-narrow-grid.png') });
@@ -1465,6 +1468,7 @@ test('暂停提示按成员卡片、窄网格和聚焦画面的可用空间调�
   await tile.getByRole('button', { name: '聚焦成员A' }).click();
   await expect(tiles).toHaveCount(1);
   await expect.poll(() => readTitleSize(hint)).toBeGreaterThan(gridFont);
+  await expect(hint).toHaveCSS('background-image', background);
   expect(await hint.evaluate(element => element.scrollHeight <= element.clientHeight)).toBe(true);
   await tile.screenshot({ path: testInfo.outputPath('pause-large-focus.png') });
   await viewer.close();

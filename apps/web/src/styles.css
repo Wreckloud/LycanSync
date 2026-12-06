@@ -401,10 +401,11 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
   place-items: center;
   overflow: hidden;
   border-bottom: 1px solid var(--border-soft);
-  background:
-    radial-gradient(circle at 50% 45%, #171f28 0, #0a0e13 70%);
 }
 
+.participant-media, .share-pause-placeholder {
+  background: radial-gradient(circle at 50% 45%, #171f28 0, #0a0e13 70%);
+}
 
 .participant-media video {
   width: 100%;
@@ -485,16 +486,18 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
 /* 独立观看窗通过自己的页面加载样式，需要与主窗共用这组规则。 */
 .share-pause-placeholder {
   container-type: size;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 6px;
   padding: 12px;
   text-align: center;
+}
+.share-pause-content {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: clamp(12px, 10px + 1.8cqmin, 24px);
   line-height: 1.4;
 }
-.share-pause-title { color: var(--text); font-size: clamp(12px, 10px + 1.8cqmin, 24px); font-weight: 600; }
-.share-pause-placeholder small { font-size: clamp(11px, 9px + 1.05cqmin, 18px); }
+.share-pause-title { color: var(--text); font-weight: 600; }
+.share-pause-content small { font-size: clamp(11px, 0.8em, 18px); }
 
 .participant-media.is-selectable { cursor: pointer; }
 .participant-media.is-remote-control { cursor: default; touch-action: none; }
