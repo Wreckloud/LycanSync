@@ -8,6 +8,7 @@ import com.lycansync.api.auth.mapper.AuthMapper;
 import com.lycansync.api.auth.model.AccessLink;
 import com.lycansync.api.auth.model.AuthUser;
 import com.lycansync.api.auth.model.AuthenticatedUser;
+import com.lycansync.api.chat.service.ChatSystemNoticeService;
 import com.lycansync.api.group.mapper.GroupMapper;
 import org.springframework.context.ApplicationEventPublisher;
 import org.junit.jupiter.api.BeforeEach;
@@ -62,7 +63,8 @@ class AccessLinkServiceTests {
         when(links.consume(any(), any(), anyString(), any())).thenReturn(1);
         when(sessions.issueSession(any(), anyString())).thenAnswer(invocation -> invocation.getArgument(1));
         service = new AccessLinkService(links, users, sessions, settings, transactions, Clock.fixed(NOW, ZoneOffset.UTC),
-                mock(AccountLifecycleService.class), mock(GroupMapper.class), mock(ApplicationEventPublisher.class));
+                mock(AccountLifecycleService.class), mock(GroupMapper.class), mock(ChatSystemNoticeService.class),
+                mock(ApplicationEventPublisher.class));
     }
 
     @Test

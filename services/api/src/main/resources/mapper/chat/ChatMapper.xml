@@ -66,6 +66,7 @@
         SET content = '', reply_to_message_id = NULL,
             deletion_sequence = COALESCE(deletion_sequence, #{sequenceNumber})
         WHERE m.group_id = #{groupId} AND m.id = #{messageId} AND m.sender_user_id = #{senderId}
+          AND m.type IN ('TEXT', 'IMAGE', 'FILE')
           AND NOT EXISTS (SELECT 1 FROM chat_file_delivery d WHERE d.message_id = m.id)
     </update>
     <delete id="deleteImageAttachment">
@@ -99,7 +100,7 @@
         FROM chat_message m
         JOIN app_user users ON users.id = m.sender_user_id
         LEFT JOIN chat_file_attachment file_attachment ON file_attachment.message_id = m.id
-        WHERE m.group_id = #{groupId} AND m.deletion_sequence IS NULL
+        WHERE m.group_id = #{groupId} AND m.deletion_sequence IS NULL AND m.type IN ('TEXT', 'IMAGE', 'FILE')
           AND (m.type &lt;&gt; 'FILE' OR file_attachment.id IS NOT NULL)
           AND m.id IN
           <foreach collection="ids" item="id" open="(" separator="," close=")">

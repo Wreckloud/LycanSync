@@ -1,6 +1,7 @@
 package com.lycansync.api.group.service;
 
 import com.lycansync.api.auth.model.AuthenticatedUser;
+import com.lycansync.api.chat.service.ChatSystemNoticeService;
 import com.lycansync.api.group.dto.CreateGroupRequest;
 import com.lycansync.api.group.dto.GroupMemberProfileResponse;
 import com.lycansync.api.group.exception.GroupException;
@@ -44,7 +45,8 @@ class GroupServiceTests {
         GroupMapper mapper = mock(GroupMapper.class);
         when(mapper.lockAccountState()).thenReturn(1L);
         when(mapper.activeUser(any())).thenReturn(true);
-        GroupService service = new GroupService(mapper, Clock.systemUTC(), mock(ApplicationEventPublisher.class), mock(GroupRtcAccessService.class));
+        GroupService service = new GroupService(mapper, Clock.systemUTC(), mock(ApplicationEventPublisher.class),
+                mock(GroupRtcAccessService.class), mock(ChatSystemNoticeService.class));
         AuthenticatedUser user = new AuthenticatedUser(UUID.randomUUID(), "成员", false);
         UUID groupId = UUID.randomUUID();
         UUID targetId = UUID.randomUUID();
@@ -80,7 +82,8 @@ class GroupServiceTests {
         // 插入时捕获真正写入数据库的图片，再让查询返回同一份资料。
         when(mapper.insertGroup(inserted.capture())).thenReturn(1);
 
-        var result = new GroupService(mapper, Clock.systemUTC(), mock(ApplicationEventPublisher.class), mock(GroupRtcAccessService.class))
+        var result = new GroupService(mapper, Clock.systemUTC(), mock(ApplicationEventPublisher.class),
+                mock(GroupRtcAccessService.class), mock(ChatSystemNoticeService.class))
                 .createGroup(user, new CreateGroupRequest(" 小队 ", " 描述 ", avatar));
 
         verify(mapper).insertGroup(any(ChatGroup.class));
@@ -97,7 +100,8 @@ class GroupServiceTests {
         when(mapper.lockAccountState()).thenReturn(1L);
         when(mapper.activeUser(any())).thenReturn(true);
         when(mapper.membersCanCreateGroups()).thenReturn(true);
-        GroupService service = new GroupService(mapper, Clock.systemUTC(), mock(ApplicationEventPublisher.class), mock(GroupRtcAccessService.class));
+        GroupService service = new GroupService(mapper, Clock.systemUTC(), mock(ApplicationEventPublisher.class),
+                mock(GroupRtcAccessService.class), mock(ChatSystemNoticeService.class));
         AuthenticatedUser user = new AuthenticatedUser(UUID.randomUUID(), "群主", false);
 
         assertThatThrownBy(() -> service.createGroup(user,

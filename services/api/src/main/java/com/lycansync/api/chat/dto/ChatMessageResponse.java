@@ -18,7 +18,7 @@ public record ChatMessageResponse(
         @Schema(description = "发送者用户 ID") UUID senderUserId,
         @Schema(description = "发送者昵称") String senderNickname,
         @Schema(description = "消息类型") ChatMessageType type,
-        @Schema(description = "文本内容；图片消息可附带说明") String content,
+        @Schema(description = "文本内容、图片说明或系统记录文案") String content,
         @Schema(description = "发送时间") Instant createdAt,
         @Schema(description = "图片或文件附件；纯文本时为空") ChatAttachmentResponse attachment,
         @Schema(description = "发送者保留的头像") String senderAvatar,
@@ -40,7 +40,14 @@ public record ChatMessageResponse(
         ChatAttachmentResponse attachment = message.attachmentId() == null ? null : new ChatAttachmentResponse(
                 message.attachmentId(), message.attachmentContentType(), message.attachmentWidth(),
                 message.attachmentHeight(), message.attachmentByteSize(), message.attachmentFileName(), message.transferStatus());
+        String memberName = message.senderDeletedAt() == null ? message.senderNickname() : "已注销的账号";
+        String content = switch (message.type()) {
+            case MEMBER_JOINED -> memberName + "加入了群聊";
+            case OWNER_CHANGED -> memberName + "成为了群主";
+            case GROUP_RENAMED -> "群名改为“" + message.content() + "”";
+            default -> message.content();
+        };
         return new ChatMessageResponse(message.id(), message.senderUserId(), message.senderNickname(), message.type(),
-                message.content(), message.createdAt(), attachment, message.senderAvatar(), message.senderDeletedAt(), replyTo, message.deleted());
+                content, message.createdAt(), attachment, message.senderAvatar(), message.senderDeletedAt(), replyTo, message.deleted());
     }
 }

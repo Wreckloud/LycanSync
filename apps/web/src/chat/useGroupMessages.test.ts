@@ -5,7 +5,7 @@ import type { AccountCache } from '../cache/localCache';
 import { findMessages, type ChatMessage, type ChatMessagePage } from './chatApi';
 import { useGroupMessages } from './useGroupMessages';
 
-vi.mock('./chatApi', () => ({ findMessages: vi.fn() }));
+vi.mock('./chatApi', async importOriginal => ({ ...await importOriginal<typeof import('./chatApi')>(), findMessages: vi.fn() }));
 const scopes: ReturnType<typeof effectScope>[] = [];
 afterEach(() => { scopes.splice(0).forEach(scope => scope.stop()); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
@@ -106,4 +106,24 @@ it('非空快照仍按服务端顺序补齐本机回执之前的消息，并去�
   vi.mocked(findMessages).mockResolvedValueOnce({ messages: [], hasMore: false });
   await f.messages.refresh();
   expect(vi.mocked(findMessages).mock.calls.at(-1)![1]).toEqual({ afterMessageId: 'local-sent' });
+});
+
+it('系统记录随消息游标推进，但不会计入未读', async () => {
+  const f = setup();
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: [message('base')], hasMore: false });
+  await f.messages.refresh();
+  const notices: ChatMessage[] = [
+    { ...message('joined'), type: 'MEMBER_JOINED' }, { ...message('renamed'), type: 'GROUP_RENAMED' },
+    { ...message('owner'), type: 'OWNER_CHANGED' },
+  ];
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: [...notices, message('unread')], hasMore: false });
+  await f.messages.refresh();
+  expect(f.messages.messages.value.map(item => item.id)).toEqual(['base', 'joined', 'renamed', 'owner', 'unread']);
+  expect(f.scroll.unreadMessageIds.value).toEqual(['unread']);
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: [{ ...message('last'), type: 'MEMBER_JOINED' }], hasMore: false });
+  await f.messages.refresh();
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: [], hasMore: false });
+  await f.messages.refresh();
+  expect(vi.mocked(findMessages).mock.calls.at(-1)![1]).toEqual({ afterMessageId: 'last' });
+  expect(f.scroll.unreadMessageIds.value).toEqual(['unread']);
 });

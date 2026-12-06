@@ -9,7 +9,7 @@ import { useLoadingHint } from './useLoadingHint';
 import { ArrowDown, ChevronRight, LoaderCircle, MessageSquareText, Plus, Send, Trash2, X } from '@lucide/vue';
 import defaultAvatar from '../../../../services/api/src/main/resources/account/default.png';
 import type { AuthUser } from '../auth/authApi';
-import { copyChatVideo, deleteChatMessage, fetchAttachment, fetchFilePreview, uploadLimits, type ChatMessage, type ChatReply } from '../chat/chatApi';
+import { copyChatVideo, deleteChatMessage, fetchAttachment, fetchFilePreview, isChatSystemNotice, uploadLimits, type ChatMessage, type ChatReply } from '../chat/chatApi';
 import { CHAT_TRANSFERS, type DraftAttachment } from '../chat/useChatTransfers';
 import { chatImageClipboardPng, chatUploadImageThumbnail, compressChatImage } from '../chat/messageImage';
 import { formatFullMessageTime, formatMessageDateDivider, formatMessageTime, localDateKey } from '../chat/messageTime';
@@ -643,7 +643,8 @@ function startsNewMessageGroup(message: ChatMessage, index: number) {
   if (startsNewDate(message, index)) return true;
   const previous = messages.value[index - 1];
   const gap = Date.parse(message.createdAt) - Date.parse(previous.createdAt);
-  return previous.deleted || previous.senderUserId !== message.senderUserId || gap < 0 || gap > MESSAGE_GROUP_MAX_GAP_MS;
+  return previous.deleted || isChatSystemNotice(previous) || previous.senderUserId !== message.senderUserId
+    || gap < 0 || gap > MESSAGE_GROUP_MAX_GAP_MS;
 }
 
 function refreshOnActivation() {
@@ -717,8 +718,8 @@ onScopeDispose(() => {
         </div>
         <template v-for="(message, index) in messages" :key="message.id">
           <div v-if="startsNewDate(message, index)" class="chat-date-divider"><time :datetime="message.createdAt">{{ formatMessageDateDivider(message.createdAt) }}</time></div>
-          <article v-if="message.deleted" class="chat-message chat-message-deleted" :data-message-id="message.id" tabindex="-1">
-            <span>消息已删除</span>
+          <article v-if="message.deleted || isChatSystemNotice(message)" class="chat-message chat-system-notice" :data-message-id="message.id" tabindex="-1">
+            <span>{{ message.deleted ? '消息已删除' : message.content }}</span>
           </article>
           <article v-else class="chat-message" :data-message-id="message.id" tabindex="-1" :class="{ 'is-own': message.senderUserId === user.id, 'is-text': message.type === 'TEXT', 'is-grouped': !startsNewMessageGroup(message, index) }">
             <template v-if="startsNewMessageGroup(message, index)">
