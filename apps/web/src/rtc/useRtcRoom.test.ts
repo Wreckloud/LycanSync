@@ -2370,6 +2370,21 @@ describe('room media lifecycle', () => {
       expect(JSON.parse(new TextDecoder().decode(relayed.payload))).toMatchObject({
         type: 'ink', author: 'viewer-a', id: 'mark', points, color, width: 8, mode: 'keep',
       });
+      const relayCount = drawingPackets().length;
+      rtc.annotations.toggleOwnAnnotations();
+      expect(updateOverlay).toHaveBeenLastCalledWith(captureId, []);
+      expect(drawingPackets()).toHaveLength(relayCount);
+      updateOverlay.mockClear();
+      mockRoom().emit('dataReceived', new TextEncoder().encode(JSON.stringify({
+        ...permit, type: 'stroke', id: 'during-hide', points, color, width: 8, mode: 'keep', phase: 'complete',
+      })), viewer, 'reliable', SCREEN_ANNOTATIONS_TOPIC);
+      expect(updateOverlay).not.toHaveBeenCalled();
+      expect(drawingPackets()).toHaveLength(relayCount + 1);
+      rtc.annotations.toggleOwnAnnotations();
+      expect(updateOverlay).toHaveBeenLastCalledWith(captureId, [
+        { id: 'viewer-a:mark:0', points, color, width: 8, active: false, fadeAt: undefined },
+        { id: 'viewer-a:during-hide:0', points, color, width: 8, active: false, fadeAt: undefined },
+      ]);
       allowed.value = false;
       expect(updateOverlay).toHaveBeenLastCalledWith(captureId, []);
       mockRoom().emit('dataReceived', stroke, viewer, 'reliable', SCREEN_ANNOTATIONS_TOPIC);

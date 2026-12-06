@@ -93,7 +93,7 @@ const speaking = computed(() => {
   void props.speakerRevision;
   return media.value.microphone && props.participant.isSpeaking;
 });
-const annotationStrokes = computed(() => annotations
+const annotationStrokes = computed(() => annotations && (!props.isLocal || annotations.ownAnnotationsVisible.value)
   ? annotations.strokes.value.filter(stroke => stroke.owner === props.participant.identity && stroke.sid === media.value.publication?.trackSid)
   : []);
 const annotationKey = computed(() => {

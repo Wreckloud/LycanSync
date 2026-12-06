@@ -199,6 +199,15 @@ export function useRtcRoom(options) {
         type: 'permit', sid: 'share-' + identity, key: allowed ? 'permit-for-test' : null,
       })));
     },
+    drawOnOwnShare(author, id) {
+      annotations.updateLocalShare();
+      const grant = annotationPackets.findLast(({ message }) => message.type === 'permit' && message.key)?.message;
+      if (!grant) throw new Error('分享者未向观看者发放画笔权限');
+      const points = id === 'first-line' ? [[300, 350], [650, 420]] : [[350, 640], [700, 570]];
+      annotations.receive(room.value, author, new TextEncoder().encode(JSON.stringify({
+        ...grant, type: 'stroke', id, points, color: '#75dda6', width: 8, mode: 'keep', phase: 'complete',
+      })));
+    },
     relayFirstAnnotation(owner, author, phase, tip) {
       const stroke = annotationPackets.find(({ message }) => message.type === 'stroke' && message.phase === 'complete')?.message;
       if (!stroke) throw new Error('测试未发送完整笔迹');
@@ -1975,7 +1984,7 @@ test('远控确认只选择显示器与观看范围，画笔设置有单独入�
   ]);
 });
 
-test('绘制权限默认关闭，菜单与设置共用保存状态', async ({ page }, testInfo) => {
+test('绘制权限默认开启，菜单与设置共用保存状态', async ({ page }, testInfo) => {
   const openSettings = async () => {
     await page.getByRole('button', { name: '设置', exact: true }).click();
     await page.getByRole('button', { name: '共享与录制', exact: true }).click();
@@ -1986,18 +1995,61 @@ test('绘制权限默认关闭，菜单与设置共用保存状态', async ({ pa
     return page.getByRole('region', { name: '共享选项', exact: true }).getByRole('checkbox', { name: '允许观看者绘制' });
   };
   const menu = await openMenu();
-  await expect(menu).not.toBeChecked();
-  await menu.check();
+  await expect(menu).toBeChecked();
+  await menu.uncheck();
   await page.keyboard.press('Escape');
-  await expect(await openSettings()).toBeChecked();
+  await expect(await openSettings()).not.toBeChecked();
   await page.reload();
   const setting = await openSettings();
-  await expect(setting).toBeChecked();
+  await expect(setting).not.toBeChecked();
+  await setting.check();
   await setting.locator('xpath=../../..').screenshot({ path: testInfo.outputPath('screen-annotation-settings.png'), animations: 'disabled' });
-  await setting.uncheck();
   await page.getByRole('button', { name: '返回应用', exact: true }).click();
   await page.getByRole('button', { name: /^观看测试，/ }).dblclick();
-  await expect(await openMenu()).not.toBeChecked();
+  await expect(await openMenu()).toBeChecked();
+});
+
+test('自己的共享只有本机笔迹开关，隐藏期间收到的笔迹仍可重新显示', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 760, height: 820 });
+  await sharing(page, ['user-viewing-user', 'A']);
+  const ownCard = page.getByRole('button', { name: '观看自己的共享画面', exact: true });
+  await expect(ownCard).toBeVisible();
+  await ownCard.click();
+  const tile = page.locator('.viewing-tile:not([inert])');
+  const visibility = tile.getByRole('button', { name: '本机笔迹', exact: true });
+  const ink = tile.locator('.screen-annotation-ink');
+  const draw = (id: string) => page.evaluate(strokeId => {
+    const rtc = (window as unknown as { __viewingTest: {
+      drawOnOwnShare(author: string, id: string): void; paintShare(id: string, width: number, height: number, color: string): void;
+    } }).__viewingTest;
+    rtc.paintShare('user-viewing-user', 320, 180, '#304554');
+    rtc.drawOnOwnShare('A', strokeId);
+  }, id);
+  await tile.hover();
+  await expect(visibility).toHaveAttribute('aria-pressed', 'true');
+  await expect(tile.getByRole('button', { name: '开启画笔', exact: true })).toHaveCount(0);
+  await draw('first-line');
+  await expect(ink).toHaveCount(1);
+  await visibility.click();
+  await expect(visibility).toHaveAttribute('aria-pressed', 'false');
+  await draw('second-line');
+  await expect(ink).toHaveCount(0);
+  await tile.hover();
+  const hiddenColor = await visibility.evaluate(element => getComputedStyle(element).color);
+  await tile.screenshot({ path: testInfo.outputPath('own-annotations-hidden.png'), animations: 'disabled' });
+  await visibility.click();
+  await expect(ink).toHaveCount(2);
+  await tile.hover();
+  await expect(visibility).not.toHaveCSS('color', hiddenColor);
+  await tile.screenshot({ path: testInfo.outputPath('own-annotations-visible.png'), animations: 'disabled' });
+
+  await tile.getByRole('button', { name: '查看全部共享画面' }).click();
+  await page.getByRole('button', { name: '聚焦成员A', exact: true }).click();
+  await page.evaluate(() => (window as unknown as { __viewingTest: {
+    permitAnnotation(id: string, allowed: boolean): void;
+  } }).__viewingTest.permitAnnotation('A', true));
+  await expect(tile.getByRole('button', { name: '开启画笔', exact: true })).toBeVisible();
+  await expect(visibility).toHaveCount(0);
 });
 
 test('远控授权和画面匹配后才打开专用控制窗，普通观看关窗不撤销控制', async ({ page, context }) => {

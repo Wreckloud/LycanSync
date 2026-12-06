@@ -252,11 +252,11 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   }));
   watch(annotationShare, annotations.updateLocalShare, { flush: 'sync' });
   let annotatedCaptureSession: string | undefined;
-  watch(annotations.strokes, strokes => {
+  watch([annotations.strokes, annotations.ownAnnotationsVisible], ([strokes, visible]) => {
     const desktop = window.lycanDesktop;
     if (!desktop?.updateScreenAnnotationOverlay) return;
     const capture = screenShareResource;
-    const share = capture?.captureSessionId && annotationShare();
+    const share = visible && capture?.captureSessionId && annotationShare();
     const localIdentity = activeRoom.value?.localParticipant.identity;
     const localStrokes = share ? strokes.filter(stroke => stroke.owner === localIdentity && stroke.sid === share.sid) : [];
     const paths = localStrokes.map((stroke): AnnotationOverlayPath => ({

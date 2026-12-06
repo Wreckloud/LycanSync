@@ -79,7 +79,7 @@ onScopeDispose(() => { disposed = true; stopState?.(); });
     <header class="viewer-toolbar">
       <span>{{ groupName }}<small v-if="reconnecting">正在重连…</small></span>
       <AnnotationBrushPicker v-if="drawingSid" :drawing="drawing" :owner="entry.participant.identity"
-        :sid="drawingSid" :own-share="isLocal" @toggle="toggleDrawing" />
+        :sid="drawingSid" @toggle="toggleDrawing" />
       <button v-if="!isLocal && shareAudio && !ended" type="button" class="viewer-action"
         :disabled="!listening" :aria-label="shareMuted ? '恢复这路共享声音' : '静音这路共享声音'"
         :aria-pressed="shareMuted" @click="emit('toggleShareAudio')">

@@ -9,7 +9,7 @@ import { screenAnnotationsKey } from '../rtc/screenAnnotations';
 import ExpandSection from './ExpandSection.vue';
 import SegmentedControl from './SegmentedControl.vue';
 
-const props = defineProps<{ owner: string; sid: string; ownShare: boolean; above?: boolean; drawing: boolean }>();
+const props = defineProps<{ owner: string; sid: string; above?: boolean; drawing: boolean }>();
 const emit = defineEmits<{ toggle: [] }>();
 const annotations = inject(screenAnnotationsKey, undefined);
 const brush = annotations?.brush;
@@ -190,7 +190,7 @@ function escape(event: KeyboardEvent) {
     <Transition :name="menuMotion" @before-leave="($event as HTMLElement).inert = true">
       <div v-if="drawing && menu === 'clear' && canClear" :id="clearId" class="annotation-brush-panel annotation-brush-confirm"
         role="group" aria-label="清屏确认">
-        <span>{{ ownShare ? '清空这路画面的全部留痕？' : '清空自己的留痕？' }}</span>
+        <span>清空自己的留痕？</span>
         <div>
           <button type="button" @click="dismissMenu">取消</button>
           <button type="button" class="confirm-button is-danger" @click="clearMarks">清空</button>

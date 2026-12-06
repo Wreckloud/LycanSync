@@ -1,4 +1,4 @@
-import { shallowRef, type InjectionKey } from 'vue';
+import { readonly, shallowRef, type InjectionKey } from 'vue';
 import { Track, type Room } from 'livekit-client';
 import {
   ANNOTATION_WIDTHS, DEFAULT_ANNOTATION_COLOR, normalizeAnnotationColor, useAnnotationBrush,
@@ -94,6 +94,7 @@ function decodeMessage(payload: Uint8Array): Message | null {
 
 export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: AnnotationOptions) {
   const brush = useAnnotationBrush(avatar);
+  const ownAnnotationsVisible = shallowRef(true);
   const ownPermit = shallowRef<(Permit & AnnotationShare & { owner: string }) | null>(null);
   const permits = shallowRef(new Map<string, Permit>());
   const strokes = shallowRef<AnnotationStroke[]>([]);
@@ -241,7 +242,6 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
 
   function canDraw(identity: string, sid: string) {
     const currentRoom = room();
-    if (currentRoom?.localParticipant.identity === identity) return ownPermit.value?.sid === sid;
     const publication = currentRoom?.remoteParticipants.get(identity)?.getTrackPublication(Track.Source.ScreenShare);
     return permits.value.get(identity)?.sid === sid && publication?.trackSid === sid && Boolean(publication.track);
   }
@@ -250,7 +250,11 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
 
   function drawingKey(owner: string, sid: string) {
     if (!canDraw(owner, sid)) return;
-    return owner === ownPermit.value?.owner ? ownPermit.value.key : permits.value.get(owner)?.key;
+    return permits.value.get(owner)?.key;
+  }
+
+  function toggleOwnAnnotations() {
+    ownAnnotationsVisible.value = !ownAnnotationsVisible.value;
   }
 
   function authorFor(identity: string) {
@@ -263,23 +267,18 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
   function draw(identity: string, sid: string, id: string, points: AnnotationPoint[],
     delivery: AnnotationDelivery, color = brush.current.value, details?: AnnotationStrokeDetails) {
     const currentRoom = room();
-    const own = ownPermit.value?.owner === identity ? ownPermit.value : null;
-    const permit = own ?? permits.value.get(identity);
+    const permit = permits.value.get(identity);
     if (!currentRoom || !permit || (details?.key && details.key !== permit.key) || !canDraw(identity, sid)) return;
     const message = { type: 'stroke' as const, sid: permit.sid, key: permit.key, id, points, color,
       part: details?.part, width: details?.width, mode: details?.mode, holdMs: details?.holdMs, operationId: details?.operationId,
       phase: delivery === 'local' ? 'preview' as const : delivery };
     const author = currentRoom.localParticipant.identity;
-    if (own && delivery !== 'local') relayStroke(currentRoom, own, author, message);
-    else {
-      putStroke(identity, author, message);
-      if (delivery !== 'local') send(currentRoom, [identity], message, delivery === 'preview' ? author : undefined);
-    }
+    putStroke(identity, author, message);
+    if (delivery !== 'local') send(currentRoom, [identity], message, delivery === 'preview' ? author : undefined);
   }
 
   function canErase(owner: string, sid: string, author: string) {
-    const self = localAuthor();
-    return Boolean(self && (owner === self && ownPermit.value?.sid === sid || author === self && canDraw(owner, sid)));
+    return author === localAuthor() && canDraw(owner, sid);
   }
 
   function canClear(owner: string, sid: string) {
@@ -312,13 +311,10 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
   function erase(owner: string, sid: string, targets: AnnotationTarget[], operationId: string = crypto.randomUUID()) {
     const currentRoom = room();
     if (!currentRoom) return;
-    const own = owner === currentRoom.localParticipant.identity;
-    const share = own ? ownPermit.value : null;
-    const permit = share ?? permits.value.get(owner);
+    const permit = permits.value.get(owner);
     if (permit?.sid !== sid) return;
     const allowed = targets.filter(target => canErase(owner, sid, target.author));
-    if (share) relayErasure(currentRoom, share, owner, allowed, operationId);
-    else publishRemoval(currentRoom, owner, permit, allowed, [owner], false, operationId);
+    publishRemoval(currentRoom, owner, permit, allowed, [owner], false, operationId);
   }
 
   function clear(owner: string, sid: string) {
@@ -357,11 +353,6 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
       available -= parts.length;
       // 新 ID 让旧客户端也能收下笔迹，同时迟到的旧笔迹包仍受撤销记录拦截。
       const id = crypto.randomUUID();
-      const original = parts[0]!;
-      const previous = lastOperations.get(original.author);
-      if (previous?.type === 'draw') {
-        for (const target of previous.targets) if (target.id === original.id) target.id = id;
-      }
       for (const stroke of parts) {
         const remainingHoldMs = stroke.fadeAt === undefined ? undefined : stroke.fadeAt - now;
         const packet = { type: 'ink' as const, sid: permit.sid, key: permit.key, author: stroke.author, id,
@@ -376,9 +367,7 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
     const currentRoom = room();
     const key = drawingKey(owner, sid);
     if (!currentRoom || !key) return;
-    const own = ownPermit.value;
-    if (own?.owner === owner) undoOperation(currentRoom, own, owner);
-    else send(currentRoom, [owner], { type: 'undo', sid, key });
+    send(currentRoom, [owner], { type: 'undo', sid, key });
   }
 
   function forgetPeer(identity: string, sid?: string) {
@@ -475,7 +464,7 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
   }
 
   return { brush, strokes, updateLocalShare, canDraw, drawingKey, draw, canErase, canClear, erase, clear, undo, authorFor, localAuthor,
-    query, receive, forgetPeer, ownTrackEnded, reset };
+    ownAnnotationsVisible: readonly(ownAnnotationsVisible), toggleOwnAnnotations, query, receive, forgetPeer, ownTrackEnded, reset };
 }
 
 export const screenAnnotationsKey: InjectionKey<ReturnType<typeof useScreenAnnotations>> = Symbol('screenAnnotations');
