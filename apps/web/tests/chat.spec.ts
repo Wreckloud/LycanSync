@@ -1271,7 +1271,7 @@ test('原图优化失败时，回复草稿可以直接发送', async ({ page }, 
   await expect(draft).toHaveCount(0);
 });
 
-test('多选文件按顺序发送，只有第一条携带正文和回复引用', async ({ page }) => {
+test('多选文件按预览顺序登记，最后单独发送带引用的配文', async ({ page }) => {
   await mockChatShell(page);
   // 流式 fetch 在路由拦截器中没有 postData；仅旁读本用例两个小文件的流副本。
   await page.addInitScript(() => {
@@ -1293,7 +1293,8 @@ test('多选文件按顺序发送，只有第一条携带正文和回复引用',
   const original = { ...chatMessage(1), content: '请把原图发来。' };
   const quote = { id: original.id, available: true, senderNickname: original.senderNickname, type: original.type,
     preview: original.content, fileName: null };
-  const replyByUpload = new Map<string, string | undefined>();
+  const sendOrder: string[] = [];
+  let captionId = '';
   const uploaded: { id: string; name: string; bytes: Buffer; content: string }[] = [];
   await page.route('**/api/groups**', async (route) => {
     const request = route.request();
@@ -1304,9 +1305,21 @@ test('多选文件按顺序发送，只有第一条携带正文和回复引用',
       return route.fulfill({ json: { messages: url.searchParams.has('afterMessageId') ? [] : [original], hasMore: false,
         replySupported: true } });
     }
+    if (url.pathname.endsWith('/messages') && request.method() === 'POST') {
+      const form = await new Response(new Uint8Array(request.postDataBuffer()!), {
+        headers: { 'Content-Type': request.headers()['content-type']! },
+      }).formData();
+      expect(form.get('replyToMessageId')).toBe(original.id);
+      expect(form.has('image')).toBe(false);
+      captionId = String(form.get('messageId'));
+      sendOrder.push('说明');
+      return route.fulfill({ status: 201, json: { ...chatMessage(4), id: captionId, content: form.get('content'), replyTo: quote } });
+    }
     if (url.pathname.includes('/files/transfers')) {
       if (request.method() === 'POST') {
-        replyByUpload.set(url.pathname.split('/').at(-1)!, request.postDataJSON().replyToMessageId);
+        const draft = request.postDataJSON();
+        expect(draft.replyToMessageId).toBeUndefined();
+        sendOrder.push(Buffer.from(draft.encodedName, 'base64url').toString('utf8'));
       }
       return mockFileDeclaration(route);
     }
@@ -1317,8 +1330,7 @@ test('多选文件按顺序发送，只有第一条携带正文和回复引用',
       const bytes = Buffer.from(await page.evaluate((id) =>
         (window as unknown as { __chatUploadBodies: Record<string, number[]> }).__chatUploadBodies[id]!, String(headers['x-upload-id'])));
       uploaded.push({ id: String(headers['x-upload-id']), name, bytes, content });
-      const message = { ...fileMessage(headers['x-file-message'], String(headers['x-upload-id']), name, content),
-        replyTo: replyByUpload.get(headers['x-file-message']) ? quote : null };
+      const message = fileMessage(headers['x-file-message'], String(headers['x-upload-id']), name, content);
       message.attachment!.byteSize = bytes.length;
       return route.fulfill({ status: 201, json: message });
     }
@@ -1331,13 +1343,14 @@ test('多选文件按顺序发送，只有第一条携带正文和回复引用',
   await expect(page.locator('.app-content')).not.toHaveAttribute('inert');
   await page.locator('[data-message-id="A01"]').hover();
   await page.getByRole('button', { name: '回复群主的消息' }).click();
-  await page.getByLabel('消息内容').fill('附在第一条');
-  await expect(page.getByLabel('消息内容')).toHaveValue('附在第一条');
+  await page.getByLabel('消息内容').fill('单独发送的配文');
+  await expect(page.getByLabel('消息内容')).toHaveValue('单独发送的配文');
   await page.locator('input[type="file"]').setInputFiles([
     { name: '原图.png', mimeType: 'image/png', buffer: originalPng },
     { name: '资料.dat', mimeType: 'application/x-custom', buffer: Buffer.from([9, 8, 7]) },
   ]);
   await expect(page.locator('.composer-attachment')).toHaveCount(2);
+  await expect(page.locator('.composer-attachment-name')).toHaveText(['原图.png', '资料.dat']);
   const preview = page.getByRole('button', { name: '预览 原图.png', exact: true });
   await preview.hover();
   await expect(preview).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
@@ -1353,23 +1366,27 @@ test('多选文件按顺序发送，只有第一条携带正文和回复引用',
   await page.locator('.composer').screenshot({ path: test.info().outputPath('compact-attachments.png') });
   await page.getByRole('button', { name: '发送消息' }).click();
   await expect(page.locator('.chat-file-media')).toHaveCount(2);
-  await expect.poll(() => uploaded.map((item) => item.name)).toEqual(['原图.png', '资料.dat']);
-  expect(uploaded.map((item) => [...item.bytes])).toEqual([[...originalPng], [9, 8, 7]]);
-  expect(uploaded.map((item) => item.content)).toEqual(['附在第一条', '']);
-  expect([...replyByUpload.values()]).toEqual([original.id, undefined]);
-  await expect(page.locator('.chat-reply-link')).toContainText('请把原图发来。');
+  await expect.poll(() => sendOrder).toEqual(['原图.png', '资料.dat', '说明']);
+  await expect.poll(() => uploaded.length).toBe(2);
+  expect(uploaded.find(item => item.name === '原图.png')?.bytes).toEqual(originalPng);
+  expect(uploaded.find(item => item.name === '资料.dat')?.bytes).toEqual(Buffer.from([9, 8, 7]));
+  expect(uploaded.map(item => item.content)).toEqual(['', '']);
+  const caption = page.locator('[data-message-id="' + captionId + '"]');
+  await expect(page.locator('.chat-message').last()).toHaveAttribute('data-message-id', captionId);
+  await expect(caption.locator('.chat-message-content')).toHaveText('单独发送的配文');
+  await expect(caption.locator('.chat-reply-link')).toContainText('请把原图发来。');
   await expect(page.locator('.chat-file-media')).toHaveCount(2);
   await expect(page.getByRole('button', { name: '查看图片', exact: true })).toBeVisible();
   await expect(page.locator('.chat-message').nth(1).getByText('原图.png', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: '查看图片', exact: true }).click();
   await expect(page.locator('.chat-photo-viewer')).toBeVisible();
   await page.keyboard.press('Escape');
-  const ordinaryFile = page.locator('.chat-message').last();
+  const ordinaryFile = page.locator('.chat-message').filter({ hasText: '资料.dat' });
   await expect(ordinaryFile.getByRole('button', { name: /预览/ })).toHaveCount(0);
   await expect(ordinaryFile.getByRole('button', { name: '下载文件' })).toBeVisible();
 });
 
-test('三张图片各自可复制原图，配文只附在首图且仍可复制正文', async ({ page, context }, testInfo) => {
+test('三张图按预览顺序发送，图片和末尾配文可分别复制与回复', async ({ page, context }, testInfo) => {
   await mockChatShell(page);
   await page.setViewportSize({ width: 1160, height: 1000 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -1379,6 +1396,7 @@ test('三张图片各自可复制原图，配文只附在首图且仍可复制�
   const caption = '路线见第一张，第二张和第三张是补充。';
   const video = fileMessage('A01', 'video-download', '演练.webm');
   const posts: ChatMessage[] = [];
+  const names: string[] = [];
   const originals = new Map<string, Buffer>();
   const tinyCover = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
   await page.route('**/api/groups**', async route => {
@@ -1393,11 +1411,18 @@ test('三张图片各自可复制原图，配文只附在首图且仍可复制�
       const form = await new Response(new Uint8Array(request.postDataBuffer()!), {
         headers: { 'Content-Type': request.headers()['content-type']! },
       }).formData();
-      const file = form.get('image') as File;
+      const file = form.get('image') as File | null;
+      const content = String(form.get('content') ?? '');
+      const id = String(form.get('messageId'));
+      if (!file) {
+        const message = { ...chatMessage(posts.length + 2), id, content };
+        posts.push(message);
+        return route.fulfill({ status: 201, json: message });
+      }
       const bytes = Buffer.from(await file.arrayBuffer());
       const attachmentId = 'original-' + posts.length;
-      const message = { ...imageMessage(posts.length + 2, attachmentId, 640, 180),
-        id: String(form.get('messageId')), content: String(form.get('content') ?? '') };
+      const message = { ...imageMessage(posts.length + 2, attachmentId, 640, 180), id, content };
+      names.push(file.name);
       originals.set(attachmentId, bytes);
       message.attachment!.byteSize = bytes.length;
       posts.push(message);
@@ -1435,34 +1460,42 @@ test('三张图片各自可复制原图，配文只附在首图且仍可复制�
       context.fillStyle = '#e3edf3'; context.font = '30px sans-serif';
       context.fillText(['第一张 · 路线', '第二张 · 入口', '第三张 · 集合点'][index]!, 32, 106);
       const bytes = Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1]!), byte => byte.charCodeAt(0));
-      transfer.items.add(new File([bytes], 'image-' + index + '.png', { type: 'image/png' }));
+      transfer.items.add(new File([bytes], ['第一张 · 路线', '第二张 · 入口', '第三张 · 集合点'][index]! + '.png', { type: 'image/png' }));
     });
     panel.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: transfer }));
   });
-  await expect(page.locator('.composer-attachment')).toHaveCount(3);
+  const previewNames = ['第一张 · 路线.png', '第二张 · 入口.png', '第三张 · 集合点.png'];
+  await expect(page.locator('.composer-attachment-name')).toHaveText(previewNames);
   await expect(page.locator('.app-content')).not.toHaveAttribute('inert');
   await page.getByLabel('消息内容').fill(caption);
   await expect(page.getByLabel('消息内容')).toHaveValue(caption);
+  await page.locator('.composer').screenshot({ path: testInfo.outputPath('composer-order.png'), animations: 'disabled' });
   await page.getByRole('button', { name: '发送消息' }).click();
-  await expect.poll(() => posts.map(post => post.content)).toEqual([caption, '', '']);
+  await expect.poll(() => posts.map(post => [post.type, post.content])).toEqual([
+    ['IMAGE', ''], ['IMAGE', ''], ['IMAGE', ''], ['TEXT', caption],
+  ]);
+  expect(names).toEqual(previewNames);
   const rows = page.locator('.chat-message').filter({ has: page.locator('.chat-image-frame') });
+  const captionRow = page.locator('.chat-message').last();
   await expect(rows).toHaveCount(3);
-  await expect(rows.last()).toBeInViewport({ ratio: 1 });
-  await expect(rows.first().getByText(caption)).toBeVisible();
+  await expect(captionRow).toBeInViewport({ ratio: 1 });
+  await expect(captionRow.locator('.chat-message-content')).toHaveText(caption);
+  await expect(captionRow.locator('.chat-image-frame')).toHaveCount(0);
   const first = rows.first(), second = rows.nth(1);
   async function screenshotBatch(name: string) {
     const top = (await first.boundingBox())!;
-    const bottom = (await rows.last().boundingBox())!;
+    const bottom = (await captionRow.boundingBox())!;
     await page.screenshot({ path: testInfo.outputPath(name), animations: 'disabled', clip: {
       x: Math.floor(top.x), y: Math.floor(top.y), width: Math.ceil(top.width), height: Math.ceil(bottom.y + bottom.height - top.y),
     } });
   }
-  await expect(second.getByRole('button', { name: '复制正文' })).toHaveCount(0);
+  await expect(rows.getByRole('button', { name: '复制正文' })).toHaveCount(0);
   await first.hover();
   await expect(first.getByRole('button', { name: '复制图片' })).toHaveCSS('opacity', '1');
   await expect(second.getByRole('button', { name: '复制图片' })).toHaveCSS('opacity', '0');
-  await screenshotBatch('caption-first.png');
-  await first.getByRole('button', { name: '复制正文', exact: true }).click();
+  await screenshotBatch('images-then-caption.png');
+  await captionRow.hover();
+  await captionRow.getByRole('button', { name: '复制正文', exact: true }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toEqual(caption);
   await second.hover();
   await expect(second.getByRole('button', { name: '复制图片' })).toHaveCSS('opacity', '1');
@@ -1476,6 +1509,13 @@ test('三张图片各自可复制原图，配文只附在首图且仍可复制�
     try { return [image.width, image.height]; } finally { image.close(); }
   });
   expect(pastedSize).toEqual([640, 180]);
+  await second.getByRole('button', { name: '回复群主的消息' }).click();
+  await expect(page.locator('.chat-reply-draft')).toContainText('图片');
+  await page.getByLabel('消息内容').press('Escape');
+  await captionRow.hover();
+  await captionRow.getByRole('button', { name: '回复群主的消息' }).click();
+  await expect(page.locator('.chat-reply-draft')).toContainText(caption);
+  await page.getByLabel('消息内容').press('Escape');
   const videoRow = page.locator('[data-message-id="A01"]');
   await videoRow.hover();
   await expect(videoRow.getByRole('button', { name: '复制视频文件' })).toHaveCSS('opacity', '1');
@@ -1524,7 +1564,7 @@ test('批量文件失败后重试只再次发送失败项', async ({ page }) => 
   expect(requests.get('second.bin')).toBe(2);
 });
 
-test('慢速录像先展示封面，两个客户端都按原顺序看到随后文字与完成的文件', async ({ page, context }) => {
+test('慢速录像先展示封面，同次配文独立发送并在两个客户端排在录像之后', async ({ page, context }) => {
   const peer = await context.newPage();
   const messages: ChatMessage[] = [];
   const video = readFileSync(new URL('./fixtures/chat-clip.webm', import.meta.url));
@@ -1595,7 +1635,11 @@ test('慢速录像先展示封面，两个客户端都按原顺序看到随后�
         return route.fulfill({ json: messages[0] });
       }
       if (url.pathname.endsWith('/messages') && request.method() === 'POST') {
-        const message = { ...chatMessage(messages.length), createdAt: new Date().toISOString(), content: '后发文字 ' + messages.length };
+        const form = await new Response(new Uint8Array(request.postDataBuffer()!), {
+          headers: { 'Content-Type': request.headers()['content-type']! },
+        }).formData();
+        const message = { ...chatMessage(messages.length), id: String(form.get('messageId')),
+          createdAt: new Date().toISOString(), content: String(form.get('content') ?? '') };
         messages.push(message);
         return route.fulfill({ json: message });
       }
@@ -1607,10 +1651,14 @@ test('慢速录像先展示封面，两个客户端都按原顺序看到随后�
     await page.locator('input[type=file]').setInputFiles({ name: '录像.webm', mimeType: 'video/webm', buffer: video });
     await expect(page.locator('.composer-attachment canvas')).toBeVisible();
     await expect(page.locator('.composer-attachment').getByLabel('发送原文件')).toHaveCount(0);
+    await page.getByLabel('消息内容').fill('同批录像的配文');
     await page.locator('.composer').screenshot({ path: test.info().outputPath('video-send.png') });
     await page.getByRole('button', { name: '发送消息' }).click();
     await expect(peer.getByText('文件上传中…')).toBeVisible();
     await expect(peer.locator('.chat-inline-media img')).toBeVisible();
+    for (const tab of [page, peer]) {
+      await expect(tab.locator('.chat-message').nth(1).locator('.chat-message-content')).toHaveText('同批录像的配文');
+    }
     await expect(page.locator('.chat-transfer-media').getByText('50%', { exact: true })).toBeVisible();
     await expect(page.locator('.chat-media-transfer-footer')).not.toContainText('%');
     await expect(page.getByRole('button', { name: '取消发送' })).toBeVisible();
@@ -1630,11 +1678,9 @@ test('慢速录像先展示封面，两个客户端都按原顺序看到随后�
       expect(Math.abs(footer!.y + footer!.height - track!.y)).toBeLessThan(0.1);
       expect(Math.abs(track!.y + track!.height - bounds!.y - bounds!.height)).toBeLessThan(0.1);
     }
-    for (const content of ['后发文字 1', '后发文字 2']) {
-      await page.getByLabel('消息内容').fill(content);
-      await page.getByLabel('消息内容').press('Enter');
-    }
-    await expect(peer.locator('.chat-message').last()).toContainText('后发文字 2');
+    await page.getByLabel('消息内容').fill('后发文字');
+    await page.getByLabel('消息内容').press('Enter');
+    await expect(peer.locator('.chat-message').last()).toContainText('后发文字');
     for (const tab of [page, peer]) await expect(tab.locator('.chat-message').first().locator('.chat-inline-media')).toHaveAttribute('aria-label', '录像.webm');
     const card = page.locator('.chat-inline-media').first();
     await expect.poll(() => card.evaluate(frame => {
@@ -1756,16 +1802,26 @@ test('混合拖入按原顺序逐项压缩图片并原样发送其他文件', as
     if (url.pathname === `/api/groups/${groupId}/messages` && request.method() === 'GET') {
       return route.fulfill({ json: { messages: [], hasMore: false } });
     }
-    if (url.pathname.includes('/files/transfers')) return mockFileDeclaration(route);
+    if (url.pathname.includes('/files/transfers')) {
+      if (request.method() === 'POST') order.push(Buffer.from(request.postDataJSON().encodedName, 'base64url').toString('utf8'));
+      return mockFileDeclaration(route);
+    }
     if (url.pathname === `/api/groups/${groupId}/messages` && request.method() === 'POST') {
+      const form = await new Response(new Uint8Array(request.postDataBuffer()!), {
+        headers: { 'Content-Type': request.headers()['content-type']! },
+      }).formData();
+      const id = String(form.get('messageId'));
+      if (!form.has('image')) {
+        order.push('caption');
+        return route.fulfill({ status: 201, json: { ...chatMessage(3), id, content: String(form.get('content') ?? '') } });
+      }
       order.push('image');
-      const message: ChatMessage = { ...chatMessage(1), type: 'IMAGE', content: '说明',
+      const message: ChatMessage = { ...chatMessage(1), id, type: 'IMAGE', content: String(form.get('content') ?? ''),
         attachment: { id: 'image-attachment', contentType: 'image/png', width: 1, height: 1, byteSize: png.length } };
       return route.fulfill({ status: 201, json: message });
     }
     if (url.pathname === `/api/groups/${groupId}/files` && request.method() === 'POST') {
       const headers = await request.allHeaders();
-      order.push(Buffer.from(headers['x-file-name'], 'base64url').toString('utf8'));
       const name = Buffer.from(headers['x-file-name'], 'base64url').toString('utf8');
       return route.fulfill({ status: 201, json: fileMessage(headers['x-file-message'], 'file-attachment', name) });
     }
@@ -1773,7 +1829,6 @@ test('混合拖入按原顺序逐项压缩图片并原样发送其他文件', as
   });
 
   await page.goto('/');
-  await page.getByLabel('消息内容').fill('说明');
   await page.locator('.chat-panel').evaluate((panel, encodedPng) => {
     const transfer = new DataTransfer();
     transfer.items.add(new File([Uint8Array.from(atob(encodedPng), (character) => character.charCodeAt(0))],
@@ -1782,10 +1837,12 @@ test('混合拖入按原顺序逐项压缩图片并原样发送其他文件', as
     panel.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: transfer }));
   }, png.toString('base64'));
   await expect(page.locator('.composer-attachment')).toHaveCount(2);
+  await expect(page.locator('.app-content')).not.toHaveAttribute('inert');
+  await page.getByLabel('消息内容').fill('说明');
   await page.getByRole('button', { name: '发送消息' }).click();
   await expect(page.locator('.chat-file-card').filter({ hasText: 'second.bin' })).toHaveCount(1);
-  await expect.poll(() => order).toEqual(['image', 'second.bin']);
-  await expect(page.locator('.chat-message-content').last()).toHaveText('说明');
+  await expect.poll(() => order).toEqual(['image', 'second.bin', 'caption']);
+  await expect(page.locator('.chat-message').last().locator('.chat-message-content')).toHaveText('说明');
 });
 
 test('图片响应丢失后重试沿用消息 ID，界面只显示一条', async ({ page }) => {
