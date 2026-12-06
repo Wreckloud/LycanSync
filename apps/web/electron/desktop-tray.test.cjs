@@ -105,7 +105,7 @@ test('申请通知 IPC 从可信主窗口接收当前请求编号，并允许登
   const requests = [];
   const source = readFileSync(resolve(__dirname, 'main.cjs'), 'utf8');
   const start = source.indexOf("ipcMain.on('media:remote-control:request-notice'");
-  const end = source.indexOf("ipcMain.handle('window:visibility'", start);
+  const end = source.indexOf('const chatNoticeGroupId', start);
   let listener;
   const scope = { closing: false, sessionToken: 'session', trustedSender: event => event.trusted,
     ipcMain: { on: (_name, callback) => { listener = callback; } },
@@ -118,6 +118,32 @@ test('申请通知 IPC 从可信主窗口接收当前请求编号，并允许登
   listener({ trusted: true }, 'signed-out-request');
   listener({ trusted: true }, null);
   assert.deepEqual(requests, ['active-request', null]);
+});
+
+test('群聊仅在后台无声通知，点击超时横幅对应的通知仍可打开群聊', context => {
+  const f = fixture(context);
+  const opened = [];
+  const open = (window, groupId) => opened.push([window, groupId]);
+  f.manager.showChatNotice('group-a', '周末车队', 1, open);
+  assert.equal(f.remoteNotices.length, 0);
+  f.window.focused = false;
+  f.manager.showChatNotice('group-a', '周末车队', 2, open);
+  assert.deepEqual(f.remoteNotices[0].options, { title: 'LycanSync · 周末车队', body: '2 条新消息未读', silent: true });
+  f.window.minimized = true;
+  f.window.visible = false;
+  f.manager.showChatNotice('group-a', '周末车队', 3, open);
+  assert.equal(f.remoteNotices[0].closed, true);
+  f.remoteNotices[0].emit('click');
+  f.remoteNotices[1].emit('close', { reason: 'timedOut' });
+  f.remoteNotices[1].emit('click');
+  assert.deepEqual(f.calls, ['restore', 'show', 'focus']);
+  assert.deepEqual(opened, [[f.window, 'group-a']]);
+  f.window.visible = false;
+  f.manager.showChatNotice('group-b', '开黑小队', 1, open);
+  f.manager.dismissChatNotice(null);
+  assert.equal(f.remoteNotices[2].closed, true);
+  f.remoteNotices[2].emit('click');
+  assert.equal(opened.length, 1);
 });
 
 test('被控期间托盘提供独立的停止入口，使用后既不退出也不唤起窗口', context => {

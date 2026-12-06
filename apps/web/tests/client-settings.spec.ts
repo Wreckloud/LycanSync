@@ -97,6 +97,12 @@ createApp({ setup() {
   await expect(page.getByTestId('calls')).toHaveText('check|autoUpdate:false');
   await expect(page.getByRole('checkbox', { name: '开机自动启动', exact: true })).not.toBeChecked();
   await expect(page.getByRole('checkbox', { name: '关闭时收起到托盘', exact: true })).toBeChecked();
+  const chatNotifications = page.getByRole('checkbox', { name: '桌面消息通知', exact: true });
+  const systemSettings = page.locator('.settings-block').filter({ has: page.getByRole('heading', { name: '系统设置' }) });
+  await expect(chatNotifications).toBeChecked();
+  await systemSettings.screenshot({ path: testInfo.outputPath('desktop-notifications-on.png'), animations: 'disabled' });
+  await chatNotifications.uncheck();
+  expect(await page.evaluate(() => localStorage.getItem('lycansync.desktop-chat-notifications.v1'))).toBe('false');
   await expect(page.getByRole('checkbox', { name: '自动记录诊断', exact: true })).toBeHidden();
   const exportReport = page.getByRole('button', { name: '导出全部报告', exact: true });
   await expect(exportReport).toBeHidden();
@@ -157,6 +163,8 @@ createApp({ setup() {
   await page.getByRole('button', { name: '切换测试页', exact: true }).click();
   await expect(dialog).toBeHidden();
   await page.setViewportSize({ width: 600, height: 820 });
+  await expect(chatNotifications).not.toBeChecked();
+  await systemSettings.screenshot({ path: testInfo.outputPath('desktop-notifications-off-narrow.png'), animations: 'disabled' });
   await page.getByRole('button', { name: '展开诊断选项', exact: true }).click();
   await expect(choose).toContainText('exports');
   await expect(page.locator('main')).toBeVisible();

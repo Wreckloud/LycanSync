@@ -60,6 +60,7 @@ const apiRoutePolicies = new Map([
   ['POST /api/auth/access/redeem', { public: true, savesSession: true }],
   ['GET /api/auth/account', {}],
   ['GET /api/chat/upload-limits', {}],
+  ['POST /api/chat/activity', { longPolling: true, maxBodyBytes: 256 * 1024 }],
   ['GET /api/diagnostics/reports', {}],
   ['POST /api/diagnostics/reports/request', {}],
   ['POST /api/diagnostics/reports', { maxBodyBytes: 8 * 1024 * 1024, reportTransfer: true }],
@@ -640,6 +641,7 @@ async function saveSession(token, accountId) {
 
 async function clearSession() {
   cancelChatDownloads();
+  desktopTray.dismissChatNotice(null);
   sessionRevision++;
   diagnosticFileTask?.abort();
   sessionToken = undefined;
@@ -998,7 +1000,10 @@ if (!app.requestSingleInstanceLock()) {
     screenShareWindows.attach(mainWindow);
     mainWindow.webContents.on('will-navigate', (event) => event.preventDefault());
     mainWindow.webContents.on('did-navigate', cancelChatDownloads);
-    mainWindow.webContents.on('did-navigate', () => desktopTray.setRemoteRequest(null));
+    mainWindow.webContents.on('did-navigate', () => {
+      desktopTray.setRemoteRequest(null);
+      desktopTray.dismissChatNotice(null);
+    });
     mainWindow.webContents.on('will-attach-webview', (event) => event.preventDefault());
     mainWindow.webContents.once('did-finish-load', () => {
       void writeMediaDiagnostic({ stage: 'rendererReady', durationMs: Math.round(performance.now() - diagnosticStartedMonotonicAt),
@@ -1107,6 +1112,19 @@ ipcMain.on('media:remote-control:request-notice', (event, requestId) => {
   if (!trustedSender(event) || closing
       || (requestId !== null && (!sessionToken || typeof requestId !== 'string' || !/^[A-Za-z0-9:_-]{1,128}$/.test(requestId)))) return;
   desktopTray.setRemoteRequest(requestId);
+});
+const chatNoticeGroupId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+ipcMain.on('chat:notice:show', (event, groupId, groupName, count) => {
+  if (!trustedSender(event) || closing || !sessionToken || typeof groupId !== 'string' || !chatNoticeGroupId.test(groupId)
+      || typeof groupName !== 'string' || groupName.length > 160 || !Number.isSafeInteger(count) || count < 1) return;
+  const revision = sessionRevision;
+  desktopTray.showChatNotice(groupId, groupName, count, (window, id) => {
+    if (sessionRevision === revision && sessionToken) window.webContents.send('chat:notice:open', id);
+  });
+});
+ipcMain.on('chat:notice:dismiss', (event, groupId) => {
+  if (!trustedSender(event) || (groupId !== null && (typeof groupId !== 'string' || !chatNoticeGroupId.test(groupId)))) return;
+  desktopTray.dismissChatNotice(groupId);
 });
 ipcMain.handle('window:visibility', (event) => {
   if (!trustedSender(event)) throw new Error('请求来源无效');

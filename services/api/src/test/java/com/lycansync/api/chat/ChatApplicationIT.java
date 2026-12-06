@@ -42,6 +42,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -1235,6 +1236,45 @@ class ChatApplicationIT {
                 .andExpect(status().isNoContent());
         assertThat(Files.exists(FILE_STORAGE.resolve(attachmentId + ".bin"))).isFalse();
         assertThat(jdbc.sql("SELECT used_bytes FROM chat_file_storage_quota WHERE id = 1").query(Long.class).single()).isZero();
+    }
+
+    @Test
+    void accountActivityReportsOnlyNewPeerMessagesInGroupsTheAccountCanRead() throws Exception {
+        String owner = localAuth.register(new LocalRegistrationRequest("ChatNoticeOwner", PASSWORD)).sessionToken();
+        String member = localAuth.register(new LocalRegistrationRequest("ChatNoticeMember", PASSWORD)).sessionToken();
+        String groupId = createGroup(owner);
+        String privateGroupId = createGroup(owner);
+        addFriend(groupId, owner, member);
+        String messages = "/api/groups/" + groupId + "/messages";
+        mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
+                .param("content", "打开客户端之前的消息")).andExpect(status().isCreated());
+        UUID clientId = UUID.randomUUID();
+        var initial = mvc.perform(post("/api/chat/activity").contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + member)
+                .content(objectMapper.writeValueAsString(Map.of("clientId", clientId, "requestId", 1)))).andReturn();
+        var baseline = objectMapper.readTree(mvc.perform(asyncDispatch(initial)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].groupId").value(groupId))
+                .andExpect(jsonPath("$[0].newMessages").value(0)).andReturn().getResponse().getContentAsString());
+        long cursor = baseline.get(0).path("cursor").asLong();
+        var waiting = mvc.perform(post("/api/chat/activity").contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + member)
+                .content(objectMapper.writeValueAsString(Map.of("clientId", clientId, "requestId", 2, "cursors", Map.of(groupId, cursor)))))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted()).andReturn();
+        var sent = objectMapper.readTree(mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
+                .param("content", "打开客户端之后的消息")).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+        mvc.perform(asyncDispatch(waiting)).andExpect(status().isOk()).andExpect(jsonPath("$[0].newMessages").value(1));
+        mvc.perform(delete(messages + "/" + sent.path("id").asText()).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                .andExpect(status().isNoContent());
+        mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + member)
+                .param("content", "自己发的消息")).andExpect(status().isCreated());
+        mvc.perform(multipart("/api/groups/" + privateGroupId + "/messages").header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
+                .param("content", "其他群的消息")).andExpect(status().isCreated());
+        var caughtUp = mvc.perform(post("/api/chat/activity").contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + member)
+                .content(objectMapper.writeValueAsString(Map.of("clientId", clientId, "requestId", 3,
+                        "cursors", Map.of(groupId, cursor, privateGroupId, 0))))).andReturn();
+        mvc.perform(asyncDispatch(caughtUp)).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].groupId").value(groupId)).andExpect(jsonPath("$[0].newMessages").value(0));
     }
 
     private void addFriend(String groupId, String ownerToken, String friendToken) throws Exception {

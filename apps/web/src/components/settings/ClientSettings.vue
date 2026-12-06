@@ -5,6 +5,7 @@ import ProjectAttribution from '../ProjectAttribution.vue';
 import { useLoadingHint } from '../useLoadingHint';
 import UpdateRestartDialog from '../UpdateRestartDialog.vue';
 import DialogTransition from '../DialogTransition.vue';
+import { desktopChatNotificationError, desktopChatNotificationsEnabled, setDesktopChatNotificationsEnabled } from '../../settings/chatNotificationPreference';
 import { useClientUpdate } from '../../settings/useClientUpdate';
 import AboutDialog from './AboutDialog.vue';
 import CacheSettings from './CacheSettings.vue';
@@ -119,6 +120,10 @@ async function updateCloseToTray(event: Event) {
   } finally { trayBusy.value = false; }
 }
 
+function updateDesktopChatNotifications(event: Event) {
+  setDesktopChatNotificationsEnabled((event.target as HTMLInputElement).checked);
+}
+
 async function updateAutoStart(event: Event) {
   if (autoStartBusy.value || !autoStartSupported.value || !desktopBridge) return;
   const input = event.target as HTMLInputElement;
@@ -190,6 +195,12 @@ async function updateAutoStart(event: Event) {
             aria-label="关闭时收起到托盘" @change="updateCloseToTray" />
         </div>
         <InlineFeedback :message="trayError" />
+        <div class="settings-toggle">
+          <span><strong>桌面消息通知</strong><small>切到其他程序、最小化或收进托盘时，显示新群聊消息通知。</small></span>
+          <input type="checkbox" :checked="desktopChatNotificationsEnabled"
+            aria-label="桌面消息通知" @change="updateDesktopChatNotifications" />
+        </div>
+        <InlineFeedback :message="desktopChatNotificationError" />
       </div>
     </section>
     <DiagnosticReportSettings :report="report" :room="room" :active="active" />

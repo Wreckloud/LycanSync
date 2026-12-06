@@ -14,6 +14,7 @@ function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, g
   let remoteRequestId = null;
   let remoteRequestNotice;
   let remoteControlActive = false;
+  const chatNotices = new Map();
 
   function settings() {
     const supported = Boolean(tray && !tray.isDestroyed());
@@ -34,13 +35,18 @@ function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, g
     notice?.close();
   }
 
+  function notificationWindow() {
+    const window = getWindow();
+    if (quitting || platform !== 'win32' || !window || window.isDestroyed() || !Notification?.isSupported()
+        || (window.isVisible() && !window.isMinimized() && window.isFocused())) return;
+    return window;
+  }
+
   function setRemoteRequest(requestId) {
     if (remoteRequestId === requestId || quitting || platform !== 'win32') return;
     remoteRequestId = requestId;
     dismissRemoteRequestNotice();
-    const window = getWindow();
-    if (!requestId || !window || window.isDestroyed() || !Notification?.isSupported()
-        || (window.isVisible() && !window.isMinimized() && window.isFocused())) return;
+    if (!requestId || !notificationWindow()) return;
     try {
       const notice = new Notification({ title: 'LycanSync · 远程控制申请', body: '打开 LycanSync 查看申请。' });
       remoteRequestNotice = notice;
@@ -60,9 +66,50 @@ function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, g
     }
   }
 
+  function dismissChatNotice(groupId) {
+    if (groupId === null) {
+      for (const id of chatNotices.keys()) dismissChatNotice(id);
+      return;
+    }
+    const notice = chatNotices.get(groupId);
+    chatNotices.delete(groupId);
+    notice?.close();
+  }
+
+  function showChatNotice(groupId, groupName, count, openChat) {
+    const window = notificationWindow();
+    if (!window) return;
+    dismissChatNotice(groupId);
+    try {
+      const notice = new Notification({ title: groupName ? `LycanSync · ${groupName}` : 'LycanSync · 群聊',
+        body: `${count} 条新消息未读`, silent: true });
+      chatNotices.set(groupId, notice);
+      const forget = () => {
+        if (chatNotices.get(groupId) === notice) chatNotices.delete(groupId);
+      };
+      // 横幅超时后仍可从 Windows 通知中心打开群聊。
+      notice.once('close', (details) => { if (details?.reason === 'userCanceled') forget(); });
+      notice.once('failed', () => {
+        forget();
+        console.warn('无法显示群聊消息通知');
+      });
+      notice.once('click', () => {
+        if (chatNotices.get(groupId) !== notice || quitting || getWindow() !== window || window.isDestroyed()) return;
+        forget();
+        show();
+        openChat(window, groupId);
+      });
+      notice.show();
+    } catch {
+      chatNotices.delete(groupId);
+      console.warn('无法显示群聊消息通知');
+    }
+  }
+
   function prepareToQuit() {
     quitting = true;
     dismissRemoteRequestNotice();
+    dismissChatNotice(null);
   }
 
   function quit() {
@@ -81,7 +128,7 @@ function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, g
   }
 
   return {
-    settings, show, quit, prepareToQuit, setRemoteRequest, dismissRemoteRequestNotice,
+    settings, show, quit, prepareToQuit, setRemoteRequest, dismissRemoteRequestNotice, showChatNotice, dismissChatNotice,
     setRemoteControlActive(active) {
       if (remoteControlActive === active) return;
       remoteControlActive = active;

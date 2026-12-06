@@ -263,6 +263,13 @@ contextBridge.exposeInMainWorld('lycanDesktop', {
   },
   configureNativeVideo: (sessionId, maxFps, resolution, deliveryOnly = false) => ipcRenderer.invoke('media:native-video:configure', sessionId, maxFps, resolution, deliveryOnly),
   setRemoteControlRequestNotice: (requestId) => ipcRenderer.send('media:remote-control:request-notice', requestId),
+  showChatNotice: (groupId, groupName, count) => ipcRenderer.send('chat:notice:show', groupId, groupName, count),
+  dismissChatNotice: (groupId) => ipcRenderer.send('chat:notice:dismiss', groupId),
+  onOpenChatNotice: (callback) => {
+    const listener = (_event, groupId) => callback(groupId);
+    ipcRenderer.on('chat:notice:open', listener);
+    return () => ipcRenderer.removeListener('chat:notice:open', listener);
+  },
   onNativeRemoteControlStopped: (callback) => {
     const listener = (_event, target) => callback(target);
     ipcRenderer.on('media:remote-control:stopped-locally', listener);

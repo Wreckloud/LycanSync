@@ -1,5 +1,6 @@
 package com.lycansync.api.chat.mapper;
 
+import com.lycansync.api.chat.dto.ChatGroupActivityResponse;
 import com.lycansync.api.chat.dto.ChatUploadLimits;
 import com.lycansync.api.chat.dto.ChatReplyResponse;
 import com.lycansync.api.chat.model.ChatAttachment;
@@ -16,6 +17,7 @@ import org.apache.ibatis.annotations.Param;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -72,6 +74,7 @@ public interface ChatMapper {
                                      @Param("senderUserId") UUID senderUserId);
     List<ChatMessageView> findMessages(@Param("groupId") UUID groupId, @Param("beforeMessageId") UUID beforeMessageId,
                                        @Param("afterMessageId") UUID afterMessageId, @Param("limit") int limit);
+    List<ChatGroupActivityResponse> findGroupActivity(@Param("userId") UUID userId, @Param("cursors") Map<UUID, Long> cursors);
     ChatAttachmentContent findAttachment(@Param("groupId") UUID groupId, @Param("attachmentId") UUID attachmentId);
     boolean imageAttachmentExists(@Param("groupId") UUID groupId, @Param("attachmentId") UUID attachmentId);
 
