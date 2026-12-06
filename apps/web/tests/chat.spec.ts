@@ -1369,6 +1369,120 @@ test('多选文件按顺序发送，只有第一条携带正文和回复引用',
   await expect(ordinaryFile.getByRole('button', { name: '下载文件' })).toBeVisible();
 });
 
+test('三张图片各自可复制原图，配文只附在首图且仍可复制正文', async ({ page, context }, testInfo) => {
+  await mockChatShell(page);
+  await page.setViewportSize({ width: 1160, height: 1000 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.route('**/api/groups/*/presences', route => route.fulfill({ json: [] }));
+  await page.route('**/api/groups/*/presence-changes*', route => route.fulfill({ json: { serverInstanceId: 'chat-copy', version: 0 } }));
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  const caption = '路线见第一张，第二张和第三张是补充。';
+  const video = fileMessage('A01', 'video-download', '演练.webm');
+  const posts: ChatMessage[] = [];
+  const originals = new Map<string, Buffer>();
+  const tinyCover = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+  await page.route('**/api/groups**', async route => {
+    const request = route.request();
+    const { pathname, searchParams } = new URL(request.url());
+    if (pathname === '/api/groups') return route.fulfill({ json: [group] });
+    if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
+    if (pathname.endsWith('/messages') && request.method() === 'GET') {
+      return route.fulfill({ json: { messages: searchParams.has('afterMessageId') ? posts : [video, ...posts], hasMore: false, replySupported: true } });
+    }
+    if (pathname.endsWith('/messages') && request.method() === 'POST') {
+      const form = await new Response(new Uint8Array(request.postDataBuffer()!), {
+        headers: { 'Content-Type': request.headers()['content-type']! },
+      }).formData();
+      const file = form.get('image') as File;
+      const bytes = Buffer.from(await file.arrayBuffer());
+      const attachmentId = 'original-' + posts.length;
+      const message = { ...imageMessage(posts.length + 2, attachmentId, 640, 180),
+        id: String(form.get('messageId')), content: String(form.get('content') ?? '') };
+      originals.set(attachmentId, bytes);
+      message.attachment!.byteSize = bytes.length;
+      posts.push(message);
+      return route.fulfill({ status: 201, json: message });
+    }
+    if (pathname.endsWith('/thumbnail')) {
+      const id = pathname.split('/').at(-2)!;
+      return route.fulfill({ body: originals.get(id) ?? tinyCover, contentType: 'image/png' });
+    }
+    const original = originals.get(pathname.split('/').at(-1)!);
+    if (original) return route.fulfill({ body: original, contentType: 'image/png' });
+    return route.fulfill({ status: 404 });
+  });
+
+  await page.goto('/');
+  await expect(page.locator('[data-message-id="A01"]')).toBeVisible();
+  await page.evaluate(() => {
+    // 应用界面和浏览器图片剪贴板保持真实，视频文件桥在 Windows 测试中单独验收。
+    Object.assign(window, { lycanDesktop: {
+      copyText: (text: string) => navigator.clipboard.writeText(text),
+      copyChatVideo: async (_id: string, path: string, name: string) => {
+        document.body.dataset.copiedVideo = path + '|' + name;
+        return 'saved';
+      },
+      cancelChatDownload: () => {},
+    } });
+  });
+  await page.locator('.chat-panel').evaluate(panel => {
+    const transfer = new DataTransfer();
+    ['#204b69', '#346356', '#604b70'].forEach((color, index) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 640; canvas.height = 180;
+      const context = canvas.getContext('2d')!;
+      context.fillStyle = color; context.fillRect(0, 0, 640, 180);
+      context.fillStyle = '#e3edf3'; context.font = '30px sans-serif';
+      context.fillText(['第一张 · 路线', '第二张 · 入口', '第三张 · 集合点'][index]!, 32, 106);
+      const bytes = Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1]!), byte => byte.charCodeAt(0));
+      transfer.items.add(new File([bytes], 'image-' + index + '.png', { type: 'image/png' }));
+    });
+    panel.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: transfer }));
+  });
+  await expect(page.locator('.composer-attachment')).toHaveCount(3);
+  await expect(page.locator('.app-content')).not.toHaveAttribute('inert');
+  await page.getByLabel('消息内容').fill(caption);
+  await expect(page.getByLabel('消息内容')).toHaveValue(caption);
+  await page.getByRole('button', { name: '发送消息' }).click();
+  await expect.poll(() => posts.map(post => post.content)).toEqual([caption, '', '']);
+  const rows = page.locator('.chat-message').filter({ has: page.locator('.chat-image-frame') });
+  await expect(rows).toHaveCount(3);
+  await expect(rows.last()).toBeInViewport({ ratio: 1 });
+  await expect(rows.first().getByText(caption)).toBeVisible();
+  const first = rows.first(), second = rows.nth(1);
+  async function screenshotBatch(name: string) {
+    const top = (await first.boundingBox())!;
+    const bottom = (await rows.last().boundingBox())!;
+    await page.screenshot({ path: testInfo.outputPath(name), animations: 'disabled', clip: {
+      x: Math.floor(top.x), y: Math.floor(top.y), width: Math.ceil(top.width), height: Math.ceil(bottom.y + bottom.height - top.y),
+    } });
+  }
+  await expect(second.getByRole('button', { name: '复制正文' })).toHaveCount(0);
+  await first.hover();
+  await expect(first.getByRole('button', { name: '复制图片' })).toHaveCSS('opacity', '1');
+  await expect(second.getByRole('button', { name: '复制图片' })).toHaveCSS('opacity', '0');
+  await screenshotBatch('caption-first.png');
+  await first.getByRole('button', { name: '复制正文', exact: true }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toEqual(caption);
+  await second.hover();
+  await expect(second.getByRole('button', { name: '复制图片' })).toHaveCSS('opacity', '1');
+  await expect(second.getByRole('button', { name: /回复/ })).toHaveCSS('opacity', '1');
+  await screenshotBatch('pure-image-hover.png');
+  await second.getByRole('button', { name: '复制图片' }).click();
+  await expect(second.getByRole('button', { name: '已复制图片' })).toBeVisible();
+  const pastedSize = await page.evaluate(async () => {
+    const [item] = await navigator.clipboard.read();
+    const image = await createImageBitmap(await item!.getType('image/png'));
+    try { return [image.width, image.height]; } finally { image.close(); }
+  });
+  expect(pastedSize).toEqual([640, 180]);
+  const videoRow = page.locator('[data-message-id="A01"]');
+  await videoRow.hover();
+  await expect(videoRow.getByRole('button', { name: '复制视频文件' })).toHaveCSS('opacity', '1');
+  await videoRow.getByRole('button', { name: '复制视频文件' }).click();
+  await expect(page.locator('body')).toHaveAttribute('data-copied-video', new RegExp('/files/video-download\\|演练.webm$'));
+});
+
 test('批量文件失败后重试只再次发送失败项', async ({ page }) => {
   await mockChatShell(page);
   const requests = new Map<string, number>();

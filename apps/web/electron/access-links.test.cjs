@@ -12,7 +12,7 @@ function clipboardHandler(trusted = true, closing = false, writeText = async () 
   const end = source.indexOf('ipcMain.handle(', start + 1);
   let handler;
   vm.runInNewContext(source.slice(start, end), { ipcMain: { handle: (_channel, callback) => { handler = callback; } },
-    trustedSender: () => trusted, closing, clipboard: { writeText } });
+    trustedSender: () => trusted, closing, clipboard: { writeText }, clipboardVideoDownload: undefined, commitClipboard: write => write() });
   return handler;
 }
 

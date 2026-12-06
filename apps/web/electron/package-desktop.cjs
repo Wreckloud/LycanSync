@@ -91,7 +91,7 @@ if (executable.name !== 'LycanSync' || executable.product !== 'LycanSync' || exe
 const archive = join(outputDirectory, 'win-unpacked/resources/app.asar');
 for (const file of ['electron/chat-download.cjs', 'electron/login-preferences.cjs', 'electron/desktop-tray.cjs', 'electron/media-background.cjs', 'electron/audio-shortcuts.cjs', 'electron/recording-voice.cjs', 'electron/recording.cjs', 'electron/recording-library.cjs', 'electron/recording-media.cjs', 'electron/recording-editor.cjs', 'electron/obs-audio-host.cjs', 'electron/native-microphone.cjs', 'electron/native-screen-audio.cjs', 'electron/application-audio-sources.cjs', 'electron/native-video-textures.cjs', 'electron/native-video-session.cjs', 'electron/native-audio-session.cjs', 'electron/runtime-paths.cjs', 'electron/startup-update.cjs', 'electron/diagnostic-reports.cjs', 'electron/diagnostic-checkpoint.cjs', 'electron/save-directories.cjs', 'electron/activity-helper.cjs', 'electron/window-layout.cjs', 'electron/voice-overlay.cjs',
   'electron/voice-overlay-preload.cjs', 'electron/screen-share-windows.cjs', 'electron/viewer-preload.cjs', 'electron/league-capture.cjs', 'electron/qq-login.cjs', 'electron/native-window-thumbnails.cjs',
-  'dist/index.html', 'dist/overlay.html', 'dist/viewer.html', 'node_modules/electron-updater/package.json',
+  'electron/chat-clipboard.cjs', 'dist/index.html', 'dist/overlay.html', 'dist/viewer.html', 'node_modules/electron-updater/package.json',
   'node_modules/builder-util-runtime/package.json']) require('@electron/asar').extractFile(archive, normalize(file));
 for (const [file, label] of [['app-windows.ico', '应用'], ['tray.ico', '托盘']]) {
   const packagedIcon = require('@electron/asar').extractFile(archive, normalize(`electron/${file}`));

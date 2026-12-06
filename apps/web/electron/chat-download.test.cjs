@@ -1,10 +1,11 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { mkdtemp, writeFile, readFile, readdir, rm } = require('node:fs/promises');
+const { mkdir, mkdtemp, writeFile, readFile, readdir, rm } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { Readable } = require('node:stream');
 const { saveChatDownload } = require('./chat-download.cjs');
+const { createChatVideoClipboard } = require('./chat-clipboard.cjs');
 
 test('保存聊天文件时校验完整字节，失败或取消保留原文件', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'lycan-download-'));
@@ -28,4 +29,28 @@ test('保存聊天文件时校验完整字节，失败或取消保留原文件',
   assert.equal(progress.at(-1), expected.length);
   assert.deepEqual(await readFile(target), expected);
   assert.deepEqual(await readdir(directory), ['诊断.json']);
+});
+
+test('视频副本只在完整下载后可复制，清理过期副本保留其他文件', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'lycan-clipboard-'));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 3 }));
+  const clipboard = createChatVideoClipboard(directory);
+  const signal = new AbortController().signal;
+  const bytes = Buffer.from([1, 2, 3]);
+  const filename = '分享.webm';
+  const commit = async () => {
+    const [folder] = await readdir(directory);
+    assert.deepEqual(await readFile(join(directory, folder, filename)), bytes);
+  };
+  await assert.rejects(clipboard.copy(filename, new Response(bytes), bytes.length + 1, signal, commit), /完整下载/);
+  assert.deepEqual(await readdir(directory), []);
+  await assert.rejects(clipboard.copy(filename, new Response(bytes), bytes.length, signal, async () => { throw Error('clipboard busy'); }), /clipboard busy/);
+  assert.deepEqual(await readdir(directory), []);
+  await clipboard.copy(filename, new Response(bytes), bytes.length, signal, commit);
+  const [recent] = await readdir(directory);
+  const expired = 'video-' + (Date.now() - 25 * 60 * 60_000) + '-ABC123';
+  await mkdir(join(directory, expired));
+  await mkdir(join(directory, 'keep'));
+  await clipboard.clean();
+  assert.deepEqual((await readdir(directory)).sort(), ['keep', recent].sort());
 });

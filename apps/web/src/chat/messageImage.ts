@@ -80,6 +80,25 @@ export async function compressChatImage(file: File): Promise<File> {
   }
 }
 
+export async function chatImageClipboardPng(blob: Blob, signal: AbortSignal): Promise<Blob> {
+  signal.throwIfAborted();
+  const image = await createImageBitmap(blob, { imageOrientation: 'from-image' });
+  try {
+    signal.throwIfAborted();
+    if (image.width * image.height > 40_000_000) throw new Error('原图尺寸过大，请下载原图。');
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('无法读取原图，请下载原图。');
+    context.drawImage(image, 0, 0);
+    const png = await canvasToBlob(canvas, 'image/png');
+    signal.throwIfAborted();
+    if (!png) throw new Error('无法读取原图，请下载原图。');
+    return png;
+  } finally { image.close(); }
+}
+
 function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob | null> {
   return new Promise((resolve) => canvas.toBlob(resolve, type, quality));
 }

@@ -191,6 +191,7 @@ interface Window {
   lycanDesktop?: {
     updateScreenAnnotationOverlay(sessionId: string, paths: import('./rtc/screenAnnotations').AnnotationOverlayPath[]): void;
     copyText(text: string): Promise<void>;
+    copyChatImage(png: ArrayBuffer): Promise<void>;
     runStartupUpdate(): Promise<StartupUpdateState>;
     getUpdateState(): Promise<StartupUpdateState>;
     setAutoUpdate(enabled: boolean): Promise<StartupUpdateState>;
@@ -244,6 +245,7 @@ interface Window {
     openDiagnosticInbox(): Promise<{ receivedCount: number; capacityReached: boolean }>;
     saveDiagnosticSnapshot(report: string): Promise<number | null>;
     downloadChatFile(id: string, path: string, name: string, size: number, onProgress: (loaded: number) => void): Promise<'saved' | 'cancelled' | 'expired' | { error: string }>;
+    copyChatVideo?: (id: string, path: string, name: string, size: number) => Promise<'saved' | 'cancelled' | 'expired' | { error: string }>;
     cancelChatDownload(id: string): void;
     getSavedDiagnosticReport(): Promise<{ kind?: 'screen-media' | 'previous-run'; startedAt: string; endedAt: string; clientVersion: string | null; savedAt: string; bytes: number } | null>;
     clearSavedDiagnosticReports(): Promise<void>;
