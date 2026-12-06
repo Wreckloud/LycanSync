@@ -1225,6 +1225,11 @@ function groupUnreadLabel(groupId: string) {
   return count ? `${count} 条新消息未读` : '';
 }
 
+function groupUnreadBadge(groupId: string) {
+  const count = unreadGroups.get(groupId);
+  return count !== undefined && count > 99 ? '99+' : count;
+}
+
 function groupRailDetail(groupId: string) {
   const voice = joinedGroupId.value === groupId ? '语音中' : groupHasVoiceActivity(groupId) ? '双击加入语音' : '';
   return [groupUnreadLabel(groupId), voice].filter(Boolean).join(' · ') || undefined;
@@ -1334,7 +1339,7 @@ function participantListening(participant: Participant) {
             @click="$event.detail < 2 && previewGroup(group.id)" @dblclick="requestJoin(group.id)" @keydown.enter.prevent="requestJoin(group.id)">
             <img v-if="group.avatar" :src="group.avatar" class="group-rail-avatar" alt="" />
             <span v-else>{{ group.name.slice(0, 1) }}</span>
-            <span v-if="unreadGroups.has(group.id)" class="group-unread-dot" aria-hidden="true" />
+            <span v-if="unreadGroups.has(group.id)" class="group-unread-badge" aria-hidden="true">{{ groupUnreadBadge(group.id) }}</span>
             <span v-if="joinedGroupId === group.id" class="group-call-badge" aria-hidden="true"><Volume2 :size="12" :stroke-width="2.6" /></span>
           </button>
           </template>

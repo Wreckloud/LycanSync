@@ -23,7 +23,7 @@ export function useChatScroll(loadOlder: () => void) {
   const showMessageJump = computed(() => !followingScroll.value && (unseenMessages.value > 0
     || (!atBottom.value && returningToLatest.value && moreThanScreenAway.value)));
   const messageJumpLabel = computed(() => unseenMessages.value
-    ? `${unseenMessages.value} 条新消息未读` : '回到最新');
+    ? `${unseenMessages.value} 条新消息` : '回到最新');
   function isAtBottom() {
     const element = list.value;
     return !element || element.scrollHeight - element.scrollTop - element.clientHeight < 40;

@@ -54,7 +54,7 @@ test('群聊红点、Windows 通知打开目标群及桌面通知设置', async 
     await expect(page.getByRole('button', { name: /开黑小队，单击预览/ })).toHaveAttribute('aria-pressed', 'true');
     const other = page.getByRole('button', { name: /^周末车队/ });
     await expect(other).toBeVisible();
-    await expect(page.locator('.group-unread-dot')).toHaveCount(0);
+    await expect(page.locator('.group-unread-badge')).toHaveCount(0);
     await expect.poll(() => requests).toBeGreaterThanOrEqual(2);
 
     const publish = async (groupIndex: number, count = 1) => {
@@ -66,10 +66,10 @@ test('群聊红点、Windows 通知打开目标群及桌面通知设置', async 
     const notices = () => application.evaluate(() => globalThis.chatTestNotices.map(({ title, body, silent }) => ({ title, body, silent })));
     await expect.poll(() => application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFocused())).toBe(true);
     await publish(0);
-    await expect(page.locator('.group-unread-dot')).toHaveCount(0);
+    await expect(page.locator('.group-unread-badge')).toHaveCount(0);
     await publish(1, 2);
     await expect(other).toHaveAccessibleName(/2 条新消息未读/);
-    await expect(other.locator('.group-unread-dot')).toBeVisible();
+    await expect(other.locator('.group-unread-badge')).toHaveText('2');
     expect(await notices()).toEqual([]);
     await other.hover();
     await expect(page.getByRole('tooltip')).toContainText('2 条新消息未读');
@@ -121,7 +121,7 @@ test('群聊红点、Windows 通知打开目标群及桌面通知设置', async 
     await expect.poll(async () => (await notices()).at(-1)?.body).toBe('6 条新消息未读');
     await application.evaluate(() => { globalThis.chatTestNotices.at(-1)!.emit('click'); });
     await expect(other).toHaveAttribute('aria-pressed', 'true');
-    await expect(other.locator('.group-unread-dot')).toHaveCount(0);
+    await expect(other.locator('.group-unread-badge')).toHaveCount(0);
     await expect.poll(() => main.evaluate(window => [window.isMinimized(), window.isVisible()])).toEqual([false, true]);
 
     await expect(page.locator('.app-content')).toBeVisible();

@@ -654,7 +654,8 @@ test('向下返回历史才显示回到最新；新消息定位未读且不丢�
   newMessage = true;
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.locator('[data-message-id="A81"]')).toHaveCount(1);
-  await expect(page.getByRole('button', { name: '1 条新消息未读', exact: true })).toBeVisible();
+  const unreadJump = page.getByRole('button', { name: '1 条新消息', exact: true });
+  await expect(unreadJump).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('chat-unread-history.png'), animations: 'disabled' });
   expect(await list.evaluate(element => element.scrollTop)).toBe(0);
   const composerBounds = await page.locator('.composer').boundingBox();
@@ -683,14 +684,14 @@ test('向下返回历史才显示回到最新；新消息定位未读且不丢�
     }) as typeof element.scrollTo;
   });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.getByRole('button', { name: '1 条新消息未读', exact: true }).click();
+  await unreadJump.click();
   await expect(list).toHaveAttribute('data-scroll-behavior', 'smooth');
   await expect(page.locator('.chat-jump')).toContainText('1 条新消息');
   await list.evaluate(element => { element.scrollTop = 200; });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(list).toHaveAttribute('data-scroll-behavior', 'auto');
   await expect(page.locator('.chat-jump')).toContainText('1 条新消息');
-  await page.getByRole('button', { name: '1 条新消息未读', exact: true }).click();
+  await unreadJump.click();
   await expect(list).toHaveAttribute('data-scroll-behavior', 'auto');
   await expect.poll(() => list.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThan(1);
   await expect(page.locator('.chat-jump')).toHaveCount(0);
@@ -698,21 +699,26 @@ test('向下返回历史才显示回到最新；新消息定位未读且不丢�
   expect(await original!.evaluate(element => element.isConnected)).toBe(true);
 });
 
-test('其它群来消息时显示未读红点，打开对应群后清除', async ({ page }, testInfo) => {
+test('群头像右上角显示未读数，超过 99 显示 99+，打开群后清除', async ({ page }, testInfo) => {
   await mockChatShell(page);
   const otherGroup = { ...group, id: '38eaf34f-17a2-4cbc-86f9-e1b4788bb1ee', name: '画画小队' };
   let activityStarted = false;
-  let publish!: () => void;
-  const incoming = new Promise<void>(resolve => { publish = resolve; });
-  let firstIncrement = true;
+  const updates = [2, 99, 100].map(count => {
+    let publish!: () => void;
+    const promise = new Promise<void>(resolve => { publish = resolve; });
+    return { count, promise, publish };
+  });
+  let nextUpdate = 0;
   await page.route('**/api/chat/activity', async route => {
     const { cursors } = route.request().postDataJSON();
     if (!cursors) return route.fulfill({ json: [group, otherGroup].map(({ id }) => ({ groupId: id, cursor: 10, newMessages: 0 })) });
-    if (!firstIncrement) return route.fulfill({ status: 404 });
-    firstIncrement = false;
+    const update = updates[nextUpdate++];
+    if (!update) return route.fulfill({ status: 404 });
     activityStarted = true;
-    await incoming;
-    return route.fulfill({ json: [{ groupId, cursor: 10, newMessages: 0 }, { groupId: otherGroup.id, cursor: 12, newMessages: 2 }] });
+    await update.promise;
+    const cursor = 10 + update.count;
+    return route.fulfill({ json: [{ groupId, cursor, newMessages: cursor - cursors[groupId] },
+      { groupId: otherGroup.id, cursor: 10, newMessages: 0 }] });
   });
   await page.route('**/api/groups**', async route => {
     const url = new URL(route.request().url());
@@ -720,23 +726,44 @@ test('其它群来消息时显示未读红点，打开对应群后清除', async
     const current = url.pathname.includes(otherGroup.id) ? otherGroup : group;
     if (url.pathname === `/api/groups/${current.id}`) return route.fulfill({ json: current });
     if (url.pathname.endsWith('/presences')) return route.fulfill({ json: [] });
+    if (url.pathname.endsWith('/presence-changes')) {
+      await new Promise(resolve => setTimeout(resolve, 500));
+      return route.fulfill({ json: { serverInstanceId: 'chat-test', version: 1, detailVersion: 1, changed: false } });
+    }
     if (url.pathname.endsWith('/messages')) return route.fulfill({ json: { messages: [], hasMore: false } });
     return route.fulfill({ status: 404 });
   });
   await page.goto('/');
-  const other = page.getByRole('button', { name: /^画画小队/ });
-  await expect(page.getByRole('button', { name: /^周末开黑，单击预览/ })).toHaveAttribute('aria-pressed', 'true');
-  await expect(other.locator('.group-unread-dot')).toHaveCount(0);
+  const firstGroup = page.getByRole('button', { name: /^周末开黑/ });
+  const badge = firstGroup.locator('.group-unread-badge');
+  await page.getByRole('button', { name: /^画画小队/ }).click();
+  await expect(badge).toHaveCount(0);
   await expect.poll(() => activityStarted).toBe(true);
-  publish();
-  await expect(other).toHaveAccessibleName(/2 条新消息未读/);
-  await expect(other.locator('.group-unread-dot')).toBeVisible();
-  await other.hover();
-  await expect(page.getByRole('tooltip')).toContainText('2 条新消息未读');
-  await page.screenshot({ path: testInfo.outputPath('group-unread.png'), animations: 'disabled' });
-  await other.click();
-  await expect(other).toHaveAttribute('aria-pressed', 'true');
-  await expect(other.locator('.group-unread-dot')).toHaveCount(0);
+  updates[0].publish();
+  await expect(badge).toHaveText('2');
+  await expect(badge).toHaveCSS('height', '20px');
+  await expect(badge).toHaveCSS('width', '20px');
+  await page.screenshot({ path: testInfo.outputPath('group-unread-count.png'), animations: 'disabled',
+    clip: { x: 0, y: 32, width: 260, height: 132 } });
+  updates[1].publish();
+  await expect(badge).toHaveText('99');
+  updates[2].publish();
+  await expect(badge).toHaveText('99+');
+  await expect(firstGroup).toHaveAccessibleName(/100 条新消息未读/);
+  await page.setViewportSize({ width: 520, height: 800 });
+  const badgeBounds = (await badge.boundingBox())!;
+  const avatarBounds = (await firstGroup.boundingBox())!;
+  const listBounds = (await page.locator('.group-list').boundingBox())!;
+  expect(avatarBounds.y - badgeBounds.y).toBe(4);
+  expect(badgeBounds.x + badgeBounds.width - avatarBounds.x - avatarBounds.width).toBe(4);
+  expect(badgeBounds.y).toBeGreaterThanOrEqual(listBounds.y);
+  await firstGroup.hover();
+  await expect(page.getByRole('tooltip')).toContainText('100 条新消息未读');
+  await page.screenshot({ path: testInfo.outputPath('group-unread-99-plus.png'), animations: 'disabled',
+    clip: { x: 0, y: 32, width: 260, height: 132 } });
+  await firstGroup.click();
+  await expect(firstGroup).toHaveAttribute('aria-pressed', 'true');
+  await expect(badge).toHaveCount(0);
 });
 
 test('文本消息使用统一 multipart 接口发送，并按日期分组且仅允许消息正文复制', async ({ page }, testInfo) => {
