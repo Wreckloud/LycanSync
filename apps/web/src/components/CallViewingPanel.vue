@@ -3,7 +3,7 @@ import { motionDurationMs } from '../styles/motion';
 import { computed, inject, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
 import type { UnwrapNestedRefs } from 'vue';
 import type { MediaDiagnosticsSnapshot } from '../diagnostics/mediaDiagnostics';
-import { ArrowLeft, Ban, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Grid2X2, Focus, Maximize, Minimize, Pencil, Volume2, VolumeX, X } from '@lucide/vue';
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Grid2X2, Focus, Maximize, Minimize, Pencil, Volume2, VolumeX, X } from '@lucide/vue';
 import { Track, VideoQuality, type Room } from 'livekit-client';
 import type { useScreenShareLayout, ViewedShare } from '../viewing/useScreenShareLayout';
 import { useViewingSize } from '../viewing/useViewingSize';
@@ -519,13 +519,13 @@ onScopeDispose(() => {
                 @click="toggleMembers"><ChevronDown :size="16" /></button>
               <div class="viewing-action-buttons">
                 <div v-if="focus && annotations && share.participant === room?.localParticipant" class="annotation-brush">
-                  <button type="button" class="annotation-brush-tool" aria-label="本机笔迹"
+                  <button type="button" class="annotation-brush-tool annotation-visibility" aria-label="本机笔迹"
                     :aria-pressed="annotations.ownAnnotationsVisible.value"
                     :title="annotations.ownAnnotationsVisible.value ? '隐藏本机笔迹' : '显示本机笔迹'"
                     @click="annotations.toggleOwnAnnotations">
-                    <span class="annotation-visibility-icon" aria-hidden="true">
+                    <span class="annotation-brush-swatch" aria-hidden="true">
                       <Pencil :size="15" />
-                      <Ban v-if="!annotations.ownAnnotationsVisible.value" class="annotation-visibility-ban" :size="9" :stroke-width="2.5" />
+                      <span class="annotation-brush-ink annotation-visibility-status" />
                     </span>
                   </button>
                 </div>

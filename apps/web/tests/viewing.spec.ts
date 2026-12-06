@@ -2017,6 +2017,7 @@ test('自己的共享只有本机笔迹开关，隐藏期间收到的笔迹仍�
   await ownCard.click();
   const tile = page.locator('.viewing-tile:not([inert])');
   const visibility = tile.getByRole('button', { name: '本机笔迹', exact: true });
+  const status = visibility.locator('.annotation-visibility-status');
   const ink = tile.locator('.screen-annotation-ink');
   const draw = (id: string) => page.evaluate(strokeId => {
     const rtc = (window as unknown as { __viewingTest: {
@@ -2035,12 +2036,12 @@ test('自己的共享只有本机笔迹开关，隐藏期间收到的笔迹仍�
   await draw('second-line');
   await expect(ink).toHaveCount(0);
   await tile.hover();
-  const hiddenColor = await visibility.evaluate(element => getComputedStyle(element).color);
+  const hiddenColor = await status.evaluate(element => getComputedStyle(element).backgroundColor);
   await tile.screenshot({ path: testInfo.outputPath('own-annotations-hidden.png'), animations: 'disabled' });
   await visibility.click();
   await expect(ink).toHaveCount(2);
   await tile.hover();
-  await expect(visibility).not.toHaveCSS('color', hiddenColor);
+  await expect(status).not.toHaveCSS('background-color', hiddenColor);
   await tile.screenshot({ path: testInfo.outputPath('own-annotations-visible.png'), animations: 'disabled' });
 
   await tile.getByRole('button', { name: '查看全部共享画面' }).click();
