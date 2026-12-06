@@ -331,7 +331,7 @@ curl --fail --cacert ./lycansync-local-ca.crt \
 在服务器上运行只读采样，观察 60 秒。读取 LiveKit 网络命名空间需要操作系统相应权限。
 
 ```bash
-sudo python3 sample-rtc-network.py --interface eth0 --livekit-pid <宿主PID> --seconds 60 > server.ndjson
+sudo python3 maintenance/sample-rtc-network.py --interface eth0 --livekit-pid <宿主PID> --seconds 60 > server.ndjson
 ```
 
 将采样结果与客户端报告放到本机，从仓库根目录生成一张北京时间表。

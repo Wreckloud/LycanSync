@@ -66,6 +66,7 @@ $zip = [IO.Compression.ZipFile]::OpenRead($archive)
 try {
     $names = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
     if ('maintenance/maintain-releases.py' -cnotin $names) { throw '部署 ZIP 缺少发布维护工具' }
+    if ('maintenance/sample-rtc-network.py' -cnotin $names) { throw '部署 ZIP 缺少 RTC 网络采样工具' }
     if ('install.py' -cnotin $names) { throw '部署 ZIP 缺少首次安装入口' }
     if ('QUICKSTART.md' -cnotin $names) { throw '部署 ZIP 缺少服主首次安装手册' }
     if ($zip.Entries | Where-Object { $_.FullName.Contains('\') }) { throw 'ZIP 含非 Linux 目录分隔符' }
