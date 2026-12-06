@@ -167,7 +167,12 @@ Function PrepareApplicationReplacement
       ${EndIf}
       Call RestoreApplicationReplacement
     ${Else}
-      Call PreserveUnknownReplacementBackup
+      ; 清理可能只剩空壳。只尝试移除空目录，有内容时仍走保留备份的修复流程。
+      SetOutPath "$INSTDIR"
+      RMDir "$lycanBackupRoot"
+      ${If} ${FileExists} "$lycanBackupRoot"
+        Call PreserveUnknownReplacementBackup
+      ${EndIf}
     ${EndIf}
     ${If} ${FileExists} "$lycanBackupRoot"
       MessageBox MB_OK|MB_ICONSTOP "上次升级的备份仍无法处理。请关闭 LycanSync 并确认安装目录可写后重试。请保留 data 和升级备份。" /SD IDOK
