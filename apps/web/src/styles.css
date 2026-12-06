@@ -482,6 +482,20 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
   font-size: 13px;
 }
 
+/* 独立观看窗通过自己的页面加载样式，需要与主窗共用这组规则。 */
+.share-pause-placeholder {
+  container-type: size;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px;
+  text-align: center;
+  line-height: 1.4;
+}
+.share-pause-title { color: var(--text); font-size: clamp(12px, 10px + 1.8cqmin, 24px); font-weight: 600; }
+.share-pause-placeholder small { font-size: clamp(11px, 9px + 1.05cqmin, 18px); }
+
 .participant-media.is-selectable { cursor: pointer; }
 .participant-media.is-remote-control { cursor: default; touch-action: none; }
 

@@ -1412,6 +1412,41 @@ async function openWatching(page: Page) {
   return viewer;
 }
 
+test('暂停提示按成员卡片、窄网格和聚焦画面的可用空间调整字号', async ({ page }, testInfo) => {
+  await sharing(page, ['A', 'B', 'C', 'D']);
+  await page.evaluate(() => {
+    (window as unknown as { __viewingTest: { sharePaused(id: string, paused: boolean): void } }).__viewingTest.sharePaused('A', true);
+  });
+  const member = page.getByTestId('participant-card').filter({ hasText: '成员A' });
+  const card = member.locator('.share-pause-placeholder');
+  await expect(card).toBeVisible();
+  const readTitleSize = (hint: typeof card) => hint.getByText('共享画面已暂停', { exact: true })
+    .evaluate(title => Number.parseFloat(getComputedStyle(title).fontSize));
+  const cardFont = await readTitleSize(card);
+  await member.screenshot({ path: testInfo.outputPath('pause-member-card.png') });
+
+  const viewer = await openWatching(page);
+  await viewer.emulateMedia({ reducedMotion: 'reduce' });
+  await viewer.setViewportSize({ width: 760, height: 520 });
+  const tiles = viewer.locator('.viewing-tile:not([inert])');
+  await expect(tiles).toHaveCount(4);
+  const tile = tiles.filter({ hasText: '等待对方恢复画面' });
+  const hint = tile.locator('.share-pause-placeholder');
+  await expect(hint).toBeVisible();
+  const gridFont = await readTitleSize(hint);
+  expect(gridFont).toBeGreaterThan(cardFont);
+  expect(await hint.evaluate(element => element.scrollHeight <= element.clientHeight)).toBe(true);
+  await viewer.locator('.viewing-grid').screenshot({ path: testInfo.outputPath('pause-narrow-grid.png') });
+
+  await viewer.setViewportSize({ width: 1280, height: 800 });
+  await tile.getByRole('button', { name: '聚焦成员A' }).click();
+  await expect(tiles).toHaveCount(1);
+  await expect.poll(() => readTitleSize(hint)).toBeGreaterThan(gridFont);
+  expect(await hint.evaluate(element => element.scrollHeight <= element.clientHeight)).toBe(true);
+  await tile.screenshot({ path: testInfo.outputPath('pause-large-focus.png') });
+  await viewer.close();
+});
+
 test('混合宽高比的三路和四路共享等格排列，主窗和弹出窗复用聚焦过渡', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1412, height: 1000 });
   const sources = [

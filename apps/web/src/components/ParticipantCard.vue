@@ -312,7 +312,7 @@ onBeforeUnmount(() => {
             :author-for="annotations?.authorFor" :can-erase="canEraseAnnotation"
             @stroke="annotate" @erase="eraseAnnotations" @brush-width="changeAnnotationWidth" />
           <span v-if="media.muted" class="video-placeholder share-pause-placeholder" role="status">
-            共享画面已暂停
+            <span class="share-pause-title">共享画面已暂停</span>
             <small>{{ isLocal ? '共享窗口恢复后继续共享' : '等待对方恢复画面' }}</small>
           </span>
           <span v-else-if="networkPreviewPaused" class="video-placeholder">网络波动，已暂停预览</span>
@@ -377,9 +377,6 @@ onBeforeUnmount(() => {
 }
 .recording-indicator { position: absolute; top: 8px; right: 8px; z-index: 1; display: inline-flex; align-items: center; gap: 5px; padding: 3px 6px; border-radius: 4px; background: #0b0f14cc; color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; line-height: 16px; pointer-events: none; }
 .recording-indicator svg { color: var(--danger); flex-shrink: 0; }
-.private-control-placeholder, .share-pause-placeholder { display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 12px; text-align: center; }
-.private-control-placeholder small, .share-pause-placeholder small { font-size: 12px; }
-.share-pause-placeholder { color: var(--text); font-weight: 600; }
-.is-viewer .share-pause-placeholder { font-size: 16px; }
-.share-pause-placeholder small { color: var(--muted); font-weight: 400; }
+.private-control-placeholder { display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 12px; text-align: center; }
+.private-control-placeholder small { font-size: 12px; }
 </style>
