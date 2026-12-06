@@ -50,7 +50,7 @@ bool valid_size(DWORD width, DWORD height) {
   return width && height && uint64_t(width) * height <= 16'777'216;
 }
 
-// 同类 Chromium 窗口先检查客户区内部的首帧，避免把黑画布与成功返回混为一谈。
+// 在首帧客户区内部采样，较密的网格能覆盖暗色列表中的文字和图标。
 bool has_content_detail(const std::wstring &channel, const FrameSlot &slot) {
   if (!valid_size(slot.width, slot.height)) return false;
   Mapping frame;
@@ -58,9 +58,9 @@ bool has_content_detail(const std::wstring &channel, const FrameSlot &slot) {
                   size_t(slot.width) * slot.height * 4)) return false;
   const auto *pixels = static_cast<const DWORD *>(frame.view);
   DWORD minimum[3] = {255, 255, 255}, maximum[3]{};
-  for (DWORD row = 2; row <= 8; ++row) {
-    for (DWORD column = 2; column <= 8; ++column) {
-      const DWORD pixel = pixels[size_t(slot.height * row / 10) * slot.width + slot.width * column / 10];
+  for (DWORD row = 8; row <= 32; ++row) {
+    for (DWORD column = 8; column <= 32; ++column) {
+      const DWORD pixel = pixels[size_t(slot.height * row / 40) * slot.width + slot.width * column / 40];
       for (int c = 0; c < 3; ++c) {
         const DWORD value = (pixel >> (c * 8)) & 255;
         minimum[c] = (std::min)(minimum[c], value);
@@ -217,6 +217,8 @@ PrintWindowSupport print_window_support(const WindowVideoTarget &target) {
   DWORD length = 32768;
   if (!QueryFullProcessImageNameW(target.binding->process, 0, path, &length) || !GetClassNameW(target.window, cls, 128)) return PrintWindowSupport::none;
   const auto exe = std::filesystem::path(path).filename().wstring();
+  if (!_wcsicmp(exe.c_str(), L"cloudmusic.exe") && !wcscmp(cls, L"OrpheusBrowserHost"))
+    return PrintWindowSupport::probe_content;
   if (!wcscmp(cls, L"Chrome_WidgetWin_1")) {
     // PrintWindow 由应用绘制，能采到图像的来源也需要独立核对客户区映射。
     if (!_wcsicmp(exe.c_str(), L"chrome.exe")) return PrintWindowSupport::verified_client_mapping;
