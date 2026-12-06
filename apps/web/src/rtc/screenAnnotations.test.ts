@@ -125,6 +125,71 @@ describe('共享画面标记', () => {
     }
   });
 
+  it('每人只撤销一步，整笔绘制、连续擦除和清屏都由分享端同步', () => {
+    const f = fixture();
+    const sid = 'owner-video';
+    const points: AnnotationPoint[] = [[15, 40], [40, 60]];
+    const style = { part: 0, width: 8, mode: 'keep' } as const;
+    const visible = () => f.annotations.strokes.value.map(({ author, id }) => ({ author, id }));
+    const { annotations } = f;
+    try {
+      f.setEnabled(true);
+      const { key } = f.lastPacket().message;
+      const draw = (author: string, id: string, operationId?: string) => f.receive(author, {
+        type: 'stroke', key, sid, id, operationId, points, phase: 'complete', ...style,
+      });
+      const undo = (author: string) => f.receive(author, { type: 'undo', key, sid });
+      const erase = (id: string) => f.receive('viewer', {
+        type: 'erase', key, sid, operationId: 'one-drag', targets: [{ author: 'viewer', id }],
+      });
+
+      draw('viewer', 'first');
+      draw('viewer', 'second');
+      draw('other', 'peer-line');
+      draw('viewer', 'long-first', 'long-gesture');
+      draw('viewer', 'long-last', 'long-gesture');
+      undo('viewer');
+      const earlier = [{ author: 'viewer', id: 'first' }, { author: 'viewer', id: 'second' }, { author: 'other', id: 'peer-line' }];
+      expect(visible()).toEqual(earlier);
+      undo('viewer');
+      expect(visible()).toEqual(earlier);
+
+      erase('first');
+      erase('second');
+      expect(visible()).toEqual([earlier[2]]);
+      undo('viewer');
+      expect(visible().map(({ author }) => author)).toEqual(['other', 'viewer', 'viewer']);
+      expect(visible().slice(1).every(({ id }) => !['first', 'second'].includes(id))).toBe(true);
+      expect(f.lastPacket()).toMatchObject({
+        message: { type: 'ink', phase: 'complete', author: 'viewer', points, ...style },
+        options: { reliable: true, destinationIdentities: ['viewer', 'other'] },
+      });
+
+      annotations.clear('owner', sid);
+      draw('other', 'new-line');
+      annotations.undo('owner', sid);
+      expect(visible().map(({ author }) => author)).toEqual(['other', 'other', 'viewer', 'viewer']);
+      expect(visible()[0]).toEqual({ author: 'other', id: 'new-line' });
+      undo('other');
+      expect(visible().some(({ id }) => id === 'new-line')).toBe(false);
+
+      draw('viewer', 'before-clear');
+      for (let index = 0; index < 9; index++) draw('other', `extra-${index}`);
+      const countBeforeClear = visible().length;
+      annotations.clear('owner', sid);
+      expect(visible()).toEqual([]);
+      annotations.undo('owner', sid);
+      expect(visible()).toHaveLength(countBeforeClear);
+      undo('viewer');
+      expect(visible()).toHaveLength(countBeforeClear - 1);
+      expect(visible().filter(({ author }) => author === 'viewer')).toHaveLength(2);
+
+      f.switchSource('next-video');
+      annotations.undo('owner', sid);
+      expect(visible()).toEqual([]);
+    } finally { annotations.reset(); }
+  });
+
   it('默认关闭，开启后公开画面的当前和迟到观看者均可绘制，关闭立即撤销', () => {
     vi.useFakeTimers();
     const f = fixture();

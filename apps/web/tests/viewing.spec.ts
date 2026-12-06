@@ -48,6 +48,7 @@ export function useRtcRoom(options) {
   const remoteControlAvailable = ref({}), remoteControlRequest = ref(null);
   const controlApprovals = [];
   const inputs = [], annotationPackets = [];
+  const annotationOwners = new Map();
   const annotations = markRaw(useScreenAnnotations({ room: () => room.value, localShare: () => {
     void revision.value;
     const publication = local.getTrackPublication(Track.Source.ScreenShare);
@@ -99,6 +100,10 @@ export function useRtcRoom(options) {
   const local = makeParticipant('user-viewing-user', '自己', true);
   local.publishData = async (payload, options) => {
     annotationPackets.push({ message: JSON.parse(new TextDecoder().decode(payload)), options });
+    for (const identity of options?.destinationIdentities ?? []) {
+      const owner = annotationOwners.get(identity);
+      if (owner) owner.annotations.receive(owner.room, local.identity, payload);
+    }
   };
   const friends = ['A','B','C','D','E','F','G','H'].map((id) => makeParticipant(id, '成员' + id));
   window.__viewingTest = {
@@ -181,6 +186,14 @@ export function useRtcRoom(options) {
     grant(identity) { remoteControlPending.value = null; remoteControlActive.value = { identity, shareSessionId: identity + '-share', controlSessionId: identity + '-control', trackSid: 'share-' + identity }; },
     inputEvents() { return inputs.slice(); },
     annotationPackets() { return annotationPackets.slice(); },
+    authorizeAnnotationOwner(identity) {
+      const ownerRoom = { localParticipant: { identity, publishData: async (payload, { destinationIdentities }) => {
+        if (destinationIdentities.includes(local.identity)) annotations.receive(room.value, identity, payload);
+      } }, remoteParticipants: new Map([[local.identity, local]]) };
+      const owner = useScreenAnnotations({ room: () => ownerRoom, localShare: () => ({ sid: 'share-' + identity }) });
+      annotationOwners.set(identity, { room: ownerRoom, annotations: owner });
+      owner.updateLocalShare();
+    },
     permitAnnotation(identity, allowed) {
       annotations.receive(room.value, identity, new TextEncoder().encode(JSON.stringify({
         type: 'permit', sid: 'share-' + identity, key: allowed ? 'permit-for-test' : null,
@@ -206,6 +219,7 @@ export function useRtcRoom(options) {
     reorder() { participants.value = [local, ...friends.slice().reverse()]; revision.value++; }
   };
   window.addEventListener('pagehide', () => {
+    for (const owner of annotationOwners.values()) owner.annotations.reset();
     shareAudioTracks.forEach(audio => audio.mediaStreamTrack.stop());
     void shareAudioContext?.close();
     for (const { video, source } of screenSources.values()) { video.stop(); source.stop(); }
@@ -2018,6 +2032,102 @@ test('远控授权和画面匹配后才打开专用控制窗，普通观看关�
   await expect(page.getByRole('button', { name: '请求远程控制', exact: true })).toHaveCSS('opacity', '1');
 });
 
+test('共享画笔切换不撑高底栏，Ctrl+Z 恢复上一次笔迹操作', async ({ page }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await sharing(page, ['A']);
+  await page.evaluate(() => {
+    const rtc = (window as unknown as { __viewingTest: {
+      authorizeAnnotationOwner(id: string): void; paintShare(id: string, width: number, height: number, color: string): void;
+    } }).__viewingTest;
+    rtc.authorizeAnnotationOwner('A');
+    rtc.paintShare('A', 320, 180, '#304554');
+  });
+  const share = page.getByRole('button', { name: '观看成员A的共享画面', exact: true });
+  await expect(share).toBeVisible();
+  await share.click();
+  const tile = page.locator('.viewing-tile:not([inert])');
+  const toolbar = tile.locator('.viewing-actions');
+  const canvas = tile.locator('.screen-annotation-interaction');
+  const ink = tile.locator('.screen-annotation-ink');
+  const pen = tile.getByRole('button', { name: '开启画笔', exact: true });
+  const stop = tile.getByRole('button', { name: '退出绘制', exact: true });
+  const palette = tile.getByRole('group', { name: '画笔粗细和颜色' });
+  const undo = () => page.keyboard.press('Control+z');
+  const restore = tile.getByRole('button', { name: '保留', exact: true });
+
+  for (const width of [1440, 760]) {
+    await page.setViewportSize({ width, height: 820 });
+    await tile.hover();
+    await expect(pen).toBeInViewport();
+    const initial = await toolbar.evaluate(element => element.getBoundingClientRect().height);
+    await toolbar.screenshot({ path: testInfo.outputPath(`brush-toolbar-${width}-closed.png`) });
+    await pen.click();
+    expect(await toolbar.evaluate(element => element.getBoundingClientRect().height)).toBe(initial);
+    await restore.click();
+    expect(await toolbar.evaluate(element => element.getBoundingClientRect().height)).toBe(initial);
+    await tile.getByRole('button', { name: '画笔颜色', exact: true }).click();
+    await expect(palette).toBeInViewport();
+    expect(await toolbar.evaluate(element => element.getBoundingClientRect().height)).toBe(initial);
+    await toolbar.screenshot({ path: testInfo.outputPath(`brush-toolbar-${width}-open.png`) });
+    await tile.getByRole('button', { name: '画笔颜色', exact: true }).click();
+    await stop.click();
+  }
+
+  await pen.click();
+  await expect(canvas).toBeVisible();
+  const bounds = (await canvas.boundingBox())!;
+  const x = bounds.x + bounds.width * .25;
+  const y = bounds.y + bounds.height * .3;
+  const step = Math.min(55, bounds.height * .15);
+  const draw = async (row: number, pause = false) => {
+    await page.mouse.move(x, row);
+    await page.mouse.down();
+    if (pause) {
+      await page.mouse.move(x + step, row, { steps: 5 });
+      const path = await ink.first().getAttribute('d');
+      await page.waitForTimeout(6_400);
+      await expect(ink).toHaveCount(1);
+      await expect(ink.first()).toHaveAttribute('d', path!);
+    }
+    await page.mouse.move(x + 2 * step, row, { steps: 10 });
+    await page.mouse.up();
+  };
+  await draw(y, true);
+  await draw(y + step);
+  await expect(ink).toHaveCount(2);
+  await expect(ink.first()).toHaveCSS('filter', 'none');
+  await undo();
+  await expect(ink).toHaveCount(1);
+  await undo();
+  await expect(ink).toHaveCount(1);
+  await draw(y + step);
+  await page.mouse.move(x + step, y - 12);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(x + step, y + step + 12, { steps: 12 });
+  await page.mouse.up({ button: 'right' });
+  await expect(ink).toHaveCount(0);
+  await undo();
+  await expect(ink).toHaveCount(2);
+
+  await tile.getByRole('button', { name: '清屏', exact: true }).click();
+  await tile.getByRole('button', { name: '清空', exact: true }).click();
+  await expect(ink).toHaveCount(0);
+  await undo();
+  await expect(ink).toHaveCount(2);
+  await tile.screenshot({ path: testInfo.outputPath('brush-after-undo.png') });
+
+  const longY = y + step * 2;
+  await page.mouse.move(x, longY);
+  await page.mouse.down();
+  for (let segment = 0; segment < 10; segment++) {
+    await page.mouse.move(x + (segment % 2 === 0 ? step * 3 : 0), longY + segment * 4, { steps: 12 });
+  }
+  await page.mouse.up();
+  await expect.poll(() => ink.count()).toBeGreaterThan(3);
+  await undo();
+  await expect(ink).toHaveCount(2);
+});
+
 test('共享画笔受当前画面授权，在聚焦和远控保留相同画笔并释放键鼠', { tag: '@annotation-colors' }, async ({ page }, testInfo) => {
   type TestRtc = { grant(id: string): void; control(id: string): void; permitAnnotation(id: string, allowed: boolean): void;
     relayFirstAnnotation(owner: string, author: string, phase: 'preview' | 'complete', tip?: [number, number]): void;
@@ -2169,6 +2279,10 @@ test('共享画笔受当前画面授权，在聚焦和远控保留相同画笔�
   await controller.keyboard.press('c');
   expect((await inputs()).length).toBe(beforeDrawing);
   const readPackets = () => page.evaluate(() => (window as unknown as { __viewingTest: TestRtc }).__viewingTest.annotationPackets());
+  await controller.keyboard.press('Control+z');
+  expect((await inputs()).length).toBe(beforeDrawing);
+  await expect.poll(async () => (await readPackets()).some(({ message, options }) => message.type === 'undo' && options.reliable
+    && options.destinationIdentities.join() === 'A')).toBe(true);
   await expect.poll(async () => (await readPackets()).some(({ message, options }) => message.type === 'stroke' && message.phase === 'complete'
     && message.color === '#77bcff' && message.width === 12 && message.mode === 'keep' && options.reliable
     && options.destinationIdentities.join() === 'A')).toBe(true);

@@ -111,9 +111,14 @@ function canEraseAnnotation(author: string) {
   return Boolean(sid && props.annotationMode && annotations?.canErase(props.participant.identity, sid, author));
 }
 
-function eraseAnnotations(targets: AnnotationTarget[]) {
+function eraseAnnotations(targets: AnnotationTarget[], operationId: string) {
   const sid = media.value.publication?.trackSid;
-  if (sid && props.annotationMode) annotations?.erase(props.participant.identity, sid, targets);
+  if (sid && props.annotationMode) annotations?.erase(props.participant.identity, sid, targets, operationId);
+}
+
+function undoAnnotation() {
+  const sid = media.value.publication?.trackSid;
+  if (sid && props.annotationMode) annotations?.undo(props.participant.identity, sid);
 }
 
 function changeAnnotationWidth(width: AnnotationWidth) {
@@ -310,7 +315,7 @@ onBeforeUnmount(() => {
             :brush-mode="annotations?.brush.mode.value" :brush-tool="annotations?.brush.tool.value"
             :drawing-key="annotationKey" :local-author="annotations?.localAuthor()"
             :author-for="annotations?.authorFor" :can-erase="canEraseAnnotation"
-            @stroke="annotate" @erase="eraseAnnotations" @brush-width="changeAnnotationWidth" />
+            @stroke="annotate" @erase="eraseAnnotations" @undo="undoAnnotation" @brush-width="changeAnnotationWidth" />
           <span v-if="media.muted" class="video-placeholder share-pause-placeholder" role="status">
             <span class="share-pause-title">共享画面已暂停</span>
             <small>{{ isLocal ? '共享窗口恢复后继续共享' : '等待对方恢复画面' }}</small>
