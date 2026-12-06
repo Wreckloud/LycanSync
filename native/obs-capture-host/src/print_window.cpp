@@ -207,7 +207,7 @@ struct WorkerBitmap {
     if (icon.hbmMask) DeleteObject(icon.hbmMask);
   }
 };
-enum class PrintWindowSupport { none, verified, verified_client_mapping, probe_content };
+enum class PrintWindowSupport { none, verified, verified_client_mapping, krita_client_mapping, probe_content };
 
 PrintWindowSupport print_window_support(const WindowVideoTarget &target) {
   win_version_info version{};
@@ -227,8 +227,8 @@ PrintWindowSupport print_window_support(const WindowVideoTarget &target) {
     if (!_wcsicmp(exe.c_str(), L"ChatGPT.exe")) return PrintWindowSupport::verified;
     if (FindWindowExW(target.window, nullptr, L"Chrome_RenderWidgetHostHWND", nullptr)) return PrintWindowSupport::probe_content;
   }
-  if ((!_wcsicmp(exe.c_str(), L"krita.exe") && !wcscmp(cls, L"Qt5157QWindowIcon"))
-      || (!_wcsicmp(exe.c_str(), L"dontstarve_steam_x64.exe") && !wcscmp(cls, L"opengles2.0"))) return PrintWindowSupport::verified;
+  if (!_wcsicmp(exe.c_str(), L"krita.exe") && !wcscmp(cls, L"Qt5157QWindowIcon")) return PrintWindowSupport::krita_client_mapping;
+  if (!_wcsicmp(exe.c_str(), L"dontstarve_steam_x64.exe") && !wcscmp(cls, L"opengles2.0")) return PrintWindowSupport::verified;
   return PrintWindowSupport::none;
 }
 }  // namespace
@@ -252,17 +252,17 @@ void register_print_window_source() {
   obs_register_source(&info);
 }
 
-obs_source_t *try_auto_print_window_source(const WindowVideoTarget &target, bool show_cursor, bool &annotation_client_area) {
+PrintWindowAttempt try_auto_print_window_source(const WindowVideoTarget &target, bool show_cursor) {
   const auto support = print_window_support(target);
-  if (support == PrintWindowSupport::none) return nullptr;
+  if (support == PrintWindowSupport::none) return {};
+  const bool requires_borderless = support == PrintWindowSupport::krita_client_mapping;
   auto *source = obs_source_create_private(source_id, "LycanSync selected window", nullptr);
   auto *state = source ? static_cast<PrintSource *>(obs_obj_get_data(source)) : nullptr;
   if (state && state->start(target, show_cursor, support == PrintWindowSupport::probe_content)) {
-    annotation_client_area = support == PrintWindowSupport::verified_client_mapping;
-    return source;
+    return {source, requires_borderless || support == PrintWindowSupport::verified_client_mapping, requires_borderless};
   }
   obs_source_release(source);
-  return nullptr;
+  return {nullptr, false, requires_borderless};
 }
 
 bool print_window_failed(obs_source_t *source) {

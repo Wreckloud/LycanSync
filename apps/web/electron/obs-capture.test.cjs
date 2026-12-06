@@ -156,7 +156,11 @@ test('OBS 真实来源纹理经生产入口到页面轨道，重复停止及故�
           && entry.exactCaptureSize && entry.hiddenInBackground), details);
       }
     }
-    if (process.env.LYCANSYNC_CAPTURE_APPLICATION_CHECK === '1' && process.env.LYCANSYNC_CAPTURE_APPLICATION_WINDOW_ID) {
+    if (process.env.LYCANSYNC_CAPTURE_KRITA_ANNOTATION_CHECK === '1') {
+      assert.equal(result.cases[0]?.mode, 'krita-annotation', details);
+      assert.equal(result.cases[0]?.actualMethod, 'print-window', details);
+      assert.ok(result.cases[0]?.exactCaptureSize && result.cases[0]?.referenceMarkers === 5 && result.cases[0]?.hostRetained, details);
+    } else if (process.env.LYCANSYNC_CAPTURE_APPLICATION_CHECK === '1' && process.env.LYCANSYNC_CAPTURE_APPLICATION_WINDOW_ID) {
       assert.ok(result.cases.every(entry => entry.occlusionChecked === (Number(process.env.LYCANSYNC_CAPTURE_APPLICATION_REPEATS ?? 1) === 1)
         && entry.hostRetained), details);
     }

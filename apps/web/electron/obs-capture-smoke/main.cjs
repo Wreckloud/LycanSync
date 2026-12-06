@@ -22,6 +22,7 @@ const resourceCheck = process.env.LYCANSYNC_CAPTURE_RESOURCE_CHECK === '1';
 const qualityCheck = process.env.LYCANSYNC_CAPTURE_QUALITY_CHECK === '1';
 const windowCheck = process.env.LYCANSYNC_CAPTURE_WINDOW_CHECK === '1';
 const windowAnnotationCheck = process.env.LYCANSYNC_CAPTURE_WINDOW_ANNOTATION_CHECK === '1';
+const kritaAnnotationCheck = process.env.LYCANSYNC_CAPTURE_KRITA_ANNOTATION_CHECK === '1';
 const gameCheck = process.env.LYCANSYNC_CAPTURE_GAME_CHECK === '1';
 const repeatCheck = process.env.LYCANSYNC_CAPTURE_REPEAT_CHECK === '1';
 if (repeatCheck && !windowCheck && !gameCheck) throw new Error('repeatCheckRequiresTestWindow');
@@ -29,6 +30,7 @@ const applicationCheck = process.env.LYCANSYNC_CAPTURE_APPLICATION_CHECK === '1'
 const windowFallbackCheck = process.env.LYCANSYNC_CAPTURE_WINDOW_FALLBACK_CHECK === '1';
 if (windowFallbackCheck && !applicationCheck) throw new Error('windowFallbackCheckRequiresApplicationCheck');
 if (windowAnnotationCheck && !windowCheck && !applicationCheck) throw new Error('windowAnnotationCheckRequiresTestWindow');
+if (kritaAnnotationCheck && (!windowAnnotationCheck || !applicationCheck)) throw new Error('kritaAnnotationCheckRequiresWindowAnnotation');
 const applicationRepeats = Number(process.env.LYCANSYNC_CAPTURE_APPLICATION_REPEATS ?? 1);
 if (![1, 2, 3].includes(applicationRepeats)) throw new Error('invalidApplicationTestRepeats');
 const startupCheck = process.env.LYCANSYNC_CAPTURE_STARTUP_CHECK === '1';
@@ -145,11 +147,11 @@ async function showTestAnnotation(overlay, capture, bounds) {
   const layer = await until(() => BrowserWindow.getAllWindows().find(candidate => candidate !== window && candidate.isVisible()));
   const overlayBounds = layer.getContentBounds();
   assert(['x', 'y', 'width', 'height'].every(key => overlayBounds[key] === bounds[key]), 'windowAnnotationBoundsMismatch');
-  await until(() => layer.webContents.executeJavaScript('document.querySelectorAll("polyline").length === 1'));
+  await until(() => layer.webContents.executeJavaScript('document.querySelectorAll("#strokes > *").length === 1'));
   return layer;
 }
 
-async function checkBrowserFixtureMapping(capture, windowId) {
+async function checkApplicationFixtureMapping(capture, windowId, colors) {
   assert(/^[1-9]\d{0,19}$/.test(windowId), 'applicationAnnotationFixtureMissing');
   const measured = await targetHelper.readAnnotationWindow(capture.sessionId);
   assert(measured, 'applicationAnnotationClientUnavailable');
@@ -160,15 +162,22 @@ async function checkBrowserFixtureMapping(capture, windowId) {
     const context = canvas.getContext('2d');
     context.drawImage(video, 0, 0);
     const rgba = context.getImageData(0, 0, canvas.width, canvas.height).data;
-    return [[255, 144, 0], [144, 64, 255]].map(color => {
+    const minimumRun = Math.max(12, Math.floor(canvas.width * .012));
+    return ${JSON.stringify(colors)}.map(color => {
       let left = canvas.width, top = canvas.height, right = -1, bottom = -1;
       for (let y = Math.floor(canvas.height / 8); y < canvas.height; y++) {
-        for (let x = 0; x < canvas.width; x++) {
+        let run = 0;
+        for (let x = 0; x <= canvas.width; x++) {
           const i = (y * canvas.width + x) * 4;
-          if (color.every((channel, index) => Math.abs(rgba[i + index] - channel) <= 25)) {
-            left = Math.min(left, x); top = Math.min(top, y);
-            right = Math.max(right, x); bottom = Math.max(bottom, y);
+          if (x < canvas.width && color.every((channel, index) => Math.abs(rgba[i + index] - channel) <= 25)) {
+            run++;
+            continue;
           }
+          if (run >= minimumRun) {
+            left = Math.min(left, x - run); top = Math.min(top, y);
+            right = Math.max(right, x - 1); bottom = Math.max(bottom, y);
+          }
+          run = 0;
         }
       }
       return right - left > 10 && bottom - top > 10 && {
@@ -181,7 +190,8 @@ async function checkBrowserFixtureMapping(capture, windowId) {
   const { x, y, width, height } = measured.bounds;
   const coordinates = markers.map(marker => [x + Math.round(marker.left * width), y + Math.round(marker.top * height),
     x + Math.round(marker.right * width), y + Math.round(marker.bottom * height)]);
-  // 只读取自建 Chrome 的色卡边界像素，返回匹配结果，不保存桌面画面。
+  if (kritaAnnotationCheck) process.stdout.write(`${JSON.stringify({ phase: 'kritaAnnotationMarkers', coordinates })}\n`);
+  // 只读取专用测试窗口的色卡边界像素，返回匹配结果，不保存桌面画面。
   const { stdout } = await promisify(execFile)('powershell.exe', ['-NoProfile', '-Command', `
 Add-Type @'
 using System;
@@ -212,10 +222,22 @@ public static class AnnotationFixturePixels {
   }
 }
 '@
-[AnnotationFixturePixels]::Aligns(${windowId}, ${coordinates[0].join(', ')}, 255, 144, 0) -and
-  [AnnotationFixturePixels]::Aligns(${windowId}, ${coordinates[1].join(', ')}, 144, 64, 255)
+${coordinates.map((bounds, index) => `[AnnotationFixturePixels]::Aligns(${windowId}, ${[...bounds, ...colors[index]].join(', ')})`).join(' -and ')}
 `], { timeout: 5000, windowsHide: true });
   assert(stdout.trim() === 'True', 'applicationAnnotationDesktopPixelsMismatch');
+}
+
+async function stopPrintWindowWorker(state) {
+  // 只结束本轮 OBS 创建的 PrintWindow 子进程，保留被共享应用和采集会话。
+  const { stdout } = await promisify(execFile)('powershell.exe', ['-NoProfile', '-Command', `
+$worker = @(Get-CimInstance Win32_Process -Filter 'ParentProcessId = ${state.child.pid}' | Where-Object {
+  $_.Name -eq 'lycansync-obs-capture-host.exe' -and $_.CommandLine -match '\\s--print-window\\s'
+})
+if ($worker.Count -ne 1) { throw 'windowFallbackWorkerMissing' }
+Stop-Process -Id $worker[0].ProcessId -ErrorAction Stop
+'workerStopped'
+`], { windowsHide: true, timeout: 5000 });
+  assert(stdout.trim() === 'workerStopped', 'windowFallbackWorkerNotStopped');
 }
 
 async function finish(result) {
@@ -353,8 +375,10 @@ app.whenReady().then(async () => {
   production.activityMonitor = { isCaptureGame: async () => gameCheck };
   await window.loadFile(resolve(projectRoot, 'release/build-cache/obs-32.2.2/smoke-page/renderer.html'));
   process.stdout.write('{"phase":"pageLoaded"}\n');
-  if (windowAnnotationCheck) window.show();
-  else window.showInactive();
+  if (!kritaAnnotationCheck) {
+    if (windowAnnotationCheck) window.show();
+    else window.showInactive();
+  }
   const gpuInfo = await app.getGPUInfo('complete');
   gpuDiagnostics = { devices: gpuInfo.gpuDevice?.map(device => ({ vendorId: device.vendorId, deviceId: device.deviceId, active: device.active })),
     renderer: gpuInfo.auxAttributes?.glRenderer, features: app.getGPUFeatureStatus() };
@@ -498,9 +522,10 @@ $markerWindow = [IntPtr]::new([long]${windowHandle})
   }
   if (applicationCheck) {
     const existingWindowId = process.env.LYCANSYNC_CAPTURE_APPLICATION_WINDOW_ID;
-    if (windowAnnotationCheck && existingWindowId) throw new Error('windowAnnotationCheckRequiresSyntheticWindow');
+    if (windowAnnotationCheck && existingWindowId && !kritaAnnotationCheck) throw new Error('windowAnnotationCheckRequiresSyntheticWindow');
     const browserPages = [];
     const kritaAnimation = process.env.LYCANSYNC_CAPTURE_KRITA_ANIMATION === '1';
+    if (kritaAnnotationCheck && (kritaAnimation || !existingWindowId || applicationRepeats !== 1)) throw new Error('kritaFixtureWindowRequired');
     if (kritaAnimation && (!existingWindowId || applicationRepeats !== 1)) throw new Error('kritaFixtureWindowRequired');
     if (existingWindowId && !/^[1-9]\d{0,19}$/.test(existingWindowId)) throw new Error('invalidApplicationTestWindow');
     if (!existingWindowId) {
@@ -543,6 +568,10 @@ $markerWindow = [IntPtr]::new([long]${windowHandle})
       const target = await targetHelper.inspectVideoSource(sources[0].sourceId);
       if (kritaAnimation) {
         assert(/[/\\]krita\.exe$/i.test(target.executable) && sources[0].title.includes('LycanSync-BlueGreen.kra'), 'kritaFixtureMismatch');
+      }
+      if (kritaAnnotationCheck) {
+        assert(/[/\\]krita\.exe$/i.test(target.executable) && sources[0].title.includes('LycanSync-Krita-Annotation-Fixture.png'),
+          'kritaAnnotationFixtureMismatch');
       }
       production.activityMonitor = createActivityHelper({ enabled: true,
         executablePath: () => resolve(projectRoot, 'native/activity-helper/target/release/lycansync-activity.exe'), onActivity: () => {} });
@@ -624,8 +653,8 @@ $markerWindow = [IntPtr]::new([long]${windowHandle})
         : palette.has('child-magenta') && palette.has('child-cyan') ? 'browser-popup' : undefined;
       assert(existingWindowId || (browserKind && palette.size === 2), 'browserWindowPixelsMismatch');
       assert(after.input.submittedFrames > before.input.submittedFrames + 10
-        && after.presented > before.presented + 10, 'applicationFramesStalled');
-      if (existingWindowId && applicationRepeats === 1) {
+        && (kritaAnnotationCheck || after.presented > before.presented + 10), 'applicationFramesStalled');
+      if (existingWindowId && applicationRepeats === 1 && !kritaAnnotationCheck) {
         // 只移动测试接收窗，让色块覆盖已授权来源中心；不激活或操作被采集应用。
         const readCenter = async () => {
           const { stdout } = await promisify(execFile)('powershell.exe', ['-NoProfile', '-Command', `
@@ -685,32 +714,52 @@ $coverWindow = [ApplicationCaptureCenter]::GetAncestor([ApplicationCaptureCenter
       const sourceDiagnostics = await renderer('diagnostics()');
       assert(sourceDiagnostics.sourceKind === 'window' && sourceDiagnostics.captureBackend === 'obsLibobs', 'applicationDiagnosticsMismatch');
       const build = Number(require('node:os').release().split('.')[2]);
-      const expectsPrint = existingWindowId ? process.env.LYCANSYNC_EXPECT_PRINT_WINDOW === '1' : build >= 19041 && build < 20348;
+      const expectsPrint = existingWindowId ? kritaAnnotationCheck || process.env.LYCANSYNC_EXPECT_PRINT_WINDOW === '1' : build >= 19041 && build < 20348;
       const expectedMethod = expectsPrint ? 'print-window' : 'wgc-window';
       assert(state.captureMethod === expectedMethod, 'applicationAutomaticMethodMissing');
       if (annotation) {
         testPhase = 'application-annotation-position';
         assert(state.captureMethod === 'print-window', 'applicationAnnotationRequiresPrintWindow');
         const [page, other] = browserKind === 'browser-main' ? browserPages : [...browserPages].reverse();
-        assert(page, 'applicationAnnotationFixtureMissing');
-        await page.bringToFront();
+        if (!kritaAnnotationCheck) {
+          assert(page, 'applicationAnnotationFixtureMissing');
+          await page.bringToFront();
+        }
         const capture = production.nativeVideo.current;
         assert(capture.annotationFrameSize, 'applicationAnnotationFrameSizeUnavailable');
+        if (kritaAnnotationCheck) {
+          const placement = await targetHelper.readAnnotationWindow(capture.sessionId);
+          process.stdout.write(`${JSON.stringify({ phase: 'kritaAnnotationPlacement', size: capture.annotationFrameSize, placement })}\n`);
+        }
         const bounds = await waitForAnnotationBounds(capture);
         testPhase = 'application-annotation-pixels';
-        await checkBrowserFixtureMapping(capture, source.windowId);
+        const colors = [[255, 144, 0], [144, 64, 255]];
+        if (kritaAnnotationCheck) colors.push([237, 73, 91], [57, 184, 119], [54, 174, 224]);
+        await checkApplicationFixtureMapping(capture, source.windowId, colors);
         try {
           testPhase = 'application-annotation-show';
           const layer = await showTestAnnotation(annotation.overlay, capture, bounds);
-          // 同一窗口退到后台时撤下笔迹，采集仍能继续读到同一测试来源。
-          testPhase = 'application-annotation-hide';
-          await other.bringToFront();
-          await until(() => !layer.isVisible() && renderer('probe(960,540)').then(sample => sample.presented > after.presented));
+          if (other) {
+            // 同一窗口退到后台时撤下笔迹，采集仍能继续读到同一测试来源。
+            testPhase = 'application-annotation-hide';
+            await other.bringToFront();
+            await until(() => !layer.isVisible() && renderer('probe(960,540)').then(sample => sample.presented > after.presented));
+          }
           assert(!annotation.failure, annotation.failure);
         } finally { annotation.overlay.stop(capture.sessionId); }
-        cases.push({ mode: browserKind, actualMethod: state.captureMethod, freshPixelsChecked: true, exactCaptureSize: true,
-          hiddenInBackground: true, hostRetained: manager.state === state && !state.closed });
-        await renderer('stop()');
+        cases.push({ mode: kritaAnnotationCheck ? 'krita-annotation' : browserKind, actualMethod: state.captureMethod,
+          freshPixelsChecked: true, exactCaptureSize: true, referenceMarkers: colors.length,
+          ...(other && { hiddenInBackground: true }), hostRetained: manager.state === state && !state.closed });
+        if (kritaAnnotationCheck) {
+          testPhase = 'krita-no-border-fallback';
+          await stopPrintWindowWorker(state);
+          await until(() => failures.length > 0);
+          await until(() => !production.nativeVideo.current);
+          assert(state.captureMethod === 'print-window' && !captureEvidence.some(event => event.captureMethod === 'wgc-window'),
+            'kritaUnexpectedBorderFallback');
+        } else {
+          await renderer('stop()');
+        }
         continue;
       }
       let contentCorrelation;
@@ -770,16 +819,7 @@ $coverWindow = [ApplicationCaptureCenter]::GetAncestor([ApplicationCaptureCenter
             return probe.muted && probe;
           });
         }
-        // 只结束本轮 OBS 创建的 PrintWindow 子进程，保留被共享应用和采集会话。
-        const { stdout } = await promisify(execFile)('powershell.exe', ['-NoProfile', '-Command', `
-$worker = @(Get-CimInstance Win32_Process -Filter 'ParentProcessId = ${state.child.pid}' | Where-Object {
-  $_.Name -eq 'lycansync-obs-capture-host.exe' -and $_.CommandLine -match '\\s--print-window\\s'
-})
-if ($worker.Count -ne 1) { throw 'windowFallbackWorkerMissing' }
-Stop-Process -Id $worker[0].ProcessId -ErrorAction Stop
-'workerStopped'
-`], { windowsHide: true, timeout: 5000 });
-        assert(stdout.trim() === 'workerStopped', 'windowFallbackWorkerNotStopped');
+        await stopPrintWindowWorker(state);
         if (restoreWindow) {
           // 超过 WGC 首帧超时，仍最小化时必须保留原会话并保持暂停。
           await sleep(6250);
@@ -819,7 +859,9 @@ Stop-Process -Id $worker[0].ProcessId -ErrorAction Stop
         hostRetained: manager.state === state && !state.closed });
     }
     if (!existingWindowId) assert(new Set(cases.map((entry) => entry.mode)).size === 2, 'browserWindowsNotDistinct');
-    assert(failures.length === 0 && !diagnostics.some((entry) => /Uncaught|Double destroy/.test(entry)), 'applicationCaptureFailure');
+    const expectedFailure = kritaAnnotationCheck
+      ? failures.length === 1 && failures[0].code === 'obsWindowCaptureStartFailed' : failures.length === 0;
+    assert(expectedFailure && !diagnostics.some((entry) => /Uncaught|Double destroy/.test(entry)), 'applicationCaptureFailure');
     await finish({ ok: true });
     return;
   }

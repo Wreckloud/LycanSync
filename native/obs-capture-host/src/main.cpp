@@ -123,6 +123,7 @@ struct HostState {
   const char *selection_rejection = nullptr;
   std::string requested_method = "auto";
   bool border_allowed = false;
+  bool window_fallback_allowed = false;
   bool gpu_wait_reported = false;
   size_t next_slot = 0;
   std::optional<std::chrono::steady_clock::time_point> mutex_wait_started;
@@ -412,7 +413,7 @@ bool window_delivery_allowed(obs_source_t *source) {
              : print_window_failed(source) ? "obsWindowCaptureStartFailed" : nullptr)
           : window_video_failure(source, g_host.window_target);
   if (failure) {
-    if (std::string_view(g_host.capture_method) == "print-window" && g_host.border_allowed
+    if (std::string_view(g_host.capture_method) == "print-window" && g_host.window_fallback_allowed
         && std::string_view(failure) == "obsWindowCaptureStartFailed") {
       // WGC 初始化会等待 OBS 图形线程，由命令线程替换来源。
       g_host.window_fallback_requested = true;
@@ -930,10 +931,16 @@ int capture(const std::array<std::string, 12> &arguments, const std::filesystem:
         ? create_elevated_game_source(window_target, capture_cursor_argument == "0", frame_rate, g_adapter_index, source_error)
         : create_game_video_source(window_target, capture_cursor_argument == "0", source_error);
   } else if (window_source) {
-    if (window_method == "auto")
-      source = try_auto_print_window_source(window_target, capture_cursor_argument == "1", g_host.annotation_client_area);
+    const auto print_window = window_method == "auto"
+        ? try_auto_print_window_source(window_target, capture_cursor_argument == "1") : PrintWindowAttempt{};
+    source = print_window.source;
+    // 已验证的 Krita 自动共享固定无边框，采集失败后也不得换成带黄框的 WGC。
+    g_host.window_fallback_allowed = g_host.border_allowed && !print_window.requires_borderless;
     if (source) {
       g_host.capture_method = "print-window";
+      g_host.annotation_client_area = print_window.annotation_client_area;
+    } else if (print_window.requires_borderless) {
+      source_error = "obsWindowCaptureStartFailed";
     } else {
       source = create_window_video_source(window_target, capture_cursor_argument == "0",
           hide_border_argument == "1", window_method, source_error);
@@ -1062,7 +1069,7 @@ int capture(const std::array<std::string, 12> &arguments, const std::filesystem:
       g_host.window_fallback_ready_by = std::chrono::steady_clock::now() + kWindowFallbackTimeout;
       obs_add_main_rendered_callback(render_shared_frame, source);
     }
-    const bool awaiting_print_window_failure = std::string_view(g_host.capture_method) == "print-window" && g_host.border_allowed;
+    const bool awaiting_print_window_failure = std::string_view(g_host.capture_method) == "print-window" && g_host.window_fallback_allowed;
     if (!commands.next(command, recording.active() || awaiting_monitor_source || awaiting_print_window_failure)) {
       if (commands.closed()) break;
       continue;
