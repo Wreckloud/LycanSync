@@ -55,11 +55,17 @@ foreach ($name in $downloadFiles) {
 }
 $livekitBinary = Join-Path $projectRoot 'release/livekit/livekit-server'
 $livekitProvenance = Join-Path $projectRoot 'vendor/livekit/provenance.json'
+$livekitPatch = Join-Path $projectRoot 'vendor/livekit/server-screen-share-recovery.patch'
 $livekitRecord = Get-Content -LiteralPath $livekitProvenance -Raw | ConvertFrom-Json
 if ($record.livekit.sdkCommit -cne $livekitRecord.sdkCommit `
     -or $record.livekit.serverCommit -cne $livekitRecord.serverCommit `
     -or $record.livekit.protocol -ne 19 -or $livekitRecord.protocol -ne 19) {
     throw '客户端与 LiveKit 服务端不是同一批配套版本。'
+}
+if ($livekitRecord.serverPatchSha256 -cnotmatch '^[0-9a-f]{64}$' `
+    -or -not (Test-Path -LiteralPath $livekitPatch -PathType Leaf) `
+    -or $livekitRecord.serverPatchSha256 -cne (Get-FileHash -Algorithm SHA256 -LiteralPath $livekitPatch).Hash.ToLowerInvariant()) {
+    throw 'LiveKit 服务端源码补丁缺失或与来源记录不符。'
 }
 if ($livekitRecord.serverBinarySha256 -cnotmatch '^[0-9a-f]{64}$' `
     -or -not (Test-Path -LiteralPath $livekitBinary -PathType Leaf) `

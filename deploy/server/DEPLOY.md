@@ -30,7 +30,9 @@ python3 install.py
 
 ## 2. 配置并启动
 
-0.4.13 配套固定 LiveKit 客户端提交 `1ca3298` 与服务端提交 `0d762b4`（协议 19），用于修复重复共享停止后的资源累积。部署包的 `livekit/` 已包含经 SHA-256 校验的 Linux amd64 二进制、Dockerfile、来源记录与许可证；Compose 会构建此镜像，不依赖服务器安装 Go。升级先确认无人通话，备份原配置与 API，再运行 `docker compose build livekit api` 和 `docker compose up -d --no-deps livekit api`；健康及共享检查通过后再发布客户端。旧本机覆盖文件若固定了 1.13.6 镜像，必须同步移除该覆盖或更新为 `lycansync-livekit:1.13.11-0d762b4`。完整源码及重建方法见仓库 `vendor/livekit/README.md`；不能仅按 2.23.0 / 1.13.11 的版本号替换为同名普通发行版。
+配套固定 LiveKit 客户端提交 `1ca3298` 与服务端提交 `0d762b4`（协议 19），包含重复共享停止后的资源回收修复。服务端另应用 H.264 屏幕共享恢复补丁。部署包的 `livekit/` 包含经 SHA-256 校验的 Linux amd64 二进制、Dockerfile、来源记录与许可证，Compose 直接组装镜像。旧本机覆盖文件如果固定了其他 LiveKit 镜像，需同步移除覆盖或更新为 `lycansync-livekit:1.13.11-0d762b4-share-recovery`。源码和重建方法见仓库 `vendor/livekit/README.md`。
+
+只更新媒体服务时，先保留现行镜像与配置，运行 `docker compose build livekit`。确认语音房无人后，运行 `docker compose up -d --no-deps livekit`，再检查健康、入房与共享。涉及 API 配套升级时，同步备份并更新 API，验收后再发布所需客户端版本。
 
 房间编码配置保留原默认格式，并显式注册 H.264 Baseline `42001f`（packetization-mode=1），供双方能力协商。仅启用 H.264 MIME 不会注册固定服务端中需要精确格式的这一条目。该配置不保证所有设备都使用硬件编码，实际实现与输出画质仍需运行验证；原 Constrained Baseline 等格式继续保留。已有部署需在无人通话时更新并重启 LiveKit，重新建立连接后才会重新协商，单独替换 YAML 不会改变现有轨道。
 
