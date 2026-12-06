@@ -1180,12 +1180,12 @@ int capture(const std::array<std::string, 12> &arguments, const std::filesystem:
 }
 
 int wmain(int argc, wchar_t **argv) {
+  if (const auto result = capture_access_command(argc, argv)) return *result;
   if (argc == 3 && std::wstring_view(argv[1]) == L"--print-window") return run_print_window_worker(argv[2]);
   if (argc == 8 && std::wstring_view(argv[4]) == L"--application-audio") {
     WindowVideoTarget target;
     const auto pid = to_utf8(argv[6]);
     const auto parsed = std::from_chars(pid.data(), pid.data() + pid.size(), target.process_id);
-  if (const auto result = capture_access_command(argc, argv)) return *result;
     target.process_creation = to_utf8(argv[7]);
     g_host.session_id = to_utf8(argv[5]);
     if (!valid_session_id(g_host.session_id) || !target.process_id || parsed.ec != std::errc{}
