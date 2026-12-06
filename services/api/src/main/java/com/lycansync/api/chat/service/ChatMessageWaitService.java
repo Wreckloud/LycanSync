@@ -3,6 +3,7 @@ package com.lycansync.api.chat.service;
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.chat.dto.ChatMessagePageResponse;
 import com.lycansync.api.chat.event.ChatMessageCreatedEvent;
+import com.lycansync.api.chat.event.ChatMessageDeletedEvent;
 import com.lycansync.api.group.event.GroupChangedEvent;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -35,10 +36,15 @@ public class ChatMessageWaitService {
 
     public DeferredResult<ChatMessagePageResponse> await(UUID groupId, AuthenticatedUser user, UUID afterMessageId,
                                                         UUID clientId, long requestId) {
+        return await(groupId, user, afterMessageId, clientId, requestId, null);
+    }
+
+    public DeferredResult<ChatMessagePageResponse> await(UUID groupId, AuthenticatedUser user, UUID afterMessageId,
+                                                        UUID clientId, long requestId, Long afterDeletion) {
         // 首次查询在注册前完成校验；注册后再查一次，覆盖消息恰在两步之间提交的情况。
-        ChatMessagePageResponse page = chatService.findMessages(groupId, user, null, afterMessageId);
-        Waiter waiter = new Waiter(groupId, user, afterMessageId, new WaiterKey(user.id(), clientId), requestId);
-        if (!page.messages().isEmpty()) {
+        Waiter waiter = new Waiter(groupId, user, afterMessageId, new WaiterKey(user.id(), clientId), requestId, afterDeletion);
+        ChatMessagePageResponse page = findChanges(waiter);
+        if (hasChanges(page)) {
             waiter.result.setResult(page);
             return waiter.result;
         }
@@ -75,6 +81,11 @@ public class ChatMessageWaitService {
     }
 
     @TransactionalEventListener(phase = AFTER_COMMIT)
+    public void messageDeleted(ChatMessageDeletedEvent event) {
+        wake(event.groupId());
+    }
+
+    @TransactionalEventListener(phase = AFTER_COMMIT)
     public void groupChanged(GroupChangedEvent event) {
         wake(event.groupId());
     }
@@ -87,8 +98,8 @@ public class ChatMessageWaitService {
     private void complete(Waiter waiter, boolean timeout) {
         if (waiter.result.isSetOrExpired()) { remove(waiter); return; }
         try {
-            ChatMessagePageResponse page = chatService.findMessages(waiter.groupId, waiter.user, null, waiter.afterMessageId);
-            if (timeout || !page.messages().isEmpty()) {
+            ChatMessagePageResponse page = findChanges(waiter);
+            if (timeout || hasChanges(page)) {
                 waiter.result.setResult(page);
                 remove(waiter);
             }
@@ -96,6 +107,16 @@ public class ChatMessageWaitService {
             waiter.result.setErrorResult(exception);
             remove(waiter);
         }
+    }
+
+    private ChatMessagePageResponse findChanges(Waiter waiter) {
+        return waiter.afterDeletion == null
+                ? chatService.findMessages(waiter.groupId, waiter.user, null, waiter.afterMessageId)
+                : chatService.findMessages(waiter.groupId, waiter.user, null, waiter.afterMessageId, waiter.afterDeletion);
+    }
+
+    private boolean hasChanges(ChatMessagePageResponse page) {
+        return !page.messages().isEmpty() || !page.deletedMessageIds().isEmpty();
     }
 
     private void remove(Waiter waiter) {
@@ -115,14 +136,16 @@ public class ChatMessageWaitService {
         private final UUID afterMessageId;
         private final WaiterKey key;
         private final long requestId;
+        private final Long afterDeletion;
         private final DeferredResult<ChatMessagePageResponse> result = new DeferredResult<>(25_000L);
 
-        private Waiter(UUID groupId, AuthenticatedUser user, UUID afterMessageId, WaiterKey key, long requestId) {
+        private Waiter(UUID groupId, AuthenticatedUser user, UUID afterMessageId, WaiterKey key, long requestId, Long afterDeletion) {
             this.groupId = groupId;
             this.user = user;
             this.afterMessageId = afterMessageId;
             this.key = key;
             this.requestId = requestId;
+            this.afterDeletion = afterDeletion;
         }
     }
 }

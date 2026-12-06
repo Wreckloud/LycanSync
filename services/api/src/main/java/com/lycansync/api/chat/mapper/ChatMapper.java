@@ -8,6 +8,7 @@ import com.lycansync.api.chat.model.ChatFileAttachment;
 import com.lycansync.api.chat.model.ChatFileMetadata;
 import com.lycansync.api.chat.model.ChatFileUploadReservation;
 import com.lycansync.api.chat.model.ChatMessage;
+import com.lycansync.api.chat.model.ChatMessageDeletion;
 import com.lycansync.api.chat.model.ChatMessageView;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -42,12 +43,21 @@ public interface ChatMapper {
     int insertAttachment(@Param("attachment") ChatAttachment attachment);
     boolean messageExists(@Param("groupId") UUID groupId, @Param("messageId") UUID messageId);
     boolean messageIdExists(@Param("messageId") UUID messageId);
+    int markMessageDeleted(@Param("groupId") UUID groupId, @Param("messageId") UUID messageId,
+                           @Param("senderId") UUID senderId, @Param("sequenceNumber") long sequenceNumber);
+    int deleteImageAttachment(@Param("messageId") UUID messageId);
+    String deleteFileAttachment(@Param("messageId") UUID messageId);
+    boolean wasFileUploadDeleted(@Param("groupId") UUID groupId, @Param("senderId") UUID senderId, @Param("uploadId") UUID uploadId);
+    long latestDeletionSequence(@Param("groupId") UUID groupId);
+    List<ChatMessageDeletion> findMessageDeletions(@Param("groupId") UUID groupId,
+                                                  @Param("afterSequence") long afterSequence, @Param("limit") int limit);
     List<ChatReplyResponse> findReplyTargets(@Param("groupId") UUID groupId, @Param("ids") List<UUID> ids);
     ChatMessageView findSubmittedMessage(@Param("groupId") UUID groupId, @Param("messageId") UUID messageId,
                                      @Param("senderUserId") UUID senderUserId);
     List<ChatMessageView> findMessages(@Param("groupId") UUID groupId, @Param("beforeMessageId") UUID beforeMessageId,
                                        @Param("afterMessageId") UUID afterMessageId, @Param("limit") int limit);
     ChatAttachmentContent findAttachment(@Param("groupId") UUID groupId, @Param("attachmentId") UUID attachmentId);
+    boolean imageAttachmentExists(@Param("groupId") UUID groupId, @Param("attachmentId") UUID attachmentId);
 
     ChatFileMetadata findFileMetadata(@Param("groupId") UUID groupId, @Param("attachmentId") UUID attachmentId);
 

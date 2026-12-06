@@ -29,6 +29,9 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
   const loadingOlder = ref(false);
   const hasMore = ref(false);
   const replySupported = ref(false);
+  const deletionSupported = ref(false);
+  let deletionCursor: number | undefined;
+  const deletedIds = new Set<string>();
   let pollRequest: AbortController | null = null;
   let historyRequest: AbortController | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -36,6 +39,40 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
   let consecutiveEmptyPolls = 0;
   let lastActivationRefreshAt = 0;
   let disposed = false;
+
+  function isDeleted(id: string) { return deletedIds.has(id); }
+
+  function redactDeleted(message: ChatMessage): ChatMessage {
+    if (!message.deleted && isDeleted(message.id)) {
+      const attachment = message.attachment;
+      if (attachment) {
+        const groupId = getGroupId();
+        const key = message.type === 'IMAGE' ? attachment.id : 'file:' + attachment.id;
+        void cache?.discard('image', groupId, key);
+        void cache?.discard('image', groupId, 'thumb:' + key);
+        void cache?.discard('image', groupId, 'cover:' + attachment.id);
+        void cache?.discard('video', groupId, attachment.id);
+      }
+      return { ...message, content: '', attachment: null, replyTo: null, deleted: true };
+    }
+    if (message.replyTo?.available && isDeleted(message.replyTo.id)) {
+      return { ...message, replyTo: { id: message.replyTo.id, available: false, senderNickname: null, type: null, preview: null, fileName: null } };
+    }
+    return message;
+  }
+
+  function applyDeletions(ids: string[]) {
+    if (!ids.some(id => !isDeleted(id))) return;
+    ids.forEach(id => deletedIds.add(id));
+    messages.value = messages.value.map(redactDeleted);
+    unreadMessageIds.value = unreadMessageIds.value.filter(id => !isDeleted(id));
+    saveMessageCache();
+  }
+
+  function redactPage(incoming: ChatMessage[]) {
+    applyDeletions(incoming.filter(message => message.deleted).map(message => message.id));
+    return incoming.map(redactDeleted);
+  }
 
   let stateTimer: ReturnType<typeof setTimeout> | undefined;
   let stateRequest: AbortController | undefined;
@@ -51,7 +88,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
         const groupId = getGroupId();
         const updates = await fileStates(groupId, pending.slice(offset, offset + 50).map(message => message.id), controller.signal);
         if (disposed || controller.signal.aborted || groupId !== getGroupId()) return;
-        const byId = new Map(updates.map(message => [message.id, message]));
+        const byId = new Map(redactPage(updates).map(message => [message.id, message]));
         let changed = false;
         const refreshed = messages.value.map(message => {
           const updated = byId.get(message.id);
@@ -75,7 +112,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
 
   function appendMessages(incoming: ChatMessage[], forceScroll = false, behavior: ScrollBehavior = 'smooth') {
     const known = new Set(messages.value.map((message) => message.id));
-    const added = incoming.filter((message) => {
+    const added = redactPage(incoming).filter((message) => {
       if (known.has(message.id)) return false;
       known.add(message.id);
       return true;
@@ -91,7 +128,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
     const confirmedEnd = latestFetchedMessageId ? messages.value.findIndex(message => message.id === latestFetchedMessageId) + 1 : 0;
     if (!confirmedEnd && (!initialLoaded.value || messages.value.length)) return;
     void cache?.write('messages', getGroupId(), {
-      messages: messages.value.slice(Math.max(0, confirmedEnd - 500), confirmedEnd), hasMore: hasMore.value || confirmedEnd > 500,
+      messages: messages.value.slice(Math.max(0, confirmedEnd - 500), confirmedEnd), hasMore: hasMore.value || confirmedEnd > 500, deletionCursor,
     });
   }
 
@@ -114,7 +151,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
       let restoredIds: Set<string> | null = null;
       if (!cacheLoaded) {
         cacheLoaded = true;
-        const cached = cache ? await cache.read<{ messages: ChatMessage[]; hasMore: boolean }>('messages', groupId) : null;
+        const cached = cache ? await cache.read<{ messages: ChatMessage[]; hasMore: boolean; deletionCursor?: number }>('messages', groupId) : null;
         if (controller.signal.aborted || disposed || pollRequest !== controller) return null;
         if (cached && Array.isArray(cached.messages) && cached.messages.length <= 500
             && cached.messages.every(message => message && typeof message.id === 'string' && typeof message.content === 'string'
@@ -125,13 +162,15 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
           messages.value = [...cached.messages, ...messages.value.filter(message => !cachedIds.has(message.id))];
           hasMore.value = Boolean(cached.hasMore);
           latestFetchedMessageId = cached.messages.at(-1)?.id;
+          if (Number.isSafeInteger(cached.deletionCursor)) deletionCursor = cached.deletionCursor;
           initialLoaded.value = true;
           void scrollToBottom('auto', true);
         } else if (cached) { void cache?.discard('messages', groupId); }
       }
       // 只有查询结果能推进轮询游标；本机发送成功不代表游标之前的其他消息已经读完。
       let latestId = latestFetchedMessageId;
-      let page = await findMessages(groupId, latestId ? { afterMessageId: latestId } : undefined, controller.signal, wait);
+      let page = await findMessages(groupId, latestId ? { afterMessageId: latestId } : undefined, controller.signal, wait,
+        latestId ? deletionCursor ?? 0 : undefined);
       if (controller.signal.aborted || disposed || pollRequest !== controller || getGroupId() !== groupId) return null;
       if (restoredIds && page.messages.length >= 30) {
         // 缓存落后较多时回到最近一页，避免启动后连续追赶大量旧消息，也不拼出缺口历史。
@@ -142,12 +181,18 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
       }
       pollError.value = '';
       replySupported.value = page.replySupported === true;
+      const previousDeletionCursor = deletionCursor;
+      deletionSupported.value = typeof page.deletionCursor === 'number';
+      deletionCursor = page.deletionCursor ?? undefined;
+      applyDeletions(page.deletedMessageIds ?? []);
+      const snapshot = redactPage(page.messages);
+      if (previousDeletionCursor !== deletionCursor) saveMessageCache();
       if (!latestId) {
         hasMore.value = page.hasMore;
         initialLoaded.value = true;
       }
       // 空长轮询只确认游标仍有效，不重建列表触发整段消息渲染。
-      if (!initial && latestId && !page.messages.length) return 0;
+      if (!initial && latestId && !snapshot.length) return page.deletedMessageIds?.length ?? 0;
       // 历史或轮询可能晚于本机发送返回；游标之后先按服务端顺序合并，再补上快照之后发出的消息。
       const currentIds = new Set(messages.value.map((message) => message.id));
       const snapshotIds = new Set(page.messages.map((message) => message.id));
@@ -155,7 +200,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
       const prefix = messages.value.slice(0, prefixEnd);
       const known = new Set(prefix.map((message) => message.id));
       // 游标之前的重复响应不能再次插入，游标之后仍按快照顺序纠正本机消息的位置。
-      const orderedPage = page.messages.filter((message) => {
+      const orderedPage = snapshot.filter((message) => {
         if (known.has(message.id)) return false;
         known.add(message.id);
         return true;
@@ -167,7 +212,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
       latestFetchedMessageId = page.messages.at(-1)?.id ?? latestId;
       if ((added || initial) && cache?.revision === cacheRevision) saveMessageCache();
       if (!initial) {
-        unreadMessageIds.value.push(...newMessages.filter(message => message.senderUserId !== getUserId())
+        unreadMessageIds.value.push(...newMessages.filter(message => !message.deleted && message.senderUserId !== getUserId())
           .map(message => message.id));
       }
       if (added && (initial || atBottom.value || followingScroll.value)) void scrollToBottom(initial ? 'auto' : 'smooth', initial);
@@ -175,7 +220,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
         await nextTick();
         if (!disposed) updateReadMessages();
       }
-      return added;
+      return added + (page.deletedMessageIds?.length ?? 0);
     } catch (reason) {
       if (controller.signal.aborted || disposed || pollRequest !== controller) return null;
       pollError.value = reason instanceof Error ? reason.message : '无法读取群聊消息';
@@ -186,6 +231,9 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
         loadingOlder.value = false;
         hasMore.value = false;
         replySupported.value = false;
+        deletionSupported.value = false;
+        deletionCursor = undefined;
+        deletedIds.clear();
         historyError.value = '';
         scroll.resetReadingPosition();
         messages.value = [];
@@ -220,7 +268,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
       const page = await findMessages(groupId, { beforeMessageId: cursor }, controller.signal);
       if (controller.signal.aborted || disposed || historyRequest !== controller || getGroupId() !== groupId) return;
       const known = new Set(messages.value.map((message) => message.id));
-      const older = page.messages.filter((message) => {
+      const older = redactPage(page.messages).filter((message) => {
         if (known.has(message.id)) return false;
         known.add(message.id);
         return true;
@@ -319,5 +367,5 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
   });
 
   return { messages, pollError, historyError, initialLoaded, refreshing, loadingOlder, hasMore, replySupported,
-    refresh, loadOlder, appendMessages, pollMessages, retryRefresh, refreshAfterSend, refreshOnActivation, handleVisibilityChange };
+    deletionSupported, applyDeletions, isDeleted, redactDeleted, refresh, loadOlder, appendMessages, pollMessages, retryRefresh, refreshAfterSend, refreshOnActivation, handleVisibilityChange };
 }

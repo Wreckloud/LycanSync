@@ -6,10 +6,12 @@ import com.lycansync.api.chat.dto.ChatMessagePageResponse;
 import com.lycansync.api.chat.dto.ChatMessageResponse;
 import com.lycansync.api.chat.dto.ChatReplyResponse;
 import com.lycansync.api.chat.event.ChatMessageCreatedEvent;
+import com.lycansync.api.chat.event.ChatMessageDeletedEvent;
 import com.lycansync.api.chat.mapper.ChatMapper;
 import com.lycansync.api.chat.model.ChatAttachment;
 import com.lycansync.api.chat.model.ChatAttachmentContent;
 import com.lycansync.api.chat.model.ChatMessage;
+import com.lycansync.api.chat.model.ChatMessageDeletion;
 import com.lycansync.api.chat.model.ChatMessageType;
 import com.lycansync.api.chat.model.ChatMessageView;
 import com.lycansync.api.common.error.ApiErrorCode;
@@ -59,16 +61,44 @@ public class ChatService {
     public ChatMessagePageResponse findMessages(
             UUID groupId, AuthenticatedUser user, UUID beforeMessageId, UUID afterMessageId
     ) {
+        return findMessages(groupId, user, beforeMessageId, afterMessageId, null);
+    }
+
+    public ChatMessagePageResponse findMessages(
+            UUID groupId, AuthenticatedUser user, UUID beforeMessageId, UUID afterMessageId, Long afterDeletion
+    ) {
         groupService.requireMember(groupId, user);
         if (beforeMessageId != null && afterMessageId != null) throw invalid("不能同时使用前后消息游标");
         if ((beforeMessageId != null && !mapper.messageExists(groupId, beforeMessageId))
                 || (afterMessageId != null && !mapper.messageExists(groupId, afterMessageId))) {
             throw invalid("消息游标无效");
         }
+        // 先读取删除游标，随后提交的删除由下一轮轮询补齐。
+        Long deletionCursor = beforeMessageId == null
+                ? (afterDeletion == null ? Long.valueOf(mapper.latestDeletionSequence(groupId)) : afterDeletion)
+                : null;
+        List<ChatMessageDeletion> deletions = beforeMessageId == null && afterDeletion != null
+                ? mapper.findMessageDeletions(groupId, afterDeletion, PAGE_SIZE) : List.of();
+        if (!deletions.isEmpty()) deletionCursor = deletions.get(deletions.size() - 1).sequenceNumber();
         List<ChatMessageView> messages = mapper.findMessages(groupId, beforeMessageId, afterMessageId, PAGE_SIZE + 1);
         boolean hasMore = afterMessageId == null && messages.size() > PAGE_SIZE;
         if (hasMore) messages = messages.subList(1, messages.size());
-        return new ChatMessagePageResponse(replies.responses(groupId, messages), hasMore);
+        return new ChatMessagePageResponse(replies.responses(groupId, messages), hasMore, true,
+                deletionCursor, deletions.stream().map(ChatMessageDeletion::id).toList());
+    }
+
+    @Transactional
+    public void deleteMessage(UUID groupId, UUID messageId, AuthenticatedUser user) {
+        groupService.requireWritable(groupId, user);
+        Long sequence = mapper.allocateMessageSequence(groupId);
+        if (sequence == null) throw new GroupException(HttpStatus.NOT_FOUND, ApiErrorCode.GROUP_NOT_FOUND, "群组不存在");
+        groupService.requireWritable(groupId, user);
+        if (mapper.markMessageDeleted(groupId, messageId, user.id(), sequence) != 1) {
+            throw new GroupException(HttpStatus.NOT_FOUND, ApiErrorCode.CHAT_MESSAGE_NOT_FOUND, "消息不存在或无法删除");
+        }
+        mapper.deleteImageAttachment(messageId);
+        String savedFileId = mapper.deleteFileAttachment(messageId);
+        events.publishEvent(new ChatMessageDeletedEvent(groupId, savedFileId == null ? null : UUID.fromString(savedFileId)));
     }
 
     @Transactional
@@ -94,6 +124,7 @@ public class ChatService {
             if (existing != null) {
                 // 重试虽不写入新消息，也不能绕过锁后的成员资格检查。
                 groupService.requireWritable(groupId, user);
+                if (existing.deleted()) return replies.response(groupId, existing);
                 if ((image == null) != (existing.type() == ChatMessageType.TEXT) || !text.equals(existing.content())
                         || !Objects.equals(replyToMessageId, existing.replyToMessageId())) {
                     throw invalid("消息 ID 已被占用");
@@ -134,6 +165,9 @@ public class ChatService {
 
     public byte[] findAttachmentThumbnail(UUID groupId, UUID attachmentId, AuthenticatedUser user) {
         groupService.requireMember(groupId, user);
+        if (!mapper.imageAttachmentExists(groupId, attachmentId)) {
+            throw new GroupException(HttpStatus.NOT_FOUND, ApiErrorCode.CHAT_ATTACHMENT_NOT_FOUND, "消息图片不存在");
+        }
         return media.attachmentThumbnail(groupId, attachmentId, () -> requireAttachment(groupId, attachmentId).data());
     }
 

@@ -83,11 +83,16 @@
 .chat-message:focus-visible { outline: 1px solid var(--border); outline-offset: -1px; }
 .chat-message-actions { display: flex; align-items: flex-end; justify-content: flex-end; flex: 0 0 48px; }
 .chat-message-actions:has(> :nth-child(3)) { flex-basis: 72px; }
+.chat-message-actions:has(> :nth-child(4)) { flex-basis: 96px; }
 .chat-message-action, .chat-reply-dismiss { display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--subtle); cursor: pointer; }
 .chat-message-action { opacity: 0; pointer-events: none; transition: opacity var(--motion-feedback-duration) ease, color var(--motion-feedback-duration) ease; }
 .chat-message:hover .chat-message-action, .chat-message-action:focus-visible { opacity: 1; pointer-events: auto; }
 .message-list:active .chat-message-action:not(:hover) { opacity: 0; }
 .chat-message-action:is(:hover, :focus-visible), .chat-reply-dismiss:is(:hover, :focus-visible) { color: var(--text); }
+.chat-message-action.chat-delete-action { color: color-mix(in srgb, var(--danger) 75%, var(--muted)); }
+.chat-message-action.chat-delete-action:is(:hover, :focus-visible) { color: var(--danger); }
+.chat-message.chat-message-deleted { justify-content: center; padding-block: 8px; color: var(--muted); font-size: 12px; }
+.chat-delete-dialog { width: min(420px, 100%); }
 .chat-reply-quote { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 1px 6px; border: 0; border-inline-start: 2px solid var(--border); background: transparent; color: var(--muted); text-align: start; font-size: 12px; line-height: 18px; }
 .chat-reply-quote strong { flex: 0 1 auto; max-width: 40cqi; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text); }
 .chat-reply-quote > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

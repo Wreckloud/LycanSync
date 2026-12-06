@@ -89,6 +89,7 @@ class ChatFileMediaServiceTests {
         var groups = mock(GroupService.class);
         var chat = new ChatService(mapper, groups, Clock.systemUTC(), mock(org.springframework.context.ApplicationEventPublisher.class),
                 mock(ChatUploadSettingsService.class), media, new ChatReplyService(mapper));
+        when(mapper.imageAttachmentExists(group, attachment)).thenReturn(true);
         when(mapper.findAttachment(group, attachment)).thenReturn(new ChatAttachmentContent(attachment, "image/png", original));
         assertThat(chat.findAttachmentThumbnail(group, attachment, user)).isEqualTo(fileThumbnail);
         assertThat(chat.findAttachmentThumbnail(group, attachment, user)).isEqualTo(fileThumbnail);

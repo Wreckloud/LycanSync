@@ -4,6 +4,7 @@ import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.chat.dto.ChatMessagePageResponse;
 import com.lycansync.api.chat.dto.ChatMessageResponse;
 import com.lycansync.api.chat.event.ChatMessageCreatedEvent;
+import com.lycansync.api.chat.event.ChatMessageDeletedEvent;
 import com.lycansync.api.chat.model.ChatMessageType;
 import com.lycansync.api.group.event.GroupChangedEvent;
 import org.junit.jupiter.api.Test;
@@ -49,6 +50,17 @@ class ChatMessageWaitServiceTests {
     void aMessageCommittedBetweenInitialQueryAndRegistrationIsNotMissed() {
         when(chat.findMessages(groupId, user, null, cursor)).thenReturn(empty, added);
         assertThat(service.await(groupId, user, cursor, clientId, 1).getResult()).isEqualTo(added);
+    }
+
+    @Test
+    void deletionOfAnOlderMessageWakesWaiterWithoutANewMessage() {
+        var initial = new ChatMessagePageResponse(List.of(), false, true, 0L, List.of());
+        var change = new ChatMessagePageResponse(List.of(), false, true, 7L, List.of(UUID.randomUUID()));
+        when(chat.findMessages(groupId, user, null, cursor, 0L)).thenReturn(initial, initial, change);
+        var result = service.await(groupId, user, cursor, clientId, 1, 0L);
+        assertThat(result.getResult()).isNull();
+        service.messageDeleted(new ChatMessageDeletedEvent(groupId, null));
+        assertThat(result.getResult()).isEqualTo(change);
     }
 
     @Test

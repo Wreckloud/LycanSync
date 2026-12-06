@@ -2,6 +2,7 @@ package com.lycansync.api.chat.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * 群聊消息的单页响应。
@@ -13,8 +14,10 @@ import java.util.List;
 public record ChatMessagePageResponse(
         @Schema(description = "按群内消息序号正序排列的消息") List<ChatMessageResponse> messages,
         @Schema(description = "是否还有更早消息") boolean hasMore,
-        @Schema(description = "当前服务器是否支持消息回复") boolean replySupported) {
+        @Schema(description = "当前服务器是否支持消息回复") boolean replySupported,
+        @Schema(description = "已读取的群聊删除游标") Long deletionCursor,
+        @Schema(description = "删除游标之后已删除的原消息 ID") List<UUID> deletedMessageIds) {
     public ChatMessagePageResponse(List<ChatMessageResponse> messages, boolean hasMore) {
-        this(messages, hasMore, true);
+        this(messages, hasMore, true, null, List.of());
     }
 }
