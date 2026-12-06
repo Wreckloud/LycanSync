@@ -6,6 +6,7 @@ import { desktopTestEnvironment } from './fixtures/desktopTestEnvironment';
 
 declare global {
   var chatTestNotices: Electron.Notification[];
+  var chatTestWindowsAppId: string | undefined;
 }
 
 test('群聊红点、Windows 通知打开目标群及桌面通知设置', async ({}, testInfo) => {
@@ -14,7 +15,13 @@ test('群聊红点、Windows 通知打开目标群及桌面通知设置', async 
   const profile = testInfo.outputPath('profile');
   mkdirSync(profile, { recursive: true });
   const entry = testInfo.outputPath('entry.cjs');
-  writeFileSync(entry, `require('electron').app.disableHardwareAcceleration();\nrequire(${JSON.stringify(resolve('electron/main.cjs'))});\n`);
+  writeFileSync(entry, [
+    "const { app } = require('electron');",
+    'app.disableHardwareAcceleration();',
+    'const setAppUserModelId = app.setAppUserModelId.bind(app);',
+    'app.setAppUserModelId = id => { globalThis.chatTestWindowsAppId = id; setAppUserModelId(id); };',
+    `require(${JSON.stringify(resolve('electron/main.cjs'))});`,
+  ].join('\n'));
   const sequences = [30, 40];
   const wakeups = new Set<() => void>();
   let requests = 0;
@@ -44,6 +51,7 @@ test('群聊红点、Windows 通知打开目标群及桌面通知设置', async 
       Notification.prototype.show = function (this: Electron.Notification) { globalThis.chatTestNotices.push(this); };
     });
     const page = await application.firstWindow();
+    expect(await application.evaluate(() => globalThis.chatTestWindowsAppId)).toBe('com.lycansync.desktop.dev');
     await expect(page.getByText('使用服主分享的邀请链接即可加入。', { exact: false })).toBeVisible();
     await application.evaluate(({ BrowserWindow }, offer) => {
       BrowserWindow.getAllWindows()[0].webContents.send('auth:access:offer', offer);

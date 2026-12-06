@@ -951,7 +951,9 @@ if (!app.requestSingleInstanceLock()) {
     const diagnosticCleanupTimer = setInterval(() => { cleanDiagnosticCopies(); cleanChatClipboard(); }, 15 * 60_000);
     diagnosticCleanupTimer.unref();
     app.once('will-quit', () => clearInterval(diagnosticCleanupTimer));
-    if (process.platform === 'win32') app.setAppUserModelId('com.lycansync.desktop');
+    if (process.platform === 'win32') {
+      app.setAppUserModelId(app.isPackaged ? 'com.lycansync.desktop' : 'com.lycansync.desktop.dev');
+    }
     void writeMediaDiagnostic({ stage: 'applicationReady', appVersion: app.getVersion(),
       electronVersion: process.versions.electron, platform: process.platform, arch: process.arch,
       osVersion: osRelease(), durationMs: Math.round(performance.now() - diagnosticStartedMonotonicAt),
