@@ -303,11 +303,15 @@ class ObsCaptureHostManager {
     if (event.event === 'captureEvidence') {
       if (event.sessionId === state.lastStoppedSessionId && event.sessionId !== state.videoSessionId) return;
       const method = event.captureMethod;
+      const windowFallback = event.stage === 'windowFallback';
+      const validWindowFallback = state.captureKind === 'window' && state.requestedMethod === 'auto'
+        && state.borderAllowed === true && state.captureMethod === 'print-window' && method === 'wgc-window'
+        && event.sourceWidth > 0 && event.sourceHeight > 0;
       const expectedMethods = state.captureKind === 'monitor' ? ['dxgi'] : state.captureKind === 'game' ? ['game']
         : state.requestedMethod === 'auto' ? ['wgc-window', 'print-window'] : ['wgc-window'];
       if (this.state !== state || event.sessionId !== state.videoSessionId
-          || !['configured', 'rendering', 'sourceReady', 'gpuDelayed'].includes(event.stage) || !expectedMethods.includes(method)
-          || (state.captureMethod && state.captureMethod !== method)
+          || !['configured', 'rendering', 'sourceReady', 'gpuDelayed', 'windowFallback'].includes(event.stage) || !expectedMethods.includes(method)
+          || (windowFallback ? !validWindowFallback : (state.captureMethod && state.captureMethod !== method))
           || (state.captureKind === 'window' && (event.requestedMethod !== state.requestedMethod
             || event.borderAllowed !== state.borderAllowed || event.clientArea !== true))
           || event.windowFallbackReason !== undefined
@@ -322,7 +326,8 @@ class ObsCaptureHostManager {
       state.captureMethod = method;
       state.evidenceStages.add(event.stage);
       this.onCaptureDiagnostic(state, { stage: { configured: 'obsCaptureConfigured', rendering: 'obsRenderObserved',
-        sourceReady: 'obsSourceReady', gpuDelayed: 'obsGpuFrameDeferred' }[event.stage], captureMethod: method, adapterIndex: event.adapterIndex,
+        sourceReady: 'obsSourceReady', gpuDelayed: 'obsGpuFrameDeferred', windowFallback: 'obsWindowFallback' }[event.stage],
+      captureMethod: method, adapterIndex: event.adapterIndex,
         sourceWidth: event.sourceWidth, sourceHeight: event.sourceHeight,
         ...(event.captureApi ? { captureApi: event.captureApi } : {}),
         ...(state.captureKind === 'window' ? { requestedMethod: event.requestedMethod,

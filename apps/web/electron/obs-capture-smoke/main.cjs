@@ -26,6 +26,8 @@ const gameCheck = process.env.LYCANSYNC_CAPTURE_GAME_CHECK === '1';
 const repeatCheck = process.env.LYCANSYNC_CAPTURE_REPEAT_CHECK === '1';
 if (repeatCheck && !windowCheck && !gameCheck) throw new Error('repeatCheckRequiresTestWindow');
 const applicationCheck = process.env.LYCANSYNC_CAPTURE_APPLICATION_CHECK === '1';
+const windowFallbackCheck = process.env.LYCANSYNC_CAPTURE_WINDOW_FALLBACK_CHECK === '1';
+if (windowFallbackCheck && !applicationCheck) throw new Error('windowFallbackCheckRequiresApplicationCheck');
 if (windowAnnotationCheck && !windowCheck && !applicationCheck) throw new Error('windowAnnotationCheckRequiresTestWindow');
 const applicationRepeats = Number(process.env.LYCANSYNC_CAPTURE_APPLICATION_REPEATS ?? 1);
 if (![1, 2, 3].includes(applicationRepeats)) throw new Error('invalidApplicationTestRepeats');
@@ -735,6 +737,37 @@ $coverWindow = [ApplicationCaptureCenter]::GetAncestor([ApplicationCaptureCenter
         contentCorrelation = xy / Math.sqrt(xx*yy);
         assert(contentCorrelation > 0.65, 'applicationImageMismatch:' + contentCorrelation);
       }
+      if (windowFallbackCheck) {
+        testPhase = 'application-window-fallback';
+        assert(state.captureMethod === 'print-window', 'windowFallbackRequiresPrintWindow');
+        const originalVideo = production.nativeVideo.current;
+        const trackId = () => window.webContents.executeJavaScript("document.querySelector('video').srcObject.getVideoTracks()[0].id");
+        const originalTrackId = await trackId();
+        const sample = await renderer('probe(960,540)');
+        // 只结束本轮 OBS 创建的 PrintWindow 子进程，保留被共享应用和采集会话。
+        const { stdout } = await promisify(execFile)('powershell.exe', ['-NoProfile', '-Command', `
+$worker = @(Get-CimInstance Win32_Process -Filter 'ParentProcessId = ${state.child.pid}' | Where-Object {
+  $_.Name -eq 'lycansync-obs-capture-host.exe' -and $_.CommandLine -match '\\s--print-window\\s'
+})
+if ($worker.Count -ne 1) { throw 'windowFallbackWorkerMissing' }
+Stop-Process -Id $worker[0].ProcessId -ErrorAction Stop
+'workerStopped'
+`], { windowsHide: true, timeout: 5000 });
+        assert(stdout.trim() === 'workerStopped', 'windowFallbackWorkerNotStopped');
+        await until(() => state.captureMethod === 'wgc-window');
+        const resumed = await until(async () => {
+          const next = await renderer('probe(960,540)');
+          const [red, green, blue] = next.pixel ?? [];
+          const matches = browserKind === 'browser-main' ? red < 100 && (green > 120 || blue > 150)
+            : browserKind === 'browser-popup' ? blue > 120 && (red > 150 || green > 120)
+              : next.pixel?.slice(0, 3).some(value => value > 100);
+          return next.presented > sample.presented + 10 && matches && next;
+        });
+        assert(resumed.errors.length === 0 && manager.state === state && production.nativeVideo.current === originalVideo
+          && state.videoSessionId === originalVideo.sessionId
+          && await trackId() === originalTrackId,
+        'windowFallbackReplacedSession');
+      }
       const stopped = await renderer('stop()');
       await until(() => !manager.state?.videoSessionId && !production.nativeVideo.current && !targetHelper.videoCapture);
       assert(stopped.readyState === 'ended' && manager.state === state && !state.videoSessionId && !state.closed, 'applicationStopUnconfirmed');
@@ -742,6 +775,7 @@ $coverWindow = [ApplicationCaptureCenter]::GetAncestor([ApplicationCaptureCenter
         submittedFps: Math.round((after.input.submittedFrames - before.input.submittedFrames) * 1000 / intervalMs),
         presentedFps: Math.round((after.presented - before.presented) * 1000 / intervalMs),
         freshPixelsChecked: Boolean(browserKind), contentCorrelation, occlusionChecked: Boolean(existingWindowId) && applicationRepeats === 1,
+        ...(windowFallbackCheck ? { windowFallbackChecked: true } : {}),
         hostRetained: manager.state === state && !state.closed });
     }
     if (!existingWindowId) assert(new Set(cases.map((entry) => entry.mode)).size === 2, 'browserWindowsNotDistinct');

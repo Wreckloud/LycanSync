@@ -1588,6 +1588,34 @@ test('手动窗口采集拒绝 PrintWindow', async context => {
   assert.deepEqual(f.failures, ['obsCaptureProtocolEventInvalid']);
 });
 
+test('仅允许已接受边框的自动窗口在原会话从 PrintWindow 单向回退到 WGC', async context => {
+  for (const hideBorder of [false, true]) {
+    const f = fixture(context);
+    const target = { kind: 'window', windowId: '34567', lifetimeName: 'Local\\LycanSync.WindowLifetime.1.2.3.34567',
+      processCreationTime: '56789', processId: 123, requiresWindowCapture: false };
+    const starting = f.manager.start('window:7:0', 60, sessionId, target,
+      { hideCursor: false, hideBorder, windowMethod: 'auto' });
+    f.emit({ event: 'captureStarted', helperVersion: '32.2.2' });
+    await starting;
+    const state = f.manager.state;
+    const evidence = { event: 'captureEvidence', stage: 'configured', captureMethod: 'print-window', requestedMethod: 'auto',
+      borderAllowed: !hideBorder, clientArea: true, adapterIndex: 0, sourceWidth: 320, sourceHeight: 180 };
+    f.emit(evidence);
+    f.emit({ ...evidence, stage: 'windowFallback', captureMethod: 'wgc-window' });
+    if (hideBorder) {
+      assert.deepEqual(f.failures, ['obsCaptureProtocolEventInvalid']);
+      continue;
+    }
+    assert.equal(f.manager.state, state);
+    assert.equal(state.videoSessionId, sessionId);
+    assert.equal(state.captureMethod, 'wgc-window');
+    assert.equal(f.captureDiagnostics.at(-1).stage, 'obsWindowFallback');
+    assert.deepEqual(f.failures, []);
+    f.emit({ ...evidence, stage: 'sourceReady', captureMethod: 'print-window' });
+    assert.deepEqual(f.failures, ['obsCaptureProtocolEventInvalid']);
+  }
+});
+
 test('OBS 窗口暂停和恢复沿原会话同步，旧会话事件不能变更状态', async (context) => {
   const { manager, ready, emit, failures } = fixture(context);
   const statuses = [];

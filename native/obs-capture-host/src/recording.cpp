@@ -118,8 +118,8 @@ bool RecordingOutput::prepare_pipeline(const std::string &id, bool voices, obs_s
   height_ = static_cast<uint32_t>(source_height * scale) & ~1u;
   if (!width_ || !height_) return fail("recordingShareUnavailable");
   scene_ = obs_canvas_scene_create(obs_get_main_canvas(), "LycanSync recording framing");
-  auto *item = scene_ ? obs_scene_add(scene_, source) : nullptr;
-  if (!item) return fail("recordingOutputUnavailable");
+  capture_item_ = scene_ ? obs_scene_add(scene_, source) : nullptr;
+  if (!capture_item_) return fail("recordingOutputUnavailable");
   obs_transform_info transform{};
   transform.pos = {width_ / 2.0f, height_ / 2.0f};
   transform.scale = {1.0f, 1.0f};
@@ -127,7 +127,7 @@ bool RecordingOutput::prepare_pipeline(const std::string &id, bool voices, obs_s
   transform.bounds_type = awaiting_dimensions ? OBS_BOUNDS_SCALE_INNER : OBS_BOUNDS_MAX_ONLY;
   transform.bounds_alignment = OBS_ALIGN_CENTER;
   transform.bounds = {static_cast<float>(width_), static_cast<float>(height_)};
-  obs_sceneitem_set_info2(item, &transform);
+  obs_sceneitem_set_info2(capture_item_, &transform);
   if (window_suspended_ && !add_suspension_hint(suspended)) return fail("recordingModuleUnavailable");
   // 复用同一个已授权来源，仅录像期间增加合成输出；不启动第二路捕获或回读 CPU 像素。
   view_ = obs_view_create();
@@ -299,6 +299,21 @@ void RecordingOutput::release_pipeline() {
   if (audio_) { obs_encoder_release(audio_); audio_ = nullptr; }
   // 编码器先脱离输出，再移除视图；共享来源仍由采集场景持有，不能随录像销毁。
   if (view_) { obs_view_remove(view_); obs_view_destroy(view_); view_ = nullptr; }
+  capture_item_ = nullptr;
   suspension_hint_ = nullptr;
   if (scene_) { obs_source_remove(obs_scene_get_source(scene_)); obs_scene_release(scene_); scene_ = nullptr; }
+}
+
+bool RecordingOutput::replace_capture_source(obs_source_t *source) {
+  if (!capture_item_) return true;
+  auto *replacement = obs_scene_add(scene_, source);
+  if (!replacement) return false;
+  obs_transform_info transform{};
+  obs_sceneitem_get_info2(capture_item_, &transform);
+  obs_sceneitem_set_info2(replacement, &transform);
+  // 保留录像画布和最小化提示的堆叠顺序。
+  obs_sceneitem_set_order(replacement, OBS_ORDER_MOVE_BOTTOM);
+  obs_sceneitem_remove(capture_item_);
+  capture_item_ = replacement;
+  return true;
 }
