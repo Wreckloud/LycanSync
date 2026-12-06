@@ -6,7 +6,7 @@ import { expect, it, vi } from 'vitest';
 
 const descriptor = parse(readFileSync(new URL('./DialogTransition.vue', import.meta.url), 'utf8')).descriptor;
 const setup = descriptor.scriptSetup!.content.replace(/^import .*;$/gm, '');
-const compiled = ts.transpile(`${descriptor.script!.content}\nfunction createDialog() { ${setup}\nreturn { isolate, retire, restore }; }`, { target: ts.ScriptTarget.ES2022 });
+const compiled = ts.transpile(`${descriptor.script!.content}\nfunction createDialog() { ${setup}\nreturn { isolate, retire, restore, afterLeave }; }`, { target: ts.ScriptTarget.ES2022 });
 
 function fixture() {
   const cleanup: (() => void)[] = [];
@@ -21,14 +21,16 @@ function fixture() {
     firstElementChild: Surface | null = null;
     focus = vi.fn();
   }
-  const create = runInNewContext(`${compiled}\ncreateDialog`, { HTMLElement: Surface, defineProps: () => ({}), watch: vi.fn(), onScopeDispose: (callback: () => void) => cleanup.push(callback) }) as () => {
-    isolate(element: Surface): void; retire(element: Surface): void; restore(element: Surface): void;
+  const emit = vi.fn();
+  const create = runInNewContext(`${compiled}\ncreateDialog`, { HTMLElement: Surface, defineProps: () => ({}), defineEmits: () => emit,
+    watch: vi.fn(), onScopeDispose: (callback: () => void) => cleanup.push(callback) }) as () => {
+    isolate(element: Surface): void; retire(element: Surface): void; restore(element: Surface): void; afterLeave(element: Surface): void;
   };
   const background = new Surface(), share = new Surface(), library = new Surface(), preview = new Surface();
   preview.firstElementChild = new Surface();
   // 分享入口的 Teleport 先挂载，录像管理器与预览在打开设置后才挂载。
   document.body.children = [background, share, library, preview];
-  return { create, cleanup, background, share, library, preview, document, notice: new Surface() };
+  return { create, emit, cleanup, background, share, library, preview, document, notice: new Surface() };
 }
 
 it('弹窗按打开顺序置顶，不依赖 Teleport 在 body 中的位置，返回时恢复交互', () => {
@@ -46,7 +48,8 @@ it('弹窗按打开顺序置顶，不依赖 Teleport 在 body 中的位置，返
   expect(Number(f.share.style.zIndex)).toBeGreaterThan(Number(f.preview.style.zIndex));
   expect(f.preview.inert).toBe(true);
   expect(f.share.inert).toBe(false);
-  share.restore(f.share);
+  share.afterLeave(f.share);
+  expect(f.emit).toHaveBeenCalledExactlyOnceWith('closed');
   expect(f.preview.inert).toBe(false);
   expect(f.library.inert).toBe(true);
   expect(f.preview.focus).toHaveBeenCalledWith({ preventScroll: true });
