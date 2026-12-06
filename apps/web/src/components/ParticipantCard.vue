@@ -199,7 +199,7 @@ watch([() => media.value.publication, () => media.value.muted],
   ([publication, muted], [previousPublication]) => {
     if (publication !== previousPublication) waitingForResumedFrame.value = false;
     if (muted) waitingForResumedFrame.value = true;
-    else if (typeof HTMLVideoElement.prototype.requestVideoFrameCallback !== 'function') waitingForResumedFrame.value = false;
+    else if (typeof globalThis.HTMLVideoElement?.prototype.requestVideoFrameCallback !== 'function') waitingForResumedFrame.value = false;
   }, { immediate: true });
 
 async function openFullscreen() {
