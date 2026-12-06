@@ -369,6 +369,20 @@ SectionEnd
   assert.ok(!existsSync(join(terminated, '.lycan-update-backup')));
   assert.deepEqual(dataHashes(terminated), terminatedData);
 
+  const cleanupBlocked = fixture('rollback-cleanup-blocked', quit);
+  const cleanupBlockedData = dataHashes(cleanupBlocked);
+  assert.notEqual(run(quit, [`/D=${cleanupBlocked}`]).status, 0);
+  const cleanupBackup = join(cleanupBlocked, '.lycan-update-backup');
+  const cleanupState = join(cleanupBackup, 'state');
+  const rollbackEntries = readdirSync(cleanupBackup).sort();
+  assert.notEqual(runWhileLocked(cleanupState, upgrade, cleanupBlocked).status, 0);
+  assert.equal(readFileSync(cleanupState, 'utf8'), 'staged');
+  assert.equal(readFileSync(join(cleanupBlocked, 'ffmpeg.dll'), 'utf8'), 'old-library');
+  assert.deepEqual(readdirSync(cleanupBackup).sort(), rollbackEntries,
+    '回退状态无法更新时，必须保留所有备份文件供下次恢复');
+  assert.equal(run(upgrade, [`/D=${cleanupBlocked}`]).status, 0);
+  assert.deepEqual(dataHashes(cleanupBlocked), cleanupBlockedData);
+
   const locked = fixture('locked', upgrade); const lockedData = dataHashes(locked);
   assert.notEqual(runWhileLocked(join(locked, 'ffmpeg.dll'), join(locked, 'data/updater/pending/installer.exe'), locked).status, 0);
   assert.equal(readFileSync(join(locked, 'LycanSync.exe'), 'utf8'), 'old-application');

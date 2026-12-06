@@ -32,13 +32,24 @@ Var lycanBackupRoot
 
 Function WriteReplacementState
   ClearErrors
-  FileOpen $1 "$lycanBackupRoot\state" w
-  FileWrite $1 "$0"
-  FileClose $1
-  ${If} ${Errors}
-    MessageBox MB_OK|MB_ICONSTOP "无法保存升级恢复信息，升级已停止。请保留 data 和 .lycan-update-backup 文件夹。" /SD IDOK
-    Abort
+  ; 在同一目录写完新状态再替换，写入失败时旧状态仍可用于下一次恢复。
+  GetTempFileName $2 "$lycanBackupRoot"
+  ${IfNot} ${Errors}
+    FileOpen $1 "$2" w
+    ${IfNot} ${Errors}
+      FileWrite $1 "$0"
+      FileClose $1
+      ${IfNot} ${Errors}
+        System::Call 'kernel32::MoveFileExW(w r2, w "$lycanBackupRoot\state", i 1) i .r3'
+        ${If} $3 != 0
+          Return
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+    Delete "$2"
   ${EndIf}
+  MessageBox MB_OK|MB_ICONSTOP "无法保存升级恢复信息，升级已停止。请保留 data 和 .lycan-update-backup 文件夹。" /SD IDOK
+  Abort
 FunctionEnd
 
 !macro LycanStageEntry NAME KIND
@@ -82,8 +93,11 @@ Function RestoreApplicationReplacement
   !insertmacro LycanApplicationEntries LycanRestoreEntry
   SetOutPath "$INSTDIR"
   ${If} $lycanReplacementFailure == ""
-    RMDir /r "$lycanBackupRoot"
     StrCpy $lycanReplacementPending "0"
+    ; 回退已完成，清理失败后也只能重试清理，不能再用部分备份回退。
+    StrCpy $0 "committed"
+    Call WriteReplacementState
+    RMDir /r "$lycanBackupRoot"
   ${Else}
     MessageBox MB_OK|MB_ICONSTOP "无法恢复程序文件：$lycanReplacementFailure。请完全退出 LycanSync 后重试。请保留 data 和升级备份。" /SD IDOK
   ${EndIf}
