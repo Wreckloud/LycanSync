@@ -65,6 +65,7 @@ const videoElement = ref<HTMLVideoElement | null>(null);
 const cardElement = ref<HTMLElement | null>(null);
 const inputArmed = ref(false);
 const videoReady = ref(false);
+const waitingForResumedFrame = ref(false);
 const networkPreviewPaused = ref(false);
 const ownerDocument = computed(() => cardElement.value?.ownerDocument);
 const annotations = inject(screenAnnotationsKey, undefined);
@@ -86,8 +87,9 @@ const media = computed(() => {
     name: props.participant.name || props.participant.identity,
   };
 });
+const sharePaused = computed(() => media.value.muted || waitingForResumedFrame.value);
 const remoteInputAllowed = computed(() => props.variant === 'viewer' && props.remoteControlActive
-  && !props.annotationMode && !props.inputBlocked && !props.privateControl && !media.value.muted && videoReady.value);
+  && !props.annotationMode && !props.inputBlocked && !props.privateControl && !sharePaused.value && videoReady.value);
 const speaking = computed(() => {
   if (props.isLocal) return media.value.microphone && props.localSpeaking === true;
   void props.speakerRevision;
@@ -142,6 +144,19 @@ watch([videoElement, () => media.value.track, () => media.value.publication, () 
   const loaded = () => { videoReady.value = true; };
   element.addEventListener('loadeddata', loaded);
   element.addEventListener('resize', loaded);
+  let lastPresentedMediaTime: number | undefined;
+  let frameRequest: number | undefined;
+  const onVideoFrame: VideoFrameRequestCallback = (_, { mediaTime }) => {
+    // LiveKit 重新绑定视频后，浏览器可能先重绘上一次的帧，时间戳相同。
+    if (waitingForResumedFrame.value && !media.value.muted && mediaTime !== lastPresentedMediaTime) {
+      waitingForResumedFrame.value = false;
+    }
+    lastPresentedMediaTime = mediaTime;
+    frameRequest = element.requestVideoFrameCallback(onVideoFrame);
+  };
+  if (typeof element.requestVideoFrameCallback === 'function') {
+    frameRequest = element.requestVideoFrameCallback(onVideoFrame);
+  }
   // 本地仅绑定采集轨道，远端由观看需求统一选择层；不创建第二份订阅。
   track.attach(element);
   let localPreviewVisible = false;
@@ -167,6 +182,7 @@ watch([videoElement, () => media.value.track, () => media.value.publication, () 
   }, { flush: 'sync' });
   // 只解除当前元素的绑定，其他主画面或缩略图仍可使用同一轨道。
   onCleanup(() => {
+    if (frameRequest !== undefined) element.cancelVideoFrameCallback(frameRequest);
     element.removeEventListener('loadeddata', loaded);
     element.removeEventListener('resize', loaded);
     videoReady.value = false;
@@ -178,6 +194,13 @@ watch([videoElement, () => media.value.track, () => media.value.publication, () 
     track.detach(element);
   });
 }, { flush: 'post' });
+
+watch([() => media.value.publication, () => media.value.muted],
+  ([publication, muted], [previousPublication]) => {
+    if (publication !== previousPublication) waitingForResumedFrame.value = false;
+    if (muted) waitingForResumedFrame.value = true;
+    else if (typeof HTMLVideoElement.prototype.requestVideoFrameCallback !== 'function') waitingForResumedFrame.value = false;
+  }, { immediate: true });
 
 async function openFullscreen() {
   const card = cardElement.value;
@@ -308,15 +331,15 @@ onBeforeUnmount(() => {
       <template v-else-if="media.sharing">
         <span v-if="previewMounted && pauseRemotePreview" class="video-placeholder">连接恢复中，已暂停预览</span>
         <template v-else-if="previewMounted">
-          <video ref="videoElement" :class="{ 'is-video-ready': videoReady && !media.muted && !networkPreviewPaused }" autoplay muted playsinline :aria-label="media.name + '的共享画面'" />
-          <ScreenAnnotationLayer v-if="videoElement && videoReady && !media.muted && !networkPreviewPaused && (annotationMode || annotationStrokes.length)"
+          <video ref="videoElement" :class="{ 'is-video-ready': videoReady && !sharePaused && !networkPreviewPaused }" autoplay muted playsinline :aria-label="media.name + '的共享画面'" />
+          <ScreenAnnotationLayer v-if="videoElement && videoReady && !sharePaused && !networkPreviewPaused && (annotationMode || annotationStrokes.length)"
             :video="videoElement" :drawing="Boolean(annotationMode)" :strokes="annotationStrokes"
             :brush-color="annotations?.brush.current.value" :brush-width="annotations?.brush.width.value"
             :brush-mode="annotations?.brush.mode.value" :brush-tool="annotations?.brush.tool.value"
             :drawing-key="annotationKey" :local-author="annotations?.localAuthor()"
             :author-for="annotations?.authorFor" :can-erase="canEraseAnnotation"
             @stroke="annotate" @erase="eraseAnnotations" @undo="undoAnnotation" @brush-width="changeAnnotationWidth" />
-          <span v-if="media.muted" class="video-placeholder share-pause-placeholder" role="status">
+          <span v-if="media.muted || (waitingForResumedFrame && !networkPreviewPaused)" class="video-placeholder share-pause-placeholder" role="status">
             <span class="share-pause-content">
               <span class="share-pause-title">共享画面已暂停</span>
               <small>{{ isLocal ? '共享窗口恢复后继续共享' : '等待对方恢复画面' }}</small>
@@ -346,7 +369,7 @@ onBeforeUnmount(() => {
           :voice-track="participant.getTrackPublication(Track.Source.Microphone)?.track" :snapshot="snapshot" />
       </span>
       <button v-if="variant === 'viewer' && showFullscreen" type="button" class="viewer-action"
-        :aria-label="'切换全屏观看' + media.name + '的共享画面'" :disabled="!media.track || media.muted || !fullscreenAvailable"
+        :aria-label="'切换全屏观看' + media.name + '的共享画面'" :disabled="!media.track || sharePaused || !fullscreenAvailable"
         @click="openFullscreen"><Fullscreen :size="16" /></button>
       <button v-if="variant === 'viewer' && !isLocal && remoteControlAvailable" type="button" class="viewer-action remote-control-action"
         :aria-label="remoteControlActive ? '退出远程控制' : remoteControlPending ? '取消远程控制申请' : '申请远程控制'"

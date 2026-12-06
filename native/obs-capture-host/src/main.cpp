@@ -362,7 +362,7 @@ bool initialize_textures() {
 
 void record_gpu_wait_timeout() {
   ++g_host.dropped_frames;
-  if (!g_host.gpu_wait_reported) {
+  if (!g_host.gpu_wait_reported && !g_host.window_fallback_ready_by) {
     g_host.gpu_wait_reported = true;
     write_capture_evidence("gpuDelayed");
   }
@@ -393,6 +393,16 @@ void release_busy_slot(size_t slot_index) {
   if (slot_index < g_host.slots.size()) g_host.slots[slot_index].busy = false;
 }
 
+void set_window_capture_suspended(bool suspended) {
+  if (g_host.suspended == suspended) return;
+  g_host.suspended = suspended;
+  if (suspended) g_host.recording_suspended = true;
+  const std::lock_guard<std::mutex> lock(g_output_mutex);
+  std::cout << "{\"event\":\"captureSuspended\",\"sessionId\":\"" << g_host.session_id
+            << "\",\"suspended\":" << (suspended ? "true" : "false") << "}\n";
+  std::cout.flush();
+}
+
 bool window_delivery_allowed(obs_source_t *source) {
   if (!g_host.window_source) return true;
   const char *failure = g_host.elevated_game ? elevated_game_failure(source, g_host.window_target)
@@ -415,17 +425,23 @@ bool window_delivery_allowed(obs_source_t *source) {
   const bool suspended = g_host.game_source
       ? IsIconic(g_host.window_target.window) || !IsWindowVisible(g_host.window_target.window)
       : window_video_suspended(g_host.window_target);
-  if (suspended != g_host.suspended) {
-    g_host.suspended = suspended;
-    if (suspended) g_host.recording_suspended = true;
-    const std::lock_guard<std::mutex> lock(g_output_mutex);
-    std::cout << "{\"event\":\"captureSuspended\",\"sessionId\":\"" << g_host.session_id
-              << "\",\"suspended\":" << (suspended ? "true" : "false") << "}\n";
-    std::cout.flush();
+  if (suspended) {
+    set_window_capture_suspended(true);
+    if (g_host.window_fallback_ready_by)
+      g_host.window_fallback_ready_by = std::chrono::steady_clock::now() + kWindowFallbackTimeout;
   }
-  if (suspended && g_host.window_fallback_ready_by)
-    g_host.window_fallback_ready_by = std::chrono::steady_clock::now() + kWindowFallbackTimeout;
   return !suspended;
+}
+
+void report_capture_source_dimensions(uint32_t width, uint32_t height) {
+  if (!g_host.rendering_reported) {
+    g_host.rendering_reported = true;
+    write_capture_evidence("rendering", width, height);
+  }
+  if (width && height && !g_host.source_ready_reported) {
+    g_host.source_ready_reported = true;
+    write_capture_evidence("sourceReady", width, height);
+  }
 }
 
 void render_shared_frame(void *parameter) {
@@ -440,26 +456,22 @@ void render_shared_frame(void *parameter) {
   const auto source_width = obs_source_get_width(capture_source);
   const auto source_height = obs_source_get_height(capture_source);
   if (g_host.window_fallback_ready_by) {
-    if (!source_width || !source_height) {
+    RECT client{};
+    // 恢复时 WGC 可能先交付最小化动画的小纹理。只接受与当前客户区匹配的帧。
+    const bool matches_client = !g_host.suspended || (GetClientRect(g_host.window_target.window, &client)
+        && source_width == static_cast<uint32_t>(client.right) && source_height == static_cast<uint32_t>(client.bottom));
+    if (!source_width || !source_height || !matches_client) {
       if (std::chrono::steady_clock::now() >= *g_host.window_fallback_ready_by) {
         g_host.texture_setup_failed = true;
         write_event("obsWindowCaptureStartFailed");
       }
       return;
     }
-    g_host.window_fallback_ready_by.reset();
-    write_capture_evidence("windowFallback", source_width, source_height);
-  }
-  if (!g_host.rendering_reported) {
-    g_host.rendering_reported = true;
-    write_capture_evidence("rendering", source_width, source_height);
+  } else {
+    report_capture_source_dimensions(source_width, source_height);
   }
   if (!source_width || !source_height) return;
   g_host.recording_suspended = false;
-  if (!g_host.source_ready_reported) {
-    g_host.source_ready_reported = true;
-    write_capture_evidence("sourceReady", source_width, source_height);
-  }
   if (g_host.delivery_fps < g_host.render_fps) {
     const auto now = std::chrono::steady_clock::now();
     if (g_host.next_delivery && now < *g_host.next_delivery) return;
@@ -571,6 +583,13 @@ void render_shared_frame(void *parameter) {
     return;
   }
 
+  if (g_host.window_fallback_ready_by) {
+    g_host.window_fallback_ready_by.reset();
+    write_capture_evidence("windowFallback", source_width, source_height);
+    report_capture_source_dimensions(source_width, source_height);
+  }
+  // 先通知接收端解除暂停，然后交付已完成复制的同一帧。
+  set_window_capture_suspended(false);
   const auto elapsed = std::chrono::steady_clock::now() - g_host.started_at;
   const auto timestamp_micros = std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
   ++g_host.frame_count;

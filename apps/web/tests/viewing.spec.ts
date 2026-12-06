@@ -294,13 +294,12 @@ async function sharing(page: Page, ids: string[]) {
 
 test('观看端打开已暂停的共享时本地显示提示，并在同一轨道恢复真实画面', async ({ page }, testInfo) => {
   const sourcePaused = (paused: boolean) => page.evaluate((value) => {
-    const rtc = (window as unknown as { __viewingTest: {
-      sharePaused(id: string, paused: boolean): void;
-      paintShare(id: string, width: number, height: number, color: string): void;
-    } }).__viewingTest;
-    rtc.sharePaused('A', value);
-    if (!value) rtc.paintShare('A', 320, 180, '#3aa475');
+    (window as unknown as { __viewingTest: { sharePaused(id: string, paused: boolean): void } }).__viewingTest.sharePaused('A', value);
   }, paused);
+  const sendFrame = (color: string) => page.evaluate((value) => {
+    (window as unknown as { __viewingTest: { paintShare(id: string, width: number, height: number, color: string): void } })
+      .__viewingTest.paintShare('A', 320, 180, value);
+  }, color);
   await sourcePaused(true);
   const member = page.getByTestId('participant-card').filter({ hasText: '成员A' });
   await expect(member.getByRole('status').filter({ hasText: '等待对方恢复画面' })).toBeVisible();
@@ -312,11 +311,25 @@ test('观看端打开已暂停的共享时本地显示提示，并在同一轨�
   const video = player.locator('video');
   await expect(video).not.toHaveClass(/is-video-ready/);
   await sourcePaused(false);
+  await sendFrame('#3aa475');
   await expect(player.getByText('共享画面已暂停')).toHaveCount(0);
   await expect(video).toHaveClass(/is-video-ready/);
+  const trackId = () => video.evaluate(element => ((element as HTMLVideoElement).srcObject as MediaStream).getVideoTracks()[0].id);
+  const originalTrackId = await trackId();
   await sourcePaused(true);
   await expect(player.getByText('等待对方恢复画面')).toBeVisible();
   await expect(video).not.toHaveClass(/is-video-ready/);
+  await video.evaluate(async (element) => {
+    const cachedFrame = new Promise<void>(resolve => (element as HTMLVideoElement).requestVideoFrameCallback(() => resolve()));
+    (window as unknown as { __viewingTest: { sharePaused(id: string, paused: boolean): void } }).__viewingTest.sharePaused('A', false);
+    await cachedFrame;
+  });
+  await expect(player.getByText('等待对方恢复画面')).toBeVisible();
+  await expect(video).not.toHaveClass(/is-video-ready/);
+  await sendFrame('#477ad1');
+  await expect(player.getByText('共享画面已暂停')).toHaveCount(0);
+  await expect(video).toHaveClass(/is-video-ready/);
+  expect(await trackId()).toBe(originalTrackId);
 });
 
 test('群头像绿标只显示本人所在的语音群组', async ({ page }, testInfo) => {

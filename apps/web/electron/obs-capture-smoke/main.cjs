@@ -40,6 +40,8 @@ const cases = [];
 const failures = [];
 const diagnostics = [];
 const captureEvidence = [];
+const firstFallbackFrames = new Map();
+const resumedCaptureMethods = new Map();
 let window;
 let production;
 let manager;
@@ -302,7 +304,12 @@ app.whenReady().then(async () => {
     modulePath: resolve(prepared, 'obs-plugins/64bit/win-capture.dll'),
     dataPath: resolve(prepared, 'data/obs-plugins/win-capture'),
     configPath: resolve(app.getPath('userData'), 'obs-capture', '32.2.2'),
-    onFrame: (state, frame) => production.nativeVideo.receiveFrame(state, frame),
+    onFrame: (state, frame) => {
+      if (windowFallbackCheck && state.captureMethod === 'wgc-window' && !firstFallbackFrames.has(frame.sessionId)) {
+        firstFallbackFrames.set(frame.sessionId, frame.contentSize);
+      }
+      production.nativeVideo.receiveFrame(state, frame);
+    },
     onFailure: (state, error) => {
       diagnostics.push(`obsFailure:${error.message}`);
       const video = production.nativeVideo.current;
@@ -312,7 +319,10 @@ app.whenReady().then(async () => {
       }
     },
     onClosed: state => production.nativeVideo.releaseHost(state),
-    onSuspended: (state, event) => production.nativeVideo.suspend(state, event),
+    onSuspended: (state, event) => {
+      if (windowFallbackCheck && !event.suspended) resumedCaptureMethods.set(event.sessionId, state.captureMethod);
+      production.nativeVideo.suspend(state, event);
+    },
     onCaptureDiagnostic: (_state, entry) => captureEvidence.push({ ...entry, atMs: Math.round(performance.now()) }),
     onDiagnostic: (message) => { if (diagnostics.length < 30) diagnostics.push(message.slice(0, 250)); },
   });
@@ -518,8 +528,8 @@ $markerWindow = [IntPtr]::new([long]${windowHandle})
             const { windowId } = await cdp.send('Browser.getWindowForTarget');
             await cdp.send('Browser.setWindowBounds', { windowId, bounds: { left: child ? 650 : 40, top: 70 } });
           } finally { await cdp.detach(); }
-          browserPages.push(fixture);
         }
+        browserPages.push(fixture);
       }
     }
     const snapshot = await targetHelper.listVideoSources();
@@ -744,6 +754,22 @@ $coverWindow = [ApplicationCaptureCenter]::GetAncestor([ApplicationCaptureCenter
         const trackId = () => window.webContents.executeJavaScript("document.querySelector('video').srcObject.getVideoTracks()[0].id");
         const originalTrackId = await trackId();
         const sample = await renderer('probe(960,540)');
+        let restoreWindow;
+        let minimized;
+        if (browserKind === 'browser-main') {
+          const fixture = browserPages[0];
+          const cdp = await fixture.context().newCDPSession(fixture);
+          const { windowId } = await cdp.send('Browser.getWindowForTarget');
+          await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'minimized' } });
+          restoreWindow = async () => {
+            try { await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } }); }
+            finally { await cdp.detach(); }
+          };
+          minimized = await until(async () => {
+            const probe = await renderer('probe(960,540)');
+            return probe.muted && probe;
+          });
+        }
         // 只结束本轮 OBS 创建的 PrintWindow 子进程，保留被共享应用和采集会话。
         const { stdout } = await promisify(execFile)('powershell.exe', ['-NoProfile', '-Command', `
 $worker = @(Get-CimInstance Win32_Process -Filter 'ParentProcessId = ${state.child.pid}' | Where-Object {
@@ -754,6 +780,14 @@ Stop-Process -Id $worker[0].ProcessId -ErrorAction Stop
 'workerStopped'
 `], { windowsHide: true, timeout: 5000 });
         assert(stdout.trim() === 'workerStopped', 'windowFallbackWorkerNotStopped');
+        if (restoreWindow) {
+          // 超过 WGC 首帧超时，仍最小化时必须保留原会话并保持暂停。
+          await sleep(6250);
+          const paused = await renderer('probe(960,540)');
+          assert(paused.muted && paused.input.submittedFrames === minimized.input.submittedFrames
+            && !firstFallbackFrames.has(originalVideo.sessionId), 'windowFallbackDeliveredWhileMinimized');
+          await restoreWindow();
+        }
         await until(() => state.captureMethod === 'wgc-window');
         const resumed = await until(async () => {
           const next = await renderer('probe(960,540)');
@@ -761,12 +795,18 @@ Stop-Process -Id $worker[0].ProcessId -ErrorAction Stop
           const matches = browserKind === 'browser-main' ? red < 100 && (green > 120 || blue > 150)
             : browserKind === 'browser-popup' ? blue > 120 && (red > 150 || green > 120)
               : next.pixel?.slice(0, 3).some(value => value > 100);
-          return next.presented > sample.presented + 10 && matches && next;
+          return !next.muted && next.presented > sample.presented + 10 && matches && next;
         });
         assert(resumed.errors.length === 0 && manager.state === state && production.nativeVideo.current === originalVideo
           && state.videoSessionId === originalVideo.sessionId
           && await trackId() === originalTrackId,
         'windowFallbackReplacedSession');
+        if (restoreWindow) {
+          const first = firstFallbackFrames.get(originalVideo.sessionId);
+          assert(resumedCaptureMethods.get(originalVideo.sessionId) === 'wgc-window', 'windowFallbackResumedBeforeSourceReady');
+          assert(first?.width === sample.width && first.height === sample.height,
+            `windowFallbackRestoredWithWrongFrameSize:${JSON.stringify(first)}`);
+        }
       }
       const stopped = await renderer('stop()');
       await until(() => !manager.state?.videoSessionId && !production.nativeVideo.current && !targetHelper.videoCapture);
