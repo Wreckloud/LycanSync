@@ -7,15 +7,17 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { useChatScroll } from '../chat/useChatScroll';
 import { useGroupMessages } from '../chat/useGroupMessages';
 import { createChatTransfers, CHAT_TRANSFERS } from '../chat/useChatTransfers';
-import { declareFile, sendFile as requestFile, sendMessage as requestMessage, findMessages as requestMessages, stopFile } from '../chat/chatApi';
+import { declareFile, isChatSystemNotice, sendFile as requestFile, sendMessage as requestMessage, findMessages as requestMessages, stopFile } from '../chat/chatApi';
 import type { ChatMessage, ChatMessagePage } from '../chat/chatApi';
 import type { AccountCache } from '../cache/localCache';
 import { formatFullMessageTime, formatMessageDateDivider, formatMessageTime, localDateKey } from '../chat/messageTime';
 import { useLoadingHint } from './useLoadingHint';
+import { useBackdropDismiss } from './useBackdropDismiss';
 import { chatMediaFormat, formatAttachmentSize } from '../chat/chatMedia';
 import defaultAvatar from '../../../../services/api/src/main/resources/account/default.png';
 
-vi.mock('../chat/chatApi', () => ({ findMessages: vi.fn(), declareFile: vi.fn(), sendFile: vi.fn(), sendMessage: vi.fn(), stopFile: vi.fn() }));
+vi.mock('../chat/chatApi', async importOriginal => ({ ...await importOriginal<typeof import('../chat/chatApi')>(),
+  findMessages: vi.fn(), declareFile: vi.fn(), sendFile: vi.fn(), sendMessage: vi.fn(), stopFile: vi.fn() }));
 
 const script = parse(readFileSync(new URL('./GroupChat.vue', import.meta.url), 'utf8')).descriptor.scriptSetup!.content;
 const sourceFile = ts.createSourceFile('GroupChat.ts', script, ts.ScriptTarget.Latest, true);
@@ -71,7 +73,8 @@ function setup(cache: AccountCache | null = null) {
     sendMessage, sendFile, File, compressChatImage, chatUploadImageThumbnail, defaultAvatar,
     formatFullMessageTime, formatMessageDateDivider, formatMessageTime, localDateKey,
     AbortController, ReadableStream, crypto, fetch: fetchRecording, setTimeout, clearTimeout, Error, Date, chatMediaFormat, formatAttachmentSize,
-    document, window, scrollPreference, useChatScroll, useGroupMessages, URL: { revokeObjectURL: vi.fn(), createObjectURL: vi.fn(() => 'blob:preview') },
+    document, window, scrollPreference, useChatScroll, useGroupMessages, useBackdropDismiss, isChatSystemNotice,
+    URL: { revokeObjectURL: vi.fn(), createObjectURL: vi.fn(() => 'blob:preview') },
   })) as {
     enqueueFiles(files: File[], compress: boolean): Promise<void>;
     attachmentKind(item: unknown): string | undefined;
@@ -222,7 +225,7 @@ it('命中历史先展示已确认快照，随后按最后游标补齐新消息�
     const refreshing = f.chat.refresh();
     await vi.waitFor(() => expect(f.findMessages).toHaveBeenCalledOnce());
     expect(f.chat.messages.value.map(message => message.id)).toEqual(['cached']);
-    expect(f.findMessages).toHaveBeenCalledWith('first', { afterMessageId: 'cached' }, expect.any(AbortSignal), false);
+    expect(f.findMessages).toHaveBeenCalledWith('first', { afterMessageId: 'cached' }, expect.any(AbortSignal), false, 0);
     page.resolve({ messages: [message('new')], hasMore: false });
     await refreshing;
     expect(f.chat.messages.value.map(message => message.id)).toEqual(['cached', 'new']);
@@ -261,7 +264,7 @@ it('命中缓存后首次联网被隐藏取消，恢复时直接同步并只通�
     expect(f.emit).not.toHaveBeenCalled();
     f.document.visibilityState = 'visible';
     await f.chat.retryRefresh();
-    expect(f.findMessages).toHaveBeenLastCalledWith('first', { afterMessageId: 'cached' }, expect.any(AbortSignal), false);
+    expect(f.findMessages).toHaveBeenLastCalledWith('first', { afterMessageId: 'cached' }, expect.any(AbortSignal), false, 0);
     expect(f.emit).toHaveBeenCalledExactlyOnceWith('initialLoad', 'first');
     await f.chat.refresh();
     expect(f.emit).toHaveBeenCalledTimes(1);
@@ -812,8 +815,8 @@ it.each([false, true])('图片优化失败时发送原文件，粘贴或拖入�
     await f.chat.submit();
     await vi.waitFor(() => expect(f.sendFile).toHaveBeenCalledOnce());
     expect(f.sendFile.mock.calls[0]?.[1]).toBe(original);
-    expect(f.sendFile.mock.calls[0]?.[2]).toBe('原图在这里');
-    expect(f.sendMessage).not.toHaveBeenCalled();
+    expect(f.sendFile.mock.calls[0]?.[2]).toBe('');
+    await vi.waitFor(() => expect(f.sendMessage.mock.calls.map(call => call[1])).toEqual(['原图在这里']));
   } finally { f.scope.stop(); }
 });
 
@@ -904,7 +907,8 @@ it.each(['完成', '移除', '切群'])('普通文件独立就绪，大图%s后�
       if (outcome === '完成') await f.chat.submit();
       const names = outcome === '完成' ? ['image.png', 'notes.txt'] : ['notes.txt'];
       await vi.waitFor(() => expect(f.sendFile.mock.calls.map(call => call[1].name)).toEqual(names));
-      expect(f.sendFile.mock.calls[0][2]).toBe('草稿');
+      expect(f.sendFile.mock.calls.map(call => call[2])).toEqual(names.map(() => ''));
+      await vi.waitFor(() => expect(f.sendMessage.mock.calls.map(call => call[1])).toEqual(['草稿']));
       expect(f.chat.pendingAttachments.value).toHaveLength(0);
     }
   } finally { slow.resolve(image); f.scope.stop(); }

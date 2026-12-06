@@ -91,7 +91,7 @@
 .chat-message-action:is(:hover, :focus-visible), .chat-reply-dismiss:is(:hover, :focus-visible) { color: var(--text); }
 .chat-message-action.chat-delete-action { color: color-mix(in srgb, var(--danger) 75%, var(--muted)); }
 .chat-message-action.chat-delete-action:is(:hover, :focus-visible) { color: var(--danger); }
-.chat-message.chat-message-deleted { justify-content: center; padding-block: 8px; color: var(--muted); font-size: 12px; }
+.chat-message.chat-system-notice { justify-content: center; padding-block: 8px; color: var(--muted); font-size: 12px; text-align: center; overflow-wrap: anywhere; }
 .chat-delete-dialog { width: min(420px, 100%); }
 .chat-reply-quote { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 1px 6px; border: 0; border-inline-start: 2px solid var(--border); background: transparent; color: var(--muted); text-align: start; font-size: 12px; line-height: 18px; }
 .chat-reply-quote strong { flex: 0 1 auto; max-width: 40cqi; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text); }

@@ -108,6 +108,8 @@ class ServerManagementApplicationIT {
         String code = groups.inviteCode(group.id(), member, false);
         groups.joinByCode(colleague, code);
         assertThat(groups.findGroups(colleague)).extracting(view -> view.id()).containsExactly(group.id());
+        assertThat(chat.findMessages(group.id(), leader, null, null).messages()).last()
+                .satisfies(message -> assertThat(message.content()).isEqualTo(colleague.nickname() + "加入了群聊"));
         assertThatThrownBy(() -> groups.inviteCode(group.id(), member, true)).isInstanceOf(GroupException.class);
         assertThatThrownBy(() -> management.setGroupOwnerInvitations(leader, true)).isInstanceOf(GroupException.class);
         management.setGroupOwnerInvitations(owner, true);
@@ -121,6 +123,9 @@ class ServerManagementApplicationIT {
         assertThat(groups.findGroups(sessions.authenticate(newcomer.sessionToken()))).extracting(view -> view.id()).containsExactly(group.id());
         assertThatThrownBy(() -> links.redeem(token(oneUse), AuthSecrets.generate(), null)).isInstanceOf(AuthException.class);
         assertThat(links.groupInvitations(leader, group.id(), 0).get(0).usedByNickname()).isEqualTo(newcomer.user().nickname());
+        assertThat(jdbc.sql("SELECT type FROM chat_message WHERE group_id = :groupId AND sender_user_id = :userId")
+                .param("groupId", group.id()).param("userId", newcomer.user().id()).query(String.class).list())
+                .containsExactly("MEMBER_JOINED");
 
         var revoked = links.createGroupInvitation(leader, group.id());
         management.setGroupOwnerInvitations(owner, false);

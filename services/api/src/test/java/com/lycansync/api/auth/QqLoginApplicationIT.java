@@ -126,6 +126,9 @@ class QqLoginApplicationIT {
         var second = login.exchange(ready(false).request(), VERIFIER);
         assertThat(second.user().id()).isEqualTo(first.user().id());
         assertThat(second.newAccount()).isFalse();
+        assertThat(jdbc.sql("SELECT type FROM chat_message WHERE group_id = :groupId AND sender_user_id = :userId")
+                .param("groupId", group.id()).param("userId", first.user().id()).query(String.class).list())
+                .containsExactly("MEMBER_JOINED");
     }
 
     @Test

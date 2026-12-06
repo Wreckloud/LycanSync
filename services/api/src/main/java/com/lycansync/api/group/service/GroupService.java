@@ -2,6 +2,7 @@ package com.lycansync.api.group.service;
 
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.auth.service.AuthSecrets;
+import com.lycansync.api.chat.service.ChatSystemNoticeService;
 import com.lycansync.api.common.error.ApiErrorCode;
 import com.lycansync.api.common.image.AvatarImageProcessor;
 import com.lycansync.api.group.dto.CreateGroupRequest;
@@ -45,16 +46,18 @@ public class GroupService {
     private final Clock systemClock;
     private final ApplicationEventPublisher events;
     private final GroupRtcAccessService rtcAccess;
+    private final ChatSystemNoticeService chatNotices;
     private final ConcurrentMap<UUID, Instant> joinAttempts = new ConcurrentHashMap<>();
     @Value("${lycansync.groups.hosted:false}")
     private boolean hosted;
 
     public GroupService(GroupMapper mapper, Clock systemClock, ApplicationEventPublisher events,
-                        GroupRtcAccessService rtcAccess) {
+                        GroupRtcAccessService rtcAccess, ChatSystemNoticeService chatNotices) {
         this.mapper = mapper;
         this.systemClock = systemClock;
         this.events = events;
         this.rtcAccess = rtcAccess;
+        this.chatNotices = chatNotices;
     }
 
     public List<GroupSummaryResponse> findGroups(AuthenticatedUser user) {
@@ -171,7 +174,10 @@ public class GroupService {
         } catch (AvatarImageProcessor.InvalidAvatarException exception) {
             throw invalid(exception.getMessage());
         }
-        mapper.updateGroup(groupId, name, description, avatar, Instant.now(systemClock));
+        String previousName = mapper.findGroup(groupId, user.id()).name();
+        Instant now = Instant.now(systemClock);
+        mapper.updateGroup(groupId, name, description, avatar, now);
+        if (!name.equals(previousName)) chatNotices.groupRenamed(groupId, user.id(), name, now);
         changed(groupId, false);
         return findGroup(groupId, user);
     }
@@ -192,6 +198,7 @@ public class GroupService {
             throw invalid("只能添加当前服务器已有的成员");
         }
         mapper.touchGroup(groupId, now);
+        chatNotices.memberJoined(groupId, memberId, now);
         changed(groupId, false);
     }
 
@@ -219,9 +226,11 @@ public class GroupService {
         if (user.id().equals(memberId) || !mapper.memberExists(groupId, memberId)) {
             throw invalid("请选择群内的其他成员");
         }
-        mapper.transferOwner(groupId, memberId, Instant.now(systemClock));
-        mapper.revokeGroupAccountInvitations(groupId, Instant.now(systemClock));
+        Instant now = Instant.now(systemClock);
+        mapper.transferOwner(groupId, memberId, now);
+        mapper.revokeGroupAccountInvitations(groupId, now);
         rotateInviteCode(groupId);
+        chatNotices.ownerChanged(groupId, memberId, now);
         changed(groupId, false);
         return findGroup(groupId, user);
     }

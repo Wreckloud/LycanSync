@@ -51,6 +51,55 @@ async function mockChatShell(page: Page) {
   await page.route('**/api/rtc/room-summary*', (route) => route.fulfill({ json: { participantCount: 0, participants: [] } }));
 }
 
+test('群聊系统记录在两个客户端居中显示，并保留普通消息分组', async ({ page, context }, testInfo) => {
+  const peer = await context.newPage();
+  const first = { ...chatMessage(1), content: '晚上有空吗？' };
+  const changes: ChatMessage[] = [
+    { ...chatMessage(2), type: 'MEMBER_JOINED', senderUserId: 'peer', content: '归芒加入了群聊' },
+    { ...chatMessage(3), type: 'GROUP_RENAMED', content: '群名改为“周末开黑”' },
+    { ...chatMessage(4), type: 'OWNER_CHANGED', content: '维克罗德成为了群主' },
+    { ...chatMessage(5), content: '都到齐了，开黑吧。' },
+  ];
+  let records = [first];
+  for (const tab of [page, peer]) {
+    await mockChatShell(tab);
+    if (tab === peer) await tab.route('**/api/auth/me', route => route.fulfill({ json: { ...user, id: 'peer', nickname: '归芒' } }));
+    await tab.route('**/api/groups**', route => {
+      const { pathname, searchParams } = new URL(route.request().url());
+      if (pathname === '/api/groups') return route.fulfill({ json: [group] });
+      if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
+      if (pathname.endsWith('/presences')) return route.fulfill({ json: [] });
+      if (pathname.endsWith('/presence-changes')) return route.fulfill({ json: { changed: false, version: 0, serverInstanceId: 'group-system-notice' } });
+      if (pathname.endsWith('/messages')) {
+        const lastId = searchParams.get('afterMessageId');
+        return route.fulfill({ json: { messages: records.slice(records.findIndex(row => row.id === lastId) + 1),
+          hasMore: false, replySupported: true, deletionCursor: 0 } });
+      }
+      return route.fulfill({ status: 404 });
+    });
+    await tab.goto('/');
+    await expect(tab.getByText(first.content, { exact: true })).toBeVisible();
+  }
+  records = [first, ...changes];
+  for (const tab of [page, peer]) {
+    await tab.bringToFront();
+    const rows = tab.locator('[data-message-id]');
+    await expect(rows).toHaveCount(5);
+    const notices = tab.locator('.chat-system-notice');
+    await expect(notices).toHaveText(changes.slice(0, 3).map(row => row.content));
+    await expect(notices.getByRole('button')).toHaveCount(0);
+    await expect(notices.first()).toHaveCSS('text-align', 'center');
+    await expect(rows.last().locator('.chat-message-meta')).toBeVisible();
+  }
+  const firstRow = peer.locator('[data-message-id="A01"]');
+  const lastRow = peer.locator('[data-message-id="A05"]');
+  const top = (await firstRow.boundingBox())!;
+  const bottom = (await lastRow.boundingBox())!;
+  await peer.screenshot({ path: testInfo.outputPath('group-system-notices.png'), animations: 'disabled',
+    clip: { x: top.x, y: top.y, width: top.width, height: bottom.y + bottom.height - top.y } });
+  await peer.close();
+});
+
 test('删除自己的消息需确认，两个客户端同步留痕并清空回复摘要', async ({ page, context }, testInfo) => {
   const peer = await context.newPage();
   const target = chatMessage(1);

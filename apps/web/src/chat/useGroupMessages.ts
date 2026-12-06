@@ -1,7 +1,7 @@
 import { nextTick, onScopeDispose, ref } from 'vue';
 import { ApiRequestError } from '../auth/authApi';
 import type { AccountCache } from '../cache/localCache';
-import { fileStates, findMessages, type ChatMessage } from './chatApi';
+import { fileStates, findMessages, isChatSystemNotice, type ChatMessage } from './chatApi';
 import { messagePollDelay } from './messagePolling';
 import type { useChatScroll } from './useChatScroll';
 
@@ -212,7 +212,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
       latestFetchedMessageId = page.messages.at(-1)?.id ?? latestId;
       if ((added || initial) && cache?.revision === cacheRevision) saveMessageCache();
       if (!initial) {
-        unreadMessageIds.value.push(...newMessages.filter(message => !message.deleted && message.senderUserId !== getUserId())
+        unreadMessageIds.value.push(...newMessages.filter(message => !message.deleted && !isChatSystemNotice(message) && message.senderUserId !== getUserId())
           .map(message => message.id));
       }
       if (added && (initial || atBottom.value || followingScroll.value)) void scrollToBottom(initial ? 'auto' : 'smooth', initial);

@@ -1,7 +1,11 @@
 import { authenticatedFetch, readApiError } from '../auth/authApi';
 import { nextPresenceWaitRequest } from '../group/groupApi';
 
-export type ChatMessageType = 'TEXT' | 'IMAGE' | 'FILE';
+export type ChatMessageType = 'TEXT' | 'IMAGE' | 'FILE' | 'MEMBER_JOINED' | 'OWNER_CHANGED' | 'GROUP_RENAMED';
+
+export function isChatSystemNotice(message: ChatMessage) {
+  return message.type === 'MEMBER_JOINED' || message.type === 'OWNER_CHANGED' || message.type === 'GROUP_RENAMED';
+}
 
 export interface ChatAttachment {
   id: string;

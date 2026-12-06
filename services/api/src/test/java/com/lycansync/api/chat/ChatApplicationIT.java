@@ -55,6 +55,7 @@ import javax.sql.DataSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
@@ -137,6 +138,57 @@ class ChatApplicationIT {
     }
 
     @Test
+    void groupChangesInsertQuietNoticesInTimelineWithoutDuplicatingAdmission() throws Exception {
+        String owner = localAuth.register(new LocalRegistrationRequest("NoticeOwner", PASSWORD)).sessionToken();
+        String member = localAuth.register(new LocalRegistrationRequest("NoticeMember", PASSWORD)).sessionToken();
+        UUID memberId = authService.authenticate(member).id();
+        String base = "/api/groups/" + createGroup(owner);
+        String messages = base + "/messages";
+        mvc.perform(get(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.messages.length()").value(0));
+        var first = objectMapper.readTree(mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
+                        .param("content", "先发一条普通消息")).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+        String initialId = first.path("id").asText();
+        var waiting = mvc.perform(get(messages).param("afterMessageId", initialId).param("wait", "true")
+                        .param("clientId", UUID.randomUUID().toString()).param("requestId", "1")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted()).andReturn();
+        var add = post(base + "/members").header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":\"" + memberId + "\"}");
+        mvc.perform(add).andExpect(status().isOk());
+        var joined = objectMapper.readTree(mvc.perform(asyncDispatch(waiting)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.messages[0].content").value("NoticeMember加入了群聊"))
+                .andReturn().getResponse().getContentAsString()).path("messages").get(0).path("id").asText();
+        mvc.perform(add).andExpect(status().isOk());
+        mvc.perform(delete(base + "/members/" + memberId).header(HttpHeaders.AUTHORIZATION, "Bearer " + member))
+                .andExpect(status().isNoContent());
+        mvc.perform(add).andExpect(status().isOk());
+        mvc.perform(delete(base + "/members/" + memberId).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                .andExpect(status().isNoContent());
+        mvc.perform(add).andExpect(status().isOk());
+        for (String name : List.of("周末开黑", " 周末开黑 ")) {
+            mvc.perform(put(base).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner).contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"name\":\"" + name + "\",\"description\":\"更新简介\"}")).andExpect(status().isOk());
+        }
+        mvc.perform(post(base + "/owner").header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":\"" + memberId + "\"}"))
+                .andExpect(status().isOk());
+        mvc.perform(delete(messages + "/" + joined).header(HttpHeaders.AUTHORIZATION, "Bearer " + member))
+                .andExpect(status().isNotFound());
+        mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + member)
+                .param("content", "误回复系统记录").param("replyToMessageId", joined)).andExpect(status().isBadRequest());
+        for (String viewer : List.of(owner, member)) {
+            mvc.perform(get(messages).param("afterMessageId", initialId).header(HttpHeaders.AUTHORIZATION, "Bearer " + viewer))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.messages[*].type", org.hamcrest.Matchers.contains(
+                            "MEMBER_JOINED", "MEMBER_JOINED", "MEMBER_JOINED", "GROUP_RENAMED", "OWNER_CHANGED")))
+                    .andExpect(jsonPath("$.messages[*].content", org.hamcrest.Matchers.contains(
+                            "NoticeMember加入了群聊", "NoticeMember加入了群聊", "NoticeMember加入了群聊",
+                            "群名改为“周末开黑”", "NoticeMember成为了群主")));
+        }
+    }
+
+    @Test
     void shouldKeepFilePositionAndEnforceCurrentLimitsBeforeUpload() throws Exception {
         String sender = localAuth.register(new LocalRegistrationRequest("Sender", PASSWORD)).sessionToken();
         String member = localAuth.register(new LocalRegistrationRequest("Member", PASSWORD)).sessionToken();
@@ -154,8 +206,8 @@ class ChatApplicationIT {
         mvc.perform(multipart("/api/groups/{group}/messages", group).header(HttpHeaders.AUTHORIZATION, "Bearer " + sender)
                 .param("content", "稍后发言")).andExpect(status().isCreated());
         mvc.perform(get("/api/groups/{group}/messages", group).header(HttpHeaders.AUTHORIZATION, "Bearer " + member))
-                .andExpect(jsonPath("$.messages[0].id").value(id.toString()))
-                .andExpect(jsonPath("$.messages[1].content").value("稍后发言"));
+                .andExpect(jsonPath("$.messages[1].id").value(id.toString()))
+                .andExpect(jsonPath("$.messages[2].content").value("稍后发言"));
         mvc.perform(post("/api/groups/{group}/files", group).header(HttpHeaders.AUTHORIZATION, "Bearer " + sender)
                 .header("X-File-Message", id).header("X-Upload-Id", attempt).header("X-File-Name", name)
                 .header("X-File-Size", 3).contentType(MediaType.APPLICATION_OCTET_STREAM).content(new byte[] { 1, 2, 3 }))
@@ -174,7 +226,7 @@ class ChatApplicationIT {
         mvc.perform(post(transfers + "/" + UUID.randomUUID()).header(HttpHeaders.AUTHORIZATION, "Bearer " + sender)
                 .contentType(MediaType.APPLICATION_JSON).content(declaration))
                 .andExpect(status().isPayloadTooLarge());
-        assertThat(jdbc.sql("SELECT count(*) FROM chat_message").query(Long.class).single()).isEqualTo(2);
+        assertThat(jdbc.sql("SELECT count(*) FROM chat_message").query(Long.class).single()).isEqualTo(3);
     }
 
     @Test
@@ -208,9 +260,9 @@ class ChatApplicationIT {
         mvc.perform(get("/api/groups/{groupId}/messages", groupId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + friendToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.messages.length()").value(2))
-                .andExpect(jsonPath("$.messages[0].id").value(textId))
-                .andExpect(jsonPath("$.messages[1].attachment.id").value(attachmentId));
+                .andExpect(jsonPath("$.messages.length()").value(3))
+                .andExpect(jsonPath("$.messages[1].id").value(textId))
+                .andExpect(jsonPath("$.messages[2].attachment.id").value(attachmentId));
         byte[] attachment = mvc.perform(get("/api/groups/{groupId}/attachments/{attachmentId}", groupId, attachmentId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
                 .andExpect(status().isOk())
@@ -254,11 +306,11 @@ class ChatApplicationIT {
                     .andExpect(jsonPath("$.deletedMessageIds[0]").value(id))
                     .andExpect(jsonPath("$.deletedMessageIds.length()").value(1));
             mvc.perform(get(base + "/messages").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
-                    .andExpect(status().isOk()).andExpect(jsonPath("$.messages[0].id").value(id))
-                    .andExpect(jsonPath("$.messages[0].deleted").value(true))
-                    .andExpect(jsonPath("$.messages[0].content").value(""))
-                    .andExpect(jsonPath("$.messages[0].attachment").doesNotExist())
-                    .andExpect(jsonPath("$.messages[1].replyTo.available").value(false));
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.messages[1].id").value(id))
+                    .andExpect(jsonPath("$.messages[1].deleted").value(true))
+                    .andExpect(jsonPath("$.messages[1].content").value(""))
+                    .andExpect(jsonPath("$.messages[1].attachment").doesNotExist())
+                    .andExpect(jsonPath("$.messages[2].replyTo.available").value(false));
             mvc.perform(get(attachment).header(HttpHeaders.AUTHORIZATION, "Bearer " + token)).andExpect(status().isNotFound());
             mvc.perform(get(attachment + "/thumbnail").header(HttpHeaders.AUTHORIZATION, "Bearer " + token)).andExpect(status().isNotFound());
         }
@@ -268,9 +320,9 @@ class ChatApplicationIT {
         mvc.perform(delete(base + "/messages/" + cursor).header(HttpHeaders.AUTHORIZATION, "Bearer " + member))
                 .andExpect(status().isNoContent());
         mvc.perform(get(base + "/messages").header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.messages[1].id").value(cursor))
-                .andExpect(jsonPath("$.messages[1].deleted").value(true))
-                .andExpect(jsonPath("$.messages[1].content").value(""));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.messages[2].id").value(cursor))
+                .andExpect(jsonPath("$.messages[2].deleted").value(true))
+                .andExpect(jsonPath("$.messages[2].content").value(""));
     }
 
     @Test
@@ -296,7 +348,7 @@ class ChatApplicationIT {
         mvc.perform(upload).andExpect(status().isConflict());
         assertThat(path).doesNotExist();
         assertThat(jdbc.sql("SELECT used_bytes FROM chat_file_storage_quota WHERE id = 1").query(Long.class).single()).isZero();
-        assertThat(jdbc.sql("SELECT count(*) FROM chat_message").query(Long.class).single()).isEqualTo(1);
+        assertThat(jdbc.sql("SELECT count(*) FROM chat_message").query(Long.class).single()).isEqualTo(2);
     }
 
     @Test
@@ -333,11 +385,11 @@ class ChatApplicationIT {
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
 
         assertThat(jdbc.sql("SELECT count(*) FROM chat_message WHERE group_id = :groupId")
-                .param("groupId", UUID.fromString(groupId)).query(Long.class).single()).isEqualTo(1L);
+                .param("groupId", UUID.fromString(groupId)).query(Long.class).single()).isEqualTo(2L);
         assertThat(jdbc.sql("SELECT count(*) FROM chat_attachment WHERE message_id = :messageId")
                 .param("messageId", messageId).query(Long.class).single()).isEqualTo(1L);
         assertThat(jdbc.sql("SELECT next_message_sequence FROM chat_group WHERE id = :groupId")
-                .param("groupId", UUID.fromString(groupId)).query(Long.class).single()).isEqualTo(2L);
+                .param("groupId", UUID.fromString(groupId)).query(Long.class).single()).isEqualTo(3L);
     }
 
     @Test

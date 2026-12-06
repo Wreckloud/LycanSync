@@ -9,6 +9,7 @@ import com.lycansync.api.auth.mapper.AuthMapper;
 import com.lycansync.api.auth.model.AccessLink;
 import com.lycansync.api.auth.model.AuthUser;
 import com.lycansync.api.auth.model.AuthenticatedUser;
+import com.lycansync.api.chat.service.ChatSystemNoticeService;
 import com.lycansync.api.common.error.ApiErrorCode;
 import com.lycansync.api.group.event.GroupChangedEvent;
 import com.lycansync.api.group.mapper.GroupMapper;
@@ -46,6 +47,7 @@ public class AccessLinkService {
     private final Clock systemClock;
     private final AccountLifecycleService lifecycle;
     private final GroupMapper groups;
+    private final ChatSystemNoticeService chatNotices;
     private final ApplicationEventPublisher events;
 
     public record GeneratedLink(AccessLink record, String url) { }
@@ -347,6 +349,7 @@ public class AccessLinkService {
         if (groupId != null) {
             if (groups.addMember(groupId, user.id(), now) != 1) throw invalid("无法加入邀请指定的群组，请重新检查链接");
             groups.touchGroup(groupId, now);
+            chatNotices.memberJoined(groupId, user.id(), now);
             events.publishEvent(new GroupChangedEvent(groupId, false));
         }
         if (links.consume(link.id(), user.id(), keyHash, now) != 1) throw invalid("链接已被使用或已过期，请重新检查");

@@ -1,6 +1,7 @@
 package com.lycansync.api.group.service;
 
 import com.lycansync.api.auth.model.AuthenticatedUser;
+import com.lycansync.api.chat.service.ChatSystemNoticeService;
 import com.lycansync.api.group.exception.GroupException;
 import com.lycansync.api.group.mapper.GroupMapper;
 import com.lycansync.api.rtc.service.GroupRtcAccessService;
@@ -35,7 +36,8 @@ class PrivateGroupServiceTests {
     private final GroupMapper mapper = mock(GroupMapper.class);
     private final GroupRtcAccessService rtc = mock(GroupRtcAccessService.class);
     private final GroupService service = new GroupService(mapper,
-            Clock.fixed(Instant.parse("2026-10-12T12:00:00Z"), ZoneOffset.UTC), mock(ApplicationEventPublisher.class), rtc);
+            Clock.fixed(Instant.parse("2026-10-12T12:00:00Z"), ZoneOffset.UTC), mock(ApplicationEventPublisher.class), rtc,
+            mock(ChatSystemNoticeService.class));
 
     @BeforeEach
     void setUp() {
