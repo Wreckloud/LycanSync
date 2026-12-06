@@ -18,6 +18,7 @@ const isolatedBuild = process.env.LYCANSYNC_CAPTURE_TEST_NATIVE_BUILD;
 const prepared = isolatedBuild ? resolve(isolatedBuild, 'runtime') : resolve(projectRoot, 'release/build-cache/obs-32.2.2/prepared');
 const helperPath = resolve(prepared, 'bin/64bit/lycansync-obs-capture-host.exe');
 const monitorName = process.argv.at(-1);
+const annotationStrokeSelector = JSON.stringify('#strokes > path[data-stroke-id]');
 const resourceCheck = process.env.LYCANSYNC_CAPTURE_RESOURCE_CHECK === '1';
 const qualityCheck = process.env.LYCANSYNC_CAPTURE_QUALITY_CHECK === '1';
 const windowCheck = process.env.LYCANSYNC_CAPTURE_WINDOW_CHECK === '1';
@@ -147,7 +148,7 @@ async function showTestAnnotation(overlay, capture, bounds) {
   const layer = await until(() => BrowserWindow.getAllWindows().find(candidate => candidate !== window && candidate.isVisible()));
   const overlayBounds = layer.getContentBounds();
   assert(['x', 'y', 'width', 'height'].every(key => overlayBounds[key] === bounds[key]), 'windowAnnotationBoundsMismatch');
-  await until(() => layer.webContents.executeJavaScript('document.querySelectorAll("#strokes > *").length === 1'));
+  await until(() => layer.webContents.executeJavaScript(`document.querySelectorAll(${annotationStrokeSelector}).length === 1`));
   return layer;
 }
 
@@ -416,7 +417,7 @@ app.whenReady().then(async () => {
         { id: 'second', points: [[x - 15, y + 2], [x + 15, y + 2]], color: '#fff0a3' },
       ]);
       const layer = await until(() => BrowserWindow.getAllWindows().find(candidate => candidate !== window && candidate.isVisible()));
-      await until(() => layer.webContents.executeJavaScript('document.querySelectorAll("polyline").length === 2'));
+      await until(() => layer.webContents.executeJavaScript(`document.querySelectorAll(${annotationStrokeSelector}).length === 2`));
       // 正对同一个合成色块。先验证生产的首次显示路径，再取消排除作为坐标命中的对照。
       testPhase = 'annotation-protected';
       await renderer('markerCyan()');
@@ -1022,8 +1023,11 @@ $coverWindow = [ApplicationCaptureCenter]::GetAncestor([ApplicationCaptureCenter
         overlay.update(capture.sessionId, [...paths, nextPath]);
         await until(() => layer.isVisible() && layer.getContentBounds().width === resized.width
           && layer.getContentBounds().height === resized.height);
-        await until(() => layer.webContents.executeJavaScript(`Array.from(document.querySelectorAll('polyline'))
-          .map(line => line.getAttribute('stroke')).join() === '#ff737e'`));
+        await until(() => layer.webContents.executeJavaScript(`(() => {
+          const strokes = document.querySelectorAll(${annotationStrokeSelector});
+          return strokes.length === 1 && strokes[0].dataset.strokeId === 'after-resize'
+            && strokes[0].getAttribute('stroke') === '#ff737e';
+        })()`));
         testPhase = 'window-annotation-minimize';
         await command('minimize', 'minimized');
         await until(() => !layer.isVisible());
