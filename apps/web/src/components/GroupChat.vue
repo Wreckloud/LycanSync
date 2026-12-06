@@ -381,6 +381,7 @@ async function submit(restoreFocus = false) {
   }
   const queued = pendingAttachments.value;
   const content = text.value;
+  const hasContent = content.trim().length > 0;
   const groupId = props.group.id;
   const replyTo = replying.value;
   replying.value = undefined;
@@ -390,14 +391,14 @@ async function submit(restoreFocus = false) {
   text.value = '';
   clearAttachmentErrors();
   messageActionError.value = '';
-  if (queued.length) queued.forEach((draft, index) => {
+  queued.forEach((draft, index) => {
     draft.thumbnailRequest?.abort();
     const attachment: DraftAttachment = draft.recordingId !== undefined
       ? { id: draft.id, recordingId: draft.recordingId, kind: 'FILE', file: draft.file, previewUrl: draft.previewUrl }
       : { id: draft.id, kind: draft.sendOriginal ? 'FILE' : draft.kind, file: draft.file, previewUrl: draft.previewUrl, thumbnail: draft.thumbnail };
-    transfers.enqueue(groupId, index === 0 ? content : '', attachment, index === 0 ? replyTo : undefined);
+    transfers.enqueue(groupId, '', attachment, !hasContent && index === 0 ? replyTo : undefined);
   });
-  else transfers.enqueue(groupId, content, undefined, replyTo);
+  if (hasContent) transfers.enqueue(groupId, content, undefined, replyTo);
   await nextTick();
   if (disposed) return;
   resizeMessageInput();
