@@ -702,6 +702,8 @@ test('向下返回历史才显示回到最新；新消息定位未读且不丢�
 test('群头像右上角显示未读数，超过 99 显示 99+，打开群后清除', async ({ page }, testInfo) => {
   await mockChatShell(page);
   const otherGroup = { ...group, id: '38eaf34f-17a2-4cbc-86f9-e1b4788bb1ee', name: '画画小队' };
+  const avatarPath = new URL('../../../services/api/src/main/resources/account/default.png', import.meta.url);
+  const unreadGroup = { ...group, avatar: 'data:image/png;base64,' + readFileSync(avatarPath).toString('base64') };
   let activityStarted = false;
   const updates = [2, 99, 100].map(count => {
     let publish!: () => void;
@@ -722,8 +724,8 @@ test('群头像右上角显示未读数，超过 99 显示 99+，打开群后清
   });
   await page.route('**/api/groups**', async route => {
     const url = new URL(route.request().url());
-    if (url.pathname === '/api/groups') return route.fulfill({ json: [group, otherGroup] });
-    const current = url.pathname.includes(otherGroup.id) ? otherGroup : group;
+    if (url.pathname === '/api/groups') return route.fulfill({ json: [unreadGroup, otherGroup] });
+    const current = url.pathname.includes(otherGroup.id) ? otherGroup : unreadGroup;
     if (url.pathname === `/api/groups/${current.id}`) return route.fulfill({ json: current });
     if (url.pathname.endsWith('/presences')) return route.fulfill({ json: [] });
     if (url.pathname.endsWith('/presence-changes')) {
@@ -736,13 +738,17 @@ test('群头像右上角显示未读数，超过 99 显示 99+，打开群后清
   await page.goto('/');
   const firstGroup = page.getByRole('button', { name: /^周末开黑/ });
   const badge = firstGroup.locator('.group-unread-badge');
+  const avatar = firstGroup.locator('.group-rail-avatar');
   await page.getByRole('button', { name: /^画画小队/ }).click();
+  await page.mouse.move(400, 200);
+  await expect(firstGroup).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(() => avatar.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   await expect(badge).toHaveCount(0);
   await expect.poll(() => activityStarted).toBe(true);
   updates[0].publish();
   await expect(badge).toHaveText('2');
-  await expect(badge).toHaveCSS('height', '20px');
-  await expect(badge).toHaveCSS('width', '20px');
+  await expect(badge).toHaveCSS('height', '16px');
+  await expect(badge).toHaveCSS('width', '16px');
   await page.screenshot({ path: testInfo.outputPath('group-unread-count.png'), animations: 'disabled',
     clip: { x: 0, y: 32, width: 260, height: 132 } });
   updates[1].publish();
@@ -750,17 +756,20 @@ test('群头像右上角显示未读数，超过 99 显示 99+，打开群后清
   updates[2].publish();
   await expect(badge).toHaveText('99+');
   await expect(firstGroup).toHaveAccessibleName(/100 条新消息未读/);
+  await expect(firstGroup).toHaveAttribute('aria-pressed', 'false');
+  await expect(badge).toHaveCSS('height', '16px');
+  expect((await badge.boundingBox())!.width).toBeGreaterThan(16);
+  await page.screenshot({ path: testInfo.outputPath('group-unread-99-plus.png'), animations: 'disabled',
+    clip: { x: 0, y: 32, width: 260, height: 132 } });
   await page.setViewportSize({ width: 520, height: 800 });
   const badgeBounds = (await badge.boundingBox())!;
   const avatarBounds = (await firstGroup.boundingBox())!;
   const listBounds = (await page.locator('.group-list').boundingBox())!;
-  expect(avatarBounds.y - badgeBounds.y).toBe(4);
-  expect(badgeBounds.x + badgeBounds.width - avatarBounds.x - avatarBounds.width).toBe(4);
+  expect(badgeBounds.y - avatarBounds.y).toBe(1);
+  expect(avatarBounds.x + avatarBounds.width - badgeBounds.x - badgeBounds.width).toBe(1);
   expect(badgeBounds.y).toBeGreaterThanOrEqual(listBounds.y);
   await firstGroup.hover();
   await expect(page.getByRole('tooltip')).toContainText('100 条新消息未读');
-  await page.screenshot({ path: testInfo.outputPath('group-unread-99-plus.png'), animations: 'disabled',
-    clip: { x: 0, y: 32, width: 260, height: 132 } });
   await firstGroup.click();
   await expect(firstGroup).toHaveAttribute('aria-pressed', 'true');
   await expect(badge).toHaveCount(0);
