@@ -217,7 +217,9 @@ PrintWindowSupport print_window_support(const WindowVideoTarget &target) {
   DWORD length = 32768;
   if (!QueryFullProcessImageNameW(target.binding->process, 0, path, &length) || !GetClassNameW(target.window, cls, 128)) return PrintWindowSupport::none;
   const auto exe = std::filesystem::path(path).filename().wstring();
-  if (!_wcsicmp(exe.c_str(), L"cloudmusic.exe") && !wcscmp(cls, L"OrpheusBrowserHost"))
+  if ((!_wcsicmp(exe.c_str(), L"cloudmusic.exe") && !wcscmp(cls, L"OrpheusBrowserHost"))
+      || (!_wcsicmp(exe.c_str(), L"notepad.exe") && !wcscmp(cls, L"Notepad"))
+      || (!_wcsicmp(exe.c_str(), L"wordpad.exe") && !wcscmp(cls, L"WordPadClass")))
     return PrintWindowSupport::probe_content;
   if (!wcscmp(cls, L"Chrome_WidgetWin_1")) {
     // PrintWindow 由应用绘制，能采到图像的来源也需要独立核对客户区映射。
