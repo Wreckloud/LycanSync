@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, protocol, screen, session, safeStorage, shell, sharedTexture, Tray } = require('electron');
+const { app, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, protocol, screen, session, safeStorage, shell, sharedTexture, Tray } = require('electron');
 const { release: osRelease } = require('node:os');
 const { existsSync } = require('node:fs');
 const { Module } = require('node:module');
@@ -20,6 +20,7 @@ const { createDiagnosticCopies } = require('./diagnostic-copies.cjs');
 const { createSaveDirectories } = require('./save-directories.cjs');
 const { createRecording } = require('./recording.cjs');
 const { saveChatDownload } = require('./chat-download.cjs');
+const { createChatVideoClipboard } = require('./chat-clipboard.cjs');
 const { serveRecordingMedia } = require('./recording-media.cjs');
 const { createAudioShortcuts } = require('./audio-shortcuts.cjs');
 const { createMediaBackgroundPolicy } = require('./media-background.cjs');
@@ -180,6 +181,19 @@ let sessionLoaded = false;
 let sessionLoadPromise;
 let sessionRevision = 0;
 const chatDownloads = new Map();
+const chatVideoClipboard = process.platform === 'win32' && createChatVideoClipboard(resolve(app.getPath('userData'), 'tmp', 'chat-clipboard'));
+let clipboardVideoDownload;
+let clipboardWrites = Promise.resolve();
+
+function commitClipboard(write) {
+  const operation = clipboardWrites.then(write);
+  clipboardWrites = operation.catch(() => {});
+  return operation;
+}
+
+function cleanChatClipboard() {
+  if (chatVideoClipboard) void chatVideoClipboard.clean().catch(error => console.error('剪贴板视频副本未能清理', error.code ?? 'clipboardCleanupFailed'));
+}
 
 function cancelChatDownloads() {
   for (const controller of chatDownloads.values()) controller.abort();
@@ -923,11 +937,12 @@ if (!app.requestSingleInstanceLock()) {
     desktopTray.show();
   });
   app.whenReady().then(() => {
+    cleanChatClipboard();
     const cleanDiagnosticCopies = () => {
       if (closing || powerMonitor.getSystemIdleTime() < 300) return;
       void diagnosticCopies.clean().catch(error => console.error('日志副本未能清理', error.code ?? 'diagnosticCleanupFailed'));
     };
-    const diagnosticCleanupTimer = setInterval(cleanDiagnosticCopies, 15 * 60_000);
+    const diagnosticCleanupTimer = setInterval(() => { cleanDiagnosticCopies(); cleanChatClipboard(); }, 15 * 60_000);
     diagnosticCleanupTimer.unref();
     app.once('will-quit', () => clearInterval(diagnosticCleanupTimer));
     if (process.platform === 'win32') app.setAppUserModelId('com.lycansync.desktop');
@@ -1021,7 +1036,17 @@ if (!app.requestSingleInstanceLock()) {
 ipcMain.handle('clipboard:write-text', async (event, text) => {
   if (!trustedSender(event) || closing) throw new Error('请求来源无效');
   if (typeof text !== 'string' || !text || text.length > 16_384) throw new Error('复制内容无效');
-  await clipboard.writeText(text);
+  clipboardVideoDownload?.abort();
+  await commitClipboard(() => clipboard.writeText(text));
+});
+ipcMain.handle('clipboard:write-chat-image', async (event, png) => {
+  if (!trustedSender(event) || closing || !sessionToken || !(png instanceof ArrayBuffer)
+      || png.byteLength < 24 || png.byteLength > 161 * 1024 * 1024) throw new Error('复制图片请求无效。');
+  const bytes = Buffer.from(png);
+  if (bytes.toString('hex', 0, 8) !== '89504e470d0a1a0a' || bytes.toString('ascii', 12, 16) !== 'IHDR'
+      || bytes.readUInt32BE(16) * bytes.readUInt32BE(20) > 40_000_000) throw new Error('复制图片格式无效。');
+  clipboardVideoDownload?.abort();
+  await commitClipboard(() => clipboard.write([new ClipboardItem({ 'image/png': new Blob([bytes], { type: 'image/png' }) })]));
 });
 ipcMain.handle('update:startup', async (event) => {
   if (!trustedSender(event) || closing) throw new Error('当前不能检查更新');
@@ -1110,20 +1135,31 @@ ipcMain.handle('window:is-maximized', (event) => {
 ipcMain.on('chat:cancel-download', (event, id) => {
   if (trustedSender(event)) chatDownloads.get(id)?.abort();
 });
-ipcMain.handle('chat:download', async (event, id, path, name, size) => {
+ipcMain.handle('chat:download', async (event, id, path, name, size, copyToClipboard = false) => {
   if (!trustedSender(event) || closing || !sessionToken || typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id)
       || chatDownloads.has(id) || typeof path !== 'string' || !groupFileDownloadPath.test(path)
-      || typeof name !== 'string' || !Number.isSafeInteger(size) || size < 0) throw new Error('文件下载请求无效。');
+      || typeof name !== 'string' || !Number.isSafeInteger(size) || size < 0
+      || typeof copyToClipboard !== 'boolean' || (copyToClipboard && !chatVideoClipboard)) throw new Error('文件下载请求无效。');
   const controller = new AbortController();
   const { signal } = controller;
   chatDownloads.set(id, controller);
+  if (copyToClipboard) {
+    clipboardVideoDownload?.abort();
+    clipboardVideoDownload = controller;
+  }
   try {
     const leaf = win32.basename(name).replace(/[<>:"|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '');
-    const result = await dialog.showSaveDialog(mainWindow, { title: '保存文件', defaultPath: resolve(app.getPath('downloads'), leaf || 'download') });
-    if (result.canceled || signal.aborted) return 'cancelled';
+    const result = copyToClipboard ? undefined
+      : await dialog.showSaveDialog(mainWindow, { title: '保存文件', defaultPath: resolve(app.getPath('downloads'), leaf || 'download') });
+    if (result?.canceled || signal.aborted) return 'cancelled';
     const response = await serveApplication(new Request(APP_ORIGIN + path, { signal }));
     if (response.status === 401 && response.headers.get('X-Lycan-Session-Expired') === 'true') return 'expired';
     if (!response.ok) return { error: '文件下载失败，请检查连接和群聊访问权限后重试。' };
+    if (copyToClipboard) {
+      await chatVideoClipboard.copy(leaf || 'video', response, size, signal, commitClipboard);
+      cleanChatClipboard();
+      return 'saved';
+    }
     let lastUpdate = 0;
     await saveChatDownload(result.filePath, response, size, signal, bytes => {
       const now = Date.now();
@@ -1138,10 +1174,11 @@ ipcMain.handle('chat:download', async (event, id, path, name, size) => {
     if (error.code && /^(?:EACCES|EPERM|EBUSY|ENOSPC|ENOENT|EROFS)$/.test(error.code)) {
       return { error: '无法保存文件，请检查磁盘空间或选择其他位置。' };
     }
-    return { error: '文件未能完整保存，请重试。' };
+    return { error: copyToClipboard ? '视频未能复制，请重试或下载视频。' : '文件未能完整保存，请重试。' };
   } finally {
     controller.abort();
     chatDownloads.delete(id);
+    if (copyToClipboard && clipboardVideoDownload === controller) clipboardVideoDownload = undefined;
   }
 });
 ipcMain.handle('diagnostics:process-metrics', (event) => {

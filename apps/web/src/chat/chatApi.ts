@@ -240,6 +240,26 @@ export async function fetchAttachment(groupId: string, attachmentId: string, sig
   return previewBlob(response, progress);
 }
 
+export async function copyChatVideo(groupId: string, attachment: ChatAttachment, signal: AbortSignal): Promise<void> {
+  signal.throwIfAborted();
+  const desktop = window.lycanDesktop;
+  if (!desktop?.copyChatVideo) throw new Error('当前设备无法复制视频文件，请下载视频。');
+  const id = crypto.randomUUID();
+  const path = '/api/groups/' + encodeURIComponent(groupId) + '/files/' + encodeURIComponent(attachment.id);
+  const cancel = () => desktop.cancelChatDownload(id);
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    const result = await desktop.copyChatVideo(id, path, attachment.fileName ?? 'video', attachment.byteSize);
+    signal.throwIfAborted();
+    if (result === 'expired') {
+      window.dispatchEvent(new Event('lycan:unauthorized'));
+      throw new Error('登录已过期，请重新登录。');
+    }
+    if (result === 'cancelled') throw new DOMException('已取消复制', 'AbortError');
+    if (typeof result === 'object') throw new Error(result.error);
+  } finally { signal.removeEventListener('abort', cancel); }
+}
+
 export async function fetchFilePreview(groupId: string, attachmentId: string, signal: AbortSignal, progress?: (bytes: number) => void): Promise<Blob> {
   const response = await authenticatedFetch(
     '/api/groups/' + encodeURIComponent(groupId) + '/files/' + encodeURIComponent(attachmentId),

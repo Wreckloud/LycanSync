@@ -9,9 +9,9 @@ import { useLoadingHint } from './useLoadingHint';
 import { ArrowDown, ChevronRight, LoaderCircle, MessageSquareText, Plus, Send, X } from '@lucide/vue';
 import defaultAvatar from '../../../../services/api/src/main/resources/account/default.png';
 import type { AuthUser } from '../auth/authApi';
-import { uploadLimits, type ChatMessage, type ChatReply } from '../chat/chatApi';
+import { copyChatVideo, fetchAttachment, fetchFilePreview, uploadLimits, type ChatMessage, type ChatReply } from '../chat/chatApi';
 import { CHAT_TRANSFERS, type DraftAttachment } from '../chat/useChatTransfers';
-import { chatUploadImageThumbnail, compressChatImage } from '../chat/messageImage';
+import { chatImageClipboardPng, chatUploadImageThumbnail, compressChatImage } from '../chat/messageImage';
 import { formatFullMessageTime, formatMessageDateDivider, formatMessageTime, localDateKey } from '../chat/messageTime';
 import type { GroupMember, GroupSummary } from '../group/groupApi';
 import ChatTransferStatus from './ChatTransferStatus.vue';
@@ -83,6 +83,57 @@ const transfers = inject(CHAT_TRANSFERS)!;
 const selection = new AbortController();
 const preparing = computed(() => pendingAttachments.value.some(item => item.preparing));
 const messageActionError = ref('');
+let attachmentCopy: AbortController | undefined;
+
+function attachmentCopyTarget(message: ChatMessage) {
+  if (!message.attachment || message.attachment.transferStatus || transfers.outgoing.has(message.id)) return;
+  const kind = message.type === 'IMAGE' ? 'image' : chatMediaFormat(message.attachment)?.kind;
+  if (kind === 'image') return '图片';
+  if (kind === 'video' && window.lycanDesktop?.copyChatVideo) return '视频文件';
+}
+
+function beginCopy() {
+  messageActionError.value = '';
+  attachmentCopy?.abort();
+}
+
+async function writeAttachment(message: ChatMessage, lifetime: AbortSignal) {
+  const attachment = message.attachment!;
+  const controller = attachmentCopy = new AbortController();
+  const signal = AbortSignal.any([lifetime, controller.signal]);
+  try {
+    if (attachmentCopyTarget(message) === '视频文件') {
+      await copyChatVideo(props.group.id, attachment, signal);
+      return;
+    }
+    const groupId = props.group.id;
+    const imageMessage = message.type === 'IMAGE';
+    const format = chatMediaFormat(attachment);
+    const originalKey = imageMessage ? attachment.id : `file:${attachment.id}`;
+    const original = async () => {
+      try {
+        const blob = await cache?.read<Blob>('image', groupId, originalKey)
+          ?? await (imageMessage ? fetchAttachment : fetchFilePreview)(groupId, attachment.id, signal);
+        return await chatImageClipboardPng(imageMessage ? blob : blob.slice(0, blob.size, format?.contentType), signal);
+      } catch (error) {
+        signal.throwIfAborted();
+        throw new Error('原图无法复制，请试着下载图片。', { cause: error });
+      }
+    };
+    try {
+      if (window.lycanDesktop?.copyChatImage) {
+        const png = await (await original()).arrayBuffer();
+        signal.throwIfAborted();
+        await window.lycanDesktop.copyChatImage(png);
+      } else await navigator.clipboard.write([new ClipboardItem({ 'image/png': original() })]);
+    } catch (error) {
+      signal.throwIfAborted();
+      throw new Error('复制图片失败，请重试或下载原图。', { cause: error });
+    }
+  } finally {
+    if (attachmentCopy === controller) attachmentCopy = undefined;
+  }
+}
 const attachmentErrors = ref<string[]>([]);
 let attachmentErrorTimer: ReturnType<typeof setTimeout> | undefined;
 const calendarNow = ref(new Date());
@@ -564,6 +615,7 @@ onMounted(() => {
 onScopeDispose(() => {
   // 切群清理草稿和本群订阅；已提交的任务由账号持有。
   disposed = true;
+  attachmentCopy?.abort();
   clearTimeout(attachmentErrorTimer);
   closeHistoricalProfile();
   if (calendarTimer) clearTimeout(calendarTimer);
@@ -633,8 +685,11 @@ onScopeDispose(() => {
               </div>
             </div>
             <div class="chat-message-actions">
-              <ChatCopyButton v-if="message.content" :text="message.content"
+              <ChatCopyButton v-if="message.content" :text="message.content" @copy-start="beginCopy"
                 @copy-error="messageActionError = '复制失败，请选中正文后手动复制。'" />
+              <ChatCopyButton v-if="attachmentCopyTarget(message)" :target="attachmentCopyTarget(message)!"
+                :write="signal => writeAttachment(message, signal)" @copy-start="beginCopy"
+                @copy-error="messageActionError = $event || '复制附件失败，请重试。'" />
               <button v-if="replySupported && !message.attachment?.transferStatus && !transfers.outgoing.has(message.id)" type="button"
                 class="chat-message-action chat-reply-action" :aria-label="`回复${senderName(message)}的消息`" title="回复" @click="startReply(message)">
                 <ChatReplyIcon />

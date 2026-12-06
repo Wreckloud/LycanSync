@@ -164,12 +164,17 @@ test('原生下载仅保存已授权群文件，系统取消不请求数据，�
   const handlers = {};
   let canceled = true;
   const chatDownloads = new Map();
+  const copiedFiles = [];
   runInNewContext(main.slice(main.indexOf("ipcMain.on('chat:cancel-download'"), main.indexOf("ipcMain.handle('diagnostics:process-metrics'")), Object.assign(context, {
     ipcMain: { on(name, fn) { handlers[name] = fn; }, handle(name, fn) { handlers[name] = fn; } },
     trustedSender: event => event.trusted, closing: false, chatDownloads, mainWindow: {},
     AbortController, APP_ORIGIN: 'lycan://app', serveApplication: serve, resolve, win32: require('node:path').win32,
     app: { getPath: () => directory }, dialog: { showSaveDialog: async () => ({ canceled, filePath }) },
     saveChatDownload: require('./chat-download.cjs').saveChatDownload,
+    clipboardVideoDownload: undefined, cleanChatClipboard: () => {}, commitClipboard: write => write(),
+    chatVideoClipboard: { async copy(name, response, size) {
+      copiedFiles.push({ name, bytes: Buffer.from(await response.arrayBuffer()), size });
+    } },
   }));
   let loaded;
   const event = { trusted: true, sender: { send(channel, key, bytes) {
@@ -187,6 +192,11 @@ test('原生下载仅保存已授权群文件，系统取消不请求数据，�
   assert.equal(requests, 1);
   assert.equal(loaded, body.length);
   assert.deepEqual(await readFile(filePath), body);
+  assert.equal(chatDownloads.size, 0);
+  canceled = true;
+  assert.equal(await handlers['chat:download'](event, id, path, '测试.webm', body.length, true), 'saved');
+  assert.deepEqual(copiedFiles, [{ name: '测试.webm', bytes: body, size: body.length }]);
+  assert.equal(requests, 2);
   assert.equal(chatDownloads.size, 0);
 });
 
