@@ -186,7 +186,7 @@ onScopeDispose(() => { lifetime.abort(); listRequest?.abort(); eventRequest?.abo
               <ul v-if="history.length" class="management-history" aria-label="最近的管理操作">
                 <li v-for="(event, index) in history" :key="index">{{ event.actorNickname }} {{ date(event.createdAt) }} {{ eventLabel[event.action] }}<template v-if="event.reason"> · {{ suspensionLabels[event.reason] }}</template></li>
               </ul>
-              <div v-if="!operation" class="management-actions">
+              <div v-if="!operation" class="management-actions" :class="{ 'management-group-actions': 'name' in item }">
                 <template v-if="'name' in item">
                   <button type="button" class="settings-button" @click="start(item.suspendedAt ? 'resume' : 'suspend')">{{ item.suspendedAt ? '恢复群组' : '停用群组' }}</button>
                   <button type="button" class="settings-button management-danger" @click="start('dissolve')"><Trash2 :size="15" aria-hidden="true" />解散群聊</button>
@@ -240,6 +240,7 @@ onScopeDispose(() => { lifetime.abort(); listRequest?.abort(); eventRequest?.abo
 .management-id { overflow-wrap: anywhere; }
 .management-history { margin: 0; padding-inline-start: 18px; }
 .management-actions { flex-wrap: wrap; justify-content: flex-end; }
+.management-group-actions { column-gap: 16px; }
 .management-actions button { display: inline-flex; align-items: center; gap: 5px; }
 .management-confirm { border-top: 1px solid var(--border-soft); }
 .management-row .disclosure-trigger { font-size: 12px; }

@@ -31,9 +31,9 @@ onScopeDispose(() => document.removeEventListener('pointerdown', dismiss));
     <Transition name="group-menu">
     <div v-if="open" class="group-menu-options" aria-label="群组操作">
       <template v-if="group.role === 'OWNER'">
-        <button type="button" @click="choose('edit')"><Pencil :size="15" aria-hidden="true" />编辑群组资料</button>
         <button type="button" :disabled="!!group.suspendedAt" @click="choose('invite')"><UserPlus :size="15" aria-hidden="true" />邀请成员</button>
         <button type="button" :disabled="!!group.suspendedAt" @click="choose('invitationSettings')"><Settings :size="15" aria-hidden="true" />邀请设置</button>
+        <button type="button" @click="choose('edit')"><Pencil :size="15" aria-hidden="true" />编辑群组资料</button>
         <button type="button" @click="choose('members')"><UsersRound :size="15" aria-hidden="true" />管理成员</button>
         <button type="button" @click="choose('transfer')"><ArrowRightLeft :size="15" aria-hidden="true" />转让群主</button>
         <div class="group-menu-session">
