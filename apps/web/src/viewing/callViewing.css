@@ -144,6 +144,8 @@
 .annotation-brush-tool:is([aria-pressed=true], [aria-expanded=true]) { color: var(--accent); background: var(--panel-soft); }
 .annotation-brush-tool:hover:not(:disabled) { color: var(--text); background: var(--panel-soft); }
 .annotation-brush-tool:disabled { opacity: .45; }
+.annotation-visibility-icon { position: relative; display: inline-flex; }
+.annotation-visibility-ban { position: absolute; right: -3px; bottom: -3px; }
 .annotation-brush-swatch { position: relative; display: inline-flex; }
 .annotation-brush-swatch svg { mask-image: radial-gradient(circle at calc(100% - 1.5px) calc(100% - 1.5px), transparent 4.5px, #000 4.5px); }
 .annotation-brush-ink { position: absolute; right: -2px; bottom: -2px; width: 7px; height: 7px; border: 1px solid var(--text);

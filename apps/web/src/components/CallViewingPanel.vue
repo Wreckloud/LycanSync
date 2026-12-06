@@ -3,7 +3,7 @@ import { motionDurationMs } from '../styles/motion';
 import { computed, inject, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
 import type { UnwrapNestedRefs } from 'vue';
 import type { MediaDiagnosticsSnapshot } from '../diagnostics/mediaDiagnostics';
-import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Eye, EyeOff, Grid2X2, Focus, Maximize, Minimize, Volume2, VolumeX, X } from '@lucide/vue';
+import { ArrowLeft, Ban, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Grid2X2, Focus, Maximize, Minimize, Pencil, Volume2, VolumeX, X } from '@lucide/vue';
 import { Track, VideoQuality, type Room } from 'livekit-client';
 import type { useScreenShareLayout, ViewedShare } from '../viewing/useScreenShareLayout';
 import { useViewingSize } from '../viewing/useViewingSize';
@@ -523,8 +523,10 @@ onScopeDispose(() => {
                     :aria-pressed="annotations.ownAnnotationsVisible.value"
                     :title="annotations.ownAnnotationsVisible.value ? '隐藏本机笔迹' : '显示本机笔迹'"
                     @click="annotations.toggleOwnAnnotations">
-                    <Eye v-if="annotations.ownAnnotationsVisible.value" :size="15" aria-hidden="true" />
-                    <EyeOff v-else :size="15" aria-hidden="true" />
+                    <span class="annotation-visibility-icon" aria-hidden="true">
+                      <Pencil :size="15" />
+                      <Ban v-if="!annotations.ownAnnotationsVisible.value" class="annotation-visibility-ban" :size="9" :stroke-width="2.5" />
+                    </span>
                   </button>
                 </div>
                 <AnnotationBrushPicker v-else-if="drawingTarget?.key === share.key" above :drawing="drawing"
