@@ -216,4 +216,14 @@ async function updateAutoStart(event: Event) {
 .app-version-row { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 10px; }
 .about-entry { padding: 0; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
 .about-entry:is(:hover, :focus-visible) { color: var(--link-hover); }
+.app-details :deep(.project-attribution a[href^="https://space.bilibili.com/"])::before {
+  content: '';
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-inline-end: 4px;
+  vertical-align: -0.13em;
+  background: currentColor;
+  mask: url('../../assets/bilibili.svg') center / contain no-repeat;
+}
 </style>

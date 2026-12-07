@@ -71,6 +71,10 @@ createApp({ setup() {
   await expect(page.locator('.app-details strong')).toHaveText('LycanSync · 0.4.19');
   const authorLink = page.getByRole('link', { name: 'Wreckloud', exact: true });
   await expect(authorLink).toHaveAttribute('href', 'https://space.bilibili.com/177822535');
+  const authorIcon = await authorLink.evaluate(link => getComputedStyle(link, '::before').maskImage);
+  expect(authorIcon).toContain('bilibili.svg');
+  expect(await page.getByRole('link', { name: '@Airthead' })
+    .evaluate(link => getComputedStyle(link, '::before').maskImage)).toBe(authorIcon);
   await expect.poll(() => page.locator('.app-icon').evaluate((icon: HTMLImageElement) => icon.naturalWidth)).toBeGreaterThan(0);
   await page.locator('.settings-block').filter({ has: page.getByRole('heading', { name: '应用信息' }) })
     .screenshot({ path: testInfo.outputPath('app-brand.png') });
@@ -78,8 +82,14 @@ createApp({ setup() {
   const aboutDialog = page.getByRole('dialog', { name: '关于 LycanSync' });
   await aboutEntry.click();
   const repositoryLink = aboutDialog.getByRole('link', { name: '项目仓库' });
+  const authorGithubLink = aboutDialog.getByRole('link', { name: '作者 GitHub' });
   await expect(repositoryLink).toHaveAttribute('href', 'https://github.com/Wreckloud/LycanSync');
-  await expect(aboutDialog.getByRole('link', { name: '作者 GitHub' })).toHaveAttribute('href', 'https://github.com/Wreckloud');
+  await expect(authorGithubLink).toHaveAttribute('href', 'https://github.com/Wreckloud');
+  const githubIcon = await repositoryLink.evaluate(link => getComputedStyle(link, '::before').maskImage);
+  expect(githubIcon).toContain('github.svg');
+  expect(await authorGithubLink.evaluate(link => getComputedStyle(link, '::before').maskImage)).toBe(githubIcon);
+  expect(await aboutDialog.getByRole('link', { name: 'markdown-it' })
+    .evaluate(link => getComputedStyle(link, '::before').maskImage)).toBe('none');
   await expect(aboutDialog.getByRole('heading', { name: '开源组件' })).toBeVisible();
   await aboutDialog.screenshot({ path: testInfo.outputPath('about-dialog.png'), animations: 'disabled' });
   await page.keyboard.press('Tab');

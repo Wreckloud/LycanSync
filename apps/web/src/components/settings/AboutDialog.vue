@@ -34,4 +34,14 @@ onMounted(() => dialog.value?.focus());
 .about-dialog { --dialog-width: 540px; }
 .about-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .about-content { margin-top: 12px; user-select: text; }
+.about-content :deep(.markdown-text > p:first-child a[href^="https://github.com/"])::before {
+  content: '';
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-inline-end: 4px;
+  vertical-align: -0.13em;
+  background: currentColor;
+  mask: url('../../assets/github.svg') center / contain no-repeat;
+}
 </style>
