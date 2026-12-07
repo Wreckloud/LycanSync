@@ -106,6 +106,100 @@ test('各设置页说明共用同一位置和样式，诊断入口归入客户�
   }
 });
 
+test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1360, height: 720 });
+  await page.addInitScript(() => {
+    window.open = url => {
+      document.documentElement.dataset.openedExternalUrl = String(url);
+      return null;
+    };
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: '客户端', exact: true }).click();
+  const settings = page.locator('.settings-view');
+  const settingsScroll = settings.locator('.settings-content');
+  const about = settings.getByRole('button', { name: '关于', exact: true });
+  await about.focus();
+  const previousScroll = await settingsScroll.evaluate(element => {
+    element.scrollTop = 42;
+    return element.scrollTop;
+  });
+  expect(previousScroll).toBeGreaterThan(0);
+  await page.keyboard.press('Enter');
+
+  const reader = settings.getByRole('region', { name: '文档阅读' });
+  const title = reader.getByRole('heading', { name: '关于 LycanSync', exact: true });
+  const outline = reader.getByRole('navigation', { name: '本页目录' });
+  const repositoryLink = reader.getByRole('article').getByRole('link', { name: '项目仓库', exact: true });
+  const profileLink = reader.getByRole('link', { name: '作者 GitHub', exact: true });
+  await expect(title).toBeFocused();
+  await expect(outline.getByRole('link')).toHaveText(['项目链接', '开源组件', '第三方许可']);
+  await expect(settings.getByRole('navigation', { name: '设置栏目' })).toBeHidden();
+  await expect(repositoryLink).toHaveAttribute('href', 'https://github.com/Wreckloud/LycanSync');
+  await expect(profileLink).toHaveAttribute('href', 'https://github.com/Wreckloud');
+  const githubIcon = await repositoryLink.evaluate(link => getComputedStyle(link, '::before').maskImage);
+  expect(githubIcon).toContain('github.svg');
+  expect(await profileLink.evaluate(link => getComputedStyle(link, '::before').maskImage)).toBe(githubIcon);
+  expect(await reader.getByRole('link', { name: 'markdown-it' })
+    .evaluate(link => getComputedStyle(link, '::before').maskImage)).toBe('none');
+  await page.mouse.click(24, 100);
+  await page.screenshot({ path: testInfo.outputPath('about-wide.png'), animations: 'disabled' });
+  await repositoryLink.click();
+  await expect(page.locator('html')).toHaveAttribute('data-opened-external-url', 'https://github.com/Wreckloud/LycanSync');
+  await reader.getByRole('button', { name: '返回客户端' }).click();
+  await expect(about).toBeFocused();
+  await expect.poll(() => settingsScroll.evaluate(element => element.scrollTop)).toBe(previousScroll);
+
+  await page.setViewportSize({ width: 600, height: 780 });
+  await about.click();
+  const toggle = outline.getByRole('button', { name: '本页目录' });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(outline.getByRole('link', { name: '开源组件' })).toBeHidden();
+  await page.screenshot({ path: testInfo.outputPath('about-narrow.png'), animations: 'disabled' });
+  await toggle.click();
+  await expect(outline.getByRole('link', { name: '开源组件' })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('about-narrow-outline.png'), animations: 'disabled' });
+  await outline.getByRole('link', { name: '开源组件' }).click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(reader.getByRole('heading', { name: '开源组件' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(reader).toBeHidden();
+  await expect(about).toBeFocused();
+  await expect(settings.getByRole('navigation', { name: '设置栏目' })).toBeVisible();
+});
+
+test('文档目录跟随长文滚动，章节跳转只移动正文', async ({ page }) => {
+  const paragraph = '正文用于检查长文阅读。内容足够长时，目录会标记已经滚动到的章节。';
+  const longText = Array.from({ length: 14 }, () => paragraph.repeat(5)).join('\n\n');
+  const source = `# 阅读测试\n\n## 第一节\n\n${longText}\n\n## 第二节\n\n### 表格与示例\n\n| 功能 | 状态 |\n| --- | --- |\n| 目录 | 检查中 |\n\n${longText}\n\n## 末节\n\n文末短段落。`;
+  await page.route(url => url.pathname.endsWith('/about.md') && url.searchParams.has('raw'),
+    route => route.fulfill({ contentType: 'text/javascript', body: `export default ${JSON.stringify(source)}` }));
+  await page.goto('/');
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: '客户端', exact: true }).click();
+  await page.getByRole('button', { name: '关于', exact: true }).click();
+  const reader = page.getByRole('region', { name: '文档阅读' });
+  const body = reader.locator('.document-scroll');
+  const outline = reader.getByRole('navigation', { name: '本页目录' });
+  const active = outline.locator('[aria-current="location"]');
+  await expect(reader.getByRole('table')).toBeAttached();
+  await expect(active).toHaveText('第一节');
+  await expect(outline.getByRole('link', { name: '表格与示例' })).toHaveClass('is-subheading');
+  await body.evaluate(element => {
+    const heading = element.querySelector('[id="第二节"]')!;
+    element.scrollTop += heading.getBoundingClientRect().top - element.getBoundingClientRect().top;
+  });
+  await expect(active).toHaveText('第二节');
+  await body.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await expect(active).toHaveText('末节');
+  await outline.getByRole('link', { name: '表格与示例' }).click();
+  await expect(active).toHaveText('表格与示例');
+  await expect(reader.getByRole('heading', { name: '表格与示例' })).toBeFocused();
+  expect(new URL(page.url()).hash).toBe('');
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});
+
 test('短按钮紧凑，滑条和快捷键操作区同宽，窄窗不溢出', async ({ page }, testInfo) => {
   await page.goto('/');
   await page.getByRole('button', { name: '设置', exact: true }).click();

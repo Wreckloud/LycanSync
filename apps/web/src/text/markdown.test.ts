@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { renderMarkdown } from './markdown';
+import { renderMarkdown, renderMarkdownDocument } from './markdown';
 
 it('聊天保留普通空白并识别中英文 URL', () => {
   const { html: text } = renderMarkdown('手册 https://example.com/攻略。测试 http://localhost:4173/a');
@@ -18,10 +18,23 @@ it('聊天渲染井号标题，保留标签和普通分隔线', () => {
   expect(renderMarkdown('#集合\n---')).toEqual({ html: '#集合\n---', plain: true });
 });
 
-it('用现成解析器渲染列表和代码，网页文章可使用标题', () => {
+it('用现成解析器渲染列表和代码', () => {
   expect(renderMarkdown('- 第一项\n- 第二项').html).toContain('<ul>\n<li>第一项</li>');
   expect(renderMarkdown('```js\nconst x = "<abc>";\n```').html).toContain('<pre><code class="language-js">const x = &quot;&lt;abc&gt;&quot;;');
-  expect(renderMarkdown('## 感谢', true).html).toContain('<h2>感谢</h2>');
+});
+
+it('文档正文和大纲共用标题，中文和重名标题各有唯一锚点', () => {
+  const { html, headings } = renderMarkdownDocument('# 文档\n\n## **开源** 组件\n\n### 开源 组件\n\n'
+    + '## 开源组件\n\n## 开源组件-2\n\n## 开源组件\n\n> ## 引用标题\n\n```md\n## 示例标题\n```');
+  expect(headings).toEqual([
+    { id: '开源-组件', title: '开源 组件', level: 2 },
+    { id: '开源-组件-2', title: '开源 组件', level: 3 },
+    { id: '开源组件', title: '开源组件', level: 2 },
+    { id: '开源组件-2', title: '开源组件-2', level: 2 },
+    { id: '开源组件-3', title: '开源组件', level: 2 },
+  ]);
+  expect(html).toContain('<h1 tabindex="-1">文档</h1>');
+  expect(html).toContain('<h3 id="开源-组件-2" tabindex="-1">开源 组件</h3>');
 });
 
 it('原始 HTML 与图片只显示文字，外部链接限 HTTP(S)', () => {

@@ -26,8 +26,42 @@ const chat = createMarkdown(true).disable(['table', 'lheading', 'hr', 'code', 'r
 chat.renderer.rules.softbreak = chat.renderer.rules.hardbreak = () => '<br>';
 const document = createMarkdown(false);
 
-export function renderMarkdown(content: string, documentStyle = false): { html: string; plain: boolean } {
-  if (documentStyle) return { html: document.render(content), plain: false };
+export interface DocumentHeading {
+  id: string;
+  title: string;
+  level: 2 | 3;
+}
+
+export interface MarkdownDocument {
+  html: string;
+  headings: DocumentHeading[];
+}
+
+export function renderMarkdownDocument(content: string): MarkdownDocument {
+  const env = {};
+  const tokens = document.parse(content, env);
+  const headings: DocumentHeading[] = [];
+  const ids = new Set<string>();
+  for (const [index, token] of tokens.entries()) {
+    if (token.type !== 'heading_open' || token.level !== 0) continue;
+    if (token.tag === 'h1') token.attrSet('tabindex', '-1');
+    if (token.tag !== 'h2' && token.tag !== 'h3') continue;
+    const title = (tokens[index + 1].children ?? [])
+      .filter(child => ['text', 'code_inline', 'image'].includes(child.type))
+      .map(child => child.content).join('').trim();
+    if (!title) continue;
+    const base = title.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'section';
+    let id = base;
+    for (let suffix = 2; ids.has(id); suffix++) id = `${base}-${suffix}`;
+    ids.add(id);
+    token.attrSet('id', id);
+    token.attrSet('tabindex', '-1');
+    headings.push({ id, title, level: token.tag === 'h2' ? 2 : 3 });
+  }
+  return { html: document.renderer.render(tokens, document.options, env), headings };
+}
+
+export function renderMarkdown(content: string): { html: string; plain: boolean } {
   const env = {};
   const tokens = chat.parse(content, env);
   // 无格式的消息保留原空白和单段文本布局，避免改变拖选和紧凑排列。

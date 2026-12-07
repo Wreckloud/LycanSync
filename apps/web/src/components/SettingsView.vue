@@ -16,6 +16,8 @@ import OwnerSettings from './settings/OwnerSettings.vue';
 import ActivitySettings from './settings/ActivitySettings.vue';
 import AudioSettings from './settings/AudioSettings.vue';
 import ClientSettings from './settings/ClientSettings.vue';
+import DocumentReader from './DocumentReader.vue';
+import about from './settings/about.md?raw';
 import OverlaySettings from './settings/OverlaySettings.vue';
 import ProfileSettings from './settings/ProfileSettings.vue';
 import SoundSettings from './settings/SoundSettings.vue';
@@ -70,6 +72,9 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ notice: [message: string]; recordingLibrary: []; close: []; logout: []; groupUpdated: [group: GroupDetail]; groupRemoved: [id: string]; 'update:section': [section: SettingsSectionId]; activityVisibility: [enabled: boolean]; lastOnlineVisibility: [enabled: boolean]; presenceMode: [mode: PresenceMode] }>();
 const heading = ref<HTMLElement | null>(null);
+const settingsContent = ref<HTMLElement | null>(null);
+const aboutEntry = ref<HTMLButtonElement | null>(null);
+let settingsScrollTop = 0;
 const profileSettings = ref<InstanceType<typeof ProfileSettings> | null>(null);
 const accountSettings = ref<InstanceType<typeof AccountSettings> | null>(null);
 const activitySettings = ref<InstanceType<typeof ActivitySettings> | null>(null);
@@ -85,6 +90,7 @@ const interactionBlocked = computed(() => Boolean(props.blocked || profileSettin
 
 watch(() => props.section, (section) => { activeSection.value = section; });
 watch(activeSection, async () => {
+  aboutEntry.value = null;
   await nextTick();
   heading.value?.focus();
 });
@@ -102,6 +108,21 @@ async function selectSection(section: SettingsSectionId) {
 
 function closeSettings() {
   void leaveSettings(false);
+}
+
+function openAbout(button: HTMLButtonElement) {
+  if (interactionBlocked.value || leaving.value || activeSection.value !== 'client') return;
+  settingsScrollTop = settingsContent.value?.scrollTop ?? 0;
+  aboutEntry.value = button;
+}
+
+async function closeAbout() {
+  const button = aboutEntry.value;
+  aboutEntry.value = null;
+  await nextTick();
+  if (aboutEntry.value || activeSection.value !== 'client' || !button?.isConnected) return;
+  if (settingsContent.value) settingsContent.value.scrollTop = settingsScrollTop;
+  button.focus({ preventScroll: true });
 }
 
 function requestLogout() {
@@ -127,8 +148,9 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
 </script>
 
 <template>
-  <main class="settings-view" aria-label="设置" :inert="interactionBlocked" @keydown.esc.stop="closeSettings">
-    <nav class="settings-sidebar" aria-label="设置栏目">
+  <main class="settings-view" aria-label="设置" :inert="interactionBlocked"
+    @keydown.esc.stop="aboutEntry ? closeAbout() : closeSettings()">
+    <nav v-show="!aboutEntry" class="settings-sidebar" aria-label="设置栏目">
       <div class="settings-navigation">
         <button v-for="item in visibleSections" :key="item.id" type="button"
           :class="{ 'is-selected': activeSection === item.id }" :aria-current="activeSection === item.id ? 'page' : undefined"
@@ -139,13 +161,13 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
       </div>
       <div class="settings-footer-space" aria-hidden="true" />
     </nav>
-    <section class="settings-main">
+    <section v-show="!aboutEntry" class="settings-main">
       <header class="settings-header">
         <div class="settings-header-content">
           <h1 ref="heading" tabindex="-1">{{ sectionTitle }}</h1>
         </div>
       </header>
-      <div class="settings-content">
+      <div ref="settingsContent" class="settings-content">
         <p v-if="sectionDescription" :key="activeSection" class="settings-intro settings-page-intro">{{ sectionDescription }}</p>
         <div v-if="user.administrator" v-show="activeSection === 'members'" class="owner-settings-page">
           <OwnerSettings :key="user.id" :user-id="user.id" @notice="emit('notice', $event)" @qq-settings-saved="accountSettings?.bindingChanged()"
@@ -175,9 +197,10 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
           <RecordingSettings v-if="desktop && recording" :recording="recording" :desktop="desktop" @open-library="emit('recordingLibrary')" />
         </div>
         <ClientSettings ref="clientSettings" v-show="activeSection === 'client'" :desktop="desktop" :active="activeSection === 'client'" :user-id="user.id"
-          :room="rtc.room" :report="diagnosticReport" />
+          :room="rtc.room" :report="diagnosticReport" @open-about="openAbout" />
       </div>
     </section>
+    <DocumentReader v-if="aboutEntry" class="settings-about" :content="about" back-label="返回客户端" @back="closeAbout" />
   </main>
 </template>
 
@@ -222,6 +245,17 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
 .settings-content > * { width: 100%; max-width: 820px; margin-inline: auto; }
 .settings-page-intro { color: var(--muted); font-size: 14px; line-height: 1.6; margin-bottom: 24px; }
 .settings-account-page { display: grid; gap: 24px; width: 100%; max-width: 820px; }
+.settings-about { grid-row: 1; grid-column: 1 / -1; }
+.settings-about :deep(.markdown-text a:is([href="https://github.com/Wreckloud/LycanSync"], [href="https://github.com/Wreckloud"]))::before {
+  content: '';
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin-inline-end: 4px;
+  vertical-align: -0.13em;
+  background: currentColor;
+  mask: url('../assets/github.svg') center / contain no-repeat;
+}
 @media (max-width: 760px) {
   .settings-view { grid-template-columns: minmax(0, 1fr) 176px; }
   .settings-navigation { padding: 14px 8px; }

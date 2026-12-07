@@ -59,7 +59,8 @@ createApp({ setup() {
     upload:async (notes = '') => { calls.value.push('upload:'+notes); report.exportStatus.value='日志已上传给服主。'; },
   };
   return () => h('main', { style:'padding:24px;max-width:868px;margin:auto' }, [
-    h(ClientSettings,{ desktop:true,active:active.value,userId:'client-layout-test',room:null,report }),
+    h(ClientSettings,{ desktop:true,active:active.value,userId:'client-layout-test',room:null,report,
+      onOpenAbout:()=>calls.value.push('open:about') }),
     h('button',{onClick:()=>{active.value=!active.value;}},'切换测试页'),
     h('button',{onClick:()=>{offerUpdate=true;}},'模拟发现新版'),
     h('output',{'data-testid':'calls'},calls.value.join('|')),
@@ -78,29 +79,6 @@ createApp({ setup() {
   await expect.poll(() => page.locator('.app-icon').evaluate((icon: HTMLImageElement) => icon.naturalWidth)).toBeGreaterThan(0);
   await page.locator('.settings-block').filter({ has: page.getByRole('heading', { name: '应用信息' }) })
     .screenshot({ path: testInfo.outputPath('app-brand.png') });
-  const aboutEntry = page.getByRole('button', { name: '关于', exact: true });
-  const aboutDialog = page.getByRole('dialog', { name: '关于 LycanSync' });
-  await aboutEntry.click();
-  const repositoryLink = aboutDialog.getByRole('link', { name: '项目仓库' });
-  const authorGithubLink = aboutDialog.getByRole('link', { name: '作者 GitHub' });
-  await expect(repositoryLink).toHaveAttribute('href', 'https://github.com/Wreckloud/LycanSync');
-  await expect(authorGithubLink).toHaveAttribute('href', 'https://github.com/Wreckloud');
-  const githubIcon = await repositoryLink.evaluate(link => getComputedStyle(link, '::before').maskImage);
-  expect(githubIcon).toContain('github.svg');
-  expect(await authorGithubLink.evaluate(link => getComputedStyle(link, '::before').maskImage)).toBe(githubIcon);
-  expect(await aboutDialog.getByRole('link', { name: 'markdown-it' })
-    .evaluate(link => getComputedStyle(link, '::before').maskImage)).toBe('none');
-  await expect(aboutDialog.getByRole('heading', { name: '开源组件' })).toBeVisible();
-  await aboutDialog.screenshot({ path: testInfo.outputPath('about-dialog.png'), animations: 'disabled' });
-  await page.keyboard.press('Tab');
-  await expect(aboutDialog.getByRole('button', { name: '关闭', exact: true })).toBeFocused();
-  await page.keyboard.press('Escape');
-  await expect(aboutDialog).toBeHidden();
-  await expect(aboutEntry).toBeFocused();
-  await aboutEntry.click();
-  await expect(aboutDialog).toBeVisible();
-  await page.mouse.click(6, 6);
-  await expect(aboutDialog).toBeHidden();
   const autoUpdates = page.getByRole('checkbox', { name: '自动更新', exact: true });
   await expect(autoUpdates).toBeChecked();
   await expect(page.getByTestId('calls')).toHaveText('check');
@@ -187,11 +165,8 @@ createApp({ setup() {
   await page.screenshot({ path: testInfo.outputPath('client-settings-narrow.png'), fullPage: true });
   await authorLink.click();
   await expect(page.getByTestId('calls')).toContainText('https://space.bilibili.com/177822535');
-  await aboutEntry.click();
-  await repositoryLink.click();
-  await expect(page.getByTestId('calls')).toContainText('https://github.com/Wreckloud/LycanSync');
-  await aboutDialog.screenshot({ path: testInfo.outputPath('about-dialog-narrow.png'), animations: 'disabled' });
-  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '关于', exact: true }).click();
+  await expect(page.getByTestId('calls')).toContainText('open:about');
   await page.getByRole('button', { name: '模拟发现新版' }).click();
   await page.getByRole('button', { name: '检查更新', exact: true }).click();
   await page.getByRole('button', { name: '重启更新', exact: true }).click();

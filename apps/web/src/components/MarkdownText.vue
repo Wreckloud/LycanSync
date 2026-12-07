@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { markdownHttpUrl, renderMarkdown } from '../text/markdown';
+import type { MarkdownDocument } from '../text/markdown';
 
-const props = defineProps<{ content: string; documentStyle?: boolean }>();
+const props = defineProps<{ content: string | MarkdownDocument }>();
 const emit = defineEmits<{ linkError: [] }>();
-const rendered = computed(() => renderMarkdown(props.content, props.documentStyle));
+const rendered = computed(() => typeof props.content === 'string'
+  ? renderMarkdown(props.content)
+  : { html: props.content.html, plain: false });
 
 function openLink(event: MouseEvent) {
   const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
