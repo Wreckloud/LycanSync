@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import '../settings/settings.css';
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
+import { PanelRightClose, PanelRightOpen } from '@lucide/vue';
 import type { UnwrapNestedRefs } from 'vue';
 import type { AuthUser, ProfileUpdate } from '../auth/authApi';
 import type { useAudioPreferences } from '../rtc/useAudioPreferences';
@@ -75,6 +76,7 @@ const heading = ref<HTMLElement | null>(null);
 const settingsContent = ref<HTMLElement | null>(null);
 const aboutEntry = ref<HTMLButtonElement | null>(null);
 const readingDocument = computed(() => aboutEntry.value !== null);
+const sidebarCollapsed = ref(false);
 let settingsScrollTop = 0;
 const profileSettings = ref<InstanceType<typeof ProfileSettings> | null>(null);
 const accountSettings = ref<InstanceType<typeof AccountSettings> | null>(null);
@@ -145,13 +147,13 @@ async function leaveSettings(logout: boolean) {
     leaving.value = false;
   }
 }
-defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, leaving, readingDocument });
+defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, leaving, readingDocument, sidebarCollapsed });
 </script>
 
 <template>
-  <main class="settings-view" aria-label="设置" :inert="interactionBlocked"
+  <main class="settings-view" :class="{ 'sidebar-collapsed': sidebarCollapsed }" aria-label="设置" :inert="interactionBlocked"
     @keydown.esc.stop="aboutEntry ? closeAbout() : closeSettings()">
-    <nav v-show="!aboutEntry" class="settings-sidebar" aria-label="设置栏目">
+    <nav v-show="!aboutEntry" id="settings-sidebar" class="settings-sidebar" aria-label="设置栏目" :inert="sidebarCollapsed">
       <div class="settings-navigation">
         <button v-for="item in visibleSections" :key="item.id" type="button"
           :class="{ 'is-selected': activeSection === item.id }" :aria-current="activeSection === item.id ? 'page' : undefined"
@@ -166,6 +168,13 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
       <header class="settings-header">
         <div class="settings-header-content">
           <h1 ref="heading" tabindex="-1">{{ sectionTitle }}</h1>
+          <button type="button" class="settings-sidebar-toggle"
+            :aria-label="sidebarCollapsed ? '展开设置栏目' : '收起设置栏目'"
+            :title="sidebarCollapsed ? '展开设置栏目' : '收起设置栏目'"
+            aria-controls="settings-sidebar" :aria-expanded="!sidebarCollapsed" :disabled="leaving"
+            @click="sidebarCollapsed = !sidebarCollapsed">
+            <component :is="sidebarCollapsed ? PanelRightOpen : PanelRightClose" :size="16" aria-hidden="true" />
+          </button>
         </div>
       </header>
       <div ref="settingsContent" class="settings-content">
@@ -209,20 +218,25 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
 .owner-settings-page { display: grid; justify-items: start; gap: 16px; }
 .settings-recording-page { display: grid; gap: 24px; }
 .settings-view {
+  --settings-sidebar-width: var(--member-panel-width);
   position: fixed;
   z-index: 3;
   inset: var(--titlebar-height) 0 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--member-panel-width);
+  grid-template-columns: minmax(0, 1fr) var(--settings-sidebar-width);
   grid-template-areas: 'main sidebar';
   min-width: 0;
   min-height: 0;
   overflow: hidden;
   background: var(--panel);
   font-size: 14px;
+  transition: grid-template-columns var(--motion-layout-duration) var(--motion-ease);
 }
+.settings-view.sidebar-collapsed { grid-template-columns: minmax(0, 1fr) 0px; }
 .settings-sidebar {
   grid-area: sidebar;
+  width: var(--settings-sidebar-width);
+  justify-self: start;
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
   min-width: 0;
@@ -230,7 +244,9 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
   overflow: hidden;
   border-left: 1px solid var(--border);
   background: var(--panel-sidebar);
+  transition: visibility 0s;
 }
+.sidebar-collapsed .settings-sidebar { visibility: hidden; transition-delay: var(--motion-layout-duration); }
 .settings-navigation { display: flex; flex-direction: column; gap: 4px; min-height: 0; overflow-y: auto; padding: 20px 14px; }
 .settings-navigation > button { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 8px 11px; border: 0; border-radius: 5px; background: transparent; color: var(--muted); text-align: left; cursor: pointer; }
 .settings-navigation > button > svg { flex: none; }
@@ -242,6 +258,8 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
 .settings-header-content { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; max-width: 820px; margin-inline: auto; }
 .settings-header h1 { margin: 0; font-size: 19px; font-weight: 600; }
 .settings-header h1:focus { outline: none; }
+.settings-sidebar-toggle { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; background: transparent; color: var(--muted); }
+.settings-sidebar-toggle:is(:hover, :focus-visible) { background: var(--panel-raised); color: var(--text); }
 .settings-content { min-width: 0; min-height: 0; overflow: auto; scrollbar-gutter: stable both-edges; padding: 20px 24px 24px; }
 .settings-content > * { width: 100%; max-width: 820px; margin-inline: auto; }
 .settings-page-intro { color: var(--muted); font-size: 14px; line-height: 1.6; margin-bottom: 24px; }
@@ -258,13 +276,13 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
   mask: url('../assets/github.svg') center / contain no-repeat;
 }
 @media (max-width: 760px) {
-  .settings-view { grid-template-columns: minmax(0, 1fr) 176px; }
+  .settings-view { --settings-sidebar-width: 176px; }
   .settings-navigation { padding: 14px 8px; }
   .settings-header { min-height: 56px; padding: 10px 16px; }
   .settings-content { padding: 16px; }
 }
 @media (max-width: 520px) {
-  .settings-view { grid-template-columns: minmax(0, 1fr) 132px; }
+  .settings-view { --settings-sidebar-width: 132px; }
   .settings-navigation > button { padding: 7px 8px; font-size: 13px; }
 }
 </style>

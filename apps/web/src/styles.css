@@ -675,7 +675,15 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
 .personal-card .icon-button { width: 28px; height: 28px; padding: 0; border-color: transparent; background: transparent; }
 .personal-card .icon-button:hover:not(:disabled) { background: var(--panel-raised); }
 /* 设置和主界面移动同一份名片，头像不再随设置挂载或被展开遮罩裁切。 */
-.personal-card.settings-footer { position: fixed; z-index: 4; right: 0; bottom: 0; width: var(--member-panel-width); border-left: 1px solid var(--border); background: var(--panel-sidebar); }
+.personal-card.settings-footer {
+  position: fixed; z-index: 4; right: 0; bottom: 0; width: var(--member-panel-width); border-left: 1px solid var(--border); background: var(--panel-sidebar);
+  transition: transform var(--motion-layout-duration) var(--motion-ease), visibility 0s;
+}
+.personal-card.settings-footer-collapsed {
+  transform: translateX(100%);
+  visibility: hidden;
+  transition-delay: 0s, var(--motion-layout-duration);
+}
 
 .members-header {
   position: relative;

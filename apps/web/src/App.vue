@@ -650,13 +650,17 @@ const { unread: unreadGroups } = useChatActivity({ desktop,
 });
 const personalMenuOpen = ref(false);
 const readingSettingsDocument = computed(() => settingsView.value?.readingDocument === true);
+const settingsSidebarCollapsed = computed(() => settingsView.value?.sidebarCollapsed === true);
 const profileCardsBlocked = computed(() => Boolean(props.interactionBlocked || settingsOpen.value || !mainWindowVisible.value
   || editorOpen.value || management.value || captureRequest.value || pendingSwitchGroupId.value || rtc.remoteControlRequest));
 const personalCardActive = computed(() => settingsOpen.value
-  ? Boolean(settingsView.value) && !readingSettingsDocument.value && !settingsView.value?.interactionBlocked && !settingsView.value?.leaving
+  ? Boolean(settingsView.value) && !readingSettingsDocument.value && !settingsSidebarCollapsed.value
+    && !settingsView.value?.interactionBlocked && !settingsView.value?.leaving
   : !profileCardsBlocked.value);
 watch(profileCardsBlocked, blocked => { if (blocked) personalMenuOpen.value = false; });
-watch(readingSettingsDocument, reading => { if (reading) personalMenuOpen.value = false; });
+watch([readingSettingsDocument, settingsSidebarCollapsed], ([reading, collapsed]) => {
+  if (reading || collapsed) personalMenuOpen.value = false;
+});
 const recording = useRecording({
   track: () => rtc.room?.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track?.mediaStreamTrack,
   canStart: () => rtc.screenShareActive && !rtc.screenShareAudioRestricted && !rtc.screenShareQualityBusy
@@ -1480,7 +1484,8 @@ function participantListening(participant: Participant) {
         <Teleport to="body" :disabled="!settingsPresented">
         <PersonalStatusCard v-show="!readingSettingsDocument" :user="user" :status="publicPresenceStatus" :status-label="personalPresenceLabel"
           :aria-label="settingsOpen ? '个人状态与返回应用' : '个人状态与设置'"
-          :class="{ 'settings-footer': settingsPresented }" @keydown.esc.stop="settingsOpen && settingsView?.closeSettings()"
+          :class="{ 'settings-footer': settingsPresented, 'settings-footer-collapsed': settingsPresented && settingsSidebarCollapsed }"
+          :inert="settingsPresented && settingsSidebarCollapsed" @keydown.esc.stop="settingsOpen && settingsView?.closeSettings()"
           v-model:menu-open="personalMenuOpen" menu-enabled :active="personalCardActive"
           :presence-mode="presenceMode" :presence-ready="presenceReady" :presence-syncing="presenceSyncing"
           :presence-error="presencePreferenceError || presenceSyncError" @presence-mode="changePresenceMode"

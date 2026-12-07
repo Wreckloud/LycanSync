@@ -106,6 +106,60 @@ test('各设置页说明共用同一位置和样式，诊断入口归入客户�
   }
 });
 
+test('设置右栏与个人状态卡同步收展', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 760 });
+  await page.goto('/');
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('button', { name: '客户端', exact: true }).click();
+  const settings = page.locator('.settings-view');
+  const sidebar = settings.locator('.settings-sidebar');
+  const footer = page.locator('.personal-card.settings-footer');
+
+  for (const collapsed of [true, false]) {
+    if (page.video()) await page.waitForTimeout(650);
+    const frames = await settings.evaluate(async (view, collapsed) => {
+      const nav = view.querySelector('.settings-sidebar')!;
+      const footer = document.querySelector('.settings-footer')!;
+      const toggle = view.querySelector<HTMLButtonElement>('.settings-sidebar-toggle')!;
+      const start = footer.getBoundingClientRect().left;
+      toggle.click();
+      const frames: { sidebar: number; footer: number }[] = [];
+      for (let frame = 0; frame < 18; frame++) {
+        await new Promise(requestAnimationFrame);
+        const left = footer.getBoundingClientRect().left;
+        if (Math.abs(left - start) > 1 && Math.abs(left - (collapsed ? innerWidth : innerWidth - 240)) > 1) {
+          frames.push({ sidebar: nav.getBoundingClientRect().left, footer: left });
+        } else if (frames.length || Math.abs(left - start) > 1) break;
+      }
+      return frames;
+    }, collapsed);
+    expect(frames.length).toBeGreaterThan(0);
+    for (const frame of frames) expect(Math.abs(frame.sidebar - frame.footer)).toBeLessThan(2);
+    if (collapsed) {
+      await expect(sidebar).toBeHidden();
+      await expect(footer).toBeHidden();
+      await expect(settings.getByRole('button', { name: '展开设置栏目' })).toBeVisible();
+    } else {
+      await expect(sidebar).toBeVisible();
+      await expect(footer).toBeVisible();
+      await expect.poll(async () => Math.abs((await sidebar.boundingBox())!.x - (await footer.boundingBox())!.x))
+        .toBeLessThan(2);
+    }
+  }
+  if (page.video()) await page.waitForTimeout(650);
+  await page.setViewportSize({ width: 600, height: 780 });
+  await expect.poll(async () => (await sidebar.boundingBox())!.width).toBe(176);
+  await expect.poll(async () => (await footer.boundingBox())!.width).toBe(176);
+  await settings.getByRole('button', { name: '收起设置栏目' }).click();
+  await expect(sidebar).toBeHidden();
+  await expect(footer).toBeHidden();
+  await settings.getByRole('button', { name: '关于', exact: true }).click();
+  await expect(settings.getByRole('region', { name: '文档阅读' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(settings.getByRole('button', { name: '展开设置栏目' })).toBeVisible();
+  await expect(footer).toBeHidden();
+});
+
 test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1360, height: 720 });
   await page.addInitScript(() => {
