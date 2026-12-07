@@ -120,6 +120,8 @@ test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, tes
   const settings = page.locator('.settings-view');
   const settingsScroll = settings.locator('.settings-content');
   const about = settings.getByRole('button', { name: '关于', exact: true });
+  const footer = page.locator('.personal-card.settings-footer');
+  await expect(footer).toBeVisible();
   await about.focus();
   const previousScroll = await settingsScroll.evaluate(element => {
     element.scrollTop = 42;
@@ -136,6 +138,7 @@ test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, tes
   await expect(title).toBeFocused();
   await expect(outline.getByRole('link')).toHaveText(['项目链接', '开源组件', '第三方许可']);
   await expect(settings.getByRole('navigation', { name: '设置栏目' })).toBeHidden();
+  await expect(footer).toBeHidden();
   await expect(repositoryLink).toHaveAttribute('href', 'https://github.com/Wreckloud/LycanSync');
   await expect(profileLink).toHaveAttribute('href', 'https://github.com/Wreckloud');
   const githubIcon = await repositoryLink.evaluate(link => getComputedStyle(link, '::before').maskImage);
@@ -145,21 +148,32 @@ test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, tes
     .evaluate(link => getComputedStyle(link, '::before').maskImage)).toBe('none');
   await page.mouse.click(24, 100);
   await page.screenshot({ path: testInfo.outputPath('about-wide.png'), animations: 'disabled' });
+  const documentScroll = reader.locator('.document-scroll');
+  const wideBody = await documentScroll.boundingBox();
+  await expect(reader).toHaveCSS('transition-property', 'grid-template-columns');
+  await reader.getByRole('button', { name: '收起目录' }).click();
+  await expect(outline).toBeHidden();
+  await expect.poll(async () => (await documentScroll.boundingBox())!.width).toBe(1360);
+  await page.screenshot({ path: testInfo.outputPath('about-wide-collapsed.png'), animations: 'disabled' });
+  await reader.getByRole('button', { name: '展开目录' }).click();
+  await expect(outline).toBeVisible();
+  await expect.poll(async () => (await documentScroll.boundingBox())!.width).toBe(wideBody!.width);
   await repositoryLink.click();
   await expect(page.locator('html')).toHaveAttribute('data-opened-external-url', 'https://github.com/Wreckloud/LycanSync');
   await reader.getByRole('button', { name: '返回客户端' }).click();
   await expect(about).toBeFocused();
+  await expect(footer).toBeVisible();
   await expect.poll(() => settingsScroll.evaluate(element => element.scrollTop)).toBe(previousScroll);
 
   await about.click();
   await page.setViewportSize({ width: 600, height: 780 });
   await expect(outline).toBeHidden();
   await expect(title).toBeVisible();
-  const documentScroll = reader.locator('.document-scroll');
+  await expect(footer).toBeHidden();
+  await expect(reader.getByRole('button', { name: /目录/ })).toBeHidden();
   const narrowBody = await documentScroll.boundingBox();
-  const footer = await page.locator('.personal-card.settings-footer').boundingBox();
   expect(narrowBody!.width).toBe(600);
-  expect(narrowBody!.y + narrowBody!.height).toBeLessThanOrEqual(footer!.y);
+  expect(narrowBody!.y + narrowBody!.height).toBe(780);
   await page.screenshot({ path: testInfo.outputPath('about-narrow.png'), animations: 'disabled' });
   await page.setViewportSize({ width: 920, height: 640 });
   await expect(outline).toBeVisible();
@@ -170,6 +184,7 @@ test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, tes
   await page.keyboard.press('Escape');
   await expect(reader).toBeHidden();
   await expect(about).toBeFocused();
+  await expect(footer).toBeVisible();
   await expect(settings.getByRole('navigation', { name: '设置栏目' })).toBeVisible();
 });
 

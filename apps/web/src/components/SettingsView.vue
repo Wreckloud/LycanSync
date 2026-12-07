@@ -74,6 +74,7 @@ const emit = defineEmits<{ notice: [message: string]; recordingLibrary: []; clos
 const heading = ref<HTMLElement | null>(null);
 const settingsContent = ref<HTMLElement | null>(null);
 const aboutEntry = ref<HTMLButtonElement | null>(null);
+const readingDocument = computed(() => aboutEntry.value !== null);
 let settingsScrollTop = 0;
 const profileSettings = ref<InstanceType<typeof ProfileSettings> | null>(null);
 const accountSettings = ref<InstanceType<typeof AccountSettings> | null>(null);
@@ -144,7 +145,7 @@ async function leaveSettings(logout: boolean) {
     leaving.value = false;
   }
 }
-defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, leaving });
+defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, leaving, readingDocument });
 </script>
 
 <template>
