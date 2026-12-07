@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, useId, watch } from 'vue';
-import { ArrowLeft, ChevronDown } from '@lucide/vue';
+import { computed, onMounted, ref, watch } from 'vue';
+import { ArrowLeft } from '@lucide/vue';
 import { renderMarkdownDocument } from '../text/markdown';
 import InlineFeedback from './InlineFeedback.vue';
 import MarkdownText from './MarkdownText.vue';
@@ -9,8 +9,6 @@ const props = defineProps<{ content: string; backLabel: string }>();
 const emit = defineEmits<{ back: [] }>();
 const viewport = ref<HTMLElement | null>(null);
 const outlineList = ref<HTMLElement | null>(null);
-const outlineId = useId();
-const expanded = ref(false);
 const document = computed(() => renderMarkdownDocument(props.content));
 const activeId = ref('');
 const linkError = ref('');
@@ -22,7 +20,6 @@ function refreshHeadings() {
   const view = viewport.value;
   if (!view) return;
   view.scrollTop = 0;
-  expanded.value = false;
   linkError.value = '';
   jumpScrollTop = undefined;
   headings = Array.from(view.querySelectorAll<HTMLElement>('.markdown-text :is(h2, h3)[id]'));
@@ -46,13 +43,10 @@ function syncOutline() {
   activeId.value = current.id;
 }
 
-async function jumpToHeading(id: string) {
+function jumpToHeading(id: string) {
   const heading = headings.find(item => item.id === id);
   const view = viewport.value;
   if (!heading || !view) return;
-  expanded.value = false;
-  await nextTick();
-  if (viewport.value !== view || !view.contains(heading)) return;
   view.scrollTop += heading.getBoundingClientRect().top - view.getBoundingClientRect().top - headingOffset;
   // 相邻章节靠近文末时可能共用同一个滚动位置，保留用户选中的标题，直到再次滚动。
   jumpScrollTop = view.scrollTop;
@@ -88,11 +82,7 @@ watch(activeId, () => {
     </header>
     <nav v-if="document.headings.length" class="document-outline" aria-label="本页目录">
       <p class="document-outline-title">本页目录</p>
-      <button type="button" class="document-outline-toggle" :aria-controls="outlineId"
-        :aria-expanded="expanded" @click="expanded = !expanded">
-        本页目录 <ChevronDown :size="16" aria-hidden="true" />
-      </button>
-      <ul :id="outlineId" ref="outlineList" class="document-outline-list" :class="{ 'is-expanded': expanded }">
+      <ul ref="outlineList" class="document-outline-list">
         <li v-for="item in document.headings" :key="item.id">
           <a :href="`#${encodeURIComponent(item.id)}`" :class="{ 'is-subheading': item.level === 3 }"
             :aria-current="activeId === item.id ? 'location' : undefined" @click.prevent="jumpToHeading(item.id)">
@@ -148,7 +138,6 @@ watch(activeId, () => {
   background: var(--panel-sidebar);
 }
 .document-outline-title { margin: 0 0 10px 10px; font-weight: 600; }
-.document-outline-toggle { display: none; }
 .document-outline-list { margin: 0; padding: 0; overflow: auto; list-style: none; }
 .document-outline-list a {
   display: block;
@@ -163,28 +152,10 @@ watch(activeId, () => {
 .document-outline-list a[aria-current] { border-inline-start-color: var(--link); color: var(--link-hover); }
 
 @media (max-width: 760px) {
-  .document-reader.has-outline { grid-template: 'toolbar' auto 'outline' auto 'body' minmax(0, 1fr) / minmax(0, 1fr); }
+  .document-reader.has-outline { grid-template: 'toolbar' auto 'body' minmax(0, 1fr) / minmax(0, 1fr); }
   .document-toolbar { padding: 8px 16px; overflow: hidden; scrollbar-gutter: stable both-edges; }
   .document-scroll { margin-bottom: calc(var(--voice-bar-height) + var(--voice-bar-bottom-space)); padding: 20px 16px 24px; }
   .document-scroll :deep(h1) { font-size: 26px; }
-  .document-outline { padding: 0 16px; border-inline-start: 0; border-bottom: 1px solid var(--border-soft); background: var(--panel); }
-  .document-outline-title { display: none; }
-  .document-outline-toggle {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    min-height: 36px;
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: var(--muted);
-  }
-  .document-outline-toggle svg { transition: transform var(--motion-feedback-duration) var(--motion-ease); }
-  .document-outline-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
-  .document-outline-list { display: none; }
-  .document-outline-list.is-expanded { display: block; max-height: min(260px, 35vh); margin-bottom: 8px; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .document-outline-toggle svg { transition: none; }
+  .document-outline { display: none; }
 }
 </style>
