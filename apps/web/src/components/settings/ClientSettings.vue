@@ -158,7 +158,7 @@ async function updateAutoStart(event: Event) {
             <button type="button" class="about-entry" aria-haspopup="dialog" @click="aboutOpen = true">关于</button>
           </div>
           <small role="status">{{ desktop ? updateDescription : '浏览器版随服务器更新。' }}</small>
-          <ProjectAttribution>由 Wreckloud 设计与维护，GPT / OpenAI Codex 协助开发。图标由 <a href="https://space.bilibili.com/303103435" target="_blank" rel="noopener noreferrer">@Airthead</a> 设计。</ProjectAttribution>
+          <ProjectAttribution>由 <a href="https://space.bilibili.com/177822535" target="_blank" rel="noopener noreferrer">Wreckloud</a> 设计与维护，GPT / OpenAI Codex 协助开发。应用图标由 <a href="https://space.bilibili.com/303103435" target="_blank" rel="noopener noreferrer">@Airthead</a> 设计。</ProjectAttribution>
         </div>
         <button v-if="desktop" type="button" class="settings-button settings-control" :disabled="updateBusy || !updateState?.supported || updateState.phase === 'checking'" @click="checkUpdates()">检查更新</button>
       </div>
