@@ -122,8 +122,9 @@ function createRecording({ dataDirectory, host, getVideo, getApplicationName = (
     const failed = results.find(result => result.status === 'rejected');
     if (failed) throw failed.reason;
   }
-  async function start(previousId) {
+  async function start(previousId, continuationVersion) {
     await load();
+    if (continuationVersion !== undefined && continuationVersion !== generation) throw new Error('recordingCancelled');
     if (active) throw new Error('recordingBusy');
     if (previousId !== undefined && (latest?.id !== previousId || latest.error || !['saved', 'idle'].includes(latest.phase))) throw new Error('recordingSessionMismatch');
     const video = getVideo();
@@ -183,8 +184,10 @@ function createRecording({ dataDirectory, host, getVideo, getApplicationName = (
     return current.start;
   }
   async function stop(preserveContinuation = false) {
-    generation++;
-    if (!preserveContinuation) continuing = false;
+    if (!preserveContinuation) {
+      generation++;
+      continuing = false;
+    }
     const current = active;
     if (!current) return snapshot();
     if (current.stop) return current.stop;
@@ -234,15 +237,16 @@ function createRecording({ dataDirectory, host, getVideo, getApplicationName = (
   async function withVideoChange(operation) {
     if (!active) return operation();
     if (continuing || active.phase !== 'recording') throw new Error('recordingBusy');
+    const previousId = active.id;
+    // 旧片段还在收尾时，主动停止也应使本次续录失效。
+    const version = generation;
     continuing = true;
     try {
-      const previousId = active?.id;
       await stop(true);
-      const version = generation;
       const result = await operation();
       if (version === generation && getVideo()) {
         try {
-          if (previousId) await start(previousId);
+          await start(previousId, version);
         } catch { /* 共享配置已成功，本地输出失败由独立状态反馈。 */ }
       }
       return result;

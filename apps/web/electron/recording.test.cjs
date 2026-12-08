@@ -130,6 +130,47 @@ test('变更期间主动停止撤销续录，迟到配置结果不能重新录�
   assert.equal(f.calls.filter(call => call[0] === 'start').length, 1);
 });
 
+test('旧片段收尾时主动停止，仍保存旧片段并完成配置，不能启动新片段', async context => {
+  const finalizing = deferred();
+  const release = deferred();
+  const f = await fixture(context, { host: { stopRecording: async () => {
+    finalizing.resolve();
+    await release.promise;
+    return { outputFrames: 12 };
+  } } });
+  const first = await f.recording.start();
+  const changing = f.recording.withVideoChange(async () => 'configured');
+  await finalizing.promise;
+  const stopping = f.recording.stop();
+  release.resolve();
+  assert.equal((await stopping).saved, true);
+  assert.equal(await changing, 'configured');
+  assert.equal(f.calls.filter(call => call[0] === 'start').length, 1, '停止后仍向宿主请求启动新片段');
+  assert.equal(f.recording.snapshot().recordingId, first.recordingId);
+  assert.equal(f.recording.snapshot().phase, 'saved');
+  assert.equal(f.recording.snapshot().holdingResources, false);
+});
+
+test('续录开始读取设置时主动停止，不能登记或启动新片段', async context => {
+  const video = { sessionId: 'video-1' };
+  let stopBeforeStart = false;
+  let stopping;
+  const f = await fixture(context, { getVideo: () => {
+    if (stopBeforeStart) {
+      stopBeforeStart = false;
+      queueMicrotask(() => { stopping = f.recording.stop(); });
+    }
+    return video;
+  } });
+  await f.recording.start();
+  await f.recording.withVideoChange(async () => { stopBeforeStart = true; });
+  assert.ok(stopping);
+  await stopping;
+  assert.equal(f.calls.filter(call => call[0] === 'start').length, 1, '停止后仍向宿主请求启动新片段');
+  assert.equal(f.recording.snapshot().phase, 'saved');
+  assert.equal(f.recording.snapshot().holdingResources, false);
+});
+
 test('停止未确认保留阻挡，不能叠加录制或重设画布', async context => {
   const f = await fixture(context, { host: { stopRecording: async () => { throw new Error('recordingStopUnconfirmed'); } } });
   await f.recording.start();
