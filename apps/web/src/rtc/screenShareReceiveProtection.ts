@@ -175,8 +175,7 @@ export function startScreenShareReceiveProtection(room: Room) {
     recoveryProbes.set(track, setTimeout(() => void probe(), RECOVERY_POLL_MS));
   }
 
-  async function poll() {
-    if (stopped || polling) return;
+  function receivingTracks() {
     const participants = [...room.remoteParticipants.values()];
     const shares = participants.flatMap(participant => {
       const publication = participant.getTrackPublication(Track.Source.ScreenShare);
@@ -189,23 +188,47 @@ export function startScreenShareReceiveProtection(room: Room) {
     });
     const microphones = videoShares.length ? participants.flatMap(participant => {
       const publication = participant.getTrackPublication(Track.Source.Microphone);
-      return publication?.isEnabled && !publication.isMuted && publication.track ? [publication.track] : [];
+      return publication?.isEnabled && !publication.isMuted && publication.track
+        ? [{ publication, track: publication.track }] : [];
     }) : [];
+    return { shares, videoShares, microphones };
+  }
+
+  type ReceivingTrack = { publication: RemoteTrackPublication; track: Track };
+
+  async function sampleTracks(tracks: ReceivingTrack[], kind: 'audio' | 'video') {
+    return new Map(await Promise.all(tracks.slice(0, MAX_TRACKS_PER_KIND).map(async ({ publication, track }) =>
+      [publication, { track, sample: await sampleTrack(track, kind) }] as const)));
+  }
+
+  function currentSamples<T extends ReceivingTrack>(tracks: T[], samples: Awaited<ReturnType<typeof sampleTracks>>) {
+    return tracks.slice(0, MAX_TRACKS_PER_KIND).map(track => {
+      const reading = samples.get(track.publication);
+      return { ...track, sample: reading?.track === track.track ? reading.sample : null };
+    });
+  }
+
+  async function poll() {
+    if (stopped || polling) return;
+    const pending = receivingTracks();
     polling = true;
     try {
-      const [video, audio] = await Promise.all([
-        Promise.all(videoShares.slice(0, MAX_TRACKS_PER_KIND).map(({ track }) => sampleTrack(track, 'video'))),
-        Promise.all(microphones.slice(0, MAX_TRACKS_PER_KIND).map(track => sampleTrack(track, 'audio'))),
+      const [videoSamples, audioSamples] = await Promise.all([
+        sampleTracks(pending.videoShares, 'video'),
+        sampleTracks(pending.microphones, 'audio'),
       ]);
       if (stopped) return;
-      // 查询期间用户可以关闭独立窗或主动打开被暂停的卡片。
-      const visible = shares.map(({ publication }) => ({ publication, ...screenShareViewKinds(publication) }));
-      const hasPrimary = visible.some(({ publication, primary }) => primary && publication.track && !publication.isMuted);
-      const hasSecondary = hasPrimary && visible.some(share => share.preview && !share.primary);
+      // 统计异步返回，只用当前仍在接收的发布和音视频轨道判断保护与恢复。
+      const { shares, videoShares, microphones } = receivingTracks();
+      const video = currentSamples(videoShares, videoSamples);
+      const audio = currentSamples(microphones, audioSamples);
+      const hasPrimary = shares.some(({ publication, primary }) => primary && publication.track && !publication.isMuted);
+      const hasSecondary = hasPrimary && shares.some(share => share.preview && !share.primary);
       const allTracksSampled = video.length === videoShares.length && audio.length === microphones.length;
-      const stage = policy.observe(classifyScreenShareReception(video, audio, allTracksSampled), hasSecondary);
+      const stage = policy.observe(classifyScreenShareReception(video.map(({ sample }) => sample),
+        audio.map(({ sample }) => sample), allTracksSampled), hasSecondary);
       const next = new Set<RemoteTrackPublication>();
-      for (const { publication, primary, preview } of visible) {
+      for (const { publication, primary, preview } of shares) {
         const pause = stage !== 'normal' && hasPrimary && preview && !primary;
         const limit = stage === 'reduced' && (primary || preview) ? VideoQuality.MEDIUM : undefined;
         if (pause || limit !== undefined) {
@@ -216,8 +239,7 @@ export function startScreenShareReceiveProtection(room: Room) {
       for (const publication of limited) if (!next.has(publication)) limitScreenShareReceiving(publication, false);
       limited.clear();
       for (const publication of next) limited.add(publication);
-      for (const [index, sample] of video.entries()) {
-        const { primary, publication, track } = videoShares[index];
+      for (const { primary, publication, track, sample } of video) {
         if (primary && sample?.framesDecoded === 0 && sample.lost !== null && sample.lost >= 3
           && sample.loss !== null && sample.loss >= 15) watchForStalledRecovery(publication, track);
       }

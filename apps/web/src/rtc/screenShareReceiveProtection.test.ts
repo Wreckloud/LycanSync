@@ -5,9 +5,13 @@ import { classifyScreenShareReception, createScreenShareReceivePolicy, startScre
 const { refresh } = vi.hoisted(() => ({ refresh: vi.fn(() => true) }));
 
 vi.mock('./screenShareViewing', () => ({
-  readScreenShareViewing: (publication: { revision: number }) => ({ revision: publication.revision }),
+  readScreenShareViewing: (publication: { revision: number; observeRecovery: boolean }) =>
+    publication.observeRecovery ? { revision: publication.revision } : null,
   refreshVisibleScreenShare: refresh,
-  screenShareViewKinds: (publication: { primary: boolean }) => ({ primary: publication.primary, preview: !publication.primary }),
+  screenShareViewKinds: (publication: { primary: boolean; visible?: boolean }) => ({
+    primary: publication.visible !== false && publication.primary,
+    preview: publication.visible !== false && !publication.primary,
+  }),
   limitScreenShareReceiving: (publication: { isEnabled: boolean; paused: boolean; quality?: VideoQuality }, paused: boolean, quality?: VideoQuality) => {
     publication.isEnabled = !paused;
     publication.paused = paused;
@@ -94,7 +98,8 @@ function receiving({ freeze = 0, reportFreeze = true, secondPrimary = false } = 
   const previewCounters = { ...counters, id: 'preview' };
   let missing = false;
   const makePublication = (primary: boolean, trackCounters: typeof counters) => ({
-    primary, revision: 0, isEnabled: true, isMuted: false, paused: false, quality: undefined as VideoQuality | undefined,
+    primary, visible: true, revision: 0, observeRecovery: true, isEnabled: true, isMuted: false, paused: false,
+    quality: undefined as VideoQuality | undefined,
     track: { getRTCStatsReport: async () => new Map(missing ? [] : [['video', { ...trackCounters, type: 'inbound-rtp', kind: 'video' }]]) },
   });
   const main = makePublication(true, counters), preview = makePublication(secondPrimary, previewCounters);
@@ -139,8 +144,48 @@ function receiving({ freeze = 0, reportFreeze = true, secondPrimary = false } = 
     advanceRecoveryStats(previewCounters);
     await vi.advanceTimersByTimeAsync(180);
   }
-  return { main, preview, counters, tick, recoveryProbe, probeBoth, reduce, stop, missing: () => { missing = true; } };
+  return { room, main, preview, counters, tick, recoveryProbe, probeBoth, reduce, stop, missing: () => { missing = true; } };
 }
+
+it.each(['关闭旧窗口', '旧发布离房', '同一发布换轨'] as const)('%s时迟到的差样本不能降低当前画质', async change => {
+  const f = receiving({ secondPrimary: true });
+  f.main.observeRecovery = false;
+  f.preview.visible = false;
+  const stalled = { packets: 80, lost: 20, frames: 0 };
+  let releaseSample!: () => void;
+  const gate = new Promise<void>(resolve => { releaseSample = resolve; });
+  try {
+    await f.tick();
+    await f.tick(stalled);
+    await f.tick(stalled);
+    const oldTrack = f.main.track;
+    const read = oldTrack.getRTCStatsReport;
+    const request = vi.spyOn(oldTrack, 'getRTCStatsReport').mockImplementationOnce(async () => {
+      await gate;
+      return read();
+    });
+    await f.tick(stalled);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(f.main.quality).toBeUndefined();
+    if (change === '同一发布换轨') f.main.track = f.preview.track;
+    else {
+      if (change === '关闭旧窗口') {
+        f.main.visible = false;
+        f.main.isEnabled = false;
+        f.main.revision++;
+      } else f.room.remoteParticipants.delete('main');
+      f.preview.visible = true;
+    }
+    releaseSample();
+    await vi.advanceTimersByTimeAsync(0);
+    await f.tick();
+    expect(f.main.quality).toBeUndefined();
+    expect(f.preview.quality).toBeUndefined();
+  } finally {
+    f.stop();
+    releaseSample();
+  }
+});
 
 it('下行收包恢复但没有收到完整帧时，只刷新受影响的观看轨道一次', async () => {
   const f = receiving();
