@@ -176,7 +176,8 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   let microphoneTask: { room: Room; promise: Promise<void> } | null = null;
   let listeningTask: { room: Room; promise: Promise<void> } | null = null;
   let leaveTask: { room: Room; promise: Promise<void> } | null = null;
-  let microphoneCleanupFailed = false;
+  let microphoneCaptureCleanupFailed = false;
+  const roomsWithMicrophoneCleanupFailure = new WeakSet<Room>();
   const screenShareActive = ref(false);
   const screenShareStarting = ref(false);
   const screenShareSelectionCancelled = ref(false);
@@ -303,6 +304,10 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     if (track.sender?.track) track.sender.track.enabled = false;
   }
 
+  function microphoneCleanupFailed(currentRoom: Room) {
+    return microphoneCaptureCleanupFailed || roomsWithMicrophoneCleanupFailure.has(currentRoom);
+  }
+
   function forbidMicrophone() {
     microphoneEnabled.value = false;
     const currentRoom = activeRoom.value;
@@ -321,7 +326,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         const muted = track.mute();
         microphoneMutes.set(track, muted);
         void muted.catch((error) => {
-          microphoneCleanupFailed = true;
+          roomsWithMicrophoneCleanupFailure.add(currentRoom);
           reportNativeAudioCleanupFailure(error);
           if (activeRoom.value === currentRoom) {
             notice.value = MICROPHONE_STOP_NOTICE;
@@ -331,7 +336,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     }
     // 原生会话自己等待迟到启动并回收；停止采集不等待试听或发布请求。
     void nativeMicrophoneSession?.stop().catch((error) => {
-      microphoneCleanupFailed = true;
+      microphoneCaptureCleanupFailed = true;
       reportNativeAudioCleanupFailure(error);
       if (activeRoom.value === currentRoom) {
         notice.value = MICROPHONE_STOP_NOTICE;
@@ -352,7 +357,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         const wantsMicrophone = listening.value && microphoneIntent.value && !microphoneDeviceChanging;
         if (wantsMicrophone && status.value === 'reconnecting') return;
         const enabled = wantsMicrophone && status.value === 'connected';
-        if (enabled && microphoneCleanupFailed) {
+        if (enabled && microphoneCleanupFailed(currentRoom)) {
           notice.value = MICROPHONE_STOP_NOTICE;
           return;
         }
@@ -1036,6 +1041,9 @@ export function useRtcRoom(options?: RtcRoomOptions) {
             Promise.resolve().then(() => existingTrack.stop()),
             nativeMicrophone?.stop(),
           ]);
+          const [, , trackStop, nativeStop] = stops;
+          // SDK 撤轨只影响这个房间，本机轨道或设备未确认停止才阻止跨房间开麦。
+          if (trackStop.status === 'rejected' || nativeStop.status === 'rejected') microphoneCaptureCleanupFailed = true;
           nativeMicrophone = null;
           microphoneTracks.delete(existingTrack);
           const failures = stops.filter((result): result is PromiseRejectedResult => result.status === 'rejected');
@@ -1140,7 +1148,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         published = false;
         if (isCurrentTask()) forbidMicrophone();
       } else {
-        microphoneCleanupFailed = true;
+        roomsWithMicrophoneCleanupFailure.add(currentRoom);
         reportNativeAudioCleanupFailure(error);
         if (activeRoom.value === currentRoom) notice.value = MICROPHONE_STOP_NOTICE;
       }
@@ -1163,7 +1171,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
             releasedTracks.add(track);
           } catch (error) {
             reportNativeAudioCleanupFailure(error);
-            microphoneCleanupFailed = true;
+            roomsWithMicrophoneCleanupFailure.add(currentRoom);
           }
         }));
       }
@@ -1174,24 +1182,24 @@ export function useRtcRoom(options?: RtcRoomOptions) {
             track.stop();
           } catch (error) {
             reportNativeAudioCleanupFailure(error);
-            microphoneCleanupFailed = true;
+            microphoneCaptureCleanupFailed = true;
           }
         }
         if (releaseTracks) microphoneTracks.delete(track);
       });
       if (releaseTracks) {
         const muted = await Promise.allSettled(capturedTracks.map((track) => microphoneMutes.get(track)));
-        if (muted.some((result) => result.status === 'rejected')) microphoneCleanupFailed = true;
+        if (muted.some((result) => result.status === 'rejected')) roomsWithMicrophoneCleanupFailure.add(currentRoom);
         const processorToRelease = microphoneProcessorForTask ?? microphoneProcessorAtStart;
         if (processorToRelease && microphoneProcessor === processorToRelease) microphoneProcessor = null;
         if (nativeMicrophone) {
           if (nativeMicrophoneSession === nativeMicrophone) nativeMicrophoneSession = null;
           await nativeMicrophone.stop().catch((error) => {
-            microphoneCleanupFailed = true;
+            microphoneCaptureCleanupFailed = true;
             reportNativeAudioCleanupFailure(error);
           });
         }
-        if (microphoneCleanupFailed && activeRoom.value === currentRoom) {
+        if (microphoneCleanupFailed(currentRoom) && activeRoom.value === currentRoom) {
           notice.value = MICROPHONE_STOP_NOTICE;
           forbidMicrophone();
         }
@@ -1602,7 +1610,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         try {
           await currentRoom.localParticipant.setAttributes({ 'lycansync.listening': String(applied) });
         } catch {
-          if (activeRoom.value === currentRoom && !microphoneCleanupFailed) {
+          if (activeRoom.value === currentRoom && !microphoneCleanupFailed(currentRoom)) {
             notice.value = '未能通知其他成员你的收听状态。';
           }
         }

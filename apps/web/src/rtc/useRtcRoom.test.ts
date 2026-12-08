@@ -1445,6 +1445,37 @@ describe('room media lifecycle', () => {
     } finally { await rtc.leave(); scope.stop(); }
   });
 
+  it.each([
+    { failureAt: 'SDK 撤轨', canReopen: true },
+    { failureAt: '本机采集停止', canReopen: false },
+  ])('旧房间迟到的 $failureAt 失败按清理归属决定能否在新房间重新开麦', async ({ failureAt, canReopen }) => {
+    configureNativeMicrophoneDesktop();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom())!;
+    const oldCleanup = deferred<void>();
+    try {
+      expect(await rtc.join('old-room')).toBe(true);
+      const operation = canReopen ? rtcMocks.unpublishing : rtcMocks.microphoneStopped;
+      operation.mockReturnValueOnce(oldCleanup.promise);
+      const oldStop = rtc.setMediaEnabled(Track.Source.Microphone, false);
+      await vi.waitFor(() => expect(operation).toHaveBeenCalledOnce());
+      await rtc.leave();
+      expect(await rtc.join('new-room')).toBe(true);
+      expect(rtc.microphoneEnabled.value).toBe(true);
+
+      oldCleanup.reject(new Error(failureAt));
+      await oldStop;
+      expect(log).toHaveBeenCalled();
+      expect(rtc.notice.value).toBe('');
+
+      await rtc.setMediaEnabled(Track.Source.Microphone, false);
+      await rtc.setMediaEnabled(Track.Source.Microphone, true);
+      expect(rtcMocks.microphoneStarted).toHaveBeenCalledTimes(canReopen ? 3 : 2);
+      expect(rtc.microphoneEnabled.value).toBe(canReopen);
+    } finally { await rtc.leave(); scope.stop(); log.mockRestore(); }
+  });
+
   it('允许发送的已有麦克风在普通重连时继续使用，不重新采集', async () => {
     configureNativeMicrophoneDesktop();
     const scope = effectScope();
