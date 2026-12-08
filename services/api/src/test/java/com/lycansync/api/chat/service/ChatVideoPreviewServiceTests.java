@@ -10,6 +10,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.HttpStatus;
 
@@ -21,10 +23,15 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.mockConstruction;
@@ -87,6 +94,109 @@ class ChatVideoPreviewServiceTests {
         assertThatThrownBy(() -> service.status(group, attachment, user)).isInstanceOf(GroupException.class);
         assertThatThrownBy(() -> service.prepare(group, attachment, user)).isInstanceOf(GroupException.class);
         assertThatThrownBy(() -> service.find(group, attachment, user)).isInstanceOf(GroupException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"status", "prepare", "find"})
+    void anotherGroupCanReadStatusWhileAuthorizationIsWaiting(String operation) throws Exception {
+        UUID otherGroup = UUID.randomUUID();
+        UUID otherAttachment = UUID.randomUUID();
+        AuthenticatedUser otherUser = new AuthenticatedUser(UUID.randomUUID(), "另一群成员", false);
+        when(files.findMetadata(otherGroup, otherAttachment, otherUser))
+                .thenReturn(new ChatFileMetadata(otherAttachment, "other.mp4", 3));
+        Files.createDirectories(cache());
+        Files.write(cache().resolve(attachment + ".mp4"), new byte[]{1});
+        Files.write(cache().resolve(otherAttachment + ".mp4"), new byte[]{2});
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(files.findMetadata(group, attachment, user)).thenAnswer(invocation -> {
+            entered.countDown();
+            assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
+            return new ChatFileMetadata(attachment, "test.mp4", 3);
+        });
+        var requests = Executors.newFixedThreadPool(2);
+        try {
+            var first = requests.submit(() -> switch (operation) {
+                case "status" -> service.status(group, attachment, user);
+                case "prepare" -> service.prepare(group, attachment, user);
+                case "find" -> service.find(group, attachment, user);
+                default -> throw new IllegalArgumentException(operation);
+            });
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(requests.submit(() -> service.status(otherGroup, otherAttachment, otherUser))
+                    .get(2, TimeUnit.SECONDS).status()).isEqualTo("ready");
+            assertThat(first.isDone()).isFalse();
+            release.countDown();
+            first.get(5, TimeUnit.SECONDS);
+        } finally {
+            release.countDown();
+            requests.shutdown();
+            assertThat(requests.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    void anotherGroupCanReadStatusWhileCachePreparationIsWaiting() throws Exception {
+        UUID otherGroup = UUID.randomUUID();
+        UUID otherAttachment = UUID.randomUUID();
+        AuthenticatedUser otherUser = new AuthenticatedUser(UUID.randomUUID(), "另一群成员", false);
+        when(files.findMetadata(otherGroup, otherAttachment, otherUser))
+                .thenReturn(new ChatFileMetadata(otherAttachment, "other.mp4", 3));
+        Files.createDirectories(cache());
+        Files.write(cache().resolve(otherAttachment + ".mp4"), new byte[]{2});
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(files.findFile(attachment)).thenAnswer(invocation -> {
+            entered.countDown();
+            assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
+            return new FileSystemResource(original);
+        });
+        var requests = Executors.newFixedThreadPool(2);
+        try {
+            var first = requests.submit(() -> service.prepare(group, attachment, user));
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(requests.submit(() -> service.status(otherGroup, otherAttachment, otherUser))
+                    .get(2, TimeUnit.SECONDS).status()).isEqualTo("ready");
+            assertThat(first.isDone()).isFalse();
+            release.countDown();
+            assertThat(first.get(5, TimeUnit.SECONDS).status()).isEqualTo("processing");
+        } finally {
+            release.countDown();
+            requests.shutdown();
+            assertThat(requests.awaitTermination(10, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    void activeConversionIsReusedAndItsPartialFileSurvivesCleanup() throws Exception {
+        UUID other = UUID.randomUUID();
+        when(files.findMetadata(group, other, user)).thenReturn(new ChatFileMetadata(other, "other.mp4", 3));
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var encoder = mock(ChatVideoEncoder.class);
+        doAnswer(invocation -> {
+            Path partial = invocation.getArgument(2);
+            Files.write(partial, new byte[]{4, 5, 6});
+            entered.countDown();
+            if (!release.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("测试转换未释放");
+            return null;
+        }).when(encoder).encode(any(), any(), any(), anyLong(), anyBoolean());
+        service.close();
+        service = new ChatVideoPreviewService(files, properties, encoder);
+        try {
+            assertThat(service.prepare(group, attachment, user).status()).isEqualTo("processing");
+            assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(service.status(group, attachment, user).status()).isEqualTo("processing");
+            assertThat(service.prepare(group, attachment, user).status()).isEqualTo("processing");
+            assertThatThrownBy(() -> service.prepare(group, other, user))
+                    .isInstanceOfSatisfying(GroupException.class, error -> assertThat(error.getStatus()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS));
+            service.cleanExpired();
+            assertThat(cache().resolve(attachment + ".part")).exists();
+            verify(files).findFile(attachment);
+        } finally { release.countDown(); }
+        assertThat(waitForResult()).isEqualTo("ready");
+        assertThat(cache().resolve(attachment + ".part")).doesNotExist();
+        assertThat(Files.readAllBytes(original)).containsExactly(1, 2, 3);
     }
 
     @Test

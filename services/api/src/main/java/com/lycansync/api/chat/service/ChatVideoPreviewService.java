@@ -58,15 +58,19 @@ public class ChatVideoPreviewService {
         this.properties = properties;
     }
 
-    public synchronized ChatVideoPreviewResponse status(UUID group, UUID attachment, AuthenticatedUser user) {
+    public ChatVideoPreviewResponse status(UUID group, UUID attachment, AuthenticatedUser user) {
         authorize(group, attachment, user);
+        ChatVideoPreviewResponse result;
+        synchronized (results) { result = results.get(attachment); }
         if (Files.isRegularFile(output(attachment))) return response("ready", null);
-        var result = results.get(attachment);
         return result == null || result.status().equals("ready") ? response("absent", null) : result;
     }
 
-    public synchronized ChatVideoPreviewResponse prepare(UUID group, UUID attachment, AuthenticatedUser user) {
-        ChatFileMetadata metadata = authorize(group, attachment, user);
+    public ChatVideoPreviewResponse prepare(UUID group, UUID attachment, AuthenticatedUser user) {
+        return prepareAuthorized(attachment, authorize(group, attachment, user));
+    }
+
+    private synchronized ChatVideoPreviewResponse prepareAuthorized(UUID attachment, ChatFileMetadata metadata) {
         String format = ChatFileMediaService.videoFormat(metadata.fileName());
         if (Files.isRegularFile(output(attachment))) return response("ready", null);
         if (attachment.equals(running)) return response("processing", null);
@@ -89,13 +93,15 @@ public class ChatVideoPreviewService {
         }
     }
 
-    public synchronized Resource find(UUID group, UUID attachment, AuthenticatedUser user) {
+    public Resource find(UUID group, UUID attachment, AuthenticatedUser user) {
         authorize(group, attachment, user);
-        Path output = output(attachment);
-        if (!Files.isRegularFile(output)) throw failure(HttpStatus.NOT_FOUND, "兼容预览已清理，请重新转换。");
-        try { Files.setLastModifiedTime(output, FileTime.fromMillis(System.currentTimeMillis())); }
-        catch (IOException exception) { throw failure(HttpStatus.SERVICE_UNAVAILABLE, "暂时无法读取兼容预览，请重试。"); }
-        return new FileSystemResource(output);
+        synchronized (this) {
+            Path output = output(attachment);
+            if (!Files.isRegularFile(output)) throw failure(HttpStatus.NOT_FOUND, "兼容预览已清理，请重新转换。");
+            try { Files.setLastModifiedTime(output, FileTime.fromMillis(System.currentTimeMillis())); }
+            catch (IOException exception) { throw failure(HttpStatus.SERVICE_UNAVAILABLE, "暂时无法读取兼容预览，请重试。"); }
+            return new FileSystemResource(output);
+        }
     }
 
     private ChatFileMetadata authorize(UUID group, UUID attachment, AuthenticatedUser user) {
@@ -162,8 +168,11 @@ public class ChatVideoPreviewService {
     }
 
     private void remember(UUID attachment, ChatVideoPreviewResponse result) {
-        results.put(attachment, result);
-        while (results.size() > 128) results.remove(results.keySet().iterator().next());
+        // 状态查询只同步结果表，不等待转换准备和缓存扫描。
+        synchronized (results) {
+            results.put(attachment, result);
+            while (results.size() > 128) results.remove(results.keySet().iterator().next());
+        }
     }
 
     private Path directory() { return properties.getProcessingDirectory().toAbsolutePath().normalize().resolve("chat-video-previews-v1"); }
