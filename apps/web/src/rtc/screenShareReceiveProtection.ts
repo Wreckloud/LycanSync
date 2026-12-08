@@ -6,6 +6,8 @@ const SAMPLE_MS = 2_000;
 const BAD_WINDOWS = 3;
 const RECOVERY_WINDOWS = 10;
 const MAX_TRACKS_PER_KIND = 8;
+// 一轮建立计数基线，其余轮次足够完成连续恢复判断。
+const BATCH_POLLS = RECOVERY_WINDOWS + 1;
 const MAX_RECOVERY_PROBES = 2;
 const RECOVERY_POLL_MS = 180;
 const RECOVERY_OBSERVATION_MS = 750;
@@ -64,6 +66,12 @@ interface MediaSample {
   freezeDuration: number | null | undefined;
 }
 
+function trackBatch<T>(tracks: T[], limit: number, batch: number) {
+  if (tracks.length <= limit) return tracks;
+  const start = batch * limit % tracks.length;
+  return Array.from({ length: limit }, (_, index) => tracks[(start + index) % tracks.length]);
+}
+
 export function classifyScreenShareReception(video: (MediaSample | null)[], microphone: (MediaSample | null)[],
   allTracksSampled = true) {
   // 单路语音异常可能出在那位成员的发送端，单路掉帧也可能源自编码或解码。
@@ -103,6 +111,7 @@ export function startScreenShareReceiveProtection(room: Room) {
   let refreshAvailableAt = 0;
   let stopped = false;
   let polling = false;
+  let pollCount = 0;
 
   async function sampleTrack(track: Track, kind: 'audio' | 'video'): Promise<MediaSample | null> {
     const current = await readInbound(track, kind);
@@ -197,25 +206,35 @@ export function startScreenShareReceiveProtection(room: Room) {
   type ReceivingTrack = { publication: RemoteTrackPublication; track: Track };
 
   async function sampleTracks(tracks: ReceivingTrack[], kind: 'audio' | 'video') {
-    return new Map(await Promise.all(tracks.slice(0, MAX_TRACKS_PER_KIND).map(async ({ publication, track }) =>
+    return new Map(await Promise.all(tracks.map(async ({ publication, track }) =>
       [publication, { track, sample: await sampleTrack(track, kind) }] as const)));
   }
 
   function currentSamples<T extends ReceivingTrack>(tracks: T[], samples: Awaited<ReturnType<typeof sampleTracks>>) {
-    return tracks.slice(0, MAX_TRACKS_PER_KIND).map(track => {
+    return tracks.flatMap(track => {
       const reading = samples.get(track.publication);
-      return { ...track, sample: reading?.track === track.track ? reading.sample : null };
+      if (!reading && tracks.length > MAX_TRACKS_PER_KIND) return [];
+      return [{ ...track, sample: reading?.track === track.track ? reading.sample : null }];
     });
   }
 
   async function poll() {
     if (stopped || polling) return;
     const pending = receivingTracks();
+    const batch = Math.floor(pollCount++ / BATCH_POLLS);
+    let selectedVideo = pending.videoShares;
+    if (selectedVideo.length > MAX_TRACKS_PER_KIND) {
+      const primary = selectedVideo.filter(share => share.primary);
+      const previews = selectedVideo.filter(share => !share.primary);
+      // 优先读取主画面，同时给预览留轮换名额。
+      const selectedPrimary = trackBatch(primary, previews.length ? MAX_TRACKS_PER_KIND - 1 : MAX_TRACKS_PER_KIND, batch);
+      selectedVideo = [...selectedPrimary, ...trackBatch(previews, MAX_TRACKS_PER_KIND - selectedPrimary.length, batch)];
+    }
     polling = true;
     try {
       const [videoSamples, audioSamples] = await Promise.all([
-        sampleTracks(pending.videoShares, 'video'),
-        sampleTracks(pending.microphones, 'audio'),
+        sampleTracks(selectedVideo, 'video'),
+        sampleTracks(trackBatch(pending.microphones, MAX_TRACKS_PER_KIND, batch), 'audio'),
       ]);
       if (stopped) return;
       // 统计异步返回，只用当前仍在接收的发布和音视频轨道判断保护与恢复。

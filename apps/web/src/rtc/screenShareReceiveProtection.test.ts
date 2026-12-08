@@ -91,6 +91,71 @@ it('单路观看遇到持续拥塞可降层，不额外等待一个无法暂停�
   expect(policy.observe('bad', false)).toBe('reduced');
 });
 
+it.each([1, 8, 9])('九路共享含 %d 路主画面时优先采主画面，轮换覆盖全部共享', async primaryCount => {
+  vi.useFakeTimers();
+  const publications = Array.from({ length: 9 }, (_, index) => ({
+    primary: index >= 9 - primaryCount, isEnabled: true, isMuted: false,
+    track: { getRTCStatsReport: vi.fn(async () => new Map()) },
+  }));
+  const remoteParticipants = new Map(publications.map((publication, index) => [String(index), {
+    getTrackPublication: (source: Track.Source) => source === Track.Source.ScreenShare ? publication : undefined,
+  }]));
+  const stop = startScreenShareReceiveProtection({ state: ConnectionState.Connected, remoteParticipants } as unknown as Room);
+  try {
+    const calls = () => publications.reduce((total, publication) => total + publication.track.getRTCStatsReport.mock.calls.length, 0);
+    for (let poll = 1; poll <= 22; poll++) {
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(calls()).toBe(poll * 8);
+      if (primaryCount === 1) expect(publications[8].track.getRTCStatsReport).toHaveBeenCalledTimes(poll);
+    }
+    expect(publications.map(publication => publication.track.getRTCStatsReport.mock.calls.length)).not.toContain(0);
+  } finally { stop(); }
+});
+
+it('第九支麦克风的连续丢包补偿可以参与降档，恢复时仍需连续十个有效窗口', async () => {
+  vi.useFakeTimers();
+  let timestamp = 0, packetsReceived = 0, packetsLost = 0, concealedSamples = 0, framesDecoded = 0;
+  const video = { primary: true, isEnabled: true, isMuted: false, paused: false, quality: undefined as VideoQuality | undefined,
+    track: { getRTCStatsReport: async () => new Map([['video', {
+      id: 'video', timestamp, type: 'inbound-rtp', kind: 'video', packetsReceived, packetsLost, framesDecoded, totalFreezesDuration: 0,
+    }]]) } };
+  const microphones = Array.from({ length: 9 }, (_, index) => ({
+    isEnabled: true, isMuted: false,
+    track: { getRTCStatsReport: vi.fn(async () => new Map([['audio', {
+      id: `mic-${index}`, timestamp, type: 'inbound-rtp', kind: 'audio',
+      totalSamplesReceived: timestamp, concealedSamples: index === 8 ? concealedSamples : 0,
+    }]])) },
+  }));
+  const remoteParticipants = new Map(microphones.map((microphone, index) => [String(index), {
+    getTrackPublication: (source: Track.Source) => source === Track.Source.Microphone ? microphone
+      : source === Track.Source.ScreenShare && index === 0 ? video : undefined,
+  }]));
+  const stop = startScreenShareReceiveProtection({ state: ConnectionState.Connected, remoteParticipants } as unknown as Room);
+  let polls = 0;
+  async function tick(impaired: boolean) {
+    timestamp += 2_000;
+    framesDecoded += 60;
+    packetsReceived += impaired ? 80 : 100;
+    if (impaired) { packetsLost += 20; concealedSamples += 200; }
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(microphones.reduce((total, { track }) => total + track.getRTCStatsReport.mock.calls.length, 0)).toBe(++polls * 8);
+  }
+  try {
+    for (let i = 0; i < 11; i++) await tick(true);
+    expect(video.quality).toBeUndefined();
+    await tick(true);
+    expect(microphones[8].track.getRTCStatsReport).toHaveBeenCalledOnce();
+    expect(video.quality).toBeUndefined();
+    for (let i = 0; i < 3; i++) await tick(true);
+    expect(video.quality).toBe(VideoQuality.MEDIUM);
+    // 换批后先建立基线，连续十个健康区间才恢复原画质。
+    for (let i = 0; i < 17; i++) await tick(false);
+    expect(video.quality).toBe(VideoQuality.MEDIUM);
+    await tick(false);
+    expect(video.quality).toBeUndefined();
+  } finally { stop(); }
+});
+
 function receiving({ freeze = 0, reportFreeze = true, secondPrimary = false } = {}) {
   vi.useFakeTimers();
   const counters = { id: 'video', timestamp: 0, packetsReceived: 0, packetsLost: 0, framesDecoded: 0, framesReceived: 0,
