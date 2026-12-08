@@ -46,6 +46,37 @@ describe('麦克风设备选择', () => {
     f.scope.stop();
   });
 
+  it.each([false, true])('旧列表跨过切换时要等新一轮确认设备是否拔出（拔出=%s）', async (unplugged) => {
+    const f = fixture('mic-one');
+    const [first, second] = f.available;
+    try {
+      await f.control.refresh();
+      f.desktop.listMicrophoneDevices.mockClear();
+      let finishOld!: (devices: typeof f.available) => void;
+      let finishCurrent!: (devices: typeof f.available) => void;
+      f.desktop.listMicrophoneDevices
+        .mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }))
+        .mockImplementationOnce(() => new Promise(resolve => { finishCurrent = resolve; }));
+      const refresh = f.control.refresh();
+      await f.control.select('mic-two');
+      expect(f.changeInput).toHaveBeenCalledExactlyOnceWith('mic-two');
+      expect(f.preferences.inputDeviceId.value).toBe('mic-two');
+
+      finishOld([first]);
+      await vi.waitFor(() => expect(f.desktop.listMicrophoneDevices).toHaveBeenCalledTimes(2));
+      expect(f.inputLost).not.toHaveBeenCalled();
+      expect(f.control.devices.value).toEqual([first, second]);
+      expect(f.control.notice.value).toBe('');
+
+      finishCurrent(unplugged ? [first] : [first, second]);
+      await refresh;
+      expect(f.inputLost).toHaveBeenCalledTimes(unplugged ? 1 : 0);
+      expect(f.stopTest).toHaveBeenCalledTimes(unplugged ? 2 : 1);
+      expect(f.control.notice.value.includes('已停止发声')).toBe(unplugged);
+      expect(f.preferences.inputDeviceId.value).toBe('mic-two');
+    } finally { f.scope.stop(); }
+  });
+
   it('默认设备变化交由当前默认采集处理，枚举失败不推断设备拔出', async () => {
     const f = fixture();
     await f.control.refresh();

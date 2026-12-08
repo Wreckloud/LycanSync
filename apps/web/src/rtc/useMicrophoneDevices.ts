@@ -18,6 +18,7 @@ export function useMicrophoneDevices(options: MicrophoneDeviceOptions) {
   const loading = ref(false);
   const media = options.mediaDevices ?? navigator.mediaDevices;
   let disposed = false;
+  let selectionVersion = 0;
   let refreshTask: Promise<void> | undefined;
   let refreshAgain = false;
 
@@ -28,21 +29,26 @@ export function useMicrophoneDevices(options: MicrophoneDeviceOptions) {
     refreshTask = (async () => {
       do {
         refreshAgain = false;
+        const version = selectionVersion;
         try {
           const available = options.desktop ? await options.desktop.listMicrophoneDevices()
             : (await media.enumerateDevices()).filter((device) => device.kind === 'audioinput'
               && device.deviceId && device.deviceId !== 'default' && device.deviceId !== 'communications')
               .map((device, index) => ({ id: device.deviceId, label: device.label || `麦克风 ${index + 1}` }));
           if (disposed) return;
+          // 切换成功会排队重新枚举，旧列表不能覆盖设备或触发关麦。
+          if (version !== selectionVersion) continue;
           devices.value = available;
           const selected = options.preferences.inputDeviceId.value;
           if (!changing.value && selected !== 'default' && !available.some((device) => device.id === selected)) {
             // 不换用默认设备；重新插入也不能替用户自动开麦。
             await Promise.all([options.inputLost(), options.stopTest()]);
-            if (!disposed) notice.value = '所选麦克风不可用，已停止发声。请重新连接设备或选择其他麦克风。';
+            if (!disposed && !changing.value && version === selectionVersion) {
+              notice.value = '所选麦克风不可用，已停止发声。请重新连接设备或选择其他麦克风。';
+            }
           } else if (!changing.value) notice.value = '';
         } catch {
-          if (!disposed) notice.value = '无法读取麦克风列表。';
+          if (!disposed && version === selectionVersion) notice.value = '无法读取麦克风列表。';
         }
       } while (!disposed && refreshAgain);
     })().finally(() => { refreshTask = undefined; loading.value = false; });
@@ -62,6 +68,7 @@ export function useMicrophoneDevices(options: MicrophoneDeviceOptions) {
       if (disposed) return;
       await options.changeInput(deviceId);
       if (!disposed) {
+        selectionVersion++;
         options.preferences.setInputDeviceId(deviceId);
         void refresh();
       }
