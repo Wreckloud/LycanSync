@@ -4,6 +4,7 @@ import { parse } from '@vue/compiler-sfc';
 import ts from 'typescript';
 import { effectScope, nextTick, onScopeDispose, reactive, ref, watch } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
+import { ApiRequestError } from './auth/authApi';
 import type { GroupDetail } from './group/groupApi';
 
 const script = parse(readFileSync(new URL('./App.vue', import.meta.url), 'utf8')).descriptor.scriptSetup!.content;
@@ -42,11 +43,13 @@ function setup() {
     joiningGroupId: ref<string | null>(null), joinedGroupId: ref<string | null>(null), joinedGroupDetail: ref<GroupDetail | null>(null), groups: ref([detail('one')]),
     editorOpen: ref(false), editingGroup: ref<GroupDetail | null>(null), groupEntryInvitation: ref(''),
     management: ref<{ group: GroupDetail; mode: string } | null>(null), groupError: ref(''), groupLoading: ref(false),
-    accountCache: { revision: 0, read: vi.fn(async () => null), write: vi.fn() }, ApiRequestError: class extends Error {},
+    accountCache: { revision: 0, read: vi.fn(async (): Promise<GroupDetail | null> => null), write: vi.fn(),
+      discard: vi.fn(), revokeGroup: vi.fn() }, ApiRequestError,
     viewingWindows: { value: { closeAll: vi.fn() } },
     findGroup: vi.fn((_id: string, _signal: AbortSignal): Promise<GroupDetail> => Promise.resolve(detail('one'))),
     createGroup: vi.fn(async () => detail('created')), updateGroup: vi.fn(async () => detail('one')),
     refreshGroups: vi.fn(async () => {}), groupPresences: ref({}), presenceConnectionLost: ref(false),
+    leaveVoice: vi.fn(), voicePreview: { forget: vi.fn() },
     joinAttempt: 0, selectCaptureSource: vi.fn(), removeCloseListener: null,
     detailRequests: new Map<string, AbortController>(), listRequest: null, rtc: { leave: vi.fn(async () => {}) },
   };
@@ -55,7 +58,7 @@ function setup() {
     ...state, props, emit, selectedGroup: { get value() { const group = state.groups.value.find(group => group.id === state.selectedGroupId.value);
       if (group) { const { members, ...summary } = group; return summary; } } }, AbortController, onScopeDispose, watch,
   })) as {
-    loadGroup(id: string): Promise<void>; openEditor(): void; closeGroupEditor(): void; createGroupFromDialog(name: string, description: string, avatar: string): Promise<void>;
+    loadGroup(id: string, keepExisting?: boolean): Promise<void>; openEditor(): void; closeGroupEditor(): void; createGroupFromDialog(name: string, description: string, avatar: string): Promise<void>;
     openGroupAction(action: 'edit' | 'members' | 'invite'): Promise<void>; joinedFromCode(group: GroupDetail): void;
   };
   return { state, app, scope, props, emit };
@@ -205,6 +208,59 @@ it('当前编辑成功更新资料并关闭窗口，不改变选群或重新读�
   expect(state.selectedGroupId.value).toBe('one');
   expect(state.editorOpen.value).toBe(false);
   expect(state.refreshGroups).not.toHaveBeenCalled();
+});
+
+it('迟到的旧详情不能覆盖保存结果；新刷新仍接受成员资格变更', async () => {
+  const { state, app } = setup();
+  state.joinedGroupId.value = 'one';
+  const old = deferred<GroupDetail>();
+  const oldCache = deferred<GroupDetail>();
+  state.findGroup.mockReturnValueOnce(old.promise);
+  state.accountCache.read.mockReturnValueOnce(oldCache.promise);
+  const loading = app.loadGroup('one');
+  expect(state.groupLoading.value).toBe(true);
+  const oldSignal = state.findGroup.mock.calls[0][1];
+  await app.openGroupAction('edit');
+  const saved = { ...detail('one'), name: '保存后的群名' };
+  state.updateGroup.mockResolvedValueOnce(saved);
+  await app.createGroupFromDialog(saved.name, '', '');
+  oldCache.resolve(detail('invalid-cached-group'));
+  old.resolve(detail('one'));
+  await loading;
+
+  expect(state.selectedGroupDetail.value).toEqual(saved);
+  expect(state.joinedGroupDetail.value).toEqual(saved);
+  expect(state.groups.value[0].name).toBe(saved.name);
+  expect(state.accountCache.write).toHaveBeenCalledExactlyOnceWith('members', 'one', saved);
+  expect(state.accountCache.discard).not.toHaveBeenCalled();
+  expect(oldSignal.aborted).toBe(true);
+  expect(state.groupLoading.value).toBe(false);
+  expect(state.editorOpen.value).toBe(false);
+
+  const fresh = { ...saved, memberCount: 2 };
+  state.findGroup.mockResolvedValueOnce(fresh);
+  await app.loadGroup('one', true);
+  expect(state.selectedGroupDetail.value).toEqual(fresh);
+  expect(state.accountCache.write).toHaveBeenLastCalledWith('members', 'one', fresh);
+  state.findGroup.mockRejectedValueOnce(new ApiRequestError(403, 'FORBIDDEN', '已失去群成员资格'));
+  await app.loadGroup('one', true);
+  expect(state.accountCache.revokeGroup).toHaveBeenCalledExactlyOnceWith('one');
+  expect(state.leaveVoice).toHaveBeenCalledOnce();
+  expect(state.selectedGroupDetail.value).toBeNull();
+});
+
+it('保存预览群资料时，另一通话群的详情请求仍能完成', async () => {
+  const { state, app } = setup();
+  state.joinedGroupId.value = 'two';
+  const other = deferred<GroupDetail>();
+  state.findGroup.mockReturnValueOnce(other.promise);
+  const loading = app.loadGroup('two');
+  await app.openGroupAction('edit');
+  await app.createGroupFromDialog('修改名称', '', '');
+  expect(state.findGroup.mock.calls[0][1].aborted).toBe(false);
+  other.resolve(detail('two'));
+  await loading;
+  expect(state.joinedGroupDetail.value?.id).toBe('two');
 });
 
 it('创建后的列表刷新迟到时，也不能关闭后打开的窗口', async () => {

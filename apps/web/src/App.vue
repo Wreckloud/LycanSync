@@ -385,11 +385,11 @@ async function loadGroup(groupId: string, keepExisting = false) {
     groupLoading.value = !keepExisting;
   }
   if (previewing && !keepExisting) void accountCache.read<GroupDetail>('members', groupId).then(cached => {
+    if (request.signal.aborted) return;
     const valid = cached?.id === groupId && Array.isArray(cached.members)
       && cached.members.every(member => member && typeof member.userId === 'string' && typeof member.nickname === 'string');
     if (cached && !valid) void accountCache.discard('members', groupId);
-    if (valid && !request.signal.aborted
-        && selectedGroupId.value === groupId && groupLoading.value && !selectedGroupDetail.value) {
+    if (valid && selectedGroupId.value === groupId && groupLoading.value && !selectedGroupDetail.value) {
       selectedGroupDetail.value = { ...cached, ...selectedGroup.value, members: cached.members };
       if (management.value?.group.id === groupId) management.value.group = selectedGroupDetail.value;
     }
@@ -578,11 +578,21 @@ async function createGroupFromDialog(name: string, description: string, avatar: 
 }
 
 function applyGroupDetail(detail: GroupDetail) {
+  // 保存或管理操作已返回完整资料，同群更早的读取不能再覆盖它。
+  detailRequests.get(detail.id)?.abort();
+  detailRequests.delete(detail.id);
   groups.value = groups.value.some((group) => group.id === detail.id)
     ? groups.value.map((group) => group.id === detail.id ? detail : group) : [...groups.value, detail];
-  if (selectedGroupId.value === detail.id) selectedGroupDetail.value = detail;
-  if (joinedGroupId.value === detail.id) joinedGroupDetail.value = detail;
+  if (selectedGroupId.value === detail.id) {
+    selectedGroupDetail.value = detail;
+    groupLoading.value = false;
+  }
+  if (joinedGroupId.value === detail.id || joiningGroupId.value === detail.id) {
+    if (detail.suspendedAt) leaveVoice();
+    else joinedGroupDetail.value = detail;
+  }
   if (management.value?.group.id === detail.id) management.value.group = detail;
+  void accountCache.write('members', detail.id, detail);
 }
 
 function joinedFromCode(detail: GroupDetail) {
