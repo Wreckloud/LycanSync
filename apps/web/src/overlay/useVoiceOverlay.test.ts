@@ -171,6 +171,24 @@ it('应用设置失败不保存假成功；本机存储失败明确反馈已生�
   } finally { f.scope.stop(); }
 });
 
+it('原生窗口应用失败时保留回退指引和上次确认的录制隐藏设置', async () => {
+  const f = setup();
+  try {
+    await settle();
+    await f.model.edit(true);
+    const message = '屏幕覆盖不可用，请在设置中关闭后重新开启；语音不受影响。';
+    f.bridge.configure.mockImplementationOnce(async () => {
+      f.errors.callback(message);
+      throw new Error('覆盖设置未能应用');
+    });
+    await f.model.configure({ captureExcluded: true });
+    expect(f.model.settings.value.captureExcluded).toBe(false);
+    expect(f.storage.setItem).not.toHaveBeenCalled();
+    expect(f.model.editing.value).toBe(false);
+    expect(f.model.error.value).toBe(message);
+  } finally { f.scope.stop(); }
+});
+
 it('覆盖故障只显示独立错误；位置事件保存到本机，结束编辑恢复正常模式', async () => {
   const f = setup();
   try {

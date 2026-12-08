@@ -155,7 +155,7 @@ export function useVoiceOverlay(options: {
       lastPortraits.clear();
       saveSettings(next);
       publish();
-    } catch { if (!disposed) error.value = '覆盖设置未能应用，请重试。'; }
+    } catch { if (!disposed && !error.value) error.value = '覆盖设置未能应用，请重试。'; }
     finally { busy.value = false; }
   }
 

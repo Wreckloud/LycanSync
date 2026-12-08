@@ -9,7 +9,7 @@ const { createVoiceOverlay, createOverlayPage, validateSettings, validateSnapsho
 const member = { identity: 'one', name: '成员一', microphone: true, listening: true, speaking: true };
 const portrait = { identity: 'one', avatar: 'data:image/png;base64,AA==' };
 
-function fixture() {
+function fixture(defaultDisplay) {
   const windows = [];
   const failures = [];
   const placements = [];
@@ -55,7 +55,7 @@ function fixture() {
   const manager = createVoiceOverlay({ BrowserWindow: MockWindow,
     session: { fromPartition: (partition) => { assert.equal(partition, 'voice-overlay'); return overlaySession; } },
     screen: { getAllDisplays: () => displays, getPrimaryDisplay: () => displays[0], getDisplayMatching: () => displays[0] },
-    defaultDisplay: () => mainDisplay, net: { fetch: async () => new Response('static') }, rendererRoot: resolve('dist'),
+    defaultDisplay: defaultDisplay ?? (() => mainDisplay), net: { fetch: async () => new Response('static') }, rendererRoot: resolve('dist'),
     onError: (message) => failures.push(message), onPlacement: (settings) => placements.push(settings),
     onEditingChange: (editing) => editChanges.push(editing), onDiagnostic: (entry) => diagnostics.push(entry),
   });
@@ -288,6 +288,47 @@ test('原显示器不可用时可拖动主屏覆盖，拖动期间的名单更�
   f.manager.edit(f.owner, false);
   assert.equal(window.bounds.x, dragged.x);
   assert.equal(window.ignoresMouse, true);
+});
+
+test('原生应用录制隐藏或缩放失败时拒绝设置回包，关闭再开启可恢复', () => {
+  for (const [method, patch] of [['setContentProtection', { captureExcluded: true }], ['setBounds', { scale: 125 }]]) {
+    const f = fixture();
+    try {
+      f.configure({}); f.update(); const window = f.ready();
+      const configured = f.diagnostics.filter(entry => entry.stage === 'voiceOverlayConfigured').length;
+      window[method] = () => { throw new Error('synthetic native failure'); };
+      assert.throws(() => f.configure(patch), /覆盖设置未能应用/);
+      assert.equal(window.destroyed, true);
+      assert.equal(f.failures.length, 1);
+      assert.equal(f.diagnostics.at(-1).stage, 'voiceOverlayWindowFailed');
+      assert.equal(f.diagnostics.filter(entry => entry.stage === 'voiceOverlayConfigured').length, configured);
+      assert.throws(() => f.configure({}), /关闭覆盖再重新开启/);
+      f.update(1);
+      assert.equal(f.windows.length, 1);
+      f.configure({ enabled: false }); f.configure({}); f.update(2);
+      const recovered = f.ready();
+      assert.notEqual(recovered, window);
+      assert.equal(recovered.message.payload.settings.scale, 100);
+      assert.equal(recovered.message.payload.settings.captureExcluded, false);
+    } finally { f.manager.clear(); }
+  }
+});
+
+test('从关闭状态开启失败后可以直接重试开启', () => {
+  let fail = false;
+  const f = fixture(() => {
+    if (fail) throw new Error('synthetic display failure');
+    return 2;
+  });
+  try {
+    fail = true;
+    assert.throws(() => f.configure({}), /覆盖设置未能应用/);
+    assert.match(f.failures[0], /请重新开启/);
+    fail = false;
+    assert.equal(f.configure({}).enabled, true);
+    f.update();
+    assert.equal(f.ready().visible, true);
+  } finally { f.manager.clear(); }
 });
 
 test('覆盖页崩溃只报告覆盖错误，不自动重建；关闭再开启可恢复', () => {

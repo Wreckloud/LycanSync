@@ -106,7 +106,8 @@ function createVoiceOverlay({ BrowserWindow, screen, session, net, rendererRoot,
     editing = false;
     onDiagnostic({ stage });
     destroyWindow();
-    onError('屏幕覆盖不可用，请在设置中关闭后重新开启；语音不受影响。');
+    onError(settings.enabled ? '屏幕覆盖不可用，请在设置中关闭后重新开启；语音不受影响。'
+      : '屏幕覆盖不可用，请重新开启；语音不受影响。');
   }
 
   function display() {
@@ -330,8 +331,22 @@ function createVoiceOverlay({ BrowserWindow, screen, session, net, rendererRoot,
     configure(token, value) {
       requireOwner(token);
       const next = validateSettings(value);
-      if (failed && next.enabled) throw new Error('请先关闭覆盖再重新开启');
-      if (next.displayId === null && (!settings.enabled || settings.displayId !== null)) automaticDisplay = defaultDisplay();
+      if (failed && settings.enabled && next.enabled) throw new Error('请先关闭覆盖再重新开启');
+      const previous = settings;
+      const previousAutomaticDisplay = automaticDisplay;
+      if (!previous.enabled) failed = false;
+      try {
+        if (next.displayId === null && (!previous.enabled || previous.displayId !== null)) automaticDisplay = defaultDisplay();
+        settings = next;
+        if (editing && previous.displayId !== next.displayId) editDisplay = display().id;
+        refreshWindow();
+      } catch {
+        // 配置回包由原生应用结果决定，失败时保留上次确认的设置。
+        settings = previous;
+        automaticDisplay = previousAutomaticDisplay;
+        reportFailure('voiceOverlayWindowFailed');
+        throw new Error('覆盖设置未能应用');
+      }
       if (!next.enabled) {
         editing = false;
         failed = false;
@@ -340,12 +355,8 @@ function createVoiceOverlay({ BrowserWindow, screen, session, net, rendererRoot,
         speakingUntil.clear();
         clearTimeout(holdTimer);
       }
-      const displayChanged = settings.displayId !== next.displayId;
-      settings = next;
-      if (editing && displayChanged) editDisplay = display().id;
       onDiagnostic({ stage: 'voiceOverlayConfigured', enabled: settings.enabled, mode: settings.mode,
         captureExcluded: settings.captureExcluded, scale: settings.scale });
-      refresh();
       return settings;
     },
     update(token, value) {
