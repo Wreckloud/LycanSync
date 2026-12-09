@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useId, watch } from 'vue';
-import { ArrowLeft, PanelRightClose, PanelRightOpen } from '@lucide/vue';
+import { ArrowLeft } from '@lucide/vue';
 import { renderMarkdownDocument } from '../text/markdown';
 import InlineFeedback from './InlineFeedback.vue';
 import MarkdownText from './MarkdownText.vue';
+import SidebarToggle from './SidebarToggle.vue';
 
 const props = defineProps<{ content: string; backLabel: string }>();
 const emit = defineEmits<{ back: [] }>();
@@ -80,12 +81,10 @@ watch(activeId, () => {
         <button type="button" class="document-back" @click="emit('back')">
           <ArrowLeft :size="16" aria-hidden="true" />{{ backLabel }}
         </button>
-        <button v-if="document.headings.length" type="button" class="outline-toggle"
-          :aria-label="outlineOpen ? '收起目录' : '展开目录'" :title="outlineOpen ? '收起目录' : '展开目录'"
-          :aria-expanded="outlineOpen" :aria-controls="outlineId" @click="outlineOpen = !outlineOpen">
-          <component :is="outlineOpen ? PanelRightClose : PanelRightOpen" :size="16" aria-hidden="true" />
-        </button>
       </div>
+      <SidebarToggle v-if="document.headings.length" class="outline-toggle"
+        :label="outlineOpen ? '收起目录' : '展开目录'" :title="outlineOpen ? '收起目录' : '展开目录'"
+        :expanded="outlineOpen" :aria-controls="outlineId" @click="outlineOpen = !outlineOpen" />
     </header>
     <nav v-if="document.headings.length" :id="outlineId" class="document-outline" aria-label="本页目录" :inert="!outlineOpen">
       <p class="document-outline-title">本页目录</p>
@@ -122,12 +121,11 @@ watch(activeId, () => {
 }
 .document-reader.has-outline.outline-closed { grid-template-columns: minmax(0, 1fr) 0px; }
 .document-width { width: 100%; max-width: 700px; margin-inline: auto; }
-.document-toolbar { grid-area: toolbar; padding: 12px 24px; border-bottom: 1px solid var(--border-soft); }
-.document-toolbar .document-width { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.document-toolbar { position: relative; grid-area: toolbar; margin-inline: 16px; padding: 12px 8px; border-bottom: 1px solid var(--border-soft); }
+.document-toolbar .document-width { display: flex; align-items: center; }
 .document-back { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0; border: 0; background: transparent; color: var(--muted); }
 .document-back:is(:hover, :focus-visible) { color: var(--text); }
-.outline-toggle { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; background: transparent; color: var(--muted); }
-.outline-toggle:is(:hover, :focus-visible) { color: var(--text); background: var(--panel-raised); }
+.document-toolbar > .outline-toggle { position: absolute; inset-inline-end: 0; inset-block-start: 50%; translate: 0 -50%; }
 .document-scroll { grid-area: body; min-width: 0; overflow: auto; scrollbar-gutter: stable both-edges; padding: 28px 24px 48px; }
 .document-scroll:focus { outline: none; }
 .document-scroll :deep(.markdown-text) { font-size: 16px; line-height: 28px; user-select: text; }
@@ -173,7 +171,7 @@ watch(activeId, () => {
     grid-template: 'toolbar' auto 'body' minmax(0, 1fr) / minmax(0, 1fr);
     transition: none;
   }
-  .document-toolbar { padding: 8px 16px; overflow: hidden; scrollbar-gutter: stable both-edges; }
+  .document-toolbar { padding: 8px 0; overflow: hidden; scrollbar-gutter: stable both-edges; }
   .document-scroll { padding: 20px 16px 24px; }
   .document-scroll :deep(h1) { font-size: 26px; }
   .document-outline, .outline-toggle { display: none; }

@@ -169,6 +169,8 @@ test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, tes
     };
   });
   await page.goto('/');
+  const chatToggle = page.getByRole('button', { name: '收起右侧栏' });
+  const chatSymbol = await chatToggle.locator('path').getAttribute('d');
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '客户端', exact: true }).click();
   const settings = page.locator('.settings-view');
@@ -187,10 +189,12 @@ test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, tes
   const reader = settings.getByRole('region', { name: '文档阅读' });
   const title = reader.getByRole('heading', { name: '关于 LycanSync', exact: true });
   const outline = reader.getByRole('navigation', { name: '本页目录' });
+  const closeOutline = reader.getByRole('button', { name: '收起目录' });
+  const openOutline = reader.getByRole('button', { name: '展开目录' });
   const repositoryLink = reader.getByRole('article').getByRole('link', { name: '项目仓库', exact: true });
   const profileLink = reader.getByRole('link', { name: '作者 GitHub', exact: true });
   await expect(title).toBeFocused();
-  await expect(outline.getByRole('link')).toHaveText(['项目链接', '开源组件', '第三方许可']);
+  await expect(outline.getByRole('link', { name: '怎么有了 LycanSync' })).toBeVisible();
   await expect(settings.getByRole('navigation', { name: '设置栏目' })).toBeHidden();
   await expect(footer).toBeHidden();
   await expect(repositoryLink).toHaveAttribute('href', 'https://github.com/Wreckloud/LycanSync');
@@ -198,18 +202,29 @@ test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, tes
   const githubIcon = await repositoryLink.evaluate(link => getComputedStyle(link, '::before').maskImage);
   expect(githubIcon).toContain('github.svg');
   expect(await profileLink.evaluate(link => getComputedStyle(link, '::before').maskImage)).toBe(githubIcon);
-  expect(await reader.getByRole('link', { name: 'markdown-it' })
+  expect(await reader.getByRole('link', { name: 'OBS Studio' })
     .evaluate(link => getComputedStyle(link, '::before').maskImage)).toBe('none');
+  const rightGap = (toggle: Locator) => toggle.locator('svg').evaluate(svg =>
+    svg.closest('.document-toolbar')!.getBoundingClientRect().right - svg.getBoundingClientRect().right);
+  await expect(closeOutline.locator('path')).toHaveAttribute('d', chatSymbol!);
+  await expect(closeOutline).toHaveAttribute('aria-expanded', 'true');
+  await closeOutline.hover();
+  await expect(closeOutline).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(closeOutline).toHaveCSS('border-top-width', '0px');
+  expect(await rightGap(closeOutline)).toBeCloseTo(0);
   await page.mouse.click(24, 100);
   await page.screenshot({ path: testInfo.outputPath('about-wide.png'), animations: 'disabled' });
   const documentScroll = reader.locator('.document-scroll');
   const wideBody = await documentScroll.boundingBox();
   await expect(reader).toHaveCSS('transition-property', 'grid-template-columns');
-  await reader.getByRole('button', { name: '收起目录' }).click();
+  await closeOutline.click();
   await expect(outline).toBeHidden();
   await expect.poll(async () => (await documentScroll.boundingBox())!.width).toBe(1360);
+  await expect(openOutline).toHaveAttribute('aria-expanded', 'false');
+  await expect(openOutline.locator('path')).toHaveAttribute('transform', 'translate(24 0) scale(-1 1)');
+  expect(await rightGap(openOutline)).toBeCloseTo(0);
   await page.screenshot({ path: testInfo.outputPath('about-wide-collapsed.png'), animations: 'disabled' });
-  await reader.getByRole('button', { name: '展开目录' }).click();
+  await openOutline.press('Enter');
   await expect(outline).toBeVisible();
   await expect.poll(async () => (await documentScroll.boundingBox())!.width).toBe(wideBody!.width);
   await repositoryLink.click();
@@ -231,8 +246,8 @@ test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, tes
   await page.screenshot({ path: testInfo.outputPath('about-narrow.png'), animations: 'disabled' });
   await page.setViewportSize({ width: 920, height: 640 });
   await expect(outline).toBeVisible();
-  await outline.getByRole('link', { name: '开源组件' }).click();
-  await expect(reader.getByRole('heading', { name: '开源组件' })).toBeFocused();
+  await outline.getByRole('link', { name: '站在巨人的肩膀上' }).click();
+  await expect(reader.getByRole('heading', { name: '站在巨人的肩膀上' })).toBeFocused();
   await page.setViewportSize({ width: 600, height: 780 });
   await expect(outline).toBeHidden();
   await page.keyboard.press('Escape');
