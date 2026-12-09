@@ -10,11 +10,11 @@ function setup() {
   const preference = { matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() };
   let resize!: () => void;
   const disconnect = vi.fn();
-  const metrics = { height: 600, padding: 0, overlayBottom: 100 };
+  const metrics = { height: 600, width: 700, padding: 0, overlayBottom: 100 };
   const owner = { matchMedia: () => preference, getComputedStyle: () => ({ paddingTop: String(metrics.padding) }),
     ResizeObserver: class { constructor(callback: () => void) { resize = callback; } observe() {} disconnect = disconnect; } };
   vi.stubGlobal('window', owner); vi.stubGlobal('document', { visibilityState: 'visible' });
-  const list = { scrollTop: 100, scrollHeight: 3000, get clientHeight() { return metrics.height; },
+  const list = { scrollTop: 100, scrollHeight: 3000, get clientHeight() { return metrics.height; }, get clientWidth() { return metrics.width; },
     getBoundingClientRect: () => ({ top: 100, bottom: 100 + metrics.height }),
     closest: () => ({ getBoundingClientRect: () => ({ top: 100 }) }),
     parentElement: { closest: () => ({ querySelector: () => ({ getBoundingClientRect: () => ({ bottom: metrics.overlayBottom }) }) }) },
@@ -36,6 +36,23 @@ it('语音栏和输入框改变可用高度时，正在阅读的消息随输入�
   expect(f.list.scrollTop).toBe(380);
   f.metrics.height = 600; f.resize();
   expect(f.list.scrollTop).toBe(300);
+  expect(f.loadOlder).not.toHaveBeenCalled();
+});
+
+it('右侧栏收放导致消息换行时，贴底的列表仍显示最新消息', () => {
+  const f = setup();
+  f.list.scrollTop = 2400;
+  f.scroll.atBottom.value = true;
+  f.scroll.start();
+  f.metrics.width += 240;
+  f.list.scrollHeight = 2600;
+  f.resize();
+  expect(f.list.scrollTop).toBe(2000);
+  f.metrics.width -= 240;
+  f.list.scrollHeight = 3000;
+  f.resize();
+  expect(f.list.scrollTop).toBe(2400);
+  expect(f.scroll.atBottom.value).toBe(true);
   expect(f.loadOlder).not.toHaveBeenCalled();
 });
 

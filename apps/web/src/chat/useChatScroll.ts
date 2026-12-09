@@ -15,6 +15,7 @@ export function useChatScroll(loadOlder: () => void) {
   let jumpingToMessage = false;
   let layoutObserver: ResizeObserver | undefined;
   let previousListHeight: number | undefined;
+  let previousListWidth = 0;
   let previousTopPadding = 0;
   let layoutScrollRemainder = 0;
   let disposed = false;
@@ -79,12 +80,15 @@ export function useChatScroll(loadOlder: () => void) {
     element.style.setProperty('--chat-list-offset', `${offset}px`);
     const padding = Number.parseFloat(owner.getComputedStyle(element).paddingTop);
     const height = element.clientHeight;
+    const width = element.clientWidth;
     const previousHeight = previousListHeight;
+    const widthChanged = width !== previousListWidth;
     const paddingDelta = padding - previousTopPadding;
     previousListHeight = height;
+    previousListWidth = width;
     previousTopPadding = padding;
     if (previousHeight === undefined) { lastScrollTop = element.scrollTop; return false; }
-    if (height === previousHeight && Math.abs(paddingDelta) < 0.01) return false;
+    if (!widthChanged && height === previousHeight && Math.abs(paddingDelta) < 0.01) return false;
     // 输入框收起与新消息滚动可同时进行，不能用位置补偿打断正在跟随最新消息的滚动。
     if (followingScroll.value) {
       void scrollToBottom('smooth', true);

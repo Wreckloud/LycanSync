@@ -7,7 +7,7 @@ import { useNotice } from './feedback/useNotice';
 import { useInitialLoading } from './profile/useInitialLoading';
 import { provideOwnVoiceTime } from './profile/useOwnVoiceTime';
 import { ArrowLeft, AudioLines, Copy, CornerUpLeft, Headphones,
-  LoaderCircle, LogOut, Minus, Plus, RadioTower,
+  LoaderCircle, LogOut, Minus, PanelRightClose, PanelRightOpen, Plus, RadioTower,
   MousePointer2, Settings, Square, UserRound, Volume2, X } from '@lucide/vue';
 import { RemoteAudioTrack, Track, type Participant } from 'livekit-client';
 import ParticipantAccompaniment from './components/ParticipantAccompaniment.vue';
@@ -659,6 +659,8 @@ const { unread: unreadGroups } = useChatActivity({ desktop,
   openGroup: groupId => { void openChatFromNotice(groupId); },
 });
 const personalMenuOpen = ref(false);
+const memberSidebarCollapsed = ref(false);
+const hideMemberSidebar = computed(() => selectedGroupId.value !== null && memberSidebarCollapsed.value);
 const readingSettingsDocument = computed(() => settingsView.value?.readingDocument === true);
 const settingsSidebarCollapsed = computed(() => settingsView.value?.sidebarCollapsed === true);
 const profileCardsBlocked = computed(() => Boolean(props.interactionBlocked || settingsOpen.value || !mainWindowVisible.value
@@ -666,7 +668,11 @@ const profileCardsBlocked = computed(() => Boolean(props.interactionBlocked || s
 const personalCardActive = computed(() => settingsOpen.value
   ? Boolean(settingsView.value) && !readingSettingsDocument.value && !settingsSidebarCollapsed.value
     && !settingsView.value?.interactionBlocked && !settingsView.value?.leaving
-  : !profileCardsBlocked.value);
+  : !profileCardsBlocked.value && !hideMemberSidebar.value);
+function toggleMemberSidebar() {
+  memberSidebarCollapsed.value = !memberSidebarCollapsed.value;
+  if (memberSidebarCollapsed.value) personalMenuOpen.value = false;
+}
 watch(profileCardsBlocked, blocked => { if (blocked) personalMenuOpen.value = false; });
 watch([readingSettingsDocument, settingsSidebarCollapsed], ([reading, collapsed]) => {
   if (reading || collapsed) personalMenuOpen.value = false;
@@ -1413,13 +1419,21 @@ function participantListening(participant: Participant) {
             </div>
           </section>
         </Transition>
-        <div class="group-conversation">
+        <div class="group-conversation" :class="{ 'member-sidebar-collapsed': hideMemberSidebar }">
           <div class="conversation-main">
             <GroupChat v-if="selectedGroup" :key="selectedGroup.id" :group="selectedGroup"
               :recording-attachment="recordingShare.pending.value?.groupId === selectedGroup.id ? recordingShare.pending.value.entry : undefined"
               @recording-consumed="recordingShare.pending.value = null"
               :sync-error="groupError || (presenceConnectionLost ? '暂时无法更新成员状态。' : '')" @retry-sync="retryGroupSync"
-              :members="selectedGroupDetail?.members ?? []" :user="user" @initial-load="initialChatGroupId = $event" />
+              :members="selectedGroupDetail?.members ?? []" :user="user" @initial-load="initialChatGroupId = $event">
+              <template #heading-action>
+                <IconButton v-if="!(showingJoinedGroup && viewingWindows?.inlineExpanded)" class="member-sidebar-toggle"
+                  :label="hideMemberSidebar ? '展开右侧栏' : '收起右侧栏'" :title="hideMemberSidebar ? '展开右侧栏' : '收起右侧栏'"
+                  aria-controls="group-members-sidebar group-personal-card" :aria-expanded="!hideMemberSidebar" @click="toggleMemberSidebar">
+                  <component :is="hideMemberSidebar ? PanelRightOpen : PanelRightClose" :size="16" aria-hidden="true" />
+                </IconButton>
+              </template>
+            </GroupChat>
             <div v-else class="group-empty">
               <p v-if="groupError" role="alert">{{ groupError }}</p>
               <p v-else class="group-empty-hint">还没有群组，点击左侧的 + 创建一个开黑小队。</p>
@@ -1484,18 +1498,18 @@ function participantListening(participant: Participant) {
               </div>
             </Transition>
           </div>
-          <GroupMembersPanel v-if="selectedGroup" :key="selectedGroup.id" :members="orderedMembers" :user="user" :loading="groupLoading"
-            :group-id="selectedGroup.id" :profile-blocked="profileCardsBlocked || personalMenuOpen"
+          <GroupMembersPanel v-if="selectedGroup" id="group-members-sidebar" :key="selectedGroup.id" :members="orderedMembers" :user="user" :loading="groupLoading"
+            :group-id="selectedGroup.id" :inert="hideMemberSidebar" :profile-blocked="profileCardsBlocked || hideMemberSidebar || personalMenuOpen"
             :member-count="selectedGroupDetail?.memberCount"
             :failed="!!groupError" :status="memberOnlineStatus"
             :status-label="memberStatusLabel" :activity="memberActivity" :presences="groupPresences" />
         <aside v-else class="members-directory members-directory-empty" aria-label="群组成员" />
         <div v-if="settingsPresented" class="personal-card-space" aria-hidden="true" />
         <Teleport to="body" :disabled="!settingsPresented">
-        <PersonalStatusCard v-show="!readingSettingsDocument" :user="user" :status="publicPresenceStatus" :status-label="personalPresenceLabel"
+        <PersonalStatusCard v-show="!readingSettingsDocument" id="group-personal-card" :user="user" :status="publicPresenceStatus" :status-label="personalPresenceLabel"
           :aria-label="settingsOpen ? '个人状态与返回应用' : '个人状态与设置'"
           :class="{ 'settings-footer': settingsPresented, 'settings-footer-collapsed': settingsPresented && settingsSidebarCollapsed }"
-          :inert="settingsPresented && settingsSidebarCollapsed" @keydown.esc.stop="settingsOpen && settingsView?.closeSettings()"
+          :inert="settingsPresented ? settingsSidebarCollapsed : hideMemberSidebar" @keydown.esc.stop="settingsOpen && settingsView?.closeSettings()"
           v-model:menu-open="personalMenuOpen" menu-enabled :active="personalCardActive"
           :presence-mode="presenceMode" :presence-ready="presenceReady" :presence-syncing="presenceSyncing"
           :presence-error="presencePreferenceError || presenceSyncError" @presence-mode="changePresenceMode"
