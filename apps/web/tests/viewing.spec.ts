@@ -359,17 +359,6 @@ test('右侧栏收起后仍能使用语音面板、麦克风和共享预览', as
   await open.click();
   await expect(directory).toBeVisible();
   await expect(callbar.getByText('语音已连接')).toBeVisible();
-
-  await page.route('**/api/rtc/room-summary*', route => route.fulfill({ json: { participantCount: 1,
-    participants: [{ participantIdentity: 'other', displayName: '语音中的成员' }] } }));
-  await page.getByRole('button', { name: /^另一群组，/ }).click();
-  const voiceCount = page.getByTestId('room-summary-count');
-  await expect(voiceCount).toHaveText('1 人');
-  await close.click();
-  await expect(directory).toBeHidden();
-  const toggleBounds = (await open.boundingBox())!;
-  const countBounds = (await voiceCount.boundingBox())!;
-  expect(countBounds.x + countBounds.width).toBeLessThanOrEqual(toggleBounds.x);
 });
 
 test('观看端打开已暂停的共享时本地显示提示，并在同一轨道恢复真实画面', async ({ page }, testInfo) => {
@@ -444,6 +433,46 @@ test('群头像绿标只显示本人所在的语音群组', async ({ page }, tes
   await first.click();
   await page.getByRole('button', { name: '离开当前群组语音' }).click();
   await expect(page.locator('.group-call-badge')).toHaveCount(0);
+});
+
+test('语音预览遮住聊天右栏按钮，切回普通群聊后恢复操作', async ({ page }, testInfo) => {
+  await page.route('**/api/rtc/room-summary*', route => {
+    const { searchParams } = new URL(route.request().url());
+    const participants = searchParams.get('groupId') === groups[1].id
+      ? [{ participantIdentity: 'other', displayName: '语音中的成员' }] : [];
+    return route.fulfill({ json: { participantCount: participants.length, participants } });
+  });
+  const first = page.getByRole('button', { name: /^观看测试，/ });
+  const second = page.getByRole('button', { name: /^另一群组，/ });
+  const preview = page.getByRole('region', { name: '当前语音成员预览' });
+  const toggle = page.locator('.member-sidebar-toggle');
+  const voiceCount = page.getByTestId('room-summary-count');
+  await page.getByRole('button', { name: '离开当前群组语音' }).click();
+  await expect(page.locator('.voice-panel')).toHaveCount(0);
+  for (const expanded of [true, false]) {
+    await second.click();
+    await expect(preview).toContainText('语音中的成员');
+    await expect(voiceCount).toHaveText('1 人');
+    expect(await voiceCount.evaluate(element => {
+      const heading = element.closest('.voice-heading')!;
+      return heading.getBoundingClientRect().right - element.getBoundingClientRect().right;
+    })).toBeCloseTo(0);
+    await expect(toggle).toHaveCSS('z-index', 'auto');
+    await expect(toggle).toHaveAttribute('inert', '');
+    const glyph = (await toggle.locator('svg').boundingBox())!;
+    const point = { x: glyph.x + glyph.width / 2, y: glyph.y + glyph.height / 2 };
+    await expect.poll(() => preview.evaluate((element, { x, y }) => element.contains(document.elementFromPoint(x, y)), point)).toBe(true);
+    await page.mouse.click(point.x, point.y);
+    await expect(toggle).toHaveAttribute('aria-expanded', String(expanded));
+    await preview.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
+    await page.screenshot({ path: testInfo.outputPath(expanded ? 'voice-preview.png' : 'voice-preview-sidebar-closed.png'),
+      clip: { x: 0, y: 0, width: page.viewportSize()!.width, height: 340 } });
+    await first.click();
+    await expect(preview).toHaveCount(0);
+    await expect(toggle).not.toHaveAttribute('inert', '');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', String(!expanded));
+  }
 });
 
 test('离房和切回群组先显示已知的语音成员，慢摘要在原处更新', async ({ page }) => {

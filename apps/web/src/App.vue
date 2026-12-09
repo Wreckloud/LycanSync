@@ -1441,7 +1441,7 @@ function participantListening(participant: Participant) {
               <template #heading-action="{ preservePosition }">
                 <SidebarToggle v-if="!(showingJoinedGroup && viewingWindows?.inlineExpanded)" class="member-sidebar-toggle"
                   :label="hideMemberSidebar ? '展开右侧栏' : '收起右侧栏'"
-                  :inert="showingJoinedGroup && !!viewingTarget && !viewingWindows?.inlineFolded && !viewingWindows?.detached"
+                  :inert="!!voicePreviewTarget || (showingJoinedGroup && !!viewingTarget && !viewingWindows?.inlineFolded && !viewingWindows?.detached)"
                   aria-controls="group-members-sidebar group-personal-card" :expanded="!hideMemberSidebar"
                   @click="preservePosition(); toggleMemberSidebar()" />
               </template>

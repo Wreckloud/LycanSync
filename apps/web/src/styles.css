@@ -390,7 +390,6 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
 }
 
 .voice-heading small { color: var(--muted); font-size: 13px; }
-.group-main:has(> .member-sidebar-collapsed) > .voice-preview .voice-heading { padding-inline-end: 36px; }
 
 .participant-card {
   min-width: 0;
