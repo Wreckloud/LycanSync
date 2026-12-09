@@ -89,6 +89,37 @@ it('切群只恢复最近一页，并从第一条可见消息向前读取历史'
   expect(vi.mocked(findMessages).mock.calls.at(-1)?.[1]).toEqual({ beforeMessageId: 'cached-470' });
   expect(f.messages.messages.value).toEqual(cached.slice(-60));
   expect(f.scroll.preserveHistoryPosition).toHaveBeenCalledOnce();
+  f.scope.stop();
+  expect(f.cache.write).toHaveBeenLastCalledWith('messages', 'group', { messages: cached, hasMore: false, deletionCursor: 42 });
+});
+
+it('恢复一页后，空轮询和切群保留完整的 500 条快照', async () => {
+  const f = setup();
+  const cached = Array.from({ length: 500 }, (_, index) => message('cached-' + index));
+  vi.mocked(f.cache.read).mockResolvedValueOnce({ messages: cached, hasMore: false, deletionCursor: 42 });
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: [], hasMore: false, deletionCursor: 42 });
+  await f.messages.refresh();
+  expect(f.messages.messages.value).toEqual(cached.slice(-30));
+  f.scope.stop();
+  expect(f.cache.write).toHaveBeenLastCalledWith('messages', 'group', { messages: cached, hasMore: false, deletionCursor: 42 });
+});
+
+it('未展示的历史也应用删除记录，新增已确认消息后仍只保存最近 500 条', async () => {
+  const f = setup();
+  const cached = Array.from({ length: 500 }, (_, index) => message('cached-' + index));
+  cached[3].replyTo = { id: 'cached-2', available: true, senderNickname: '朋友', type: 'TEXT', preview: 'cached-2', fileName: null };
+  vi.mocked(f.cache.read).mockResolvedValueOnce({ messages: cached, hasMore: false, deletionCursor: 42 });
+  const newest = message('newest');
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: [newest], hasMore: false, deletionCursor: 43, deletedMessageIds: ['cached-2'] });
+  await f.messages.refresh();
+  f.messages.appendMessages([message('unconfirmed')]);
+  f.scope.stop();
+  expect(f.cache.write).toHaveBeenLastCalledWith('messages', 'group', {
+    messages: [cached[1], { ...cached[2], content: '', deleted: true, replyTo: null },
+      { ...cached[3], replyTo: { id: 'cached-2', available: false, senderNickname: null, type: null, preview: null, fileName: null } },
+      ...cached.slice(4), newest],
+    hasMore: true, deletionCursor: 43,
+  });
 });
 
 it('过期缓存换到最近页时取消旧历史，保留本机发送回执', async () => {

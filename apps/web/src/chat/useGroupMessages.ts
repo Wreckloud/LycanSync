@@ -7,6 +7,7 @@ import type { useChatScroll } from './useChatScroll';
 
 type MessageScroll = Pick<ReturnType<typeof useChatScroll>, 'list' | 'atBottom' | 'followingScroll' | 'unreadMessageIds'
   | 'scrollToBottom' | 'updateReadMessages' | 'preserveHistoryPosition' | 'finishHistoryLoad' | 'resetReadingPosition'>;
+type MessageCacheSnapshot = { messages: ChatMessage[]; hasMore: boolean; deletionCursor?: number };
 
 const MESSAGE_PAGE_SIZE = 30;
 const MESSAGE_CACHE_LIMIT = 500;
@@ -21,6 +22,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
 }) {
   const { list, atBottom, followingScroll, unreadMessageIds, scrollToBottom, updateReadMessages } = scroll;
   let cacheLoaded = false;
+  let cachedHistory: Pick<MessageCacheSnapshot, 'messages' | 'hasMore'> | null = null;
   let restoringFromCache = false;
   let initialLoadNotified = false;
   let cacheWriteTimer: ReturnType<typeof setTimeout> | null = null;
@@ -70,6 +72,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
     if (!ids.some(id => !isDeleted(id))) return;
     ids.forEach(id => deletedIds.add(id));
     messages.value = messages.value.map(redactDeleted);
+    if (cachedHistory) cachedHistory.messages = cachedHistory.messages.map(redactDeleted);
     unreadMessageIds.value = unreadMessageIds.value.filter(id => !isDeleted(id));
     saveMessageCache();
   }
@@ -132,9 +135,12 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
     if (cache?.revision !== cacheWriteRevision) return;
     const confirmedEnd = latestFetchedMessageId ? messages.value.findIndex(message => message.id === latestFetchedMessageId) + 1 : 0;
     if (!confirmedEnd && (!initialLoaded.value || messages.value.length)) return;
+    const historyRoom = Math.max(0, MESSAGE_CACHE_LIMIT - confirmedEnd);
+    const retainedHistory = historyRoom && cachedHistory ? cachedHistory.messages.slice(-historyRoom) : [];
     void cache?.write('messages', getGroupId(), {
-      messages: messages.value.slice(Math.max(0, confirmedEnd - MESSAGE_CACHE_LIMIT), confirmedEnd),
-      hasMore: hasMore.value || confirmedEnd > MESSAGE_CACHE_LIMIT, deletionCursor,
+      messages: [...retainedHistory, ...messages.value.slice(Math.max(0, confirmedEnd - MESSAGE_CACHE_LIMIT), confirmedEnd)],
+      hasMore: (cachedHistory?.hasMore ?? hasMore.value) || confirmedEnd + (cachedHistory?.messages.length ?? 0) > MESSAGE_CACHE_LIMIT,
+      deletionCursor,
     });
   }
 
@@ -156,14 +162,17 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
     try {
       if (!cacheLoaded) {
         cacheLoaded = true;
-        const cached = cache ? await cache.read<{ messages: ChatMessage[]; hasMore: boolean; deletionCursor?: number }>('messages', groupId) : null;
+        const cached = cache ? await cache.read<MessageCacheSnapshot>('messages', groupId) : null;
         if (controller.signal.aborted || disposed || pollRequest !== controller) return null;
         if (cached && Array.isArray(cached.messages) && cached.messages.length <= MESSAGE_CACHE_LIMIT
             && cached.messages.every(message => message && typeof message.id === 'string' && typeof message.content === 'string'
               && typeof message.senderUserId === 'string' && typeof message.senderNickname === 'string'
               && typeof message.createdAt === 'string' && Number.isFinite(Date.parse(message.createdAt)))) {
-          // 恢复最近一页，缓存中省略的消息仍用现有的历史游标按需读取。
+          // 只渲染最近一页，其余消息保留在快照，向上翻页时仍按服务端游标读取。
           const recent = cached.messages.slice(-MESSAGE_PAGE_SIZE);
+          if (cached.messages.length > recent.length) {
+            cachedHistory = { messages: cached.messages.slice(0, -MESSAGE_PAGE_SIZE), hasMore: Boolean(cached.hasMore) };
+          }
           const cachedIds = new Set(recent.map(message => message.id));
           messages.value = [...recent, ...messages.value.filter(message => !cachedIds.has(message.id))];
           hasMore.value = Boolean(cached.hasMore) || cached.messages.length > recent.length;
@@ -187,6 +196,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
         historyError.value = '';
         // 缓存游标之前可能已加载更早的消息，整段换页时只保留它之后的本机回执。
         messages.value = messages.value.slice(messages.value.findIndex(message => message.id === latestId) + 1);
+        cachedHistory = null;
         latestId = undefined;
       }
       restoringFromCache = false;
@@ -248,6 +258,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
         historyError.value = '';
         scroll.resetReadingPosition();
         messages.value = [];
+        cachedHistory = null;
         latestFetchedMessageId = undefined;
         restoringFromCache = false;
         initialLoaded.value = false;
@@ -293,6 +304,12 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
         return true;
       });
       hasMore.value = page.hasMore && older.length > 0;
+      if (cachedHistory) {
+        // 历史以服务端返回为准，只保留仍与最早可见消息连续的缓存前缀。
+        const overlap = hasMore.value ? cachedHistory.messages.findIndex(message => message.id === older[0].id) : -1;
+        cachedHistory = overlap > 0 ? { ...cachedHistory, messages: cachedHistory.messages.slice(0, overlap) } : null;
+        if (!older.length && cache?.revision === cacheRevision) saveMessageCache();
+      }
       if (!older.length) return;
       const restorePosition = scroll.preserveHistoryPosition();
       messages.value = [...older, ...messages.value];
