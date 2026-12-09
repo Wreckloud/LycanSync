@@ -152,6 +152,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   const room = shallowRef<Room | null>(null);
   const playbackContext = shallowRef<AudioContext | null>(null);
   const status = ref<RoomStatus>('idle');
+  const joinStage = ref<'microphone' | 'credentials' | 'connecting' | null>(null);
   const participants = shallowRef<Participant[]>([]);
   watch(() => {
     const current = room.value;
@@ -490,6 +491,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     try {
       // 本机测试可独占原生麦克风；确认释放后才进入新的房间生命周期。
       if (options?.events?.beforeMicrophoneChange) {
+        joinStage.value = 'microphone';
         try { await options.events.beforeMicrophoneChange(); }
         catch {
           if (request.signal.aborted) return false;
@@ -500,9 +502,11 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       }
       if (request.signal.aborted) return false;
       const tokenStartedAt = performance.now();
+      joinStage.value = 'credentials';
       const credential = await requestRtcToken(groupId, request.signal);
       if (request.signal.aborted) return false;
       const tokenMs = performance.now() - tokenStartedAt;
+      joinStage.value = 'connecting';
 
       // 2. 建立独立的 RTC 会话；连接本身不采集麦克风、摄像头或屏幕。
       // TODO: 根据异地实测调整共享画质，并记录连接类型、RTT、丢包和码率以排查代理影响。
@@ -746,6 +750,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       updateTrackSubscriptionPermissions(currentRoom);
       refresh();
       status.value = 'connected';
+      joinStage.value = null;
       remoteEventsEnabled = true;
       remoteControl.queryParticipants(currentRoom);
       currentRoom.remoteParticipants.forEach(participant => {
@@ -781,7 +786,10 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       if (unassignedPlaybackContext) {
         await unassignedPlaybackContext.close().catch((error) => console.error('房间音频上下文关闭失败', error));
       }
-      if (pendingJoin.value === request) pendingJoin.value = null;
+      if (pendingJoin.value === request) {
+        pendingJoin.value = null;
+        joinStage.value = null;
+      }
     }
   }
 
@@ -805,6 +813,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     // 先使旧会话失效，再停止发布与连接，防止迟到的事件覆盖下一次入房状态。
     pendingJoin.value?.abort();
     pendingJoin.value = null;
+    joinStage.value = null;
     // 先替换操作集合，使正在等待选择器或采集的任务立即进入旧会话清理路径。
     pendingMedia.value = new Set([Track.Source.Microphone, Track.Source.ScreenShare]);
     const currentRoom = activeRoom.value;
@@ -1948,7 +1957,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     }
   }
 
-  return { revision, speakerRevision, room, playbackContext, status, participants, notice, noticeEvent, needsAudioPlayback, busySources, screenShareActive,
+  return { revision, speakerRevision, room, playbackContext, status, joinStage, participants, notice, noticeEvent, needsAudioPlayback, busySources, screenShareActive,
     screenShareStarting, startApplicationAudio, stopApplicationAudio, applicationAudioSource, applicationAudioBusy,
     listening, microphoneIntent, microphoneEnabled,
     currentScreenShareQuality, currentCustomScreenShareQuality, screenShareQualityBusy, setScreenShareQuality,

@@ -7,7 +7,7 @@ import { useNotice } from './feedback/useNotice';
 import { useInitialLoading } from './profile/useInitialLoading';
 import { provideOwnVoiceTime } from './profile/useOwnVoiceTime';
 import { ArrowLeft, AudioLines, Copy, CornerUpLeft, Headphones,
-  LoaderCircle, LogOut, Minus, Plus, RadioTower,
+  LoaderCircle, LogOut, Minus, Plus,
   MousePointer2, Settings, Square, UserRound, Volume2, X } from '@lucide/vue';
 import { RemoteAudioTrack, Track, type Participant } from 'livekit-client';
 import ParticipantAccompaniment from './components/ParticipantAccompaniment.vue';
@@ -27,6 +27,7 @@ import DialogTransition from './components/DialogTransition.vue';
 import CaptureAccessDialog from './components/CaptureAccessDialog.vue';
 import GroupMenu from './components/GroupMenu.vue';
 import ViewingConnectionStatus from './components/ViewingConnectionStatus.vue';
+import VoiceConnectionTower from './components/VoiceConnectionTower.vue';
 import GroupManagementDialog from './components/GroupManagementDialog.vue';
 import { CHAT_TRANSFERS, createChatTransfers } from './chat/useChatTransfers';
 import GroupChat from './components/GroupChat.vue';
@@ -95,7 +96,10 @@ onScopeDispose(() => { accountCache.dispose(); cacheCleanup.abort(); });
 provide(ACCOUNT_CACHE, accountCache);
 provideOwnVoiceTime();
 
-const STATUS_LABELS = { idle: '未加入语音', joining: '正在连接语音', connected: '语音已连接', reconnecting: '正在重连' };
+const STATUS_LABELS = { idle: '未加入语音', joining: '正在加入语音…', connected: '语音已连接',
+  reconnecting: '正在重连语音…', leaving: '正在退出' };
+const JOIN_STAGE_LABELS = { microphone: '正在结束麦克风试听…',
+  credentials: '正在获取入房凭证…', connecting: '正在连接语音服务器…' };
 const CALLBAR_EXIT_DURATION_MS = 180;
 const GROUP_LIST_REFRESH_INTERVAL_MS = 30_000;
 const ROOM_OCCUPANCY_REFRESH_INTERVAL_MS = 5_000;
@@ -840,8 +844,10 @@ const callbarGroup = computed(() => joinedGroup.value
   ?? groups.value.find((group) => group.id === joiningGroupId.value)
   ?? groups.value.find((group) => group.id === departingGroupId.value)
   ?? null);
-const callbarStatus = computed(() => callbarLeaving.value ? '正在退出'
-  : STATUS_LABELS[joiningGroupId.value && rtc.status === 'idle' ? 'joining' : rtc.status]);
+const callbarConnection = computed(() => callbarLeaving.value ? 'leaving'
+  : joiningGroupId.value && rtc.status === 'idle' ? 'joining' : rtc.status);
+const showJoinStage = useLoadingHint(() => callbarConnection.value === 'joining' && Boolean(rtc.joinStage));
+const callbarJoinDetail = computed(() => showJoinStage.value && rtc.joinStage ? JOIN_STAGE_LABELS[rtc.joinStage] : '');
 const pendingSwitchGroup = computed(() => groups.value.find((group) => group.id === pendingSwitchGroupId.value) ?? null);
 const localParticipant = computed(() => rtc.room?.localParticipant);
 const memberVolumes = computed(() => {
@@ -1449,8 +1455,8 @@ function participantListening(participant: Participant) {
                 <div class="callbar-content">
                   <footer class="callbar">
                     <div class="call-state" role="status">
-                      <RadioTower v-if="connected || rtc.status === 'reconnecting'" :size="17" /><Headphones v-else :size="17" />
-                      <span><span class="call-state-summary"><strong>{{ callbarStatus }}</strong>
+                      <VoiceConnectionTower :status="callbarConnection" />
+                      <span><span class="call-state-summary"><strong :class="{ 'is-waiting': callbarConnection !== 'connected' }">{{ STATUS_LABELS[callbarConnection] }}</strong>
                         <ViewingConnectionStatus v-if="connected && localParticipant && !callbarLeaving" :participant="localParticipant"
                           local :revision="rtc.revision" :active="mainWindowVisible && !settingsPresented"
                           :room="rtc.room" />
@@ -1458,6 +1464,7 @@ function participantListening(participant: Participant) {
                         <small v-if="!callbarLeaving && quickShareWaiting">正在等待游戏窗口…</small>
                         <small v-else-if="!callbarLeaving && connected && rtc.screenShareStarting">正在启动屏幕共享…</small>
                         <small v-else-if="!callbarLeaving && preparingMicrophone">正在准备麦克风…</small>
+                        <small v-else-if="callbarJoinDetail">{{ callbarJoinDetail }}</small>
                         <small v-else>{{ callbarGroup?.name }}{{ joinedGroup && selectedGroupId !== joinedGroup.id && selectedGroup ? ' · 正在浏览 ' + selectedGroup.name : '' }}</small>
                       </span>
                     </div>

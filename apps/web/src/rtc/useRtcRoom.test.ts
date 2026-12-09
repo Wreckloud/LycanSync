@@ -1138,16 +1138,20 @@ describe('room media lifecycle', () => {
       processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: true },
       events: { beforeMicrophoneChange },
     }))!;
+    const stages: Array<typeof rtc.joinStage.value> = [];
+    const stopStageWatch = watch(rtc.joinStage, stage => stages.push(stage), { flush: 'sync' });
     try {
       const joining = rtc.join('test-microphone');
       expect(rtc.status.value).toBe('joining');
+      expect(rtc.joinStage.value).toBe('microphone');
       expect(rtcMocks.token).not.toHaveBeenCalled();
       expect(rtcMocks.microphoneStarted).not.toHaveBeenCalled();
       stopped.resolve();
       expect(await joining).toBe(true);
+      expect(stages).toEqual(['microphone', 'credentials', 'connecting', null]);
       expect(rtcMocks.microphoneStarted).toHaveBeenCalledOnce();
       expect(beforeMicrophoneChange).toHaveBeenCalledTimes(2);
-    } finally { await rtc.leave(); scope.stop(); }
+    } finally { stopStageWatch(); await rtc.leave(); scope.stop(); }
   });
 
   it('does not enter a room if the join was cancelled while waiting for test cleanup', async () => {
@@ -1166,6 +1170,7 @@ describe('room media lifecycle', () => {
     expect(rtcMocks.token).not.toHaveBeenCalled();
     expect(onConnected).not.toHaveBeenCalled();
     expect(rtc.status.value).toBe('idle');
+    expect(rtc.joinStage.value).toBeNull();
     scope.stop();
   });
 

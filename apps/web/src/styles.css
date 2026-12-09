@@ -665,6 +665,7 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
 }
 
 .call-state strong { color: var(--good); font-size: 13px; }
+.call-state strong.is-waiting { color: var(--muted); }
 .call-state small { margin-top: 2px; color: var(--muted); font-size: 12px; }
 
 .members-directory { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }

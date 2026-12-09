@@ -9,11 +9,15 @@ const props = defineProps<{ participant: Participant; revision: number; active: 
   compact?: boolean; subject?: string; room?: Room | null; snapshot?: MediaDiagnosticsSnapshot | null }>();
 const indicator = ref<HTMLElement | null>(null);
 const latency = ref<number>();
+const measuredRoomLatency = ref(false);
 const picture = ref('');
 const hovered = ref(false);
 const focused = ref(false);
 const detail = computed(() => [
-  '延迟：' + (latency.value === undefined ? '暂无数据' : latency.value + ' ms'),
+  props.room
+    ? latency.value !== undefined ? '到语音服务器的延迟：' + latency.value + ' ms'
+      : measuredRoomLatency.value ? '暂未收到新的延迟数据' : '正在测量到语音服务器的延迟'
+    : '延迟：' + (latency.value === undefined ? '暂无数据' : latency.value + ' ms'),
   picture.value,
 ].filter(Boolean).join('\n'));
 const visible = ref(false);
@@ -45,6 +49,7 @@ watch([() => sampling.value ? props.room : undefined, () => {
   if (sampling.value && !props.room) return props.participant.getTrackPublication(Track.Source.ScreenShare)?.track;
 }], ([room, track], _, cleanup) => {
   latency.value = undefined;
+  measuredRoomLatency.value = false;
   picture.value = '';
   if (!room && !track) return;
   const sampleRoomLatency = room && createRoomLatencySampler(room);
@@ -60,6 +65,7 @@ watch([() => sampling.value ? props.room : undefined, () => {
         const milliseconds = await sampleRoomLatency();
         if (!stopped && milliseconds !== null) {
           latency.value = Math.round(milliseconds);
+          measuredRoomLatency.value = true;
           lastLatencyAt = Date.now();
         }
         return;
