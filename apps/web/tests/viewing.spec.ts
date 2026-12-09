@@ -2706,6 +2706,20 @@ test('聚焦网格和成员折叠只覆盖聊天，保留历史阅读位置与�
       await expect.poll(() => list.evaluate(element => element.scrollTop)).toBeGreaterThan(80);
     }
   }
+  await page.waitForFunction(() => !document.querySelector('.voice-panel')?.getAnimations({ subtree: true })
+    .some(animation => animation.playState === 'running' && animation.effect?.getTiming().iterations !== Infinity));
+  await list.evaluate(element => { element.scrollTop = 25; });
+  const readingStart = await firstMessage.evaluate(element => element.getBoundingClientRect().top);
+  const handle = (await page.locator('.viewing-fold').boundingBox())!;
+  const x = handle.x + handle.width / 2, y = handle.y + handle.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y - 90, { steps: 5 });
+  await expect.poll(() => list.evaluate(element => element.scrollTop)).toBe(0);
+  await page.mouse.move(x, y, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(() => list.evaluate(element => element.scrollTop)).toBe(25);
+  await expect.poll(() => firstMessage.evaluate(element => element.getBoundingClientRect().top)).toBeCloseTo(readingStart, 0);
 });
 
 test('入退语音在历史顶部、中部和底部都保持消息与输入框的相对位置', async ({ page }) => {

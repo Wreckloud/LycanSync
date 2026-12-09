@@ -56,6 +56,34 @@ it('右侧栏收放导致消息换行时，贴底的列表仍显示最新消息'
   expect(f.loadOlder).not.toHaveBeenCalled();
 });
 
+it('观看区缩小时触顶，拖回原高度恢复阅读位置', () => {
+  const f = setup();
+  f.metrics.padding = 110;
+  f.list.scrollTop = 25;
+  f.scroll.start();
+  f.metrics.padding = 0;
+  f.resize();
+  expect(f.list.scrollTop).toBe(0);
+  f.scroll.onScrollEnd();
+  f.metrics.padding = 110;
+  f.resize();
+  expect(f.list.scrollTop).toBe(25);
+  expect(f.loadOlder).not.toHaveBeenCalled();
+});
+
+it('触顶后主动滚动，后续观看区调整以新位置为准', () => {
+  const f = setup();
+  f.metrics.padding = 110;
+  f.list.scrollTop = 25;
+  f.scroll.start();
+  f.metrics.padding = 0;
+  f.resize();
+  f.scroll.onWheel({ deltaY: 25 } as WheelEvent);
+  f.metrics.padding = 110;
+  f.resize();
+  expect(f.list.scrollTop).toBe(110);
+});
+
 it('历史插入以语音覆盖下方真正可见的消息为锚点', () => {
   const f = setup();
   f.metrics.overlayBottom = 400;

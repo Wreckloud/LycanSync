@@ -38,6 +38,7 @@ export function useChatScroll(loadOlder: () => void) {
     if (!element) return;
     const reduce = scrollPreference?.matches;
     sidebarAnchor = undefined;
+    layoutScrollRemainder = 0;
     jumpingToMessage = false;
     downwardScrollDistance = 0;
     returningToLatest.value = false;
@@ -122,12 +123,12 @@ export function useChatScroll(loadOlder: () => void) {
       const anchorOffset = Math.max(sidebarAnchor.offset, 1 - rect.height);
       target = element.scrollTop + rect.top - visibleMessageBounds(element).top - anchorOffset;
     }
-    target = Math.max(0, Math.min(maxScrollTop, target));
-    element.scrollTop = target;
-    // 滚动位置可能按整像素取整，保留余量，避免连续动画逐帧累积偏移。
-    layoutScrollRemainder = target - element.scrollTop;
+    const clampedTarget = Math.max(0, Math.min(maxScrollTop, target));
+    element.scrollTop = clampedTarget;
+    // 覆盖层缩小时可能触顶。保留达到边界前的补偿量，拖回时才能回到原阅读位置。
+    layoutScrollRemainder = (widthChanged || height !== previousHeight ? clampedTarget : target) - element.scrollTop;
     lastScrollTop = element.scrollTop;
-    atBottom.value = isAtBottom();
+    atBottom.value = Math.abs(layoutScrollRemainder) < 1 && isAtBottom();
     const bounds = visibleMessageBounds(element);
     moreThanScreenAway.value = element.scrollHeight - element.scrollTop - height > bounds.bottom - bounds.top;
     updateReadMessages();
@@ -148,6 +149,7 @@ export function useChatScroll(loadOlder: () => void) {
       .find(message => message.dataset.messageId === id);
     if (!target) return;
     sidebarAnchor = undefined;
+    layoutScrollRemainder = 0;
     // 仅滚动消息容器，不能让整个页面或语音覆盖区一起移动。
     const top = Math.max(0, Math.min(element.scrollHeight - element.clientHeight,
       element.scrollTop + target.getBoundingClientRect().top - visibleMessageBounds(element).top));
@@ -185,7 +187,7 @@ export function useChatScroll(loadOlder: () => void) {
     returningToLatest.value = downwardScrollDistance >= RETURN_SCROLL_THRESHOLD;
     const bounds = visibleMessageBounds(element);
     moreThanScreenAway.value = element.scrollHeight - element.scrollTop - element.clientHeight > bounds.bottom - bounds.top;
-    atBottom.value = isAtBottom();
+    atBottom.value = Math.abs(layoutScrollRemainder) < 1 && isAtBottom();
     updateReadMessages();
     if (movingUp && element.scrollTop <= HISTORY_TOP_THRESHOLD) loadOlder();
   }
@@ -199,7 +201,7 @@ export function useChatScroll(loadOlder: () => void) {
     }
     followingScroll.value = false;
     jumpingToMessage = false;
-    atBottom.value = isAtBottom();
+    atBottom.value = Math.abs(layoutScrollRemainder) < 1 && isAtBottom();
     updateReadMessages();
   }
 
@@ -214,12 +216,14 @@ export function useChatScroll(loadOlder: () => void) {
 
   function onWheel(event: WheelEvent) {
     sidebarAnchor = undefined;
+    layoutScrollRemainder = 0;
     if (jumpingToMessage || event.deltaY < 0) cancelScrollFollow();
     if (event.deltaY < 0 && list.value && list.value.scrollTop <= HISTORY_TOP_THRESHOLD) loadOlder();
   }
 
   function cancelScrollFollow() {
     sidebarAnchor = undefined;
+    layoutScrollRemainder = 0;
     followingScroll.value = false;
     jumpingToMessage = false;
   }
@@ -238,6 +242,7 @@ export function useChatScroll(loadOlder: () => void) {
       if (disposed || list.value !== element) return;
       if (anchor && anchorTop !== undefined) element.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
       else element.scrollTop = previousTop + element.scrollHeight - previousHeight;
+      layoutScrollRemainder = 0;
       lastScrollTop = element.scrollTop;
     };
   }
