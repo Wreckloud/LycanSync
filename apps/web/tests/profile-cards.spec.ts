@@ -106,58 +106,38 @@ test('各设置页说明共用同一位置和样式，诊断入口归入客户�
   }
 });
 
-test('设置右栏与个人状态卡同步收展', async ({ page }) => {
+test('设置切栏淡入，右栏和个人状态卡常驻对齐', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1180, height: 760 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto('/');
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '客户端', exact: true }).click();
   const settings = page.locator('.settings-view');
   const sidebar = settings.locator('.settings-sidebar');
   const footer = page.locator('.personal-card.settings-footer');
-
-  for (const collapsed of [true, false]) {
-    if (page.video()) await page.waitForTimeout(650);
-    const frames = await settings.evaluate(async (view, collapsed) => {
-      const nav = view.querySelector('.settings-sidebar')!;
-      const footer = document.querySelector('.settings-footer')!;
-      const toggle = view.querySelector<HTMLButtonElement>('.settings-sidebar-toggle')!;
-      const start = footer.getBoundingClientRect().left;
-      toggle.click();
-      const frames: { sidebar: number; footer: number }[] = [];
-      for (let frame = 0; frame < 18; frame++) {
-        await new Promise(requestAnimationFrame);
-        const left = footer.getBoundingClientRect().left;
-        if (Math.abs(left - start) > 1 && Math.abs(left - (collapsed ? innerWidth : innerWidth - 240)) > 1) {
-          frames.push({ sidebar: nav.getBoundingClientRect().left, footer: left });
-        } else if (frames.length || Math.abs(left - start) > 1) break;
-      }
-      return frames;
-    }, collapsed);
-    expect(frames.length).toBeGreaterThan(0);
-    for (const frame of frames) expect(Math.abs(frame.sidebar - frame.footer)).toBeLessThan(2);
-    if (collapsed) {
-      await expect(sidebar).toBeHidden();
-      await expect(footer).toBeHidden();
-      await expect(settings.getByRole('button', { name: '展开设置栏目' })).toBeVisible();
-    } else {
-      await expect(sidebar).toBeVisible();
-      await expect(footer).toBeVisible();
-      await expect.poll(async () => Math.abs((await sidebar.boundingBox())!.x - (await footer.boundingBox())!.x))
-        .toBeLessThan(2);
-    }
+  const sampleFade = (name: string, selector: string) => settings.evaluate(async (view, { name, selector }) => {
+    const button = [...view.querySelectorAll<HTMLButtonElement>('.settings-navigation button')]
+      .find(item => item.textContent?.trim() === name)!;
+    button.click();
+    await Promise.resolve();
+    const panel = view.querySelector(selector)!;
+    return panel.getAnimations().filter(animation => animation instanceof CSSAnimation && animation.animationName === 'settings-section-reveal')
+      .map(animation => ({ duration: animation.effect!.getTiming().duration,
+        opacity: (animation.effect as KeyframeEffect).getKeyframes().map(frame => frame.opacity) }));
+  }, { name, selector });
+  for (const [name, selector] of [['语音与音频', '.audio-settings'], ['客户端', '.client-settings'], ['语音与音频', '.audio-settings']]) {
+    expect(await sampleFade(name, selector)).toEqual([{ duration: 160, opacity: ['0.72', '1'] }]);
   }
-  if (page.video()) await page.waitForTimeout(650);
-  await page.setViewportSize({ width: 600, height: 780 });
-  await expect.poll(async () => (await sidebar.boundingBox())!.width).toBe(176);
-  await expect.poll(async () => (await footer.boundingBox())!.width).toBe(176);
-  await settings.getByRole('button', { name: '收起设置栏目' }).click();
-  await expect(sidebar).toBeHidden();
-  await expect(footer).toBeHidden();
-  await settings.getByRole('button', { name: '关于', exact: true }).click();
-  await expect(settings.getByRole('region', { name: '文档阅读' })).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(settings.getByRole('button', { name: '展开设置栏目' })).toBeVisible();
-  await expect(footer).toBeHidden();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await sampleFade('客户端', '.client-settings')).toEqual([]);
+  await expect(settings.getByRole('heading', { name: '客户端', exact: true })).toBeFocused();
+  await expect(settings.getByRole('button', { name: /^(收起|展开)设置栏目$/ })).toHaveCount(0);
+  for (const width of [1180, 600, 480]) {
+    await page.setViewportSize({ width, height: 780 });
+    expect((await sidebar.boundingBox())?.x).toBe((await footer.boundingBox())?.x);
+    await expect(footer.getByRole('button', { name: '返回应用' })).toBeEnabled();
+    await page.screenshot({ path: testInfo.outputPath(`settings-${width}.png`), animations: 'disabled' });
+  }
 });
 
 test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, testInfo) => {
@@ -169,8 +149,6 @@ test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, tes
     };
   });
   await page.goto('/');
-  const chatToggle = page.getByRole('button', { name: '收起右侧栏' });
-  const chatSymbol = await chatToggle.locator('path').getAttribute('d');
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '客户端', exact: true }).click();
   const settings = page.locator('.settings-view');
@@ -189,8 +167,6 @@ test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, tes
   const reader = settings.getByRole('region', { name: '文档阅读' });
   const title = reader.getByRole('heading', { name: '关于 LycanSync', exact: true });
   const outline = reader.getByRole('navigation', { name: '本页目录' });
-  const closeOutline = reader.getByRole('button', { name: '收起目录' });
-  const openOutline = reader.getByRole('button', { name: '展开目录' });
   const repositoryLink = reader.getByRole('article').getByRole('link', { name: '项目仓库', exact: true });
   const profileLink = reader.getByRole('link', { name: '作者 GitHub', exact: true });
   await expect(title).toBeFocused();
@@ -204,29 +180,10 @@ test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, tes
   expect(await profileLink.evaluate(link => getComputedStyle(link, '::before').maskImage)).toBe(githubIcon);
   expect(await reader.getByRole('link', { name: 'OBS Studio' })
     .evaluate(link => getComputedStyle(link, '::before').maskImage)).toBe('none');
-  const rightGap = (toggle: Locator) => toggle.locator('svg').evaluate(svg =>
-    svg.closest('.document-toolbar')!.getBoundingClientRect().right - svg.getBoundingClientRect().right);
-  await expect(closeOutline.locator('path')).toHaveAttribute('d', chatSymbol!);
-  await expect(closeOutline).toHaveAttribute('aria-expanded', 'true');
-  await closeOutline.hover();
-  await expect(closeOutline).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await expect(closeOutline).toHaveCSS('border-top-width', '0px');
-  expect(await rightGap(closeOutline)).toBeCloseTo(0);
+  await expect(reader.getByRole('button', { name: /^(收起|展开)目录$/ })).toHaveCount(0);
   await page.mouse.click(24, 100);
   await page.screenshot({ path: testInfo.outputPath('about-wide.png'), animations: 'disabled' });
   const documentScroll = reader.locator('.document-scroll');
-  const wideBody = await documentScroll.boundingBox();
-  await expect(reader).toHaveCSS('transition-property', 'grid-template-columns');
-  await closeOutline.click();
-  await expect(outline).toBeHidden();
-  await expect.poll(async () => (await documentScroll.boundingBox())!.width).toBe(1360);
-  await expect(openOutline).toHaveAttribute('aria-expanded', 'false');
-  await expect(openOutline.locator('path')).toHaveAttribute('transform', 'translate(24 0) scale(-1 1)');
-  expect(await rightGap(openOutline)).toBeCloseTo(0);
-  await page.screenshot({ path: testInfo.outputPath('about-wide-collapsed.png'), animations: 'disabled' });
-  await openOutline.press('Enter');
-  await expect(outline).toBeVisible();
-  await expect.poll(async () => (await documentScroll.boundingBox())!.width).toBe(wideBody!.width);
   await repositoryLink.click();
   await expect(page.locator('html')).toHaveAttribute('data-opened-external-url', 'https://github.com/Wreckloud/LycanSync');
   await reader.getByRole('button', { name: '返回客户端' }).click();

@@ -1,17 +1,14 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, useId, watch } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { ArrowLeft } from '@lucide/vue';
 import { renderMarkdownDocument } from '../text/markdown';
 import InlineFeedback from './InlineFeedback.vue';
 import MarkdownText from './MarkdownText.vue';
-import SidebarToggle from './SidebarToggle.vue';
 
 const props = defineProps<{ content: string; backLabel: string }>();
 const emit = defineEmits<{ back: [] }>();
 const viewport = ref<HTMLElement | null>(null);
 const outlineList = ref<HTMLElement | null>(null);
-const outlineId = useId();
-const outlineOpen = ref(true);
 const document = computed(() => renderMarkdownDocument(props.content));
 const activeId = ref('');
 const linkError = ref('');
@@ -75,18 +72,15 @@ watch(activeId, () => {
 </script>
 
 <template>
-  <section class="document-reader" :class="{ 'has-outline': document.headings.length, 'outline-closed': !outlineOpen }" aria-label="文档阅读">
+  <section class="document-reader" :class="{ 'has-outline': document.headings.length }" aria-label="文档阅读">
     <header class="document-toolbar">
       <div class="document-width">
         <button type="button" class="document-back" @click="emit('back')">
           <ArrowLeft :size="16" aria-hidden="true" />{{ backLabel }}
         </button>
       </div>
-      <SidebarToggle v-if="document.headings.length" class="outline-toggle"
-        :label="outlineOpen ? '收起目录' : '展开目录'" :title="outlineOpen ? '收起目录' : '展开目录'"
-        :expanded="outlineOpen" :aria-controls="outlineId" @click="outlineOpen = !outlineOpen" />
     </header>
-    <nav v-if="document.headings.length" :id="outlineId" class="document-outline" aria-label="本页目录" :inert="!outlineOpen">
+    <nav v-if="document.headings.length" class="document-outline" aria-label="本页目录">
       <p class="document-outline-title">本页目录</p>
       <ul ref="outlineList" class="document-outline-list">
         <li v-for="item in document.headings" :key="item.id">
@@ -117,15 +111,12 @@ watch(activeId, () => {
 }
 .document-reader.has-outline {
   grid-template: 'toolbar outline' auto 'body outline' minmax(0, 1fr) / minmax(0, 1fr) var(--member-panel-width);
-  transition: grid-template-columns var(--motion-layout-duration) var(--motion-ease);
 }
-.document-reader.has-outline.outline-closed { grid-template-columns: minmax(0, 1fr) 0px; }
 .document-width { width: 100%; max-width: 700px; margin-inline: auto; }
-.document-toolbar { position: relative; grid-area: toolbar; margin-inline: 16px; padding: 12px 8px; border-bottom: 1px solid var(--border-soft); }
+.document-toolbar { grid-area: toolbar; margin-inline: 16px; padding: 12px 8px; border-bottom: 1px solid var(--border-soft); }
 .document-toolbar .document-width { display: flex; align-items: center; }
 .document-back { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0; border: 0; background: transparent; color: var(--muted); }
 .document-back:is(:hover, :focus-visible) { color: var(--text); }
-.document-toolbar > .outline-toggle { position: absolute; inset-inline-end: 0; inset-block-start: 50%; translate: 0 -50%; }
 .document-scroll { grid-area: body; min-width: 0; overflow: auto; scrollbar-gutter: stable both-edges; padding: 28px 24px 48px; }
 .document-scroll:focus { outline: none; }
 .document-scroll :deep(.markdown-text) { font-size: 16px; line-height: 28px; user-select: text; }
@@ -143,15 +134,11 @@ watch(activeId, () => {
   grid-area: outline;
   display: flex;
   flex-direction: column;
-  width: var(--member-panel-width);
-  justify-self: start;
   min-height: 0;
   padding: 28px 16px 12px;
   border-inline-start: 1px solid var(--border);
   background: var(--panel-sidebar);
-  transition: visibility 0s;
 }
-.outline-closed .document-outline { visibility: hidden; transition-delay: var(--motion-layout-duration); }
 .document-outline-title { margin: 0 0 10px 10px; font-weight: 600; }
 .document-outline-list { margin: 0; padding: 0; overflow: auto; list-style: none; }
 .document-outline-list a {
@@ -167,17 +154,12 @@ watch(activeId, () => {
 .document-outline-list a[aria-current] { border-inline-start-color: var(--link); color: var(--link-hover); }
 
 @media (max-width: 760px) {
-  .document-reader.has-outline, .document-reader.has-outline.outline-closed {
+  .document-reader.has-outline {
     grid-template: 'toolbar' auto 'body' minmax(0, 1fr) / minmax(0, 1fr);
-    transition: none;
   }
   .document-toolbar { padding: 8px 0; overflow: hidden; scrollbar-gutter: stable both-edges; }
   .document-scroll { padding: 20px 16px 24px; }
   .document-scroll :deep(h1) { font-size: 26px; }
-  .document-outline, .outline-toggle { display: none; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .document-reader.has-outline { transition: none; }
-  .outline-closed .document-outline { transition-delay: 0s; }
+  .document-outline { display: none; }
 }
 </style>
