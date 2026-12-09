@@ -160,10 +160,10 @@ function headerText(value: string) {
 }
 
 export async function declareFile(groupId: string, id: string, attemptId: string, file: Pick<File, 'name' | 'size'>,
-  content: string, signal: AbortSignal, thumbnail?: string, replyToMessageId?: string): Promise<ChatMessage> {
+  signal: AbortSignal, thumbnail?: string, replyToMessageId?: string): Promise<ChatMessage> {
   const response = await authenticatedFetch(transferPath(groupId) + '/' + id, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: timedRequest(signal),
-    body: JSON.stringify({ attemptId, encodedName: headerText(file.name), byteSize: file.size, content, thumbnail, replyToMessageId }),
+    body: JSON.stringify({ attemptId, encodedName: headerText(file.name), byteSize: file.size, thumbnail, replyToMessageId }),
   });
   if (!response.ok) throw await readApiError(response);
   return response.json();
@@ -182,7 +182,7 @@ export async function fileStates(groupId: string, ids: string[], signal: AbortSi
   return response.json();
 }
 
-export async function sendFile(groupId: string, file: Pick<File, 'name' | 'size' | 'stream'>, content: string, uploadId: string, signal: AbortSignal,
+export async function sendFile(groupId: string, file: Pick<File, 'name' | 'size' | 'stream'>, uploadId: string, signal: AbortSignal,
   onProgress: (loadedBytes: number) => void, messageId: string): Promise<ChatMessage> {
   const body = trackBytes(file.stream(), onProgress);
   const response = await authenticatedFetch('/api/groups/' + encodeURIComponent(groupId) + '/files', {
@@ -194,7 +194,6 @@ export async function sendFile(groupId: string, file: Pick<File, 'name' | 'size'
       'X-File-Name': headerText(file.name),
       'X-File-Size': String(file.size),
       'X-Upload-Id': uploadId,
-      'X-Message-Content': headerText(content),
     },
     body,
     duplex: 'half',

@@ -46,10 +46,10 @@ function setup(cache: AccountCache | null = null) {
     ({ messages: [], hasMore: false }));
   vi.mocked(requestMessages).mockImplementation(findMessages);
   const sendMessage = vi.fn(async (_groupId: string, _text: string, _image?: File, _signal?: AbortSignal, _id?: string) => message('sent'));
-  const sendFile = vi.fn(async (_groupId: string, _file: File, _text: string, id: string, _signal: AbortSignal) => message(id));
+  const sendFile = vi.fn(async (_groupId: string, _file: File, id: string, _signal: AbortSignal) => message(id));
   vi.mocked(requestMessage).mockImplementation(sendMessage);
-  vi.mocked(requestFile).mockImplementation((groupId, file, content, _attempt, signal, _progress, id) =>
-    sendFile(groupId, file as File, content, id!, signal));
+  vi.mocked(requestFile).mockImplementation((groupId, file, _attempt, signal, _progress, id) =>
+    sendFile(groupId, file as File, id, signal));
   vi.mocked(declareFile).mockImplementation(async (_group, id, _attempt, file) => ({ ...message(id), type: 'FILE',
     attachment: { id, fileName: file.name, byteSize: file.size, contentType: '', transferStatus: 'PENDING' } }));
   const body = {};
@@ -121,7 +121,7 @@ it.each([false, true])('只随文件登记发送已经生成的封面，后发�
     await f.chat.submit(false);
     await vi.waitFor(() => expect(f.sendMessage).toHaveBeenCalledOnce());
     expect(declareFile).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(declareFile).mock.calls[0][6]).toBe(ready ? 'jpeg' : undefined);
+    expect(vi.mocked(declareFile).mock.calls[0][5]).toBe(ready ? 'jpeg' : undefined);
     expect(vi.mocked(declareFile).mock.invocationCallOrder[0]).toBeLessThan(f.sendMessage.mock.invocationCallOrder[0]);
     expect(f.chatUploadImageThumbnail.mock.calls[0][1].aborted).toBe(true);
   } finally { preview.resolve('jpeg'); f.scope.stop(); }
@@ -664,7 +664,7 @@ it('切群后旧查询中止，已发送的附件继续上传', async () => {
   await f.chat.enqueueFiles([new File(['a'], 'a.dat')], false);
   await f.chat.submit();
   await vi.waitFor(() => expect(f.sendFile).toHaveBeenCalledOnce());
-  const signal = f.sendFile.mock.calls[0][4];
+  const signal = f.sendFile.mock.calls[0][3];
   f.scope.stop();
   expect(f.findMessages.mock.calls[0][2]?.aborted).toBe(true);
   expect(signal.aborted).toBe(false);
@@ -691,7 +691,7 @@ it('取消发送后可在原消息重试，重复提交输入框不会再次上�
     expect(f.sendFile).toHaveBeenCalledTimes(1);
     await f.transfers.retry(job);
     await vi.waitFor(() => expect(f.sendFile).toHaveBeenCalledTimes(2));
-    expect(f.sendFile.mock.calls.map(call => call[3])).toEqual([id, id]);
+    expect(f.sendFile.mock.calls.map(call => call[2])).toEqual([id, id]);
   } finally { f.scope.stop(); }
 });
 
@@ -780,7 +780,7 @@ it('群聊接收录像只加入附件并保留文字，点击发送才读取上�
     expect(f.sendFile).not.toHaveBeenCalled();
     expect(f.fetchRecording).not.toHaveBeenCalled();
     expect(f.emit).toHaveBeenCalledWith('recordingConsumed');
-    f.sendFile.mockImplementationOnce(async (_group, file, _content, id) => {
+    f.sendFile.mockImplementationOnce(async (_group, file, id) => {
       const reader = file.stream().getReader();
       expect(Array.from((await reader.read()).value!)).toEqual([1, 2, 3]);
       expect((await reader.read()).done).toBe(true);
@@ -817,7 +817,6 @@ it.each([false, true])('图片优化失败时发送原文件，粘贴或拖入�
     await f.chat.submit();
     await vi.waitFor(() => expect(f.sendFile).toHaveBeenCalledOnce());
     expect(f.sendFile.mock.calls[0]?.[1]).toBe(original);
-    expect(f.sendFile.mock.calls[0]?.[2]).toBe('');
     await vi.waitFor(() => expect(f.sendMessage.mock.calls.map(call => call[1])).toEqual(['原图在这里']));
   } finally { f.scope.stop(); }
 });
@@ -909,7 +908,6 @@ it.each(['完成', '移除', '切群'])('普通文件独立就绪，大图%s后�
       if (outcome === '完成') await f.chat.submit();
       const names = outcome === '完成' ? ['image.png', 'notes.txt'] : ['notes.txt'];
       await vi.waitFor(() => expect(f.sendFile.mock.calls.map(call => call[1].name)).toEqual(names));
-      expect(f.sendFile.mock.calls.map(call => call[2])).toEqual(names.map(() => ''));
       await vi.waitFor(() => expect(f.sendMessage.mock.calls.map(call => call[1])).toEqual(['草稿']));
       expect(f.chat.pendingAttachments.value).toHaveLength(0);
     }

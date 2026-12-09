@@ -797,7 +797,7 @@ async function serveApplication(request) {
             'X-File-Name': request.headers.get('X-File-Name') || '',
             'X-File-Size': request.headers.get('X-File-Size') || '',
             'X-Upload-Id': request.headers.get('X-Upload-Id') || '',
-            'X-Message-Content': request.headers.get('X-Message-Content') || '',
+            ...(request.headers.has('X-Message-Content') ? { 'X-Message-Content': request.headers.get('X-Message-Content') } : {}),
           } : {}),
           ...(!routePolicy.public && token ? { Authorization: 'Bearer ' + token } : {}) },
         body, ...(streamingUpload ? { duplex: 'half' } : {}), redirect: 'error', credentials: 'omit',

@@ -1647,7 +1647,7 @@ test('多选文件按预览顺序登记，最后单独发送带引用的配文',
     preview: original.content, fileName: null };
   const sendOrder: string[] = [];
   let captionId = '';
-  const uploaded: { id: string; name: string; bytes: Buffer; content: string }[] = [];
+  const uploaded: { id: string; name: string; bytes: Buffer }[] = [];
   await page.route('**/api/groups**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -1671,6 +1671,7 @@ test('多选文件按预览顺序登记，最后单独发送带引用的配文',
       if (request.method() === 'POST') {
         const draft = request.postDataJSON();
         expect(draft.replyToMessageId).toBeUndefined();
+        expect(draft.content).toBeUndefined();
         sendOrder.push(Buffer.from(draft.encodedName, 'base64url').toString('utf8'));
       }
       return mockFileDeclaration(route);
@@ -1678,11 +1679,11 @@ test('多选文件按预览顺序登记，最后单独发送带引用的配文',
     if (url.pathname === `/api/groups/${groupId}/files` && request.method() === 'POST') {
       const headers = await request.allHeaders();
       const name = Buffer.from(headers['x-file-name'], 'base64url').toString('utf8');
-      const content = Buffer.from(headers['x-message-content'] ?? '', 'base64url').toString('utf8');
+      expect(headers['x-message-content']).toBeUndefined();
       const bytes = Buffer.from(await page.evaluate((id) =>
         (window as unknown as { __chatUploadBodies: Record<string, number[]> }).__chatUploadBodies[id]!, String(headers['x-upload-id'])));
-      uploaded.push({ id: String(headers['x-upload-id']), name, bytes, content });
-      const message = fileMessage(headers['x-file-message'], String(headers['x-upload-id']), name, content);
+      uploaded.push({ id: String(headers['x-upload-id']), name, bytes });
+      const message = fileMessage(headers['x-file-message'], String(headers['x-upload-id']), name);
       message.attachment!.byteSize = bytes.length;
       return route.fulfill({ status: 201, json: message });
     }
@@ -1722,7 +1723,6 @@ test('多选文件按预览顺序登记，最后单独发送带引用的配文',
   await expect.poll(() => uploaded.length).toBe(2);
   expect(uploaded.find(item => item.name === '原图.png')?.bytes).toEqual(originalPng);
   expect(uploaded.find(item => item.name === '资料.dat')?.bytes).toEqual(Buffer.from([9, 8, 7]));
-  expect(uploaded.map(item => item.content)).toEqual(['', '']);
   const caption = page.locator('[data-message-id="' + captionId + '"]');
   await expect(page.locator('.chat-message').last()).toHaveAttribute('data-message-id', captionId);
   await expect(caption.locator('.chat-message-content')).toHaveText('单独发送的配文');

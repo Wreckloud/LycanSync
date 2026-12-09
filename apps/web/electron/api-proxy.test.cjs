@@ -472,7 +472,7 @@ test('页面取消会传给正在等待的上传请求，不产生伪造成功',
   const ready = new Promise((resolve) => { started = resolve; });
   let forwardedSignal;
   const { serve } = proxyFixture({ net: { fetch: async (url, options) => {
-    new Request(url, options);
+    assert.equal(new Request(url, options).headers.has('X-Message-Content'), false);
     forwardedSignal = options.signal;
     started();
     return new Promise((_, reject) => { options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }); });

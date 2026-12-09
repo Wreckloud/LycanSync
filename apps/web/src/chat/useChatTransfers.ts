@@ -86,14 +86,14 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
       job.controller.signal.throwIfAborted();
       // 排队时间计入登记租期，长队列开始读取原文件前重新核验。
       if (Date.now() - registeredAt > 4 * 60_000) {
-        const registered = await declareFile(job.groupId, job.message.id, job.attemptId, item.file, job.message.content, session.signal,
+        const registered = await declareFile(job.groupId, job.message.id, job.attemptId, item.file, session.signal,
           undefined, job.message.replyTo?.id);
         if (!registered.attachment?.transferStatus) { complete(job, registered); return; }
         job.controller.signal.throwIfAborted();
       }
       job.state = 'sending';
       const file = item.recordingId !== undefined ? recordingFile(item, job.controller.signal) : item.file;
-      const message = await sendFile(job.groupId, file, job.message.content, job.attemptId,
+      const message = await sendFile(job.groupId, file, job.attemptId,
         job.controller.signal, loaded => { job.progress = loaded; }, job.message.id);
       complete(job, message);
     } catch (reason) {
@@ -118,7 +118,7 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
           return;
         }
         const thumbnail = item.thumbnail ?? cachedRecordingJpeg(item.previewUrl);
-        const registered = await declareFile(groupId, message.id, job.attemptId, item.file, message.content, session.signal, thumbnail, message.replyTo?.id);
+        const registered = await declareFile(groupId, message.id, job.attemptId, item.file, session.signal, thumbnail, message.replyTo?.id);
         if (!registered.attachment?.transferStatus) { complete(job, registered); return; }
         if (session.signal.aborted) return;
         notify(groupId, registered);
