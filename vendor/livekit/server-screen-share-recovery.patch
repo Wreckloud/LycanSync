@@ -1,55 +1,58 @@
 diff --git a/pkg/sfu/streamallocator/streamallocator.go b/pkg/sfu/streamallocator/streamallocator.go
-index 31d58f10..38a31f52 100644
+index 31d58f10..acc881e7 100644
 --- a/pkg/sfu/streamallocator/streamallocator.go
 +++ b/pkg/sfu/streamallocator/streamallocator.go
-@@ -52,7 +52,8 @@ const (
+@@ -52,7 +52,10 @@ const (
  	cFlagAllowOvershootInCatchup                 = false
  	cFlagAllowOvershootInBoost                   = true
  
 -	cRTTPullInterval = 30 * time.Second
-+	cRTTPullInterval          = 30 * time.Second
-+	cCheaperLayerRecoveryHold = 6 * time.Second
++	cRTTPullInterval            = 30 * time.Second
++	cCheaperLayerRecoveryHold   = 6 * time.Second
++	cCheaperLayerRecoveryRetry  = 3 * time.Second
++	cCheaperLayerRecoveryChecks = 3
  
  	cPingLong  = cRTTPullInterval / 2
  	cPingShort = 100 * time.Millisecond
-@@ -250,7 +251,9 @@ type StreamAllocator struct {
+@@ -250,7 +253,9 @@ type StreamAllocator struct {
  
  	eventsQueue *utils.TypedOpsQueue[Event]
  
 -	lastRTTTime time.Time
-+	lastRTTTime          time.Time
-+	congestionClearedAt  time.Time
-+	recheckedCheaperHigh bool
++	lastRTTTime         time.Time
++	congestionClearedAt time.Time
++	cheaperHighRecheck  *time.Timer
  
  	pingGeneration atomic.Uint32
  
-@@ -765,6 +768,12 @@ func (s *StreamAllocator) handleSignalPeriodicPing(Event) {
- 		}
- 	}
+@@ -296,6 +301,9 @@ func (s *StreamAllocator) Stop() {
  
-+	// The normal boost path ignores tracks that were marked satisfied while recovering.
-+	if s.state == streamAllocatorStateStable && !s.recheckedCheaperHigh && s.canPreferCheaperHigh() {
-+		s.recheckedCheaperHigh = true
-+		s.recheckCheaperScreenShares()
+ 	// wait for eventsQueue to be done
+ 	<-s.eventsQueue.Stop()
++	if s.cheaperHighRecheck != nil {
++		s.cheaperHighRecheck.Stop()
 +	}
-+
- 	// probe if necessary and timing is right
- 	if s.state == streamAllocatorStateDeficient {
- 		s.maybeProbe()
-@@ -855,6 +864,12 @@ func (s *StreamAllocator) handleSignalSetChannelCapacity(event Event) {
+ 
+ 	s.maybeStopProbe()
+ }
+@@ -855,6 +863,16 @@ func (s *StreamAllocator) handleSignalSetChannelCapacity(event Event) {
  
  func (s *StreamAllocator) handleSignalCongestionStateChange(event Event) {
  	cscd := event.congestionStateChangeData
-+	s.recheckedCheaperHigh = false
++	if s.cheaperHighRecheck != nil {
++		s.cheaperHighRecheck.Stop()
++		s.cheaperHighRecheck = nil
++	}
 +	if cscd.toState == bwe.CongestionStateNone {
 +		s.congestionClearedAt = time.Now()
++		s.scheduleCheaperHighRecheck(s.congestionClearedAt, cCheaperLayerRecoveryChecks, cCheaperLayerRecoveryHold)
 +	} else {
 +		s.congestionClearedAt = time.Time{}
 +	}
  	if cscd.toState != bwe.CongestionStateNone {
  		// end/abort any running probe if channel is not clear
  		s.maybeStopProbe()
-@@ -1099,6 +1114,26 @@ func (s *StreamAllocator) maybeStopProbe() {
+@@ -1099,6 +1117,48 @@ func (s *StreamAllocator) maybeStopProbe() {
  	s.prober.Reset(pci)
  }
  
@@ -57,6 +60,28 @@ index 31d58f10..38a31f52 100644
 +	// A probe can mark congestion clear briefly while the path is still losing packets.
 +	return !s.congestionClearedAt.IsZero() && time.Since(s.congestionClearedAt) >= cCheaperLayerRecoveryHold &&
 +		s.params.BWE.CongestionState() == bwe.CongestionStateNone
++}
++
++func (s *StreamAllocator) scheduleCheaperHighRecheck(clearTime time.Time, remaining int, delay time.Duration) {
++	s.cheaperHighRecheck = time.AfterFunc(delay, func() {
++		s.eventsQueue.Enqueue(func(Event) {
++			s.handleCheaperHighRecheck(clearTime, remaining)
++		}, Event{})
++	})
++}
++
++func (s *StreamAllocator) handleCheaperHighRecheck(clearTime time.Time, remaining int) {
++	if s.isStopped.Load() || s.congestionClearedAt != clearTime {
++		return
++	}
++	s.cheaperHighRecheck = nil
++	if s.state == streamAllocatorStateStable && s.canPreferCheaperHigh() {
++		s.recheckCheaperScreenShares()
++	}
++	// Shares can finish switching or publish their high layers at different times.
++	if remaining > 1 {
++		s.scheduleCheaperHighRecheck(clearTime, remaining-1, cCheaperLayerRecoveryRetry)
++	}
 +}
 +
 +func (s *StreamAllocator) recheckCheaperScreenShares() {
@@ -76,7 +101,7 @@ index 31d58f10..38a31f52 100644
  func (s *StreamAllocator) maybeBoostDeficientTracks() {
  	availableChannelCapacity := s.getAvailableHeadroom(false)
  	if availableChannelCapacity <= 0 {
-@@ -1113,11 +1148,12 @@ func (s *StreamAllocator) maybeBoostDeficientTracks() {
+@@ -1113,11 +1173,12 @@ func (s *StreamAllocator) maybeBoostDeficientTracks() {
  
  	update := NewStreamStateUpdate()
  
@@ -90,7 +115,7 @@ index 31d58f10..38a31f52 100644
  			if !boosted {
  				if idx == len(sortedTracks)-1 {
  					// all tracks tried
-@@ -1339,7 +1375,7 @@ func (s *StreamAllocator) maybeProbe() {
+@@ -1339,7 +1400,7 @@ func (s *StreamAllocator) maybeProbe() {
  func (s *StreamAllocator) maybeProbeWithMedia() {
  	// boost deficient track farthest from desired layer
  	for _, track := range s.getMaxDistanceSortedDeficientVideoTracks() {
@@ -207,7 +232,7 @@ index 8c294d74..eacf16de 100644
  	var allocation VideoAllocation
  	boosted := false
 diff --git a/pkg/sfu/forwarder_test.go b/pkg/sfu/forwarder_test.go
-index a23a68b7..883920bf 100644
+index a23a68b7..acf027d0 100644
 --- a/pkg/sfu/forwarder_test.go
 +++ b/pkg/sfu/forwarder_test.go
 @@ -1005,7 +1005,7 @@ func TestForwarderAllocateNextHigher(t *testing.T) {
@@ -317,7 +342,7 @@ index a23a68b7..883920bf 100644
  	require.Equal(t, expectedResult, result)
  	require.Equal(t, expectedResult, f.lastAllocation)
  	require.Equal(t, expectedTargetLayer, f.TargetLayer())
-@@ -3140,3 +3140,107 @@ func TestForwarderSkipReferenceTSRestartNoOffset(t *testing.T) {
+@@ -3140,3 +3140,142 @@ func TestForwarderSkipReferenceTSRestartNoOffset(t *testing.T) {
  	require.GreaterOrEqual(t, advance, int64(0))
  	require.Less(t, advance, int64(90000), "timestamp jumped %d ticks (%.1f s) on the switch after restart", advance, float64(advance)/90000)
  }
@@ -425,11 +450,47 @@ index a23a68b7..883920bf 100644
 +		})
 +	}
 +}
++
++func TestForwarderCheaperSpatialRecoveryWithStaggeredShares(t *testing.T) {
++	newMiddleShare := func() *Forwarder {
++		f := newForwarder(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264, ClockRate: 90000}, webrtc.RTPCodecTypeVideo)
++		f.SetMaxSpatialLayer(2)
++		f.SetMaxTemporalLayer(0)
++		f.SetMaxPublishedLayer(2)
++		f.SetMaxTemporalLayerSeen(0)
++		middle := buffer.VideoLayer{Spatial: 1, Temporal: 0}
++		f.vls.SetTarget(middle)
++		f.vls.SetCurrent(middle)
++		f.lastAllocation.TargetLayer = middle
++		f.lastAllocation.BandwidthRequested = 1882868
++		return f
++	}
++	first, second := newMiddleShare(), newMiddleShare()
++	highReady := Bitrates{{724118}, {1882868}, {1505308}}
++	firstRecovery, boosted := first.AllocateNextHigher(0, []int32{0, 1, 2}, highReady, false, true)
++	require.True(t, boosted)
++	require.Equal(t, int32(2), firstRecovery.TargetLayer.Spatial)
++	require.LessOrEqual(t, firstRecovery.BandwidthDelta, int64(0))
++	first.vls.SetCurrent(firstRecovery.TargetLayer)
++
++	secondWaiting, boosted := second.AllocateNextHigher(0, []int32{0, 1}, Bitrates{{724118}, {1882868}}, false, true)
++	require.False(t, boosted)
++	require.Equal(t, int32(1), secondWaiting.TargetLayer.Spatial)
++
++	firstUnchanged, boosted := first.AllocateNextHigher(0, []int32{0, 1, 2}, highReady, false, true)
++	require.False(t, boosted)
++	require.Equal(t, firstRecovery.TargetLayer, firstUnchanged.TargetLayer)
++	secondRecovery, boosted := second.AllocateNextHigher(0, []int32{0, 1, 2}, highReady, false, true)
++	require.True(t, boosted)
++	require.Equal(t, int32(2), secondRecovery.TargetLayer.Spatial)
++	require.LessOrEqual(t, secondRecovery.BandwidthDelta, int64(0))
++}
 diff --git a/pkg/sfu/streamallocator/cheaper_screen_share_recheck_test.go b/pkg/sfu/streamallocator/cheaper_screen_share_recheck_test.go
 new file mode 100644
+index 00000000..40dd7e64
 --- /dev/null
 +++ b/pkg/sfu/streamallocator/cheaper_screen_share_recheck_test.go
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,56 @@
 +package streamallocator
 +
 +import (
@@ -456,24 +517,33 @@ new file mode 100644
 +		state:                streamAllocatorStateStable,
 +		activeProbeClusterId: ccutils.ProbeClusterIdInvalid,
 +	}
-+	s.handleSignalPeriodicPing(Event{})
-+	require.False(t, s.recheckedCheaperHigh, "a healthy new connection needs no recheck")
++	t.Cleanup(func() {
++		if s.cheaperHighRecheck != nil {
++			s.cheaperHighRecheck.Stop()
++		}
++	})
++	require.False(t, s.canPreferCheaperHigh(), "a healthy new connection needs no recheck")
 +	s.handleSignalCongestionStateChange(Event{congestionStateChangeData: congestionStateChangeData{toState: bwe.CongestionStateNone}})
-+	s.handleSignalPeriodicPing(Event{})
-+	require.False(t, s.recheckedCheaperHigh, "the clear window must actually elapse")
-+	s.congestionClearedAt = time.Now().Add(-cCheaperLayerRecoveryHold)
++	require.NotNil(t, s.cheaperHighRecheck)
++	require.False(t, s.canPreferCheaperHigh(), "the clear window must actually elapse")
++	require.True(t, s.cheaperHighRecheck.Stop())
++	clearTime := time.Now().Add(-cCheaperLayerRecoveryHold)
++	s.congestionClearedAt = clearTime
 +	estimator.state = bwe.CongestionStateCongested
-+	s.handleSignalPeriodicPing(Event{})
-+	require.False(t, s.recheckedCheaperHigh, "fresh congestion must still block a recheck")
++	require.False(t, s.canPreferCheaperHigh(), "fresh congestion must still block a recheck")
 +	estimator.state = bwe.CongestionStateNone
-+	s.handleSignalPeriodicPing(Event{})
-+	require.True(t, s.recheckedCheaperHigh)
-+	clearTime := s.congestionClearedAt
-+	s.handleSignalPeriodicPing(Event{})
-+	require.True(t, s.recheckedCheaperHigh)
-+	require.Equal(t, clearTime, s.congestionClearedAt)
++	require.True(t, s.canPreferCheaperHigh())
++	s.handleCheaperHighRecheck(clearTime, cCheaperLayerRecoveryChecks)
++	require.NotNil(t, s.cheaperHighRecheck, "an empty first scan still leaves time for another track to recover")
++	require.True(t, s.cheaperHighRecheck.Stop())
++	s.handleCheaperHighRecheck(clearTime, 1)
++	require.Nil(t, s.cheaperHighRecheck, "the final scan does not schedule more work")
++
 +	s.handleSignalCongestionStateChange(Event{congestionStateChangeData: congestionStateChangeData{toState: bwe.CongestionStateNone}})
-+	require.False(t, s.recheckedCheaperHigh)
-+	s.handleSignalPeriodicPing(Event{})
-+	require.False(t, s.recheckedCheaperHigh, "a new clear state starts a fresh hold")
++	recheck := s.cheaperHighRecheck
++	s.handleCheaperHighRecheck(clearTime, 2)
++	require.Same(t, recheck, s.cheaperHighRecheck, "queued work from an old window cannot replace the new timer")
++	require.False(t, s.canPreferCheaperHigh(), "a new clear state starts a fresh hold")
++	s.handleSignalCongestionStateChange(Event{congestionStateChangeData: congestionStateChangeData{toState: bwe.CongestionStateEarlyWarning}})
++	require.Nil(t, s.cheaperHighRecheck, "new congestion cancels the remaining scans")
 +}
