@@ -2062,22 +2062,20 @@ test('常驻成员栏保留搜索与王冠，语音覆盖聊天顶部，个人�
   await expect(directory.getByRole('searchbox')).toHaveCount(0);
   await expect(directory.locator('.group-member-row')).toHaveCount(9);
   await expect(page.getByRole('button', { name: '查看全部群组成员' })).toHaveCount(0);
-  const chat = page.getByRole('region', { name: '观看测试群聊' });
   const input = page.getByRole('textbox', { name: '消息内容' });
   await input.fill('保留这条草稿');
   const original = await input.elementHandle();
-  for (const width of [1440, 960, 640, 420]) {
+  for (const width of [1440, 960, 640, 420, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    const members = await directory.boundingBox();
-    const voice = await page.getByRole('region', { name: '当前语音成员', exact: true }).boundingBox();
-    const conversation = await chat.boundingBox();
-    const personal = await page.getByLabel('个人状态与设置').boundingBox();
-    expect(Math.abs(members!.y - (voice!.y + voice!.height))).toBeLessThanOrEqual(1);
-    expect(Math.abs(voice!.y - conversation!.y)).toBeLessThanOrEqual(1);
-    expect(Math.abs(members!.x - (conversation!.x + conversation!.width))).toBeLessThanOrEqual(1);
-    expect(Math.abs(members!.x - personal!.x)).toBeLessThanOrEqual(1);
-    expect(Math.abs(members!.width - personal!.width)).toBeLessThanOrEqual(1);
-    expect(Math.abs(voice!.x + voice!.width - members!.x - members!.width)).toBeLessThanOrEqual(1);
+    const differences = await directory.evaluate(element => {
+      const members = element.getBoundingClientRect();
+      const voice = document.querySelector('[aria-label="当前语音成员"]')!.getBoundingClientRect();
+      const chat = document.querySelector('[aria-label="观看测试群聊"]')!.getBoundingClientRect();
+      const personal = document.querySelector('[aria-label="个人状态与设置"]')!.getBoundingClientRect();
+      return [members.top - voice.bottom, voice.top - chat.top, members.left - chat.right,
+        members.left - personal.left, members.width - personal.width, voice.right - members.right];
+    });
+    for (const difference of differences) expect(Math.abs(difference)).toBeLessThanOrEqual(1);
     await expect(input).toBeInViewport();
     await expect(page.getByRole('button', { name: '设置', exact: true })).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
