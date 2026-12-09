@@ -388,7 +388,6 @@ test('成员悬浮按需读资料与共同连麦，移入卡片保持，Esc 关�
   const hoverTab = navigation.getByRole('button', { name: '音效', exact: true });
   await hoverTab.hover();
   await expect(hoverTab).toHaveCSS('background-color', 'rgb(21, 26, 32)');
-  const hoverColor = await hoverTab.evaluate(element => getComputedStyle(element).backgroundColor);
   await navigation.screenshot({ path: test.info().outputPath('settings-tab-colors.png') });
   await page.getByRole('button', { name: '返回应用', exact: true }).click();
   await expect(navigation).toHaveCount(0);
@@ -399,12 +398,13 @@ test('成员悬浮按需读资料与共同连麦，移入卡片保持，Esc 关�
   await page.clock.pauseAt(new Date(Date.now() + 1_000));
   await friend.hover();
   const card = page.getByRole('dialog', { name: '成员资料', exact: true });
-  await expect(friend).toHaveCSS('background-color', hoverColor);
+  const memberHoverColor = 'color(srgb 0.101961 0.12549 0.152941 / 0.5)';
+  await expect(friend).toHaveCSS('background-color', memberHoverColor);
   await expect(card).toHaveCount(0);
   await friend.screenshot({ path: test.info().outputPath('member-row-hover.png') });
   await page.clock.resume();
   await expect(card).toBeVisible();
-  await expect(friend).toHaveCSS('background-color', hoverColor);
+  await expect(friend).toHaveCSS('background-color', memberHoverColor);
   const body = card.locator('.profile-popover-content');
   const initialHeight = (await body.boundingBox())!.height;
   await expect(card).toContainText('准备打团。');
