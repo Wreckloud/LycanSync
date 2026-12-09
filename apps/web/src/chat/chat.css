@@ -81,12 +81,18 @@
 .chat-message-initial { display: grid; place-items: center; background: var(--panel); border: 1px solid var(--border); color: var(--muted); }
 .chat-message-body { min-width: 0; flex: 1; container-type: inline-size; }
 .chat-message:focus-visible { outline: 1px solid var(--border); outline-offset: -1px; }
-.chat-message-actions { display: flex; align-items: flex-end; justify-content: flex-end; flex: 0 0 48px; }
+.chat-message-actions { position: relative; display: flex; align-items: flex-end; justify-content: flex-end; flex: 0 0 48px; }
 .chat-message-actions:has(> :nth-child(3)) { flex-basis: 72px; }
 .chat-message-actions:has(> :nth-child(4)) { flex-basis: 96px; }
 .chat-message-action, .chat-reply-dismiss { display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--subtle); cursor: pointer; }
 .chat-message-action { opacity: 0; pointer-events: none; transition: opacity var(--motion-feedback-duration) ease, color var(--motion-feedback-duration) ease; }
+.chat-copy-action:has(+ .chat-reply-action) > svg { position: relative; inset-inline-start: 3px; }
+.chat-message-actions:has(> .chat-message-action + .chat-delete-action)::after {
+  content: ""; position: absolute; inset-inline-end: 24px; inset-block-end: 7px; width: 1px; height: 10px;
+  background: var(--border); opacity: 0; pointer-events: none; transition: opacity var(--motion-feedback-duration) ease;
+}
 .chat-message:hover .chat-message-action, .chat-message-action:focus-visible { opacity: 1; pointer-events: auto; }
+.message-list:not(:active) .chat-message:hover .chat-message-actions::after { opacity: 1; pointer-events: auto; }
 .message-list:active .chat-message-action:not(:hover) { opacity: 0; }
 .chat-message-action:is(:hover, :focus-visible), .chat-reply-dismiss:is(:hover, :focus-visible) { color: var(--text); }
 .chat-message-action.chat-delete-action { color: color-mix(in srgb, var(--danger) 75%, var(--muted)); }
