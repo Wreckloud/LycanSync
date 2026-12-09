@@ -1386,7 +1386,7 @@ ipcMain.handle('activity:configure', (event, mappings, selectedExecutable) => {
 });
 ipcMain.handle('media:capabilities', (event) => {
   if (!trustedSender(event) || closing) throw new Error('请求来源无效');
-  return mediaHelper.getCapabilities().then((capabilities) => {
+  return mediaHelper.getCapabilities().then(({ videoSourceDiscovery }) => {
     let bridgeAvailable = false;
     try {
       if (process.platform === 'win32') {
@@ -1395,13 +1395,15 @@ ipcMain.handle('media:capabilities', (event) => {
       }
     } catch { /* Keep output capability unavailable if the native importer cannot load. */ }
     const runtimeAvailable = Object.values(obsHostSettings).every((path) => existsSync(path));
-    capabilities.videoCapture = { available: bridgeAvailable && runtimeAvailable,
-      reason: !bridgeAvailable ? 'nativeVideoBridgeUnavailable' : runtimeAvailable ? 'available' : 'obsCaptureHostUnavailable' };
     const microphoneAvailable = Object.values(obsAudioSettings).every(path => existsSync(path));
-    capabilities.microphoneCapture = { available: microphoneAvailable,
-      reason: microphoneAvailable ? 'obsWasapiSonora' : 'obsAudioHostUnavailable' };
-    capabilities.screenShareAudioCapture = screenShareAudioCapability();
-    return capabilities;
+    return {
+      videoSourceDiscovery,
+      videoCapture: { available: bridgeAvailable && runtimeAvailable,
+        reason: !bridgeAvailable ? 'nativeVideoBridgeUnavailable' : runtimeAvailable ? 'available' : 'obsCaptureHostUnavailable' },
+      microphoneCapture: { available: microphoneAvailable,
+        reason: microphoneAvailable ? 'obsWasapiSonora' : 'obsAudioHostUnavailable' },
+      screenShareAudioCapture: screenShareAudioCapability(),
+    };
   });
 });
 ipcMain.handle('media:video-sources', async (event) => {
@@ -1748,8 +1750,12 @@ ipcMain.handle('media:diagnostics', async (event) => {
       screenShareAudio: { ...obsDiagnostics.screenShareAudio, sessionId: video.sessionId, sourceKind: video.sourceKind },
     });
   } else {
-    diagnostics.obsBridgeDroppedFrames = null;
-    diagnostics.obsRender = null;
+    Object.assign(diagnostics, {
+      available: true, captureBackend: null, sourceKind: null, frameWidth: null, frameHeight: null, framesReceived: null,
+      framesProcessed: null, obsBridgeDroppedFrames: null, obsRender: null, captureSuspended: null,
+      screenShareAudio: { state: 'idle', sessionId: null, sourceKind: null, sampleRate: null, channels: null,
+        packetsReceived: null, framesReceived: null, silentPackets: null, droppedAudioChunks: null, lastError: null },
+    });
   }
   if (diagnostics.screenShareAudio) {
     const audioDrops = nativeScreenAudio.droppedChunks;

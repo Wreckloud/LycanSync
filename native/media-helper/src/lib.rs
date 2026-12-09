@@ -8,7 +8,7 @@ pub mod state;
 use protocol::VideoSource;
 use protocol::{
     Capability, CommandEnvelope, ErrorCode, MAX_LINE_BYTES, OutboundEvent, PROTOCOL_VERSION,
-    unavailable_capability, valid_identifier,
+    valid_identifier,
 };
 use sources::{DiscoveryRuntime, SourceRegistry};
 use state::{SessionMachine, SessionState};
@@ -84,24 +84,13 @@ fn handle_command(runtime: &mut Runtime, envelope: &CommandEnvelope) -> Outbound
             state: runtime.state(),
             windows_only: true,
             video_source_discovery: runtime.discovery_capability(),
-            system_audio_capture: unavailable_capability(),
-            process_audio_capture: unavailable_capability(),
         },
         CommandEnvelope::Diagnostics { request_id, .. } => OutboundEvent::Diagnostics {
             protocol_version: PROTOCOL_VERSION,
             request_id: request_id.clone(),
             helper_version: env!("CARGO_PKG_VERSION"),
-            capture_backend: None,
             state: runtime.state(),
             session_id: runtime.session_id().map(str::to_owned),
-            available: true,
-            source_kind: None,
-            frame_width: None,
-            frame_height: None,
-            frames_received: None,
-            frames_processed: None,
-            capture_suspended: None,
-            screen_share_audio: Box::default(),
         },
         CommandEnvelope::InspectVideoSource {
             request_id,
@@ -678,7 +667,7 @@ mod tests {
     }
 
     use super::{cleanup_result, run};
-    use crate::protocol::ErrorCode;
+    use crate::protocol::{ErrorCode, PROTOCOL_VERSION};
     use serde_json::Value;
     use std::io::Cursor;
 
@@ -719,37 +708,33 @@ mod tests {
 
         assert_eq!(events[0]["event"], "hello");
         assert_eq!(events[0]["state"], "idle");
-        assert!(events[1].get("videoCapture").is_none());
-        assert_eq!(events[1]["systemAudioCapture"]["available"], false);
-        assert!(events[1].get("microphoneCapture").is_none());
-        assert_eq!(events[1]["processAudioCapture"]["available"], false);
-        assert!(events[1].get("audioSourceDiscovery").is_none());
-        assert!(events[1].get("microphoneProbe").is_none());
+        assert_eq!(events[1]["state"], "idle");
+        assert_eq!(events[1]["windowsOnly"], true);
+        assert!(events[1]["videoSourceDiscovery"]["available"].is_boolean());
+        assert!(events[1]["videoSourceDiscovery"]["reason"].is_string());
+        assert_eq!(events[1].as_object().unwrap().len(), 6);
         assert_eq!(events[2]["event"], "acknowledged");
     }
 
     #[test]
-    fn diagnostics_does_not_expose_removed_video_probe_fields() {
+    fn diagnostics_only_reports_identity_helper_state() {
         let events = execute(
             r#"{"protocolVersion":1,"requestId":"diagnostics-1","command":"diagnostics"}
 {"protocolVersion":1,"requestId":"shutdown-1","command":"shutdown"}
 "#,
         );
 
-        let diagnostics = &events[0];
-        assert_eq!(diagnostics["helperVersion"], env!("CARGO_PKG_VERSION"));
-        assert_eq!(diagnostics["captureBackend"], serde_json::Value::Null);
-        for field in [
-            "rawCaptureFps",
-            "rawFrameIntervalP50Ms",
-            "rawFrameIntervalP95Ms",
-            "rawFrameIntervalP99Ms",
-            "rawTimestampAnomalies",
-            "framePoolRecreates",
-        ] {
-            assert!(diagnostics.get(field).is_none(), "obsolete {field}");
-        }
-        assert!(diagnostics.get("probeProcessedFps").is_none());
+        assert_eq!(
+            events[0],
+            serde_json::json!({
+                "event": "diagnostics",
+                "protocolVersion": PROTOCOL_VERSION,
+                "requestId": "diagnostics-1",
+                "helperVersion": env!("CARGO_PKG_VERSION"),
+                "state": "idle",
+                "sessionId": null
+            })
+        );
     }
 
     #[test]

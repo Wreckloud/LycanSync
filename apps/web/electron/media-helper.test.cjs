@@ -4,11 +4,7 @@ const { PassThrough, Writable } = require('node:stream');
 const { test } = require('node:test');
 const { MediaHelperManager } = require('./media-helper.cjs');
 
-const capabilities = {
-  videoSourceDiscovery: { available: true, reason: 'windowsGraphicsCapture' },
-  systemAudioCapture: { available: false, reason: 'notImplemented' },
-  processAudioCapture: { available: false, reason: 'notImplemented' },
-};
+const videoSourceDiscovery = { available: true, reason: 'available' };
 
 class FakeHelper extends EventEmitter {
   constructor(mode = {}) {
@@ -66,8 +62,8 @@ class FakeHelper extends EventEmitter {
         return;
       }
       const response = {
-        event: 'capabilities', protocolVersion: 1, requestId: command.requestId, state: 'idle',
-        windowsOnly: true, ...capabilities, ...this.mode.capabilityOverrides,
+        event: 'capabilities', protocolVersion: 1, requestId: command.requestId,
+        state: this.videoState, windowsOnly: true, videoSourceDiscovery, ...this.mode.capabilityOverrides,
       };
       if (this.mode.wrongCapabilitiesRequestId) response.requestId = 'unexpected';
       this.writeResponse(response);
@@ -120,25 +116,11 @@ class FakeHelper extends EventEmitter {
       return;
     }
     if (command.command === 'diagnostics') {
-      const diagnostics = {
+      this.writeResponse({
         event: 'diagnostics', protocolVersion: 1, requestId: command.requestId,
-        helperVersion: '0.1.0', captureBackend: null,
-        state: this.videoState, sessionId: this.videoSessionId,
-        available: true, sourceKind: null,
-        frameWidth: null,
-        frameHeight: null,
-        framesReceived: null,
-        framesProcessed: null,
-        screenShareAudio: { state: 'idle', sessionId: null,
-          sourceKind: null,
-          sampleRate: null,
-          channels: null,
-          packetsReceived: null,
-          framesReceived: null,
-          silentPackets: 0, droppedAudioChunks: 0, lastError: null },
-      };
-      if (this.mode.captureSuspended !== undefined) diagnostics.captureSuspended = this.mode.captureSuspended;
-      this.writeResponse({ ...diagnostics, ...this.mode.diagnosticsOverrides });
+        helperVersion: '0.1.0', state: this.videoState, sessionId: this.videoSessionId,
+        ...this.mode.diagnosticsOverrides,
+      });
       return;
     }
     if (command.command === 'shutdown' && !this.mode.shutdownHang) {
@@ -274,6 +256,7 @@ test('OBS 窗口预留复用视频会话并阻止空闲退出，不启动 Rust �
     assert.equal(target.windowId, '123456');
     assert.equal(target.executable, 'C:\\Games\\game.exe');
     assert.equal(manager.videoCapture.starting, false);
+    assert.deepEqual(await manager.getDiagnostics(), { helperVersion: '0.1.0', state: 'running', sessionId: 'obs-window-session' });
     await new Promise((resolve) => setTimeout(resolve, 35));
     assert.equal(children[0].closed, false);
     assert.ok(!children[0].commands.includes('startVideo'));
@@ -282,6 +265,7 @@ test('OBS 窗口预留复用视频会话并阻止空闲退出，不启动 Rust �
     assert.equal((await manager.stopVideo('obs-window-session')).changed, true);
     assert.equal((await manager.stopVideo('obs-window-session')).changed, false);
     assert.equal(manager.videoCapture, undefined);
+    assert.deepEqual(await manager.getDiagnostics(), { helperVersion: '0.1.0', state: 'idle', sessionId: null });
   } finally { await manager.shutdown(); }
 });
 
@@ -403,7 +387,7 @@ test('helper stderr 保留原生错误并且不干扰协议响应', async () => 
     children[0].stderr.write('x'.repeat(9000));
     assert.equal(diagnostics[0], 'stage=initialize hresult=0x80070057\n');
     assert.ok(diagnostics.every((message) => message.length <= 4096));
-    assert.deepEqual((await manager.getCapabilities()).videoSourceDiscovery, capabilities.videoSourceDiscovery);
+    assert.deepEqual((await manager.getCapabilities()).videoSourceDiscovery, videoSourceDiscovery);
   } finally {
     await manager.shutdown();
   }
@@ -418,7 +402,7 @@ test('helper starts lazily and concurrent capability requests share one process 
   assert.deepEqual(spawnOptions[0].stdio, ['pipe', 'pipe', 'pipe']);
   assert.equal(children[0].commands.filter((command) => command === 'hello').length, 1);
   assert.equal(children[0].commands.filter((command) => command === 'capabilities').length, 1);
-  assert.deepEqual(results[0].videoSourceDiscovery, capabilities.videoSourceDiscovery);
+  assert.deepEqual(results[0], { state: 'idle', windowsOnly: true, videoSourceDiscovery });
   await manager.shutdown();
 });
 
@@ -464,6 +448,9 @@ test('malformed output, oversized lines, request timeouts, and write failures re
     { capabilitiesTimeout: true },
     { writeFailure: true },
     { wrongCapabilitiesRequestId: true },
+    { capabilityOverrides: { windowsOnly: false } },
+    { capabilityOverrides: { state: 'unknown' } },
+    { capabilityOverrides: { videoSourceDiscovery: { available: 'true', reason: 'available' } } },
   ]) {
     await t.test(JSON.stringify(mode), async () => {
       const { manager, children } = createManager(mode);
@@ -546,24 +533,21 @@ test('source ids expire when the lazy helper is reclaimed and do not start a rep
   await manager.shutdown();
 });
 
-test('身份 helper 诊断不再伪造媒体宿主的麦克风计数', async () => {
-  const { manager } = createManager();
-  const diagnostics = await manager.getDiagnostics();
-  assert.equal(diagnostics.helperVersion, '0.1.0');
-  assert.equal(diagnostics.captureBackend, null);
-  assert.equal('framePoolRecreates' in diagnostics, false);
-  assert.equal('probeProcessedFps' in diagnostics, false);
-  assert.equal('microphoneCaptureDroppedChunks' in diagnostics, false);
-  await manager.shutdown();
+test('旧开发版 helper 的采集占位字段不会进入能力与诊断结果', async () => {
+  const unavailable = { available: false, reason: 'notImplemented' };
+  const { manager } = createManager({
+    capabilityOverrides: { systemAudioCapture: unavailable, processAudioCapture: unavailable },
+    diagnosticsOverrides: { captureBackend: null, framesReceived: null, screenShareAudio: { state: 'idle' } },
+  });
+  try {
+    assert.deepEqual(await manager.getCapabilities(), { state: 'idle', windowsOnly: true, videoSourceDiscovery });
+    assert.deepEqual(await manager.getDiagnostics(), { helperVersion: '0.1.0', state: 'idle', sessionId: null });
+  } finally { await manager.shutdown(); }
 });
 
-test('运行中的原生后端按协议保留，非法版本或后端不能进入报告', async (t) => {
-  const { manager } = createManager();
-  try {
-    assert.equal((await manager.getDiagnostics()).captureBackend, null);
-  } finally { await manager.shutdown(); }
+test('诊断只接受合法的 helper 版本和会话字段', async (t) => {
   for (const diagnosticsOverrides of [{ helperVersion: undefined }, { helperVersion: 'https://private/token' },
-    { captureBackend: 'unverifiedBackend' }, { captureBackend: 'windowsGraphicsCapture' }]) {
+    { state: 'unknown' }, { sessionId: 123 }, { sessionId: 'x'.repeat(129) }]) {
     await t.test(JSON.stringify(diagnosticsOverrides), async () => {
       const { manager } = createManager({ diagnosticsOverrides });
       try { await assert.rejects(manager.getDiagnostics(), /mediaHelperInvalidDiagnostics/); }

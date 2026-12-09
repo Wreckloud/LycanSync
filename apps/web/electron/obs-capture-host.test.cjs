@@ -1717,7 +1717,7 @@ test('正式诊断入口使用宿主响应的版本及计数，不读取缓存�
   const requested = [];
   const sandbox = { recording: { active: undefined, snapshot: () => ({ phase: 'idle', holdingResources: false }), withVideoChange: operation => operation() }, ipcMain: { handle: (_name, callback) => { handler = callback; } },
     trustedSender: () => true, closing: false,
-    mediaHelper: { getDiagnostics: async () => ({ helperVersion: 'rust', framesReceived: 999 }) },
+    mediaHelper: { getDiagnostics: async () => ({ helperVersion: 'rust', state: 'idle', sessionId: null }) },
     nativeVideo: { current: { sessionId, sourceKind: 'monitor', helperState: { alive: true } } },
     obsCaptureHost: { getDiagnostics: async (id) => {
       requested.push(id);
@@ -1746,6 +1746,17 @@ test('正式诊断入口使用宿主响应的版本及计数，不读取缓存�
   assert.equal(pausedWindow.captureSuspended, true);
   sandbox.nativeVideo.current.suspended = false;
   assert.equal((await handler({})).captureSuspended, false);
+  sandbox.nativeVideo.current = null;
+  const idle = await handler({});
+  assert.equal(idle.helperVersion, 'rust');
+  assert.equal(idle.state, 'idle');
+  assert.equal(idle.available, true);
+  assert.equal(idle.framesReceived, null);
+  assert.equal(idle.obsRender, null);
+  assert.deepEqual(JSON.parse(JSON.stringify(idle.screenShareAudio)), {
+    state: 'idle', sessionId: null, sourceKind: null, sampleRate: null, channels: null,
+    packetsReceived: null, framesReceived: null, silentPackets: null, droppedAudioChunks: 0, lastError: null,
+  });
 });
 
 test('停止和强制结束均未确认时明确失败，保留状态阻止重开', async (context) => {

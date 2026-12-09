@@ -968,7 +968,7 @@ $coverWindow = [ApplicationCaptureCenter]::GetAncestor([ApplicationCaptureCenter
     assert(captureEvidence.some(entry => entry.stage === 'obsSourceReady'
       && entry.captureMethod === (gameCheck ? 'game' : ordinaryMethod)), 'automaticWindowMethodMismatch');
     const reserved = await targetHelper.getDiagnostics();
-    assert(reserved.state === 'running' && reserved.captureBackend === null && reserved.framesReceived === null, 'identityHelperStartedCapture');
+    assert(reserved.state === 'running' && reserved.sessionId === state.videoSessionId, 'identityHelperReservationMismatch');
     const command = async (text, event) => {
       const before = events.length;
       targetFixture.stdin.write(`${text}\n`);

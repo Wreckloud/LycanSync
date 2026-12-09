@@ -6,11 +6,7 @@ const { win32 } = require('node:path');
 const PROTOCOL_VERSION = 1;
 const MAX_LINE_BYTES = 64 * 1024;
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
-const CAPABILITY_NAMES = [
-  'videoSourceDiscovery',
-  'systemAudioCapture',
-  'processAudioCapture',
-];
+const SESSION_STATES = ['idle', 'starting', 'running', 'stopping'];
 
 class MediaHelperManager {
   constructor({
@@ -619,17 +615,15 @@ class MediaHelperManager {
 }
 
 function validateCapabilities(message) {
-  const result = {};
-  for (const name of CAPABILITY_NAMES) {
-    const capability = message[name];
-    if (!capability || typeof capability.available !== 'boolean'
-        || typeof capability.reason !== 'string' || capability.reason.length > 128
-        || /[\u0000-\u001f\u007f]/.test(capability.reason)) {
-      throw new Error('mediaHelperInvalidCapabilities');
-    }
-    result[name] = { available: capability.available, reason: capability.reason };
+  const { state, windowsOnly, videoSourceDiscovery } = message;
+  if (!SESSION_STATES.includes(state) || windowsOnly !== true
+      || !videoSourceDiscovery || typeof videoSourceDiscovery.available !== 'boolean'
+      || typeof videoSourceDiscovery.reason !== 'string' || videoSourceDiscovery.reason.length > 128
+      || /[\u0000-\u001f\u007f]/.test(videoSourceDiscovery.reason)) {
+    throw new Error('mediaHelperInvalidCapabilities');
   }
-  return result;
+  return { state, windowsOnly,
+    videoSourceDiscovery: { available: videoSourceDiscovery.available, reason: videoSourceDiscovery.reason } };
 }
 
 function validateVideoSources(message) {
@@ -677,44 +671,13 @@ function validateVideoSources(message) {
 }
 
 function validateDiagnostics(message) {
-  if (typeof message.helperVersion !== 'string' || !/^[\w.+-]{1,80}$/.test(message.helperVersion)
-      || message.captureBackend !== null
-      || !['idle', 'starting', 'running', 'stopping'].includes(message.state)
-      || (message.sessionId !== null && (typeof message.sessionId !== 'string' || message.sessionId.length > 128))
-      || (message.sourceKind !== null && !['monitor', 'window'].includes(message.sourceKind))) {
+  const { helperVersion, state, sessionId } = message;
+  if (typeof helperVersion !== 'string' || !/^[\w.+-]{1,80}$/.test(helperVersion)
+      || !SESSION_STATES.includes(state)
+      || (sessionId !== null && (typeof sessionId !== 'string' || sessionId.length > 128))) {
     throw new Error('mediaHelperInvalidDiagnostics');
   }
-  const numericFields = [
-    'frameWidth', 'frameHeight', 'framesReceived', 'framesProcessed',
-  ];
-  for (const field of numericFields) {
-    const value = message[field];
-    if (value !== null && (typeof value !== 'number' || !Number.isFinite(value) || value < 0)) {
-      throw new Error('mediaHelperInvalidDiagnostics');
-    }
-  }
-  if (typeof message.available !== 'boolean'
-      || (message.captureSuspended !== undefined && message.captureSuspended !== null
-        && typeof message.captureSuspended !== 'boolean')) {
-    throw new Error('mediaHelperInvalidDiagnostics');
-  }
-  const diagnostics = Object.fromEntries(['helperVersion', 'captureBackend', 'state', 'sessionId', 'available', 'sourceKind', 'frameWidth', 'frameHeight',
-    'framesReceived', 'framesProcessed', 'captureSuspended']
-    .map((field) => [field, message[field]]));
-  diagnostics.captureSuspended ??= null;
-  const audio = message.screenShareAudio;
-  if (!audio || !['idle', 'starting', 'running', 'stopping', 'failed'].includes(audio.state)
-      || (audio.sessionId !== null && (typeof audio.sessionId !== 'string' || audio.sessionId.length > 128))
-      || (audio.sourceKind !== null && !['monitor', 'window'].includes(audio.sourceKind))) {
-    throw new Error('mediaHelperInvalidDiagnostics');
-  }
-  for (const key of ['sampleRate', 'channels', 'packetsReceived', 'framesReceived', 'silentPackets', 'droppedAudioChunks']) {
-    if (audio[key] !== null && (!Number.isSafeInteger(audio[key]) || audio[key] < 0)) {
-      throw new Error('mediaHelperInvalidDiagnostics');
-    }
-  }
-  diagnostics.screenShareAudio = audio;
-  return diagnostics;
+  return { helperVersion, state, sessionId };
 }
 
 function safeFailureCode(error) {

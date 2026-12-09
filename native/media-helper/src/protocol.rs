@@ -311,28 +311,6 @@ pub enum ReservedVideoTarget {
     },
 }
 
-#[derive(Clone, Copy, Serialize, Debug, Default, Eq, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub enum ScreenShareAudioState {
-    #[default]
-    Idle,
-}
-
-#[derive(Clone, Serialize, Debug, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct ScreenShareAudioDiagnostics {
-    pub state: ScreenShareAudioState,
-    pub session_id: Option<String>,
-    pub source_kind: Option<VideoSourceKind>,
-    pub sample_rate: Option<u32>,
-    pub channels: Option<u16>,
-    pub packets_received: Option<u64>,
-    pub frames_received: Option<u64>,
-    pub silent_packets: Option<u64>,
-    pub dropped_audio_chunks: Option<u64>,
-    pub last_error: Option<&'static str>,
-}
-
 #[derive(Serialize)]
 #[serde(
     tag = "event",
@@ -352,24 +330,13 @@ pub enum OutboundEvent {
         state: SessionState,
         windows_only: bool,
         video_source_discovery: Capability,
-        system_audio_capture: Capability,
-        process_audio_capture: Capability,
     },
     Diagnostics {
         protocol_version: u16,
         request_id: String,
         helper_version: &'static str,
-        capture_backend: Option<&'static str>,
         state: SessionState,
         session_id: Option<String>,
-        available: bool,
-        source_kind: Option<VideoSourceKind>,
-        frame_width: Option<u32>,
-        frame_height: Option<u32>,
-        frames_received: Option<u64>,
-        frames_processed: Option<u64>,
-        capture_suspended: Option<bool>,
-        screen_share_audio: Box<ScreenShareAudioDiagnostics>,
     },
     VideoSources {
         protocol_version: u16,
@@ -466,13 +433,6 @@ impl ErrorCode {
 
 pub fn valid_identifier(value: &str) -> bool {
     !value.is_empty() && value.len() <= MAX_IDENTIFIER_BYTES && !value.chars().any(char::is_control)
-}
-
-pub fn unavailable_capability() -> Capability {
-    Capability {
-        available: false,
-        reason: "notImplemented",
-    }
 }
 
 #[cfg(test)]
