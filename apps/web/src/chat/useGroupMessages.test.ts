@@ -74,6 +74,47 @@ it('临时网络故障保留消息和正在读取的历史，重试继续使用�
   expect(f.cache.revokeGroup).not.toHaveBeenCalled();
 });
 
+it('切群只恢复最近一页，并从第一条可见消息向前读取历史', async () => {
+  const f = setup();
+  const cached = Array.from({ length: 500 }, (_, index) => message('cached-' + index));
+  vi.mocked(f.cache.read).mockResolvedValueOnce({ messages: cached, hasMore: false, deletionCursor: 42 });
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: [], hasMore: false, deletionCursor: 42 });
+  await f.messages.refresh();
+  expect(f.messages.messages.value).toEqual(cached.slice(-30));
+  expect(f.messages.hasMore.value).toBe(true);
+  expect(findMessages).toHaveBeenLastCalledWith('group', { afterMessageId: 'cached-499' }, expect.any(AbortSignal), false, 42);
+
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: cached.slice(-60, -30), hasMore: true });
+  await f.messages.loadOlder();
+  expect(vi.mocked(findMessages).mock.calls.at(-1)?.[1]).toEqual({ beforeMessageId: 'cached-470' });
+  expect(f.messages.messages.value).toEqual(cached.slice(-60));
+  expect(f.scroll.preserveHistoryPosition).toHaveBeenCalledOnce();
+});
+
+it('过期缓存换到最近页时取消旧历史，保留本机发送回执', async () => {
+  const f = setup();
+  vi.mocked(f.cache.read).mockResolvedValueOnce({ messages: [message('cached')], hasMore: true });
+  vi.mocked(findMessages).mockRejectedValueOnce(new Error('连接中断'));
+  await f.messages.refresh();
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: [message('older')], hasMore: true });
+  await f.messages.loadOlder();
+  let finishHistory!: (page: ChatMessagePage) => void;
+  vi.mocked(findMessages).mockReturnValueOnce(new Promise(resolve => { finishHistory = resolve; }));
+  const history = f.messages.loadOlder();
+  const historySignal = vi.mocked(findMessages).mock.calls.at(-1)![2]!;
+  const sent = { ...message('local-sent'), senderUserId: 'self' };
+  f.messages.appendMessages([sent]);
+  const recent = Array.from({ length: 30 }, (_, index) => message('recent-' + index));
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: recent, hasMore: false })
+    .mockResolvedValueOnce({ messages: recent, hasMore: true });
+  await f.messages.refresh();
+  finishHistory({ messages: [message('late-older')], hasMore: true });
+  await history;
+  expect(historySignal.aborted).toBe(true);
+  expect(f.messages.messages.value).toEqual([...recent, sent]);
+  expect(f.messages.hasMore.value).toBe(true);
+});
+
 it('已有游标的空响应不更新消息列表，保留本机回执且不推进查询游标', async () => {
   const f = setup();
   vi.mocked(findMessages).mockResolvedValueOnce({ messages: [message('base')], hasMore: true });

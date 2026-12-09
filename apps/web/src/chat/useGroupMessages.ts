@@ -8,6 +8,9 @@ import type { useChatScroll } from './useChatScroll';
 type MessageScroll = Pick<ReturnType<typeof useChatScroll>, 'list' | 'atBottom' | 'followingScroll' | 'unreadMessageIds'
   | 'scrollToBottom' | 'updateReadMessages' | 'preserveHistoryPosition' | 'finishHistoryLoad' | 'resetReadingPosition'>;
 
+const MESSAGE_PAGE_SIZE = 30;
+const MESSAGE_CACHE_LIMIT = 500;
+
 // 随按群 ID 创建的 GroupChat 销毁，独占该群的请求、游标与缓存写入计时器。
 export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onInitialLoad }: {
   getGroupId: () => string;
@@ -18,6 +21,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
 }) {
   const { list, atBottom, followingScroll, unreadMessageIds, scrollToBottom, updateReadMessages } = scroll;
   let cacheLoaded = false;
+  let restoringFromCache = false;
   let initialLoadNotified = false;
   let cacheWriteTimer: ReturnType<typeof setTimeout> | null = null;
   let cacheWriteRevision = cache?.revision;
@@ -129,7 +133,8 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
     const confirmedEnd = latestFetchedMessageId ? messages.value.findIndex(message => message.id === latestFetchedMessageId) + 1 : 0;
     if (!confirmedEnd && (!initialLoaded.value || messages.value.length)) return;
     void cache?.write('messages', getGroupId(), {
-      messages: messages.value.slice(Math.max(0, confirmedEnd - 500), confirmedEnd), hasMore: hasMore.value || confirmedEnd > 500, deletionCursor,
+      messages: messages.value.slice(Math.max(0, confirmedEnd - MESSAGE_CACHE_LIMIT), confirmedEnd),
+      hasMore: hasMore.value || confirmedEnd > MESSAGE_CACHE_LIMIT, deletionCursor,
     });
   }
 
@@ -149,20 +154,21 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
     const groupId = getGroupId();
     const initial = !initialLoaded.value;
     try {
-      let restoredIds: Set<string> | null = null;
       if (!cacheLoaded) {
         cacheLoaded = true;
         const cached = cache ? await cache.read<{ messages: ChatMessage[]; hasMore: boolean; deletionCursor?: number }>('messages', groupId) : null;
         if (controller.signal.aborted || disposed || pollRequest !== controller) return null;
-        if (cached && Array.isArray(cached.messages) && cached.messages.length <= 500
+        if (cached && Array.isArray(cached.messages) && cached.messages.length <= MESSAGE_CACHE_LIMIT
             && cached.messages.every(message => message && typeof message.id === 'string' && typeof message.content === 'string'
               && typeof message.senderUserId === 'string' && typeof message.senderNickname === 'string'
               && typeof message.createdAt === 'string' && Number.isFinite(Date.parse(message.createdAt)))) {
-          const cachedIds = new Set(cached.messages.map(message => message.id));
-          restoredIds = cachedIds.size ? cachedIds : null;
-          messages.value = [...cached.messages, ...messages.value.filter(message => !cachedIds.has(message.id))];
-          hasMore.value = Boolean(cached.hasMore);
-          latestFetchedMessageId = cached.messages.at(-1)?.id;
+          // 恢复最近一页，缓存中省略的消息仍用现有的历史游标按需读取。
+          const recent = cached.messages.slice(-MESSAGE_PAGE_SIZE);
+          const cachedIds = new Set(recent.map(message => message.id));
+          messages.value = [...recent, ...messages.value.filter(message => !cachedIds.has(message.id))];
+          hasMore.value = Boolean(cached.hasMore) || cached.messages.length > recent.length;
+          latestFetchedMessageId = recent.at(-1)?.id;
+          restoringFromCache = Boolean(latestFetchedMessageId);
           if (Number.isSafeInteger(cached.deletionCursor)) deletionCursor = cached.deletionCursor;
           initialLoaded.value = true;
           void scrollToBottom('auto', true);
@@ -173,13 +179,17 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
       let page = await findMessages(groupId, latestId ? { afterMessageId: latestId } : undefined, controller.signal, wait,
         latestId ? deletionCursor ?? 0 : undefined);
       if (controller.signal.aborted || disposed || pollRequest !== controller || getGroupId() !== groupId) return null;
-      if (restoredIds && page.messages.length >= 30) {
+      if (restoringFromCache && latestId && page.messages.length >= MESSAGE_PAGE_SIZE) {
         // 缓存落后较多时回到最近一页，避免启动后连续追赶大量旧消息，也不拼出缺口历史。
         page = await findMessages(groupId, undefined, controller.signal);
         if (controller.signal.aborted || disposed || pollRequest !== controller) return null;
-        messages.value = messages.value.filter(message => !restoredIds.has(message.id));
+        cancelHistoryLoad();
+        historyError.value = '';
+        // 缓存游标之前可能已加载更早的消息，整段换页时只保留它之后的本机回执。
+        messages.value = messages.value.slice(messages.value.findIndex(message => message.id === latestId) + 1);
         latestId = undefined;
       }
+      restoringFromCache = false;
       pollError.value = '';
       replySupported.value = page.replySupported === true;
       reeditSupported.value = page.reeditSupported === true;
@@ -228,9 +238,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
       pollError.value = reason instanceof Error ? reason.message : '无法读取群聊消息';
       if (reason instanceof ApiRequestError && [400, 403, 404].includes(reason.status)) {
         // 游标或群访问已失效，未完成的历史请求也不能重新填回旧消息。
-        historyRequest?.abort();
-        historyRequest = null;
-        loadingOlder.value = false;
+        cancelHistoryLoad();
         hasMore.value = false;
         replySupported.value = false;
         reeditSupported.value = false;
@@ -241,6 +249,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
         scroll.resetReadingPosition();
         messages.value = [];
         latestFetchedMessageId = undefined;
+        restoringFromCache = false;
         initialLoaded.value = false;
         if (reason.status !== 400) await cache?.revokeGroup(groupId);
       }
@@ -255,6 +264,13 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
         }
       }
     }
+  }
+
+  function cancelHistoryLoad() {
+    historyRequest?.abort();
+    historyRequest = null;
+    loadingOlder.value = false;
+    scroll.finishHistoryLoad();
   }
 
   async function loadOlder() {
@@ -340,10 +356,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
     if (document.visibilityState === 'hidden') {
       clearRefreshTimer();
       pollRequest?.abort();
-      historyRequest?.abort();
-      historyRequest = null;
-      loadingOlder.value = false;
-      scroll.finishHistoryLoad();
+      cancelHistoryLoad();
       return;
     }
     refreshOnActivation();
