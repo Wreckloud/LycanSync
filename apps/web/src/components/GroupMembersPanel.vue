@@ -161,6 +161,7 @@ async function toggleSearch() {
       <p v-if="search.trim() && !loading && !failed && !filtered.length" class="group-hint" role="status">没有找到匹配的成员</p>
       <div v-for="member in filtered" :key="member.userId" class="group-member-row" :class="{ 'is-offline': status(member) === 'OFFLINE' }"
         tabindex="0" role="button" :aria-label="`查看 ${member.userId === user.id ? user.nickname : member.nickname} 的资料`" aria-haspopup="dialog"
+        :aria-expanded="profileAnchor !== null && profileUserId === member.userId"
         @mouseenter="queueProfile(member, $event)" @mouseleave="leaveProfile"
         @focus="showProfile(member, $event.currentTarget as HTMLElement)"
         @click="showProfile(member, $event.currentTarget as HTMLElement)"
@@ -197,4 +198,8 @@ async function toggleSearch() {
 .members-directory { border-left: 1px solid var(--border); background: var(--panel-sidebar); }
 .member-search-toggle { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
 .member-search-toggle:hover { color: var(--text); }
+.group-member-row { border-radius: var(--control-radius); cursor: pointer; transition: background-color var(--motion-feedback-duration) ease; }
+.group-member-row:hover { background: color-mix(in srgb, var(--panel-raised) 50%, transparent); }
+.group-member-row[aria-expanded="true"] { background: var(--panel-raised); }
+.group-member-row:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 </style>

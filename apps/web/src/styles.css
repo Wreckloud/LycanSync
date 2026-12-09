@@ -677,8 +677,9 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
 .personal-copy strong { font-size: 15px; line-height: 20px; font-weight: 600; }
 .personal-copy small { color: var(--muted); font-size: 12px; }
 .personal-copy .member-activity { color: #43b6da; }
-.personal-card .icon-button { width: 28px; height: 28px; padding: 0; border-color: transparent; background: transparent; }
-.personal-card .icon-button:hover:not(:disabled) { background: var(--panel-raised); }
+.personal-card .icon-button { width: 28px; height: 28px; padding: 0; border: 0; background: transparent; }
+.personal-card .icon-button:is(:hover, :focus-visible):not(:disabled) { background: transparent; color: var(--text); }
+.personal-card .icon-button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 /* 设置和主界面移动同一份名片，头像不再随设置挂载或被展开遮罩裁切。 */
 .personal-card.settings-footer {
   position: fixed; z-index: 4; right: 0; bottom: 0; width: var(--member-panel-width); border-left: 1px solid var(--border); background: var(--panel-sidebar);

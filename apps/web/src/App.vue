@@ -1523,7 +1523,7 @@ function participantListening(participant: Participant) {
           :activity-status="personalActivityStatus" @settings="openSettings" @logout="settingsOpen ? settingsView?.requestLogout() : emit('logout')">
           <IconButton :label="settingsOpen ? '返回应用' : '设置'" :disabled="settingsOpen && !personalCardActive"
             @click="settingsOpen ? settingsView?.closeSettings() : openSettings('account', $event)">
-            <component :is="settingsOpen ? ArrowLeft : Settings" :size="19" />
+            <component :is="settingsOpen ? ArrowLeft : Settings" :size="16" />
           </IconButton>
         </PersonalStatusCard>
         </Teleport>

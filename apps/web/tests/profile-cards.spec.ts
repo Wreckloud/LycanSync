@@ -343,6 +343,36 @@ test('底部整块资料打开菜单，编辑沿用设置且返回原入口，�
   await page.screenshot({ path: test.info().outputPath('settings-identity-menu.png') });
 });
 
+test('底部设置图标对齐个人资料，鼠标与键盘反馈区分', async ({ page }, testInfo) => {
+  await page.goto('/');
+  const footer = page.locator('.group-conversation > .personal-card');
+  const gear = footer.getByRole('button', { name: '设置', exact: true });
+  await gear.hover();
+  await expect(gear).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(gear).toHaveCSS('border-top-width', '0px');
+  await expect(gear).toHaveCSS('outline-style', 'none');
+  await expect(gear.locator('svg')).toHaveAttribute('height', '16');
+  const centerY = async (element: Locator) => {
+    const bounds = (await element.boundingBox())!;
+    return bounds.y + bounds.height / 2;
+  };
+  const iconCenter = await centerY(gear.locator('svg'));
+  expect(iconCenter).toBeCloseTo(await centerY(footer.locator('.personal-avatar')), 0);
+  expect(iconCenter).toBeCloseTo(await centerY(footer.locator('.personal-copy')), 0);
+  await footer.screenshot({ path: testInfo.outputPath('personal-settings-hover.png') });
+
+  await footer.getByRole('button', { name: '个人菜单', exact: true }).focus();
+  await page.keyboard.press('Tab');
+  await expect(gear).toBeFocused();
+  await expect(gear).toHaveCSS('outline-style', 'solid');
+  await gear.press('Enter');
+  await expect(page.getByRole('heading', { name: '账号设置', exact: true })).toBeVisible();
+  const back = page.getByRole('button', { name: '返回应用', exact: true });
+  await expect(back.locator('svg')).toHaveAttribute('height', '16');
+  await back.click();
+  await expect(gear).toBeFocused();
+});
+
 test('成员悬浮按需读资料与共同连麦，移入卡片保持，Esc 关闭且缓存避免重复读取', async ({ page }) => {
   let requests = 0;
   let release!: () => void;
@@ -377,9 +407,17 @@ test('成员悬浮按需读资料与共同连麦，移入卡片保持，Esc 关�
   await expect(card).toBeVisible();
   await page.waitForTimeout(300);
   await expect(card).toBeVisible();
-  await page.screenshot({ path: test.info().outputPath('member-profile.png') });
+  await expect(friend).toHaveAttribute('aria-expanded', 'true');
+  await expect(friend).toHaveCSS('background-color', 'rgb(26, 32, 39)');
+  const x = Math.floor(cardBounds!.x) - 8;
+  const y = Math.floor(directoryBounds!.y) - 8;
+  await page.screenshot({ path: test.info().outputPath('member-profile.png'), clip: {
+    x, y, width: page.viewportSize()!.width - x,
+    height: Math.ceil(cardBounds!.y + cardBounds!.height) - y + 16,
+  } });
   await page.keyboard.press('Escape');
   await expect(card).toHaveCount(0);
+  await expect(friend).toHaveAttribute('aria-expanded', 'false');
   await expect(friend).toBeFocused();
   await page.mouse.move(400, 200);
   await friend.hover();
@@ -398,10 +436,13 @@ test('成员悬浮按需读资料与共同连麦，移入卡片保持，Esc 关�
     observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'] });
     (window as unknown as { profileEntrances: string[] }).profileEntrances = starts;
   });
-  await page.getByRole('button', { name: '查看 小满 的资料', exact: true }).hover();
+  const second = page.getByRole('button', { name: '查看 小满 的资料', exact: true });
+  await second.hover();
   await expect.poll(() => page.evaluate(() => (window as unknown as { profileEntrances: string[] }).profileEntrances)).toContain('小满');
   await expect(card).toHaveCount(1);
   await expect(card).toContainText('小满');
+  await expect(second).toHaveAttribute('aria-expanded', 'true');
+  await expect(friend).toHaveAttribute('aria-expanded', 'false');
   await card.hover();
   await page.screenshot({ path: test.info().outputPath('member-profile-switched.png') });
   await page.getByRole('button', { name: '个人菜单', exact: true }).click();
