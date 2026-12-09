@@ -199,7 +199,7 @@ async function toggleSearch() {
 .member-search-toggle { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
 .member-search-toggle:hover { color: var(--text); }
 .group-member-row { border-radius: var(--control-radius); cursor: pointer; transition: background-color var(--motion-feedback-duration) ease; }
-.group-member-row:hover { background: color-mix(in srgb, var(--panel-raised) 50%, transparent); }
+.group-member-row:hover { background: var(--panel-soft); }
 .group-member-row[aria-expanded="true"] { background: var(--panel-raised); }
 .group-member-row:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 </style>

@@ -384,9 +384,28 @@ test('成员悬浮按需读资料与共同连麦，移入卡片保持，Esc 关�
   });
   await page.goto('/');
   expect(requests).toBe(0);
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  const navigation = page.getByRole('navigation', { name: '设置栏目' }).locator('.settings-navigation');
+  const selectedTab = navigation.locator('[aria-current="page"]');
+  const selectedColor = await selectedTab.evaluate(element => getComputedStyle(element).backgroundColor);
+  const hoverTab = navigation.getByRole('button', { name: '音效', exact: true });
+  await hoverTab.hover();
+  await expect(hoverTab).toHaveCSS('background-color', 'rgb(21, 26, 32)');
+  const hoverColor = await hoverTab.evaluate(element => getComputedStyle(element).backgroundColor);
+  await navigation.screenshot({ path: test.info().outputPath('settings-tab-colors.png') });
+  await page.getByRole('button', { name: '返回应用', exact: true }).click();
+  await expect(navigation).toHaveCount(0);
+
   const friend = page.getByRole('button', { name: '查看 阿岚 的资料', exact: true });
+  await expect(friend).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(Date.now() + 1_000));
   await friend.hover();
   const card = page.getByRole('dialog', { name: '成员资料', exact: true });
+  await expect(friend).toHaveCSS('background-color', hoverColor);
+  await expect(card).toHaveCount(0);
+  await friend.screenshot({ path: test.info().outputPath('member-row-hover.png') });
+  await page.clock.resume();
   await expect(card).toBeVisible();
   const body = card.locator('.profile-popover-content');
   const initialHeight = (await body.boundingBox())!.height;
@@ -408,7 +427,7 @@ test('成员悬浮按需读资料与共同连麦，移入卡片保持，Esc 关�
   await page.waitForTimeout(300);
   await expect(card).toBeVisible();
   await expect(friend).toHaveAttribute('aria-expanded', 'true');
-  await expect(friend).toHaveCSS('background-color', 'rgb(26, 32, 39)');
+  await expect(friend).toHaveCSS('background-color', selectedColor);
   const x = Math.floor(cardBounds!.x) - 8;
   const y = Math.floor(directoryBounds!.y) - 8;
   await page.screenshot({ path: test.info().outputPath('member-profile.png'), clip: {
