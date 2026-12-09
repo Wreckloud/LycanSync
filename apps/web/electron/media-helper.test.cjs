@@ -3,7 +3,6 @@ const { EventEmitter } = require('node:events');
 const { PassThrough, Writable } = require('node:stream');
 const { test } = require('node:test');
 const { MediaHelperManager } = require('./media-helper.cjs');
-const { matchNativeVideoSourceThumbnails, monitorDisplayId } = require('./native-video-thumbnails.cjs');
 
 const capabilities = {
   videoSourceDiscovery: { available: true, reason: 'windowsGraphicsCapture' },
@@ -385,77 +384,6 @@ test('窗口身份预留中停止遇到请求超时，明确失败并回收 help
     assert.equal(manager.videoCapture, undefined);
     assert.ok(!children[0].commands.some((command) => command === 'startVideo'));
   } finally { await manager.shutdown(); }
-});
-
-test('窗口预览按句柄匹配，同标题窗口仍各自显示正确画面', () => {
-  const videoSources = [
-    { sourceId: 'window:4:0', kind: 'window', title: 'Notepad', windowId: '99' },
-    { sourceId: 'window:4:1', kind: 'window', title: 'Duplicate', windowId: '100' },
-    { sourceId: 'window:4:2', kind: 'window', title: 'Duplicate', windowId: '101' },
-    { sourceId: 'monitor:4:0', kind: 'monitor', title: '\\\\.\\DISPLAY1', displayId: '123' },
-  ];
-  const desktopSources = [
-    { id: 'window:99:0', name: 'Notepad', type: 'window', thumbnail: { isEmpty: () => false,
-      toDataURL: () => 'data:image/png;base64,notepad' } },
-    { id: 'window:100:0', name: 'Duplicate', type: 'window', thumbnail: { isEmpty: () => false,
-      toDataURL: () => 'data:image/png;base64,first' } },
-    { id: 'window:101:0', name: 'Duplicate', type: 'window', thumbnail: { isEmpty: () => false,
-      toDataURL: () => 'data:image/png;base64,second' } },
-    { id: 'screen:0:secret', name: 'Screen 1', type: 'screen', displayId: '123', thumbnail: { isEmpty: () => false,
-      toDataURL: () => 'data:image/png;base64,display' } },
-    { id: 'screen:1:secret', name: 'Notepad', type: 'screen', thumbnail: { isEmpty: () => false,
-      toDataURL: () => 'data:image/png;base64,wrong-kind' } },
-  ];
-
-  assert.deepEqual(matchNativeVideoSourceThumbnails(videoSources, desktopSources), [
-    { sourceId: 'window:4:0', thumbnail: 'data:image/png;base64,notepad' },
-    { sourceId: 'window:4:1', thumbnail: 'data:image/png;base64,first' },
-    { sourceId: 'window:4:2', thumbnail: 'data:image/png;base64,second' },
-    { sourceId: 'monitor:4:0', thumbnail: 'data:image/png;base64,display' },
-  ]);
-});
-
-test('native chooser skips empty and over-budget preview images', () => {
-  const sources = [
-    { sourceId: 'window:1:0', kind: 'window', title: 'Empty', windowId: '1' },
-    { sourceId: 'window:1:1', kind: 'window', title: 'Large', windowId: '2' },
-  ];
-  const desktopSources = [
-    { id: 'window:1:0', name: 'Empty', type: 'window', thumbnail: { isEmpty: () => true, toDataURL: () => '' } },
-    { id: 'window:2:0', name: 'Large', type: 'window', thumbnail: { isEmpty: () => false,
-      toDataURL: () => `data:image/png;base64,${'x'.repeat(80 * 1024)}` } },
-  ];
-  assert.deepEqual(matchNativeVideoSourceThumbnails(sources, desktopSources), []);
-});
-
-test('缺失或重复窗口句柄不退回标题猜测，也不使用其他窗口的缩略图', () => {
-  const source = { sourceId: 'window:1:0', kind: 'window', title: 'Same', windowId: '10' };
-  const desktop = { id: 'window:11:0', type: 'window', name: 'Same', thumbnail: {
-    isEmpty: () => false, toDataURL: () => 'data:image/png;base64,wrong' } };
-  assert.deepEqual(matchNativeVideoSourceThumbnails([source], [desktop]), []);
-  assert.deepEqual(matchNativeVideoSourceThumbnails([{ ...source, windowId: undefined }], [desktop]), []);
-  const matching = { ...desktop, id: 'window:10:0' };
-  assert.deepEqual(matchNativeVideoSourceThumbnails([source], [matching, matching]), []);
-});
-
-test('整屏预览按物理位置转换后的显示器 ID 匹配，支持负坐标与不同缩放', () => {
-  const source = { sourceId: 'monitor:1:0', kind: 'monitor', title: '\\\\.\\DISPLAY2',
-    width: 1920, height: 1080, monitorOrigin: { x: -1920, y: 0 } };
-  let physical;
-  const displayId = monitorDisplayId(source, {
-    screenToDipPoint(point) { physical = point; return { x: -640, y: 360 }; },
-    getDisplayNearestPoint: () => ({ id: 42, bounds: { x: -1280, y: 0, width: 1280, height: 720 } }),
-  });
-  assert.deepEqual(physical, { x: -960, y: 540 });
-  assert.equal(displayId, '42');
-  const image = { isEmpty: () => false, toDataURL: () => 'data:image/png;base64,screen' };
-  const desktop = [{ type: 'screen', displayId: '42', name: 'Screen 1', thumbnail: image }];
-  assert.deepEqual(matchNativeVideoSourceThumbnails([{ ...source, displayId }], desktop),
-    [{ sourceId: source.sourceId, thumbnail: 'data:image/png;base64,screen' }]);
-  assert.deepEqual(matchNativeVideoSourceThumbnails([{ ...source, displayId: 'wrong' }], desktop), []);
-  assert.deepEqual(matchNativeVideoSourceThumbnails([{ ...source, displayId }], [...desktop, ...desktop]), []);
-  assert.equal(monitorDisplayId({ kind: 'window' }, {}), undefined);
-  assert.equal(monitorDisplayId({ ...source, monitorOrigin: undefined }, {}), undefined);
 });
 
 async function waitUntil(predicate, timeoutMs = 500) {

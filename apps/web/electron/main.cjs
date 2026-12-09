@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, ClipboardItem, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, protocol, screen, session, safeStorage, shell, sharedTexture, Tray } = require('electron');
+const { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, protocol, screen, session, safeStorage, shell, sharedTexture, Tray } = require('electron');
 const { release: osRelease } = require('node:os');
 const { existsSync } = require('node:fs');
 const { Module } = require('node:module');
@@ -32,7 +32,6 @@ const { createMediaDiagnostics, readDiagnosticEvents, createProcessMetricsReader
 const { validateReportText, compactSavedSamples, createDiagnosticReportStore, parseDiagnosticReport,
   hasScreenActivity, reportIdPattern } = require('./diagnostic-reports.cjs');
 const { loadServerSettings, saveServerSettings } = require('./server-settings.cjs');
-const { createNativeThumbnailCache, monitorDisplayId } = require('./native-video-thumbnails.cjs');
 const { createSourceThumbnailLoader } = require('./native-window-thumbnails.cjs');
 const { parseAccessLink, formatAccessLink, accessLinkFromArguments, parseManualAccessLink } = require('./access-links.cjs');
 const { qqLoginFromArguments, validateQqAuthorization } = require('./qq-login.cjs');
@@ -230,7 +229,6 @@ const audioShortcuts = createAudioShortcuts({ getWindow: () => mainWindow,
   onActivityChanged: active => setMediaBackgroundActive(mainWindow?.webContents, 'pushToTalk', active),
   onRelease: () => nativeMicrophone.cancelTransmission() });
 let nativeVideoSourcesById = new Map();
-const loadNativeThumbnailBatch = createNativeThumbnailCache();
 const writeMediaDiagnostic = createMediaDiagnostics(resolve(app.getPath('userData'), 'screen-share-error.log'));
 const nativeSourceThumbnails = createSourceThumbnailLoader({ executablePath: mediaHelperPath,
   inspectSource: sourceId => mediaHelper.inspectVideoSource(sourceId),
@@ -703,10 +701,6 @@ function externalHttpUrl(value) {
     const url = new URL(value);
     return ['http:', 'https:'].includes(url.protocol) ? url.href : undefined;
   } catch { return undefined; }
-}
-
-function captureSourceType(source) {
-  return source.id.startsWith('screen:') ? 'screen' : 'window';
 }
 
 function denyCapture(callback) {
@@ -1411,6 +1405,7 @@ ipcMain.handle('media:capabilities', (event) => {
 });
 ipcMain.handle('media:video-sources', async (event) => {
   if (!trustedSender(event) || closing) throw new Error('请求来源无效');
+  if (process.platform !== 'win32') throw new Error('platformUnsupported');
   const startedAt = performance.now();
   // 图形准备与来源枚举并行，不在选择器打开前创建真实采集来源。
   prepareObsCapture(true);
@@ -1451,8 +1446,8 @@ ipcMain.handle('media:video-source-thumbnails', async (event, sources) => {
           || !Number.isInteger(source.height) || source.height < 1 || source.height > 32768)))) {
     throw new Error('请求参数无效');
   }
+  if (process.platform !== 'win32') throw new Error('platformUnsupported');
   if (!sources.length) return [];
-  const startedAt = performance.now();
   try {
     const state = mediaHelper.videoSourceSnapshot?.state;
     if (!state?.alive || state.closed) return [];
@@ -1463,31 +1458,10 @@ ipcMain.handle('media:video-source-thumbnails', async (event, sources) => {
           || current.monitorOrigin?.x !== source.monitorOrigin.x || current.monitorOrigin?.y !== source.monitorOrigin.y)) return null;
       return current;
     };
-    const batches = await Promise.all([...new Set(sources.map(source => source.kind))].map(kind => {
-      if (process.platform === 'win32') {
-        // 即使关闭截图，Electron 枚举显示器也会阻塞主线程，导致麦克风断续。
-        return Promise.all(sources.filter(source => source.kind === kind).map(source => {
-          const current = matchingSource(source);
-          return current ? nativeSourceThumbnails.load(state, current) : [];
-        })).then(results => results.flat());
-      }
-      const currentSources = [...nativeVideoSourcesById.values()].filter(source => source.kind === kind)
-        .map(source => ({ ...source, displayId: monitorDisplayId(source, screen) }));
-      if (!currentSources.length) return [];
-      return loadNativeThumbnailBatch(state, kind, currentSources, async () => {
-        const desktopSources = await desktopCapturer.getSources({
-          types: [kind === 'monitor' ? 'screen' : 'window'], thumbnailSize: { width: 256, height: 144 },
-        });
-        recordSourceTiming('sourceThumbnails', startedAt, desktopSources.length);
-        return desktopSources.map((source) => ({
-          id: source.id,
-          type: captureSourceType(source),
-          displayId: source.display_id,
-          name: source.name,
-          thumbnail: { isEmpty: () => source.thumbnail.isEmpty(),
-            toDataURL: () => 'data:image/jpeg;base64,' + source.thumbnail.toJPEG(80).toString('base64') },
-        }));
-      }, new Set(sources.filter(source => source.kind === kind).map(source => source.sourceId)));
+    // 截图交给原生子进程，避免 Electron 枚举显示器时阻塞主线程和打断麦克风。
+    const batches = await Promise.all(sources.map(source => {
+      const current = matchingSource(source);
+      return current ? nativeSourceThumbnails.load(state, current) : [];
     }));
     if (mediaHelper.videoSourceSnapshot?.state !== state || !state.alive || state.closed) return [];
     const requested = new Set(sources.filter(matchingSource).map(source => source.sourceId));

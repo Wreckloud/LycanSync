@@ -3672,6 +3672,27 @@ describe('room media lifecycle', () => {
     }
   });
 
+  it('浏览器调用 Chromium 共享来源并发布画面', async () => {
+    rtcMocks.token.mockResolvedValue({ serverUrl: 'wss://example.test', token: 'test-token' });
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: {} });
+    const track = { source: Track.Source.ScreenShare, dimensions: { width: 1280, height: 720 }, stop: vi.fn() };
+    const createScreenTracks = vi.fn(async () => [track]);
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom())!;
+    try {
+      expect(await rtc.join('browser-sharing')).toBe(true);
+      const participant = mockRoom().localParticipant;
+      Object.assign(participant, { createScreenTracks });
+      await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
+      expect(createScreenTracks).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ audio: false }));
+      expect(participant.getTrackPublication(Track.Source.ScreenShare)).toMatchObject({ track });
+      expect(rtcMocks.nativeStarts).not.toHaveBeenCalled();
+    } finally {
+      await rtc.leave();
+      scope.stop();
+    }
+  });
+
   it('does not silently fall back to Chromium when native capture is unavailable', async () => {
     configureNativeScreenDesktop({ capabilities: { videoCapture: { available: false, reason: 'nativeVideoBridgeUnavailable' } } });
     const screenTracks = vi.fn();

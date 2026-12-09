@@ -66,7 +66,6 @@ module.exports = {
     'electron/diagnostic-checkpoint.cjs',
     'electron/diagnostic-copies.cjs',
     'electron/save-directories.cjs',
-    'electron/native-video-thumbnails.cjs',
     'electron/native-window-thumbnails.cjs',
     'node_modules/**/*',
   ],

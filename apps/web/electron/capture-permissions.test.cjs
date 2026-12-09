@@ -4,7 +4,6 @@ const { join } = require('node:path');
 const { test } = require('node:test');
 const { EventEmitter } = require('node:events');
 const { runInNewContext } = require('node:vm');
-const { matchNativeVideoSourceThumbnails, monitorDisplayId, createNativeThumbnailCache } = require('./native-video-thumbnails.cjs');
 
 test('授权说明只接收当前主页面的本次答复，停止后清理监听', async () => {
   const source = readFileSync(join(__dirname, 'main.cjs'), 'utf8');
@@ -41,7 +40,7 @@ test('共享来源 IPC 保留最小化的普通窗口及其身份', async () => 
   const window = { sourceId: 'window:1:0', kind: 'window', windowId: '10', minimized: true };
   const snapshot = { discoveryId: 'helper', revision: 2, sources: [window, { sourceId: 'monitor:1:0', kind: 'monitor' }] };
   const context = { ipcMain: { handle: (_name, callback) => { handler = callback; } },
-    trustedSender: () => true, closing: false, currentActivity: null, performance,
+    trustedSender: () => true, closing: false, process: { platform: 'win32' }, performance,
     mediaHelper: { listVideoSources: async () => snapshot }, nativeVideoSourcesById: null,
     prepareObsCapture() {}, recordSourceTiming() {} };
   runInNewContext(source.slice(start, end), context);
@@ -49,71 +48,88 @@ test('共享来源 IPC 保留最小化的普通窗口及其身份', async () => 
   assert.equal(context.nativeVideoSourcesById.get(window.sourceId), window);
 });
 
-for (const platform of ['win32', 'linux']) test(`${platform} 缩略图 IPC 保留窗口身份，同标题窗口分别匹配并校验字段`, async () => {
+test('Windows 缩略图 IPC 保留窗口身份，同标题窗口分别匹配并校验字段', async () => {
   const source = readFileSync(join(__dirname, 'main.cjs'), 'utf8');
   const start = source.indexOf("ipcMain.handle('media:video-source-thumbnails'");
   const end = source.indexOf("ipcMain.handle('settings:screen-share:support'", start);
   let handler;
-  let calls = 0;
-  let windowCalls = 0;
+  const loaded = [];
   const sources = ['10', '20'].map((windowId, index) => ({ sourceId: `window:1:${index}`,
     kind: 'window', title: 'Same browser title', windowId }));
   runInNewContext(source.slice(start, end), {
     ipcMain: { handle: (_name, callback) => { handler = callback; } },
-    trustedSender: () => true, closing: false, performance, Buffer, screen: {}, process: { platform },
-    nativeSourceThumbnails: { load: async (_state, source) => { windowCalls++;
-      assert.ok(sources.includes(source));
+    trustedSender: () => true, closing: false, process: { platform: 'win32' },
+    nativeSourceThumbnails: { load: async (_state, source) => {
+      loaded.push(source);
       return [{ sourceId: source.sourceId, thumbnail: 'data:image/jpeg;base64,' + Buffer.from(source.windowId).toString('base64') }];
     } },
-    recordSourceTiming() {}, writeMediaDiagnostic: async () => {},
-    captureSourceType: source => source.id.startsWith('window:') ? 'window' : 'screen',
-    matchNativeVideoSourceThumbnails, monitorDisplayId,
-    loadNativeThumbnailBatch: createNativeThumbnailCache(),
+    writeMediaDiagnostic: () => assert.fail('Preview should not fail'),
     mediaHelper: { videoSourceSnapshot: { state: { alive: true } } },
     nativeVideoSourcesById: new Map(sources.map(source => [source.sourceId, source])),
-    desktopCapturer: { getSources: async () => {
-      calls++;
-      return ['10', '20'].map(id => ({ id: `window:${id}:0`, name: 'Same browser title', display_id: '',
-        thumbnail: { isEmpty: () => false, toJPEG: () => Buffer.from(id) } }));
-    } },
   });
   assert.deepEqual(Array.from(await handler({}, sources)), [
     { sourceId: 'window:1:0', thumbnail: 'data:image/jpeg;base64,MTA=' },
     { sourceId: 'window:1:1', thumbnail: 'data:image/jpeg;base64,MjA=' },
   ]);
   await assert.rejects(handler({}, [{ ...sources[0], windowId: '-1' }]), /请求参数无效/);
-  assert.equal(calls, platform === 'win32' ? 0 : 1);
-  assert.equal(windowCalls, platform === 'win32' ? 2 : 0);
+  assert.deepEqual(Array.from(await handler({}, [{ ...sources[0], windowId: sources[1].windowId }])), []);
+  assert.equal(loaded.length, 2);
+  assert.equal(loaded[0], sources[0]);
+  assert.equal(loaded[1], sources[1]);
 });
 
-test('Windows 显示器预览只使用当前发现的显示器，坐标失效时丢弃旧结果', async () => {
+test('Windows 显示器预览分别使用各屏坐标，丢弃坐标已失效的旧预览', async () => {
   const main = readFileSync(join(__dirname, 'main.cjs'), 'utf8');
   const start = main.indexOf("ipcMain.handle('media:video-source-thumbnails'");
   const end = main.indexOf("ipcMain.handle('settings:screen-share:support'", start);
   const display = { sourceId: 'monitor:1:0', kind: 'monitor', title: 'Display', width: 1920, height: 1080,
     monitorOrigin: { x: -1920, y: 0 } };
-  const registry = new Map([[display.sourceId, display]]);
-  let handler, finish;
+  const otherDisplay = { sourceId: 'monitor:1:1', kind: 'monitor', title: 'Other display', width: 2560, height: 1440,
+    monitorOrigin: { x: 0, y: 0 } };
+  const displays = [display, otherDisplay];
+  const registry = new Map(displays.map(source => [source.sourceId, source]));
+  const previews = displays.map(source => ({ sourceId: source.sourceId, thumbnail: source.title }));
+  const pending = new Map();
+  let handler;
   runInNewContext(main.slice(start, end), {
     ipcMain: { handle: (_name, callback) => { handler = callback; } },
-    trustedSender: () => true, closing: false, performance, process: { platform: 'win32' },
+    trustedSender: () => true, closing: false, process: { platform: 'win32' },
     mediaHelper: { videoSourceSnapshot: { state: { alive: true } } }, nativeVideoSourcesById: registry,
     writeMediaDiagnostic: () => assert.fail('Preview should not fail'),
     nativeSourceThumbnails: { load: (_state, source) => {
-      assert.equal(source, display);
-      return new Promise(resolve => { finish = () => resolve([{ sourceId: display.sourceId, thumbnail: 'preview' }]); });
+      assert.equal(source, registry.get(source.sourceId));
+      return new Promise(resolve => pending.set(source.sourceId, resolve));
     } },
   });
-  const current = handler({}, [display]);
+  const finish = () => {
+    for (const preview of previews) pending.get(preview.sourceId)([preview]);
+    pending.clear();
+  };
+  const current = handler({}, displays);
   finish();
-  assert.deepEqual(Array.from(await current), [{ sourceId: display.sourceId, thumbnail: 'preview' }]);
-  const stale = handler({}, [display]);
-  registry.set(display.sourceId, { ...display, monitorOrigin: { x: 0, y: 0 } });
+  assert.deepEqual(Array.from(await current), previews);
+  const stale = handler({}, displays);
+  registry.set(display.sourceId, { ...display, monitorOrigin: { x: 2560, y: 0 } });
   finish();
-  assert.deepEqual(Array.from(await stale), []);
-  finish = undefined;
+  assert.deepEqual(Array.from(await stale), [previews[1]]);
   assert.deepEqual(Array.from(await handler({}, [display])), []);
-  assert.equal(finish, undefined);
+  assert.equal(pending.size, 0);
+});
+
+test('非 Windows 桌面明确拒绝原生来源发现和缩略图请求', async () => {
+  const main = readFileSync(join(__dirname, 'main.cjs'), 'utf8');
+  const start = main.indexOf("ipcMain.handle('media:video-sources'");
+  const end = main.indexOf("ipcMain.handle('settings:screen-share:support'", start);
+  const handlers = new Map();
+  runInNewContext(main.slice(start, end), {
+    ipcMain: { handle: (name, callback) => handlers.set(name, callback), on() {} },
+    trustedSender: () => true, closing: false, process: { platform: 'linux' },
+    prepareObsCapture: () => assert.fail('OBS should not start'),
+  });
+  await assert.rejects(handlers.get('media:video-sources')({}), /platformUnsupported/);
+  await assert.rejects(handlers.get('media:video-source-thumbnails')({}, [
+    { sourceId: 'window:1:0', kind: 'window', title: 'Window', windowId: '10' },
+  ]), /platformUnsupported/);
 });
 
 test('桌面误调用 Chromium 共享时明确拒绝，不枚举来源或启动采集', () => {
