@@ -297,6 +297,14 @@ test('右侧栏收起后仍能使用语音面板、麦克风和共享预览', as
   const close = page.getByRole('button', { name: '收起右侧栏' });
   const open = page.getByRole('button', { name: '展开右侧栏' });
   const directory = page.locator('#group-members-sidebar');
+  await page.getByRole('button', { name: '离开当前群组语音' }).click();
+  await expect(page.getByTestId('participant-card')).toHaveCount(0);
+  const idleBounds = (await close.boundingBox())!;
+  await page.getByRole('button', { name: '加入当前群组语音' }).click();
+  await expect(page.getByTestId('participant-card')).toHaveCount(9);
+  const voiceBounds = (await close.boundingBox())!;
+  expect(voiceBounds.x).toBeCloseTo(idleBounds.x);
+  expect(voiceBounds.y).toBeCloseTo(idleBounds.y);
   await expect(close.locator('svg path')).not.toHaveAttribute('transform', /.+/);
   await page.locator('.group-main').screenshot({ path: testInfo.outputPath('voice-sidebar-expanded.png'), animations: 'disabled' });
   await close.click();
@@ -316,6 +324,17 @@ test('右侧栏收起后仍能使用语音面板、麦克风和共享预览', as
   await open.click();
   await expect(directory).toBeVisible();
   await expect(callbar.getByText('语音已连接')).toBeVisible();
+
+  await page.route('**/api/rtc/room-summary*', route => route.fulfill({ json: { participantCount: 1,
+    participants: [{ participantIdentity: 'other', displayName: '语音中的成员' }] } }));
+  await page.getByRole('button', { name: /^另一群组，/ }).click();
+  const voiceCount = page.getByTestId('room-summary-count');
+  await expect(voiceCount).toHaveText('1 人');
+  await close.click();
+  await expect(directory).toBeHidden();
+  const toggleBounds = (await open.boundingBox())!;
+  const countBounds = (await voiceCount.boundingBox())!;
+  expect(countBounds.x + countBounds.width).toBeLessThanOrEqual(toggleBounds.x);
 });
 
 test('观看端打开已暂停的共享时本地显示提示，并在同一轨道恢复真实画面', async ({ page }, testInfo) => {
