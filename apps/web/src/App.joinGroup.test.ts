@@ -22,7 +22,7 @@ function joining() {
   const context = {
     performance, AbortController, Error, ApiRequestError: class extends Error {},
     groups: { value: [] as { id: string; suspendedAt?: string }[] }, showAppNotice: vi.fn(),
-    detailRequests: new Map<string, AbortController>(), groupLoading: { value: false }, groupError: { value: '' },
+    detailRequests: new Map<string, AbortController>(), groupLoading: { value: false }, groupDetailFailure: { value: null },
     management: { value: null }, accountCache: { revision: 0, read: vi.fn(async () => null), write: vi.fn() },
     joinAttempt: 0, selectCaptureSource: vi.fn(), viewingWindows: { value: { closeAll: vi.fn() } },
     selectedGroupId: { value: '' }, pendingSwitchGroupId: { value: null }, joiningGroupId: { value: '' as string | null },

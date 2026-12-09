@@ -299,7 +299,13 @@ const recordingShare = useRecordingShare(groupId => {
 provide(RECORDING_SHARE, recordingShare);
 const selectedGroupDetail = ref<GroupDetail | null>(null);
 const joinedGroupDetail = ref<GroupDetail | null>(null);
-const groupError = ref('');
+const groupListError = ref('');
+const groupDetailFailure = ref<{ groupId: string; message: string } | null>(null);
+const groupDetailError = computed(() => {
+  const failure = groupDetailFailure.value;
+  return failure?.groupId === selectedGroupId.value ? failure.message : '';
+});
+const groupError = computed(() => groupDetailError.value || groupListError.value);
 const summaryError = ref<string | null>(null);
 const groupLoading = ref(false);
 const initialGroupsLoaded = ref(false);
@@ -382,7 +388,6 @@ async function loadGroup(groupId: string, keepExisting = false) {
   const previewing = selectedGroupId.value === groupId;
   if (previewing) {
     if (!keepExisting) selectedGroupDetail.value = null;
-    groupError.value = '';
     groupLoading.value = !keepExisting;
   }
   if (previewing && !keepExisting) void accountCache.read<GroupDetail>('members', groupId).then(cached => {
@@ -408,13 +413,14 @@ async function loadGroup(groupId: string, keepExisting = false) {
     if (joinedGroupId.value === groupId || joiningGroupId.value === groupId) joinedGroupDetail.value = detail;
     if (selectedGroupId.value === groupId) {
       selectedGroupDetail.value = detail;
+      if (groupDetailFailure.value?.groupId === groupId) groupDetailFailure.value = null;
       if (management.value?.group.id === groupId) management.value.group = detail;
       if (accountCache.revision === cacheRevision) void accountCache.write('members', groupId, detail);
     }
   } catch (error) {
     if (!request.signal.aborted) {
       if (selectedGroupId.value === groupId) {
-        groupError.value = error instanceof Error ? error.message : '无法读取群组资料';
+        groupDetailFailure.value = { groupId, message: error instanceof Error ? error.message : '无法读取群组资料' };
       }
       // 旧预览不覆盖当前提示；若它仍是通话群，失去成员资格仍须正常离房。
       if (error instanceof ApiRequestError && (error.status === 404 || error.status === 403)) {
@@ -433,7 +439,9 @@ async function loadGroup(groupId: string, keepExisting = false) {
 }
 
 function retryGroupSync() {
-  if (groupError.value && selectedGroupId.value) void loadGroup(selectedGroupId.value, true);
+  const groupId = selectedGroupId.value;
+  if (groupDetailError.value && groupId && !detailRequests.has(groupId)) void loadGroup(groupId, true);
+  if (groupListError.value && !listRequest) void refreshGroups(false);
   if (presenceConnectionLost.value) refreshGroupPresence();
 }
 
@@ -460,7 +468,7 @@ async function refreshGroups(refreshDetail = true, refreshOccupancy = true) {
       roomOccupancyRequest?.abort();
       roomOccupancies.value = {};
     }
-    groupError.value = '';
+    groupListError.value = '';
     if (!selectedGroupId.value || !result.some((group) => group.id === selectedGroupId.value)) {
       selectedGroupId.value = result[0]?.id ?? null;
     }
@@ -471,12 +479,12 @@ async function refreshGroups(refreshDetail = true, refreshOccupancy = true) {
       const needsDetail = keepExisting
         ? detail.memberCount !== selectedSummary?.memberCount || detail.updatedAt !== selectedSummary?.updatedAt || detail.role !== selectedSummary?.role
         : !detailRequests.has(selectedGroupId.value);
-      if (refreshDetail || needsDetail) {
+      if (refreshDetail || (needsDetail && !detailRequests.has(selectedGroupId.value))) {
         void loadGroup(selectedGroupId.value, keepExisting);
       }
     } else selectedGroupDetail.value = null;
   } catch (error) {
-    if (!request.signal.aborted) groupError.value = error instanceof Error ? error.message : '无法读取群组列表';
+    if (!request.signal.aborted) groupListError.value = error instanceof Error ? error.message : '无法读取群组列表';
   } finally {
     if (!request.signal.aborted) initialGroupsLoaded.value = true;
     if (listRequest === request) listRequest = null;
@@ -586,6 +594,7 @@ function applyGroupDetail(detail: GroupDetail) {
     ? groups.value.map((group) => group.id === detail.id ? detail : group) : [...groups.value, detail];
   if (selectedGroupId.value === detail.id) {
     selectedGroupDetail.value = detail;
+    if (groupDetailFailure.value?.groupId === detail.id) groupDetailFailure.value = null;
     groupLoading.value = false;
   }
   if (joinedGroupId.value === detail.id || joiningGroupId.value === detail.id) {

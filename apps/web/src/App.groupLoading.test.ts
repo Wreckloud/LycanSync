@@ -87,7 +87,8 @@ function setup() {
     voicePreview: { forget: vi.fn() },
     joinedGroupId: ref<string | null>('one'), joiningGroupId: ref<string | null>(null),
     joinedGroupDetail: ref<GroupDetail | null>(detail('one')), management: ref<{ group: GroupDetail } | null>(null),
-    groupError: ref(''), groupLoading: ref(false), detailRequests: new Map<string, AbortController>(),
+    groupDetailFailure: ref<{ groupId: string; message: string } | null>(null),
+    groupLoading: ref(false), detailRequests: new Map<string, AbortController>(),
     pendingSwitchGroupId: ref<string | null>(null), viewerNotice: ref(''),
     findGroup: vi.fn((_id: string, _signal: AbortSignal) => request.promise),
     leaveVoice: vi.fn(), refreshGroups: vi.fn(async () => {}), refreshRoomOccupancies: vi.fn(async () => {}),
@@ -145,11 +146,11 @@ it('旧群失败不覆盖新预览的提示或加载状态', async () => {
   const reading = load('one');
   state.selectedGroupId.value = 'two';
   state.selectedGroupDetail.value = detail('two');
-  state.groupError.value = '新群提示';
+  state.groupDetailFailure.value = { groupId: 'two', message: '新群提示' };
   state.groupLoading.value = true;
   request.reject(new Error('旧群读取失败'));
   await reading;
-  expect(state.groupError.value).toBe('新群提示');
+  expect(state.groupDetailFailure.value?.message).toBe('新群提示');
   expect(state.groupLoading.value).toBe(true);
   expect(state.selectedGroupDetail.value?.id).toBe('two');
 });
@@ -159,13 +160,13 @@ it('旧预览群失去成员资格时仍退出该群通话，但保留新预览'
   const reading = load('one');
   state.selectedGroupId.value = 'two';
   state.selectedGroupDetail.value = detail('two');
-  state.groupError.value = '新群提示';
+  state.groupDetailFailure.value = { groupId: 'two', message: '新群提示' };
   request.reject(new ApiRequestError(404, 'GROUP_NOT_FOUND', '不再属于旧群'));
   await reading;
   expect(state.leaveVoice).toHaveBeenCalledOnce();
   expect(state.refreshGroups).toHaveBeenCalledWith(false);
   expect(state.selectedGroupDetail.value?.id).toBe('two');
-  expect(state.groupError.value).toBe('新群提示');
+  expect(state.groupDetailFailure.value?.message).toBe('新群提示');
 });
 
 it('当前群读取失败仍显示错误，404 清除对应管理窗口并退出', async () => {
@@ -174,7 +175,7 @@ it('当前群读取失败仍显示错误，404 清除对应管理窗口并退出
   const reading = load('one', true);
   request.reject(new ApiRequestError(404, 'GROUP_NOT_FOUND', '该群已不存在'));
   await reading;
-  expect(state.groupError.value).toBe('该群已不存在');
+  expect(state.groupDetailFailure.value).toEqual({ groupId: 'one', message: '该群已不存在' });
   expect(state.selectedGroupDetail.value).toBeNull();
   expect(state.management.value).toBeNull();
   expect(state.groupLoading.value).toBe(false);
@@ -210,7 +211,7 @@ it('当前群正常刷新同步预览、通话资料与同群管理窗口', asyn
   expect(state.selectedGroupDetail.value?.name).toBe('新群名');
   expect(state.joinedGroupDetail.value?.name).toBe('新群名');
   expect(state.management.value?.group.name).toBe('新群名');
-  expect(state.groupError.value).toBe('');
+  expect(state.groupDetailFailure.value).toBeNull();
 });
 
 it('正在语音的群被停用时退出通话，保留聊天预览并更新群状态', async () => {

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { parse } from '@vue/compiler-sfc';
 import ts from 'typescript';
-import { effectScope, nextTick, onScopeDispose, reactive, ref, watch } from 'vue';
+import { computed, effectScope, nextTick, onScopeDispose, reactive, ref, watch } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiRequestError } from './auth/authApi';
 import type { GroupDetail } from './group/groupApi';
@@ -10,10 +10,11 @@ import type { GroupDetail } from './group/groupApi';
 const script = parse(readFileSync(new URL('./App.vue', import.meta.url), 'utf8')).descriptor.scriptSetup!.content;
 const sourceFile = ts.createSourceFile('App.ts', script, ts.ScriptTarget.Latest, true);
 const functionNames = ['openEditor', 'closeGroupEditor', 'createGroupFromDialog', 'applyGroupDetail', 'joinedFromCode', 'openGroupAction', 'loadGroup'];
+const declarations = ['groupEditorGeneration', 'groupListError', 'groupDetailFailure', 'groupDetailError', 'groupError'];
 const callbacks = sourceFile.statements.filter((statement) => {
   if (ts.isFunctionDeclaration(statement)) return Boolean(statement.name && functionNames.includes(statement.name.text));
   if (ts.isVariableStatement(statement)) return statement.declarationList.declarations
-    .some((declaration) => declaration.name.getText(sourceFile) === 'groupEditorGeneration');
+    .some((declaration) => declarations.includes(declaration.name.getText(sourceFile)));
   const text = statement.getText(sourceFile);
   return text.startsWith('watch(selectedGroupId,') || text.startsWith('watch(() => [props.groupInvitation,')
     || (text.startsWith('onScopeDispose(') && text.includes('joinAttempt++'));
@@ -42,7 +43,7 @@ function setup() {
   const state = { selectedGroupId: ref<string | null>('one'), selectedGroupDetail: ref<GroupDetail | null>(detail('one')),
     joiningGroupId: ref<string | null>(null), joinedGroupId: ref<string | null>(null), joinedGroupDetail: ref<GroupDetail | null>(null), groups: ref([detail('one')]),
     editorOpen: ref(false), editingGroup: ref<GroupDetail | null>(null), groupEntryInvitation: ref(''),
-    management: ref<{ group: GroupDetail; mode: string } | null>(null), groupError: ref(''), groupLoading: ref(false),
+    management: ref<{ group: GroupDetail; mode: string } | null>(null), groupLoading: ref(false),
     accountCache: { revision: 0, read: vi.fn(async (): Promise<GroupDetail | null> => null), write: vi.fn(),
       discard: vi.fn(), revokeGroup: vi.fn() }, ApiRequestError,
     viewingWindows: { value: { closeAll: vi.fn() } },
@@ -54,12 +55,13 @@ function setup() {
     detailRequests: new Map<string, AbortController>(), listRequest: null, rtc: { leave: vi.fn(async () => {}) },
   };
   // 执行 App 正式弹窗回调、切群监听及销毁清理；只替代 HTTP 和 RTC 边界。
-  const app = scope.run(() => runInNewContext(`${compiled}\n({ ${functionNames.join(', ')} })`, {
+  const app = scope.run(() => runInNewContext(`${compiled}\n({ ${functionNames.join(', ')}, groupError, groupDetailFailure })`, {
     ...state, props, emit, selectedGroup: { get value() { const group = state.groups.value.find(group => group.id === state.selectedGroupId.value);
-      if (group) { const { members, ...summary } = group; return summary; } } }, AbortController, onScopeDispose, watch,
+      if (group) { const { members, ...summary } = group; return summary; } } }, AbortController, computed, onScopeDispose, ref, watch,
   })) as {
     loadGroup(id: string, keepExisting?: boolean): Promise<void>; openEditor(): void; closeGroupEditor(): void; createGroupFromDialog(name: string, description: string, avatar: string): Promise<void>;
     openGroupAction(action: 'edit' | 'members' | 'invite'): Promise<void>; joinedFromCode(group: GroupDetail): void;
+    groupError: { readonly value: string }; groupDetailFailure: { value: { groupId: string; message: string } | null };
   };
   return { state, app, scope, props, emit };
 }
@@ -92,12 +94,12 @@ it('切群时取消旧管理请求，旧失败不覆盖新群错误', async () =
   state.selectedGroupId.value = 'two';
   state.findGroup.mockResolvedValueOnce(detail('two'));
   await app.loadGroup('two');
-  state.groupError.value = '新群提示';
+  app.groupDetailFailure.value = { groupId: 'two', message: '新群提示' };
   await nextTick();
   expect(signal.aborted).toBe(true);
   pending.reject(new Error('旧群失败'));
   await opening;
-  expect(state.groupError.value).toBe('新群提示');
+  expect(app.groupError.value).toBe('新群提示');
   expect(state.management.value).toBeNull();
 });
 
@@ -149,7 +151,7 @@ it('当前有效菜单请求失败仍明确显示错误', async () => {
   state.selectedGroupDetail.value = null;
   state.findGroup.mockRejectedValueOnce('unavailable');
   await app.openGroupAction('members');
-  expect(state.groupError.value).toBe('无法读取群组资料');
+  expect(app.groupError.value).toBe('无法读取群组资料');
   expect(state.management.value?.mode).toBe('members');
 });
 

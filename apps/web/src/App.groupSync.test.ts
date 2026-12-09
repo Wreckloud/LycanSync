@@ -1,0 +1,88 @@
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+import { parse } from '@vue/compiler-sfc';
+import ts from 'typescript';
+import { computed, ref } from 'vue';
+import { expect, it, vi } from 'vitest';
+import { ApiRequestError } from './auth/authApi';
+import type { GroupDetail, GroupSummary } from './group/groupApi';
+
+const script = parse(readFileSync(new URL('./App.vue', import.meta.url), 'utf8')).descriptor.scriptSetup!.content;
+const source = ts.createSourceFile('App.ts', script, ts.ScriptTarget.Latest, true);
+const operations = ['loadGroup', 'refreshGroups', 'retryGroupSync', 'retryGroupDetail'];
+const declarations = ['groupError', 'groupListError', 'groupDetailError', 'groupDetailFailure'];
+const compiled = ts.transpile(source.statements.filter(statement => {
+  if (ts.isFunctionDeclaration(statement)) return operations.includes(statement.name?.text ?? '');
+  return ts.isVariableStatement(statement)
+    && statement.declarationList.declarations.some(declaration => declarations.includes(declaration.name.getText(source)));
+}).map(statement => statement.getText(source)).join('\n'), { target: ts.ScriptTarget.ES2022 });
+
+const detail: GroupDetail = { id: 'one', name: '现有群', role: 'MEMBER', description: '', avatar: '', members: [], memberCount: 1,
+  createdAt: '2026-12-08T00:00:00Z', updatedAt: '2026-12-08T00:00:00Z' };
+
+function setup(selected = true) {
+  const state = {
+    selectedGroupId: ref<string | null>(selected ? detail.id : null),
+    groups: ref<GroupSummary[]>(selected ? [{ ...detail }] : []),
+    selectedGroupDetail: ref<GroupDetail | null>(selected ? { ...detail } : null),
+    groupLoading: ref(false), initialGroupsLoaded: ref(true), roomOccupancies: ref({}),
+    joinedGroupId: ref(null), joiningGroupId: ref(null), management: ref(null), editingGroup: ref(null),
+    presenceConnectionLost: ref(false), refreshGroupPresence: vi.fn(), detailRequests: new Map(),
+    accountCache: { revision: 0, allowGroups: vi.fn(), read: vi.fn(async () => null), write: vi.fn() },
+    findGroup: vi.fn(async (): Promise<GroupDetail> => ({ ...detail })),
+    findGroups: vi.fn(async (): Promise<GroupSummary[]> => [{ ...detail }]),
+    refreshRoomOccupancies: vi.fn(), roomOccupancyRequest: null,
+  };
+  const app = runInNewContext(`let listRequest = null;\n${compiled}\n({ loadGroup, refreshGroups, retryGroupSync, groupError })`,
+    { ...state, AbortController, Error, ApiRequestError, computed, ref }) as {
+      loadGroup(groupId: string, keepExisting: boolean): Promise<void>;
+      refreshGroups(refreshDetail?: boolean, refreshOccupancy?: boolean): Promise<void>;
+      retryGroupSync(): void;
+      groupError: { readonly value: string };
+    };
+  return { ...state, ...app };
+}
+
+it('后台群列表读取成功后仍保留详情失败，只在详情恢复后消除提示', async () => {
+  const f = setup();
+  f.findGroup.mockRejectedValueOnce(new Error('群详情暂时不可用'));
+  await f.loadGroup(detail.id, true);
+  await f.refreshGroups(false, false);
+  expect(f.findGroup).toHaveBeenCalledOnce();
+  expect(f.groupError.value).toBe('群详情暂时不可用');
+  f.retryGroupSync();
+  await vi.waitFor(() => expect(f.groupError.value).toBe(''));
+  expect(f.findGroup).toHaveBeenCalledTimes(2);
+  expect(f.findGroups).toHaveBeenCalledOnce();
+});
+
+it.each([true, false])('群列表失败时重试群列表（已有选中群=%s）', async selected => {
+  const f = setup(selected);
+  f.findGroups.mockRejectedValueOnce(new Error('群列表暂时不可用'));
+  await f.refreshGroups(false, false);
+  expect(f.groupError.value).toBe('群列表暂时不可用');
+  f.retryGroupSync();
+  await vi.waitFor(() => expect(f.findGroups).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() => expect(f.groupError.value).toBe(''));
+  expect(f.findGroup).toHaveBeenCalledTimes(selected ? 0 : 1);
+});
+
+it('列表和详情同时失败时独立恢复，列表恢复不会重复发出在途详情重试', async () => {
+  const f = setup();
+  f.findGroup.mockRejectedValueOnce(new Error('群详情暂时不可用'));
+  f.findGroups.mockRejectedValueOnce(new Error('群列表暂时不可用'));
+  await f.loadGroup(detail.id, true);
+  await f.refreshGroups(false, false);
+  expect(f.groupError.value).toBe('群详情暂时不可用');
+  let finish!: (result: GroupDetail) => void;
+  f.findGroup.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  f.findGroups.mockResolvedValueOnce([{ ...detail, memberCount: 2 }]);
+  f.retryGroupSync();
+  f.retryGroupSync();
+  await vi.waitFor(() => expect(f.groups.value[0].memberCount).toBe(2));
+  expect(f.findGroup).toHaveBeenCalledTimes(2);
+  expect(f.findGroups).toHaveBeenCalledTimes(2);
+  expect(f.groupError.value).toBe('群详情暂时不可用');
+  finish({ ...detail, memberCount: 2 });
+  await vi.waitFor(() => expect(f.groupError.value).toBe(''));
+});
