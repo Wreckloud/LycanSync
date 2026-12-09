@@ -156,6 +156,7 @@ test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, tes
   const settingsScroll = settings.locator('.settings-content');
   const about = settings.getByRole('button', { name: '关于', exact: true });
   const footer = page.locator('.personal-card.settings-footer');
+  const returnToChat = footer.getByRole('button', { name: '返回应用', exact: true });
   await expect(footer).toBeVisible();
   await about.focus();
   const previousScroll = await settingsScroll.evaluate(element => {
@@ -173,7 +174,7 @@ test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, tes
   await expect(title).toBeFocused();
   await expect(outline.getByRole('link', { name: '怎么有了 LycanSync' })).toBeVisible();
   await expect(settings.getByRole('navigation', { name: '设置栏目' })).toBeHidden();
-  await expect(footer).toBeHidden();
+  await expect(returnToChat).toBeEnabled();
   await expect(repositoryLink).toHaveAttribute('href', 'https://github.com/Wreckloud/LycanSync');
   await expect(profileLink).toHaveAttribute('href', 'https://github.com/Wreckloud');
   const githubIcon = await repositoryLink.evaluate(link => getComputedStyle(link, '::before').maskImage);
@@ -208,7 +209,7 @@ test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, tes
   const departing = settings.locator('.settings-about.settings-page-leave-active');
   await expect(departing).toHaveAttribute('inert', '');
   await expect(settings.getByRole('navigation', { name: '设置栏目' })).toBeVisible();
-  await expect(footer).toBeHidden();
+  await expect(returnToChat).toBeEnabled();
   await page.screenshot({ path: testInfo.outputPath('about-return.png') });
   await departing.evaluate(element => element.getAnimations().forEach(animation => animation.play()));
   await expect(departing).toHaveCount(0);
@@ -220,7 +221,7 @@ test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, tes
   await page.setViewportSize({ width: 600, height: 780 });
   await expect(outline).toBeHidden();
   await expect(title).toBeVisible();
-  await expect(footer).toBeHidden();
+  await expect(returnToChat).toBeEnabled();
   await expect(reader.getByRole('button', { name: /目录/ })).toBeHidden();
   const narrowBody = await documentScroll.boundingBox();
   expect(narrowBody!.width).toBe(600);
@@ -239,6 +240,16 @@ test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, tes
   await expect(about).toBeFocused();
   await expect(footer).toBeVisible();
   await expect(settings.getByRole('navigation', { name: '设置栏目' })).toBeVisible();
+
+  await about.click();
+  await expect(title).toBeVisible();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await returnToChat.click();
+  await expect(settings).toHaveCount(0);
+  await expect(page.getByRole('region', { name: '周末开黑群聊' })).toBeVisible();
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await expect(settings.getByRole('heading', { name: '账号设置', exact: true })).toBeVisible();
+  await expect(reader).toHaveCount(0);
 });
 
 test('文档目录跟随长文滚动，章节跳转只移动正文', async ({ page }) => {

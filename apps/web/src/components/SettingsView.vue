@@ -77,9 +77,7 @@ const emit = defineEmits<{ notice: [message: string]; recordingLibrary: []; clos
 const heading = ref<HTMLElement | null>(null);
 const settingsContent = ref<HTMLElement | null>(null);
 const aboutEntry = ref<HTMLButtonElement | null>(null);
-const aboutLeaving = ref(false);
-// 名片在设置页之外，等文档退场后再恢复，避免盖到动画上。
-const readingDocument = computed(() => aboutEntry.value !== null || aboutLeaving.value);
+const readingDocument = computed(() => aboutEntry.value !== null);
 let settingsScrollTop = 0;
 const profileSettings = ref<InstanceType<typeof ProfileSettings> | null>(null);
 const accountSettings = ref<InstanceType<typeof AccountSettings> | null>(null);
@@ -207,8 +205,7 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
       </div>
     </section>
     <Transition leave-active-class="settings-page-leave-active" leave-to-class="settings-page-leave-to"
-      @before-leave="aboutLeaving = true; ($event as HTMLElement).inert = true"
-      @after-leave="aboutLeaving = false">
+      @before-leave="($event as HTMLElement).inert = true">
       <DocumentReader v-if="aboutEntry" class="settings-about" :content="about" back-label="返回客户端" @back="closeAbout" />
     </Transition>
   </main>

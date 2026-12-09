@@ -135,7 +135,7 @@ watch(activeId, () => {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  padding: 28px 16px 12px;
+  padding: 28px 16px calc(12px + var(--voice-bar-height) + var(--voice-bar-bottom-space));
   border-inline-start: 1px solid var(--border);
   background: var(--panel-sidebar);
 }
@@ -158,7 +158,7 @@ watch(activeId, () => {
     grid-template: 'toolbar' auto 'body' minmax(0, 1fr) / minmax(0, 1fr);
   }
   .document-toolbar { padding: 8px 0; overflow: hidden; scrollbar-gutter: stable both-edges; }
-  .document-scroll { padding: 20px 16px 24px; }
+  .document-scroll { padding: 20px 16px calc(24px + var(--voice-bar-height) + var(--voice-bar-bottom-space)); }
   .document-scroll :deep(h1) { font-size: 26px; }
   .document-outline { display: none; }
 }

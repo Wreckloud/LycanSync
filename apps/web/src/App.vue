@@ -675,7 +675,7 @@ const readingSettingsDocument = computed(() => settingsView.value?.readingDocume
 const profileCardsBlocked = computed(() => Boolean(props.interactionBlocked || settingsOpen.value || !mainWindowVisible.value
   || editorOpen.value || management.value || captureRequest.value || pendingSwitchGroupId.value || rtc.remoteControlRequest));
 const personalCardActive = computed(() => settingsOpen.value
-  ? Boolean(settingsView.value) && !readingSettingsDocument.value
+  ? Boolean(settingsView.value)
     && !settingsView.value?.interactionBlocked && !settingsView.value?.leaving
   : !profileCardsBlocked.value && !hideMemberSidebar.value);
 function toggleMemberSidebar() {
@@ -1510,7 +1510,7 @@ function participantListening(participant: Participant) {
         <aside v-else class="members-directory members-directory-empty" aria-label="群组成员" />
         <div v-if="settingsPresented" class="personal-card-space" aria-hidden="true" />
         <Teleport to="body" :disabled="!settingsPresented">
-        <PersonalStatusCard v-show="!readingSettingsDocument" id="group-personal-card" :user="user" :status="publicPresenceStatus" :status-label="personalPresenceLabel"
+        <PersonalStatusCard id="group-personal-card" :user="user" :status="publicPresenceStatus" :status-label="personalPresenceLabel"
           :aria-label="settingsOpen ? '个人状态与返回应用' : '个人状态与设置'"
           :class="{ 'settings-footer': settingsPresented }"
           :inert="!settingsPresented && hideMemberSidebar" @keydown.esc.stop="settingsOpen && settingsView?.closeSettings()"
