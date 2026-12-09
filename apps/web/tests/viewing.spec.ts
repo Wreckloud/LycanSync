@@ -318,6 +318,8 @@ test('右侧栏收起后仍能使用语音面板、麦克风和共享预览', as
   await expect(toggle).not.toHaveAttribute('inert', '');
   await expect(close.locator('svg path')).not.toHaveAttribute('transform', /.+/);
   await close.hover();
+  await expect(close).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(close).toHaveCSS('border-top-width', '0px');
   const foldedBounds = (await close.boundingBox())!;
   expect(foldedBounds.x).toBeCloseTo(idleBounds.x);
   expect(foldedBounds.y).toBeCloseTo(idleBounds.y);
@@ -325,6 +327,9 @@ test('右侧栏收起后仍能使用语音面板、麦克风和共享预览', as
   await close.click();
   await expect(directory).toBeHidden();
   await expect(open.locator('svg path')).toHaveAttribute('transform', 'translate(24 0) scale(-1 1)');
+  await open.hover();
+  await expect(open).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await page.screenshot({ path: testInfo.outputPath('voice-sidebar-expand-symbol.png'), clip });
   await handle.click();
   await expect(toggle).toHaveAttribute('inert', '');
   await expect(page.getByTestId('participant-card')).toHaveCount(9);
