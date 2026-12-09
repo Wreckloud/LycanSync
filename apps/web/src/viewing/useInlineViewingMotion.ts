@@ -88,6 +88,8 @@ export function useInlineViewingMotion(target: Ref<HTMLElement | null>, expanded
     const clips = { clipPath: 'inset(0)' };
     const start: Keyframe = { height: `${from}px`, ...clips };
     const end: Keyframe = { height: `${to}px`, ...clips };
+    // 切向较矮的预览时，先承接旧面板的高度，再恢复新面板自己的上限。
+    if (from > to) start.maxHeight = end.maxHeight = `${from}px`;
     if (Math.abs(offset) >= 1) { start.top = `${offset}px`; end.top = '0px'; }
     if (from === 0) { start.opacity = 0; end.opacity = 1; }
     return [start, end];
@@ -154,14 +156,15 @@ export function useInlineViewingMotion(target: Ref<HTMLElement | null>, expanded
   function leave(element: Element, done: () => void) {
     const surface = element as HTMLElement;
     // 退场前 Teleport 的成员可能已被清理，仍用上一份可见尺寸收起背景。
-    const height = surface.getBoundingClientRect().height;
-    const from = height > 0 ? height : activeElement === surface ? lastBounds?.height ?? 0 : 0;
+    const visible = surface.getBoundingClientRect();
+    const from = visible.height > 0 ? visible : activeElement === surface ? lastBounds : null;
     generation++;
     cancel();
     surface.inert = true;
     observe(surface);
-    if (from <= 0) { clearDirectory(); done(); return; }
-    animateSurface(surface, surfaceFrames(from, 0), preserveOffset => { clearDirectory(preserveOffset); done(); });
+    if (!from || from.height <= 0) { clearDirectory(); done(); return; }
+    const offset = from.top - surface.getBoundingClientRect().top;
+    animateSurface(surface, surfaceFrames(from.height, 0, offset), preserveOffset => { clearDirectory(preserveOffset); done(); });
   }
 
   onScopeDispose(() => {

@@ -1409,13 +1409,15 @@ function participantListening(participant: Participant) {
           <section v-if="showingJoinedGroup && groupParticipants.length > 0" key="call" ref="viewingTarget" class="voice-panel"
             :class="{ 'is-viewing': viewingWindows?.inlineExpanded }" aria-label="当前语音成员" />
           <section v-else-if="!showingJoinedGroup && previewCount > 0" key="preview" ref="voicePreviewTarget" class="voice-panel voice-preview" aria-label="当前语音成员预览">
-            <div class="voice-heading"><span><AudioLines :size="15" />语音中</span><small data-testid="room-summary-count">{{ previewCount }} 人</small></div>
-            <div class="voice-preview-list">
-              <span v-for="member in roomSummary?.participants" :key="member.participantIdentity" class="voice-preview-member group-content-ready">
-                <img v-if="previewParticipantAvatar(member.participantIdentity)" :src="previewParticipantAvatar(member.participantIdentity)" alt="" />
-                <i v-else aria-hidden="true">{{ previewParticipantName(member.participantIdentity, member.displayName).slice(0, 1) }}</i>
-                <strong>{{ previewParticipantName(member.participantIdentity, member.displayName) }}</strong>
-              </span>
+            <div class="voice-preview-content">
+              <div class="voice-heading"><span><AudioLines :size="15" />语音中</span><small data-testid="room-summary-count">{{ previewCount }} 人</small></div>
+              <div class="voice-preview-list">
+                <span v-for="member in roomSummary?.participants" :key="member.participantIdentity" class="voice-preview-member group-content-ready">
+                  <img v-if="previewParticipantAvatar(member.participantIdentity)" :src="previewParticipantAvatar(member.participantIdentity)" alt="" />
+                  <i v-else aria-hidden="true">{{ previewParticipantName(member.participantIdentity, member.displayName).slice(0, 1) }}</i>
+                  <strong>{{ previewParticipantName(member.participantIdentity, member.displayName) }}</strong>
+                </span>
+              </div>
             </div>
           </section>
         </Transition>

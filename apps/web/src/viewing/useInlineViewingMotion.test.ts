@@ -132,7 +132,9 @@ it('等待 Teleport 填入成员后从零展开，内容先清理仍能按可见
   f.setHeight(0);
   const removed = vi.fn();
   f.motion.leave(f.element as unknown as Element, removed);
-  expect(f.animate).toHaveBeenLastCalledWith([{ height: '132px', clipPath: 'inset(0)' }, { height: '0px', clipPath: 'inset(0)' }], {
+  expect(f.animate).toHaveBeenLastCalledWith([
+    { height: '132px', clipPath: 'inset(0)', maxHeight: '132px' }, { height: '0px', clipPath: 'inset(0)', maxHeight: '132px' },
+  ], {
     duration: 210, easing: 'cubic-bezier(.2, 0, 0, 1)',
   });
   f.target.value = null;
@@ -153,7 +155,9 @@ it('展开中途离开从当前可见高度收起，不跳回上一份较大的�
   await f.change(true, 132, 430);
   f.setHeight(70);
   f.motion.leave(f.element as unknown as Element, vi.fn());
-  expect(f.animate).toHaveBeenLastCalledWith([{ height: '70px', clipPath: 'inset(0)' }, { height: '0px', clipPath: 'inset(0)' }], {
+  expect(f.animate).toHaveBeenLastCalledWith([
+    { height: '70px', clipPath: 'inset(0)', maxHeight: '70px' }, { height: '0px', clipPath: 'inset(0)', maxHeight: '70px' },
+  ], {
     duration: 210, easing: 'cubic-bezier(.2, 0, 0, 1)',
   });
   f.scope.stop();

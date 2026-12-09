@@ -522,6 +522,64 @@ test('有成员的语音预览与通话面板共用同一条过渡边界', async
   await panel.evaluate(element => element.getAnimations().forEach(animation => animation.play()));
 });
 
+test('聚焦和语音预览快速反向切换，面板起止边缘和手柄连续', async ({ page }, testInfo) => {
+  const first = page.getByRole('button', { name: /^观看测试，/ });
+  const second = page.getByRole('button', { name: /^另一群组，/ });
+  const panel = page.locator('.voice-panel:not([inert])');
+  await page.route('**/api/rtc/room-summary*', route => route.fulfill({ json: { participantCount: 2,
+    participants: [{ participantIdentity: 'other', displayName: '语音中的成员' }, { participantIdentity: 'guest', displayName: '另一位成员' }] } }));
+  await second.click();
+  await expect(panel).toContainText('语音中的成员');
+  await first.click();
+  await sharing(page, ['A']);
+  await page.getByRole('button', { name: '观看成员A的共享画面', exact: true }).click();
+  await panel.evaluate(element => Promise.allSettled(element.getAnimations({ subtree: true }).map(animation => animation.finished)));
+
+  for (const name of ['另一群组', '观看测试', '另一群组', '观看测试']) {
+    const { outgoing, start } = await page.evaluate(async name => {
+      const current = () => document.querySelector<HTMLElement>('.voice-panel:not([inert])')!;
+      const edges = (element: HTMLElement) => {
+        const rect = element.getBoundingClientRect();
+        return { top: rect.top, bottom: rect.bottom };
+      };
+      const outgoing = edges(current());
+      Array.from(document.querySelectorAll<HTMLButtonElement>('.group-button'))
+        .find(button => button.getAttribute('aria-label')?.startsWith(name + '，'))!.click();
+      await new Promise(requestAnimationFrame);
+      const incoming = current();
+      const motion = incoming.getAnimations().find(animation => animation.effect instanceof KeyframeEffect
+        && animation.effect.getKeyframes().some(frame => frame.height));
+      if (!motion) throw new Error('切群面板没有接续动画');
+      motion.pause();
+      motion.currentTime = 0;
+      const start = edges(incoming);
+      motion.currentTime = 55;
+      return { outgoing, start };
+    }, name);
+    expect(start.top).toBeCloseTo(outgoing.top, 0);
+    expect(start.bottom).toBeCloseTo(outgoing.bottom, 0);
+  }
+  await page.evaluate(() => {
+    const rtc = (window as unknown as { __viewingTest: { paintShare(id: string, width: number, height: number, color: string, label: string): void } }).__viewingTest;
+    rtc.paintShare('A', 640, 360, '#304554', '成员 A · 模拟共享画面');
+  });
+  const bounds = (await panel.boundingBox())!;
+  await page.screenshot({ path: testInfo.outputPath('voice-focus-mid-switch.png'), clip: {
+    x: 0, y: 0, width: 1440, height: Math.ceil(bounds.y + bounds.height + 45),
+  } });
+  const finish = await panel.evaluate(element => {
+    const motion = element.getAnimations().find(animation => animation.effect instanceof KeyframeEffect
+      && animation.effect.getKeyframes().some(frame => frame.height))!;
+    motion.currentTime = Number(motion.effect!.getTiming().duration) - .01;
+    const before = element.getBoundingClientRect().bottom;
+    motion.finish();
+    return { before, after: element.getBoundingClientRect().bottom,
+      handle: element.querySelector('.viewing-fold')!.getBoundingClientRect().bottom };
+  });
+  expect(finish.after).toBeCloseTo(finish.before, 0);
+  expect(finish.handle).toBeCloseTo(finish.after, 0);
+});
+
 test('切换语音确认条有进退过渡，取消保留当前通话', async ({ page }, testInfo) => {
   const second = page.getByRole('button', { name: /^另一群组，/ });
   await page.route('**/api/rtc/room-summary*', route => route.fulfill({ json: { participantCount: 1,
