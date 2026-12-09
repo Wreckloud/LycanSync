@@ -1,15 +1,26 @@
 # 关于 LycanSync
 
+## 我们怎么有了 LycanSync
+
+最开始，我就是想找个地方和朋友待着。打游戏的时候挂着语音，没事就聊两句，谁碰到好玩的画面就顺手共享出来。想看就看，想聊多久就聊多久。
+
+试过的几款软件里，有的共享权益按月付费，朋友想用也得自己开。Discord 免费就能共享画面，这点我很喜欢，只是我们平时用起来有些不方便。我也喜欢 OOPZ 早期简洁的样子，后来有了开屏广告，每次打开又得多等一下。刚好朋友愿意支持我试着做一个，就这么一点点做成了现在的 LycanSync。
+
+## 自己做，自己慢慢改
+
+做自己的软件，想改哪里就改哪里，这一点真的很舒服。一个按钮放哪儿顺手、看共享时聊天要留多少地方，我能对着同一个界面来回改好几遍。现在有 AI 帮忙写代码、把几个想法做出来对比，我就可以挨个点一遍，看看哪种用着顺手。改完听到朋友说用着舒服，我能高兴半天。
+
+界面上有些熟悉的地方，来自我自己用 OOPZ 和 Discord 的习惯。做的过程中也常翻 Discord 的开发者文档，有不少问题就是在那里找到答案的。能做成今天这个样子，也多亏了开源项目。我们在房间里说的话、发出去的共享画面，由 LiveKit 实时传给群里的朋友。Windows 上的画面和应用声音，用的是 OBS Studio 的采集能力。每天点开的那个桌面窗口，则是用 Electron 搭起来的。[Discord 开发者文档](https://docs.discord.com/developers/intro) · [LiveKit](https://livekit.io/) · [OBS Studio](https://obsproject.com/) · [Electron](https://www.electronjs.org/)
+
+## 谢谢一起试用的朋友
+
+人一多，画面有时还是会卡、会糊。还有位朋友告诉我，他把 LycanSync 固定在任务栏上，每次更新后都得重新固定。这些都是我自己在电脑上点几下很难碰到的事。谢谢你们愿意装新版，开着语音陪我试，还肯告诉我到底哪里不好用。
+
+离那些成熟的软件还有不少差距，但现在打游戏时，我们已经有个地方能边聊边看彼此的画面了。就我们几个自己玩，我觉得已经挺不错了。谢谢你们陪我把它做到了这一步。
+
 ## 项目链接
 
 [项目仓库](https://github.com/Wreckloud/LycanSync) · [作者 GitHub](https://github.com/Wreckloud)
-
-## 开源组件
-
-- 桌面客户端使用 [Electron](https://www.electronjs.org/) 和 [Chromium](https://www.chromium.org/)，自动更新使用 [electron-updater](https://www.electron.build/auto-update.html)。
-- 界面使用 [Vue](https://vuejs.org/)，图标来自 [Lucide](https://lucide.dev/) 和 [Simple Icons](https://simpleicons.org/)，浮层定位使用 [Floating UI](https://floating-ui.com/)。
-- 聊天排版使用 [markdown-it](https://github.com/markdown-it/markdown-it)，图片查看使用 [PhotoSwipe](https://photoswipe.com/)，本地缓存使用 [idb](https://github.com/jakearchibald/idb)。
-- 服务端使用 [Spring Boot](https://spring.io/projects/spring-boot) 和 [Caddy](https://caddyserver.com/)，数据存储使用 [PostgreSQL](https://www.postgresql.org/)，数据库访问与迁移分别使用 [MyBatis-Plus](https://baomidou.com/) 和 [Flyway](https://github.com/flyway/flyway)。
 
 ## 第三方许可
 
