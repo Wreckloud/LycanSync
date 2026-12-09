@@ -1,9 +1,31 @@
-import { describe, expect, it } from 'vitest';
-import { formatTrackTarget, readTrackTarget, readVideoLayers, readVideoSourceSample } from './mediaStats';
+import type { Room } from 'livekit-client';
+import { describe, expect, it, vi } from 'vitest';
+import { createRoomLatencySampler, formatTrackTarget, readTrackTarget, readVideoLayers, readVideoSourceSample } from './mediaStats';
 
 function report(stats: Record<string, unknown>[]): RTCStatsReport {
   return new Map(stats.map((stat) => [stat.id as string, stat])) as RTCStatsReport;
 }
+
+it('房间延迟只查询主 ICE 连接，没有麦克风或其他 RTP 轨道时仍可更新', async () => {
+  const stats = (responsesReceived: number, currentRoundTripTime: number) => report([
+    { id: 'other', type: 'candidate-pair', state: 'succeeded', responsesReceived: 9, currentRoundTripTime: 0.001 },
+    { id: 'transport', type: 'transport', selectedCandidatePairId: 'pair' },
+    { id: 'pair', type: 'candidate-pair', state: 'succeeded', responsesReceived, currentRoundTripTime },
+  ]);
+  const subscriber = { getStats: vi.fn().mockResolvedValueOnce(stats(2, 0.035))
+    .mockResolvedValueOnce(stats(2, 0.035)).mockResolvedValue(stats(3, 0.042)) };
+  const publisher = { getStats: vi.fn().mockResolvedValue(stats(1, 0.023)) };
+  const room = { engine: { pcManager: { mode: 'subscriber-primary', publisher, subscriber } } };
+  const sample = createRoomLatencySampler(room as unknown as Room);
+
+  expect(await sample()).toBe(35);
+  expect(await sample()).toBeNull();
+  expect(await sample()).toBe(42);
+  expect(publisher.getStats).not.toHaveBeenCalled();
+  room.engine.pcManager.mode = 'publisher-only';
+  expect(await sample()).toBe(23);
+  expect(subscriber.getStats).toHaveBeenCalledTimes(3);
+});
 
 describe('屏幕共享媒体统计', () => {
   it('从收发层实际使用的 H.264 参数读取格式编号，格式改变时不合并编码 QP', () => {

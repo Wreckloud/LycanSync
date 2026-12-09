@@ -955,13 +955,6 @@ const previewParticipantName = (identity: string, displayName: string) =>
   selectedGroupDetail.value?.members.find((member) => `user-${member.userId}` === identity)?.nickname ?? displayName;
 const previewParticipantAvatar = (identity: string) =>
   selectedGroupDetail.value?.members.find((member) => `user-${member.userId}` === identity)?.avatar ?? '';
-const callbarVoiceTrack = computed(() => {
-  void rtc.revision;
-  for (const participant of rtc.participants) {
-    const track = participant.getTrackPublication(Track.Source.Microphone)?.track;
-    if (track) return track;
-  }
-});
 const groupParticipants = computed(() => showingJoinedGroup.value ? rtc.participants : []);
 const activeScreenShareCount = computed(() => {
   void rtc.revision;
@@ -1460,7 +1453,7 @@ function participantListening(participant: Participant) {
                       <span><span class="call-state-summary"><strong>{{ callbarStatus }}</strong>
                         <ViewingConnectionStatus v-if="connected && localParticipant && !callbarLeaving" :participant="localParticipant"
                           local :revision="rtc.revision" :active="mainWindowVisible && !settingsPresented"
-                          :voice-track="callbarVoiceTrack" :snapshot="diagnosticReport.latest.value" />
+                          :room="rtc.room" />
                       </span>
                         <small v-if="!callbarLeaving && quickShareWaiting">正在等待游戏窗口…</small>
                         <small v-else-if="!callbarLeaving && connected && rtc.screenShareStarting">正在启动屏幕共享…</small>

@@ -1,3 +1,5 @@
+import type { Room } from 'livekit-client';
+
 export interface VideoLayerStats {
   id: string;
   rid?: 'q' | 'h' | 'f';
@@ -117,6 +119,28 @@ export function readTransportFeedback(report: RTCStatsReport, transportId: strin
   const milliseconds = hasNewTransportFeedback && transportRoundTripTime !== null && transportRoundTripTime >= 0
     ? transportRoundTripTime * 1000 : null;
   return { candidatePairId, candidatePairResponses, milliseconds, iceProtocol };
+}
+
+export function createRoomLatencySampler(room: Room) {
+  let previousTransport: NonNullable<Room['engine']['pcManager']>['subscriber'];
+  let previousFeedback: ReturnType<typeof readTransportFeedback> | undefined;
+  return async () => {
+    const manager = room.engine?.pcManager;
+    const transport = manager?.mode === 'subscriber-primary' ? manager.subscriber : manager?.publisher;
+    if (transport !== previousTransport) {
+      previousTransport = transport;
+      previousFeedback = undefined;
+    }
+    // 房间连接在麦克风撤轨后仍可用。只采当前主传输，避免同时读取两份统计。
+    const report = await transport?.getStats();
+    if (!report || room.engine?.pcManager !== manager) return null;
+    for (const stat of report.values()) {
+      if (stat.type !== 'transport' || !stat.selectedCandidatePairId) continue;
+      previousFeedback = readTransportFeedback(report, stat.id, previousFeedback);
+      return previousFeedback.milliseconds;
+    }
+    return null;
+  };
 }
 
 type ReceiverReport = { timestamp?: number; roundTripTime?: number; fractionLost?: number; packetsLost?: number };

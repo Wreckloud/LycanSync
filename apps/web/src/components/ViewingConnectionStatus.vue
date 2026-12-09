@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import ConnectionSignal from './ConnectionSignal.vue';
-import { Track, type Participant } from 'livekit-client';
+import { Track, type Participant, type Room } from 'livekit-client';
 import type { MediaDiagnosticsSnapshot } from '../diagnostics/mediaDiagnostics';
-import { readTransportFeedback, readVideoLayers, type VideoLayerStats } from '../rtc/mediaStats';
+import { createRoomLatencySampler, readVideoLayers, type VideoLayerStats } from '../rtc/mediaStats';
 
 const props = defineProps<{ participant: Participant; revision: number; active: boolean; local: boolean;
-  compact?: boolean; subject?: string; voiceTrack?: Track; snapshot?: MediaDiagnosticsSnapshot | null }>();
+  compact?: boolean; subject?: string; room?: Room | null; snapshot?: MediaDiagnosticsSnapshot | null }>();
 const indicator = ref<HTMLElement | null>(null);
 const latency = ref<number>();
 const picture = ref('');
@@ -39,23 +39,31 @@ const quality = computed(() => {
   void props.revision;
   return props.participant.connectionQuality;
 });
-watch(() => {
+const sampling = computed(() => props.active && visible.value && (!props.compact || hovered.value || focused.value));
+watch([() => sampling.value ? props.room : undefined, () => {
   void props.revision;
-  if (!props.active || !visible.value || (props.compact && !hovered.value && !focused.value)) return;
-  return props.participant.getTrackPublication(Track.Source.ScreenShare)?.track ?? props.voiceTrack;
-}, (track, _, cleanup) => {
+  if (sampling.value && !props.room) return props.participant.getTrackPublication(Track.Source.ScreenShare)?.track;
+}], ([room, track], _, cleanup) => {
   latency.value = undefined;
   picture.value = '';
-  if (!track) return;
+  if (!room && !track) return;
+  const sampleRoomLatency = room && createRoomLatencySampler(room);
   const previous: Parameters<typeof readVideoLayers>[2] = new Map();
-  const trackId = track.mediaStreamTrack?.id;
-  let audioFeedback: ReturnType<typeof readTransportFeedback> | undefined;
+  const trackId = track?.mediaStreamTrack?.id;
   let timer: ReturnType<typeof setTimeout>;
   let stopped = false;
   let lastLatencyAt = 0;
   cleanup(() => { stopped = true; clearTimeout(timer); });
   async function sample() {
     try {
+      if (sampleRoomLatency) {
+        const milliseconds = await sampleRoomLatency();
+        if (!stopped && milliseconds !== null) {
+          latency.value = Math.round(milliseconds);
+          lastLatencyAt = Date.now();
+        }
+        return;
+      }
       const snapshot = props.snapshot;
       const time = snapshot ? Date.parse(snapshot.time) : 0;
       const stream = Date.now() - time < 4000 && snapshot?.streams.find(item =>
@@ -65,17 +73,7 @@ watch(() => {
       else {
         const report = await track?.getRTCStatsReport?.();
         if (stopped) return;
-        if (report && track && track === props.voiceTrack) {
-          const direction = track.isLocal ? 'outbound-rtp' : 'inbound-rtp';
-          report.forEach(stat => {
-            if (stat.type !== direction || (stat.kind ?? stat.mediaType) !== 'audio') return;
-            audioFeedback = readTransportFeedback(report, stat.transportId, audioFeedback);
-            if (audioFeedback.milliseconds !== null) {
-              latency.value = Math.round(audioFeedback.milliseconds);
-              lastLatencyAt = Date.now();
-            }
-          });
-        } else if (report) layers = readVideoLayers(report, props.local ? 'outbound-rtp' : 'inbound-rtp', previous, trackId);
+        if (report && trackId) layers = readVideoLayers(report, props.local ? 'outbound-rtp' : 'inbound-rtp', previous, trackId);
       }
       if (stopped) return;
       const layer = layers.find(item => (item.bitrateKbps ?? 0) > 0) ?? layers[0];
@@ -103,7 +101,7 @@ watch(() => {
   <span ref="indicator" class="viewing-connection" @pointerenter="hovered = true" @pointerleave="hovered = false"
     @focusin="focused = true" @focusout="focused = false">
     <ConnectionSignal :quality="quality" :subject="subject ?? (local ? '我的' : '主播')" :detail="detail" />
-    <span v-if="!compact" class="latency">{{ latency === undefined ? '—' : latency + ' ms' }}</span>
+    <span v-if="!compact" class="latency">{{ latency === undefined ? '- -' : latency + ' ms' }}</span>
   </span>
 </template>
 
