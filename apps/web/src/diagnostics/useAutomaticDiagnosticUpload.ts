@@ -13,6 +13,8 @@ interface DiagnosticDigest {
 const day = 24 * 60 * 60_000;
 const retryDelay = 15 * 60_000;
 const startupDelay = 5_000;
+const leaveDelay = 10_000;
+const closeUploadBudget = 600;
 
 export function useAutomaticDiagnosticUpload(options: {
   userId: string;
@@ -29,8 +31,11 @@ export function useAutomaticDiagnosticUpload(options: {
   let pending: DiagnosticDigest | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let upload: AbortController | undefined;
+  let running: Promise<void> | undefined;
   let nextAttempt = 0;
   let stopped = false;
+  let closing = false;
+  let roomEnded = false;
   let startupDigest: DiagnosticDigest | null = null;
 
   function persist(nextEnabled: boolean, digest: DiagnosticDigest | null, lastSent: number) {
@@ -50,22 +55,24 @@ export function useAutomaticDiagnosticUpload(options: {
 
   function schedule() {
     clearTimeout(timer);
-    if (!stopped && enabled.value && options.ready() && !upload) {
+    if (!stopped && !closing && enabled.value && options.ready() && !upload) {
       const cooldown = Math.max(sentAt.value + day, nextAttempt) - Date.now();
-      const startup = cooldown <= 0 ? startupDigest : null;
+      const afterLeave = cooldown <= 0 && roomEnded && !options.busy();
+      const startup = !afterLeave && cooldown <= 0 && !options.busy() ? startupDigest : null;
       timer = setTimeout(() => {
         startupDigest = null;
-        void attempt(startup);
-      }, startup ? startupDelay : Math.max(60_000, cooldown));
+        if (afterLeave) roomEnded = false;
+        running = attempt(startup, afterLeave ? 'left' : 'idle');
+      }, afterLeave ? leaveDelay : startup ? startupDelay : Math.max(60_000, cooldown));
     }
   }
 
-  async function attempt(startup: DiagnosticDigest | null) {
+  async function attempt(startup: DiagnosticDigest | null, trigger: 'idle' | 'left' | 'close') {
     if (!desktop || stopped || !enabled.value || !options.ready() || upload) return;
     if (options.busy() || Date.now() < Math.max(sentAt.value + day, nextAttempt)) { schedule(); return; }
     const controller = upload = new AbortController();
     try {
-      if (!startup) {
+      if (!startup && trigger === 'idle') {
         const idle = await desktop.getSystemIdleState();
         if (controller.signal.aborted || options.busy() || !['idle', 'locked'].includes(idle.state) || idle.idleSeconds < 300) return;
         retain();
@@ -77,6 +84,7 @@ export function useAutomaticDiagnosticUpload(options: {
         if (pending === digest && persist(true, null, sentAt.value)) pending = null;
         return;
       }
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
       const body = await new Response(new Blob([JSON.stringify({
         kind: 'lycansync-diagnostics', schemaVersion: 15, samples: [],
         automaticSummary: {
@@ -84,11 +92,11 @@ export function useAutomaticDiagnosticUpload(options: {
           peakLossPercent: digest.peakLossPercent, peakJitterMs: digest.peakJitterMs, disconnectReason: digest.disconnectReason,
         },
       })]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
-      if (controller.signal.aborted || !options.ready() || options.busy()) return;
+      if (signal.aborted || !options.ready() || options.busy()) return;
       if (body.size > 512 * 1024) throw new Error('自动诊断摘要超过大小上限。');
       const response = await authenticatedFetch('/api/diagnostics/reports/automatic', {
         method: 'POST', headers: { 'Content-Type': 'application/gzip' }, body,
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]),
+        signal,
       });
       if (!response.ok) throw await readApiError(response);
       if (!controller.signal.aborted) {
@@ -108,6 +116,32 @@ export function useAutomaticDiagnosticUpload(options: {
     }
   }
 
+  function afterLeave() {
+    retain();
+    roomEnded = pending !== null;
+    schedule();
+  }
+
+  function beginClose() {
+    closing = true;
+    clearTimeout(timer);
+    retain();
+  }
+
+  async function flushOnClose() {
+    retain();
+    const attemptToFinish = upload ? running : attempt(null, 'close');
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([attemptToFinish, new Promise<void>(resolve => {
+        deadline = setTimeout(resolve, closeUploadBudget);
+      })]);
+    } finally {
+      clearTimeout(deadline);
+      stop();
+    }
+  }
+
   function setEnabled(value: boolean) {
     if (!available.value || stopped || enabled.value === value) return;
     if (!value) {
@@ -115,6 +149,7 @@ export function useAutomaticDiagnosticUpload(options: {
       upload?.abort();
       pending = null;
       startupDigest = null;
+      roomEnded = false;
       schedule();
     }
     error.value = '';
@@ -131,7 +166,7 @@ export function useAutomaticDiagnosticUpload(options: {
 
   function stop() {
     if (stopped) return;
-    retain();
+    if (!closing) retain();
     stopped = true;
     clearTimeout(timer);
     upload?.abort();
@@ -152,7 +187,10 @@ export function useAutomaticDiagnosticUpload(options: {
     available.value = true;
     schedule();
   }).catch(() => { if (!stopped) error.value = '无法读取自动发送设置。'; });
-  watch(options.busy, busy => { if (busy) upload?.abort(); }, { flush: 'sync' });
+  watch(options.busy, busy => {
+    if (busy) upload?.abort();
+    if (roomEnded) schedule();
+  }, { flush: 'sync' });
   watch(options.ready, ready => {
     if (ready) schedule();
     else {
@@ -161,5 +199,5 @@ export function useAutomaticDiagnosticUpload(options: {
     }
   }, { flush: 'sync' });
   onScopeDispose(stop);
-  return { available, enabled, error, sentAt, setEnabled, retain, stop };
+  return { available, enabled, error, sentAt, setEnabled, retain, afterLeave, beginClose, flushOnClose };
 }

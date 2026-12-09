@@ -133,3 +133,59 @@ it('启动时忙碌则耗掉一次启动机会，之后仍须系统闲置，关�
   expect(fetchReport).not.toHaveBeenCalled();
   expect(JSON.parse([...preferences.values()][0])).toMatchObject({ enabled: false, pending: null });
 });
+
+it('离开语音后等忙碌操作结束，活动中的电脑也可发送一次摘要', async () => {
+  busy.value = true;
+  idle.mockResolvedValue({ state: 'active', idleSeconds: 0 });
+  const report = await setup();
+  report.afterLeave();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(fetchReport).not.toHaveBeenCalled();
+  busy.value = false;
+  await vi.advanceTimersByTimeAsync(9_999);
+  expect(fetchReport).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  await vi.waitFor(() => expect(report.sentAt.value).toBeGreaterThan(0));
+  report.beginClose();
+  await report.flushOnClose();
+  expect(fetchReport).toHaveBeenCalledTimes(1);
+  expect(idle).not.toHaveBeenCalled();
+});
+
+it('正常退出时尝试发送，网络不响应时在退出预算内取消并保留待发摘要', async () => {
+  const report = await setup();
+  fetchReport.mockImplementationOnce((_path, init) => new Promise((_resolve, reject) => {
+    init.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true });
+  }));
+  report.beginClose();
+  const closing = report.flushOnClose();
+  await vi.waitFor(() => expect(fetchReport).toHaveBeenCalledTimes(1));
+  await vi.advanceTimersByTimeAsync(600);
+  await closing;
+  expect(fetchReport.mock.calls[0][1].signal?.aborted).toBe(true);
+  expect(JSON.parse([...preferences.values()][0])).toMatchObject({ sentAt: 0, pending: { sampleCount: 3 } });
+});
+
+it('自动发送关闭时，离房和退出均不发送', async () => {
+  const report = await setup();
+  report.setEnabled(false);
+  report.afterLeave();
+  await vi.advanceTimersByTimeAsync(60_000);
+  report.beginClose();
+  await report.flushOnClose();
+  expect(fetchReport).not.toHaveBeenCalled();
+});
+
+it('离房等待期间重新忙碌会暂停发送，忙碌结束后重新计时', async () => {
+  const report = await setup();
+  report.afterLeave();
+  await vi.advanceTimersByTimeAsync(9_000);
+  busy.value = true;
+  await vi.advanceTimersByTimeAsync(61_000);
+  expect(fetchReport).not.toHaveBeenCalled();
+  busy.value = false;
+  await vi.advanceTimersByTimeAsync(9_999);
+  expect(fetchReport).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  await vi.waitFor(() => expect(fetchReport).toHaveBeenCalledTimes(1));
+});

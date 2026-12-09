@@ -814,13 +814,15 @@ export function useDiagnosticReport(options: {
 
   // 退出仍要写完诊断快照，此时主进程已停止提供报告列表。
   function beginClose() {
-    automaticUpload?.stop();
+    automaticUpload?.beginClose();
     closing = true;
     savedReportGeneration++;
   }
   async function flush() {
-    if (recording.value) await stop('closed');
-    else await checkpoint(true);
+    await Promise.all([
+      recording.value ? stop('closed') : checkpoint(true),
+      automaticUpload?.flushOnClose(),
+    ]);
   }
 
   async function clearSaved() {
@@ -899,7 +901,8 @@ export function useDiagnosticReport(options: {
     finally { saving.value = false; }
   }
   watch(options.room, (_room, previousRoom) => {
-    if (previousRoom) automaticUpload?.retain();
+    if (previousRoom && !_room) automaticUpload?.afterLeave();
+    else if (previousRoom) automaticUpload?.retain();
     if (!automaticEnabled.value) stop('roomChanged');
     else void checkpoint(true);
     generation++; latest.value = null; sampler = createMediaDiagnosticsSampler(); streamSegments.clear();
