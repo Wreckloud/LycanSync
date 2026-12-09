@@ -143,7 +143,7 @@ watch(() => [props.rtc.remoteControlActive, props.rtc.revision] as const, ([acti
     if (!windows.openControl(active.identity)) void props.rtc.exitRemoteControl();
   }
 }, { flush: 'post' });
-defineExpose({ closeAll, disarmAll: windows.disarmAll, count, inlineExpanded, audioFocusIdentity, headerReveal, resizing, detached, returning, returnWatching });
+defineExpose({ closeAll, disarmAll: windows.disarmAll, count, inlineExpanded, inlineFolded: folded, audioFocusIdentity, headerReveal, resizing, detached, returning, returnWatching });
 </script>
 
 <template>

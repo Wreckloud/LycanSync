@@ -1429,6 +1429,7 @@ function participantListening(participant: Participant) {
               <template #heading-action>
                 <IconButton v-if="!(showingJoinedGroup && viewingWindows?.inlineExpanded)" class="member-sidebar-toggle"
                   :label="hideMemberSidebar ? '展开右侧栏' : '收起右侧栏'" :title="hideMemberSidebar ? '展开右侧栏' : '收起右侧栏'"
+                  :inert="showingJoinedGroup && !!viewingTarget && !viewingWindows?.inlineFolded && !viewingWindows?.detached"
                   aria-controls="group-members-sidebar group-personal-card" :aria-expanded="!hideMemberSidebar" @click="toggleMemberSidebar">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                     stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

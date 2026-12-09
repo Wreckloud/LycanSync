@@ -267,10 +267,7 @@ function expandNext() {
 function clickHandle(event: MouseEvent) {
   if (!moved || event.detail === 0) {
     if (foldAction.value.direction === 'up') emit('update:stageHidden', true);
-    else if (foldAction.value.direction === 'down') {
-      if (!props.folded) props.view.height = 'max';
-      expandNext();
-    }
+    else if (foldAction.value.direction === 'down') expandNext();
   }
   moved = false;
 }
@@ -571,7 +568,7 @@ onScopeDispose(() => {
   </section>
   <template v-if="!hidden && !detached && !view.expanded">
     <button type="button" class="viewing-fold" aria-controls="inline-call-view"
-      :aria-label="foldAction.label" :aria-expanded="!folded" :data-click-direction="foldAction.direction" :data-direction="foldHint"
+      :aria-label="foldAction.label" :aria-expanded="!folded" :data-hover-direction="foldAction.direction ?? 'up'" :data-direction="foldHint"
       @pointerenter="!drag && (foldHint = undefined)" @focus="!drag && (foldHint = undefined)"
       @pointerdown="startPull" @pointermove="movePull" @pointerup="finishPull" @pointercancel="cancelPull(true)" @lostpointercapture="drag && cancelPull(true)"
       @click="clickHandle" @keydown.up="nudgeHeight($event, -20)" @keydown.down="nudgeHeight($event, 20)">

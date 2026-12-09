@@ -296,20 +296,37 @@ test('右侧栏收起后仍能使用语音面板、麦克风和共享预览', as
   const callbar = page.getByTestId('callbar');
   const close = page.getByRole('button', { name: '收起右侧栏' });
   const open = page.getByRole('button', { name: '展开右侧栏' });
+  const toggle = page.locator('.member-sidebar-toggle');
+  const handle = page.locator('.viewing-fold');
   const directory = page.locator('#group-members-sidebar');
+  const clip = { x: 0, y: 0, width: page.viewportSize()!.width, height: 375 };
   await page.getByRole('button', { name: '离开当前群组语音' }).click();
   await expect(page.getByTestId('participant-card')).toHaveCount(0);
   const idleBounds = (await close.boundingBox())!;
   await page.getByRole('button', { name: '加入当前群组语音' }).click();
   await expect(page.getByTestId('participant-card')).toHaveCount(9);
-  const voiceBounds = (await close.boundingBox())!;
+  const voiceBounds = (await toggle.boundingBox())!;
   expect(voiceBounds.x).toBeCloseTo(idleBounds.x);
   expect(voiceBounds.y).toBeCloseTo(idleBounds.y);
+  await expect(toggle).toHaveAttribute('inert', '');
+  await expect.poll(() => page.evaluate(({ x, y, width, height }) =>
+    !!document.elementFromPoint(x + width / 2, y + height / 2)?.closest('.voice-panel'), voiceBounds)).toBe(true);
+  await handle.hover({ position: { x: 10, y: 8 } });
+  await expect.poll(() => handle.locator('path').evaluate((path: SVGPathElement) => path.getPointAtLength(path.getTotalLength() / 2).y)).toBeCloseTo(3);
+  await page.screenshot({ path: testInfo.outputPath('voice-handle-hover.png'), clip });
+  await handle.press('ArrowUp');
+  await expect(toggle).not.toHaveAttribute('inert', '');
   await expect(close.locator('svg path')).not.toHaveAttribute('transform', /.+/);
-  await page.locator('.group-main').screenshot({ path: testInfo.outputPath('voice-sidebar-expanded.png'), animations: 'disabled' });
+  await close.hover();
+  const foldedBounds = (await close.boundingBox())!;
+  expect(foldedBounds.x).toBeCloseTo(idleBounds.x);
+  expect(foldedBounds.y).toBeCloseTo(idleBounds.y);
+  await page.screenshot({ path: testInfo.outputPath('voice-members-folded.png'), clip });
   await close.click();
   await expect(directory).toBeHidden();
   await expect(open.locator('svg path')).toHaveAttribute('transform', 'translate(24 0) scale(-1 1)');
+  await handle.click();
+  await expect(toggle).toHaveAttribute('inert', '');
   await expect(page.getByTestId('participant-card')).toHaveCount(9);
   await expect(callbar.getByText('语音已连接')).toBeVisible();
   await callbar.getByRole('button', { name: '关闭麦克风' }).click();
@@ -321,6 +338,7 @@ test('右侧栏收起后仍能使用语音面板、麦克风和共享预览', as
   await page.getByRole('button', { name: '观看成员A的共享画面' }).click();
   await expect(page.locator('.viewing-tile')).toHaveCount(1);
   await page.keyboard.press('Escape');
+  await handle.press('ArrowUp');
   await open.click();
   await expect(directory).toBeVisible();
   await expect(callbar.getByText('语音已连接')).toBeVisible();
@@ -2686,14 +2704,14 @@ for (const layout of ['聚焦', '网格']) {
     await expect.poll(stripBackground).toBe(memberBackground);
     await handle.hover();
     await expect(handle).toHaveCSS('position', 'absolute');
-    await expect(handle).toHaveCSS('width', '60px');
-    await expect(handle).toHaveCSS('cursor', 'pointer');
+    await expect(handle).toHaveCSS('width', '120px');
+    await expect(handle).toHaveCSS('cursor', 'row-resize');
     await expect(handle).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     expect(await handle.evaluate(el => {
       const rect = el.getBoundingClientRect();
       const y = rect.top + rect.height / 2;
       return Math.abs(rect.bottom - el.parentElement!.getBoundingClientRect().bottom) < 1
-        && document.elementFromPoint(rect.left + rect.width / 2, y) === el
+        && [rect.left + 4, rect.right - 4].every(x => document.elementFromPoint(x, y) === el)
         && [rect.left - 4, rect.right + 4].every(x => !document.elementFromPoint(x, y)?.closest('.voice-panel'));
     })).toBe(true);
     await expect(handle.locator('path')).toHaveCSS('stroke-width', '2px');
@@ -2831,7 +2849,7 @@ test('成员条按拖动方向逐级展开，聚焦收起时按住即可看到�
   await page.mouse.up();
 });
 
-test('手柄点击展开与下拉到普通最大高度一致', async ({ page }) => {
+test('点击展开和切群保留上次观看高度，手动下拉才吸附最大高度', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await sharing(page, ['A']);
   await page.getByRole('button', { name: '观看成员A的共享画面' }).click();
@@ -2845,11 +2863,18 @@ test('手柄点击展开与下拉到普通最大高度一致', async ({ page }) 
   await handle.click();
   await expect.poll(height).toBe(0);
   await handle.click();
-  await expect.poll(height, { timeout: 2000 }).toBe(maximum);
+  await expect.poll(height).toBe(maximum - 20);
   await expect(page.locator('.call-viewing-panel')).not.toHaveClass(/is-expanded/);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.getByRole('button', { name: /^另一群组，/ }).click();
   await page.getByRole('button', { name: /^观看测试，/ }).click();
+  await expect.poll(height).toBe(maximum - 20);
+  const bounds = (await handle.boundingBox())!;
+  const x = bounds.x + 10, y = bounds.y + bounds.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 28, { steps: 7 });
+  await page.mouse.up();
   await expect.poll(height).toBe(maximum);
 });
 
@@ -2979,7 +3004,7 @@ test('手柄悬停提示点击方向，拖动可反向，停手恢复横线', as
   const bend = () => handle.locator('path').evaluate((path: SVGPathElement) =>
     path.getPointAtLength(path.getTotalLength() / 2).y - path.getPointAtLength(0).y);
   await handle.hover();
-  await expect.poll(bend).toBeCloseTo(0);
+  await expect.poll(bend).toBeCloseTo(-4);
   await handle.click();
   await expect(handle).toHaveAttribute('aria-expanded', 'true');
   await sharing(page, ['A']);
