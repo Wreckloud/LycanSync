@@ -292,6 +292,32 @@ async function sharing(page: Page, ids: string[]) {
   await page.evaluate((identities) => (window as unknown as { __viewingTest: { sharing(ids: string[]): void } }).__viewingTest.sharing(identities), ids);
 }
 
+test('右侧栏收起后仍能使用语音面板、麦克风和共享预览', async ({ page }, testInfo) => {
+  const callbar = page.getByTestId('callbar');
+  const close = page.getByRole('button', { name: '收起右侧栏' });
+  const open = page.getByRole('button', { name: '展开右侧栏' });
+  const directory = page.locator('#group-members-sidebar');
+  await expect(close.locator('svg path')).not.toHaveAttribute('transform', /.+/);
+  await page.locator('.group-main').screenshot({ path: testInfo.outputPath('voice-sidebar-expanded.png'), animations: 'disabled' });
+  await close.click();
+  await expect(directory).toBeHidden();
+  await expect(open.locator('svg path')).toHaveAttribute('transform', 'translate(24 0) scale(-1 1)');
+  await expect(page.getByTestId('participant-card')).toHaveCount(9);
+  await expect(callbar.getByText('语音已连接')).toBeVisible();
+  await callbar.getByRole('button', { name: '关闭麦克风' }).click();
+  await expect(callbar.getByRole('button', { name: '开启麦克风' })).toBeVisible();
+  await callbar.getByRole('button', { name: '开启麦克风' }).click();
+  await expect(callbar.getByRole('button', { name: '关闭麦克风' })).toBeVisible();
+  await page.locator('.group-main').screenshot({ path: testInfo.outputPath('voice-sidebar-collapsed.png'), animations: 'disabled' });
+  await sharing(page, ['A']);
+  await page.getByRole('button', { name: '观看成员A的共享画面' }).click();
+  await expect(page.locator('.viewing-tile')).toHaveCount(1);
+  await page.keyboard.press('Escape');
+  await open.click();
+  await expect(directory).toBeVisible();
+  await expect(callbar.getByText('语音已连接')).toBeVisible();
+});
+
 test('观看端打开已暂停的共享时本地显示提示，并在同一轨道恢复真实画面', async ({ page }, testInfo) => {
   const sourcePaused = (paused: boolean) => page.evaluate((value) => {
     (window as unknown as { __viewingTest: { sharePaused(id: string, paused: boolean): void } }).__viewingTest.sharePaused('A', value);
