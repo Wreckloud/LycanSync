@@ -300,6 +300,16 @@ test('右侧栏收起后仍能使用语音面板、麦克风和共享预览', as
   const handle = page.locator('.viewing-fold');
   const directory = page.locator('#group-members-sidebar');
   const clip = { x: 0, y: 0, width: page.viewportSize()!.width, height: 375 };
+  const symbolAlignment = () => toggle.locator('path').evaluate((path: SVGPathElement) => {
+    const heading = path.closest('.chat-heading')!;
+    const titleIcon = heading.querySelector('.chat-title svg')!.getBoundingClientRect();
+    const bounds = path.getBBox();
+    const matrix = path.getScreenCTM()!;
+    const rightEdge = Math.max(bounds.x * matrix.a + matrix.e, (bounds.x + bounds.width) * matrix.a + matrix.e)
+      + Math.abs(matrix.a) * Number.parseFloat(getComputedStyle(path).strokeWidth) / 2;
+    const centerY = (bounds.y + bounds.height / 2) * matrix.d + matrix.f;
+    return { rightGap: heading.getBoundingClientRect().right - rightEdge, centerOffset: centerY - titleIcon.top - titleIcon.height / 2 };
+  });
   await page.getByRole('button', { name: '离开当前群组语音' }).click();
   await expect(page.getByTestId('participant-card')).toHaveCount(0);
   const idleBounds = (await close.boundingBox())!;
@@ -320,6 +330,7 @@ test('右侧栏收起后仍能使用语音面板、麦克风和共享预览', as
   await close.hover();
   await expect(close).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await expect(close).toHaveCSS('border-top-width', '0px');
+  expect(await symbolAlignment()).toEqual({ rightGap: expect.closeTo(0), centerOffset: expect.closeTo(0) });
   const foldedBounds = (await close.boundingBox())!;
   expect(foldedBounds.x).toBeCloseTo(idleBounds.x);
   expect(foldedBounds.y).toBeCloseTo(idleBounds.y);
@@ -329,6 +340,7 @@ test('右侧栏收起后仍能使用语音面板、麦克风和共享预览', as
   await expect(open.locator('svg path')).toHaveAttribute('transform', 'translate(24 0) scale(-1 1)');
   await open.hover();
   await expect(open).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  expect(await symbolAlignment()).toEqual({ rightGap: expect.closeTo(0), centerOffset: expect.closeTo(0) });
   await page.screenshot({ path: testInfo.outputPath('voice-sidebar-expand-symbol.png'), clip });
   await handle.click();
   await expect(toggle).toHaveAttribute('inert', '');

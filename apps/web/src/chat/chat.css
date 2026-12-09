@@ -22,7 +22,7 @@
 .chat-title { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .chat-sync-status { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-left: auto; min-width: 0; color: var(--muted); font-size: 12px; font-weight: 400; }
 .chat-sync-status > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chat-heading > .member-sidebar-toggle { position: relative; z-index: 3; flex: none; width: 28px; height: 28px; margin-inline-start: auto; padding: 0; border: 0; background: transparent; transition: color var(--motion-feedback-duration) ease; }
+.chat-heading > .member-sidebar-toggle { position: relative; z-index: 3; flex: none; width: 28px; height: 28px; justify-items: end; margin-inline-start: auto; padding: 0; border: 0; background: transparent; transition: color var(--motion-feedback-duration) ease; }
 .chat-heading > .member-sidebar-toggle:is(:hover, :focus-visible):not(:disabled) { background: transparent; color: var(--text); }
 .group-main:has(> .voice-panel:not(.voice-preview)) .chat-heading > .member-sidebar-toggle { z-index: 1; }
 .chat-sync-status + .member-sidebar-toggle { margin-inline-start: 0; }

@@ -1431,7 +1431,7 @@ function participantListening(participant: Participant) {
                   :label="hideMemberSidebar ? '展开右侧栏' : '收起右侧栏'"
                   :inert="showingJoinedGroup && !!viewingTarget && !viewingWindows?.inlineFolded && !viewingWindows?.detached"
                   aria-controls="group-members-sidebar group-personal-card" :aria-expanded="!hideMemberSidebar" @click="toggleMemberSidebar">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  <svg width="8" height="16" viewBox="6 0 12 24" fill="none" stroke="currentColor"
                     stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="m7 17 5-5-5-5 M17 6v12" :transform="hideMemberSidebar ? 'translate(24 0) scale(-1 1)' : undefined" />
                   </svg>
