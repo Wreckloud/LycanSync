@@ -145,7 +145,9 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
     void registration.finally(() => { if (declarations.get(groupId) === registration) declarations.delete(groupId); });
   }
 
-  function enqueue(groupId: string, content: string, item?: DraftAttachment, replyTo?: ChatReply) {
+  function enqueue(groupId: string, draft: string | DraftAttachment, replyTo?: ChatReply) {
+    const item = typeof draft === 'string' ? undefined : draft;
+    const content = typeof draft === 'string' ? draft : '';
     const id = item?.id ?? crypto.randomUUID();
     const message: ChatMessage = { id, senderUserId: user.id, senderNickname: user.nickname,
       type: item?.kind ?? 'TEXT', content, replyTo, createdAt: new Date().toISOString(), attachment: item ? {

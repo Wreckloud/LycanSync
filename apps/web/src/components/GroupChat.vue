@@ -109,7 +109,7 @@ let deleteOriginal: ChatMessage | undefined;
 const deleteBackdropEvents = useBackdropDismiss(closeDelete);
 
 function attachmentCopyTarget(message: ChatMessage) {
-  if (!message.attachment || message.attachment.transferStatus || transfers.outgoing.has(message.id)) return;
+  if (message.type === 'TEXT' || !message.attachment || message.attachment.transferStatus || transfers.outgoing.has(message.id)) return;
   const kind = message.type === 'IMAGE' ? 'image' : chatMediaFormat(message.attachment)?.kind;
   if (kind === 'image') return '图片';
   if (kind === 'video' && window.lycanDesktop?.copyChatVideo) return '视频文件';
@@ -246,7 +246,7 @@ async function confirmDelete() {
     const key = deleteKey;
     if (key && original) {
       const result = await chatReeditRequest<{ expiresAt: string | null }>(props.group.id, id, 'delete', { key }, request.signal);
-      if (!request.signal.aborted && result.expiresAt) reedits?.add(id, { key, content: original.content,
+      if (!request.signal.aborted && result.expiresAt) reedits?.add(id, { key, content: original.type === 'TEXT' ? original.content : '',
         replyTo: original.replyTo, expiresAt: Date.parse(result.expiresAt) });
     } else await deleteChatMessage(props.group.id, id, request.signal);
     if (request.signal.aborted) return;
@@ -585,9 +585,9 @@ async function submit(restoreFocus = false) {
     const attachment: DraftAttachment = draft.recordingId !== undefined
       ? { id: draft.id, recordingId: draft.recordingId, kind: 'FILE', file: draft.file, previewUrl: draft.previewUrl }
       : { id: draft.id, kind: draft.sendOriginal ? 'FILE' : draft.kind, file: draft.file, previewUrl: draft.previewUrl, thumbnail: draft.thumbnail };
-    transfers.enqueue(groupId, '', attachment, !hasContent && index === 0 ? replyTo : undefined);
+    transfers.enqueue(groupId, attachment, !hasContent && index === 0 ? replyTo : undefined);
   });
-  if (hasContent) transfers.enqueue(groupId, content, undefined, replyTo);
+  if (hasContent) transfers.enqueue(groupId, content, replyTo);
   if (reedit) leaveReedit(false);
   await nextTick();
   if (disposed) return;
@@ -610,7 +610,7 @@ function senderAvatar(message: ChatMessage) {
 
 function replySummary(reply: ChatReply) {
   if (!reply.available) return '原消息已不可用';
-  if (reply.preview) return reply.preview;
+  if (reply.type === 'TEXT' && reply.preview) return reply.preview;
   if (reply.type === 'IMAGE') return '图片';
   if (reply.fileName) return `文件 · ${reply.fileName}`;
   return '文件';
@@ -619,7 +619,7 @@ function replySummary(reply: ChatReply) {
 function startReply(message: ChatMessage) {
   if (props.group.suspendedAt || reeditBusy.value) return;
   replying.value = { id: message.id, available: true, senderNickname: senderName(message), type: message.type,
-    preview: Array.from(message.content.trim().replace(/\s+/g, ' ')).slice(0, 120).join(''),
+    preview: message.type === 'TEXT' ? Array.from(message.content.trim().replace(/\s+/g, ' ')).slice(0, 120).join('') : null,
     fileName: message.attachment?.fileName ?? null };
   replyNotice.value = '';
   messageInput.value?.focus({ preventScroll: true });
@@ -746,8 +746,8 @@ function copyChatSelection(event: ClipboardEvent) {
   }
   const entries = messages.value.filter(message => selectedIds.has(message.id)).map(message => {
     const lines = [senderName(message) + '  ' + formatFullMessageTime(message.createdAt)];
-    if (message.content) lines.push(message.content);
-    if (message.attachment) {
+    if (message.type === 'TEXT') lines.push(message.content);
+    else if (message.attachment) {
       const kind = message.type === 'IMAGE' ? 'image' : chatMediaFormat(message.attachment)?.kind;
       const label = kind ? { image: '图片', video: '视频', audio: '音频' }[kind] : '文件';
       lines.push(('[' + label + '] ' + (message.attachment.fileName ?? '')).trimEnd());
@@ -876,7 +876,7 @@ onScopeDispose(() => {
                   <strong v-if="message.replyTo.available">{{ message.replyTo.senderNickname }}</strong>
                   <span>{{ replySummary(message.replyTo) }}</span><ChevronRight v-if="message.replyTo.available" :size="12" />
                 </button>
-                <MarkdownText v-if="message.content" class="chat-message-content" :content="message.content"
+                <MarkdownText v-if="message.type === 'TEXT' && message.content" class="chat-message-content" :content="message.content"
                   @link-error="messageActionError = '无法打开默认浏览器。'" />
                 <ChatTransferStatus v-if="transfers.outgoing.has(message.id) || message.attachment?.transferStatus"
                   :group-id="group.id" :message="message" :job="transfers.outgoing.get(message.id)" @retry="transfers.retry" @dismiss="transfers.forget" />
@@ -887,9 +887,9 @@ onScopeDispose(() => {
               </div>
             </div>
             <div class="chat-message-actions">
-              <ChatCopyButton v-if="message.content" :text="message.content" @copy-start="beginCopy"
+              <ChatCopyButton v-if="message.type === 'TEXT' && message.content" :text="message.content" @copy-start="beginCopy"
                 @copy-error="messageActionError = '复制失败，请选中正文后手动复制。'" />
-              <ChatCopyButton v-if="attachmentCopyTarget(message)" :target="attachmentCopyTarget(message)!"
+              <ChatCopyButton v-else-if="attachmentCopyTarget(message)" :target="attachmentCopyTarget(message)!"
                 :write="signal => writeAttachment(message, signal)" @copy-start="beginCopy"
                 @copy-error="messageActionError = $event || '复制附件失败，请重试。'" />
               <button v-if="replySupported && !message.attachment?.transferStatus && !transfers.outgoing.has(message.id)" type="button"

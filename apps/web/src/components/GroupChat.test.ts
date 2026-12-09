@@ -699,7 +699,7 @@ it('重试正在确认上一轮上传状态时，取消后不再启动新上传'
   const f = setup();
   try {
     f.sendFile.mockRejectedValueOnce(new Error('传输中断'));
-    f.transfers.enqueue('first', '', { id: 'retry-cancel', kind: 'FILE', file: new File(['file'], 'retry.bin'), previewUrl: '' });
+    f.transfers.enqueue('first', { id: 'retry-cancel', kind: 'FILE', file: new File(['file'], 'retry.bin'), previewUrl: '' });
     const job = f.transfers.outgoing.get('retry-cancel')!;
     await vi.waitFor(() => expect(job.state).toBe('failed'));
     const cleaned = deferred<void>();
