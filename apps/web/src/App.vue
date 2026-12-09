@@ -1404,7 +1404,7 @@ function participantListening(participant: Participant) {
           <div v-if="(pendingSwitchGroup && joinedGroup) || summaryError" class="layout-reveal">
             <div class="layout-reveal-inner">
               <div v-if="pendingSwitchGroup && joinedGroup" class="group-feedback-bar switch-confirm" role="alert">
-                <span>切换到“{{ pendingSwitchGroup.name }}”？当前共享将停止，进入新语音后麦克风默认开启。</span>
+                <span>切换到“{{ pendingSwitchGroup.name }}”？当前共享将停止。</span>
                 <button type="button" @click="pendingSwitchGroupId = null">取消</button>
                 <button type="button" class="confirm-button" @click="joinGroup(pendingSwitchGroup.id)">切换</button>
               </div>

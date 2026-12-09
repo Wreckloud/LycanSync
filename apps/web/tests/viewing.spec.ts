@@ -638,6 +638,7 @@ test('语音人数读取失败与切换确认共用提示条，确认优先', as
   await second.dblclick();
   await expect(feedback).toHaveCount(1);
   await expect(feedback).toHaveRole('alert');
+  await expect(feedback.locator('span')).toHaveText('切换到“另一群组”？当前共享将停止。');
   await feedback.getByRole('button', { name: '取消' }).click();
   await expect(feedback).toHaveText('暂时无法查询当前语音成员');
 });

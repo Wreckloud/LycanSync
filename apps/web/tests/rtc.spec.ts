@@ -340,7 +340,7 @@ test('通话中单击其他群只预览，双击时要求确认切换', async ({
   await page.getByRole('button', { name: '返回应用', exact: true }).click();
   await expect(page.getByTestId('callbar')).toHaveCSS('animation-name', 'none');
   await page.getByRole('button', { name: /周末车队，单击预览，双击加入语音/ }).dblclick();
-  await expect(page.locator('.switch-confirm')).toContainText('当前共享将停止，进入新语音后麦克风默认开启');
+  await expect(page.locator('.switch-confirm span')).toHaveText('切换到“周末车队”？当前共享将停止。');
   await page.getByRole('button', { name: '取消', exact: true }).click();
   await page.getByRole('button', { name: '返回当前通话群组' }).click();
   await expect(page.getByRole('heading', { name: '开黑小队' })).toBeVisible();
