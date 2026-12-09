@@ -87,11 +87,16 @@ class ReleaseMaintenanceTest(unittest.TestCase):
         self.assertEqual(retained.read_bytes(), b'different source')
 
     def test_damaged_current_release_stops_before_any_deletion(self):
-        (self.downloads / 'LycanSync-0.3.10-windows-x64-setup.exe').write_bytes(b'corrupt')
-        with self.assertRaises(ValueError):
-            maintenance.maintain(self.root, True)
-        self.assertTrue((self.downloads / 'LycanSync-0.3.8-windows-x64-setup.exe').exists())
-        self.assertTrue(self.stage.exists())
+        for name in ('LycanSync-0.3.10-windows-x64-setup.exe', 'latest.yml', 'LycanSync-setup.exe'):
+            with self.subTest(name=name):
+                file = self.downloads / name
+                original = file.read_bytes()
+                file.write_bytes(original + b'# corrupt\n')
+                with self.assertRaises(ValueError):
+                    maintenance.maintain(self.root, True)
+                self.assertTrue((self.downloads / 'LycanSync-0.3.8-windows-x64-setup.exe').exists())
+                self.assertTrue(self.stage.exists())
+                file.write_bytes(original)
 
     def test_repeated_cleanup_in_same_second_preserves_first_report(self):
         class Clock:

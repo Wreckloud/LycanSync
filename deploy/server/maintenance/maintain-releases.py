@@ -29,11 +29,10 @@ def maintain(root, apply=False):
         raise ValueError('无法确认当前发布版本')
     current = match[1].decode()
     version_key = lambda value: tuple(map(int, value.split('.')))
+    current_key = version_key(current)
     installers = {m[1]: p for p in downloads.iterdir() if not p.is_symlink() and p.is_file() and (m := INSTALLER.fullmatch(p.name))}
-    versions = sorted((v for v in installers if version_key(v) <= version_key(current)), key=version_key)
-    if not versions or versions[-1] != current:
+    if current not in installers:
         raise ValueError('当前版本的安装程序缺失')
-    keep = versions[-1:]
     hashes = {}
 
     def digest(file):
@@ -50,25 +49,22 @@ def maintain(root, apply=False):
         return hashes[key]
 
     # 删除前先确认当前版完整载荷及两个下载别名，历史版本不作为回滚材料保留。
-    for version in keep:
-        record = json.loads((downloads / f'LycanSync-{version}-release.json').read_text())
-        expected = {f'LycanSync-{version}-{suffix}' for suffix in [
-            'windows-x64-setup.exe', 'windows-x64-setup.exe.blockmap',
-            'obs-source.tar.gz', 'THIRD-PARTY-NOTICES.txt']}
-        if record['version'] != version or {f['name'] for f in record['files']} != expected | {'latest.yml'}:
-            raise ValueError('保留版本的分发记录不完整')
-        for entry in record['files']:
-            if entry['name'] == 'latest.yml' and version != current:
-                continue
-            file = downloads / entry['name']
-            if file.stat().st_size != entry['bytes'] or digest(file) != entry['sha256']:
-                raise ValueError(f'保留载荷校验失败：{file.name}')
+    record = json.loads((downloads / f'LycanSync-{current}-release.json').read_text())
+    expected = {f'LycanSync-{current}-{suffix}' for suffix in [
+        'windows-x64-setup.exe', 'windows-x64-setup.exe.blockmap',
+        'obs-source.tar.gz', 'THIRD-PARTY-NOTICES.txt']}
+    if record['version'] != current or {f['name'] for f in record['files']} != expected | {'latest.yml'}:
+        raise ValueError('保留版本的分发记录不完整')
+    for entry in record['files']:
+        file = downloads / entry['name']
+        if file.stat().st_size != entry['bytes'] or digest(file) != entry['sha256']:
+            raise ValueError(f'保留载荷校验失败：{file.name}')
     for suffix in ['.exe', '.exe.blockmap']:
         if digest(downloads / f'LycanSync-setup{suffix}') != digest(downloads / f'LycanSync-{current}-windows-x64-setup{suffix}'):
             raise ValueError('下载别名与当前版本不一致')
 
     actions = {}
-    retired = {v: p for v, p in installers.items() if version_key(v) < version_key(keep[0])}
+    retired = {v: p for v, p in installers.items() if version_key(v) < current_key}
     known_installers = {}
     for file in installers.values():
         known_installers.setdefault(file.stat().st_size, []).append(file)
@@ -98,7 +94,7 @@ def maintain(root, apply=False):
         actions[file] = 'retired-installer'
     for file in downloads.iterdir():
         match = ARTIFACT.fullmatch(file.name)
-        if file.is_file() and not file.is_symlink() and match and version_key(match[1]) < version_key(current):
+        if file.is_file() and not file.is_symlink() and match and version_key(match[1]) < current_key:
             actions[file] = 'retired-release-artifact'
     cutoff = (datetime.now(timezone.utc) - timedelta(days=3)).timestamp()
     maintenance = root / 'maintenance'
@@ -110,7 +106,7 @@ def maintain(root, apply=False):
                 actions[file] = 'expired-maintenance-report'
     plan = [{'path': str(p.relative_to(root)), 'reason': reason, 'bytes': p.stat().st_size,
              'inode': p.stat().st_ino, 'modifiedNs': p.stat().st_mtime_ns} for p, reason in sorted(actions.items())]
-    result = {'current': current, 'keepInstallers': keep, 'removeFiles': len(plan),
+    result = {'current': current, 'keepInstallers': [current], 'removeFiles': len(plan),
               'logicalBytes': sum(row['bytes'] for row in plan), 'applied': apply}
     if not apply:
         return result, plan
