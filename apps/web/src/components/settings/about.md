@@ -43,4 +43,4 @@
 ## 项目与许可
 
 * **相关链接**：[项目仓库](https://github.com/Wreckloud/LycanSync) · [作者 GitHub](https://github.com/Wreckloud)
-* **第三方许可**：桌面版发布附带 `THIRD-PARTY-NOTICES.txt`。Electron 和 Chromium 的许可文件可在安装目录中查看。
+* [**在线查看第三方许可**](https://lycansync.wreckloud.com/downloads/LycanSync-{{version}}-THIRD-PARTY-NOTICES.txt)。Electron 和 Chromium 的许可文件可在安装目录中查看。

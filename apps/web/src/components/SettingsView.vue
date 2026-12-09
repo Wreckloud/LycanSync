@@ -18,7 +18,8 @@ import ActivitySettings from './settings/ActivitySettings.vue';
 import AudioSettings from './settings/AudioSettings.vue';
 import ClientSettings from './settings/ClientSettings.vue';
 import DocumentReader from './DocumentReader.vue';
-import about from './settings/about.md?raw';
+import packageInfo from '../../package.json';
+import aboutMarkdown from './settings/about.md?raw';
 import OverlaySettings from './settings/OverlaySettings.vue';
 import ProfileSettings from './settings/ProfileSettings.vue';
 import SoundSettings from './settings/SoundSettings.vue';
@@ -34,6 +35,8 @@ import { SETTINGS_SECTIONS, settingsSectionTitle, type SettingsSectionId } from 
 import type { UserActivity, UserPresenceStatus } from '../presence/presenceApi';
 import type { PresenceMode } from '../presence/usePresencePreference';
 import type { GroupDetail } from '../group/groupApi';
+
+const about = aboutMarkdown.replace('{{version}}', packageInfo.version);
 
 const props = defineProps<{
   section: SettingsSectionId;
