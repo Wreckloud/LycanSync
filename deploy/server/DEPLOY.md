@@ -30,7 +30,7 @@ python3 install.py
 
 ## 2. 配置并启动
 
-配套固定 LiveKit 客户端提交 `1ca3298` 与服务端提交 `0d762b4`（协议 19），包含重复共享停止后的资源回收修复。服务端另应用 H.264 屏幕共享恢复补丁。部署包的 `livekit/` 包含经 SHA-256 校验的 Linux amd64 二进制、Dockerfile、来源记录与许可证，Compose 直接组装镜像。旧本机覆盖文件如果固定了其他 LiveKit 镜像，需同步移除覆盖或更新为 `lycansync-livekit:1.13.11-0d762b4-share-recovery`。源码和重建方法见仓库 `vendor/livekit/README.md`。
+配套固定 LiveKit 客户端提交 `1ca3298` 与服务端提交 `0d762b4`（协议 19），包含重复共享停止后的资源回收修复。服务端另应用 H.264 屏幕共享恢复补丁。部署包的 `livekit/` 包含经 SHA-256 校验的 Linux amd64 二进制、Dockerfile、来源记录与许可证，Compose 直接组装镜像。旧本机覆盖文件如果固定了其他 LiveKit 镜像，需同步移除覆盖或更新为 `lycansync-livekit:1.13.11-0d762b4-share-recovery-r2`。源码和重建方法见仓库 `vendor/livekit/README.md`。
 
 只更新媒体服务时，先保留现行镜像与配置，运行 `docker compose build livekit`。确认语音房无人后，运行 `docker compose up -d --no-deps livekit`，再检查健康、入房与共享。涉及 API 配套升级时，同步备份并更新 API，验收后再发布所需客户端版本。
 
