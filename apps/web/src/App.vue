@@ -1426,6 +1426,7 @@ function participantListening(participant: Participant) {
         <div class="group-conversation" :class="{ 'member-sidebar-collapsed': hideMemberSidebar }">
           <div class="conversation-main">
             <GroupChat v-if="selectedGroup" :key="selectedGroup.id" :group="selectedGroup"
+              :switching-group="!initialLoading"
               :recording-attachment="recordingShare.pending.value?.groupId === selectedGroup.id ? recordingShare.pending.value.entry : undefined"
               @recording-consumed="recordingShare.pending.value = null"
               :sync-error="groupError || (presenceConnectionLost ? '暂时无法更新成员状态。' : '')" @retry-sync="retryGroupSync"

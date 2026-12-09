@@ -17,7 +17,7 @@ function message(id: string): ChatMessage {
 function setup() {
   vi.stubGlobal('document', { visibilityState: 'visible' });
   const scope = effectScope(); scopes.push(scope);
-  const cache: AccountCache = { revision: 0, read: vi.fn().mockResolvedValue(null), write: vi.fn(),
+  const cache: AccountCache = { revision: 0, peekMessages: vi.fn().mockReturnValue(null), read: vi.fn().mockResolvedValue(null), write: vi.fn(),
     discard: vi.fn(), revokeGroup: vi.fn(), allowGroups: vi.fn(), dispose: vi.fn() };
   const scroll: Parameters<typeof useGroupMessages>[0]['scroll'] = {
     list: ref({} as HTMLElement), atBottom: ref(false), followingScroll: ref(false), unreadMessageIds: ref<string[]>([]),
@@ -100,6 +100,19 @@ it('恢复一页后，空轮询和切群保留完整的 500 条快照', async ()
   vi.mocked(findMessages).mockResolvedValueOnce({ messages: [], hasMore: false, deletionCursor: 42 });
   await f.messages.refresh();
   expect(f.messages.messages.value).toEqual(cached.slice(-30));
+  f.scope.stop();
+  expect(f.cache.write).toHaveBeenLastCalledWith('messages', 'group', { messages: cached, hasMore: false, deletionCursor: 42 });
+});
+
+it('切回刚访问的群时同步回显最近一页，再用同一快照校对服务端', async () => {
+  const f = setup();
+  const cached = Array.from({ length: 500 }, (_, index) => message('cached-' + index));
+  vi.mocked(f.cache.peekMessages!).mockReturnValue({ messages: cached, hasMore: false, deletionCursor: 42 });
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: [], hasMore: false, deletionCursor: 42 });
+  const refreshing = f.messages.refresh();
+  expect(f.messages.messages.value).toEqual(cached.slice(-30));
+  expect(f.cache.read).not.toHaveBeenCalled();
+  await refreshing;
   f.scope.stop();
   expect(f.cache.write).toHaveBeenLastCalledWith('messages', 'group', { messages: cached, hasMore: false, deletionCursor: 42 });
 });

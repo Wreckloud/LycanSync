@@ -29,12 +29,29 @@ it('成员资格未确认时不读写，撤销资格删除本群历史与图片'
   first.allowGroups(['group']);
   expect(await first.read('members', 'group')).toBeNull();
   await first.write('messages', 'group', { text: '历史' });
+  expect(first.peekMessages?.('group')).toEqual({ text: '历史' });
   await first.write('image', 'group', new Blob(['image']), 'picture');
   await first.revokeGroup('group');
+  expect(first.peekMessages?.('group')).toBeNull();
   expect(await first.read('messages', 'group')).toBeNull();
   first.allowGroups(['group']);
   expect(await first.read('image', 'group', 'picture')).toBeNull();
   expect(await first.read('messages', 'group')).toBeNull();
+});
+
+it('只保留最近用过的两份内存快照，其他群仍可从磁盘读取', async () => {
+  const first = cache();
+  first.allowGroups(['group', 'second', 'third']);
+  await first.write('messages', 'group', ['first']);
+  await first.write('messages', 'second', ['second']);
+  expect(first.peekMessages?.('group')).toEqual(['first']);
+  const pending = first.write('messages', 'third', ['third']);
+  expect(first.peekMessages?.('third')).toEqual(['third']);
+  expect(first.peekMessages?.('second')).toBeNull();
+  await pending;
+  expect(await first.read('messages', 'second')).toEqual(['second']);
+  await clearLocalContentCache('alice');
+  expect(first.peekMessages?.('third')).toBeNull();
 });
 
 it('清除前尚未完成的账号解析不能重新落盘', async () => {

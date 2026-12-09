@@ -37,7 +37,7 @@ type PendingAttachment = DraftAttachment & {
   thumbnailRequest?: AbortController;
   originalSizeError?: string;
 };
-const props = defineProps<{ group: GroupSummary; members: GroupMember[]; user: AuthUser; syncError?: string; recordingAttachment?: RecordingLibraryEntry }>();
+const props = defineProps<{ group: GroupSummary; members: GroupMember[]; user: AuthUser; syncError?: string; recordingAttachment?: RecordingLibraryEntry; switchingGroup?: boolean }>();
 const emit = defineEmits<{ initialLoad: [groupId: string]; retrySync: []; recordingConsumed: [] }>();
 const pendingPreview = ref<PendingAttachment | null>(null);
 const cache = inject(ACCOUNT_CACHE, null);
@@ -834,10 +834,11 @@ onScopeDispose(() => {
       <slot name="heading-action" :preserve-position="scroll.preserveSidebarPosition" />
     </div>
     <div class="chat-timeline">
-      <div :ref="scroll.list" class="message-list" :class="{ 'group-content-ready': initialLoaded }"
+      <div :ref="scroll.list" class="message-list"
         @scroll="onScroll" @scrollend="onScrollEnd" @wheel="onWheel" @pointerdown="startChatSelection"
         @keydown="['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes($event.key) && cancelScrollFollow()">
-        <div v-if="!initialLoaded && (pollError || initialLoadingHint)" class="chat-initial-state" :class="{ 'is-empty': !messages.length }">
+        <div v-if="!initialLoaded && (pollError || initialLoadingHint || (switchingGroup && !messages.length))"
+          class="chat-initial-state" :class="{ 'is-empty': !messages.length, 'is-switching': switchingGroup && !pollError }">
           <template v-if="pollError">
             <p class="chat-read-error" role="alert">{{ pollError }}</p>
             <button type="button" class="chat-retry" :disabled="refreshing" @click="retrySync">{{ refreshing ? '正在重试…' : '重新读取消息' }}</button>

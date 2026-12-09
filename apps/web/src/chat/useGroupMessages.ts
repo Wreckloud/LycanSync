@@ -162,7 +162,8 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
     try {
       if (!cacheLoaded) {
         cacheLoaded = true;
-        const cached = cache ? await cache.read<MessageCacheSnapshot>('messages', groupId) : null;
+        const warm = cache?.peekMessages?.<MessageCacheSnapshot>(groupId);
+        const cached = warm ?? (cache ? await cache.read<MessageCacheSnapshot>('messages', groupId) : null);
         if (controller.signal.aborted || disposed || pollRequest !== controller) return null;
         if (cached && Array.isArray(cached.messages) && cached.messages.length <= MESSAGE_CACHE_LIMIT
             && cached.messages.every(message => message && typeof message.id === 'string' && typeof message.content === 'string'

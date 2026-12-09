@@ -1421,6 +1421,45 @@ test('历史请求失败可重试，到底后不再请求更早消息', async ({
   expect(historyRequests).toBe(2);
 });
 
+test('切群无缓存时显示读取状态，切回时首帧已有消息', async ({ page }) => {
+  await mockChatShell(page);
+  const other = { ...group, id: 'f45d69f7-ea7d-4a4f-b0bb-b17d91b78dc2', name: '第二群组' };
+  let release!: () => void;
+  const coldResponse = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/groups**', async route => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    if (pathname === '/api/groups') return route.fulfill({ json: [group, other] });
+    if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
+    if (pathname.endsWith(other.id)) return route.fulfill({ json: other });
+    if (pathname.endsWith('/messages')) {
+      if (searchParams.has('afterMessageId')) return route.fulfill({ json: { messages: [], hasMore: false } });
+      if (pathname.includes(other.id)) await coldResponse;
+      return route.fulfill({ json: { messages: [chatMessage(1, pathname.includes(other.id) ? 'B' : 'A')], hasMore: false } });
+    }
+    if (pathname.endsWith('/presences')) return route.fulfill({ json: [] });
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('/');
+  await expect(page.getByText('A消息 1', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: /^第二群组，/ }).click();
+  try {
+    const target = page.getByRole('region', { name: '第二群组群聊' });
+    await expect(target.getByText('正在读取消息…')).toBeVisible();
+    await expect(target.locator('[data-message-id]')).toHaveCount(0);
+  } finally { release(); }
+  await expect(page.getByText('B消息 1', { exact: true })).toBeVisible();
+
+  const sample = await page.evaluate(async () => {
+    const button = document.querySelector<HTMLButtonElement>('[aria-label^="周末开黑，"]')!;
+    button.click();
+    await new Promise(requestAnimationFrame);
+    const list = document.querySelector('[aria-label="周末开黑群聊"] .message-list')!;
+    return { ids: [...list.querySelectorAll<HTMLElement>('[data-message-id]')].map(row => row.dataset.messageId),
+      opacity: getComputedStyle(list).opacity };
+  });
+  expect(sample).toEqual({ ids: ['A01'], opacity: '1' });
+});
+
 test('切换群组时取消旧群组的历史与轮询请求，迟到响应不会串入新群组', async ({ page }) => {
   await mockChatShell(page);
   const otherGroup = { ...group, id: 'f45d69f7-ea7d-4a4f-b0bb-b17d91b78dc2', name: '第二群组' };
