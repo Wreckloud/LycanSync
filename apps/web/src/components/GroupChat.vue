@@ -246,7 +246,7 @@ async function confirmDelete() {
     const key = deleteKey;
     if (key && original) {
       const result = await chatReeditRequest<{ expiresAt: string | null }>(props.group.id, id, 'delete', { key }, request.signal);
-      if (!request.signal.aborted && result.expiresAt) reedits?.add(id, { key, content: original.type === 'TEXT' ? original.content : '',
+      if (!request.signal.aborted && result.expiresAt) reedits?.add(id, { key, content: original.content,
         replyTo: original.replyTo, expiresAt: Date.parse(result.expiresAt) });
     } else await deleteChatMessage(props.group.id, id, request.signal);
     if (request.signal.aborted) return;
@@ -746,8 +746,8 @@ function copyChatSelection(event: ClipboardEvent) {
   }
   const entries = messages.value.filter(message => selectedIds.has(message.id)).map(message => {
     const lines = [senderName(message) + '  ' + formatFullMessageTime(message.createdAt)];
-    if (message.type === 'TEXT') lines.push(message.content);
-    else if (message.attachment) {
+    if (message.content) lines.push(message.content);
+    if (message.attachment) {
       const kind = message.type === 'IMAGE' ? 'image' : chatMediaFormat(message.attachment)?.kind;
       const label = kind ? { image: '图片', video: '视频', audio: '音频' }[kind] : '文件';
       lines.push(('[' + label + '] ' + (message.attachment.fileName ?? '')).trimEnd());
@@ -876,7 +876,8 @@ onScopeDispose(() => {
                   <strong v-if="message.replyTo.available">{{ message.replyTo.senderNickname }}</strong>
                   <span>{{ replySummary(message.replyTo) }}</span><ChevronRight v-if="message.replyTo.available" :size="12" />
                 </button>
-                <MarkdownText v-if="message.type === 'TEXT' && message.content" class="chat-message-content" :content="message.content"
+                <!-- 旧附件消息可能带配文，新配文会作为独立文字消息发送。 -->
+                <MarkdownText v-if="message.content" class="chat-message-content" :content="message.content"
                   @link-error="messageActionError = '无法打开默认浏览器。'" />
                 <ChatTransferStatus v-if="transfers.outgoing.has(message.id) || message.attachment?.transferStatus"
                   :group-id="group.id" :message="message" :job="transfers.outgoing.get(message.id)" @retry="transfers.retry" @dismiss="transfers.forget" />

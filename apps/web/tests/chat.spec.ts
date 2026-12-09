@@ -55,7 +55,7 @@ test('只有删除者可重新编辑，恢复附件和引用后再发并回到�
   const peer = await context.newPage();
   const target = { ...chatMessage(1), senderUserId: 'peer', senderNickname: '归芒', content: '把刚才那段发给我' };
   const quote = { id: target.id, available: true, senderNickname: '归芒', type: target.type, preview: target.content, fileName: null };
-  const source = { ...fileMessage('A02', 'retained', '周末录像.mp4'), replyTo: quote };
+  const source = { ...fileMessage('A02', 'retained', '周末录像.mp4', '原配文'), replyTo: quote };
   const expiration = () => new Date(Date.now() + 300_000).toISOString();
   const operations: string[] = [];
   let deleted = false;
@@ -99,6 +99,7 @@ test('只有删除者可重新编辑，恢复附件和引用后再发并回到�
     });
     await tab.goto('/');
     await expect(tab.locator('[data-message-id="A02"] .chat-reply-link')).toContainText(target.content);
+    await expect(tab.getByText('原配文')).toBeVisible();
   }
   await page.bringToFront();
   const composer = page.getByRole('textbox', { name: '消息内容' });
@@ -119,7 +120,7 @@ test('只有删除者可重新编辑，恢复附件和引用后再发并回到�
   await row.getByRole('button', { name: '重新编辑' }).click();
   await choice.getByRole('button', { name: '继续编辑' }).click();
   await expect(composer).toBeFocused();
-  await expect(composer).toHaveValue('');
+  await expect(composer).toHaveValue('原配文');
   await expect(page.locator('.composer').getByText('周末录像.mp4')).toBeVisible();
   await expect(page.locator('.composer').getByText('回复 归芒')).toBeVisible();
   await page.locator('.composer').screenshot({ path: testInfo.outputPath('reedit-composer.png'), animations: 'disabled' });
@@ -297,7 +298,7 @@ test('跨消息复制完整记录和附件说明，单段文字仍按选区复�
   const transcript = await copy();
   const entries = transcript!.split('\n\n');
   expect(entries.map(entry => entry.slice(entry.indexOf('\n') + 1))).toEqual([
-    '**A消息** 2', '[图片]', '[视频] 合练.mp4', '[文件] 战术.txt', 'A消息 6']);
+    '**A消息** 2', '[图片]', '第二局\n[视频] 合练.mp4', '[文件] 战术.txt', 'A消息 6']);
   expect(entries[0]).toMatch(/^群主  .*2026.*:\d{2}:02\n/);
   expect(entries.at(-1)).toMatch(/^队友  .*:\d{2}:06\n/);
   await page.mouse.click(end.left, end.middle);
@@ -1873,7 +1874,7 @@ test('三张图按预览顺序发送，图片和末尾配文可分别复制与�
   await page.getByLabel('消息内容').press('Escape');
   const videoRow = page.locator('[data-message-id="A01"]');
   await videoRow.hover();
-  await expect(videoRow.locator('.chat-message-content')).toHaveCount(0);
+  await expect(videoRow.locator('.chat-message-content')).toHaveText('旧视频配文');
   await expect(videoRow.locator('.chat-copy-action')).toHaveCount(1);
   await expect(videoRow.getByRole('button', { name: '复制视频文件' })).toHaveCSS('opacity', '1');
   await videoRow.getByRole('button', { name: '复制视频文件' }).click();
