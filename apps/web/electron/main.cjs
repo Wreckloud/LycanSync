@@ -1241,6 +1241,7 @@ ipcMain.handle('diagnostics:clear-saved', (event) => {
 async function prepareDiagnosticReport(event, text, upload) {
   if (!trustedSender(event) || closing || diagnosticExportPending) throw new Error('当前不能导出诊断。');
   const current = parseDiagnosticReport(text);
+  if (current.schemaVersion !== 15) throw new Error('诊断报告版本无效。');
   diagnosticExportPending = true;
   const revision = sessionRevision;
   try {
@@ -1268,8 +1269,8 @@ async function prepareDiagnosticReport(event, text, upload) {
           .sort((a, b) => Date.parse(b.endedAt) - Date.parse(a.endedAt))[0];
         if (latest) report = { ...latest, notes: current.notes };
       } else {
-        report.savedReports = report.schemaVersion >= 15 ? await compactSavedSamples(report, retained.reports) : retained.reports;
-        if (report.schemaVersion >= 15) report.savedSampleReferences = '历史 samples 中的 $ref 是本文件内的 JSON Pointer，指向完整采样。';
+        report.savedReports = await compactSavedSamples(report, retained.reports);
+        report.savedSampleReferences = '历史 samples 中的 $ref 是本文件内的 JSON Pointer，指向完整采样。';
         report.unavailableReports = retained.unavailable;
         unavailableCount = retained.unavailable.length;
       }

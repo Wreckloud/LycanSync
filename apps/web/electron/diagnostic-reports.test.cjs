@@ -23,7 +23,7 @@ function savedReport(version) {
     events: [{ stage: 'screenVideoPublished' }] };
 }
 
-function report(version) { return JSON.stringify(savedReport(version)); }
+function report(version, schemaVersion = 9) { return JSON.stringify({ ...savedReport(version), schemaVersion }); }
 
 test('新回放报告使用 schema 10，已有 schema 9 报告仍能保留并导出', async context => {
   const f = await fixture(context);
@@ -224,7 +224,7 @@ function ipcFixture() {
 
 test('主动上传只发送一份最新报告并保存相同内容，无需选择位置', async () => {
   const f = ipcFixture();
-  const result = await f.handlers.get('diagnostics:prepare-upload')({ trusted: true }, report('new-version'));
+  const result = await f.handlers.get('diagnostics:prepare-upload')({ trusted: true }, report('new-version', 15));
   const body = JSON.parse(require('node:zlib').gunzipSync(result.gzip));
   assert.equal(body.kind, 'lycansync-diagnostics');
   assert.equal(body.savedReports, undefined);
@@ -241,7 +241,7 @@ test('刚重开没有通话样本时，主动上传最近可排障报告并使�
     samples: [{ audio: [{ packetsLost: 4 }] }] };
   f.state.savedDiagnosticReports.all = async () => ({ reports: { previous }, unavailable: [] });
   const result = await f.handlers.get('diagnostics:prepare-upload')({ trusted: true },
-    JSON.stringify({ ...savedReport('new'), notes: 'new note', samples: [] }));
+    JSON.stringify({ ...savedReport('new'), schemaVersion: 15, notes: 'new note', samples: [] }));
   const body = JSON.parse(require('node:zlib').gunzipSync(result.gzip));
   assert.deepEqual(body, { ...previous, notes: 'new note' });
   assert.deepEqual(body, f.writes[0].report);
@@ -261,7 +261,7 @@ test('后台停收的轨道占满滚动窗口后，主动上传仍能取得最�
   const f = ipcFixture();
   f.state.savedDiagnosticReports = store;
   const upload = async entry => {
-    const result = await f.handlers.get('diagnostics:prepare-upload')({ trusted: true }, JSON.stringify(entry));
+    const result = await f.handlers.get('diagnostics:prepare-upload')({ trusted: true }, JSON.stringify({ ...entry, schemaVersion: 15 }));
     return JSON.parse(require('node:zlib').gunzipSync(result.gzip));
   };
   const body = await upload({ ...background, notes: '刚才看画面时一直等待' });
@@ -303,7 +303,7 @@ test('合并导出可逐条还原重叠窗口和旧版快照，同一时刻不�
 test('本地副本无法写入时仍能上传，并明确返回保存结果', async () => {
   const f = ipcFixture();
   f.state.writeFile = async () => { throw new Error('disk full'); };
-  const result = await f.handlers.get('diagnostics:prepare-upload')({ trusted: true }, report('current'));
+  const result = await f.handlers.get('diagnostics:prepare-upload')({ trusted: true }, report('current', 15));
   assert.equal(result.filePath, null);
   assert.equal(JSON.parse(require('node:zlib').gunzipSync(result.gzip)).kind, 'lycansync-diagnostics');
 });
@@ -474,7 +474,7 @@ test('保存只接受可信页面且不落盘体验说明，上次导出不混�
   const checkpoint = handlers.get('diagnostics:checkpoint');
   await assert.rejects(checkpoint({ trusted: false }, report('test')), /不能保存/);
   await assert.rejects(checkpoint({ trusted: true }, '{}'), /无效/);
-  const text = JSON.stringify({ ...JSON.parse(report('new-version')), notes: 'private feedback' });
+  const text = JSON.stringify({ ...savedReport('new-version'), schemaVersion: 15, notes: 'private feedback' });
   const bytes = await checkpoint({ trusted: true }, text);
   assert.equal(bytes, Buffer.byteLength(JSON.stringify(saved[0])));
   assert.equal(saved[0].notes, '');
@@ -529,16 +529,14 @@ test('自动保存失败明确拒绝并留下固定存储原因，不把磁盘�
 });
 
 
-test('手动导出与自动保存共用9至15版校验，非法报告不打开保存框', async () => {
+test('合并导出要求当前格式，仍可合并磁盘上的旧报告', async () => {
   const f = ipcFixture();
   const exportReport = f.handlers.get('diagnostics:export');
-  for (const schemaVersion of [9, 10, 11, 12, 13, 14, 15]) {
-    await exportReport({ trusted: true }, JSON.stringify({ ...JSON.parse(report('current')), schemaVersion }));
-    assert.equal(f.writes.at(-1).report.schemaVersion, schemaVersion);
+  for (const schemaVersion of [8, 9, 14, 16]) {
+    await assert.rejects(exportReport({ trusted: true }, report('bad', schemaVersion)), /无效/);
   }
-  const opened = f.dialogOptions.length;
-  for (const schemaVersion of [8, 16]) {
-    await assert.rejects(exportReport({ trusted: true }, JSON.stringify({ ...JSON.parse(report('bad')), schemaVersion })), /无效/);
-  }
-  assert.equal(f.dialogOptions.length, opened);
+  assert.equal(f.writes.length, 0);
+  await exportReport({ trusted: true }, report('current', 15));
+  assert.equal(f.writes[0].report.schemaVersion, 15);
+  assert.equal(f.writes[0].report.savedReports.previous.schemaVersion, 9);
 });

@@ -7,7 +7,7 @@ const { join } = require('node:path');
 const { test } = require('node:test');
 const { createMediaDiagnostics, readDiagnosticEvents, createProcessMetricsReader, observeVoiceSignalFailures } = require('./media-diagnostics.cjs');
 const { EventEmitter } = require('node:events');
-const { parseDiagnosticReport } = require('./diagnostic-reports.cjs');
+const { compactSavedSamples, parseDiagnosticReport } = require('./diagnostic-reports.cjs');
 
 test('缩略图诊断保留覆盖率与失败，不导出窗口身份或画面', async context => {
   const directory = await mkdtemp(join(tmpdir(), 'lycan-thumbnail-diagnostics-'));
@@ -578,7 +578,7 @@ function exportFixture() {
   assert.ok(start >= 0 && end > start);
   let exportReport;
   const calls = { read: 0, dialog: 0, writes: [], ranges: [], flushed: 0, exportDirectory: null, dialogOptions: null };
-  const state = { closing: false, sessionRevision: 0, diagnosticExportPending: false, trustedSender: () => true, parseDiagnosticReport,
+  const state = { closing: false, sessionRevision: 0, diagnosticExportPending: false, trustedSender: () => true, compactSavedSamples, parseDiagnosticReport,
     saveDirectories: { exportDirectory: async () => join('/private', 'exports') },
     diagnosticStartedAt: Date.parse('2026-10-14T00:00:00Z'), writeMediaDiagnostic: { flush: async () => { calls.flushed++; } },
     savedDiagnosticReports: { all: async () => ({ reports: {}, unavailable: [] }) },
@@ -596,7 +596,7 @@ function exportFixture() {
     ipcMain: { on() {}, handle: (name, callback) => { if (name === 'diagnostics:export') exportReport = callback; } },
   };
   runInNewContext(main.slice(start, end), state);
-  const text = JSON.stringify({ kind: 'lycansync-diagnostics', schemaVersion: 9,
+  const text = JSON.stringify({ kind: 'lycansync-diagnostics', schemaVersion: 15,
     startedAt: '2026-10-15T00:00:00Z', endedAt: '2026-10-15T00:00:01Z', samples: [] });
   return { state, calls, text, exportReport: (...args) => exportReport(...args) };
 }
@@ -608,7 +608,7 @@ test('诊断导出仅允许可信页面，验证格式并通过用户选址写�
   assert.equal(calls.read, 0);
   state.trustedSender = () => true;
   await assert.rejects(exportReport({}, '{}'), /无效/);
-  await assert.rejects(exportReport({}, text.replace('"schemaVersion":9', '"schemaVersion":8')), /无效/);
+  await assert.rejects(exportReport({}, text.replace('"schemaVersion":15', '"schemaVersion":8')), /无效/);
   await assert.rejects(exportReport({}, 'x'.repeat(8 * 1024 * 1024 + 1)), /过大/);
   state.saveDirectories.exportDirectory = async () => '/selected';
   await exportReport({}, text);
