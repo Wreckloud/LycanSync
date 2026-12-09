@@ -206,7 +206,7 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
     </section>
     <Transition leave-active-class="settings-page-leave-active" leave-to-class="settings-page-leave-to"
       @before-leave="($event as HTMLElement).inert = true">
-      <DocumentReader v-if="aboutEntry" class="settings-about" :content="about" back-label="返回客户端" @back="closeAbout" />
+      <DocumentReader v-if="aboutEntry" class="settings-about" :content="about" back-label="返回" @back="closeAbout" />
     </Transition>
   </main>
 </template>
