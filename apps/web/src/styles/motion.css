@@ -63,7 +63,7 @@
 .layout-reveal-enter-from, .layout-reveal-leave-to { grid-template-rows: 0fr; opacity: 0; }
 .layout-reveal-leave-active { pointer-events: none; }
 
-.settings-view { clip-path: inset(0); }
+.settings-view, .settings-about { clip-path: inset(0); }
 .settings-page-enter-active { transition: clip-path var(--motion-expand-duration) ease-in-out; }
 .settings-page-enter-from { clip-path: inset(0 0 0 100%); }
 .settings-page-leave-active { pointer-events: none; transition: opacity var(--motion-surface-duration) var(--motion-ease), transform var(--motion-surface-duration) var(--motion-ease); }

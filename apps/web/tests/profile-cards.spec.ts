@@ -164,7 +164,24 @@ test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, tes
     return element.scrollTop;
   });
   expect(previousScroll).toBeGreaterThan(0);
-  await page.keyboard.press('Enter');
+  const entryMotion = await about.evaluate((button: HTMLButtonElement) => new Promise(resolve => {
+    const view = button.closest<HTMLElement>('.settings-view')!;
+    const timeout = window.setTimeout(() => resolve(null), 1000);
+    view.addEventListener('transitionrun', function onEntry(event) {
+      const reader = event.target as HTMLElement;
+      if (!reader.classList.contains('settings-about') || event.propertyName !== 'clip-path') return;
+      view.removeEventListener('transitionrun', onEntry);
+      window.clearTimeout(timeout);
+      const transition = reader.getAnimations().find(animation => animation instanceof CSSTransition
+        && animation.transitionProperty === 'clip-path')!;
+      transition.pause();
+      transition.currentTime = 80;
+      resolve({ duration: transition.effect!.getTiming().duration,
+        start: (transition.effect as KeyframeEffect).getKeyframes()[0].clipPath });
+    });
+    button.click();
+  }));
+  expect(entryMotion).toEqual({ duration: 160, start: 'inset(0px 0px 0px 100%)' });
 
   const reader = settings.getByRole('region', { name: '文档阅读' });
   const title = reader.getByRole('heading', { name: '关于 LycanSync', exact: true });
@@ -172,6 +189,10 @@ test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, tes
   const repositoryLink = reader.getByRole('article').getByRole('link', { name: '项目仓库', exact: true });
   const profileLink = reader.getByRole('link', { name: '作者 GitHub', exact: true });
   await expect(title).toBeFocused();
+  await expect(settings.locator('.settings-main')).toBeVisible();
+  await expect(settings.locator('.settings-main')).toHaveAttribute('inert', '');
+  await page.screenshot({ path: testInfo.outputPath('about-enter.png') });
+  await reader.evaluate(element => element.getAnimations().forEach(animation => animation.play()));
   await expect(outline.getByRole('link', { name: '怎么有了 LycanSync' })).toBeVisible();
   await expect(settings.getByRole('navigation', { name: '设置栏目' })).toBeHidden();
   await expect(returnToChat).toBeEnabled();

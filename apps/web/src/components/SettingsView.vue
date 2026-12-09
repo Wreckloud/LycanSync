@@ -78,6 +78,7 @@ const heading = ref<HTMLElement | null>(null);
 const settingsContent = ref<HTMLElement | null>(null);
 const aboutEntry = ref<HTMLButtonElement | null>(null);
 const readingDocument = computed(() => aboutEntry.value !== null);
+const aboutCoveredSettings = ref(false);
 let settingsScrollTop = 0;
 const profileSettings = ref<InstanceType<typeof ProfileSettings> | null>(null);
 const accountSettings = ref<InstanceType<typeof AccountSettings> | null>(null);
@@ -154,7 +155,7 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
 <template>
   <main class="settings-view" aria-label="设置" :inert="interactionBlocked"
     @keydown.esc.stop="aboutEntry ? closeAbout() : closeSettings()">
-    <nav v-show="!aboutEntry" class="settings-sidebar" aria-label="设置栏目">
+    <nav v-show="!readingDocument || !aboutCoveredSettings" class="settings-sidebar" aria-label="设置栏目" :inert="readingDocument">
       <div class="settings-navigation">
         <button v-for="item in visibleSections" :key="item.id" type="button"
           :class="{ 'is-selected': activeSection === item.id }" :aria-current="activeSection === item.id ? 'page' : undefined"
@@ -165,7 +166,7 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
       </div>
       <div class="settings-footer-space" aria-hidden="true" />
     </nav>
-    <section v-show="!aboutEntry" class="settings-main">
+    <section v-show="!readingDocument || !aboutCoveredSettings" class="settings-main" :inert="readingDocument">
       <header class="settings-header">
         <div class="settings-header-content">
           <h1 ref="heading" tabindex="-1">{{ sectionTitle }}</h1>
@@ -204,8 +205,8 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
           :room="rtc.room" :report="diagnosticReport" @open-about="openAbout" />
       </div>
     </section>
-    <Transition leave-active-class="settings-page-leave-active" leave-to-class="settings-page-leave-to"
-      @before-leave="($event as HTMLElement).inert = true">
+    <Transition name="settings-page" @after-enter="aboutCoveredSettings = readingDocument"
+      @before-leave="aboutCoveredSettings = false; ($event as HTMLElement).inert = true">
       <DocumentReader v-if="aboutEntry" class="settings-about" :content="about" back-label="返回" @back="closeAbout" />
     </Transition>
   </main>
