@@ -77,7 +77,9 @@ const emit = defineEmits<{ notice: [message: string]; recordingLibrary: []; clos
 const heading = ref<HTMLElement | null>(null);
 const settingsContent = ref<HTMLElement | null>(null);
 const aboutEntry = ref<HTMLButtonElement | null>(null);
-const readingDocument = computed(() => aboutEntry.value !== null);
+const aboutLeaving = ref(false);
+// 名片在设置页之外，等文档退场后再恢复，避免盖到动画上。
+const readingDocument = computed(() => aboutEntry.value !== null || aboutLeaving.value);
 let settingsScrollTop = 0;
 const profileSettings = ref<InstanceType<typeof ProfileSettings> | null>(null);
 const accountSettings = ref<InstanceType<typeof AccountSettings> | null>(null);
@@ -204,7 +206,11 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
           :room="rtc.room" :report="diagnosticReport" @open-about="openAbout" />
       </div>
     </section>
-    <DocumentReader v-if="aboutEntry" class="settings-about" :content="about" back-label="返回客户端" @back="closeAbout" />
+    <Transition leave-active-class="settings-page-leave-active" leave-to-class="settings-page-leave-to"
+      @before-leave="aboutLeaving = true; ($event as HTMLElement).inert = true"
+      @after-leave="aboutLeaving = false">
+      <DocumentReader v-if="aboutEntry" class="settings-about" :content="about" back-label="返回客户端" @back="closeAbout" />
+    </Transition>
   </main>
 </template>
 
@@ -250,7 +256,7 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
 .settings-content > * { width: 100%; max-width: 820px; margin-inline: auto; }
 .settings-page-intro { color: var(--muted); font-size: 14px; line-height: 1.6; margin-bottom: 24px; }
 .settings-account-page { display: grid; gap: 24px; width: 100%; max-width: 820px; }
-.settings-about { grid-row: 1; grid-column: 1 / -1; }
+.settings-about { grid-row: 1; grid-column: 1 / -1; z-index: 1; }
 .settings-about :deep(.markdown-text a:is([href="https://github.com/Wreckloud/LycanSync"], [href="https://github.com/Wreckloud"]))::before {
   content: '';
   display: inline-block;

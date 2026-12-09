@@ -142,6 +142,7 @@ test('设置切栏淡入，右栏和个人状态卡常驻对齐', async ({ page 
 
 test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1360, height: 720 });
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.addInitScript(() => {
     window.open = url => {
       document.documentElement.dataset.openedExternalUrl = String(url);
@@ -186,7 +187,31 @@ test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, tes
   const documentScroll = reader.locator('.document-scroll');
   await repositoryLink.click();
   await expect(page.locator('html')).toHaveAttribute('data-opened-external-url', 'https://github.com/Wreckloud/LycanSync');
-  await reader.getByRole('button', { name: '返回客户端' }).click();
+  const returnMotion = await reader.evaluate((element: HTMLElement) => new Promise(resolve => {
+    element.addEventListener('transitionrun', event => {
+      if (event.target !== element || event.propertyName !== 'opacity') return;
+      const transitions = element.getAnimations().filter(animation => animation instanceof CSSTransition);
+      for (const animation of transitions) {
+        animation.pause();
+        animation.currentTime = 60;
+      }
+      const fade = transitions.find(animation => animation.transitionProperty === 'opacity')!;
+      const slide = transitions.find(animation => animation.transitionProperty === 'transform')!;
+      const fadeFrames = (fade.effect as KeyframeEffect).getKeyframes();
+      const slideEnd = (slide.effect as KeyframeEffect).getKeyframes().at(-1)!.transform;
+      resolve({ duration: fade.effect!.getTiming().duration, opacity: fadeFrames.map(frame => frame.opacity),
+        offset: new DOMMatrixReadOnly(String(slideEnd)).m41 });
+    });
+    element.querySelector<HTMLButtonElement>('.document-back')!.click();
+  }));
+  expect(returnMotion).toEqual({ duration: 120, opacity: ['1', '0'], offset: 4 });
+  const departing = settings.locator('.settings-about.settings-page-leave-active');
+  await expect(departing).toHaveAttribute('inert', '');
+  await expect(settings.getByRole('navigation', { name: '设置栏目' })).toBeVisible();
+  await expect(footer).toBeHidden();
+  await page.screenshot({ path: testInfo.outputPath('about-return.png') });
+  await departing.evaluate(element => element.getAnimations().forEach(animation => animation.play()));
+  await expect(departing).toHaveCount(0);
   await expect(about).toBeFocused();
   await expect(footer).toBeVisible();
   await expect.poll(() => settingsScroll.evaluate(element => element.scrollTop)).toBe(previousScroll);
@@ -207,8 +232,10 @@ test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, tes
   await expect(reader.getByRole('heading', { name: '站在巨人的肩膀上' })).toBeFocused();
   await page.setViewportSize({ width: 600, height: 780 });
   await expect(outline).toBeHidden();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(reader).toHaveCSS('transition-property', 'none');
   await page.keyboard.press('Escape');
-  await expect(reader).toBeHidden();
+  await expect(settings.locator('.settings-about')).toHaveCount(0);
   await expect(about).toBeFocused();
   await expect(footer).toBeVisible();
   await expect(settings.getByRole('navigation', { name: '设置栏目' })).toBeVisible();
