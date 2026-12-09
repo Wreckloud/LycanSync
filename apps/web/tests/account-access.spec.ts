@@ -547,6 +547,7 @@ test('服主直接打开收件文件夹，成员可手动上传最新日志或�
       getUpdateState: ready, runStartupUpdate: ready, onUpdateState: () => noop,
       getWindowVisibility: async () => true, onWindowVisibility: () => noop, isMaximized: async () => false,
       onMaximizedChange: () => noop, onViewerClosed: () => noop, onClose: () => noop,
+      showChatNotice: noop, dismissChatNotice: noop, onOpenChatNotice: () => noop,
       getSystemIdleState: async () => ({ state: 'active', idleSeconds: 0 }),
       getCurrentActivity: async () => null, onActivityChange: () => noop,
       prepareCapture: async () => {}, getProcessMetrics: async () => ({ cpuPercent: 0, memoryMb: 0, entries: [] }),

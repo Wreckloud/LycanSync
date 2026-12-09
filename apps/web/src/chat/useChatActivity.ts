@@ -22,12 +22,12 @@ export function useChatActivity({ desktop, getReadingGroup, getGroupName, openGr
   let retry: ReturnType<typeof setTimeout> | undefined;
 
   function markRead(groupId: string | null) {
-    if (groupId && unread.delete(groupId)) desktop?.dismissChatNotice?.(groupId);
+    if (groupId && unread.delete(groupId)) desktop?.dismissChatNotice(groupId);
   }
 
   watch(getReadingGroup, markRead, { flush: 'sync' });
   watch(desktopChatNotificationsEnabled, enabled => {
-    if (!enabled) desktop?.dismissChatNotice?.(null);
+    if (!enabled) desktop?.dismissChatNotice(null);
   }, { flush: 'sync' });
 
   async function listen() {
@@ -52,7 +52,7 @@ export function useChatActivity({ desktop, getReadingGroup, getGroupName, openGr
           const count = (unread.get(groupId) ?? 0) + newMessages;
           unread.set(groupId, count);
           if (desktopChatNotificationsEnabled.value) {
-            desktop?.showChatNotice?.(groupId, getGroupName(groupId) ?? '', count);
+            desktop?.showChatNotice(groupId, getGroupName(groupId) ?? '', count);
           }
         }
         cursors = nextCursors;
@@ -63,13 +63,13 @@ export function useChatActivity({ desktop, getReadingGroup, getGroupName, openGr
     }
   }
 
-  const removeOpenListener = desktop?.onOpenChatNotice?.(openGroup);
+  const removeOpenListener = desktop?.onOpenChatNotice(openGroup);
   onMounted(() => { void listen(); });
   onScopeDispose(() => {
     lifetime.abort();
     clearTimeout(retry);
     removeOpenListener?.();
-    desktop?.dismissChatNotice?.(null);
+    desktop?.dismissChatNotice(null);
   });
 
   return { unread };

@@ -871,6 +871,7 @@ async function installRecordingDesktop(page: Page) {
       runStartupUpdate: async () => ({ phase: 'ready', supported: false, version: 'test', message: '' }),
       onUpdateState: () => () => {}, getWindowVisibility: async () => true, onWindowVisibility: () => () => {},
       isMaximized: async () => false, onMaximizedChange: () => () => {}, onViewerClosed: () => () => {}, onClose: () => () => {},
+      showChatNotice: () => {}, dismissChatNotice: () => {}, onOpenChatNotice: () => () => {},
       getSystemIdleState: async () => ({ state: 'active', idleSeconds: 0 }),
       prepareCapture: async () => {}, getProcessMetrics: async () => ({ cpuPercent: 0, memoryMb: 0 }),
       getCurrentActivity: async () => null, onActivityChange: () => () => {},
