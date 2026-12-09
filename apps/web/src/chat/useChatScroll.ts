@@ -18,6 +18,7 @@ export function useChatScroll(loadOlder: () => void) {
   let previousListWidth = 0;
   let previousTopPadding = 0;
   let layoutScrollRemainder = 0;
+  let sidebarAnchor: { message: HTMLElement; offset: number } | undefined;
   let disposed = false;
   let scrollPreference = window.matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -36,6 +37,7 @@ export function useChatScroll(loadOlder: () => void) {
     const element = list.value;
     if (!element) return;
     const reduce = scrollPreference?.matches;
+    sidebarAnchor = undefined;
     jumpingToMessage = false;
     downwardScrollDistance = 0;
     returningToLatest.value = false;
@@ -71,16 +73,34 @@ export function useChatScroll(loadOlder: () => void) {
     return { top: Math.min(top, bounds.bottom), bottom: bounds.bottom };
   }
 
+  function preserveSidebarPosition() {
+    sidebarAnchor = undefined;
+    const element = list.value;
+    if (!element || atBottom.value || followingScroll.value || jumpingToMessage) return;
+    const { top, bottom } = visibleMessageBounds(element);
+    if (top >= bottom) return;
+    const middle = (top + bottom) / 2;
+    for (const message of element.querySelectorAll<HTMLElement>('[data-message-id]')) {
+      const rect = message.getBoundingClientRect();
+      if (rect.top >= middle) break;
+      if (rect.bottom <= top) continue;
+      // 顶部露出的上一条消息只剩很短一截时，以读区上半部的第一条完整消息为准。
+      sidebarAnchor = { message, offset: rect.top - top };
+      if (rect.top >= top || rect.bottom >= middle) break;
+    }
+  }
+
   function syncChatLayout() {
     const element = list.value;
     if (disposed || !element || !layoutObserver) return false;
     const conversation = element.closest('.group-conversation');
     const owner = element.ownerDocument.defaultView!;
-    const offset = conversation ? element.getBoundingClientRect().top - conversation.getBoundingClientRect().top : 0;
+    const listBounds = element.getBoundingClientRect();
+    const offset = conversation ? listBounds.top - conversation.getBoundingClientRect().top : 0;
     element.style.setProperty('--chat-list-offset', `${offset}px`);
     const padding = Number.parseFloat(owner.getComputedStyle(element).paddingTop);
     const height = element.clientHeight;
-    const width = element.clientWidth;
+    const width = listBounds.width;
     const previousHeight = previousListHeight;
     const widthChanged = width !== previousListWidth;
     const paddingDelta = padding - previousTopPadding;
@@ -94,9 +114,15 @@ export function useChatScroll(loadOlder: () => void) {
       void scrollToBottom('smooth', true);
       return true;
     }
-    // 顶部留白只增加可滚动范围；底部控制栏改变高度时，消息与输入框一起移动。
-    const target = atBottom.value ? element.scrollHeight - height : Math.max(0,
-      Math.min(element.scrollHeight - height, lastScrollTop + layoutScrollRemainder + paddingDelta + previousHeight - height));
+    const maxScrollTop = element.scrollHeight - height;
+    let target = atBottom.value ? maxScrollTop : lastScrollTop + layoutScrollRemainder + paddingDelta + previousHeight - height;
+    if (widthChanged && sidebarAnchor && element.contains(sidebarAnchor.message)) {
+      // 侧栏开合会改变前面消息的换行。当前消息变短时，最多滚到这条消息的末尾。
+      const rect = sidebarAnchor.message.getBoundingClientRect();
+      const anchorOffset = Math.max(sidebarAnchor.offset, 1 - rect.height);
+      target = element.scrollTop + rect.top - visibleMessageBounds(element).top - anchorOffset;
+    }
+    target = Math.max(0, Math.min(maxScrollTop, target));
     element.scrollTop = target;
     // 滚动位置可能按整像素取整，保留余量，避免连续动画逐帧累积偏移。
     layoutScrollRemainder = target - element.scrollTop;
@@ -121,6 +147,7 @@ export function useChatScroll(loadOlder: () => void) {
     const target = [...element.querySelectorAll<HTMLElement>('[data-message-id]')]
       .find(message => message.dataset.messageId === id);
     if (!target) return;
+    sidebarAnchor = undefined;
     // 仅滚动消息容器，不能让整个页面或语音覆盖区一起移动。
     const top = Math.max(0, Math.min(element.scrollHeight - element.clientHeight,
       element.scrollTop + target.getBoundingClientRect().top - visibleMessageBounds(element).top));
@@ -144,7 +171,10 @@ export function useChatScroll(loadOlder: () => void) {
     if (!element) return;
     if (syncChatLayout()) return;
     const scrollDelta = element.scrollTop - lastScrollTop;
-    if (scrollDelta !== 0) layoutScrollRemainder = 0;
+    if (scrollDelta !== 0) {
+      layoutScrollRemainder = 0;
+      sidebarAnchor = undefined;
+    }
     const movingUp = scrollDelta < -1;
     lastScrollTop = element.scrollTop;
     // 自动跟随期间不把中途的位置当作主动翻历史，避免“回到最新”短暂闪现。
@@ -183,11 +213,13 @@ export function useChatScroll(loadOlder: () => void) {
   }
 
   function onWheel(event: WheelEvent) {
+    sidebarAnchor = undefined;
     if (jumpingToMessage || event.deltaY < 0) cancelScrollFollow();
     if (event.deltaY < 0 && list.value && list.value.scrollTop <= HISTORY_TOP_THRESHOLD) loadOlder();
   }
 
   function cancelScrollFollow() {
+    sidebarAnchor = undefined;
     followingScroll.value = false;
     jumpingToMessage = false;
   }
@@ -237,5 +269,5 @@ export function useChatScroll(loadOlder: () => void) {
 
   return { list, atBottom, followingScroll, unreadMessageIds, unseenMessages, showMessageJump, messageJumpLabel,
     scrollToBottom, updateReadMessages, jumpToMessages, jumpToMessage, onScroll, onScrollEnd, onWheel, cancelScrollFollow,
-    stopAnimatedScroll, preserveHistoryPosition, finishHistoryLoad, resetReadingPosition, start };
+    stopAnimatedScroll, preserveHistoryPosition, preserveSidebarPosition, finishHistoryLoad, resetReadingPosition, start };
 }

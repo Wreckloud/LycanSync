@@ -1428,11 +1428,12 @@ function participantListening(participant: Participant) {
               @recording-consumed="recordingShare.pending.value = null"
               :sync-error="groupError || (presenceConnectionLost ? '暂时无法更新成员状态。' : '')" @retry-sync="retryGroupSync"
               :members="selectedGroupDetail?.members ?? []" :user="user" @initial-load="initialChatGroupId = $event">
-              <template #heading-action>
+              <template #heading-action="{ preservePosition }">
                 <IconButton v-if="!(showingJoinedGroup && viewingWindows?.inlineExpanded)" class="member-sidebar-toggle"
                   :label="hideMemberSidebar ? '展开右侧栏' : '收起右侧栏'"
                   :inert="showingJoinedGroup && !!viewingTarget && !viewingWindows?.inlineFolded && !viewingWindows?.detached"
-                  aria-controls="group-members-sidebar group-personal-card" :aria-expanded="!hideMemberSidebar" @click="toggleMemberSidebar">
+                  aria-controls="group-members-sidebar group-personal-card" :aria-expanded="!hideMemberSidebar"
+                  @click="preservePosition(); toggleMemberSidebar()">
                   <svg width="8" height="16" viewBox="6 0 12 24" fill="none" stroke="currentColor"
                     stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="m7 17 5-5-5-5 M17 6v12" :transform="hideMemberSidebar ? 'translate(24 0) scale(-1 1)' : undefined" />

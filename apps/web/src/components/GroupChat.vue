@@ -831,7 +831,7 @@ onScopeDispose(() => {
       <div v-if="syncError" class="chat-sync-status" role="status" :aria-busy="refreshing">
         <span>{{ syncError }}</span><button type="button" class="chat-retry" :disabled="refreshing" @click="retrySync">{{ refreshing ? '重试中…' : '重试' }}</button>
       </div>
-      <slot name="heading-action" />
+      <slot name="heading-action" :preserve-position="scroll.preserveSidebarPosition" />
     </div>
     <div class="chat-timeline">
       <div :ref="scroll.list" class="message-list" :class="{ 'group-content-ready': initialLoaded }"

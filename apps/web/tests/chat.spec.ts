@@ -910,6 +910,52 @@ test('文本消息使用统一 multipart 接口发送，并按日期分组且仅
   expect(errorBounds!.y + errorBounds!.height).toBeLessThanOrEqual(composerBoundsAfterError!.y);
 });
 
+test('侧栏收展时保持正在阅读的长消息，贴底时继续显示最新消息', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 900, height: 740 });
+  await mockChatShell(page);
+  const rows = Array.from({ length: 30 }, (_, index) => ({ ...chatMessage(index + 1),
+    content: `第 ${index + 1} 条　${'这是一条需要自动换行的群聊消息。'.repeat(19)}` }));
+  await page.route('**/api/groups**', route => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    if (pathname === '/api/groups') return route.fulfill({ json: [group] });
+    if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
+    if (pathname.endsWith('/messages')) return route.fulfill({ json: { messages: searchParams.has('afterMessageId') ? [] : rows, hasMore: false } });
+    if (pathname.endsWith('/presences')) return route.fulfill({ json: [] });
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('/');
+  const list = page.locator('.message-list');
+  const anchor = page.locator('[data-message-id="A16"]');
+  await expect(anchor).toBeVisible();
+  await anchor.evaluate(async row => {
+    const list = row.closest<HTMLElement>('.message-list')!;
+    list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - 30;
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+  });
+  const relativeTop = () => anchor.evaluate(row => row.getBoundingClientRect().top - row.closest('.message-list')!.getBoundingClientRect().top);
+  const readingTop = await relativeTop();
+  const openedWidth = await list.evaluate(element => element.clientWidth);
+  expect(readingTop).toBeCloseTo(30, 0);
+  await page.screenshot({ path: testInfo.outputPath('sidebar-open.png') });
+  await page.getByRole('button', { name: '收起右侧栏' }).click();
+  await expect(page.locator('#group-members-sidebar')).toBeHidden();
+  expect(await list.evaluate(element => element.clientWidth)).toBeGreaterThan(openedWidth);
+  expect(Math.abs(await relativeTop() - readingTop)).toBeLessThanOrEqual(1);
+  await page.screenshot({ path: testInfo.outputPath('sidebar-closed.png') });
+  await page.getByRole('button', { name: '展开右侧栏' }).click();
+  await expect.poll(() => list.evaluate(element => element.clientWidth)).toBe(openedWidth);
+  expect(Math.abs(await relativeTop() - readingTop)).toBeLessThanOrEqual(1);
+  await list.evaluate(async element => {
+    element.scrollTop = element.scrollHeight;
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+  });
+  await page.getByRole('button', { name: '收起右侧栏' }).click();
+  await expect(page.locator('#group-members-sidebar')).toBeHidden();
+  expect(await list.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThanOrEqual(1);
+});
+
 test('空缓存进入十万序号群聊只取最近一页，连续上翻十页保持输入可用', async ({ page }) => {
   await mockChatShell(page);
   const pages: number[] = [];

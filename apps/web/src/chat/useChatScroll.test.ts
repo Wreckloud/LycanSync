@@ -15,7 +15,7 @@ function setup() {
     ResizeObserver: class { constructor(callback: () => void) { resize = callback; } observe() {} disconnect = disconnect; } };
   vi.stubGlobal('window', owner); vi.stubGlobal('document', { visibilityState: 'visible' });
   const list = { scrollTop: 100, scrollHeight: 3000, get clientHeight() { return metrics.height; }, get clientWidth() { return metrics.width; },
-    getBoundingClientRect: () => ({ top: 100, bottom: 100 + metrics.height }),
+    getBoundingClientRect: () => ({ top: 100, bottom: 100 + metrics.height, width: metrics.width }),
     closest: () => ({ getBoundingClientRect: () => ({ top: 100 }) }),
     parentElement: { closest: () => ({ querySelector: () => ({ getBoundingClientRect: () => ({ bottom: metrics.overlayBottom }) }) }) },
     ownerDocument: { defaultView: owner }, style: { setProperty: vi.fn() }, querySelectorAll: () => [] as unknown[],
