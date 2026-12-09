@@ -20,4 +20,9 @@ describe('screenSharePreferences', () => {
       expect(() => readScreenSharePreferences({ getItem: () => saved })).toThrow();
     }
   });
+
+  it('旧边框字段格式错误时仍恢复合法的光标偏好', () => {
+    expect(readScreenSharePreferences({ getItem: () => '{"hideCursor":true,"hideBorder":"legacy"}' }))
+      .toEqual({ hideCursor: true, hideBorder: false });
+  });
 });

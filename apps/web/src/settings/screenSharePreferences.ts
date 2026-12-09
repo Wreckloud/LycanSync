@@ -22,9 +22,8 @@ export function saveScreenAnnotationPreference(userId: string, enabled: boolean)
 export function readScreenSharePreferences(storage?: Pick<Storage, 'getItem'>): ScreenSharePreferences {
   const saved = (storage ?? globalThis.localStorage)?.getItem(STORAGE_KEY);
   if (!saved) return { hideCursor: false, hideBorder: false };
-  const value = JSON.parse(saved) as Partial<ScreenSharePreferences>;
-  if (!value || typeof value.hideCursor !== 'boolean'
-      || (value.hideBorder !== undefined && typeof value.hideBorder !== 'boolean')) {
+  const value = JSON.parse(saved) as { hideCursor?: unknown } | null;
+  if (!value || typeof value.hideCursor !== 'boolean') {
     throw new Error('无法使用已保存的共享设置，请重新保存设置。');
   }
   // 只恢复光标偏好；边框规则由每次来源选择说明并确认，不读取旧的强制无框设置。
