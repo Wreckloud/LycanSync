@@ -19,7 +19,7 @@
 .viewing-fold-strip.is-under-focus::before { content: ''; position: absolute; inset: 0; background: color-mix(in srgb, var(--media-toolbar-tint), transparent var(--member-blend, 0%)); opacity: 0; transition: opacity var(--motion-surface-duration) ease var(--viewing-actions-hide-delay); }
 .call-viewing-panel.is-resizing ~ .viewing-fold-strip { transition: none; }
 .group-main:has(> .voice-panel > .viewing-fold[aria-expanded="false"]) .group-header { border-bottom-color: transparent; }
-.viewing-fold { position: absolute; z-index: 1; bottom: 0; left: 50%; transform: translateX(-50%); display: grid; place-items: center; width: 120px; height: 16px; margin: 0; padding: 0; border: 0; border-radius: 0; color: var(--muted); background: transparent; pointer-events: auto; touch-action: none; cursor: row-resize; }
+.viewing-fold { position: absolute; z-index: 1; bottom: 0; left: 50%; transform: translateX(-50%); display: grid; place-items: center; width: 120px; height: 16px; margin: 0; padding: 0; border: 0; border-radius: 0; color: var(--muted); background: transparent; pointer-events: auto; touch-action: none; cursor: pointer; }
 .viewing-fold svg { pointer-events: none; }
 .viewing-fold path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: .65; transition: d var(--motion-feedback-duration) var(--motion-ease), opacity var(--motion-feedback-duration) ease; }
 .viewing-fold:is(:hover, :focus-visible)[data-hover-direction="up"]:not([data-direction]) path, .viewing-fold[data-direction="up"] path { d: path('M2 7 L11 3 L20 7'); }

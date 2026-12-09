@@ -2821,7 +2821,7 @@ for (const layout of ['聚焦', '网格']) {
     await handle.hover();
     await expect(handle).toHaveCSS('position', 'absolute');
     await expect(handle).toHaveCSS('width', '120px');
-    await expect(handle).toHaveCSS('cursor', 'row-resize');
+    await expect(handle).toHaveCSS('cursor', 'pointer');
     await expect(handle).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     expect(await handle.evaluate(el => {
       const rect = el.getBoundingClientRect();
