@@ -263,7 +263,10 @@ export function createMediaDiagnosticsSampler() {
       }));
     }));
     // 重发布或切换来源后不保留旧轨道统计，避免记录越久缓存越大。
-    for (const key of previous.keys()) if (![...activeTrackIds].some((id) => key.startsWith(id + ':'))) previous.delete(key);
+    if (previous.size) {
+      const activeTrackPrefixes = Array.from(activeTrackIds, (id) => `${id}:`);
+      for (const key of previous.keys()) if (!activeTrackPrefixes.some((prefix) => key.startsWith(prefix))) previous.delete(key);
+    }
     for (const key of previousSource.keys()) if (!activeTrackIds.has(key)) previousSource.delete(key);
     for (const key of previousAudio.keys()) if (!activeTrackIds.has(key)) previousAudio.delete(key);
     for (const key of previousNativeInput.keys()) if (!activeTrackIds.has(key)) previousNativeInput.delete(key);
