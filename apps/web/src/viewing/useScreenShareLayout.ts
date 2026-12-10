@@ -72,11 +72,14 @@ export function useScreenShareLayout(options: LayoutOptions) {
       const trackSid = participant.getTrackPublication(Track.Source.ScreenShare)?.trackSid;
       const previous = shares.value.find(share => share.participant.identity === participant.identity);
       const timing = options.timings?.()?.[participant.identity];
-      const changed = previous && (previous.session && session ? previous.session !== session
-        : previous.trackSid && trackSid && previous.trackSid !== trackSid);
-      return { key: previous && !changed ? previous.key : ++nextKey, participant, session, trackSid,
+      // 会话与轨道独立到达，任一已知标识变化都不能沿用旧聚焦。
+      const changed = previous && ((previous.session && session && previous.session !== session)
+        || (previous.trackSid && trackSid && previous.trackSid !== trackSid));
+      const retained = changed ? undefined : previous;
+      return { key: retained?.key ?? ++nextKey, participant,
+        session: session ?? retained?.session, trackSid: trackSid ?? retained?.trackSid,
         observedAt: timing && timing.trackSid === trackSid ? timing.startedAt
-          : previous && !changed ? previous.observedAt : performance.now() };
+          : retained?.observedAt ?? performance.now() };
     });
     // 网格随有效共享更新；聚焦目标结束或换源只能收起，不能自动接管新画面。
     if (!shares.value.length || mode.value === 'focus' && !focusedShare.value) collapse();

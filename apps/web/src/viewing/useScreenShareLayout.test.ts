@@ -122,6 +122,34 @@ it('网格共享停止后仍展示其他有效来源，观察起点不因界面�
   f.scope.stop();
 });
 
+it.each([false, true])('轨道先换时立即收起聚焦，即使会话标识晚到（轨道标识短暂缺失=%s）', missing => {
+  const f = fixture();
+  try {
+    f.view.grid();
+    f.view.select('A');
+    const originalKey = f.view.focused.value;
+    const replaceTrack = (trackSid?: string) => {
+      f.participants.value = f.participants.value.map(participant => participant.identity === 'A'
+        ? { ...participant, getTrackPublication: () => trackSid ? { trackSid } : undefined } as unknown as Participant : participant);
+      f.revision.value++;
+    };
+    if (missing) {
+      replaceTrack();
+      expect(f.view.focused.value).toBe(originalKey);
+    }
+    replaceTrack('A-next-video');
+    expect(f.sessions.A).toBe('a');
+    expect(f.view.mode.value).toBe('collapsed');
+    expect(f.view.focusedShare.value).toBeUndefined();
+    expect(f.view.shares.value[0].key).not.toBe(originalKey);
+    f.sessions.A = 'next-a';
+    f.revision.value++;
+    expect(f.view.mode.value).toBe('collapsed');
+    expect(f.view.select('A')).toBe(true);
+    expect(f.view.focusedShare.value?.trackSid).toBe('A-next-video');
+  } finally { f.scope.stop(); }
+});
+
 it('重连空快照不收起聚焦；重连完成核验会话，切房清空且旧事件无效', () => {
   const f = fixture(); f.view.grid(); f.view.select('A');
   const participants = f.participants.value;
