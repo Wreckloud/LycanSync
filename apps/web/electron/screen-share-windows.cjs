@@ -100,7 +100,7 @@ function createScreenShareWindows() {
       entry.timer.unref?.();
       viewers.set(id, entry);
       return { action: 'allow', outlivesOpener: false, overrideBrowserWindowOptions: {
-        width: 960, height: 600, minWidth: 320, minHeight: 240,
+        width: 960, height: 600, minWidth: watching ? 480 : 320, minHeight: 240,
         frame: true, show: false, backgroundColor: '#10151a', title: 'LycanSync · 观看共享', icon: resolve(__dirname, 'app-windows.ico'),
         autoHideMenuBar: true, alwaysOnTop: watching, resizable: true, maximizable: true, minimizable: true,
         ...(watching && process.platform === 'win32' ? {

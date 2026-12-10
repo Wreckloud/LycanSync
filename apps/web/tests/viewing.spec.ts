@@ -1885,6 +1885,44 @@ test('矮窗横竖混排时，竖屏卡片按钮留在本卡且能实际点击',
   await expect(page.locator('.call-viewing-panel')).toHaveClass(/is-expanded/);
 });
 
+test('观看小窗缩到最小时，状态、成员按钮和展开的音量滑条不重叠', async ({ page }, testInfo) => {
+  await sharing(page, ['A', 'B']);
+  await page.evaluate(() => {
+    const rtc = (window as unknown as { __viewingTest: {
+      addShareAudio(ids: string[]): void; authorizeAnnotationOwner(id: string): void;
+    } }).__viewingTest;
+    rtc.addShareAudio(['A']);
+    rtc.authorizeAnnotationOwner('A');
+  });
+  const viewer = await openWatching(page);
+  await viewer.getByRole('button', { name: '聚焦成员A', exact: true }).click();
+  const tile = viewer.locator('.viewing-grid.is-focus .viewing-tile:not([inert])');
+  const volume = tile.locator('.inline-volume > button');
+  await expect(tile.getByRole('button', { name: '开启画笔', exact: true })).toBeVisible();
+  for (const width of [680, 480]) {
+    await viewer.setViewportSize({ width, height: 320 });
+    await tile.locator('.viewing-surface').hover();
+    await expect(tile.locator('.viewing-actions')).toHaveCSS('opacity', '1');
+    await volume.hover();
+    await expect(tile.locator('.inline-volume-slider')).toHaveCSS('opacity', '1');
+    await expect.poll(() => tile.evaluate(element => {
+      const bounds = (selector: string) => element.querySelector(selector)!.getBoundingClientRect();
+      const caption = bounds('.viewing-caption');
+      const members = bounds('.viewing-expand-members');
+      const slider = bounds('.inline-volume-slider');
+      const buttons = bounds('.viewing-action-buttons');
+      const bar = bounds('.viewing-actions');
+      return Math.min(members.left - caption.right, slider.left - members.right, bar.right - buttons.right,
+        ...[...element.querySelectorAll('.viewing-action-buttons button')]
+          .map(button => button.getBoundingClientRect().left - slider.right + 4));
+    })).toBeGreaterThanOrEqual(4);
+    await expect(viewer.locator('.viewing-stage .horizontal-viewport')).toHaveCSS('mask-image', 'none');
+  }
+  await viewer.screenshot({ path: testInfo.outputPath('480px-viewing-toolbar.png'), clip: { x: 0, y: 272, width: 480, height: 48 }, animations: 'disabled' });
+  await tile.getByRole('button', { name: '返回主界面', exact: true }).click();
+  await expect.poll(() => viewer.isClosed()).toBe(true);
+});
+
 test('单画面占满观看窗，宽窄画面网格不越界，本地弹出预览持续更新', async ({ page }) => {
   const paint = (width: number, height: number, color: string) => page.evaluate(({ width, height, color }) =>
     (window as unknown as { __viewingTest: { paint(width: number, height: number, color: string): void } }).__viewingTest

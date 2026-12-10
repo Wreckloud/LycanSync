@@ -3,6 +3,7 @@
 .horizontal-viewport.can-scroll-left { --fade-left: 28px; }
 .horizontal-viewport.can-scroll-right { --fade-right: 28px; }
 .horizontal-viewport::-webkit-scrollbar { display: none; }
+.call-viewing-panel.is-detached .horizontal-viewport { mask-image: none; }
 
 .call-viewing-panel { position: relative; min-width: 0; }
 .call-viewing-panel, .viewing-fold-strip { --viewing-actions-hide-delay: 360ms; }
@@ -94,6 +95,8 @@
 .viewing-actions:has(.inline-volume-slider:active) { opacity: 1; transform: none; }
 .viewing-grid.is-focus .viewing-tile { container: focus-tile / inline-size; }
 .viewing-action-buttons { --view-volume-width: clamp(44px, calc(50cqi - 160px), 84px); }
+/* 小窗给居中的成员按钮留出空间，音量滑条至多伸到按钮右侧。 */
+.is-detached .viewing-action-buttons { --view-volume-width: clamp(44px, calc(50cqi - 192px), 84px); }
 @container focus-tile (max-width: 410px) {
   .viewing-actions:has(.inline-volume) .viewing-expand-members { position: static; margin-left: auto; transform: none; }
   .viewing-action-buttons:has(.inline-volume) { padding-left: var(--view-volume-width); }

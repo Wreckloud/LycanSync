@@ -62,6 +62,7 @@ test('弹出观看默认置顶，可独立取消，远控和主窗保持普通�
   const watching = f.create(firstId, true);
   const control = f.create(secondId);
   assert.equal(watching.options.alwaysOnTop, true);
+  assert.equal(watching.options.minWidth, 480);
   if (process.platform === 'win32') {
     assert.equal(watching.options.titleBarStyle, 'hidden');
     assert.equal(watching.options.titleBarOverlay.height, 32);
