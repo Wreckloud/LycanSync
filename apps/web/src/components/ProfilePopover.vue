@@ -20,7 +20,7 @@ const props = defineProps<{
   avatar: string;
   signature?: string;
   deletedAt?: string | null;
-  status: UserPresenceStatus;
+  status: UserPresenceStatus | null;
   statusLabel: string;
   activity?: string;
   activityStartedAt?: string;
@@ -210,7 +210,7 @@ defineExpose({ contains: (target: Node | null) => Boolean(surface.value?.contain
               <span class="personal-avatar" role="img" :aria-label="statusLabel">
                 <img v-if="deletedAt || avatar" ref="avatarImage" :src="deletedAt ? defaultAvatar : avatar" class="profile-avatar" alt="" @load="tintAvatar" />
                 <span v-else class="profile-avatar-placeholder"><UserRound :size="28" /></span>
-                <span class="status-dot" :class="status" aria-hidden="true" />
+                <span v-if="status" class="status-dot" :class="status" aria-hidden="true" />
               </span>
               <strong>{{ deletedAt ? '账号已注销' : nickname }}</strong>
             </div>

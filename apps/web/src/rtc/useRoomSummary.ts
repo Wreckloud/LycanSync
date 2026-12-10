@@ -9,16 +9,16 @@ const PREVIEW_MAX_AGE_MS = 30_000;
 export function useRoomSummary(groupId: Ref<string | null>, enabled: Ref<boolean>, onError?: (message: string | null) => void,
   refreshVersion?: Ref<number>, onReceived?: (groupId: string, result: RtcRoomSummary) => void) {
   const summary = shallowRef<RtcRoomSummary | null>(null);
-  const recent = new Map<string, { result: RtcRoomSummary; expires: number }>();
+  const recent = new Map<string, { result: RtcRoomSummary; receivedAt: number }>();
   let currentRequest: AbortController | undefined;
   function remember(id: string, result: RtcRoomSummary) {
     const now = Date.now();
-    for (const [key, entry] of recent) if (entry.expires <= now) recent.delete(key);
-    recent.set(id, { result, expires: now + PREVIEW_MAX_AGE_MS });
+    for (const [key, entry] of recent) if (now - entry.receivedAt >= PREVIEW_MAX_AGE_MS) recent.delete(key);
+    recent.set(id, { result, receivedAt: now });
   }
   function cached(id: string) {
     const entry = recent.get(id);
-    return entry && entry.expires > Date.now() ? entry.result : null;
+    return entry && Date.now() - entry.receivedAt < PREVIEW_MAX_AGE_MS ? entry.result : null;
   }
   function forget(id: string) {
     recent.delete(id);
@@ -37,7 +37,8 @@ export function useRoomSummary(groupId: Ref<string | null>, enabled: Ref<boolean
     onScopeDispose(() => document.removeEventListener('visibilitychange', updatePageVisibility));
   }
 
-  watch([groupId, enabled, pageVisible, () => refreshVersion?.value], ([currentGroupId, shouldRefresh, isVisible], _, onCleanup) => {
+  watch([groupId, enabled, pageVisible, () => refreshVersion?.value],
+    ([currentGroupId, shouldRefresh, isVisible, version], previous, onCleanup) => {
     summary.value = currentGroupId && shouldRefresh ? cached(currentGroupId) : null;
     onError?.(null);
     if (!currentGroupId || !shouldRefresh || !isVisible) return;
@@ -67,7 +68,11 @@ export function useRoomSummary(groupId: Ref<string | null>, enabled: Ref<boolean
         if (!request.signal.aborted) timer = setTimeout(refresh, REFRESH_INTERVAL_MS);
       }
     };
-    void refresh();
+    const entry = recent.get(currentGroupId);
+    const switchingGroups = previous?.[0] != null && previous[0] !== currentGroupId && previous[2] && previous[3] === version;
+    const delay = switchingGroups && entry ? entry.receivedAt + REFRESH_INTERVAL_MS - Date.now() : 0;
+    if (delay > 0) timer = setTimeout(refresh, delay);
+    else void refresh();
   }, { immediate: true });
 
   return { summary, remember, forget };

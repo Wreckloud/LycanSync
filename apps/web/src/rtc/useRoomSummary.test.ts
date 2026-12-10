@@ -165,6 +165,35 @@ describe('Vue 房间摘要生命周期', () => {
     expect(requestSummary).toHaveBeenCalledTimes(2);
   });
 
+  it('五秒内切回先复用该群摘要，到原刷新时间再请求', async () => {
+    vi.useFakeTimers();
+    const groupId = ref(groupIdValue);
+    const enabled = ref(true);
+    const first = { participantCount: 1, participants: [{ participantIdentity: 'user-first', displayName: '第一群' }] };
+    const second = { participantCount: 0, participants: [] };
+    requestSummary.mockResolvedValueOnce(first).mockResolvedValue(second);
+    scope = effectScope();
+    const { summary } = scope.run(() => useRoomSummary(groupId, enabled))!;
+    await nextTick();
+    await vi.advanceTimersByTimeAsync(1_000);
+    groupId.value = otherGroupId;
+    await nextTick();
+    enabled.value = false;
+    await nextTick();
+    expect(summary.value).toBeNull();
+    await vi.advanceTimersByTimeAsync(1_000);
+    groupId.value = groupIdValue;
+    enabled.value = true;
+    await nextTick();
+    expect(summary.value).toEqual(first);
+    expect(requestSummary).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(2_999);
+    expect(requestSummary).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(requestSummary).toHaveBeenCalledTimes(3);
+    expect(summary.value).toEqual(second);
+  });
+
   it('离房完成触发立即查询，取消旧等待且迟到快照不能返回', async () => {
     vi.useFakeTimers();
     stubDocumentVisibility('visible');

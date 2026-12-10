@@ -1,5 +1,6 @@
 import { effectScope, nextTick, ref } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
+import { ApiRequestError } from '../auth/authApi';
 import { useGroupPresences } from './useGroupPresences';
 import { findGroupPresences, waitForGroupPresenceChanges, type GroupPresence, type GroupPresenceChangeCursor } from './groupApi';
 
@@ -30,16 +31,17 @@ function setup() {
   const members = [{ userId: 'self', nickname: '自己', avatar: '', role: 'MEMBER' as const, joinedAt: '2026-11-11T00:00:00Z' }];
   const detail = ref({ id: 'group', members });
   const refreshDetail = vi.fn(async () => {});
+  const onAccessLost = vi.fn();
   const scope = effectScope(); scopes.push(scope);
-  const app = scope.run(() => useGroupPresences(selected, () => detail.value, refreshDetail))!;
-  return { app, selected, detail, refreshDetail, scope, find, wait, waiting };
+  const app = scope.run(() => useGroupPresences(selected, () => detail.value, refreshDetail, onAccessLost))!;
+  return { app, selected, detail, refreshDetail, onAccessLost, scope, find, wait, waiting };
 }
 
 it('名单变化复核资料，仅状态变化不加载；退出群预览后清空状态', async () => {
   const f = setup();
   f.find.mockResolvedValue([presence('self'), presence('friend')]);
   f.selected.value = 'group'; await settle();
-  expect(f.refreshDetail).toHaveBeenCalledExactlyOnceWith('group', true);
+  expect(f.refreshDetail).toHaveBeenCalledExactlyOnceWith('group', false);
   expect(Object.keys(f.app.groupPresences.value)).toEqual(['self', 'friend']);
   f.detail.value.members.push({ userId: 'friend', nickname: '朋友', avatar: '', role: 'MEMBER', joinedAt: '2026-11-11T00:00:00Z' });
   f.app.refreshGroupPresence(); await settle();
@@ -91,6 +93,63 @@ it('切群后旧长轮询失败不显示断连，不安排新重试', async () =
   expect(f.app.presenceConnectionLost.value).toBe(false);
   await vi.advanceTimersByTimeAsync(16000);
   expect(f.find).toHaveBeenCalledTimes(2);
+});
+
+it('切回保留状态，变更后的快照未读成功时从旧版本续订', async () => {
+  const f = setup();
+  f.selected.value = 'group'; await settle();
+  f.waiting[0].resolve(cursor()); await settle();
+  f.find.mockResolvedValueOnce([presence('other-member')]);
+  f.selected.value = 'other'; await settle();
+  f.waiting[2].resolve(cursor()); await settle();
+  f.selected.value = 'group'; await settle();
+  expect(Object.keys(f.app.groupPresences.value)).toEqual(['self']);
+  expect(f.find).toHaveBeenCalledTimes(2);
+  expect(f.wait.mock.calls.at(-1)![3]).toMatchObject({ version: 1 });
+
+  f.find.mockRejectedValueOnce(new Error('network'));
+  f.waiting[4].resolve(cursor(2, 1, true)); await settle();
+  expect(f.app.presenceConnectionLost.value).toBe(true);
+  expect(Object.keys(f.app.groupPresences.value)).toEqual(['self']);
+  f.selected.value = 'other'; await settle();
+  f.selected.value = 'group'; await settle();
+  expect(f.wait.mock.calls.at(-1)![3]).toMatchObject({ version: 1 });
+
+  f.find.mockResolvedValueOnce([presence('friend')]);
+  f.waiting.at(-1)!.resolve(cursor(2, 1, true)); await settle();
+  expect(Object.keys(f.app.groupPresences.value)).toEqual(['friend']);
+  expect(f.wait.mock.calls.at(-1)![3]).toMatchObject({ version: 2 });
+});
+
+it('过期状态不在切回时展示，退群后清掉该群快照和游标', async () => {
+  vi.useFakeTimers();
+  const f = setup();
+  f.selected.value = 'group'; await settle();
+  f.waiting[0].resolve(cursor()); await settle();
+  f.selected.value = 'other'; await settle();
+  await vi.advanceTimersByTimeAsync(20_000);
+  const pending = deferred<GroupPresence[]>();
+  f.find.mockReturnValueOnce(pending.promise);
+  f.selected.value = 'group'; await settle();
+  expect(f.app.groupPresences.value).toEqual({});
+  f.app.forgetGroupPresence('group');
+  pending.resolve([presence('late')]); await settle();
+  expect(f.app.groupPresences.value).toEqual({});
+  f.selected.value = 'other'; await settle();
+  f.selected.value = 'group'; await settle();
+  expect(f.wait.mock.calls.at(-1)![3]).toBeNull();
+});
+
+it('群组访问被拒绝时立即清除快照并交回群组入口处理', async () => {
+  const f = setup();
+  f.selected.value = 'group'; await settle();
+  f.waiting[0].resolve(cursor()); await settle();
+  f.waiting[1].reject(new ApiRequestError(403, 'FORBIDDEN', '无权限')); await settle();
+  expect(f.app.groupPresences.value).toEqual({});
+  expect(f.onAccessLost).toHaveBeenCalledExactlyOnceWith('group');
+  f.selected.value = 'other'; await settle();
+  f.selected.value = 'group'; await settle();
+  expect(f.wait.mock.calls.at(-1)![3]).toBeNull();
 });
 
 it('断连逐步退避，成功后恢复；重试等待由销毁负责清理', async () => {

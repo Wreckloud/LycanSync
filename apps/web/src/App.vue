@@ -103,6 +103,7 @@ const JOIN_STAGE_LABELS = { microphone: '正在结束麦克风试听…',
 const CALLBAR_EXIT_DURATION_MS = 180;
 const GROUP_LIST_REFRESH_INTERVAL_MS = 30_000;
 const ROOM_OCCUPANCY_REFRESH_INTERVAL_MS = 5_000;
+const RECENT_GROUP_DETAILS = 2;
 const audioPreferences = useAudioPreferences(props.user.id);
 const { inputGain, outputVolume, backgroundMediaVolume, focusedShareVolume, focusedMediaBackground, voiceVolumeBalance } = audioPreferences;
 const audioProcessing = audioPreferences.processing;
@@ -324,10 +325,11 @@ const editingGroup = ref<GroupSummary | null>(null);
 const groupEntryInvitation = ref('');
 const management = ref<{ group: GroupSummary & Partial<Pick<GroupDetail, 'members'>>; mode: 'invite' | 'invitationSettings' | 'members' | 'transfer' | 'leave' | 'dissolve' } | null>(null);
 const detailRequests = new Map<string, AbortController>();
+const recentGroupDetails = new Map<string, { detail: GroupDetail; revision: number; needsRefresh: boolean }>();
 let listRequest: AbortController | null = null;
 let groupEditorGeneration = 0;
-const { groupPresences, presenceConnectionLost, refreshGroupPresence } = useGroupPresences(selectedGroupId,
-  () => selectedGroupDetail.value, loadGroup);
+const { groupPresences, presenceConnectionLost, refreshGroupPresence, forgetGroupPresence } = useGroupPresences(selectedGroupId,
+  () => selectedGroupDetail.value, (groupId, invalidatePending) => loadGroup(groupId, { invalidatePending }), rejectGroupAccess);
 let roomOccupancyRequest: AbortController | null = null;
 let joinAttempt = 0;
 const { showActivity, showLastOnline, error: activityVisibilityError, setShowActivity, setShowLastOnline } = usePresenceVisibility(props.user.id);
@@ -378,23 +380,67 @@ async function refreshRoomOccupancies(force = false) {
   }
 }
 
-async function loadGroup(groupId: string, keepExisting = false) {
+function rememberGroupDetail(detail: GroupDetail) {
+  recentGroupDetails.delete(detail.id);
+  recentGroupDetails.set(detail.id, { detail, revision: accountCache.revision, needsRefresh: false });
+  if (recentGroupDetails.size > RECENT_GROUP_DETAILS) recentGroupDetails.delete(recentGroupDetails.keys().next().value!);
+}
+
+function revokeGroupCache(groupId: string) {
+  detailRequests.get(groupId)?.abort();
+  detailRequests.delete(groupId);
+  recentGroupDetails.delete(groupId);
+  forgetGroupPresence(groupId);
+  voicePreview.forget(groupId);
+  delete roomOccupancies.value[groupId];
+  void accountCache.revokeGroup(groupId);
+}
+
+function rejectGroupAccess(groupId: string) {
+  const leavingGroup = joinedGroupId.value === groupId || joiningGroupId.value === groupId;
+  if (leavingGroup) leaveVoice();
+  revokeGroupCache(groupId);
+  if (selectedGroupId.value === groupId) {
+    selectedGroupDetail.value = null;
+    groupLoading.value = false;
+  }
+  if (management.value?.group.id === groupId) management.value = null;
+  if (!leavingGroup) void refreshGroups(false);
+}
+
+function matchesGroupSummary(detail: GroupDetail, summary: GroupSummary | null | undefined) {
+  return !!summary && detail.memberCount === summary.memberCount && detail.updatedAt === summary.updatedAt
+    && detail.role === summary.role && (detail.suspendedAt ?? null) === (summary.suspendedAt ?? null);
+}
+
+async function loadGroup(groupId: string, { preferCache = false, invalidatePending = false } = {}) {
   const cacheRevision = accountCache.revision;
   // 切换预览时，正在加入或已连接的群仍需要这份成员资料。
   for (const [id, pending] of detailRequests) {
-    if (id === groupId || (id !== selectedGroupId.value && id !== joinedGroupId.value && id !== joiningGroupId.value)) {
+    if ((id === groupId && invalidatePending)
+        || (id !== groupId && id !== selectedGroupId.value && id !== joinedGroupId.value && id !== joiningGroupId.value)) {
       pending.abort();
       detailRequests.delete(id);
     }
   }
+  const previewing = selectedGroupId.value === groupId;
+  const entry = recentGroupDetails.get(groupId);
+  const cached = entry?.revision === cacheRevision ? entry : null;
+  if (cached && invalidatePending) cached.needsRefresh = true;
+  if (previewing && selectedGroupDetail.value?.id !== groupId) {
+    selectedGroupDetail.value = cached?.detail ?? (joinedGroupDetail.value?.id === groupId ? joinedGroupDetail.value : null);
+    if (cached) {
+      recentGroupDetails.delete(groupId);
+      recentGroupDetails.set(groupId, cached);
+    }
+  }
+  if (previewing) groupLoading.value = !selectedGroupDetail.value;
+  if (detailRequests.has(groupId)) return;
+  if (preferCache && cached && !cached.needsRefresh && matchesGroupSummary(cached.detail, selectedGroup.value)) return;
+
   const request = new AbortController();
   detailRequests.set(groupId, request);
-  const previewing = selectedGroupId.value === groupId;
-  if (previewing) {
-    if (!keepExisting) selectedGroupDetail.value = null;
-    groupLoading.value = !keepExisting;
-  }
-  if (previewing && !keepExisting) void accountCache.read<GroupDetail>('members', groupId).then(cached => {
+  if (previewing && !selectedGroupDetail.value) void accountCache.read<GroupDetail>('members', groupId).then(cached => {
     if (request.signal.aborted) return;
     const valid = cached?.id === groupId && Array.isArray(cached.members)
       && cached.members.every(member => member && typeof member.userId === 'string' && typeof member.nickname === 'string');
@@ -407,6 +453,7 @@ async function loadGroup(groupId: string, keepExisting = false) {
   try {
     const detail = await findGroup(groupId, request.signal);
     if (request.signal.aborted) return;
+    if (accountCache.revision === cacheRevision) rememberGroupDetail(detail);
     const summary = groups.value.find(group => group.id === groupId);
     if (summary) {
       summary.suspendedAt = detail.suspendedAt;
@@ -423,17 +470,13 @@ async function loadGroup(groupId: string, keepExisting = false) {
     }
   } catch (error) {
     if (!request.signal.aborted) {
+      if (cached) cached.needsRefresh = true;
       if (selectedGroupId.value === groupId) {
         groupDetailFailure.value = { groupId, message: error instanceof Error ? error.message : '无法读取群组资料' };
       }
       // 旧预览不覆盖当前提示；若它仍是通话群，失去成员资格仍须正常离房。
       if (error instanceof ApiRequestError && (error.status === 404 || error.status === 403)) {
-        void accountCache.revokeGroup(groupId);
-        if (joinedGroupId.value === groupId || joiningGroupId.value === groupId) leaveVoice();
-        voicePreview.forget(groupId);
-        if (selectedGroupDetail.value?.id === groupId) selectedGroupDetail.value = null;
-        if (management.value?.group.id === groupId) management.value = null;
-        void refreshGroups(false);
+        rejectGroupAccess(groupId);
       }
     }
   } finally {
@@ -444,7 +487,7 @@ async function loadGroup(groupId: string, keepExisting = false) {
 
 function retryGroupSync() {
   const groupId = selectedGroupId.value;
-  if (groupDetailError.value && groupId && !detailRequests.has(groupId)) void loadGroup(groupId, true);
+  if (groupDetailError.value && groupId && !detailRequests.has(groupId)) void loadGroup(groupId);
   if (groupListError.value && !listRequest) void refreshGroups(false);
   if (presenceConnectionLost.value) refreshGroupPresence();
 }
@@ -460,10 +503,7 @@ async function refreshGroups(refreshDetail = true, refreshOccupancy = true) {
     groups.value = result;
     if (joinedGroupId.value && !result.some((group) => group.id === joinedGroupId.value)) leaveVoice();
     if (joiningGroupId.value && !result.some((group) => group.id === joiningGroupId.value)) leaveVoice();
-    for (const previous of removed) {
-      voicePreview.forget(previous.id);
-      void accountCache.revokeGroup(previous.id);
-    }
+    for (const previous of removed) revokeGroupCache(previous.id);
     accountCache.allowGroups(result.map(group => group.id));
     if (management.value && !result.some((group) => group.id === management.value?.group.id)) management.value = null;
     if (editingGroup.value && !result.some((group) => group.id === editingGroup.value?.id)) closeGroupEditor();
@@ -479,12 +519,8 @@ async function refreshGroups(refreshDetail = true, refreshOccupancy = true) {
     if (selectedGroupId.value) {
       const selectedSummary = result.find((group) => group.id === selectedGroupId.value);
       const detail = selectedGroupDetail.value;
-      const keepExisting = detail?.id === selectedGroupId.value;
-      const needsDetail = keepExisting
-        ? detail.memberCount !== selectedSummary?.memberCount || detail.updatedAt !== selectedSummary?.updatedAt || detail.role !== selectedSummary?.role
-        : !detailRequests.has(selectedGroupId.value);
-      if (refreshDetail || (needsDetail && !detailRequests.has(selectedGroupId.value))) {
-        void loadGroup(selectedGroupId.value, keepExisting);
+      if (refreshDetail || detail?.id !== selectedGroupId.value || !matchesGroupSummary(detail, selectedSummary)) {
+        void loadGroup(selectedGroupId.value, { preferCache: !refreshDetail });
       }
     } else selectedGroupDetail.value = null;
   } catch (error) {
@@ -594,6 +630,7 @@ function applyGroupDetail(detail: GroupDetail) {
   // 保存或管理操作已返回完整资料，同群更早的读取不能再覆盖它。
   detailRequests.get(detail.id)?.abort();
   detailRequests.delete(detail.id);
+  rememberGroupDetail(detail);
   groups.value = groups.value.some((group) => group.id === detail.id)
     ? groups.value.map((group) => group.id === detail.id ? detail : group) : [...groups.value, detail];
   if (selectedGroupId.value === detail.id) {
@@ -638,7 +675,7 @@ async function openGroupAction(action: 'edit' | NonNullable<typeof management.va
 
 function removedFromGroup(groupId: string) {
   if (joinedGroupId.value === groupId || joiningGroupId.value === groupId) leaveVoice();
-  voicePreview.forget(groupId);
+  revokeGroupCache(groupId);
   management.value = null;
   groups.value = groups.value.filter((group) => group.id !== groupId);
   if (selectedGroupId.value === groupId) selectedGroupId.value = groups.value[0]?.id ?? null;
@@ -927,7 +964,7 @@ const groupHasVoiceActivity = (groupId: string) => {
 const currentMembers = computed(() => joinedGroupDetail.value?.members ?? []);
 const memberOnlineStatus = (member: Pick<GroupMember, 'userId'>) => {
   if (member.userId === props.user.id) return publicPresenceStatus.value;
-  return groupPresences.value[member.userId]?.status ?? 'OFFLINE';
+  return groupPresences.value[member.userId]?.status ?? null;
 };
 const memberActivity = (member: Pick<GroupMember, 'userId'>) => {
   const activity = member.userId === props.user.id
@@ -951,7 +988,7 @@ const orderedMembers = computed(() => {
 const memberStatusLabel = (member: GroupMember) => {
   const status = memberOnlineStatus(member);
   const activity = memberActivity(member);
-  const label = PRESENCE_STATUS_LABELS[status] ?? PRESENCE_STATUS_LABELS.OFFLINE;
+  const label = status ? PRESENCE_STATUS_LABELS[status] : '状态未同步';
   return activity ? `${label} · ${activity.text}` : label;
 };
 const participantAvatar = (identity: string) => identity === `user-${props.user.id}` ? props.user.avatar
@@ -1268,10 +1305,9 @@ function groupRailDetail(groupId: string) {
 function previewGroup(groupId: string) {
   const changed = selectedGroupId.value !== groupId;
   selectedGroupId.value = groupId;
-  if (changed || !detailRequests.has(groupId)) {
-    void loadGroup(groupId, !changed && selectedGroupDetail.value?.id === groupId);
+  if (changed || selectedGroupDetail.value?.id !== groupId || groupDetailError.value) {
+    void loadGroup(groupId, { preferCache: true });
   }
-  if (changed) void refreshRoomOccupancies();
   pendingSwitchGroupId.value = null;
   viewerNotice.value = '';
 }

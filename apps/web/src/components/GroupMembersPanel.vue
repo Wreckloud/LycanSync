@@ -5,7 +5,7 @@ import ActivityStatus from './ActivityStatus.vue';
 import ProfilePopover from './ProfilePopover.vue';
 import { findGroupMemberProfile, type GroupMember, type GroupPresence } from '../group/groupApi';
 import type { AuthUser } from '../auth/authApi';
-import { PRESENCE_STATUS_LABELS, type UserPresenceStatus } from '../presence/presenceApi';
+import type { UserPresenceStatus } from '../presence/presenceApi';
 import { useOwnVoiceTime } from '../profile/useOwnVoiceTime';
 import { useLoadingHint } from './useLoadingHint';
 
@@ -15,7 +15,7 @@ const props = defineProps<{
   user: AuthUser;
   loading: boolean;
   failed: boolean;
-  status: (member: GroupMember) => UserPresenceStatus;
+  status: (member: GroupMember) => UserPresenceStatus | null;
   statusLabel: (member: GroupMember) => string;
   activity: (member: GroupMember) => { type: string; text: string; startedAt?: string } | null;
   groupId: string;
@@ -170,7 +170,7 @@ async function toggleSearch() {
         <span class="group-member-avatar" :aria-label="statusLabel(member)">
           <img v-if="member.userId === user.id ? user.avatar : member.avatar" :src="member.userId === user.id ? user.avatar : member.avatar" alt="" />
           <span v-else class="group-member-initial">{{ member.nickname.slice(0, 1) }}</span>
-          <span v-if="status(member) !== 'OFFLINE'" class="status-dot" :class="status(member)" />
+          <span v-if="status(member) === 'ONLINE' || status(member) === 'AWAY'" class="status-dot" :class="status(member)" />
         </span>
         <span class="group-member-info">
           <span class="group-member-name"><span>{{ member.userId === user.id ? user.nickname : member.nickname }}</span>
@@ -183,7 +183,7 @@ async function toggleSearch() {
       :nickname="profileMember?.userId === user.id ? user.nickname : profileMember?.nickname ?? ''"
       :avatar="profileMember?.userId === user.id ? user.avatar : profileMember?.avatar ?? ''"
       :signature="profileSignature"
-      :status="profileMember ? status(profileMember) : 'OFFLINE'" :status-label="profileMember ? PRESENCE_STATUS_LABELS[status(profileMember)] : ''"
+      :status="profileMember ? status(profileMember) : null" :status-label="profileMember ? statusLabel(profileMember) : ''"
       :activity="profileActivity?.text"
       :last-online-at="profilePresence?.lastOnlineAt" :recent-game="profileActivity?.type === 'GAME' ? null : profilePresence?.recentGame"
       :activity-started-at="profileActivity?.startedAt" :loading="profileLoading && profileSignature === undefined"
