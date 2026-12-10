@@ -231,7 +231,7 @@ const audioShortcuts = createAudioShortcuts({ getWindow: () => mainWindow,
 let nativeVideoSourcesById = new Map();
 const writeMediaDiagnostic = createMediaDiagnostics(resolve(app.getPath('userData'), 'screen-share-error.log'));
 const nativeSourceThumbnails = createSourceThumbnailLoader({ executablePath: mediaHelperPath,
-  inspectSource: sourceId => mediaHelper.inspectVideoSource(sourceId),
+  inspectSource: sourceId => mediaHelper.inspectVideoSource(sourceId, { thumbnail: true }),
   encode: ({ bitmap, width, height }) => 'data:image/jpeg;base64,'
     + nativeImage.createFromBitmap(bitmap, { width, height }).toJPEG(80).toString('base64'),
   onTiming: entry => { void writeMediaDiagnostic(entry); } });

@@ -5,6 +5,7 @@ const { win32 } = require('node:path');
 
 const PROTOCOL_VERSION = 1;
 const MAX_LINE_BYTES = 64 * 1024;
+const MAX_THUMBNAIL_INSPECTIONS = 2;
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
 const SESSION_STATES = ['idle', 'starting', 'running', 'stopping'];
 
@@ -112,7 +113,7 @@ class MediaHelperManager {
     }
   }
 
-  async inspectVideoSource(sourceId) {
+  async inspectVideoSource(sourceId, { thumbnail = false } = {}) {
     const snapshot = this.videoSourceSnapshot;
     const current = this.videoCapture;
     const active = () => current && this.videoCapture === current && !current.stopping
@@ -120,7 +121,7 @@ class MediaHelperManager {
     if (!snapshot || (!snapshot.ids.has(sourceId) && !active()) || !snapshot.state.alive) throw new Error('videoSourceExpired');
     if (this.canCloseWhenIdle(snapshot.state)) this.scheduleIdleShutdown(snapshot.state);
     const response = await this.sendRequest(snapshot.state, 'inspectVideoSource', 'videoSourceInspected',
-      this.requestTimeoutMs, { sourceId });
+      this.requestTimeoutMs, { sourceId }, { thumbnail });
     if (this.videoSourceSnapshot?.state !== snapshot.state || (!this.videoSourceSnapshot.ids.has(sourceId) && !active())) {
       throw new Error('videoSourceExpired');
     }
@@ -422,14 +423,26 @@ class MediaHelperManager {
     return this.startPromise;
   }
 
-  sendRequest(state, command, expectedEvent, timeoutMs, parameters = {}) {
+  sendRequest(state, command, expectedEvent, timeoutMs, parameters = {}, { thumbnail = false } = {}) {
     if (!state.alive) return Promise.reject(new Error('mediaHelperUnavailable'));
+    if (thumbnail && [...state.pending.values()].filter(pending => pending.thumbnail).length >= MAX_THUMBNAIL_INSPECTIONS) {
+      return Promise.reject(new Error('mediaHelperThumbnailInspectionBusy'));
+    }
     const requestId = this.createRequestId();
     return new Promise((resolve, reject) => {
-      const timer = timeoutMs === null ? undefined : setTimeout(() => {
-        this.failState(state, new Error(`mediaHelperTimeout:${command}`));
+      const pending = { expectedEvent, command, resolve, reject, thumbnail, timedOut: false, timer: undefined };
+      pending.timer = timeoutMs === null ? undefined : setTimeout(() => {
+        const error = new Error(`mediaHelperTimeout:${command}`);
+        if (thumbnail) {
+          // 预览超时只结束调用方的等待，保留有界的请求编号以接收迟到回包。
+          pending.timedOut = true;
+          reject(error);
+          if (this.canCloseWhenIdle(state)) this.scheduleIdleShutdown(state);
+        } else {
+          this.failState(state, error);
+        }
       }, timeoutMs);
-      state.pending.set(requestId, { expectedEvent, command, resolve, reject, timer });
+      state.pending.set(requestId, pending);
       const line = Buffer.from(`${JSON.stringify({ protocolVersion: PROTOCOL_VERSION, requestId, command, ...parameters })}\n`, 'utf8');
       try {
         state.child.stdin.write(line, (error) => {
@@ -556,7 +569,7 @@ class MediaHelperManager {
   }
 
   canCloseWhenIdle(state) {
-    return this.state === state && state.alive && state.pending.size === 0
+    return this.state === state && state.alive && ![...state.pending.values()].some(pending => !pending.timedOut)
       && !this.closingDown(state) && this.videoCapture?.state !== state
       && this.videoCaptureStart?.promise === undefined;
   }

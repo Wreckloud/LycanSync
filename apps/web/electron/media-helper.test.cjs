@@ -231,6 +231,55 @@ test('预检查迟到时快照已失效，不把旧 helper 的窗口身份交给
   }
 });
 
+test('缩略图检查超时保留正在共享的来源，迟到回包释放一个检查名额', async () => {
+  const failures = [];
+  const { manager, children } = createManager({ windowSources: true }, {
+    requestTimeoutMs: 40, onHelperFailure: (_state, reason) => failures.push(reason),
+  });
+  try {
+    const snapshot = await manager.listVideoSources();
+    const window = snapshot.sources.find(source => source.kind === 'window');
+    await manager.reserveVideo('active-share', snapshot.sources[0].sourceId);
+    const child = children[0];
+    child.mode.reserveVideoTimeout = true;
+    const inspectThumbnail = () => manager.inspectVideoSource(window.sourceId, { thumbnail: true });
+    await assert.rejects(inspectThumbnail(), /mediaHelperTimeout:inspectVideoSource/);
+    assert.equal(manager.videoCapture?.sessionId, 'active-share');
+    assert.equal(manager.videoSourceSnapshot.state, manager.videoCapture.state);
+    assert.equal(child.killCount, 0);
+    await assert.rejects(inspectThumbnail(), /mediaHelperTimeout:inspectVideoSource/);
+    await assert.rejects(inspectThumbnail(), /mediaHelperThumbnailInspectionBusy/);
+    const sent = child.requests.filter(request => request.command === 'inspectVideoSource');
+    assert.equal(sent.length, 2);
+
+    child.writeResponse({ event: 'videoSourceInspected', protocolVersion: 1, requestId: sent[0].requestId,
+      sourceId: window.sourceId });
+    child.mode.reserveVideoTimeout = false;
+    assert.equal((await inspectThumbnail()).kind, 'window');
+    assert.equal(manager.videoCapture?.sessionId, 'active-share');
+    assert.deepEqual(failures, []);
+
+    child.mode.reserveVideoTimeout = true;
+    await assert.rejects(manager.inspectVideoSource(window.sourceId), /mediaHelperTimeout:inspectVideoSource/);
+    await waitUntil(() => child.closed);
+    assert.equal(manager.videoCapture, undefined);
+    assert.equal(child.killCount, 1);
+  } finally { await manager.shutdown(); }
+});
+
+test('未返回的缩略图检查不阻止空闲回收', async () => {
+  const { manager, children } = createManager({ windowSources: true }, { requestTimeoutMs: 50, idleTimeoutMs: 25 });
+  try {
+    const snapshot = await manager.listVideoSources();
+    const window = snapshot.sources.find(source => source.kind === 'window');
+    children[0].mode.reserveVideoTimeout = true;
+    await assert.rejects(manager.inspectVideoSource(window.sourceId, { thumbnail: true }), /mediaHelperTimeout:inspectVideoSource/);
+    await waitUntil(() => children[0].closed);
+    assert.equal(children[0].commands.at(-1), 'shutdown');
+    assert.equal(children[0].killCount, 0);
+  } finally { await manager.shutdown(); }
+});
+
 test('已预留窗口最小化离开列表后仍可只读检查，其他未授权来源不能借用', async () => {
   const { manager } = createManager({ windowSources: true });
   try {
