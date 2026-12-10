@@ -195,6 +195,7 @@ function setupOccupancies() {
   const pending: Array<{ resolve: (rooms: Array<{ groupId: string; participantCount: number }>) => void;
     reject: (error: Error) => void; signal: AbortSignal }> = [];
   const state = { roomOccupancyRequest: null as AbortController | null, roomOccupancies: ref<Record<string, number>>({}),
+    groups: ref([{ id: 'group' }]),
     AbortController, requestRoomOccupancies: vi.fn((signal: AbortSignal) => new Promise((resolve, reject) => {
       pending.push({ resolve, reject, signal });
     })) };
@@ -228,6 +229,16 @@ it('离房完成后的强制刷新取消旧快照，旧结果不覆盖新人数'
   await old;
   expect(state.roomOccupancies.value.group).toBe(0);
   expect(state.roomOccupancyRequest).toBeNull();
+});
+
+it('旧的批量人数返回时只保留仍有群权限的结果', async () => {
+  const { state, pending, refresh } = setupOccupancies();
+  state.groups.value.push({ id: 'revoked' });
+  const old = refresh();
+  state.groups.value = [{ id: 'group' }];
+  pending[0].resolve([{ groupId: 'revoked', participantCount: 3 }, { groupId: 'group', participantCount: 1 }]);
+  await old;
+  expect(state.roomOccupancies.value).toEqual({ group: 1 });
 });
 
 it('占用查询失败保留最后人数并结束等待，下一轮能够重试', async () => {

@@ -12,13 +12,19 @@ type MessageCacheSnapshot = { messages: ChatMessage[]; hasMore: boolean; deletio
 const MESSAGE_PAGE_SIZE = 30;
 const MESSAGE_CACHE_LIMIT = 500;
 
+function isGroupAccessLost(reason: unknown) {
+  return reason instanceof ApiRequestError && ((reason.status === 404 && reason.code === 'GROUP_NOT_FOUND')
+    || (reason.status === 403 && reason.code === 'ACCESS_DENIED'));
+}
+
 // 随按群 ID 创建的 GroupChat 销毁，独占该群的请求、游标与缓存写入计时器。
-export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onInitialLoad }: {
+export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onInitialLoad, onGroupAccessLost }: {
   getGroupId: () => string;
   getUserId: () => string;
   cache: AccountCache | null;
   scroll: MessageScroll;
   onInitialLoad: (groupId: string) => void;
+  onGroupAccessLost: (groupId: string) => void;
 }) {
   const { list, atBottom, followingScroll, unreadMessageIds, scrollToBottom, updateReadMessages } = scroll;
   let cacheLoaded = false;
@@ -247,24 +253,11 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
     } catch (reason) {
       if (controller.signal.aborted || disposed || pollRequest !== controller) return null;
       pollError.value = reason instanceof Error ? reason.message : '无法读取群聊消息';
-      if (reason instanceof ApiRequestError && [400, 403, 404].includes(reason.status)) {
-        // 游标或群访问已失效，未完成的历史请求也不能重新填回旧消息。
-        cancelHistoryLoad();
-        hasMore.value = false;
-        replySupported.value = false;
-        reeditSupported.value = false;
-        deletionSupported.value = false;
-        deletionCursor = undefined;
-        deletedIds.clear();
-        historyError.value = '';
-        scroll.resetReadingPosition();
-        messages.value = [];
-        cachedHistory = null;
-        latestFetchedMessageId = undefined;
-        restoringFromCache = false;
-        initialLoaded.value = false;
-        if (reason.status !== 400) await cache?.revokeGroup(groupId);
+      if (isGroupAccessLost(reason)) {
+        revokeAccess(groupId);
+        return null;
       }
+      if (reason instanceof ApiRequestError && reason.status === 400) resetMessageHistory();
       return 0;
     } finally {
       if (pollRequest === controller) {
@@ -283,6 +276,30 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
     historyRequest = null;
     loadingOlder.value = false;
     scroll.finishHistoryLoad();
+  }
+
+  function resetMessageHistory() {
+    // 未完成的历史请求不能重新填回失效的消息快照。
+    cancelHistoryLoad();
+    hasMore.value = false;
+    replySupported.value = false;
+    reeditSupported.value = false;
+    deletionSupported.value = false;
+    deletionCursor = undefined;
+    deletedIds.clear();
+    historyError.value = '';
+    scroll.resetReadingPosition();
+    messages.value = [];
+    cachedHistory = null;
+    latestFetchedMessageId = undefined;
+    restoringFromCache = false;
+    initialLoaded.value = false;
+  }
+
+  function revokeAccess(groupId: string) {
+    pollRequest?.abort();
+    resetMessageHistory();
+    onGroupAccessLost(groupId);
   }
 
   async function loadOlder() {
@@ -320,7 +337,8 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
       restorePosition();
     } catch (reason) {
       if (!controller.signal.aborted && !disposed && historyRequest === controller) {
-        historyError.value = reason instanceof Error ? reason.message : '无法读取更早消息';
+        if (isGroupAccessLost(reason)) revokeAccess(groupId);
+        else historyError.value = reason instanceof Error ? reason.message : '无法读取更早消息';
       }
     } finally {
       if (historyRequest === controller) {

@@ -386,7 +386,9 @@ async function refreshRoomOccupancies(force = false) {
   try {
     const result = await requestRoomOccupancies(request.signal);
     if (!request.signal.aborted) {
-      roomOccupancies.value = Object.fromEntries(result.map((room) => [room.groupId, room.participantCount]));
+      const groupIds = new Set(groups.value.map(group => group.id));
+      roomOccupancies.value = Object.fromEntries(result.filter(room => groupIds.has(room.groupId))
+        .map(room => [room.groupId, room.participantCount]));
     }
   } catch {
     // RTC 摘要短暂不可用时保留最后一次人数，避免语音提示闪烁。
@@ -415,9 +417,12 @@ function rejectGroupAccess(groupId: string) {
   const leavingGroup = joinedGroupId.value === groupId || joiningGroupId.value === groupId;
   if (leavingGroup) leaveVoice();
   revokeGroupCache(groupId);
+  groups.value = groups.value.filter(group => group.id !== groupId);
   if (selectedGroupId.value === groupId) {
     selectedGroupDetail.value = null;
     groupLoading.value = false;
+    selectedGroupId.value = groups.value[0]?.id ?? null;
+    if (selectedGroupId.value) void loadGroup(selectedGroupId.value, { preferCache: true });
   }
   if (management.value?.group.id === groupId) management.value = null;
   if (!leavingGroup) void refreshGroups(false);
@@ -691,15 +696,6 @@ async function openGroupAction(action: 'edit' | NonNullable<typeof management.va
   }
 }
 
-function removedFromGroup(groupId: string) {
-  if (joinedGroupId.value === groupId || joiningGroupId.value === groupId) leaveVoice();
-  revokeGroupCache(groupId);
-  management.value = null;
-  groups.value = groups.value.filter((group) => group.id !== groupId);
-  if (selectedGroupId.value === groupId) selectedGroupId.value = groups.value[0]?.id ?? null;
-  selectedGroupDetail.value = null;
-  void refreshGroups();
-}
 const joinedGroupId = ref<string | null>(null);
 const locallyLeftVoiceGroupId = ref<string | null>(null);
 const roomSummaryRefreshVersion = ref(0);
@@ -1490,7 +1486,8 @@ function participantListening(participant: Participant) {
               :recording-attachment="recordingShare.pending.value?.groupId === selectedGroup.id ? recordingShare.pending.value.entry : undefined"
               @recording-consumed="recordingShare.pending.value = null"
               :sync-error="groupError || (presenceConnectionLost ? '暂时无法更新成员状态。' : '')" @retry-sync="retryGroupSync"
-              :members="selectedGroupDetail?.members ?? []" :user="user" @initial-load="initialChatGroupId = $event">
+              :members="selectedGroupDetail?.members ?? []" :user="user" @initial-load="initialChatGroupId = $event"
+              @group-access-lost="rejectGroupAccess">
               <template #heading-action="{ preservePosition }">
                 <SidebarToggle v-if="!(showingJoinedGroup && viewingWindows?.inlineExpanded)" class="member-sidebar-toggle"
                   :label="hideMemberSidebar ? '展开右侧栏' : '收起右侧栏'"
@@ -1598,14 +1595,14 @@ function participantListening(participant: Participant) {
     <DialogTransition>
     <GroupManagementDialog v-if="management" :group="management.group" :mode="management.mode" :user-id="user.id" :server-origin="serverOrigin"
       :members-error="groupDetailError" @retry-members="retryGroupDetail"
-      @notice="showAppNotice($event, 'group', 'success')" @updated="applyGroupDetail" @removed="removedFromGroup" @close="management = null" />
+      @notice="showAppNotice($event, 'group', 'success')" @updated="applyGroupDetail" @removed="rejectGroupAccess" @close="management = null" />
     </DialogTransition>
     </div>
     <Transition name="settings-page" @after-enter="settingsCovered = settingsOpen" @enter-cancelled="settingsCovered = false"
       @after-leave="finishSettingsLeave" @leave-cancelled="settingsPresented = true"
       @before-leave="settingsCovered = false; ($event as HTMLElement).inert = true">
     <SettingsView @recording-library="recordingLibraryContext = {}" @notice="showAppNotice($event, 'account', 'success')" v-if="settingsOpen" ref="settingsView" :blocked="Boolean(props.interactionBlocked || rtc.remoteControlRequest || !mainWindowVisible)" v-model:section="settingsSection" :user="user" :desktop="Boolean(desktop)"
-      @group-updated="applyGroupDetail" @group-removed="removedFromGroup"
+      @group-updated="applyGroupDetail" @group-removed="rejectGroupAccess"
       :audio-shortcuts="audioShortcuts" :call-sound-preferences="callSoundPreferences" :call-sounds="callSounds"
       :overlay="desktop ? voiceOverlay : undefined"
       :share-quality="rtc.screenShareActive ? rtc.currentScreenShareQuality : captureQuality"

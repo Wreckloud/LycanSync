@@ -26,12 +26,14 @@ function setup() {
     resetReadingPosition: vi.fn(() => { scroll.unreadMessageIds.value = []; }),
   };
   const initialLoad = vi.fn();
+  const accessLost = vi.fn();
   const messages = scope.run(() => useGroupMessages({ getGroupId: () => 'group', getUserId: () => 'self',
-    cache, scroll, onInitialLoad: initialLoad }))!;
-  return { scope, cache, scroll, messages, initialLoad };
+    cache, scroll, onInitialLoad: initialLoad, onGroupAccessLost: accessLost }))!;
+  return { scope, cache, scroll, messages, initialLoad, accessLost };
 }
 
-it.each([400, 403, 404])('刷新确认不可用（%s）后，取消历史并阻止迟到历史恢复内容', async status => {
+it.each([[400, 'INVALID_REQUEST'], [403, 'ACCESS_DENIED'], [404, 'GROUP_NOT_FOUND']] as const)(
+  '刷新确认不可用（%s）后，取消历史并阻止迟到历史恢复内容', async (status, code) => {
   const f = setup();
   vi.mocked(findMessages).mockResolvedValueOnce({ messages: [message('base')], hasMore: true });
   await f.messages.refresh();
@@ -40,7 +42,7 @@ it.each([400, 403, 404])('刷新确认不可用（%s）后，取消历史并阻�
   const history = f.messages.loadOlder();
   const signal = vi.mocked(findMessages).mock.calls.at(-1)![2]!;
   f.scroll.unreadMessageIds.value = ['unread'];
-  vi.mocked(findMessages).mockRejectedValueOnce(new ApiRequestError(status, 'unavailable', '无法读取群聊'));
+  vi.mocked(findMessages).mockRejectedValueOnce(new ApiRequestError(status, code, '无法读取群聊'));
   await f.messages.refresh();
   expect(signal.aborted).toBe(true);
   expect(f.messages.loadingOlder.value).toBe(false);
@@ -51,10 +53,12 @@ it.each([400, 403, 404])('刷新确认不可用（%s）后，取消历史并阻�
   expect(f.messages.messages.value).toEqual([]);
   expect(f.messages.initialLoaded.value).toBe(false);
   expect(f.messages.pollError.value).toBe('无法读取群聊');
-  expect(f.cache.revokeGroup).toHaveBeenCalledTimes(status === 400 ? 0 : 1);
+  if (status === 400) expect(f.accessLost).not.toHaveBeenCalled();
+  else expect(f.accessLost).toHaveBeenCalledExactlyOnceWith('group');
 });
 
-it('临时网络故障保留消息和正在读取的历史，重试继续使用已确认游标', async () => {
+it.each([new Error('连接中断'), new ApiRequestError(404, 'UNKNOWN_ERROR', '代理暂时找不到接口')])(
+  '未确认失去群权限时保留消息和历史，重试继续使用游标（$message）', async error => {
   const f = setup();
   vi.mocked(findMessages).mockResolvedValueOnce({ messages: [message('base')], hasMore: true });
   await f.messages.refresh();
@@ -62,7 +66,7 @@ it('临时网络故障保留消息和正在读取的历史，重试继续使用�
   vi.mocked(findMessages).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
   const history = f.messages.loadOlder();
   const signal = vi.mocked(findMessages).mock.calls.at(-1)![2]!;
-  vi.mocked(findMessages).mockRejectedValueOnce(new Error('连接中断'));
+  vi.mocked(findMessages).mockRejectedValueOnce(error);
   await f.messages.refresh();
   expect(signal.aborted).toBe(false);
   expect(f.messages.messages.value.map(item => item.id)).toEqual(['base']);
@@ -71,7 +75,36 @@ it('临时网络故障保留消息和正在读取的历史，重试继续使用�
   await f.messages.refresh();
   expect(vi.mocked(findMessages).mock.calls.at(-1)![1]).toEqual({ afterMessageId: 'base' });
   expect(f.messages.messages.value.map(item => item.id)).toEqual(['older', 'base', 'new']);
-  expect(f.cache.revokeGroup).not.toHaveBeenCalled();
+  expect(f.accessLost).not.toHaveBeenCalled();
+});
+
+it('翻历史确认失去群权限后，迟到的正常轮询不会恢复当前消息', async () => {
+  const f = setup();
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: [message('base')], hasMore: true });
+  await f.messages.refresh();
+  let finish!: (page: ChatMessagePage) => void;
+  vi.mocked(findMessages).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  const poll = f.messages.refresh(true);
+  const signal = vi.mocked(findMessages).mock.calls.at(-1)![2]!;
+  vi.mocked(findMessages).mockRejectedValueOnce(new ApiRequestError(404, 'GROUP_NOT_FOUND', '已离开群组'));
+  await f.messages.loadOlder();
+  expect(f.accessLost).toHaveBeenCalledExactlyOnceWith('group');
+  expect(signal.aborted).toBe(true);
+  finish({ messages: [message('late-poll')], hasMore: false });
+  await poll;
+  expect(f.messages.messages.value).toEqual([]);
+});
+
+it('已切走的聊天忽略迟到的权限失败', async () => {
+  const f = setup();
+  let fail!: (error: Error) => void;
+  vi.mocked(findMessages).mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+  const reading = f.messages.refresh();
+  await vi.waitFor(() => expect(findMessages).toHaveBeenCalledOnce());
+  f.scope.stop();
+  fail(new ApiRequestError(404, 'GROUP_NOT_FOUND', '已离开群组'));
+  await reading;
+  expect(f.accessLost).not.toHaveBeenCalled();
 });
 
 it('切群只恢复最近一页，并从第一条可见消息向前读取历史', async () => {

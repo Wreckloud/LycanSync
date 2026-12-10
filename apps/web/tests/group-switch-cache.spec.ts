@@ -18,6 +18,10 @@ test('弱网下切回群复用资料与在线状态，后台变更仍能到达',
   let measuring = false;
   let version = 1;
   let firstAccessible = true;
+  let secondAccessible = true;
+  let failMessages = false;
+  let freshGroupList: Route | undefined;
+  const messageText = (name: string) => '缓存消息 · ' + name;
   const [first, second] = groups;
   await page.route(url => url.pathname.startsWith('/api/'), async route => {
     const { pathname, searchParams } = new URL(route.request().url());
@@ -34,7 +38,13 @@ test('弱网下切回群复用资料与在线状态，后台变更仍能到达',
     if (pathname === '/api/auth/me' || pathname === '/api/auth/session') return route.fulfill({ json: self });
     if (pathname === '/api/presence/heartbeat') return route.fulfill({ status: 204 });
     if (pathname === '/api/groups') {
-      return route.fulfill({ json: groups.filter(group => firstAccessible || group !== first).map(({ members, ...detail }) => detail) });
+      if (!secondAccessible) return route.fulfill({ json: [] });
+      if (!firstAccessible) { freshGroupList = route; return; }
+      return route.fulfill({ json: groups.map(({ members, ...detail }) => detail) });
+    }
+    if (group === second && route.request().method() === 'DELETE' && pathname.endsWith('/members/' + self.id)) {
+      secondAccessible = false;
+      return route.fulfill({ status: 204 });
     }
     if (pathname === '/api/rtc/room-occupancies') {
       return respond('occupancy', groups.map(group => ({ groupId: group.id, participantCount: 1 })));
@@ -43,7 +53,16 @@ test('弱网下切回群复用资料与在线状态，后台变更仍能到达',
       const member = groups.find(group => group.id === searchParams.get('groupId'))!.members[2];
       return respond('voice', { participantCount: 1, participants: [{ participantIdentity: 'user-' + member.userId, displayName: member.nickname }] });
     }
-    if (pathname.endsWith('/messages')) return route.fulfill({ json: { messages: [], hasMore: false } });
+    if (group && pathname.endsWith('/messages')) {
+      if (group === first && !firstAccessible) {
+        return route.fulfill({ status: 404, json: { code: 'GROUP_NOT_FOUND', detail: '已离开群组' } });
+      }
+      if (failMessages) return route.abort('internetdisconnected');
+      const messages = searchParams.has('afterMessageId') ? [] : [{ id: 'msg-' + group.id, type: 'TEXT',
+        senderUserId: group.members[1].userId, senderNickname: group.members[1].nickname,
+        content: messageText(group.name), attachment: null, createdAt: joinedAt }];
+      return route.fulfill({ json: { messages, hasMore: false } });
+    }
     if (group && segments.length === 4) {
       const members = group.members.map(member => version === 2 && group === first && member.userId === 'online-甲'
         ? { ...member, nickname: '更新后的成员甲' } : member);
@@ -67,11 +86,27 @@ test('弱网下切回群复用资料与在线状态，后台变更仍能到达',
 
   const rows = page.locator('#group-members-sidebar .group-member-row');
   const select = (name: string) => page.getByRole('button', { name: new RegExp('^' + name + '，') });
+  const cachedKinds = (groupId: string) => page.evaluate(async (id) => {
+    const request = indexedDB.open('lycan-content-cache');
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      const entries = db.transaction('entries').objectStore('entries').getAll();
+      return await new Promise<string[]>((resolve, reject) => {
+        entries.onsuccess = () => resolve(entries.result
+          .filter(entry => entry.groupId === id).map(entry => entry.kind as string).sort());
+        entries.onerror = () => reject(entries.error);
+      });
+    } finally { db.close(); }
+  }, groupId);
   await page.goto('/');
   await expect(page.locator('.app-loading')).toHaveCount(0);
   for (const group of groups) {
     await select(group.name).click();
     await expect(rows).toHaveCount(3);
+    await expect(page.getByText(messageText(group.name), { exact: true })).toBeVisible();
     await expect.poll(() => waiters.has(group.id)).toBe(true);
     await expect(page.locator('.voice-preview')).toContainText(group.members[2].nickname);
     const hidden = rows.filter({ hasText: group.members[2].nickname });
@@ -115,6 +150,17 @@ test('弱网下切回群复用资料与在线状态，后台变更仍能到达',
   expect(counts.voice).toBe(0);
   await page.screenshot({ path: testInfo.outputPath('warm-group.png') });
 
+  failMessages = true;
+  const offline = page.waitForEvent('requestfailed', request =>
+    new URL(request.url()).pathname === '/api/groups/' + encodeURIComponent(second.id) + '/messages');
+  await select(second.name).click();
+  await offline;
+  await expect(page.getByText(messageText(second.name), { exact: true })).toBeVisible();
+  await expect(rows.filter({ hasText: second.members[1].nickname })).toHaveCount(1);
+  await expect(page.locator('.voice-preview')).toContainText(second.members[2].nickname);
+  failMessages = false;
+  await select(first.name).click();
+
   version = 2;
   await waiters.get(first.id)!.fulfill({ json: { serverInstanceId: 'cache-test', version, detailVersion: version, changed: true } });
   await expect(rows).toContainText([self.nickname, first.members[1].nickname, first.members[2].nickname]);
@@ -123,9 +169,27 @@ test('弱网下切回群复用资料与在线状态，后台变更仍能到达',
   await expect(page.locator('.voice-preview')).toContainText(first.members[2].nickname);
 
   await expect.poll(() => new URL(waiters.get(first.id)!.request().url()).searchParams.get('version')).toBe('2');
+  await expect.poll(() => cachedKinds(first.id)).toEqual(expect.arrayContaining(['members', 'messages']));
+  await expect.poll(() => cachedKinds(second.id)).toEqual(expect.arrayContaining(['members', 'messages']));
   firstAccessible = false;
-  await waiters.get(first.id)!.fulfill({ status: 404, json: { detail: '已离开群组' } });
   await expect(select(first.name)).toHaveCount(0);
+  await expect.poll(() => freshGroupList !== undefined).toBe(true);
   await expect(rows.filter({ hasText: second.members[1].nickname })).toHaveCount(1);
-  await expect(page.locator('.voice-preview')).not.toContainText(first.members[2].nickname);
+  await expect(page.locator('.voice-preview')).toContainText(second.members[2].nickname);
+  await expect(page.getByText(messageText(first.name), { exact: true })).toHaveCount(0);
+  await expect(page.getByText(messageText(second.name), { exact: true })).toBeVisible();
+  await expect.poll(() => cachedKinds(first.id)).toEqual([]);
+  await expect.poll(() => cachedKinds(second.id)).toEqual(expect.arrayContaining(['members', 'messages']));
+  const { members, ...secondSummary } = second;
+  await freshGroupList!.fulfill({ json: [secondSummary] });
+  await page.screenshot({ path: testInfo.outputPath('group-access-revoked.png') });
+
+  await page.getByRole('button', { name: '群组菜单', exact: true }).click();
+  await page.getByRole('button', { name: '退出群聊', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '退出群聊', exact: true }).click();
+  await expect(select(second.name)).toHaveCount(0);
+  await expect(rows).toHaveCount(0);
+  await expect(page.locator('.voice-preview')).toHaveCount(0);
+  await expect(page.getByText(messageText(second.name), { exact: true })).toHaveCount(0);
+  await expect.poll(() => cachedKinds(second.id)).toEqual([]);
 });

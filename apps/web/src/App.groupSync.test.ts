@@ -30,22 +30,40 @@ function setup(selected = true) {
     groupLoading: ref(false), initialGroupsLoaded: ref(true), roomOccupancies: ref({}),
     joinedGroupId: ref(null), joinedGroupDetail: ref(null), joiningGroupId: ref(null), management: ref(null), editingGroup: ref(null),
     presenceConnectionLost: ref(false), refreshGroupPresence: vi.fn(), detailRequests: new Map(),
-    accountCache: { revision: 0, allowGroups: vi.fn(), read: vi.fn(async () => null), write: vi.fn() },
+    accountCache: { revision: 0, allowGroups: vi.fn(), read: vi.fn(async () => null), write: vi.fn(), revokeGroup: vi.fn() },
+    voicePreview: { forget: vi.fn() },
     findGroup: vi.fn(async (): Promise<GroupDetail> => ({ ...detail })),
     findGroups: vi.fn(async (): Promise<GroupSummary[]> => [{ ...detail }]),
     refreshRoomOccupancies: vi.fn(), roomOccupancyRequest: null,
   };
-  const app = runInNewContext(`let listRequest = null;\n${compiled}\n({ loadGroup, refreshGroups, retryGroupSync, retryGroupDetail, groupError })`,
+  const app = runInNewContext(`let listRequest = null;\n${compiled}\n({ loadGroup, refreshGroups, retryGroupSync, retryGroupDetail, rejectGroupAccess, groupError })`,
     { ...state, selectedGroup: computed(() => state.groups.value.find(group => group.id === state.selectedGroupId.value)),
       AbortController, Error, ApiRequestError, computed, ref }) as {
       loadGroup(groupId: string): Promise<void>;
       refreshGroups(refreshDetail?: boolean, refreshOccupancy?: boolean): Promise<void>;
       retryGroupSync(): void;
       retryGroupDetail(): void;
+      rejectGroupAccess(groupId: string): void;
       groupError: { readonly value: string };
     };
   return { ...state, ...app };
 }
+
+it('群权限失效会取消旧群列表，迟到的旧列表不会恢复群权限', async () => {
+  const f = setup();
+  let finish!: (groups: GroupSummary[]) => void;
+  f.findGroups.mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockResolvedValueOnce([]);
+  const oldList = f.refreshGroups();
+  f.rejectGroupAccess(detail.id);
+  expect(f.groups.value).toEqual([]);
+  expect(f.accountCache.revokeGroup).toHaveBeenCalledExactlyOnceWith(detail.id);
+  expect(f.forgetGroupPresence).toHaveBeenCalledExactlyOnceWith(detail.id);
+  expect(f.voicePreview.forget).toHaveBeenCalledExactlyOnceWith(detail.id);
+  finish([detail]);
+  await oldList;
+  expect(f.groups.value).toEqual([]);
+  expect(f.accountCache.allowGroups).toHaveBeenCalledExactlyOnceWith([]);
+});
 
 it('后台群列表读取成功后仍保留详情失败，只在详情恢复后消除提示', async () => {
   const f = setup();

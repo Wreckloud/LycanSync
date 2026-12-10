@@ -38,7 +38,7 @@ type PendingAttachment = DraftAttachment & {
   originalSizeError?: string;
 };
 const props = defineProps<{ group: GroupSummary; members: GroupMember[]; user: AuthUser; syncError?: string; recordingAttachment?: RecordingLibraryEntry; switchingGroup?: boolean }>();
-const emit = defineEmits<{ initialLoad: [groupId: string]; retrySync: []; recordingConsumed: [] }>();
+const emit = defineEmits<{ initialLoad: [groupId: string]; groupAccessLost: [groupId: string]; retrySync: []; recordingConsumed: [] }>();
 const pendingPreview = ref<PendingAttachment | null>(null);
 const cache = inject(ACCOUNT_CACHE, null);
 const viewedMedia = ref<ChatMessage | null>(null);
@@ -177,7 +177,7 @@ const members = computed(() => new Map(props.members.map((member) => [member.use
 const scroll = useChatScroll(() => { void loadOlder(); });
 const { showMessageJump, messageJumpLabel, jumpToMessages, onScroll, onScrollEnd, onWheel, cancelScrollFollow } = scroll;
 const synchronization = useGroupMessages({ getGroupId: () => props.group.id, getUserId: () => props.user.id, cache, scroll,
-  onInitialLoad: groupId => emit('initialLoad', groupId) });
+  onInitialLoad: groupId => emit('initialLoad', groupId), onGroupAccessLost: groupId => emit('groupAccessLost', groupId) });
 const { messages: confirmed, initialLoaded, pollError, historyError, refreshing, loadingOlder, hasMore, replySupported,
   deletionSupported, reeditSupported, applyDeletions, isDeleted, redactDeleted, appendMessages, loadOlder, retryRefresh } = synchronization;
 const messages = computed(() => {

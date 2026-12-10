@@ -171,14 +171,18 @@ it('旧预览群失去成员资格时仍退出该群通话，但保留新预览'
   expect(state.groupDetailFailure.value?.message).toBe('新群提示');
 });
 
-it('当前群读取失败仍显示错误，404 清除对应管理窗口并退出', async () => {
+it('当前群详情确认群已不存在后退出语音，立即切到其他群并关闭对应管理窗口', async () => {
   const { state, load, request } = setup();
+  state.recentGroupDetails.set('two', { detail: detail('two'), revision: 0, needsRefresh: false });
+  state.selectedGroup.value = detail('two');
   state.management.value = { group: detail('one') };
   const reading = load('one');
   request.reject(new ApiRequestError(404, 'GROUP_NOT_FOUND', '该群已不存在'));
   await reading;
   expect(state.groupDetailFailure.value).toEqual({ groupId: 'one', message: '该群已不存在' });
-  expect(state.selectedGroupDetail.value).toBeNull();
+  expect(state.groups.value.map(group => group.id)).toEqual(['two']);
+  expect(state.selectedGroupId.value).toBe('two');
+  expect(state.selectedGroupDetail.value?.id).toBe('two');
   expect(state.management.value).toBeNull();
   expect(state.groupLoading.value).toBe(false);
   expect(state.leaveVoice).toHaveBeenCalledOnce();
