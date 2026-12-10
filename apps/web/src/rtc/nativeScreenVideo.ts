@@ -401,8 +401,7 @@ export class NativeScreenVideoSession {
     } catch (error) {
       if (!this.stopped) {
         const rollback = await Promise.allSettled([
-          // 发送器拒绝新设置后，已确认保留的旧参数无需再写一次。
-          ...(this.track.sender === sender ? [applyScreenShareEncoding(sender, previousLimits, { skipUnchanged: true })] : []),
+          ...(this.track.sender === sender ? [applyScreenShareEncoding(sender, previousLimits)] : []),
           ...(nativeRequested ? [this.desktop.configureNativeVideo(sessionId, previousFps, previousResolution).then((result) => {
             if (result.changed !== true) throw new Error('nativeVideoConfigurationRollbackRejected');
             this.deliveryFrameRate = previousFps;

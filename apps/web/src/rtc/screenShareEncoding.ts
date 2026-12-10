@@ -26,7 +26,7 @@ export function readScreenShareEncoding(sender: RTCRtpSender): ScreenShareEncodi
     ({ rid, maxBitrate, maxFramerate, scaleResolutionDownBy })), degradationPreference: parameters.degradationPreference };
 }
 
-export async function applyScreenShareEncoding(sender: RTCRtpSender, limits: ScreenShareEncodingLimits, { skipUnchanged = false } = {}) {
+export async function applyScreenShareEncoding(sender: RTCRtpSender, limits: ScreenShareEncodingLimits) {
   // 读取最新参数，保留 SDK 管理的 active 和优先级，回滚也不得唤醒无人观看的层。
   const parameters = sender.getParameters();
   validateEncodings(parameters.encodings);
@@ -42,7 +42,7 @@ export async function applyScreenShareEncoding(sender: RTCRtpSender, limits: Scr
       else encoding[key] = limit[key];
     }
   });
-  if (skipUnchanged && !changed) return;
+  if (!changed) return;
   if (limits.degradationPreference === undefined) delete parameters.degradationPreference;
   else parameters.degradationPreference = limits.degradationPreference;
   await sender.setParameters(parameters);

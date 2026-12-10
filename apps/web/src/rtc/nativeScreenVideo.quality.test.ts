@@ -57,6 +57,24 @@ async function createSession(dualLayer = false) {
   return { session, desktop, sender, track, onError, writes, sendFrame };
 }
 
+it('游戏档切到等效自定义档时跳过发送器写入，仍更新重发布参数', async () => {
+  const { session, desktop, sender, track } = await createSession(true);
+  try {
+    await session.configureQuality('highFrameRate');
+    const previous = sender.getParameters();
+    const previousPublishEncoding = track.publishOptions.screenShareEncoding;
+    sender.setParameters.mockClear();
+
+    await session.configureQuality('custom', { resolution: 1080, fps: 60, bitrateMbps: 10 });
+    expect(sender.setParameters).not.toHaveBeenCalled();
+    expect(desktop.configureNativeVideo).not.toHaveBeenCalled();
+    expect(sender.getParameters()).toEqual(previous);
+    expect(session.track).toBe(track);
+    expect(track.publishOptions.screenShareEncoding).not.toBe(previousPublishEncoding);
+    expect(track.publishOptions.screenShareEncoding).toEqual({ maxBitrate: 10_000_000, maxFramerate: 60, priority: 'high' });
+  } finally { await session.stop(); }
+});
+
 it('四档画质依次切换只更新同一轨道的发送参数及后续帧尺寸', async () => {
   const { session, desktop, sender, track, writes, sendFrame } = await createSession();
   try {
