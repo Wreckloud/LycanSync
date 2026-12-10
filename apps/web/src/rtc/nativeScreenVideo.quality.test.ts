@@ -272,14 +272,45 @@ it('reports rollback failure as a stopped share', async () => {
   await session.stop();
 });
 
-it('restores sender limits without requesting native changes when encoder configuration fails', async () => {
-  const { session, desktop, sender } = await createSession();
+it('发送器拒绝画质修改且旧设置仍在时，原共享继续交付画面', async () => {
+  const { session, desktop, sender, track, onError, sendFrame, writes } = await createSession();
   try {
-    sender.setParameters.mockRejectedValueOnce(new Error('encoder unavailable'));
+    sender.setParameters.mockRejectedValue(new Error('encoder unavailable'));
     await expect(session.configureQuality('economy')).rejects.toThrow('encoder unavailable');
+    expect(sender.setParameters).toHaveBeenCalledOnce();
     expect(desktop.configureNativeVideo).not.toHaveBeenCalled();
     expect(sender.getParameters().encodings[0]).toEqual({ active: true, maxBitrate: 12_000_000, maxFramerate: 60 });
     expect(desktop.stopNativeVideo).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+    expect(session.track).toBe(track);
+    await sendFrame();
+    expect(writes.at(-1)?.displayWidth).toBe(1920);
+  } finally { await session.stop(); }
+});
+
+it.each([false, true])('发送器写入部分参数后拒绝时仍执行恢复（恢复失败 %s）', async rollbackFails => {
+  const { session, desktop, sender, onError } = await createSession();
+  const write = sender.setParameters.getMockImplementation()!;
+  try {
+    sender.setParameters.mockImplementationOnce(async next => {
+      const current = sender.getParameters();
+      current.encodings[0].maxBitrate = next.encodings[0].maxBitrate;
+      current.encodings[0].active = false;
+      await write(current);
+      throw new Error('encoder unavailable');
+    });
+    if (rollbackFails) sender.setParameters.mockRejectedValueOnce(new Error('sender rollback rejected'));
+    await expect(session.configureQuality('economy')).rejects.toThrow(rollbackFails
+      ? 'nativeVideoConfigurationRollbackFailed' : 'encoder unavailable');
+    expect(sender.setParameters).toHaveBeenCalledTimes(2);
+    expect(desktop.configureNativeVideo).not.toHaveBeenCalled();
+    if (rollbackFails) {
+      expect(onError).toHaveBeenCalledWith('nativeVideoConfigurationRollbackFailed');
+      await vi.waitFor(() => expect(desktop.stopNativeVideo).toHaveBeenCalledOnce());
+    } else {
+      expect(sender.getParameters().encodings[0]).toEqual({ active: false, maxBitrate: 12_000_000, maxFramerate: 60 });
+      expect(desktop.stopNativeVideo).not.toHaveBeenCalled();
+    }
   } finally { await session.stop(); }
 });
 
