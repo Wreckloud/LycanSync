@@ -2,10 +2,19 @@ import type { RemoteAudioTrack } from 'livekit-client';
 
 const shareGains = new WeakMap<RemoteAudioTrack, GainNode>();
 
-export function setRemotePlaybackVolume(track: RemoteAudioTrack, volume: number) {
+export function setRemotePlaybackVolume(track: RemoteAudioTrack, volume: number, { immediate = false } = {}) {
   const gain = shareGains.get(track);
-  if (gain) gain.gain.setTargetAtTime(volume, gain.context.currentTime, 0.1);
-  else track.setVolume(volume);
+  if (!gain) {
+    track.setVolume(volume);
+    return;
+  }
+  const now = gain.context.currentTime;
+  if (immediate) {
+    gain.gain.cancelScheduledValues(now);
+    gain.gain.setValueAtTime(volume, now);
+  } else {
+    gain.gain.setTargetAtTime(volume, now, 0.1);
+  }
 }
 
 export function prepareSharePlayback(track: RemoteAudioTrack, context: AudioContext, volume: number) {

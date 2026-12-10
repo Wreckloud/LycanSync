@@ -1069,7 +1069,7 @@ const mediaTrackVolumes = computed(() => {
 });
 // 先直接静音现有播放轨道，不能等 Vue 更新音频组件后才停止本机收听。
 watch([listening, remoteAudioTracks], ([enabled, tracks]) => {
-  if (!enabled) tracks.forEach((item) => setRemotePlaybackVolume(item.track, 0));
+  if (!enabled) tracks.forEach((item) => setRemotePlaybackVolume(item.track, 0, { immediate: true }));
 }, { flush: 'sync' });
 async function joinGroup(groupId: string) {
   if (groups.value.some(group => group.id === groupId && group.suspendedAt)) {

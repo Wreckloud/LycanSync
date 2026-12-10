@@ -11,6 +11,26 @@ const sourceFile = ts.createSourceFile('RemoteAudio.ts', script, ts.ScriptTarget
 const compiled = ts.transpile(sourceFile.statements.filter((statement) => !ts.isImportDeclaration(statement))
   .map((statement) => statement.getText(sourceFile)).join('\n'), { target: ts.ScriptTarget.ES2022 });
 
+it('停止收听取消共享音轨已有的渐变，当下归零，恢复收听仍平滑', () => {
+  const param = { value: 1, setTargetAtTime: vi.fn(), cancelScheduledValues: vi.fn(), setValueAtTime: vi.fn() };
+  const context = { currentTime: 2, createGain: () => ({ gain: param, context }) } as unknown as AudioContext;
+  const sdkVolume = vi.fn();
+  const track = { setWebAudioPlugins: vi.fn(), setVolume: sdkVolume } as unknown as Parameters<typeof prepareSharePlayback>[0];
+  prepareSharePlayback(track, context, 0.6);
+  setRemotePlaybackVolume(track, 0.8);
+  expect(param.setTargetAtTime.mock.calls).toEqual([[0.8, 2, 0.1]]);
+
+  setRemotePlaybackVolume(track, 0, { immediate: true });
+  expect(param.cancelScheduledValues).toHaveBeenCalledExactlyOnceWith(2);
+  expect(param.setValueAtTime).toHaveBeenCalledExactlyOnceWith(0, 2);
+  expect(param.cancelScheduledValues).toHaveBeenCalledBefore(param.setValueAtTime);
+  expect(param.setTargetAtTime.mock.calls).toEqual([[0.8, 2, 0.1]]);
+  expect(sdkVolume.mock.calls).toEqual([[1]]);
+
+  setRemotePlaybackVolume(track, 0.6);
+  expect(param.setTargetAtTime.mock.calls).toEqual([[0.8, 2, 0.1], [0.6, 2, 0.1]]);
+});
+
 it('共享音轨接入前已经静音，布局变化只调当前节点，重连继承当前音量', async () => {
   const param = { value: 1, setTargetAtTime: vi.fn() };
   const gain = { gain: param, context: { currentTime: 2 }, disconnect: vi.fn() };
