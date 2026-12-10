@@ -265,7 +265,7 @@ export function useRtcRoom(options) {
     screenShareAudioRestricted: ref(false),
     remoteControlPending, remoteControlRequest, remoteControlOwner: ref(null), annotations,
     remoteControlCleanupPending: ref(false), remoteControlGranting: ref(false),
-    currentScreenShareQuality, currentCustomScreenShareQuality: options.customScreenShareQuality,
+    currentScreenShareQuality, currentCustomScreenShareQuality: options?.customScreenShareQuality,
     screenShareQualityBusy: ref(false), screenShareSourceBusy: ref(false),
     currentScreenShareAudioMode: ref('unavailable'),
     async join(_groupId, onConnected) { room.value = makeRoom();
