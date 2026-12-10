@@ -242,6 +242,7 @@ async function switchingFixture() {
   sandbox.leagueCaptureFollow = {
     require: () => { if (!active) throw new Error('nativeGameFollowUnavailable'); return follow; },
     findSource: async () => ({ sourceId: 'window:2:0' }),
+    isCurrentSourceLive: async () => false,
     begin: () => 'league',
     bind: id => { assert.equal(id, 'league'); calls.push({ action: 'bind' }); },
     end: () => { active = false; },
@@ -290,6 +291,32 @@ test('来源改变、其他共享占用和非法参数在停止旧共享前拒�
     assert.equal(f.calls.some(call => ['start', 'stop'].includes(call.action)), false);
     await f.sandbox.nativeVideo.stop(f.initial.sessionId);
   }
+});
+
+test('对局候选消失后保留身份仍有效的大厅，身份更换时不报告保留成功', async () => {
+  const { createLeagueCaptureFollow } = require('./league-capture.cjs');
+  const f = gameRoutingFixture(async () => true);
+  const lobby = 'window:7:0', match = 'window:8:0';
+  f.target.executable = 'D:/Games/League/LeagueClientUx.exe';
+  const sources = new Map([[lobby, f.target]]);
+  f.sandbox.leagueCaptureFollow = createLeagueCaptureFollow({
+    discoveryState: () => f.sandbox.mediaHelper.videoSourceSnapshot.state,
+    listSources: async () => ({ sources: [...sources.keys()].map(sourceId => ({ kind: 'window', sourceId })) }),
+    inspectSource: async sourceId => sources.get(sourceId),
+  });
+  const initial = await f.start({ hideCursor: false, hideBorder: true, followGame: 'league' });
+  const switchMatch = () => f.sandbox.nativeVideo.switchGame(initial.gameFollowId, match, 60,
+    { hideCursor: false, hideBorder: true }, { width: 1920, height: 1080 });
+  try {
+    sources.set(match, { ...f.target, windowId: '8', executable: 'D:/Games/League/Game/League of Legends.exe' });
+    assert.equal((await f.sandbox.leagueCaptureFollow.findSource(initial.gameFollowId)).sourceId, match);
+    sources.delete(match);
+    assert.deepEqual(await switchMatch(), { ...initial, changed: false, suspended: false });
+    assert.equal(f.sandbox.nativeVideo.current.sessionId, initial.sessionId);
+    assert.equal(f.calls.filter(call => call.action === 'stop').length, 0);
+    sources.set(lobby, { ...f.target, processCreationTime: 'new-identity' });
+    await assert.rejects(switchMatch(), /nativeGameFollowTargetInvalid/);
+  } finally { await f.sandbox.nativeVideo.stop(initial.sessionId); }
 });
 
 test('共享停止先暂停声音发布，等待录像收尾，再停止声音和画面', async () => {

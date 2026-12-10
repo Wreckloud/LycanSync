@@ -9,7 +9,7 @@ export interface NativeVideoDesktopBridge {
   startNativeVideo(sourceId: string, maxFps: number, settings: ScreenSharePreferences, resolution: { width: number; height: number }, discoveryId?: string): Promise<{ sessionId: string; changed: boolean; gameFollowId?: string }>;
   findNativeGameSource?(id: string): Promise<{ sourceId: string | null }>;
   switchNativeGameVideo?(id: string, sourceId: string, maxFps: number, settings: ScreenSharePreferences,
-    resolution: { width: number; height: number }): Promise<{ sessionId: string; changed: boolean; gameFollowId?: string }>;
+    resolution: { width: number; height: number }): Promise<{ sessionId: string; changed: boolean; gameFollowId?: string; suspended?: boolean }>;
   endNativeGameFollow?(id: string): Promise<void>;
   stopNativeVideo(sessionId: string): Promise<{ changed: boolean }>;
   configureNativeVideo(sessionId: string, maxFps: number, resolution?: { width: number; height: number }, deliveryOnly?: boolean): Promise<{ changed: boolean }>;
@@ -717,21 +717,32 @@ export class NativeScreenVideoSession {
       this.sessionId = undefined;
       this.pendingHelperFailure = undefined;
       this.pendingSuspension = undefined;
-      this.startCommand = this.desktop.switchNativeGameVideo!(id, next.sourceId, this.maxFps,
+      const switchCommand = this.desktop.switchNativeGameVideo!(id, next.sourceId, this.maxFps,
         this.captureSettings!, this.resolution);
-      const started = await this.startCommand.catch(error => {
+      this.startCommand = switchCommand;
+      const started = await switchCommand.catch(error => {
         // 切换在停止旧来源之前也可能被拒绝；保留旧标识让最终清理仍能找到它。
         this.sessionId = previousSessionId;
         throw error;
       });
       this.sessionId = started.sessionId;
-      this.timestampOffset = undefined;
       if (this.stopped) return;
-      if (started.changed !== true || !started.sessionId || started.gameFollowId !== id) throw new Error('nativeGameFollowUnavailable');
-      this.sourceId = next.sourceId;
-      this.captureFrameRate = this.maxFps;
-      this.deliveryFrameRate = this.maxFps;
-      this.setSuspended(false);
+      const retainedSource = started.changed === false && started.sessionId === previousSessionId;
+      if ((started.changed !== true && !retainedSource) || !started.sessionId || started.gameFollowId !== id) {
+        throw new Error('nativeGameFollowUnavailable');
+      }
+      if (!retainedSource) {
+        this.timestampOffset = undefined;
+        this.sourceId = next.sourceId;
+        this.captureFrameRate = this.maxFps;
+        this.deliveryFrameRate = this.maxFps;
+      }
+      // 回包前收到的状态优先，保留旧会话时继续尊重原窗口的最小化状态。
+      const pendingFailure = this.pendingHelperFailure as { sessionId: string; code: string } | undefined;
+      const pendingSuspension = this.pendingSuspension as { sessionId: string; suspended: boolean } | undefined;
+      this.pendingHelperFailure = undefined;
+      this.pendingSuspension = undefined;
+      this.setSuspended(pendingSuspension?.sessionId === this.sessionId ? pendingSuspension.suspended : started.suspended === true);
       const pending = this.unconfirmedFrame;
       this.unconfirmedFrame = undefined;
       const frameSessionId = this.unconfirmedFrameSessionId;
@@ -740,18 +751,12 @@ export class NativeScreenVideoSession {
         if (frameSessionId === this.sessionId) this.acceptFrame(pending);
         else pending.close();
       }
-      // 回调可在启动响应等待期间写入；不能把等待前清空视为之后仍没有事件。
-      const pendingFailure = this.pendingHelperFailure as { sessionId: string; code: string } | undefined;
-      const pendingSuspension = this.pendingSuspension as { sessionId: string; suspended: boolean } | undefined;
-      this.pendingHelperFailure = undefined;
-      this.pendingSuspension = undefined;
       if (pendingFailure?.sessionId === this.sessionId) throw new Error(pendingFailure.code);
-      if (pendingSuspension?.sessionId === this.sessionId) this.setSuspended(pendingSuspension.suspended);
-      await waitWithTimeout(firstFrame, this.firstFrameTimeoutMs, 'nativeVideoFirstFrameTimeout');
+      if (!retainedSource) await waitWithTimeout(firstFrame, this.firstFrameTimeoutMs, 'nativeVideoFirstFrameTimeout');
       if (this.stopped || this.isCurrentCapture?.() === false) return;
       this.gameTargetClosed = false;
       this.gameWaitingSince = undefined;
-      await this.onGameSourceChanged?.(next.sourceId, this.sessionId);
+      await this.onGameSourceChanged?.(this.sourceId!, this.sessionId);
     } finally {
       this.gameFirstFrameResolve = undefined;
       this.gameFirstFrameReject = undefined;

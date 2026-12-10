@@ -154,6 +154,18 @@ test('主进程发起的停止也立即禁收旧帧，新会话正常交付', as
   assert.equal(f.posts.length, 2);
 });
 
+test('跟随切换保留原窗口时，预加载继续交付原会话画面', async () => {
+  const f = fixture();
+  const retained = { sessionId: 'session-a', gameFollowId: 'league', changed: false, suspended: false };
+  f.options.invoke = async () => retained;
+  await f.deliver();
+  assert.equal(await f.bridge.switchNativeGameVideo('league', 'window:8:0', 60, {}, {}), retained);
+  assert.equal(f.invocations[0][0], 'media:game-follow:switch');
+  await f.deliver();
+  assert.equal(f.canvases.length, 1);
+  assert.equal(f.posts.length, 2);
+});
+
 test('停止失败仍释放画布且不伪报成功，迟到帧在等待期间及失败后都不能重建画布', async () => {
   const f = fixture();
   await f.deliver();

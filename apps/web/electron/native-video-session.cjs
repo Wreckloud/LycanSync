@@ -312,8 +312,16 @@ function createNativeVideoSession({ host: obsCaptureHost, mediaHelper, getSource
     const startedAt = performance.now();
     try {
       const selected = await leagueCaptureFollow.findSource(gameFollowId);
-      if (selected.sourceId !== sourceId) throw new Error('nativeGameFollowTargetInvalid');
       const old = nativeVideoSession;
+      if (selected.sourceId !== sourceId) {
+        // 只有重新确认旧窗口身份且旧采集仍有效，页面才能继续使用原会话。
+        if (old?.gameFollowId === gameFollowId && !old.starting && !old.stopping
+            && await leagueCaptureFollow.isCurrentSourceLive(gameFollowId, old.sourceId)
+            && nativeVideoSession === old && !old.stopping && !isClosing()) {
+          return { sessionId: old.sessionId, changed: false, gameFollowId, suspended: old.suspended === true };
+        }
+        throw new Error('nativeGameFollowTargetInvalid');
+      }
       if (old) {
         if (old.gameFollowId !== gameFollowId) throw new Error('nativeGameFollowUnavailable');
         await stopNativeVideo(old.sessionId, true);

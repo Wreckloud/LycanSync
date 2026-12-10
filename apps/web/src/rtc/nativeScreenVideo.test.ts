@@ -185,6 +185,48 @@ describe('NativeScreenVideoSession', () => {
     expect(f.desktop.stopNativeVideo).toHaveBeenLastCalledWith('capture-1');
   });
 
+  it('候选消失后恢复大厅的画面和声音回调，随后仍可切到对局', async () => {
+    vi.useFakeTimers();
+    const f = gameFollowFixture();
+    await f.start();
+    try {
+      vi.mocked(f.desktop.switchNativeGameVideo!).mockResolvedValueOnce({ sessionId: 'capture-1', changed: false, gameFollowId: 'league-1' });
+      f.next('window:2:0');
+      await vi.advanceTimersByTimeAsync(750);
+      expect(f.onError).not.toHaveBeenCalled();
+      expect(f.track.isMuted).toBe(false);
+      expect(f.changed).toHaveBeenCalledExactlyOnceWith('window:1:0', 'capture-1');
+      f.frame('capture-1');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.frames).toHaveLength(2);
+      expect(f.desktop.stopNativeVideo).not.toHaveBeenCalled();
+
+      await vi.advanceTimersByTimeAsync(750);
+      f.frame('capture-2');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.changed).toHaveBeenLastCalledWith('window:2:0', 'capture-2');
+    } finally { await f.session.stop(); }
+  });
+
+  it('保留的大厅已最小化时保持暂停，无需等新首帧', async () => {
+    vi.useFakeTimers();
+    const f = gameFollowFixture();
+    await f.start();
+    try {
+      vi.mocked(f.desktop.switchNativeGameVideo!).mockResolvedValueOnce({
+        sessionId: 'capture-1', changed: false, gameFollowId: 'league-1', suspended: true,
+      });
+      f.next('window:2:0');
+      await vi.advanceTimersByTimeAsync(750);
+      expect(f.changed).toHaveBeenCalledExactlyOnceWith('window:1:0', 'capture-1');
+      expect(f.track.isMuted).toBe(true);
+      f.next('window:1:0');
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(f.onError).not.toHaveBeenCalled();
+      expect(f.desktop.stopNativeVideo).not.toHaveBeenCalled();
+    } finally { await f.session.stop(); }
+  });
+
   it('窗口退出后短暂等待不报错，三十秒没有可用窗口才正常结束，停止后不轮询', async () => {
     vi.useFakeTimers();
     const f = gameFollowFixture();

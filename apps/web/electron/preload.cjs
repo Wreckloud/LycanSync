@@ -248,10 +248,8 @@ contextBridge.exposeInMainWorld('lycanDesktop', {
   startNativeVideo: (sourceId, maxFps, settings, resolution, discoveryId) => ipcRenderer.invoke('media:native-video:start', sourceId, maxFps, settings, resolution, discoveryId),
   updateScreenAnnotationOverlay: (sessionId, paths) => ipcRenderer.send('annotation-overlay:update', sessionId, paths),
   findNativeGameSource: (id) => ipcRenderer.invoke('media:game-follow:source', id),
-  switchNativeGameVideo: (id, sourceId, maxFps, settings, resolution) => {
-    stopReceivingNativeVideo(nativeVideoCanvasSessionId);
-    return ipcRenderer.invoke('media:game-follow:switch', id, sourceId, maxFps, settings, resolution);
-  },
+  switchNativeGameVideo: (id, sourceId, maxFps, settings, resolution) =>
+    ipcRenderer.invoke('media:game-follow:switch', id, sourceId, maxFps, settings, resolution),
   endNativeGameFollow: (id) => ipcRenderer.invoke('media:game-follow:end', id),
   recordScreenShareStartupTiming: (sessionId, stage, durationMs, audioTiming) =>
     ipcRenderer.send('media:screen-share-startup', sessionId, stage, durationMs, audioTiming),

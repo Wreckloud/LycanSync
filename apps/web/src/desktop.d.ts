@@ -270,7 +270,7 @@ interface Window {
       windowMethod?: 'auto' | 'game' | 'window'; followGame?: 'league' }, resolution: { width: number; height: number }, discoveryId?: string): Promise<{ sessionId: string; changed: boolean; gameFollowId?: string }>;
     findNativeGameSource(id: string): Promise<{ sourceId: string | null }>;
     switchNativeGameVideo(id: string, sourceId: string, maxFps: number, settings: import('./settings/screenSharePreferences').ScreenSharePreferences,
-      resolution: { width: number; height: number }): Promise<{ sessionId: string; changed: boolean; gameFollowId?: string }>;
+      resolution: { width: number; height: number }): Promise<{ sessionId: string; changed: boolean; gameFollowId?: string; suspended?: boolean }>;
     endNativeGameFollow(id: string): Promise<void>;
     stopNativeVideo(sessionId: string): Promise<{ changed: boolean }>;
     configureNativeVideo(sessionId: string, maxFps: number, resolution?: { width: number; height: number }, deliveryOnly?: boolean): Promise<{ changed: boolean }>;

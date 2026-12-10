@@ -52,6 +52,15 @@ function createLeagueCaptureFollow({ listSources, inspectSource, discoveryState,
       current.cancelled = true;
       current = undefined;
     },
+    async isCurrentSourceLive(id, sourceId) {
+      const follow = requireFollow(id);
+      if (follow.sourceId !== sourceId) return false;
+      const target = follow.target;
+      let inspected;
+      try { inspected = await inspectSource(sourceId); }
+      catch { return false; }
+      return requireFollow(id) === follow && follow.target === target && sameWindow(target, inspected);
+    },
     async findSource(id) {
       const follow = requireFollow(id);
       if (follow.finding) return follow.finding;
