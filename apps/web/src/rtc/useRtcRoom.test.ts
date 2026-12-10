@@ -946,10 +946,13 @@ describe('room media lifecycle', () => {
       rtc.remoteControlOwner.value = { identity: 'controller', controlSessionId: 'control', public: true };
       expect(session.canReduceFrameRate()).toBe(false);
       rtc.remoteControlOwner.value = null;
+      expect(rtc.screenShareNeedsFrameRateRecovery).toBe(false);
       session.reportFrameRateFailure(30);
+      expect(rtc.screenShareNeedsFrameRateRecovery).toBe(true);
       expect(rtc.notice.value).toContain('仍以 30 FPS 为目标');
       const publishedCount = rtcMocks.published.mock.calls.length;
       expect(await rtc.setScreenShareQuality('standard')).toBe(true);
+      expect(rtc.screenShareNeedsFrameRateRecovery).toBe(false);
       expect(rtc.notice.value).toBe('');
       expect(rtcMocks.published).toHaveBeenCalledTimes(publishedCount);
       expect(rtcMocks.nativeAudioStarts).toHaveBeenCalledOnce();
@@ -959,6 +962,7 @@ describe('room media lifecycle', () => {
       expect(session.canReduceFrameRate()).toBe(false);
       session.reportFrameRateFailure(30);
       expect(rtc.notice.value).toBe('新房间提示');
+      expect(rtc.screenShareNeedsFrameRateRecovery).toBe(false);
     } finally { publishing.resolve(); await rtc.leave(); scope.stop(); }
   });
 

@@ -1962,6 +1962,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     screenShareStarting, startApplicationAudio, stopApplicationAudio, applicationAudioSource, applicationAudioBusy,
     listening, microphoneIntent, microphoneEnabled,
     currentScreenShareQuality, currentCustomScreenShareQuality, screenShareQualityBusy, setScreenShareQuality,
+    get screenShareNeedsFrameRateRecovery() { return screenShareResource?.videoSession.needsFrameRateRecovery === true; },
     currentScreenShareAudioMode, screenShareSourceBusy, changeScreenShareSource, setScreenShareAudioEnabled,
     screenShareAudioRestricted,
     remoteControlRequest: remoteControl.request, remoteControlOwner: remoteControl.owner, annotations,

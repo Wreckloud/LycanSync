@@ -13,7 +13,8 @@ const props = defineProps<{
   active: boolean;
   desktop: boolean;
   rtc: Pick<UnwrapNestedRefs<ReturnType<typeof useRtcRoom>>, 'screenShareActive' | 'currentScreenShareAudioMode'
-    | 'screenShareQualityBusy' | 'screenShareSourceBusy' | 'busySources' | 'notice' | 'screenShareAudioRestricted'>;
+    | 'screenShareQualityBusy' | 'screenShareNeedsFrameRateRecovery' | 'screenShareSourceBusy'
+    | 'busySources' | 'notice' | 'screenShareAudioRestricted'>;
   sharedAudio: boolean;
   allowScreenAnnotations: boolean;
   changeScreenAnnotations: (enabled: boolean) => void;
@@ -39,7 +40,7 @@ const selectedQuality = computed(() => screenShareQuality(props.quality, props.c
 
 async function selectQuality(quality: ScreenShareQualityId, custom = props.customQuality) {
   if (shareBusy.value) return;
-  if (quality === props.quality && custom.resolution === props.customQuality.resolution
+  if (!props.rtc.screenShareNeedsFrameRateRecovery && quality === props.quality && custom.resolution === props.customQuality.resolution
     && custom.fps === props.customQuality.fps && custom.bitrateMbps === props.customQuality.bitrateMbps) return;
   busy.value = true; qualityError.value = '';
   try { if (!await props.changeQuality(quality, custom) && !props.rtc.notice) qualityError.value = '画质未能切换，已保留原画质。'; }
