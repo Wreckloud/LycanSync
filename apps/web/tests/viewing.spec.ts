@@ -2236,6 +2236,54 @@ test('自己的共享只有本机笔迹开关，隐藏期间收到的笔迹仍�
   await expect(visibility).toHaveCount(0);
 });
 
+test('独立观看窗缩放后笔迹仍贴合竖屏共享画面', async ({ page }, testInfo) => {
+  await page.evaluate(() => {
+    // 模拟主窗切入后台后，跨窗口的尺寸通知无法及时送达。
+    window.ResizeObserver = class extends ResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        super((entries, observer) => {
+          const local = entries.filter(entry => entry.target.ownerDocument === document);
+          if (local.length) callback(local, observer);
+        });
+      }
+    };
+  });
+  await sharing(page, ['user-viewing-user']);
+  await page.evaluate(() => {
+    const rtc = (window as unknown as { __viewingTest: {
+      drawOnOwnShare(author: string, id: string): void;
+      paintShare(id: string, width: number, height: number, color: string, label: string): void;
+    } }).__viewingTest;
+    rtc.paintShare('user-viewing-user', 480, 640, '#304554', '竖屏共享测试');
+    rtc.drawOnOwnShare('A', 'first-line');
+  });
+  await page.getByRole('button', { name: '观看自己的共享画面', exact: true }).click();
+  const focused = page.locator('.viewing-grid.is-focus .viewing-tile:not([inert])');
+  const path = await focused.locator('.screen-annotation-ink').getAttribute('d');
+  await focused.hover();
+  const popup = page.waitForEvent('popup');
+  await focused.getByRole('button', { name: '弹出观看区', exact: true }).click();
+  const viewer = await popup;
+  const media = viewer.locator('.viewing-grid.is-focus .viewing-tile:not([inert]) .participant-media');
+  const video = media.locator('video.is-video-ready');
+  const ink = media.locator('.screen-annotation-ink');
+  await expect(ink).toHaveAttribute('d', path!);
+  for (const [width, height] of [[1150, 740], [760, 560]] as const) {
+    await viewer.setViewportSize({ width, height });
+    await expect.poll(() => video.evaluate(element => element.getBoundingClientRect().width)).toBe(width);
+    await expect.poll(() => media.evaluate(element => {
+      const videoElement = element.querySelector('video')!;
+      const frame = videoElement.getBoundingClientRect();
+      const layer = element.querySelector('.screen-annotation-layer')!.getBoundingClientRect();
+      const scale = Math.min(frame.width / videoElement.videoWidth, frame.height / videoElement.videoHeight);
+      return Math.max(Math.abs(layer.width - videoElement.videoWidth * scale), Math.abs(layer.height - videoElement.videoHeight * scale),
+        Math.abs(layer.x + layer.width / 2 - frame.x - frame.width / 2),
+        Math.abs(layer.y + layer.height / 2 - frame.y - frame.height / 2));
+    }), { timeout: 5000 }).toBeLessThan(1);
+  }
+  await media.screenshot({ path: testInfo.outputPath('resized-viewer-annotation.png'), animations: 'disabled' });
+});
+
 test('远控授权和画面匹配后才打开专用控制窗，普通观看关窗不撤销控制', async ({ page, context }) => {
   await sharing(page, ['A']);
   await page.evaluate(() => (window as unknown as { __viewingTest: { control(id: string): void } }).__viewingTest.control('A'));

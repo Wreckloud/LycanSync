@@ -96,9 +96,12 @@ const captions = computed(() => {
 });
 
 watch(() => props.video, (video, _, onCleanup) => {
-  const owner = video.ownerDocument.defaultView;
+  const videoDocument = video.ownerDocument;
+  const owner = videoDocument.defaultView;
+  if (!owner) return;
   const metadata = () => { videoSize.value = { width: video.videoWidth, height: video.videoHeight }; };
-  const observer = new ResizeObserver(([entry]) => {
+  // 主窗口进入后台后，弹出的观看窗仍需收到自身的尺寸变化。
+  const observer = new owner.ResizeObserver(([entry]) => {
     if (entry) viewport.value = { width: entry.contentRect.width, height: entry.contentRect.height };
   });
   observer.observe(video);
@@ -106,14 +109,14 @@ watch(() => props.video, (video, _, onCleanup) => {
   metadata();
   video.addEventListener('loadedmetadata', metadata);
   video.addEventListener('resize', metadata);
-  owner?.addEventListener('blur', cancelPress);
-  video.ownerDocument.addEventListener('keydown', undoShortcut, true);
+  owner.addEventListener('blur', cancelPress);
+  videoDocument.addEventListener('keydown', undoShortcut, true);
   onCleanup(() => {
     observer.disconnect();
     video.removeEventListener('loadedmetadata', metadata);
     video.removeEventListener('resize', metadata);
-    owner?.removeEventListener('blur', cancelPress);
-    video.ownerDocument.removeEventListener('keydown', undoShortcut, true);
+    owner.removeEventListener('blur', cancelPress);
+    videoDocument.removeEventListener('keydown', undoShortcut, true);
     cancelPress();
   });
 }, { immediate: true });
