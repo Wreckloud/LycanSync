@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, inject, onMounted, onScopeDispose, ref, watch } from 'vue';
-import { Pin, PinOff, Volume2, VolumeX } from '@lucide/vue';
+import { computed, inject, onScopeDispose, ref, watch } from 'vue';
+import { Volume2, VolumeX } from '@lucide/vue';
 import { Track } from 'livekit-client';
 import type { ControlWindow } from '../viewing/useScreenShareWindows';
 import type { RemoteControlInput } from '../rtc/remoteControl';
 import ParticipantCard from './ParticipantCard.vue';
 import AnnotationBrushPicker from './AnnotationBrushPicker.vue';
+import ViewerPinButton from './ViewerPinButton.vue';
 import { screenAnnotationsKey } from '../rtc/screenAnnotations';
 
 const props = defineProps<{
@@ -27,8 +28,6 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ requestControl: []; cancelControl: []; stopControl: [];
   remoteInput: [input: RemoteControlInput]; toggleShareAudio: []; enterAnnotationMode: [] }>();
-const pinned = ref(false);
-const pinBusy = ref(false);
 const error = ref('');
 const bridge = props.entry.window.lycanViewerWindow;
 const name = computed(() => { void props.revision; return props.entry.participant.name || props.entry.participant.identity; });
@@ -43,18 +42,6 @@ const drawingSid = computed(() => {
 });
 watch(drawingSid, () => { drawing.value = false; }, { flush: 'sync' });
 let disposed = false;
-let stopState: (() => void) | undefined;
-
-async function togglePinned() {
-  if (!bridge || pinBusy.value) return;
-  pinBusy.value = true;
-  error.value = '';
-  try {
-    const state = await bridge.setPinned(!pinned.value);
-    if (!disposed) pinned.value = state.pinned;
-  } catch { if (!disposed) error.value = '未能确认窗口置顶状态。'; }
-  finally { if (!disposed) pinBusy.value = false; }
-}
 
 function toggleDrawing() {
   if (!drawing.value) emit('enterAnnotationMode');
@@ -70,8 +57,7 @@ function escape() {
 watch([name, () => props.groupName], () => {
   props.entry.window.document.title = `远程控制 · ${name.value} · LycanSync`;
 }, { immediate: true });
-onMounted(() => { stopState = bridge?.onState((state) => { pinned.value = state.pinned; }); });
-onScopeDispose(() => { disposed = true; stopState?.(); });
+onScopeDispose(() => { disposed = true; });
 </script>
 
 <template>
@@ -85,10 +71,7 @@ onScopeDispose(() => { disposed = true; stopState?.(); });
         :aria-pressed="shareMuted" @click="emit('toggleShareAudio')">
         <VolumeX v-if="shareMuted || !listening" :size="16" /><Volume2 v-else :size="16" />
       </button>
-      <button v-if="bridge" type="button" class="viewer-action" :class="{ 'is-active': pinned }"
-        :disabled="pinBusy" :aria-label="pinned ? '取消窗口置顶' : '窗口置顶'" :aria-pressed="pinned" @click="togglePinned">
-        <PinOff v-if="pinned" :size="16" /><Pin v-else :size="16" />
-      </button>
+      <ViewerPinButton :viewer-window="entry.window" class="viewer-action" @notice="error = $event" />
     </header>
     <p v-if="privateControl" class="viewer-ended" role="status">{{ privateControl }} · 画面未公开</p>
     <p v-else-if="ended" class="viewer-ended" role="status">共享已结束</p>

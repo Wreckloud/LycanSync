@@ -164,7 +164,7 @@ defineExpose({ closeAll, disarmAll: windows.disarmAll, count, inlineExpanded, in
       <CallViewingPanel :view="view" :room="rtc.room" :revision="rtc.revision" :snapshot="snapshot" :avatar="avatar" :listening="rtc.listening"
         :private-control="controlPlaceholder" :recording-elapsed="recordingElapsed"
         :share-volume="shareVolume" @change-share-volume="(id, volume) => emit('changeShareVolume', id, volume)" @toggle-share-audio="emit('toggleShareAudio', $event)"
-        :reconnecting="rtc.status === 'reconnecting'" detached
+        :reconnecting="rtc.status === 'reconnecting'" :viewer-window="watching.window" detached
         @return="returnWatching" @notice="emit('notice', $event)">
         <template #control="{ identity }"><slot name="control" :identity="identity" /></template>
         <template #default="{ previewsMounted }">
