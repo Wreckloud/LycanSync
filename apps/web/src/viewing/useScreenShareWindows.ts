@@ -92,7 +92,8 @@ export function useScreenShareWindows(options: WindowOptions, owner: Window = wi
     }
     if (previous) close(previous);
     const id = crypto.randomUUID();
-    const child = owner.open(`/viewer.html#${id}`, `lycan-viewer-${id}`, 'popup,width=960,height=600');
+    const frame = kind === 'watching' ? 'lycan-watching' : 'lycan-viewer';
+    const child = owner.open(`/viewer.html#${id}`, `${frame}-${id}`, 'popup,width=960,height=600');
     if (!child) { options.notice('观看窗口被阻止，请允许应用打开弹出窗口后重试。'); return false; }
     const base = { id, room, window: child, target: null };
     const entry: ScreenShareWindow = kind === 'control'

@@ -13,7 +13,6 @@ import MemberVolumeButton from './MemberVolumeButton.vue';
 import { PARTICIPANT_SHARE_VOLUME_STEP, SHARE_VOLUME_MAX } from '../rtc/audioPreferences';
 import { screenAudioPublication } from '../rtc/applicationAudio';
 import ViewingConnectionStatus from './ViewingConnectionStatus.vue';
-import ViewerPinButton from './ViewerPinButton.vue';
 import HorizontalScroll from './HorizontalScroll.vue';
 import { observeWindowLayoutRestore } from '../viewing/windowLayoutRestore';
 import { screenAnnotationsKey } from '../rtc/screenAnnotations';
@@ -31,7 +30,6 @@ const props = withDefaults(defineProps<{
   active?: boolean;
   videoActive?: boolean;
   detached?: boolean;
-  viewerWindow?: Window;
   hidden?: boolean;
   folded?: boolean;
   stageHidden?: boolean;
@@ -40,7 +38,6 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{ detach: []; return: []; 'update:folded': [folded: boolean]; 'update:stageHidden': [hidden: boolean]; notice: [message: string];
   toggleShareAudio: [identity: string]; changeShareVolume: [identity: string, volume: number] }>();
 const panel = ref<HTMLElement | null>(null);
-const pinNotice = ref('');
 const annotations = inject(screenAnnotationsKey, undefined);
 const drawing = ref(false);
 const drawingTarget = computed(() => {
@@ -488,7 +485,6 @@ onScopeDispose(() => {
       :style="{ height: (active && !folded ? stageHeight : 0) + 'px', opacity: memberBlend ? 1 - memberBlend : undefined,
         '--annotation-panel-height': `max(0px, ${stageHeight - 38}px)` }" :inert="!active || folded">
       <span v-if="reconnecting" class="viewing-reconnecting" role="status">正在重连…</span>
-      <span v-else-if="pinNotice" class="viewing-reconnecting" role="status">{{ pinNotice }}</span>
       <HorizontalScroll label="共享画面网格">
         <TransitionGroup v-if="active" name="view-tile" tag="div" class="viewing-grid"
           :class="{ 'is-focus': focus, 'is-single': singleStage, 'is-multiple': view.displayed.length > 1 }" :style="gridStyle"
@@ -546,7 +542,6 @@ onScopeDispose(() => {
                 </button>
                 <button type="button" :aria-label="view.expanded ? '恢复观看布局' : '占满窗口'"
                   :title="view.expanded ? '恢复观看布局' : '占满窗口'" :aria-pressed="view.expanded" @click="toggleExpanded"><Minimize v-if="view.expanded" :size="15" /><Maximize v-else :size="15" /></button>
-                <ViewerPinButton v-if="detached && viewerWindow" :viewer-window="viewerWindow" @notice="pinNotice = $event" />
                 <button type="button" :aria-label="detached ? '返回主界面' : '弹出观看区'" :title="detached ? '返回主界面' : '弹出观看区'"
                   @click="detached ? emit('return') : emit('detach')"><ArrowLeft v-if="detached" :size="15" /><ExternalLink v-else :size="15" /></button>
                 <button type="button" aria-label="退出观看" title="退出观看" @click="view.collapse()"><X :size="15" /></button>

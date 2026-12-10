@@ -7,7 +7,8 @@ const READY_TIMEOUT_MS = 8000;
 function viewerId(url, frameName) {
   if (typeof url !== 'string' || !url.startsWith(`${VIEWER_PAGE}#`)) return undefined;
   const id = url.slice(VIEWER_PAGE.length + 1);
-  return VIEWER_ID.test(id) && frameName === `lycan-viewer-${id}` ? id : undefined;
+  return VIEWER_ID.test(id) && (frameName === `lycan-viewer-${id}`
+    || frameName === `lycan-watching-${id}`) ? id : undefined;
 }
 
 function windowVisible(window) {
@@ -93,6 +94,7 @@ function createScreenShareWindows() {
     contents.setWindowOpenHandler(({ url, frameName, disposition, postBody }) => {
       const id = viewerId(url, frameName);
       if (!id || viewers.has(id) || window.isDestroyed() || postBody || disposition === 'background-tab') return { action: 'deny' };
+      const watching = frameName === `lycan-watching-${id}`;
       const entry = { id, window: undefined, ready: false };
       entry.timer = setTimeout(() => destroy(entry, true), READY_TIMEOUT_MS);
       entry.timer.unref?.();
@@ -100,7 +102,10 @@ function createScreenShareWindows() {
       return { action: 'allow', outlivesOpener: false, overrideBrowserWindowOptions: {
         width: 960, height: 600, minWidth: 320, minHeight: 240,
         frame: true, show: false, backgroundColor: '#10151a', title: 'LycanSync · 观看共享', icon: resolve(__dirname, 'app-windows.ico'),
-        autoHideMenuBar: true, alwaysOnTop: false, resizable: true, maximizable: true, minimizable: true,
+        autoHideMenuBar: true, alwaysOnTop: watching, resizable: true, maximizable: true, minimizable: true,
+        ...(watching && process.platform === 'win32' ? {
+          titleBarStyle: 'hidden', titleBarOverlay: { color: '#10151a', symbolColor: '#8d99a5', height: 32 },
+        } : {}),
         // 与主窗口保持同进程安全设置，复用轨道；观看页只直接安装自己的固定窗口桥。
         webPreferences: { preload: resolve(__dirname, 'viewer-preload.cjs'), sandbox: true,
           contextIsolation: true, nodeIntegration: false, webSecurity: true },

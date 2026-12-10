@@ -11,6 +11,7 @@ import { useScreenShareWindows, type ControlWindow } from '../viewing/useScreenS
 import { useScreenShareLayout } from '../viewing/useScreenShareLayout';
 import ScreenShareViewer from './ScreenShareViewer.vue';
 import CallViewingPanel from './CallViewingPanel.vue';
+import WatchingWindowTitleBar from './WatchingWindowTitleBar.vue';
 import HorizontalScroll from './HorizontalScroll.vue';
 
 const props = defineProps<{
@@ -161,10 +162,11 @@ defineExpose({ closeAll, disarmAll: windows.disarmAll, count, inlineExpanded, in
   </Teleport>
   <Teleport v-if="watching?.target" :to="watching.target">
     <section class="watching-window" aria-label="多人观看窗口">
+      <WatchingWindowTitleBar :viewer-window="watching.window" :group-name="groupName" />
       <CallViewingPanel :view="view" :room="rtc.room" :revision="rtc.revision" :snapshot="snapshot" :avatar="avatar" :listening="rtc.listening"
         :private-control="controlPlaceholder" :recording-elapsed="recordingElapsed"
         :share-volume="shareVolume" @change-share-volume="(id, volume) => emit('changeShareVolume', id, volume)" @toggle-share-audio="emit('toggleShareAudio', $event)"
-        :reconnecting="rtc.status === 'reconnecting'" :viewer-window="watching.window" detached
+        :reconnecting="rtc.status === 'reconnecting'" detached
         @return="returnWatching" @notice="emit('notice', $event)">
         <template #control="{ identity }"><slot name="control" :identity="identity" /></template>
         <template #default="{ previewsMounted }">

@@ -42,18 +42,38 @@ function fixture() {
   const manager = createScreenShareWindows();
   manager.attach(main);
   const event = (window) => ({ sender: window.webContents, senderFrame: window.webContents.mainFrame });
-  function create(id = firstId) {
+  function create(id = firstId, watching = false) {
     const request = details(id);
+    if (watching) request.frameName = `lycan-watching-${id}`;
     const result = main.open(request);
     assert.equal(result.action, 'allow');
     const child = new Window();
     child.visible = false;
+    child.pinned = result.overrideBrowserWindowOptions.alwaysOnTop;
     child.webContents.mainFrame.url = request.url;
     main.webContents.emit('did-create-window', child, request);
     return { child, options: result.overrideBrowserWindowOptions, ready: () => manager.ready(event(child)) };
   }
   return { manager, main, create, event, Window };
 }
+
+test('弹出观看默认置顶，可独立取消，远控和主窗保持普通层级', () => {
+  const f = fixture();
+  const watching = f.create(firstId, true);
+  const control = f.create(secondId);
+  assert.equal(watching.options.alwaysOnTop, true);
+  if (process.platform === 'win32') {
+    assert.equal(watching.options.titleBarStyle, 'hidden');
+    assert.equal(watching.options.titleBarOverlay.height, 32);
+    assert.equal(control.options.titleBarStyle, undefined);
+  }
+  assert.equal(watching.ready().pinned, true);
+  assert.equal(control.ready().pinned, false);
+  assert.equal(f.manager.pin(f.event(watching.child), false).pinned, false);
+  assert.equal(f.manager.pin(f.event(watching.child), true).pinned, true);
+  assert.equal(f.main.isAlwaysOnTop(), false);
+  assert.equal(control.child.isAlwaysOnTop(), false);
+});
 
 test('仅允许固定观看页和对应匿名窗口名，覆盖安全配置并拒绝重复、查询、外站及提交表单', () => {
   const f = fixture();
