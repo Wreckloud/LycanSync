@@ -135,7 +135,8 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
       window.setMenu(null);
       window.setContentProtection(true);
       window.setIgnoreMouseEvents(true);
-      if (overlay.mode === 'monitor') window.setAlwaysOnTop(true, 'screen-saver');
+      // 非激活窗口也须盖住宿主。窗口共享仍由前台和遮挡检查决定何时显示。
+      window.setAlwaysOnTop(true, overlay.mode === 'monitor' ? 'screen-saver' : 'floating');
       window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
       window.webContents.on('will-navigate', event => event.preventDefault());
       window.webContents.on('will-attach-webview', event => event.preventDefault());

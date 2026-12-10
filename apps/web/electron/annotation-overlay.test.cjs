@@ -24,7 +24,7 @@ function fixture(readWindowPlacement) {
     getContentBounds() { return this.bounds; }
     setIgnoreMouseEvents(value) { this.ignoresMouse = value; }
     setContentProtection(value) { this.protected = value; }
-    setAlwaysOnTop(value) { this.topmost = value; }
+    setAlwaysOnTop(value, level) { this.topmost = value; this.windowLevel = level; }
     getNativeWindowHandle() { return Buffer.from([42, 0, 0, 0, 0, 0, 0, 0]); }
     async loadURL(url) { this.webContents.mainFrame = { url }; }
     isDestroyed() { return this.destroyed === true; }
@@ -65,6 +65,7 @@ test('绑定采集中的实际副屏边界，透明、穿透、置顶，收到�
   assert.equal(window.options.webPreferences.session, 'voice-overlay');
   assert.equal(window.ignoresMouse, true);
   assert.equal(window.topmost, true);
+  assert.equal(window.windowLevel, 'screen-saver');
   assert.equal(window.isVisible(), false);
   assert.throws(() => f.manager.ready({ sender: {} }), /请求来源无效/);
   f.ready(window);
@@ -120,7 +121,8 @@ test('WGC 仅在采集尺寸和窗口位置匹配时显示，移动时先撤下�
   const [window] = f.windows;
   f.ready(window);
   assert.equal(window.isVisible(), true);
-  assert.notEqual(window.topmost, true);
+  assert.equal(window.topmost, true);
+  assert.equal(window.windowLevel, 'floating');
 
   placement = { ...placement, bounds: { ...placement.bounds, x: 220 } };
   await next();
