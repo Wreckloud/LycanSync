@@ -267,7 +267,7 @@ it('保存预览群资料时，另一通话群的详情请求仍能完成', asyn
   expect(state.joinedGroupDetail.value?.id).toBe('two');
 });
 
-it('创建后的列表刷新迟到时，也不能关闭后打开的窗口', async () => {
+it('创建成功立即显示新群，列表刷新迟到时不影响后打开的窗口', async () => {
   const { state, app } = setup();
   const refreshing = deferred<void>();
   const refreshStarted = deferred<void>();
@@ -276,12 +276,14 @@ it('创建后的列表刷新迟到时，也不能关闭后打开的窗口', asyn
   const saving = app.createGroupFromDialog('旧群', '', '');
   await refreshStarted.promise;
   expect(state.refreshGroups).toHaveBeenCalledOnce();
-  app.closeGroupEditor();
+  expect(state.selectedGroupId.value).toBe('created');
+  expect(state.selectedGroupDetail.value?.id).toBe('created');
+  expect(state.editorOpen.value).toBe(false);
   app.openEditor();
   refreshing.resolve();
   await saving;
   expect(state.editorOpen.value).toBe(true);
-  expect(state.selectedGroupId.value).toBe('one');
+  expect(state.selectedGroupId.value).toBe('created');
 });
 
 it('销毁 App 取消菜单读取并使未完成创建失效', async () => {

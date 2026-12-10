@@ -618,16 +618,15 @@ async function createGroupFromDialog(name: string, description: string, avatar: 
     : await createGroup(name, description, avatar);
   // 写入可能已在服务端完成；旧窗口只放弃更新界面，不能关闭新编辑窗口或再次请求群列表。
   if (!editorOpen.value || generation !== groupEditorGeneration) return;
-  if (!editing) {
-    await refreshGroups();
-    if (!editorOpen.value || generation !== groupEditorGeneration) return;
-  }
   applyGroupDetail(detail);
   if (!editing) {
     selectedGroupId.value = detail.id;
     selectedGroupDetail.value = detail;
+    groupLoading.value = false;
   }
   closeGroupEditor();
+  // 用写入确认后的列表查询替换在途旧查询，弹窗无需等待。
+  if (!editing) void refreshGroups(false);
 }
 
 function applyGroupDetail(detail: GroupDetail) {

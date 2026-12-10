@@ -124,7 +124,7 @@ test('双击入房并行读取成员资料，切走预览后仍处理原群的�
   await expect(firstButton).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('创建群组只预览，初始只有创建者且不自动加入语音', async ({ page }) => {
+test('创建成功后立即预览新群，列表刷新仍在等待时也不自动加入语音', async ({ page }, testInfo) => {
   const user = { id: userId, nickname: '群主', avatar: '', administrator: true };
   const members = [
     { userId, nickname: user.nickname, avatar: '', role: 'OWNER', joinedAt: '2026-09-12T00:00:00Z' },
@@ -133,6 +133,9 @@ test('创建群组只预览，初始只有创建者且不自动加入语音', as
     memberCount: 1, createdAt: '2026-09-12T00:00:00Z', updatedAt: '2026-09-12T00:00:00Z', members };
   let created = false;
   let tokenRequests = 0;
+  let releaseList!: () => void;
+  const listReady = new Promise<void>(resolve => { releaseList = resolve; });
+  let pendingListRefresh = false;
   await page.route('**/api/auth/options', (route) => route.fulfill({ json: { mode: 'invite', qqAvailable: false } }));
   await page.route('**/api/system/initialization', (route) => route.fulfill({ json: { initialized: true } }));
   await page.route('**/api/auth/me', (route) => route.fulfill({ json: user }));
@@ -142,8 +145,14 @@ test('创建群组只预览，初始只有创建者且不自动加入语音', as
   await page.route('**/api/groups**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === `/api/groups/${groupId}/presence-changes`) return holdPresencePoll(route);
+    if (path === `/api/groups/${groupId}/presences`) return route.fulfill({ json: [{ userId, status: 'ONLINE' }] });
     if (path === '/api/groups' && route.request().method() === 'GET') {
-      return route.fulfill({ json: created ? [{ ...group, members: undefined }] : [] });
+      const snapshot = created ? [{ ...group, members: undefined }] : [];
+      if (created) {
+        pendingListRefresh = true;
+        await listReady;
+      }
+      return route.fulfill({ json: snapshot });
     }
     if (path === '/api/groups' && route.request().method() === 'POST') {
       expect(route.request().postDataJSON()).toEqual({ name: '周末开黑', description: '晚上一起玩', avatar: '' });
@@ -178,15 +187,19 @@ test('创建群组只预览，初始只有创建者且不自动加入语音', as
   await expect(createDialog.getByLabel('群组名称', { exact: true })).toHaveValue('周末开黑');
   await expect(createDialog.getByLabel('群组描述（可选）', { exact: true })).toHaveValue('晚上一起玩');
   await page.getByRole('dialog', { name: '创建群组' }).getByRole('button', { name: '创建群组', exact: true }).click();
-  await expect(page.getByRole('heading', { name: '周末开黑' })).toBeVisible();
-  await expect(page.locator('.workspace')).not.toHaveAttribute('inert');
-  expect(tokenRequests).toBe(0);
-
-  await expect(page.getByRole('complementary', { name: '群组成员' })).toContainText('成员 · 1');
-  await expect(page.locator('.group-member-row')).toHaveCount(1);
-  await expect(page.locator('.group-member-row')).toContainText(user.nickname);
-  await expect(page.getByRole('button', { name: '添加群组成员' })).toHaveCount(0);
-  expect(tokenRequests).toBe(0);
+  try {
+    await expect.poll(() => pendingListRefresh).toBe(true);
+    await expect(page.getByRole('heading', { name: '周末开黑' })).toBeVisible();
+    await expect(page.locator('.workspace')).not.toHaveAttribute('inert');
+    await expect(page.getByRole('complementary', { name: '群组成员' })).toContainText('成员 · 1');
+    await expect(page.locator('.group-member-row')).toHaveCount(1);
+    await expect(page.locator('.group-member-row')).toContainText(user.nickname);
+    await expect(page.getByRole('button', { name: '添加群组成员' })).toHaveCount(0);
+    expect(tokenRequests).toBe(0);
+    await page.screenshot({ path: testInfo.outputPath('created-before-list-response.png'), animations: 'disabled' });
+  } finally {
+    releaseList();
+  }
 });
 
 test('创建群组时可选择头像，群组栏显示裁剪后的图片', async ({ page }) => {
