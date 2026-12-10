@@ -1133,9 +1133,13 @@ describe('room media lifecycle', () => {
     } finally { await rtc.leave(); scope.stop(); }
   });
 
-  it('waits for standalone microphone test cleanup before requesting a room token or capturing', async () => {
+  it('试听清理期间先请求凭证，清理完成前不连接语音或采集麦克风', async () => {
     configureNativeMicrophoneDesktop();
     const stopped = deferred<void>();
+    const issued = deferred<{ serverUrl: string; token: string }>();
+    rtcMocks.token.mockReturnValueOnce(issued.promise);
+    const report = vi.fn();
+    window.lycanDesktop!.reportVoiceJoinTiming = report;
     const beforeMicrophoneChange = vi.fn().mockReturnValueOnce(stopped.promise).mockResolvedValue(undefined);
     const scope = effectScope();
     const rtc = scope.run(() => useRtcRoom({ inputGain: 1,
@@ -1144,18 +1148,29 @@ describe('room media lifecycle', () => {
     }))!;
     const stages: Array<typeof rtc.joinStage.value> = [];
     const stopStageWatch = watch(rtc.joinStage, stage => stages.push(stage), { flush: 'sync' });
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(100);
     try {
-      const joining = rtc.join('test-microphone');
+      const joining = rtc.join('test-microphone', undefined, 100);
       expect(rtc.status.value).toBe('joining');
       expect(rtc.joinStage.value).toBe('microphone');
-      expect(rtcMocks.token).not.toHaveBeenCalled();
+      expect(rtcMocks.token).toHaveBeenCalledExactlyOnceWith('test-microphone', expect.any(AbortSignal));
+      clock.mockReturnValue(160);
+      issued.resolve({ serverUrl: 'wss://example.test', token: 'test-token' });
+      await Promise.resolve();
+      expect(rtc.room.value).toBeNull();
       expect(rtcMocks.microphoneStarted).not.toHaveBeenCalled();
+      clock.mockReturnValue(240);
       stopped.resolve();
       expect(await joining).toBe(true);
       expect(stages).toEqual(['microphone', 'credentials', 'connecting', null]);
       expect(rtcMocks.microphoneStarted).toHaveBeenCalledOnce();
       expect(beforeMicrophoneChange).toHaveBeenCalledTimes(2);
-    } finally { stopStageWatch(); await rtc.leave(); scope.stop(); }
+      expect(report).toHaveBeenCalledWith(expect.objectContaining({ tokenMs: 60, roomReadyMs: 140 }));
+    } finally {
+      clock.mockRestore();
+      issued.resolve({ serverUrl: 'wss://example.test', token: 'test-token' });
+      stopped.resolve(); stopStageWatch(); await rtc.leave(); scope.stop();
+    }
   });
 
   it('does not enter a room if the join was cancelled while waiting for test cleanup', async () => {
@@ -1171,7 +1186,7 @@ describe('room media lifecycle', () => {
     await rtc.leave();
     stopped.resolve();
     expect(await joining).toBe(false);
-    expect(rtcMocks.token).not.toHaveBeenCalled();
+    expect(rtcMocks.token.mock.calls[0]?.[1].aborted).toBe(true);
     expect(onConnected).not.toHaveBeenCalled();
     expect(rtc.status.value).toBe('idle');
     expect(rtc.joinStage.value).toBeNull();
@@ -1186,7 +1201,9 @@ describe('room media lifecycle', () => {
       events: { beforeMicrophoneChange: async () => { throw new Error('test stop failed'); } },
     }))!;
     expect(await rtc.join('test-microphone')).toBe(false);
-    expect(rtcMocks.token).not.toHaveBeenCalled();
+    expect(rtcMocks.token.mock.calls[0]?.[1].aborted).toBe(true);
+    expect(rtc.room.value).toBeNull();
+    expect(rtcMocks.microphoneStarted).not.toHaveBeenCalled();
     expect(rtc.status.value).toBe('idle');
     expect(rtc.notice.value).toContain('停止麦克风试听时发生问题');
     scope.stop();

@@ -490,23 +490,28 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     let joiningRoom: Room | null = null;
     let unassignedPlaybackContext: AudioContext | null = null;
     try {
-      // 本机测试可独占原生麦克风；确认释放后才进入新的房间生命周期。
+      // 凭证请求不使用设备，可以与本机试听收尾并行；连接房间仍等两者都完成。
+      const tokenStartedAt = performance.now();
+      const credentials = requestRtcToken(groupId, request.signal).then(credential => ({
+        credential, tokenMs: performance.now() - tokenStartedAt,
+      }));
+      // 试听收尾期间凭证可能已被拒绝，等清理确认后再交给统一报错入口。
+      void credentials.catch(() => {});
       if (options?.events?.beforeMicrophoneChange) {
         joinStage.value = 'microphone';
         try { await options.events.beforeMicrophoneChange(); }
         catch {
           if (request.signal.aborted) return false;
+          request.abort();
           status.value = 'idle';
           notice.value = '停止麦克风试听时发生问题，请重启应用后再加入语音。';
           return false;
         }
       }
       if (request.signal.aborted) return false;
-      const tokenStartedAt = performance.now();
       joinStage.value = 'credentials';
-      const credential = await requestRtcToken(groupId, request.signal);
+      const { credential, tokenMs } = await credentials;
       if (request.signal.aborted) return false;
-      const tokenMs = performance.now() - tokenStartedAt;
       joinStage.value = 'connecting';
 
       // 2. 建立独立的 RTC 会话；连接本身不采集麦克风、摄像头或屏幕。
