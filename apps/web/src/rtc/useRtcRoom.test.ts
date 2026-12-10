@@ -2378,7 +2378,9 @@ describe('room media lifecycle', () => {
     addRemoteParticipant('viewer-b');
     const scope = effectScope();
     const allowed = ref(true);
+    const showOnDesktop = ref(true);
     const rtc = scope.run(() => useRtcRoom({ allowScreenAnnotations: () => allowed.value,
+      showDesktopAnnotations: () => showOnDesktop.value,
       inputGain: 1, processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: false } }))!;
     try {
       await rtc.join('public-drawing');
@@ -2407,7 +2409,7 @@ describe('room media lifecycle', () => {
         type: 'ink', author: 'viewer-a', id: 'mark', points, color, width: 8, mode: 'keep',
       });
       const relayCount = drawingPackets().length;
-      rtc.annotations.toggleOwnAnnotations();
+      showOnDesktop.value = false;
       expect(updateOverlay).toHaveBeenLastCalledWith(captureId, []);
       expect(drawingPackets()).toHaveLength(relayCount);
       updateOverlay.mockClear();
@@ -2416,7 +2418,8 @@ describe('room media lifecycle', () => {
       })), viewer, 'reliable', SCREEN_ANNOTATIONS_TOPIC);
       expect(updateOverlay).not.toHaveBeenCalled();
       expect(drawingPackets()).toHaveLength(relayCount + 1);
-      rtc.annotations.toggleOwnAnnotations();
+      expect(rtc.annotations.strokes.value).toHaveLength(2);
+      showOnDesktop.value = true;
       expect(updateOverlay).toHaveBeenLastCalledWith(captureId, [
         { id: 'viewer-a:mark:0', points, color, width: 8, active: false, fadeAt: undefined },
         { id: 'viewer-a:during-hide:0', points, color, width: 8, active: false, fadeAt: undefined },

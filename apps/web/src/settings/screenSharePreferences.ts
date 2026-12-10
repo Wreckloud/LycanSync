@@ -18,6 +18,15 @@ export function saveScreenAnnotationPreference(userId: string, enabled: boolean)
   localStorage.setItem(`${STORAGE_KEY}.draw:${userId}`, String(enabled));
 }
 
+export function readDesktopAnnotationPreference(userId: string) {
+  const saved = localStorage.getItem(`${STORAGE_KEY}.desktop-annotations:${userId}`);
+  return saved === null || saved === 'true';
+}
+
+export function saveDesktopAnnotationPreference(userId: string, visible: boolean) {
+  localStorage.setItem(`${STORAGE_KEY}.desktop-annotations:${userId}`, String(visible));
+}
+
 /** 当前设备的采集偏好只在新建共享会话时读取。 */
 export function readScreenSharePreferences(storage?: Pick<Storage, 'getItem'>): ScreenSharePreferences {
   const saved = (storage ?? globalThis.localStorage)?.getItem(STORAGE_KEY);

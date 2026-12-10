@@ -11,6 +11,24 @@ const groups = ['观看测试', '另一群组'].map((name, index) => ({
 
 // 只替换网络和 RTC 边界；App、窗口登记、设置和成员组件使用生产实现。
 test.beforeEach(async ({ page }, testInfo) => {
+  if (testInfo.tags.includes('@desktop-annotations')) {
+    await page.addInitScript(() => {
+      Object.assign(window, { lycanDesktop: {
+        getAutoLogin: async () => ({ enabled: true, manualEntryRequired: false }),
+        getAccessLink: async () => null, onAccessLink: () => () => {},
+        getUpdateState: async () => ({ phase: 'ready', supported: false }),
+        runStartupUpdate: async () => ({ phase: 'ready', supported: false }),
+        onUpdateState: () => () => {}, onClose: () => () => {}, onMaximizedChange: () => () => {},
+        isMaximized: async () => false, getWindowVisibility: async () => true, onWindowVisibility: () => () => {},
+        setRemoteControlRequestNotice: () => {}, prepareCapture: async () => {},
+        onActivityChange: () => () => {}, getCurrentActivity: async () => null, getSystemIdleState: async () => 'active',
+        onRecordingState: () => () => {}, getRecordingSettings: async () => ({ autoRecord: false }),
+        getRecordingStatus: async () => ({ phase: 'idle', recordingId: null }), getServerSettings: async () => ({ apiUrl: 'https://test.invalid' }),
+        onOpenChatNotice: () => () => {}, dismissChatNotice: () => {}, listMicrophoneDevices: async () => [],
+        onViewerClosed: () => () => {},
+      } });
+    });
+  }
   const avatar = testInfo.tags.includes('@annotation-colors') ? 'data:image/svg+xml,' + encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><rect width="12" height="12" fill="#42cfa3"/></svg>') : user.avatar;
   await page.route(url => url.pathname.startsWith('/api/'), async (route) => {
@@ -243,7 +261,8 @@ export function useRtcRoom(options) {
     screenShareAudioRestricted: ref(false),
     remoteControlPending, remoteControlRequest, remoteControlOwner: ref(null), annotations,
     remoteControlCleanupPending: ref(false), remoteControlGranting: ref(false),
-    currentScreenShareQuality, screenShareQualityBusy: ref(false), screenShareSourceBusy: ref(false),
+    currentScreenShareQuality, currentCustomScreenShareQuality: options.customScreenShareQuality,
+    screenShareQualityBusy: ref(false), screenShareSourceBusy: ref(false),
     currentScreenShareAudioMode: ref('unavailable'),
     async join(_groupId, onConnected) { room.value = makeRoom();
       listening.value = true; microphoneIntent.value = true; microphoneEnabled.value = true;
@@ -2192,16 +2211,20 @@ test('绘制权限默认开启，菜单与设置共用保存状态', async ({ pa
   await expect(await openMenu()).toBeChecked();
 });
 
-test('自己的共享只有本机笔迹开关，隐藏期间收到的笔迹仍可重新显示', async ({ page }, testInfo) => {
-  await page.setViewportSize({ width: 760, height: 820 });
+test('从共享设置隐藏桌面笔迹后，自己的共享预览仍显示新旧笔迹', { tag: '@desktop-annotations' }, async ({ page }, testInfo) => {
   await sharing(page, ['user-viewing-user', 'A']);
   const ownCard = page.getByRole('button', { name: '观看自己的共享画面', exact: true });
   await expect(ownCard).toBeVisible();
   await ownCard.click();
   const tile = page.locator('.viewing-tile:not([inert])');
-  const visibility = tile.getByRole('button', { name: '本机笔迹', exact: true });
-  const status = visibility.locator('.annotation-visibility-status');
   const ink = tile.locator('.screen-annotation-ink');
+  const openSettings = async () => {
+    await page.getByRole('button', { name: '设置', exact: true }).click();
+    await page.getByRole('button', { name: '共享与录制', exact: true }).click();
+  };
+  const settings = page.getByRole('main', { name: '设置', exact: true });
+  const drawingPermission = settings.getByRole('checkbox', { name: '允许观看者绘制', exact: true });
+  const desktopVisibility = settings.getByRole('checkbox', { name: '允许在桌面显示笔迹', exact: true });
   const draw = (id: string) => page.evaluate(strokeId => {
     const rtc = (window as unknown as { __viewingTest: {
       drawOnOwnShare(author: string, id: string): void; paintShare(id: string, width: number, height: number, color: string): void;
@@ -2210,30 +2233,23 @@ test('自己的共享只有本机笔迹开关，隐藏期间收到的笔迹仍�
     rtc.drawOnOwnShare('A', strokeId);
   }, id);
   await tile.hover();
-  await expect(visibility).toHaveAttribute('aria-pressed', 'true');
+  await expect(tile.getByRole('button', { name: '本机笔迹', exact: true })).toHaveCount(0);
   await expect(tile.getByRole('button', { name: '开启画笔', exact: true })).toHaveCount(0);
   await draw('first-line');
   await expect(ink).toHaveCount(1);
-  await visibility.click();
-  await expect(visibility).toHaveAttribute('aria-pressed', 'false');
+  await openSettings();
+  await expect(desktopVisibility).toBeChecked();
+  await expect(drawingPermission.locator('xpath=../following-sibling::*[1]')).toContainText('允许在桌面显示笔迹');
+  await desktopVisibility.uncheck();
+  await expect(drawingPermission).toBeChecked();
+  await desktopVisibility.locator('xpath=../../..').screenshot({ path: testInfo.outputPath('desktop-annotation-settings.png'), animations: 'disabled' });
+  await page.getByRole('button', { name: '返回应用', exact: true }).click();
   await draw('second-line');
-  await expect(ink).toHaveCount(0);
-  await tile.hover();
-  const hiddenColor = await status.evaluate(element => getComputedStyle(element).backgroundColor);
-  await tile.screenshot({ path: testInfo.outputPath('own-annotations-hidden.png'), animations: 'disabled' });
-  await visibility.click();
   await expect(ink).toHaveCount(2);
-  await tile.hover();
-  await expect(status).not.toHaveCSS('background-color', hiddenColor);
-  await tile.screenshot({ path: testInfo.outputPath('own-annotations-visible.png'), animations: 'disabled' });
-
-  await tile.getByRole('button', { name: '查看全部共享画面' }).click();
-  await page.getByRole('button', { name: '聚焦成员A', exact: true }).click();
-  await page.evaluate(() => (window as unknown as { __viewingTest: {
-    permitAnnotation(id: string, allowed: boolean): void;
-  } }).__viewingTest.permitAnnotation('A', true));
-  await expect(tile.getByRole('button', { name: '开启画笔', exact: true })).toBeVisible();
-  await expect(visibility).toHaveCount(0);
+  await page.reload();
+  await openSettings();
+  await expect(desktopVisibility).not.toBeChecked();
+  await expect(drawingPermission).toBeChecked();
 });
 
 test('独立观看窗缩放后笔迹仍贴合竖屏共享画面', async ({ page }, testInfo) => {

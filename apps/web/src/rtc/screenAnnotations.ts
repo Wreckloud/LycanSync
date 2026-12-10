@@ -1,4 +1,4 @@
-import { readonly, shallowRef, type InjectionKey } from 'vue';
+import { shallowRef, type InjectionKey } from 'vue';
 import { Track, type Room } from 'livekit-client';
 import {
   ANNOTATION_WIDTHS, DEFAULT_ANNOTATION_COLOR, normalizeAnnotationColor, useAnnotationBrush,
@@ -94,7 +94,6 @@ function decodeMessage(payload: Uint8Array): Message | null {
 
 export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: AnnotationOptions) {
   const brush = useAnnotationBrush(avatar);
-  const ownAnnotationsVisible = shallowRef(true);
   const ownPermit = shallowRef<(Permit & AnnotationShare & { owner: string }) | null>(null);
   const permits = shallowRef(new Map<string, Permit>());
   const strokes = shallowRef<AnnotationStroke[]>([]);
@@ -251,10 +250,6 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
   function drawingKey(owner: string, sid: string) {
     if (!canDraw(owner, sid)) return;
     return permits.value.get(owner)?.key;
-  }
-
-  function toggleOwnAnnotations() {
-    ownAnnotationsVisible.value = !ownAnnotationsVisible.value;
   }
 
   function authorFor(identity: string) {
@@ -464,7 +459,7 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
   }
 
   return { brush, strokes, updateLocalShare, canDraw, drawingKey, draw, canErase, canClear, erase, clear, undo, authorFor, localAuthor,
-    ownAnnotationsVisible: readonly(ownAnnotationsVisible), toggleOwnAnnotations, query, receive, forgetPeer, ownTrackEnded, reset };
+    query, receive, forgetPeer, ownTrackEnded, reset };
 }
 
 export const screenAnnotationsKey: InjectionKey<ReturnType<typeof useScreenAnnotations>> = Symbol('screenAnnotations');

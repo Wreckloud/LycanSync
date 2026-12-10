@@ -80,6 +80,7 @@ interface RtcRoomOptions {
   screenShareQuality?: ScreenShareQualityId;
   customScreenShareQuality?: CustomScreenShareQuality;
   allowScreenAnnotations?: () => boolean;
+  showDesktopAnnotations?: () => boolean;
   annotationAvatar?: () => string;
   annotationAvatarFor?: (identity: string) => string | undefined;
   inputGain: number;
@@ -254,7 +255,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   }));
   watch(annotationShare, annotations.updateLocalShare, { flush: 'sync' });
   let annotatedCaptureSession: string | undefined;
-  watch([annotations.strokes, annotations.ownAnnotationsVisible], ([strokes, visible]) => {
+  watch([annotations.strokes, () => options?.showDesktopAnnotations?.() ?? true], ([strokes, visible]) => {
     const desktop = window.lycanDesktop;
     if (!desktop?.updateScreenAnnotationOverlay) return;
     const capture = screenShareResource;

@@ -51,6 +51,8 @@ const props = defineProps<{
   sharedAudio: boolean;
   allowScreenAnnotations: boolean;
   changeScreenAnnotations: (enabled: boolean) => void;
+  showDesktopAnnotations: boolean;
+  changeDesktopAnnotations: (visible: boolean) => void;
   changeShareQuality: (quality: ScreenShareQualityId, custom?: CustomScreenShareQuality) => Promise<boolean>;
   changeShareAudio: (enabled: boolean) => Promise<boolean>;
   overlay?: ReturnType<typeof useVoiceOverlay>;
@@ -198,7 +200,8 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
         <div v-show="activeSection === 'recording'" class="settings-recording-page">
           <ScreenShareSettings :active="activeSection === 'recording'" :desktop="desktop" :rtc="rtc" :shared-audio="sharedAudio" :quality="shareQuality" :custom-quality="customShareQuality"
             :change-quality="changeShareQuality" :change-audio="changeShareAudio"
-            :allow-screen-annotations="allowScreenAnnotations" :change-screen-annotations="changeScreenAnnotations" />
+            :allow-screen-annotations="allowScreenAnnotations" :change-screen-annotations="changeScreenAnnotations"
+            :show-desktop-annotations="showDesktopAnnotations" :change-desktop-annotations="changeDesktopAnnotations" />
           <RecordingSettings v-if="desktop && recording" :recording="recording" :desktop="desktop" @open-library="emit('recordingLibrary')" />
         </div>
         <ClientSettings ref="clientSettings" v-show="activeSection === 'client'" :desktop="desktop" :active="activeSection === 'client'" :user-id="user.id"

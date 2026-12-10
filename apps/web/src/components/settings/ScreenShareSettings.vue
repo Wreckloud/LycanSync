@@ -17,6 +17,8 @@ const props = defineProps<{
   sharedAudio: boolean;
   allowScreenAnnotations: boolean;
   changeScreenAnnotations: (enabled: boolean) => void;
+  showDesktopAnnotations: boolean;
+  changeDesktopAnnotations: (visible: boolean) => void;
   quality: ScreenShareQualityId; customQuality: CustomScreenShareQuality;
   changeQuality: (quality: ScreenShareQualityId, customQuality?: CustomScreenShareQuality) => Promise<boolean>;
   changeAudio: (enabled: boolean) => Promise<boolean>;
@@ -69,6 +71,12 @@ function toggleScreenAnnotations(event: Event) {
   const enabled = input.checked;
   input.checked = props.allowScreenAnnotations;
   props.changeScreenAnnotations(enabled);
+}
+function toggleDesktopAnnotations(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const visible = input.checked;
+  input.checked = props.showDesktopAnnotations;
+  props.changeDesktopAnnotations(visible);
 }
 async function toggleCaptureAccess(event: Event) {
   const input = event.target as HTMLInputElement;
@@ -135,6 +143,10 @@ watch(() => [props.active, props.rtc.screenShareActive], ([active]) => {
         <label class="settings-toggle">
           <span><strong>允许观看者绘制</strong><small>能看到你共享画面的成员可以直接使用画笔。设置会用于当前和之后的共享。</small></span>
           <input type="checkbox" aria-label="允许观看者绘制" :checked="allowScreenAnnotations" @change="toggleScreenAnnotations" />
+        </label>
+        <label v-if="desktop" class="settings-toggle">
+          <span><strong>允许在桌面显示笔迹</strong><small>关闭后，LycanSync 内仍会显示笔迹。单独共享窗口时，桌面笔迹需要能准确定位到窗口。</small></span>
+          <input type="checkbox" aria-label="允许在桌面显示笔迹" :checked="showDesktopAnnotations" @change="toggleDesktopAnnotations" />
         </label>
         <div v-if="desktop" class="settings-toggle">
           <span><strong>隐藏共享画面中的光标</strong><small>开启后，下次共享时朋友看不到你的指针。</small></span>

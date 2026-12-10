@@ -39,7 +39,7 @@ import { createGroup, updateGroup, findGroup, findGroups,
   type GroupDetail, type GroupMember, type GroupSummary } from './group/groupApi';
 import { useRtcRoom } from './rtc/useRtcRoom';
 import { screenAnnotationsKey } from './rtc/screenAnnotations';
-import { readScreenAnnotationPreference, saveScreenAnnotationPreference } from './settings/screenSharePreferences';
+import { readDesktopAnnotationPreference, readScreenAnnotationPreference, saveDesktopAnnotationPreference, saveScreenAnnotationPreference } from './settings/screenSharePreferences';
 import { useMicrophoneTest } from './rtc/useMicrophoneTest';
 import { useLocalVoiceActivity } from './rtc/useLocalVoiceActivity';
 import { useMicrophoneDevices } from './rtc/useMicrophoneDevices';
@@ -139,6 +139,20 @@ function setAllowScreenAnnotations(enabled: boolean) {
     viewerNotice.value = enabled ? '画面绘制设置未能保存，请重试。' : '已关闭本次画面绘制，但下次启动可能恢复原设置。';
   }
 }
+const showDesktopAnnotations = ref(false);
+if (desktop) {
+  try { showDesktopAnnotations.value = readDesktopAnnotationPreference(props.user.id); }
+  catch { viewerNotice.value = '无法读取桌面笔迹设置，已隐藏桌面笔迹。'; }
+}
+function setShowDesktopAnnotations(visible: boolean) {
+  if (!visible) showDesktopAnnotations.value = false;
+  try {
+    saveDesktopAnnotationPreference(props.user.id, visible);
+    showDesktopAnnotations.value = visible;
+  } catch {
+    viewerNotice.value = visible ? '桌面笔迹设置未能保存，请重试。' : '已隐藏桌面笔迹，但下次启动可能恢复原设置。';
+  }
+}
 const mainWindowVisible = ref(true);
 const windowLayout = observeWindowLayoutRestore(window);
 watch(mainWindowVisible, visible => visible ? windowLayout.restore() : windowLayout.suspend(), { flush: 'sync' });
@@ -192,6 +206,7 @@ const rtc = reactive(useRtcRoom({
   screenShareQuality: captureQuality.value,
   customScreenShareQuality: captureCustomQuality.value,
   allowScreenAnnotations: () => allowScreenAnnotations.value,
+  showDesktopAnnotations: () => showDesktopAnnotations.value,
   annotationAvatar: () => props.user.avatar,
   annotationAvatarFor: identity => participantAvatar(identity),
   inputGain: inputGain.value,
@@ -1597,6 +1612,7 @@ function participantListening(participant: Participant) {
       :custom-share-quality="rtc.screenShareActive ? rtc.currentCustomScreenShareQuality : captureCustomQuality"
       :change-share-quality="changeScreenShareQuality" :change-share-audio="changeScreenShareAudio" :shared-audio="sharingAudio"
       :allow-screen-annotations="allowScreenAnnotations" :change-screen-annotations="setAllowScreenAnnotations"
+      :show-desktop-annotations="showDesktopAnnotations" :change-desktop-annotations="setShowDesktopAnnotations"
       :recording="recording" :preferences="audioPreferences" :audio-output="audioOutput" :rtc="rtc" :microphone-test="microphoneTest" :microphone-devices="microphoneDevices" :diagnostic-report="diagnosticReport" :input-level-percent="localInputLevelPercent"
       :activity="currentActivity" :presence-status="publicPresenceStatus" :show-activity="showActivity" :show-last-online="showLastOnline" :activity-error="activityVisibilityError || presenceSyncError"
       :presence-mode="presenceMode" :presence-ready="presenceReady" :presence-syncing="presenceSyncing"
