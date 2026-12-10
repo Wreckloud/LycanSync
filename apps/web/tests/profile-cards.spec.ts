@@ -1086,8 +1086,9 @@ test('共享与录制入口合并设置，默认画质与共享偏好重开后�
   await expect(page.locator('.settings-recording-page').getByRole('button', { name: '开始录制', exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem('lycansync.screen-share-quality')!).quality)).toBe('highFrameRate');
   await page.setViewportSize({ width: 1280, height: 820 });
-  const shareTogglePositions = await page.locator('.settings-toggle input[type="checkbox"]:visible').evaluateAll(inputs => inputs.map(input => input.getBoundingClientRect().right));
-  expect(shareTogglePositions).toHaveLength(5);
+  const shareToggles = page.locator('.settings-recording-page .settings-toggle input[type="checkbox"]:visible');
+  await expect(shareToggles).toHaveCount(8);
+  const shareTogglePositions = await shareToggles.evaluateAll(inputs => inputs.map(input => input.getBoundingClientRect().right));
   expect(Math.max(...shareTogglePositions) - Math.min(...shareTogglePositions)).toBeLessThan(1);
   await page.screenshot({ path: testInfo.outputPath('sharing-and-recording.png') });
   const autoRecord = page.getByRole('checkbox', { name: '自动录制', exact: true });
