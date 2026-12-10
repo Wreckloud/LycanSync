@@ -3,27 +3,42 @@ import { initializeViewerPage, type ViewerWindowState } from './viewerPage';
 
 const visible: ViewerWindowState = { visible: true, focused: true, pinned: false };
 
-function page() {
+function page(openerStyles: { href: string }[] = []) {
   let stateListener: ((state: ViewerWindowState) => void) | undefined;
   let disarmListener: (() => void) | undefined;
   let resolveReady!: (state: ViewerWindowState) => void;
   const ready = new Promise<ViewerWindowState>((resolve) => { resolveReady = resolve; });
   const root = { hidden: false, textContent: '' };
   const stopState = vi.fn(), stopDisarm = vi.fn(), postMessage = vi.fn();
+  const append = vi.fn();
   const view = Object.assign(new EventTarget(), {
-    document: { getElementById: () => root },
-    location: { hash: '#11111111-1111-4111-8111-111111111111', origin: 'lycan://app' },
-    opener: { postMessage },
+    document: { getElementById: () => root, head: { append }, createElement: () => ({}),
+      querySelectorAll: (selector: string) => selector.startsWith('link') ? [{ href: 'lycan://app/assets/styles.css' }] : [] },
+    location: { hash: '#11111111-1111-4111-8111-111111111111', origin: 'lycan://app', protocol: 'lycan:', host: 'app' },
+    opener: { postMessage, document: { querySelectorAll: (selector: string) => selector.startsWith('link') ? openerStyles : [] } },
     lycanViewerWindow: {
       ready: () => ready,
       onState: (listener: typeof stateListener) => { stateListener = listener; return stopState; },
       onDisarm: (listener: () => void) => { disarmListener = listener; return stopDisarm; },
     },
   });
-  return { view, root, stopState, stopDisarm, postMessage, resolveReady,
+  return { view, root, stopState, stopDisarm, postMessage, resolveReady, append,
     initialize: () => initializeViewerPage(view as unknown as Window),
     state: (state: ViewerWindowState) => stateListener?.(state), disarm: () => disarmListener?.() };
 }
+
+it('复用主窗组件样式，就绪前等待载入，跳过已加载和外站样式', async () => {
+  const app = 'lycan://app/assets/app.css';
+  const f = page([{ href: 'lycan://app/assets/styles.css' }, { href: app }, { href: 'https://example.com/other.css' }]);
+  const initialized = f.initialize();
+  f.resolveReady(visible);
+  await Promise.resolve();
+  expect(f.postMessage).not.toHaveBeenCalled();
+  expect(f.append).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ href: app, rel: 'stylesheet' }));
+  f.append.mock.calls[0]![0].onload();
+  await initialized;
+  expect(f.postMessage).toHaveBeenCalledOnce();
+});
 
 it('窗口就绪才通知主页面，原生隐藏投影根节点；恢复不发送输入激活', async () => {
   const f = page(), disarm = vi.fn(), states: unknown[] = [];

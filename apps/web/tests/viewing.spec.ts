@@ -11,8 +11,9 @@ const groups = ['观看测试', '另一群组'].map((name, index) => ({
 
 // 只替换网络和 RTC 边界；App、窗口登记、设置和成员组件使用生产实现。
 test.beforeEach(async ({ page }, testInfo) => {
-  if (testInfo.tags.includes('@desktop-annotations')) {
-    await page.addInitScript(() => {
+  const accompaniment = testInfo.tags.includes('@viewer-accompaniment');
+  if (testInfo.tags.includes('@desktop-annotations') || accompaniment) {
+    await page.addInitScript((accompaniment) => {
       Object.assign(window, { lycanDesktop: {
         getAutoLogin: async () => ({ enabled: true, manualEntryRequired: false }),
         getAccessLink: async () => null, onAccessLink: () => () => {},
@@ -26,8 +27,11 @@ test.beforeEach(async ({ page }, testInfo) => {
         getRecordingStatus: async () => ({ phase: 'idle', recordingId: null }), getServerSettings: async () => ({ apiUrl: 'https://test.invalid' }),
         onOpenChatNotice: () => () => {}, dismissChatNotice: () => {}, listMicrophoneDevices: async () => [],
         onViewerClosed: () => () => {},
+        ...(accompaniment ? { listApplicationAudioSources: async () => [
+          { id: 'music', name: '测试音乐', application: 'netease' },
+        ] } : {}),
       } });
-    });
+    }, accompaniment);
   }
   const avatar = testInfo.tags.includes('@annotation-colors') ? 'data:image/svg+xml,' + encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><rect width="12" height="12" fill="#42cfa3"/></svg>') : user.avatar;
@@ -1634,6 +1638,33 @@ async function openWatching(page: Page) {
   await expect(viewer.getByRole('region', { name: '多人观看窗口' })).toBeVisible();
   return viewer;
 }
+
+test('观看小窗伴奏按钮复用主界面样式，菜单在当前窗口打开和关闭', { tag: '@viewer-accompaniment' }, async ({ page }) => {
+  await sharing(page, ['A', 'B']);
+  const viewer = await openWatching(page);
+  await viewer.getByRole('button', { name: '聚焦成员A', exact: true }).click();
+  const surface = viewer.getByRole('button', { name: '放大聚焦画面', exact: true });
+  await surface.hover();
+  const members = viewer.locator('.viewing-expand-members');
+  if (await members.getAttribute('aria-expanded') === 'false') await members.click();
+  const badge = viewer.getByRole('button', { name: '播放伴奏', exact: true });
+  await badge.locator('..').hover();
+  await expect(badge).toHaveCSS('position', 'absolute');
+  await expect(badge).toHaveCSS('font-size', '12px');
+  await badge.click();
+  const menu = viewer.getByRole('region', { name: '伴奏来源' });
+  await expect(menu).toBeVisible();
+  await expect(menu).toHaveCSS('position', 'fixed');
+  await expect(menu.getByRole('button', { name: '测试音乐', exact: true })).toBeEnabled();
+  await expect(page.getByRole('region', { name: '伴奏来源' })).toHaveCount(0);
+  await viewer.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(badge).toBeFocused();
+  await badge.click();
+  await expect(menu).toBeVisible();
+  await surface.click({ position: { x: 12, y: 12 } });
+  await expect(menu).toHaveCount(0);
+});
 
 test('暂停提示在成员卡片、窄网格和聚焦画面使用同一套样式并调整字号', async ({ page }, testInfo) => {
   await sharing(page, ['A', 'B', 'C', 'D']);

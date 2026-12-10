@@ -14,6 +14,7 @@ const moreButton = ref<HTMLButtonElement>();
 const moreId = useId();
 const expanded = ref(false);
 let stopPositioning: (() => void) | undefined;
+let ownerDocument: Document | undefined;
 let calculation = 0;
 
 async function toggleMore(event: MouseEvent) {
@@ -32,13 +33,15 @@ function escape(event: KeyboardEvent) {
 }
 
 function dismissOutside(event: Event) {
-  if (event.target instanceof Node && !props.anchor?.contains(event.target) && !root.value?.contains(event.target)) emit('close', false);
+  const path = event.composedPath();
+  if (props.anchor && root.value && !path.includes(props.anchor) && !path.includes(root.value)) emit('close', false);
 }
 
 onMounted(() => {
   const anchor = props.anchor;
   if (!anchor) return;
   const element = root.value!;
+  ownerDocument = element.ownerDocument;
   const card = anchor.closest<HTMLElement>('.participant-card') ?? anchor;
   let placed = false;
   stopPositioning = autoUpdate(card, element, async () => {
@@ -56,15 +59,14 @@ onMounted(() => {
     Object.assign(element.style, { left: x + 'px', top: y + 'px', visibility: 'visible' });
     if (!placed) { placed = true; element.focus({ preventScroll: true }); }
   });
-  document.addEventListener('pointerdown', dismissOutside);
-  document.addEventListener('focusin', dismissOutside);
+  ownerDocument.addEventListener('pointerdown', dismissOutside);
+  ownerDocument.addEventListener('focusin', dismissOutside);
 });
 onScopeDispose(() => {
   calculation++;
   stopPositioning?.();
-  if (!props.anchor) return;
-  document.removeEventListener('pointerdown', dismissOutside);
-  document.removeEventListener('focusin', dismissOutside);
+  ownerDocument?.removeEventListener('pointerdown', dismissOutside);
+  ownerDocument?.removeEventListener('focusin', dismissOutside);
 });
 </script>
 

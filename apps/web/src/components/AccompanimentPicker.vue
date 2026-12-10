@@ -31,7 +31,7 @@ function reset() {
 async function refreshSources(request: number) {
   if (!bridge?.listApplicationAudioSources) return;
   try {
-    if (!choosing.value && !document.hidden) {
+    if (!choosing.value && !(props.anchor?.ownerDocument ?? document).hidden) {
       const sources = await bridge.listApplicationAudioSources();
       if (generation !== request || choosing.value) return;
       choices.value = sources;
