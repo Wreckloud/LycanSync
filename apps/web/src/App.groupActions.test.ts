@@ -9,7 +9,8 @@ import type { GroupDetail } from './group/groupApi';
 
 const script = parse(readFileSync(new URL('./App.vue', import.meta.url), 'utf8')).descriptor.scriptSetup!.content;
 const sourceFile = ts.createSourceFile('App.ts', script, ts.ScriptTarget.Latest, true);
-const functionNames = ['openEditor', 'closeGroupEditor', 'createGroupFromDialog', 'applyGroupDetail', 'joinedFromCode', 'openGroupAction', 'loadGroup'];
+const functionNames = ['openEditor', 'closeGroupEditor', 'createGroupFromDialog', 'applyGroupDetail', 'joinedFromCode', 'openGroupAction', 'loadGroup',
+  'rememberGroupDetail', 'revokeGroupCache', 'rejectGroupAccess', 'matchesGroupSummary'];
 const declarations = ['groupEditorGeneration', 'groupListError', 'groupDetailFailure', 'groupDetailError', 'groupError'];
 const callbacks = sourceFile.statements.filter((statement) => {
   if (ts.isFunctionDeclaration(statement)) return Boolean(statement.name && functionNames.includes(statement.name.text));
@@ -40,7 +41,7 @@ function setup() {
   scopes.push(scope);
   const props = reactive({ groupInvitation: '', interactionBlocked: false });
   const emit = vi.fn(() => { props.groupInvitation = ''; });
-  const state = { selectedGroupId: ref<string | null>('one'), selectedGroupDetail: ref<GroupDetail | null>(detail('one')),
+  const state = { recentGroupDetails: new Map(), RECENT_GROUP_DETAILS: 2, forgetGroupPresence: vi.fn(), roomOccupancies: ref({}), selectedGroupId: ref<string | null>('one'), selectedGroupDetail: ref<GroupDetail | null>(detail('one')),
     joiningGroupId: ref<string | null>(null), joinedGroupId: ref<string | null>(null), joinedGroupDetail: ref<GroupDetail | null>(null), groups: ref([detail('one')]),
     editorOpen: ref(false), editingGroup: ref<GroupDetail | null>(null), groupEntryInvitation: ref(''),
     management: ref<{ group: GroupDetail; mode: string } | null>(null), groupLoading: ref(false),
@@ -59,7 +60,7 @@ function setup() {
     ...state, props, emit, selectedGroup: { get value() { const group = state.groups.value.find(group => group.id === state.selectedGroupId.value);
       if (group) { const { members, ...summary } = group; return summary; } } }, AbortController, computed, onScopeDispose, ref, watch,
   })) as {
-    loadGroup(id: string, keepExisting?: boolean): Promise<void>; openEditor(): void; closeGroupEditor(): void; createGroupFromDialog(name: string, description: string, avatar: string): Promise<void>;
+    loadGroup(id: string): Promise<void>; openEditor(): void; closeGroupEditor(): void; createGroupFromDialog(name: string, description: string, avatar: string): Promise<void>;
     openGroupAction(action: 'edit' | 'members' | 'invite'): Promise<void>; joinedFromCode(group: GroupDetail): void;
     groupError: { readonly value: string }; groupDetailFailure: { value: { groupId: string; message: string } | null };
   };
@@ -219,6 +220,7 @@ it('迟到的旧详情不能覆盖保存结果；新刷新仍接受成员资格�
   const oldCache = deferred<GroupDetail>();
   state.findGroup.mockReturnValueOnce(old.promise);
   state.accountCache.read.mockReturnValueOnce(oldCache.promise);
+  state.selectedGroupDetail.value = null;
   const loading = app.loadGroup('one');
   expect(state.groupLoading.value).toBe(true);
   const oldSignal = state.findGroup.mock.calls[0][1];
@@ -241,11 +243,11 @@ it('迟到的旧详情不能覆盖保存结果；新刷新仍接受成员资格�
 
   const fresh = { ...saved, memberCount: 2 };
   state.findGroup.mockResolvedValueOnce(fresh);
-  await app.loadGroup('one', true);
+  await app.loadGroup('one');
   expect(state.selectedGroupDetail.value).toEqual(fresh);
   expect(state.accountCache.write).toHaveBeenLastCalledWith('members', 'one', fresh);
   state.findGroup.mockRejectedValueOnce(new ApiRequestError(403, 'FORBIDDEN', '已失去群成员资格'));
-  await app.loadGroup('one', true);
+  await app.loadGroup('one');
   expect(state.accountCache.revokeGroup).toHaveBeenCalledExactlyOnceWith('one');
   expect(state.leaveVoice).toHaveBeenCalledOnce();
   expect(state.selectedGroupDetail.value).toBeNull();

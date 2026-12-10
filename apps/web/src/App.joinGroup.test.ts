@@ -6,8 +6,8 @@ import { expect, it, vi } from 'vitest';
 const source = readFileSync(new URL('./App.vue', import.meta.url), 'utf8');
 const start = source.indexOf('async function joinGroup(');
 const end = source.indexOf('function requestJoin(', start);
-const detailStart = source.indexOf('async function loadGroup(');
-const detailEnd = source.indexOf('function retryGroupSync(', detailStart);
+const detailStart = source.indexOf('function rememberGroupDetail(');
+const detailEnd = source.indexOf('function retryGroupDetail(', detailStart);
 const script = transpileModule(source.slice(start, end) + source.slice(detailStart, detailEnd),
   { compilerOptions: { target: ScriptTarget.ES2022 } }).outputText;
 
@@ -20,6 +20,7 @@ function deferred<T>() {
 
 function joining() {
   const context = {
+    recentGroupDetails: new Map(), RECENT_GROUP_DETAILS: 2, forgetGroupPresence: vi.fn(),
     performance, AbortController, Error, ApiRequestError: class extends Error {},
     groups: { value: [] as { id: string; suspendedAt?: string }[] }, showAppNotice: vi.fn(),
     detailRequests: new Map<string, AbortController>(), groupLoading: { value: false }, groupDetailFailure: { value: null },

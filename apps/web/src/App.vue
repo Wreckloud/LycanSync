@@ -485,9 +485,13 @@ async function loadGroup(groupId: string, { preferCache = false, invalidatePendi
   }
 }
 
-function retryGroupSync() {
+function retryGroupDetail() {
   const groupId = selectedGroupId.value;
   if (groupDetailError.value && groupId && !detailRequests.has(groupId)) void loadGroup(groupId);
+}
+
+function retryGroupSync() {
+  retryGroupDetail();
   if (groupListError.value && !listRequest) void refreshGroups(false);
   if (presenceConnectionLost.value) refreshGroupPresence();
 }
@@ -1482,9 +1486,9 @@ function participantListening(participant: Participant) {
               </template>
             </GroupChat>
             <div v-else class="group-empty">
-              <p v-if="groupError" role="alert">{{ groupError }}</p>
+              <p v-if="groupListError" role="alert">{{ groupListError }}</p>
               <p v-else class="group-empty-hint">还没有群组，点击左侧的 + 创建一个开黑小队。</p>
-              <button v-if="groupError" type="button" @click="refreshGroups()">重新读取群组</button>
+              <button v-if="groupListError" type="button" @click="retryGroupSync">重新读取群组</button>
             </div>
             <Transition enter-active-class="callbar-enter-active">
               <div v-if="callbarGroup || joiningGroupId" class="callbar-reveal" :class="{ 'is-leaving': callbarLeaving }" data-testid="callbar">
@@ -1549,7 +1553,7 @@ function participantListening(participant: Participant) {
           <GroupMembersPanel v-if="selectedGroup" id="group-members-sidebar" :key="selectedGroup.id" :members="orderedMembers" :user="user" :loading="groupLoading"
             :group-id="selectedGroup.id" :inert="hideMemberSidebar" :profile-blocked="profileCardsBlocked || hideMemberSidebar || personalMenuOpen"
             :member-count="selectedGroupDetail?.memberCount"
-            :failed="!!groupError" :status="memberOnlineStatus"
+            :failed="!!groupDetailError" :status="memberOnlineStatus"
             :status-label="memberStatusLabel" :activity="memberActivity" :presences="groupPresences" />
         <aside v-else class="members-directory members-directory-empty" aria-label="群组成员" />
         <div v-if="settingsPresented" class="personal-card-space" aria-hidden="true" />
@@ -1579,7 +1583,7 @@ function participantListening(participant: Participant) {
     </DialogTransition>
     <DialogTransition>
     <GroupManagementDialog v-if="management" :group="management.group" :mode="management.mode" :user-id="user.id" :server-origin="serverOrigin"
-      :members-error="groupError" @retry-members="retryGroupSync"
+      :members-error="groupDetailError" @retry-members="retryGroupDetail"
       @notice="showAppNotice($event, 'group', 'success')" @updated="applyGroupDetail" @removed="removedFromGroup" @close="management = null" />
     </DialogTransition>
     </div>
