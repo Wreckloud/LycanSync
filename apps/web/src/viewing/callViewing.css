@@ -248,7 +248,7 @@
 .watching-titlebar > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .watching-titlebar .viewer-action { width: 36px; height: 28px; border: 0; border-radius: 0;
   background: transparent; -webkit-app-region: no-drag; }
-.watching-titlebar .viewer-action.is-active { color: var(--accent); }
+.watching-titlebar .viewer-action:hover:not(:disabled) { color: inherit; }
 .watching-pin-notice { padding: 4px 10px; color: var(--muted); font-size: 12px; }
 @media (display-mode: fullscreen) { .watching-titlebar { display: none; } }
 @media (hover: none) {
