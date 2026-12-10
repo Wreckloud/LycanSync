@@ -213,30 +213,25 @@ test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, tes
     element.addEventListener('transitionrun', event => {
       if (event.target !== element || event.propertyName !== 'opacity') return;
       const transitions = element.getAnimations().filter(animation => animation instanceof CSSTransition);
-      for (const animation of transitions) {
-        animation.pause();
-        animation.currentTime = 60;
-      }
       const fade = transitions.find(animation => animation.transitionProperty === 'opacity')!;
       const slide = transitions.find(animation => animation.transitionProperty === 'transform')!;
       const fadeFrames = (fade.effect as KeyframeEffect).getKeyframes();
       const slideEnd = (slide.effect as KeyframeEffect).getKeyframes().at(-1)!.transform;
+      const sidebar = element.closest('.settings-view')!.querySelector('.settings-sidebar')!;
       resolve({ duration: fade.effect!.getTiming().duration, opacity: fadeFrames.map(frame => frame.opacity),
-        offset: new DOMMatrixReadOnly(String(slideEnd)).m41 });
+        offset: new DOMMatrixReadOnly(String(slideEnd)).m41, inert: element.inert, sidebarVisible: sidebar.getClientRects().length > 0 });
     });
     element.querySelector<HTMLButtonElement>('.document-back')!.click();
   }));
-  expect(returnMotion).toEqual({ duration: 120, opacity: ['1', '0'], offset: 4 });
+  expect(returnMotion).toEqual({ duration: 120, opacity: ['1', '0'], offset: 4, inert: true, sidebarVisible: true });
   const departing = settings.locator('.settings-about.settings-page-leave-active');
-  await expect(departing).toHaveAttribute('inert', '');
-  await expect(settings.getByRole('navigation', { name: '设置栏目' })).toBeVisible();
-  await expect(returnToChat).toBeEnabled();
-  await page.screenshot({ path: testInfo.outputPath('about-return.png') });
-  await departing.evaluate(element => element.getAnimations().forEach(animation => animation.play()));
   await expect(departing).toHaveCount(0);
   await expect(about).toBeFocused();
+  await expect(settings.getByRole('navigation', { name: '设置栏目' })).toBeVisible();
   await expect(footer).toBeVisible();
+  await expect(returnToChat).toBeEnabled();
   await expect.poll(() => settingsScroll.evaluate(element => element.scrollTop)).toBe(previousScroll);
+  await page.screenshot({ path: testInfo.outputPath('about-return.png') });
 
   await about.click();
   await page.setViewportSize({ width: 600, height: 780 });
