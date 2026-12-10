@@ -122,6 +122,96 @@ test('画质变更先确认旧文件收尾，再建立新文件段', async conte
   await f.recording.stop();
 });
 
+test('画质确认不等待新录像，新片段启动期间仍保持资源互斥', async context => {
+  const entered = deferred(), release = deferred(), resumed = deferred();
+  let starts = 0;
+  const f = await fixture(context, {
+    host: { startRecording: async (_sessionId, _id, path) => {
+      await writeFile(path, 'controlled-recorded-content');
+      if (++starts === 2) { entered.resolve(); await release.promise; }
+    } },
+    onChange: state => { if (starts === 2 && state.phase === 'recording' && !state.continuing) resumed.resolve(); },
+  });
+  await f.recording.start();
+  const original = f.recording.snapshot().recordingId;
+  const changing = f.recording.withVideoChange(async () => {
+    assert.equal(f.recording.snapshot().saved, true);
+    return { changed: true };
+  }, { resumeInBackground: true });
+  let nextChange, nextConfigured = false;
+  try {
+    await entered.promise;
+    const completed = await Promise.race([changing, new Promise(resolve => setImmediate(() => resolve('waiting')))]);
+    assert.deepEqual(completed, { changed: true });
+    assert.equal(f.recording.snapshot().phase, 'starting');
+    assert.equal(f.recording.snapshot().continuing, true);
+    assert.notEqual(f.recording.snapshot().recordingId, original);
+    await assert.rejects(f.recording.start(), /recordingBusy/);
+    nextChange = f.recording.withVideoChange(async () => { nextConfigured = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(nextConfigured, false);
+  } finally { release.resolve(); await changing; }
+  await resumed.promise;
+  await nextChange;
+  assert.equal(nextConfigured, true);
+  await f.recording.stop();
+});
+
+test('后台续录失败单独报告，画质已确认且原片段仍可读取', async context => {
+  const entered = deferred(), release = deferred(), failed = deferred();
+  let starts = 0;
+  const f = await fixture(context, {
+    host: { startRecording: async (_sessionId, _id, path) => {
+      if (++starts === 2) {
+        entered.resolve();
+        await release.promise;
+        throw new Error('recordingEncoderStartFailed');
+      }
+      await writeFile(path, 'original-segment');
+    } },
+    onChange: state => { if (state.phase === 'failed' && !state.continuing) failed.resolve(state); },
+  });
+  const original = await f.recording.start();
+  const changing = f.recording.withVideoChange(async () => 'configured', { resumeInBackground: true });
+  try {
+    await entered.promise;
+    assert.equal(await Promise.race([changing, new Promise(resolve => setImmediate(resolve))]), 'configured');
+  } finally { release.resolve(); await changing; }
+  const result = await failed.promise;
+  assert.equal(result.error, 'recordingEncoderStartFailed');
+  assert.equal(result.holdingResources, false);
+  assert.equal(await readFile(await f.recording.library.filePath(original.recordingId), 'utf8'), 'original-segment');
+});
+
+test('画质已回包后主动停止，迟到的续录启动不能恢复录制', async context => {
+  const entered = deferred(), release = deferred();
+  let starts = 0;
+  let secondId;
+  const f = await fixture(context, { host: {
+    startRecording: async (_sessionId, id, path) => {
+      await writeFile(path, 'controlled-recorded-content');
+      if (++starts === 2) { secondId = id; entered.resolve(); await release.promise; }
+    },
+    stopRecording: async (_sessionId, id) => {
+      if (id === secondId) release.resolve();
+      return { outputFrames: id === secondId ? 0 : 12 };
+    },
+  } });
+  await f.recording.start();
+  const changing = f.recording.withVideoChange(async () => true, { resumeInBackground: true });
+  try {
+    await entered.promise;
+    assert.equal(await Promise.race([changing, new Promise(resolve => setImmediate(resolve))]), true);
+  } finally {
+    await f.recording.stop();
+    await changing;
+  }
+  assert.equal(f.recording.snapshot().holdingResources, false);
+  assert.equal(f.recording.snapshot().continuing, false);
+  assert.notEqual(f.recording.snapshot().phase, 'recording');
+  assert.equal(starts, 2);
+});
+
 test('变更期间主动停止撤销续录，迟到配置结果不能重新录制', async context => {
   const f = await fixture(context); await f.recording.start();
   const configured = deferred(); const entered = deferred();

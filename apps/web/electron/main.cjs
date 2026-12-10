@@ -1556,7 +1556,7 @@ ipcMain.handle('media:native-video:configure', (event, sessionId, maxFps, resolu
   if (!trustedSender(event) || closing || !nativeVideo.current || nativeVideo.current.stopping
       || nativeVideo.current.sessionId !== sessionId || typeof deliveryOnly !== 'boolean') throw new Error('请求参数无效');
   if (deliveryOnly) return obsCaptureHost.configureVideo(sessionId, maxFps, resolution, true);
-  return recording.withVideoChange(() => obsCaptureHost.configureVideo(sessionId, maxFps, resolution));
+  return recording.withVideoChange(() => obsCaptureHost.configureVideo(sessionId, maxFps, resolution), { resumeInBackground: true });
 });
 ipcMain.handle('recording:settings', (event) => {
   if (!trustedSender(event) || closing) throw new Error('请求来源无效');

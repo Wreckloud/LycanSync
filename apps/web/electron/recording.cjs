@@ -25,6 +25,7 @@ function createRecording({ dataDirectory, host, getVideo, getApplicationName = (
   let latest;
   let media;
   let continuing = false;
+  let resuming;
   let generation = 0;
   let diagnosticSequence = 0;
   let saveSettings = Promise.resolve();
@@ -125,7 +126,7 @@ function createRecording({ dataDirectory, host, getVideo, getApplicationName = (
   async function start(previousId, continuationVersion) {
     await load();
     if (continuationVersion !== undefined && continuationVersion !== generation) throw new Error('recordingCancelled');
-    if (active) throw new Error('recordingBusy');
+    if (active || (continuing && continuationVersion === undefined)) throw new Error('recordingBusy');
     if (previousId !== undefined && (latest?.id !== previousId || latest.error || !['saved', 'idle'].includes(latest.phase))) throw new Error('recordingSessionMismatch');
     const video = getVideo();
     if (!video || video.starting || video.stopping) throw new Error('recordingShareUnavailable');
@@ -234,23 +235,32 @@ function createRecording({ dataDirectory, host, getVideo, getApplicationName = (
     if (current.phase === 'failed') current.stop = undefined;
     if (current.phase === 'recording' || current.phase === 'failed') void stop().catch(() => {});
   }
-  async function withVideoChange(operation) {
+  async function withVideoChange(operation, { resumeInBackground = false } = {}) {
+    // 下一次改画面要等上一段续录确认，不能和新编码器同时重设画布。
+    if (resuming) await resuming;
+    if (continuing) throw new Error('recordingBusy');
     if (!active) return operation();
-    if (continuing || active.phase !== 'recording') throw new Error('recordingBusy');
+    if (active.phase !== 'recording') throw new Error('recordingBusy');
     const previousId = active.id;
     // 旧片段还在收尾时，主动停止也应使本次续录失效。
     const version = generation;
     continuing = true;
+    let background = false;
+    const finish = () => { continuing = false; publish(); };
     try {
       await stop(true);
       const result = await operation();
       if (version === generation && getVideo()) {
-        try {
-          await start(previousId, version);
-        } catch { /* 共享配置已成功，本地输出失败由独立状态反馈。 */ }
+        const resume = start(previousId, version).catch(() => {
+          // 共享配置已完成，本地输出失败由录像状态反馈。
+        });
+        if (resumeInBackground) {
+          background = true;
+          resuming = resume.finally(() => { resuming = undefined; finish(); });
+        } else await resume;
       }
       return result;
-    } finally { continuing = false; publish(); }
+    } finally { if (!background) finish(); }
   }
   return { defaultDirectory, load, configure, start, stop, hostEvent, withVideoChange, snapshot, library,
     get media() { return media; },
