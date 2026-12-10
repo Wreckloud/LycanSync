@@ -1210,7 +1210,7 @@ const audioShortcuts = reactive(useAudioShortcuts(props.user.id, {
   transmissionChanged: rtc.setPushToTalkHeld,
 }));
 const microphoneTransmitting = computed(() => Boolean(publishedMicrophoneTrack.value)
-  && (audioShortcuts.voiceMode === 'voice' || audioShortcuts.held));
+  && audioShortcuts.transmitting);
 const { level: localMicrophoneLevel, speaking: localSpeaking } = useLocalVoiceActivity({
   context: () => rtc.playbackContext,
   track: () => publishedMicrophoneTrack.value,

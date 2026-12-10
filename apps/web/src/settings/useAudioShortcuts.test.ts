@@ -138,15 +138,43 @@ it('迟到的查询和旧房间事件不能开口，主进程不回复时关闭�
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it('模式意愿先关闭自由发送，注册失败也保存按键模式，不能悄悄恢复自由发言', async () => {
-  const f = fixture(); await settle();
-  f.bridge.configure.mockRejectedValueOnce(new Error('occupied'));
-  await f.shortcuts.setVoiceMode('pushToTalk');
-  expect(f.shortcuts.voiceMode.value).toBe('pushToTalk');
-  expect(f.modeChanged).toHaveBeenLastCalledWith('pushToTalk');
-  expect(f.shortcuts.error.value).toContain('占用');
-  expect(JSON.parse(f.storage.setItem.mock.calls.at(-1)![1]).voiceMode).toBe('pushToTalk');
-  f.scope.stop();
+it('按键模式注册失败不保存，暂停自由发送直到用户明确恢复', async () => {
+  const f = fixture();
+  try {
+    await settle();
+    let reject!: (error: Error) => void;
+    f.bridge.configure.mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
+    const switching = f.shortcuts.setVoiceMode('pushToTalk');
+    expect(f.shortcuts.voiceMode.value).toBe('voice');
+    expect(f.shortcuts.transmitting.value).toBe(false);
+    expect(f.modeChanged).toHaveBeenLastCalledWith('pushToTalk');
+    expect(f.storage.setItem).not.toHaveBeenCalled();
+    reject(new Error('occupied'));
+    await switching;
+    expect(f.shortcuts.voiceMode.value).toBe('voice');
+    expect(f.shortcuts.transmitting.value).toBe(false);
+    expect(f.storage.setItem).not.toHaveBeenCalled();
+    expect(f.modeChanged).toHaveBeenLastCalledWith('pushToTalk');
+    expect(f.shortcuts.error.value).toContain('暂停发声');
+    await f.shortcuts.setVoiceMode('voice');
+    expect(f.modeChanged).toHaveBeenLastCalledWith('voice');
+    expect(f.shortcuts.transmitting.value).toBe(true);
+    expect(f.shortcuts.error.value).toBe('');
+  } finally { f.scope.stop(); }
+});
+
+it('恢复自由发言被拒绝时保留按键模式，松键状态不发送', async () => {
+  const f = fixture(undefined, JSON.stringify({ microphone: '', listening: '', pushToTalk: 'F2', voiceMode: 'pushToTalk' }));
+  try {
+    await settle();
+    f.bridge.configure.mockRejectedValueOnce(new Error('occupied'));
+    await f.shortcuts.setVoiceMode('voice');
+    expect(f.shortcuts.voiceMode.value).toBe('pushToTalk');
+    expect(f.shortcuts.transmitting.value).toBe(false);
+    expect(f.modeChanged).toHaveBeenLastCalledWith('pushToTalk');
+    expect(f.transmissionChanged).toHaveBeenLastCalledWith(false);
+    expect(f.storage.setItem).not.toHaveBeenCalled();
+  } finally { f.scope.stop(); }
 });
 
 it('全局事件只操作当前房间，录入期间不触发，释放后恢复且偏好只在成功时保存', async () => {

@@ -1,4 +1,4 @@
-import { onScopeDispose, ref, shallowRef, watch } from 'vue';
+import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue';
 
 export type AudioShortcutAction = 'microphone' | 'listening' | 'pushToTalk' | 'recording';
 export type VoiceMode = 'voice' | 'pushToTalk';
@@ -28,7 +28,9 @@ export function useAudioShortcuts(userId: string, options: {
   // 配置按整体替换，保持普通对象才能通过 Electron 的上下文桥。
   const bindings = shallowRef<AudioShortcutBindings>({ microphone: '', listening: '', pushToTalk: '', recording: '' });
   const voiceMode = ref<VoiceMode>('voice');
+  const voicePaused = ref(false);
   const held = ref(false);
+  const transmitting = computed(() => !voicePaused.value && (voiceMode.value === 'voice' || held.value));
   const error = ref('');
   const ready = ref(false);
   const busy = ref(false);
@@ -193,14 +195,23 @@ export function useAudioShortcuts(userId: string, options: {
   async function setVoiceMode(mode: VoiceMode) {
     if (disposed || busy.value || !['voice', 'pushToTalk'].includes(mode)) return;
     if (mode === 'pushToTalk' && !bridge) { error.value = '全局按键说话仅支持 Windows 桌面客户端。'; return; }
-    stopHold();
-    voiceMode.value = mode;
-    options.modeChanged(mode);
-    error.value = '';
-    save();
-    if (!bridge || !owner) return;
+    if (bridge && (!ready.value || !owner)) { error.value = failure; return; }
     busy.value = true;
-    try { await bridge.configure(owner, bindings.value, mode === 'pushToTalk'); }
+    stopHold();
+    if (mode === 'pushToTalk' && voiceMode.value === 'voice' && !voicePaused.value) {
+      // 先关发送门控；注册失败后也要等用户明确选择，不能自动恢复自由发言。
+      voicePaused.value = true;
+      options.modeChanged('pushToTalk');
+    }
+    try {
+      if (bridge && owner) await bridge.configure(owner, bindings.value, mode === 'pushToTalk');
+      if (disposed) return;
+      voiceMode.value = mode;
+      options.modeChanged(mode);
+      voicePaused.value = false;
+      error.value = '';
+      save();
+    }
     catch { if (!disposed) error.value = failure; }
     finally { busy.value = false; }
   }
@@ -211,6 +222,8 @@ export function useAudioShortcuts(userId: string, options: {
     removeAction?.(); removeError?.(); removeHold?.();
     if (owner) void bridge?.end(owner).catch(() => console.warn('audio shortcut cleanup failed'));
   });
-  return { supported: Boolean(bridge), bindings, voiceMode, held, error, ready, busy, capturing,
+  const visibleError = computed(() => voicePaused.value && !busy.value
+    ? [error.value, '麦克风已暂停发声，请重新选择发言模式。'].filter(Boolean).join(' ') : error.value);
+  return { supported: Boolean(bridge), bindings, voiceMode, held, transmitting, error: visibleError, ready, busy, capturing,
     startCapture, cancelCapture, setBinding, setVoiceMode };
 }

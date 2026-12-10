@@ -822,7 +822,9 @@ test('快捷键录入松开后保存，冲突保持原设置，取消不会丢�
     window.lycanAudioShortcuts = {
       begin: async () => 'mock-owner',
       readHold: async () => false, onHold: () => () => {},
-      configure: async (_owner, bindings) => { if (bindings.microphone === 'Ctrl+K') throw new Error('occupied'); },
+      configure: async (_owner, bindings, pushToTalk) => {
+        if (bindings.microphone === 'Ctrl+K' || (pushToTalk && sessionStorage.getItem('reject-voice-mode'))) throw new Error('occupied');
+      },
       activate: async () => {}, capture: async () => {}, end: async () => {}, onAction: () => () => {}, onError: () => () => {},
     };
   });
@@ -872,7 +874,15 @@ test('快捷键录入松开后保存，冲突保持原设置，取消不会丢�
   await expect(talk).toHaveText(';');
   await expect(talk).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator('.shortcut-settings [role="alert"]')).toHaveCount(0);
+  await page.evaluate(() => sessionStorage.setItem('reject-voice-mode', 'yes'));
   await page.getByRole('group', { name: '发言模式', exact: true }).getByRole('button', { name: /^按键说话/ }).click();
+  await expect(page.locator('.shortcut-settings [role="alert"]')).toContainText('麦克风已暂停发声');
+  await expect(page.getByRole('button', { name: '自由发言', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(id => JSON.parse(localStorage.getItem(`lycansync.audio-shortcuts.v1.${id}`)!).voiceMode, user.id)).toBe('voice');
+  await page.locator('.shortcut-settings').screenshot({ path: test.info().outputPath('voice-mode-rejected.png') });
+  await page.evaluate(() => sessionStorage.removeItem('reject-voice-mode'));
+  await page.getByRole('group', { name: '发言模式', exact: true }).getByRole('button', { name: /^按键说话/ }).click();
+  await expect(page.getByRole('group', { name: '发言模式', exact: true }).getByRole('button', { name: /^按键说话/ })).toHaveAttribute('aria-pressed', 'true');
   await page.reload();
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '快捷键', exact: true }).click();
