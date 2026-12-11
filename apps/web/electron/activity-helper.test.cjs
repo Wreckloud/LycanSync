@@ -236,7 +236,23 @@ test('诊断只返回现存子进程，停止请求后仍保留至真正关闭�
   assert.equal(unsupported.children.length, 0);
 });
 
-test('分类响应缺失、超时或配置切换时明确失败，不把未知当普通窗口', async () => {
+test('修改显示名称不作废同一进程已发出的采集分类', async () => {
+  const { monitor, children, reply } = fixture();
+  const executable = 'C:\\Games\\selected.exe';
+  try {
+    const classification = monitor.isCaptureGame(executable);
+    const query = children[0].commands.at(-1);
+    const configuring = monitor.configure([{ executable, name: '新显示名称' }]);
+    reply(0, children[0].commands.at(-1));
+    await configuring;
+    reply(0, query, { game: true });
+    assert.equal(await classification, true);
+    assert.equal(monitor.recordingName(executable), '新显示名称');
+    assert.equal(children.length, 1);
+  } finally { monitor.stop(); }
+});
+
+test('分类响应缺失、超时或清空账号配置时明确失败，不把未知当普通窗口', async () => {
   const { monitor, children, timers, reply } = fixture();
   try {
     const invalid = assert.rejects(monitor.isCaptureGame('C:\\Games\\a.exe'), /obsCaptureGameDetectionFailed/);

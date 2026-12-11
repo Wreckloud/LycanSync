@@ -48,6 +48,7 @@ function createActivityHelper({ enabled, executablePath, onActivity, spawnProces
   let restarting;
   let sequence = 0;
   let configurationId = 0;
+  let lastMappingsClearId = 0;
   let mappings = [];
   let current = null;
   let inputSample = null;
@@ -195,6 +196,7 @@ function createActivityHelper({ enabled, executablePath, onActivity, spawnProces
   function clearMappings() {
     mappings = [];
     configurationId = ++sequence;
+    lastMappingsClearId = configurationId;
     publish(null);
     if (child) {
       const target = child;
@@ -207,11 +209,12 @@ function createActivityHelper({ enabled, executablePath, onActivity, spawnProces
   async function isCaptureGame(executable) {
     if (!enabled || !validExecutable(executable)) throw new Error('obsCaptureGameDetectionFailed');
     start();
-    const revision = configurationId;
+    // 游戏分类与显示名称无关，只在清空账号配置或更换助手时废弃结果。
+    const clearId = lastMappingsClearId;
     const target = child;
     try {
       const response = await request('captureGame', { executable });
-      if (child !== target || stopped || revision !== configurationId || typeof response.game !== 'boolean') {
+      if (child !== target || stopped || clearId !== lastMappingsClearId || typeof response.game !== 'boolean') {
         throw new Error('obsCaptureGameDetectionFailed');
       }
       return response.game;
