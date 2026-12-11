@@ -27,6 +27,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.never;
@@ -39,6 +40,40 @@ import static org.mockito.Mockito.when;
  * @since 2026-10-11
  */
 class GroupServiceTests {
+
+    @Test
+    void shouldReadLockedRoomAndThenCheckMembership() {
+        GroupMapper mapper = mock(GroupMapper.class);
+        GroupService service = new GroupService(mapper, Clock.systemUTC(), mock(ApplicationEventPublisher.class),
+                mock(GroupRtcAccessService.class), mock(ChatSystemNoticeService.class));
+        AuthenticatedUser user = new AuthenticatedUser(UUID.randomUUID(), "成员", false);
+        UUID groupId = UUID.randomUUID();
+        UUID roomKey = UUID.randomUUID();
+        when(mapper.lockRtcGroupForIssuance(groupId)).thenReturn(new GroupMapper.LockedRtcGroup(roomKey.toString(), false));
+        when(mapper.memberExists(groupId, user.id())).thenReturn(true);
+
+        assertThat(service.lockMemberRoomKey(groupId, user)).isEqualTo(roomKey);
+        var queries = inOrder(mapper);
+        queries.verify(mapper).lockRtcGroupForIssuance(groupId);
+        queries.verify(mapper).memberExists(groupId, user.id());
+        queries.verifyNoMoreInteractions();
+    }
+
+    @Test
+    void shouldCheckMembershipBeforeDisclosingRoomSuspension() {
+        GroupMapper mapper = mock(GroupMapper.class);
+        GroupService service = new GroupService(mapper, Clock.systemUTC(), mock(ApplicationEventPublisher.class),
+                mock(GroupRtcAccessService.class), mock(ChatSystemNoticeService.class));
+        AuthenticatedUser user = new AuthenticatedUser(UUID.randomUUID(), "成员", false);
+        UUID groupId = UUID.randomUUID();
+        when(mapper.lockRtcGroupForIssuance(groupId)).thenReturn(new GroupMapper.LockedRtcGroup(UUID.randomUUID().toString(), true));
+
+        assertThatThrownBy(() -> service.lockMemberRoomKey(groupId, user))
+                .isInstanceOf(GroupException.class).hasMessage("群组不存在或你已不在此群");
+        when(mapper.memberExists(groupId, user.id())).thenReturn(true);
+        assertThatThrownBy(() -> service.lockMemberRoomKey(groupId, user))
+                .isInstanceOf(GroupException.class).hasMessage("群组已停用，暂时只能查看历史消息");
+    }
 
     @Test
     void shouldReadOnlySameGroupMemberProfile() {

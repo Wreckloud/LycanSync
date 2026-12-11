@@ -64,6 +64,8 @@ public interface GroupMapper {
     int updateInviteCode(@Param("groupId") UUID groupId, @Param("code") String code);
     String findGroupByCode(@Param("code") String code);
     String findRtcRoomKey(@Param("groupId") UUID groupId);
+    record LockedRtcGroup(String roomKey, boolean suspended) { }
+    LockedRtcGroup lockRtcGroupForIssuance(@Param("groupId") UUID groupId);
     List<String> findRtcRoomKeys();
     String lockRtcGroup(@Param("roomKey") UUID roomKey);
     int deleteGroup(@Param("groupId") UUID groupId);

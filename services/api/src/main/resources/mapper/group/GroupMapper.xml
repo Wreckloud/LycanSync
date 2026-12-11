@@ -122,6 +122,10 @@
     <update id="updateInviteCode">UPDATE chat_group SET invite_code = #{code} WHERE id = #{groupId}</update>
     <select id="findGroupByCode" resultType="string">SELECT id::text FROM chat_group WHERE invite_code = #{code}</select>
     <select id="findRtcRoomKey" resultType="string" useCache="false">SELECT rtc_room_key::text FROM chat_group WHERE id = #{groupId}</select>
+    <select id="lockRtcGroupForIssuance" resultType="com.lycansync.api.group.mapper.GroupMapper$LockedRtcGroup" useCache="false" flushCache="true">
+        SELECT rtc_room_key::text AS room_key, suspended_at IS NOT NULL AS suspended
+        FROM chat_group WHERE id = #{groupId} FOR UPDATE
+    </select>
     <select id="findRtcRoomKeys" resultType="string">SELECT rtc_room_key::text FROM chat_group</select>
     <select id="lockRtcGroup" resultType="string" useCache="false" flushCache="true">
         SELECT id::text FROM chat_group WHERE rtc_room_key = #{roomKey} AND suspended_at IS NULL FOR SHARE

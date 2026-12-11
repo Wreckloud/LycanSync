@@ -128,9 +128,12 @@ public class GroupService {
     }
 
     public UUID lockMemberRoomKey(UUID groupId, AuthenticatedUser user) {
-        if (mapper.lockOwner(groupId) == null) throw missing();
-        requireWritable(groupId, user);
-        return roomKey(groupId);
+        GroupMapper.LockedRtcGroup group = mapper.lockRtcGroupForIssuance(groupId);
+        if (group == null) throw missing();
+        // 等到群锁后再读成员资格，避免接受等待锁期间刚移除的成员。
+        requireMember(groupId, user);
+        requireOpen(group.suspended());
+        return UUID.fromString(group.roomKey());
     }
 
     public UUID memberRoomKey(UUID groupId, AuthenticatedUser user) {
@@ -157,7 +160,11 @@ public class GroupService {
     }
 
     private void requireOpen(UUID groupId) {
-        if (mapper.suspended(groupId)) {
+        requireOpen(mapper.suspended(groupId));
+    }
+
+    private void requireOpen(boolean suspended) {
+        if (suspended) {
             throw new GroupException(HttpStatus.FORBIDDEN, ApiErrorCode.ACCESS_DENIED, "群组已停用，暂时只能查看历史消息");
         }
     }
