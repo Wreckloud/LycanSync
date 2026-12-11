@@ -1,5 +1,6 @@
 import { ConnectionState, Track, VideoQuality, type RemoteTrackPublication, type Room } from 'livekit-client';
 import { audioCounters, readAudioQuality } from '../diagnostics/audioQuality';
+import { readTrackStats } from './mediaStats';
 import { limitScreenShareReceiving, readScreenShareViewing, refreshVisibleScreenShare, screenShareViewKinds } from './screenShareViewing';
 
 const SAMPLE_MS = 2_000;
@@ -18,8 +19,8 @@ function frameCounter(value: unknown) {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
-async function readInbound(track: Track, kind: 'audio' | 'video') {
-  const report = await track.getRTCStatsReport().catch(() => undefined);
+async function readInbound(reading: Promise<RTCStatsReport | undefined>, kind: 'audio' | 'video') {
+  const report = await reading.catch(() => undefined);
   const inbound = [...(report?.values() ?? [])].filter(stat => stat.type === 'inbound-rtp' && stat.kind === kind);
   const stat = inbound.length === 1 ? inbound[0] : undefined;
   if (!stat) return null;
@@ -114,7 +115,7 @@ export function startScreenShareReceiveProtection(room: Room) {
   let pollCount = 0;
 
   async function sampleTrack(track: Track, kind: 'audio' | 'video'): Promise<MediaSample | null> {
-    const current = await readInbound(track, kind);
+    const current = await readInbound(readTrackStats(track), kind);
     if (stopped || current === null) { previous.delete(track); return null; }
     const { counters, frames, freeze } = current;
     const last = previous.get(track);
@@ -156,7 +157,7 @@ export function startScreenShareReceiveProtection(room: Room) {
       && readScreenShareViewing(publication)?.revision === revision;
 
     const probe = async () => {
-      const current = stillWatching() ? await readInbound(track, 'video') : null;
+      const current = stillWatching() ? await readInbound(track.getRTCStatsReport(), 'video') : null;
       if (!current || !stillWatching() || current.counters.id !== start.counters.id
         || current.frames !== start.frames || current.completeFrames !== start.completeFrames) {
         recoveryProbes.delete(track);

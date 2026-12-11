@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { ConnectionState, Track, VideoQuality, type Room } from 'livekit-client';
+import { ConnectionState, Track, VideoQuality, type Participant, type Room } from 'livekit-client';
+import { createMediaDiagnosticsSampler } from '../diagnostics/mediaDiagnostics';
 import { classifyScreenShareReception, createScreenShareReceivePolicy, startScreenShareReceiveProtection } from './screenShareReceiveProtection';
 
 const { refresh } = vi.hoisted(() => ({ refresh: vi.fn(() => true) }));
@@ -21,6 +22,7 @@ vi.mock('./screenShareViewing', () => ({
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   refresh.mockClear();
 });
 
@@ -211,6 +213,37 @@ function receiving({ freeze = 0, reportFreeze = true, secondPrimary = false } = 
   }
   return { room, main, preview, counters, tick, recoveryProbe, probeBoth, reduce, stop, missing: () => { missing = true; } };
 }
+
+it.each([true, false])('观看保护和诊断同时查同一轨道只调用一次 SDK（诊断先开始：%s）', async diagnosticFirst => {
+  const f = receiving();
+  vi.stubGlobal('document', { hidden: false });
+  vi.stubGlobal('window', {});
+  f.preview.visible = false;
+  const track = Object.assign(f.main.track, { attachedElements: [], mediaStreamTrack: { id: 'share' } });
+  const participant = { identity: 'sharer', getTrackPublication: (source: Track.Source) =>
+    source === Track.Source.ScreenShare ? f.main : undefined } as unknown as Participant;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const read = vi.spyOn(track, 'getRTCStatsReport').mockImplementation(async () => {
+    await gate;
+    return new Map([['video', { ...f.counters, type: 'inbound-rtp', kind: 'video', frameWidth: 1280, frameHeight: 720 }]]);
+  });
+  const sampler = createMediaDiagnosticsSampler();
+  try {
+    await vi.advanceTimersByTimeAsync(diagnosticFirst ? 1_999 : 2_000);
+    const snapshot = sampler.collect(f.room, [participant]);
+    if (diagnosticFirst) await vi.advanceTimersByTimeAsync(1);
+    expect(read).toHaveBeenCalledOnce();
+    release();
+    expect((await snapshot).streams[0].layers[0].size).toBe('1280×720');
+
+    // 结束后下一轮必须重新读取，保留保护和诊断各自的采样区间。
+    await f.tick();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect((await sampler.collect(f.room, [participant])).streams).toHaveLength(1);
+    expect(read).toHaveBeenCalledTimes(3);
+  } finally { release(); f.stop(); }
+});
 
 it.each(['关闭旧窗口', '旧发布离房', '同一发布换轨'] as const)('%s时迟到的差样本不能降低当前画质', async change => {
   const f = receiving({ secondPrimary: true });

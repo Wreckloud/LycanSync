@@ -1,4 +1,15 @@
-import type { Room } from 'livekit-client';
+import type { Room, Track } from 'livekit-client';
+
+const pendingTrackReports = new WeakMap<Track, Promise<RTCStatsReport | undefined>>();
+
+export function readTrackStats(track: Track) {
+  const pending = pendingTrackReports.get(track);
+  if (pending) return pending;
+  // 常规采样只合并重叠请求；完成后各调用方仍按自己的时间间隔取新报告。
+  const reading = track.getRTCStatsReport().finally(() => pendingTrackReports.delete(track));
+  pendingTrackReports.set(track, reading);
+  return reading;
+}
 
 export interface VideoLayerStats {
   id: string;

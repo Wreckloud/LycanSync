@@ -1,5 +1,5 @@
 import { Track, type LocalVideoTrack, type Participant, type Room, type TrackPublication } from 'livekit-client';
-import { readTrackTarget, readTransportFeedback, readVideoLayers, readVideoSourceSample, type TrackTarget, type VideoLayerStats } from '../rtc/mediaStats';
+import { readTrackStats, readTrackTarget, readTransportFeedback, readVideoLayers, readVideoSourceSample, type TrackTarget, type VideoLayerStats } from '../rtc/mediaStats';
 import { readNativeVideoInput } from '../rtc/nativeScreenVideo';
 import { audioCounters, readAudioQuality, readMicrophoneUplink } from './audioQuality';
 import { isScreenShareViewVisible, readScreenShareViewing } from '../rtc/screenShareViewing';
@@ -214,7 +214,7 @@ export function createMediaDiagnosticsSampler() {
         const trackId = track.mediaStreamTrack.id;
         activeTrackIds.add(trackId);
         try {
-          const report = await readWithinSample(pendingTrackStats, track, deadline, () => track.getRTCStatsReport());
+          const report = await readWithinSample(pendingTrackStats, track, deadline, () => readTrackStats(track));
           if (source === Track.Source.ScreenShare) {
             const playback = readPlayback(track, viewing, remote);
             const encodings = local ? (track as LocalVideoTrack).sender?.getParameters().encodings : undefined;
