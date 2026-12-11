@@ -2059,6 +2059,35 @@ test('小窗网格适应扁窗、最小窗和竖窗，所有画面都留在窗�
   }
 });
 
+test('小窗网格仅在换列时短暂移动画面，缩放尺寸保持跟手', async ({ page }) => {
+  await sharing(page, ['A', 'B', 'C', 'D']);
+  const viewer = await openWatching(page);
+  const grid = viewer.locator('.viewing-grid');
+  await viewer.setViewportSize({ width: 760, height: 240 });
+  await expect(grid).toHaveCSS('width', '420px');
+  await grid.evaluate(async element => {
+    await Promise.all(element.getAnimations({ subtree: true }).map(animation => animation.finished.catch(() => {})));
+  });
+  await viewer.locator('.viewing-stage').evaluate(element => element.style.setProperty('--motion-feedback-duration', '800ms'));
+  await viewer.setViewportSize({ width: 880, height: 240 });
+  await expect(grid).toHaveCSS('width', '880px');
+  const movingTiles = () => grid.evaluate(element => element.getAnimations({ subtree: true }).flatMap(animation => {
+    // 弹出窗会接收主文档创建的节点，不能按当前 Window 的构造函数判定。
+    const effect = animation.effect as KeyframeEffect | null;
+    const tile = effect?.target as HTMLElement | null;
+    return tile?.matches('.viewing-tile') && effect?.getKeyframes()[0]?.translate ? [tile.offsetWidth] : [];
+  }));
+  await expect.poll(movingTiles).toEqual([214, 214, 214, 214]);
+  await viewer.setViewportSize({ width: 920, height: 240 });
+  await expect(grid).toHaveCSS('width', '920px');
+  await expect.poll(movingTiles).toEqual([224, 224, 224, 224]);
+  await viewer.emulateMedia({ reducedMotion: 'reduce' });
+  await expect.poll(movingTiles).toEqual([]);
+  await viewer.setViewportSize({ width: 760, height: 240 });
+  await expect(grid).toHaveCSS('width', '420px');
+  expect(await movingTiles()).toEqual([]);
+});
+
 test('单画面占满观看窗，宽窄画面网格不越界，本地弹出预览持续更新', async ({ page }) => {
   const paint = (width: number, height: number, color: string) => page.evaluate(({ width, height, color }) =>
     (window as unknown as { __viewingTest: { paint(width: number, height: number, color: string): void } }).__viewingTest

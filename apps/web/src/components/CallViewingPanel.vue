@@ -53,6 +53,7 @@ let panelAnimation: Animation | undefined;
 let modeAnimation: Animation | undefined;
 let modeGeneration = 0;
 let contentAnimations: Animation[] = [];
+let gridAnimations: Animation[] = [];
 let panelGeneration = 0;
 let motionPreference: MediaQueryList | undefined;
 let stopWindowRestore: (() => void) | undefined;
@@ -64,7 +65,11 @@ function stopPanelMotion() {
   framing.value = false;
 }
 function reducePanelMotion() {
-  if (motionPreference?.matches) { stopPanelMotion(); stopModeMotion(); }
+  if (motionPreference?.matches) { stopPanelMotion(); stopModeMotion(); stopGridMotion(); }
+}
+function stopGridMotion() {
+  for (const animation of gridAnimations) animation.cancel();
+  gridAnimations = [];
 }
 function stopModeMotion() {
   modeGeneration++;
@@ -411,6 +416,41 @@ const gridStyle = computed(() => ({
   '--view-grid-gap': `${gridGap}px`,
   '--view-tile-height': `${sizing.value.width / gridAspect}px`,
 }));
+const detachedGridColumns = computed(() => props.detached && props.active && !props.folded && !cardsOnly.value
+  && !focus.value && !singleStage.value ? sizing.value.columns : 0);
+watch(detachedGridColumns, async (columns, previous, onCleanup) => {
+  const element = stage.value;
+  if (!element || !columns || !previous || !detachedResizing.value || motionPreference?.matches
+      || element.ownerDocument.documentElement.classList.contains('is-restoring-layout')) {
+    stopGridMotion();
+    return;
+  }
+  const tiles = [...element.querySelectorAll<HTMLElement>('.viewing-tile:not([inert])')];
+  const before = tiles.map(tile => tile.getBoundingClientRect());
+  stopGridMotion();
+  let superseded = false;
+  onCleanup(() => { superseded = true; });
+  await nextTick();
+  if (superseded || !element.isConnected || motionPreference?.matches
+      || element.ownerDocument.documentElement.classList.contains('is-restoring-layout')) return;
+  const style = element.ownerDocument.defaultView!.getComputedStyle(element);
+  const duration = motionDurationMs(style.getPropertyValue('--motion-feedback-duration'));
+  if (!duration) return;
+  const after = tiles.map(tile => tile.getBoundingClientRect());
+  tiles.forEach((tile, index) => {
+    if (!tile.isConnected || tile.inert) return;
+    const from = before[index]!;
+    const to = after[index]!;
+    const x = from.left + (from.width - to.width) / 2 - to.left;
+    const y = from.top + (from.height - to.height) / 2 - to.top;
+    const distance = Math.hypot(x, y);
+    if (distance < 1) return;
+    // 换列只衔接一小段位置，格子的尺寸仍随窗口立即更新。
+    const offset = Math.min(1, 24 / distance);
+    gridAnimations.push(tile.animate([{ translate: `${x * offset}px ${y * offset}px` }, { translate: '0px 0px' }],
+      { duration, easing: style.getPropertyValue('--motion-ease').trim() }));
+  });
+});
 const narrowGrid = computed(() => !focus.value && !singleStage.value && sizing.value.width <= 640);
 function qualityForShare(share: ViewedShare) {
   if (focus.value || singleStage.value) return VideoQuality.HIGH;
@@ -579,6 +619,7 @@ onScopeDispose(() => {
   panelGeneration++;
   stopPanelMotion();
   stopModeMotion();
+  stopGridMotion();
   if (clock) clearInterval(clock);
   motionPreference?.removeEventListener('change', reducePanelMotion);
 });
