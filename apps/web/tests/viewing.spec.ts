@@ -2088,6 +2088,30 @@ test('小窗网格仅在换列时短暂移动画面，缩放尺寸保持跟手',
   expect(await movingTiles()).toEqual([]);
 });
 
+test('小窗网格右上显示操作，底部状态同步显隐', async ({ page }) => {
+  await sharing(page, ['A', 'B', 'C', 'D']);
+  const viewer = await openWatching(page);
+  const tile = viewer.locator('.viewing-tile:not([inert])').first();
+  const actions = tile.locator('.viewing-actions');
+  for (const width of [880, 1100]) {
+    await viewer.setViewportSize({ width, height: 240 });
+    await tile.locator('.viewing-surface').hover();
+    await expect(actions).toHaveCSS('opacity', '1');
+    await expect.poll(() => tile.evaluate(element => {
+      const tileBounds = element.getBoundingClientRect();
+      const buttons = element.querySelector('.viewing-action-buttons')!.getBoundingClientRect();
+      const caption = element.querySelector('.viewing-caption')!.getBoundingClientRect();
+      return [buttons.top - tileBounds.top, tileBounds.right - buttons.right, tileBounds.bottom - caption.bottom]
+        .map(Math.round);
+    })).toEqual([4, 4, 0]);
+    await viewer.mouse.move(1, 1);
+    await expect(actions).toHaveCSS('opacity', '0');
+  }
+  await tile.locator('.viewing-surface').hover();
+  await tile.getByRole('button', { name: '占满窗口' }).click();
+  await expect(viewer.locator('.call-viewing-panel')).toHaveClass(/is-expanded/);
+});
+
 test('单画面占满观看窗，宽窄画面网格不越界，本地弹出预览持续更新', async ({ page }) => {
   const paint = (width: number, height: number, color: string) => page.evaluate(({ width, height, color }) =>
     (window as unknown as { __viewingTest: { paint(width: number, height: number, color: string): void } }).__viewingTest
