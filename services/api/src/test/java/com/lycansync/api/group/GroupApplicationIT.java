@@ -186,6 +186,61 @@ class GroupApplicationIT {
     }
 
     @Test
+    void shouldAllowConcurrentRtcIssuanceWhileMemberRemovalWaits() throws Exception {
+        var owner = authService.authenticate(localAuth.register(new LocalRegistrationRequest("RtcGroupOwner", PASSWORD)).sessionToken());
+        var member = authService.authenticate(localAuth.register(new LocalRegistrationRequest("RtcGroupMember", PASSWORD)).sessionToken());
+        UUID groupId = groupService.createGroup(owner, new CreateGroupRequest("语音签发测试", "", "")).id();
+        groupService.joinByCode(member, groupService.inviteCode(groupId, owner, true));
+        var issuing = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var removing = new CountDownLatch(1);
+        var removed = new CountDownLatch(1);
+        var commitRemoval = new CountDownLatch(1);
+        var lateIssuing = new CountDownLatch(1);
+        var removalPid = new AtomicInteger();
+        var lateIssuancePid = new AtomicInteger();
+        var workers = Executors.newFixedThreadPool(2);
+        try {
+            var first = workers.submit(() -> transactions.executeWithoutResult(transaction -> {
+                groupService.lockMemberRoomKey(groupId, owner);
+                issuing.countDown();
+                awaitRelease(release);
+            }));
+            assertThat(issuing.await(5, TimeUnit.SECONDS)).isTrue();
+            var second = workers.submit(() -> transactions.execute(transaction -> groupService.lockMemberRoomKey(groupId, member)));
+            assertThat(second.get(5, TimeUnit.SECONDS)).isNotNull();
+
+            var removal = workers.submit(() -> transactions.executeWithoutResult(transaction -> {
+                removalPid.set(jdbc.sql("SELECT pg_backend_pid()").query(Integer.class).single());
+                removing.countDown();
+                groupService.removeMember(groupId, owner, member.id());
+                removed.countDown();
+                awaitRelease(commitRemoval);
+            }));
+            assertThat(removing.await(5, TimeUnit.SECONDS)).isTrue();
+            awaitDatabaseLock(removalPid.get());
+            release.countDown();
+            first.get(5, TimeUnit.SECONDS);
+            assertThat(removed.await(5, TimeUnit.SECONDS)).isTrue();
+            var lateIssuance = workers.submit(() -> transactions.execute(transaction -> {
+                lateIssuancePid.set(jdbc.sql("SELECT pg_backend_pid()").query(Integer.class).single());
+                lateIssuing.countDown();
+                return groupService.lockMemberRoomKey(groupId, member);
+            }));
+            assertThat(lateIssuing.await(5, TimeUnit.SECONDS)).isTrue();
+            awaitDatabaseLock(lateIssuancePid.get());
+            commitRemoval.countDown();
+            removal.get(5, TimeUnit.SECONDS);
+            assertThatThrownBy(() -> lateIssuance.get(5, TimeUnit.SECONDS)).hasCauseInstanceOf(GroupException.class);
+        } finally {
+            release.countDown();
+            commitRemoval.countDown();
+            workers.shutdownNow();
+            assertThat(workers.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
     void shouldRejectGroupCreationAfterAConcurrentAccountClosureCommits() throws Exception {
         localAuth.register(new LocalRegistrationRequest("ServerOwner", PASSWORD));
         var user = authService.authenticate(localAuth.register(new LocalRegistrationRequest("ClosingMember", PASSWORD)).sessionToken());

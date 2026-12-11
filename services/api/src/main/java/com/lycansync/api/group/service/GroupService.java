@@ -130,7 +130,7 @@ public class GroupService {
     public UUID lockMemberRoomKey(UUID groupId, AuthenticatedUser user) {
         GroupMapper.LockedRtcGroup group = mapper.lockRtcGroupForIssuance(groupId);
         if (group == null) throw missing();
-        // 等到群锁后再读成员资格，避免接受等待锁期间刚移除的成员。
+        // 签发可并行；获取共享锁后再读资格，让已开始的撤权先完成。
         requireMember(groupId, user);
         requireOpen(group.suspended());
         return UUID.fromString(group.roomKey());
