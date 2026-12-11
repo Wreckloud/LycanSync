@@ -416,10 +416,10 @@ const obsAudioHost = new ObsAudioHostManager({
 const nativeMicrophone = createNativeMicrophone({ host: obsAudioHost, getWindow: () => mainWindow,
   isClosing: () => closing, writeDiagnostic: writeMediaDiagnostic });
 
-const applicationSources = createApplicationAudioSources(executables => {
-  const bridge = nativeMediaBridge ??= loadNativeMediaBridge();
-  return bridge.listApplicationAudioProcesses(executables);
-});
+const applicationSources = createApplicationAudioSources(
+  executables => (nativeMediaBridge ??= loadNativeMediaBridge()).listApplicationAudioProcesses(executables),
+  (pid, creation) => (nativeMediaBridge ??= loadNativeMediaBridge()).isApplicationAudioProcessRunning(pid, creation),
+);
 const applicationHost = new ObsCaptureHostManager({
   ...obsAudioSettings, executablePath: obsHostSettings.executablePath,
   configPath: resolve(app.getPath('userData'), 'obs-application-audio', '32.2.2'),

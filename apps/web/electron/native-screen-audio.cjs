@@ -118,7 +118,7 @@ function createNativeScreenAudio({ host: obsCaptureHost, applicationHost, getVid
     if (!audio || audio.failureNotified || audio.stopping) return;
     // 共享整体结束时声音随之结束；录制收尾是否成功由录制宿主确认。
     if (getVideo()?.sessionId === audio.sessionId && getVideo().stopping) return;
-    // 窗口关掉后进程可能仍驻留，也可能先触发宿主或管道故障事件。
+    // 原进程退出时，宿主或管道故障可能先于定时检查到达。
     if (code !== 'applicationAudioSourceClosed' && applicationSourceClosed(audio)) code = 'applicationAudioSourceClosed';
     audio.failureNotified = true;
     if (recording.media?.videoSessionId === audio.sessionId && recording.media.options.applicationAudio) {

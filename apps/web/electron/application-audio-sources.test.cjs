@@ -25,7 +25,6 @@ test('更多音源允许有窗口的自定义程序，只把通用标识用于�
   assert.deepEqual(choice, { id: choice.id, application: 'other', name: 'my-player · 我的歌单' });
   assert.equal(sources.resolve(choice.id), player);
   snapshot = [];
-  assert.equal(sources.isAvailable(player), false);
   assert.throws(() => sources.resolve(choice.id), /applicationAudioSourceExpired/);
   assert.deepEqual(sources.list(), []);
   assert.throws(() => sources.resolve(choice.id), /applicationAudioSourceExpired/);
@@ -36,6 +35,26 @@ test('常用播放器和浏览器均隐藏后台实例，同名窗口在本地�
   const sources = createApplicationAudioSources(() => [chrome, { ...chrome, pid: 2, windowTitle: '窗口 B' },
     { ...chrome, pid: 3, windowTitle: undefined }, { executable: 'vlc.exe', pid: 4, creation: '40' }]);
   assert.deepEqual(sources.list().map(source => source.name), ['Google Chrome · 窗口 A', 'Google Chrome · 窗口 B']);
+});
+
+test('窗口隐藏时原进程仍是正在播放的音源，新的选择仍要求可见窗口', () => {
+  const player = { executable: 'custom-player.exe', pid: 37, creation: '440', windowTitle: '播放器' };
+  let snapshot = [player];
+  let process = player;
+  let enumerations = 0;
+  const sources = createApplicationAudioSources(() => {
+    enumerations++;
+    return snapshot;
+  }, (pid, creation) => process?.pid === pid && process.creation === creation);
+  const [choice] = sources.list();
+  assert.equal(sources.resolve(choice.id), player);
+  snapshot = [];
+  const beforeCheck = enumerations;
+  assert.equal(sources.isAvailable(player), true);
+  assert.equal(enumerations, beforeCheck);
+  assert.throws(() => sources.resolve(choice.id), /applicationAudioSourceExpired/);
+  process = { ...player, creation: '441' };
+  assert.equal(sources.isAvailable(player), false);
 });
 
 test('国内播放器按主进程识别，聊天程序、启动器和更新程序不会冒充音源', () => {

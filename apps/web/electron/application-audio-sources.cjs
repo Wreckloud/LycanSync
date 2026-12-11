@@ -18,12 +18,11 @@ const applications = new Map([
   ['firefox.exe', ['firefox', 'Firefox']],
 ]);
 
-function createApplicationAudioSources(enumerate) {
+function createApplicationAudioSources(enumerate, isProcessRunning) {
   let targets = new Map();
   const openWindows = () => enumerate([...applications.keys()]).filter(target => target.windowTitle);
   const sameProcess = (left, right) => left.pid === right.pid && left.creation === right.creation
     && left.executable === right.executable;
-  const isAvailable = target => openWindows().some(current => sameProcess(current, target));
   function list() {
     const processes = openWindows();
     const counts = new Map();
@@ -45,9 +44,9 @@ function createApplicationAudioSources(enumerate) {
   }
   function resolve(id) {
     const target = targets.get(id);
-    if (!target || !isAvailable(target)) throw new Error('applicationAudioSourceExpired');
+    if (!target || !openWindows().some(current => sameProcess(current, target))) throw new Error('applicationAudioSourceExpired');
     return target;
   }
-  return { list, resolve, isAvailable };
+  return { list, resolve, isAvailable: target => isProcessRunning(target.pid, target.creation) };
 }
 module.exports = { createApplicationAudioSources };

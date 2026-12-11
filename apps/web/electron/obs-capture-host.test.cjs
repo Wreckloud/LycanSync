@@ -915,31 +915,40 @@ function mainScreenAudioFixture({ capability = 'windowsApplicationLoopbackProces
     stop: (publicationId = sessionId) => capture.stopPublishing(publicationId) };
 }
 
-test('伴奏窗口关闭时主动停止，宿主先报中断也会按关闭来源收尾', async context => {
+test('伴奏窗口隐藏后继续交付声音，手动停止或原进程退出时只清理一次', async context => {
   context.mock.timers.enable({ apis: ['setTimeout'] });
-  for (const closesFirst of ['window', 'pipe']) {
-    let open = true;
+  const { createApplicationAudioSources } = require('./application-audio-sources.cjs');
+  for (const closesFirst of ['timer', 'pipe', 'manual']) {
     let stopped = 0;
     const target = { pid: 37, creation: '440', executable: 'player.exe', windowTitle: '播放器' };
+    let windows = [target];
+    let process = target;
+    const sources = createApplicationAudioSources(() => windows,
+      (pid, creation) => process?.pid === pid && process.creation === creation);
     const host = {
       state: { videoSessionId: sessionId },
       startApplicationAudio: async () => audioFormat,
       shutdown: async () => { stopped++; },
     };
-    const f = mainScreenAudioFixture({ applicationHost: host, applicationSourceAvailable: source => source === target && open });
-    await f.capture.start('player', sessionId, sessionId, target);
+    const f = mainScreenAudioFixture({ applicationHost: host, applicationSourceAvailable: sources.isAvailable });
+    const [choice] = sources.list();
+    await f.capture.start(choice.id, sessionId, sessionId, sources.resolve(choice.id));
     const socket = f.connect();
-    if (closesFirst === 'pipe') {
-      open = false;
-      socket.emit('close');
-    } else {
-      context.mock.timers.tick(1500);
+    windows = [];
+    context.mock.timers.tick(1500);
+    assert.equal(stopped, 0);
+    socket.emit('data', f.packet());
+    assert.equal(f.messages.shift()?.[0], 'media:native-screen-audio-frame');
+    if (closesFirst === 'manual') {
+      await f.stop();
       assert.deepEqual(f.messages, []);
-      open = false;
-      context.mock.timers.tick(1500);
+    } else {
+      process = undefined;
+      if (closesFirst === 'pipe') socket.emit('close');
+      else context.mock.timers.tick(1500);
+      await flush();
+      assert.deepEqual(f.messages, [['media:native-screen-audio-error', { sessionId, code: 'applicationAudioSourceClosed' }]]);
     }
-    await flush();
-    assert.deepEqual(f.messages, [['media:native-screen-audio-error', { sessionId, code: 'applicationAudioSourceClosed' }]]);
     assert.equal(stopped, 1);
     assert.equal(f.capture.sessionId, undefined);
   }

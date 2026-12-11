@@ -15,7 +15,8 @@ mod windows_bridge {
     use std::collections::HashMap;
     use std::path::Path;
     use windows::Win32::Foundation::{
-        CloseHandle, DUPLICATE_SAME_ACCESS, FILETIME, HANDLE, STILL_ACTIVE,
+        CloseHandle, DUPLICATE_SAME_ACCESS, ERROR_INVALID_PARAMETER, FILETIME, HANDLE,
+        STILL_ACTIVE, WAIT_OBJECT_0, WAIT_TIMEOUT,
     };
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
@@ -29,7 +30,7 @@ mod windows_bridge {
         GetCurrentProcess, GetCurrentProcessId, GetExitCodeProcess, GetProcessHandleCount,
         GetProcessIoCounters, GetProcessTimes, IO_COUNTERS, OpenProcess, PROCESS_DUP_HANDLE,
         PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
-        QueryFullProcessImageNameW,
+        QueryFullProcessImageNameW, WaitForSingleObject,
     };
     use windows::core::PWSTR;
 
@@ -290,6 +291,41 @@ mod windows_bridge {
         pub window_title: Option<String>,
     }
 
+    fn process_creation_time(process: HANDLE) -> windows::core::Result<u64> {
+        let (mut creation, mut exit, mut kernel, mut user) = Default::default();
+        unsafe { GetProcessTimes(process, &mut creation, &mut exit, &mut kernel, &mut user) }?;
+        Ok((u64::from(creation.dwHighDateTime) << 32) | u64::from(creation.dwLowDateTime))
+    }
+
+    #[napi_derive::napi]
+    pub fn is_application_audio_process_running(pid: u32, creation: String) -> Result<bool> {
+        let expected = creation
+            .parse::<u64>()
+            .map_err(|_| error("invalidApplicationAudioProcessCreation"))?;
+        let process = match unsafe {
+            OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+                false,
+                pid,
+            )
+        } {
+            Ok(handle) => OwnedHandle::new(handle),
+            Err(err) if err.code() == ERROR_INVALID_PARAMETER.to_hresult() => return Ok(false),
+            Err(_) => return Err(error("applicationAudioProcessUnavailable")),
+        };
+        // PID 可能复用，创建时间和存活状态必须来自同一进程句柄。
+        let birth = process_creation_time(process.raw())
+            .map_err(|_| error("applicationAudioProcessUnavailable"))?;
+        if birth != expected {
+            return Ok(false);
+        }
+        match unsafe { WaitForSingleObject(process.raw(), 0) } {
+            WAIT_TIMEOUT => Ok(true),
+            WAIT_OBJECT_0 => Ok(false),
+            _ => Err(error("applicationAudioProcessUnavailable")),
+        }
+    }
+
     // 每个应用只使用最前面的普通窗口；托盘和工具浮窗不单独作为音源。
     unsafe extern "system" fn read_application_window(
         window: windows::Win32::Foundation::HWND,
@@ -401,22 +437,9 @@ mod windows_bridge {
             {
                 continue;
             }
-            let (mut creation, mut exit, mut kernel, mut user) = Default::default();
-            if unsafe {
-                GetProcessTimes(
-                    process.raw(),
-                    &mut creation,
-                    &mut exit,
-                    &mut kernel,
-                    &mut user,
-                )
-            }
-            .is_err()
-            {
+            let Ok(birth) = process_creation_time(process.raw()) else {
                 continue;
-            }
-            let birth =
-                (u64::from(creation.dwHighDateTime) << 32) | u64::from(creation.dwLowDateTime);
+            };
             result.push(ApplicationAudioProcess {
                 pid,
                 executable: name.clone(),
