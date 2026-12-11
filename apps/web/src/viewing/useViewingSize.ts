@@ -21,6 +21,7 @@ export function useViewingSize(panel: Ref<HTMLElement | null>, options: ViewingS
   const height = ref(300);
   const maximumHeight = ref(420);
   const shortDetached = ref(false);
+  const detachedContentHeight = ref(420);
   const detachedMembersFit = ref(true);
   const detachedResizing = ref(false);
   const minimumHeight = computed(() => Math.min(64, maximumHeight.value));
@@ -51,6 +52,7 @@ export function useViewingSize(panel: Ref<HTMLElement | null>, options: ViewingS
     let frame: number | undefined;
     let detachedResizeEnd: ReturnType<typeof setTimeout> | undefined;
     let lastDetachedHeight: number | undefined;
+    let lastDetachedWidth: number | undefined;
     function resize() {
       const measuredWidth = viewport.clientWidth;
       // 遮挡、最小化或暂时隐藏时保留最后的有效尺寸，避免恢复后从零斜向撑开视频。
@@ -59,12 +61,14 @@ export function useViewingSize(panel: Ref<HTMLElement | null>, options: ViewingS
       width.value = measuredWidth;
       if (watchingWindow) {
         const usableHeight = watchingWindow.clientHeight - (watchingTitlebar?.offsetHeight ?? 0);
-        if (lastDetachedHeight !== undefined && usableHeight !== lastDetachedHeight) {
+        detachedContentHeight.value = usableHeight;
+        if (lastDetachedHeight !== undefined && (usableHeight !== lastDetachedHeight || measuredWidth !== lastDetachedWidth)) {
           detachedResizing.value = true;
           clearTimeout(detachedResizeEnd);
           detachedResizeEnd = setTimeout(() => { detachedResizing.value = false; }, 120);
         }
         lastDetachedHeight = usableHeight;
+        lastDetachedWidth = measuredWidth;
         shortDetached.value = usableHeight < (shortDetached.value ? DETACHED_STAGE_HEIGHT : DETACHED_CARDS_HEIGHT);
         detachedMembersFit.value = usableHeight >= (detachedMembersFit.value
           ? DETACHED_STAGE_WITH_MEMBERS_HEIGHT : DETACHED_STAGE_WITH_MEMBERS_RESTORE_HEIGHT);
@@ -131,5 +135,5 @@ export function useViewingSize(panel: Ref<HTMLElement | null>, options: ViewingS
   });
   onScopeDispose(() => { observer?.disconnect(); stopObservation?.(); });
 
-  return { width, height, minimumHeight, maximumHeight, shortDetached, detachedMembersFit, detachedResizing, changeHeight };
+  return { width, height, minimumHeight, maximumHeight, shortDetached, detachedContentHeight, detachedMembersFit, detachedResizing, changeHeight };
 }

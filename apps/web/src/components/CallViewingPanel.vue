@@ -77,14 +77,37 @@ const focus = computed(() => props.view.mode === 'focus');
 const singleStage = computed(() => props.view.displayed.length === 1 && (props.detached || props.view.expanded));
 const showMembers = computed<boolean>(() => !props.folded && !props.hidden &&
   (cardsOnly.value || !props.active || focus.value && props.view.membersVisible && !props.view.expanded && detachedMembersFit.value));
-const { width, height, minimumHeight, maximumHeight, shortDetached, detachedMembersFit, detachedResizing, changeHeight } = useViewingSize(panel, {
+const { width, height, minimumHeight, maximumHeight, shortDetached, detachedContentHeight, detachedMembersFit, detachedResizing, changeHeight } = useViewingSize(panel, {
   active: () => props.active,
   detached: () => Boolean(props.detached), expanded: () => props.view.expanded && !cardsOnly.value,
   showMembers: () => showMembers.value, preferredHeight: () => props.view.height,
   setHeight: value => { props.view.height = value; },
 });
+const gridGap = 8;
+const gridAspect = 16 / 9;
+const compactGridMinWidth = 132;
+const compactGridRestoreWidth = 144;
+
+const detachedGrid = computed(() => {
+  const count = props.view.displayed.length;
+  const availableHeight = detachedContentHeight.value;
+  let best = { width: 0, columns: 1 };
+  let twoColumns: typeof best | undefined;
+  for (let columns = 1; columns <= count; columns++) {
+    const rows = Math.ceil(count / columns);
+    const tileWidth = Math.floor(Math.min((width.value - gridGap * (columns - 1)) / columns,
+      (availableHeight - gridGap * (rows - 1)) / rows * gridAspect));
+    if (tileWidth > best.width) best = { width: tileWidth, columns };
+    if (columns === 2 && (count === 3 || count === 4)) twoColumns = { width: tileWidth, columns };
+  }
+  // 三四路空间接近时保留 2×2，明显更宽或更高时再随窗口变换。
+  return twoColumns && twoColumns.width >= Math.max(compactGridRestoreWidth, best.width * .94) ? twoColumns : best;
+});
+const detachedGridTooSmall = computed<boolean>((wasTooSmall) => Boolean(props.detached) && shortDetached.value
+  && !focus.value && !singleStage.value
+  && detachedGrid.value.width < (wasTooSmall ? compactGridRestoreWidth : compactGridMinWidth));
 const manuallyCollapsed = ref(false);
-const cardsOnly = computed(() => Boolean(props.detached) && (manuallyCollapsed.value || shortDetached.value && !focus.value));
+const cardsOnly = computed(() => Boolean(props.detached) && (manuallyCollapsed.value || detachedGridTooSmall.value));
 watch(shortDetached, (short) => { if (!short) manuallyCollapsed.value = false; });
 const restoringDetachedStage = ref(false);
 const outgoingStageHeight = ref<number | null>(null);
@@ -357,11 +380,12 @@ function nudgeHeight(event: KeyboardEvent, delta: number) {
 watch(() => [props.view.mode, props.view.focused, props.view.expanded, props.hidden, props.room], () => cancelPull());
 watch(() => [props.active, props.view.expanded, props.room], stopModeMotion);
 
-const gridGap = 8;
-const gridAspect = 16 / 9;
 const sizing = computed(() => {
   const maxHeight = Math.max(0, stageHeight.value);
   const count = props.view.displayed.length;
+  if (props.detached && !focus.value && !singleStage.value && detachedGrid.value.width >= compactGridMinWidth) {
+    return detachedGrid.value;
+  }
   let fitted: { width: number; columns: number } | undefined;
   for (let rows = 1; rows <= Math.min(count, props.detached || props.view.expanded ? 3 : 2); rows++) {
     const columns = Math.ceil(count / rows);

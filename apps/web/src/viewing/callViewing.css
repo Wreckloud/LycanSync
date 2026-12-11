@@ -251,6 +251,7 @@
 }
 .watching-members-enter-from, .watching-members-leave-to { grid-template-rows: 0fr; opacity: 0; }
 .is-detached:is(.is-detached-resizing, .is-cards-only, .is-stage-restoring) > .viewing-stage { transition: none; }
+.is-detached.is-detached-resizing .viewing-grid.is-multiple > .viewing-tile:not(.view-tile-enter-active, .view-tile-leave-active) { transition: none; }
 .is-detached:is(.is-cards-only, .is-stage-restoring) > .viewing-stage {
   position: absolute; inset: 0 0 auto; z-index: 1; max-height: 100%; opacity: 0; pointer-events: none;
 }

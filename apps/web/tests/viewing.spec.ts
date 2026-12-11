@@ -1941,6 +1941,7 @@ test('矮窗保留聚焦，且能收起到成员卡片再换一路', async ({ pa
   const cards = viewer.getByRole('region', { name: '语音成员', exact: true });
   await resize(460);
   await expect(tiles).toHaveCount(3);
+  await sharing(page, ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']);
   await viewer.evaluate(() => {
     const panel = document.querySelector('.is-detached')!;
     const measure = new MutationObserver(() => {
@@ -1953,7 +1954,7 @@ test('矮窗保留聚焦，且能收起到成员卡片再换一路', async ({ pa
     });
     measure.observe(panel, { attributes: true, attributeFilter: ['class'] });
   });
-  await resize(240);
+  await viewer.setViewportSize({ width: 480, height: 208 });
   await expect(viewer.locator('body')).toHaveAttribute('data-cards-ready-on-collapse', 'true');
   await expect(tiles).toHaveCount(0);
   await expect(cards.getByTestId('participant-card')).toHaveCount(9);
@@ -1968,8 +1969,9 @@ test('矮窗保留聚焦，且能收起到成员卡片再换一路', async ({ pa
     const panel = card.closest('.is-detached')!.getBoundingClientRect();
     return Math.abs((rect.top + rect.bottom - panel.top - panel.bottom) / 2);
   })).toBeLessThan(1);
-  await resize(332);
+  await viewer.setViewportSize({ width: 480, height: 240 });
   await expect(tiles).toHaveCount(0);
+  await sharing(page, ['A', 'B', 'C']);
   await resize(460);
   await expect(tiles).toHaveCount(3);
   await viewer.getByRole('button', { name: '聚焦成员B', exact: true }).click();
@@ -2025,6 +2027,34 @@ test('矮窗保留聚焦，且能收起到成员卡片再换一路', async ({ pa
   await expect(tiles.locator('.viewing-caption')).toContainText('成员A');
   await viewer.close();
   await expect.poll(() => viewer.isClosed()).toBe(true);
+});
+
+test('小窗网格适应扁窗、最小窗和竖窗，所有画面都留在窗口内', async ({ page }) => {
+  await sharing(page, ['A', 'B', 'C', 'D']);
+  await page.evaluate(() => {
+    const rtc = (window as unknown as { __viewingTest: {
+      paintShare(id: string, width: number, height: number, color: string): void;
+    } }).__viewingTest;
+    rtc.paintShare('A', 960, 270, '#304b62');
+    rtc.paintShare('B', 240, 640, '#3d5146');
+  });
+  const viewer = await openWatching(page);
+  const stage = viewer.locator('.viewing-stage');
+  for (const [width, height, expectedRows] of [[1320, 208, 1], [480, 208, 2], [480, 1100, 4]]) {
+    await viewer.setViewportSize({ width: width!, height: height! });
+    await expect.poll(() => stage.evaluate(element => {
+      const bounds = element.getBoundingClientRect();
+      const tiles = [...element.querySelectorAll('.viewing-tile:not([inert])')].map(tile => tile.getBoundingClientRect());
+      return {
+        count: tiles.length,
+        rows: new Set(tiles.map(tile => Math.round(tile.top))).size,
+        allFit: tiles.every(tile => tile.left >= bounds.left - 1 && tile.right <= bounds.right + 1
+          && tile.top >= bounds.top - 1 && tile.bottom <= bounds.bottom + 1),
+      };
+    })).toEqual({ count: 4, rows: expectedRows, allFit: true });
+    await expect(stage.getByLabel('成员A的共享画面', { exact: true })).toHaveCSS('object-fit', 'contain');
+    await expect(stage.getByLabel('成员B的共享画面', { exact: true })).toHaveCSS('object-fit', 'contain');
+  }
 });
 
 test('单画面占满观看窗，宽窄画面网格不越界，本地弹出预览持续更新', async ({ page }) => {
