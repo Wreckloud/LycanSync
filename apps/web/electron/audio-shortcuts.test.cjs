@@ -5,6 +5,7 @@ const { createMediaBackgroundPolicy } = require('./media-background.cjs');
 
 function fixture() {
   const registered = new Map(), sent = [], hooks = new Map();
+  const operations = { register: 0, unregister: 0 };
   let rejectedKey;
   let held = false;
   const releases = [];
@@ -14,15 +15,17 @@ function fixture() {
   const bridge = {
     audioHotkeyPressed: () => held,
     registerAudioHotkey: (_window, id, modifiers, key) => {
+      operations.register++;
       if (key === rejectedKey) throw new Error('occupied');
       assert.equal(registered.has(id), false);
       registered.set(id, { modifiers, key });
     },
-    unregisterAudioHotkey: (_window, id) => { assert.equal(registered.delete(id), true); },
+    unregisterAudioHotkey: (_window, id) => { operations.unregister++; assert.equal(registered.delete(id), true); },
   };
   const shortcuts = createAudioShortcuts({ getWindow: () => window, bridge: () => bridge, onRelease: () => releases.push(true) });
   const owner = shortcuts.begin();
-  return { shortcuts, owner, registered, sent, hooks, releases, setHeld: value => { held = value; }, rejectKey: key => { rejectedKey = key; },
+  return { shortcuts, owner, registered, sent, hooks, releases, operations,
+    setHeld: value => { held = value; }, rejectKey: key => { rejectedKey = key; },
     press: id => { const param = Buffer.alloc(8); param.writeUInt32LE(id); hooks.get(0x0312)?.(param); } };
 }
 
@@ -159,6 +162,61 @@ test('录入暂停两项绑定，冲突恢复原绑定且不会假报配置成�
   assert.throws(() => f.shortcuts.configure(f.owner, { microphone: 'Ctrl+K', listening: 'Ctrl+L', pushToTalk: '', recording: '' }), /占用/);
   assert.equal(f.registered.get(0x4c01).key, 77);
   assert.equal(f.registered.get(0x4c02).key, 76);
+});
+
+test('通话中保存相同快捷键不重复注册，也不中断正在按键发言', context => {
+  const f = fixture();
+  context.after(() => f.shortcuts.end(f.owner));
+  const bindings = { microphone: 'Ctrl+M', listening: 'Ctrl+L', pushToTalk: 'F2', recording: 'Ctrl+R' };
+  f.shortcuts.configure(f.owner, bindings, true);
+  f.shortcuts.activate(f.owner, 'room');
+  f.setHeld(true);
+  f.press(0x4c03);
+  const { sequence } = f.sent.at(-1)[1];
+  assert.equal(f.shortcuts.readHold(f.owner, 'room', sequence), true);
+  Object.assign(f.operations, { register: 0, unregister: 0 });
+
+  f.shortcuts.configure(f.owner, { ...bindings }, true);
+
+  assert.deepEqual({ ...f.operations }, { register: 0, unregister: 0 });
+  assert.equal(f.releases.length, 0);
+  assert.equal(f.shortcuts.readHold(f.owner, 'room', sequence), true);
+});
+
+test('通话中变更配置只注册一轮，录入暂停后保存相同配置会恢复绑定', context => {
+  const f = fixture();
+  context.after(() => f.shortcuts.end(f.owner));
+  const bindings = { microphone: 'Ctrl+M', listening: 'Ctrl+L', pushToTalk: 'F2', recording: 'Ctrl+R' };
+  f.shortcuts.configure(f.owner, bindings, true);
+  f.shortcuts.activate(f.owner, 'room');
+  Object.assign(f.operations, { register: 0, unregister: 0 });
+
+  const changed = { ...bindings, microphone: 'Ctrl+K' };
+  f.shortcuts.configure(f.owner, changed, true);
+  assert.deepEqual({ ...f.operations }, { register: 4, unregister: 4 });
+  assert.equal(f.registered.get(0x4c01).key, 75);
+
+  f.shortcuts.capture(f.owner, true);
+  Object.assign(f.operations, { register: 0, unregister: 0 });
+  f.shortcuts.configure(f.owner, changed, true);
+  assert.deepEqual({ ...f.operations }, { register: 4, unregister: 0 });
+  assert.equal(f.registered.size, 4);
+});
+
+test('恢复旧绑定失败后，保存相同配置仍会尝试注册', context => {
+  const f = fixture();
+  context.after(() => f.shortcuts.end(f.owner));
+  const bindings = { microphone: 'Ctrl+M', listening: '', pushToTalk: '', recording: '' };
+  f.shortcuts.configure(f.owner, bindings);
+  f.shortcuts.activate(f.owner, 'room');
+  f.rejectKey(77);
+  assert.throws(() => f.shortcuts.configure(f.owner, { ...bindings, listening: 'Ctrl+L' }), /占用/);
+  assert.equal(f.registered.size, 0);
+  f.rejectKey(undefined);
+
+  f.shortcuts.configure(f.owner, bindings);
+
+  assert.equal(f.registered.get(0x4c01).key, 77);
 });
 
 test('失效会话不能修改配置或清理新会话，结束后释放窗口消息钩子', () => {

@@ -2,6 +2,7 @@ const { randomUUID } = require('node:crypto');
 
 const ACTIONS = ['microphone', 'listening', 'pushToTalk', 'recording'];
 const WM_HOTKEY = 0x0312;
+const FIRST_HOTKEY_ID = 0x4c01;
 const SYMBOL_KEYS = { ';': 0xba, '=': 0xbb, ',': 0xbc, '-': 0xbd, '.': 0xbe, '/': 0xbf,
   '`': 0xc0, '[': 0xdb, '\\': 0xdc, ']': 0xdd, "'": 0xde };
 
@@ -81,7 +82,7 @@ function createAudioShortcuts({ getWindow, bridge, onRelease = () => {}, onActiv
         if (retain && !roomId) return;
         const binding = parseBinding(next[action]);
         if (!binding) return;
-        const id = 0x4c01 + index;
+        const id = FIRST_HOTKEY_ID + index;
         bridge().registerAudioHotkey(window.getNativeWindowHandle(), id, binding.modifiers, binding.key);
         registered.set(id, window);
       });
@@ -101,7 +102,7 @@ function createAudioShortcuts({ getWindow, bridge, onRelease = () => {}, onActiv
     hookedWindow = getWindow();
     hookedWindow.hookWindowMessage(WM_HOTKEY, wParam => {
       const id = wParam.readUInt32LE(0);
-      const action = ACTIONS[id - 0x4c01];
+      const action = ACTIONS[id - FIRST_HOTKEY_ID];
       if (owner && roomId && !suspended && !blockers.size && registered.has(id) && action) {
         if (action === 'pushToTalk') {
           try { if (needsRelease || !pressed()) return; }
@@ -117,12 +118,21 @@ function createAudioShortcuts({ getWindow, bridge, onRelease = () => {}, onActiv
     requireOwner(token);
     const next = validateBindings(value);
     if (typeof nextPushToTalk !== 'boolean') throw new Error('发言模式无效');
+    const window = getWindow();
+    // 录入或恢复失败可能已经清掉绑定，只有当前窗口仍持有所有所需注册才可复用。
+    if (roomId && !suspended && window && window === hookedWindow && !window.isDestroyed()
+        && nextPushToTalk === pushToTalk && ACTIONS.every((action, index) => {
+          if (next[action] !== bindings[action]) return false;
+          const id = FIRST_HOTKEY_ID + index;
+          return next[action] && (action !== 'pushToTalk' || pushToTalk)
+            ? registered.get(id) === window : !registered.has(id);
+        })) return;
     const previous = bindings;
     const previousMode = pushToTalk;
     unregister();
     suspended = false;
     pushToTalk = nextPushToTalk;
-    try { register(next, false); register(next, true); }
+    try { register(next, Boolean(roomId)); }
     catch (error) {
       pushToTalk = previousMode;
       try { register(previous, true); waitForRelease(); } catch (restoreError) { notifyError(restoreError); }
