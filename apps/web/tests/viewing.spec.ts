@@ -2040,7 +2040,9 @@ test('小窗网格适应扁窗、最小窗和竖窗，所有画面都留在窗�
   });
   const viewer = await openWatching(page);
   const stage = viewer.locator('.viewing-stage');
-  for (const [width, height, expectedRows] of [[1320, 208, 1], [480, 208, 2], [480, 1100, 4]]) {
+  await viewer.setViewportSize({ width: 480, height: 144 });
+  await expect(viewer.locator('.is-detached')).toHaveClass(/is-cards-only/);
+  for (const [width, height, expectedRows] of [[880, 520, 2], [880, 240, 1], [1320, 208, 1], [480, 208, 2], [480, 568, 4], [480, 1100, 4], [880, 520, 2]]) {
     await viewer.setViewportSize({ width: width!, height: height! });
     await expect.poll(() => stage.evaluate(element => {
       const bounds = element.getBoundingClientRect();

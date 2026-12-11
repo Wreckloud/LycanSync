@@ -100,7 +100,9 @@ const detachedGrid = computed(() => {
     if (tileWidth > best.width) best = { width: tileWidth, columns };
     if (columns === 2 && (count === 3 || count === 4)) twoColumns = { width: tileWidth, columns };
   }
-  // 三四路空间接近时保留 2×2，明显更宽或更高时再随窗口变换。
+  // 单排或单列能给每路更多空间时，优先贴合长窗的方向。
+  if (best.columns === 1 || best.columns === count) return best;
+  // 多行多列的排法接近时，三四路优先维持两列。
   return twoColumns && twoColumns.width >= Math.max(compactGridRestoreWidth, best.width * .94) ? twoColumns : best;
 });
 const detachedGridTooSmall = computed<boolean>((wasTooSmall) => Boolean(props.detached) && shortDetached.value
