@@ -612,7 +612,8 @@ onScopeDispose(() => {
         <button class="viewing-step is-next" type="button" aria-label="下一个共享画面" @click="stepFocus(1)"><ChevronRight :size="18" /></button>
       </template>
     </div>
-    <Transition name="layout-reveal" :css="!resizing && !detachedCardsVisible" @before-enter="($event as HTMLElement).inert = false" @before-leave="($event as HTMLElement).inert = true">
+    <Transition :name="detached ? 'watching-members' : 'layout-reveal'" :css="!resizing && !detachedCardsVisible"
+      @before-enter="($event as HTMLElement).inert = false" @before-leave="($event as HTMLElement).inert = true">
       <div v-show="showMembers || restoringDetachedStage || memberBlend > 0" class="layout-reveal" :class="{ 'is-blending-members': memberBlend > 0 }"
         :style="memberBlend ? { opacity: memberBlend } : undefined" :inert="memberBlend > 0">
         <div class="layout-reveal-inner">
@@ -622,11 +623,7 @@ onScopeDispose(() => {
         </div>
       </div>
     </Transition>
-    <div v-if="cardsOnly" class="watching-cards-footer" :title="shortDetached ? '拉高小窗以展开共享画面' : undefined">
-      <button type="button" class="viewing-fold" aria-label="展开共享画面" aria-expanded="false"
-        :disabled="shortDetached" data-hover-direction="down" @click="restoreStage">
-        <svg width="22" height="10" viewBox="0 0 22 10" aria-hidden="true"><path d="M2 5 L11 5 L20 5" /></svg>
-      </button>
+    <div v-if="cardsOnly" class="watching-cards-footer">
       <button type="button" class="watching-cards-return" aria-label="返回主界面" title="返回主界面"
         @click="emit('return')"><ArrowLeft :size="15" /></button>
     </div>

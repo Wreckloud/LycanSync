@@ -240,8 +240,11 @@
 .viewing-member-strip .member-card > .participant-card { width: 100%; }
 .viewing-member-strip .participant-media { aspect-ratio: 16 / 9; min-height: 0; }
 .watching-window { position: relative; min-width: 0; height: 100%; display: flex; flex-direction: column; background: var(--panel-soft); }
-.watching-window > .call-viewing-panel { flex: 1; min-height: 0; overflow: hidden; }
-.watching-window > :is(.is-cards-only, .is-stage-restoring) { display: flex; flex-direction: column; }
+.watching-window > .call-viewing-panel { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+.is-detached > .viewing-stage { min-height: 0; }
+.is-detached > .layout-reveal { flex: none; }
+.watching-members-enter-active { transition: opacity var(--motion-surface-duration) ease; }
+.watching-members-enter-from { opacity: 0; }
 .is-detached:is(.is-detached-resizing, .is-cards-only, .is-stage-restoring) > .viewing-stage { transition: none; }
 .is-detached:is(.is-cards-only, .is-stage-restoring) > .viewing-stage {
   position: absolute; inset: 0 0 auto; z-index: 1; max-height: 100%; opacity: 0; pointer-events: none;
@@ -249,9 +252,6 @@
 .is-detached:is(.is-cards-only, .is-stage-restoring) > .layout-reveal { margin-block: auto; }
 .is-detached:is(.is-cards-only, .is-stage-restoring) .viewing-actions { visibility: hidden; }
 .watching-cards-footer { position: relative; z-index: 2; flex: 0 0 28px; }
-.watching-cards-footer .viewing-fold { height: 100%; }
-.watching-cards-footer .viewing-fold:disabled { opacity: .45; cursor: default; }
-.watching-cards-footer .viewing-fold:disabled path { d: path('M2 5 L11 5 L20 5'); }
 .watching-cards-return { position: absolute; inset: 0 8px 0 auto; display: grid; place-items: center; width: 24px;
   padding: 0; background: transparent; border: 0; color: var(--muted); }
 .watching-cards-return:hover, .watching-cards-return:focus-visible { color: var(--text); }
