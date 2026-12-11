@@ -97,6 +97,8 @@
 .viewing-grid.is-focus .viewing-tile { container: focus-tile / inline-size; }
 @container focus-tile (max-width: 410px) {
   .viewing-actions:has(.member-audio-controls) .viewing-expand-members { position: static; margin-left: auto; transform: none; }
+  .viewing-actions:has(.viewing-expand-members) .viewing-action-buttons:has(.member-audio-controls) { padding-inline-start: clamp(44px, calc(50cqi - 160px), 84px); }
+  .is-detached .viewing-actions:has(.viewing-expand-members) .viewing-action-buttons:has(.member-audio-controls) { padding-inline-start: clamp(44px, calc(50cqi - 192px), 84px); }
 }
 .viewing-tile:is(:hover, :has(:focus-visible)) .viewing-connection { pointer-events: auto; }
 .viewing-action-buttons { display: flex; flex-shrink: 0; gap: 4px; }
@@ -104,7 +106,7 @@
 .viewing-expand-members svg { transition: transform var(--motion-surface-duration) var(--motion-ease); }
 .viewing-expand-members[aria-expanded=true] svg { transform: rotate(180deg); }
 .viewing-actions button { width: 24px; height: 24px; min-height: 24px; padding: 0; background: transparent; border: 0; color: var(--muted); }
-.viewing-actions .member-volume-trigger { margin: 0; }
+.viewing-actions .member-audio-controls .member-volume-trigger { height: 24px; margin: 0; }
 .screen-annotation-layer { position: absolute; z-index: 1; top: 50%; left: 50%; transform: translate(-50%, -50%); pointer-events: none; overflow: hidden; }
 .screen-annotation-canvas { display: block; width: 100%; height: 100%; }
 .screen-annotation-layer.is-drawing .screen-annotation-canvas { pointer-events: auto; touch-action: none;

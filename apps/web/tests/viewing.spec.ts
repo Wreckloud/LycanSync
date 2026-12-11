@@ -1905,12 +1905,20 @@ test('观看小窗缩到最小时，竖向音量滑条不遮挡状态和画笔',
   const volume = tile.getByRole('button', { name: '静音这路共享声音' });
   const brush = tile.getByRole('button', { name: '开启画笔', exact: true });
   await expect(brush).toBeVisible();
-  for (const width of [680, 480]) {
+  const buttonPositions = () => tile.locator('.viewing-actions button').evaluateAll(buttons => buttons.map(button => {
+    const { x, y, width, height } = button.getBoundingClientRect();
+    return { x, y, width, height };
+  }));
+  for (const width of [680, 392, 480]) {
     await viewer.setViewportSize({ width, height: 480 });
     await tile.locator('.viewing-surface').hover();
     await expect(tile.locator('.viewing-actions')).toHaveCSS('opacity', '1');
+    await expect(volume).toHaveCSS('height', '24px');
+    await expect(volume).toHaveCSS('margin', '0px');
+    const before = await buttonPositions();
     await volume.hover();
     await expect(tile.getByRole('slider', { name: '成员A的媒体音量' })).toHaveAttribute('aria-orientation', 'vertical');
+    await expect.poll(buttonPositions).toEqual(before);
     await expect.poll(() => tile.evaluate(element => {
       const bounds = (selector: string) => element.querySelector(selector)!.getBoundingClientRect();
       const caption = bounds('.viewing-caption');
