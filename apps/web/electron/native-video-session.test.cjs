@@ -401,6 +401,33 @@ test('选窗准备仅检查身份与分类，同一选择合并请求，启动�
   await f.sandbox.nativeVideo.stop(started.sessionId);
 });
 
+test('正式共享先完成分类与启动，旧准备的身份检查迟到时不再分类', async () => {
+  const f = gameRoutingFixture(async () => { f.calls.push({ action: 'classify' }); return true; });
+  let finishInspect;
+  f.sandbox.mediaHelper.inspectVideoSource = () => new Promise(resolve => { finishInspect = resolve; });
+  const preparing = f.sandbox.nativeVideo.prepare('window:7:0');
+  const started = await f.start();
+  try {
+    assert.deepEqual(f.calls.map(call => call.action), ['reserve', 'classify', 'start']);
+    finishInspect({ ...f.target });
+    assert.deepEqual(await preparing, { prepared: false });
+    assert.deepEqual(f.calls.map(call => call.action), ['reserve', 'classify', 'start']);
+    assert.equal(f.sandbox.nativeVideo.current.sessionId, started.sessionId);
+  } finally { await f.sandbox.nativeVideo.stop(started.sessionId); }
+});
+
+test('选窗准备取消后，迟到的身份检查结果不再发起游戏分类', async () => {
+  let classified = 0;
+  const f = gameRoutingFixture(async () => { classified++; return true; });
+  let finishInspect;
+  f.sandbox.mediaHelper.inspectVideoSource = () => new Promise(resolve => { finishInspect = resolve; });
+  const preparing = f.sandbox.nativeVideo.prepare('window:7:0');
+  await f.sandbox.nativeVideo.prepare(null);
+  finishInspect({ ...f.target });
+  assert.deepEqual(await preparing, { prepared: false });
+  assert.equal(classified, 0);
+});
+
 test('窗口实例或 helper 身份改变，旧准备结果不能替代启动时的权威身份', async () => {
   for (const field of ['lifetimeName', 'processCreationTime', 'processId', 'requiresWindowCapture', 'executable', 'helper']) {
     let classified = 0;

@@ -57,13 +57,16 @@ function createNativeVideoSession({ host: obsCaptureHost, mediaHelper, getSource
     const preparation = { sourceId, state };
     nativeVideoPreparation = preparation;
     const startedAt = performance.now();
+    const isCurrentPreparation = () => !isClosing() && nativeVideoPreparation === preparation
+      && mediaHelper.videoSourceSnapshot?.state === state && getSources().has(sourceId);
     preparation.promise = (async () => {
       try {
         const target = await mediaHelper.inspectVideoSource(sourceId);
+        // 正式启动可能已接管这个来源，无需再为旧选择请求分类。
+        if (!isCurrentPreparation()) return { prepared: false };
         const game = target.kind === 'window' && !target.requiresWindowCapture
           && await isCaptureGame(target.executable);
-        if (isClosing() || nativeVideoPreparation !== preparation || mediaHelper.videoSourceSnapshot?.state !== state
-            || !getSources().has(sourceId)) return { prepared: false };
+        if (!isCurrentPreparation()) return { prepared: false };
         preparation.result = { target, game };
         void writeMediaDiagnostic({ stage: 'screenSourcePrepared', sourceKind: target.kind,
           durationMs: Math.round(performance.now() - startedAt) });
