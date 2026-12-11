@@ -127,6 +127,25 @@ it('退出等待录像与诊断收尾后才卸载界面，失败仍执行主进�
   expect(failed.context.error.value).toContain('退出时发生问题');
 });
 
+it.each(['成功', '失败'])('退出收尾%s也不会恢复已失效的账号', async (result) => {
+  const f = setup();
+  let finish!: () => void;
+  f.context.application.value.releaseSession.mockImplementationOnce(() => new Promise<void>((resolve, reject) => {
+    finish = result === '成功' ? resolve : () => reject(new Error('cleanup failed'));
+  }));
+  f.requestLogout();
+  const leaving = f.confirmLogout();
+  const detail = '登录已失效，请重新登录。';
+  f.expired(new CustomEvent('lycan:unauthorized', { detail }));
+  finish();
+  await leaving;
+
+  expect(f.context.desktop.returnToAccountEntry).toHaveBeenCalledOnce();
+  expect(f.context.logoutBusy.value).toBe(false);
+  expect({ user: f.context.user.value, entryUser: f.context.entryUser.value, error: f.context.error.value })
+    .toEqual({ user: null, entryUser: null, error: detail });
+});
+
 it('退出时离线通知挂起也立即停止本机媒体，通知结束后才返回账号入口', async () => {
   const f = setup();
   let finishOffline!: () => void;

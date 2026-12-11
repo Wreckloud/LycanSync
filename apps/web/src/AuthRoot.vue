@@ -301,7 +301,7 @@ async function confirmLogout() {
 }
 
 async function logout() {
-  sessionRevision++;
+  const revision = ++sessionRevision;
   initializationRequest?.abort();
   error.value = '';
   const previousUser = user.value;
@@ -315,11 +315,15 @@ async function logout() {
       await offline;
       if (desktop) await desktop.returnToAccountEntry();
     }
-  } catch { error.value = '退出时发生问题，请关闭并重新打开应用。'; }
-  finally {
-    user.value = null;
-    entryUser.value = previousUser;
-    onboarding.value = false;
+  } catch {
+    if (!disposed && revision === sessionRevision) error.value = '退出时发生问题，请关闭并重新打开应用。';
+  } finally {
+    // 会话失效期间仍完成资源清理，但旧退出结果不能恢复账号卡片。
+    if (!disposed && revision === sessionRevision) {
+      user.value = null;
+      entryUser.value = previousUser;
+      onboarding.value = false;
+    }
     logoutInProgress = false;
   }
 }
