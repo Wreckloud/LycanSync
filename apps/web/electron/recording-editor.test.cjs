@@ -119,6 +119,64 @@ test('拒绝越界和并发剪辑，取消停止进程并清理半成品，原�
   assert.equal((await f.library.list()).items.length, 1);
 });
 
+test('索引还在写入时取消待处理剪辑，结束等待且不创建半成品', { timeout: 5000 }, async context => {
+  const writing = Promise.withResolvers();
+  const releaseWrite = Promise.withResolvers();
+  let holdIndex = false;
+  const f = await fixture(context, { ...fs, async rename(from, to) {
+    if (holdIndex && basename(to) === 'recording-library.json') {
+      writing.resolve();
+      await releaseWrite.promise;
+    }
+    return fs.rename(from, to);
+  } });
+  const editor = createRecordingEditor({ library: f.library, executablePath: 'isolated.exe', onProgress() {},
+    spawnProcess() { assert.fail('取消后不能启动剪辑进程'); } });
+  holdIndex = true;
+  const indexUpdate = f.library.finish({ id: f.id, saved: true, durationMs: 5500 });
+  await writing.promise;
+  const requestId = randomUUID();
+  const cancelled = assert.rejects(editor.exportClip(requestId, f.id, 100, 600), /已取消/);
+  let cancellationFinished = false;
+  const cancellation = editor.cancel(requestId).then(() => { cancellationFinished = true; });
+  try {
+    await new Promise(resolveImmediate => setImmediate(resolveImmediate));
+    assert.equal(cancellationFinished, true, '取消应在索引写入放行前完成');
+    await cancelled;
+    const retry = assert.rejects(editor.exportClip(randomUUID(), f.id, 100, 600), /已取消/);
+    await editor.cancel();
+    await retry;
+  } finally {
+    releaseWrite.resolve();
+    await Promise.all([indexUpdate, cancellation, cancelled]);
+  }
+  assert.deepEqual((await f.library.list()).items.map(entry => [entry.id, entry.durationMs]), [[f.id, 5500]]);
+  assert.deepEqual((await fs.readdir(f.root)).sort(), [basename(f.path), 'recording-library.json'].sort());
+  assert.equal(await fs.readFile(f.path, 'utf8'), 'source');
+});
+
+test('等待文件身份检查时取消，迟到的读取失败不覆盖取消结果', { timeout: 5000 }, async context => {
+  const checking = Promise.withResolvers();
+  const fileCheck = Promise.withResolvers();
+  const f = await fixture(context);
+  const editor = createRecordingEditor({ executablePath: 'isolated.exe', onProgress() {},
+    library: { ...f.library, filePath() { checking.resolve(); return fileCheck.promise; } },
+    spawnProcess() { assert.fail('取消后不能启动剪辑进程'); } });
+  const requestId = randomUUID();
+  const cancelled = assert.rejects(editor.exportClip(requestId, f.id, 100, 600), /已取消/);
+  let cancellationFinished = false;
+  await checking.promise;
+  const cancellation = editor.cancel(requestId).then(() => { cancellationFinished = true; });
+  try {
+    await new Promise(resolveImmediate => setImmediate(resolveImmediate));
+    assert.equal(cancellationFinished, true, '取消应在文件身份检查放行前完成');
+  } finally {
+    fileCheck.reject(new Error('recordingFileUnavailable'));
+    await Promise.all([cancellation, cancelled]);
+  }
+  assert.deepEqual((await fs.readdir(f.root)).sort(), [basename(f.path), 'recording-library.json'].sort());
+});
+
 test('独占预留失败不删除已有半成品或目标文件，也不启动剪辑进程', async context => {
   const f = await fixture(context);
   const originalOpen = fs.open;

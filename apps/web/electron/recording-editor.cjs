@@ -5,6 +5,7 @@ const { randomUUID } = require('node:crypto');
 const fs = require('node:fs/promises');
 const { dirname, join, basename } = require('node:path');
 const { recordingFileName } = require('./recording-library.cjs');
+const CANCELLED_MESSAGE = '已取消保存片段。';
 
 function createRecordingEditor({ library, executablePath, onProgress, onDiagnostic, spawnProcess = spawn }) {
   let active;
@@ -12,19 +13,27 @@ function createRecordingEditor({ library, executablePath, onProgress, onDiagnost
     if (active) throw new Error('已有片段正在保存，请稍后再试。');
     if (!/^[a-f0-9-]{36}$/i.test(requestId) || !Number.isSafeInteger(startMs) || !Number.isSafeInteger(endMs)
         || startMs < 0 || endMs - startMs < 100) throw new Error('请选择至少 0.1 秒的片段。');
-    const task = active = { requestId, child: null, cancelled: false, done: null };
+    const preparation = Promise.withResolvers();
+    const task = active = { requestId, child: null, cancelled: false, cancelPreparation: preparation.reject, done: null };
     task.done = (async () => {
       let temporary; let destination; let renamed = false; let registered = false;
       try {
-        const source = await library.entry(sourceId);
-        const sourcePath = await library.filePath(sourceId);
+        // 读取阶段没有独占文件或编码进程，取消可先结束，索引仍按原顺序提交。
+        const sourceReady = (async () => {
+          const source = await library.entry(sourceId);
+          if (task.cancelled) throw new Error(CANCELLED_MESSAGE);
+          return { source, sourcePath: await library.filePath(sourceId) };
+        })();
+        const { source, sourcePath } = await Promise.race([sourceReady, preparation.promise]);
+        task.cancelPreparation = null;
+        if (task.cancelled) throw new Error(CANCELLED_MESSAGE);
         if (source.durationMs !== null && endMs > source.durationMs + 100) throw new Error('片段超出了录像时长。');
         const id = randomUUID();
         destination = join(dirname(sourcePath), recordingFileName(source.applicationName, 'clip', id));
         const pendingPath = destination + '.partial';
         const reservation = await fs.open(pendingPath, 'wx'); temporary = pendingPath;
         await reservation.close();
-        if (task.cancelled) throw new Error('已取消保存片段。');
+        if (task.cancelled) throw new Error(CANCELLED_MESSAGE);
         await new Promise((resolve, reject) => {
           const child = task.child = spawnProcess(executablePath, [sourcePath, temporary, String(startMs), String(endMs)],
             { windowsHide: true, cwd: dirname(executablePath), stdio: ['ignore', 'pipe', 'pipe'] });
@@ -38,14 +47,14 @@ function createRecordingEditor({ library, executablePath, onProgress, onDiagnost
           child.once('error', reject);
           child.once('close', code => {
             task.child = null;
-            if (task.cancelled) reject(new Error('已取消保存片段。'));
+            if (task.cancelled) reject(new Error(CANCELLED_MESSAGE));
             else if (code !== 0) { onDiagnostic?.({ stage: 'recordingClipFailed', code, message: diagnostics.replaceAll(sourcePath, '[recording]').replaceAll(temporary, '[clip]') }); reject(new Error('片段保存失败，请检查磁盘空间或使用系统播放器确认原片能够播放。')); }
             else resolve();
           });
         });
-        if (task.cancelled) throw new Error('已取消保存片段。');
+        if (task.cancelled) throw new Error(CANCELLED_MESSAGE);
         await fs.rename(temporary, destination); renamed = true; temporary = null;
-        if (task.cancelled) throw new Error('已取消保存片段。');
+        if (task.cancelled) throw new Error(CANCELLED_MESSAGE);
         const clip = { id, librarySessionId: source.sessionId, path: destination, kind: 'clip',
           applicationName: source.applicationName, durationMs: endMs - startMs,
           width: source.width ? source.width & ~1 : null, height: source.height ? source.height & ~1 : null };
@@ -72,7 +81,9 @@ function createRecordingEditor({ library, executablePath, onProgress, onDiagnost
   async function cancel(requestId) {
     const task = active;
     if (!task || requestId !== undefined && task.requestId !== requestId) return;
-    task.cancelled = true; task.child?.kill();
+    task.cancelled = true;
+    task.cancelPreparation?.(new Error(CANCELLED_MESSAGE));
+    task.child?.kill();
     await task.done.catch(() => {});
   }
   async function frameRate(id) {
