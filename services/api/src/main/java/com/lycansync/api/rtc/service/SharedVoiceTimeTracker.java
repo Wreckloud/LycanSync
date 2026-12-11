@@ -4,10 +4,11 @@ import com.lycansync.api.group.mapper.GroupMapper;
 import com.lycansync.api.rtc.exception.RtcServiceUnavailableException;
 import io.livekit.server.RoomServiceClient;
 import livekit.LivekitModels.ParticipantInfo;
+import livekit.LivekitModels.Room;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.DataAccessException;
 import org.springframework.context.annotation.Profile;
+import org.springframework.dao.DataAccessException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -15,9 +16,10 @@ import java.io.IOException;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
-import java.util.UUID;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
@@ -35,6 +37,7 @@ public class SharedVoiceTimeTracker {
     private final GroupMapper groups;
     private final SharedVoiceTimeService time;
     private final Clock systemClock;
+    private final Set<String> unavailableRoomSids = new HashSet<>();
     private boolean unavailable;
 
     @Scheduled(fixedDelay = 15_000, initialDelay = 5_000, scheduler = "sharedVoiceScheduler")
@@ -59,26 +62,44 @@ public class SharedVoiceTimeTracker {
         Set<String> validNames = groups.findRtcRoomKeys().stream()
                 .map(key -> GroupRtcRooms.roomName(UUID.fromString(key))).collect(Collectors.toSet());
         var activeRooms = response.body().stream().filter(room -> validNames.contains(room.getName())).toList();
-        time.confirmRooms(activeRooms.stream().map(room -> room.getSid()).toList(), observedAt);
+        var activeRoomSids = activeRooms.stream().map(Room::getSid).toList();
+        time.confirmRooms(activeRoomSids, observedAt);
+        unavailableRoomSids.retainAll(activeRoomSids);
         for (var room : activeRooms) {
-            String groupId = groups.lockRtcGroup(UUID.fromString(room.getName().substring(GroupRtcRooms.ROOM_PREFIX.length())));
-            if (groupId == null) continue;
-            Instant checkedAt = Instant.now(systemClock);
-            var participants = rooms.listParticipants(room.getName()).execute();
-            if (participants.code() == 404) { time.confirmRoom(room.getSid(), List.of(), checkedAt); continue; }
-            if (!participants.isSuccessful() || participants.body() == null) {
-                throw new RtcServiceUnavailableException("共同连麦时间的语音成员核对失败");
-            }
-            var connected = new ArrayList<SharedVoiceTimeService.ConnectedMember>();
-            for (ParticipantInfo participant : participants.body()) {
-                if (participant.getState() != ParticipantInfo.State.ACTIVE || participant.getSid().isBlank()
-                        || !participant.getIdentity().matches("user-[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}")) continue;
-                UUID userId = UUID.fromString(participant.getIdentity().substring(5));
-                if (groups.memberExists(UUID.fromString(groupId), userId)) {
-                    connected.add(new SharedVoiceTimeService.ConnectedMember(participant.getSid(), userId));
+            try {
+                confirmRoom(room);
+                unavailableRoomSids.remove(room.getSid());
+            } catch (IOException | RtcServiceUnavailableException | DataAccessException exception) {
+                // 已确认房间仍存在，成员读取失败时保留原记录并继续其他房间。
+                if (unavailableRoomSids.add(room.getSid())) {
+                    log.warn("共同连麦时间的房间核对失败，保留最近确认的时长：roomSid={}, type={}",
+                            room.getSid(), exception.getClass().getSimpleName());
                 }
             }
-            time.confirmRoom(room.getSid(), connected, checkedAt);
         }
+    }
+
+    private void confirmRoom(Room room) throws IOException {
+        String groupId = groups.lockRtcGroup(UUID.fromString(room.getName().substring(GroupRtcRooms.ROOM_PREFIX.length())));
+        if (groupId == null) return;
+        Instant checkedAt = Instant.now(systemClock);
+        var participants = rooms.listParticipants(room.getName()).execute();
+        if (participants.code() == 404) {
+            time.confirmRoom(room.getSid(), List.of(), checkedAt);
+            return;
+        }
+        if (!participants.isSuccessful() || participants.body() == null) {
+            throw new RtcServiceUnavailableException("共同连麦时间的语音成员核对失败");
+        }
+        var connected = new ArrayList<SharedVoiceTimeService.ConnectedMember>();
+        for (ParticipantInfo participant : participants.body()) {
+            if (participant.getState() != ParticipantInfo.State.ACTIVE || participant.getSid().isBlank()
+                    || !participant.getIdentity().matches("user-[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}")) continue;
+            UUID userId = UUID.fromString(participant.getIdentity().substring(5));
+            if (groups.memberExists(UUID.fromString(groupId), userId)) {
+                connected.add(new SharedVoiceTimeService.ConnectedMember(participant.getSid(), userId));
+            }
+        }
+        time.confirmRoom(room.getSid(), connected, checkedAt);
     }
 }
