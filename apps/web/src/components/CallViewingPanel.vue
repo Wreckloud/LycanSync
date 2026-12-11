@@ -665,12 +665,12 @@ onScopeDispose(() => {
                 :aria-label="view.membersVisible ? '收起成员' : '展开成员'" :aria-expanded="view.membersVisible"
                 @click="toggleMembers"><ChevronDown :size="16" /></button>
               <div class="viewing-action-buttons">
-                <MemberAudioControls v-if="focus && listening && share.participant !== room?.localParticipant && screenAudioPublication(share.participant)?.track"
-                  :name="share.participant.name || share.participant.identity" share-audio :share-volume="shareVolume(share.participant.identity)"
-                  @toggle-media="emit('toggleShareAudio', share.participant.identity)" @change-media="emit('changeShareVolume', share.participant.identity, $event)" />
                 <AnnotationBrushPicker v-if="drawingTarget?.key === share.key" above :drawing="drawing"
                   :owner="share.participant.identity" :sid="drawingTarget.sid"
                   @toggle="drawing = !drawing" />
+                <MemberAudioControls v-if="focus && listening && share.participant !== room?.localParticipant && screenAudioPublication(share.participant)?.track"
+                  :name="share.participant.name || share.participant.identity" share-audio :share-volume="shareVolume(share.participant.identity)"
+                  @toggle-media="emit('toggleShareAudio', share.participant.identity)" @change-media="emit('changeShareVolume', share.participant.identity, $event)" />
                 <button type="button" :aria-label="focus ? '查看全部共享画面' : '返回聚焦画面'"
                   :title="focus ? '点击查看全部共享画面' : '返回聚焦画面'" :disabled="!focus && !view.focusedShare"
                   @click="focus ? view.grid() : view.focusedShare && view.select(view.focusedShare.participant.identity)">

@@ -1924,9 +1924,11 @@ test('观看小窗缩到最小时，竖向音量滑条不遮挡状态和画笔',
       const caption = bounds('.viewing-caption');
       const members = bounds('.viewing-expand-members');
       const slider = bounds('.volume-rail');
+      const brushBounds = bounds('.annotation-brush-tool');
       const buttons = bounds('.viewing-action-buttons');
       const bar = bounds('.viewing-actions');
-      return Math.min(members.left - caption.right, slider.left - members.right, bar.right - buttons.right);
+      return Math.min(members.left - caption.right, brushBounds.left - members.right,
+        slider.left - brushBounds.right, bar.right - buttons.right);
     })).toBeGreaterThanOrEqual(4);
     await brush.click({ trial: true });
     await expect(viewer.locator('.viewing-stage .horizontal-viewport')).toHaveCSS('mask-image', 'none');
