@@ -15,7 +15,7 @@ function gameRoutingFixture(classify, startFailure, requiresWindowCapture = fals
   const target = { kind: 'window', windowId: '123', lifetimeName: 'Local\\LycanSync.WindowLifetime.1.2.3.123',
     processCreationTime: '456', processId: 123, requiresWindowCapture, executable: 'C:\\Games\\selected.exe' };
   const sandbox = { recording: { active: undefined, withVideoChange: operation => operation() }, mainWindow: mainRendererFixture(), performance, writeMediaDiagnostic: async () => {}, closing: false,
-    nativeMediaBridge: {},
+    nativeMediaBridge: {}, sharedTexture: {},
     nativeScreenAudio: { sessionId: undefined, pausePublishing: () => {} },
     nativeVideoSourcesById: new Map([['window:7:0', { kind: 'window', title: 'same title' }]]),
     activityMonitor: { isCaptureGame: classify },
@@ -42,7 +42,7 @@ function gameRoutingFixture(classify, startFailure, requiresWindowCapture = fals
   sandbox.nativeVideo = createNativeVideoSession({ host: sandbox.obsCaptureHost, mediaHelper: sandbox.mediaHelper,
     captureAccess,
     getSources: () => sandbox.nativeVideoSourcesById, isCaptureGame: executable => sandbox.activityMonitor.isCaptureGame(executable),
-    getBridge: () => sandbox.nativeMediaBridge, getWindow: () => sandbox.mainWindow, sharedTexture: {},
+    getBridge: () => sandbox.nativeMediaBridge, getWindow: () => sandbox.mainWindow, sharedTexture: sandbox.sharedTexture,
     getRecording: () => sandbox.recording, screenAudio: sandbox.nativeScreenAudio,
     getGameFollow: () => sandbox.leagueCaptureFollow, isClosing: () => sandbox.closing,
     setMediaBackgroundActive: createMediaBackgroundPolicy(), platform: 'win32',
@@ -121,25 +121,42 @@ test('停止先禁用远控再清理采集；撤销失败仍回收画面但不�
   }
 });
 
-test('停止等待消费者引用和槽位确认，不提前清空登记或停止宿主', async context => {
+test('停止等待消费者和槽位确认，最后确认到达后立即停止宿主', async context => {
   const f = gameRoutingFixture(async () => false);
   const { sandbox, calls } = f;
   const { sessionId } = await f.start();
-  calls.length = 0;
   const video = sandbox.nativeVideo.current;
+  const host = sandbox.obsCaptureHost.state;
+  let releaseReferences, acknowledgeSlot;
+  Object.assign(host, { alive: true, child: { pid: 1234 }, releaseSharedTextureSlot: () => new Promise(resolve => { acknowledgeSlot = resolve; }) });
+  sandbox.nativeMediaBridge.openSpawnedMediaHelper = () => ({ release() {}, duplicateSharedTexture: () => ({
+    withImportHandle: callback => callback('test-handle'), release() {},
+  }) });
+  sandbox.sharedTexture.importSharedTexture = options => { releaseReferences = options.allReferencesReleased; return { release() {} }; };
+  sandbox.sharedTexture.sendSharedTexture = async () => {};
+  sandbox.nativeVideo.receiveFrame(host, { sessionId, slotIndex: 0, pixelFormat: 'bgra',
+    contentSize: { width: 1280, height: 720 }, codedSize: { width: 1280, height: 720 } });
+  await flush();
+  calls.length = 0;
   sandbox.mainWindow.webContents.send = channel => calls.push({ action: channel });
-  video.imported.set(0, { release: () => calls.push({ action: 'release-reference' }) });
-  context.mock.timers.enable({ apis: ['setTimeout'] });
+  context.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
   const stopping = sandbox.nativeVideo.stop(sessionId);
-  assert.deepEqual(calls.map(call => call.action), ['media:native-video-stopping', 'release-reference']);
-  assert.equal(video.imported.size, 1);
-  video.imported.clear(); video.pendingSlotReleases.add(0);
-  context.mock.timers.tick(10); await flush();
-  assert.equal(calls.some(call => call.action === 'stop'), false);
-  video.pendingSlotReleases.clear();
-  context.mock.timers.tick(10); await stopping;
-  assert.deepEqual(calls.slice(-2).map(call => call.action), ['stop', 'release']);
-  assert.equal(sandbox.nativeVideo.current, undefined);
+  try {
+    assert.deepEqual(calls.map(call => call.action), ['media:native-video-stopping']);
+    assert.equal(video.imported.size, 1);
+    releaseReferences();
+    assert.equal(video.imported.size, 0);
+    assert.equal(video.pendingSlotReleases.size, 1);
+    context.mock.timers.tick(4); await flush();
+    assert.equal(calls.some(call => call.action === 'stop'), false);
+    acknowledgeSlot(); await flush();
+    assert.equal(Date.now(), 4);
+    assert.deepEqual(calls.slice(-2).map(call => call.action), ['stop', 'release']);
+    assert.equal(sandbox.nativeVideo.current, undefined);
+  } finally {
+    context.mock.timers.tick(1_200);
+    await stopping;
+  }
 });
 
 test('纹理释放超时只在宿主退出和身份释放确认后允许重开', async context => {

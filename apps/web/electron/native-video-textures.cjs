@@ -17,6 +17,21 @@ function createNativeVideoTextures({ getVideo, getBridge, getWindow, sharedTextu
     // 主进程引用释放不等于 GPU 已用完；保留槽位登记，直到 allReferencesReleased 删除。
   }
 
+  function waitForRelease(video) {
+    if (!video.imported.size && !video.pendingSlotReleases.size) return;
+    return new Promise(resolve => {
+      const finish = () => {
+        clearTimeout(timer);
+        video.onTextureReleased = undefined;
+        resolve();
+      };
+      const timer = setTimeout(finish, 1_200);
+      video.onTextureReleased = () => {
+        if (!video.imported.size && !video.pendingSlotReleases.size) finish();
+      };
+    });
+  }
+
   function releaseNativeVideoSlot(state, sessionId, slotIndex) {
     return state.releaseSharedTextureSlot(sessionId, slotIndex);
   }
@@ -68,8 +83,11 @@ function createNativeVideoTextures({ getVideo, getBridge, getWindow, sharedTextu
           if (getVideo() !== video) return;
           if (!video.failureNotified) recordVideoFailure('releaseTextureSlot', error, frame);
           notifyNativeVideoError(video, 'sharedTextureSlotReleaseFailed');
-        }).finally(() => video.pendingSlotReleases.delete(frame.slotIndex));
-      }
+        }).finally(() => {
+          video.pendingSlotReleases.delete(frame.slotIndex);
+          video.onTextureReleased?.();
+        });
+      } else video.onTextureReleased?.();
     };
     try {
       const nativeMediaBridge = getBridge();
@@ -150,7 +168,7 @@ function createNativeVideoTextures({ getVideo, getBridge, getWindow, sharedTextu
   }
 
   return { receiveFrame: handleNativeSharedTextureFrame, releaseImports: releaseNativeVideoImports,
-    releaseHost: releaseHelperProcessBridge };
+    releaseHost: releaseHelperProcessBridge, waitForRelease };
 }
 
 module.exports = { createNativeVideoTextures };

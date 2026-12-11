@@ -244,10 +244,7 @@ function createNativeVideoSession({ host: obsCaptureHost, mediaHelper, getSource
       await nativeScreenAudio.stop(sessionId).catch(() => {});
     }
     nativeVideoTextures.releaseImports(video);
-    const deadline = Date.now() + 1_200;
-    while ((video.imported.size || video.pendingSlotReleases.size) && Date.now() < deadline) {
-      await new Promise((resolveWait) => setTimeout(resolveWait, 10));
-    }
+    await nativeVideoTextures.waitForRelease(video);
     return controlFailure;
   }
 
