@@ -2125,8 +2125,13 @@ test('小窗网格右上显示操作，底部状态同步显隐', async ({ page 
     await expect(actions).toHaveCSS('opacity', '0');
   }
   await tile.locator('.viewing-surface').hover();
-  await tile.getByRole('button', { name: '占满窗口' }).click();
+  const focusIcon = tile.getByRole('button', { name: '返回聚焦画面' }).locator('svg');
+  const expand = tile.getByRole('button', { name: '占满窗口' });
+  await expect(focusIcon).toHaveClass(/lucide-rectangle-horizontal/);
+  await expect(expand.locator('svg')).toHaveClass(/lucide-maximize-2/);
+  await expand.click();
   await expect(viewer.locator('.call-viewing-panel')).toHaveClass(/is-expanded/);
+  await expect(tile.getByRole('button', { name: '恢复观看布局' }).locator('svg')).toHaveClass(/lucide-minimize-2/);
 });
 
 test('小窗点击聚焦时直接对齐画面区域，视频保持同一节点', async ({ page }) => {
