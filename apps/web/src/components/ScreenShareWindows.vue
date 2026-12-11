@@ -138,9 +138,11 @@ function closeAll() {
   windows.closeAll();
 }
 
-watch(entries, (current) => {
-  const entry = current.find(entry => entry.kind === 'watching');
-  if (entry?.target) entry.window.document.title = `${props.groupName} · 观看 · LycanSync`;
+watch([
+  () => entries.value.find(entry => entry.kind === 'watching' && entry.target)?.window,
+  () => props.groupName,
+], ([viewer, groupName]) => {
+  if (viewer) viewer.document.title = `${groupName} · 观看 · LycanSync`;
 }, { flush: 'sync' });
 watch(() => view.mode, mode => { if (mode === 'collapsed') windows.closeWatching(); }, { flush: 'sync' });
 watch(() => [props.rtc.remoteControlActive, props.rtc.revision] as const, ([active]) => {

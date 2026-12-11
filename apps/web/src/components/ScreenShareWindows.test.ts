@@ -61,6 +61,7 @@ it('实际授权视频到达才打开控制窗；旧窗关闭和旧界面版本�
 
 function watchingFixture() {
   const entries = shallowRef<ScreenShareWindow[]>([]);
+  const groupName = ref('测试群');
   const room = new EventEmitter() as unknown as Room;
   const rtc = shallowReactive({ room, status: 'connected', revision: 0,
     participants: ['A', 'B'].map(identity => ({ identity, isScreenShareEnabled: true,
@@ -82,7 +83,8 @@ function watchingFixture() {
   });
   const scope = effectScope();
   const api = scope.run(() => runInNewContext(`${compiled}\n({ view, select, detachWatching, returnWatching, closeAll })`, {
-    defineProps: () => ({ rtc, controlPlaceholder: () => '' }), defineEmits: () => vi.fn(), defineExpose: () => {},
+    defineProps: () => ({ rtc, get groupName() { return groupName.value; }, controlPlaceholder: () => '' }),
+    defineEmits: () => vi.fn(), defineExpose: () => {},
     computed, watch, Track, reactive, ref, onScopeDispose, setTimeout, clearTimeout, useScreenShareLayout,
     useScreenShareWindows: (options: { closed: typeof closed }) => {
       closed = options.closed;
@@ -92,8 +94,29 @@ function watchingFixture() {
   })) as { view: { mode: string; focused: number | null; membersVisible: boolean; height: number | null; expanded: boolean;
     select(identity: string): boolean; grid(): void; reset(): void };
     select(identity: string): boolean; detachWatching(): void; returnWatching(): void; closeAll(): void };
-  return { scope, rtc, entries, closeWatching, openWatching, ...api };
+  return { scope, rtc, entries, groupName, closeWatching, openWatching, ...api };
 }
+
+it('观看窗就绪设置标题，重复发布同一窗口时只随群名变化更新', () => {
+  const f = watchingFixture();
+  try {
+    const writeTitle = vi.fn();
+    const child = { document: { set title(title: string) { writeTitle(title); } } } as unknown as Window;
+    f.select('A');
+    f.detachWatching();
+    const entry = f.entries.value[0]!;
+    entry.window = child;
+    entry.target = {} as HTMLElement;
+    f.entries.value = [...f.entries.value];
+    expect(writeTitle).toHaveBeenCalledExactlyOnceWith('测试群 · 观看 · LycanSync');
+
+    f.entries.value = [...f.entries.value];
+    expect(writeTitle).toHaveBeenCalledTimes(1);
+    f.groupName.value = '新群名';
+    expect(writeTitle).toHaveBeenCalledTimes(2);
+    expect(writeTitle).toHaveBeenLastCalledWith('新群名 · 观看 · LycanSync');
+  } finally { f.scope.stop(); }
+});
 
 it('主窗口点击只唤起已有观看窗；关闭恢复弹出前的聚焦、折叠、高度和占满状态', () => {
   const f = watchingFixture();

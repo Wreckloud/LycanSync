@@ -60,16 +60,22 @@ export function useScreenShareWindows(options: WindowOptions, owner: Window = wi
 
   function syncSharing() {
     if (options.status() !== 'connected' || reconnecting) return;
+    let changed = false;
     for (const entry of entries.value) {
       if (entry.kind !== 'control') continue;
       const current = options.participants().find((participant) => participant.identity === entry.participant.identity);
       if (!current) continue;
       const session = options.shareSessionId(current.identity);
-      if (!current.isScreenShareEnabled || (entry.shareSessionId && session && session !== entry.shareSessionId)) entry.ended = true;
-      if (!entry.shareSessionId) entry.shareSessionId = session;
+      const ended = entry.ended || !current.isScreenShareEnabled
+        || Boolean(entry.shareSessionId && session && session !== entry.shareSessionId);
+      const shareSessionId = entry.shareSessionId || session;
+      if (entry.ended === ended && entry.shareSessionId === shareSessionId && entry.participant === current) continue;
+      entry.ended = ended;
+      entry.shareSessionId = shareSessionId;
       entry.participant = current;
+      changed = true;
     }
-    refresh();
+    if (changed) refresh();
   }
 
   function open(kind: 'watching' | 'control', identity?: string) {

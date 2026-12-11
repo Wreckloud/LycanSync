@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { effectScope, ref, shallowRef } from 'vue';
+import { effectScope, ref, shallowRef, watch } from 'vue';
 import { RoomEvent, Track, type Participant, type Room } from 'livekit-client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useScreenShareWindows } from './useScreenShareWindows';
@@ -78,6 +78,54 @@ it('初始空白页的 pagehide 不会取消未就绪窗口；清理后迟到就
   expect(entry.target).toBeNull();
   expect(f.closed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'control', shareSessionId: 'first' }));
   f.scope.stop();
+});
+
+it('只有纯观看窗时，20 次房间刷新不重复发布窗口列表', () => {
+  const f = fixture();
+  try {
+    f.manager.openWatching();
+    const publish = vi.fn();
+    f.scope.run(() => watch(f.manager.entries, publish, { flush: 'sync' }));
+    f.ready();
+    expect(publish).toHaveBeenCalledOnce();
+    publish.mockClear();
+    const ready = f.manager.entries.value;
+
+    for (let i = 0; i < 20; i++) f.revision.value++;
+
+    expect(publish).toHaveBeenCalledTimes(0);
+    expect(f.manager.entries.value).toBe(ready);
+    f.manager.closeWatching();
+    expect(publish).toHaveBeenCalledOnce();
+  } finally { f.scope.stop(); }
+});
+
+it('控制窗只在参与者、共享身份或结束状态变化时重新发布', () => {
+  const f = fixture();
+  try {
+    delete f.sessions.A;
+    f.manager.openControl('A');
+    f.ready();
+    const publish = vi.fn();
+    f.scope.run(() => watch(f.manager.entries, publish, { flush: 'sync' }));
+    f.sessions.A = 'ready';
+    f.revision.value++;
+    expect(controlEntry(f).shareSessionId).toBe('ready');
+    expect(publish).toHaveBeenCalledTimes(1);
+
+    const replacement = { identity: f.a.identity, isScreenShareEnabled: true } as Participant;
+    f.participants.value = [replacement, f.b];
+    f.revision.value++;
+    expect(controlEntry(f).participant).toBe(replacement);
+    expect(publish).toHaveBeenCalledTimes(2);
+
+    f.sessions.A = 'new-share';
+    f.revision.value++;
+    expect(controlEntry(f).ended).toBe(true);
+    expect(publish).toHaveBeenCalledTimes(3);
+    f.revision.value++;
+    expect(publish).toHaveBeenCalledTimes(3);
+  } finally { f.scope.stop(); }
 });
 
 it('停止后显示结束，不自动跟随下一次共享；用户重新打开才创建新的观看位置', () => {
