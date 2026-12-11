@@ -1,6 +1,9 @@
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import type { Ref } from 'vue';
 
+const DETACHED_CARDS_HEIGHT = 320;
+const DETACHED_STAGE_HEIGHT = 344;
+
 interface ViewingSizeOptions {
   active(): boolean;
   detached(): boolean;
@@ -14,6 +17,7 @@ export function useViewingSize(panel: Ref<HTMLElement | null>, options: ViewingS
   const width = ref(600);
   const height = ref(300);
   const maximumHeight = ref(420);
+  const shortDetached = ref(false);
   const minimumHeight = computed(() => Math.min(64, maximumHeight.value));
   let observer: ResizeObserver | undefined;
   let stopObservation: (() => void) | undefined;
@@ -29,6 +33,8 @@ export function useViewingSize(panel: Ref<HTMLElement | null>, options: ViewingS
     const owner = element.ownerDocument.defaultView!;
     const container = element.closest<HTMLElement>('.group-main');
     const overlay = element.closest<HTMLElement>('.voice-panel');
+    const watchingWindow = element.closest<HTMLElement>('.watching-window');
+    const watchingTitlebar = watchingWindow?.querySelector<HTMLElement>('.watching-titlebar');
     const conversation = container?.querySelector<HTMLElement>('.group-conversation');
     const composer = container?.querySelector<HTMLElement>('.composer');
     const callbar = container?.querySelector<HTMLElement>('.callbar');
@@ -44,6 +50,10 @@ export function useViewingSize(panel: Ref<HTMLElement | null>, options: ViewingS
       if (element.ownerDocument.visibilityState === 'hidden' || measuredWidth <= 0) return;
       // 读取成员内容的自然高度，不把折叠动画的中间高度写成用户偏好。
       width.value = measuredWidth;
+      if (watchingWindow) {
+        const usableHeight = watchingWindow.clientHeight - (watchingTitlebar?.offsetHeight ?? 0);
+        shortDetached.value = usableHeight < (shortDetached.value ? DETACHED_STAGE_HEIGHT : DETACHED_CARDS_HEIGHT);
+      }
       const memberPanel = options.showMembers() ? element.querySelector<HTMLElement>('.viewing-members-panel') : null;
       if (memberPanel !== observedMembers) {
         if (observedMembers) observer?.unobserve(observedMembers);
@@ -104,5 +114,5 @@ export function useViewingSize(panel: Ref<HTMLElement | null>, options: ViewingS
   });
   onScopeDispose(() => { observer?.disconnect(); stopObservation?.(); });
 
-  return { width, height, minimumHeight, maximumHeight, changeHeight };
+  return { width, height, minimumHeight, maximumHeight, shortDetached, changeHeight };
 }

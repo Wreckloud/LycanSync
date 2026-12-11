@@ -1650,12 +1650,12 @@ function participantListening(participant: Participant) {
           {{ controlActionLabel(identity) }}
         </button>
       </template>
-      <template #default="{ select, visible, previewsMounted, focusedIdentity, watchingElsewhere }">
+      <template #default="{ select, visible, previewsMounted, focusedIdentity, watchingElsewhere, previewOnly }">
         <div v-for="participant in rtc.participants" :key="participant.identity" class="member-card" :data-scroll-key="participant.identity">
         <ParticipantCard :participant="participant"
           :focused="focusedIdentity === participant.identity" :watching-elsewhere="watchingElsewhere"
           :view-active="visible" :snapshot="diagnosticReport.latest.value"
-          :preview-mounted="previewsMounted"
+          :preview-mounted="previewsMounted" :preview-only="previewOnly"
           :pause-remote-preview="participant !== localParticipant && (rtc.status === 'reconnecting' || pausedPreviewIdentities.includes(participant.identity))"
           :revision="rtc.revision" :speaker-revision="rtc.speakerRevision" :avatar="participantAvatar(participant.identity)" :is-local="participant === localParticipant"
           :recording-elapsed="recording.state.value.phase === 'recording' ? recording.elapsed.value : undefined"

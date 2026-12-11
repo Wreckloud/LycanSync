@@ -42,12 +42,11 @@ const annotations = inject(screenAnnotationsKey, undefined);
 const drawing = ref(false);
 const drawingTarget = computed(() => {
   void props.revision;
-  if (!props.active || !props.videoActive || props.folded || props.reconnecting || props.view.mode !== 'focus') return;
+  if (!props.active || !props.videoActive || props.folded || props.reconnecting || cardsOnly.value || props.view.mode !== 'focus') return;
   const share = props.view.focusedShare;
   const sid = share?.participant.getTrackPublication(Track.Source.ScreenShare)?.trackSid;
   if (share && sid && annotations?.canDraw(share.participant.identity, sid)) return { key: share.key, sid };
 });
-watch(() => drawingTarget.value?.sid, () => { drawing.value = false; }, { flush: 'sync' });
 const framing = ref(false);
 let panelAnimation: Animation | undefined;
 let modeAnimation: Animation | undefined;
@@ -75,13 +74,22 @@ let clock: ReturnType<typeof setInterval> | undefined;
 const now = ref(performance.now());
 const focus = computed(() => props.view.mode === 'focus');
 const singleStage = computed(() => props.view.displayed.length === 1 && (props.detached || props.view.expanded));
-const showMembers = computed(() => !props.folded && !props.hidden && (!props.active || focus.value && props.view.membersVisible && !props.view.expanded));
-const { width, height, minimumHeight, maximumHeight, changeHeight } = useViewingSize(panel, {
+const showMembers = computed<boolean>(() => !props.folded && !props.hidden &&
+  (cardsOnly.value || !props.active || focus.value && props.view.membersVisible && !props.view.expanded));
+const { width, height, minimumHeight, maximumHeight, shortDetached, changeHeight } = useViewingSize(panel, {
   active: () => props.active,
-  detached: () => Boolean(props.detached), expanded: () => props.view.expanded,
+  detached: () => Boolean(props.detached), expanded: () => props.view.expanded && !cardsOnly.value,
   showMembers: () => showMembers.value, preferredHeight: () => props.view.height,
   setHeight: value => { props.view.height = value; },
 });
+const manuallyCollapsed = ref(false);
+const cardsOnly = computed(() => Boolean(props.detached) && (shortDetached.value || manuallyCollapsed.value));
+watch(() => drawingTarget.value?.sid, () => { drawing.value = false; }, { flush: 'sync' });
+function restoreStage() {
+  if (shortDetached.value) return false;
+  manuallyCollapsed.value = false;
+  return true;
+}
 const dragHeight = ref<number | null>(null);
 const memberBlend = ref(0);
 const stageHeight = computed(() => dragHeight.value ?? height.value);
@@ -95,7 +103,7 @@ const resizing = ref(false);
 const foldHint = ref<'up' | 'down' | 'flat'>();
 let foldIdleTimer: ReturnType<typeof setTimeout> | undefined;
 let settleFrame = 0;
-defineExpose({ resizing, memberBlend });
+defineExpose({ resizing, memberBlend, cardsOnly, restoreStage });
 // 一次手势始终使用同一个屏幕坐标系，吸附和越界都不重设指针原点。
 let drag: { id: number; startY: number; pointerY: number; hintY: number; offset: number; baseY: number | null; membersY: number | null; snap: 'min' | 'max' | null;
   folded: boolean; stageHidden: boolean; upward: boolean } | undefined;
@@ -376,14 +384,16 @@ function layoutWheel(event: WheelEvent) {
 
 function escape(event: KeyboardEvent) {
   if (drawing.value) drawing.value = false;
+  else if (cardsOnly.value) return;
   else if (props.view.expanded) props.view.expanded = false;
+  else if (props.detached) manuallyCollapsed.value = true;
   else props.view.collapse();
   event.preventDefault();
   event.stopPropagation();
 }
 
 function trapFocus(event: KeyboardEvent) {
-  if (!props.view.expanded || !panel.value) return;
+  if (!props.view.expanded || cardsOnly.value || !panel.value) return;
   const elements = [...panel.value.querySelectorAll<HTMLElement>('button:not(:disabled), [tabindex="0"]')]
     .filter(element => element.getClientRects().length > 0);
   const next = event.shiftKey ? elements.at(-1) : elements[0];
@@ -479,14 +489,14 @@ onScopeDispose(() => {
 </script>
 
 <template>
-  <section ref="panel" :id="detached ? undefined : 'inline-call-view'" class="call-viewing-panel" :class="{ 'is-detached': detached, 'is-expanded': active && view.expanded, 'is-resizing': resizing, 'is-collapsed': !active, 'is-framing': framing }"
+  <section ref="panel" :id="detached ? undefined : 'inline-call-view'" class="call-viewing-panel" :class="{ 'is-detached': detached, 'is-expanded': active && view.expanded && !cardsOnly, 'is-resizing': resizing, 'is-collapsed': !active, 'is-framing': framing, 'is-cards-only': cardsOnly }"
     :aria-label="active ? '共享观看区' : undefined" @keydown.esc="escape" @keydown.tab="trapFocus">
-    <div class="viewing-stage" @wheel.capture="layoutWheel" :class="{ 'is-focus-stage': focus, 'is-single-stage': singleStage }"
-      :style="{ height: (active && !folded ? stageHeight : 0) + 'px', opacity: memberBlend ? 1 - memberBlend : undefined,
-        '--annotation-panel-height': `max(0px, ${stageHeight - 38}px)` }" :inert="!active || folded">
-      <span v-if="reconnecting" class="viewing-reconnecting" role="status">正在重连…</span>
+    <div class="viewing-stage" @wheel.capture="layoutWheel" :class="{ 'is-focus-stage': focus && !cardsOnly, 'is-single-stage': singleStage }"
+      :style="{ height: (active && !folded && !cardsOnly ? stageHeight : 0) + 'px', opacity: memberBlend ? 1 - memberBlend : undefined,
+        '--annotation-panel-height': `max(0px, ${stageHeight - 38}px)` }" :inert="!active || folded || cardsOnly">
+      <span v-if="reconnecting && !cardsOnly" class="viewing-reconnecting" role="status">正在重连…</span>
       <HorizontalScroll label="共享画面网格">
-        <TransitionGroup v-if="active" name="view-tile" tag="div" class="viewing-grid"
+        <TransitionGroup v-if="active && !cardsOnly" name="view-tile" tag="div" class="viewing-grid"
           :class="{ 'is-focus': focus, 'is-single': singleStage, 'is-multiple': view.displayed.length > 1 }" :style="gridStyle"
           @before-leave="($event as HTMLElement).inert = true">
           <div v-for="(share, index) in view.displayed" :key="share.key" class="viewing-tile" :data-view-key="share.key" :style="tileStyle(index)"
@@ -533,13 +543,15 @@ onScopeDispose(() => {
                   :title="view.expanded ? '恢复观看布局' : '占满窗口'" :aria-pressed="view.expanded" @click="toggleExpanded"><Minimize v-if="view.expanded" :size="15" /><Maximize v-else :size="15" /></button>
                 <button type="button" :aria-label="detached ? '返回主界面' : '弹出观看区'" :title="detached ? '返回主界面' : '弹出观看区'"
                   @click="detached ? emit('return') : emit('detach')"><ArrowLeft v-if="detached" :size="15" /><ExternalLink v-else :size="15" /></button>
-                <button type="button" aria-label="退出观看" title="退出观看" @click="view.collapse()"><X :size="15" /></button>
+                <button v-if="detached" type="button" aria-label="收起共享画面" title="收起共享画面"
+                  @click="manuallyCollapsed = true"><X :size="15" /></button>
+                <button v-else type="button" aria-label="退出观看" title="退出观看" @click="view.collapse()"><X :size="15" /></button>
               </div>
             </div>
           </div>
         </TransitionGroup>
       </HorizontalScroll>
-      <template v-if="active && focus && !reconnecting && view.shares.length > 1">
+      <template v-if="active && !cardsOnly && focus && !reconnecting && view.shares.length > 1">
         <button class="viewing-step is-previous" type="button" aria-label="上一个共享画面" @click="stepFocus(-1)"><ChevronLeft :size="18" /></button>
         <button class="viewing-step is-next" type="button" aria-label="下一个共享画面" @click="stepFocus(1)"><ChevronRight :size="18" /></button>
       </template>
@@ -549,11 +561,19 @@ onScopeDispose(() => {
         :style="memberBlend ? { opacity: memberBlend } : undefined" :inert="memberBlend > 0">
         <div class="layout-reveal-inner">
           <div class="viewing-members-panel">
-            <slot :previews-mounted="showMembers" />
+            <slot :previews-mounted="showMembers" :stage-too-short="shortDetached" />
           </div>
         </div>
       </div>
     </Transition>
+    <div v-if="cardsOnly" class="watching-cards-footer" :title="shortDetached ? '拉高小窗以展开共享画面' : undefined">
+      <button type="button" class="viewing-fold" aria-label="展开共享画面" aria-expanded="false"
+        :disabled="shortDetached" data-hover-direction="down" @click="restoreStage">
+        <svg width="22" height="10" viewBox="0 0 22 10" aria-hidden="true"><path d="M2 5 L11 5 L20 5" /></svg>
+      </button>
+      <button type="button" class="watching-cards-return" aria-label="返回主界面" title="返回主界面"
+        @click="emit('return')"><ArrowLeft :size="15" /></button>
+    </div>
   </section>
   <template v-if="!hidden && !detached && !view.expanded">
     <button type="button" class="viewing-fold" aria-controls="inline-call-view"

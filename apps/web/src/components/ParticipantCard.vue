@@ -30,6 +30,7 @@ const props = withDefaults(defineProps<{
   viewActive?: boolean;
   snapshot?: MediaDiagnosticsSnapshot | null;
   previewMounted?: boolean;
+  previewOnly?: boolean;
   pauseRemotePreview?: boolean;
   focused?: boolean;
   watchingElsewhere?: boolean;
@@ -133,7 +134,7 @@ const remoteAudioLabel = computed(() => {
   const microphoneState = !media.value.microphone ? '已闭麦' : speaking.value ? '正在说话' : '麦克风已开启';
   return `${media.value.name}${microphoneState}，点击取消收听`;
 });
-const selectable = computed(() => props.variant !== 'viewer' && media.value.sharing && !props.privateControl);
+const selectable = computed(() => props.variant !== 'viewer' && media.value.sharing && !props.privateControl && !props.previewOnly);
 const focusedPreview = computed(() => selectable.value && props.focused);
 const fullscreenAvailable = computed(() => Boolean(ownerDocument.value?.fullscreenEnabled || ownerDocument.value?.defaultView?.lycanViewerWindow));
 const viewingQuality = computed(() => props.viewQuality ?? (props.variant === 'viewer' ? VideoQuality.HIGH : VideoQuality.LOW));
@@ -317,6 +318,7 @@ onBeforeUnmount(() => {
   <article ref="cardElement" class="participant-card" :class="[`is-${variant}`, { 'is-speaking': variant === 'card' && speaking }]"
     :data-testid="variant === 'viewer' ? 'viewer-screen' : 'participant-card'">
     <div class="participant-media" :class="{ 'is-selectable': selectable, 'is-remote-control': remoteInputAllowed }"
+      :title="previewOnly && media.sharing ? '拉高小窗以聚焦共享画面' : undefined"
       :role="selectable ? 'button' : undefined" :tabindex="remoteInputAllowed || selectable ? 0 : undefined"
       :aria-label="selectable ? watchingElsewhere ? '打开观看窗口' : '观看' + media.name + '的共享画面' : undefined"
       :aria-describedby="selectable && showAudioStatus ? audioStatusId : undefined"

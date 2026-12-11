@@ -70,6 +70,8 @@ const inlineWatching = computed(() => view.mode !== 'collapsed' && !detached.val
 const folded = ref(false);
 const stageHidden = ref(false);
 const inlinePanel = ref<InstanceType<typeof CallViewingPanel> | null>(null);
+const watchingPanel = ref<InstanceType<typeof CallViewingPanel> | null>(null);
+const watchingCardsOnly = computed(() => watchingPanel.value?.cardsOnly ?? false);
 const resizing = computed(() => inlinePanel.value?.resizing ?? false);
 const headerReveal = computed(() => inlinePanel.value?.memberBlend ?? 0);
 const inlineExpanded = computed(() => inlineWatching.value && !folded.value && !stageHidden.value);
@@ -78,7 +80,7 @@ watch(() => view.mode, mode => { if (mode === 'collapsed') stageHidden.value = f
 const returning = ref(false);
 let returnTimer: ReturnType<typeof setTimeout> | undefined;
 const focusedIdentity = computed(() => view.mode === 'focus' ? view.focusedShare?.participant.identity : undefined);
-const audioFocusIdentity = computed(() => detached.value || (props.inlineTarget && inlineExpanded.value)
+const audioFocusIdentity = computed(() => (detached.value && !watchingCardsOnly.value) || (props.inlineTarget && inlineExpanded.value)
   ? focusedIdentity.value : undefined);
 const controls = computed(() => entries.value.filter((entry): entry is ControlWindow => entry.kind === 'control'));
 const count = computed(() => entries.value.length);
@@ -101,6 +103,10 @@ function select(identity: string) {
   const selected = view.select(identity);
   if (selected) stageHidden.value = false;
   return selected;
+}
+
+function selectWatching(identity: string) {
+  if (watchingPanel.value?.restoreStage()) view.select(identity);
 }
 
 function detachWatching() {
@@ -163,14 +169,14 @@ defineExpose({ closeAll, disarmAll: windows.disarmAll, count, inlineExpanded, in
   <Teleport v-if="watching?.target" :to="watching.target">
     <section class="watching-window" aria-label="多人观看窗口">
       <WatchingWindowTitleBar :viewer-window="watching.window" :group-name="groupName" />
-      <CallViewingPanel :view="view" :room="rtc.room" :revision="rtc.revision" :snapshot="snapshot" :avatar="avatar" :listening="rtc.listening"
+      <CallViewingPanel ref="watchingPanel" :view="view" :room="rtc.room" :revision="rtc.revision" :snapshot="snapshot" :avatar="avatar" :listening="rtc.listening"
         :private-control="controlPlaceholder" :recording-elapsed="recordingElapsed"
         :share-volume="shareVolume" @change-share-volume="(id, volume) => emit('changeShareVolume', id, volume)" @toggle-share-audio="emit('toggleShareAudio', $event)"
         :reconnecting="rtc.status === 'reconnecting'" detached
         @return="returnWatching" @notice="emit('notice', $event)">
         <template #control="{ identity }"><slot name="control" :identity="identity" /></template>
-        <template #default="{ previewsMounted }">
-          <HorizontalScroll label="语音成员" :center-key="focusedIdentity"><TransitionGroup name="member-card" tag="div" class="viewing-member-strip" @before-leave="($event as HTMLElement).inert = true"><slot :select="view.select" :visible="true" :previews-mounted="previewsMounted" :focused-identity="focusedIdentity" :watching-elsewhere="false" /></TransitionGroup></HorizontalScroll>
+        <template #default="{ previewsMounted, stageTooShort }">
+          <HorizontalScroll label="语音成员" :center-key="watchingCardsOnly ? undefined : focusedIdentity"><TransitionGroup name="member-card" tag="div" class="viewing-member-strip" @before-leave="($event as HTMLElement).inert = true"><slot :select="selectWatching" :visible="true" :previews-mounted="previewsMounted" :focused-identity="watchingCardsOnly ? undefined : focusedIdentity" :watching-elsewhere="false" :preview-only="stageTooShort" /></TransitionGroup></HorizontalScroll>
         </template>
       </CallViewingPanel>
     </section>
