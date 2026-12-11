@@ -4,16 +4,20 @@ type LibraryPosition = { kind: 'all' | NonNullable<RecordingLibraryEntry['kind']
 
 export function useRecordingClipExport(notify: (message: string, kind?: 'success') => void) {
   const desktop = window.lycanDesktop;
-  const task = ref<{ sourceId: string; requestId: string; percent: number; cancelling: boolean; position: LibraryPosition } | null>(null);
+  const task = ref<{ sourceId: string; requestId: string; percent: number; cancelling: boolean; registering: boolean;
+    position: LibraryPosition } | null>(null);
   const lastSavedId = ref('');
-  const unsubscribe = desktop?.onRecordingClipProgress?.(({ requestId, percent }) => {
-    if (task.value?.requestId === requestId) task.value.percent = percent;
+  const unsubscribe = desktop?.onRecordingClipProgress?.(({ requestId, percent, registering }) => {
+    const current = task.value;
+    if (current?.requestId !== requestId || current.registering) return;
+    current.percent = percent;
+    current.registering = registering === true;
   });
 
   function start(sourceId: string, startMs: number, endMs: number, position: LibraryPosition) {
     if (!desktop || task.value) return false;
     const requestId = crypto.randomUUID();
-    task.value = { sourceId, requestId, percent: 0, cancelling: false, position };
+    task.value = { sourceId, requestId, percent: 0, cancelling: false, registering: false, position };
     void desktop.exportRecordingClip(requestId, sourceId, startMs, endMs).then(clip => {
       if (task.value?.requestId !== requestId) return;
       lastSavedId.value = clip.id;
@@ -28,11 +32,11 @@ export function useRecordingClipExport(notify: (message: string, kind?: 'success
 
   async function cancel() {
     const current = task.value;
-    if (!desktop || !current || current.cancelling) return;
+    if (!desktop || !current || current.cancelling || current.registering) return;
     current.cancelling = true;
     try { await desktop.cancelRecordingClip(current.requestId); }
     catch {
-      if (task.value === current) {
+      if (task.value === current && !current.registering) {
         current.cancelling = false;
         notify('未能取消导出，请重试。');
       }

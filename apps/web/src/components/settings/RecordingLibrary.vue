@@ -30,6 +30,11 @@ const deletion = ref<{ entry: RecordingLibraryEntry; opener: HTMLElement; action
 const cancelDelete = ref<HTMLButtonElement | null>(null);
 const deleteBackdropEvents = useBackdropDismiss(() => void dismissDeletion());
 const { task: exporting, lastSavedId } = props.clipExport;
+const exportStatus = computed(() => {
+  const current = exporting.value;
+  if (!current) return '';
+  return current.registering ? '正在登记成品…' : `导出中 ${current.percent}%`;
+});
 const resumePosition = exporting.value?.position;
 const library = useRecordingLibrary(resumePosition?.kind);
 const { entries, hasMore, loading, pendingId, notice } = library;
@@ -150,11 +155,11 @@ onScopeDispose(() => window.removeEventListener('focus', refreshOnReturn));
         <section v-for="group in groups" :key="group.date" class="library-day">
           <h3>{{ group.date }}</h3>
           <article v-for="entry in group.items" :key="entry.id" :data-recording-id="entry.id" class="library-row">
-            <button type="button" class="library-preview" :aria-label="`播放 ${title(entry)}${exporting?.sourceId === entry.id ? '，导出中 ' + exporting.percent + '%' : ''}`" :disabled="!canPreview(entry)" @click="preview = { entry, autoplay: true }">
+            <button type="button" class="library-preview" :aria-label="`播放 ${title(entry)}${exporting?.sourceId === entry.id ? '，' + exportStatus : ''}`" :disabled="!canPreview(entry)" @click="preview = { entry, autoplay: true }">
               <RecordingThumbnail :play-badge="exporting?.sourceId !== entry.id" :source="recordingSource(entry.id)" :disabled="!canPreview(entry)" @duration="library.updateDuration(entry, $event)">
                 <template #overlay>
                   <span v-if="exporting?.sourceId === entry.id" class="export-progress">
-                    导出中 {{ exporting.percent }}%
+                    {{ exportStatus }}
                     <span class="export-fill" :style="{ width: exporting.percent + '%' }"></span>
                   </span>
                 </template>
@@ -166,7 +171,7 @@ onScopeDispose(() => window.removeEventListener('focus', refreshOnReturn));
               </span>
             </button>
             <div class="library-actions">
-              <button v-if="exporting?.sourceId === entry.id" :disabled="exporting.cancelling" @click="clipExport.cancel()">取消导出</button>
+              <button v-if="exporting?.sourceId === entry.id && !exporting.registering" :disabled="exporting.cancelling" @click="clipExport.cancel()">取消导出</button>
               <button type="button" aria-label="分享" title="分享" :disabled="!canPreview(entry)" @click="share?.select(entry)"><Forward :size="16" /><span>分享</span></button>
               <button type="button" class="settings-button library-icon" aria-label="在文件夹中显示" title="在文件夹中显示" :disabled="!!pendingId || !canPreview(entry)" @click="library.file(entry, 'reveal')"><FolderOpen :size="16" /></button>
               <button type="button" class="settings-button library-icon library-delete" aria-label="删除录像" title="删除录像" :disabled="!!pendingId || entry.state === 'recording' || exporting?.sourceId === entry.id" @click="requestDeletion(entry, $event)"><Trash2 :size="16" /></button>
@@ -178,7 +183,10 @@ onScopeDispose(() => window.removeEventListener('focus', refreshOnReturn));
             <article v-for="entry in unavailable" :key="entry.id" :data-recording-id="entry.id" class="library-row">
               <div class="library-description"><strong>{{ title(entry) }}</strong><small>{{ new Date(entry.createdAt).toLocaleDateString() }} · {{ state(entry) }}</small></div>
               <button v-if="entry.availability === 'changed'" :disabled="!!pendingId" @click="library.file(entry, 'relink')">重新关联</button>
-              <button v-if="exporting?.sourceId === entry.id" :disabled="exporting.cancelling" @click="clipExport.cancel()">取消导出</button>
+              <template v-if="exporting?.sourceId === entry.id">
+                <small v-if="exporting.registering">{{ exportStatus }}</small>
+                <button v-else :disabled="exporting.cancelling" @click="clipExport.cancel()">取消导出</button>
+              </template>
               <button :disabled="!!pendingId || exporting?.sourceId === entry.id" @click="requestDeletion(entry, $event, 'removeRecord')">移除记录</button>
             </article>
             <button v-if="unavailable.some(entry => ['missing', 'changed'].includes(entry.availability))" :disabled="!!pendingId || unavailable.some(entry => entry.id === exporting?.sourceId)" @click="library.file(unavailable[0]!, 'clearUnavailable')">清理失效记录</button>

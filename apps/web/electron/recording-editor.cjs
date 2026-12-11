@@ -14,7 +14,7 @@ function createRecordingEditor({ library, executablePath, onProgress, onDiagnost
     if (!/^[a-f0-9-]{36}$/i.test(requestId) || !Number.isSafeInteger(startMs) || !Number.isSafeInteger(endMs)
         || startMs < 0 || endMs - startMs < 100) throw new Error('请选择至少 0.1 秒的片段。');
     const preparation = Promise.withResolvers();
-    const task = active = { requestId, child: null, cancelled: false, cancelPreparation: preparation.reject, done: null };
+    const task = active = { requestId, child: null, cancelled: false, cancelPreparation: preparation.reject, registering: false, done: null };
     task.done = (async () => {
       let temporary; let destination; let renamed = false; let registered = false;
       try {
@@ -58,6 +58,8 @@ function createRecordingEditor({ library, executablePath, onProgress, onDiagnost
         const clip = { id, librarySessionId: source.sessionId, path: destination, kind: 'clip',
           applicationName: source.applicationName, durationMs: endMs - startMs,
           width: source.width ? source.width & ~1 : null, height: source.height ? source.height & ~1 : null };
+        task.registering = true;
+        onProgress({ requestId, percent: 100, registering: true });
         const { createdAt, bytes } = await library.register(clip); registered = true;
         return { id, sessionId: source.sessionId, kind: 'clip', applicationName: clip.applicationName || '',
           fileName: basename(destination), createdAt, durationMs: clip.durationMs,
@@ -81,9 +83,13 @@ function createRecordingEditor({ library, executablePath, onProgress, onDiagnost
   async function cancel(requestId) {
     const task = active;
     if (!task || requestId !== undefined && task.requestId !== requestId) return;
-    task.cancelled = true;
-    task.cancelPreparation?.(new Error(CANCELLED_MESSAGE));
-    task.child?.kill();
+    if (task.registering) {
+      if (requestId !== undefined) return;
+    } else {
+      task.cancelled = true;
+      task.cancelPreparation?.(new Error(CANCELLED_MESSAGE));
+      task.child?.kill();
+    }
     await task.done.catch(() => {});
   }
   async function frameRate(id) {

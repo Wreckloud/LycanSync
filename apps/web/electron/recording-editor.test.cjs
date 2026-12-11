@@ -197,6 +197,46 @@ test('独占预留失败不删除已有半成品或目标文件，也不启动�
   assert.equal(await fs.readFile(f.path, 'utf8'), 'source');
 });
 
+test('登记成品后不能取消，退出清理等到索引写完', { timeout: 5000 }, async context => {
+  const f = await fixture(context);
+  const registering = Promise.withResolvers();
+  const releaseIndex = Promise.withResolvers();
+  const progress = [];
+  const library = createRecordingLibrary({ dataDirectory: f.root, isActive: () => false, io: { ...fs,
+    async rename(from, to) {
+      registering.resolve();
+      await releaseIndex.promise;
+      return fs.rename(from, to);
+    },
+  } });
+  const editor = createRecordingEditor({ library, executablePath: 'isolated.exe', onProgress: event => progress.push(event),
+    spawnProcess(_exe, args) {
+      const child = new EventEmitter(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
+      void fs.writeFile(args[1], 'completed video').then(() => { child.stdout.write('100\n'); child.emit('close', 0); });
+      return child;
+    },
+  });
+  const requestId = randomUUID();
+  const exporting = editor.exportClip(requestId, f.id, 100, 2000);
+  await registering.promise;
+  let cancelReturned = false;
+  let shutdownFinished = false;
+  const cancel = editor.cancel(requestId).then(() => { cancelReturned = true; });
+  const shutdown = editor.cancel().then(() => { shutdownFinished = true; });
+  try {
+    assert.deepEqual(progress, [{ requestId, percent: 100 }, { requestId, percent: 100, registering: true }]);
+    await new Promise(resolveImmediate => setImmediate(resolveImmediate));
+    assert.equal(cancelReturned, true);
+    assert.equal(shutdownFinished, false);
+  } finally {
+    releaseIndex.resolve();
+    await Promise.all([exporting, cancel, shutdown]);
+  }
+  const clip = await exporting;
+  assert.equal((await library.list(0, 'clip')).items[0].id, clip.id);
+  assert.equal(await fs.readFile(f.path, 'utf8'), 'source');
+});
+
 test('进度到 100 后登记成品失败，重开列表仍只有原片且无残留视频', async context => {
   const f = await fixture(context);
   const library = createRecordingLibrary({ dataDirectory: f.root, isActive: () => false, io: { ...fs,
@@ -207,14 +247,14 @@ test('进度到 100 后登记成品失败，重开列表仍只有原片且无残
     },
   } });
   const progress = [];
-  const editor = createRecordingEditor({ library, executablePath: 'isolated.exe', onProgress: event => progress.push(event.percent),
+  const editor = createRecordingEditor({ library, executablePath: 'isolated.exe', onProgress: ({ percent, registering }) => progress.push(registering ? 'registering' : percent),
     spawnProcess(_exe, args) {
       const child = new EventEmitter(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
       void fs.writeFile(args[1], 'completed video').then(() => { child.stdout.write('100\n'); child.emit('close', 0); });
       return child;
     } });
   await assert.rejects(editor.exportClip(randomUUID(), f.id, 100, 2000), /录像列表未能保存/);
-  assert.deepEqual(progress, [100]);
+  assert.deepEqual(progress, [100, 'registering']);
   const reopened = createRecordingLibrary({ dataDirectory: f.root, isActive: () => false });
   assert.deepEqual((await reopened.list()).items.map(entry => entry.id), [f.id]);
   assert.deepEqual((await fs.readdir(f.root)).filter(name => name.endsWith('.partial') || name.endsWith('.mp4')), []);
