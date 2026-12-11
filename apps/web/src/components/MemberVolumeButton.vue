@@ -28,7 +28,7 @@ function wheel(event: WheelEvent) {
   if (Math.sign(delta) !== Math.sign(wheelPixels)) wheelPixels = 0;
   wheelPixels += delta;
   if (Math.abs(wheelPixels) >= 24) {
-    change(props.volume - Math.sign(wheelPixels) * AUDIO_VOLUME_STEP);
+    change(props.volume - Math.sign(wheelPixels) * props.step);
     wheelPixels = 0;
   }
 }
@@ -71,9 +71,9 @@ function click(event: MouseEvent) {
   suppressClick = false;
 }
 
-function stepVolume(delta: number) {
+function stepVolume(direction: 1 | -1) {
   emit('activate');
-  change(props.volume + delta);
+  change(props.volume + direction * props.step);
 }
 </script>
 
@@ -93,7 +93,7 @@ function stepVolume(delta: number) {
     @focus="($event.currentTarget as HTMLElement).matches(':focus-visible') && emit('activate')"
     @pointerdown="begin" @pointermove="move" @pointerup="finish" @pointercancel="finish" @lostpointercapture="finish"
     @pointerleave="wheelPixels = 0" @click.stop="click" @contextmenu.prevent @wheel="wheel"
-    @keydown.up.prevent="stepVolume(AUDIO_VOLUME_STEP)" @keydown.down.prevent="stepVolume(-AUDIO_VOLUME_STEP)">
+    @keydown.up.prevent="stepVolume(1)" @keydown.down.prevent="stepVolume(-1)">
     <slot />
   </button>
 </template>

@@ -9,7 +9,7 @@ import MemberVolumeButton from '../components/MemberVolumeButton.vue';
 import VoiceLevelMic from '../components/VoiceLevelMic.vue';
 import { useBackdropDismiss } from '../components/useBackdropDismiss';
 import { keepDialogFocus } from '../components/dialogFocus';
-import { SHARE_VOLUME_MAX } from '../rtc/audioPreferences';
+import { PARTICIPANT_SHARE_VOLUME_STEP, SHARE_VOLUME_MAX } from '../rtc/audioPreferences';
 import qqMusicIcon from './assets/qq-music.png';
 import chromeIcon from './assets/chrome.png';
 import neteaseIcon from './assets/netease.png';
@@ -157,7 +157,7 @@ function setSourceOpen(source: Source, open: boolean) {
               </button>
             </template>
             <template v-else>
-              <MemberVolumeButton v-if="accompaniment || screen === 'with-audio'" :max="SHARE_VOLUME_MAX" :volume="mediaVolume"
+              <MemberVolumeButton v-if="accompaniment || screen === 'with-audio'" :max="SHARE_VOLUME_MAX" :step="PARTICIPANT_SHARE_VOLUME_STEP" :volume="mediaVolume"
                 :label="mediaVolume ? '静音这路共享声音' : '恢复这路共享声音'"
                 @toggle="changeMediaVolume(mediaVolume ? 0 : lastAudible)" @change="changeMediaVolume">
                 <Volume2 v-if="mediaVolume" :size="14" /><VolumeX v-else :size="14" />

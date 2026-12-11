@@ -774,6 +774,8 @@ test('聊天和网格混合背景声音，聚焦和独立窗口降低其他媒�
   await sound('成员B').press('ArrowUp');
   await expect.poll(volumes).toMatchObject({ B: expect.closeTo(0.06, 6) });
   await sound('成员B').press('ArrowDown');
+  await expect(sound('成员B')).toHaveAttribute('aria-description', '当前音量 98%');
+  await sound('成员B').press('ArrowDown');
   await sound('成员C').click();
   await page.getByRole('button', { name: '观看成员A的共享画面', exact: true }).click();
   await expect.poll(volumes).toEqual({ A: 0.2, B: expect.closeTo(0.021923, 6), C: 0 });
@@ -784,8 +786,8 @@ test('聊天和网格混合背景声音，聚焦和独立窗口降低其他媒�
   await expect(slider).toHaveCSS('opacity', '1');
   await slider.hover();
   await page.mouse.wheel(0, 80);
-  await expect(slider).toHaveAttribute('aria-valuetext', '95%');
-  await expect.poll(volumes).toMatchObject({ A: expect.closeTo(0.19, 6) });
+  await expect(slider).toHaveValue('0.975');
+  await expect.poll(volumes).toMatchObject({ A: expect.closeTo(0.195, 6) });
   const track = (await slider.boundingBox())!, icon = (await focusedSound.locator('svg').boundingBox())!;
   expect(track.x + track.width).toBeLessThanOrEqual(icon.x);
   expect(Math.abs(track.y + track.height / 2 - icon.y - icon.height / 2)).toBeLessThan(1);

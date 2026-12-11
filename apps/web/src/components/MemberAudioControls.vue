@@ -82,7 +82,7 @@ function wheel(channel: Channel, event: WheelEvent) {
   if (sliderPointer !== undefined || event.ctrlKey || event.shiftKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
   event.preventDefault();
   event.stopPropagation();
-  setVolume(channel, volumes.value[channel] - Math.sign(event.deltaY) * AUDIO_VOLUME_STEP);
+  setVolume(channel, volumes.value[channel] - Math.sign(event.deltaY) * ranges[channel].step);
 }
 
 watch(() => props.shareAudio, available => { if (!available && active.value === 'media') close(); });
