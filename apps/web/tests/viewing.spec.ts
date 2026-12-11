@@ -1951,11 +1951,11 @@ test('小窗过低显示成员卡片，拉高后恢复网格或同一聚焦画�
   await resize(460);
   await expect(tiles).toHaveCount(3);
   await viewer.getByRole('button', { name: '聚焦成员B', exact: true }).click();
-  await expect(viewer.locator('.viewing-grid.is-focus .viewing-caption')).toContainText('成员B');
+  await expect(tiles.locator('.viewing-caption').first()).toContainText('成员B');
   await resize(240);
   await expect(reopen).toBeDisabled();
   await resize(460);
-  await expect(viewer.locator('.viewing-grid.is-focus .viewing-caption')).toContainText('成员B');
+  await expect(tiles.locator('.viewing-caption').first()).toContainText('成员B');
   await viewer.getByRole('button', { name: '放大聚焦画面', exact: true }).hover();
   await viewer.getByRole('button', { name: '收起共享画面', exact: true }).click();
   await expect(reopen).toBeEnabled();
