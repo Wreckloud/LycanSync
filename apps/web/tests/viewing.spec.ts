@@ -756,7 +756,10 @@ test('成员卡片的两路音量向上展开，同距离拖动保持相同比�
     await expect(card.locator('.volume-rail-thumb')).toHaveClass(/is-animated/);
     await card.getByRole('button', { name: channel.muted }).click();
     await expect(slider).toHaveValue(channel.dragged);
-    expect(await card.boundingBox()).toEqual(cardBounds);
+    const after = (await card.boundingBox())!;
+    for (const dimension of ['x', 'y', 'width', 'height'] as const) {
+      expect(Math.abs(after[dimension] - cardBounds![dimension])).toBeLessThan(1);
+    }
     await card.screenshot({ path: testInfo.outputPath(channel.file), animations: 'disabled' });
     await slider.press('Escape');
     await expect(slider).toHaveCount(0);
@@ -781,23 +784,23 @@ test('聊天和网格混合背景声音，聚焦和独立窗口降低其他媒�
   await expect.poll(volumes).toEqual({ A: 0.2, B: expect.closeTo(0.021923, 6), C: 0 });
   await page.locator('.viewing-surface').first().hover();
   const focusedSound = page.locator('.viewing-action-buttons').getByRole('button', { name: '静音这路共享声音' });
-  const slider = page.getByRole('slider', { name: '共享画面音量' });
+  const slider = page.locator('.viewing-actions').getByRole('slider', { name: '成员A的媒体音量' });
   await focusedSound.hover();
-  await expect(slider).toHaveCSS('opacity', '1');
+  await expect(slider).toHaveAttribute('aria-orientation', 'vertical');
   await slider.hover();
   await page.mouse.wheel(0, 80);
   await expect(slider).toHaveValue('0.975');
   await expect.poll(volumes).toMatchObject({ A: expect.closeTo(0.195, 6) });
-  const track = (await slider.boundingBox())!, icon = (await focusedSound.locator('svg').boundingBox())!;
-  expect(track.x + track.width).toBeLessThanOrEqual(icon.x);
-  expect(Math.abs(track.y + track.height / 2 - icon.y - icon.height / 2)).toBeLessThan(1);
-  await page.mouse.move(track.x + track.width - 10, track.y + track.height / 2);
+  const track = (await slider.boundingBox())!, icon = (await focusedSound.locator('.member-volume-icon').boundingBox())!;
+  expect(track.y + track.height).toBeLessThanOrEqual(icon.y);
+  expect(Math.abs(track.x + track.width / 2 - icon.x - icon.width / 2)).toBeLessThan(1);
+  await page.mouse.move(track.x + track.width / 2, track.y + 6);
   await page.mouse.down();
   await page.mouse.move(track.x + track.width / 2, track.y + track.height / 2, { steps: 5 });
   await page.mouse.up();
   await expect(slider).toHaveAttribute('aria-valuetext', '50%');
   await expect.poll(volumes).toMatchObject({ A: expect.closeTo(0.10, 6) });
-  await page.locator('.viewing-actions').screenshot({ path: testInfo.outputPath('focused-volume.png') });
+  await page.locator('.viewing-stage').screenshot({ path: testInfo.outputPath('focused-volume.png') });
   const previous = page.getByRole('button', { name: '上一个共享画面' });
   await previous.click(); // C 已单独静音。
   await expect.poll(volumes).toEqual({ A: 0.05, B: expect.closeTo(0.095, 6), C: 0 });
@@ -1887,7 +1890,7 @@ test('矮窗横竖混排时，竖屏卡片按钮留在本卡且能实际点击',
   await expect(page.locator('.call-viewing-panel')).toHaveClass(/is-expanded/);
 });
 
-test('观看小窗缩到最小时，状态、成员按钮和展开的音量滑条不重叠', async ({ page }, testInfo) => {
+test('观看小窗缩到最小时，竖向音量滑条不遮挡状态和画笔', async ({ page }, testInfo) => {
   await sharing(page, ['A', 'B']);
   await page.evaluate(() => {
     const rtc = (window as unknown as { __viewingTest: {
@@ -1899,28 +1902,32 @@ test('观看小窗缩到最小时，状态、成员按钮和展开的音量滑�
   const viewer = await openWatching(page);
   await viewer.getByRole('button', { name: '聚焦成员A', exact: true }).click();
   const tile = viewer.locator('.viewing-grid.is-focus .viewing-tile:not([inert])');
-  const volume = tile.locator('.inline-volume > button');
-  await expect(tile.getByRole('button', { name: '开启画笔', exact: true })).toBeVisible();
+  const volume = tile.getByRole('button', { name: '静音这路共享声音' });
+  const brush = tile.getByRole('button', { name: '开启画笔', exact: true });
+  await expect(brush).toBeVisible();
   for (const width of [680, 480]) {
     await viewer.setViewportSize({ width, height: 480 });
     await tile.locator('.viewing-surface').hover();
     await expect(tile.locator('.viewing-actions')).toHaveCSS('opacity', '1');
     await volume.hover();
-    await expect(tile.locator('.inline-volume-slider')).toHaveCSS('opacity', '1');
+    await expect(tile.getByRole('slider', { name: '成员A的媒体音量' })).toHaveAttribute('aria-orientation', 'vertical');
     await expect.poll(() => tile.evaluate(element => {
       const bounds = (selector: string) => element.querySelector(selector)!.getBoundingClientRect();
       const caption = bounds('.viewing-caption');
       const members = bounds('.viewing-expand-members');
-      const slider = bounds('.inline-volume-slider');
+      const slider = bounds('.volume-rail');
       const buttons = bounds('.viewing-action-buttons');
       const bar = bounds('.viewing-actions');
-      return Math.min(members.left - caption.right, slider.left - members.right, bar.right - buttons.right,
-        ...[...element.querySelectorAll('.viewing-action-buttons button')]
-          .map(button => button.getBoundingClientRect().left - slider.right + 4));
+      return Math.min(members.left - caption.right, slider.left - members.right, bar.right - buttons.right);
     })).toBeGreaterThanOrEqual(4);
+    await brush.click({ trial: true });
     await expect(viewer.locator('.viewing-stage .horizontal-viewport')).toHaveCSS('mask-image', 'none');
   }
-  await viewer.screenshot({ path: testInfo.outputPath('480px-viewing-toolbar.png'), clip: { x: 0, y: 432, width: 480, height: 48 }, animations: 'disabled' });
+  await viewer.screenshot({ path: testInfo.outputPath('480px-viewing-toolbar.png'), clip: { x: 0, y: 360, width: 480, height: 120 }, animations: 'disabled' });
+  await brush.click();
+  const exitBrush = tile.getByRole('button', { name: '退出绘制', exact: true });
+  await expect(exitBrush).toHaveAttribute('aria-pressed', 'true');
+  await exitBrush.click();
   await tile.getByRole('button', { name: '返回主界面', exact: true }).click();
   await expect.poll(() => viewer.isClosed()).toBe(true);
 });

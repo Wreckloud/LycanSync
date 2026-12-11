@@ -36,9 +36,9 @@ it('媒体按钮的滚轮、方向键和滑块沿用该路的 2.5 个百分点�
 
 it('展开的滑块按各路步长响应滚轮，语音仍以 5 个百分点调整', () => {
   const emit = vi.fn();
-  const control = mountHandlers('./MemberAudioControls.vue', { shareVolume: 0.5, voiceVolume: 1 }, '{ wheel }', emit);
-  control.wheel('media', wheelEvent());
+  const control = mountHandlers('./MemberAudioControls.vue', {}, '{ wheel }', emit);
+  control.wheel('media', 0.5, wheelEvent());
   expect(emit).toHaveBeenLastCalledWith('changeMedia', 0.475);
-  control.wheel('voice', wheelEvent());
+  control.wheel('voice', 1, wheelEvent());
   expect(emit).toHaveBeenLastCalledWith('changeVoice', 0.95);
 });

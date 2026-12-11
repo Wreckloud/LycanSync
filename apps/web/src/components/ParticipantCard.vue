@@ -391,7 +391,7 @@ onBeforeUnmount(() => {
         <VoiceLevelMic v-if="media.microphone" :size="14" :level="speaking ? 1 : 0" :steps="1" /><MicOff v-else :size="14" />
       </button>
       <MemberAudioControls v-else-if="variant === 'card'" :name="media.name" :share-audio="Boolean(shareAudio && shareAudioListening)"
-        :share-volume="shareVolume" :voice-volume="playbackVolume" :voice-label="remoteAudioLabel" :speaking="speaking"
+        :share-volume="shareVolume" :voice="{ volume: playbackVolume, label: remoteAudioLabel, speaking }"
         @toggle-media="emit('toggleShareAudio')" @change-media="emit('changeShareVolume', $event)"
         @toggle-voice="emit('toggleAudio')" @change-voice="emit('changeVoiceVolume', $event)" />
       <button v-if="variant === 'card' && isLocal" type="button" class="participant-state participant-state-button"

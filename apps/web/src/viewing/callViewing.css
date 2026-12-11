@@ -92,14 +92,11 @@
 .viewing-control-action { position: absolute; z-index: 2; right: 8px; top: 8px; display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 3px 7px; border: 1px solid var(--border); border-radius: var(--control-radius); color: var(--text); font: inherit; font-size: 12px; background: var(--media-toolbar-tint); opacity: 0; pointer-events: none; transition: opacity var(--motion-surface-duration) ease; }
 .viewing-tile:is(:hover, :has(:focus-visible)) .viewing-control-action { opacity: 1; pointer-events: auto; }
 .viewing-control-action.is-engaged { color: var(--accent); }
-.viewing-actions:has(.inline-volume-slider:active) { opacity: 1; transform: none; }
+.viewing-actions:has(.member-audio-controls :is(.is-dragging, .volume-rail-input:active)) { opacity: 1; transform: none; transition-delay: 0s; }
+.viewing-actions .volume-rail:not(.volume-rail-leave-active) { pointer-events: auto; }
 .viewing-grid.is-focus .viewing-tile { container: focus-tile / inline-size; }
-.viewing-action-buttons { --view-volume-width: clamp(44px, calc(50cqi - 160px), 84px); }
-/* 小窗给居中的成员按钮留出空间，音量滑条至多伸到按钮右侧。 */
-.is-detached .viewing-action-buttons { --view-volume-width: clamp(44px, calc(50cqi - 192px), 84px); }
 @container focus-tile (max-width: 410px) {
-  .viewing-actions:has(.inline-volume) .viewing-expand-members { position: static; margin-left: auto; transform: none; }
-  .viewing-action-buttons:has(.inline-volume) { padding-left: var(--view-volume-width); }
+  .viewing-actions:has(.member-audio-controls) .viewing-expand-members { position: static; margin-left: auto; transform: none; }
 }
 .viewing-tile:is(:hover, :has(:focus-visible)) .viewing-connection { pointer-events: auto; }
 .viewing-action-buttons { display: flex; flex-shrink: 0; gap: 4px; }
@@ -107,6 +104,7 @@
 .viewing-expand-members svg { transition: transform var(--motion-surface-duration) var(--motion-ease); }
 .viewing-expand-members[aria-expanded=true] svg { transform: rotate(180deg); }
 .viewing-actions button { width: 24px; height: 24px; min-height: 24px; padding: 0; background: transparent; border: 0; color: var(--muted); }
+.viewing-actions .member-volume-trigger { margin: 0; }
 .screen-annotation-layer { position: absolute; z-index: 1; top: 50%; left: 50%; transform: translate(-50%, -50%); pointer-events: none; overflow: hidden; }
 .screen-annotation-canvas { display: block; width: 100%; height: 100%; }
 .screen-annotation-layer.is-drawing .screen-annotation-canvas { pointer-events: auto; touch-action: none;

@@ -3,14 +3,13 @@ import { motionDurationMs } from '../styles/motion';
 import { computed, inject, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
 import type { UnwrapNestedRefs } from 'vue';
 import type { MediaDiagnosticsSnapshot } from '../diagnostics/mediaDiagnostics';
-import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Grid2X2, Focus, Maximize, Minimize, Volume2, VolumeX, X } from '@lucide/vue';
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Grid2X2, Focus, Maximize, Minimize, X } from '@lucide/vue';
 import { Track, VideoQuality, type Room } from 'livekit-client';
 import type { useScreenShareLayout, ViewedShare } from '../viewing/useScreenShareLayout';
 import { useViewingSize } from '../viewing/useViewingSize';
 import ParticipantCard from './ParticipantCard.vue';
 import AnnotationBrushPicker from './AnnotationBrushPicker.vue';
-import MemberVolumeButton from './MemberVolumeButton.vue';
-import { PARTICIPANT_SHARE_VOLUME_STEP, SHARE_VOLUME_MAX } from '../rtc/audioPreferences';
+import MemberAudioControls from './MemberAudioControls.vue';
 import { screenAudioPublication } from '../rtc/applicationAudio';
 import ViewingConnectionStatus from './ViewingConnectionStatus.vue';
 import HorizontalScroll from './HorizontalScroll.vue';
@@ -505,7 +504,7 @@ function stepFocus(direction: -1 | 1) {
 
 let lastLayoutWheelAt = -Infinity;
 function layoutWheel(event: WheelEvent) {
-  if (drawing.value || (event.target as Element).closest('.inline-volume, .annotation-brush-panel')) return;
+  if (drawing.value || (event.target as Element).closest('.member-audio-controls, .annotation-brush-panel')) return;
   if (event.ctrlKey || event.metaKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
   const now = performance.now();
   if (now - lastLayoutWheelAt >= 160) {
@@ -666,12 +665,9 @@ onScopeDispose(() => {
                 :aria-label="view.membersVisible ? '收起成员' : '展开成员'" :aria-expanded="view.membersVisible"
                 @click="toggleMembers"><ChevronDown :size="16" /></button>
               <div class="viewing-action-buttons">
-                <MemberVolumeButton v-if="focus && listening && share.participant !== room?.localParticipant && screenAudioPublication(share.participant)?.track"
-                  slider-label="共享画面音量" :volume="shareVolume(share.participant.identity)" :max="SHARE_VOLUME_MAX" :step="PARTICIPANT_SHARE_VOLUME_STEP"
-                  :label="shareVolume(share.participant.identity) ? '静音这路共享声音' : '恢复这路共享声音'"
-                  @toggle="emit('toggleShareAudio', share.participant.identity)" @change="emit('changeShareVolume', share.participant.identity, $event)">
-                  <Volume2 v-if="shareVolume(share.participant.identity)" :size="15" /><VolumeX v-else :size="15" />
-                </MemberVolumeButton>
+                <MemberAudioControls v-if="focus && listening && share.participant !== room?.localParticipant && screenAudioPublication(share.participant)?.track"
+                  :name="share.participant.name || share.participant.identity" share-audio :share-volume="shareVolume(share.participant.identity)"
+                  @toggle-media="emit('toggleShareAudio', share.participant.identity)" @change-media="emit('changeShareVolume', share.participant.identity, $event)" />
                 <AnnotationBrushPicker v-if="drawingTarget?.key === share.key" above :drawing="drawing"
                   :owner="share.participant.identity" :sid="drawingTarget.sid"
                   @toggle="drawing = !drawing" />

@@ -2,7 +2,7 @@
 import { onBeforeUnmount, ref } from 'vue';
 import { AUDIO_VOLUME_MAX, AUDIO_VOLUME_STEP, normalizeAudioVolume } from '../rtc/audioPreferences';
 
-const props = withDefaults(defineProps<{ volume: number; label: string; max?: number; step?: number; sliderLabel?: string }>(),
+const props = withDefaults(defineProps<{ volume: number; label: string; max?: number; step?: number }>(),
   { max: AUDIO_VOLUME_MAX, step: AUDIO_VOLUME_STEP });
 const emit = defineEmits<{ toggle: []; change: [volume: number]; activate: [] }>();
 const dragging = ref(false);
@@ -78,15 +78,7 @@ function stepVolume(direction: 1 | -1) {
 </script>
 
 <template>
-  <span v-if="sliderLabel" class="inline-volume" @wheel="wheel" @pointerleave="wheelPixels = 0">
-    <button type="button" :aria-label="label" :aria-pressed="volume === 0" @click.stop="emit('toggle')">
-      <slot />
-    </button>
-    <input class="inline-volume-slider volume-track" type="range" min="0" :max="max" :step="step" :value="volume"
-      :aria-label="sliderLabel" :aria-valuetext="Math.round(volume * 100) + '%'"
-      @input="change(($event.target as HTMLInputElement).valueAsNumber)" />
-  </span>
-  <button v-else type="button" class="participant-state participant-state-button volume-button"
+  <button type="button" class="participant-state participant-state-button volume-button"
     :class="{ 'is-off': volume === 0, 'is-dragging': dragging }" :aria-label="label"
     :aria-pressed="volume === 0" :aria-description="`当前音量 ${Math.round(volume * 100)}%`"
     @pointerenter="$event.pointerType !== 'touch' && emit('activate')"
@@ -99,11 +91,5 @@ function stepVolume(direction: 1 | -1) {
 </template>
 
 <style scoped>
-.inline-volume { position: relative; display: inline-flex; align-items: center; }
-.inline-volume > button { display: grid; place-items: center; }
-.inline-volume-slider { position: absolute; right: 100%; inset-block: 0; width: var(--view-volume-width, 84px); margin: auto 0; padding: 0 5px; opacity: 0; pointer-events: none; transform: scaleX(.85); transform-origin: right center; }
-.inline-volume:is(:hover, :has(:focus-visible, :active)) .inline-volume-slider { opacity: 1; transform: none; pointer-events: auto; }
-@media (hover: none) { .inline-volume-slider { opacity: 1; transform: none; pointer-events: auto; } }
-@media (prefers-reduced-motion: no-preference) { .inline-volume-slider { transition: opacity var(--motion-surface-duration) ease, transform var(--motion-surface-duration) var(--motion-ease); } }
 .volume-button { position: relative; width: 24px; height: 32px; margin: -6px -2px; touch-action: none; user-select: none; }
 </style>

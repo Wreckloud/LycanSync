@@ -6,14 +6,17 @@ import MemberVolumeButton from './MemberVolumeButton.vue';
 import VoiceLevelMic from './VoiceLevelMic.vue';
 
 type Channel = 'media' | 'voice';
-const props = defineProps<{ name: string; shareAudio: boolean; shareVolume: number; voiceVolume: number; voiceLabel: string; speaking: boolean }>();
+const props = defineProps<{ name: string; shareAudio: boolean; shareVolume: number; voice?: { volume: number; label: string; speaking: boolean } }>();
 const emit = defineEmits<{ toggleMedia: []; toggleVoice: []; changeMedia: [volume: number]; changeVoice: [volume: number] }>();
 const ranges = {
   media: { max: SHARE_VOLUME_MAX, step: PARTICIPANT_SHARE_VOLUME_STEP, name: '媒体' },
   voice: { max: AUDIO_VOLUME_MAX, step: AUDIO_VOLUME_STEP, name: '语音' },
 };
-const channels = computed<Channel[]>(() => props.shareAudio ? ['media', 'voice'] : ['voice']);
-const volumes = computed(() => ({ media: props.shareVolume, voice: props.voiceVolume }));
+const channels = computed(() => [
+  ...(props.shareAudio ? [{ channel: 'media' as const, volume: props.shareVolume,
+    label: props.shareVolume === 0 ? '恢复这路共享声音' : '静音这路共享声音' }] : []),
+  ...(props.voice ? [{ channel: 'voice' as const, ...props.voice }] : []),
+]);
 const active = ref<Channel>();
 const animatedVolume = ref<Channel>();
 const controls = ref<HTMLElement | null>(null);
@@ -78,14 +81,14 @@ function toggleVolume(channel: Channel) {
   else emit('toggleMedia');
 }
 
-function wheel(channel: Channel, event: WheelEvent) {
+function wheel(channel: Channel, volume: number, event: WheelEvent) {
   if (sliderPointer !== undefined || event.ctrlKey || event.shiftKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
   event.preventDefault();
   event.stopPropagation();
-  setVolume(channel, volumes.value[channel] - Math.sign(event.deltaY) * ranges[channel].step);
+  setVolume(channel, volume - Math.sign(event.deltaY) * ranges[channel].step);
 }
 
-watch(() => props.shareAudio, available => { if (!available && active.value === 'media') close(); });
+watch(channels, available => { if (active.value && !available.some(item => item.channel === active.value)) close(); });
 watch(() => active.value !== undefined, (expanded, _, onCleanup) => {
   const element = controls.value;
   if (!expanded || !element) return;
@@ -99,13 +102,13 @@ onBeforeUnmount(() => clearTimeout(closeTimer));
 <template>
   <span ref="controls" class="member-audio-controls" @pointerenter="keepOpen" @pointerleave="closeSoon"
     @focusout="closeSoon" @keydown.esc="closeWithKeyboard">
-    <span v-for="channel in channels" :key="channel" class="member-volume-anchor" :class="{ 'is-volume-anchor': active === channel }">
-      <MemberVolumeButton class="member-volume-trigger" :max="ranges[channel].max" :step="ranges[channel].step" :volume="volumes[channel]"
-        :label="channel === 'voice' ? voiceLabel : volumes.media === 0 ? '恢复这路共享声音' : '静音这路共享声音'"
+    <span v-for="{ channel, volume, label } in channels" :key="channel" class="member-volume-anchor" :class="{ 'is-volume-anchor': active === channel }">
+      <MemberVolumeButton class="member-volume-trigger" :max="ranges[channel].max" :step="ranges[channel].step" :volume="volume"
+        :label="label"
         @activate="open(channel)" @toggle="toggleVolume(channel)" @change="setVolume(channel, $event)">
-        <span class="member-volume-icon" :class="{ 'is-muted': volumes[channel] === 0 }" aria-hidden="true">
+        <span class="member-volume-icon" :class="{ 'is-muted': volume === 0 }" aria-hidden="true">
           <span class="member-volume-icon-on">
-            <VoiceLevelMic v-if="channel === 'voice'" :size="14" :level="speaking ? 1 : 0" :steps="1" /><Volume2 v-else :size="14" />
+            <VoiceLevelMic v-if="channel === 'voice'" :size="14" :level="voice?.speaking ? 1 : 0" :steps="1" /><Volume2 v-else :size="14" />
           </span>
           <span class="member-volume-icon-off">
             <MicOff v-if="channel === 'voice'" :size="14" /><VolumeX v-else :size="14" />
@@ -118,12 +121,12 @@ onBeforeUnmount(() => clearTimeout(closeTimer));
             <span class="volume-rail-slider">
               <span class="volume-rail-track" aria-hidden="true" />
               <span class="volume-rail-thumb" :class="{ 'is-animated': animatedVolume === channel }" aria-hidden="true"
-                :style="{ '--level': volumes[channel] / ranges[channel].max }" />
+                :style="{ '--level': volume / ranges[channel].max }" />
               <input class="volume-track volume-rail-input" type="range" min="0"
-                :max="ranges[channel].max" :step="ranges[channel].step" :value="volumes[channel]"
+                :max="ranges[channel].max" :step="ranges[channel].step" :value="volume"
                 :aria-label="name + '的' + ranges[channel].name + '音量'" aria-orientation="vertical"
-                :aria-valuetext="Math.round(volumes[channel] * 100) + '%'"
-                @pointerdown="beginSlider" @lostpointercapture="finishSlider" @wheel="wheel(channel, $event)"
+                :aria-valuetext="Math.round(volume * 100) + '%'"
+                @pointerdown="beginSlider" @lostpointercapture="finishSlider" @wheel="wheel(channel, volume, $event)"
                 @input="setVolume(channel, ($event.target as HTMLInputElement).valueAsNumber)" />
             </span>
           </span>
