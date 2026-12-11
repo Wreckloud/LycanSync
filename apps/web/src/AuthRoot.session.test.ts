@@ -37,7 +37,7 @@ function setup() {
     clearRequest: null, clearPasswordOpen: ref(false), removeConfirm: ref(false), removing: ref(false), submitting: ref(false), ready: ref(true), accessOffer: ref(null),
     onboarding: ref(false), error: ref(''), logoutTarget: ref<AuthUser | null>(null), logoutBusy: ref(false),
     logoutInProgress: false, initializationRequest: null, ApiRequestError, Error, CustomEvent, AbortSignal, AbortController,
-    desktop: { returnToAccountEntry: vi.fn(async () => {}), clearSession: vi.fn(async () => {}),
+    desktop: { returnToAccountEntry: vi.fn(async () => {}), clearSession: vi.fn<() => Promise<{ cleanupFailed: boolean } | void>>(async () => {}),
       getAutoLogin: vi.fn(async () => ({ enabled: true, manualEntryRequired: false })), setAutoLogin: vi.fn(async (_id: string, enabled: boolean) => enabled) },
     authenticatedFetch: vi.fn(async () => Response.json({ id: 'member', nickname: '服务端昵称', avatar: '', administrator: false })),
     sendPresenceHeartbeat: vi.fn(async (): Promise<void> => undefined), setBrowserSession: vi.fn() };
@@ -168,6 +168,20 @@ it('离线仍能移除本机凭据，但不声称已撤销服务器会话', asyn
   await f.confirmClearSession();
   expect(f.context.entryUser.value).toBeNull();
   expect(f.context.error.value).toContain('未能完成服务器端退出');
+});
+
+it('离线删除凭据成功但媒体回收失败，关闭移除框并报告两项结果', async () => {
+  const f = setup();
+  await f.logout();
+  f.context.authRequest.mockRejectedValueOnce(new Error('offline'));
+  f.context.desktop.clearSession.mockResolvedValueOnce({ cleanupFailed: true });
+  f.requestClearSession();
+  await f.confirmClearSession();
+  expect(f.context.entryUser.value).toBeNull();
+  expect(f.context.removeConfirm.value).toBe(false);
+  expect(f.context.error.value).toContain('本机登录信息已清除');
+  expect(f.context.error.value).toContain('未能完成服务器端退出');
+  expect(f.context.error.value).toContain('部分通话资源尚未回收');
 });
 
 it('文件删除失败保持确认框并允许重试', async () => {

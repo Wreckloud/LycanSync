@@ -402,13 +402,16 @@ async function clearLocalSession() {
     try { await authRequest<void>('logout', 'POST'); revoked = true; }
     catch { /* 离线或损坏的凭据仍允许从本机移除。 */ }
     if (!canFinishClearing()) return;
-    if (desktop) await desktop.clearSession();
+    const clearResult = await desktop?.clearSession();
     if (!canFinishClearing()) return;
     setBrowserSession(null);
     expired();
     autoLogin.value = true;
     removeConfirm.value = false;
     if (!revoked) error.value = '本机登录信息已清除，但未能完成服务器端退出。';
+    if (clearResult?.cleanupFailed) {
+      error.value = (error.value || '本机登录信息已清除。') + '部分通话资源尚未回收，重新登录时会再尝试清理。';
+    }
   } catch {
     if (canFinishClearing()) error.value = '无法清除本机登录信息，请检查数据目录的读写权限后重试。';
   }

@@ -205,7 +205,7 @@ interface Window {
     reportCapturePickerTiming(stage: 'screenPickerSourcesReady' | 'screenPickerPreviewReady' | 'screenPickerVisibleReady' | 'screenPickerSelectionReady' | 'screenPickerClosed', durationMs: number,
       details?: { pickerId: number; sourceCount: number; readyCount: number; confirmed?: boolean }): void;
     onUpdateState(callback: (state: StartupUpdateState) => void): () => void;
-    clearSession(): Promise<void>;
+    clearSession(): Promise<{ cleanupFailed: boolean }>;
     returnToAccountEntry(): Promise<void>;
     getAutoLogin(accountId: string): Promise<{ enabled: boolean; manualEntryRequired: boolean }>;
     setAutoLogin(accountId: string, enabled: boolean, manualEntryRequired: boolean): Promise<boolean>;

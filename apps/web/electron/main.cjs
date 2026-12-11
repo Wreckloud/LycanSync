@@ -203,6 +203,7 @@ function cancelChatDownloads() {
 let sessionMutationPromise = Promise.resolve();
 let sessionLoginInProgress = false;
 let sessionClearTask;
+let accountCleanupPending = false;
 let currentActivity = null;
 let startupReady = false;
 let allowQuitAfterMediaHelper = false;
@@ -637,18 +638,20 @@ async function saveSession(token, accountId) {
   });
 }
 
-async function clearSession() {
+async function clearSession({ releaseUi = true } = {}) {
   cancelChatDownloads();
   desktopTray.dismissChatNotice(null);
   sessionRevision++;
   diagnosticFileTask?.abort();
   sessionToken = undefined;
   sessionLoaded = true;
-  try { audioShortcuts.clear(); } catch { console.error('audio shortcut cleanup failed'); }
-  screenShareWindows.closeAll();
-  activityMonitor.stop();
-  activityMonitor.clearMappings();
-  voiceOverlay.clear();
+  if (releaseUi) {
+    try { audioShortcuts.clear(); } catch { console.error('audio shortcut cleanup failed'); }
+    screenShareWindows.closeAll();
+    activityMonitor.stop();
+    activityMonitor.clearMappings();
+    voiceOverlay.clear();
+  }
   // 写入已开始时先等它结束再移除，不能让迟到的旧写入重新生成凭据文件。
   return queueSessionMutation(async () => {
     try { await unlink(resolve(app.getPath('userData'), 'session.bin')); }
@@ -661,9 +664,12 @@ function clearAccountSession() {
   sessionRevision++;
   diagnosticFileTask?.abort();
   sessionClearTask = (async () => {
-    await returnToAccountEntry();
-    await clearSession();
+    // 媒体收尾失败不能阻止移除凭据；登录入口在接入新账号前补做清理。
+    const cleanupFailed = await returnToAccountEntry().then(() => false, () => true);
+    accountCleanupPending = cleanupFailed;
+    await clearSession({ releaseUi: false });
     await loginPreferences.clear();
+    return { cleanupFailed };
   })().finally(() => { sessionClearTask = undefined; });
   return sessionClearTask;
 }
@@ -785,6 +791,12 @@ async function serveApplication(request) {
         sessionLoginInProgress = true;
         ownsLogin = true;
         loginRevision = sessionRevision;
+        if (accountCleanupPending) {
+          try { await returnToAccountEntry(); }
+          catch { return Response.json({ detail: '上次通话资源尚未回收，请重启应用后重新登录。' }, { status: 409 }); }
+          if (loginRevision !== sessionRevision) return Response.json({ detail: '登录流程已变化，请重新确认。' }, { status: 409 });
+          accountCleanupPending = false;
+        }
       }
       failureMessage = '无法连接服务器，请检查网络和服务器状态。';
       if (tokenRequest) tokenRequest.sentAt = performance.now();

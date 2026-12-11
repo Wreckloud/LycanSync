@@ -19,6 +19,7 @@ function proxyFixture(overrides = {}) {
     backend: new URL('https://example.test'),
     sessionToken: 'test-session',
     diagnosticFileTask: undefined, sessionRevision: 0, sessionLoginInProgress: false, sessionClearTask: undefined,
+    accountCleanupPending: false,
     trustedUrl: (url) => url.startsWith('lycan://app/'),
     loadSession: async () => 'test-session',
     saveSession: async () => {},
@@ -211,6 +212,7 @@ function sessionFixture(readEncrypted, overrides = {}) {
   const context = {
     sessionToken: undefined, sessionLoaded: false, sessionLoadPromise: undefined,
     diagnosticFileTask: undefined, sessionRevision: 0, sessionMutationPromise: Promise.resolve(), sessionClearTask: undefined,
+    accountCleanupPending: false,
     backend: new URL('https://example.test'), resolve,
     app: { getPath: () => 'isolated-profile' },
     readFile: async () => { counts.reads++; return readEncrypted(); },
@@ -658,6 +660,34 @@ test('显式清除的媒体收尾与偏好清理期间不开始新的认证', as
   const f = proxyFixture({ loadSession: async () => undefined, sessionClearTask: Promise.resolve(),
     net: { fetch: async () => loginResult() } });
   assert.equal((await f.serve(loginRequest('qq/exchange'))).status, 409);
+});
+
+test('上次删除凭据后的媒体清理失败，重新认证前先重试清理', async () => {
+  const calls = [];
+  const f = proxyFixture({ loadSession: async () => undefined, accountCleanupPending: true,
+    net: { fetch: async () => { calls.push('login'); return loginResult(); } } });
+  f.context.returnToAccountEntry = async () => { calls.push('cleanup'); throw new Error('media still running'); };
+  assert.equal((await f.serve(loginRequest('qq/exchange'))).status, 409);
+  assert.deepEqual(calls, ['cleanup']);
+  f.context.returnToAccountEntry = async () => { calls.push('cleanup'); };
+  assert.equal((await f.serve(loginRequest('qq/exchange'))).status, 200);
+  assert.deepEqual(calls, ['cleanup', 'cleanup', 'login']);
+});
+
+test('显式移除遇到媒体清理失败仍删除旧凭据和偏好并返回清理结果', async () => {
+  const calls = [];
+  const f = sessionFixture(async () => encryptedTestSession(), {
+    returnToAccountEntry: async () => { calls.push('media'); throw new Error('test media stop'); },
+    unlink: async () => { calls.push('credentials'); },
+    loginPreferences: { clear: async () => { calls.push('preferences'); } },
+    screenShareWindows: { closeAll: () => { throw new Error('no duplicate resource cleanup'); } },
+  });
+  assert.ok(await f.loadSession());
+  const result = await f.clearAccount();
+  assert.equal(result.cleanupFailed, true);
+  assert.deepEqual(calls, ['media', 'credentials', 'preferences']);
+  assert.equal(await f.loadSession(), undefined);
+  assert.equal(f.context.accountCleanupPending, true);
 });
 
 test('显式清除进入媒体收尾就失效旧认证，重复IPC共用一次完整清理', async () => {
