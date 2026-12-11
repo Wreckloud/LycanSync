@@ -224,7 +224,10 @@ defineExpose({ contains: (target: Node | null) => Boolean(surface.value?.contain
               <p v-if="lastOnline">上次在线：{{ lastOnline }}</p>
               <p v-if="recentGameDescription">{{ recentGameDescription }}</p>
             </div>
-            <p v-if="voiceDescription && !voiceError" class="profile-voice-time"><Headphones :size="13" aria-hidden="true" />{{ voiceDescription }}</p>
+            <template v-if="voiceDescription && (!voiceError || ownVoice)">
+              <p class="profile-voice-time"><Headphones :size="13" aria-hidden="true" />{{ voiceDescription }}</p>
+              <p v-if="voiceError" class="profile-voice-error" role="status">{{ voiceError }}</p>
+            </template>
             <p v-else-if="voiceError" class="profile-voice-error" role="alert">{{ voiceError }}
               <button v-if="!ownVoice" type="button" @click="emit('retry')">重试</button>
             </p>

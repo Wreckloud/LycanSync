@@ -8,7 +8,7 @@ import type { RtcRoomSummary } from './rtc/roomSummaryApi';
 
 const script = parse(readFileSync(new URL('./App.vue', import.meta.url), 'utf8')).descriptor.scriptSetup!.content;
 const sourceFile = ts.createSourceFile('App.ts', script, ts.ScriptTarget.Latest, true);
-const functionNames = ['refreshOnActivation', 'handlePresenceNetworkRestored', 'rememberLeavingMembers', 'leaveVoice'];
+const functionNames = ['refreshOnActivation', 'handlePresenceNetworkRestored', 'rememberLeavingMembers', 'leaveVoice', 'roomOccupancyCount'];
 const variableNames = ['voicePreview', 'roomSummary', 'groupHasVoiceActivity'];
 const callbacks = sourceFile.statements.filter(statement => {
   if (ts.isFunctionDeclaration(statement)) return Boolean(statement.name && functionNames.includes(statement.name.text));
@@ -38,7 +38,8 @@ function setup() {
     selectedGroupId: ref<string | null>('group'), joinedGroupId: ref<string | null>('group'),
     joiningGroupId: ref<string | null>(null), joinedGroupDetail: ref<unknown>(null),
     locallyLeftVoiceGroupId: ref<string | null>(null), roomSummaryRefreshVersion: ref(0),
-    summaryError: ref<string | null>(null), roomOccupancies: ref<Record<string, number>>({ group: 2 }),
+    summaryError: ref<string | null>(null), ROOM_OCCUPANCY_MAX_AGE_MS: 30_000,
+    roomOccupancies: ref<Record<string, { participantCount: number; observedAt: number }>>({ group: { participantCount: 2, observedAt: Date.now() } }),
     roomOccupancyRequest: new AbortController(), joinAttempt: 0, lastActivationRefreshAt: 0, listRequest: null,
     departingGroupId: ref<string | null>(null), callbarLeaving: ref(false),
     pendingSwitchGroupId: ref<string | null>(null), viewerNotice: ref(''),
@@ -57,7 +58,7 @@ function setup() {
   const sandbox = { ...state, showingJoinedGroup };
   const app = scope.run(() => runInNewContext(`${compiled}\n({ ${functionNames.join(', ')}, roomSummary, groupHasVoiceActivity })`, sandbox)) as {
     refreshOnActivation: () => void; handlePresenceNetworkRestored: () => void;
-    leaveVoice: () => void; roomSummary: { value: RtcRoomSummary | null }; groupHasVoiceActivity: (groupId: string) => boolean;
+    leaveVoice: () => void; roomSummary: { value: RtcRoomSummary | null }; groupHasVoiceActivity: (groupId: string) => boolean | null;
   };
   return { scope, state: sandbox, app, rawSummary, leaving, stop: () => { state.ownPresence.stopped = true; scope.stop(); } };
 }
@@ -71,7 +72,7 @@ it('离房立即过滤自己并保留朋友；清理确认后再刷新，旧占�
     expect(state.joinedGroupId.value).toBeNull();
     expect(app.roomSummary.value?.participants.map((member) => member.participantIdentity)).toEqual(['user-friend']);
     expect(app.roomSummary.value?.participantCount).toBe(1);
-    expect(state.roomOccupancies.value.group).toBe(1);
+    expect(state.roomOccupancies.value.group.participantCount).toBe(1);
     expect(state.roomOccupancyRequest.signal.aborted).toBe(true);
     expect(state.refreshGroups).toHaveBeenCalledWith(true, false);
     expect(state.refreshRoomOccupancies).not.toHaveBeenCalled();
@@ -189,18 +190,24 @@ it('本人和群成员的音乐/游戏展示一致，离线和关闭动态均不
 });
 
 function setupOccupancies() {
-  const declaration = sourceFile.statements.find((statement) => ts.isFunctionDeclaration(statement)
-    && statement.name?.text === 'refreshRoomOccupancies')!;
-  const body = ts.transpile(declaration.getText(sourceFile), { target: ts.ScriptTarget.ES2022 });
+  const callbacks = sourceFile.statements.filter(statement => (ts.isFunctionDeclaration(statement)
+    && ['refreshRoomOccupancies', 'roomOccupancyCount', 'groupRailDetail'].includes(statement.name?.text ?? ''))
+    || (ts.isVariableStatement(statement) && statement.declarationList.declarations[0].name.getText(sourceFile) === 'groupHasVoiceActivity'));
+  const body = ts.transpile(callbacks.map(statement => statement.getText(sourceFile)).join('\n'), { target: ts.ScriptTarget.ES2022 });
   const pending: Array<{ resolve: (rooms: Array<{ groupId: string; participantCount: number }>) => void;
     reject: (error: Error) => void; signal: AbortSignal }> = [];
-  const state = { roomOccupancyRequest: null as AbortController | null, roomOccupancies: ref<Record<string, number>>({}),
-    groups: ref([{ id: 'group' }]),
-    AbortController, requestRoomOccupancies: vi.fn((signal: AbortSignal) => new Promise((resolve, reject) => {
+  const state = { roomOccupancyRequest: null as AbortController | null,
+    roomOccupancies: ref<Record<string, { participantCount: number; observedAt: number }>>({}),
+    groups: ref([{ id: 'group' }]), joinedGroupId: ref(null), selectedGroupId: ref(null), roomSummary: ref(null),
+    groupUnreadLabel: () => '',
+    AbortController, Date, ROOM_OCCUPANCY_MAX_AGE_MS: 30_000,
+    requestRoomOccupancies: vi.fn((signal: AbortSignal) => new Promise((resolve, reject) => {
       pending.push({ resolve, reject, signal });
     })) };
-  const refresh = runInNewContext(`${body}\nrefreshRoomOccupancies`, state) as (force?: boolean) => Promise<void>;
-  return { state, pending, refresh };
+  const methods = runInNewContext(`${body}\n({ refreshRoomOccupancies, groupRailDetail })`, state) as {
+    refreshRoomOccupancies: (force?: boolean) => Promise<void>; groupRailDetail: (groupId: string) => string | undefined;
+  };
+  return { state, pending, refresh: methods.refreshRoomOccupancies, railDetail: methods.groupRailDetail };
 }
 
 it('慢速占用请求不被周期刷新反复取消，完成后可以继续查询', async () => {
@@ -215,7 +222,30 @@ it('慢速占用请求不被周期刷新反复取消，完成后可以继续查�
   const second = refresh();
   pending[1].resolve([{ groupId: 'group', participantCount: 2 }]);
   await second;
-  expect(state.roomOccupancies.value.group).toBe(2);
+  expect(state.roomOccupancies.value.group.participantCount).toBe(2);
+});
+
+it('批量人数超过 30 秒后过期，已挂起的查询不会延长旧快照', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const { state, pending, refresh, railDetail } = setupOccupancies();
+  try {
+    const initial = refresh();
+    pending[0].resolve([{ groupId: 'group', participantCount: 2 }]);
+    await initial;
+    vi.setSystemTime(Date.now() + 29_999);
+    const slow = refresh();
+    expect(state.roomOccupancies.value).toHaveProperty('group');
+    expect(railDetail('group')).toBe('双击加入语音');
+    vi.setSystemTime(Date.now() + 1);
+    await refresh();
+    expect(state.roomOccupancies.value).toEqual({});
+    expect(railDetail('group')).toBe('语音人数暂不可用');
+    expect(pending[1].signal.aborted).toBe(false);
+    pending[1].resolve([{ groupId: 'group', participantCount: 0 }]);
+    await slow;
+    expect(state.roomOccupancies.value).toHaveProperty('group');
+    expect(railDetail('group')).toBeUndefined();
+  } finally { vi.useRealTimers(); }
 });
 
 it('离房完成后的强制刷新取消旧快照，旧结果不覆盖新人数', async () => {
@@ -227,7 +257,7 @@ it('离房完成后的强制刷新取消旧快照，旧结果不覆盖新人数'
   await current;
   pending[0].resolve([{ groupId: 'group', participantCount: 1 }]);
   await old;
-  expect(state.roomOccupancies.value.group).toBe(0);
+  expect(state.roomOccupancies.value.group.participantCount).toBe(0);
   expect(state.roomOccupancyRequest).toBeNull();
 });
 
@@ -238,19 +268,19 @@ it('旧的批量人数返回时只保留仍有群权限的结果', async () => {
   state.groups.value = [{ id: 'group' }];
   pending[0].resolve([{ groupId: 'revoked', participantCount: 3 }, { groupId: 'group', participantCount: 1 }]);
   await old;
-  expect(state.roomOccupancies.value).toEqual({ group: 1 });
+  expect(state.roomOccupancies.value).toEqual({ group: expect.objectContaining({ participantCount: 1 }) });
 });
 
 it('占用查询失败保留最后人数并结束等待，下一轮能够重试', async () => {
   const { state, pending, refresh } = setupOccupancies();
-  state.roomOccupancies.value = { group: 1 };
+  state.roomOccupancies.value = { group: { participantCount: 1, observedAt: Date.now() } };
   const failed = refresh();
   pending[0].reject(new Error('network unavailable'));
   await failed;
-  expect(state.roomOccupancies.value.group).toBe(1);
+  expect(state.roomOccupancies.value.group.participantCount).toBe(1);
   expect(state.roomOccupancyRequest).toBeNull();
   const retrying = refresh();
   pending[1].resolve([{ groupId: 'group', participantCount: 0 }]);
   await retrying;
-  expect(state.roomOccupancies.value.group).toBe(0);
+  expect(state.roomOccupancies.value.group.participantCount).toBe(0);
 });

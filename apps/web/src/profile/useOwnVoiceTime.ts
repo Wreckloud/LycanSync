@@ -25,7 +25,10 @@ function createOwnVoiceTime() {
         fetchedAt = Date.now();
       }
     } catch (reason) {
-      if (!current.signal.aborted && seconds.value === null) error.value = reason instanceof Error ? reason.message : '无法读取语音时长';
+      if (!current.signal.aborted) {
+        error.value = seconds.value === null ? (reason instanceof Error ? reason.message : '无法读取语音时长')
+          : seconds.value > 0 ? '暂未更新，显示上次记录' : '语音时长暂未更新';
+      }
     }
   });
   return { seconds, error, viewers };

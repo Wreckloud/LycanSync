@@ -21,6 +21,16 @@ const positioning = parsed.statements.filter(statement => statement.getText(pars
   .map(statement => statement.getText(parsed)).join('\n');
 afterEach(() => { vi.useRealTimers(); });
 
+it('个人时长刷新失败时同时展示上次记录和状态提示', async () => {
+  const html = await renderToString(createSSRApp(ProfilePopover, {
+    anchor: null, inline: true, placement: 'left', label: '资料', nickname: '自己', avatar: '', status: 'ONLINE', statusLabel: '在线',
+    voiceSeconds: 3600, voiceError: '暂未更新，显示上次记录', ownVoice: true,
+  }));
+  expect(html).toContain('profile-voice-time');
+  expect(html).toContain('1 小时');
+  expect(html).toContain('暂未更新，显示上次记录');
+});
+
 it('已注销资料即使带有旧缓存，也仅显示统一昵称与默认头像，不追加注销后缀', async () => {
   const props = { anchor: null, inline: true, placement: 'left' as const, label: '资料',
     nickname: '原来的昵称', avatar: 'https://example.com/old-avatar.png', signature: '原来的签名',

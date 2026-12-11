@@ -103,6 +103,7 @@ const JOIN_STAGE_LABELS = { microphone: '正在结束麦克风试听…',
 const CALLBAR_EXIT_DURATION_MS = 180;
 const GROUP_LIST_REFRESH_INTERVAL_MS = 30_000;
 const ROOM_OCCUPANCY_REFRESH_INTERVAL_MS = 5_000;
+const ROOM_OCCUPANCY_MAX_AGE_MS = 30_000;
 const RECENT_GROUP_DETAILS = 2;
 const audioPreferences = useAudioPreferences(props.user.id);
 const { inputGain, outputVolume, backgroundMediaVolume, focusedShareVolume, focusedMediaBackground, voiceVolumeBalance } = audioPreferences;
@@ -377,8 +378,12 @@ async function shareAndRecord() {
   await toggleScreenShare(true);
 }
 const activityMappings = useActivityMappings(props.user.id, desktop, undefined, () => currentActivity.value?.selectedExecutable);
-const roomOccupancies = ref<Record<string, number>>({});
+const roomOccupancies = ref<Record<string, { participantCount: number; observedAt: number }>>({});
 async function refreshRoomOccupancies(force = false) {
+  const now = Date.now();
+  for (const [groupId, snapshot] of Object.entries(roomOccupancies.value)) {
+    if (now - snapshot.observedAt >= ROOM_OCCUPANCY_MAX_AGE_MS) delete roomOccupancies.value[groupId];
+  }
   // 周期刷新复用在途请求；明确的离房/网络恢复才取消旧请求，避免慢网络下反复中止。
   if (roomOccupancyRequest && !roomOccupancyRequest.signal.aborted && !force) return;
   roomOccupancyRequest?.abort();
@@ -388,8 +393,9 @@ async function refreshRoomOccupancies(force = false) {
     const result = await requestRoomOccupancies(request.signal);
     if (!request.signal.aborted) {
       const groupIds = new Set(groups.value.map(group => group.id));
+      const observedAt = Date.now();
       roomOccupancies.value = Object.fromEntries(result.filter(room => groupIds.has(room.groupId))
-        .map(room => [room.groupId, room.participantCount]));
+        .map(room => [room.groupId, { participantCount: room.participantCount, observedAt }]));
     }
   } catch {
     // RTC 摘要短暂不可用时保留最后一次人数，避免语音提示闪烁。
@@ -969,12 +975,17 @@ const roomSummary = computed(() => {
   const participants = summary.participants.filter((participant) => participant.participantIdentity !== `user-${props.user.id}`);
   return { participantCount: participants.length, participants };
 });
+function roomOccupancyCount(groupId: string) {
+  const snapshot = roomOccupancies.value[groupId];
+  return snapshot && Date.now() - snapshot.observedAt < ROOM_OCCUPANCY_MAX_AGE_MS ? snapshot.participantCount : null;
+}
 const previewCount = computed(() => roomSummary.value?.participantCount
-  ?? (selectedGroupId.value && !summaryError.value && !groupError.value ? roomOccupancies.value[selectedGroupId.value] ?? 0 : 0));
-const groupHasVoiceActivity = (groupId: string) => {
+  ?? (selectedGroupId.value && !summaryError.value && !groupError.value ? roomOccupancyCount(selectedGroupId.value) ?? 0 : 0));
+const groupHasVoiceActivity = (groupId: string): boolean | null => {
   if (joinedGroupId.value === groupId) return true;
   if (selectedGroupId.value === groupId && roomSummary.value) return roomSummary.value.participantCount > 0;
-  return (roomOccupancies.value[groupId] ?? 0) > 0;
+  const count = roomOccupancyCount(groupId);
+  return count === null ? null : count > 0;
 };
 const currentMembers = computed(() => joinedGroupDetail.value?.members ?? []);
 const memberOnlineStatus = (member: Pick<GroupMember, 'userId'>) => {
@@ -1146,7 +1157,7 @@ function rememberLeavingMembers(groupId: string) {
   const participants = rtc.participants.filter(participant => participant.identity !== `user-${props.user.id}`)
     .map(participant => ({ participantIdentity: participant.identity, displayName: participant.name || participant.identity }));
   voicePreview.remember(groupId, { participantCount: participants.length, participants });
-  roomOccupancies.value = { ...roomOccupancies.value, [groupId]: participants.length };
+  roomOccupancies.value[groupId] = { participantCount: participants.length, observedAt: Date.now() };
 }
 
 function leaveVoice() {
@@ -1313,7 +1324,8 @@ function groupUnreadBadge(groupId: string) {
 }
 
 function groupRailDetail(groupId: string) {
-  const voice = joinedGroupId.value === groupId ? '语音中' : groupHasVoiceActivity(groupId) ? '双击加入语音' : '';
+  const active = groupHasVoiceActivity(groupId);
+  const voice = joinedGroupId.value === groupId ? '语音中' : active === null ? '语音人数暂不可用' : active ? '双击加入语音' : '';
   return [groupUnreadLabel(groupId), voice].filter(Boolean).join(' · ') || undefined;
 }
 
