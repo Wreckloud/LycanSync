@@ -37,7 +37,7 @@ function applyBitrate() {
 
 function resetBitrate() {
   if (props.disabled) return;
-  bitrateDraft.value = String(recommendedMbps.value);
+  bitrateDraft.value = String(props.modelValue.bitrateMbps ?? recommendedMbps.value);
   bitrateError.value = '';
   if (props.modelValue.bitrateMbps !== undefined) {
     emit('update:modelValue', { resolution: props.modelValue.resolution, fps: props.modelValue.fps });

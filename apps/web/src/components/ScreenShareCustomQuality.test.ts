@@ -62,6 +62,24 @@ it('编辑不提前应用，点击应用才发出手动配置；修改尺寸保�
   } finally { scope.stop(); }
 });
 
+it('恢复推荐时显示已生效的手动值，直到父层确认', async () => {
+  const { scope, props, emit, controls } = setup({ resolution: 1080, fps: 60, bitrateMbps: 5 });
+  try {
+    controls.bitrateDraft.value = '8';
+    controls.resetBitrate();
+    expect(emit).toHaveBeenCalledExactlyOnceWith('update:modelValue', { resolution: 1080, fps: 60 });
+    expect(controls.bitrateDraft.value).toBe('5');
+    // 父层拒绝时不会回写配置，输入框应继续显示当前手动上限。
+    await nextTick();
+    expect(controls.bitrateDraft.value).toBe('5');
+
+    controls.resetBitrate();
+    props.modelValue = { resolution: 1080, fps: 60 };
+    await nextTick();
+    expect(controls.bitrateDraft.value).toBe('12');
+  } finally { scope.stop(); }
+});
+
 it.each(['', '0', '0.75', '51', 'Infinity'])('非法输入 %s 留在局部错误区，不提交或钳成另一个值', (value) => {
   const { scope, controls, emit } = setup();
   try {
