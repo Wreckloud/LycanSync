@@ -174,6 +174,7 @@ interface Window {
   lycanViewerWindow?: {
     ready(): Promise<import('./viewing/viewerPage').ViewerWindowState>;
     setPinned(enabled: boolean): Promise<import('./viewing/viewerPage').ViewerWindowState>;
+    compact(): Promise<void>;
     toggleFullscreen(): Promise<void>;
     exitFullscreen(): Promise<void>;
     onState(callback: (state: import('./viewing/viewerPage').ViewerWindowState) => void): () => void;

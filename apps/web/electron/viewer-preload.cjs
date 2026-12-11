@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('lycanViewerWindow', {
   ready: () => ipcRenderer.invoke('viewer:ready'),
   setPinned: (enabled) => ipcRenderer.invoke('viewer:pin', enabled),
+  compact: () => ipcRenderer.invoke('viewer:compact'),
   toggleFullscreen: () => ipcRenderer.invoke('viewer:fullscreen'),
   exitFullscreen: () => ipcRenderer.invoke('viewer:fullscreen', false),
   onState: (callback) => {

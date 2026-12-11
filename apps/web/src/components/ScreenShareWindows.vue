@@ -106,7 +106,7 @@ function select(identity: string) {
 }
 
 function selectWatching(identity: string) {
-  if (watchingPanel.value?.restoreStage()) view.select(identity);
+  if (view.select(identity)) watchingPanel.value?.restoreStage();
 }
 
 function detachWatching() {
@@ -175,8 +175,8 @@ defineExpose({ closeAll, disarmAll: windows.disarmAll, count, inlineExpanded, in
         :reconnecting="rtc.status === 'reconnecting'" detached
         @return="returnWatching" @notice="emit('notice', $event)">
         <template #control="{ identity }"><slot name="control" :identity="identity" /></template>
-        <template #default="{ previewsMounted, stageTooShort }">
-          <HorizontalScroll label="语音成员" :center-key="watchingCardsOnly ? undefined : focusedIdentity"><TransitionGroup name="member-card" tag="div" class="viewing-member-strip" @before-leave="($event as HTMLElement).inert = true"><slot :select="selectWatching" :visible="true" :previews-mounted="previewsMounted" :focused-identity="watchingCardsOnly ? undefined : focusedIdentity" :watching-elsewhere="false" :preview-only="stageTooShort" /></TransitionGroup></HorizontalScroll>
+        <template #default="{ previewsMounted }">
+          <HorizontalScroll label="语音成员" :center-key="watchingCardsOnly ? undefined : focusedIdentity"><TransitionGroup name="member-card" tag="div" class="viewing-member-strip" @before-leave="($event as HTMLElement).inert = true"><slot :select="selectWatching" :visible="true" :previews-mounted="previewsMounted" :focused-identity="watchingCardsOnly ? undefined : focusedIdentity" :watching-elsewhere="false" /></TransitionGroup></HorizontalScroll>
         </template>
       </CallViewingPanel>
     </section>

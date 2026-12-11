@@ -3,6 +3,7 @@ const { resolve } = require('node:path');
 const VIEWER_PAGE = 'lycan://app/viewer.html';
 const VIEWER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const READY_TIMEOUT_MS = 8000;
+const WATCHING_MIN_HEIGHT = 240;
 
 function viewerId(url, frameName) {
   if (typeof url !== 'string' || !url.startsWith(`${VIEWER_PAGE}#`)) return undefined;
@@ -95,12 +96,12 @@ function createScreenShareWindows() {
       const id = viewerId(url, frameName);
       if (!id || viewers.has(id) || window.isDestroyed() || postBody || disposition === 'background-tab') return { action: 'deny' };
       const watching = frameName === `lycan-watching-${id}`;
-      const entry = { id, window: undefined, ready: false };
+      const entry = { id, window: undefined, ready: false, watching };
       entry.timer = setTimeout(() => destroy(entry, true), READY_TIMEOUT_MS);
       entry.timer.unref?.();
       viewers.set(id, entry);
       return { action: 'allow', outlivesOpener: false, overrideBrowserWindowOptions: {
-        width: 960, height: 600, minWidth: watching ? 480 : 320, minHeight: 240,
+        width: 960, height: 600, minWidth: watching ? 480 : 320, minHeight: WATCHING_MIN_HEIGHT,
         frame: true, show: false, backgroundColor: '#10151a', title: 'LycanSync · 观看共享', icon: resolve(__dirname, 'app-windows.ico'),
         autoHideMenuBar: true, alwaysOnTop: watching, resizable: true, maximizable: true, minimizable: true,
         ...(watching && process.platform === 'win32' ? {
@@ -152,6 +153,13 @@ function createScreenShareWindows() {
       const current = state(entry);
       if (current.pinned !== enabled) throw new Error('系统未能确认窗口置顶。');
       return current;
+    },
+    compact(event) {
+      const entry = trustedEntry(event);
+      if (!entry.ready || !entry.watching) throw new Error('观看窗口无法收起。');
+      const window = entry.window;
+      if (window.isMaximized()) window.unmaximize();
+      window.setSize(window.getSize()[0], WATCHING_MIN_HEIGHT);
     },
     fullscreen(event, enabled) {
       const entry = trustedEntry(event);

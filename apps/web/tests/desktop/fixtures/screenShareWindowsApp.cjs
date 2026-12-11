@@ -55,6 +55,7 @@ app.whenReady().then(async () => {
   manager.attach(main);
   ipcMain.handle('viewer:ready', (event) => manager.ready(event));
   ipcMain.handle('viewer:pin', (event, enabled) => manager.pin(event, enabled));
+  ipcMain.handle('viewer:compact', (event) => manager.compact(event));
   ipcMain.handle('viewer:fullscreen', (event, enabled) => manager.fullscreen(event, enabled));
   ipcMain.handle('window:visibility', (event) => {
     if (event.sender !== main.webContents || event.senderFrame !== main.webContents.mainFrame) throw new Error('来源无效');

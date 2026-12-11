@@ -1134,6 +1134,10 @@ ipcMain.handle('viewer:pin', (event, enabled) => {
   if (closing) throw new Error('应用正在关闭。');
   return screenShareWindows.pin(event, enabled);
 });
+ipcMain.handle('viewer:compact', (event) => {
+  if (closing) throw new Error('应用正在关闭。');
+  screenShareWindows.compact(event);
+});
 ipcMain.handle('viewer:focus', (event, id) => {
   if (!trustedSender(event) || closing) throw new Error('请求来源无效');
   screenShareWindows.focus(id);

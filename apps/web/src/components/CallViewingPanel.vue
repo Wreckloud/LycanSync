@@ -84,7 +84,8 @@ const { width, height, minimumHeight, maximumHeight, shortDetached, detachedMemb
   setHeight: value => { props.view.height = value; },
 });
 const manuallyCollapsed = ref(false);
-const cardsOnly = computed(() => Boolean(props.detached) && (shortDetached.value || manuallyCollapsed.value));
+const cardsOnly = computed(() => Boolean(props.detached) && (manuallyCollapsed.value || shortDetached.value && !focus.value));
+watch(shortDetached, (short) => { if (!short) manuallyCollapsed.value = false; });
 const restoringDetachedStage = ref(false);
 const outgoingStageHeight = ref<number | null>(null);
 const detachedCardsVisible = computed(() => cardsOnly.value || restoringDetachedStage.value);
@@ -144,9 +145,19 @@ watch(cardsOnly, (onlyCards) => {
 });
 watch(() => drawingTarget.value?.sid, () => { drawing.value = false; }, { flush: 'sync' });
 function restoreStage() {
-  if (shortDetached.value) return false;
   manuallyCollapsed.value = false;
-  return true;
+}
+
+function collapseWatching() {
+  const owner = panel.value?.ownerDocument.defaultView;
+  if (!owner) return;
+  if (owner.lycanViewerWindow) {
+    void owner.lycanViewerWindow.compact().catch(() => emit('notice', '无法收低观看窗口，请拖动窗框调整。'));
+  } else {
+    owner.resizeTo(owner.outerWidth, 240);
+  }
+  props.view.expanded = false;
+  manuallyCollapsed.value = true;
 }
 const dragHeight = ref<number | null>(null);
 const memberBlend = ref(0);
@@ -444,7 +455,7 @@ function escape(event: KeyboardEvent) {
   if (drawing.value) drawing.value = false;
   else if (cardsOnly.value) return;
   else if (props.view.expanded) props.view.expanded = false;
-  else if (props.detached) manuallyCollapsed.value = true;
+  else if (props.detached) collapseWatching();
   else props.view.collapse();
   event.preventDefault();
   event.stopPropagation();
@@ -605,7 +616,7 @@ onScopeDispose(() => {
                 <button type="button" :aria-label="detached ? '返回主界面' : '弹出观看区'" :title="detached ? '返回主界面' : '弹出观看区'"
                   @click="detached ? emit('return') : emit('detach')"><ArrowLeft v-if="detached" :size="15" /><ExternalLink v-else :size="15" /></button>
                 <button v-if="detached" type="button" aria-label="收起共享画面" title="收起共享画面"
-                  @click="manuallyCollapsed = true"><X :size="15" /></button>
+                  @click="collapseWatching"><X :size="15" /></button>
                 <button v-else type="button" aria-label="退出观看" title="退出观看" @click="view.collapse()"><X :size="15" /></button>
               </div>
             </div>
@@ -625,7 +636,7 @@ onScopeDispose(() => {
         :style="memberBlend ? { opacity: memberBlend } : undefined" :inert="memberBlend > 0">
         <div class="layout-reveal-inner">
           <div class="viewing-members-panel">
-            <slot :previews-mounted="showMembers || restoringDetachedStage || watchingMembersMotion" :stage-too-short="shortDetached" />
+            <slot :previews-mounted="showMembers || restoringDetachedStage || watchingMembersMotion" />
           </div>
         </div>
       </div>

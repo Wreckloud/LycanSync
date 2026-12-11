@@ -1925,7 +1925,7 @@ test('观看小窗缩到最小时，状态、成员按钮和展开的音量滑�
   await expect.poll(() => viewer.isClosed()).toBe(true);
 });
 
-test('小窗过低显示成员卡片，拉高后恢复网格或同一聚焦画面', async ({ page }) => {
+test('矮窗保留聚焦，且能收起到成员卡片再换一路', async ({ page }) => {
   await sharing(page, ['A', 'B', 'C']);
   await page.evaluate(() => {
     const rtc = (window as unknown as { __viewingTest: {
@@ -1960,7 +1960,7 @@ test('小窗过低显示成员卡片，拉高后恢复网格或同一聚焦画�
   await expect(cards).toHaveCSS('--fade-right', '28px');
   expect(await cards.evaluate(element => getComputedStyle(element).maskImage)).toContain('linear-gradient');
   await expect(cards.getByLabel('成员A的共享画面', { exact: true })).toBeVisible();
-  await expect(cards.getByRole('button', { name: '观看成员A的共享画面', exact: true })).toHaveCount(0);
+  await expect(cards.getByRole('button', { name: '观看成员A的共享画面', exact: true })).toBeVisible();
   await expect(viewer.locator('.viewing-fold')).toHaveCount(0);
   await expect(viewer.getByRole('button', { name: '返回主界面', exact: true })).toHaveCount(0);
   await expect.poll(() => cards.getByTestId('participant-card').first().evaluate(card => {
@@ -2000,17 +2000,29 @@ test('小窗过低显示成员卡片，拉高后恢复网格或同一聚焦画�
   await resize(460);
   await expect(cards).toBeVisible();
   await resize(240);
-  await expect(viewer.locator('.is-detached')).toHaveClass(/is-cards-only/);
+  await expect(tiles).toHaveCount(1);
+  await expect(tiles.locator('.viewing-caption')).toContainText('成员B');
+  await expect(viewer.locator('.viewing-stage')).toHaveCSS('height', '240px');
   await resize(460);
   await expect(tiles.locator('.viewing-caption').first()).toContainText('成员B');
+  await viewer.evaluate(() => {
+    window.resizeTo = (_, height) => { document.body.dataset.requestedWindowHeight = String(height); };
+  });
+  await viewer.getByRole('button', { name: '放大聚焦画面', exact: true }).hover();
+  await viewer.getByRole('button', { name: '收起共享画面', exact: true }).click();
+  await expect(viewer.locator('body')).toHaveAttribute('data-requested-window-height', '240');
+  await resize(240);
+  await expect(viewer.locator('.is-detached')).toHaveClass(/is-cards-only/);
+  const selectA = cards.getByRole('button', { name: '观看成员A的共享画面', exact: true });
+  await selectA.click();
+  await expect(viewer.locator('.viewing-grid.is-focus .viewing-caption').first()).toContainText('成员A');
+  expect(viewer.viewportSize()?.height).toBe(240);
   await viewer.getByRole('button', { name: '放大聚焦画面', exact: true }).hover();
   await viewer.getByRole('button', { name: '收起共享画面', exact: true }).click();
   await expect(viewer.locator('.is-detached')).toHaveClass(/is-cards-only/);
-  await cards.getByRole('button', { name: '观看成员A的共享画面', exact: true }).click();
-  await expect(viewer.locator('.viewing-grid.is-focus .viewing-caption').first()).toContainText('成员A');
-  await resize(240);
-  await expect(viewer.locator('.is-detached')).toHaveClass(/is-cards-only/);
   await expect(viewer.getByRole('button', { name: '返回主界面', exact: true })).toHaveCount(0);
+  await resize(460);
+  await expect(tiles.locator('.viewing-caption')).toContainText('成员A');
   await viewer.close();
   await expect.poll(() => viewer.isClosed()).toBe(true);
 });
