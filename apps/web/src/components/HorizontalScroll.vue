@@ -15,6 +15,7 @@ let scrollPreference: MediaQueryList | undefined;
 let content: Element | null = null;
 let scrollFrame: number | undefined;
 let scrollTarget: number | undefined;
+let pendingCenterKey: string | undefined;
 
 function cancelScroll() {
   if (scrollFrame !== undefined) owner?.cancelAnimationFrame(scrollFrame);
@@ -42,17 +43,24 @@ function scrollTo(left: number) {
   scrollFrame = owner.requestAnimationFrame(step);
 }
 
-watch(() => props.centerKey, async (key) => {
-  cancelScroll();
-  if (!key) return;
-  await nextTick();
+function centerPending() {
   const element = viewport.value;
-  if (props.centerKey !== key || !element || !element.clientWidth || element.scrollWidth <= element.clientWidth) return;
+  const key = pendingCenterKey;
+  if (!key || !owner || !element?.clientWidth) return;
+  // 隐藏时保留一次定位，获得宽度后消费，后续尺寸变化不抢回滚动位置。
+  pendingCenterKey = undefined;
+  if (element.scrollWidth <= element.clientWidth) return;
   const selected = [...element.querySelectorAll<HTMLElement>('[data-scroll-key]')].find(item => item.dataset.scrollKey === key);
   if (!selected) return;
   const card = selected.getBoundingClientRect();
   const bounds = element.getBoundingClientRect();
   scrollTo(element.scrollLeft + card.left + card.width / 2 - bounds.left - element.clientLeft - element.clientWidth / 2);
+}
+
+watch(() => props.centerKey, (key) => {
+  cancelScroll();
+  pendingCenterKey = key;
+  if (key) void nextTick(centerPending);
 }, { immediate: true });
 
 function observeContent() {
@@ -62,6 +70,7 @@ function observeContent() {
     if (current) observer?.observe(current);
     content = current;
   }
+  centerPending();
   update();
 }
 
@@ -75,6 +84,7 @@ function update() {
 function scroll(direction: number) {
   const element = viewport.value;
   if (!element) return;
+  pendingCenterKey = undefined;
   scrollTo((scrollTarget ?? element.scrollLeft) + direction * element.clientWidth * 0.75);
 }
 
@@ -86,6 +96,7 @@ function stopAnimatedScroll() {
 function wheel(event: WheelEvent) {
   const element = viewport.value;
   if (!element || event.ctrlKey) return;
+  pendingCenterKey = undefined;
   if (Math.abs(event.deltaX) >= Math.abs(event.deltaY)) { cancelScroll(); return; }
   const delta = event.deltaY * (event.deltaMode === 1 ? 20 : event.deltaMode === 2 ? element.clientWidth : 1);
   if (scrollTarget === undefined && (delta < 0 ? element.scrollLeft <= 0
@@ -107,6 +118,7 @@ function moveDrag(event: PointerEvent) {
   const element = viewport.value;
   if (!drag || drag.pointer !== event.pointerId || !element) return;
   if (!drag.moved && Math.abs(event.clientX - drag.x) < 6) return;
+  pendingCenterKey = undefined;
   drag.moved = true;
   suppressClick = true;
   element.setPointerCapture(event.pointerId);
@@ -134,7 +146,7 @@ onMounted(() => {
   scrollPreference.addEventListener('change', stopAnimatedScroll);
   observer = new element.ownerDocument.defaultView!.ResizeObserver(() => {
     if (frame !== undefined) return;
-    frame = owner!.requestAnimationFrame(() => { frame = undefined; update(); });
+    frame = owner!.requestAnimationFrame(() => { frame = undefined; observeContent(); });
   });
   observer.observe(element);
   observeContent();
@@ -145,6 +157,7 @@ onScopeDispose(() => {
   cancelScroll();
   observer?.disconnect();
   if (frame !== undefined) owner?.cancelAnimationFrame(frame);
+  pendingCenterKey = undefined;
   drag = undefined;
 });
 </script>
