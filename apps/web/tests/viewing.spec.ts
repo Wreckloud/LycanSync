@@ -1942,7 +1942,20 @@ test('小窗过低显示成员卡片，拉高后恢复网格或同一聚焦画�
   const reopen = viewer.getByRole('button', { name: '展开共享画面', exact: true });
   await resize(460);
   await expect(tiles).toHaveCount(3);
+  await viewer.evaluate(() => {
+    const panel = document.querySelector('.is-detached')!;
+    const measure = new MutationObserver(() => {
+      if (!panel.classList.contains('is-cards-only')) return;
+      const clip = panel.querySelector('.layout-reveal-inner')!.getBoundingClientRect();
+      const card = panel.querySelector('.viewing-member-strip .participant-card')!.getBoundingClientRect();
+      const visible = Math.min(clip.bottom, card.bottom, innerHeight) - Math.max(clip.top, card.top, 0);
+      document.body.dataset.cardsReadyOnCollapse = String(visible >= card.height * .9 && card.height > 0);
+      measure.disconnect();
+    });
+    measure.observe(panel, { attributes: true, attributeFilter: ['class'] });
+  });
   await resize(240);
+  await expect(viewer.locator('body')).toHaveAttribute('data-cards-ready-on-collapse', 'true');
   await expect(tiles).toHaveCount(0);
   await expect(cards.getByTestId('participant-card')).toHaveCount(9);
   await expect(cards.getByLabel('成员A的共享画面', { exact: true })).toBeVisible();
