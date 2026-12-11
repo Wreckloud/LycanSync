@@ -13,7 +13,8 @@ import type { Room } from 'livekit-client';
 import type { useDiagnosticReport } from '../../diagnostics/useDiagnosticReport';
 import packageInfo from '../../../package.json';
 
-const props = defineProps<{ desktop: boolean; active: boolean; userId?: string; room: Room | null; report: ReturnType<typeof useDiagnosticReport> }>();
+const props = defineProps<{ desktop: boolean; active: boolean; userId?: string; room: Room | null;
+  diagnosticViewingSuspended?: boolean; report: ReturnType<typeof useDiagnosticReport> }>();
 const emit = defineEmits<{ openAbout: [button: HTMLButtonElement] }>();
 const cacheSettings = ref<InstanceType<typeof CacheSettings> | null>(null);
 const confirmingCache = computed(() => Boolean(cacheSettings.value?.confirming));
@@ -198,7 +199,7 @@ async function updateAutoStart(event: Event) {
         <InlineFeedback :message="desktopChatNotificationError" />
       </div>
     </section>
-    <DiagnosticReportSettings :report="report" :room="room" :active="active" />
+    <DiagnosticReportSettings :report="report" :room="room" :active="active" :viewing-suspended="diagnosticViewingSuspended" />
     <CacheSettings v-if="userId" ref="cacheSettings" :user-id="userId" :active="active" />
   </div>
 </template>

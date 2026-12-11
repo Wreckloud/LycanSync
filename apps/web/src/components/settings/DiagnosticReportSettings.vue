@@ -8,7 +8,7 @@ import ExpandSection from '../ExpandSection.vue';
 import MediaDiagnostics from '../MediaDiagnostics.vue';
 import SaveDirectorySetting from './SaveDirectorySetting.vue';
 
-const props = defineProps<{ report: ReturnType<typeof useDiagnosticReport>; room: Room | null; active: boolean }>();
+const props = defineProps<{ report: ReturnType<typeof useDiagnosticReport>; room: Room | null; active: boolean; viewingSuspended?: boolean }>();
 const { recording, automaticEnabled, reason, error, saving, notes,
   savedReport, savedSizeBytes, persistenceError, automaticUpload } = props.report;
 const desktop = Boolean(window.lycanDesktop);
@@ -20,7 +20,7 @@ const deliveryDisabled = computed(() => saving.value || (!desktop && !recording.
 watch(() => props.active, active => { if (!active) { moreOpen.value = false; diagnosticsOpen.value = false; } });
 watch(() => props.room, room => { if (!room) diagnosticsOpen.value = false; });
 watch(moreOpen, open => { if (!open) diagnosticsOpen.value = false; });
-watch(diagnosticsOpen, open => props.report.setViewing(open));
+watch(() => props.active && diagnosticsOpen.value && !props.viewingSuspended, viewing => props.report.setViewing(viewing));
 onScopeDispose(() => props.report.setViewing(false));
 function formatReportSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;

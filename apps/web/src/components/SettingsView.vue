@@ -205,6 +205,7 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
           <RecordingSettings v-if="desktop && recording" :recording="recording" :desktop="desktop" @open-library="emit('recordingLibrary')" />
         </div>
         <ClientSettings ref="clientSettings" v-show="activeSection === 'client'" :desktop="desktop" :active="activeSection === 'client'" :user-id="user.id"
+          :diagnostic-viewing-suspended="readingDocument"
           :room="rtc.room" :report="diagnosticReport" @open-about="openAbout" />
       </div>
     </section>
