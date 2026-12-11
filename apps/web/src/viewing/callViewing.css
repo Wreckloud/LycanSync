@@ -3,7 +3,7 @@
 .horizontal-viewport.can-scroll-left { --fade-left: 28px; }
 .horizontal-viewport.can-scroll-right { --fade-right: 28px; }
 .horizontal-viewport::-webkit-scrollbar { display: none; }
-.call-viewing-panel.is-detached .horizontal-viewport { mask-image: none; }
+.call-viewing-panel.is-detached .viewing-stage .horizontal-viewport { mask-image: none; }
 
 .call-viewing-panel { position: relative; min-width: 0; }
 .call-viewing-panel, .viewing-fold-strip { --viewing-actions-hide-delay: 360ms; }

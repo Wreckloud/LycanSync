@@ -1957,6 +1957,8 @@ test('小窗过低显示成员卡片，拉高后恢复网格或同一聚焦画�
   await expect(viewer.locator('body')).toHaveAttribute('data-cards-ready-on-collapse', 'true');
   await expect(tiles).toHaveCount(0);
   await expect(cards.getByTestId('participant-card')).toHaveCount(9);
+  await expect(cards).toHaveCSS('--fade-right', '28px');
+  expect(await cards.evaluate(element => getComputedStyle(element).maskImage)).toContain('linear-gradient');
   await expect(cards.getByLabel('成员A的共享画面', { exact: true })).toBeVisible();
   await expect(cards.getByRole('button', { name: '观看成员A的共享画面', exact: true })).toHaveCount(0);
   await expect(viewer.locator('.viewing-fold')).toHaveCount(0);
