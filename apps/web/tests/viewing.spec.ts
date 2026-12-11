@@ -1982,6 +1982,7 @@ test('小窗过低显示成员卡片，拉高后恢复网格或同一聚焦画�
       const clip = reveal.querySelector('.layout-reveal-inner')!.getBoundingClientRect();
       const card = reveal.querySelector('.participant-card')!.getBoundingClientRect();
       document.body.dataset.fullMemberCard = String(card.height > 150 && card.bottom <= Math.min(innerHeight, clip.bottom) + 1);
+      document.body.dataset.stageHeightAtMemberEnter = String(reveal.previousElementSibling!.getBoundingClientRect().height);
       measure.disconnect();
     });
     measure.observe(reveal, { attributes: true, attributeFilter: ['class'] });
@@ -1989,6 +1990,8 @@ test('小窗过低显示成员卡片，拉高后恢复网格或同一聚焦画�
   await viewer.getByRole('button', { name: '放大聚焦画面', exact: true }).hover();
   await viewer.getByRole('button', { name: '展开成员', exact: true }).click();
   await expect(viewer.locator('body')).toHaveAttribute('data-full-member-card', 'true');
+  await expect.poll(() => viewer.locator('.viewing-stage').evaluate(stage =>
+    Number(document.body.dataset.stageHeightAtMemberEnter) - stage.getBoundingClientRect().height)).toBeGreaterThan(120);
   await resize(380);
   await expect(cards).toBeHidden();
   await expect(viewer.locator('.viewing-stage')).toHaveCSS('height', '380px');

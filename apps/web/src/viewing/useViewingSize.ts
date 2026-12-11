@@ -101,7 +101,8 @@ export function useViewingSize(panel: Ref<HTMLElement | null>, options: ViewingS
           availableHeight = Math.min(availableHeight, personal.getBoundingClientRect().top - top - memberSpace);
         }
       }
-      const memberHeight = memberPanel?.parentElement?.scrollHeight ?? memberPanel?.offsetHeight ?? 0;
+      const memberHeight = options.detached() ? memberPanel?.offsetHeight ?? 0
+        : memberPanel?.parentElement?.scrollHeight ?? memberPanel?.offsetHeight ?? 0;
       const handleHeight = overlay?.querySelector<HTMLElement>('.viewing-fold')?.offsetHeight ?? 0;
       maximumHeight.value = Math.max(0, Math.floor(availableHeight - memberHeight - handleHeight));
       const preferredHeight = options.preferredHeight();

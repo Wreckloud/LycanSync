@@ -88,6 +88,11 @@ const cardsOnly = computed(() => Boolean(props.detached) && (shortDetached.value
 const restoringDetachedStage = ref(false);
 const outgoingStageHeight = ref<number | null>(null);
 const detachedCardsVisible = computed(() => cardsOnly.value || restoringDetachedStage.value);
+const watchingMembersMotion = ref(false);
+watch(showMembers, () => {
+  if (props.detached) watchingMembersMotion.value = focus.value && !props.view.expanded
+    && !detachedCardsVisible.value && !motionPreference?.matches;
+});
 let stageHandoff: Animation | undefined;
 let stageWait: ReturnType<typeof setTimeout> | undefined;
 
@@ -382,7 +387,7 @@ function qualityForShare(share: ViewedShare) {
 
 function tileStyle(index: number) {
   if (focus.value || singleStage.value) return {
-    width: `${width.value}px`, height: `${stageHeight.value}px`,
+    width: `${width.value}px`, height: props.detached ? '100%' : `${stageHeight.value}px`,
   };
   const { width: tileWidth, columns } = sizing.value;
   const remaining = props.view.displayed.length % columns;
@@ -612,13 +617,15 @@ onScopeDispose(() => {
         <button class="viewing-step is-next" type="button" aria-label="下一个共享画面" @click="stepFocus(1)"><ChevronRight :size="18" /></button>
       </template>
     </div>
-    <Transition :name="detached ? 'watching-members' : 'layout-reveal'" :css="!resizing && !detachedCardsVisible"
-      @before-enter="($event as HTMLElement).inert = false" @before-leave="($event as HTMLElement).inert = true">
+    <Transition :name="detached ? 'watching-members' : 'layout-reveal'"
+      :css="!resizing && !detachedCardsVisible && (!detached || watchingMembersMotion)"
+      @before-enter="($event as HTMLElement).inert = false" @before-leave="($event as HTMLElement).inert = true"
+      @after-enter="watchingMembersMotion = false" @after-leave="watchingMembersMotion = false">
       <div v-show="showMembers || restoringDetachedStage || memberBlend > 0" class="layout-reveal" :class="{ 'is-blending-members': memberBlend > 0 }"
         :style="memberBlend ? { opacity: memberBlend } : undefined" :inert="memberBlend > 0">
         <div class="layout-reveal-inner">
           <div class="viewing-members-panel">
-            <slot :previews-mounted="showMembers || restoringDetachedStage" :stage-too-short="shortDetached" />
+            <slot :previews-mounted="showMembers || restoringDetachedStage || watchingMembersMotion" :stage-too-short="shortDetached" />
           </div>
         </div>
       </div>
