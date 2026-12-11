@@ -308,10 +308,13 @@ async function logout() {
   const visibility = application.value?.prepareLogout();
   logoutInProgress = true;
   try {
-    // 先保存录像和诊断，再卸载房间；保留加密凭据，不撤销服务器会话。
-    await sendPresenceHeartbeat('OFFLINE', null, AbortSignal.timeout(1_200), visibility).catch(() => undefined);
+    // 通知可与媒体清理并行，返回入口前仍等待旧会话的通知结束。
+    const offline = sendPresenceHeartbeat('OFFLINE', null, AbortSignal.timeout(1_200), visibility).catch(() => undefined);
     try { await application.value?.releaseSession(); }
-    finally { if (desktop) await desktop.returnToAccountEntry(); }
+    finally {
+      await offline;
+      if (desktop) await desktop.returnToAccountEntry();
+    }
   } catch { error.value = '退出时发生问题，请关闭并重新打开应用。'; }
   finally {
     user.value = null;

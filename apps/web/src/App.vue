@@ -274,11 +274,12 @@ const removeCloseListener = desktop?.onClose(async () => {
   diagnosticReport.beginClose();
   selectCaptureSource(null);
   viewingWindows.value?.closeAll();
-  try { await reportOfflineBeforeClose(); }
-  finally {
-    try { await releaseSession(); }
-    finally { desktop.finishClose(); }
-  }
+  try {
+    // 离线通知独立于本机收尾；任一失败时仍等待另一项结束再确认关窗。
+    const [offline, released] = await Promise.allSettled([reportOfflineBeforeClose(), releaseSession()]);
+    if (released.status === 'rejected') throw released.reason;
+    if (offline.status === 'rejected') throw offline.reason;
+  } finally { desktop.finishClose(); }
 });
 async function releaseSession() {
   // 录像封装完成前保留采集与人声管道；最后等待诊断落盘，再允许卸载界面。

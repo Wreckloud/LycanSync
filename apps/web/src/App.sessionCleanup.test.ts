@@ -9,6 +9,11 @@ const source = ts.createSourceFile('App.ts', script, ts.ScriptTarget.Latest, tru
 const declaration = source.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === 'releaseSession');
 if (!declaration) throw new Error('会话清理入口不存在');
 const compiled = ts.transpile(declaration.getText(source), { target: ts.ScriptTarget.ES2022 });
+const closeDeclaration = source.statements.filter(ts.isVariableStatement)
+  .flatMap(statement => [...statement.declarationList.declarations])
+  .find(statement => statement.name.getText(source) === 'removeCloseListener');
+if (!closeDeclaration) throw new Error('关窗清理入口不存在');
+const compiledClose = ts.transpile(`const ${closeDeclaration.getText(source)}`, { target: ts.ScriptTarget.ES2022 });
 
 it.each([false, true])('录像完成前保留人声与连接，停止失败也保存诊断（失败：%s）', async fail => {
   const calls: string[] = [];
@@ -29,4 +34,23 @@ it.each([false, true])('录像完成前保留人声与连接，停止失败也�
   if (fail) await expect(pending).rejects.toBe(failure);
   else await pending;
   expect(calls).toEqual(['recording', 'microphone', 'leave', 'report']);
+});
+
+it('关窗时离线通知挂起也立即停止本机媒体，清理失败仍等通知结束才关窗', async () => {
+  let close!: () => Promise<void>;
+  let finishOffline!: () => void;
+  const failure = new Error('recording failed');
+  const desktop = { onClose: (callback: typeof close) => { close = callback; }, finishClose: vi.fn() };
+  const releaseSession = vi.fn().mockRejectedValue(failure);
+  runInNewContext(compiledClose, {
+    desktop, releaseSession, diagnosticReport: { beginClose: vi.fn() }, selectCaptureSource: vi.fn(), viewingWindows: {},
+    reportOfflineBeforeClose: () => new Promise<void>(resolve => { finishOffline = resolve; }),
+  });
+  const pending = close();
+  expect(releaseSession).toHaveBeenCalledOnce();
+  await Promise.resolve();
+  expect(desktop.finishClose).not.toHaveBeenCalled();
+  finishOffline();
+  await expect(pending).rejects.toBe(failure);
+  expect(desktop.finishClose).toHaveBeenCalledOnce();
 });

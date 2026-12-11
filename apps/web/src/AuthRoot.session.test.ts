@@ -127,6 +127,20 @@ it('退出等待录像与诊断收尾后才卸载界面，失败仍执行主进�
   expect(failed.context.error.value).toContain('退出时发生问题');
 });
 
+it('退出时离线通知挂起也立即停止本机媒体，通知结束后才返回账号入口', async () => {
+  const f = setup();
+  let finishOffline!: () => void;
+  f.context.sendPresenceHeartbeat.mockImplementationOnce(() => new Promise<void>(resolve => { finishOffline = resolve; }));
+  const leaving = f.logout();
+  expect(f.context.application.value.releaseSession).toHaveBeenCalledOnce();
+  await Promise.resolve();
+  expect(f.context.desktop.returnToAccountEntry).not.toHaveBeenCalled();
+  expect(f.context.user.value?.id).toBe('member');
+  finishOffline();
+  await leaving;
+  expect(f.context.desktop.returnToAccountEntry).toHaveBeenCalledOnce();
+});
+
 it('清除必须单独确认，取消不发送撤销请求或删除文件；双击只执行一次', async () => {
   const f = setup();
   await f.logout();
