@@ -16,14 +16,17 @@ export function useInlineViewingMotion(target: Ref<HTMLElement | null>, expanded
   let frame: number | undefined;
   let enterFrom: SurfaceBounds | null | undefined;
   let lastBounds: SurfaceBounds | null = null;
+  let directoryOffset: number | undefined;
 
-  function updateDirectory() {
+  function updateDirectory(measuredBounds?: DOMRectReadOnly) {
     if (!activeElement?.isConnected) return;
-    const bounds = activeElement.getBoundingClientRect();
+    const bounds = measuredBounds ?? activeElement.getBoundingClientRect();
     if (bounds.height > 0 || activeElement.childElementCount > 0) lastBounds = bounds;
     if (!conversation) return;
-    conversation.style.setProperty('--voice-overlay-height',
-      `${Math.max(0, bounds.bottom - conversation.getBoundingClientRect().top)}px`);
+    const offset = Math.max(0, bounds.bottom - conversation.getBoundingClientRect().top);
+    if (offset === directoryOffset) return;
+    conversation.style.setProperty('--voice-overlay-height', `${offset}px`);
+    directoryOffset = offset;
   }
   function clearDirectory(preserveOffset = false) {
     observer?.disconnect();
@@ -31,6 +34,7 @@ export function useInlineViewingMotion(target: Ref<HTMLElement | null>, expanded
     if (!preserveOffset) {
       conversation?.style.removeProperty('--voice-overlay-height');
       conversation = null;
+      directoryOffset = undefined;
     }
     activeElement = null;
     enterFrom = undefined;
@@ -66,8 +70,9 @@ export function useInlineViewingMotion(target: Ref<HTMLElement | null>, expanded
       element.classList.remove('is-awaiting-layout');
       if (from.height === 0 && height === 0) animateSurface(element, [{ opacity: 0 }, { opacity: 1 }]);
       else animateSurface(element, surfaceFrames(from.height, height, from.top - bounds.top));
+      return;
     }
-    updateDirectory();
+    updateDirectory(bounds);
   }
   function observe(element: HTMLElement, from?: SurfaceBounds | null) {
     const nextConversation = element.closest('.group-main')?.querySelector<HTMLElement>('.group-conversation') ?? null;
@@ -77,7 +82,10 @@ export function useInlineViewingMotion(target: Ref<HTMLElement | null>, expanded
     enterFrom = from;
     const owner = element.ownerDocument.defaultView!;
     conversation = nextConversation;
-    observer = new owner.ResizeObserver(() => measure(element));
+    observer = new owner.ResizeObserver(() => {
+      // 动画帧已跟随尺寸和位置，观察器负责静止时的布局变化。
+      if (frame === undefined) measure(element);
+    });
     observer.observe(element, { box: 'border-box' });
     if (!preference) {
       preference = owner.matchMedia('(prefers-reduced-motion: reduce)');
@@ -147,7 +155,7 @@ export function useInlineViewingMotion(target: Ref<HTMLElement | null>, expanded
     // 内部观看和成员条各自改变实际高度；外层只衔接顶边，避免两套高度动画相互追赶。
     const offset = bounds.top - next.top;
     if (element === previous && !followingPointer && Math.abs(offset) >= 1) animateSurface(element, [{ top: `${offset}px` }, { top: '0px' }]);
-    measure(element);
+    else measure(element);
   }, { flush: 'pre' });
 
   function beforeEnter(element: Element) {

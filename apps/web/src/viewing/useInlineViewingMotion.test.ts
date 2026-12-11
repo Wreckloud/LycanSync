@@ -2,13 +2,15 @@ import { effectScope, nextTick, ref, shallowRef } from 'vue';
 import { expect, it, vi } from 'vitest';
 import { useInlineViewingMotion } from './useInlineViewingMotion';
 
-function fixture(duration = '210ms') {
+function fixture(duration = '210ms', trackFrames = false) {
   let height = 132;
   let top = 80;
   const animations: { cancel: ReturnType<typeof vi.fn>; finish(): void }[] = [];
   const preference = { matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() };
   const conversation = { style: { setProperty: vi.fn(), removeProperty: vi.fn() }, getBoundingClientRect: () => ({ top: 80 }) };
   const observers: { update(): void; disconnect: ReturnType<typeof vi.fn> }[] = [];
+  const frames = new Map<number, FrameRequestCallback>();
+  let nextFrame = 0;
   const animate = vi.fn(() => {
     let finish!: () => void;
     let reject!: (reason: Error) => void;
@@ -18,7 +20,7 @@ function fixture(duration = '210ms') {
     return animation;
   });
   const element = {
-    isConnected: true, getClientRects: () => [{}], getBoundingClientRect: () => ({ height, top, bottom: top + height }), animate,
+    isConnected: true, getClientRects: () => [{}], getBoundingClientRect: vi.fn(() => ({ height, top, bottom: top + height })), animate,
     childElementCount: 0, classList: { add: vi.fn(), remove: vi.fn() },
     closest: () => ({ querySelector: () => conversation }),
     ownerDocument: { defaultView: {
@@ -28,6 +30,10 @@ function fixture(duration = '210ms') {
         observe() {}
       },
       matchMedia: () => preference,
+      ...(trackFrames ? {
+        requestAnimationFrame: (callback: FrameRequestCallback) => { frames.set(++nextFrame, callback); return nextFrame; },
+        cancelAnimationFrame: (id: number) => { frames.delete(id); },
+      } : {}),
       getComputedStyle: () => ({ getPropertyValue: (name: string) =>
         name === '--motion-layout-duration' ? duration : 'cubic-bezier(.2, 0, 0, 1)' }),
     } },
@@ -46,8 +52,38 @@ function fixture(duration = '210ms') {
     top = open ? 0 : 80;
     await nextTick();
   }
-  return { scope, target, expanded, element, animate, animations, preference, change, conversation, observers, motion, setHeight(value: number) { height = value; } };
+  return { scope, target, expanded, element, animate, animations, preference, change, conversation, observers, motion,
+    setHeight(value: number) { height = value; }, setTop(value: number) { top = value; },
+    nextFrame() {
+      const callbacks = [...frames.values()];
+      frames.clear();
+      for (const callback of callbacks) callback(0);
+    },
+  };
 }
+
+it('退场时同帧只读写一次占位，相同高度不重写，只改变位置仍更新', () => {
+  const f = fixture('210ms', true);
+  try {
+    f.motion.leave(f.element as unknown as Element, vi.fn());
+    f.setHeight(100);
+    f.conversation.style.setProperty.mockClear();
+    f.element.getBoundingClientRect.mockClear();
+
+    f.nextFrame();
+    f.observers.at(-1)!.update();
+
+    expect(f.conversation.style.setProperty).toHaveBeenCalledExactlyOnceWith('--voice-overlay-height', '100px');
+    expect(f.element.getBoundingClientRect).toHaveBeenCalledOnce();
+    f.nextFrame();
+    expect(f.conversation.style.setProperty).toHaveBeenCalledTimes(1);
+
+    f.setTop(58);
+    f.nextFrame();
+    expect(f.conversation.style.setProperty).toHaveBeenCalledTimes(2);
+    expect(f.conversation.style.setProperty).toHaveBeenLastCalledWith('--voice-overlay-height', '78px');
+  } finally { f.scope.stop(); }
+});
 
 it('观看切换只衔接覆盖层顶边，内部高度独立变化，不缩放视频元素', async () => {
   const f = fixture();
