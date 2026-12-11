@@ -16,8 +16,24 @@ test('保留逐路增量、跨报告轨道引用和时间精度，旧报告的 I
   assert.equal(result[1].subject, result[2].subject);
   assert.equal(result[1].route, '缺失');
   assert.equal(result[1].rtp, '收 90 / 丢 10（10.0%）');
+  assert.equal(result[1].detail, '采样请求时间（轨道统计时间缺失）');
   assert.equal(result[2].route, 'UDP');
   assert.match(render(result), /20:08:40 \| LiveKit .*\n\| 2026-12-06 20:08:41\.300/);
+});
+
+test('按逐轨统计时刻筛选，旧报告与无效时间仍按请求时间展示', () => {
+  const time = '2026-12-06T12:08:41.000Z';
+  const statsSampledAt = '2026-12-06T12:08:41.700Z';
+  const feedback = { direction: '发送', uplink: { intervalMs: 2000, sentPackets: 100, feedbackAgeMs: 60, receiverReportedLossPercent: 5 } };
+  const result = buildTimeline({ reports: [{ label: '发送端', report: { samples: [
+    { time, audio: [{ ...feedback, statsSampledAt }, { ...feedback, statsSampledAt: 'invalid' }] },
+  ] } }], samples: [], events: [], from: Date.parse(time), to: Date.parse(statsSampledAt) });
+  assert.deepEqual(result.map(row => row.at), [Date.parse(time), Date.parse(statsSampledAt)]);
+  assert.match(result[0].detail, /SFU RTCP 回报 .*；采样请求时间（轨道统计时间缺失）/);
+  assert.doesNotMatch(result[1].detail, /采样请求时间/);
+  const filtered = buildTimeline({ reports: [{ label: '发送端', report: { samples: [{ time, audio: [{ ...feedback, statsSampledAt }] }] } }],
+    samples: [], events: [], from: Date.parse(time) + 1, to: Infinity });
+  assert.equal(filtered.length, 1);
 });
 
 test('网卡按实际间隔换算，网络命名空间更换和计数回退不会产生假零', () => {

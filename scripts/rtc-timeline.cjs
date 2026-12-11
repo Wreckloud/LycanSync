@@ -27,7 +27,8 @@ function clientRows(report, label) {
       const direction = track.direction === '发送' ? '上行 客户端→SFU'
         : track.direction === '接收' ? '下行 SFU→客户端（按收到的轨道）' : '方向未知';
       const ref = /^[0-9a-f]{24}$/.test(track.microphoneReference) ? track.microphoneReference : null;
-      const row = { at, source: label, subject: `${direction} · ${track.source ?? '音频'} · ${ref
+      const statsAt = instant(track.statsSampledAt);
+      const row = { at: number(statsAt) ? statsAt : at, source: label, subject: `${direction} · ${track.source ?? '音频'} · ${ref
         ?? `${track.member ?? '未知轨道'}（报告内）`}`,
       route: ['udp', 'tcp'].includes(track.iceProtocol) ? track.iceProtocol.toUpperCase() : missing };
       if (track.direction === '接收') {
@@ -44,6 +45,9 @@ function clientRows(report, label) {
         if (number(q?.feedbackAgeMs) && number(q?.receiverReportedLossPercent)) {
           row.detail = `SFU RTCP 回报 ${percent(q.receiverReportedLossPercent)}，年龄 ${q.feedbackAgeMs} ms（非本窗增量）`;
         }
+      }
+      if (!number(statsAt)) {
+        row.detail = [row.detail, '采样请求时间（轨道统计时间缺失）'].filter(Boolean).join('；');
       }
       rows.push(row);
     }
@@ -85,14 +89,14 @@ function buildTimeline({ reports, samples, events, from, to }) {
 function render(rows) {
   const cell = value => String(value ?? missing).replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' ');
   const table = [
-    '| 时间（北京时间，窗口结束） | 观测端 | 方向 / 轨道 / 事件 | 窗口 | ICE | RTP 包 | 音频补偿 | 主机网卡（入/出） | LiveKit 网络 IPv4 UDP | 说明 |',
+    '| 时间（北京时间） | 观测端 | 方向 / 轨道 / 事件 | 窗口 | ICE | RTP 包 | 音频补偿 | 主机网卡（入/出） | LiveKit 网络 IPv4 UDP | 说明 |',
     '|---|---|---|---|---|---|---|---|---|---|',
     ...rows.map(row => [row.precision === 'second' ? chinaTime(row.at).slice(0, -4) : chinaTime(row.at), row.source, row.subject,
       row.window ?? (number(row.span) && row.span > 0 ? `${row.span / 1000}s` : missing),
       row.route, row.rtp, row.audio, row.host, row.udp, row.detail].map(cell).join(' | '))
       .map(row => `| ${row} |`),
   ];
-  return `# RTC 时间线\n\n客户端沿用报告中的区间增量。RTP 丢包可能已在上游发生。ICE 为窗口末次观测。跨报告只按脱敏轨道引用匹配。服务器每对相邻样本相减，标明实际窗口；缺失、重置和未采集不记为零。UDP InErrors 包含部分缓冲错误，不能相加。\n\n${table.join('\n')}\n`;
+  return `# RTC 时间线\n\n音频窗口结束取各轨道的统计时刻，缺少时标注采样请求时间。各端保留各自时钟，跨设备对照时应核对时钟偏差。客户端沿用报告中的区间增量。RTP 丢包可能已在上游发生。ICE 为窗口末次观测。跨报告只按脱敏轨道引用匹配。服务器每对相邻样本相减，标明实际窗口；缺失、重置和未采集不记为零。UDP InErrors 包含部分缓冲错误，不能相加。\n\n${table.join('\n')}\n`;
 }
 
 function main() {

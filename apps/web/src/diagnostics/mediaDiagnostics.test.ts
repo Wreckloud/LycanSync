@@ -1,11 +1,48 @@
+import { createRequire } from 'node:module';
 import { afterEach, expect, it, vi } from 'vitest';
 import { effectScope, shallowRef } from 'vue';
 import { Track, VideoQuality, type Participant, type RemoteTrackPublication, type Room } from 'livekit-client';
 import { createMediaDiagnosticsSampler, type MediaDiagnosticsSnapshot } from './mediaDiagnostics';
 import { observeScreenShareView } from '../rtc/screenShareViewing';
-import { useDiagnosticReport } from './useDiagnosticReport';
+import { diagnosticReportSample, useDiagnosticReport } from './useDiagnosticReport';
+
+const { buildTimeline } = createRequire(import.meta.url)('../../../../scripts/rtc-timeline.cjs');
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+it('同轮两条音轨按各自的 WebRTC 统计时刻进入导出时间线', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-08T04:00:00Z'));
+  const start = Date.now();
+  const { room, local } = setup();
+  const track = (id: string, type: 'inbound-rtp' | 'outbound-rtp', delay: number) => {
+    const report = () => new Map([[id, { id, type, kind: 'audio', timestamp: Date.now(),
+      packetsSent: Date.now() === start ? 100 : 200, packetsReceived: Date.now() === start ? 100 : 190,
+      packetsLost: Date.now() === start ? 0 : 10 }]]);
+    return { mediaStreamTrack: { id, getSettings: () => ({}) }, getRTCStatsReport: vi.fn(async () => report())
+      .mockImplementationOnce(async () => report())
+      .mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve(report()), delay))) };
+  };
+  const inbound = track('inbound', 'inbound-rtp', 700);
+  const outbound = track('outbound', 'outbound-rtp', 200);
+  Object.assign(local, { getTrackPublication: (source: Track.Source) => source === Track.Source.Microphone ? { track: outbound } : undefined });
+  const remote = { identity: 'remote', getTrackPublication: (source: Track.Source) =>
+    source === Track.Source.Microphone ? { track: inbound } : undefined } as unknown as Participant;
+  const participants = [room.localParticipant, remote];
+  const sampler = createMediaDiagnosticsSampler();
+  await sampler.collect(room, participants);
+  await vi.advanceTimersByTimeAsync(2_000);
+  const pending = sampler.collect(room, participants);
+  await vi.advanceTimersByTimeAsync(700);
+  const sample = diagnosticReportSample(await pending, new Map());
+  expect(sample.time).toBe(new Date(start + 2_000).toISOString());
+  const rows = buildTimeline({ reports: [{ label: '本机', report: { samples: [sample] } }], samples: [], events: [],
+    from: -Infinity, to: Infinity });
+  expect(rows).toMatchObject([
+    { at: start + 2_200, span: 2_200, rtp: '发 100' },
+    { at: start + 2_700, span: 2_700, rtp: '收 90 / 丢 10（10.0%）' },
+  ]);
+});
 
 it('旧房间的轨道不回包时仍读取本机进程并在下一周期记录新房间', async () => {
   vi.useFakeTimers();

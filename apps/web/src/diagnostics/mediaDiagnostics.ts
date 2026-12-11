@@ -60,6 +60,7 @@ export interface MediaDiagnosticsSnapshot {
   streams: StreamStats[];
   audio: { identity: string; source: 'microphone' | 'screen_share_audio'; direction: '发送' | '接收';
     microphoneReference?: string;
+    statsSampledAt?: string | null;
     iceProtocol?: VideoLayerStats['iceProtocol'];
     sampleRate: number | null; channels: number | null; packetsLost: number | null; jitterMs: number | null;
     quality?: ReturnType<typeof readAudioQuality> | null; uplink?: ReturnType<typeof readMicrophoneUplink> }[];
@@ -273,25 +274,28 @@ export function createMediaDiagnosticsSampler() {
               if (!local && stat.type === 'inbound-rtp') receivers.push(stat);
             });
             // 接收端重建时可能同时出现新旧流，不能按报告顺序选取计数。
-            if (report && receivers.length === 1) {
-              const [stat] = receivers;
-              if (stat.transportId) iceProtocol = readTransportFeedback(report, stat.transportId).iceProtocol;
-              const counters = audioCounters(stat);
+            const receiver = receivers.length === 1 ? receivers[0] : undefined;
+            if (report && receiver) {
+              if (receiver.transportId) iceProtocol = readTransportFeedback(report, receiver.transportId).iceProtocol;
+              const counters = audioCounters(receiver);
               quality = readAudioQuality(counters, previousAudio.get(trackId));
               previousAudio.set(trackId, counters);
-              if (typeof stat.packetsLost === 'number') packetsLost = stat.packetsLost;
-              if (typeof stat.jitter === 'number') jitterMs = Math.round(stat.jitter * 1000);
+              if (typeof receiver.packetsLost === 'number') packetsLost = receiver.packetsLost;
+              if (typeof receiver.jitter === 'number') jitterMs = Math.round(receiver.jitter * 1000);
             }
             // 重发布时若仍有两个发送流，不能任选其一作为麦克风的上行。
-            if (report && senders.length === 1) {
-              const [stat] = senders;
-              if (stat.transportId) iceProtocol = readTransportFeedback(report, stat.transportId).iceProtocol;
-              uplink = readMicrophoneUplink(report, stat, previousAudio.get(trackId));
-              previousAudio.set(trackId, audioCounters(stat));
+            const sender = senders.length === 1 ? senders[0] : undefined;
+            if (report && sender) {
+              if (sender.transportId) iceProtocol = readTransportFeedback(report, sender.transportId).iceProtocol;
+              uplink = readMicrophoneUplink(report, sender, previousAudio.get(trackId));
+              previousAudio.set(trackId, audioCounters(sender));
             }
+            // 取参与计算的 RTP 报告时间；请求开始和回包收到时都可能与它不同。
+            const rtpStats = receiver ?? sender;
             snapshot.audio.push({ identity: participant.identity, source: source === Track.Source.Microphone
               ? 'microphone' : 'screen_share_audio', direction, sampleRate: settings.sampleRate ?? null,
               ...(source === Track.Source.Microphone && { microphoneReference: await publicationReferenceFor(publication, 'microphone') }),
+              statsSampledAt: rtpStats && Number.isFinite(rtpStats.timestamp) ? new Date(rtpStats.timestamp).toJSON() : null,
               channels: settings.channelCount ?? null, packetsLost, jitterMs, quality, uplink, iceProtocol });
             if (!quality && !uplink) previousAudio.delete(trackId);
           }

@@ -329,6 +329,7 @@ export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, alias
     audio: snapshot.audio.map((audio) => ({ member: alias(audio.identity), source: audio.source, direction: audio.direction,
       ...(audio.source === 'microphone' && audio.microphoneReference && /^[0-9a-f]{24}$/.test(audio.microphoneReference)
         ? { microphoneReference: audio.microphoneReference } : {}),
+      ...(audio.statsSampledAt ? { statsSampledAt: audio.statsSampledAt } : {}),
       sampleRate: numeric(audio.sampleRate), channels: numeric(audio.channels), packetsLost: numeric(audio.packetsLost),
       iceProtocol: audio.iceProtocol === 'udp' || audio.iceProtocol === 'tcp' ? audio.iceProtocol : null,
       uplink: audio.uplink && { intervalMs: numeric(audio.uplink.intervalMs), sentPackets: numeric(audio.uplink.sentPackets),
