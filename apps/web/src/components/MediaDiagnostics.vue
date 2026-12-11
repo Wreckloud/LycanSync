@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { AudioLines, Cpu, Monitor } from '@lucide/vue';
 import type { Room } from 'livekit-client';
 import { formatTrackTarget } from '../rtc/mediaStats';
 import type { MediaDiagnosticsSnapshot } from '../diagnostics/mediaDiagnostics';
 
 const props = defineProps<{ room: Room; statistics: MediaDiagnosticsSnapshot | null }>();
 const streams = computed(() => props.statistics?.streams ?? []);
+const receivingAudio = computed(() => (props.statistics?.audio ?? []).filter(audio => audio.direction === '接收'));
 const error = computed(() => props.statistics?.failures.length ? '暂时无法读取部分数据。' : '');
 const processMetrics = computed(() => props.statistics?.process ?? null);
 const processLabels = { 'electron-Browser': 'Electron 主进程', 'electron-Tab': '界面进程', 'electron-GPU': 'GPU 进程',
@@ -22,6 +24,7 @@ function formatFpsInterval(intervalMs: number | null) {
     <strong>媒体诊断 <small>每 2 秒更新</small></strong>
     <p v-if="error" role="status">{{ error }}</p>
     <template v-if="processMetrics">
+      <h3 class="media-diagnostic-heading"><Cpu :size="14" aria-hidden="true" />本机资源</h3>
       <p>本客户端 CPU {{ processMetrics.clientCpuMachinePercent ?? '—' }}%（含原生进程，按整机逻辑处理器数折算）</p>
       <p>Electron CPU {{ processMetrics.cpuPercent }}% · 工作集合计 {{ processMetrics.memoryMb }} MiB（不含下列原生进程）</p>
       <p v-for="(entry, index) in processMetrics.entries" :key="index">
@@ -31,6 +34,8 @@ function formatFpsInterval(intervalMs: number | null) {
       </p>
       <small>工作集包含进程间共享的内存。</small>
     </template>
+    <h3 v-if="streams.length || statistics?.native?.state === 'running' || statistics?.native?.captureBackend === 'obsLibobs'"
+      class="media-diagnostic-heading"><Monitor :size="14" aria-hidden="true" />画面</h3>
     <p v-if="statistics?.native?.state === 'running'">{{ statistics.native.captureBackend === 'obsLibobs' ? 'OBS 计数区间 FPS' : '原生采集计数区间 FPS' }}：
       <template v-if="statistics.nativeInterval">{{ statistics.native?.captureBackend === 'obsLibobs' ? 'OBS 渲染回调' : '收到' }} {{ statistics.nativeInterval.receivedFps }} ·
         {{ statistics.native?.captureBackend === 'obsLibobs' ? '宿主发帧' : '处理' }} {{ statistics.nativeInterval.processedFps }} · {{ formatFpsInterval(statistics.nativeInterval.elapsedMs) }}</template>
@@ -98,12 +103,14 @@ function formatFpsInterval(intervalMs: number | null) {
       </small>
       <small v-if="stream.direction === '发送' && stream.layers.length && stream.layers.every(layer => layer.roundTripMs === null && layer.receiverReportedLossPercent === null)">本次采样没有新的接收报告。</small>
     </div>
+    <h3 v-if="receivingAudio.length || statistics?.native?.microphoneCapture?.processingMetrics"
+      class="media-diagnostic-heading"><AudioLines :size="14" aria-hidden="true" />语音与媒体</h3>
     <p v-if="statistics?.native?.microphoneCapture?.processingMetrics">
       本机麦克风处理：输入峰值 {{ statistics.native.microphoneCapture.processingMetrics.inputPeak.toFixed(3) }} ·
       输出峰值 {{ statistics.native.microphoneCapture.processingMetrics.outputPeak.toFixed(3) }} ·
       最终限幅涉及 {{ statistics.native.microphoneCapture.processingMetrics.limitedSamples }} / {{ statistics.native.microphoneCapture.processingMetrics.samples }} 个采样。
     </p>
-    <div v-for="(audio, index) in (statistics?.audio ?? []).filter(audio => audio.direction === '接收')" :key="index" class="media-diagnostic-stream">
+    <div v-for="(audio, index) in receivingAudio" :key="index" class="media-diagnostic-stream">
       <b>{{ audio.source === 'microphone' ? '成员语音' : '共享声音' }} · {{ audio.direction }}</b>
       <small>区间丢包 {{ audio.quality?.lossPercent?.toFixed(2) ?? '—' }}% · 抖动 {{ audio.jitterMs ?? '—' }} ms · 缓冲等待 {{ audio.quality?.jitterBufferMs?.toFixed(1) ?? '—' }} ms</small>
       <small>补偿样本 {{ audio.quality?.concealmentPercent?.toFixed(2) ?? '—' }}% · 补偿事件 {{ audio.quality?.concealmentEvents ?? '—' }}</small>
@@ -111,3 +118,12 @@ function formatFpsInterval(intervalMs: number | null) {
     <small>网络往返时间（RTT）指本机到媒体服务器再返回的用时。</small>
   </aside>
 </template>
+
+<style scoped>
+.media-diagnostic-heading { display: flex; align-items: center; gap: 6px; margin: 12px 0 4px; padding-top: 8px;
+  border-top: 1px solid var(--border-soft); font-size: 13px; }
+.media-diagnostic-heading svg { flex: none; color: var(--muted); }
+.media-diagnostics > p { margin: 4px 0; }
+.media-diagnostic-stream { display: grid; gap: 2px; margin: 6px 0; }
+.media-diagnostics > small { display: block; }
+</style>
