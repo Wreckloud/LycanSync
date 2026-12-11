@@ -26,6 +26,12 @@
     <select id="findUserProfile" resultType="com.lycansync.api.auth.model.AuthUser">
         SELECT id, nickname, avatar, administrator, signature, created_at AS createdAt, deleted_at AS deletedAt FROM app_user WHERE id = #{id}
     </select>
+    <select id="findUserNicknames" resultType="com.lycansync.api.auth.mapper.AuthMapper$UserNickname">
+        SELECT id, nickname FROM app_user WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id,typeHandler=org.apache.ibatis.type.ObjectTypeHandler}
+        </foreach>
+    </select>
     <select id="banned" resultType="boolean" useCache="false">
         SELECT EXISTS(SELECT 1 FROM app_user WHERE id = #{id} AND banned_at IS NOT NULL)
     </select>

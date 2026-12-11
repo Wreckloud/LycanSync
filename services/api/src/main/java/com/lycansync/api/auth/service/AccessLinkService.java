@@ -25,8 +25,10 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
 
 /**
@@ -125,10 +127,14 @@ public class AccessLinkService {
     public List<GroupInvitation> groupInvitations(AuthenticatedUser user, UUID groupId, int offset) {
         requireGroupOwner(user, groupId, false);
         if (offset < 0) throw invalid("分页位置无效");
-        return links.groupInvitations(groupId, offset).stream().map(link -> {
-            AuthUser usedBy = link.resultUserId() == null ? null : users.findUserProfile(link.resultUserId());
-            return new GroupInvitation(link, usedBy == null ? null : usedBy.nickname());
-        }).toList();
+        var page = links.groupInvitations(groupId, offset);
+        var usedByIds = page.stream().map(AccessLink::resultUserId).filter(Objects::nonNull).distinct().toList();
+        var nicknames = new HashMap<UUID, String>();
+        if (!usedByIds.isEmpty()) {
+            users.findUserNicknames(usedByIds).forEach(userNickname ->
+                    nicknames.put(userNickname.id(), userNickname.nickname()));
+        }
+        return page.stream().map(link -> new GroupInvitation(link, nicknames.get(link.resultUserId()))).toList();
     }
 
     public GeneratedLink readGroupInvitation(AuthenticatedUser user, UUID groupId, UUID id) {

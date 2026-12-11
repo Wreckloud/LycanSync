@@ -6,6 +6,7 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -16,6 +17,13 @@ import java.util.UUID;
  */
 @Mapper
 public interface AuthMapper {
+
+    /**
+     * 邀请记录展示所需的用户昵称。
+     * @author Wreckloud
+     * @since 2026-12-11
+     */
+    record UserNickname(UUID id, String nickname) { }
 
     long countLocalCredentials();
 
@@ -31,6 +39,7 @@ public interface AuthMapper {
     AuthenticatedUser findSessionUser(@Param("hash") String hash, @Param("now") Instant now);
 
     AuthUser findUserProfile(@Param("id") UUID id);
+    List<UserNickname> findUserNicknames(@Param("ids") List<UUID> ids);
     boolean banned(@Param("id") UUID id);
 
     int extendSession(@Param("hash") String hash, @Param("now") Instant now, @Param("expires") Instant expires);

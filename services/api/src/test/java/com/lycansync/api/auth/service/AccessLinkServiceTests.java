@@ -20,7 +20,9 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
 import java.util.UUID;
+import java.util.stream.IntStream;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -48,6 +50,7 @@ class AccessLinkServiceTests {
     private final AuthService sessions = mock(AuthService.class);
     private final TransactionTemplate transactions = mock(TransactionTemplate.class);
     private final AccountAccessProperties settings = new AccountAccessProperties();
+    private final GroupMapper groups = mock(GroupMapper.class);
     private final AuthUser member = new AuthUser(UUID.randomUUID(), "朋友", "", false, "签名", NOW);
     private final AuthenticatedUser owner = new AuthenticatedUser(UUID.randomUUID(), "服主", true);
     private AccessLinkService service;
@@ -63,8 +66,45 @@ class AccessLinkServiceTests {
         when(links.consume(any(), any(), anyString(), any())).thenReturn(1);
         when(sessions.issueSession(any(), anyString())).thenAnswer(invocation -> invocation.getArgument(1));
         service = new AccessLinkService(links, users, sessions, settings, transactions, Clock.fixed(NOW, ZoneOffset.UTC),
-                mock(AccountLifecycleService.class), mock(GroupMapper.class), mock(ChatSystemNoticeService.class),
+                mock(AccountLifecycleService.class), groups, mock(ChatSystemNoticeService.class),
                 mock(ApplicationEventPublisher.class));
+    }
+
+    @Test
+    void shouldListGroupInvitationsWithoutReadingEachAccountProfile() {
+        UUID groupId = UUID.randomUUID();
+        UUID missingUserId = UUID.randomUUID();
+        when(groups.memberExists(groupId, owner.id())).thenReturn(true);
+        when(groups.invitationGroup(groupId)).thenReturn(new GroupMapper.InvitationGroup("联机群", owner.id(), false));
+        var page = IntStream.range(0, 20).mapToObj(index ->
+                new AccessLink(UUID.randomUUID(), "INVITE", owner.id(), null, "", NOW.minusSeconds(index),
+                        NOW.plusSeconds(60), NOW, null, index == 19 ? missingUserId : member.id(),
+                        null, null, null, null, groupId)).toList();
+        when(links.groupInvitations(groupId, 20)).thenReturn(page);
+        var usedByIds = List.of(member.id(), missingUserId);
+        when(users.findUserNicknames(usedByIds)).thenReturn(List.of(new AuthMapper.UserNickname(member.id(), member.nickname())));
+
+        var invitations = service.groupInvitations(owner, groupId, 20);
+
+        assertThat(invitations).extracting(AccessLinkService.GroupInvitation::record).containsExactlyElementsOf(page);
+        assertThat(invitations.subList(0, 19)).allMatch(invitation -> member.nickname().equals(invitation.usedByNickname()));
+        assertThat(invitations.get(19).usedByNickname()).isNull();
+        verify(links).groupInvitations(groupId, 20);
+        verify(users).findUserNicknames(usedByIds);
+        verify(users, never()).findUserProfile(any());
+    }
+
+    @Test
+    void shouldSkipUserQueryWhenInvitationsAreUnused() {
+        UUID groupId = UUID.randomUUID();
+        when(groups.memberExists(groupId, owner.id())).thenReturn(true);
+        when(groups.invitationGroup(groupId)).thenReturn(new GroupMapper.InvitationGroup("联机群", owner.id(), false));
+        var pending = link("INVITE", null, NOW.plusSeconds(60));
+        when(links.groupInvitations(groupId, 0)).thenReturn(List.of(pending));
+
+        assertThat(service.groupInvitations(owner, groupId, 0))
+                .containsExactly(new AccessLinkService.GroupInvitation(pending, null));
+        verify(users, never()).findUserNicknames(any());
     }
 
     @Test
