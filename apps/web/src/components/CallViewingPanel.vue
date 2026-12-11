@@ -76,8 +76,8 @@ const now = ref(performance.now());
 const focus = computed(() => props.view.mode === 'focus');
 const singleStage = computed(() => props.view.displayed.length === 1 && (props.detached || props.view.expanded));
 const showMembers = computed<boolean>(() => !props.folded && !props.hidden &&
-  (cardsOnly.value || !props.active || focus.value && props.view.membersVisible && !props.view.expanded));
-const { width, height, minimumHeight, maximumHeight, shortDetached, detachedResizing, changeHeight } = useViewingSize(panel, {
+  (cardsOnly.value || !props.active || focus.value && props.view.membersVisible && !props.view.expanded && detachedMembersFit.value));
+const { width, height, minimumHeight, maximumHeight, shortDetached, detachedMembersFit, detachedResizing, changeHeight } = useViewingSize(panel, {
   active: () => props.active,
   detached: () => Boolean(props.detached), expanded: () => props.view.expanded && !cardsOnly.value,
   showMembers: () => showMembers.value, preferredHeight: () => props.view.height,
@@ -577,7 +577,7 @@ onScopeDispose(() => {
                 <ViewingConnectionStatus v-if="detached || share.participant !== room?.localParticipant" :compact="!detached" :participant="share.participant" :local="share.participant === room?.localParticipant"
                   :revision="revision" :snapshot="snapshot" :active="videoActive && !folded && !reconnecting" />
               </span>
-              <button v-if="focus && !view.expanded" type="button" class="viewing-expand-members"
+              <button v-if="focus && !view.expanded && detachedMembersFit" type="button" class="viewing-expand-members"
                 :aria-label="view.membersVisible ? '收起成员' : '展开成员'" :aria-expanded="view.membersVisible"
                 @click="toggleMembers"><ChevronDown :size="16" /></button>
               <div class="viewing-action-buttons">
@@ -623,10 +623,6 @@ onScopeDispose(() => {
         </div>
       </div>
     </Transition>
-    <div v-if="cardsOnly" class="watching-cards-footer">
-      <button type="button" class="watching-cards-return" aria-label="返回主界面" title="返回主界面"
-        @click="emit('return')"><ArrowLeft :size="15" /></button>
-    </div>
   </section>
   <template v-if="!hidden && !detached && !view.expanded">
     <button type="button" class="viewing-fold" aria-controls="inline-call-view"

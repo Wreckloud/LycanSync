@@ -250,11 +250,8 @@
   position: absolute; inset: 0 0 auto; z-index: 1; max-height: 100%; opacity: 0; pointer-events: none;
 }
 .is-detached:is(.is-cards-only, .is-stage-restoring) > .layout-reveal { margin-block: auto; }
+.is-detached:is(.is-cards-only, .is-stage-restoring) .viewing-members-panel { padding-block: 0; }
 .is-detached:is(.is-cards-only, .is-stage-restoring) .viewing-actions { visibility: hidden; }
-.watching-cards-footer { position: relative; z-index: 2; flex: 0 0 28px; }
-.watching-cards-return { position: absolute; inset: 0 8px 0 auto; display: grid; place-items: center; width: 24px;
-  padding: 0; background: transparent; border: 0; color: var(--muted); }
-.watching-cards-return:hover, .watching-cards-return:focus-visible { color: var(--text); }
 .watching-titlebar { display: flex; align-items: center; gap: 8px; flex: none;
   height: env(titlebar-area-height, 32px); width: 100%; padding-left: 10px;
   padding-right: calc(100% - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100%));

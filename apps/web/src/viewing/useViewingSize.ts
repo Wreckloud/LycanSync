@@ -3,6 +3,9 @@ import type { Ref } from 'vue';
 
 const DETACHED_CARDS_HEIGHT = 320;
 const DETACHED_STAGE_HEIGHT = 344;
+// 聚焦画面在完整成员卡片栏上方至少留约 240px，恢复时额外留出拖动余量。
+const DETACHED_STAGE_WITH_MEMBERS_HEIGHT = 432;
+const DETACHED_STAGE_WITH_MEMBERS_RESTORE_HEIGHT = 456;
 
 interface ViewingSizeOptions {
   active(): boolean;
@@ -18,6 +21,7 @@ export function useViewingSize(panel: Ref<HTMLElement | null>, options: ViewingS
   const height = ref(300);
   const maximumHeight = ref(420);
   const shortDetached = ref(false);
+  const detachedMembersFit = ref(true);
   const detachedResizing = ref(false);
   const minimumHeight = computed(() => Math.min(64, maximumHeight.value));
   let observer: ResizeObserver | undefined;
@@ -62,6 +66,8 @@ export function useViewingSize(panel: Ref<HTMLElement | null>, options: ViewingS
         }
         lastDetachedHeight = usableHeight;
         shortDetached.value = usableHeight < (shortDetached.value ? DETACHED_STAGE_HEIGHT : DETACHED_CARDS_HEIGHT);
+        detachedMembersFit.value = usableHeight >= (detachedMembersFit.value
+          ? DETACHED_STAGE_WITH_MEMBERS_HEIGHT : DETACHED_STAGE_WITH_MEMBERS_RESTORE_HEIGHT);
       }
       const memberPanel = options.showMembers() ? element.querySelector<HTMLElement>('.viewing-members-panel') : null;
       if (memberPanel !== observedMembers) {
@@ -124,5 +130,5 @@ export function useViewingSize(panel: Ref<HTMLElement | null>, options: ViewingS
   });
   onScopeDispose(() => { observer?.disconnect(); stopObservation?.(); });
 
-  return { width, height, minimumHeight, maximumHeight, shortDetached, detachedResizing, changeHeight };
+  return { width, height, minimumHeight, maximumHeight, shortDetached, detachedMembersFit, detachedResizing, changeHeight };
 }
