@@ -172,6 +172,26 @@ it('离房撤销尚未触发的成员加入提示，不在退出后加载旧提�
   } finally { f.scope.stop(); vi.useRealTimers(); }
 });
 
+it.each(['microphoneOn', 'listeningOn', 'screenShareStarted'] as const)('离房取消迟到的 %s，继续播放离房音和设置试听', async event => {
+  const f = fixture();
+  let complete!: (value: Awaited<ReturnType<typeof f.fetchAudio>>) => void;
+  f.fetchAudio.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+  try {
+    const roomSound = event === 'microphoneOn' ? f.sounds.microphoneChanged(true)
+      : event === 'listeningOn' ? f.sounds.listeningChanged(true) : f.sounds.screenShareStarted();
+    await vi.waitFor(() => expect(f.fetchAudio).toHaveBeenCalledOnce());
+    const preview = f.sounds.preview(event);
+    expect(await f.sounds.left()).toBe(true);
+    expect(f.nodes).toHaveLength(1);
+    complete({ ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(8) });
+    expect(await roomSound).toBe(false);
+    expect(await preview).toBe(true);
+    expect(f.nodes).toHaveLength(2);
+    expect(f.fetchAudio).toHaveBeenCalledTimes(2);
+    expect(await f.sounds.joined()).toBe(true);
+  } finally { f.scope.stop(); }
+});
+
 it.each(['participantLeft', 'left'] as const)('%s 取消仍在解码的自定义入场，不补播旧声音或默认加入提示', async event => {
   const f = fixture();
   let decoded!: (value: Awaited<ReturnType<typeof f.context.decodeAudioData>>) => void;

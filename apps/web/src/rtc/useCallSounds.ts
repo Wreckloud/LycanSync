@@ -5,6 +5,7 @@ import { normalizeAudioVolume } from './audioPreferences';
 import type { CallSoundEvent, useCallSoundPreferences } from '../settings/useCallSoundPreferences';
 
 const DEFAULT_ENTRANCE_DELAY_MS = 700;
+const PREVIEW_REQUEST = Symbol('preview');
 const EVENT_SOUNDS: Record<CallSoundEvent, { file: string; channel: string }> = {
   joined: { file: 'navigation_forward-selection.ogg', channel: 'connection' },
   left: { file: 'navigation_backward-selection.ogg', channel: 'connection' },
@@ -23,12 +24,11 @@ export function useCallSounds(outputVolume: Ref<number>, preferences: ReturnType
   const pendingEntrances = new Map<string, ReturnType<typeof setTimeout>>();
   const activeSounds = new Map<AudioScheduledSourceNode, { gain: GainNode; preview: boolean }>();
   const buffers = new Map<string, Promise<{ buffer: AudioBuffer; gain: number }>>();
-  const requests = new Map<string, symbol>();
+  const requests = new Map<string | typeof PREVIEW_REQUEST, symbol>();
   const loading = new AbortController();
   let context: AudioContext | null = null;
   let outputBinding: AudioOutputBinding | undefined;
   let disposed = false;
-  let previewVersion = 0;
 
   function volume() { return normalizeAudioVolume(outputVolume.value) * preferences.volume.value; }
   function canPlay(event: CallSoundEvent, preview = false) {
@@ -39,7 +39,7 @@ export function useCallSounds(outputVolume: Ref<number>, preferences: ReturnType
     source.onended = () => { source.disconnect(); gain.disconnect(); activeSounds.delete(source); };
   }
   function stopPreview() {
-    previewVersion++;
+    requests.delete(PREVIEW_REQUEST);
     for (const [source, sound] of activeSounds) {
       if (!sound.preview) continue;
       source.stop(); source.disconnect(); sound.gain.disconnect(); activeSounds.delete(source);
@@ -90,16 +90,15 @@ export function useCallSounds(outputVolume: Ref<number>, preferences: ReturnType
 
   async function playEvent(event: CallSoundEvent, preview = false, identity = '') {
     const clip = EVENT_SOUNDS[event];
-    const key = preview ? 'preview' : `${clip.channel}:${identity}`;
+    const key = preview ? PREVIEW_REQUEST : `${clip.channel}:${identity}`;
     const request = Symbol();
     requests.set(key, request);
-    const version = previewVersion;
     try {
       if (!canPlay(event, preview)) return false;
       const currentContext = await audioContext();
-      if (!canPlay(event, preview) || requests.get(key) !== request || (preview && version !== previewVersion)) return false;
+      if (!canPlay(event, preview) || requests.get(key) !== request) return false;
       const prepared = await soundBuffer(clip.file, currentContext);
-      if (!canPlay(event, preview) || requests.get(key) !== request || (preview && version !== previewVersion)) return false;
+      if (!canPlay(event, preview) || requests.get(key) !== request) return false;
       const source = currentContext.createBufferSource();
       const gain = currentContext.createGain();
       source.buffer = prepared.buffer;
@@ -180,14 +179,13 @@ export function useCallSounds(outputVolume: Ref<number>, preferences: ReturnType
   function left() {
     pendingEntrances.forEach(clearTimeout);
     pendingEntrances.clear();
-    // 离房使旧成员的计时、加载和解码失效，不取消设置页试听。
-    for (const key of requests.keys()) if (key.startsWith('participant:')) requests.delete(key);
+    // 离房撤销旧房间提示音的播放资格，设置页试听可继续使用正在加载的素材。
+    for (const key of requests.keys()) if (key !== PREVIEW_REQUEST) requests.delete(key);
     return playEvent('left');
   }
 
   watch(() => output?.available.value ?? true, (available) => {
     if (available) return;
-    previewVersion++;
     requests.clear();
     for (const [source, sound] of activeSounds) { source.stop(); source.disconnect(); sound.gain.disconnect(); }
     activeSounds.clear();
