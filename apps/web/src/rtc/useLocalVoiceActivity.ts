@@ -33,7 +33,11 @@ export function useLocalVoiceActivity(options: {
       }
 
       const timer = setInterval(() => {
-        if (context.state !== 'running' || track.readyState !== 'live' || !track.enabled || track.muted) {
+        if (track.readyState === 'ended') {
+          disposeAnalysis();
+          return;
+        }
+        if (context.state !== 'running' || !track.enabled || track.muted) {
           clearLevel();
           return;
         }
@@ -45,19 +49,23 @@ export function useLocalVoiceActivity(options: {
         speaking.value = now - lastAudibleAt < SPEAKING_RELEASE_MS;
       }, SAMPLE_INTERVAL_MS);
       track.addEventListener('mute', clearLevel);
-      track.addEventListener('ended', clearLevel);
       onStop(() => {
         clearInterval(timer);
         track.removeEventListener('mute', clearLevel);
-        track.removeEventListener('ended', clearLevel);
         clearLevel();
       });
     }, { immediate: true, flush: 'sync' });
 
-    onCleanup(() => {
+    let disposed = false;
+    const disposeAnalysis = () => {
+      if (disposed) return;
+      disposed = true;
+      track.removeEventListener('ended', disposeAnalysis);
       stopSampling();
       meter.disconnect();
-    });
+    };
+    track.addEventListener('ended', disposeAnalysis);
+    onCleanup(disposeAnalysis);
   }, { immediate: true, flush: 'sync' });
 
   return { level, speaking };
