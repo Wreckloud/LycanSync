@@ -242,7 +242,7 @@
 .watching-window { position: relative; min-width: 0; height: 100%; display: flex; flex-direction: column; background: var(--panel-soft); }
 .watching-window > .call-viewing-panel { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
 .is-detached > .viewing-stage { flex: 1 1 0; min-height: 0; }
-.is-detached > .viewing-stage .participant-media video { background: var(--panel-sidebar); }
+.is-detached > .viewing-stage .participant-media video { background: color-mix(in srgb, var(--panel-sidebar) 65%, #050608); }
 .is-detached > .layout-reveal { position: relative; flex: none; grid-template-columns: minmax(0, 1fr); }
 /* 只过渡成员栏占用的空间，完整卡片始终贴底，可在大画面上淡入淡出。 */
 .is-detached > .layout-reveal > .layout-reveal-inner { display: flex; flex-direction: column; justify-content: flex-end; overflow: visible; }
