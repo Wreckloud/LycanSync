@@ -18,12 +18,16 @@ function fixture() {
   let state = { alive: true, closed: false };
   let next = 0;
   let inspections = 0;
+  let enumerations = 0;
   const windows = new Map();
   const minimized = new Map();
   const lobby = target('1', 'D:\\Games\\League\\LeagueClientUx.exe');
   windows.set('window:1:0', lobby);
   const follow = createLeagueCaptureFollow({ discoveryState: () => state, createId: () => `follow-${++next}`,
-    listSources: async () => ({ sources: [...windows.keys()].map(sourceId => ({ kind: 'window', sourceId })) }),
+    listSources: async () => {
+      enumerations++;
+      return { sources: [...windows.keys()].map(sourceId => ({ kind: 'window', sourceId })) };
+    },
     inspectSource: async sourceId => {
       inspections++;
       const selected = windows.get(sourceId) ?? minimized.get(sourceId);
@@ -31,7 +35,8 @@ function fixture() {
       return selected;
     } });
   const id = follow.begin('window:1:0', lobby);
-  return { follow, id, windows, minimized, lobby, inspections: () => inspections, restart: () => { state = { alive: true, closed: false }; } };
+  return { follow, id, windows, minimized, lobby, inspections: () => inspections, enumerations: () => enumerations,
+    restart: () => { state = { alive: true, closed: false }; } };
 }
 
 test('只识别大厅及其 Game 子目录中的对局，不扩大到 Riot、WeGame 或任意同名游戏', () => {
@@ -75,6 +80,24 @@ test('对局切后台或最小化后保留原实例，只有关闭后才返回�
   assert.deepEqual(await f.follow.findSource(f.id), { sourceId: 'window:1:0' });
 });
 
+test('41 个窗口中只核对现有对局，退出对局才开始枚举', async () => {
+  const f = fixture();
+  const gameId = 'window:2:0';
+  const game = target('2', 'D:\\Games\\League\\Game\\League of Legends.exe');
+  f.windows.set(gameId, game);
+  for (let i = 3; i <= 41; i++) f.windows.set(`window:${i}:0`, target(String(i), `D:\\Apps\\app-${i}.exe`));
+  f.follow.bind(f.id, gameId, game);
+
+  assert.deepEqual(await f.follow.findSource(f.id), { sourceId: gameId });
+  assert.deepEqual({ enumerations: f.enumerations(), inspections: f.inspections() }, { enumerations: 0, inspections: 1 });
+  assert.deepEqual(await f.follow.findSource(f.id), { sourceId: gameId });
+  assert.deepEqual({ enumerations: f.enumerations(), inspections: f.inspections() }, { enumerations: 0, inspections: 2 });
+
+  f.windows.delete(gameId);
+  assert.deepEqual(await f.follow.findSource(f.id), { sourceId: 'window:1:0' });
+  assert.equal(f.enumerations(), 1);
+});
+
 test('多个对局窗口并存时等待，候选唯一后只选择同一安装的对局', async () => {
   const f = fixture();
   f.windows.set('window:2:0', target('2', 'D:\\Games\\League\\Game\\League of Legends.exe'));
@@ -94,7 +117,7 @@ test('取消或 helper 重启后，旧授权不再可用', async () => {
   await assert.rejects(f.follow.findSource(id), /Unavailable/);
 });
 
-test('重复扫描只检查新实例；取消后的迟到枚举不返回目标', async () => {
+test('重复扫描只检查新实例；检查原窗口期间取消后不启动枚举', async () => {
   const f = fixture();
   await f.follow.findSource(f.id);
   await f.follow.findSource(f.id);
@@ -102,4 +125,5 @@ test('重复扫描只检查新实例；取消后的迟到枚举不返回目标',
   const pending = assert.rejects(f.follow.findSource(f.id), /Cancelled/);
   f.follow.end(f.id);
   await pending;
+  assert.equal(f.enumerations(), 2);
 });

@@ -15,8 +15,8 @@ function leagueCaptureApplication(executable) {
 }
 
 function sameWindow(left, right) {
-  return left?.windowId === right.windowId && left?.lifetimeName === right.lifetimeName
-    && left?.processId === right.processId && left?.processCreationTime === right.processCreationTime;
+  return left != null && right != null && left.windowId === right.windowId && left.lifetimeName === right.lifetimeName
+    && left.processId === right.processId && left.processCreationTime === right.processCreationTime;
 }
 
 // 只授权一次选中的英雄联盟安装目录；实例切换仍由原生身份校验与正常启停完成。
@@ -65,9 +65,14 @@ function createLeagueCaptureFollow({ listSources, inspectSource, discoveryState,
       const follow = requireFollow(id);
       if (follow.finding) return follow.finding;
       follow.finding = (async () => {
-        let currentLive = false;
-        try { currentLive = sameWindow(follow.target, await inspectSource(follow.sourceId)); }
+        const { sourceId, target } = follow;
+        let inspected;
+        try { inspected = await inspectSource(sourceId); }
         catch { /* 来源结束由原启停流程确认；可选列表缺失本身不能证明结束。 */ }
+        if (requireFollow(id) !== follow) throw new Error('nativeGameFollowUnavailable');
+        const currentLive = () => follow.sourceId === sourceId && follow.target === target && sameWindow(target, inspected);
+        // 已确认的对局优先于其他窗口，只有它结束后才需要重新查找候选。
+        if (currentLive() && leagueCaptureApplication(target.executable)?.phase === 'match') return { sourceId };
         const snapshot = await listSources();
         if (requireFollow(id) !== follow) throw new Error('nativeGameFollowUnavailable');
         const windows = snapshot.sources.filter(source => source.kind === 'window' && !source.minimized);
@@ -85,9 +90,7 @@ function createLeagueCaptureFollow({ listSources, inspectSource, discoveryState,
         if (requireFollow(id) !== follow) throw new Error('nativeGameFollowUnavailable');
         const candidates = [...follow.cache.values()].filter(Boolean);
         const matches = candidates.filter(candidate => candidate.phase === 'match');
-        if (currentLive && (leagueCaptureApplication(follow.target.executable)?.phase === 'match' || !matches.length)) {
-          return { sourceId: follow.sourceId };
-        }
+        if (!matches.length && currentLive()) return { sourceId };
         const preferred = matches.length ? matches : candidates;
         const existing = preferred.find(candidate => sameWindow(follow.target, candidate.target));
         if (existing) return { sourceId: follow.sourceId };
