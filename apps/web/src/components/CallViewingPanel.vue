@@ -537,6 +537,8 @@ function trapFocus(event: KeyboardEvent) {
 }
 
 watch(() => props.view.mode, async (mode, previous) => {
+  // 小窗切换直接落到目标布局，由画面淡入衔接。
+  if (props.detached) return;
   const element = panel.value;
   const tile = props.active && mode !== 'collapsed' && previous !== 'collapsed' && props.view.shares.length > 1
     ? element?.querySelector<HTMLElement>(`.viewing-tile[data-view-key="${props.view.focused}"]`) : undefined;

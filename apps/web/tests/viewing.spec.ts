@@ -2112,6 +2112,35 @@ test('小窗网格右上显示操作，底部状态同步显隐', async ({ page 
   await expect(viewer.locator('.call-viewing-panel')).toHaveClass(/is-expanded/);
 });
 
+test('小窗点击聚焦时直接对齐画面区域，视频保持同一节点', async ({ page }) => {
+  await sharing(page, ['A', 'B', 'C', 'D']);
+  const viewer = await openWatching(page);
+  await viewer.setViewportSize({ width: 900, height: 520 });
+  const surface = viewer.getByRole('button', { name: '聚焦成员C', exact: true });
+  const result = await surface.evaluate(async element => {
+    const tile = element.closest<HTMLElement>('.viewing-tile')!;
+    const stage = tile.closest<HTMLElement>('.viewing-stage')!;
+    const video = tile.querySelector('video');
+    (element as HTMLElement).click();
+    let deviation = 0;
+    const owner = stage.ownerDocument.defaultView!;
+    await new Promise<void>(resolve => {
+      const start = owner.performance.now();
+      function sample() {
+        const frame = stage.getBoundingClientRect();
+        const picture = tile.getBoundingClientRect();
+        deviation = Math.max(deviation, Math.abs(frame.left - picture.left), Math.abs(frame.right - picture.right));
+        if (owner.performance.now() - start < 240) owner.requestAnimationFrame(sample);
+        else resolve();
+      }
+      owner.requestAnimationFrame(sample);
+    });
+    return { deviation, sameVideo: video !== null && video === tile.querySelector('video') };
+  });
+  expect(result.sameVideo).toBe(true);
+  expect(result.deviation).toBeLessThanOrEqual(1);
+});
+
 test('单画面占满观看窗，宽窄画面网格不越界，本地弹出预览持续更新', async ({ page }) => {
   const paint = (width: number, height: number, color: string) => page.evaluate(({ width, height, color }) =>
     (window as unknown as { __viewingTest: { paint(width: number, height: number, color: string): void } }).__viewingTest
