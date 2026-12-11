@@ -21,7 +21,10 @@ private:
   std::string selector_;
   std::string state_ = "disabled";
   std::string default_device_;
+  std::string named_device_;
+  unsigned named_retries_left_ = 0;
   std::chrono::steady_clock::time_point last_available_;
   std::chrono::steady_clock::time_point last_device_check_;
+  void bind();
   static void capture(void *context, obs_source_t *, const audio_data *audio, bool muted);
 };

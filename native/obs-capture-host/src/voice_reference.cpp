@@ -7,6 +7,9 @@
 #include <wrl/client.h>
 
 namespace {
+constexpr auto named_retry_interval = std::chrono::seconds(3);
+constexpr unsigned named_retry_limit = 5;
+
 std::string default_device() {
   Microsoft::WRL::ComPtr<IMMDeviceEnumerator> enumerator;
   Microsoft::WRL::ComPtr<IMMDevice> device;
@@ -38,15 +41,20 @@ void VoiceReference::configure(bool enabled, const std::string &selector) {
   stop();
   enabled_ = enabled;
   selector_ = selector;
+  named_device_.clear();
+  named_retries_left_ = named_retry_limit;
   state_ = enabled ? "unavailable" : "disabled";
   if (!enabled || selector == "none") return;
+  bind();
+}
+
+void VoiceReference::bind() {
+  last_device_check_ = std::chrono::steady_clock::now();
   std::string device;
-  if (selector == "default") {
+  if (selector_ == "default") {
     device = default_device();
     default_device_ = device;
-    last_device_check_ = std::chrono::steady_clock::now();
-  }
-  else if (selector.starts_with("name:")) {
+  } else if (selector_.starts_with("name:")) {
     auto *properties = obs_get_source_properties("lycansync_system_output_capture");
     if (!properties) return;
     auto *devices = obs_properties_get(properties, "device_id");
@@ -54,14 +62,14 @@ void VoiceReference::configure(bool enabled, const std::string &selector) {
     if (devices) for (size_t i = 0; i < obs_property_list_item_count(devices); ++i) {
       const char *name = obs_property_list_item_name(devices, i);
       const char *id = obs_property_list_item_string(devices, i);
-      if (name && id && std::string_view(id) != "default" && std::string_view(name) == std::string_view(selector).substr(5)) {
+      if (name && id && std::string_view(id) != "default" && std::string_view(name) == std::string_view(selector_).substr(5)) {
         device = id;
         ++matches;
       }
     }
     obs_properties_destroy(properties);
     // Chromium 使用经过哈希的设备 ID；只接受完整名称的唯一对应，重名不得猜测。
-    if (matches != 1) return;
+    if (matches != 1 || (!named_device_.empty() && named_device_ != device)) return;
   }
   if (device.empty()) return;
   auto *settings = obs_data_create();
@@ -71,6 +79,7 @@ void VoiceReference::configure(bool enabled, const std::string &selector) {
   source_ = obs_source_create_private("lycansync_system_output_capture", "LycanSync echo reference", settings);
   obs_data_release(settings);
   if (!source_) return;
+  if (selector_.starts_with("name:")) named_device_ = device;
   obs_source_set_monitoring_type(source_, OBS_MONITORING_TYPE_NONE);
   obs_source_set_audio_mixers(source_, 0);
   voice_filter_echo_enabled(filter_, true);
@@ -82,6 +91,7 @@ void VoiceReference::configure(bool enabled, const std::string &selector) {
 
 std::string VoiceReference::status() {
   const auto now = std::chrono::steady_clock::now();
+  const bool named = selector_.starts_with("name:");
   if (enabled_ && selector_ == "default" && now - last_device_check_ > std::chrono::seconds(1)) {
     last_device_check_ = now;
     const auto current = default_device();
@@ -90,6 +100,11 @@ std::string VoiceReference::status() {
       selector_.clear();
       configure(true, "default");
     }
+  } else if (enabled_ && !source_ && named && named_retries_left_
+      && now - last_device_check_ >= named_retry_interval) {
+    // 只在参考丢失时尝试恢复，避免设备长时间不在时持续枚举。
+    --named_retries_left_;
+    bind();
   }
   if (!source_) return state_;
   calldata_t values;
@@ -101,9 +116,11 @@ std::string VoiceReference::status() {
   if (valid && capture_state == 1) {
     last_available_ = std::chrono::steady_clock::now();
     state_ = "ready";
-  } else if (!valid || std::chrono::steady_clock::now() - last_available_ > std::chrono::seconds(8)) {
+    named_retries_left_ = named_retry_limit;
+  } else if (!valid || (named && capture_state == 2) || now - last_available_ > std::chrono::seconds(8)) {
     stop();
     state_ = "unavailable";
+    if (named) last_device_check_ = std::chrono::steady_clock::now();
   } else state_ = "pending";
   return state_;
 }
