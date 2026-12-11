@@ -33,6 +33,7 @@ const captureAccess = ref(false);
 const captureAccessBusy = ref(false);
 const captureAccessError = ref('');
 const captureAccessAvailable = ref(false);
+let captureAccessReadVersion = 0;
 const audioMode = computed(() => props.rtc.currentScreenShareAudioMode);
 const shareBusy = computed(() => busy.value || props.rtc.screenShareQualityBusy || props.rtc.screenShareSourceBusy
   || props.rtc.busySources.includes(Track.Source.ScreenShare));
@@ -84,11 +85,13 @@ async function toggleCaptureAccess(event: Event) {
   const enabled = input.checked;
   input.checked = captureAccess.value;
   if (captureAccessBusy.value || shareBusy.value || props.rtc.screenShareActive) return;
+  captureAccessReadVersion++;
   captureAccessBusy.value = true; captureAccessError.value = '';
   try {
     const updated = await window.lycanDesktop?.setCaptureAccess(enabled);
     if (!updated) throw new Error('captureAccessUnavailable');
     captureAccess.value = updated.enabled;
+    captureAccessAvailable.value = updated.available;
   } catch (error) {
     captureAccessError.value = String(error).includes('captureAccessCancelled')
       ? '已取消 Windows 授权，设置未更改。'
@@ -99,14 +102,19 @@ async function toggleCaptureAccess(event: Event) {
     } catch { captureAccessAvailable.value = false; captureAccessError.value = '无法确认当前授权状态，请重新进入此页面检查。'; }
   } finally { captureAccessBusy.value = false; input.checked = captureAccess.value; }
 }
-watch(() => props.active, async active => {
-  if (!active || !props.desktop || typeof window === 'undefined' || !window.lycanDesktop?.getCaptureAccess) return;
+watch(() => [props.active, props.desktop] as const, async ([active, desktop], _, onCleanup) => {
+  if (!active || !desktop || captureAccessBusy.value || typeof window === 'undefined' || !window.lycanDesktop?.getCaptureAccess) return;
+  const readVersion = ++captureAccessReadVersion;
+  onCleanup(() => { captureAccessReadVersion++; });
   captureAccessError.value = '';
   try {
     const updated = await window.lycanDesktop.getCaptureAccess();
+    if (readVersion !== captureAccessReadVersion) return;
     captureAccess.value = updated.enabled; captureAccessAvailable.value = updated.available;
     if (!updated.available) captureAccessError.value = '当前 Windows 账号没有管理员资格，暂不能开启此功能。';
-  } catch { captureAccessError.value = '无法读取游戏兼容授权，请更新客户端后重试。'; }
+  } catch {
+    if (readVersion === captureAccessReadVersion) captureAccessError.value = '无法读取游戏兼容授权，请更新客户端后重试。';
+  }
 }, { immediate: true });
 watch(() => [props.active, props.rtc.screenShareActive], ([active]) => {
   if (!active || !props.desktop) return;
