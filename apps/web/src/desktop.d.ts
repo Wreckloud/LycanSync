@@ -264,7 +264,8 @@ interface Window {
     getNativeMediaCapabilities(): Promise<Record<string, { available: boolean; reason: string }>>;
     listNativeVideoSources(): Promise<{ revision: number; discoveryId: string; sources: NativeVideoSource[] }>;
     prepareNativeVideoSource(sourceId: string | null): Promise<{ prepared: boolean; followGame?: 'league' }>;
-    getNativeVideoSourceThumbnails(sources: NativeVideoSource[]): Promise<{ sourceId: string; thumbnail: string }[]>;
+    getNativeVideoSourceThumbnails(sources: NativeVideoSource[], pickerId?: string): Promise<{ sourceId: string; thumbnail: string }[]>;
+    cancelNativeVideoSourceThumbnails(pickerId: string): void;
     getScreenShareSupport(): Promise<{ hideCursor: boolean; hideBorder: boolean }>;
     startNativeVideo(sourceId: string, maxFps: number, settings: { hideCursor: boolean; hideBorder: boolean;
       windowMethod?: 'auto' | 'game' | 'window'; followGame?: 'league' }, resolution: { width: number; height: number }, discoveryId?: string): Promise<{ sessionId: string; changed: boolean; gameFollowId?: string }>;

@@ -7,7 +7,7 @@ import { canSelectNativeSource,
 import { readScreenSharePreferences, type ScreenSharePreferences } from '../settings/screenSharePreferences';
 
 type SelectionDesktop = Pick<NonNullable<Window['lycanDesktop']>, 'listNativeVideoSources' | 'getNativeVideoSourceThumbnails'
-  | 'prepareNativeVideoSource' | 'reportCapturePickerTiming' | 'getCurrentActivity'>;
+  | 'cancelNativeVideoSourceThumbnails' | 'prepareNativeVideoSource' | 'reportCapturePickerTiming' | 'getCurrentActivity'>;
 type NativeCapabilities = Promise<Record<string, { available: boolean; reason: string }>>;
 
 interface ScreenShareSelectionOptions {
@@ -86,6 +86,7 @@ export function useScreenShareSelection(options: ScreenShareSelectionOptions) {
     cancelPendingQuickShare?.();
   }
   let nativeSourceChooser: ReturnType<typeof createNativeVideoSourceSelection> | undefined;
+  let nativeThumbnailPickerId: string | undefined;
   const nativeSourceChooserGeneration = ref(0);
   let nativeSourceChooserOpenedAt = 0;
   let nativeSourcePreviewReported = false;
@@ -110,7 +111,9 @@ export function useScreenShareSelection(options: ScreenShareSelectionOptions) {
   }
 
   function stopNativeSourceRefresh() {
-    // IPC 无法在页面侧取消；使本次选择失效，迟到结果不能改写下次打开的选择器。
+    // 主进程取消无等待者的截图，页面同时作废仍与其他调用共享的结果。
+    if (nativeThumbnailPickerId) desktop?.cancelNativeVideoSourceThumbnails(nativeThumbnailPickerId);
+    nativeThumbnailPickerId = undefined;
     nativeSourceChooserGeneration.value++;
     if (nativeSourceRefreshTimer !== undefined) clearTimeout(nativeSourceRefreshTimer);
     nativeSourceRefreshTimer = undefined;
@@ -132,7 +135,7 @@ export function useScreenShareSelection(options: ScreenShareSelectionOptions) {
     const discoveryId = currentNativeDiscoveryId;
     // 窗口逐项交付，慢窗口不阻挡其他预览；主进程统一限制并发和子进程寿命。
     const batches = sourceType === 'window' ? requested.map(source => [source]) : [requested];
-    const promise = Promise.all(batches.map(batch => desktop.getNativeVideoSourceThumbnails(batch).then((thumbnails) => {
+    const promise = Promise.all(batches.map(batch => desktop.getNativeVideoSourceThumbnails(batch, nativeThumbnailPickerId).then((thumbnails) => {
       if (!thumbnails.length || !captureRequest.value || generation !== nativeSourceChooserGeneration.value
           || nativeSourceChooser !== chooser || currentNativeDiscoveryId !== discoveryId) return;
       captureRequest.value = { ...captureRequest.value, sources: chooser.applyThumbnails(batch, thumbnails) };
@@ -322,6 +325,7 @@ export function useScreenShareSelection(options: ScreenShareSelectionOptions) {
     selectCaptureSource(null);
     const chooser = createNativeVideoSourceSelection([]);
     const generation = ++nativeSourceChooserGeneration.value;
+    nativeThumbnailPickerId = desktop ? crypto.randomUUID() : undefined;
     nativeSourceChooserOpenedAt = performance.now();
     nativeSourcePreviewReported = false;
     visiblePreviewReported = ''; selectedPreviewReported = ''; renderedPreviews.clear();

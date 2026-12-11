@@ -45,13 +45,16 @@ function createSourceThumbnailLoader({ executablePath, inspectSource, encode,
       && entry.height === source.height && entry.monitorOrigin?.x === source.monitorOrigin?.x
       && entry.monitorOrigin?.y === source.monitorOrigin?.y));
   function reset() {
-    cache.clear(); pending.clear();
-    for (const job of queue.splice(0)) job.resolve([]);
-    for (const job of active) job.worker?.cancel();
+    for (const job of pending.values()) {
+      job.resolve([]);
+      job.worker?.cancel();
+    }
+    cache.clear(); pending.clear(); queue.length = 0;
   }
   function pump() {
     while (!disposed && active.size < 2 && queue.length) {
-      const job = queue.shift();
+      const visible = queue.findIndex(job => job.pickerIds.size > 0);
+      const [job] = queue.splice(Math.max(0, visible), 1);
       active.add(job);
       void run(job).finally(() => {
         active.delete(job);
@@ -62,7 +65,7 @@ function createSourceThumbnailLoader({ executablePath, inspectSource, encode,
   }
   async function run(job) {
     const started = now();
-    const current = () => !disposed && owner === job.owner;
+    const current = () => !disposed && owner === job.owner && pending.get(job.source.sourceId) === job;
     let result = [], outcome = 'failed';
     try {
       const { source } = job;
@@ -92,7 +95,7 @@ function createSourceThumbnailLoader({ executablePath, inspectSource, encode,
       job.resolve(current() ? result : []);
     }
   }
-  function load(state, source) {
+  function load(state, source, pickerId) {
     if (disposed) return Promise.resolve([]);
     if (owner !== state) { reset(); owner = state; }
     const previous = cache.get(source.sourceId);
@@ -109,13 +112,29 @@ function createSourceThumbnailLoader({ executablePath, inspectSource, encode,
     }
     if (!job) {
       if (pending.size >= 32) return Promise.resolve(cached);
-      job = { owner: state, source };
+      job = { owner: state, source, pickerIds: new Set(), preloaded: false };
       job.promise = new Promise(resolve => { job.resolve = resolve; });
-      pending.set(source.sourceId, job); queue.push(job); pump();
+      pending.set(source.sourceId, job); queue.push(job);
     }
+    if (pickerId === undefined) job.preloaded = true;
+    else job.pickerIds.add(pickerId);
+    pump();
     return cached.length ? Promise.resolve(cached) : job.promise;
   }
-  return { load, dispose() { disposed = true; reset(); } };
+
+  function cancelPicker(pickerId) {
+    for (const [sourceId, job] of pending) {
+      if (!job.pickerIds.delete(pickerId) || job.pickerIds.size || job.preloaded) continue;
+      pending.delete(sourceId);
+      const index = queue.indexOf(job);
+      if (index >= 0) queue.splice(index, 1);
+      // 活动槽位等进程退出或身份检查收尾后再释放，避免突破截图并发上限。
+      job.worker?.cancel();
+      job.resolve([]);
+    }
+  }
+
+  return { load, cancelPicker, dispose() { disposed = true; reset(); } };
 }
 
 module.exports = { captureSourceThumbnail, createSourceThumbnailLoader };

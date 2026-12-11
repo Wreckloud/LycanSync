@@ -19,6 +19,8 @@ it('慢窗口不阻挡快窗口，图像加载后才统计首图和可见覆盖�
     querySelectorAll: () => ['slow', 'fast'].map(id => ({ dataset: { sourceId: id },
       getBoundingClientRect: () => ({ top: 10, bottom: 100 }) })) } as unknown as HTMLElement;
   const pending = f.open(); await flush();
+  const pickerId = f.desktop.getNativeVideoSourceThumbnails.mock.calls[0]?.[1];
+  expect(pickerId).toMatch(/^[0-9a-f-]{36}$/);
   expect(f.state.captureRequest.value?.sources.find(source => source.id === 'fast')?.thumbnail).toBe('preview');
   expect(f.desktop.reportCapturePickerTiming.mock.calls.some(call => call[0] === 'screenPickerPreviewReady')).toBe(false);
   f.app.reportRenderedPreviews('fast');
@@ -28,6 +30,7 @@ it('慢窗口不阻挡快窗口，图像加载后才统计首图和可见覆盖�
   f.app.chooseCaptureSource('fast');
   expect(f.desktop.reportCapturePickerTiming).toHaveBeenCalledWith('screenPickerSelectionReady', expect.any(Number), expect.any(Object));
   f.app.selectCaptureSource(null); await pending;
+  expect(f.desktop.cancelNativeVideoSourceThumbnails).toHaveBeenCalledExactlyOnceWith(pickerId);
   expect(f.desktop.reportCapturePickerTiming).toHaveBeenCalledWith('screenPickerClosed', expect.any(Number),
     expect.objectContaining({ sourceCount: 2, readyCount: 1, confirmed: false }));
   finish([{ sourceId: 'slow', thumbnail: 'late' }]); await flush();
@@ -48,7 +51,8 @@ function setup(mode: NativeScreenAudioMode = 'process', configure?: (stored: Map
   const container = ref<HTMLElement>();
   const desktop = {
     listNativeVideoSources: vi.fn(async () => ({ revision: 1, discoveryId: 'helper', sources: [source('window:test')] })),
-    getNativeVideoSourceThumbnails: vi.fn(async (_sources: NativeVideoSource[]): Promise<{ sourceId: string; thumbnail: string }[]> => []),
+    getNativeVideoSourceThumbnails: vi.fn(async (_sources: NativeVideoSource[], _pickerId?: string): Promise<{ sourceId: string; thumbnail: string }[]> => []),
+    cancelNativeVideoSourceThumbnails: vi.fn(),
     prepareNativeVideoSource: vi.fn(async (_sourceId: string | null): Promise<{ prepared: boolean; followGame?: 'league' }> => ({ prepared: true })),
     reportCapturePickerTiming: vi.fn(), getCurrentActivity: vi.fn(async () => activity.value),
   };

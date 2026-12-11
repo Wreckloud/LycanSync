@@ -52,30 +52,38 @@ test('Windows 缩略图 IPC 保留窗口身份，同标题窗口分别匹配并�
   const source = readFileSync(join(__dirname, 'main.cjs'), 'utf8');
   const start = source.indexOf("ipcMain.handle('media:video-source-thumbnails'");
   const end = source.indexOf("ipcMain.handle('settings:screen-share:support'", start);
-  let handler;
-  const loaded = [];
+  let handler, cancel;
+  const loaded = [], pickerIds = [], cancellations = [];
+  const pickerId = 'c1e0aab2-fb3e-48b1-a52b-ed45fc485733';
   const sources = ['10', '20'].map((windowId, index) => ({ sourceId: `window:1:${index}`,
     kind: 'window', title: 'Same browser title', windowId }));
   runInNewContext(source.slice(start, end), {
-    ipcMain: { handle: (_name, callback) => { handler = callback; } },
-    trustedSender: () => true, closing: false, process: { platform: 'win32' },
-    nativeSourceThumbnails: { load: async (_state, source) => {
+    ipcMain: { handle: (_name, callback) => { handler = callback; }, on: (_name, callback) => { cancel = callback; } },
+    trustedSender: event => event.trusted !== false, closing: false, process: { platform: 'win32' },
+    nativeSourceThumbnails: { cancelPicker: id => cancellations.push(id), load: async (_state, source, id) => {
       loaded.push(source);
+      pickerIds.push(id);
       return [{ sourceId: source.sourceId, thumbnail: 'data:image/jpeg;base64,' + Buffer.from(source.windowId).toString('base64') }];
     } },
     writeMediaDiagnostic: () => assert.fail('Preview should not fail'),
     mediaHelper: { videoSourceSnapshot: { state: { alive: true } } },
     nativeVideoSourcesById: new Map(sources.map(source => [source.sourceId, source])),
   });
-  assert.deepEqual(Array.from(await handler({}, sources)), [
+  assert.deepEqual(Array.from(await handler({}, sources, pickerId)), [
     { sourceId: 'window:1:0', thumbnail: 'data:image/jpeg;base64,MTA=' },
     { sourceId: 'window:1:1', thumbnail: 'data:image/jpeg;base64,MjA=' },
   ]);
   await assert.rejects(handler({}, [{ ...sources[0], windowId: '-1' }]), /请求参数无效/);
+  await assert.rejects(handler({}, sources, 'invalid-picker'), /请求参数无效/);
   assert.deepEqual(Array.from(await handler({}, [{ ...sources[0], windowId: sources[1].windowId }])), []);
   assert.equal(loaded.length, 2);
   assert.equal(loaded[0], sources[0]);
   assert.equal(loaded[1], sources[1]);
+  assert.deepEqual(pickerIds, [pickerId, pickerId]);
+  cancel({ trusted: false }, pickerId);
+  cancel({}, 'invalid-picker');
+  cancel({}, pickerId);
+  assert.deepEqual(cancellations, [pickerId]);
 });
 
 test('Windows 显示器预览分别使用各屏坐标，丢弃坐标已失效的旧预览', async () => {
@@ -92,7 +100,7 @@ test('Windows 显示器预览分别使用各屏坐标，丢弃坐标已失效的
   const pending = new Map();
   let handler;
   runInNewContext(main.slice(start, end), {
-    ipcMain: { handle: (_name, callback) => { handler = callback; } },
+    ipcMain: { handle: (_name, callback) => { handler = callback; }, on() {} },
     trustedSender: () => true, closing: false, process: { platform: 'win32' },
     mediaHelper: { videoSourceSnapshot: { state: { alive: true } } }, nativeVideoSourcesById: registry,
     writeMediaDiagnostic: () => assert.fail('Preview should not fail'),

@@ -1435,8 +1435,9 @@ ipcMain.on('media:screen-picker-timing', (event, stage, durationMs, details) => 
   }
   void writeMediaDiagnostic({ stage, durationMs: Math.round(durationMs), ...counts });
 });
-ipcMain.handle('media:video-source-thumbnails', async (event, sources) => {
+ipcMain.handle('media:video-source-thumbnails', async (event, sources, pickerId) => {
   if (!trustedSender(event) || closing || !Array.isArray(sources) || sources.length > 128
+      || (pickerId !== undefined && !validThumbnailPickerId(pickerId))
       || sources.some((source) => !source || !/^(?:monitor|window):[1-9]\d*:\d+$/.test(source.sourceId)
         || !['monitor', 'window'].includes(source.kind) || typeof source.title !== 'string'
         || source.title.length > 256 || /[\u0000-\u001f\u007f]/.test(source.title)
@@ -1464,7 +1465,7 @@ ipcMain.handle('media:video-source-thumbnails', async (event, sources) => {
     // 截图交给原生子进程，避免 Electron 枚举显示器时阻塞主线程和打断麦克风。
     const batches = await Promise.all(sources.map(source => {
       const current = matchingSource(source);
-      return current ? nativeSourceThumbnails.load(state, current) : [];
+      return current ? nativeSourceThumbnails.load(state, current, pickerId) : [];
     }));
     if (mediaHelper.videoSourceSnapshot?.state !== state || !state.alive || state.closed) return [];
     const requested = new Set(sources.filter(matchingSource).map(source => source.sourceId));
@@ -1474,6 +1475,12 @@ ipcMain.handle('media:video-source-thumbnails', async (event, sources) => {
     // 缩略图不决定来源是否可选，失败后保留图标并按间隔重试。
     return [];
   }
+});
+function validThumbnailPickerId(id) {
+  return typeof id === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id);
+}
+ipcMain.on('media:video-source-thumbnails:cancel', (event, pickerId) => {
+  if (trustedSender(event) && !closing && validThumbnailPickerId(pickerId)) nativeSourceThumbnails.cancelPicker(pickerId);
 });
 ipcMain.handle('settings:screen-share:support', (event) => {
   if (!trustedSender(event)) throw new Error('请求来源无效');

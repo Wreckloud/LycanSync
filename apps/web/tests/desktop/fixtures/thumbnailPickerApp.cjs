@@ -2,7 +2,7 @@ const { app, BrowserWindow, desktopCapturer, ipcMain, nativeImage } = require('e
 const { resolve } = require('node:path');
 const { spawn } = require('node:child_process');
 const { MediaHelperManager } = require('../../../electron/media-helper.cjs');
-const { captureWindowThumbnail, createWindowThumbnailLoader } = require('../../../electron/native-window-thumbnails.cjs');
+const { captureSourceThumbnail, createSourceThumbnailLoader } = require('../../../electron/native-window-thumbnails.cjs');
 
 process.on('uncaughtException', error => { console.error(error.message); app.exit(1); });
 app.setPath('userData', resolve(process.argv[2]));
@@ -15,8 +15,9 @@ function resources() {
 }
 function reset() {
   loader?.dispose();
-  loader = createWindowThumbnailLoader({ executablePath: () => helper.executablePath,
-    capture: (executablePath, target) => captureWindowThumbnail(executablePath, target, {
+  loader = createSourceThumbnailLoader({ executablePath: () => helper.executablePath,
+    capture: (executablePath, target, options) => captureSourceThumbnail(executablePath, target, {
+      ...options,
       spawnProcess: (...args) => {
         const child = spawn(...args);
         previewChildren.add(child);
@@ -24,7 +25,7 @@ function reset() {
         return child;
       },
     }),
-    inspectSource: sourceId => helper.inspectVideoSource(sourceId),
+    inspectSource: sourceId => helper.inspectVideoSource(sourceId, { thumbnail: true }),
     encode: ({ bitmap, width, height }) => {
       // 只保存内容统计，不将截图、窗口标题或句柄写入测试产物。
       let different = 0;
@@ -49,13 +50,14 @@ ipcMain.handle('thumbnail-test:sources', async () => {
   return { ...snapshot, sources: snapshot.sources.filter(source => source.kind === 'window')
     .map((source, index) => ({ ...source, title: `测试来源 ${index + 1}` })) };
 });
-ipcMain.handle('thumbnail-test:images', async (_event, sources) => {
+ipcMain.handle('thumbnail-test:images', async (_event, sources, pickerId) => {
   const owner = helper.videoSourceSnapshot?.state;
   return (await Promise.all(sources.map(source => {
     const current = snapshot.sources.find(item => item.sourceId === source.sourceId);
-    return current ? loader.load(owner, current) : [];
+    return current ? loader.load(owner, current, pickerId) : [];
   }))).flat();
 });
+ipcMain.on('thumbnail-test:cancel', (_event, pickerId) => loader.cancelPicker(pickerId));
 app.whenReady().then(async () => {
   reset();
   const window = new BrowserWindow({ width: 1280, height: 900, show: false,

@@ -56,6 +56,44 @@ test('显示器预览直接使用已发现的物理坐标，显示器移位后�
   f.loader.dispose();
 });
 
+test('关闭旧选择器取消独占任务，新选择器跳过旧队列并复用仍有等待者的截图', async () => {
+  const f = fixture(), owner = {};
+  const old = Array.from({ length: 8 }, (_, index) => f.loader.load(owner, source(index), 'old-picker'));
+  const shared = f.loader.load(owner, source(0));
+  try {
+    await tick();
+    assert.equal(f.captures.length, 2);
+    f.loader.cancelPicker?.('old-picker');
+    const next = f.loader.load(owner, source(8), 'next-picker');
+    await tick();
+    assert.deepEqual(f.captures.map(capture => capture.target.id), [source(0).sourceId, source(1).sourceId, source(8).sourceId]);
+    assert.ok((await Promise.all(old.slice(1))).every(result => result.length === 0));
+
+    f.captures[2].resolve({});
+    assert.equal((await next)[0].sourceId, source(8).sourceId);
+    f.captures[0].resolve({});
+    assert.equal((await shared)[0].sourceId, source(0).sourceId);
+    await old[0];
+    assert.equal(f.captures.length, 3);
+  } finally { f.loader.dispose(); }
+});
+
+test('正在显示的预览优先于尚未开始的预加载，等待同一来源仍共用截图', async () => {
+  const f = fixture(), owner = {};
+  const preload = Array.from({ length: 4 }, (_, index) => f.loader.load(owner, source(index)));
+  try {
+    await tick();
+    const visible = f.loader.load(owner, source(3), 'picker');
+    f.captures[0].resolve({});
+    await tick();
+    assert.equal(f.captures[2].target.id, source(3).sourceId);
+    f.captures[2].resolve({});
+    assert.deepEqual(await visible, await preload[3]);
+    await tick();
+    assert.equal(f.captures[3].target.id, source(2).sourceId);
+  } finally { f.loader.dispose(); }
+});
+
 test('缓存立即返回，过期后台更新，失败不阻挡十秒，重启不接受旧预览', async () => {
   const f = fixture(), owner = {};
   const first = f.loader.load(owner, source(0)); await tick(); f.captures[0].resolve({}); await first;

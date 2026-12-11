@@ -10,7 +10,7 @@ const { createInterface } = require('node:readline');
 const { setTimeout: delay } = require('node:timers/promises');
 const { pathToFileURL } = require('node:url');
 const { MediaHelperManager } = require('../../electron/media-helper.cjs');
-const { captureWindowThumbnail } = require('../../electron/native-window-thumbnails.cjs');
+const { captureSourceThumbnail } = require('../../electron/native-window-thumbnails.cjs');
 
 const root = resolve(__dirname, '../../../..');
 const helperPath = resolve(root, 'native/media-helper/target/release/lycansync-media.exe');
@@ -115,7 +115,7 @@ async function run(mode, windowId) {
           assert((await readEvent('targetVisibilityChecked')).visible, 'baselineTargetCenterObscured');
         }
         // 每次直接启动有超时的单次工作进程，绕开缩略图缓存和 JPEG 编码。
-        const color = sampleColor(await captureWindowThumbnail(helperPath, target).promise);
+        const color = sampleColor(await captureSourceThumbnail(helperPath, target).promise);
         if (mode === 'win32') assert.equal(color, win32Color, 'staleOrWrongWindow');
         else assert(['green', 'blue'].includes(color), 'wrongAnimationColor');
         colors.push(color);

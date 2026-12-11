@@ -30,7 +30,8 @@ function setup() {
   const state = {
     computed, desktop: { listNativeVideoSources: vi.fn(async () => ({ revision: 1, discoveryId: 'discovery', sources })),
       getCurrentActivity: vi.fn(async (): Promise<DetectedActivity | null> => game),
-      getNativeVideoSourceThumbnails: vi.fn(async () => []), prepareNativeVideoSource: vi.fn(async () => ({ prepared: true })), reportCapturePickerTiming: vi.fn() },
+      getNativeVideoSourceThumbnails: vi.fn(async () => []), cancelNativeVideoSourceThumbnails: vi.fn(),
+      prepareNativeVideoSource: vi.fn(async () => ({ prepared: true })), reportCapturePickerTiming: vi.fn() },
     captureRequest: ref<ReturnType<typeof useScreenShareSelection>['captureRequest']['value']>(null), currentActivity: ref<DetectedActivity | null>(game),
     captureQuality: ref('custom'), captureCustomQuality: ref({ resolution: 1440, fps: 60 }),
     viewerNotice: ref(''), appDisposed: false, connected: ref(true), screenShareLimitReached: ref(false), requestedGame: null as DetectedActivity | null,
