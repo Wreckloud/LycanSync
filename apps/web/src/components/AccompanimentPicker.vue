@@ -69,17 +69,19 @@ async function choose(id: string) {
   if (!source || props.busy || loading.value || choosing.value) return;
   if (source.id === props.source?.id) { close(true); return; }
   const request = generation;
+  let failureMessage = '当前伴奏未能停止，请稍后重试。';
   choosing.value = true;
   error.value = '';
   try {
     if (props.source) await props.stop();
     if (request !== generation) return;
+    failureMessage = '伴奏未能开始，请重新选择来源。';
     const started = await props.start(source);
     if (request !== generation) return;
     if (started) close(true);
-    else error.value = '伴奏未能开始，请重新选择来源。';
+    else error.value = failureMessage;
   } catch {
-    if (request === generation) error.value = '当前伴奏未能停止，请稍后重试。';
+    if (request === generation) error.value = failureMessage;
   } finally {
     if (request === generation) choosing.value = false;
   }
