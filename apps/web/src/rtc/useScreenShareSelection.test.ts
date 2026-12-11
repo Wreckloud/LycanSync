@@ -494,7 +494,7 @@ describe('选择草稿与偏好提交边界', () => {
     expect(f.state.captureRequest.value).not.toBeNull();
     f.app.selectCaptureSource('window:test', undefined, true);
     expect(f.state.captureRequest.value).toBeNull();
-    expect(await waiting).toMatchObject({ sourceId: 'window:test', shareAudio: false });
+    expect(await waiting).toMatchObject({ sourceId: 'window:test', shareAudio: false, pictureOnly: true });
     finish?.({ screenShareAudioCapture: { available: true, reason: 'windowsSystemMixLoopback' } });
     await flush();
     expect(f.state.captureShareAudio.value).toBe(false);
@@ -519,7 +519,9 @@ describe('选择草稿与偏好提交边界', () => {
     await flush();
     expect(f.app.quickShareWaiting.value).toBe(requestAudio);
     if (requestAudio) resolveCapability({ screenShareAudioCapture: { available: true, reason: 'windowsApplicationLoopbackProcessTree' } });
-    expect(await waiting).toMatchObject({ sourceId: 'window:game', shareAudio: requestAudio });
+    const selection = await waiting;
+    expect(selection).toMatchObject({ sourceId: 'window:game', shareAudio: requestAudio });
+    expect(selection?.pictureOnly).toBe(requestAudio ? undefined : true);
     if (!requestAudio) rejectCapability(new Error('late capability failure'));
     await flush();
     expect(f.state.viewerNotice.value).toBe('');

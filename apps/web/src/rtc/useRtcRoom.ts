@@ -15,7 +15,7 @@ import type { ScreenSharePreferences } from '../settings/screenSharePreferences'
 import { screenAudioPublication, type ApplicationAudioSource } from './applicationAudio';
 import { NativeScreenAudioSession } from './nativeScreenAudio';
 import { NativeMicrophoneAudioSession, type NativeMicrophoneSettings } from './nativeMicrophoneAudio';
-import { nativeScreenAudioMode, type NativeScreenAudioMode } from './nativeScreenAudioMode';
+import { nativeScreenAudioMode, resolveNativeScreenAudioCapability, type NativeScreenAudioMode } from './nativeScreenAudioMode';
 import { REMOTE_CONTROL_TOPIC, type RemoteControlInput } from './remoteControl';
 import { RemoteControlSession, type RemoteControlShare } from './remoteControlSession';
 import { SCREEN_ANNOTATIONS_TOPIC, useScreenAnnotations, type AnnotationOverlayPath } from './screenAnnotations';
@@ -47,7 +47,8 @@ interface RtcRoomEvents {
 }
 
 interface NativeScreenSourceSelection { sourceId: string; discoveryId?: string; shareAudio: boolean; quality?: ScreenShareQualityId;
-  customQuality?: CustomScreenShareQuality; captureSettings?: ScreenSharePreferences; controllerIdentity?: string; controlTemporary?: boolean }
+  pictureOnly?: true; customQuality?: CustomScreenShareQuality; captureSettings?: ScreenSharePreferences;
+  controllerIdentity?: string; controlTemporary?: boolean }
 
 interface ScreenShareResource {
   captureSessionId: string | null;
@@ -1346,9 +1347,11 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         const selection = selectedSource ?? await selectSource!(capabilitiesPromise);
         if (!isCurrentTask() || screenShareSelectionCancelled.value || !selection) return;
         screenShareStarting.value = true;
-        const capabilities = await capabilitiesPromise;
+        // 仅共享画面时直接走原生启动校验，声音能力可以稍后补充。
+        const pictureOnly = selection.pictureOnly === true && !selection.shareAudio;
+        const capabilities = pictureOnly ? undefined : await capabilitiesPromise;
         if (!isCurrentTask() || screenShareSelectionCancelled.value) return;
-        if (!capabilities.videoCapture?.available) {
+        if (capabilities && !capabilities.videoCapture?.available) {
           throw new Error(capabilities.videoCapture?.reason || 'nativeVideoUnavailable');
         }
         const { sourceId } = selection;
@@ -1436,10 +1439,18 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         shareResource = { captureSessionId: null, sourceId, kind, videoSession: nativeVideo,
           captureSettings: selection.captureSettings ? { ...selection.captureSettings } : undefined,
           videoTrack: nativeVideo.track, liveKitTrackId: null, remoteShare: null, quality: selectedQuality, customQuality: selectedCustomQuality,
-          audioMode: nativeScreenAudioMode(capabilities.screenShareAudioCapture), audioChanging: false,
+          audioMode: nativeScreenAudioMode(capabilities?.screenShareAudioCapture), audioChanging: false,
           audioWanted: selection.shareAudio, stopping: false,
           controllerIdentity: selection.controllerIdentity, controlTemporary: selection.controlTemporary };
         screenShareResource = shareResource;
+        if (pictureOnly) {
+          const resource = shareResource;
+          void resolveNativeScreenAudioCapability(capabilitiesPromise).then(({ mode }) => {
+            if (screenShareResource !== resource || resource.stopping || resource.audioMode === mode) return;
+            resource.audioMode = mode;
+            revision.value++;
+          });
+        }
         videoStartupStartedAt = performance.now();
         capturedTracks = [await nativeVideo.start(sourceId, selection.discoveryId)];
         shareResource.captureSessionId = nativeVideo.captureSessionId ?? null;

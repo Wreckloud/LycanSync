@@ -290,6 +290,7 @@ export function useScreenShareSelection(options: ScreenShareSelectionOptions) {
       quality: captureQuality.value,
       customQuality: { ...captureCustomQuality.value },
       ...(captureSettings ? { captureSettings: { ...captureSettings } } : {}),
+      ...(pictureOnly ? { pictureOnly: true as const } : {}),
       shareAudio: !pictureOnly && shouldShareAudioInNativeSelection(
         captureAudioCapabilityReady.value,
         captureAudioMode.value,
@@ -420,7 +421,7 @@ export function useScreenShareSelection(options: ScreenShareSelectionOptions) {
           if (source) {
             finish({ sourceId: source.sourceId, discoveryId: snapshot.discoveryId, quality: captureQuality.value,
               customQuality: { ...captureCustomQuality.value }, captureSettings: { ...readScreenSharePreferences(), windowMethod: 'auto' },
-              shareAudio: audio?.mode === 'process' });
+              shareAudio: audio?.mode === 'process', ...(!shareProcessAudio ? { pictureOnly: true } : {}) });
             return;
           }
           retry = setTimeout(() => void findGameWindow(), NATIVE_SOURCE_REFRESH_INTERVAL_MS);

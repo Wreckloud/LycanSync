@@ -3717,6 +3717,40 @@ describe('room media lifecycle', () => {
     }
   });
 
+  it.each(['pending', 'failed'] as const)('明确只共享画面时，能力查询 %s 仍发布画面，迟到能力不自动开启声音', async condition => {
+    configureNativeScreenDesktop();
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom({ inputGain: 1,
+      processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: false },
+      events: { selectNativeScreenSource: async (capabilities) => {
+        void capabilities.catch(() => undefined);
+        return { sourceId: 'window:test:0', shareAudio: false, pictureOnly: true };
+      } } }))!;
+    type Capabilities = Awaited<ReturnType<NonNullable<Window['lycanDesktop']>['getNativeMediaCapabilities']>>;
+    let finish!: (result: Capabilities) => void;
+    let fail!: (error: Error) => void;
+    const pending = new Promise<Capabilities>((resolve, reject) => { finish = resolve; fail = reject; });
+    const enabled = { videoCapture: { available: true, reason: 'ready' },
+      screenShareAudioCapture: { available: true, reason: 'windowsApplicationLoopbackProcessTree' } };
+    try {
+      await rtc.join('picture-only');
+      window.lycanDesktop!.getNativeMediaCapabilities = () => pending;
+      const sharing = rtc.setMediaEnabled(Track.Source.ScreenShare, true);
+      if (condition === 'failed') fail(new Error('synthetic capability failure'));
+      await vi.waitFor(() => expect(mockRoom().localParticipant.getTrackPublication(Track.Source.ScreenShare))
+        .toMatchObject({ track: expect.anything() }));
+      await sharing;
+      expect(rtcMocks.nativeStarts).toHaveBeenCalledOnce();
+      expect(rtcMocks.nativeAudioStarts).not.toHaveBeenCalled();
+      expect(rtc.currentScreenShareAudioMode.value).toBe('unavailable');
+      if (condition === 'pending') {
+        finish(enabled);
+        await vi.waitFor(() => expect(rtc.currentScreenShareAudioMode.value).toBe('process'));
+        expect(rtcMocks.nativeAudioStarts).not.toHaveBeenCalled();
+      }
+    } finally { finish(enabled); await rtc.leave(); scope.stop(); }
+  });
+
   it('does not silently fall back to Chromium when native capture is unavailable', async () => {
     configureNativeScreenDesktop({ capabilities: { videoCapture: { available: false, reason: 'nativeVideoBridgeUnavailable' } } });
     const screenTracks = vi.fn();

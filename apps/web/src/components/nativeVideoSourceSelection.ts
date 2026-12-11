@@ -22,6 +22,7 @@ export interface NativeScreenSourceSelection {
   discoveryId?: string;
   sourceId: string;
   shareAudio: boolean;
+  pictureOnly?: true;
   quality?: ScreenShareQualityId;
   customQuality?: CustomScreenShareQuality;
   captureSettings?: ScreenSharePreferences;
