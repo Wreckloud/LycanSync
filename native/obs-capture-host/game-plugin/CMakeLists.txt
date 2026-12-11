@@ -31,7 +31,8 @@ add_library(lycansync-bound-win-capture MODULE
   "${LYCANSYNC_OBS_SOURCE}/libobs/util/windows/obfuscate.c"
   "${LYCANSYNC_OBS_SOURCE}/shared/obs-inject-library/inject-library.c"
   "${LYCANSYNC_OBS_SOURCE}/shared/ipc-util/ipc-util/pipe-windows.c"
-  ../src/bound_game_target.c)
+  ../src/bound_game_target.c
+  ../src/game_offset_process.c)
 target_compile_features(lycansync-bound-win-capture PRIVATE c_std_11)
 target_compile_options(lycansync-bound-win-capture PRIVATE /utf-8)
 target_compile_definitions(lycansync-bound-win-capture PRIVATE

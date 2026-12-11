@@ -183,8 +183,11 @@ diff --git a/plugins/win-capture/game-capture.c b/plugins/win-capture/game-captu
 diff --git a/plugins/win-capture/load-graphics-offsets.c b/plugins/win-capture/load-graphics-offsets.c
 --- a/plugins/win-capture/load-graphics-offsets.c
 +++ b/plugins/win-capture/load-graphics-offsets.c
-@@ -6,34 +6,52 @@
- #include <util/pipe.h>
+@@ -3,37 +3,55 @@
+ #include <util/platform.h>
+ #include <util/dstr.h>
+ #include <util/config-file.h>
+-#include <util/pipe.h>
  
  #include <windows.h>
 +#include <errno.h>
@@ -193,7 +196,8 @@ diff --git a/plugins/win-capture/load-graphics-offsets.c b/plugins/win-capture/l
  
  extern struct graphics_offsets offsets32;
  extern struct graphics_offsets offsets64;
- 
++extern bool lycansync_read_graphics_offsets(const char *path, struct dstr *output);
++
 +static inline bool read_offset(config_t *config, const char *section, const char *name, uint32_t *offset)
 +{
 +	const char *text = config_get_string(config, section, name);
@@ -211,7 +215,7 @@ diff --git a/plugins/win-capture/load-graphics-offsets.c b/plugins/win-capture/l
 +	*offset = (uint32_t)value;
 +	return true;
 +}
-+
+ 
  static inline bool load_offsets_from_string(struct graphics_offsets *offsets, const char *str)
  {
  	config_t *config;
@@ -255,16 +259,47 @@ diff --git a/plugins/win-capture/load-graphics-offsets.c b/plugins/win-capture/l
  }
  
  static inline bool load_offsets_from_file(struct graphics_offsets *offsets, const char *file)
-@@ -178,7 +196,7 @@
- 		dstr_ncat(&str, data, len);
- 	}
+@@ -145,10 +163,7 @@
+ 	struct dstr config_ini = {0};
+ 	struct dstr offset_exe = {0};
+ 	struct dstr str = {0};
+-	struct dstr cmd = {0};
+-	os_process_pipe_t *pp;
+ 	bool success = false;
+-	char data[2048];
  
+ #ifndef _WIN64
+ 	if (!is32bit && !is_64_bit_windows()) {
+@@ -160,25 +175,9 @@
+ 	dstr_cat(&offset_exe, is32bit ? "32.exe" : "64.exe");
+ 	offset_exe_path = obs_module_file(offset_exe.array);
+ 
+-	dstr_init_move_array(&cmd, offset_exe_path);
+-	dstr_insert_ch(&cmd, 0, '\"');
+-	dstr_cat(&cmd, "\"");
+-
+-	pp = os_process_pipe_create(cmd.array, "r");
+-	if (!pp) {
+-		blog(LOG_INFO, "load_graphics_offsets: Failed to start '%s'", offset_exe.array);
+-		goto error;
+-	}
+-
+-	for (;;) {
+-		size_t len = os_process_pipe_read(pp, (uint8_t *)data, sizeof(data));
+-		if (!len)
+-			break;
+-
+-		dstr_ncat(&str, data, len);
+-	}
+-
 -	if (dstr_is_empty(&str)) {
-+	if (os_process_pipe_destroy(pp) != 0 || dstr_is_empty(&str)) {
++	const bool offsets_read = lycansync_read_graphics_offsets(offset_exe_path, &str);
++	bfree(offset_exe_path);
++	if (!offsets_read) {
  		blog(LOG_INFO,
  		     "load_graphics_offsets: Failed to read "
  		     "from '%s'",
-@@ -199,8 +217,6 @@
+@@ -199,12 +198,9 @@
  		blog(LOG_INFO, "load_graphics_offsets: Failed to load string");
  	}
  
@@ -273,3 +308,7 @@ diff --git a/plugins/win-capture/load-graphics-offsets.c b/plugins/win-capture/l
  error:
  	dstr_free(&offset_exe);
  	dstr_free(&str);
+-	dstr_free(&cmd);
+ 	return success;
+ }
+ 
