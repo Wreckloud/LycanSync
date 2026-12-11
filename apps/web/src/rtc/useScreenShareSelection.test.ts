@@ -479,6 +479,52 @@ describe('选择草稿与偏好提交边界', () => {
     expect(await waiting).toBeNull();
   });
 
+  it.each(['等待回包', '检查失败'] as const)('声音%s时可以明确只共享画面，保留应用声音偏好', async condition => {
+    const f = setup('process', stored => stored.set('lycansync.screen-share-audio.process', 'true'));
+    type Capabilities = Awaited<Parameters<typeof f.app.requestNativeScreenSource>[0]>;
+    let finish: ((result: Capabilities) => void) | undefined;
+    const capabilities = condition === '检查失败' ? Promise.reject(new Error('capability failed')) : new Promise<Capabilities>(resolve => {
+      finish = resolve;
+    });
+    const waiting = f.app.requestNativeScreenSource(capabilities);
+    await flush();
+    expect(f.state.captureRequest.value?.sources[0]?.id).toBe('window:test');
+    expect(f.state.captureAudioCapabilityFailed.value).toBe(condition === '检查失败');
+    f.app.selectCaptureSource('window:missing', undefined, true);
+    expect(f.state.captureRequest.value).not.toBeNull();
+    f.app.selectCaptureSource('window:test', undefined, true);
+    expect(f.state.captureRequest.value).toBeNull();
+    expect(await waiting).toMatchObject({ sourceId: 'window:test', shareAudio: false });
+    finish?.({ screenShareAudioCapture: { available: true, reason: 'windowsSystemMixLoopback' } });
+    await flush();
+    expect(f.state.captureShareAudio.value).toBe(false);
+    expect(f.stored.get('lycansync.screen-share-audio.process')).toBe('true');
+    expect(f.setItem).not.toHaveBeenCalledWith('lycansync.screen-share-audio.process', expect.anything());
+  });
+
+  it.each([false, true])('快速共享是否等待声音能力取决于应用声音偏好（已开启：%s）', async requestAudio => {
+    const f = setup('process', stored => stored.set('lycansync.screen-share-audio.process', String(requestAudio)));
+    const game: DetectedActivity = { type: 'GAME', name: 'Game', startedAt: 'now', windowIds: ['42'] };
+    f.activity.value = game;
+    f.desktop.listNativeVideoSources.mockResolvedValue({ revision: 1, discoveryId: 'helper',
+      sources: [{ ...source('window:game'), windowId: game.windowIds![0] }] });
+    type Capabilities = Awaited<Parameters<typeof f.app.requestNativeScreenSource>[0]>;
+    let resolveCapability!: (result: Capabilities) => void;
+    let rejectCapability!: (reason: Error) => void;
+    const capabilities = new Promise<Capabilities>((resolve, reject) => {
+      resolveCapability = resolve;
+      rejectCapability = reject;
+    });
+    const waiting = f.app.requestNativeScreenSource(capabilities, game);
+    await flush();
+    expect(f.app.quickShareWaiting.value).toBe(requestAudio);
+    if (requestAudio) resolveCapability({ screenShareAudioCapture: { available: true, reason: 'windowsApplicationLoopbackProcessTree' } });
+    expect(await waiting).toMatchObject({ sourceId: 'window:game', shareAudio: requestAudio });
+    if (!requestAudio) rejectCapability(new Error('late capability failure'));
+    await flush();
+    expect(f.state.viewerNotice.value).toBe('');
+  });
+
   it('没有声音能力的有效画面选择不会覆盖已有声音偏好', async () => {
     const { app, state, stored, open } = setup('unavailable');
     stored.set('lycansync.screen-share-audio.process', 'true');

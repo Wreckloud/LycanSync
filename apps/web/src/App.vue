@@ -1645,7 +1645,7 @@ function participantListening(participant: Participant) {
       :audio-failed="captureAudioCapabilityFailed" :loading="nativeSourceLoading" :error="nativeSourceError" :notice="captureSourceNotice"
       :accompaniment="rtc.applicationAudioSource?.name" :follow-game-available="captureFollowGameAvailable"
       @choose="chooseCaptureSource" @refresh-thumbnails="refreshVisibleSourceThumbnails" @preview-loaded="reportRenderedPreviews"
-      @close="selectCaptureSource(null)" @confirm="selectCaptureSource(selectedCaptureSourceId, $event)" />
+      @close="selectCaptureSource(null)" @confirm="(settings, pictureOnly) => selectCaptureSource(selectedCaptureSourceId, settings, pictureOnly)" />
     </DialogTransition>
     <ScreenShareWindows ref="viewingWindows" :snapshot="diagnosticReport.latest.value" :rtc="rtc" :group-name="joinedGroup?.name ?? ''"
       :recording-elapsed="recording.state.value.phase === 'recording' ? recording.elapsed.value : undefined"

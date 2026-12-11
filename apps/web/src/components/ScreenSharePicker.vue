@@ -21,7 +21,7 @@ const props = withDefaults(defineProps<{
   accompaniment?: string;
 }>(), { customQuality: () => ({ ...DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY }) });
 const emit = defineEmits<{
-  close: []; confirm: [settings: ScreenSharePreferences]; choose: [id: string]; refreshThumbnails: []; previewLoaded: [sourceId: string];
+  close: []; confirm: [settings: ScreenSharePreferences, pictureOnly: boolean]; choose: [id: string]; refreshThumbnails: []; previewLoaded: [sourceId: string];
   'update:sourceType': [type: 'window' | 'screen']; 'update:quality': [quality: ScreenShareQualityId];
   'update:shareAudio': [enabled: boolean];
   'update:customQuality': [quality: CustomScreenShareQuality];
@@ -42,10 +42,11 @@ const borderNotice = computed(() => {
     : '自动模式下，部分窗口支持无框采集，其他窗口可能会显示系统边框。';
   return '共享此窗口时会尽量隐藏系统边框；受系统或权限限制时仍可能显示。';
 });
-const canConfirm = computed(() => props.audioReady && !props.audioFailed && !props.error && !settingsError.value
+const pictureOnly = computed(() => !props.audioReady || props.audioFailed);
+const canConfirm = computed(() => !props.error && !settingsError.value
   && props.sources.some((source) => source.id === props.selectedId));
-const feedbackPending = computed(() => !props.audioReady ? '正在检查共享能力…'
-  : props.loading && !sources.value.length ? '正在读取共享来源…' : '');
+const feedbackPending = computed(() => props.loading && !sources.value.length ? '正在读取共享来源…'
+  : !props.audioReady ? '正在检查共享音频…' : '');
 const feedbackStatus = computed(() => {
   if (feedbackPending.value) return '';
   if (props.notice) return props.notice;
@@ -90,7 +91,7 @@ function confirm() {
     ...(followGame.value && props.followGameAvailable && props.sourceType === 'window'
       && (captureSettings.value.windowMethod ?? 'auto') === 'auto' ? { followGame: 'league' as const } : {}),
     windowMethod: props.sourceType === 'window' ? captureSettings.value.windowMethod : 'auto',
-    hideBorder: props.sourceType !== 'window' || captureSettings.value.windowMethod === 'game' });
+    hideBorder: props.sourceType !== 'window' || captureSettings.value.windowMethod === 'game' }, pictureOnly.value);
 }
 
 function keydown(event: KeyboardEvent) {
@@ -176,13 +177,13 @@ defineExpose({ sourcesElement });
         </label>
         <footer class="card-actions">
           <button type="button" class="settings-button" @click="emit('close')">取消</button>
-          <InlineFeedback class="card-feedback" :message="audioFailed ? '无法确认共享能力，请关闭后重试。' : error || settingsError"
+          <InlineFeedback class="card-feedback" :message="error || settingsError || (audioFailed ? '无法检查共享音频，本次可仅共享画面。' : '')"
             :status="feedbackStatus" :pending="feedbackPending" />
           <div class="capture-confirm card-actions-end">
             <label class="capture-audio-option"><input type="checkbox" aria-label="共享音频" :checked="shareAudio"
-              :disabled="!audioReady || audioMode === 'unavailable'" @change="emit('update:shareAudio', ($event.target as HTMLInputElement).checked)" />
+              :disabled="pictureOnly || audioMode === 'unavailable'" @change="emit('update:shareAudio', ($event.target as HTMLInputElement).checked)" />
               共享音频</label>
-            <button type="button" class="confirm-button" :disabled="!canConfirm" @click="confirm">开始共享</button>
+            <button type="button" class="confirm-button" :disabled="!canConfirm" @click="confirm">{{ pictureOnly ? '仅共享画面' : '开始共享' }}</button>
           </div>
         </footer>
         </div>

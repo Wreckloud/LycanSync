@@ -261,12 +261,12 @@ export function useScreenShareSelection(options: ScreenShareSelectionOptions) {
     refreshVisibleSourceThumbnails();
   }
 
-  function selectCaptureSource(sourceId: string | null, captureSettings?: ScreenSharePreferences) {
+  function selectCaptureSource(sourceId: string | null, captureSettings?: ScreenSharePreferences, pictureOnly = false) {
     const request = captureRequest.value;
     if (!request) return;
     if (sourceId !== null
         && (!sourceId || nativeSourceError.value
-          || !canSelectNativeSource(captureAudioCapabilityReady.value, captureAudioCapabilityFailed.value))) return;
+          || (!pictureOnly && !canSelectNativeSource(captureAudioCapabilityReady.value, captureAudioCapabilityFailed.value)))) return;
     if (sourceId !== null && !request.sources.some((source) => source.id === sourceId)) return;
     if (sourceId === null) {
       // 取消只丢弃本次草稿，不能改变下一次共享或菜单里的自定义选择。
@@ -290,7 +290,7 @@ export function useScreenShareSelection(options: ScreenShareSelectionOptions) {
       quality: captureQuality.value,
       customQuality: { ...captureCustomQuality.value },
       ...(captureSettings ? { captureSettings: { ...captureSettings } } : {}),
-      shareAudio: shouldShareAudioInNativeSelection(
+      shareAudio: !pictureOnly && shouldShareAudioInNativeSelection(
         captureAudioCapabilityReady.value,
         captureAudioMode.value,
         captureShareAudio.value,
@@ -302,7 +302,7 @@ export function useScreenShareSelection(options: ScreenShareSelectionOptions) {
     chooser?.finish(selection);
     if (selection) {
       saveCapturePreferences(captureQuality.value, lastCaptureSourceType);
-      rememberShareAudio(captureAudioMode.value, selection.shareAudio);
+      if (!pictureOnly) rememberShareAudio(captureAudioMode.value, selection.shareAudio);
     }
   }
   function saveCapturePreferences(quality: ScreenShareQualityId, sourceType?: 'window' | 'screen') {
@@ -381,7 +381,8 @@ export function useScreenShareSelection(options: ScreenShareSelectionOptions) {
     if (!desktop || !room || disposed) return Promise.resolve(null);
     cancelQuickShare();
     quickShareWaiting.value = true;
-    const audioCapability = refreshShareAudioMode(capabilities);
+    const shareProcessAudio = processShareAudioPreference.value;
+    const audioCapability = resolveNativeScreenAudioCapability(capabilities);
     const selectionDesktop = desktop;
     return new Promise(resolve => {
       let retry: ReturnType<typeof setTimeout> | undefined;
@@ -402,11 +403,13 @@ export function useScreenShareSelection(options: ScreenShareSelectionOptions) {
         if (options.room() !== room) { cancel(); return; }
         try {
           const [snapshot, activity, audio] = await Promise.all([
-            selectionDesktop.listNativeVideoSources(), selectionDesktop.getCurrentActivity(), audioCapability,
+            selectionDesktop.listNativeVideoSources(), selectionDesktop.getCurrentActivity(),
+            shareProcessAudio ? audioCapability : undefined,
           ]);
           if (cancelPendingQuickShare !== cancel) return;
           if (options.room() !== room) { cancel(); return; }
-          if (audio.failed) { finish(null, '无法确认共享声音设置，请重试。'); return; }
+          if (audio?.failed) { finish(null, '无法确认共享声音设置，请重试。'); return; }
+          if (audio) preferredAudioMode.value = audio.mode;
           // 游戏窗口可能在启动或切全屏时重建，只匹配本次点击的游戏及其最新窗口。
           const sameGame = activity?.type === 'GAME' && activity.startedAt === game.startedAt
             && (game.selectedExecutable ? activity.selectedExecutable === game.selectedExecutable : activity.name === game.name);
@@ -417,7 +420,7 @@ export function useScreenShareSelection(options: ScreenShareSelectionOptions) {
           if (source) {
             finish({ sourceId: source.sourceId, discoveryId: snapshot.discoveryId, quality: captureQuality.value,
               customQuality: { ...captureCustomQuality.value }, captureSettings: { ...readScreenSharePreferences(), windowMethod: 'auto' },
-              shareAudio: audioPreference(audio.mode) });
+              shareAudio: audio?.mode === 'process' });
             return;
           }
           retry = setTimeout(() => void findGameWindow(), NATIVE_SOURCE_REFRESH_INTERVAL_MS);

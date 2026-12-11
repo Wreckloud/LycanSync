@@ -20,12 +20,13 @@ async function renderPicker(audioMode: NativeScreenAudioMode, audioReady = true,
 }
 
 describe('共享选择器的声音范围说明', () => {
-  it('能力检查尚未返回时可先选择窗口，确认共享继续等待检查', async () => {
+  it('音频能力检查尚未返回时仍能确认仅共享画面', async () => {
     const html = await renderPicker('process', false);
     const option = html.match(/<button[^>]*data-source-id="window:1:0"[^>]*>/)?.[0];
     expect(option).toBeDefined();
     expect(option).not.toContain('disabled');
-    expect(html).toMatch(/<button[^>]*disabled[^>]*>开始共享/);
+    expect(html.match(/<button[^>]*>仅共享画面/)?.[0]).not.toContain('disabled');
+    expect(html.match(/<input[^>]*aria-label="共享音频"[^>]*>/)?.[0]).toContain('disabled');
   });
   it('仅识别到联盟时展示跟随选项，说明大厅内容范围且默认不勾选', async () => {
     expect(await renderPicker('process')).not.toContain('跟随英雄联盟');
@@ -40,18 +41,18 @@ describe('共享选择器的声音范围说明', () => {
     const statement = source.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === 'confirm')!;
     const compiled = ts.transpile(statement.getText(source), { target: ts.ScriptTarget.ES2022 });
     const captureSettings = ref<ScreenSharePreferences>({ hideCursor: true, hideBorder: true, windowMethod: 'auto' });
-    const emit = vi.fn(), canConfirm = ref(false), followGame = ref(false);
+    const emit = vi.fn(), canConfirm = ref(false), followGame = ref(false), pictureOnly = ref(false);
     const props = { sourceType: 'window', followGameAvailable: true };
-    const confirm = runInNewContext(compiled + '; confirm', { captureSettings, emit, canConfirm, props, followGame }) as () => void;
+    const confirm = runInNewContext(compiled + '; confirm', { captureSettings, emit, canConfirm, props, followGame, pictureOnly }) as () => void;
     confirm(); expect(emit).not.toHaveBeenCalled();
     canConfirm.value = true; confirm();
-    expect(emit).toHaveBeenLastCalledWith('confirm', { hideCursor: true, hideBorder: false, windowMethod: 'auto' });
+    expect(emit).toHaveBeenLastCalledWith('confirm', { hideCursor: true, hideBorder: false, windowMethod: 'auto' }, false);
     followGame.value = true; confirm();
-    expect(emit).toHaveBeenLastCalledWith('confirm', { hideCursor: true, hideBorder: false, windowMethod: 'auto', followGame: 'league' });
+    expect(emit).toHaveBeenLastCalledWith('confirm', { hideCursor: true, hideBorder: false, windowMethod: 'auto', followGame: 'league' }, false);
     captureSettings.value.windowMethod = 'game'; confirm();
-    expect(emit).toHaveBeenLastCalledWith('confirm', { hideCursor: true, hideBorder: true, windowMethod: 'game' });
-    props.sourceType = 'screen'; confirm();
-    expect(emit).toHaveBeenLastCalledWith('confirm', { hideCursor: true, hideBorder: true, windowMethod: 'auto' });
+    expect(emit).toHaveBeenLastCalledWith('confirm', { hideCursor: true, hideBorder: true, windowMethod: 'game' }, false);
+    props.sourceType = 'screen'; pictureOnly.value = true; confirm();
+    expect(emit).toHaveBeenLastCalledWith('confirm', { hideCursor: true, hideBorder: true, windowMethod: 'auto' }, true);
   });
   it('边框说明在开始前可见，不再先失败后要求重新授权，也不提供重复方式', async () => {
     const html = await renderPicker('process');
@@ -101,10 +102,9 @@ describe('共享选择器的声音范围说明', () => {
     expect(html.match(/<button[^>]*class="confirm-button"[^>]*>/)?.[0]).not.toContain('disabled');
   });
 
-  it('能力未返回前不误报仅支持画面，确认按钮保持禁用', async () => {
+  it('声音能力未返回时不显示系统仅支持画面的结论', async () => {
     const html = await renderPicker('unavailable', false);
-    expect(html).not.toContain('正在检查共享能力');
+    expect(html).not.toContain('正在检查共享音频');
     expect(html).not.toContain('当前系统仅支持共享画面。');
-    expect(html.match(/<button[^>]*class="confirm-button"[^>]*>/)?.[0]).toContain('disabled');
   });
 });
