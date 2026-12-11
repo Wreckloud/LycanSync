@@ -270,6 +270,64 @@ test('磁盘空间不足时报告写入原因并清理临时片段', async conte
   await assert.rejects(editor.exportClip(randomUUID(), f.id, 100, 1000), /空间与写入权限/);
   assert.deepEqual((await fs.readdir(f.root)).sort(), [basename(f.path), 'recording-library.json'].sort());
 });
+
+test('同一原片的三个并发帧率请求只启动一次探测', { timeout: 5000 }, async context => {
+  const allValidated = Promise.withResolvers();
+  const result = Promise.withResolvers();
+  let validating = false;
+  let validations = 0;
+  const f = await fixture(context, { ...fs, async lstat(path, options) {
+    const info = await fs.lstat(path, options);
+    if (validating && ++validations === 3) allValidated.resolve();
+    return info;
+  } });
+  const calls = [];
+  const editor = createRecordingEditor({ library: f.library, executablePath: 'isolated.exe',
+    execProcess: (_path, args) => { calls.push(args); return result.promise; } });
+  validating = true;
+  const queries = Array.from({ length: 3 }, () => editor.frameRate(f.id));
+  try {
+    await allValidated.promise;
+    await new Promise(resolveImmediate => setImmediate(resolveImmediate));
+    assert.deepEqual(calls, [['--frame-rate', f.path]]);
+  } finally {
+    result.resolve({ stdout: '24 1' });
+    assert.deepEqual(await Promise.all(queries), [24, 24, 24]);
+  }
+  assert.equal(await editor.frameRate(f.id), 24);
+  assert.equal(calls.length, 2);
+});
+
+test('替换原片必须重新关联，关联后与旧探测分开且失败可重试', { timeout: 5000 }, async context => {
+  const f = await fixture(context);
+  const started = Promise.withResolvers();
+  const oldResult = Promise.withResolvers();
+  let calls = 0;
+  const editor = createRecordingEditor({ library: f.library, executablePath: 'isolated.exe',
+    execProcess: async () => {
+      calls++;
+      if (calls === 1) { started.resolve(); return oldResult.promise; }
+      if (calls === 2) throw new Error('probe failed');
+      return { stdout: '60 1' };
+    } });
+  const oldQuery = editor.frameRate(f.id);
+  try {
+    await started.promise;
+    await fs.rename(f.path, f.path + '.old');
+    await fs.writeFile(f.path, 'replacement source');
+    await assert.rejects(editor.frameRate(f.id), /recordingFileUnavailable/);
+    assert.equal(calls, 1);
+
+    await f.library.relink(f.id);
+    await assert.rejects(editor.frameRate(f.id), /probe failed/);
+    assert.equal(await editor.frameRate(f.id), 60);
+    assert.equal(calls, 3);
+  } finally {
+    oldResult.resolve({ stdout: '24 1' });
+    assert.equal(await oldQuery, 24);
+  }
+});
+
 test('原生 FFmpeg 截取合成画面和 AAC，保存新 MP4 并可再次剪辑', { skip: !process.env.LYCANSYNC_TEST_CLIP }, async context => {
   const f = await fixture(context);
   const ffmpeg = process.env.LYCANSYNC_TEST_FFMPEG;

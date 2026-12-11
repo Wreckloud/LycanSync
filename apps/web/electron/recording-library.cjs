@@ -73,13 +73,13 @@ function createRecordingLibrary({ dataDirectory, isActive, io = fs }) {
       return { availability: error.code === 'ENOENT' ? 'missing' : 'unavailable', bytes: null };
     }
   }
-  async function filePath(id) {
+  async function fileSource(id) {
     await saving;
     const entry = await find(id);
     if (isActive(id)) throw new Error('recordingBusy');
     const file = await inspect(entry);
     if (file.availability !== 'available' || file.bytes === 0) throw new Error('recordingFileUnavailable');
-    return entry.path;
+    return { path: entry.path, fileIdentity: entry.fileIdentity };
   }
   return {
     ready: load,
@@ -131,7 +131,8 @@ function createRecordingLibrary({ dataDirectory, isActive, io = fs }) {
         return items.map(item => item.id === entry.id && item.durationMs === null ? { ...item, durationMs } : item);
       });
     },
-    filePath,
+    fileSource,
+    async filePath(id) { return (await fileSource(id)).path; },
     async entry(id) { await saving; return { ...await find(id) }; },
     relink(id) {
       return change(async items => {

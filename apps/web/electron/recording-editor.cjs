@@ -7,8 +7,9 @@ const { dirname, join, basename } = require('node:path');
 const { recordingFileName } = require('./recording-library.cjs');
 const CANCELLED_MESSAGE = '已取消保存片段。';
 
-function createRecordingEditor({ library, executablePath, onProgress, onDiagnostic, spawnProcess = spawn }) {
+function createRecordingEditor({ library, executablePath, onProgress, onDiagnostic, spawnProcess = spawn, execProcess = runFile }) {
   let active;
+  const frameRateProbes = new Map();
   async function exportClip(requestId, sourceId, startMs, endMs) {
     if (active) throw new Error('已有片段正在保存，请稍后再试。');
     if (!/^[a-f0-9-]{36}$/i.test(requestId) || !Number.isSafeInteger(startMs) || !Number.isSafeInteger(endMs)
@@ -93,11 +94,19 @@ function createRecordingEditor({ library, executablePath, onProgress, onDiagnost
     await task.done.catch(() => {});
   }
   async function frameRate(id) {
-    const path = await library.filePath(id);
-    const { stdout } = await runFile(executablePath, ['--frame-rate', path], { windowsHide: true, timeout: 10000, maxBuffer: 4096 });
-    const match = /^(\d+) (\d+)$/.exec(stdout.trim());
-    if (!match || !Number(match[1]) || !Number(match[2])) throw new Error('无法读取录像帧率。');
-    return Number(match[1]) / Number(match[2]);
+    const { path, fileIdentity } = await library.fileSource(id);
+    const key = JSON.stringify([path, fileIdentity]);
+    const pending = frameRateProbes.get(key);
+    if (pending) return pending;
+
+    const probe = execProcess(executablePath, ['--frame-rate', path], { windowsHide: true, timeout: 10000, maxBuffer: 4096 })
+      .then(({ stdout }) => {
+        const match = /^(\d+) (\d+)$/.exec(stdout.trim());
+        if (!match || !Number(match[1]) || !Number(match[2])) throw new Error('无法读取录像帧率。');
+        return Number(match[1]) / Number(match[2]);
+      }).finally(() => frameRateProbes.delete(key));
+    frameRateProbes.set(key, probe);
+    return probe;
   }
   return { exportClip, cancel, frameRate };
 }
