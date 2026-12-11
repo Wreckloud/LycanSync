@@ -1,9 +1,80 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { effectScope, shallowRef } from 'vue';
 import { Track, VideoQuality, type Participant, type RemoteTrackPublication, type Room } from 'livekit-client';
-import { createMediaDiagnosticsSampler } from './mediaDiagnostics';
+import { createMediaDiagnosticsSampler, type MediaDiagnosticsSnapshot } from './mediaDiagnostics';
 import { observeScreenShareView } from '../rtc/screenShareViewing';
+import { useDiagnosticReport } from './useDiagnosticReport';
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+it('旧房间的轨道不回包时仍读取本机进程并在下一周期记录新房间', async () => {
+  vi.useFakeTimers();
+  const old = setup();
+  const next = setup();
+  vi.stubGlobal('localStorage', { getItem: () => null });
+  let release!: () => void;
+  old.track.getRTCStatsReport.mockImplementationOnce(() => new Promise(resolve => {
+    release = () => resolve(new Map());
+  }));
+  next.local.identity = 'next-room';
+  const room = shallowRef(old.room);
+  const scope = effectScope();
+  const report = scope.run(() => useDiagnosticReport({ room: () => room.value, automaticDefault: false,
+    participants: () => (room.value === old.room ? old : next).participants.slice(0, 1),
+    settings: () => ({ quality: 'standard', customQuality: { resolution: 1080, fps: 60 }, inputGain: 1, outputVolume: 1,
+      screenShareVolume: 1, voiceVolumeBalance: false, noiseSuppression: true, autoGainControl: true,
+      voiceEnhancement: true, echoCancellation: false, viewerCount: 1 }) }))!;
+  try {
+    report.setViewing(true);
+    room.value = next.room;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(old.track.getRTCStatsReport).toHaveBeenCalledOnce();
+    expect(next.bridge.getProcessMetrics).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(report.latest.value?.streams[0].identity).toBe('next-room');
+    report.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(report.sampleCount.value).toBe(1);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(report.latest.value?.streams[0].identity).toBe('next-room');
+    expect(report.sampleCount.value).toBe(1);
+  } finally { scope.stop(); }
+});
+
+it('超时的轨道和进程标缺采，保留健康轨道和采集统计，原请求结束前不重发', async () => {
+  vi.useFakeTimers();
+  const { room, participants, local, track, bridge } = setup();
+  let releaseTrack!: () => void;
+  let releaseProcess!: () => void;
+  track.getRTCStatsReport.mockImplementationOnce(() => new Promise(resolve => { releaseTrack = () => resolve(new Map()); }));
+  const staleProcess = { cpuPercent: 99, memoryMb: 120, entries: [] };
+  bridge.getProcessMetrics.mockImplementationOnce(() => new Promise(resolve => { releaseProcess = () => resolve(staleProcess); }));
+  const healthy = { ...local, identity: 'healthy', getTrackPublication: (source: Track.Source) => source === Track.Source.ScreenShare
+    ? { track: { ...track, mediaStreamTrack: { ...track.mediaStreamTrack, id: 'healthy' }, getRTCStatsReport: async () => new Map() } }
+    : undefined } as unknown as Participant;
+  const visible = [participants[0], healthy];
+  const collected = vi.fn<(snapshot: MediaDiagnosticsSnapshot) => void>();
+  const pending = createMediaDiagnosticsSampler().collect(room, visible).then(collected);
+  await vi.advanceTimersByTimeAsync(1_500);
+  expect(collected).toHaveBeenCalledOnce();
+  const result = collected.mock.calls[0][0];
+  expect(result).toMatchObject({ process: null, native: { state: 'running' }, streams: [{ identity: 'healthy' }] });
+  expect(result.failures).toEqual(expect.arrayContaining(['videoStatsUnavailable', 'processMetricsUnavailable']));
+  await pending;
+  const sampler = createMediaDiagnosticsSampler();
+  const skipped = await sampler.collect(room, visible);
+  expect(skipped.streams.map(stream => stream.identity)).toEqual(['healthy']);
+  expect(track.getRTCStatsReport).toHaveBeenCalledOnce();
+  expect(bridge.getProcessMetrics).toHaveBeenCalledOnce();
+  releaseTrack(); releaseProcess();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(result.process).toBeNull();
+  expect(result.streams).toHaveLength(1);
+  const recovered = await sampler.collect(room, visible);
+  expect(recovered.streams).toHaveLength(2);
+  expect(recovered.process?.cpuPercent).toBe(3);
+});
 
 it('未入房的自动诊断只读取进程统计，不访问旧成员轨道或启动原生诊断', async () => {
   const { bridge, participants, track } = setup();
@@ -285,13 +356,17 @@ it('轨道消失后清理差分缓存，旧对象重新出现的首样本不会�
 
 it('只采样有限成员并说明省略数量，音频格式和丢包读取自当前轨道', async () => {
   const { room } = setup();
-  const audioTrack = { mediaStreamTrack: { id: 'audio', getSettings: () => ({ sampleRate: 48000, channelCount: 1 }) },
-    getRTCStatsReport: async () => new Map([['audio', { type: 'inbound-rtp', kind: 'audio', packetsLost: 3, jitter: 0.012 }]]) };
-  const participants = Array.from({ length: 40 }, (_, index) => ({ identity: String(index), name: '',
-    getTrackPublication: (source: Track.Source) => source === Track.Source.Microphone ? { track: audioTrack } : undefined })) as unknown as Participant[];
+  const getRTCStatsReport = vi.fn(async () => new Map([['audio', { type: 'inbound-rtp', kind: 'audio', packetsLost: 3, jitter: 0.012 }]]));
+  const participants = Array.from({ length: 40 }, (_, index) => {
+    const track = { mediaStreamTrack: { id: `audio-${index}`, getSettings: () => ({ sampleRate: 48000, channelCount: 1 }) },
+      getRTCStatsReport };
+    return { identity: String(index), name: '', getTrackPublication: (source: Track.Source) =>
+      source === Track.Source.Microphone ? { track } : undefined };
+  }) as unknown as Participant[];
   const result = await createMediaDiagnosticsSampler().collect(room, participants);
   expect(result.participantCount).toBe(40); expect(result.omittedParticipants).toBe(8);
   expect(result.audio).toHaveLength(32);
+  expect(getRTCStatsReport).toHaveBeenCalledTimes(32);
   expect(result.audio[0]).toMatchObject({ sampleRate: 48000, channels: 1, packetsLost: 3, jitterMs: 12 });
 });
 

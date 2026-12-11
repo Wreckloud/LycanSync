@@ -4,6 +4,27 @@ import { readNativeVideoInput } from '../rtc/nativeScreenVideo';
 import { audioCounters, readAudioQuality, readMicrophoneUplink } from './audioQuality';
 import { isScreenShareViewVisible, readScreenShareViewing } from '../rtc/screenShareViewing';
 
+const SAMPLE_DEADLINE_MS = 1_000;
+const SAMPLE_EXPIRED = Symbol();
+const pendingTrackStats = new WeakSet<Track>();
+type DesktopBridge = NonNullable<Window['lycanDesktop']>;
+const pendingProcessMetrics = new WeakSet<DesktopBridge>();
+const pendingNativeDiagnostics = new WeakSet<DesktopBridge>();
+
+async function readWithinSample<Source extends object, Value>(pending: WeakSet<Source>, source: Source,
+  deadline: Promise<typeof SAMPLE_EXPIRED>, read: () => Promise<Value>): Promise<Value> {
+  if (pending.has(source)) throw new Error('diagnosticReadPending');
+  pending.add(source);
+  // 采样超时不能取消 SDK 或 IPC 调用，等实际回包才允许同一来源重试。
+  const reading = (async () => {
+    try { return await read(); }
+    finally { pending.delete(source); }
+  })();
+  const result = await Promise.race([reading, deadline]);
+  if (result === SAMPLE_EXPIRED) throw new Error('diagnosticReadTimeout');
+  return result;
+}
+
 export interface StreamStats {
   identity: string;
   name: string;
@@ -148,8 +169,26 @@ export function createMediaDiagnosticsSampler() {
       remoteParticipantCount: room?.remoteParticipants?.size ?? null, roomState: room?.state ?? null,
       dynacast: typeof room?.options?.dynacast === 'boolean' ? room.options.dynacast : null,
       streams: [], audio: [], process: null, native: null, nativeInterval: null, obsRenderInterval: null, failures: [] };
+    let expire!: () => void;
+    const deadline = new Promise<typeof SAMPLE_EXPIRED>(resolve => { expire = () => resolve(SAMPLE_EXPIRED); });
+    const timer = setTimeout(expire, SAMPLE_DEADLINE_MS);
+    const bridge = window.lycanDesktop;
+    const desktopReads = bridge ? Promise.all([
+      readWithinSample(pendingProcessMetrics, bridge, deadline, () => bridge.getProcessMetrics())
+        .then(value => { snapshot.process = value; })
+        .catch(() => { snapshot.failures.push('processMetricsUnavailable'); }),
+      // 只有本机正在发送时读取 helper，不能因为查看诊断而启动空闲采集进程。
+      room && (room.localParticipant.isMicrophoneEnabled || room.localParticipant.isScreenShareEnabled)
+        ? readWithinSample(pendingNativeDiagnostics, bridge, deadline, () => bridge.getNativeMediaDiagnostics())
+          .then(value => {
+            snapshot.native = value;
+            snapshot.nativeInterval = readNativeInterval(value);
+            snapshot.obsRenderInterval = readObsRenderInterval(value);
+          })
+          .catch(() => { snapshot.failures.push('nativeDiagnosticsUnavailable'); }) : Promise.resolve(),
+    ]) : Promise.resolve();
     const activeTrackIds = new Set<string>();
-    await Promise.all((room ? participants : []).slice(0, 32).map(async (participant) => {
+    const trackReads = Promise.all(participants.slice(0, 32).map(async (participant) => {
       const local = participant === room?.localParticipant;
       const direction = local ? '发送' as const : '接收' as const;
       await Promise.all([Track.Source.ScreenShare, Track.Source.Microphone, Track.Source.ScreenShareAudio].map(async (source) => {
@@ -174,7 +213,7 @@ export function createMediaDiagnosticsSampler() {
         const trackId = track.mediaStreamTrack.id;
         activeTrackIds.add(trackId);
         try {
-          const report = await track.getRTCStatsReport();
+          const report = await readWithinSample(pendingTrackStats, track, deadline, () => track.getRTCStatsReport());
           if (source === Track.Source.ScreenShare) {
             const playback = readPlayback(track, viewing, remote);
             const encodings = local ? (track as LocalVideoTrack).sender?.getParameters().encodings : undefined;
@@ -262,6 +301,8 @@ export function createMediaDiagnosticsSampler() {
         }
       }));
     }));
+    try { await Promise.all([trackReads, desktopReads]); }
+    finally { clearTimeout(timer); expire(); }
     // 重发布或切换来源后不保留旧轨道统计，避免记录越久缓存越大。
     if (previous.size) {
       const activeTrackPrefixes = Array.from(activeTrackIds, (id) => `${id}:`);
@@ -270,21 +311,6 @@ export function createMediaDiagnosticsSampler() {
     for (const key of previousSource.keys()) if (!activeTrackIds.has(key)) previousSource.delete(key);
     for (const key of previousAudio.keys()) if (!activeTrackIds.has(key)) previousAudio.delete(key);
     for (const key of previousNativeInput.keys()) if (!activeTrackIds.has(key)) previousNativeInput.delete(key);
-    const bridge = window.lycanDesktop;
-    if (bridge) {
-      await Promise.all([
-        bridge.getProcessMetrics().then((value) => { snapshot.process = value; })
-          .catch(() => { snapshot.failures.push('processMetricsUnavailable'); }),
-        // 只有本机正在发送时读取helper，不能因为查看诊断而启动空闲采集进程。
-        room?.localParticipant.isMicrophoneEnabled || room?.localParticipant.isScreenShareEnabled
-          ? bridge.getNativeMediaDiagnostics().then((value) => {
-            snapshot.native = value;
-            snapshot.nativeInterval = readNativeInterval(value);
-            snapshot.obsRenderInterval = readObsRenderInterval(value);
-          })
-            .catch(() => { snapshot.failures.push('nativeDiagnosticsUnavailable'); }) : Promise.resolve(),
-      ]);
-    }
     if (!snapshot.native) { previousNative = null; previousObsRender = null; }
     snapshot.streams.sort((left, right) => left.identity.localeCompare(right.identity));
     return snapshot;
