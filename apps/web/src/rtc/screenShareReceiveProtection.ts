@@ -4,6 +4,7 @@ import { readTrackStats } from './mediaStats';
 import { limitScreenShareReceiving, readScreenShareViewing, refreshVisibleScreenShare, screenShareViewKinds } from './screenShareViewing';
 
 const SAMPLE_MS = 2_000;
+const SAMPLE_TIMEOUT_MS = 1_000;
 const BAD_WINDOWS = 3;
 const RECOVERY_WINDOWS = 10;
 const MAX_TRACKS_PER_KIND = 8;
@@ -19,8 +20,33 @@ function frameCounter(value: unknown) {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
-async function readInbound(reading: Promise<RTCStatsReport | undefined>, kind: 'audio' | 'video') {
-  const report = await reading.catch(() => undefined);
+function sampleDeadline(timeoutMs: number) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let expired: Promise<undefined> | undefined;
+  let finish: (() => void) | undefined;
+  return {
+    wait: () => expired ??= new Promise<undefined>(resolve => {
+      finish = () => resolve(undefined);
+      timer = setTimeout(finish, timeoutMs);
+    }),
+    clear() {
+      clearTimeout(timer);
+      finish?.();
+    },
+  };
+}
+
+async function readInbound(track: Track, kind: 'audio' | 'video', pending: WeakSet<Track>,
+  deadline: ReturnType<typeof sampleDeadline>, read = readTrackStats) {
+  if (pending.has(track)) return null;
+  pending.add(track);
+  // 当前轮可以结束，但 SDK 真正回包前，同一轨道仍只保留这一笔读取。
+  const reading = (async () => {
+    try { return await read(track); }
+    catch { return undefined; }
+    finally { pending.delete(track); }
+  })();
+  const report = await Promise.race([reading, deadline.wait()]);
   const inbound = [...(report?.values() ?? [])].filter(stat => stat.type === 'inbound-rtp' && stat.kind === kind);
   const stat = inbound.length === 1 ? inbound[0] : undefined;
   if (!stat) return null;
@@ -107,15 +133,17 @@ export function startScreenShareReceiveProtection(room: Room) {
   const limited = new Set<RemoteTrackPublication>();
   const previous = new WeakMap<Track, ReceiveCounters>();
   const lastProbe = new WeakMap<Track, ReceiveCounters>();
+  const pendingSamples = new WeakSet<Track>();
+  const pendingProbes = new WeakSet<Track>();
   const recoveryLifetime = new AbortController();
-  const recoveryProbes = new Map<Track, ReturnType<typeof setTimeout>>();
+  const recoveryProbes = new Map<Track, { stillWatching: () => boolean; cancel: () => void }>();
   let refreshAvailableAt = 0;
   let stopped = false;
   let polling = false;
   let pollCount = 0;
 
-  async function sampleTrack(track: Track, kind: 'audio' | 'video'): Promise<MediaSample | null> {
-    const current = await readInbound(readTrackStats(track), kind);
+  async function sampleTrack(track: Track, kind: 'audio' | 'video', deadline: ReturnType<typeof sampleDeadline>): Promise<MediaSample | null> {
+    const current = await readInbound(track, kind, pendingSamples, deadline);
     if (stopped || current === null) { previous.delete(track); return null; }
     const { counters, frames, freeze } = current;
     const last = previous.get(track);
@@ -156,16 +184,29 @@ export function startScreenShareReceiveProtection(room: Room) {
       && publication.track === track && publication.isEnabled && !publication.isMuted
       && readScreenShareViewing(publication)?.revision === revision;
 
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let deadline: ReturnType<typeof sampleDeadline> | undefined;
+    function cancel() {
+      recoveryProbes.delete(track);
+      clearTimeout(timer);
+      deadline?.clear();
+    }
+
     const probe = async () => {
-      const current = stillWatching() ? await readInbound(track.getRTCStatsReport(), 'video') : null;
+      deadline = sampleDeadline(until - performance.now());
+      const current = stillWatching()
+        ? await readInbound(track, 'video', pendingProbes, deadline, (source) => source.getRTCStatsReport()).finally(deadline.clear)
+        : null;
+      deadline = undefined;
+      if (recoveryProbes.get(track)?.cancel !== cancel) return;
       if (!current || !stillWatching() || current.counters.id !== start.counters.id
         || current.frames !== start.frames || current.completeFrames !== start.completeFrames) {
-        recoveryProbes.delete(track);
+        cancel();
         return;
       }
       const timestamp = current.counters.timestamp;
       if (!Number.isFinite(timestamp) || timestamp < samples[samples.length - 1].counters.timestamp) {
-        recoveryProbes.delete(track);
+        cancel();
         return;
       }
       while (samples.length > 1 && timestamp - samples[1].counters.timestamp >= RECOVERY_OBSERVATION_MS) samples.shift();
@@ -175,14 +216,15 @@ export function startScreenShareReceiveProtection(room: Room) {
         && interval.lossPercent !== null && interval.lossPercent < 2) {
         // 共用刷新冷却，避免几路同时恢复时一起请求关键帧。
         if (refreshVisibleScreenShare(publication, recoveryLifetime.signal)) refreshAvailableAt = performance.now() + REFRESH_COOLDOWN_MS;
-        recoveryProbes.delete(track);
+        cancel();
         return;
       }
       if (timestamp > samples[samples.length - 1].counters.timestamp) samples.push(current);
-      recoveryProbes.set(track, setTimeout(() => void probe(), RECOVERY_POLL_MS));
+      timer = setTimeout(() => void probe(), RECOVERY_POLL_MS);
     };
 
-    recoveryProbes.set(track, setTimeout(() => void probe(), RECOVERY_POLL_MS));
+    recoveryProbes.set(track, { stillWatching, cancel });
+    timer = setTimeout(() => void probe(), RECOVERY_POLL_MS);
   }
 
   function receivingTracks() {
@@ -206,9 +248,9 @@ export function startScreenShareReceiveProtection(room: Room) {
 
   type ReceivingTrack = { publication: RemoteTrackPublication; track: Track };
 
-  async function sampleTracks(tracks: ReceivingTrack[], kind: 'audio' | 'video') {
+  async function sampleTracks(tracks: ReceivingTrack[], kind: 'audio' | 'video', deadline: ReturnType<typeof sampleDeadline>) {
     return new Map(await Promise.all(tracks.map(async ({ publication, track }) =>
-      [publication, { track, sample: await sampleTrack(track, kind) }] as const)));
+      [publication, { track, sample: await sampleTrack(track, kind, deadline) }] as const)));
   }
 
   function currentSamples<T extends ReceivingTrack>(tracks: T[], samples: Awaited<ReturnType<typeof sampleTracks>>) {
@@ -220,6 +262,7 @@ export function startScreenShareReceiveProtection(room: Room) {
   }
 
   async function poll() {
+    for (const probe of recoveryProbes.values()) if (!probe.stillWatching()) probe.cancel();
     if (stopped || polling) return;
     const pending = receivingTracks();
     const batch = Math.floor(pollCount++ / BATCH_POLLS);
@@ -232,10 +275,11 @@ export function startScreenShareReceiveProtection(room: Room) {
       selectedVideo = [...selectedPrimary, ...trackBatch(previews, MAX_TRACKS_PER_KIND - selectedPrimary.length, batch)];
     }
     polling = true;
+    const deadline = sampleDeadline(SAMPLE_TIMEOUT_MS);
     try {
       const [videoSamples, audioSamples] = await Promise.all([
-        sampleTracks(selectedVideo, 'video'),
-        sampleTracks(trackBatch(pending.microphones, MAX_TRACKS_PER_KIND, batch), 'audio'),
+        sampleTracks(selectedVideo, 'video', deadline),
+        sampleTracks(trackBatch(pending.microphones, MAX_TRACKS_PER_KIND, batch), 'audio', deadline),
       ]);
       if (stopped) return;
       // 统计异步返回，只用当前仍在接收的发布和音视频轨道判断保护与恢复。
@@ -263,15 +307,17 @@ export function startScreenShareReceiveProtection(room: Room) {
         if (primary && sample?.framesDecoded === 0 && sample.lost !== null && sample.lost >= 3
           && sample.loss !== null && sample.loss >= 15) watchForStalledRecovery(publication, track);
       }
-    } finally { polling = false; }
+    } finally {
+      deadline.clear();
+      polling = false;
+    }
   }
 
   const timer = setInterval(() => void poll(), SAMPLE_MS);
   return () => {
     stopped = true;
     clearInterval(timer);
-    for (const timer of recoveryProbes.values()) clearTimeout(timer);
-    recoveryProbes.clear();
+    for (const probe of recoveryProbes.values()) probe.cancel();
     recoveryLifetime.abort();
     for (const publication of limited) limitScreenShareReceiving(publication, false);
     limited.clear();

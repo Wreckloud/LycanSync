@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { ConnectionState, Track, VideoQuality, type Participant, type Room } from 'livekit-client';
+import { ConnectionState, Track, VideoQuality, type Participant, type RemoteParticipant, type Room } from 'livekit-client';
 import { createMediaDiagnosticsSampler } from '../diagnostics/mediaDiagnostics';
 import { classifyScreenShareReception, createScreenShareReceivePolicy, startScreenShareReceiveProtection } from './screenShareReceiveProtection';
 
@@ -243,6 +243,69 @@ it.each([true, false])('观看保护和诊断同时查同一轨道只调用一�
     expect((await sampler.collect(f.room, [participant])).streams).toHaveLength(1);
     expect(read).toHaveBeenCalledTimes(3);
   } finally { release(); f.stop(); }
+});
+
+it('一路麦克风统计挂起时画面继续采样，同一轨道在回包前只发一次读取', async () => {
+  const f = receiving();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const microphone = { isEnabled: true, isMuted: false, track: {
+    getRTCStatsReport: vi.fn(async () => { await gate; return new Map(); }),
+  } };
+  f.room.remoteParticipants.set('microphone', {
+    getTrackPublication: (source: Track.Source) => source === Track.Source.Microphone ? microphone : undefined,
+  } as unknown as RemoteParticipant);
+  const readVideo = vi.spyOn(f.main.track, 'getRTCStatsReport');
+  try {
+    for (let i = 0; i < 3; i++) await f.tick();
+    expect(readVideo).toHaveBeenCalledTimes(3);
+    expect(microphone.track.getRTCStatsReport).toHaveBeenCalledOnce();
+    release();
+    await f.tick();
+    expect(microphone.track.getRTCStatsReport).toHaveBeenCalledTimes(2);
+    f.room.remoteParticipants.delete('microphone');
+    await f.tick();
+    expect(readVideo).toHaveBeenCalledTimes(5);
+  } finally { release(); f.stop(); }
+});
+
+it.each(['到期', '换轨'] as const)('挂起的恢复探针%s后让出名额，迟到回包不能刷新旧轨道', async reason => {
+  const f = receiving({ secondPrimary: true });
+  const stalled = { packets: 75, lost: 25, frames: 0 };
+  const oldTrack = f.main.track;
+  const read = oldTrack.getRTCStatsReport;
+  let lateMain!: () => void;
+  let latePreview!: () => void;
+  const mainGate = new Promise<void>(resolve => { lateMain = resolve; });
+  const previewGate = new Promise<void>(resolve => { latePreview = resolve; });
+  try {
+    await f.tick();
+    await f.tick(stalled);
+    const oldRead = vi.spyOn(oldTrack, 'getRTCStatsReport').mockImplementationOnce(async () => {
+      await mainGate;
+      return read();
+    });
+    const readPreview = f.preview.track.getRTCStatsReport;
+    const previewRead = vi.spyOn(f.preview.track, 'getRTCStatsReport').mockImplementationOnce(async () => {
+      await previewGate;
+      return readPreview();
+    });
+    await f.probeBoth();
+    expect(oldRead).toHaveBeenCalledOnce();
+    expect(previewRead).toHaveBeenCalledOnce();
+    if (reason === '到期') await vi.advanceTimersByTimeAsync(6_000);
+    f.preview.visible = false;
+    f.main.track = { getRTCStatsReport: read };
+    f.main.revision++;
+    await f.tick(stalled);
+    await f.tick(stalled);
+    for (let i = 0; i < 5; i++) await f.recoveryProbe();
+    expect(refresh).toHaveBeenCalledExactlyOnceWith(f.main, expect.any(AbortSignal));
+    lateMain();
+    latePreview();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(refresh).toHaveBeenCalledTimes(1);
+  } finally { lateMain(); latePreview(); f.stop(); }
 });
 
 it.each(['关闭旧窗口', '旧发布离房', '同一发布换轨'] as const)('%s时迟到的差样本不能降低当前画质', async change => {
