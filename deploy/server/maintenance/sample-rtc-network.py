@@ -6,6 +6,20 @@ import time
 from pathlib import Path
 
 
+def host_counters(nic):
+    keys = ("rx_bytes", "tx_bytes", "rx_dropped", "tx_dropped", "rx_errors", "tx_errors")
+    index = nic / "ifindex"
+    try:
+        before = int(index.read_text())
+        counters = {key: int((nic / "statistics" / key).read_text()) for key in keys}
+        # 同名接口可能在读取中换代，这一轮的计数不能归到任一接口。
+        if before == int(index.read_text()):
+            return before, counters
+    except (OSError, ValueError):
+        return None, None
+    return None, None
+
+
 def udp_counters(proc):
     rows = [line.split()[1:] for line in (proc / "net/snmp").read_text().splitlines()
             if line.startswith("Udp:")]
@@ -24,19 +38,17 @@ def main():
     nic = Path("/sys/class/net") / args.interface
     proc = Path("/proc") / str(args.livekit_pid)
     boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
-    nic_id = (nic / "ifindex").read_text().strip()
-    keys = ("rx_bytes", "tx_bytes", "rx_dropped", "tx_dropped", "rx_errors", "tx_errors")
     start = time.monotonic()
     for second in range(args.seconds + 1):
         time.sleep(max(0, start + second - time.monotonic()))
-        net = {key: int((nic / "statistics" / key).read_text()) for key in keys}
+        nic_id, net = host_counters(nic)
         try:
             namespace = (proc / "ns/net").stat().st_ino
             udp = udp_counters(proc)
         except (OSError, IndexError, ValueError):
             namespace, udp = None, None
         print(json.dumps({"at": time.time_ns() // 1_000_000,
-                          "hostCounterId": f"{boot}:{args.interface}:{nic_id}",
+                          "hostCounterId": f"{boot}:{args.interface}:{nic_id}" if nic_id is not None else None,
                           "namespaceCounterId": f"{boot}:{namespace}" if namespace is not None else None,
                           "host": net, "udp": udp}), flush=True)
 
