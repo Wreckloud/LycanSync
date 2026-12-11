@@ -1,6 +1,7 @@
 const { spawn } = require('node:child_process');
 
 const MAX_PREVIEW_BYTES = 256 * 144 * 4 + 8;
+const MAX_PREVIEW_AGE_MS = 60_000;
 
 // 截图在短命子进程中执行，超时不会卡住主进程或来源注册表。
 function captureSourceThumbnail(executablePath, target, { spawnProcess = spawn, timeoutMs = 1200, monitor = false } = {}) {
@@ -10,6 +11,7 @@ function captureSourceThumbnail(executablePath, target, { spawnProcess = spawn, 
   const promise = new Promise((resolve, reject) => {
     const chunks = [];
     let byteLength = 0;
+    let workerError = '';
     const fail = code => { failure ??= new Error(code); child.kill(); };
     const timer = setTimeout(() => fail('thumbnailTimeout'), timeoutMs);
     child.stdout.on('data', chunk => {
@@ -17,12 +19,17 @@ function captureSourceThumbnail(executablePath, target, { spawnProcess = spawn, 
       if (byteLength > MAX_PREVIEW_BYTES) fail('thumbnailOutputInvalid');
       else chunks.push(chunk);
     });
-    child.stderr.on('data', () => {});
+    child.stderr.on('data', chunk => {
+      if (workerError.length < 64) workerError += chunk.toString('utf8', 0, 64 - workerError.length);
+    });
     child.stdin.on('error', () => { failure ??= new Error('thumbnailInputFailed'); });
     child.once('error', () => { failure ??= new Error('thumbnailWorkerFailed'); });
     child.once('close', code => {
       clearTimeout(timer);
-      if (failure || code !== 0) { reject(failure ?? new Error('thumbnailCaptureFailed')); return; }
+      if (failure || code !== 0) {
+        const reason = workerError.trim() === 'thumbnailSourceExpired' ? 'thumbnailSourceExpired' : 'thumbnailCaptureFailed';
+        reject(failure ?? new Error(reason)); return;
+      }
       const bitmap = Buffer.concat(chunks);
       if (bitmap.length < 8) { reject(new Error('thumbnailOutputInvalid')); return; }
       const width = bitmap.readUInt32LE(0), height = bitmap.readUInt32LE(4);
@@ -66,7 +73,7 @@ function createSourceThumbnailLoader({ executablePath, inspectSource, encode,
   async function run(job) {
     const started = now();
     const current = () => !disposed && owner === job.owner && pending.get(job.source.sourceId) === job;
-    let result = [], outcome = 'failed';
+    let result = [], outcome = 'failed', sourceExpired = false;
     try {
       const { source } = job;
       const monitor = source.kind === 'monitor';
@@ -82,12 +89,19 @@ function createSourceThumbnailLoader({ executablePath, inspectSource, encode,
       result = [{ sourceId: job.source.sourceId, thumbnail }]; outcome = 'ready';
     } catch (error) {
       outcome = error.message === 'thumbnailTimeout' ? 'timeout' : 'failed';
+      sourceExpired = error.message === 'thumbnailSourceExpired' || error.message === 'videoSourceExpired';
     } finally {
       if (current()) {
         const previous = cache.get(job.source.sourceId);
-        const failures = result.length ? 0 : (sameSource(previous, job.source) ? previous.failures : 0) + 1;
+        const matching = sameSource(previous, job.source);
+        const finishedAt = now();
+        const failures = result.length ? 0 : (matching ? previous.failures : 0) + 1;
+        // 失败只改变重试时间；确认来源失效或超过原寿命时不能再留旧图。
+        let preview = matching && !sourceExpired ? previous.preview : undefined;
+        if (result.length) preview = { result, capturedAt: finishedAt };
+        else if (preview && finishedAt - preview.capturedAt >= MAX_PREVIEW_AGE_MS) preview = undefined;
         cache.delete(job.source.sourceId);
-        cache.set(job.source.sourceId, { ...job.source, result, failures, createdAt: now() });
+        cache.set(job.source.sourceId, { ...job.source, preview, failures, attemptedAt: finishedAt });
         while (cache.size > 24) cache.delete(cache.keys().next().value);
         onTiming({ stage: job.source.kind === 'monitor' ? 'sourceMonitorThumbnail' : 'sourceWindowThumbnail',
           durationMs: now() - started, outcome, sourceCount: 1 });
@@ -98,12 +112,16 @@ function createSourceThumbnailLoader({ executablePath, inspectSource, encode,
   function load(state, source, pickerId) {
     if (disposed) return Promise.resolve([]);
     if (owner !== state) { reset(); owner = state; }
-    const previous = cache.get(source.sourceId);
-    const cached = sameSource(previous, source) && now() - previous.createdAt < 60_000 ? previous.result : [];
+    const entry = cache.get(source.sourceId);
+    const previous = sameSource(entry, source) ? entry : undefined;
+    if (entry && !previous) cache.delete(source.sourceId);
+    const time = now();
+    const preview = previous?.preview;
+    const cached = preview && time - preview.capturedAt < MAX_PREVIEW_AGE_MS ? preview.result : [];
     // 首次空图尽快重试；持续失败逐步退避，避免对不支持截图的应用不断创建进程。
-    const retryMs = previous?.result.length ? 10_000 : [1500, 5000, 15_000][Math.min((previous?.failures ?? 1) - 1, 2)];
-    if (sameSource(previous, source) && now() - previous.createdAt < retryMs) {
-      return Promise.resolve(previous.result);
+    const retryMs = previous?.failures ? [1500, 5000, 15_000][Math.min(previous.failures - 1, 2)] : 10_000;
+    if (previous && time - previous.attemptedAt < retryMs) {
+      return Promise.resolve(cached);
     }
     let job = pending.get(source.sourceId);
     if (job && !sameSource(job.source, source)) {

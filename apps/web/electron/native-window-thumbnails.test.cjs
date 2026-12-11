@@ -94,7 +94,7 @@ test('正在显示的预览优先于尚未开始的预加载，等待同一来�
   } finally { f.loader.dispose(); }
 });
 
-test('缓存立即返回，过期后台更新，失败不阻挡十秒，重启不接受旧预览', async () => {
+test('刷新超时时新选择器保留上一张预览，按失败间隔重试，重启不接受旧预览', async () => {
   const f = fixture(), owner = {};
   const first = f.loader.load(owner, source(0)); await tick(); f.captures[0].resolve({}); await first;
   assert.equal((await f.loader.load(owner, source(0))).length, 1);
@@ -102,15 +102,49 @@ test('缓存立即返回，过期后台更新，失败不阻挡十秒，重启�
   f.setTime(10_001);
   assert.equal((await f.loader.load(owner, source(0))).length, 1); await tick();
   f.captures[1].reject(new Error('thumbnailTimeout')); await tick();
-  assert.deepEqual(await f.loader.load(owner, source(0)), []);
+  assert.deepEqual(await f.loader.load(owner, source(0), 'new-picker'), await first);
+  assert.equal(f.captures.length, 2);
   f.setTime(11_502);
-  const retry = f.loader.load(owner, source(0)); await tick();
+  assert.deepEqual(await f.loader.load(owner, source(0)), await first);
+  await tick(); assert.equal(f.captures.length, 3);
   const replacement = f.loader.load({}, source(0)); await tick();
-  assert.deepEqual(await retry, []);
+  assert.equal(f.captures.length, 4);
   f.captures.at(-1).resolve({}); assert.equal((await replacement).length, 1);
   assert.ok(f.events.some(event => event.outcome === 'timeout'));
   assert.ok(f.events.every(event => !('windowId' in event) && !('title' in event)));
   f.loader.dispose();
+});
+
+test('失败退避不延长成功预览的六十秒寿命，超时后同一来源可出新图', async () => {
+  const f = fixture(), owner = {}, target = source(0);
+  try {
+    const first = f.loader.load(owner, target); await tick(); f.captures[0].resolve({});
+    const original = await first;
+    await tick();
+    for (const at of [55_000, 59_999]) {
+      f.setTime(at);
+      const cached = f.loader.load(owner, target, 'picker');
+      await tick(); f.captures.at(-1).reject(new Error('thumbnailTimeout')); await tick();
+      assert.deepEqual(await cached, original);
+    }
+    f.setTime(60_000);
+    assert.deepEqual(await f.loader.load(owner, target, 'picker'), []);
+    assert.equal(f.captures.length, 3);
+    f.setTime(65_000);
+    const retry = f.loader.load(owner, target, 'picker'); await tick(); f.captures[3].resolve({});
+    assert.equal((await retry).length, 1);
+  } finally { f.loader.dispose(); }
+});
+
+test('原生明确报告来源失效后，退避期间不再返回旧图', async () => {
+  const f = fixture(), owner = {}, target = source(0);
+  try {
+    const first = f.loader.load(owner, target); await tick(); f.captures[0].resolve({}); await first;
+    await tick(); f.setTime(10_001);
+    assert.equal((await f.loader.load(owner, target)).length, 1);
+    await tick(); f.captures[1].reject(new Error('thumbnailSourceExpired')); await tick();
+    assert.deepEqual(await f.loader.load(owner, target, 'picker'), []);
+  } finally { f.loader.dispose(); }
 });
 
 test('退出取消活动和排队任务，之后不能重新创建截图进程', async () => {
@@ -139,6 +173,9 @@ test('截图任务超时杀死自身进程并等待退出，畸形位图不能�
   };
   const timeout = captureSourceThumbnail('helper', {}, { spawnProcess, timeoutMs: 5 });
   await assert.rejects(timeout.promise, /thumbnailTimeout/);
+  const expired = captureSourceThumbnail('helper', {}, { spawnProcess });
+  child.stderr.write('thumbnailSource'); child.stderr.write('Expired\r\n'); child.emit('close', 1);
+  await assert.rejects(expired.promise, /thumbnailSourceExpired/);
   const malformed = captureSourceThumbnail('helper', {}, { spawnProcess });
   child.stdout.write(Buffer.alloc(8)); child.emit('close', 0);
   await assert.rejects(malformed.promise, /thumbnailOutputInvalid/);
