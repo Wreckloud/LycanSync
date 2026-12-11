@@ -46,6 +46,25 @@ describe('createNativeVideoSourceSelection', () => {
     expect(selection.replaceSources([second, monitor]).map(source => source.name)).toEqual(['屏幕 1', '屏幕 2']);
     expect(selection.options[0].id).toBe(monitor.sourceId);
   });
+
+  it.each([
+    { width: 2560 }, { height: 1440 }, { monitorOrigin: { x: -1920, y: 0 } }, { monitorOrigin: { x: 0, y: -1080 } },
+  ])('同一显示器的几何变化 %o 作废旧图、退避和迟到回包', change => {
+    const monitor = { ...sources[1], monitorOrigin: { x: 0, y: 0 } };
+    const selection = createNativeVideoSourceSelection([monitor]);
+    const oldRequest = selection.sourcesNeedingThumbnails(10_000);
+    const oldPreview = { sourceId: monitor.sourceId, thumbnail: 'old-layout' };
+    selection.applyThumbnails(oldRequest, [oldPreview]);
+    expect(selection.replaceSources([{ ...monitor, monitorOrigin: { ...monitor.monitorOrigin } }])[0].thumbnail)
+      .toBe('old-layout');
+
+    const updated = { ...monitor, ...change };
+    expect(selection.replaceSources([updated])[0]).toMatchObject({ id: monitor.sourceId, thumbnail: undefined });
+    const newRequest = selection.sourcesNeedingThumbnails(10_001);
+    expect(newRequest).toEqual([updated]);
+    expect(selection.applyThumbnails(oldRequest, [oldPreview])[0].thumbnail).toBeUndefined();
+    expect(selection.applyThumbnails(newRequest, [{ ...oldPreview, thumbnail: 'new-layout' }])[0].thumbnail).toBe('new-layout');
+  });
   it('attaches previews by opaque source id without changing the selected id', () => {
     const selection = createNativeVideoSourceSelection(sources);
     selection.applyThumbnails(sources, [
