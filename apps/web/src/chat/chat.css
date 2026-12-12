@@ -211,7 +211,6 @@ button.chat-file-summary { cursor: pointer; }
   padding: 10px 0;
   resize: none;
   overflow-y: auto;
-  scrollbar-gutter: stable;
   font: inherit;
   font-family: SimHei, "Microsoft YaHei", sans-serif;
   font-size: var(--chat-font-size);

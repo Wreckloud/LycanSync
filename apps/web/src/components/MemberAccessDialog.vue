@@ -335,7 +335,7 @@ small { font-size: 12px; }
 .invite-body { min-height: 172px; align-content: start; }
 .invitation-note { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
 .invitation-note button { min-height: 40px; }
-.access-records { height: min(360px, 45dvh); overflow-y: auto; scrollbar-gutter: stable; }
+.access-records { height: min(360px, 45dvh); overflow-y: auto; }
 .access-record { display: grid; gap: 8px; padding: 16px 0; border-bottom: 1px solid var(--border-soft); }
 .access-record:first-child { padding-top: 0; }
 .access-record-heading { gap: 8px; }

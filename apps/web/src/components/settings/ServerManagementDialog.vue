@@ -261,7 +261,7 @@ onScopeDispose(() => { lifetime.abort(); listRequest?.abort(); eventRequest?.abo
 .management-header h2, .management-details p { margin: 0; }
 .management-search input, .management-confirm input, .management-confirm select { min-width: 0; min-height: 36px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); color: var(--text); font: inherit; }
 .management-search input { flex: 1; }
-.management-list { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
+.management-list { flex: 1; min-height: 0; overflow-y: auto; }
 .management-row { display: grid; gap: 6px; padding: 12px 0; border-bottom: 1px solid var(--border-soft); }
 .management-identity { display: grid; flex: 1; min-width: 0; }
 .management-identity strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

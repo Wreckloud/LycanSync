@@ -123,7 +123,7 @@ onScopeDispose(() => { refresh?.abort(); request?.abort(); clearTimeout(timer); 
 .member-picker.has-members-error { height: 312px; grid-template-rows: 40px minmax(0, 1fr) auto; }
 .member-picker.has-members-error .member-picker-list { height: auto; }
 .member-picker > input { width: 100%; height: 40px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; }
-.member-picker-list { height: 260px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--subtle) transparent; scrollbar-gutter: stable; overscroll-behavior: contain; }
+.member-picker-list { height: 260px; overflow-y: auto; overscroll-behavior: contain; }
 .member-picker-row { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 5px 0; }
 .member-picker-row img { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; }
 .member-picker-row > svg { flex-shrink: 0; }

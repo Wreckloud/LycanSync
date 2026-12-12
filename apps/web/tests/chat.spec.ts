@@ -464,6 +464,43 @@ test('群聊回复保留原文和目标，失败重试后仍可跳到原消息',
   expect(historyLoads).toBe(1);
 });
 
+test('输入框预留滚动条位置，首次溢出提示，移出三秒后隐藏，移入恢复', async ({ page }) => {
+  await mockChatShell(page);
+  await page.route('**/api/groups**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/groups') return route.fulfill({ json: [group] });
+    if (path.endsWith(groupId)) return route.fulfill({ json: group });
+    if (path.endsWith('/presences')) return route.fulfill({ json: [] });
+    if (path.endsWith('/presence-changes')) return new Promise<void>(() => {});
+    if (path.endsWith('/messages')) return route.fulfill({ json: { messages: [chatMessage(1)], hasMore: false } });
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('/');
+  await expect(page.locator('.chat-message-content')).toBeVisible();
+  await page.mouse.move(10, 10);
+  const input = page.getByRole('textbox', { name: '消息内容', exact: true });
+  const metrics = () => input.evaluate((el: HTMLTextAreaElement) => ({
+    width: el.clientWidth, gutter: el.offsetWidth - el.clientWidth, overflow: el.scrollHeight > el.clientHeight,
+  }));
+  const opacity = () => input.evaluate(el => getComputedStyle(el).getPropertyValue('--scrollbar-opacity'));
+  await input.focus();
+  const before = await metrics();
+  expect(before).toMatchObject({ gutter: 6, overflow: false });
+  expect(await opacity()).toBe('0');
+  await input.fill('长文本\n'.repeat(20));
+  await expect.poll(opacity).toBe('1');
+  expect(await metrics()).toEqual({ ...before, overflow: true });
+  await input.hover();
+  const left = Date.now();
+  await page.mouse.move(10, 10);
+  await expect.poll(opacity, { timeout: 5000 }).toBe('0');
+  expect(Date.now() - left).toBeGreaterThanOrEqual(3000);
+  await input.hover();
+  await expect.poll(opacity).toBe('1');
+  await input.clear();
+  await expect.poll(metrics).toEqual(before);
+});
+
 test('长文本输入和清空平滑伸缩，发送后随输入框收起完整抵达最新消息', async ({ page }) => {
   await mockChatShell(page);
   await page.setViewportSize({ width: 1000, height: 720 });
@@ -474,6 +511,8 @@ test('长文本输入和清空平滑伸缩，发送后随输入框收起完整�
     const url = new URL(route.request().url());
     if (url.pathname === '/api/groups') return route.fulfill({ json: [group] });
     if (url.pathname === `/api/groups/${groupId}`) return route.fulfill({ json: group });
+    if (url.pathname.endsWith('/presences')) return route.fulfill({ json: [] });
+    if (url.pathname.endsWith('/presence-changes')) return new Promise<void>(() => {});
     if (url.pathname.endsWith('/messages')) {
       if (route.request().method() === 'POST') return route.fulfill({ json: { ...chatMessage(++sent), content: outgoing } });
       return route.fulfill({ json: { messages: url.searchParams.has('afterMessageId') ? [] : initial, hasMore: false } });
@@ -483,6 +522,7 @@ test('长文本输入和清空平滑伸缩，发送后随输入框收起完整�
   await page.goto('/');
   const list = page.locator('.message-list');
   const input = page.getByRole('textbox', { name: '消息内容', exact: true });
+  await expect(list.locator('.chat-message-content').last()).toHaveText(initial.at(-1)!.content);
   await expect.poll(() => list.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThanOrEqual(1);
   for (const content of ['长文本内容测试。'.repeat(180), Array.from({ length: 35 }, (_, index) => `第 ${index + 1} 行：发送完成后显示到最后一行。`).join('\n'), '短消息']) {
     outgoing = content;

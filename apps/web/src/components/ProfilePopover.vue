@@ -245,7 +245,7 @@ defineExpose({ contains: (target: Node | null) => Boolean(surface.value?.contain
 .profile-popover { box-sizing: border-box; transition: height var(--motion-layout-duration) var(--motion-ease), opacity var(--motion-surface-duration) var(--motion-ease), transform var(--motion-surface-duration) var(--motion-ease); }
 .profile-popover.is-personal:not(.is-scrollable) .profile-popover-content { position: absolute; right: 0; bottom: 0; left: 0; }
 .profile-popover.is-inline:not(.is-scrollable) .profile-popover-content { position: absolute; top: 50%; right: 0; left: 0; transform: translateY(-50%); }
-.profile-popover:is(.is-personal, .is-inline):not(.is-scrollable) { overflow: clip; }
+.profile-popover:is(.is-personal, .is-inline):not(.is-scrollable) { overflow: hidden; }
 .profile-popover-banner { height: 38px; background: var(--profile-tint, var(--panel-raised)); }
 .profile-popover.is-inline { position: absolute; top: 50%; right: 0; left: 0; transform: translateY(-50%); z-index: auto; width: 100%; max-height: 100%; overflow-y: auto; }
 .profile-voice-slot, .profile-popover:not(.is-inline, .is-personal) .profile-voice-error { min-height: 29px; }

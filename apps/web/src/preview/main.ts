@@ -1,6 +1,7 @@
 import { createApp } from 'vue';
 import ControlsPreview from './ControlsPreview.vue';
 import '../styles.css';
+import '../styles/scrollbars';
 import '../settings/settings.css';
 import '../chat/chat.css';
 import '../viewing/callViewing.css';
