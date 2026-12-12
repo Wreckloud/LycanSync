@@ -1081,6 +1081,12 @@ $coverWindow = [ApplicationCaptureCenter]::GetAncestor([ApplicationCaptureCenter
       assert(pageAfter.presented > pageBefore.presented + 5 && pageAfter.input.submittedFrames > pageBefore.input.submittedFrames + 5
         && pageAfter.input.writeFailures === 0 && pageAfter.errors.length === 0, 'windowConfigurationStoppedPlayback');
       assert(pageAfter.width === initialWindow.width && pageAfter.height === initialWindow.height, 'smallWindowUpscaled');
+      if (!gameCheck) {
+        // 帧尺寸及中心颜色正常时，实际内容仍可能被放大裁切或缩到左上角。
+        const { pixel } = await renderer('probe(1728,972)');
+        assert(pixel && pixel[1] < 100 && (cyan ? pixel[0] > 160 && pixel[2] < 100 : pixel[2] > 160 && pixel[0] < 100),
+          `windowQualityCornerMismatch:${configured.profile.height}`);
+      }
       frameRateChanges.push({ targetFps: fps, cap: configured.profile.height,
         output: { width: pageAfter.width, height: pageAfter.height }, hostFps, freshPixelsChecked: true, encoderMeasured: false });
     }

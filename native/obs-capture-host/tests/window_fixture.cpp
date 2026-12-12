@@ -23,6 +23,15 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM word, LPARAM para
         : g_target_cyan ? RGB(16, 200, 220) : RGB(16, 200, 80));
     FillRect(dc, &paint.rcPaint, brush);
     DeleteObject(brush);
+    // 右下角色块随中心一起变色，区分画面裁切、缩小和上一帧残留。
+    RECT corner{};
+    if (window == g_target && GetClientRect(window, &corner)) {
+      corner.left = corner.right * 4 / 5;
+      corner.top = corner.bottom * 4 / 5;
+      const auto marker = CreateSolidBrush(g_target_cyan ? RGB(220, 40, 40) : RGB(40, 40, 220));
+      FillRect(dc, &corner, marker);
+      DeleteObject(marker);
+    }
     EndPaint(window, &paint);
     return 0;
   }

@@ -748,6 +748,17 @@ bool parse_configure_command(std::string_view command, std::string_view &request
 
 void destroy_textures();
 
+void fit_capture_to_output(obs_sceneitem_t *item) {
+  // OBS 会随画布高度缩放场景项。恢复原始比例后只缩小超出上限的来源，与交付帧的 contentSize 一致。
+  obs_transform_info transform{};
+  transform.scale = {1.0f, 1.0f};
+  transform.alignment = OBS_ALIGN_TOP | OBS_ALIGN_LEFT;
+  transform.bounds_type = OBS_BOUNDS_MAX_ONLY;
+  transform.bounds_alignment = OBS_ALIGN_TOP | OBS_ALIGN_LEFT;
+  transform.bounds = {static_cast<float>(g_host.output_width), static_cast<float>(g_host.output_height)};
+  obs_sceneitem_set_info2(item, &transform);
+}
+
 bool configure_video(obs_video_info &video, obs_sceneitem_t *item, std::string_view request_id,
     uint32_t frame_rate, uint32_t width, uint32_t height, uint32_t render_fps) {
   bool accepted = true;
@@ -784,8 +795,7 @@ bool configure_video(obs_video_info &video, obs_sceneitem_t *item, std::string_v
         if (!restored) { write_event("obsCaptureConfigurationRollbackFailed"); return false; }
       }
     }
-    const vec2 bounds{static_cast<float>(video.base_width), static_cast<float>(video.base_height)};
-    obs_sceneitem_set_bounds(item, &bounds);
+    if (resize) fit_capture_to_output(item);
     reset_render_statistics();
   }
   const std::lock_guard<std::mutex> output_lock(g_output_mutex);
@@ -985,14 +995,7 @@ int capture(const std::array<std::string, 12> &arguments, const std::filesystem:
     write_event("obsDisplaySceneAddFailed");
     return 1;
   }
-  obs_transform_info transform{};
-  transform.pos = {0.0f, 0.0f};
-  transform.scale = {1.0f, 1.0f};
-  transform.alignment = OBS_ALIGN_TOP | OBS_ALIGN_LEFT;
-  transform.bounds_type = OBS_BOUNDS_MAX_ONLY;
-  transform.bounds_alignment = OBS_ALIGN_TOP | OBS_ALIGN_LEFT;
-  transform.bounds = {static_cast<float>(g_host.output_width), static_cast<float>(g_host.output_height)};
-  obs_sceneitem_set_info2(item, &transform);
+  fit_capture_to_output(item);
   // scene 持有 add 返回的元素，此处没有额外引用需要释放。
   obs_set_output_source(0, obs_scene_get_source(scene));
   obs_add_main_rendered_callback(render_shared_frame, source);
@@ -1058,8 +1061,7 @@ int capture(const std::array<std::string, 12> &arguments, const std::filesystem:
         if (!window_fallback_error) window_fallback_error = "obsDisplaySceneAddFailed";
         break;
       }
-      obs_sceneitem_get_info2(item, &transform);
-      obs_sceneitem_set_info2(replacement_item, &transform);
+      fit_capture_to_output(replacement_item);
       obs_sceneitem_remove(item);
       obs_source_release(source);
       source = replacement;

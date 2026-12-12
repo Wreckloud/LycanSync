@@ -83,18 +83,14 @@ function copyNativeVideoFrame(frame, sessionId) {
       if (!context) throw new Error('nativeVideoCanvasUnavailable');
       nativeVideoSurface = { sessionId, canvas, context, width, height };
     } else {
-      const { canvas, context } = nativeVideoSurface;
-      if (canvas.width === canvasWidth && canvas.height === canvasHeight) {
-        // 相邻尺寸可能复用同一画布；上帧右边或下边的内容不能留在补边里。
-        if (width < nativeVideoSurface.width) context.clearRect(width, 0, canvasWidth - width, canvasHeight);
-        if (height < nativeVideoSurface.height) context.clearRect(0, height, canvasWidth, canvasHeight - height);
-      } else {
-        if (canvas.width !== canvasWidth) canvas.width = canvasWidth;
-        if (canvas.height !== canvasHeight) canvas.height = canvasHeight;
-      }
+      const { canvas } = nativeVideoSurface;
+      if (canvas.width !== canvasWidth) canvas.width = canvasWidth;
+      if (canvas.height !== canvasHeight) canvas.height = canvasHeight;
       nativeVideoSurface.width = width;
       nativeVideoSurface.height = height;
     }
+    // 缩放后透明区域和补边都不能露出上一帧。画布改尺寸会重置合成模式。
+    nativeVideoSurface.context.globalCompositeOperation = 'copy';
   }
   // 当前 Electron 的外部纹理直接进入视频轨道会卡住；画布快照隔开两边的资源归属。
   nativeVideoSurface.context.drawImage(frame, 0, 0, width, height);

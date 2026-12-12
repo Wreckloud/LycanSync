@@ -11,13 +11,20 @@ function fixture() {
   const options = { contextMissing: false, drawFails: false, copyFails: false, postFails: false,
     invoke: async () => ({ changed: true }) };
   class Canvas {
+    context = {
+      globalCompositeOperation: 'source-over',
+      drawImage: (...args) => {
+        if (options.drawFails) throw new Error('drawFailed');
+        this.draw = args;
+        this.drawMode = this.context.globalCompositeOperation;
+      },
+    };
     constructor(width, height) { this.width = width; this.height = height; canvases.push(this); }
-    getContext() {
-      if (options.contextMissing) return null;
-      this.clears = [];
-      return { drawImage: (...args) => { if (options.drawFails) throw new Error('drawFailed'); this.draw = args; },
-        clearRect: (...args) => this.clears.push(args) };
-    }
+    get width() { return this.canvasWidth; }
+    set width(value) { this.canvasWidth = value; this.context.globalCompositeOperation = 'source-over'; }
+    get height() { return this.canvasHeight; }
+    set height(value) { this.canvasHeight = value; this.context.globalCompositeOperation = 'source-over'; }
+    getContext() { return options.contextMissing ? null : this.context; }
   }
   class CopiedFrame {
     constructor(canvas, init) {
@@ -77,22 +84,22 @@ test('无效标记不读取或复制纹理，但仍归还导入引用', async ()
   assert.equal(f.canvases.length, 0);
 });
 
-test('奇数内容按原尺寸绘制到偶数画布，缩小时只清除变成补边的旧像素', async () => {
+test('共享画面整帧覆盖，复用或调整画布后透明区和补边不叠加旧帧', async () => {
   const f = fixture();
   const deliver = (width, height) => f.deliver('session-a', 'native-screen-frame', { width, height });
   await deliver(1920, 1062);
   const canvas = f.canvases[0];
+  assert.equal(canvas.drawMode, 'copy');
   const { frame } = await deliver(1919, 1061);
   assert.deepEqual([canvas.width, canvas.height], [1920, 1062]);
   assert.deepEqual(canvas.draw, [frame, 0, 0, 1919, 1061]);
-  assert.deepEqual(canvas.clears, [[1919, 0, 1, 1062], [0, 1061, 1920, 1]]);
   await deliver(1919, 1061);
-  await deliver(1920, 1062);
-  assert.equal(canvas.clears.length, 2);
+  assert.equal(canvas.drawMode, 'copy');
   await deliver(604, 904);
+  assert.equal(canvas.drawMode, 'copy');
   await deliver(601, 901);
   assert.deepEqual([canvas.width, canvas.height], [608, 904]);
-  assert.deepEqual(canvas.clears.slice(-2), [[601, 0, 7, 904], [0, 901, 608, 3]]);
+  assert.equal(canvas.drawMode, 'copy');
   await deliver(1, 5);
   assert.deepEqual([canvas.width, canvas.height], [2, 6]);
   assert.equal(f.canvases.length, 1);
