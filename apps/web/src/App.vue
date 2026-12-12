@@ -440,7 +440,7 @@ function matchesGroupSummary(detail: GroupDetail, summary: GroupSummary | null |
     && detail.role === summary.role && (detail.suspendedAt ?? null) === (summary.suspendedAt ?? null);
 }
 
-async function loadGroup(groupId: string, { preferCache = false, invalidatePending = false } = {}) {
+async function loadGroup(groupId: string, { preferCache = false, invalidatePending = false, failureMessage = '' } = {}) {
   const cacheRevision = accountCache.revision;
   // 切换预览时，正在加入或已连接的群仍需要这份成员资料。
   for (const [id, pending] of detailRequests) {
@@ -499,7 +499,7 @@ async function loadGroup(groupId: string, { preferCache = false, invalidatePendi
     if (!request.signal.aborted) {
       if (cached) cached.needsRefresh = true;
       if (selectedGroupId.value === groupId) {
-        groupDetailFailure.value = { groupId, message: error instanceof Error ? error.message : '无法读取群组资料' };
+        groupDetailFailure.value = { groupId, message: failureMessage || (error instanceof Error ? error.message : '无法读取群组资料') };
       }
       // 旧预览不覆盖当前提示；若它仍是通话群，失去成员资格仍须正常离房。
       if (error instanceof ApiRequestError && (error.status === 404 || error.status === 403)) {
@@ -674,6 +674,15 @@ function applyGroupDetail(detail: GroupDetail) {
   }
   if (management.value?.group.id === detail.id) management.value.group = detail;
   void accountCache.write('members', detail.id, detail);
+}
+
+function onMemberRemoved(groupId: string, userId: string) {
+  const detail = selectedGroupDetail.value;
+  if (detail?.id !== groupId) return;
+  // 移出已提交。先同步本地名单，刷新失败时只需重读群资料。
+  const members = detail.members.filter(member => member.userId !== userId);
+  applyGroupDetail({ ...detail, members, memberCount: members.length });
+  void loadGroup(groupId, { failureMessage: '成员已移出，群信息刷新失败。' });
 }
 
 function joinedFromCode(detail: GroupDetail) {
@@ -1607,7 +1616,7 @@ function participantListening(participant: Participant) {
     </DialogTransition>
     <DialogTransition>
     <GroupManagementDialog v-if="management" :group="management.group" :mode="management.mode" :user-id="user.id" :server-origin="serverOrigin"
-      :members-error="groupDetailError" @retry-members="retryGroupDetail"
+      :members-error="groupDetailError" @retry-members="retryGroupDetail" @member-removed="onMemberRemoved"
       @notice="showAppNotice($event, 'group', 'success')" @updated="applyGroupDetail" @removed="rejectGroupAccess" @close="management = null" />
     </DialogTransition>
     </div>

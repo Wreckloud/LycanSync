@@ -6,7 +6,7 @@ import InlineFeedback from './InlineFeedback.vue';
 import MemberPicker, { type MemberOption } from './MemberPicker.vue';
 import GroupAccountInvitations from './GroupAccountInvitations.vue';
 import { motionDurationMs } from '../styles/motion';
-import { addGroupMember, dissolveGroup, findGroup, findGroupCandidates, getGroupInviteCode,
+import { addGroupMember, dissolveGroup, findGroupCandidates, getGroupInviteCode,
   removeGroupMember, setGroupMemberInvitations, transferGroupOwner, type GroupDetail, type GroupSummary } from '../group/groupApi';
 import { useBackdropDismiss } from './useBackdropDismiss';
 import { keepDialogFocus } from './dialogFocus';
@@ -15,7 +15,8 @@ import { groupInvitationUrl } from '../group/groupInvitation';
 const props = defineProps<{ group: GroupSummary & Partial<Pick<GroupDetail, 'members'>>; userId: string; mode: 'invite' | 'invitationSettings' | 'members' | 'transfer' | 'leave' | 'dissolve' | 'resolve'; remaining?: number; pending?: boolean; membersError?: string; serverOrigin?: string }>();
 const disposition = ref<'transfer' | 'dissolve' | null>(null);
 const mode = computed(() => props.mode === 'resolve' ? disposition.value ?? 'resolve' : props.mode);
-const emit = defineEmits<{ 'retry-members': []; close: []; updated: [group: GroupDetail]; removed: [groupId: string]; notice: [message: string] }>();
+const emit = defineEmits<{ 'retry-members': []; close: []; updated: [group: GroupDetail]; 'member-removed': [groupId: string, userId: string];
+  removed: [groupId: string]; notice: [message: string] }>();
 const dialog = ref<HTMLElement | null>(null);
 const search = ref('');
 const code = ref('');
@@ -124,13 +125,19 @@ async function confirm() {
       if (!disposed) emit('removed', props.group.id);
     } else if (confirmation.value) {
       const target = confirmation.value;
-      const result = mode.value === 'transfer'
-        ? await transferGroupOwner(props.group.id, target.userId)
-        : await removeGroupMember(props.group.id, target.userId).then(() => findGroup(props.group.id));
+      if (mode.value === 'members') {
+        const groupId = props.group.id;
+        await removeGroupMember(groupId, target.userId);
+        if (disposed) return;
+        confirmation.value = null;
+        emit('member-removed', groupId, target.userId);
+        return;
+      }
+      const result = await transferGroupOwner(props.group.id, target.userId);
       if (disposed) return;
       emit('updated', result);
       if (props.mode !== 'resolve') confirmation.value = null;
-      if (mode.value === 'transfer' && props.mode !== 'resolve') emit('close');
+      if (props.mode !== 'resolve') emit('close');
     }
   });
 }
@@ -240,6 +247,10 @@ onScopeDispose(() => {
       <div v-else class="management-body">
         <MemberPicker v-model:search="search" :members="group.members" :pending-members="!group.members" :members-error="!group.members ? membersError : undefined"
           @retry-members="emit('retry-members')" :selected="confirmation?.userId" :disabled="busy" :action="mode === 'transfer' ? '选择' : '移出'" @select="selectMember" />
+        <div v-if="mode === 'members' && group.members && membersError">
+          <InlineFeedback :message="membersError" />
+          <button type="button" class="settings-button" @click="emit('retry-members')">重新读取</button>
+        </div>
       </div>
       </div>
       </Transition>
