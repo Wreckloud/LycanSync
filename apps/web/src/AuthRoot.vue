@@ -70,6 +70,7 @@ watch(() => user.value?.id, () => { applicationReady.value = false; }, { flush: 
 let disposed = false;
 // 同一账号重新认证也会更换响应资格，不能只比较账号 ID。
 let sessionRevision = 0;
+let cleanedSessionRevision = -1;
 let sessionHeartbeat: number | null = null;
 let sessionHeartbeatInFlight = false;
 let logoutInProgress = false;
@@ -226,7 +227,8 @@ async function enterAccount() {
   error.value = '';
   let failureMessage = '通话资源尚未完全停止，请重试或重新打开应用。';
   try {
-    if (desktop) await desktop.returnToAccountEntry();
+    // 退出失败或已换会话时仍要停掉旧资源，正常返回只需复核账号。
+    if (desktop && cleanedSessionRevision !== sessionRevision) await desktop.returnToAccountEntry();
     await initialize();
     if (entryUser.value && !error.value && !disposed) {
       if (entryUser.value.id !== accountId) { error.value = '账号发生变化，请确认当前资料后重新尝试登录。'; return; }
@@ -315,6 +317,7 @@ async function logout() {
       await offline;
       if (desktop) await desktop.returnToAccountEntry();
     }
+    if (revision === sessionRevision) cleanedSessionRevision = revision;
   } catch {
     if (!disposed && revision === sessionRevision) error.value = '退出时发生问题，请关闭并重新打开应用。';
   } finally {

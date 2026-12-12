@@ -29,7 +29,7 @@ function setup() {
   const pending = new Promise<AuthSessionStatus>((done) => { resolve = done; });
   const user = ref<AuthUser | null>({ id: 'member', nickname: '旧昵称', avatar: '', administrator: false });
   const authRequest = vi.fn((path: string): Promise<unknown> => path === 'session' ? pending : Promise.resolve({ mode: 'invite' }));
-  const context = { user, authRequest, disposed: false, sessionHeartbeatInFlight: false, sessionRevision: 0,
+  const context = { user, authRequest, disposed: false, sessionHeartbeatInFlight: false, sessionRevision: 0, cleanedSessionRevision: -1,
     qq: { cancel: vi.fn(), finishing: ref(false) },
     clearLocalContentCache: vi.fn(async () => {}),
     application: ref({ prepareLogout: vi.fn(() => ({ showActivity: false, showLastOnline: true })), releaseSession: vi.fn(async () => {}) }),
@@ -93,6 +93,17 @@ it('移除登录信息不清理内容缓存，也不受缓存存储失败影响'
   expect(f.context.entryUser.value).toBeNull();
   expect(f.context.clearLocalContentCache).not.toHaveBeenCalled();
   expect(f.context.error.value).toBe('');
+});
+
+it('退出成功后手动进入只重新核对会话，下次退出仍会清理', async () => {
+  const f = setup();
+  await f.logout();
+  await f.enterAccount();
+  expect(f.context.user.value?.id).toBe('member');
+  expect(f.context.authenticatedFetch).toHaveBeenCalledOnce();
+  expect(f.context.desktop.returnToAccountEntry).toHaveBeenCalledOnce();
+  await f.logout();
+  expect(f.context.desktop.returnToAccountEntry).toHaveBeenCalledTimes(2);
 });
 
 it('资源停止失败仍保留账号与凭据，并明确提示；重新进入前再次回收', async () => {
