@@ -27,13 +27,11 @@ const swatches = [
 
 const root = ref<HTMLElement>();
 const paletteTrigger = ref<HTMLButtonElement>();
-const clearTrigger = ref<HTMLButtonElement>();
-const menu = ref<'palette' | 'clear'>();
+const paletteOpen = ref(false);
 const customOpen = ref(false);
 const draftHue = ref<number>();
 const paletteId = useId();
 const customColorId = useId();
-const clearId = useId();
 const menuMotion = computed(() => props.above ? 'surface-panel' : 'group-menu');
 const canClear = computed(() => annotations?.canClear(props.owner, props.sid) ?? false);
 const customColor = computed(() => !!brush?.selected.value && !swatches.some(swatch => swatch.color === brush.selected.value));
@@ -43,27 +41,26 @@ const previewColor = computed(() => annotationColorAtHue(hue.value));
 const hueTone = `${ANNOTATION_HUE_SATURATION}% ${ANNOTATION_HUE_LIGHTNESS}%`;
 const widthIndex = computed(() => ANNOTATION_WIDTHS.indexOf(brush?.width.value ?? 5));
 
-function changeMenu(next?: 'palette' | 'clear') {
-  menu.value = menu.value === next ? undefined : next;
+function setPalette(open = false) {
+  paletteOpen.value = open;
   customOpen.value = false;
   draftHue.value = undefined;
 }
 
-watch(menu, (visible, _, onCleanup) => {
+watch(paletteOpen, (visible, _, onCleanup) => {
   if (!visible || !root.value) return;
   const ownerDocument = root.value.ownerDocument;
   const closeOutside = (event: PointerEvent) => {
-    if (!event.composedPath().includes(root.value!)) changeMenu();
+    if (!event.composedPath().includes(root.value!)) setPalette();
   };
   ownerDocument.addEventListener('pointerdown', closeOutside, true);
   onCleanup(() => ownerDocument.removeEventListener('pointerdown', closeOutside, true));
 });
-watch(() => props.drawing, (drawing) => { if (!drawing) changeMenu(); });
-watch(canClear, (allowed) => { if (!allowed && menu.value === 'clear') changeMenu(); });
+watch(() => props.drawing, (drawing) => { if (!drawing) setPalette(); });
 
 function selectInput(input: typeof inputs[number]['id']) {
   if ((input === 'brush') === props.drawing) return;
-  changeMenu();
+  setPalette();
   emit('toggle');
 }
 
@@ -71,13 +68,13 @@ function selectMode(mode: AnnotationMode) {
   if (!brush || brush.mode.value === mode) return;
   brush.mode.value = mode;
   brush.tool.value = 'brush';
-  changeMenu();
+  setPalette();
 }
 
 function toggleEraser() {
   if (!brush) return;
   brush.tool.value = brush.tool.value === 'eraser' ? 'brush' : 'eraser';
-  changeMenu();
+  setPalette();
 }
 
 function choose(color?: string) {
@@ -95,22 +92,17 @@ function setWidth(event: Event) {
   if (width !== undefined) brush.width.value = width;
 }
 
-function dismissMenu() {
-  const opener = menu.value === 'clear' ? clearTrigger : paletteTrigger;
-  changeMenu();
-  opener.value?.focus();
-}
-
 function clearMarks() {
+  setPalette();
   if (canClear.value) annotations?.clear(props.owner, props.sid);
-  dismissMenu();
 }
 
 function escape(event: KeyboardEvent) {
-  if (!menu.value) return;
+  if (!paletteOpen.value) return;
   event.preventDefault();
   event.stopPropagation();
-  dismissMenu();
+  setPalette();
+  paletteTrigger.value?.focus();
 }
 </script>
 
@@ -132,7 +124,7 @@ function escape(event: KeyboardEvent) {
     <template v-if="drawing">
       <SegmentedControl :model-value="brush.mode.value" label="绘制模式" :options="modes" @update:model-value="selectMode" />
       <button ref="paletteTrigger" type="button" class="annotation-brush-tool" aria-label="画笔颜色" title="画笔颜色"
-        :aria-expanded="menu === 'palette'" :aria-controls="menu === 'palette' ? paletteId : undefined" @click="changeMenu('palette')">
+        :aria-expanded="paletteOpen" :aria-controls="paletteOpen ? paletteId : undefined" @click="setPalette(!paletteOpen)">
         <span class="annotation-brush-swatch" :style="{ '--brush-color': draftHue !== undefined ? previewColor : brush.current.value }" aria-hidden="true">
           <Palette :size="15" />
           <span class="annotation-brush-ink" />
@@ -145,16 +137,15 @@ function escape(event: KeyboardEvent) {
           <PenLine v-if="brush.tool.value === 'eraser'" :size="15" aria-hidden="true" />
           <Eraser v-else :size="15" aria-hidden="true" />
         </button>
-        <button ref="clearTrigger" type="button" class="annotation-brush-tool" aria-label="清屏" title="清屏"
-          :disabled="!canClear" :aria-expanded="menu === 'clear'" :aria-controls="menu === 'clear' ? clearId : undefined"
-          @click="changeMenu('clear')">
+        <button type="button" class="annotation-brush-tool" aria-label="清屏" title="清空自己的笔迹 · Ctrl+Z 撤销"
+          :disabled="!canClear" @click="clearMarks">
           <Trash2 :size="14" aria-hidden="true" />
         </button>
       </template>
     </template>
 
     <Transition :name="menuMotion" @before-leave="($event as HTMLElement).inert = true">
-      <div v-if="drawing && menu === 'palette'" :id="paletteId" class="annotation-brush-panel" role="group" aria-label="画笔粗细和颜色">
+      <div v-if="drawing && paletteOpen" :id="paletteId" class="annotation-brush-panel" role="group" aria-label="画笔粗细和颜色">
         <div class="annotation-brush-width">
           <span class="annotation-brush-width-ring" :data-stop="widthIndex"
             :style="{ '--stop-index': widthIndex, '--stroke-size': `${brush.width.value}px` }" aria-hidden="true" />
@@ -185,16 +176,6 @@ function escape(event: KeyboardEvent) {
             <span class="annotation-brush-dot" role="img" aria-label="当前预览色" />
           </div>
         </ExpandSection>
-      </div>
-    </Transition>
-    <Transition :name="menuMotion" @before-leave="($event as HTMLElement).inert = true">
-      <div v-if="drawing && menu === 'clear' && canClear" :id="clearId" class="annotation-brush-panel annotation-brush-confirm"
-        role="group" aria-label="清屏确认">
-        <span>清空自己的留痕？</span>
-        <div>
-          <button type="button" @click="dismissMenu">取消</button>
-          <button type="button" class="confirm-button is-danger" @click="clearMarks">清空</button>
-        </div>
       </div>
     </Transition>
   </div>

@@ -2741,7 +2741,6 @@ test('共享画笔切换不撑高底栏，Ctrl+Z 恢复上一次笔迹操作', a
   await expect(ink).toHaveCount(2);
 
   await tile.getByRole('button', { name: '清屏', exact: true }).click();
-  await tile.getByRole('button', { name: '清空', exact: true }).click();
   await expect(ink).toHaveCount(0);
   await undo();
   await expect(ink).toHaveCount(2);
@@ -2929,12 +2928,6 @@ test('共享画笔受当前画面授权，在聚焦和远控保留相同画笔�
   await expect.poll(async () => (await readPackets()).some(packet => packet.message.type === 'erase')).toBe(true);
   const clear = controller.getByRole('button', { name: '清屏', exact: true });
   await clear.click();
-  const confirmation = controller.getByRole('group', { name: '清屏确认' });
-  await expect(confirmation).toContainText('清空自己的留痕？');
-  await confirmation.getByRole('button', { name: '取消', exact: true }).click();
-  await expect(inkPaths).toHaveCount(1);
-  await clear.click();
-  await confirmation.getByRole('button', { name: '清空', exact: true }).click();
   await expect(inkPaths).toHaveCount(0);
 
   const relayTeammate = (phase: 'preview' | 'complete', author = 'B', tip?: [number, number]) => page.evaluate(({ phase, author, tip }) =>

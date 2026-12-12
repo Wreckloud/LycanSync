@@ -212,10 +212,6 @@
   border: 0; border-radius: 50%; background: var(--brush-color);
   box-shadow: 0 0 0 2px var(--text), 0 0 0 3px var(--panel-raised); }
 .annotation-brush-hue .annotation-brush-dot { width: var(--hue-track-height); height: var(--hue-track-height); }
-.annotation-brush-confirm { gap: 8px; font-size: 12px; }
-.annotation-brush-confirm > div { display: flex; justify-content: end; gap: 6px; }
-.annotation-brush-confirm button { width: auto; min-height: 24px; height: auto; padding: 1px 6px; color: var(--text); font-size: 12px; }
-.annotation-brush-confirm .is-danger { color: var(--danger); }
 .annotation-brush-panel button:hover, .annotation-brush-panel button:focus-visible { background: var(--panel-soft); }
 .viewing-grid:not(.is-focus):not(.is-single) .viewing-tile { container: grid-tile / inline-size; min-width: 60px; }
 .viewing-grid.is-multiple video { background: var(--panel); }
