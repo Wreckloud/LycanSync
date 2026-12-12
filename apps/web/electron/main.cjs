@@ -84,6 +84,7 @@ const apiRoutePolicies = new Map([
   ['POST /api/auth/access/links', {}],
   ['POST /api/auth/access/links/invite', {}],
   ['GET /api/auth/access/members', {}],
+  ['GET /api/auth/access/recovery-members', {}],
   ['GET /api/auth/server-management/creation', {}],
   ['PUT /api/auth/server-management/creation', {}],
   ['GET /api/auth/server-management/invitations', {}],
@@ -112,6 +113,7 @@ const serverManagementRoute = '/api/auth/server-management';
 const serverGroupDissolution = new RegExp(`^${serverManagementRoute}/groups/${routeUuid}$`, 'i');
 const managementRoutePatterns = new Map([
   ['GET', new RegExp(`^(?:${serverManagementRoute}/events/${routeUuid}|/api/auth/access/links/${routeUuid}/details`
+    + `|/api/auth/access/links/invite/${routeUuid}/status`
     + `|${groupInvitationRoute}/account-invitations(?:/policy|/${routeUuid}/url)?)$`, 'i')],
   ['PUT', new RegExp(`^(?:${serverManagementRoute}/(?:groups/${routeUuid}/suspension|members/${routeUuid}/ban)`
     + `|${groupInvitationRoute}/member-invitations)$`, 'i')],
