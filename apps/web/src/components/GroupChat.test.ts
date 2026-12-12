@@ -14,7 +14,7 @@ import { formatFullMessageTime, formatMessageDateDivider, formatMessageTime, loc
 import { useLoadingHint } from './useLoadingHint';
 import { useBackdropDismiss } from './useBackdropDismiss';
 import { CHAT_REEDITS } from '../chat/chatReedits';
-import { chatMediaFormat, formatAttachmentSize } from '../chat/chatMedia';
+import { chatMediaFormat, formatAttachmentSize, isEmptyChatImage } from '../chat/chatMedia';
 import defaultAvatar from '../../../../services/api/src/main/resources/account/default.png';
 
 vi.mock('../chat/chatApi', async importOriginal => ({ ...await importOriginal<typeof import('../chat/chatApi')>(),
@@ -74,7 +74,7 @@ function setup(cache: AccountCache | null = null) {
     CHAT_TRANSFERS, CHAT_REEDITS, ACCOUNT_CACHE: Symbol(), uploadLimits,
     sendMessage, sendFile, File, compressChatImage, chatUploadImageThumbnail, defaultAvatar,
     formatFullMessageTime, formatMessageDateDivider, formatMessageTime, localDateKey,
-    AbortController, ReadableStream, crypto, fetch: fetchRecording, setTimeout, clearTimeout, Error, Date, chatMediaFormat, formatAttachmentSize,
+    AbortController, ReadableStream, crypto, fetch: fetchRecording, setTimeout, clearTimeout, Error, Date, chatMediaFormat, formatAttachmentSize, isEmptyChatImage,
     document, window, scrollPreference, useChatScroll, useGroupMessages, useBackdropDismiss, isChatSystemNotice,
     URL: { revokeObjectURL: vi.fn(), createObjectURL: vi.fn(() => 'blob:preview') },
   })) as {
@@ -818,6 +818,21 @@ it.each([false, true])('图片优化失败时发送原文件，粘贴或拖入�
     await vi.waitFor(() => expect(f.sendFile).toHaveBeenCalledOnce());
     expect(f.sendFile.mock.calls[0]?.[1]).toBe(original);
     await vi.waitFor(() => expect(f.sendMessage.mock.calls.map(call => call[1])).toEqual(['原图在这里']));
+  } finally { f.scope.stop(); }
+});
+
+it('空截图无需查询限额或解码，同批的有效附件仍能发送', async () => {
+  const f = setup();
+  const empty = new File([], 'image.png', { type: 'image/png' });
+  try {
+    await f.chat.enqueueFiles([empty], true);
+    expect(f.uploadLimits).not.toHaveBeenCalled();
+    expect(f.chat.canSend.value).toBe(false);
+    await f.chat.enqueueFiles([empty, new File(['text'], 'notes.txt')], false);
+    expect(f.compressChatImage).not.toHaveBeenCalled();
+    expect(f.chatUploadImageThumbnail).not.toHaveBeenCalled();
+    expect(f.chat.pendingAttachments.value.map(item => item.file.name)).toEqual(['notes.txt']);
+    expect(f.chat.canSend.value).toBe(true);
   } finally { f.scope.stop(); }
 });
 
