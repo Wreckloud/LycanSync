@@ -195,6 +195,20 @@ describe('成员访问链接', () => {
     expect(state.links.value).toHaveLength(101);
   });
 
+  it('满批探明末尾后，定时核对同一批不再次触发空读，末条变化再允许追加', async () => {
+    serverLinks = Array.from({ length: 100 }, (_, index) => link({ id: String(index) }));
+    const { state } = await open();
+    expect(state.hasMore.value).toBe(true);
+    request.mockResolvedValueOnce([]);
+    await state.refresh(true);
+    expect(state.hasMore.value).toBe(false);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(state.hasMore.value).toBe(false);
+    serverLinks = [link({ id: 'new' }), ...serverLinks.slice(0, 99)];
+    await state.refresh();
+    expect(state.hasMore.value).toBe(true);
+  });
+
   it('从已撤销分类重新生成后只刷新一次待使用列表', async () => {
     const { state } = await open();
     serverLinks = [link({ revokedAt: new Date().toISOString() })];

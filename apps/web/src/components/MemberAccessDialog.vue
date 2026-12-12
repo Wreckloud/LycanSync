@@ -278,8 +278,8 @@ onMounted(() => dialog.value?.focus());
               {{ expandedId === link.id ? '收起详情' : '展开详情' }}
             </button>
           </article>
+          <InlineFeedback class="list-feedback" :message="recordsError" :pending="!recordsLoaded && refreshing ? '正在读取链接…' : ''" />
         </div>
-        <InlineFeedback :message="recordsError" :pending="!recordsLoaded && refreshing ? '正在读取链接…' : ''" />
         <InlineFeedback :message="operation || editingNoteId ? '' : error" />
         <label v-if="!operation && error && generatedUrl" class="settings-field">链接<input ref="linkInput" :value="generatedUrl" readonly aria-label="手动复制链接" /></label>
       </div>

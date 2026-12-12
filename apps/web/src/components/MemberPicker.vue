@@ -112,9 +112,8 @@ onScopeDispose(() => { refresh?.abort(); request?.abort(); clearTimeout(timer); 
         <button type="button" :disabled="unavailable(member)" :aria-pressed="selected === member.userId" @click="emit('select', member)"><slot name="action-label" :member="member">{{ isJoined?.(member) ? '已加入' : selected === member.userId ? '已选择' : action ?? '选择' }}</slot></button>
       </div>
       <p v-if="!pendingMembers && !loading && !error && !visibleMembers.length">没有匹配的成员</p>
-      <InlineFeedback :pending="(loading && !results.length || pendingMembers && !membersError) ? '正在查找成员…' : ''" />
+      <InlineFeedback class="list-feedback" :message="error" :pending="loading || (pendingMembers && !membersError) ? '正在查找成员…' : ''" />
     </div>
-    <InlineFeedback :message="error" />
     <InlineFeedback :message="membersError" />
   </div>
 </template>

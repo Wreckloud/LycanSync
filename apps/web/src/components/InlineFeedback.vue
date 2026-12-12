@@ -16,5 +16,6 @@ const pendingVisible = useLoadingHint(() => !props.message && !props.status && !
 
 <style scoped>
 .inline-feedback { min-width: 0; overflow-wrap: anywhere; color: var(--muted); font-size: 12px; line-height: 16px; }
+.inline-feedback.list-feedback { position: sticky; bottom: 0; padding: 4px 0; background: var(--panel); }
 .inline-feedback p { margin: 0; color: var(--danger); font-size: inherit; line-height: inherit; }
 </style>

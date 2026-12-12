@@ -120,8 +120,8 @@ onScopeDispose(() => lifetime.abort());
           </template>
         </div>
       </div>
+      <InlineFeedback class="list-feedback" :message="error || readError" :pending="busy && !links.length ? '正在读取邀请设置…' : ''" />
     </div>
-    <InlineFeedback :message="error || readError" :pending="busy && !links.length ? '正在读取邀请设置…' : ''" />
   </section>
 </template>
 

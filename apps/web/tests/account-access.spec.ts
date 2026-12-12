@@ -1037,8 +1037,10 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
   failList = true;
   await page.getByRole('button', { name: '链接管理', exact: true }).click();
   const management = page.getByRole('dialog', { name: '链接管理', exact: true });
+  const openingHeight = await management.evaluate(el => el.clientHeight);
   await expect(management.getByRole('button', { name: '重试', exact: true })).toHaveCount(0);
   await expect(management.locator('.access-record')).toHaveCount(2);
+  expect(await management.evaluate(el => el.clientHeight)).toBe(openingHeight);
   await expect(management.getByRole('tab', { name: '待使用', exact: true })).toHaveAttribute('aria-selected', 'true');
   const copyButton = management.locator('[data-link-id="link-2"]').getByRole('button', { name: '复制链接', exact: true });
   await copyButton.focus();

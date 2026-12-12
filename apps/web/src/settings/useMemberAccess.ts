@@ -89,7 +89,11 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
         const before = previous.slice(0, start).filter(link => !ids.has(link.id));
         const after = records.length === 100 ? previous.slice(start + 100).filter(link => !ids.has(link.id)) : [];
         links.value = [...before, ...records, ...after];
-        if (!after.length) hasMore.value = records.length === 100 && (!append || links.value.length > previous.length);
+        // 已探明整批恰好到底时，原样核对不能重新开启空批探测。
+        if (!after.length) {
+          const changedEnd = previous.at(-1)?.id !== records.at(-1)?.id;
+          hasMore.value = records.length === 100 && (append ? links.value.length > previous.length : hasMore.value || changedEnd);
+        }
         lastReadStart = start;
       } else links.value = records;
       recordsError.value = ''; recordsLoaded.value = true; currentTime.value = Date.now();
