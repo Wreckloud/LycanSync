@@ -22,6 +22,8 @@ test.beforeEach(async ({ page }, testInfo) => {
         onUpdateState: () => () => {}, onClose: () => () => {}, onMaximizedChange: () => () => {},
         isMaximized: async () => false, getWindowVisibility: async () => true, onWindowVisibility: () => () => {},
         setRemoteControlRequestNotice: () => {}, prepareCapture: async () => {},
+        listNativeVideoSources: async () => ({ revision: 1, discoveryId: 'test', sources: [] }),
+        getNativeVideoSourceThumbnails: async () => [],
         onActivityChange: () => () => {}, getCurrentActivity: async () => null, getSystemIdleState: async () => 'active',
         onRecordingState: () => () => {}, getRecordingSettings: async () => ({ autoRecord: false }),
         getRecordingStatus: async () => ({ phase: 'idle', recordingId: null }), getServerSettings: async () => ({ apiUrl: 'https://test.invalid' }),
@@ -2535,6 +2537,7 @@ test('绘制权限默认开启，菜单与设置共用保存状态', async ({ pa
   };
   const menu = await openMenu();
   await expect(menu).toBeChecked();
+  await expect(page.getByRole('checkbox', { name: '在本机桌面显示笔迹' })).toHaveCount(0);
   await menu.uncheck();
   await page.keyboard.press('Escape');
   await expect(await openSettings()).not.toBeChecked();
@@ -2548,7 +2551,14 @@ test('绘制权限默认开启，菜单与设置共用保存状态', async ({ pa
   await expect(await openMenu()).toBeChecked();
 });
 
-test('从共享设置隐藏桌面笔迹后，自己的共享预览仍显示新旧笔迹', { tag: '@desktop-annotations' }, async ({ page }, testInfo) => {
+test('共享菜单与设置同步桌面笔迹开关，关闭后自己的共享预览仍显示新旧笔迹', { tag: ['@desktop-annotations', '@viewer-accompaniment'] }, async ({ page }, testInfo) => {
+  const opener = page.getByRole('button', { name: '共享选项', exact: true });
+  const menu = page.getByRole('region', { name: '共享选项', exact: true });
+  const menuVisibility = menu.getByRole('checkbox', { name: '在本机桌面显示笔迹' });
+  await opener.click();
+  await expect(menuVisibility).toBeChecked();
+  await menu.screenshot({ path: testInfo.outputPath('desktop-annotation-menu.png'), animations: 'disabled' });
+  await page.keyboard.press('Escape');
   await sharing(page, ['user-viewing-user', 'A']);
   const ownCard = page.getByRole('button', { name: '观看自己的共享画面', exact: true });
   await expect(ownCard).toBeVisible();
@@ -2561,7 +2571,7 @@ test('从共享设置隐藏桌面笔迹后，自己的共享预览仍显示新�
   };
   const settings = page.getByRole('main', { name: '设置', exact: true });
   const drawingPermission = settings.getByRole('checkbox', { name: '允许观看者绘制', exact: true });
-  const desktopVisibility = settings.getByRole('checkbox', { name: '允许在桌面显示笔迹', exact: true });
+  const desktopVisibility = settings.getByRole('checkbox', { name: '在本机桌面显示笔迹', exact: true });
   const draw = (id: string) => page.evaluate(strokeId => {
     const rtc = (window as unknown as { __viewingTest: {
       drawOnOwnShare(author: string, id: string): void; paintShare(id: string, width: number, height: number, color: string): void;
@@ -2574,10 +2584,13 @@ test('从共享设置隐藏桌面笔迹后，自己的共享预览仍显示新�
   await expect(tile.getByRole('button', { name: '开启画笔', exact: true })).toHaveCount(0);
   await draw('first-line');
   await expect(ink).toHaveCount(1);
+  await opener.click();
+  await menuVisibility.uncheck();
+  await expect(menu.getByRole('checkbox', { name: '允许观看者绘制' })).toBeChecked();
+  await page.keyboard.press('Escape');
   await openSettings();
-  await expect(desktopVisibility).toBeChecked();
-  await expect(drawingPermission.locator('xpath=../following-sibling::*[1]')).toContainText('允许在桌面显示笔迹');
-  await desktopVisibility.uncheck();
+  await expect(desktopVisibility).not.toBeChecked();
+  await expect(drawingPermission.locator('xpath=../following-sibling::*[1]')).toContainText('在本机桌面显示笔迹');
   await expect(drawingPermission).toBeChecked();
   await desktopVisibility.locator('xpath=../../..').screenshot({ path: testInfo.outputPath('desktop-annotation-settings.png'), animations: 'disabled' });
   await page.getByRole('button', { name: '返回应用', exact: true }).click();
@@ -2587,6 +2600,11 @@ test('从共享设置隐藏桌面笔迹后，自己的共享预览仍显示新�
   await openSettings();
   await expect(desktopVisibility).not.toBeChecked();
   await expect(drawingPermission).toBeChecked();
+  await desktopVisibility.check();
+  await page.getByRole('button', { name: '返回应用', exact: true }).click();
+  await page.getByRole('button', { name: /^观看测试，/ }).dblclick();
+  await opener.click();
+  await expect(menuVisibility).toBeChecked();
 });
 
 test('独立观看窗缩放后笔迹仍贴合竖屏共享画面', async ({ page }, testInfo) => {

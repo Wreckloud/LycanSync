@@ -15,7 +15,7 @@ window.lycanDesktop = { listApplicationAudioSources: async () => [
   { id:'music', application:'qqmusic', name:'QQ 音乐' }, { id:'other', application:'other', name:'测试播放器' },
 ] };
 createApp({ setup() {
-  const state = reactive({ voiceMode:'voice', pushToTalkBinding:'F2', processingEnabled:true, sharing:true, shareAudio:true, audioMode:'process', recordingActive:true, voiceVolumeBalance:true, gameName:'饥荒联机版', inputGain:1.4, outputVolume:0.8, allowScreenAnnotations:true, memberVolumes:[{identity:'member',name:'成员A',volume:1}] });
+  const state = reactive({ voiceMode:'voice', pushToTalkBinding:'F2', processingEnabled:true, sharing:true, shareAudio:true, audioMode:'process', recordingActive:true, voiceVolumeBalance:true, gameName:'饥荒联机版', inputGain:1.4, outputVolume:0.8, allowScreenAnnotations:true, showDesktopAnnotations:true, memberVolumes:[{identity:'member',name:'成员A',volume:1}] });
   window.quickControlsTest = state;
   const source = shallowRef(null);
   return () => h('div', { class:'callbar', style:'position:fixed;bottom:20px;right:20px' }, [h(CallControls, {
@@ -29,6 +29,7 @@ createApp({ setup() {
     onVoiceVolumeBalance:enabled => {state.voiceVolumeBalance=enabled;},
     onShareAudio:enabled => {state.shareAudio=enabled;},
     onAllowScreenAnnotations:enabled => {state.allowScreenAnnotations=enabled;},
+    onShowDesktopAnnotations:visible => {state.showDesktopAnnotations=visible;},
     onChangeSource:() => {state.choosingSource=true;},
     onShare:() => {state.sharing=!state.sharing;state.recordingActive=false;}
   }, { accompaniment: ({ close }) => h(AccompanimentPicker, { source:source.value,
@@ -111,10 +112,18 @@ test('共享菜单复用开始与关闭的位置，闲置时也能预设音频',
   await expect(menu.getByRole('button')).toHaveText(['关闭共享', '更改共享画面…', '停止录制 · 03:24', '共享设置标准', '播放伴奏', '共享与录制']);
   await expect(menu.getByRole('checkbox', { name: '共享音频' })).toBeHidden();
   const drawing = menu.getByRole('checkbox', { name: '允许观看者绘制' });
+  const desktopInk = menu.getByRole('checkbox', { name: '在本机桌面显示笔迹' });
   await expect(drawing).toBeChecked();
+  await expect(desktopInk).toBeChecked();
+  const rowHeights = await menu.locator(':scope > label').evaluateAll(rows => rows.map(row => row.clientHeight));
+  expect(rowHeights[1]).toBe(rowHeights[0]);
   await menu.screenshot({ path: testInfo.outputPath('share-drawing-default.png'), animations: 'disabled' });
+  await desktopInk.uncheck();
+  await expect(drawing).toBeChecked();
+  await desktopInk.check();
   await drawing.uncheck();
   await expect(drawing).not.toBeChecked();
+  await expect(desktopInk).toBeChecked();
   await menu.getByRole('button', { name: '共享设置' }).click();
   const quality = page.getByRole('region', { name: '共享设置', exact: true });
   await expect(quality.getByRole('group', { name: '画质预设' }).getByRole('radio')).toHaveCount(5);
@@ -137,8 +146,8 @@ test('共享菜单复用开始与关闭的位置，闲置时也能预设音频',
   await opener.click();
   await expect(menu.getByRole('button')).toHaveText(['开始共享', '快速共享 饥荒联机版', '开始共享并录制', '共享设置标准', '播放伴奏', '共享与录制']);
   await expect(menu.getByRole('separator')).toHaveCount(2);
-  const [start, quick, settings, accompaniment, permission, footer] = await menu.locator(':scope > button, :scope > label').evaluateAll(rows =>
-    [rows[0]!, rows[1]!, rows[3]!, rows[4]!, rows[5]!, rows[6]!].map(row => {
+  const [start, quick, , settings, accompaniment, permission, visibility, footer] = await menu.locator(':scope > button, :scope > label').evaluateAll(rows =>
+    rows.map(row => {
       const text = [...row.childNodes].find(node => node.textContent?.trim()
         && !(node instanceof SVGElement) && !(node instanceof HTMLInputElement))!;
       const range = document.createRange();
@@ -152,6 +161,8 @@ test('共享菜单复用开始与关闭的位置，闲置时也能预设音频',
   expect(settings!.y).toBeLessThan(divider.y);
   expect(divider.y).toBeLessThan(accompaniment!.y);
   expect(accompaniment!.y).toBeLessThan(permission!.y);
+  expect(visibility!.textX).toBeCloseTo(permission!.textX, 0);
+  expect(visibility!.y).toBeGreaterThan(permission!.y);
   await menu.screenshot({ path: testInfo.outputPath('share-menu-arranged.png'), animations: 'disabled' });
   await menu.getByRole('button', { name: '共享设置' }).click();
   const audio = quality.getByRole('checkbox', { name: '共享音频' });

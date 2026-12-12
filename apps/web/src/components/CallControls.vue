@@ -20,7 +20,7 @@ const props = withDefaults(defineProps<{
   memberVolumes?: { identity: string; name: string; volume: number }[];
   sharing: boolean; shareBusy: boolean; choosingSource: boolean; shareLimitReached: boolean;
   quality: ScreenShareQualityId; shareAudio: boolean; audioMode?: NativeScreenAudioMode;
-  allowScreenAnnotations?: boolean;
+  allowScreenAnnotations?: boolean; showDesktopAnnotations?: boolean;
   waitingForGame?: boolean;
   shareAudioRestricted?: boolean;
   recordingActive?: boolean; recordingBusy?: boolean; recordingElapsed?: string;
@@ -31,7 +31,7 @@ const props = withDefaults(defineProps<{
 }>(), { customQuality: () => ({ ...DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY }) });
 const emit = defineEmits<{
   microphone: []; listening: []; share: []; prepareShare: []; changeSource: []; shareAudio: [enabled: boolean];
-  allowScreenAnnotations: [enabled: boolean];
+  allowScreenAnnotations: [enabled: boolean]; showDesktopAnnotations: [visible: boolean];
   quality: [quality: ScreenShareQualityId, customQuality?: CustomScreenShareQuality]; inputGain: [volume: number]; outputVolume: [volume: number];
   settings: [opener: HTMLElement]; recording: []; recordingSettings: [opener: HTMLElement];
   voiceMode: [mode: VoiceMode, opener: HTMLElement]; processing: [enabled: boolean];
@@ -145,17 +145,12 @@ function chooseQuality(quality: ScreenShareQualityId) {
   });
   emit('quality', quality);
 }
-function toggleShareAudio(event: Event) {
+function requestedShareValue(event: Event, current: boolean | undefined) {
   const input = event.target as HTMLInputElement;
   const enabled = input.checked;
-  input.checked = props.shareAudio;
-  emit('shareAudio', enabled);
-}
-function toggleScreenAnnotations(event: Event) {
-  const input = event.target as HTMLInputElement;
-  const enabled = input.checked;
-  input.checked = Boolean(props.allowScreenAnnotations);
-  emit('allowScreenAnnotations', enabled);
+  // 保存失败时仍以父层实际生效的状态为准。
+  input.checked = Boolean(current);
+  return enabled;
 }
 function escape(event: KeyboardEvent) {
   if (!menu.value) return;
@@ -293,7 +288,9 @@ onScopeDispose(() => {
           <button v-if="$slots.accompaniment" type="button" class="call-menu-action" :aria-expanded="submenu === 'call-accompaniment'"
             aria-controls="call-accompaniment" @click="toggleSubmenu('call-accompaniment')"><Disc3 :size="15" />播放伴奏<ChevronRight class="call-menu-chevron" :size="14" /></button>
           <label class="call-share-audio"><span>允许观看者绘制</span><input type="checkbox" :checked="allowScreenAnnotations"
-            @change="toggleScreenAnnotations" /></label>
+            @change="emit('allowScreenAnnotations', requestedShareValue($event, allowScreenAnnotations))" /></label>
+          <label v-if="desktop" class="call-share-audio"><span>在本机桌面显示笔迹</span><input type="checkbox" :checked="showDesktopAnnotations"
+            @change="emit('showDesktopAnnotations', requestedShareValue($event, showDesktopAnnotations))" /></label>
           <div class="call-menu-divider" role="separator" />
           <button type="button" class="call-menu-action" @click="emit('recordingSettings', opener!); closeMenu()"><Settings :size="15" />{{ settingsSectionTitle('recording') }}<ChevronRight class="call-menu-chevron" :size="14" /></button>
         </section>
@@ -306,7 +303,7 @@ onScopeDispose(() => {
             </header>
             <label class="call-share-audio"><span>共享音频</span><input type="checkbox" :checked="shareAudio"
               :disabled="shareBusy || shareAudioRestricted || !audioMode || audioMode === 'unavailable' || (audioMode === 'systemMix' && !sharing)"
-              @change="toggleShareAudio" /></label>
+              @change="emit('shareAudio', requestedShareValue($event, shareAudio))" /></label>
             <small v-if="sharing && shareAudioRestricted" class="call-audio-warning">远控画面不包含电脑声音，语音通话不受影响。</small>
             <small v-else-if="audioMode === 'unavailable'" class="call-audio-warning">当前系统不支持共享音频。</small>
             <div class="call-quality-options" role="group" aria-label="画质预设">
@@ -385,6 +382,7 @@ onScopeDispose(() => {
   .call-control-split { position: static; }
   .call-control-menu { left: 10px; right: 10px; width: auto; max-width: 260px; }
   .call-menu-stack { left: 10px; right: 10px; max-width: 260px; }
+  .call-menu-primary .call-share-audio { gap: 8px; }
   .call-menu-primary, .call-menu-stack.is-compact .call-submenu { left: auto; right: auto; width: 100%; }
 }
 </style>

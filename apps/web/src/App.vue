@@ -1573,6 +1573,7 @@ function participantListening(participant: Participant) {
                       :custom-quality="rtc.screenShareActive ? rtc.currentCustomScreenShareQuality : captureCustomQuality"
                       :share-audio="rtc.screenShareActive ? sharingAudio : preferredShareAudio"
                       :allow-screen-annotations="allowScreenAnnotations" @allow-screen-annotations="setAllowScreenAnnotations"
+                      :show-desktop-annotations="showDesktopAnnotations" @show-desktop-annotations="setShowDesktopAnnotations"
                       :audio-mode="rtc.screenShareActive ? rtc.currentScreenShareAudioMode : preferredAudioMode"
                       :share-audio-restricted="rtc.screenShareAudioRestricted"
                       :recording-active="recording.active.value" :recording-busy="recording.busy.value" :recording-elapsed="recording.elapsed.value"
