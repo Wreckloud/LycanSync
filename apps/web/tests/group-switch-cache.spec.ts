@@ -180,9 +180,10 @@ test('弱网下切回群复用资料与在线状态，后台变更仍能到达',
   await expect(page.getByText(messageText(second.name), { exact: true })).toBeVisible();
   await expect.poll(() => cachedKinds(first.id)).toEqual([]);
   await expect.poll(() => cachedKinds(second.id)).toEqual(expect.arrayContaining(['members', 'messages']));
-  const { members, ...secondSummary } = second;
-  await freshGroupList!.fulfill({ json: [secondSummary] });
+  // 列表落后于失权通知时，不能立刻把已移出的群加回来。
+  await freshGroupList!.fulfill({ json: groups.map(({ members, ...summary }) => summary) });
   await page.screenshot({ path: testInfo.outputPath('group-access-revoked.png') });
+  await expect(select(first.name)).toHaveCount(0);
 
   await page.getByRole('button', { name: '群组菜单', exact: true }).click();
   await page.getByRole('button', { name: '退出群聊', exact: true }).click();

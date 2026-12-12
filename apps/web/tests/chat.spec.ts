@@ -632,6 +632,8 @@ test('首次加载、读取失败和空会话分开反馈，重试共用当前�
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/groups') return route.fulfill({ json: [group] });
     if (path === `/api/groups/${groupId}`) return route.fulfill({ json: group });
+    if (path.endsWith('/presences')) return route.fulfill({ json: [{ userId: user.id, status: 'ONLINE' }] });
+    if (path.endsWith('/presence-changes')) return new Promise<void>(() => {});
     if (path.endsWith('/messages')) {
       if (++requests === 1) {
         await gate;
@@ -882,6 +884,8 @@ test('文本消息使用统一 multipart 接口发送，并按日期分组且仅
     const path = new URL(request.url()).pathname;
     if (path === '/api/groups') return route.fulfill({ json: [group] });
     if (path === `/api/groups/${groupId}`) return route.fulfill({ json: group });
+    if (path.endsWith('/presences')) return route.fulfill({ json: [{ userId: user.id, status: 'ONLINE' }] });
+    if (path.endsWith('/presence-changes')) return new Promise<void>(() => {});
     if (path === `/api/groups/${groupId}/messages` && request.method() === 'GET') {
       if (readFailure) return route.fulfill({ status: 503, json: { detail: '群聊读取暂时失败' } });
       return route.fulfill({ json: { messages, hasMore: false } });

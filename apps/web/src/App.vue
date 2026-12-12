@@ -438,7 +438,7 @@ function rejectGroupAccess(groupId: string) {
     if (selectedGroupId.value) void loadGroup(selectedGroupId.value, { preferCache: true });
   }
   if (management.value?.group.id === groupId) management.value = null;
-  if (!leavingGroup) void refreshGroups(false);
+  if (!leavingGroup) void refreshGroups(false, true, 'remaining');
 }
 
 function matchesGroupSummary(detail: GroupDetail, summary: GroupSummary | null | undefined) {
@@ -536,18 +536,20 @@ function retryGroupSync() {
   if (presenceConnectionLost.value) refreshGroupPresence();
 }
 
-async function refreshGroups(refreshDetail = true, refreshOccupancy = true) {
+async function refreshGroups(refreshDetail = true, refreshOccupancy = true, scope: 'all' | 'remaining' = 'all') {
   listRequest?.abort();
   const request = new AbortController();
   listRequest = request;
   try {
     const previous = toRaw(groups.value);
-    const result = await findGroups(request.signal, previous);
+    const fetched = await findGroups(request.signal, previous);
     if (request.signal.aborted) return;
     if (previous !== toRaw(groups.value)) {
-      void refreshGroups(refreshDetail, refreshOccupancy);
+      void refreshGroups(refreshDetail, refreshOccupancy, scope);
       return;
     }
+    // 失权后只核对剩余群，避免滞后的列表反复选回刚被拒绝的群。
+    const result = scope === 'remaining' ? fetched.filter(group => previous.some(item => item.id === group.id)) : fetched;
     const removed = groups.value.filter(previous => !result.some(group => group.id === previous.id));
     groups.value = result;
     if (joinedGroupId.value && !result.some((group) => group.id === joinedGroupId.value)) leaveVoice();
