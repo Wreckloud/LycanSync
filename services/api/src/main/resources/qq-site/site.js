@@ -99,7 +99,8 @@ async function resultPage() {
     try {
       const response = await api('auth/qq/exchange', 'POST', { request, verifier });
       sessionToken = response.sessionToken;
-      sessionStorage.removeItem('lycan-qq:' + request);
+      try { sessionStorage.removeItem('lycan-qq:' + request); }
+      catch { console.warn('登录已完成，但本页临时校验值未能清理。'); }
       account(response.user);
     } catch (error) { feedback(error instanceof Error ? error.message : '登录未完成', true); }
     finally { confirming = false; byId('confirm-login').disabled = false; }

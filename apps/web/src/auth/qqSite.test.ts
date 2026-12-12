@@ -5,7 +5,7 @@ import { describe, expect, test, vi } from 'vitest';
 const script = readFileSync(new URL('../../../../services/api/src/main/resources/qq-site/site.js', import.meta.url), 'utf8');
 const request = 'r'.repeat(43);
 
-async function website(signature: string, verifier: string | null = 'v'.repeat(43)) {
+async function website(signature: string, verifier: string | null = 'v'.repeat(43), removeItem = vi.fn()) {
   const identifiers = ['qq-login', 'feedback', 'identity', 'nickname', 'avatar', 'account-title', 'account-description',
     'result-actions', 'confirm-login', 'return-app', 'profile-form', 'profile-nickname', 'profile-signature', 'logout'];
   const buttons = [{ disabled: false }, { disabled: false }];
@@ -32,7 +32,7 @@ async function website(signature: string, verifier: string | null = 'v'.repeat(4
   runInNewContext(script, {
     document: { getElementById: (id: string) => elements[id], body: { classList: { add: vi.fn() } } },
     location: { pathname: '/qq/result', hash: '#request=' + request, origin: 'https://synthetic.example' },
-    history: { replaceState: vi.fn() }, sessionStorage: { getItem: () => verifier, removeItem: vi.fn() },
+    history: { replaceState: vi.fn() }, sessionStorage: { getItem: () => verifier, removeItem },
     fetch: fetchMock, URLSearchParams, AbortSignal, Error,
   });
   if (verifier) {
@@ -50,6 +50,16 @@ async function website(signature: string, verifier: string | null = 'v'.repeat(4
 }
 
 describe('官网账号资料保存', () => {
+  test('领取成功后无法清理临时校验值仍进入资料页，保存沿用已签发会话', async () => {
+    const remove = vi.fn(() => { throw new Error('storage blocked'); });
+    const state = await website('签名', undefined, remove);
+    expect(remove).toHaveBeenCalledOnce();
+    expect(state.elements['profile-form']!.hidden).toBe(false);
+    await state.submit();
+    expect(state.profileRequest()[1].headers).toMatchObject({ Authorization: 'Bearer ' + 's'.repeat(43) });
+    expect(state.fetchMock.mock.calls.filter(([url]) => url === '/api/auth/qq/exchange')).toHaveLength(1);
+  });
+
   test('换浏览器打开授权结果只能重新登录，不能提交缺少校验值的请求', async () => {
     const { elements, fetchMock } = await website('', null);
     expect(elements['confirm-login']!.hidden).toBe(true);
