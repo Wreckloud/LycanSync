@@ -65,13 +65,13 @@ it('游戏档切到等效自定义档时跳过发送器写入，仍更新重发�
     const previousPublishEncoding = track.publishOptions.screenShareEncoding;
     sender.setParameters.mockClear();
 
-    await session.configureQuality('custom', { resolution: 1080, fps: 60, bitrateMbps: 16 });
+    await session.configureQuality('custom', { resolution: 1080, fps: 60, bitrateMbps: 18 });
     expect(sender.setParameters).not.toHaveBeenCalled();
     expect(desktop.configureNativeVideo).not.toHaveBeenCalled();
     expect(sender.getParameters()).toEqual(previous);
     expect(session.track).toBe(track);
     expect(track.publishOptions.screenShareEncoding).not.toBe(previousPublishEncoding);
-    expect(track.publishOptions.screenShareEncoding).toEqual({ maxBitrate: 16_000_000, maxFramerate: 60, priority: 'high' });
+    expect(track.publishOptions.screenShareEncoding).toEqual({ maxBitrate: 18_000_000, maxFramerate: 60, priority: 'high' });
   } finally { await session.stop(); }
 });
 
@@ -153,7 +153,7 @@ it('极致随实际尺寸调整码率，切回游戏后不再跟随极致预算'
     await session.configureQuality('highFrameRate');
     await sendFrame(1280, 720);
     await vi.waitFor(() => expect(sender.getParameters().encodings[0].scaleResolutionDownBy).toBe(2));
-    expect(sender.getParameters().encodings.at(-1)).toMatchObject({ maxBitrate: 16_000_000, maxFramerate: 60 });
+    expect(sender.getParameters().encodings.at(-1)).toMatchObject({ maxBitrate: 18_000_000, maxFramerate: 60 });
   } finally { await session.stop(); }
 });
 
@@ -240,7 +240,7 @@ it('双层切换同时更新主层与缩略层，保持 RID、暂停状态和采
     await session.configureQuality('highFrameRate');
     expect(sender.getParameters().encodings).toEqual([
       { rid: 'q', active: false, maxBitrate: 1_000_000, maxFramerate: 30, scaleResolutionDownBy: 3 },
-      { rid: 'h', active: true, maxBitrate: 16_000_000, maxFramerate: 60, scaleResolutionDownBy: 1 },
+      { rid: 'h', active: true, maxBitrate: 18_000_000, maxFramerate: 60, scaleResolutionDownBy: 1 },
     ]);
     expect(track.publishOptions.screenShareEncoding.maxFramerate).toBe(60);
     expect(desktop.startNativeVideo).toHaveBeenCalledOnce();

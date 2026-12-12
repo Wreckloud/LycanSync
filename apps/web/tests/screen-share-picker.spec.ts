@@ -55,7 +55,7 @@ test('画质滑块支持跨项动画和键盘切换，缩放后仍对齐当前�
   await expect(page.locator('.capture-quality-description')).toContainText('1440p · 120 FPS · 上限 36 Mbps');
   await page.keyboard.press('ArrowRight');
   await expect(presets.getByRole('tab', { name: '游戏', exact: true })).toBeFocused();
-  await expect(page.locator('.capture-quality-description')).toContainText('1080p · 60 FPS · 上限 16 Mbps');
+  await expect(page.locator('.capture-quality-description')).toContainText('1080p · 60 FPS · 上限 18 Mbps');
   await expect.poll(() => presets.locator('.segmented-slider').evaluate(element => element.getAnimations().length)).toBe(0);
   const positions = await presets.getByRole('tab', { name: '稳定', exact: true }).evaluate(async element => {
     const slider = element.parentElement!.querySelector('.segmented-slider')!;
@@ -137,7 +137,7 @@ test('四档预设与自定义切换、整屏预览、失败阻止确认和恢�
   await page.screenshot({ path: testInfo.outputPath('picker-wide.png') });
   await expect(page.getByRole('tablist', { name: '共享画质' }).getByRole('tab')).toHaveCount(5);
   await page.getByRole('tab', { name: '游戏', exact: true }).click();
-  await expect(dialog).toContainText('1080p · 60 FPS · 上限 16 Mbps');
+  await expect(dialog).toContainText('1080p · 60 FPS · 上限 18 Mbps');
   await page.getByRole('tab', { name: '整个屏幕', exact: true }).click();
   await expect(dialog.getByRole('button', { name: '测试窗口', exact: true })).toHaveCount(0);
   const screen = page.getByRole('button', { name: '屏幕 1', exact: true });

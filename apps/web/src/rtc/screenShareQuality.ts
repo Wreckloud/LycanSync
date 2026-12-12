@@ -12,7 +12,7 @@ export const DEFAULT_SCREEN_SHARE_QUALITY = 'highFrameRate';
 
 export const SCREEN_SHARE_QUALITIES = [
   { id: 'extreme', guidance: '适合高刷新率游戏，对电脑性能和网络要求较高。', label: '极致', description: '1440p · 120 FPS · 上限 36 Mbps', width: 2560, height: EXTREME_QUALITY.resolution, fps: EXTREME_QUALITY.fps, bitrate: RECOMMENDED_BITRATES[1440][120] },
-  { id: 'highFrameRate', guidance: '适合射击、竞速等快速运动的游戏，优先保持转视角时的流畅度。', label: '游戏', description: '1080p · 60 FPS · 上限 16 Mbps', width: 1920, height: 1080, fps: 60, bitrate: 16_000_000 },
+  { id: 'highFrameRate', guidance: '适合射击、竞速等快速运动的游戏，优先保持转视角时的流畅度。', label: '游戏', description: '1080p · 60 FPS · 上限 18 Mbps', width: 1920, height: 1080, fps: 60, bitrate: 18_000_000 },
   { id: 'standard', guidance: '适合日常共享、绘画和文档，优先保留文字与笔画细节。', label: '标准', description: '1080p · 60 FPS · 上限 10 Mbps', width: 1920, height: 1080, fps: 60, bitrate: 10_000_000 },
   { id: 'economy', guidance: '适合带宽有限或波动时共享，以较低帧率保留画面细节。', label: '稳定', description: '720p · 30 FPS · 上限 2 Mbps', width: 1280, height: 720, fps: 30, bitrate: 2_000_000 },
   { id: 'custom', guidance: '分享小字或绘画时可选 30 FPS，优先保留细节。60 和 120 FPS 优先保持流畅。', label: '自定义', description: '自行选择分辨率和帧率', width: 1920, height: 1080, fps: 60, bitrate: RECOMMENDED_BITRATES[1080][60] },

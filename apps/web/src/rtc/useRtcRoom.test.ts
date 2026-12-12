@@ -2015,7 +2015,7 @@ describe('room media lifecycle', () => {
     { quality: 'economy', fps: 30, bitrate: 2_000_000, degradation: 'maintain-resolution' },
     { quality: 'standard', fps: 60, bitrate: 10_000_000, degradation: 'maintain-resolution' },
     { quality: 'extreme', fps: 120, bitrate: 8_000_000, degradation: 'maintain-framerate' },
-    { quality: 'highFrameRate', fps: 60, bitrate: 16_000_000, degradation: 'maintain-framerate' },
+    { quality: 'highFrameRate', fps: 60, bitrate: 18_000_000, degradation: 'maintain-framerate' },
     { quality: 'custom', fps: 60, bitrate: 5_000_000, degradation: 'maintain-framerate' },
   ] as const)('passes the $quality selection to native capture and publication', async ({ quality, fps, bitrate, degradation }) => {
     configureNativeScreenDesktop();

@@ -48,10 +48,10 @@ it('同为 1080p60 时，游戏与文档给弱网观看者不同的中层预算'
   expect(screenShareLowerLayers(dimensions, true, 10_000_000, 'maintain-resolution')[1]).toMatchObject({
     width: 1280, height: 720, encoding: { maxBitrate: 2_000_000, maxFramerate: 30 },
   });
-  expect(screenShareLowerLayers(dimensions, true, 16_000_000, 'maintain-framerate')[1]).toMatchObject({
+  expect(screenShareLowerLayers(dimensions, true, 18_000_000, 'maintain-framerate')[1]).toMatchObject({
     width: 960, height: 540, encoding: { maxBitrate: 1_500_000, maxFramerate: 30 },
   });
-  expect(screenShareLowerLayers({ width: 1920, height: 1062 }, true, 16_000_000, 'maintain-framerate')[1])
+  expect(screenShareLowerLayers({ width: 1920, height: 1062 }, true, 18_000_000, 'maintain-framerate')[1])
     .toMatchObject({ width: 1280, height: 708 });
 });
 
@@ -166,7 +166,7 @@ it('固定模式有各自的主画面预算，保留同尺寸自定义的推荐�
   for (const id of ['extreme', 'highFrameRate', 'standard', 'economy'] as const) {
     const preset = screenShareQuality(id);
     const custom = { resolution: preset.height, fps: preset.fps };
-    expect(preset.bitrate).toBe({ extreme: 36_000_000, highFrameRate: 16_000_000, standard: 10_000_000, economy: 2_000_000 }[id]);
+    expect(preset.bitrate).toBe({ extreme: 36_000_000, highFrameRate: 18_000_000, standard: 10_000_000, economy: 2_000_000 }[id]);
     expect(screenShareQuality('custom', custom).bitrate).toBe({ extreme: 36_000_000, highFrameRate: 12_000_000, standard: 12_000_000, economy: 3_000_000 }[id]);
     expect(screenShareQuality(id, { ...custom, bitrateMbps: 6 }).bitrate).toBe(preset.bitrate);
   }
