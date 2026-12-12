@@ -1,5 +1,13 @@
 import { expect, it } from 'vitest';
-import { chatMediaFormat } from './chatMedia';
+import { chatMediaFormat, isEmptyChatImage } from './chatMedia';
+
+it('空图片按类型或扩展名识别，保留非空原图和普通空文件', () => {
+  expect(isEmptyChatImage(new File([], '截图', { type: 'image/png' }))).toBe(true);
+  expect(isEmptyChatImage(new File([], '截图.PNG'))).toBe(true);
+  expect(isEmptyChatImage(new File(['data'], '截图.png', { type: 'image/png' }))).toBe(false);
+  expect(isEmptyChatImage(new File([], '截图.png.txt'))).toBe(false);
+  expect(chatMediaFormat({ id: 'empty', fileName: 'image.png', contentType: 'application/octet-stream', byteSize: 0 })).toBeNull();
+});
 
 it('普通文件只按最后一个扩展名提供预览，不把日志和网页当作媒体', () => {
   const file = (fileName: string) => ({ id: 'test', contentType: 'application/octet-stream', byteSize: 10, fileName });

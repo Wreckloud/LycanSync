@@ -1623,6 +1623,8 @@ test('原图优化失败时，回复草稿可以直接发送', async ({ page }, 
     const url = new URL(request.url());
     if (url.pathname === '/api/groups') return route.fulfill({ json: [group] });
     if (url.pathname === `/api/groups/${groupId}`) return route.fulfill({ json: group });
+    if (url.pathname.endsWith('/presences')) return route.fulfill({ json: [] });
+    if (url.pathname.endsWith('/presence-changes')) return new Promise<void>(() => {});
     if (url.pathname === `/api/groups/${groupId}/messages` && request.method() === 'GET') return route.fulfill({ json: {
       messages: url.searchParams.has('afterMessageId') ? [] : [original], hasMore: false, replySupported: true,
     } });
@@ -2190,6 +2192,58 @@ test('旧视频缓存无法播放且兼容转换失败时，重试取回可播�
   expect([downloads, conversions]).toEqual([1, 1]);
 });
 
+test('粘贴截图遇到空图时保留草稿，重新粘贴有效图片后可以直接发送', async ({ page }, testInfo) => {
+  await mockChatShell(page);
+  const empty = fileMessage('A01', 'empty-image', 'image.png');
+  empty.attachment!.byteSize = 0;
+  const fileRequests: string[] = [];
+  const sent: string[] = [];
+  await page.route('**/api/groups**', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.pathname === '/api/groups') return route.fulfill({ json: [group] });
+    if (url.pathname.endsWith(groupId)) return route.fulfill({ json: group });
+    if (url.pathname.endsWith('/presences')) return route.fulfill({ json: [] });
+    if (url.pathname.endsWith('/presence-changes')) return new Promise<void>(() => {});
+    if (url.pathname.includes('/files')) fileRequests.push(url.pathname);
+    if (!url.pathname.endsWith('/messages')) return route.fulfill({ status: 404 });
+    if (request.method() === 'GET') return route.fulfill({ json: {
+      messages: url.searchParams.has('afterMessageId') ? [] : [empty], hasMore: false,
+    } });
+    const form = await new Response(new Uint8Array(request.postDataBuffer()!), {
+      headers: { 'Content-Type': request.headers()['content-type'] },
+    }).formData();
+    const image = form.get('image') as File | null;
+    if (image) expect(image.size).toBeGreaterThan(0);
+    const content = String(form.get('content') ?? '');
+    sent.push(image ? image.name : content);
+    const message = image ? imageMessage(2, 'valid-image') : chatMessage(3);
+    return route.fulfill({ status: 201, json: { ...message, id: form.get('messageId'), content } });
+  });
+  await page.goto('/');
+  await expect(page.locator('.chat-file-card')).toContainText('0 B');
+  const input = page.getByRole('textbox', { name: '消息内容', exact: true });
+  const paste = (png: string) => input.evaluate((el, data) => {
+    const clipboardData = new DataTransfer();
+    const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0));
+    clipboardData.items.add(new File([bytes], 'image.png', { type: 'image/png' }));
+    el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }));
+  }, png);
+  await input.fill('刚才的截图');
+  await paste('');
+  await expect(page.locator('.composer [role="alert"]')).toContainText('没有图片数据');
+  await expect(input).toHaveValue('刚才的截图');
+  await expect(page.locator('.composer-attachments')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '发送消息' })).toBeEnabled();
+  await page.locator('.composer').screenshot({ path: testInfo.outputPath('empty-screenshot.png') });
+  await paste('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
+  await expect(page.locator('.composer [role="alert"]')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '发送消息' })).toBeEnabled();
+  await input.press('Enter');
+  await expect.poll(() => sent).toEqual(['image.png', '刚才的截图']);
+  expect(fileRequests).toEqual([]);
+});
+
 test('混合拖入按原顺序逐项压缩图片并原样发送其他文件', async ({ page }) => {
   await mockChatShell(page);
   const order: string[] = [];
@@ -2199,6 +2253,8 @@ test('混合拖入按原顺序逐项压缩图片并原样发送其他文件', as
     const url = new URL(request.url());
     if (url.pathname === '/api/groups') return route.fulfill({ json: [group] });
     if (url.pathname === `/api/groups/${groupId}`) return route.fulfill({ json: group });
+    if (url.pathname.endsWith('/presences')) return route.fulfill({ json: [] });
+    if (url.pathname.endsWith('/presence-changes')) return new Promise<void>(() => {});
     if (url.pathname === `/api/groups/${groupId}/messages` && request.method() === 'GET') {
       return route.fulfill({ json: { messages: [], hasMore: false } });
     }

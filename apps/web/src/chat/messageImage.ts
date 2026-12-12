@@ -69,7 +69,7 @@ export async function compressChatImage(file: File): Promise<File> {
       context.drawImage(source, 0, 0, canvas.width, canvas.height);
       for (const quality of outputType === 'image/png' ? [undefined] : [0.9, 0.82, 0.74]) {
         const blob = await canvasToBlob(canvas, outputType, quality);
-        if (blob && blob.size <= MAX_COMPRESSED_OUTPUT_BYTES) {
+        if (blob && blob.size > 0 && blob.size <= MAX_COMPRESSED_OUTPUT_BYTES) {
           return new File([blob], outputType === 'image/png' ? 'image.png' : 'image.jpg', { type: outputType });
         }
       }

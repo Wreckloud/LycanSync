@@ -24,7 +24,7 @@ import { findGroupMemberProfile, type GroupMemberProfile } from '../group/groupA
 import ChatFileMedia from './ChatFileMedia.vue';
 import ChatMediaViewer from './ChatMediaViewer.vue';
 import RecordingThumbnail from './settings/RecordingThumbnail.vue';
-import { chatMediaFormat, formatAttachmentSize } from '../chat/chatMedia';
+import { chatMediaFormat, formatAttachmentSize, isEmptyChatImage } from '../chat/chatMedia';
 import DialogTransition from './DialogTransition.vue';
 import InlineFeedback from './InlineFeedback.vue';
 import { keepDialogFocus } from './dialogFocus';
@@ -449,6 +449,12 @@ async function enqueueFiles(files: File[], sendAsImageMessage: boolean) {
   if (!files.length) return;
   clearAttachmentErrors();
   await Promise.all(files.map(file => {
+    // 空截图无法解码，也没有可以改发的原文件。
+    if (isEmptyChatImage(file)) {
+      attachmentErrors.value.push(`${file.name} 没有图片数据，请重新截图或选择原图。`);
+      scheduleAttachmentErrorDismissal();
+      return;
+    }
     const image = file.type === 'image/png' || file.type === 'image/jpeg';
     const item = reactive<PendingAttachment>({ id: crypto.randomUUID(), kind: image && sendAsImageMessage ? 'IMAGE' : 'FILE',
       file, originalFile: image ? file : undefined, previewUrl: '', preparing: true });
