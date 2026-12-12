@@ -4,11 +4,12 @@ import { parse } from '@vue/compiler-sfc';
 import ts from 'typescript';
 import { effectScope, nextTick, onScopeDispose, ref, watch } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
+import { readWithRetry } from '../auth/readWithRetry';
 import type { MemberOption } from './MemberPicker.vue';
 
 const script = parse(readFileSync(new URL('./MemberPicker.vue', import.meta.url), 'utf8')).descriptor.scriptSetup!.content;
 const source = ts.createSourceFile('MemberPicker.ts', script, ts.ScriptTarget.Latest, true);
-const names = ['loadMore', 'refreshVisiblePages', 'checkScroll', 'unavailable'];
+const names = ['loadMore', 'refreshVisiblePages', 'readMembers', 'unavailable'];
 const compiled = ts.transpile(source.statements.filter(statement => {
   if (ts.isFunctionDeclaration(statement)) return names.includes(statement.name?.text ?? '');
   const text = statement.getText(source);
@@ -16,15 +17,15 @@ const compiled = ts.transpile(source.statements.filter(statement => {
 }).map(statement => statement.getText(source)).join('\n'), { target: ts.ScriptTarget.ES2022 });
 const scopes: ReturnType<typeof effectScope>[] = [];
 afterEach(() => { scopes.splice(0).forEach(scope => scope.stop()); vi.useRealTimers(); });
-function setup(isJoined?: (member: MemberOption) => boolean) {
+function setup(isJoined?: (member: MemberOption) => boolean, recovery = false) {
   vi.useFakeTimers();
   const scope = effectScope(); scopes.push(scope);
   const load = vi.fn((_query: string, _offset: number, _signal: AbortSignal): Promise<{ members: MemberOption[]; hasMore: boolean }> =>
     Promise.resolve({ members: [{ userId: 'friend', nickname: '朋友', avatar: '' }], hasMore: false }));
-  const state = { props: { load, isJoined, disabled: false }, loading: ref(false), error: ref(''), search: ref(''), scrollPosition: ref(0),
-    results: ref<MemberOption[]>([]), hasMore: ref(false), list: ref<{ scrollHeight: number; scrollTop: number; clientHeight: number } | null>(null) };
-  const actions = scope.run(() => runInNewContext(`${compiled}; ({ loadMore, checkScroll, unavailable })`,
-    { ...state, nextTick, watch, onScopeDispose, AbortController, Error, document: { hidden: false }, setInterval, clearInterval, setTimeout, clearTimeout })) as { loadMore(): Promise<void>; checkScroll(): void; unavailable(member: MemberOption): boolean };
+  const state = { props: { load, isJoined, recovery, disabled: false }, loading: ref(false), error: ref(''), search: ref(''), scrollPosition: ref(0),
+    results: ref<MemberOption[]>([]), hasMore: ref(false), list: ref<{ scrollHeight: number; scrollTop: number; clientHeight: number; firstElementChild?: { getBoundingClientRect(): { height: number } } } | null>(null) };
+  const actions = scope.run(() => runInNewContext(`${compiled}; ({ loadMore, refreshVisiblePages, unavailable })`,
+    { ...state, readWithRetry, nextTick, watch, onScopeDispose, AbortController, Error, document: { hidden: false }, setInterval, clearInterval, setTimeout, clearTimeout })) as { loadMore(): Promise<void>; refreshVisiblePages(): Promise<void>; unavailable(member: MemberOption): boolean };
   return { state, scope, ...actions };
 }
 it('搜索立即撤销旧请求，迟到结果不能覆盖新搜索，卸载取消后续读取', async () => {
@@ -51,15 +52,10 @@ it('滚动接近底部追加下一页，失败保留已有成员并从同一偏�
   f.state.props.load.mockRejectedValueOnce(new Error('读取失败'));
   await f.loadMore();
   expect(f.state.results.value.map(member => member.userId)).toEqual(['first']);
-  expect(f.state.error.value).toBe('读取失败');
+  expect(f.state.error.value).toContain('关闭窗口后重新打开');
   await f.loadMore();
   expect(f.state.props.load.mock.calls.slice(1).map(call => call[1])).toEqual([1, 1]);
   expect(f.state.results.value.map(member => member.userId)).toEqual(['first', 'friend']);
-  f.state.hasMore.value = true;
-  f.state.list.value = { scrollHeight: 600, scrollTop: 100, clientHeight: 260 };
-  f.checkScroll(); expect(f.state.props.load).toHaveBeenCalledTimes(3);
-  f.state.list.value.scrollTop = 340; f.checkScroll();
-  expect(f.state.props.load).toHaveBeenCalledTimes(4);
 });
 
 it('返回列表恢复阅读位置，修改搜索时回到顶部', async () => {
@@ -89,29 +85,28 @@ it('邀请窗口使用实时名单，浏览多页后不再每 15 秒重查候选
   expect(f.state.props.load).toHaveBeenCalledTimes(2);
 });
 
-it('后台刷新合并已读页，保留位置和搜索，关闭窗口即停止', async () => {
-  const f = setup();
-  const member = (userId: string) => ({ userId, nickname: userId, avatar: '' });
+it('恢复入口只核对可见成员，不重查已滚过的区段，关闭即停止', async () => {
+  const f = setup(undefined, true);
   f.state.search.value = '成员'; await nextTick();
-  f.state.props.load.mockResolvedValueOnce({ members: [member('A')], hasMore: true });
+  const members = Array.from({ length: 125 }, (_, i) => ({ userId: String(i), nickname: String(i), avatar: '' }));
+  f.state.props.load.mockResolvedValueOnce({ members, hasMore: false });
   await vi.advanceTimersByTimeAsync(250);
-  await f.loadMore();
-  f.state.list.value = { scrollHeight: 900, scrollTop: 120, clientHeight: 260 };
-  f.state.props.load.mockResolvedValueOnce({ members: [member('新')], hasMore: true })
-    .mockResolvedValueOnce({ members: [member('A')], hasMore: true });
-  await vi.advanceTimersByTimeAsync(15000);
-  expect(f.state.props.load.mock.calls.slice(-2).map(call => call.slice(0, 2))).toEqual([['成员', 0], ['成员', 1]]);
-  expect(f.state.results.value.map(m => m.userId)).toEqual(['新', 'A']);
-  expect(f.state.list.value.scrollTop).toBe(120);
+  f.state.list.value = { scrollHeight: 6500, scrollTop: 5200, clientHeight: 260,
+    firstElementChild: { getBoundingClientRect: () => ({ height: 52 }) } };
+  f.state.props.load.mockResolvedValueOnce({ members: members.slice(100, 105).map(m => ({ ...m, pendingRecoveryId: 'new' })), hasMore: true });
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(f.state.props.load).toHaveBeenLastCalledWith('成员', 100, expect.any(AbortSignal), 5);
+  expect(f.state.results.value).toHaveLength(125);
+  expect(f.state.results.value[100].pendingRecoveryId).toBe('new');
+  expect(f.state.list.value.scrollTop).toBe(5200);
   f.scope.stop(); await vi.advanceTimersByTimeAsync(30000);
-  expect(f.state.props.load).toHaveBeenCalledTimes(4);
+  expect(f.state.props.load).toHaveBeenCalledTimes(2);
 });
 
-it('确认页隐藏列表时不继续翻页，加载下一页不禁用已有成员', async () => {
+it('确认页隐藏列表时不刷新，加载下一批不禁用已有成员', async () => {
   const f = setup();
-  f.state.hasMore.value = true;
   f.state.list.value = { scrollHeight: 0, scrollTop: 0, clientHeight: 0 };
-  f.checkScroll();
+  await f.refreshVisiblePages();
   expect(f.state.props.load).not.toHaveBeenCalled();
   f.state.loading.value = true;
   const member = { userId: 'friend', nickname: '朋友', avatar: '' };

@@ -71,7 +71,11 @@ class AccessLinkApplicationIT {
         assertThat(links.redeem(token(invitation), key, null).sessionToken()).isEqualTo(original.sessionToken());
         assertThatThrownBy(() -> links.redeem(token(invitation), AuthSecrets.generate(), null)).isInstanceOf(AuthException.class);
         var recovery = links.create(owner, new AccessLinkRequest("RECOVERY", original.user().id(), "换电脑"));
+        assertThat(links.recoveryMembers(owner, original.user().id().toString(), 0, 5))
+                .singleElement().satisfies(member -> assertThat(member.pendingRecoveryId()).isEqualTo(recovery.record().id()));
         var restored = links.redeem(token(recovery), AuthSecrets.generate(), null);
+        assertThat(links.recoveryMembers(owner, "", 0, 5)).singleElement()
+                .satisfies(member -> assertThat(member.pendingRecoveryId()).isNull());
         assertThat(restored.user()).usingRecursiveComparison().ignoringFields("createdAt").isEqualTo(original.user());
         // PostgreSQL 保存到微秒，恢复账号读取的是落库后的时间精度。
         assertThat(restored.user().createdAt()).isCloseTo(original.user().createdAt(),
@@ -115,7 +119,10 @@ class AccessLinkApplicationIT {
         assertThat(links.details(owner, invitation.record().id()).revocationReason()).isEqualTo(RevocationReason.REPLACED);
         var member = links.redeem(token(renewed), AuthSecrets.generate(), null).user();
         var first = links.create(owner, new AccessLinkRequest("RECOVERY", member.id(), ""));
-        var second = links.create(owner, new AccessLinkRequest("RECOVERY", member.id(), ""));
+        assertThatThrownBy(() -> links.create(owner, new AccessLinkRequest("RECOVERY", member.id(), "")))
+                .isInstanceOf(AuthException.class);
+        var second = links.create(owner, new AccessLinkRequest("RECOVERY", member.id(), "", first.record().id()));
+        assertThatThrownBy(() -> links.renew(owner, first.record().id())).isInstanceOf(AuthException.class);
         assertThat(links.preview(token(first)).status()).isEqualTo("REVOKED");
         assertThat(links.details(owner, first.record().id()).revocationReason()).isEqualTo(RevocationReason.REPLACED);
         assertThat(links.preview(token(second)).status()).isEqualTo("PENDING");

@@ -2,6 +2,7 @@ package com.lycansync.api.auth.mapper;
 
 import com.lycansync.api.auth.model.AccessLink;
 import com.lycansync.api.auth.model.AuthUser;
+import com.lycansync.api.auth.model.RecoveryMember;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -36,9 +37,13 @@ public interface AccessLinkMapper {
     int revoke(@Param("id") UUID id, @Param("now") Instant now, @Param("revokedBy") UUID revokedBy,
                @Param("reason") AccessLink.RevocationReason reason);
     int revokeActivation(@Param("now") Instant now);
+    boolean hasOtherRecovery(@Param("userId") UUID userId, @Param("expectedId") UUID expectedId,
+                             @Param("now") Instant now);
     int revokeRecovery(@Param("userId") UUID userId, @Param("now") Instant now);
     int recordFailure(@Param("hash") String hash, @Param("failure") String failure, @Param("now") Instant now);
     List<AccessLink> list(@Param("offset") int offset, @Param("status") String status,
                           @Param("kind") String kind, @Param("now") Instant now);
+    List<RecoveryMember> recoveryMembers(@Param("search") String search, @Param("offset") int offset,
+                                         @Param("limit") int limit, @Param("now") Instant now);
     List<AuthUser> members(@Param("search") String search, @Param("offset") int offset);
 }

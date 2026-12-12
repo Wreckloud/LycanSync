@@ -9,7 +9,7 @@ import { motionDurationMs } from '../styles/motion';
 import MemberPicker, { type MemberOption } from './MemberPicker.vue';
 import MemberIdentity from './MemberIdentity.vue';
 import SegmentedControl from './SegmentedControl.vue';
-import { loadServerMembers } from '../settings/loadServerMembers';
+import { loadRecoveryMembers } from '../settings/loadServerMembers';
 import { accessLinkStatus, type AccessLinkRecord, type AccessLinkRevocationReason } from '../auth/accountAccess';
 import { useMemberAccess, type MemberAccessMode, type AccessLinkFilter } from '../settings/useMemberAccess';
 import { useBackdropDismiss } from './useBackdropDismiss';
@@ -31,7 +31,7 @@ const editingNote = ref('');
 const editingNoteId = ref('');
 let noteButton: HTMLElement | null = null;
 const generatedForConfirmation = ref(false);
-const { links, hasMore, filter, note, target, generatedUrl, generatedRecord, error, recordsError,
+const { links, hasMore, recoveryChanged, filter, note, target, generatedUrl, generatedRecord, error, recordsError,
   recordsLoaded, busy, refreshing, locked, currentTime, refresh, prepareInvitation,
   generate, revoke, copyLink, saveNote, viewRecords, expandedId, details, detailsError, loadingDetails,
   loadDetails, collapseDetails } = useMemberAccess(computed(() => props.active), props.mode, message => emit('notice', message));
@@ -71,8 +71,7 @@ const formatDetailTime = (value: string, previous?: string) => {
 };
 const expiredBeforeRevocation = (link: AccessLinkRecord) => !!details.value?.revocationReason && !!link.revokedAt
   && Date.parse(link.expiresAt) < Date.parse(link.revokedAt);
-const recoveryTargets = computed(() => new Set(links.value.filter(pending).map(link => link.targetId)));
-const existingRecovery = computed(() => !!selectedMember.value && recoveryTargets.value.has(selectedMember.value.userId));
+const existingRecovery = computed(() => !!selectedMember.value?.pendingRecoveryId);
 const confirmationTitle = computed(() => {
   if (generatedForConfirmation.value) return operation.value === 'recovery' ? '恢复链接已生成' : '链接已重新生成';
   if (operation.value === 'recovery') return existingRecovery.value ? '重新生成恢复链接' : '确认恢复成员登录';
@@ -97,16 +96,21 @@ function selectMember(member: MemberOption) {
   error.value = ''; generatedForConfirmation.value = false; operation.value = 'recovery';
   void focusConfirmation();
 }
-function cancelOperation() { if (!locked.value) { operation.value = null; error.value = ''; } }
-async function confirmOperation() {
+function cancelOperation() {
   if (locked.value) return;
+  recoveryChanged.value = false;
+  operation.value = null;
+  error.value = '';
+}
+async function confirmOperation() {
+  if (locked.value || recoveryChanged.value) return;
   let done = false;
   if (operation.value === 'revoke' && selectedLink.value) done = await revoke(selectedLink.value.id);
   else {
     // 生成与复制分开操作，复制失败后保留结果，不重复生成或使刚发出的链接失效。
     if (generatedForConfirmation.value) done = await copyLink();
     else {
-      const created = operation.value === 'recovery' ? await generate('RECOVERY')
+      const created = operation.value === 'recovery' ? await generate('RECOVERY', undefined, selectedMember.value?.pendingRecoveryId)
         : selectedLink.value && await generate(selectedLink.value.kind === 'RECOVERY' ? 'RECOVERY' : 'INVITE', selectedLink.value.id);
       generatedForConfirmation.value = !!created;
     }
@@ -196,10 +200,9 @@ onMounted(() => dialog.value?.focus());
         <p v-else>查看邀请与恢复链接，修改备注或撤销不再需要的链接。</p>
       </header>
       <div v-if="mode === 'recovery'" class="access-body">
-        <MemberPicker v-model:search="memberSearch" v-model:scroll-position="memberScroll" :load="loadServerMembers" :disabled="locked || !recordsLoaded" label="搜索可恢复成员" @select="selectMember">
-          <template #action-label="{ member }">{{ recoveryTargets.has(member.userId) ? '已生成' : '选择' }}</template>
+        <MemberPicker v-model:search="memberSearch" v-model:scroll-position="memberScroll" :load="loadRecoveryMembers" :disabled="locked || !!operation" recovery label="搜索可恢复成员" @select="selectMember">
+          <template #action-label="{ member }">{{ member.pendingRecoveryId ? '已生成' : '选择' }}</template>
         </MemberPicker>
-        <InlineFeedback :message="recordsError" :pending="!recordsLoaded && refreshing ? '正在读取链接…' : ''" />
       </div>
       <div v-else-if="mode === 'invite'" class="access-body invite-body">
         <template v-if="generatedRecord">
@@ -293,9 +296,9 @@ onMounted(() => dialog.value?.focus());
               <small v-if="generatedRecord">{{ accessLinkStatus(generatedRecord, currentTime) }} · 到期：{{ new Date(generatedRecord.expiresAt).toLocaleString() }}</small>
             </template>
             <template v-else-if="operation === 'recovery'">
-              <MemberIdentity v-if="selectedMember" :member="selectedMember" :description="existingRecovery ? '已有待使用的恢复链接' : '尚未生成恢复链接'" />
+              <MemberIdentity v-if="selectedMember" :member="selectedMember" :description="recoveryChanged ? '已有新的恢复链接' : existingRecovery ? '已有待使用的恢复链接' : '尚未生成恢复链接'" />
               <p>{{ existingRecovery ? '重新生成后，之前的恢复链接将失效。' : '恢复链接 12 小时有效，请仅发给这位成员。' }}对方使用后，旧设备将退出登录。</p>
-              <label class="settings-field" for="recovery-note"><span>备注 <small>选填，仅服主可见</small></span><input id="recovery-note" v-model="note" maxlength="100" :disabled="locked" /></label>
+              <label class="settings-field" for="recovery-note"><span>备注 <small>选填，仅服主可见</small></span><input id="recovery-note" v-model="note" maxlength="100" :disabled="locked || recoveryChanged" /></label>
             </template>
             <template v-else>
               <strong v-if="selectedLink?.note">{{ selectedLink.note }}</strong>
@@ -303,7 +306,7 @@ onMounted(() => dialog.value?.focus());
             </template>
             <InlineFeedback :message="error" :pending="busy ? '正在处理…' : ''" />
           </div>
-          <div class="card-actions"><button type="button" :disabled="locked" @click="cancelOperation">返回</button><button class="confirm-button card-actions-end" :class="{ 'is-danger': operation === 'revoke' }" :disabled="locked">{{ confirmationAction }}</button></div>
+          <div class="card-actions"><button type="button" :disabled="locked" @click="cancelOperation">返回</button><button class="confirm-button card-actions-end" :class="{ 'is-danger': operation === 'revoke' }" :disabled="locked || recoveryChanged">{{ confirmationAction }}</button></div>
         </form>
       </div>
     </section>

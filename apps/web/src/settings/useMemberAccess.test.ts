@@ -256,11 +256,11 @@ describe('成员访问链接', () => {
 
   it('恢复链接由确认操作生成，备注原样提交', async () => {
     const { state } = await open(ref(true), 'recovery');
-    expect(request).toHaveBeenCalledWith('access/links?offset=0&status=PENDING&kind=RECOVERY', 'GET', undefined, expect.any(AbortSignal));
+    expect(request).not.toHaveBeenCalled();
     expect(await state.generate('RECOVERY')).toBe(false);
     state.target.value = member.id; state.note.value = '朋友 的恢复链接';
-    await state.generate('RECOVERY');
-    expect(request).toHaveBeenCalledWith('access/links', 'POST', { kind: 'RECOVERY', targetId: member.id, note: '朋友 的恢复链接' }, expect.any(AbortSignal));
+    await state.generate('RECOVERY', undefined, 'existing');
+    expect(request).toHaveBeenCalledWith('access/links', 'POST', { kind: 'RECOVERY', targetId: member.id, note: '朋友 的恢复链接', replacesRecoveryId: 'existing' }, expect.any(AbortSignal));
     expect(state.generatedUrl.value).toBe(url);
     expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
     expect(notice).not.toHaveBeenCalled();
@@ -281,16 +281,11 @@ describe('成员访问链接', () => {
     expect(request.mock.calls.filter(([, method]) => method === 'POST')).toHaveLength(1);
   });
 
-  it('恢复成员列表读取全部有效恢复链接，不遗漏后续页', async () => {
-    request.mockImplementation(async path => {
-      const offset = new URL(path, 'https://example.com').searchParams.get('offset');
-      return offset === '0' ? Array.from({ length: 100 }, (_, index) => link({ id: `r-${index}`, kind: 'RECOVERY', targetId: `member-${index}` }))
-        : [link({ id: 'last', kind: 'RECOVERY', targetId: 'last-member' })];
-    });
-    const { state } = await open(ref(true), 'recovery');
-    expect(state.links.value).toHaveLength(101);
-    expect(state.links.value.at(-1)?.targetId).toBe('last-member');
-    expect(state.recordsLoaded.value).toBe(true);
+  it('恢复入口不再定时拉取全服链接，恢复可见也不读取', async () => {
+    await open(ref(true), 'recovery');
+    await vi.advanceTimersByTimeAsync(30000);
+    setVisibility('hidden'); setVisibility('visible');
+    expect(request).not.toHaveBeenCalled();
   });
 
   it('未能核对已有邀请时不自动生成，重试后读取已有链接', async () => {

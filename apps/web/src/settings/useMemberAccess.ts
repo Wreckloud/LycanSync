@@ -1,6 +1,6 @@
 import { computed, onScopeDispose, ref, watch, type Ref } from 'vue';
 import { readWithRetry } from '../auth/readWithRetry';
-import { authRequest } from '../auth/authApi';
+import { ApiRequestError, authRequest } from '../auth/authApi';
 import { accessLinkStatus, type AccessLinkDetails, type AccessLinkRecord } from '../auth/accountAccess';
 
 export type MemberAccessMode = 'invite' | 'recovery' | 'links';
@@ -18,6 +18,7 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
   const generatedUrl = ref('');
   const generatedRecord = ref<AccessLinkRecord | null>(null);
   const error = ref('');
+  const recoveryChanged = ref(false);
   const recordsError = ref('');
   const recordsLoaded = ref(false);
   const busy = ref(false);
@@ -59,7 +60,7 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
   }
   function scheduleRefresh() {
     clearTimeout(timer);
-    if (!visible()) return;
+    if (mode === 'recovery' || !visible() || (mode === 'invite' && !generatedRecord.value)) return;
     const pending = links.value.some(link => accessLinkStatus(link, Date.now()) === '待使用');
     timer = setTimeout(() => { void refresh(); }, pending && !recordsError.value ? 5_000 : 30_000);
   }
@@ -69,24 +70,18 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
     if (!locked.value && start !== lastReadStart) void refresh();
   }
   async function refresh(append = false) {
-    if (!visible()) return;
+    if (mode === 'recovery' || !visible()) return;
     clearTimeout(timer); listRequest?.abort();
     const request = new AbortController(); listRequest = request;
     refreshing.value = true; currentTime.value = Date.now();
     try {
-      const records: AccessLinkRecord[] = [];
-      let start = append ? links.value.length : visibleStart;
-      while (true) {
-        const query = new URLSearchParams({ offset: String(start), status: mode === 'links' ? filter.value : 'PENDING' });
-        if (mode !== 'links') query.set('kind', mode === 'invite' ? 'INVITE' : 'RECOVERY');
-        const page = await readWithRetry(
-          () => authRequest<AccessLinkRecord[]>(`access/links?${query}`, 'GET', undefined, requestSignal(request)),
-          () => !request.signal.aborted && current(controller));
-        if (request.signal.aborted || !current(controller)) return false;
-        records.push(...page);
-        if (mode !== 'recovery' || page.length < 100) break;
-        start += page.length;
-      }
+      const start = append ? links.value.length : visibleStart;
+      const query = new URLSearchParams({ offset: String(start), status: mode === 'links' ? filter.value : 'PENDING' });
+      if (mode === 'invite') query.set('kind', 'INVITE');
+      const records = await readWithRetry(
+        () => authRequest<AccessLinkRecord[]>(`access/links?${query}`, 'GET', undefined, requestSignal(request)),
+        () => !request.signal.aborted && current(controller));
+      if (request.signal.aborted || !current(controller)) return false;
       if (mode === 'links') {
         const previous = links.value;
         const ids = new Set(records.map(record => record.id));
@@ -139,26 +134,32 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
       return false;
     }
   }
-  async function generate(kind: 'INVITE' | 'RECOVERY', id?: string) {
+  async function generate(kind: 'INVITE' | 'RECOVERY', id?: string, replacesRecoveryId?: string | null) {
     if (!current(controller) || locked.value || kind === 'RECOVERY' && !id && !target.value) return false;
     clearTimeout(timer); listRequest?.abort(); refreshing.value = false;
     const request = controller; busy.value = true; error.value = '';
+    recoveryChanged.value = false;
     let created = false;
     try {
       const result = id
         ? await authRequest<GeneratedLink>(`access/links/${id}/renew`, 'POST', undefined, requestSignal(request))
-        : await authRequest<GeneratedLink>('access/links', 'POST', { kind, targetId: kind === 'RECOVERY' ? target.value : null, note: kind === 'INVITE' ? '' : note.value }, requestSignal(request));
+        : await authRequest<GeneratedLink>('access/links', 'POST', kind === 'RECOVERY'
+          ? { kind, targetId: target.value, note: note.value, replacesRecoveryId }
+          : { kind, targetId: null, note: '' }, requestSignal(request));
       if (!current(request)) return false;
       created = true; generatedRecord.value = result.record; generatedUrl.value = result.url ?? '';
-      if (mode === 'recovery') links.value = [...links.value.filter(link => link.targetId !== result.record.targetId), result.record];
       if (mode === 'links') {
         visibleStart = 0;
         filter.value = 'PENDING';
       }
       if (!result.url) error.value = '这个旧链接无法再次复制，请在链接管理中重新生成。';
-      await refresh();
-    } catch (exception) { if (current(request)) error.value = message(exception); }
-    finally { if (current(request)) { busy.value = false; scheduleRefresh(); } }
+      if (mode !== 'recovery') await refresh();
+    } catch (exception) {
+      if (!current(request)) return false;
+      recoveryChanged.value = exception instanceof ApiRequestError && exception.code === 'RECOVERY_LINK_CHANGED';
+      error.value = message(exception);
+      if (recoveryChanged.value && mode === 'links') await refresh();
+    } finally { if (current(request)) { busy.value = false; scheduleRefresh(); } }
     return current(request) && created;
   }
   async function revoke(id: string) {
@@ -199,7 +200,7 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
     busy.value = true;
     try { await readLink(latest.id, request); }
     catch (exception) { if (current(request)) error.value = message(exception); }
-    finally { if (current(request)) busy.value = false; }
+    finally { if (current(request)) { busy.value = false; scheduleRefresh(); } }
   }
   watch(filter, () => {
     visibleStart = lastReadStart = 0;
@@ -214,7 +215,10 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
     if (!link) { collapseDetails(); return; }
     if (link.consumedAt !== previous.find(item => item.id === link.id)?.consumedAt) void loadDetails(link.id);
   });
-  function visibilityChanged() { if (visible()) void refresh(); else clearTimeout(timer); }
+  function visibilityChanged() {
+    if (!visible()) clearTimeout(timer);
+    else if (mode === 'links' || generatedRecord.value) void refresh();
+  }
   watch(active, enabled => {
     controller.abort(); listRequest?.abort(); clearTimeout(timer);
     busy.value = refreshing.value = copying.value = false;
@@ -222,15 +226,15 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
       controller = new AbortController();
       recordsLoaded.value = false;
       if (mode === 'invite') void prepareInvitation();
-      else void refresh();
+      else if (mode === 'links') void refresh();
     }
   }, { immediate: true, flush: 'sync' });
-  document.addEventListener('visibilitychange', visibilityChanged);
+  if (mode !== 'recovery') document.addEventListener('visibilitychange', visibilityChanged);
   onScopeDispose(() => {
     controller.abort(); listRequest?.abort(); collapseDetails(); clearTimeout(timer);
     document.removeEventListener('visibilitychange', visibilityChanged);
   });
-  return { links, hasMore, filter, note, target, generatedUrl, generatedRecord, error, recordsError, recordsLoaded,
+  return { links, hasMore, recoveryChanged, filter, note, target, generatedUrl, generatedRecord, error, recordsError, recordsLoaded,
     busy, refreshing, copying, locked, currentTime, refresh, prepareInvitation, generate, revoke, copyLink, saveNote, viewRecords,
     expandedId, details, detailsError, loadingDetails, loadDetails, collapseDetails };
 }

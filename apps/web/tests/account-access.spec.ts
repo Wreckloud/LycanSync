@@ -870,10 +870,12 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
   await page.route('**/api/auth/account', route => route.fulfill({ json: {
     administrator: true, recoveryConfigured: true, ownedGroups: [], candidates: [], incomingTransfer: null, transferTargetId: null,
   } }));
-  await page.route('**/api/auth/access/members?*', route => {
+  await page.route('**/api/auth/access/recovery-members?*', route => {
     const search = new URL(route.request().url()).searchParams.get('search') ?? '';
     memberQueries.push(search);
-    return route.fulfill({ json: member.nickname.includes(search) || member.id.includes(search) ? [member] : [] });
+    const current = records.find(record => record.targetId === member.id && !record.consumedAt && !record.revokedAt);
+    return route.fulfill({ json: member.nickname.includes(search) || member.id.includes(search)
+      ? [{ ...member, pendingRecoveryId: current?.id ?? null }] : [] });
   });
   await page.route('**/api/auth/access/links**', async route => {
     const request = route.request();
@@ -1017,7 +1019,9 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
   await recovery.getByRole('button', { name: '已生成', exact: true }).click();
   const regeneration = page.getByRole('dialog', { name: '重新生成恢复链接', exact: true });
   await expect(regeneration.getByText(/之前的恢复链接将失效/)).toBeVisible();
+  const replacing = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/access/links'));
   await regeneration.getByRole('button', { name: '重新生成恢复链接', exact: true }).click();
+  expect((await replacing).postDataJSON().replacesRecoveryId).toBe('link-3');
   await expect(retry.getByLabel('生成的链接')).toHaveValue('https://example.com/join#token=link-4');
   expect(copied).toBe('https://example.com/join#token=link-3');
   await retry.getByRole('button', { name: '返回', exact: true }).click();
@@ -1141,6 +1145,22 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
   await expect(recovery.getByRole('button', { name: '选择', exact: true })).toBeVisible();
   expect(generationCount).toBe(4);
   await recovery.screenshot({ path: testInfo.outputPath('recovery-list.png') });
+  await recovery.getByRole('button', { name: '选择', exact: true }).click();
+  const conflict = '该成员已有新的恢复链接，请返回列表核对后再生成。';
+  await page.route('**/api/auth/access/links', route => route.fulfill({
+    status: 409, json: { code: 'RECOVERY_LINK_CHANGED', detail: conflict },
+  }), { times: 1 });
+  await confirmation.getByRole('button', { name: '生成恢复链接', exact: true }).click();
+  await expect(confirmation.getByText(conflict)).toBeVisible();
+  await expect(confirmation.locator('.member-identity')).toContainText('已有新的恢复链接');
+  await expect(confirmation.getByRole('button', { name: '生成恢复链接', exact: true })).toBeDisabled();
+  await confirmation.screenshot({ path: testInfo.outputPath('conflict.png') });
+  await page.route('**/api/auth/access/recovery-members?*', route =>
+    route.fulfill({ json: [{ ...member, pendingRecoveryId: 'other-device' }] }), { times: 1 });
+  await confirmation.getByRole('button', { name: '返回', exact: true }).click();
+  await expect(recovery.getByRole('searchbox')).toHaveValue('朋友');
+  await expect(recovery.getByRole('button', { name: '已生成', exact: true })).toBeVisible();
+  expect(generationCount).toBe(4);
   await recovery.getByRole('button', { name: '关闭', exact: true }).click();
   await page.getByRole('button', { name: '链接管理', exact: true }).click();
   await management.locator('[data-link-id="link-2"]').getByRole('button', { name: '重新生成', exact: true }).click();

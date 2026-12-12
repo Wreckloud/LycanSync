@@ -8,6 +8,7 @@ import com.lycansync.api.auth.mapper.AccessLinkMapper;
 import com.lycansync.api.auth.mapper.AuthMapper;
 import com.lycansync.api.auth.model.AccessLink;
 import com.lycansync.api.auth.model.AuthUser;
+import com.lycansync.api.auth.model.RecoveryMember;
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.chat.service.ChatSystemNoticeService;
 import com.lycansync.api.common.error.ApiErrorCode;
@@ -84,10 +85,20 @@ public class AccessLinkService {
                 if (target == null || target.deletedAt() != null) throw notFound();
                 if (target.administrator()) throw invalid("此入口只恢复普通成员登录");
                 if (users.banned(target.id())) throw invalid("请先解除本服封禁，再为该成员恢复登录");
-                links.revokeRecovery(request.targetId(), now());
+                replaceRecovery(request.targetId(), request.replacesRecoveryId());
             }
             return generate(request.kind(), administrator.id(), request.targetId(), request.note());
         });
+    }
+
+    private void replaceRecovery(UUID targetId, UUID expectedId) {
+        // 生成与兑换已持有同一把初始化行锁，确认期间别处新建的链接不能被覆盖。
+        Instant now = now();
+        if (links.hasOtherRecovery(targetId, expectedId, now)) {
+            throw new AuthException(HttpStatus.CONFLICT, ApiErrorCode.RECOVERY_LINK_CHANGED,
+                    "该成员已有新的恢复链接，请返回列表核对后再生成。");
+        }
+        links.revokeRecovery(targetId, now);
     }
 
     public GeneratedLink renew(AuthenticatedUser administrator, UUID id) {
@@ -103,8 +114,8 @@ public class AccessLinkService {
                 links.revoke(previous.id(), now(), null, AccessLink.RevocationReason.REPLACED);
                 return generate("INVITE", previous.creatorId(), null, previous.note(), previous.inviteGroupId());
             }
-            if (previous.targetId() != null) links.revokeRecovery(previous.targetId(), now());
-            links.revoke(previous.id(), now(), null, AccessLink.RevocationReason.REPLACED);
+            if (previous.targetId() != null) replaceRecovery(previous.targetId(), previous.id());
+            else links.revoke(previous.id(), now(), null, AccessLink.RevocationReason.REPLACED);
             return generate(previous.kind(), administrator.id(), previous.targetId(), previous.note());
         });
     }
@@ -236,6 +247,12 @@ public class AccessLinkService {
         if (link == null || "ACTIVATE".equals(link.kind())) throw notFound();
         if (!"PENDING".equals(linkStatus(link, now()))) throw invalid("链接已使用、过期或撤销，请重新查看记录。");
         return link;
+    }
+
+    public List<RecoveryMember> recoveryMembers(AuthenticatedUser administrator, String search, int offset, int limit) {
+        requireAdministrator(administrator);
+        if (offset < 0 || limit < 1 || limit > 100 || search.length() > 100) throw invalid("搜索条件或分页位置无效");
+        return links.recoveryMembers(search.strip(), offset, limit, now());
     }
 
     public List<AuthUser> members(AuthenticatedUser administrator, String search, int offset) {

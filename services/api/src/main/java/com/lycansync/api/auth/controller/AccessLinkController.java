@@ -8,6 +8,7 @@ import com.lycansync.api.auth.dto.AccessRedeemRequest;
 import com.lycansync.api.auth.dto.LoginResponse;
 import com.lycansync.api.auth.model.AccessLink;
 import com.lycansync.api.auth.model.AuthUser;
+import com.lycansync.api.auth.model.RecoveryMember;
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.auth.service.AccessLinkService;
 import com.lycansync.api.auth.service.AccountLifecycleService;
@@ -82,7 +83,7 @@ public class AccessLinkController {
     }
 
     @PostMapping("/access/links")
-    @Operation(summary = "服主邀请新朋友或恢复成员登录", description = "待使用链接可由服主再次读取；邀请 3 天，恢复 12 小时")
+    @Operation(summary = "服主邀请新朋友或恢复成员登录", description = "邀请 3 天，恢复 12 小时。替换有效恢复链接需指定已确认的链接 ID")
     public ResponseEntity<AccessLinkService.GeneratedLink> create(@AuthenticationPrincipal AuthenticatedUser user,
                                                                @Valid @RequestBody AccessLinkRequest request) {
         return noStore(links.create(user, request));
@@ -115,7 +116,7 @@ public class AccessLinkController {
     }
 
     @PostMapping("/access/links/{id}/renew")
-    @Operation(summary = "重新生成未使用链接", description = "旧链接失效，已使用邀请不能重新生成")
+    @Operation(summary = "重新生成未使用链接", description = "旧链接失效，已使用邀请不能重新生成。存在更新的恢复链接时拒绝替换")
     public ResponseEntity<AccessLinkService.GeneratedLink> renew(@AuthenticationPrincipal AuthenticatedUser user,
                                                                @PathVariable UUID id) {
         return noStore(links.renew(user, id));
@@ -126,6 +127,14 @@ public class AccessLinkController {
     public ResponseEntity<Void> revoke(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID id) {
         links.revoke(user, id);
         return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/access/recovery-members")
+    @Operation(summary = "服主查询恢复登录候选成员", description = "按昵称或成员 ID 搜索，附带待使用的恢复链接 ID。一次核对 1 至 100 人")
+    public ResponseEntity<List<RecoveryMember>> recoveryMembers(@AuthenticationPrincipal AuthenticatedUser user,
+            @RequestParam(defaultValue = "") String search, @RequestParam(defaultValue = "0") int offset,
+            @RequestParam(defaultValue = "100") int limit) {
+        return noStore(links.recoveryMembers(user, search, offset, limit));
     }
 
     @GetMapping("/access/members")

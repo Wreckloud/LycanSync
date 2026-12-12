@@ -203,6 +203,32 @@ class AccessLinkServiceTests {
     }
 
     @Test
+    void shouldRestrictRecoveryStatusToOwnerAndRequestedMembers() {
+        assertThatThrownBy(() -> service.recoveryMembers(new AuthenticatedUser(member.id(), "朋友", false), "", 0, 5))
+                .isInstanceOf(AuthException.class);
+        assertThatThrownBy(() -> service.recoveryMembers(owner, "", 0, 101)).isInstanceOf(AuthException.class);
+        service.recoveryMembers(owner, " 朋友 ", 100, 5);
+        verify(links).recoveryMembers("朋友", 100, 5, NOW);
+    }
+
+    @Test
+    void shouldKeepNewRecoveryWhenConfirmationIsStale() {
+        when(users.findUserProfile(member.id())).thenReturn(member);
+        UUID current = UUID.randomUUID();
+        UUID previous = UUID.randomUUID();
+        when(links.hasOtherRecovery(member.id(), null, NOW)).thenReturn(true);
+        when(links.hasOtherRecovery(member.id(), previous, NOW)).thenReturn(true);
+        assertThatThrownBy(() -> service.create(owner, new AccessLinkRequest("RECOVERY", member.id(), "")))
+                .isInstanceOf(AuthException.class).hasMessageContaining("该成员已有新的恢复链接");
+        assertThatThrownBy(() -> service.create(owner, new AccessLinkRequest("RECOVERY", member.id(), "", previous)))
+                .isInstanceOf(AuthException.class);
+        verify(links, never()).revokeRecovery(any(), any());
+        verify(links, never()).insert(any(), any(), any());
+        service.create(owner, new AccessLinkRequest("RECOVERY", member.id(), "", current));
+        verify(links).revokeRecovery(member.id(), NOW);
+    }
+
+    @Test
     void shouldUseThreeDaysForInvitationAndTwelveHoursForRecovery() {
         var invitation = service.create(owner, new AccessLinkRequest("INVITE", null, "朋友一"));
         assertThat(Duration.between(NOW, invitation.record().expiresAt())).isEqualTo(Duration.ofDays(3));
