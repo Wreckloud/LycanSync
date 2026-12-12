@@ -13,6 +13,7 @@ export const ANNOTATION_MIN_HOLD_MS = 2_000;
 export const ANNOTATION_HUE_SATURATION = 80;
 export const ANNOTATION_HUE_LIGHTNESS = 66;
 const COLOR_PREFERENCE = 'lycansync.annotation-color';
+const WIDTH_PREFERENCE = 'lycansync.annotation-width';
 
 export function normalizeAnnotationColor(value: unknown) {
   return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : undefined;
@@ -47,8 +48,15 @@ export function useAnnotationBrush(avatar?: () => string) {
   const mode = ref<AnnotationMode>('fade');
   const tool = ref<'brush' | 'eraser'>('brush');
   const selected = ref<string>();
-  try { selected.value = normalizeAnnotationColor(globalThis.localStorage?.getItem(COLOR_PREFERENCE)); }
-  catch { /* 浏览器可能禁用本地设置，笔色仍可在当前会话中使用。 */ }
+  try {
+    selected.value = normalizeAnnotationColor(globalThis.localStorage?.getItem(COLOR_PREFERENCE));
+    const savedWidth = Number(globalThis.localStorage?.getItem(WIDTH_PREFERENCE));
+    width.value = ANNOTATION_WIDTHS.find(size => size === savedWidth) ?? width.value;
+  } catch { /* 浏览器可能禁用本地设置，画笔仍可在当前会话中使用。 */ }
+  watch(width, size => {
+    try { globalThis.localStorage?.setItem(WIDTH_PREFERENCE, String(size)); }
+    catch { /* 当前会话已使用选定的粗细。 */ }
+  });
   const current = computed(() => selected.value ?? avatarColor.value);
 
   if (avatar) watch(avatar, (src, _, onCleanup) => {
