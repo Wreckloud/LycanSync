@@ -139,16 +139,6 @@ interface NativeScreenAudioChunk {
   pcm: Uint8Array;
 }
 
-interface NativeMicrophoneChunk {
-  transmissionEpoch: number;
-  sessionId: string;
-  sequence: number;
-  frames: number;
-  sampleRate: number;
-  channels: 1;
-  pcm: Uint8Array;
-}
-
 interface StartupUpdateState {
   intent?: 'startup' | 'manual';
   phase: 'idle' | 'checking' | 'downloading' | 'preparing' | 'installing' | 'ready';
@@ -315,8 +305,6 @@ interface Window {
     configureNativeMicrophone(sessionId: string, settings: import('./rtc/nativeMicrophoneAudio').NativeMicrophoneSettings): Promise<{ changed: boolean }>;
     stopNativeMicrophone(sessionId: string): Promise<{ changed: boolean }>;
     setNativeMicrophoneTransmission(sessionId: string, pushToTalk: boolean, held: boolean, epoch: number): void;
-    onNativeMicrophoneChunk(callback: (chunk: NativeMicrophoneChunk) => void): () => void;
-  acknowledgeNativeMicrophoneChunk(sessionId: string, sequence: number, droppedChunks: number, workletDropped?: number): void;
     onNativeMicrophoneError(callback: (failure: { sessionId: string; code: string }) => void): () => void;
     getNativeMediaDiagnostics(): Promise<NativeCaptureDiagnostics>;
     onActivityChange(callback: (activity: DetectedActivity | null) => void): () => void;

@@ -26,11 +26,12 @@ test('桌面真实麦克风连续三次启动、交付和停止，无残留错�
         const context = new AudioContext({ sampleRate: 48000 });
         let node: AudioWorkletNode | undefined;
         let started = false;
-        let chunks = 0;
-        let bytes = 0;
-        let malformed = 0;
         let captureError: string | undefined;
-        let removeChunks: (() => void) | undefined;
+        function attach(event: MessageEvent) {
+          if (event.source === window && event.data?.type === 'lycan-native-microphone-port' && event.data.sessionId === sessionId) {
+            node!.port.postMessage({ type: 'connect', sessionId }, [event.ports[0]]);
+          }
+        }
         const removeErrors = desktop.onNativeMicrophoneError((event) => {
           if (event.sessionId === sessionId) captureError = event.code;
         });
@@ -40,28 +41,18 @@ test('桌面真实麦克风连续三次启动、交付和停止，无残留错�
             numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1],
           });
           node.connect(context.createMediaStreamDestination());
-          node.port.onmessage = ({ data }) => {
-            if (data?.type === 'accepted') desktop.acknowledgeNativeMicrophoneChunk(sessionId, data.sequence, 0, data.droppedChunks);
-          };
-          removeChunks = desktop.onNativeMicrophoneChunk((chunk) => {
-            if (chunk.sessionId !== sessionId) return;
-            if (chunk.frames !== 480 || chunk.sampleRate !== 48000 || chunk.channels !== 1
-                || chunk.pcm.byteLength !== 1920) malformed++;
-            chunks++;
-            bytes += chunk.pcm.byteLength;
-            const pcm = chunk.pcm.slice();
-            node!.port.postMessage({ type: 'chunk', sequence: chunk.sequence, pcm: pcm.buffer }, [pcm.buffer]);
-          });
+          window.addEventListener('message', attach);
           await context.resume();
           const format = await desktop.startNativeMicrophone(sessionId, {
             inputGain: 1, noiseSuppression: true, autoGainControl: true, voiceEnhancement: true, echoCancellation: false,
           }, 'default', false);
           started = true;
           await new Promise((resolveSample) => setTimeout(resolveSample, 3000));
-          results.push({ format, chunks, bytes, malformed, captureError });
+          const delivery = (await desktop.getNativeMediaDiagnostics()).microphoneDelivery;
+          results.push({ format, delivery, captureError });
         } finally {
           if (started) await desktop.stopNativeMicrophone(sessionId);
-          removeChunks?.();
+          window.removeEventListener('message', attach);
           removeErrors();
           node?.port.close();
           node?.disconnect();
@@ -73,9 +64,8 @@ test('桌面真实麦克风连续三次启动、交付和停止，无残留错�
     expect(result).toHaveLength(3);
     for (const attempt of result) {
       expect(attempt.format).toMatchObject({ sampleRate: 48000, channels: 1, bitsPerSample: 32, nominalChunkMs: 10 });
-      expect(attempt.chunks).toBeGreaterThan(0);
-      expect(attempt.bytes).toBe(attempt.chunks * 1920);
-      expect(attempt.malformed).toBe(0);
+      expect(attempt.delivery?.acknowledgedChunks).toBeGreaterThan(0);
+      expect(attempt.delivery?.rendererDroppedChunks).toBe(0);
       expect(attempt.captureError).toBeUndefined();
     }
   } finally {
