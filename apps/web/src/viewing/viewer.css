@@ -20,6 +20,13 @@ html:has(#viewer-root), body:has(#viewer-root) {
 .viewer-toolbar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; min-height: 42px; border-bottom: 1px solid var(--border); }
 .viewer-toolbar > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
 .viewer-toolbar small { margin-left: 12px; color: var(--muted); }
+@media (max-width: 440px) {
+  .viewer-toolbar:has(.annotation-brush.is-drawing) { padding-inline: 4px; gap: 2px; justify-content: end; }
+  .viewer-toolbar:has(.annotation-brush.is-drawing) > span { display: none; }
+  .viewer-toolbar .annotation-brush.is-drawing { gap: 1px; }
+  .viewer-toolbar .annotation-brush.is-drawing .segmented-control > button { padding-inline: 4px; }
+  .viewer-toolbar .annotation-brush.is-drawing .annotation-brush-input > button { font-size: 0; gap: 0; }
+}
 .screen-share-viewer .remote-control-status.is-annotating { color: var(--text); }
 .screen-share-viewer > .participant-card { display: flex; flex: 1; min-height: 0; flex-direction: column; border: 0; border-radius: 0; }
 .screen-share-viewer .participant-media { flex: 1; min-height: 0; }

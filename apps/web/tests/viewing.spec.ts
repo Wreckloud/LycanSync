@@ -2717,9 +2717,18 @@ test('共享画笔切换不撑高底栏，Ctrl+Z 恢复上一次笔迹操作', a
   const y = bounds.y + bounds.height * .3;
   const step = Math.min(55, bounds.height * .15);
   const eraser = tile.getByRole('button', { name: '橡皮', exact: true });
+  const switchPen = tile.getByRole('button', { name: '切换画笔', exact: true });
+  const undoButton = tile.getByRole('button', { name: '撤销', exact: true });
+  await expect(undoButton).toBeDisabled();
+  const iconCenters = await toolbar.locator('button svg').evaluateAll(icons => icons.map(icon => {
+    const rect = icon.getBoundingClientRect();
+    return rect.y + rect.height / 2;
+  }));
+  expect(Math.max(...iconCenters) - Math.min(...iconCenters)).toBeLessThan(0.5);
   const layer = tile.locator('.screen-annotation-layer');
   await eraser.click();
-  await expect(eraser).toHaveAttribute('aria-pressed', 'true');
+  await expect(stop.locator('svg')).toHaveClass(/eraser/);
+  await expect(switchPen.locator('svg')).toHaveClass(/pencil/);
   await expect(layer).toHaveClass(/is-erasing/);
   await page.mouse.move(x, y);
   await page.mouse.down({ button: 'right' });
@@ -2734,7 +2743,7 @@ test('共享画笔切换不撑高底栏，Ctrl+Z 恢复上一次笔迹操作', a
   await tile.getByRole('button', { name: '淡出', exact: true }).click();
   const fading = layer.locator('g.is-fading');
   await expect(fading).toHaveCount(1);
-  await expect(eraser).toHaveAttribute('aria-pressed', 'true');
+  await expect(stop.locator('svg')).toHaveClass(/eraser/);
   await fading.evaluate(group => {
     const animation = group.getAnimations()[0]!;
     animation.pause();
@@ -2750,7 +2759,13 @@ test('共享画笔切换不撑高底栏，Ctrl+Z 恢复上一次笔迹操作', a
   await tile.screenshot({ path: testInfo.outputPath('brush-eraser-selected.png') });
   await page.mouse.click(x + step, y);
   await expect(ink).toHaveCount(0);
-  await eraser.click();
+  await switchPen.click();
+  await expect(stop.locator('svg')).toHaveClass(/pencil/);
+  await undoButton.click();
+  await expect(ink).toHaveCount(1);
+  await undo();
+  await expect(ink).toHaveCount(0);
+  await expect(undoButton).toBeDisabled();
   await expect(layer).not.toHaveClass(/is-erasing/);
 
   const draw = async (row: number, pause = false) => {
@@ -2772,9 +2787,26 @@ test('共享画笔切换不撑高底栏，Ctrl+Z 恢复上一次笔迹操作', a
   await expect(ink.first()).toHaveCSS('filter', 'none');
   await undo();
   await expect(ink).toHaveCount(1);
-  await undo();
-  await expect(ink).toHaveCount(1);
+  await undoButton.click();
+  await expect(ink).toHaveCount(0);
+  await draw(y);
   await draw(y + step);
+  await eraser.click();
+  await page.mouse.move(x + step, y);
+  await expect(layer.locator('.is-erase-target')).toHaveCount(1);
+  await tile.screenshot({ path: testInfo.outputPath('brush-erase-target.png') });
+  await switchPen.click();
+  await draw(y);
+  await eraser.click();
+  await page.mouse.move(x + step, y);
+  await expect(layer.locator('.is-erase-target')).toHaveCount(2);
+  await page.mouse.click(x + step, y);
+  await expect(ink).toHaveCount(1);
+  await undoButton.click();
+  await expect(ink).toHaveCount(3);
+  await undo();
+  await expect(ink).toHaveCount(2);
+  await switchPen.click();
   await page.mouse.move(x + step, y - 12);
   await page.mouse.down({ button: 'right' });
   await page.mouse.move(x + step, y + step + 12, { steps: 12 });
@@ -2785,9 +2817,12 @@ test('共享画笔切换不撑高底栏，Ctrl+Z 恢复上一次笔迹操作', a
 
   await tile.getByRole('button', { name: '清屏', exact: true }).click();
   await expect(ink).toHaveCount(0);
-  await undo();
+  await undoButton.click();
   await expect(ink).toHaveCount(2);
   await tile.screenshot({ path: testInfo.outputPath('brush-after-undo.png') });
+  await undoButton.click();
+  await expect(ink).toHaveCount(1);
+  await draw(y + step);
 
   const longY = y + step * 2;
   await page.mouse.move(x, longY);
@@ -2914,6 +2949,18 @@ test('共享画笔受当前画面授权，在聚焦和远控保留相同画笔�
   const remoteColor = controller.getByRole('button', { name: '画笔颜色', exact: true });
   await expect(remoteColor.locator('.annotation-brush-ink')).toHaveCSS('background-color', 'rgb(119, 188, 255)');
   await controller.getByRole('button', { name: '保留', exact: true }).click();
+  const remotePen = controller.getByRole('button', { name: '画笔', exact: true });
+  await controller.getByRole('button', { name: '橡皮', exact: true }).click();
+  await expect(remotePen.locator('svg')).toHaveClass(/eraser/);
+  const initialSize = await controller.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+  await controller.setViewportSize({ width: 320, height: 480 });
+  const remoteBar = controller.locator('.viewer-toolbar');
+  await remoteBar.screenshot({ path: testInfo.outputPath('brush-remote-small.png') });
+  await expect(remotePen).toBeInViewport({ ratio: 1 });
+  await expect(remoteBar.getByRole('button', { name: '鼠标' })).toBeInViewport({ ratio: 1 });
+  await controller.setViewportSize(initialSize);
+  await controller.getByRole('button', { name: '切换画笔' }).click();
+  await expect(remotePen.locator('svg')).toHaveClass(/pencil/);
   await remoteColor.click();
   const remotePalette = controller.getByRole('group', { name: '画笔粗细和颜色' });
   const remoteWidth = remotePalette.getByRole('slider', { name: '画笔粗细' });

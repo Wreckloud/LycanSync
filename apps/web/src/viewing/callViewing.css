@@ -95,22 +95,27 @@
 .viewing-actions:has(.member-audio-controls :is(.is-dragging, .volume-rail-input:active)) { opacity: 1; transform: none; transition-delay: 0s; }
 .viewing-actions .volume-rail:not(.volume-rail-leave-active) { pointer-events: auto; }
 .viewing-grid.is-focus .viewing-tile { container: focus-tile / inline-size; }
-@container focus-tile (max-width: 740px) {
+@container focus-tile (max-width: 800px) {
   .is-annotating .viewing-actions .viewing-expand-members { position: static; margin-left: auto; transform: none; }
 }
-@container focus-tile (max-width: 540px) {
+@container focus-tile (max-width: 570px) {
   .is-annotating .viewing-caption :is(time, .viewing-connection) { display: none; }
   .is-annotating .viewing-actions { gap: 4px; }
 }
-@container focus-tile (max-width: 410px) {
+@container focus-tile (max-width: 440px) {
   .is-annotating .viewing-caption { display: none; }
   .is-annotating .viewing-actions { justify-content: end; }
+  .is-annotating :is(.viewing-action-buttons, .annotation-brush) { gap: 1px; }
+}
+@container focus-tile (max-width: 410px) {
   .viewing-actions:has(.member-audio-controls) .viewing-expand-members { position: static; margin-left: auto; transform: none; }
   .viewing-tile:not(.is-annotating) .viewing-actions:has(.viewing-expand-members) .viewing-action-buttons:has(.member-audio-controls) { padding-inline-start: clamp(44px, calc(50cqi - 160px), 84px); }
   .is-detached .viewing-tile:not(.is-annotating) .viewing-actions:has(.viewing-expand-members) .viewing-action-buttons:has(.member-audio-controls) { padding-inline-start: clamp(44px, calc(50cqi - 192px), 84px); }
 }
 .viewing-tile:is(:hover, :has(:focus-visible)) .viewing-connection { pointer-events: auto; }
-.viewing-action-buttons { display: flex; flex-shrink: 0; gap: 4px; }
+.viewing-action-buttons { display: flex; align-items: center; flex-shrink: 0; gap: 4px; }
+.viewing-actions > button, .viewing-action-buttons > button { display: grid; place-items: center; }
+.viewing-action-buttons > button > svg { width: 16px; height: 16px; }
 .viewing-actions .viewing-expand-members { position: absolute; left: 50%; transform: translateX(-50%); }
 .viewing-expand-members svg { transition: transform var(--motion-surface-duration) var(--motion-ease); }
 .viewing-expand-members[aria-expanded=true] svg { transform: rotate(180deg); }
@@ -126,7 +131,7 @@
   fill: none; vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; }
 .screen-annotation-ink { pointer-events: none; }
 .screen-annotation-hit { stroke: transparent; stroke-width: 22; pointer-events: stroke; }
-.is-erase-target > .screen-annotation-ink { opacity: .4; }
+.is-erase-target > .screen-annotation-ink { opacity: .6; stroke-dasharray: 6 16; }
 .screen-annotation-tip, .screen-annotation-anchor { position: absolute; }
 .screen-annotation-tip { width: var(--annotation-tip-width); height: var(--annotation-tip-width); border-radius: 50%;
   transform: translate(-50%, -50%); background: var(--annotation-tip-color); box-shadow: 0 1px 2px #10151a; }
@@ -149,13 +154,13 @@
 }
 .annotation-brush { position: relative; display: flex; flex: none; flex-direction: row-reverse; align-items: center; gap: 4px; }
 .annotation-brush > :is(button, .segmented-control) { flex: none; }
-.annotation-brush.opens-above > .segmented-control { padding-block: 1.5px; }
+.annotation-brush.opens-above > .segmented-control { padding-block: 1px; }
 .annotation-brush .segmented-control > button { width: auto; min-height: 22px; height: 22px; padding: 0 6px; font-size: 12px; }
 .annotation-brush-input:has(+ .segmented-control) { margin-left: 4px; }
-.annotation-brush .annotation-brush-tool { display: grid; place-items: center; width: 25px; height: 25px; min-height: 0;
+.annotation-brush .annotation-brush-tool { display: grid; place-items: center; width: 25px; height: 24px; min-height: 0;
   padding: 0; color: var(--muted); border: 0; background: transparent; }
 .annotation-brush-tool:is([aria-pressed=true], [aria-expanded=true]) { color: var(--accent); background: var(--panel-soft); }
-.annotation-brush-tool:hover:not(:disabled) { color: var(--text); background: var(--panel-soft); }
+.annotation-brush-tool:hover:not(:disabled, [aria-pressed=true], [aria-expanded=true]) { color: var(--text); background: var(--panel-soft); }
 .annotation-brush-tool:disabled { opacity: .45; }
 .annotation-brush-swatch { position: relative; display: inline-flex; }
 .annotation-brush-swatch svg { mask-image: radial-gradient(circle at calc(100% - 1.5px) calc(100% - 1.5px), transparent 4.5px, #000 4.5px); }

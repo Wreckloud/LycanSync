@@ -38,7 +38,7 @@ const emit = defineEmits<{
 const videoSize = shallowRef({ width: 0, height: 0 });
 const viewport = shallowRef({ width: 0, height: 0 });
 const hoverTip = shallowRef<PenTip>();
-const eraseHover = shallowRef<string>();
+const eraseHover = shallowRef<Map<string, AnnotationTarget>>();
 const rightPressed = shallowRef(false);
 const erasing = computed(() => (props.brushTool === 'eraser') !== rightPressed.value);
 const pointScale = ANNOTATION_COORDINATE_MAX / 65535;
@@ -139,22 +139,34 @@ function showHover(point?: AnnotationPoint, stroke?: DrawPress, width = props.br
 
 function targetKey({ author, id }: AnnotationTarget) { return `${author.length}:${author}:${id}`; }
 
-function eraseAt(event: PointerEvent, stroke: ErasePress) {
+function eraseAt(event: PointerEvent, stroke?: ErasePress) {
   const { clientX: x, clientY: y } = event;
-  const dx = x - stroke.previous.x;
-  const dy = y - stroke.previous.y;
-  const doc = stroke.target.ownerDocument;
+  if (!stroke && !(event.target as Element).hasAttribute('data-annotation-id')) {
+    eraseHover.value = undefined;
+    return;
+  }
+  const target = event.currentTarget as SVGSVGElement;
+  const previous = stroke?.previous ?? { x, y };
+  const dx = x - previous.x;
+  const dy = y - previous.y;
+  const doc = target.ownerDocument;
   const hits = new Map<string, AnnotationTarget>();
   // 采样间隔小于 22px 命中区域的半径，快速跨过笔迹也能擦除。
   const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy) / 8));
   for (let step = 1; step <= steps; step++) {
     const fraction = step / steps;
-    for (const element of doc.elementsFromPoint(stroke.previous.x + dx * fraction, stroke.previous.y + dy * fraction)) {
-      if (!stroke.target.contains(element)) continue;
+    for (const element of doc.elementsFromPoint(previous.x + dx * fraction, previous.y + dy * fraction)) {
+      if (!target.contains(element)) continue;
       const id = element.getAttribute('data-annotation-id');
       const author = element.getAttribute('data-annotation-author');
       if (id && author) hits.set(targetKey({ author, id }), { author, id });
     }
+  }
+  if (!stroke) {
+    // 重叠处会一次擦掉多笔，预览与实际擦除使用相同的命中范围。
+    const prior = eraseHover.value;
+    if (prior?.size !== hits.size || [...hits.keys()].some(key => !prior.has(key))) eraseHover.value = hits;
+    return;
   }
   stroke.previous = { x, y };
   if (hits.size) emit('erase', [...hits.values()], stroke.operationId);
@@ -248,13 +260,7 @@ function movePointer(event: PointerEvent) {
   if (!props.drawing || !event.isPrimary || (press && press.pointer !== event.pointerId)) return;
   if (press && !(event.buttons & press.button)) { finishPress(event); return; }
   if (press?.kind === 'erase') { eraseAt(event, press); return; }
-  if (erasing.value) {
-    const element = event.target as Element;
-    const id = element.getAttribute('data-annotation-id');
-    const author = element.getAttribute('data-annotation-author');
-    eraseHover.value = id && author ? targetKey({ author, id }) : undefined;
-    return;
-  }
+  if (erasing.value) { eraseAt(event); return; }
   const point = toVideoPoint(event);
   showHover(event.pointerType !== 'touch' || press ? point : undefined, press);
   if (press && point) moveInk(press, point);
@@ -336,7 +342,7 @@ watch([() => props.brushColor, () => props.brushWidth], () => {
       @wheel="adjustWidth" @click.stop.prevent @contextmenu.stop.prevent>
       <rect v-if="drawing" class="screen-annotation-interaction" :width="ANNOTATION_COORDINATE_MAX" :height="ANNOTATION_COORDINATE_MAX" fill="transparent" />
       <g v-for="{ stroke, path, style } in paths" :key="`${targetKey(stroke)}:${stroke.part}`"
-        :class="{ 'is-fading': style, 'is-erase-target': eraseHover === targetKey(stroke) }" :style="style">
+        :class="{ 'is-fading': style, 'is-erase-target': eraseHover?.has(targetKey(stroke)) }" :style="style">
         <path class="screen-annotation-ink" :d="path" :stroke="stroke.color" :stroke-width="stroke.width" />
         <path v-if="drawing && !stroke.active && canErase?.(stroke.author)" class="screen-annotation-hit"
           :d="path" :data-annotation-author="stroke.author" :data-annotation-id="stroke.id" />

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, ref, useId, watch } from 'vue';
-import { ChevronRight, Eraser, MousePointer2, Palette, Pencil, Trash2 } from '@lucide/vue';
+import { ChevronRight, Eraser, MousePointer2, Palette, Pencil, Trash2, Undo2 } from '@lucide/vue';
 import {
   ANNOTATION_HUE_LIGHTNESS, ANNOTATION_HUE_SATURATION, ANNOTATION_WIDTHS, annotationColorAtHue, annotationColorHue,
   ANNOTATION_MODES, DEFAULT_ANNOTATION_COLOR, type AnnotationMode,
@@ -30,6 +30,9 @@ const paletteId = useId();
 const customColorId = useId();
 const menuMotion = computed(() => props.above ? 'surface-panel' : 'group-menu');
 const canClear = computed(() => annotations?.canClear(props.owner, props.sid) ?? false);
+const canUndo = computed(() => annotations?.canUndo(props.owner, props.sid) ?? false);
+const toolIcon = computed(() => brush?.tool.value === 'eraser' ? Eraser : Pencil);
+const switchToolIcon = computed(() => brush?.tool.value === 'eraser' ? Pencil : Eraser);
 const customColor = computed(() => !!brush?.selected.value && !swatches.some(swatch => swatch.color === brush.selected.value));
 const selectedHue = computed(() => annotationColorHue(brush?.current.value ?? DEFAULT_ANNOTATION_COLOR) ?? 0);
 const hue = computed(() => draftHue.value ?? selectedHue.value);
@@ -91,6 +94,11 @@ function clearMarks() {
   if (canClear.value) annotations?.clear(props.owner, props.sid);
 }
 
+function undoMark() {
+  setPalette();
+  if (canUndo.value) annotations?.undo(props.owner, props.sid);
+}
+
 function escape(event: KeyboardEvent) {
   if (!paletteOpen.value) return;
   event.preventDefault();
@@ -105,12 +113,12 @@ function escape(event: KeyboardEvent) {
     <button v-if="above" type="button" class="annotation-brush-tool"
       :aria-pressed="drawing" :aria-label="drawing ? '退出绘制' : '开启画笔'" :title="drawing ? '退出绘制 · Esc' : '开启画笔'"
       @click="selectInput(drawing ? 'pointer' : 'brush')">
-      <Pencil :size="15" aria-hidden="true" />
+      <component :is="toolIcon" :size="16" aria-hidden="true" />
     </button>
     <SegmentedControl v-else class="annotation-brush-input" :model-value="drawing ? 'brush' : 'pointer'"
       label="远控输入" :options="inputs" @update:model-value="selectInput">
       <template #default="{ option }">
-        <component :is="option.id === 'brush' ? Pencil : MousePointer2" :size="14" aria-hidden="true" />
+        <component :is="option.id === 'brush' ? toolIcon : MousePointer2" :size="14" aria-hidden="true" />
         {{ option.label }}
       </template>
     </SegmentedControl>
@@ -120,18 +128,22 @@ function escape(event: KeyboardEvent) {
       <button ref="paletteTrigger" type="button" class="annotation-brush-tool" aria-label="画笔颜色" title="画笔颜色"
         :aria-expanded="paletteOpen" :aria-controls="paletteOpen ? paletteId : undefined" @click="setPalette(!paletteOpen)">
         <span class="annotation-brush-swatch" :style="{ '--brush-color': draftHue !== undefined ? previewColor : brush.current.value }" aria-hidden="true">
-          <Palette :size="15" />
+          <Palette :size="16" />
           <span class="annotation-brush-ink" />
         </span>
       </button>
-      <button type="button" class="annotation-brush-tool" aria-label="橡皮" :aria-pressed="brush.tool.value === 'eraser'"
+      <button type="button" class="annotation-brush-tool" :aria-label="brush.tool.value === 'eraser' ? '切换画笔' : '橡皮'"
         :title="brush.tool.value === 'eraser' ? '切回画笔 · 当前左键擦除，右键绘制' : '切换橡皮 · 当前左键绘制，右键擦除'"
         @click="toggleEraser">
-        <Eraser :size="15" aria-hidden="true" />
+        <component :is="switchToolIcon" :size="16" aria-hidden="true" />
       </button>
       <button type="button" class="annotation-brush-tool" aria-label="清屏" title="清空自己的笔迹 · Ctrl+Z 撤销"
         :disabled="!canClear" @click="clearMarks">
-        <Trash2 :size="14" aria-hidden="true" />
+        <Trash2 :size="16" aria-hidden="true" />
+      </button>
+      <button type="button" class="annotation-brush-tool" aria-label="撤销" title="撤销上一步 · Ctrl+Z"
+        :disabled="!canUndo" @click="undoMark">
+        <Undo2 :size="16" aria-hidden="true" />
       </button>
     </template>
 
