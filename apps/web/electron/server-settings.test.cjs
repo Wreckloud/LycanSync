@@ -5,7 +5,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { runInNewContext } = require('node:vm');
 const { serverUrl, loadServerSettings, saveServerSettings } = require('./server-settings.cjs');
-const { parseAccessLink, parseManualAccessLink } = require('./access-links.cjs');
+const { parseAccessLink, parseManualAccessLink, accessLinkFromArguments, formatAccessLink } = require('./access-links.cjs');
 
 test('私有开发默认地址不会进入安装版，并且不覆盖用户已选地址', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'lycan-private-server-'));
@@ -138,3 +138,35 @@ for (const [name, input] of [...settingsInputs,
     assert.deepEqual(calls, []);
   });
 }
+
+test('旧邀请恢复错误只提示一次，新群邀请优先领取', () => {
+  const main = readFileSync(join(__dirname, 'main.cjs'), 'utf8');
+  const handlers = new Map();
+  const events = new Map();
+  const pushed = [];
+  const state = {
+    pendingAccessLink: null, pendingAccessError: false, trustedSender: () => true,
+    accessLinkFile: 'synthetic', existsSync: () => true, require: () => ({ readFileSync: () => Buffer.from('broken') }),
+    safeStorage: { decryptString() { throw new Error('staged file cannot be read'); } },
+    console: { error() {} }, parseAccessLink, accessLinkFromArguments, qqLoginFromArguments: () => null,
+    mainWindow: { webContents: { send: (...args) => pushed.push(args) } }, desktopTray: { show() {} },
+    app: { on: (event, callback) => events.set(event, callback) },
+    ipcMain: { handle: (name, callback) => handlers.set(name, callback) },
+  };
+  const getStart = main.indexOf("ipcMain.handle('auth:access:get'");
+  runInNewContext(main.slice(getStart, main.indexOf("ipcMain.handle('auth:access:parse'", getStart)), state);
+  const restore = main.indexOf('    if (existsSync(accessLinkFile))');
+  runInNewContext(main.slice(restore, main.indexOf("    protocol.handle('lycan'", restore)), state);
+  const second = main.indexOf("  app.on('second-instance'");
+  runInNewContext(main.slice(second, main.indexOf('  app.whenReady()', second)), state);
+  assert.equal(state.pendingAccessError, true);
+  const take = handlers.get('auth:access:get');
+  assert.throws(() => take({}), /无法读取邀请链接/);
+  assert.equal(take({}), null);
+  state.pendingAccessError = true;
+  const group = { server: offer.server, groupCode: 'Group-Only-Code1' };
+  events.get('second-instance')({}, ['synthetic.exe', formatAccessLink(group)]);
+  assert.deepEqual(pushed, [['auth:access:offer', group]]);
+  assert.deepEqual(take({}), group);
+  assert.equal(take({}), null);
+});

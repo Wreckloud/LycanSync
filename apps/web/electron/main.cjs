@@ -1959,9 +1959,11 @@ ipcMain.handle('settings:server:get', (event) => {
 });
 ipcMain.handle('auth:access:get', (event) => {
   if (!trustedSender(event)) throw new Error('请求来源无效');
-  if (pendingAccessError) throw new Error('无法读取邀请链接，请从网页重新打开。');
   const offer = pendingAccessLink;
+  const restoreFailed = pendingAccessError;
   pendingAccessLink = null;
+  pendingAccessError = false;
+  if (!offer && restoreFailed) throw new Error('无法读取邀请链接，请从网页重新打开。');
   return offer;
 });
 ipcMain.handle('auth:access:parse', async (event, value) => {
