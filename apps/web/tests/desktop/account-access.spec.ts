@@ -33,6 +33,8 @@ test('邀请参数从冷启动和第二实例传到确认页面', async () => {
       await page.getByRole('button', { name: '取消', exact: true }).click();
       await page.getByText('更多', { exact: true }).click();
       await expect(page.getByLabel('邀请或恢复登录链接', { exact: true })).toHaveValue('');
+      // 等手动邀请退场，避免把仍在淡出的旧按钮误认为第二实例已送达。
+      await expect(page.locator('.access-prompt')).toHaveCount(0);
       const executable = await application.evaluate(() => process.execPath);
       const child = spawn(executable, [...args, link], { env, windowsHide: true, stdio: 'ignore' });
       try {
