@@ -84,7 +84,12 @@ async function switchServer() {
   const { server, token } = props.offer;
   // Electron IPC 无法序列化 Vue 的响应式代理。
   try { await window.lycanDesktop?.prepareAccessLink({ server, token }); }
-  catch (exception) { error.value = exception instanceof Error ? exception.message : '服务器切换失败'; busy.value = false; }
+  catch (exception) {
+    error.value = exception instanceof Error
+      ? exception.message.replace(/^Error invoking remote method 'auth:access:prepare': Error: /, '')
+      : '服务器切换失败，请重试。';
+    busy.value = false;
+  }
 }
 </script>
 

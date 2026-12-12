@@ -4,7 +4,7 @@ const { existsSync } = require('node:fs');
 const { Module } = require('node:module');
 const { dirname, isAbsolute, resolve, sep, win32 } = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { readFile, writeFile, unlink, mkdir } = require('node:fs/promises');
+const { readFile, writeFile, unlink, mkdir, rename } = require('node:fs/promises');
 const gzipReport = require('node:util').promisify(require('node:zlib').gzip);
 const { MediaHelperManager } = require('./media-helper.cjs');
 const { ObsCaptureHostManager } = require('./obs-capture-host.cjs');
@@ -1979,9 +1979,19 @@ ipcMain.handle('auth:access:prepare', async (event, offer) => {
   const link = `lycansync://access?server=${encodeURIComponent(offer?.server ?? '')}#token=${offer?.token ?? ''}`;
   const validated = parseAccessLink(link);
   if (!safeStorage.isEncryptionAvailable()) throw new Error('系统凭据加密不可用。');
-  await mkdir(app.getPath('userData'), { recursive: true });
-  await writeFile(accessLinkFile, safeStorage.encryptString(link));
+  const encrypted = safeStorage.encryptString(link);
   await saveServerSettings(app.getPath('userData'), validated.server);
+  // 启动和更新共用正式文件，失败时只能清理本次换服的临时文件。
+  const temporary = `${accessLinkFile}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, encrypted);
+    await rename(temporary, accessLinkFile);
+  } catch {
+    await unlink(temporary).catch(error => {
+      if (error.code !== 'ENOENT') console.error('未能清理换服邀请临时文件。');
+    });
+    throw new Error('服务器地址已保存，但邀请未能保存。请重启应用，再从网页重新打开邀请。');
+  }
   if (!trustedSender(event) || closing) return;
   app.relaunch();
   app.quit();

@@ -1,7 +1,7 @@
 import { test, expect, type ElectronApplication } from '@playwright/test';
 import { createServer } from 'node:http';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { launchIsolatedDesktop } from './fixtures/isolatedDesktop';
 
@@ -109,6 +109,30 @@ test('桌面登录后可把群聊附件完整保存到所选位置', async () =>
     expect(download).toEqual({ result: 'saved', loaded: bytes.length });
     expect(createHash('sha256').update(readFileSync(target)).digest('hex')).toBe(createHash('sha256').update(bytes).digest('hex'));
   } finally { await application?.close(); await api.close(); }
+});
+
+test('跨服务器邀请落盘失败时保留新地址并提示重新打开邀请', async () => {
+  const api = await createAccountServer();
+  const directory = test.info().outputPath('server-switch');
+  let application: ElectronApplication | undefined;
+  try {
+    const link = `lycansync://access?server=https%3A%2F%2Fexample.com#token=${'a'.repeat(43)}`;
+    ({ application } = await launchIsolatedDesktop(directory, api.origin, link));
+    const page = await application.firstWindow();
+    const button = page.getByRole('button', { name: '连接并重启', exact: true });
+    await expect(button).toBeVisible();
+    await application.evaluate(({ app }) => { app.relaunch = () => {}; });
+    // 仅在隔离目录用同名文件夹阻止邀请落盘。
+    const profile = resolve(directory, 'profile');
+    mkdirSync(resolve(profile, 'pending-access.bin'));
+    await button.click();
+    await expect(page.getByRole('alert')).toHaveText('服务器地址已保存，但邀请未能保存。请重启应用，再从网页重新打开邀请。');
+    expect(JSON.parse(readFileSync(resolve(profile, 'server-config.json'), 'utf8')).apiUrl).toBe('https://example.com');
+    await page.locator('.access-prompt').screenshot({ path: test.info().outputPath('switch-failed.png') });
+  } finally {
+    await application?.close();
+    await api.close();
+  }
 });
 
 test('跨服务器邀请保存新地址与加密链接，再请求重启', async () => {

@@ -73,7 +73,8 @@ function desktopSettingsFixture() {
     saveServerSettings: async () => { calls.push('save'); },
     parseAccessLink, parseManualAccessLink,
     safeStorage: { isEncryptionAvailable: () => true, encryptString: (value) => Buffer.from(value) },
-    mkdir: async () => {}, writeFile: async () => {}, accessLinkFile: 'pending-access.bin',
+    mkdir: async () => {}, writeFile: async () => {}, rename: async () => {}, unlink: async () => {},
+    accessLinkFile: 'pending-access.bin', randomUUID: () => 'fixture',
     app: { getPath: () => 'test-profile', relaunch: () => calls.push('relaunch'), quit: () => calls.push('quit') },
   };
   const main = readFileSync(join(__dirname, 'main.cjs'), 'utf8');
@@ -169,4 +170,23 @@ test('旧邀请恢复错误只提示一次，新群邀请优先领取', () => {
   assert.deepEqual(pushed, [['auth:access:offer', group]]);
   assert.deepEqual(take({}), group);
   assert.equal(take({}), null);
+});
+
+test('换服失败不写待办，也不覆盖更新程序保存的邀请', async () => {
+  const { handlers, context, calls } = desktopSettingsFixture();
+  context.writeFile = async () => calls.push('write');
+  context.saveServerSettings = async () => { throw new Error('write failed'); };
+  await assert.rejects(handlers.get('auth:access:prepare')({}, offer), /write failed/);
+  assert.deepEqual(calls, []);
+});
+
+test('新地址保存后邀请落盘失败，只清理本次临时文件并提示重新打开', async () => {
+  const { handlers, context, calls } = desktopSettingsFixture();
+  const files = new Map([[context.accessLinkFile, 'update']]);
+  context.writeFile = async (path, bytes) => files.set(path, bytes);
+  context.rename = async () => { throw new Error('denied'); };
+  context.unlink = async path => files.delete(path);
+  await assert.rejects(handlers.get('auth:access:prepare')({}, offer), /服务器地址已保存.*重启应用.*重新打开邀请/);
+  assert.deepEqual(calls, ['save']);
+  assert.deepEqual([...files], [[context.accessLinkFile, 'update']]);
 });
