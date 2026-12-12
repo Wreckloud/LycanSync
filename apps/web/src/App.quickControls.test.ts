@@ -19,8 +19,11 @@ const capabilities = () => Promise.resolve({ screenShareAudioCapture: { availabl
 const scopes: ReturnType<typeof effectScope>[] = [];
 afterEach(() => { scopes.splice(0).forEach(scope => scope.stop()); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-function setup() {
-  vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'lycansync.screen-share' ? JSON.stringify({ hideCursor: true }) : null, setItem: vi.fn() });
+function setup(shareAudio = false) {
+  vi.stubGlobal('localStorage', { getItem: (key: string) => {
+    if (key === 'lycansync.screen-share') return JSON.stringify({ hideCursor: true });
+    return key === 'lycansync.screen-share-audio.process' ? String(shareAudio) : null;
+  }, setItem: vi.fn() });
   const game: DetectedActivity = { type: 'GAME', name: '自定义游戏名', startedAt: '2026-11-10T00:00:00Z', windowIds: ['22'] };
   const sources: NativeVideoSource[] = [
     { sourceId: 'screen', kind: 'monitor', title: '屏幕' },
@@ -62,7 +65,7 @@ it('直分享按窗口身份匹配，忽略名称并继承画质、光标，声�
   const f = setup();
   f.state.requestedGame = f.game;
   expect(await f.app.requestNativeScreenSource(capabilities())).toEqual({ sourceId: 'game', discoveryId: 'discovery', quality: 'custom', customQuality: { resolution: 1440, fps: 60 },
-    captureSettings: { hideCursor: true, hideBorder: false, windowMethod: 'auto' }, shareAudio: false });
+    captureSettings: { hideCursor: true, hideBorder: false, windowMethod: 'auto' }, shareAudio: false, pictureOnly: true });
   expect(f.state.captureRequest.value).toBeNull();
 });
 
@@ -113,10 +116,15 @@ it('取消快速共享立即结束等待，不再枚举或启动共享', async (
   expect(f.state.viewerNotice.value).toBe('');
 });
 
-it('声音能力请求失败不共享，迟到结果不进入新房间', async () => {
+it.each([false, true])('快速共享仅在要求应用声音时因声音检查失败停止，开启声音为 %s', async shareAudio => {
+  const f = setup(shareAudio);
+  const selection = await f.app.resolveGameScreenSource(f.game, Promise.reject(new Error('capabilities')));
+  if (shareAudio) expect(selection).toBeNull();
+  else expect(selection).toMatchObject({ sourceId: 'game', pictureOnly: true, shareAudio: false });
+});
+
+it('快速共享迟到结果不进入新房间', async () => {
   const f = setup();
-  expect(await f.app.resolveGameScreenSource(f.game, Promise.reject(new Error('capabilities')))).toBeNull();
-  f.state.viewerNotice.value = '';
   f.state.desktop.listNativeVideoSources.mockImplementation(async () => {
     f.state.rtc.room = {};
     return { revision: 1, discoveryId: 'new', sources: f.sources };
