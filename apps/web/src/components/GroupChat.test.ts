@@ -63,7 +63,7 @@ function setup(cache: AccountCache | null = null) {
   vi.stubGlobal('fetch', fetchRecording);
   const transfers = createChatTransfers({ ...props.user, avatar: '', administrator: false }, id => emit('messageSent', id));
   const uploadLimits = vi.fn(async () => ({ maxFileBytes: 512 * 1024 ** 2 }));
-  const compressChatImage = vi.fn(async (file: File) => file);
+  const compressChatImage = vi.fn(async (file: File, _signal: AbortSignal) => file);
   const chatUploadImageThumbnail = vi.fn<(_file: File, _signal: AbortSignal) => Promise<string | undefined>>().mockResolvedValue(undefined);
   // 真实组件的任务、监听和销毁；只替换网络、DOM 与图片边界，不启动浏览器或传输文件。
   const chat = scope.run(() => runInNewContext(`${compiled}\n({ ...synchronization, ...scroll, handleVisibilityChange, submit, enqueueFiles, attachmentKind, pendingPreview,
@@ -914,6 +914,7 @@ it.each(['完成', '移除', '切群'])('普通文件独立就绪，大图%s后�
       expect(f.chat.canSend.value).toBe(true);
       await f.chat.submit();
     }
+    expect(f.compressChatImage.mock.calls[0][1].aborted).toBe(outcome !== '完成');
     slow.resolve(image);
     await preparing;
     if (outcome === '切群') {

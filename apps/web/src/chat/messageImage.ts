@@ -1,5 +1,4 @@
 const MAX_COMPRESSED_SOURCE_BYTES = 10 * 1024 * 1024;
-const MAX_COMPRESSED_OUTPUT_BYTES = 2 * 1024 * 1024;
 const ACCEPTED_TYPES = new Set(['image/png', 'image/jpeg']);
 
 export async function chatUploadImageThumbnail(file: File, signal: AbortSignal): Promise<string | undefined> {
@@ -32,7 +31,7 @@ export class ChatImageError extends Error {
   }
 }
 
-export async function compressChatImage(file: File): Promise<File> {
+export async function compressChatImage(file: File, signal: AbortSignal): Promise<Blob> {
   if (!ACCEPTED_TYPES.has(file.type)) throw new ChatImageError('目前仅支持 PNG 或 JPEG 图片。');
   if (file.size > MAX_COMPRESSED_SOURCE_BYTES) throw new ChatImageError('待压缩图片不能超过 10 MB。');
   if (file.type === 'image/png') {
@@ -44,38 +43,35 @@ export async function compressChatImage(file: File): Promise<File> {
       if (type === 0x49444154) break; // IDAT
     }
   }
+  signal.throwIfAborted();
   let source: ImageBitmap;
   try {
     source = await createImageBitmap(file, { imageOrientation: 'from-image' });
   } catch {
     throw new ChatImageError('图片已损坏或无法读取。');
   }
+  let worker: Worker | undefined;
+  let abort: (() => void) | undefined;
   try {
     if (source.width <= 0 || source.height <= 0 || source.width * source.height > 40_000_000) {
       throw new ChatImageError('图片尺寸过大，请选择不超过 4000 万像素的图片。');
     }
-    const outputType = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
-    const widths = [2560, 2048, 1600].map((edge) => Math.min(edge, Math.max(source.width, source.height)));
-    const canvas = document.createElement('canvas');
-    const context = canvas.getContext('2d');
-    if (!context) throw new ChatImageError('当前设备无法处理图片。');
-    for (const edge of [...new Set(widths)]) {
-      const scale = edge / Math.max(source.width, source.height);
-      canvas.width = Math.max(1, Math.round(source.width * scale));
-      canvas.height = Math.max(1, Math.round(source.height * scale));
-      context.imageSmoothingEnabled = true;
-      context.imageSmoothingQuality = 'high';
-      context.clearRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(source, 0, 0, canvas.width, canvas.height);
-      for (const quality of outputType === 'image/png' ? [undefined] : [0.9, 0.82, 0.74]) {
-        const blob = await canvasToBlob(canvas, outputType, quality);
-        if (blob && blob.size > 0 && blob.size <= MAX_COMPRESSED_OUTPUT_BYTES) {
-          return new File([blob], outputType === 'image/png' ? 'image.png' : 'image.jpg', { type: outputType });
-        }
-      }
-    }
-    throw new ChatImageError('图片无法压缩到 2 MB 以内。');
+    signal.throwIfAborted();
+    // 窗口繁忙时画布编码可能等数秒。直接移交位图，让后台完成所有尺寸的尝试。
+    return await new Promise<Blob>((resolve, reject) => {
+      worker = new Worker(new URL('./messageImage.worker.ts', import.meta.url), { type: 'module' });
+      abort = () => reject(signal.reason);
+      signal.addEventListener('abort', abort, { once: true });
+      worker.onmessage = ({ data }: MessageEvent<Blob | null>) => {
+        if (data?.size) resolve(data);
+        else reject(new ChatImageError('图片优化失败。'));
+      };
+      worker.onerror = worker.onmessageerror = () => reject(new ChatImageError('当前设备无法处理图片。'));
+      worker.postMessage({ source, type: file.type }, [source]);
+    });
   } finally {
+    if (abort) signal.removeEventListener('abort', abort);
+    worker?.terminate();
     source.close();
   }
 }

@@ -34,7 +34,7 @@ import MarkdownText from './MarkdownText.vue';
 type PendingAttachment = DraftAttachment & {
   preparing: boolean;
   originalFile?: File; optimizedImage?: File; sendOriginal?: boolean; originalLimit?: number;
-  thumbnailRequest?: AbortController;
+  imageRequest?: AbortController;
   originalSizeError?: string;
 };
 const props = defineProps<{ group: GroupSummary; members: GroupMember[]; user: AuthUser; syncError?: string; recordingAttachment?: RecordingLibraryEntry; switchingGroup?: boolean }>();
@@ -366,7 +366,7 @@ function rejectAttachment(item: PendingAttachment, message: string) {
 }
 
 function revokePreview(item: PendingAttachment) {
-  item.thumbnailRequest?.abort();
+  item.imageRequest?.abort();
   if (pendingPreview.value?.id === item.id) pendingPreview.value = null;
   if (item.previewUrl.startsWith('blob:')) URL.revokeObjectURL(item.previewUrl);
 }
@@ -374,13 +374,13 @@ function revokePreview(item: PendingAttachment) {
 // 草稿依次解码小图；发送只取此刻已完成的结果，后续消息不等待预览。
 let preparingThumbnail = Promise.resolve();
 function prepareThumbnail(item: PendingAttachment) {
-  item.thumbnailRequest?.abort();
+  item.imageRequest?.abort();
   item.thumbnail = undefined;
   if (item.recordingId !== undefined || (item.kind === 'IMAGE' && !item.sendOriginal)) return;
   const format = chatMediaFormat(attachmentInfo(item));
   if (!format || !['image/jpeg', 'image/png', 'image/gif'].includes(format.contentType)) return;
   const file = item.file;
-  const request = item.thumbnailRequest = new AbortController();
+  const request = item.imageRequest = new AbortController();
   preparingThumbnail = preparingThumbnail.then(async () => {
     if (request.signal.aborted) return;
     const thumbnail = await chatUploadImageThumbnail(file, request.signal);
@@ -415,7 +415,8 @@ async function prepareAttachment(item: PendingAttachment) {
       // 大图逐张解码，后加入的普通文件可以先就绪。
       imagePreparation = imagePreparation.then(async () => {
         if (!pendingAttachments.value.includes(item)) return;
-        const optimized = await compressChatImage(original).catch(() => undefined);
+        const request = item.imageRequest = new AbortController();
+        const optimized = await compressChatImage(original, request.signal).catch(() => undefined);
         if (!pendingAttachments.value.includes(item)) return;
         // 优化结果发不了时，保留原文件并走统一的文件限额校验。
         if (optimized && optimized.size <= maxFileBytes) {
@@ -587,7 +588,7 @@ async function submit(restoreFocus = false) {
   clearAttachmentErrors();
   messageActionError.value = '';
   queued.forEach((draft, index) => {
-    draft.thumbnailRequest?.abort();
+    draft.imageRequest?.abort();
     const attachment: DraftAttachment = draft.recordingId !== undefined
       ? { id: draft.id, recordingId: draft.recordingId, kind: 'FILE', file: draft.file, previewUrl: draft.previewUrl }
       : { id: draft.id, kind: draft.sendOriginal ? 'FILE' : draft.kind, file: draft.file, previewUrl: draft.previewUrl, thumbnail: draft.thumbnail };
