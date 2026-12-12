@@ -10,6 +10,7 @@ import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.auth.model.AuthUser;
 import com.lycansync.api.common.error.ApiErrorCode;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -22,7 +23,6 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.Semaphore;
 
 /**
  * 有界、短期的 QQ 授权任务；回调验证身份，原发起端确认后才登录或绑定。
@@ -30,9 +30,11 @@ import java.util.concurrent.Semaphore;
  * @author Wreckloud
  * @since 2026-11-03
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class QqLoginService {
+    private static final int MAX_PENDING = 128;
     private final QqConfigurationService settings;
     private final QqIdentityClient client;
     private final QqIdentityMapper identities;
@@ -43,9 +45,7 @@ public class QqLoginService {
     private final TransactionTemplate transactions;
     private final Clock systemClock;
     private final AccessLinkService invitations;
-    private static final int MAX_PENDING = 128;
     private final Map<String, Pending> pending = new LinkedHashMap<>();
-    private final Semaphore exchanging = new Semaphore(4);
 
     public record Start(String request, String authorizationUrl) { }
     public record Authorization(String url, String browserProof) { }
@@ -144,16 +144,15 @@ public class QqLoginService {
             }
             flow.status = "EXCHANGING";
         }
-        if (!exchanging.tryAcquire()) {
-            synchronized (flow) { flow.status = "FAILED"; flow.error = "授权服务繁忙，请重新登录"; }
-            return;
-        }
         try {
             QqIdentityClient.Identity identity = client.exchange(code, flow.configuration);
             synchronized (flow) { flow.identity = identity; flow.status = "READY"; }
         } catch (AuthException exception) {
             synchronized (flow) { flow.status = "FAILED"; flow.error = exception.getMessage(); }
-        } finally { exchanging.release(); }
+        } catch (RuntimeException exception) {
+            log.error("QQ 身份验证异常，类型 {}", exception.getClass().getSimpleName());
+            synchronized (flow) { flow.status = "FAILED"; flow.error = "无法完成 QQ 身份验证，请重新授权"; }
+        }
     }
 
     public Result result(String request, String proof) {

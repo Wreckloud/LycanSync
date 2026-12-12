@@ -92,6 +92,19 @@ class QqLoginServiceTests {
     }
 
     @Test
+    void unexpectedExchangeFailureEndsTheFlowWithoutExposingDetails() {
+        var start = start(false, null);
+        var authorization = service.authorize(start.request(), null);
+        when(client.exchange(eq("test-code"), any())).thenThrow(new IllegalStateException("private"));
+        service.callback(start.request(), authorization.browserProof(), "test-code", null);
+        var result = service.result(start.request(), authorization.browserProof());
+        assertThat(result.ready()).isFalse();
+        assertThat(result.error()).isEqualTo("无法完成 QQ 身份验证，请重新授权");
+        assertThatThrownBy(() -> service.exchange(start.request(), VERIFIER)).isInstanceOf(AuthException.class);
+        verifyNoInteractions(sessions);
+    }
+
+    @Test
     void exchangeRequiresOriginalVerifierAndNewAccountIsNeverAdministrator() {
         var start = start(false, null); ready(start);
         assertThatThrownBy(() -> service.exchange(start.request(), "x".repeat(43))).isInstanceOf(AuthException.class);

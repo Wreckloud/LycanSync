@@ -1,7 +1,9 @@
 package com.lycansync.api.auth.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lycansync.api.auth.exception.AuthException;
 import com.lycansync.api.auth.model.QqConfiguration;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 import javax.imageio.ImageIO;
@@ -11,8 +13,14 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -30,8 +38,21 @@ class QqIdentityClientTests {
     private static final String SMALL = "https://q.qlogo.cn/small";
     private final List<String> downloads = new ArrayList<>();
 
+    private final QqIdentityClient client = spy(new QqIdentityClient(new ObjectMapper()));
+    private final QqConfiguration settings = new QqConfiguration(true, "12345", "test",
+            "https://example.com/api/auth/qq/callback");
+
+    @AfterEach
+    void close() {
+        client.close();
+    }
+
     private String exchange(String large, String small, String valid) throws Exception {
-        var client = spy(new QqIdentityClient(new ObjectMapper()));
+        mockProfile(large, small, valid);
+        return client.exchange("test", settings).avatar();
+    }
+
+    private void mockProfile(String large, String small, String valid) throws Exception {
         var png = new ByteArrayOutputStream();
         ImageIO.write(new BufferedImage(32, 32, BufferedImage.TYPE_INT_RGB), "png", png);
         doAnswer(call -> {
@@ -50,8 +71,64 @@ class QqIdentityClientTests {
             };
             return body.getBytes(StandardCharsets.UTF_8);
         }).when(client).fetch(any(URI.class), anyInt());
-        return client.exchange("test", new QqConfiguration(true, "12345", "test",
-                "https://example.com/api/auth/qq/callback")).avatar();
+    }
+
+    @Test
+    void identityChecksStillHaveFourSlotsAndReleaseThemAfterFailure() throws Exception {
+        var started = new CountDownLatch(4);
+        var release = new CountDownLatch(1);
+        doAnswer(call -> {
+            started.countDown();
+            release.await(5, TimeUnit.SECONDS);
+            return new byte[0];
+        }).when(client).fetch(any(URI.class), anyInt());
+        var callers = Executors.newFixedThreadPool(4);
+        try {
+            for (int i = 0; i < 4; i++) callers.submit(() -> client.exchange("test", settings));
+            assertTrue(started.await(2, TimeUnit.SECONDS));
+            var busy = assertThrows(AuthException.class, () -> client.exchange("test", settings));
+            assertEquals("授权服务繁忙，请重新登录", busy.getMessage());
+        } finally {
+            release.countDown();
+            callers.shutdown();
+        }
+        assertTrue(callers.awaitTermination(2, TimeUnit.SECONDS));
+        assertEquals(DefaultAvatar.value(), exchange("", "", ""));
+    }
+
+    @Test
+    void slowAvatarsShareOneDeadlineAndDoNotBlockAnotherIdentity() throws Exception {
+        mockProfile(LARGE, SMALL, "");
+        var started = new CountDownLatch(4);
+        var release = new CountDownLatch(1);
+        doAnswer(call -> {
+            started.countDown();
+            release.await(10, TimeUnit.SECONDS);
+            return new byte[0];
+        }).when(client).fetch(URI.create(LARGE), 512 * 1024);
+        var callers = Executors.newFixedThreadPool(5);
+        try {
+            var pending = new ArrayList<Future<QqIdentityClient.Identity>>();
+            for (int i = 0; i < 4; i++) pending.add(callers.submit(() -> client.exchange("test", settings)));
+            assertTrue(started.await(2, TimeUnit.SECONDS));
+            var fifth = callers.submit(() -> client.exchange("test", settings));
+            assertEquals(DefaultAvatar.value(), fifth.get(1, TimeUnit.SECONDS).avatar());
+            for (var identity : pending) assertEquals(DefaultAvatar.value(), identity.get(4, TimeUnit.SECONDS).avatar());
+            assertTrue(downloads.isEmpty());
+        } finally {
+            release.countDown();
+            callers.shutdownNow();
+        }
+    }
+
+    @Test
+    void unexpectedAvatarFailureKeepsVerifiedIdentity() throws Exception {
+        mockProfile(LARGE, SMALL, "");
+        doAnswer(call -> { throw new IllegalStateException("image"); })
+                .when(client).fetch(URI.create(LARGE), 512 * 1024);
+        var identity = client.exchange("test", settings);
+        assertEquals("test", identity.nickname());
+        assertEquals(DefaultAvatar.value(), identity.avatar());
     }
 
     @Test
