@@ -158,7 +158,10 @@ function createStartupUpdate({ enabled, version, createUpdater, onChange, before
         return;
       }
       cancellationToken = result.cancellationToken;
-      publish({ phase: 'downloading', nextVersion: result.updateInfo.version, percent: 0, message: '正在下载新版…' });
+      const nextVersion = result.updateInfo.version;
+      const message = state.intent === 'manual' && state.nextVersion !== nextVersion
+        ? `已发现更新版本，正在下载 ${nextVersion}…` : '正在下载新版…';
+      publish({ phase: 'downloading', nextVersion, percent: 0, message });
       const downloadingAt = performance.now();
       // SDK 负责缓存复用、SHA-512 与可用的签名校验；校验成功才会结束 downloadUpdate。
       const files = await updater.downloadUpdate(cancellationToken);

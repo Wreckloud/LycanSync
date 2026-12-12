@@ -349,6 +349,24 @@ test('设置重启更新桥接是无参数固定 IPC，不接受下载源或安�
   assert.match(preload, /restartForUpdate: \(\) => ipcRenderer\.invoke\('update:restart'\)/);
 });
 
+test('手动确认后版本变化，直接下载并在进度更新时保留实际版本提示', async () => {
+  const f = fixture();
+  f.startup.cancel();
+  f.available();
+  assert.equal((await f.startup.checkOnly()).nextVersion, '0.0.4');
+  f.updater.checkForUpdates = async () => ({ ...await f.checks.promise, updateInfo: { version: '0.0.5' } });
+  const installing = f.startup.install();
+  await flush();
+  assert.equal(f.counts().downloadCount, 1);
+  f.updater.emit('download-progress', { percent: 42 });
+  const state = f.startup.getState();
+  assert.equal(state.percent, 42);
+  assert.equal(state.nextVersion, '0.0.5');
+  assert.equal(state.message, '已发现更新版本，正在下载 0.0.5…');
+  f.startup.cancel();
+  await installing;
+});
+
 test('手动更新复用下载链路，重复确认共用任务，准备期间不显示虚假的完成百分比', async () => {
   const prepared = deferred();
   const timings = [];
@@ -362,6 +380,7 @@ test('手动更新复用下载链路，重复确认共用任务，准备期间�
   await flush();
   assert.equal(f.startup.getState().intent, 'manual');
   assert.equal(f.startup.getState().phase, 'downloading');
+  assert.equal(f.startup.getState().message, '正在下载新版…');
   await assert.rejects(f.startup.checkOnly(), /更新尚未结束/);
   f.downloads.resolve(['verified-installer.exe']);
   await flush();
@@ -429,6 +448,7 @@ test('下载完成并通过 SDK 校验后才准备退出，静默安装并重新
   await flush();
   assert.equal(f.startup.getState().phase, 'downloading');
   f.updater.emit('download-progress', { percent: 42.9 });
+  assert.equal(f.startup.getState().message, '正在下载新版…');
   assert.equal(f.startup.getState().percent, 42);
   assert.equal(f.counts().prepared, 0);
   assert.equal(f.installs.length, 0);
