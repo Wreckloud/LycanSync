@@ -57,6 +57,12 @@ function close() {
   else emit('close');
 }
 
+const joinedIds = computed(() => props.group.members && new Set(props.group.members.map(member => member.userId)));
+function isJoined(member: MemberOption) {
+  // 候选页只在群名单首次到达前提供加入状态，之后以群变更通知带来的名单为准。
+  return joinedIds.value?.has(member.userId) ?? member.joined === true;
+}
+
 function loadCandidates(search: string, offset: number, signal: AbortSignal) {
   return findGroupCandidates(props.group.id, search, offset, signal);
 }
@@ -242,7 +248,7 @@ onScopeDispose(() => {
       </div>
       <div v-else-if="mode === 'invite'" class="management-body">
         <MemberPicker v-if="ownerInvitation" v-model:search="search" :load="loadCandidates" :disabled="busy" action="添加" label="搜索服务器成员"
-          :joined-ids="group.members?.map(member => member.userId)" @select="addMember" />
+          :is-joined="isJoined" :members-error="listError" @select="addMember" />
         <div class="management-code" :class="{ 'after-member-picker': ownerInvitation }"><label for="group-invite-code">入群链接</label>
           <div><input id="group-invite-code" :value="invitationUrl" :placeholder="loadingCode ? '正在读取…' : undefined" readonly /><button type="button" :disabled="busy || !invitationUrl" @click="copyInvitation">复制入群链接</button></div>
           <small>已有本服账号的朋友可打开链接或粘贴到「加入群组」。<button v-if="group.role === 'OWNER'" type="button" :disabled="busy || loadingCode" @click="refreshCode">更换入群链接</button></small>

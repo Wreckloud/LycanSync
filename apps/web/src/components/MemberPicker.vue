@@ -8,7 +8,7 @@ export interface MemberOption { userId: string; nickname: string; avatar: string
 const props = defineProps<{
   members?: MemberOption[]; pendingMembers?: boolean; membersError?: string;
   load?: (search: string, offset: number, signal: AbortSignal) => Promise<{ members: MemberOption[]; hasMore: boolean }>;
-  disabled?: boolean; selected?: string; action?: string; label?: string; joinedIds?: string[];
+  disabled?: boolean; selected?: string; action?: string; label?: string; isJoined?: (member: MemberOption) => boolean;
 }>();
 const emit = defineEmits<{ select: [member: MemberOption] }>();
 const scrollPosition = defineModel<number>('scrollPosition', { default: 0 });
@@ -79,7 +79,7 @@ function checkScroll() {
   if (element && element.clientHeight > 0 && hasMore.value && !error.value && element.scrollHeight - element.scrollTop - element.clientHeight < 48) void loadMore();
 }
 function unavailable(member: MemberOption) {
-  return props.disabled || member.role === 'OWNER' || member.joined || props.joinedIds?.includes(member.userId);
+  return props.disabled || member.role === 'OWNER' || props.isJoined?.(member);
 }
 watch(search, () => {
   refresh?.abort();
@@ -93,7 +93,8 @@ watch(() => [props.load, props.disabled], () => { if (props.load && !props.disab
 onMounted(() => {
   if (list.value && !props.load) list.value.scrollTop = scrollPosition.value;
 });
-const refreshTimer = props.load ? setInterval(refreshVisiblePages, 15000) : undefined;
+// 有实时群名单的邀请窗口无需定时重读所有已浏览的候选页。
+const refreshTimer = props.load && !props.isJoined ? setInterval(refreshVisiblePages, 15000) : undefined;
 onScopeDispose(() => { refresh?.abort(); request?.abort(); clearTimeout(timer); clearInterval(refreshTimer); });
 </script>
 
@@ -104,7 +105,7 @@ onScopeDispose(() => { refresh?.abort(); request?.abort(); clearTimeout(timer); 
       <div v-for="member in visibleMembers" :key="member.userId" class="member-picker-row">
         <Avatar :src="member.avatar" :icon-size="36" />
         <strong><span>{{ member.nickname }}</span><Crown v-if="member.role === 'OWNER'" :size="13" aria-label="群主" /></strong>
-        <button type="button" :disabled="unavailable(member)" :aria-pressed="selected === member.userId" @click="emit('select', member)"><slot name="action-label" :member="member">{{ member.joined || joinedIds?.includes(member.userId) ? '已加入' : selected === member.userId ? '已选择' : action ?? '选择' }}</slot></button>
+        <button type="button" :disabled="unavailable(member)" :aria-pressed="selected === member.userId" @click="emit('select', member)"><slot name="action-label" :member="member">{{ isJoined?.(member) ? '已加入' : selected === member.userId ? '已选择' : action ?? '选择' }}</slot></button>
       </div>
       <p v-if="!pendingMembers && !loading && !error && !visibleMembers.length">没有匹配的成员</p>
       <InlineFeedback :message="error" :pending="loading || (pendingMembers && !membersError) ? '正在查找成员…' : ''" />

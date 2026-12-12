@@ -16,12 +16,12 @@ const compiled = ts.transpile(source.statements.filter(statement => {
 }).map(statement => statement.getText(source)).join('\n'), { target: ts.ScriptTarget.ES2022 });
 const scopes: ReturnType<typeof effectScope>[] = [];
 afterEach(() => { scopes.splice(0).forEach(scope => scope.stop()); vi.useRealTimers(); });
-function setup() {
+function setup(isJoined?: (member: MemberOption) => boolean) {
   vi.useFakeTimers();
   const scope = effectScope(); scopes.push(scope);
   const load = vi.fn((_query: string, _offset: number, _signal: AbortSignal): Promise<{ members: MemberOption[]; hasMore: boolean }> =>
     Promise.resolve({ members: [{ userId: 'friend', nickname: '朋友', avatar: '' }], hasMore: false }));
-  const state = { props: { load, disabled: false }, loading: ref(false), error: ref(''), search: ref(''), scrollPosition: ref(0),
+  const state = { props: { load, isJoined, disabled: false }, loading: ref(false), error: ref(''), search: ref(''), scrollPosition: ref(0),
     results: ref<MemberOption[]>([]), hasMore: ref(false), list: ref<{ scrollHeight: number; scrollTop: number; clientHeight: number } | null>(null) };
   const actions = scope.run(() => runInNewContext(`${compiled}; ({ loadMore, checkScroll, unavailable })`,
     { ...state, nextTick, watch, onScopeDispose, AbortController, Error, document: { hidden: false }, setInterval, clearInterval, setTimeout, clearTimeout })) as { loadMore(): Promise<void>; checkScroll(): void; unavailable(member: MemberOption): boolean };
@@ -71,6 +71,22 @@ it('返回列表恢复阅读位置，修改搜索时回到顶部', async () => {
   f.state.search.value = '朋友'; await nextTick();
   expect(f.state.scrollPosition.value).toBe(0);
   expect(f.state.list.value.scrollTop).toBe(0);
+});
+
+it('邀请窗口使用实时名单，浏览多页后不再每 15 秒重查候选人', async () => {
+  const joined = new Set<string>();
+  const f = setup(member => joined.has(member.userId));
+  const member = { userId: 'first', nickname: '首位', avatar: '', joined: false };
+  f.state.props.load.mockResolvedValueOnce({ members: [member], hasMore: true });
+  await f.loadMore();
+  await f.loadMore();
+  f.state.list.value = { scrollHeight: 900, scrollTop: 120, clientHeight: 260 };
+  joined.add(member.userId);
+  expect(f.unavailable(member)).toBe(true);
+  joined.clear();
+  expect(f.unavailable({ ...member, joined: true })).toBe(false);
+  await vi.advanceTimersByTimeAsync(45000);
+  expect(f.state.props.load).toHaveBeenCalledTimes(2);
 });
 
 it('后台刷新合并已读页，保留位置和搜索，关闭窗口即停止', async () => {

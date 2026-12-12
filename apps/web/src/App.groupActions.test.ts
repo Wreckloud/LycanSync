@@ -318,9 +318,21 @@ it('销毁 App 取消菜单读取并使未完成创建失效', async () => {
   expect(state.refreshGroups).not.toHaveBeenCalled();
 });
 
+it('群主打开邀请时补齐缺失的名单，普通成员只需入群链接', async () => {
+  const { app, state } = setup();
+  state.selectedGroupDetail.value = null;
+  state.groups.value[0].role = 'MEMBER';
+  await app.openGroupAction('invite');
+  expect(state.findGroup).not.toHaveBeenCalled();
+  state.groups.value[0].role = 'OWNER';
+  await app.openGroupAction('invite');
+  expect(state.findGroup).toHaveBeenCalledOnce();
+  expect(state.management.value?.group.members).toEqual([]);
+});
+
 it.each(['edit', 'invite', 'members'] as const)('%s 使用已加载的群资料同步打开', (mode) => {
   const { app, state } = setup();
-  if (mode !== 'members') state.selectedGroupDetail.value = null;
+  if (mode === 'edit') state.selectedGroupDetail.value = null;
   void app.openGroupAction(mode);
   expect(mode === 'edit' ? state.editorOpen.value : state.management.value?.mode === mode).toBe(true);
   expect(state.findGroup).not.toHaveBeenCalled();

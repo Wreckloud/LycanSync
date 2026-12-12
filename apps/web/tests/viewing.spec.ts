@@ -3646,6 +3646,57 @@ test('连续切群时手柄沿底边续接，折叠状态跟随当前通话', as
     .toBe((await page.locator('.group-header').boundingBox())!.y + (await page.locator('.group-header').boundingBox())!.height);
 });
 
+test('邀请窗口通过群变更同步加入和离开，保留搜索与位置，不重读候选页', async ({ page }, testInfo) => {
+  const group = groups[1]!;
+  const newcomer = { userId: 'new', nickname: '成员新', avatar: '', role: 'MEMBER' };
+  let members = group.members;
+  let candidateReads = 0;
+  let notify!: () => void;
+  const change = new Promise<void>(resolve => { notify = resolve; });
+  await page.route('**/api/groups/viewing-group-1', route => route.fulfill({
+    json: { ...group, members, memberCount: members.length },
+  }));
+  await page.route('**/api/groups/viewing-group-1/presences', route => route.fulfill({
+    json: members.map(({ userId }) => ({ userId, status: 'OFFLINE' })),
+  }));
+  await page.route('**/api/groups/viewing-group-1/presence-changes*', async route => {
+    const cursor = new URL(route.request().url()).searchParams.get('version');
+    if (cursor === '2') return new Promise<void>(() => {});
+    if (cursor === '1') await change;
+    const version = cursor ? 2 : 1;
+    await route.fulfill({ json: { serverInstanceId: 'test', version, detailVersion: version, changed: true } });
+  });
+  await page.route('**/api/groups/viewing-group-1/invite-code', route => route.fulfill({ json: { code: 'TEST' } }));
+  await page.route('**/api/groups/viewing-group-1/candidates?*', route => {
+    candidateReads++;
+    return route.fulfill({ json: { hasMore: false, members: [
+      ...group.members.slice(2).map(member => ({ ...member, joined: true })), { ...newcomer, joined: false },
+    ] } });
+  });
+  await page.getByRole('button', { name: /^另一群组，/ }).click();
+  await page.getByRole('button', { name: '群组菜单' }).click();
+  await page.getByRole('button', { name: '邀请成员', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '邀请成员' });
+  const search = dialog.getByRole('searchbox');
+  const list = dialog.locator('.member-picker-list');
+  const newcomerRow = list.locator('.member-picker-row').filter({ hasText: '成员新' });
+  const leavingRow = list.locator('.member-picker-row').filter({ hasText: '成员H' });
+  await expect(newcomerRow.getByRole('button', { name: '添加' })).toBeEnabled();
+  await search.fill('成员');
+  await expect.poll(() => candidateReads).toBe(2);
+  await expect(leavingRow.getByRole('button', { name: '已加入' })).toBeDisabled();
+  const top = await list.evaluate(node => node.scrollTop = node.scrollHeight - node.clientHeight);
+  await dialog.screenshot({ path: testInfo.outputPath('invite-before.png'), animations: 'disabled' });
+  members = [...group.members.filter(member => member.userId !== 'H'), newcomer];
+  notify();
+  await expect(newcomerRow.getByRole('button', { name: '已加入' })).toBeDisabled();
+  await expect(leavingRow.getByRole('button', { name: '添加' })).toBeEnabled();
+  await expect(search).toHaveValue('成员');
+  expect(await list.evaluate(node => node.scrollTop)).toBe(top);
+  expect(candidateReads).toBe(2);
+  await dialog.screenshot({ path: testInfo.outputPath('invite-after.png'), animations: 'disabled' });
+});
+
 test('群资料和邀请窗口在网络读取完成前可操作', async ({ page }) => {
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });

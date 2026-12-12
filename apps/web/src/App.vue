@@ -486,7 +486,8 @@ async function loadGroup(groupId: string, { preferCache = false, invalidatePendi
   try {
     const detail = await readWithRetry(() => findGroup(groupId, request.signal), () =>
       !request.signal.aborted && management.value?.group.id === groupId
-        && (management.value.mode === 'members' || management.value.mode === 'transfer'));
+        && (management.value.mode === 'members' || management.value.mode === 'transfer'
+          || (management.value.mode === 'invite' && management.value.group.role === 'OWNER')));
     if (request.signal.aborted) return;
     if (accountCache.revision === cacheRevision) rememberGroupDetail(detail);
     const summary = groups.value.find(group => group.id === groupId);
@@ -717,8 +718,8 @@ async function openGroupAction(action: 'edit' | NonNullable<typeof management.va
   const detail = selectedGroupDetail.value;
   management.value = { group: detail?.id === groupId ? { ...detail, ...summary } : summary, mode: action };
   // 首次打开复用当前群的成员请求，窗口可在请求完成前关闭或搜索。
-  if ((action === 'members' || action === 'transfer') && (!management.value.group.members || groupDetailError.value)
-      && !groupLoading.value) {
+  const needsMembers = action === 'members' || action === 'transfer' || (action === 'invite' && summary.role === 'OWNER');
+  if (needsMembers && (!management.value.group.members || groupDetailError.value) && !groupLoading.value) {
     if (groupDetailFailure.value?.groupId === groupId) groupDetailFailure.value = null;
     await loadGroup(groupId);
   }
