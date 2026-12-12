@@ -17,6 +17,7 @@ export function startRoomLatency(room: Room) {
   const expiry = new Map<Participant, ReturnType<typeof setTimeout>>();
   let timer: ReturnType<typeof setTimeout>;
   let stopped = false;
+  let sending = false;
 
   function forget(participant: Participant) {
     clearTimeout(expiry.get(participant));
@@ -35,6 +36,16 @@ export function startRoomLatency(room: Room) {
     update(sender, payload[0] * 256 + payload[1]);
   }
 
+  async function send(value: number) {
+    sending = true;
+    try {
+      // 两字节大端毫秒数，身份只取房间事件中的发送者。
+      await room.localParticipant.publishData(Uint8Array.of(value >> 8, value), { topic: LATENCY_TOPIC, reliable: false });
+    } catch {
+      // 数据通道恢复后只发新读数，旧值不补发。
+    } finally { sending = false; }
+  }
+
   async function sample() {
     try {
       const measured = await measure();
@@ -42,11 +53,10 @@ export function startRoomLatency(room: Room) {
       const value = Math.round(measured);
       if (value < 0 || value > 0xffff) return;
       update(room.localParticipant, value);
-      if (!room.remoteParticipants.size || room.localParticipant.permissions?.canPublishData === false) return;
-      // 两字节大端毫秒数，过期样本不重传，身份只取房间事件中的发送者。
-      await room.localParticipant.publishData(Uint8Array.of(value >> 8, value), { topic: LATENCY_TOPIC, reliable: false });
+      // 建立数据通道可能要等数秒，不能阻塞本机测量，也不排队积压。
+      if (!sending && room.remoteParticipants.size && room.localParticipant.permissions?.canPublishData !== false) void send(value);
     } catch {
-      // 统计或数据通道暂不可用时等下次新样本，已有数值按原期限失效。
+      // 统计暂不可用时等下次新样本，已有数值按原期限失效。
     } finally {
       if (!stopped) timer = setTimeout(sample, SAMPLE_MS);
     }

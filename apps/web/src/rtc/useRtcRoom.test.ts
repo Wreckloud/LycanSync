@@ -433,6 +433,35 @@ function configureNativeScreenDesktop(options: {
 describe('room media lifecycle', () => {
   const musicSource = { id: 'isolated-player', application: 'vlc', name: 'VLC' };
 
+  it('延迟同步阻塞时本机继续测量，发送不排队，失败后只发新值', async () => {
+    configureNativeMicrophoneDesktop();
+    vi.useFakeTimers();
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom())!;
+    const sending = deferred<void>();
+    try {
+      addRemoteParticipant('friend');
+      await rtc.join('voice');
+      const room = rtc.room.value!;
+      let responsesReceived = 0;
+      const getStats = async () => new Map<string, unknown>([
+        ['transport', { id: 'transport', type: 'transport', selectedCandidatePairId: 'pair' }],
+        ['pair', { type: 'candidate-pair', id: 'pair', state: 'succeeded',
+          responsesReceived: ++responsesReceived, currentRoundTripTime: responsesReceived / 1000 }],
+      ]);
+      Object.assign(room, { engine: { pcManager: { publisher: { getStats } } } });
+      const sent = () => rtcMocks.sentPackets.filter(packet => packet.options.topic === 'lycansync.latency.v1');
+      rtcMocks.publishData.mockImplementationOnce(() => sending.promise);
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(roomLatency(room.localParticipant)).toBe(3);
+      expect(sent()).toHaveLength(1);
+      sending.reject(new Error('data channel unavailable'));
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(sent().map(packet => [...packet.payload])).toEqual([[0, 1], [0, 4]]);
+      await rtc.leave();
+    } finally { sending.resolve(); scope.stop(); vi.useRealTimers(); }
+  });
+
   it('没有共享或麦克风轨道也能交换各自的延迟，旧反馈到期且离房后不再接收', async () => {
     configureNativeMicrophoneDesktop();
     vi.useFakeTimers();
