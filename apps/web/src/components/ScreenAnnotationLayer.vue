@@ -39,7 +39,8 @@ const videoSize = shallowRef({ width: 0, height: 0 });
 const viewport = shallowRef({ width: 0, height: 0 });
 const hoverTip = shallowRef<PenTip>();
 const eraseHover = shallowRef<string>();
-const erasing = shallowRef(false);
+const rightPressed = shallowRef(false);
+const erasing = computed(() => (props.brushTool === 'eraser') !== rightPressed.value);
 const pointScale = ANNOTATION_COORDINATE_MAX / 65535;
 const viewBox = `0 0 ${ANNOTATION_COORDINATE_MAX} ${ANNOTATION_COORDINATE_MAX}`;
 const sampleDistance = 4;
@@ -178,8 +179,9 @@ function startPress(event: PointerEvent) {
   const target = event.currentTarget as SVGSVGElement;
   target.setPointerCapture(event.pointerId);
   const base = { pointer: event.pointerId, target, button: event.button === 2 ? 2 : 1, operationId: crypto.randomUUID() };
-  if (event.button === 2 || props.brushTool === 'eraser') {
-    erasing.value = true;
+  rightPressed.value = event.button === 2;
+  eraseHover.value = undefined;
+  if (erasing.value) {
     showHover();
     press = { ...base, kind: 'erase', previous: { x: event.clientX, y: event.clientY } };
     eraseAt(event, press);
@@ -246,7 +248,7 @@ function movePointer(event: PointerEvent) {
   if (!props.drawing || !event.isPrimary || (press && press.pointer !== event.pointerId)) return;
   if (press && !(event.buttons & press.button)) { finishPress(event); return; }
   if (press?.kind === 'erase') { eraseAt(event, press); return; }
-  if (props.brushTool === 'eraser') {
+  if (erasing.value) {
     const element = event.target as Element;
     const id = element.getAttribute('data-annotation-id');
     const author = element.getAttribute('data-annotation-author');
@@ -263,7 +265,7 @@ function releaseCapture() {
   heldStrokeRefresh = undefined;
   const stroke = press;
   press = undefined;
-  erasing.value = false;
+  rightPressed.value = false;
   if (stroke?.target.hasPointerCapture(stroke.pointer)) stroke.target.releasePointerCapture(stroke.pointer);
 }
 
@@ -326,7 +328,7 @@ watch([() => props.brushColor, () => props.brushWidth], () => {
 
 <template>
   <div v-if="canvas.width > 0 && canvas.height > 0" class="screen-annotation-layer"
-    :class="{ 'is-drawing': drawing, 'is-erasing': erasing || brushTool === 'eraser' }"
+    :class="{ 'is-drawing': drawing, 'is-erasing': erasing }"
     :style="{ width: `${canvas.width}px`, height: `${canvas.height}px` }" aria-hidden="true">
     <svg :viewBox="viewBox" preserveAspectRatio="none" class="screen-annotation-canvas"
       @pointerdown.stop="startPress" @pointerenter="movePointer" @pointermove.stop="movePointer" @pointerup.stop="finishPress"

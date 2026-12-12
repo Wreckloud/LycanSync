@@ -2710,6 +2710,26 @@ test('共享画笔切换不撑高底栏，Ctrl+Z 恢复上一次笔迹操作', a
   const x = bounds.x + bounds.width * .25;
   const y = bounds.y + bounds.height * .3;
   const step = Math.min(55, bounds.height * .15);
+  const eraser = tile.getByRole('button', { name: '橡皮', exact: true });
+  const layer = tile.locator('.screen-annotation-layer');
+  await eraser.click();
+  await expect(eraser).toHaveAttribute('aria-pressed', 'true');
+  await expect(layer).toHaveClass(/is-erasing/);
+  await page.mouse.move(x, y);
+  await page.mouse.down({ button: 'right' });
+  await expect(layer).not.toHaveClass(/is-erasing/);
+  await page.mouse.move(x + step * 2, y, { steps: 10 });
+  await expect(layer.locator('.screen-annotation-hover-tip')).toBeVisible();
+  await page.mouse.up({ button: 'right' });
+  await expect(layer).toHaveClass(/is-erasing/);
+  await expect(ink).toHaveCount(1);
+  expect(await ink.evaluate(path => (path as SVGPathElement).getTotalLength())).toBeGreaterThan(50);
+  await tile.screenshot({ path: testInfo.outputPath('brush-eraser-selected.png') });
+  await page.mouse.click(x + step, y);
+  await expect(ink).toHaveCount(0);
+  await eraser.click();
+  await expect(layer).not.toHaveClass(/is-erasing/);
+
   const draw = async (row: number, pause = false) => {
     await page.mouse.move(x, row);
     await page.mouse.down();

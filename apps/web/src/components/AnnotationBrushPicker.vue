@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, ref, useId, watch } from 'vue';
-import { ChevronRight, Eraser, MousePointer2, Palette, PenLine, Pencil, Trash2 } from '@lucide/vue';
+import { ChevronRight, Eraser, MousePointer2, Palette, Pencil, Trash2 } from '@lucide/vue';
 import {
   ANNOTATION_HUE_LIGHTNESS, ANNOTATION_HUE_SATURATION, ANNOTATION_WIDTHS, annotationColorAtHue, annotationColorHue,
   DEFAULT_ANNOTATION_COLOR, type AnnotationMode,
@@ -67,7 +67,6 @@ function selectInput(input: typeof inputs[number]['id']) {
 function selectMode(mode: AnnotationMode) {
   if (!brush || brush.mode.value === mode) return;
   brush.mode.value = mode;
-  brush.tool.value = 'brush';
   setPalette();
 }
 
@@ -130,18 +129,15 @@ function escape(event: KeyboardEvent) {
           <span class="annotation-brush-ink" />
         </span>
       </button>
-      <template v-if="brush.mode.value === 'keep'">
-        <button type="button" class="annotation-brush-tool" :aria-pressed="brush.tool.value === 'eraser'"
-          :aria-label="brush.tool.value === 'eraser' ? '返回画笔' : '擦除整笔'" :title="brush.tool.value === 'eraser' ? '返回画笔' : '擦除整笔'"
-          @click="toggleEraser">
-          <PenLine v-if="brush.tool.value === 'eraser'" :size="15" aria-hidden="true" />
-          <Eraser v-else :size="15" aria-hidden="true" />
-        </button>
-        <button type="button" class="annotation-brush-tool" aria-label="清屏" title="清空自己的笔迹 · Ctrl+Z 撤销"
-          :disabled="!canClear" @click="clearMarks">
-          <Trash2 :size="14" aria-hidden="true" />
-        </button>
-      </template>
+      <button type="button" class="annotation-brush-tool" aria-label="橡皮" :aria-pressed="brush.tool.value === 'eraser'"
+        :title="brush.tool.value === 'eraser' ? '切回画笔 · 当前左键擦除，右键绘制' : '切换橡皮 · 当前左键绘制，右键擦除'"
+        @click="toggleEraser">
+        <Eraser :size="15" aria-hidden="true" />
+      </button>
+      <button type="button" class="annotation-brush-tool" aria-label="清屏" title="清空自己的笔迹 · Ctrl+Z 撤销"
+        :disabled="!canClear" @click="clearMarks">
+        <Trash2 :size="14" aria-hidden="true" />
+      </button>
     </template>
 
     <Transition :name="menuMotion" @before-leave="($event as HTMLElement).inert = true">
