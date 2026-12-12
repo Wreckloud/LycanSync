@@ -79,12 +79,24 @@ describe('audioPreferences', () => {
     });
   });
 
-  it('保留旧版偏好并为缺少的处理开关补充默认值', () => {
+  it('新账号默认背景 25%、聚焦 50%，已保存的旧值或静音不变', () => {
+    const storage = memoryStorage();
+    expect(loadAudioPreferences('new-user', storage)).toMatchObject({
+      backgroundMediaVolume: 0.25, focusedShareVolume: 0.50, focusedMediaBackground: 'reduce',
+    });
+    for (const [backgroundMediaVolume, focusedShareVolume] of [[0.10, 0.20], [0, 0]]) {
+      const saved = { backgroundMediaVolume, focusedShareVolume };
+      storage.setItem('lycansync.audio-preferences.v1.old-user', JSON.stringify(saved));
+      expect(loadAudioPreferences('old-user', storage)).toMatchObject(saved);
+    }
+  });
+
+  it('保留旧版偏好并为缺少的媒体音量和处理开关补充默认值', () => {
     const storage = { getItem: () => JSON.stringify({ inputGain: 0.8, outputVolume: 1.2 }) };
     expect(loadAudioPreferences('local-user', storage)).toMatchObject({
       inputGain: 0.8,
       outputVolume: 1.2,
-      backgroundMediaVolume: 0.10, focusedShareVolume: 0.20, focusedMediaBackground: 'reduce',
+      backgroundMediaVolume: 0.25, focusedShareVolume: 0.50, focusedMediaBackground: 'reduce',
       voiceVolumeBalance: true,
       echoCancellation: true,
       noiseSuppression: true,
