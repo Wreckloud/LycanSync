@@ -5,6 +5,7 @@ import ts from 'typescript';
 import { computed, effectScope, nextTick, onScopeDispose, reactive, ref, watch } from 'vue';
 import { expect, it, vi } from 'vitest';
 import type { StoredEntranceSound } from '../../rtc/entranceSound';
+import type { AudioOutputBinding } from '../../rtc/useAudioOutput';
 
 const script = parse(readFileSync(new URL('./SoundSettings.vue', import.meta.url), 'utf8')).descriptor.scriptSetup!.content;
 const sourceFile = ts.createSourceFile('SoundSettings.ts', script, ts.ScriptTarget.Latest, true);
@@ -13,7 +14,7 @@ const callbacks = sourceFile.statements.filter((statement) => !ts.isImportDeclar
 const compiled = ts.transpile(callbacks, { target: ts.ScriptTarget.ES2022 });
 const clip: StoredEntranceSound = { name: '测试音效', normalization: 'rms-v1', mimeType: 'audio/wav', dataUrl: 'data:audio/wav;base64,YQ==' };
 
-function setup() {
+function setup(bindElement?: () => AudioOutputBinding) {
   const players: FakeAudio[] = [];
   class FakeAudio {
     volume = 1;
@@ -23,31 +24,42 @@ function setup() {
     constructor(readonly src: string) { players.push(this); }
   }
   const scope = effectScope();
-  const props = reactive({ active: true, userId: 'member' });
+  const output = bindElement && { available: { value: true }, bindElement };
+  const props = reactive({ active: true, userId: 'member', output });
   const createEntranceSound = vi.fn(async () => clip);
   const saveEntranceSound = vi.fn(() => true);
   // 挂载真实监听和清理到 Vue scope；播放器仅记录调用，不产生声音或访问设备。
   const settings = scope.run(() => runInNewContext(`${compiled}\n({ playPreview, chooseSound, error, sound })`, {
     ref, computed, watch, onScopeDispose, defineProps: () => props, Audio: FakeAudio, Error, AbortController,
     createEntranceSound, saveEntranceSound, loadEntranceSound: () => clip,
-  })) as { playPreview: () => void; chooseSound: (event: Event) => Promise<void>;
+  })) as { playPreview: () => Promise<void>; chooseSound: (event: Event) => Promise<void>;
     error: { value: string }; sound: { value: StoredEntranceSound } };
   return { scope, props, players, settings, createEntranceSound, saveEntranceSound };
 }
 
-it('新试听停止旧播放器，旧取消不覆盖当前反馈，当前播放失败仍提示', async () => {
-  const { scope, players, settings } = setup();
+it('旧试听取消不影响新试听，当前播放失败立即释放输出并提示', async () => {
+  const releaseOld = vi.fn();
+  const releaseCurrent = vi.fn();
+  const bindElement = vi.fn().mockReturnValueOnce({ ready: Promise.resolve(), release: releaseOld })
+    .mockReturnValueOnce({ ready: Promise.resolve(), release: releaseCurrent });
+  const { scope, players, settings } = setup(bindElement);
   try {
-    settings.playPreview();
-    settings.playPreview();
+    await settings.playPreview();
+    await settings.playPreview();
     expect(players[0].pause).toHaveBeenCalledOnce();
     players[0].reject(new Error('old playback cancelled'));
     await Promise.resolve();
     expect(settings.error.value).toBe('');
+    expect(releaseOld).toHaveBeenCalledOnce();
+    expect(releaseCurrent).not.toHaveBeenCalled();
+    expect(players[1].pause).not.toHaveBeenCalled();
     players[1].reject(new Error('current playback blocked'));
     await Promise.resolve();
     expect(settings.error.value).toBe('当前系统未允许播放声音');
+    expect(releaseCurrent).toHaveBeenCalledOnce();
+    expect(players[1].pause).toHaveBeenCalledOnce();
   } finally { scope.stop(); }
+  expect(releaseCurrent).toHaveBeenCalledOnce();
 });
 
 it('切出音效栏目停止播放，迟到取消不显示错误，不在隐藏栏目重开试听', async () => {

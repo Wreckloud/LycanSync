@@ -81,7 +81,7 @@ async function playPreview() {
   }
   // 被新试听或栏目退出停止的旧播放器，不再改写当前反馈。
   void player.play().catch(() => {
-    if (preview === player) error.value = '当前系统未允许播放声音';
+    if (preview === player) { error.value = '当前系统未允许播放声音'; stopPreview(); }
   });
 }
 
