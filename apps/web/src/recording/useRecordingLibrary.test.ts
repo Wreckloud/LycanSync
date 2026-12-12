@@ -180,3 +180,13 @@ it('刷新后的列表不接收旧时长写入错误，已移除或销毁的条�
     expect(f.desktop.updateRecordingDuration).toHaveBeenCalledTimes(1);
   } finally { f.scope.stop(); }
 });
+
+it('自动清理失败保留可用录像并说明如何处理', async () => {
+  const f = fixture();
+  try {
+    f.desktop.getRecordingLibrary.mockImplementationOnce(async () => ({ items: [entry], hasMore: false, cleanupFailed: true }));
+    await f.library.load();
+    expect(f.library.entries.value).toEqual([entry]);
+    expect(f.library.notice.value).toContain('检查安装目录的写入权限');
+  } finally { f.scope.stop(); }
+});

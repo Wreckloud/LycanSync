@@ -1119,7 +1119,9 @@ test('共享与录制入口合并设置，默认画质与共享偏好重开后�
   await page.evaluate(() => {
     window.lycanDesktop!.hasAvailableRecording = async () => true;
     window.lycanDesktop!.getRecordingLibrary = async () => ({ items: [{ id: 'settings-clip', sessionId: 'session',
-      createdAt: 1, durationMs: 1000, width: 640, height: 360, bytes: 100, state: 'saved', availability: 'available' }], hasMore: false });
+      createdAt: 1, durationMs: 1000, width: 640, height: 360, bytes: 100, state: 'saved', availability: 'available' },
+      { id: 'offline', sessionId: 'session', createdAt: 2, durationMs: 1000, width: 640, height: 360,
+        bytes: null, state: 'saved', availability: 'missing' }], hasMore: false });
     // 浏览器没有桌面录像协议，用同一段合成媒体验证实际播放。
     const src = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src')!;
     Object.defineProperty(HTMLMediaElement.prototype, 'src', { ...src, set(value: string) {
@@ -1129,6 +1131,8 @@ test('共享与录制入口合并设置，默认画质与共享偏好重开后�
   await page.getByLabel('个人状态与返回应用', { exact: true }).getByRole('button', { name: '个人菜单' }).click();
   await page.getByRole('dialog', { name: '个人菜单' }).getByRole('button', { name: '录像管理' }).click();
   const recording = manager.getByRole('button', { name: '播放 未命名 · 录制' });
+  await expect(recording).toBeVisible();
+  await expect(manager.getByRole('button', { name: /无法读取的记录/ })).toHaveCount(0);
   await recording.click();
   const preview = page.getByRole('dialog', { name: '录像预览' });
   await expect.poll(() => preview.locator('video').evaluate((video: HTMLVideoElement) => video.currentTime)).toBeGreaterThan(0);

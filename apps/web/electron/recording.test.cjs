@@ -392,14 +392,25 @@ test('画质与来源续录归为同一组，独立开始为新组，不能续�
   await assert.rejects(f.recording.start(first), /recordingSessionMismatch/);
 });
 
-test('原片被移动或替换后只移除索引，不删除其他文件', async context => {
+test('外部移走原片后自动清理索引，放回不恢复记录', async context => {
   const fs = require('node:fs/promises');
   const f = await fixture(context); await f.recording.start(); await f.recording.stop();
   const id = f.recording.snapshot().recordingId;
   const path = await f.recording.library.filePath(id);
   await fs.rename(path, path + '.original');
-  assert.equal((await f.recording.library.list()).items[0].availability, 'missing');
-  await assert.rejects(f.recording.library.filePath(id), /recordingFileUnavailable/);
+  assert.deepEqual((await f.recording.library.list()).items, []);
+  await fs.rename(path + '.original', path);
+  assert.deepEqual((await f.recording.library.list()).items, []);
+  await assert.rejects(f.recording.library.filePath(id), /recordingEntryMissing/);
+  await fs.access(path);
+});
+
+test('原片被替换后只移除索引，不删除其他文件', async context => {
+  const fs = require('node:fs/promises');
+  const f = await fixture(context); await f.recording.start(); await f.recording.stop();
+  const id = f.recording.snapshot().recordingId;
+  const path = await f.recording.library.filePath(id);
+  await fs.rename(path, path + '.original');
   await fs.writeFile(path, 'other-file');
   assert.equal((await f.recording.library.list()).items[0].availability, 'changed');
   await f.recording.library.remove(id);
@@ -437,15 +448,19 @@ test('列表分页只检查本页已登记文件，不读取视频内容', async
   const f = await fixture(context); await f.recording.start(); await f.recording.stop();
   const path = join(f.root, 'recording-library.json');
   const stored = JSON.parse(await readFile(path, 'utf8'));
-  stored.entries = Array.from({ length: 55 }, (_, index) => {
+  const original = stored.entries[0];
+  stored.entries = await Promise.all(Array.from({ length: 55 }, async (_, index) => {
     const id = `12345678-1234-1234-1234-${String(index + 1).padStart(12, '0')}`;
-    return { ...stored.entries[0], id, sessionId: id, path: join(f.root, `LycanSync-test-${id}.mkv`) };
-  });
+    const file = join(f.root, `LycanSync-test-${id}.mkv`);
+    await writeFile(file, 'test');
+    const stat = await fs.stat(file, { bigint: true });
+    return { ...original, id, sessionId: id, path: file, fileIdentity: `v2:${stat.dev}:${stat.ino}` };
+  }));
   await writeFile(path, JSON.stringify(stored));
   let checks = 0;
   const { createRecordingLibrary } = require('./recording-library.cjs');
   const library = createRecordingLibrary({ dataDirectory: f.root, isActive: () => false,
-    io: { ...fs, lstat: async path => { checks++; return fs.lstat(path); } } });
+    io: { ...fs, lstat: async (path, options) => { checks++; return fs.lstat(path, options); } } });
   assert.equal((await library.list()).items.length, 50); assert.equal(checks, 50);
   const next = await library.list(50);
   assert.equal(next.items.length, 5); assert.equal(next.hasMore, false); assert.equal(checks, 55);

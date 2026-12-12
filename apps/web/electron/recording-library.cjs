@@ -1,5 +1,5 @@
 const fs = require('node:fs/promises');
-const { basename, isAbsolute, join } = require('node:path');
+const { basename, dirname, isAbsolute, join } = require('node:path');
 
 const ID = /^[a-f0-9-]{36}$/i;
 const EXACT_FILE_ID_PREFIX = 'v2:';
@@ -83,6 +83,30 @@ function createRecordingLibrary({ dataDirectory, isActive, io = fs }) {
     } catch (error) {
       return { availability: error.code === 'ENOENT' ? 'missing' : 'unavailable', bytes: null };
     }
+  }
+  async function directoryReadable(path) {
+    try {
+      const directory = await io.opendir(path);
+      await directory.close();
+      return true;
+    } catch {
+      // 移动盘断开或目录权限不足，都不能据此认定原片已删除。
+      return false;
+    }
+  }
+  async function pruneMissing(candidates) {
+    const directories = new Map();
+    const removed = new Set();
+    await change(async items => {
+      for (const entry of items) {
+        if (!candidates.has(entry) || isActive(entry.id)) continue;
+        const path = dirname(entry.path);
+        if (!directories.has(path)) directories.set(path, await directoryReadable(path));
+        if (directories.get(path) && (await inspect(entry)).availability === 'missing') removed.add(entry.id);
+      }
+      return removed.size ? items.filter(entry => !removed.has(entry.id)) : items;
+    });
+    return removed;
   }
   function queueDuration(id, durationMs) {
     if (!durationBatch) {
@@ -174,13 +198,34 @@ function createRecordingLibrary({ dataDirectory, isActive, io = fs }) {
       if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('recordingEntryMissing');
       await saving; await load();
       const sorted = entries.filter(entry => kind === 'all' || entryKind(entry) === kind).sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
-      const items = await Promise.all(sorted.slice(offset, offset + 50).map(async entry => ({
-        id: entry.id, sessionId: entry.sessionId, kind: entryKind(entry), applicationName: entry.applicationName || '', fileName: basename(entry.path), createdAt: entry.createdAt,
-        durationMs: entry.durationMs, width: entry.width, height: entry.height,
-        state: isActive(entry.id) ? 'recording' : entry.state === 'pending' ? 'interrupted' : entry.state,
-        ...await inspect(entry),
-      })));
-      return { items, hasMore: offset + items.length < sorted.length };
+      let cursor = offset;
+      const items = [];
+      const missing = new Set();
+      // 整批都已丢失时继续找下一批，不让空批挡住后面的录像。
+      do {
+        const page = sorted.slice(cursor, cursor + 50);
+        cursor += page.length;
+        const rows = await Promise.all(page.map(async entry => {
+          const file = await inspect(entry);
+          const active = isActive(entry.id);
+          if (!active && file.availability === 'missing') missing.add(entry);
+          return {
+            id: entry.id, sessionId: entry.sessionId, kind: entryKind(entry), applicationName: entry.applicationName || '',
+            fileName: basename(entry.path), createdAt: entry.createdAt, durationMs: entry.durationMs, width: entry.width, height: entry.height,
+            state: active ? 'recording' : entry.state === 'pending' ? 'interrupted' : entry.state, ...file,
+          };
+        }));
+        items.push(...rows);
+      } while (cursor < sorted.length && items.length === missing.size);
+      const hasMore = cursor < sorted.length;
+      if (!missing.size) return { items, hasMore };
+      try {
+        const removed = await pruneMissing(missing);
+        return { items: items.filter(item => !removed.has(item.id)), hasMore };
+      } catch {
+        // 保存失败时按旧索引计算下一批位置，仍然允许浏览可用录像。
+        return { items, hasMore, cleanupFailed: true };
+      }
     },
     updateDuration(id, durationMs) {
       if (!Number.isSafeInteger(durationMs) || durationMs <= 0) throw new Error('recordingMetadataInvalid');
@@ -200,8 +245,8 @@ function createRecordingLibrary({ dataDirectory, isActive, io = fs }) {
     },
     clearUnavailable() {
       return change(async items => {
-        const keep = await Promise.all(items.map(async item => isActive(item.id) || !['missing', 'changed'].includes((await inspect(item)).availability)));
-        return items.filter((_item, index) => keep[index]);
+        const keep = await Promise.all(items.map(async item => isActive(item.id) || (await inspect(item)).availability !== 'changed'));
+        return keep.every(Boolean) ? items : items.filter((_item, index) => keep[index]);
       });
     },
     remove(id, { deleteFile = true } = {}) {
@@ -211,7 +256,9 @@ function createRecordingLibrary({ dataDirectory, isActive, io = fs }) {
         const next = items.filter(item => item.id !== id);
         if (!deleteFile) return save(next);
         const file = await inspect(entry);
-        if (['missing', 'changed'].includes(file.availability)) return save(next);
+        if (file.availability === 'changed') return save(next);
+        if (file.availability === 'missing' && await directoryReadable(dirname(entry.path))
+            && (await inspect(entry)).availability === 'missing') return save(next);
         if (file.availability !== 'available') throw new Error('recordingFileUnavailable');
         await io.unlink(entry.path);
         // 原片已删除，不能回滚列表或重放删除。补存仍失败时保留真实的内存状态。

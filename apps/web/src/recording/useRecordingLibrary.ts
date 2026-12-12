@@ -38,6 +38,7 @@ export function useRecordingLibrary(initialKind: 'all' | NonNullable<RecordingLi
           return read();
         });
         if (disposed || version !== revision) return;
+        if (result.cleanupFailed) notice.value = '失效记录未能清理，请检查安装目录的写入权限。';
         refreshed.push(...result.items);
         more = result.hasMore && result.items.length > 0;
         if (!result.items.length) break;
@@ -49,10 +50,12 @@ export function useRecordingLibrary(initialKind: 'all' | NonNullable<RecordingLi
       entries.value = append ? [...entries.value, ...added] : added;
       loadedKind = requestedKind;
       hasMore.value = more && added.length > 0;
+      return true;
     } catch {
       if (disposed || version !== revision) return;
       hasMore.value = false;
       notice.value = '录像列表加载失败，请检查安装目录的读写权限后重新打开录像管理器。';
+      return false;
     } finally { if (!disposed && version === revision) loading.value = false; }
   }
   async function updateDuration(entry: RecordingLibraryEntry, durationMs: number) {
@@ -79,10 +82,10 @@ export function useRecordingLibrary(initialKind: 'all' | NonNullable<RecordingLi
         if (action === 'delete' || action === 'removeRecord') {
           entries.value = entries.value.filter(item => item.id !== entry.id);
         }
-        await load();
-        if (disposed) return;
+        const refreshed = await load();
+        if (disposed || refreshed === undefined) return;
         if (indexFailed) notice.value = '原片已删除，但录像列表未能保存。请检查安装目录的写入权限。';
-        else if (notice.value && action === 'delete') notice.value = '原片已删除，但列表刷新失败。请重新打开录像管理器。';
+        else if (!refreshed && action === 'delete') notice.value = '原片已删除，但列表刷新失败。请重新打开录像管理器。';
       }
     } catch {
       if (!disposed) notice.value = action === 'play' ? '无法打开录像，请确认原片仍存在，并安装支持 MKV 的播放器。'

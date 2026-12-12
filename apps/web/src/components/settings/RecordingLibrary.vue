@@ -41,10 +41,12 @@ const library = useRecordingLibrary(resumePosition?.kind);
 const { entries, hasMore, loading, pendingId, notice } = library;
 useListEnd(content, () => hasMore.value && !loading.value && !pendingId.value && !preview.value && !deletion.value,
   () => library.load(true));
-const unavailable = computed(() => entries.value.filter(entry => entry.state !== 'recording' && entry.availability !== 'available'));
+// 目录暂不可读时保留原始条数作为下一次查询偏移，界面只展示可处理的记录。
+const unavailable = computed(() => entries.value.filter(entry => entry.state !== 'recording'
+  && (entry.availability === 'changed' || entry.availability === 'unavailable')));
 const groups = computed(() => {
   const result: { date: string; items: RecordingLibraryEntry[] }[] = [];
-  for (const entry of entries.value.filter(item => !unavailable.value.includes(item))) {
+  for (const entry of entries.value.filter(item => item.state === 'recording' || item.availability === 'available')) {
     const date = new Date(entry.createdAt).toLocaleDateString();
     const group = result.find(item => item.date === date);
     if (group) group.items.push(entry); else result.push({ date, items: [entry] });
@@ -119,7 +121,6 @@ function duration(milliseconds: number | null) {
 }
 function state(entry: RecordingLibraryEntry) {
   if (entry.state === 'recording') return '录制处理中';
-  if (entry.availability === 'missing') return '原片已移动或删除';
   if (entry.availability === 'changed') return '原片已被替换';
   if (entry.availability === 'unavailable') return '暂时无法读取';
   return entry.state === 'saved' ? '已保存' : '保存未确认，请检查原片';
@@ -153,7 +154,7 @@ onScopeDispose(() => window.removeEventListener('focus', refreshOnReturn));
       <SegmentedControl v-model="library.kind.value" :options="filters" label="录像类型" />
       <InlineFeedback :message="notice" :pending="loading && !entries.length ? '正在读取录像列表…' : ''" />
       <div ref="content" class="recording-library-content">
-        <p v-if="!entries.length && !loading && !notice" class="library-empty">暂无录像</p>
+        <p v-if="!groups.length && !unavailable.length && !loading && !notice" class="library-empty">暂无录像</p>
         <section v-for="group in groups" :key="group.date" class="library-day">
           <h3>{{ group.date }}</h3>
           <article v-for="entry in group.items" :key="entry.id" :data-recording-id="entry.id" class="library-row">
@@ -191,7 +192,7 @@ onScopeDispose(() => window.removeEventListener('focus', refreshOnReturn));
               </template>
               <button :disabled="!!pendingId || exporting?.sourceId === entry.id" @click="requestDeletion(entry, $event, 'removeRecord')">移除记录</button>
             </article>
-            <button v-if="unavailable.some(entry => ['missing', 'changed'].includes(entry.availability))" :disabled="!!pendingId || unavailable.some(entry => entry.id === exporting?.sourceId)" @click="library.file(unavailable[0]!, 'clearUnavailable')">清理失效记录</button>
+            <button v-if="unavailable.some(entry => entry.availability === 'changed')" :disabled="!!pendingId || unavailable.some(entry => entry.id === exporting?.sourceId)" @click="library.file(unavailable[0]!, 'clearUnavailable')">清理失效记录</button>
           </ExpandSection>
           <button class="library-disclosure" :aria-expanded="expandedUnavailable" @click="expandedUnavailable = !expandedUnavailable"><component :is="expandedUnavailable ? ChevronUp : ChevronDown" :size="12" />{{ expandedUnavailable ? '收起' : '查看' }}无法读取的记录（{{ unavailable.length }}）</button>
         </section>

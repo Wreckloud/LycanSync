@@ -15,6 +15,7 @@ function fixture(count, overrides = {}, isActive = () => false) {
   const io = {
     readFile: async () => JSON.stringify({ schemaVersion: 1, entries }),
     mkdir: async () => {},
+    opendir: async () => ({ close: async () => {} }),
     writeFile: async (_, value) => writes.push(JSON.parse(value).entries),
     rename: async () => {},
     lstat: async path => {
@@ -100,3 +101,51 @@ for (const persistent of [false, true]) {
     assert.deepEqual((await library.list()).items, []);
   });
 }
+
+test('整批缺失只清理一次，后续可用记录不漏不重', async () => {
+  const { library, entries, files, writes } = fixture(101);
+  for (const entry of entries.slice(51)) files.delete(entry.path);
+  const first = await library.list();
+  assert.equal(first.items.length, 50);
+  assert.equal(first.hasMore, true);
+  const last = await library.list(first.items.length);
+  assert.deepEqual(last.items.map(row => row.id), [entries[0].id]);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].length, 51);
+});
+
+test('目录不可读时清理和过期的删除操作都保留记录，重新接入可见', async () => {
+  const { library, entries: [a], files, writes } = fixture(1, { opendir: async () => { throw new Error('offline'); } });
+  files.clear();
+  assert.equal((await library.list()).items[0].availability, 'missing');
+  await library.clearUnavailable();
+  await assert.rejects(library.remove(a.id), /recordingFileUnavailable/);
+  assert.equal(writes.length, 0);
+  files.add(a.path);
+  assert.equal(await library.filePath(a.id), a.path);
+});
+
+test('复核时文件已返回、正在录制或无权限都保留索引', async () => {
+  const f = fixture(1, { opendir: async () => {
+    f.files.add(f.entries[0].path);
+    return { close: async () => {} };
+  } });
+  f.files.clear();
+  await f.library.list();
+  assert.equal(f.writes.length, 0);
+  const active = fixture(1, {}, () => true);
+  active.files.clear();
+  assert.equal((await active.library.list()).items[0].state, 'recording');
+  const denied = fixture(1, { lstat: async () => { throw Object.assign(new Error(), { code: 'EACCES' }); } });
+  assert.equal((await denied.library.list()).items[0].availability, 'unavailable');
+  assert.equal(denied.writes.length, 0);
+});
+
+test('自动清理写入失败仍能浏览可用原片，保留旧索引位置', async () => {
+  const f = fixture(2, { rename: async () => { throw new Error('denied'); } });
+  f.files.delete(f.entries[0].path);
+  const result = await f.library.list();
+  assert.equal(result.cleanupFailed, true);
+  assert.deepEqual(result.items.map(row => row.availability), ['available', 'missing']);
+  assert.equal(f.writes.length, 1);
+});

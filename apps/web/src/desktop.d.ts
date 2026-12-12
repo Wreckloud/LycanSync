@@ -238,7 +238,7 @@ interface Window {
     onRecordingClipProgress(callback: (progress: { requestId: string; percent: number; registering?: true }) => void): () => void;
     updateRecordingDuration(id: string, durationMs: number): Promise<void>;
     hasAvailableRecording(): Promise<boolean>;
-    getRecordingLibrary(offset?: number, kind?: 'all' | 'recording' | 'replay' | 'clip'): Promise<{ items: RecordingLibraryEntry[]; hasMore: boolean }>;
+    getRecordingLibrary(offset?: number, kind?: 'all' | 'recording' | 'replay' | 'clip'): Promise<{ items: RecordingLibraryEntry[]; hasMore: boolean; cleanupFailed?: boolean }>;
     recordingFile(id: string, action: 'play' | 'reveal' | 'delete' | 'removeRecord' | 'relink' | 'clearUnavailable'): Promise<boolean>;
     onRecordingState(callback: (state: DesktopRecordingStatus) => void): () => void;
     getProcessMetrics(): Promise<DesktopProcessMetrics>;
