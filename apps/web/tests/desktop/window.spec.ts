@@ -101,7 +101,9 @@ test('桌面窗口安全边界、真实控件与退出', async () => {
       await expect.poll(() => application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isVisible())).toBe(false);
       expect(api.presenceHeartbeats.some((heartbeat) => heartbeat.status === 'OFFLINE')).toBe(false);
       await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].show());
-      await page.getByRole('checkbox', { name: '关闭时收起到托盘', exact: true }).uncheck();
+      const closeToTray = page.getByRole('checkbox', { name: '关闭时收起到托盘', exact: true });
+      await closeToTray.click();
+      await expect(closeToTray).not.toBeChecked();
       await expect.poll(() => page.evaluate(() => window.lycanDesktop!.getTraySettings())).toMatchObject({ enabled: false });
     }
     await page.getByRole('button', { name: '语音与音频', exact: true }).click();

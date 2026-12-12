@@ -37,6 +37,7 @@ const { state: updateState, error: updateError, busy: updateBusy, confirmationVe
 const confirmingUpdate = computed(() => Boolean(confirmationVersion.value));
 const updateLoadingHint = useLoadingHint(() => props.active && (updateBusy.value || updateState.value?.phase === 'checking'));
 const autoStartLoadingHint = useLoadingHint(() => props.active && autoStartSupported.value === undefined && !autoStartError.value);
+const traySavingHint = useLoadingHint(() => props.active && trayBusy.value);
 const updateDescription = computed(() => {
   if (updateState.value && ['downloading', 'preparing', 'installing'].includes(updateState.value.phase)) return updateState.value.message;
   if (updateBusy.value || updateState.value?.phase === 'checking') return updateLoadingHint.value ? '正在检查更新…' : '查看并安装新版本。';
@@ -103,18 +104,17 @@ watch(() => [props.active, props.desktop] as const, ([active, desktop]) => {
 async function updateCloseToTray(event: Event) {
   if (trayBusy.value || !traySupported.value || !desktopBridge) return;
   const input = event.target as HTMLInputElement;
-  const previous = closeToTray.value;
-  closeToTray.value = input.checked;
+  const enabled = input.checked;
+  // 原生复选框已先切换，主进程写入成功前关窗仍按原设置执行。
+  input.checked = closeToTray.value;
   trayBusy.value = true;
   trayError.value = '';
   try {
-    const settings = await desktopBridge.setCloseToTray(input.checked);
+    const settings = await desktopBridge.setCloseToTray(enabled);
     closeToTray.value = settings.enabled;
     traySupported.value = settings.supported;
     trayError.value = settings.error;
   } catch (exception) {
-    closeToTray.value = previous;
-    input.checked = previous;
     trayError.value = exception instanceof Error ? exception.message : '无法保存托盘设置';
   } finally { trayBusy.value = false; }
 }
@@ -186,7 +186,7 @@ async function updateAutoStart(event: Event) {
         </div>
         <InlineFeedback :message="autoStartError" />
         <div class="settings-toggle" :class="{ 'is-disabled': !traySupported || trayBusy }">
-          <span><strong>关闭时收起到托盘</strong><small>关闭窗口后继续通话、共享和录制；从托盘菜单退出应用。</small></span>
+          <span><strong>关闭时收起到托盘</strong><small role="status">{{ traySavingHint ? '正在保存托盘设置，请稍后再关闭窗口。' : '关闭窗口后继续通话、共享和录制；从托盘菜单退出应用。' }}</small></span>
           <input type="checkbox" :checked="closeToTray" :disabled="!traySupported || trayBusy"
             aria-label="关闭时收起到托盘" @change="updateCloseToTray" />
         </div>

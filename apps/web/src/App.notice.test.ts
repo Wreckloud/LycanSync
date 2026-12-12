@@ -2,13 +2,31 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { parse } from '@vue/compiler-sfc';
 import ts from 'typescript';
-import { effectScope, nextTick, reactive, ref, watch } from 'vue';
+import { effectScope, nextTick, onScopeDispose, reactive, ref, watch } from 'vue';
 import { expect, it, vi } from 'vitest';
 import { useNotice } from './feedback/useNotice';
 
 const script = parse(readFileSync(new URL('./App.vue', import.meta.url), 'utf8')).descriptor.scriptSetup!.content;
 const start = script.indexOf('const appNotice =');
 const source = ts.transpile(script.slice(start, script.indexOf('const settingsReturnFocus', start)));
+
+it('远控只上报待确认申请，接受进入准备时立即撤掉提醒，离开页面清理', () => {
+  const scope = effectScope();
+  const rtc = reactive({ remoteControlGranting: false, remoteControlRequest: null as { requestId: string } | null });
+  const desktop = { setRemoteControlRequestNotice: vi.fn() };
+  const statements = ts.createSourceFile('App.ts', script, ts.ScriptTarget.Latest, true).statements;
+  const notices = statements.filter(statement => statement.getText().includes('setRemoteControlRequestNotice'));
+  scope.run(() => runInNewContext(notices.map(statement => statement.getText()).join('\n'), { watch, onScopeDispose, rtc, desktop }));
+  try {
+    rtc.remoteControlRequest = { requestId: 'first' };
+    rtc.remoteControlGranting = true;
+    expect(desktop.setRemoteControlRequestNotice.mock.calls).toEqual([['first'], [null]]);
+    rtc.remoteControlRequest = null;
+    rtc.remoteControlGranting = false;
+    rtc.remoteControlRequest = { requestId: 'second' };
+  } finally { scope.stop(); }
+  expect(desktop.setRemoteControlRequestNotice.mock.calls).toEqual([['first'], [null], ['second'], [null]]);
+});
 
 it('关闭只移除展示，旧错误不挡成功，同文案的新操作重新展示', async () => {
   const scope = effectScope();

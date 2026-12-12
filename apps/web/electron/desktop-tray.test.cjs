@@ -83,6 +83,40 @@ test('远控申请在前台沿用窗口，后台只通知一次，点击通知�
   assert.deepEqual(f.calls, ['show', 'focus']);
 });
 
+test('前台申请转入后台时只提醒一次，恢复焦点后再切走不重复提醒', context => {
+  const f = fixture(context);
+  const mainWindow = new EventEmitter();
+  const source = readFileSync(resolve(__dirname, 'main.cjs'), 'utf8');
+  const start = source.indexOf("mainWindow.on('focus'");
+  runInNewContext(source.slice(start, source.indexOf("mainWindow.on('close'", start)), { mainWindow, desktopTray: f.manager });
+  for (const [event, state] of [['blur', { focused: false }], ['minimize', { minimized: true }], ['hide', { visible: false }]]) {
+    const count = f.remoteNotices.length;
+    f.manager.setRemoteRequest(event);
+    assert.equal(f.remoteNotices.length, count);
+    Object.assign(f.window, state);
+    mainWindow.emit(event);
+    assert.equal(f.remoteNotices.length, count + 1);
+    const notice = f.remoteNotices[count];
+    assert.equal(notice.shown, true);
+    mainWindow.emit('blur');
+    mainWindow.emit('hide');
+    Object.assign(f.window, { visible: true, focused: true, minimized: false });
+    mainWindow.emit('focus');
+    assert.equal(notice.closed, true);
+    f.window.focused = false;
+    mainWindow.emit('blur');
+    notice.emit('click');
+    assert.equal(f.remoteNotices.length, count + 1);
+    f.window.focused = true;
+  }
+  f.manager.setRemoteRequest('cancelled');
+  f.manager.setRemoteRequest(null);
+  f.window.focused = false;
+  mainWindow.emit('blur');
+  assert.equal(f.remoteNotices.length, 3);
+  assert.deepEqual(f.calls, []);
+});
+
 test('申请取消、窗口转为前台或退出后，旧通知不能再次打开窗口', context => {
   const f = fixture(context);
   f.window.focused = false;
@@ -205,8 +239,10 @@ test('系统结束会话绕过驻留；保存失败保留旧值并允许重试',
   const f = fixture(context);
   f.manager.initialize();
   mkdirSync(f.settingsPath);
-  await assert.rejects(f.manager.setEnabled(false), /无法保存托盘设置/);
-  assert.equal(f.manager.settings().enabled, true);
+  const saving = f.manager.setEnabled(false);
+  const reopened = f.manager.settings();
+  await assert.rejects(saving, /无法保存托盘设置/);
+  assert.equal((await reopened).enabled, true);
   rmSync(f.settingsPath, { recursive: true });
   await f.manager.setEnabled(true);
   f.manager.prepareToQuit();
@@ -214,15 +250,17 @@ test('系统结束会话绕过驻留；保存失败保留旧值并允许重试',
   await assert.rejects(f.manager.setEnabled(false), /当前无法使用托盘/);
 });
 
-test('保存中拒绝并发及非法参数，成功写入之前不改变关窗行为', async context => {
+test('保存中拒绝并发，关窗按已保存值执行，重开设置能读到保存结果', async context => {
   const f = fixture(context, '{"closeToTray":false}');
   f.manager.initialize();
   await assert.rejects(f.manager.setEnabled('true'), /托盘设置无效/);
   const saving = f.manager.setEnabled(true);
+  const reopened = f.manager.settings();
   assert.deepEqual(f.close(), { hidden: false, prevented: false });
   await assert.rejects(f.manager.setEnabled(false), /正在保存/);
   await saving;
-  assert.equal(f.manager.settings().enabled, true);
+  assert.equal((await reopened).enabled, true);
+  assert.deepEqual(f.close(), { hidden: true, prevented: true });
 });
 
 test('配置损坏明确报告且默认退出，重新保存可修正', async context => {

@@ -642,6 +642,7 @@ async function saveSession(token, accountId) {
 
 async function clearSession({ releaseUi = true } = {}) {
   cancelChatDownloads();
+  desktopTray.setRemoteRequest(null);
   desktopTray.dismissChatNotice(null);
   sessionRevision++;
   diagnosticFileTask?.abort();
@@ -1031,6 +1032,9 @@ if (!app.requestSingleInstanceLock()) {
     });
     mainWindow.once('ready-to-show', () => mainWindow.show());
     mainWindow.on('focus', desktopTray.dismissRemoteRequestNotice);
+    for (const event of ['blur', 'minimize', 'hide']) {
+      mainWindow.on(event, desktopTray.notifyPendingRemoteRequest);
+    }
     mainWindow.on('close', (event) => {
       // app.quit 先等待 helper 清理；确认完成后的第二次退出允许关闭窗口。
       if (canClose || allowQuitAfterMediaHelper) return;
