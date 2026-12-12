@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onScopeDispose, ref, useId } from 'vue';
 import { autoUpdate, computePosition, flip, offset, shift, size } from '@floating-ui/dom';
-import { ChevronRight } from '@lucide/vue';
+import { ChevronRight, CircleStop } from '@lucide/vue';
 import ExpandSection from './ExpandSection.vue';
 
 interface Source { id: string; name: string; icon?: string; common?: boolean }
@@ -95,7 +95,9 @@ onScopeDispose(() => {
       {{ expanded ? '收起更多音源' : '更多音源' }}
     </button>
     <p v-if="error" role="alert">{{ error }}</p>
-    <button v-if="sharing" type="button" class="call-menu-action" :disabled="busy" @click="emit('stop')">结束伴奏</button>
+    <button v-if="sharing" type="button" class="call-menu-action is-danger" :disabled="busy" @click="emit('stop')">
+      <CircleStop :size="15" aria-hidden="true" />结束伴奏
+    </button>
   </section>
 </template>
 

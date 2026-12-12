@@ -358,7 +358,6 @@ onScopeDispose(() => {
 .call-menu-action > span { margin-left: auto; color: var(--muted); font-size: 12px; }
 .call-menu-action > span + svg { margin-left: 0; }
 .call-menu-action > svg { flex-shrink: 0; }
-.call-menu-action.is-danger { color: var(--danger); }
 .call-menu-divider { margin-bottom: -6px; border-top: 1px solid var(--border); }
 .call-menu-stack { position: absolute; z-index: 30; right: 0; bottom: calc(100% + 8px); }
 .call-menu-primary { position: relative; right: auto; bottom: auto; }
