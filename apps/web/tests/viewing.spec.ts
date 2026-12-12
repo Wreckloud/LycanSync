@@ -227,13 +227,13 @@ export function useRtcRoom(options) {
         type: 'permit', sid: 'share-' + identity, key: allowed ? 'permit-for-test' : null,
       })));
     },
-    drawOnOwnShare(author, id) {
+    drawOnOwnShare(author, id, mode = 'keep', phase = 'complete') {
       annotations.updateLocalShare();
       const grant = annotationPackets.findLast(({ message }) => message.type === 'permit' && message.key)?.message;
       if (!grant) throw new Error('分享者未向观看者发放画笔权限');
       const points = id === 'first-line' ? [[300, 350], [650, 420]] : [[350, 640], [700, 570]];
       annotations.receive(room.value, author, new TextEncoder().encode(JSON.stringify({
-        ...grant, type: 'stroke', id, points, color: '#75dda6', width: 8, mode: 'keep', phase: 'complete',
+        ...grant, type: 'stroke', id, points, color: '#75dda6', width: 8, mode, phase,
       })));
     },
     relayFirstAnnotation(owner, author, phase, tip) {
@@ -2605,6 +2605,34 @@ test('共享菜单与设置同步桌面笔迹开关，关闭后自己的共享�
   await page.getByRole('button', { name: /^观看测试，/ }).dblclick();
   await opener.click();
   await expect(menuVisibility).toBeChecked();
+});
+
+test('接收端名字消失不提前淡出，减少动态效果时笔迹仍渐隐', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await sharing(page, ['user-viewing-user']);
+  await page.getByRole('button', { name: '观看自己的共享画面', exact: true }).click();
+  const tile = page.locator('.viewing-tile:not([inert])');
+  const send = (phase: 'preview' | 'complete') => page.evaluate(phase => {
+    const rtc = (window as unknown as { __viewingTest: {
+      drawOnOwnShare(author: string, id: string, mode: string, phase: string): void;
+    } }).__viewingTest;
+    rtc.drawOnOwnShare('A', 'first-line', 'fade', phase);
+  }, phase);
+  await send('preview');
+  const caption = tile.locator('.screen-annotation-anchor');
+  await expect(caption).toBeVisible();
+  await send('complete');
+  const stroke = tile.locator('g.is-fading');
+  const delay = () => stroke.evaluate(g => g.getAnimations()[0]!.effect!.getTiming().delay);
+  const original = await delay();
+  await expect(caption).toHaveCount(0);
+  expect(await delay()).toBe(original);
+  await stroke.evaluate(g => {
+    const fade = g.getAnimations()[0]!;
+    fade.pause();
+    fade.currentTime = fade.effect!.getTiming().delay! + 500;
+  });
+  await expect(stroke).toHaveCSS('opacity', '0.5');
 });
 
 test('独立观看窗缩放后笔迹仍贴合竖屏共享画面', async ({ page }, testInfo) => {

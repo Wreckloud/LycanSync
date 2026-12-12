@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onScopeDispose, ref, useId, watch } from 'vue';
+import { computed, onMounted, onScopeDispose, ref, shallowRef, useId, watch } from 'vue';
 import { ChevronRight, Eraser, MousePointer2, Palette, Pencil, Trash2 } from '@lucide/vue';
 import ExpandSection from '../components/ExpandSection.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
@@ -8,6 +8,7 @@ import AnnotationStrokeComparison from './AnnotationStrokeComparison.vue';
 import { ANNOTATION_MIN_HOLD_MS, ANNOTATION_MODES, type AnnotationMode } from '../rtc/annotationBrush';
 import { ANNOTATION_CAPTION_GAP, ANNOTATION_CAPTION_HOLD_MS, ANNOTATION_FADE_MS, annotationCaptionPlacement, annotationPath,
   type AnnotationCaptionPlacement, type StrokePoint as Point, type StrokeStyle } from '../rtc/annotationGeometry';
+import { nextAnnotationPreview, vAnnotationFade, vAnnotationInk } from '../rtc/annotationMotion';
 import '../viewing/viewer.css';
 
 const layouts = [{ id: 'focus', label: '聚焦' }, { id: 'remote', label: '远控' }] as const;
@@ -20,9 +21,8 @@ type Author = typeof authors[number]['id'];
 type Perspective = 'self' | 'teammate';
 type BrushColor = { color: string; hue: number };
 type StrokeIdentity = { id: number; author: Author; mode: AnnotationMode; color: string; width: number };
-type Stroke = StrokeIdentity & { paths: Record<StrokeStyle, string>; fade?: { startedAt: number; delay: number } };
+type Stroke = StrokeIdentity & { paths: Record<StrokeStyle, string>; fadeAt?: number };
 type PenCaption = Pick<Stroke, 'author' | 'color'> & { point: Point };
-const fadeDuration = ANNOTATION_FADE_MS;
 const sampleDistance = 4;
 const hueTone = '80% 66%';
 
@@ -41,8 +41,7 @@ const widthIndex = ref(1);
 const width = computed(() => widths[widthIndex.value]!);
 const author = ref<Author>('me');
 const drawing = ref(true);
-const teammateShownAt = ref<number>();
-const showTeammate = computed(() => teammateShownAt.value !== undefined);
+const showTeammate = ref(false);
 const perspectives = computed<readonly Perspective[]>(() => showTeammate.value ? ['self', 'teammate'] : ['self']);
 const tool = ref<'brush' | 'eraser'>('brush');
 const rightPressed = ref(false);
@@ -65,13 +64,18 @@ const swatch = computed(() => draftHue.value === undefined ? brush.value.color :
 const usingCustomColor = computed(() => draftHue.value !== undefined || picked.value[author.value]?.source === 'custom');
 const strokes = ref<Stroke[]>([]);
 const activeStroke = ref<StrokeIdentity & { points: Point[]; startedAt: number; tip: Point }>();
-const activePath = computed(() => {
+const teammatePoints = shallowRef<Point[]>([]);
+let nextPreviewAt = 0;
+const teammateInk = computed(() => ({
+  path: annotationPath(teammatePoints.value, strokeStyle.value), preview: teammatePoints.value, style: strokeStyle.value,
+}));
+const activePoints = computed(() => {
   const stroke = activeStroke.value;
-  if (!stroke) return '';
+  if (!stroke) return [];
   const last = stroke.points.at(-1)!;
-  const points = last[0] === stroke.tip[0] && last[1] === stroke.tip[1] ? stroke.points : [...stroke.points, stroke.tip];
-  return annotationPath(points, strokeStyle.value);
+  return last[0] === stroke.tip[0] && last[1] === stroke.tip[1] ? stroke.points : [...stroke.points, stroke.tip];
 });
+const activePath = computed(() => annotationPath(activePoints.value, strokeStyle.value));
 const hoverPoint = ref<Point>();
 const visibleTip = computed(() => hoverPoint.value && {
   point: hoverPoint.value,
@@ -82,7 +86,7 @@ const recentCaption = ref<PenCaption>();
 const erasingId = ref<number>();
 const teammateCaption = computed(() => {
   const stroke = activeStroke.value;
-  return stroke ? { author: stroke.author, color: stroke.color, point: stroke.tip } : recentCaption.value;
+  return stroke ? { author: stroke.author, color: stroke.color, point: teammatePoints.value.at(-1)! } : recentCaption.value;
 });
 const teammatePlacement = computed<AnnotationCaptionPlacement | undefined>(previous => {
   if (teammateCaption.value) return annotationCaptionPlacement(teammateCaption.value.point, { width: 760, height: 400 },
@@ -132,7 +136,7 @@ function toggleCustomColor() {
 }
 
 function toggleTeammate() {
-  teammateShownAt.value = showTeammate.value ? undefined : performance.now();
+  showTeammate.value = !showTeammate.value;
   dismissMenus();
 }
 
@@ -152,16 +156,16 @@ function cancelFade(stroke: Stroke) {
     window.clearTimeout(timer);
     expiry.delete(stroke.id);
   }
-  delete stroke.fade;
+  delete stroke.fadeAt;
 }
 
-function scheduleFade(stroke: Stroke, delay: number, startedAt = performance.now()) {
+function scheduleFade(stroke: Stroke, delay: number) {
   cancelFade(stroke);
-  stroke.fade = { startedAt, delay };
+  stroke.fadeAt = Date.now() + delay;
   const timer = window.setTimeout(() => {
     strokes.value = strokes.value.filter(item => item.id !== stroke.id);
     expiry.delete(stroke.id);
-  }, delay + fadeDuration);
+  }, delay + ANNOTATION_FADE_MS);
   expiry.set(stroke.id, timer);
 }
 
@@ -260,6 +264,8 @@ function start(event: PointerEvent) {
   }
   hoverPoint.value = point;
   resetCaption();
+  teammatePoints.value = [point];
+  nextPreviewAt = nextAnnotationPreview(performance.now());
   activeStroke.value = { id: ++nextStroke, author: author.value, mode: mode.value, color: brush.value.color,
     width: width.value, points: [point], tip: point, startedAt: performance.now() };
 }
@@ -293,6 +299,11 @@ function move(event: PointerEvent, finish = false) {
   const distance = Math.hypot(point[0] - anchor[0], point[1] - anchor[1]);
   if (distance >= sampleDistance || (finish && distance > 0)) stroke.points.push(point);
   stroke.tip = point;
+  const now = performance.now();
+  if (showTeammate.value && !finish && now >= nextPreviewAt) {
+    nextPreviewAt = nextAnnotationPreview(now, nextPreviewAt);
+    teammatePoints.value = activePoints.value.slice();
+  }
 }
 
 function cancel(event: PointerEvent) {
@@ -307,6 +318,7 @@ function discardGesture() {
   pointerId = undefined;
   pointerTarget = undefined;
   activeStroke.value = undefined;
+  teammatePoints.value = [];
   erasingId.value = undefined;
   rightPressed.value = false;
   eraserPosition = undefined;
@@ -332,7 +344,7 @@ function finish(event: PointerEvent) {
       paths: { original: annotationPath(points, 'original'), smooth: annotationPath(points, 'smooth') } };
     if (mode === 'fade') {
       const now = performance.now();
-      scheduleFade(stroke, Math.min(3600, Math.round(ANNOTATION_MIN_HOLD_MS + (now - startedAt) * .65)), now);
+      scheduleFade(stroke, Math.min(3600, Math.round(ANNOTATION_MIN_HOLD_MS + (now - startedAt) * .65)));
     }
     strokes.value.push(stroke);
     recentCaption.value = { author, color, point: tip };
@@ -341,14 +353,6 @@ function finish(event: PointerEvent) {
   discardGesture();
   if (event.pointerType === 'touch' || tool.value === 'eraser') leaveCanvas();
   else hoverPoint.value = mapPoint(event);
-}
-
-function strokeFadeStyle(stroke: Stroke, perspective: Perspective) {
-  const fade = stroke.fade;
-  if (!fade) return;
-  // A teammate panel opened mid-fade starts at the same progress as the original view.
-  const lateBy = perspective === 'teammate' ? Math.max(0, (teammateShownAt.value ?? 0) - fade.startedAt) : 0;
-  return { animationDelay: `${fade.delay - lateBy}ms`, animationDuration: `${fadeDuration}ms` };
 }
 
 const canvasEvents = {
@@ -475,14 +479,16 @@ onScopeDispose(() => {
           <circle cx="570" cy="141" r="6" /><text x="570" y="121">山口</text>
           <circle cx="563" cy="317" r="6" /><text x="563" y="344">遗迹</text>
         </g>
-        <g v-for="stroke in strokes" :key="stroke.id" :class="{ 'is-fading': stroke.fade, 'is-erase-target': perspective === 'self' && erasingId === stroke.id }"
-          :style="strokeFadeStyle(stroke, perspective)">
+        <g v-for="stroke in strokes" :key="stroke.id" :class="{ 'is-fading': stroke.fadeAt !== undefined, 'is-erase-target': perspective === 'self' && erasingId === stroke.id }"
+          v-annotation-fade="stroke.fadeAt">
           <path class="annotation-preview-line" :d="stroke.paths[strokeStyle]" :stroke="stroke.color" :stroke-width="stroke.width" />
           <path v-if="perspective === 'self' && drawing && canErase(stroke)" class="annotation-preview-hit"
             :d="stroke.paths[strokeStyle]" :data-eraser-hit="stroke.id" />
         </g>
         <g v-if="activeStroke" class="annotation-preview-active">
-          <path class="annotation-preview-line" :d="activePath"
+          <path v-if="perspective === 'teammate'" v-annotation-ink="teammateInk" class="annotation-preview-line"
+            :stroke="activeStroke.color" :stroke-width="activeStroke.width" />
+          <path v-else class="annotation-preview-line" :d="activePath"
             :stroke="activeStroke.color" :stroke-width="activeStroke.width" />
         </g>
         <path v-if="visibleTip && perspective === 'self'" class="annotation-preview-line annotation-preview-tip"
@@ -583,7 +589,7 @@ onScopeDispose(() => {
 .is-erase-target .annotation-preview-line { opacity: .4; }
 .annotation-preview-active, .annotation-preview-name { pointer-events: none; }
 .annotation-preview-name { --caption-x: var(--annotation-caption-gap); --caption-y: calc(-100% - var(--annotation-caption-gap));
-  transition: transform 80ms linear, opacity var(--motion-expand-duration) var(--motion-ease); }
+  transition: transform 33ms linear, opacity var(--motion-expand-duration) var(--motion-ease); }
 .annotation-preview-name.is-left { --caption-x: calc(-100% - var(--annotation-caption-gap)); }
 .annotation-preview-name.is-below { --caption-y: var(--annotation-caption-gap); }
 .annotation-preview-name-offset { transform-box: fill-box; transform: translate(var(--caption-x), var(--caption-y));
@@ -594,8 +600,6 @@ onScopeDispose(() => {
 .annotation-preview-remote-footer { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px;
   min-height: 34px; font-size: 12px; border-top: 1px solid var(--border); }
 .annotation-preview-remote-footer span { color: var(--muted); }
-.is-fading { animation: preview-annotation-fade linear both; }
-@keyframes preview-annotation-fade { from { opacity: 1; } to { opacity: 0; } }
 @media (min-width: 900px) {
   .annotation-preview.has-teammate-view { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
   .annotation-preview-heading { grid-column: 1 / -1; }
@@ -610,7 +614,6 @@ onScopeDispose(() => {
   .annotation-preview-input-mode:has(+ .segmented-control) { margin-left: 2px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .is-fading { animation: none; }
   .annotation-preview-name, .annotation-preview-name-offset { transition: none; }
 }
 </style>

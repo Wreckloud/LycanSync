@@ -2,8 +2,9 @@
 import { computed, onScopeDispose, shallowRef, watch } from 'vue';
 import defaultAvatar from '../../../../services/api/src/main/resources/account/default.png';
 import { ANNOTATION_MIN_HOLD_MS, ANNOTATION_WIDTHS, DEFAULT_ANNOTATION_COLOR, type AnnotationMode, type AnnotationWidth } from '../rtc/annotationBrush';
-import { ANNOTATION_CAPTION_GAP, ANNOTATION_FADE_MS, annotationCaptionPlacement, annotationPath,
+import { ANNOTATION_CAPTION_GAP, annotationCaptionPlacement, annotationPath,
   type AnnotationCaptionPlacement } from '../rtc/annotationGeometry';
+import { ANNOTATION_PREVIEW_MS, nextAnnotationPreview, vAnnotationFade, vAnnotationInk } from '../rtc/annotationMotion';
 import { mapRemotePointerToScreen } from '../rtc/remoteControl';
 import { ANNOTATION_COORDINATE_MAX, ANNOTATION_PART_LIMIT, ANNOTATION_POINT_LIMIT, type AnnotationDelivery, type AnnotationPoint,
   type AnnotationStroke, type AnnotationStrokeDetails, type AnnotationTarget } from '../rtc/screenAnnotations';
@@ -13,7 +14,7 @@ type PenCaption = { author: string; point: AnnotationPoint; color: string; activ
 type Press = { pointer: number; target: SVGSVGElement; button: number; operationId: string };
 type ErasePress = Press & { kind: 'erase'; previous: { x: number; y: number } };
 type DrawPress = Press & { kind: 'draw'; id: string; key?: string; part: number; points: AnnotationPoint[]; tip: AnnotationPoint;
-  startedAt: number; sentAt: number; color: string; width: AnnotationWidth; mode: AnnotationMode };
+  startedAt: number; nextPreviewAt: number; color: string; width: AnnotationWidth; mode: AnnotationMode };
 
 const props = withDefaults(defineProps<{
   video: HTMLVideoElement;
@@ -44,7 +45,6 @@ const erasing = computed(() => (props.brushTool === 'eraser') !== rightPressed.v
 const pointScale = ANNOTATION_COORDINATE_MAX / 65535;
 const viewBox = `0 0 ${ANNOTATION_COORDINATE_MAX} ${ANNOTATION_COORDINATE_MAX}`;
 const sampleDistance = 4;
-const previewInterval = 83;
 const heldStrokeRefreshMs = 2_000;
 let press: DrawPress | ErasePress | undefined;
 let heldStrokeRefresh: ReturnType<typeof setInterval> | undefined;
@@ -58,17 +58,14 @@ const canvas = computed(() => {
 });
 
 const strokePath = new WeakMap<AnnotationPoint[], string>();
-const fadeStyle = new WeakMap<AnnotationStroke, { animationDelay: string; animationDuration: string }>();
 const paths = computed(() => props.strokes.map(stroke => {
   let path = strokePath.get(stroke.points);
   if (!path) {
     path = annotationPath(stroke.points);
     strokePath.set(stroke.points, path);
   }
-  if (stroke.fadeAt !== undefined && !fadeStyle.has(stroke)) {
-    fadeStyle.set(stroke, { animationDelay: `${stroke.fadeAt - Date.now()}ms`, animationDuration: `${ANNOTATION_FADE_MS}ms` });
-  }
-  return { stroke, path, style: fadeStyle.get(stroke) };
+  const preview = stroke.active && stroke.author !== props.localAuthor ? stroke.points : undefined;
+  return { stroke, path, preview };
 }));
 
 const peerMarkers = computed(() => {
@@ -201,15 +198,15 @@ function startPress(event: PointerEvent) {
   }
   const now = performance.now();
   const stroke: DrawPress = { ...base, kind: 'draw', id: base.operationId, key: props.drawingKey, part: 0, points: [point], tip: point, startedAt: now,
-    sentAt: now, color: props.brushColor, width: props.brushWidth, mode: props.brushMode };
+    nextPreviewAt: nextAnnotationPreview(now), color: props.brushColor, width: props.brushWidth, mode: props.brushMode };
   press = stroke;
   showHover(point, stroke);
   publish(stroke, 'preview');
   // 按住不动时也刷新现有预览，避免接收端把尚未松手的笔迹当成断线残留。
   heldStrokeRefresh = setInterval(() => {
     const now = performance.now();
-    if (now - stroke.sentAt < heldStrokeRefreshMs) return;
-    stroke.sentAt = now;
+    if (now - stroke.nextPreviewAt < heldStrokeRefreshMs - ANNOTATION_PREVIEW_MS) return;
+    stroke.nextPreviewAt = nextAnnotationPreview(now);
     publish(stroke, 'preview');
   }, heldStrokeRefreshMs);
 }
@@ -226,7 +223,7 @@ function openNextPart(stroke: DrawPress, now: number) {
     stroke.startedAt = now;
   }
   stroke.points = [last];
-  stroke.sentAt = now - previewInterval;
+  stroke.nextPreviewAt = now;
 }
 
 function moveInk(stroke: DrawPress, point: AnnotationPoint, finishing = false) {
@@ -251,8 +248,8 @@ function moveInk(stroke: DrawPress, point: AnnotationPoint, finishing = false) {
   if (distance >= sampleDistance || (finishing && distance > 0)) stroke.points.push(point);
   stroke.tip = point;
   if (finishing) return;
-  const deliver = now - stroke.sentAt >= previewInterval;
-  if (deliver) stroke.sentAt = now;
+  const deliver = now >= stroke.nextPreviewAt;
+  if (deliver) stroke.nextPreviewAt = nextAnnotationPreview(now, stroke.nextPreviewAt);
   publish(stroke, deliver ? 'preview' : 'local');
 }
 
@@ -341,9 +338,9 @@ watch([() => props.brushColor, () => props.brushWidth], () => {
       @pointerleave="leaveCanvas" @pointercancel.stop="cancelPointer" @lostpointercapture="cancelPointer"
       @wheel="adjustWidth" @click.stop.prevent @contextmenu.stop.prevent>
       <rect v-if="drawing" class="screen-annotation-interaction" :width="ANNOTATION_COORDINATE_MAX" :height="ANNOTATION_COORDINATE_MAX" fill="transparent" />
-      <g v-for="{ stroke, path, style } in paths" :key="`${targetKey(stroke)}:${stroke.part}`"
-        :class="{ 'is-fading': style, 'is-erase-target': eraseHover?.has(targetKey(stroke)) }" :style="style">
-        <path class="screen-annotation-ink" :d="path" :stroke="stroke.color" :stroke-width="stroke.width" />
+      <g v-for="{ stroke, path, preview } in paths" :key="`${targetKey(stroke)}:${stroke.part}`"
+        v-annotation-fade="stroke.fadeAt" :class="{ 'is-fading': stroke.fadeAt !== undefined, 'is-erase-target': eraseHover?.has(targetKey(stroke)) }">
+        <path class="screen-annotation-ink" v-annotation-ink="{ path, preview }" :stroke="stroke.color" :stroke-width="stroke.width" />
         <path v-if="drawing && !stroke.active && canErase?.(stroke.author)" class="screen-annotation-hit"
           :d="path" :data-annotation-author="stroke.author" :data-annotation-id="stroke.id" />
       </g>

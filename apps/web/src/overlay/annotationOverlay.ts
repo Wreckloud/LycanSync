@@ -1,6 +1,7 @@
 import type { AnnotationOverlayPath } from '../rtc/screenAnnotations';
-import { ANNOTATION_CAPTION_GAP, ANNOTATION_FADE_MS, annotationCaptionPlacement, annotationPath,
+import { ANNOTATION_CAPTION_GAP, annotationCaptionPlacement, annotationPath,
   type AnnotationCaptionPlacement } from '../rtc/annotationGeometry';
+import { renderAnnotationInk, setAnnotationFade, stopAnnotationFrame, type AnnotationInk } from '../rtc/annotationMotion';
 import './annotationOverlay.css';
 
 const svgNamespace = 'http://www.w3.org/2000/svg';
@@ -11,7 +12,7 @@ const markerFadeMs = 160;
 interface DesktopStroke {
   element: SVGPathElement;
   path?: AnnotationOverlayPath;
-  fade?: Animation;
+  ink?: AnnotationInk;
 }
 
 interface DesktopMarker {
@@ -38,15 +39,12 @@ function updateStroke(path: AnnotationOverlayPath) {
     stroke = { element };
     strokes.set(path.id, stroke);
   }
-  stroke.element.setAttribute('d', annotationPath(path.points));
+  const ink = { path: annotationPath(path.points), preview: path.active ? path.points : undefined };
+  renderAnnotationInk(stroke.element, ink, stroke.ink);
+  stroke.ink = ink;
   stroke.element.setAttribute('stroke', path.color);
   stroke.element.setAttribute('stroke-width', String(path.width ?? 3));
-  if (stroke.path?.fadeAt !== path.fadeAt) {
-    stroke.fade?.cancel();
-    stroke.fade = path.fadeAt === undefined ? undefined : stroke.element.animate({ opacity: [1, 0] }, {
-      duration: ANNOTATION_FADE_MS, delay: path.fadeAt - Date.now(), easing: 'linear', fill: 'both',
-    });
-  }
+  if (stroke.path?.fadeAt !== path.fadeAt) setAnnotationFade(stroke.element, path.fadeAt);
   stroke.path = path;
 }
 
@@ -118,7 +116,8 @@ window.lycanAnnotationView?.onPaths(entries => {
   const ids = new Set(entries.map(entry => typeof entry === 'string' ? entry : entry.id));
   for (const [id, stroke] of strokes) {
     if (ids.has(id)) continue;
-    stroke.fade?.cancel();
+    stopAnnotationFrame(stroke.element);
+    setAnnotationFade(stroke.element);
     stroke.element.remove();
     strokes.delete(id);
   }

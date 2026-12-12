@@ -23,7 +23,7 @@ svg path {
 .annotation-avatar { display: block; width: 14px; height: 14px; flex: none; border-radius: 50%; overflow: hidden; }
 .annotation-avatar img { width: 100%; height: 100%; object-fit: cover; }
 .annotation-tip, .annotation-caption-anchor { opacity: 1; transition: opacity 160ms cubic-bezier(.2, 0, 0, 1); }
-.annotation-caption-anchor { transition: left 80ms linear, top 80ms linear, opacity 160ms cubic-bezier(.2, 0, 0, 1); }
+.annotation-caption-anchor { transition: left 33ms linear, top 33ms linear, opacity 160ms cubic-bezier(.2, 0, 0, 1); }
 @starting-style {
   .annotation-tip, .annotation-caption-anchor { opacity: 0; }
 }
