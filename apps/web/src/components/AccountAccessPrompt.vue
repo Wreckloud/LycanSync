@@ -27,16 +27,19 @@ const canRedeem = computed(() => preview.value?.status === 'PENDING'
   || (preview.value?.status === 'COMPLETED' && canRetryRedemption.value));
 const closeInHeader = computed(() => !!props.currentUser || props.offer.server === props.currentServer && !canRedeem.value && !error.value);
 let generation = 0;
-const controller = new AbortController();
+let previewController: AbortController | undefined;
 async function checkLink() {
   const task = ++generation;
+  previewController?.abort();
+  previewController = undefined;
   preview.value = null;
   canRetryRedemption.value = false;
   error.value = '';
   if (props.offer.server !== props.currentServer) return;
+  previewController = new AbortController();
   try {
     const result = await authRequest<AccessPreview>('access/preview', 'POST', { token: props.offer.token },
-      AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]));
+      AbortSignal.any([previewController.signal, AbortSignal.timeout(15_000)]));
     if (task !== generation) return;
     preview.value = result;
     if (result.status === 'COMPLETED') {
@@ -49,7 +52,7 @@ async function checkLink() {
 function close() { if (!busy.value && !props.qqFinishing) emit('cancel'); }
 watch(() => [props.offer.token, props.offer.server, props.currentServer], () => { void checkLink(); }, { immediate: true });
 onMounted(() => heading.value?.focus());
-onScopeDispose(() => { generation++; controller.abort(); recoveryPassword.value = ''; recoveryConfirmation.value = ''; });
+onScopeDispose(() => { generation++; previewController?.abort(); recoveryPassword.value = ''; recoveryConfirmation.value = ''; });
 
 async function join() {
   if (busy.value || props.qqBusy || props.currentUser || !canRedeem.value || !preview.value) return;

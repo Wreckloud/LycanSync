@@ -38,7 +38,7 @@ function setup() {
   const props = { offer: { server: 'https://server.test', token: 'a'.repeat(43) } as AccessOffer,
     currentUser: null, currentServer: 'https://server.test' };
   const result = { user: { id: 'member', nickname: '行者1001', avatar: '', administrator: false }, sessionToken: 'b'.repeat(43) };
-  const authRequest = vi.fn(async (path: string, _method?: string, _body?: unknown): Promise<unknown> => path === 'access/preview'
+  const authRequest = vi.fn(async (path: string, _method?: string, _body?: unknown, _signal?: AbortSignal): Promise<unknown> => path === 'access/preview'
     ? { kind: 'INVITE', status: 'PENDING', serverName: '测试小队' } : result);
   const emit = vi.fn();
   const warn = vi.fn();
@@ -124,12 +124,44 @@ it('旧链接的迟到检查结果不能恢复重试资格', async () => {
   const pending = deferred<AccessPreview>();
   authRequest.mockReturnValueOnce(pending.promise);
   const checking = prompt.checkLink();
+  const signal = authRequest.mock.calls[0]![3]!;
   props.offer = { ...props.offer, token: 'c'.repeat(43) };
   await prompt.checkLink();
+  expect(signal.aborted).toBe(true);
+  expect(authRequest.mock.calls[1]![3]!.aborted).toBe(false);
   pending.resolve({ kind: 'RECOVERY', status: 'COMPLETED', serverName: '旧小队' });
   await checking;
   expect(prompt.preview.value?.serverName).toBe('测试小队');
   expect(prompt.canRedeem.value).toBe(true);
+});
+
+it('切换到其他服务器时取消旧预览请求且不再发起新请求', async () => {
+  const { prompt, authRequest, props } = setup();
+  const pending = deferred<AccessPreview>();
+  authRequest.mockReturnValueOnce(pending.promise);
+  const checking = prompt.checkLink();
+  const signal = authRequest.mock.calls[0]![3]!;
+  props.offer = { ...props.offer, server: 'https://other.test', token: 'd'.repeat(43) };
+  await prompt.checkLink();
+  expect(signal.aborted).toBe(true);
+  expect(authRequest).toHaveBeenCalledOnce();
+  pending.resolve({ kind: 'INVITE', status: 'PENDING', serverName: '旧小队' });
+  await checking;
+  expect(prompt.preview.value).toBeNull();
+});
+
+it('确认页销毁时取消未完成的预览请求', async () => {
+  const { prompt, authRequest, scope } = setup();
+  const pending = deferred<AccessPreview>();
+  authRequest.mockReturnValueOnce(pending.promise);
+  const checking = prompt.checkLink();
+  const signal = authRequest.mock.calls[0]![3]!;
+  expect(signal.aborted).toBe(false);
+  scope.stop();
+  expect(signal.aborted).toBe(true);
+  pending.resolve({ kind: 'INVITE', status: 'PENDING', serverName: '小队' });
+  await checking;
+  expect(prompt.preview.value).toBeNull();
 });
 
 it('确认页销毁后，迟到的兑换成功不再通知父页面', async () => {
