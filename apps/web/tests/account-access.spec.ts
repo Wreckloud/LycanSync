@@ -26,6 +26,7 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
   let copied = '';
   let generated = 0;
   let accountInvitationReads = 0;
+  const historyOffsets: number[] = [];
   let added = false;
   await page.exposeFunction('recordInvitationClipboard', (text: string) => { copied = text; });
   await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: (text: string) =>
@@ -73,7 +74,13 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
       return route.fulfill({ status: 204 });
     }
     if (request.url().endsWith('/url')) return route.fulfill({ json: { record: link, url } });
-    return route.fulfill({ json: link ? [{ record: link, usedByNickname: null }] : [] });
+    if (!link) return route.fulfill({ json: [] });
+    const offset = Number(new URL(request.url()).searchParams.get('offset'));
+    historyOffsets.push(offset);
+    if (offset === 20 && historyOffsets.length === 2) return route.fulfill({ status: 503 });
+    const records = Array.from({ length: 40 }, (_, index) => index === 0 ? { record: link, usedByNickname: null }
+      : { record: { ...link, id: String(index), consumedAt: date }, usedByNickname: '朋友' + index });
+    return route.fulfill({ json: records.slice(offset, offset + 20) });
   });
 
   const menu = page.getByRole('button', { name: '群组菜单' });
@@ -145,6 +152,14 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
   await settings.getByRole('button', { name: '撤销', exact: true }).click();
   await settings.getByRole('button', { name: '确认撤销' }).click();
   await expect(settings.getByText(/^已撤销/)).toBeVisible();
+  const history = settings.locator('.group-invitation-history');
+  await expect(history.locator('.group-invitation-record')).toHaveCount(20);
+  await history.evaluate(el => el.scrollTop = el.scrollHeight);
+  await expect(history.locator('.group-invitation-record')).toHaveCount(40);
+  await history.evaluate(el => el.scrollTop = el.scrollHeight);
+  await expect.poll(() => historyOffsets).toEqual([0, 20, 20, 40]);
+  await settings.screenshot({ path: testInfo.outputPath('history.png'), animations: 'disabled' });
+  expect(historyOffsets).toEqual([0, 20, 20, 40]);
   await settings.getByRole('button', { name: '关闭' }).click();
   expect(generated).toBe(1);
 

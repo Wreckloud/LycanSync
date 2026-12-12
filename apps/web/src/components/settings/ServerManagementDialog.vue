@@ -4,6 +4,7 @@ import { ChevronRight, Trash2, UsersRound, X } from '@lucide/vue';
 import { ApiRequestError } from '../../auth/authApi';
 import { managementRequest, suspensionLabels, type ManagedGroup, type ManagedMember, type ManagementEvent, type ManagementPage, type SuspensionReason } from '../../settings/serverManagement';
 import { readWithRetry } from '../../auth/readWithRetry';
+import { useListEnd } from '../useListEnd';
 import Avatar from '../Avatar.vue';
 import ExpandSection from '../ExpandSection.vue';
 import InlineFeedback from '../InlineFeedback.vue';
@@ -17,10 +18,9 @@ const dialog = ref<HTMLElement>();
 const search = ref('');
 const query = ref('');
 const list = ref<HTMLElement>();
-const LIST_PRELOAD_PX = 300;
 const items = ref<(ManagedGroup | ManagedMember)[]>([]);
 let offset = 0;
-let hasMore = true;
+const hasMore = ref(false);
 const loading = ref(false);
 const busy = ref(false);
 const listError = ref('');
@@ -60,11 +60,7 @@ function errorMessage(cause: unknown, fallback: string) {
   return message;
 }
 
-function checkScroll() {
-  const element = list.value;
-  if (!element?.clientHeight || !hasMore || loading.value || busy.value || listError.value || lifetime.signal.aborted) return;
-  if (element.scrollHeight - element.scrollTop - element.clientHeight < LIST_PRELOAD_PX) void load();
-}
+useListEnd(list, () => hasMore.value && !loading.value && !busy.value && !listError.value, () => load());
 
 async function load(updatedId?: string) {
   listRequest?.abort();
@@ -88,7 +84,7 @@ async function load(updatedId?: string) {
       const added = response.items.filter(item => !ids.has(item.id));
       items.value.push(...added);
       offset += response.items.length;
-      hasMore = response.hasMore && added.length > 0;
+      hasMore.value = response.hasMore && added.length > 0;
     }
   } catch (cause) {
     if (!request.signal.aborted) listError.value = errorMessage(cause, updatedId ? '列表未能更新，请关闭窗口后重新打开。'
@@ -97,8 +93,6 @@ async function load(updatedId?: string) {
     if (!request.signal.aborted) {
       if (updatedId && listError.value) staleIds.value.add(updatedId);
       loading.value = false;
-      await nextTick();
-      checkScroll();
     }
   }
 }
@@ -132,7 +126,7 @@ function submitSearch() {
   staleIds.value.clear();
   items.value = [];
   offset = 0;
-  hasMore = true;
+  hasMore.value = false;
   notice.value = '';
   if (list.value) list.value.scrollTop = 0;
   showDetails('');
@@ -181,7 +175,7 @@ async function apply() {
     dialog.value?.focus({ preventScroll: true });
   } catch (cause) {
     if (!lifetime.signal.aborted) actionError.value = errorMessage(cause, '无法确认操作结果，请重新打开窗口核对。');
-  } finally { busy.value = false; await nextTick(); checkScroll(); }
+  } finally { busy.value = false; }
 }
 
 onMounted(() => { dialog.value?.focus(); void load(); });
@@ -200,7 +194,7 @@ onScopeDispose(() => { lifetime.abort(); listRequest?.abort(); eventRequest?.abo
         <button type="submit" class="settings-button" :disabled="busy">搜索</button>
       </form>
       <InlineFeedback :status="notice" />
-      <div ref="list" class="management-list" :aria-busy="loading" @scroll.passive="checkScroll">
+      <div ref="list" class="management-list" :aria-busy="loading">
         <p v-if="!loading && !listError && !items.length" class="management-meta">{{ query ? '没有找到匹配的记录。' : '暂无记录。' }}</p>
         <article v-for="item in items" :key="item.id" class="management-row">
           <div class="management-heading">
