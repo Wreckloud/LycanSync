@@ -14,6 +14,8 @@ const MAX_RECOVERY_PROBES = 2;
 const RECOVERY_POLL_MS = 180;
 const RECOVERY_OBSERVATION_MS = 750;
 const RECOVERY_PROBE_MS = 6_000;
+const MAX_RECOVERY_PROBE_MS = 10_000;
+const SEVERE_LOSS_PERCENT = 15;
 const REFRESH_COOLDOWN_MS = 20_000;
 
 function frameCounter(value: unknown) {
@@ -116,7 +118,7 @@ export function classifyScreenShareReception(video: (MediaSample | null)[], micr
   const validVideo = availableVideo.filter((sample): sample is MediaSample & { loss: number; lost: number } =>
     sample.loss !== null && sample.packets !== null && sample.packets >= 20 && sample.lost !== null);
   // 隔离对照中，限速拥塞持续严重掉包；周期性突发丢包下减视频流量无法改善语音。
-  const videoLoss = validVideo.filter(sample => sample.lost >= 3 && sample.loss >= 15);
+  const videoLoss = validVideo.filter(sample => sample.lost >= 3 && sample.loss >= SEVERE_LOSS_PERCENT);
   const audioDamage = microphone.some(sample => sample !== null && sample.concealment !== null && sample.concealment >= 5);
   if (videoLoss.some(sample => sample.videoStalled) || (videoLoss.length && audioDamage)) {
     // 其他画面有正常收包和解码时，单路卡顿不足以暂停全组预览。
@@ -188,7 +190,8 @@ export function startScreenShareReceiveProtection(room: Room) {
     lastProbe.set(track, start);
     let watchingPreview = !screenShareViewKinds(publication).primary;
     const samples = [start];
-    const until = performance.now() + RECOVERY_PROBE_MS;
+    const startedAt = performance.now();
+    let until = startedAt + RECOVERY_PROBE_MS;
 
     const stillWatching = () => !stopped && performance.now() < until && performance.now() >= refreshAvailableAt
       && room.state === ConnectionState.Connected
@@ -240,8 +243,13 @@ export function startScreenShareReceiveProtection(room: Room) {
         cancel();
         return;
       }
-      if (timestamp > samples[samples.length - 1].counters.timestamp) samples.push(current);
-      timer = setTimeout(() => void probe(), RECOVERY_POLL_MS);
+      const advanced = timestamp > samples[samples.length - 1].counters.timestamp;
+      if (advanced) samples.push(current);
+      // 持续严重丢包时少查一轮，把省下的时间留给后续恢复，不增加总读取次数。
+      const skip = advanced && interval.intervalMs !== null && interval.intervalMs >= RECOVERY_OBSERVATION_MS
+        && interval.lossPercent !== null && interval.lossPercent >= SEVERE_LOSS_PERCENT;
+      if (skip) until = Math.min(startedAt + MAX_RECOVERY_PROBE_MS, until + RECOVERY_POLL_MS);
+      timer = setTimeout(() => void probe(), skip ? RECOVERY_POLL_MS * 2 : RECOVERY_POLL_MS);
     };
 
     recoveryProbes.set(track, { stillWatching, cancel });
@@ -327,7 +335,7 @@ export function startScreenShareReceiveProtection(room: Room) {
       for (const { primary, publication, track, sample } of video) {
         // 收起主画面后，卡片是唯一的观看入口，沿用同一套恢复条件和全房冷却。
         if ((primary || !hasPrimary) && sample?.framesDecoded === 0 && sample.lost !== null && sample.lost >= 3
-          && sample.loss !== null && sample.loss >= 15) watchForStalledRecovery(publication, track);
+          && sample.loss !== null && sample.loss >= SEVERE_LOSS_PERCENT) watchForStalledRecovery(publication, track);
       }
     } finally {
       deadline.clear();

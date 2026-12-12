@@ -377,6 +377,27 @@ it.each(['frame', 'layout', 'stopped', 'continued-loss'] as const)('恢复观察
   } finally { f.stop(); }
 });
 
+it.each([false, true])('长时间丢包时降低检查频率，保留恢复机会且不无限读取（持续丢包 %s）', async continuedLoss => {
+  const f = receiving();
+  f.preview.visible = false;
+  const reads = vi.spyOn(f.main.track, 'getRTCStatsReport');
+  try {
+    await f.tick();
+    await f.tick({ packets: 75, lost: 25, frames: 0 });
+    reads.mockClear();
+    for (let i = 0; i < 40; i++) await f.recoveryProbe({ lost: 10 });
+    expect(refresh).not.toHaveBeenCalled();
+    for (let i = 0; i < 20; i++) await f.recoveryProbe({ lost: continuedLoss ? 10 : 0 });
+    // 10.8 秒内包含五次正常采样，短时观察不超过原有的 33 次。
+    expect(reads.mock.calls.length).toBeLessThanOrEqual(38);
+    if (continuedLoss) expect(refresh).not.toHaveBeenCalled();
+    else expect(refresh).toHaveBeenCalledExactlyOnceWith(f.main, expect.any(AbortSignal));
+    reads.mockClear();
+    await f.tick({ packets: 75, lost: 25, frames: 0 });
+    expect(reads).toHaveBeenCalledOnce();
+  } finally { f.stop(); }
+});
+
 it('第一条轨道已观察过且仍冻结时，下次观察可以选择其他可见轨道', async () => {
   const f = receiving({ secondPrimary: true });
   const stalled = { packets: 75, lost: 25, frames: 0 };
