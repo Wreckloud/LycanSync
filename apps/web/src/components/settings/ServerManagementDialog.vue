@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onScopeDispose, ref } from 'vue';
 import { ChevronRight, Trash2, UsersRound, X } from '@lucide/vue';
 import { ApiRequestError } from '../../auth/authApi';
 import { managementRequest, suspensionLabels, type ManagedGroup, type ManagedMember, type ManagementEvent, type ManagementPage, type SuspensionReason } from '../../settings/serverManagement';
+import { readWithRetry } from '../../auth/readWithRetry';
 import Avatar from '../Avatar.vue';
 import ExpandSection from '../ExpandSection.vue';
 import InlineFeedback from '../InlineFeedback.vue';
@@ -15,14 +16,17 @@ const emit = defineEmits<{ close: []; denied: [message: string] }>();
 const dialog = ref<HTMLElement>();
 const search = ref('');
 const query = ref('');
-const offset = ref(0);
-const pageSize = 30;
-const page = ref<ManagementPage<ManagedGroup | ManagedMember>>();
+const list = ref<HTMLElement>();
+const LIST_PRELOAD_PX = 300;
+const items = ref<(ManagedGroup | ManagedMember)[]>([]);
+let offset = 0;
+let hasMore = true;
 const loading = ref(false);
 const busy = ref(false);
 const listError = ref('');
 const detailsError = ref('');
 const actionError = ref('');
+const staleIds = ref(new Set<string>());
 const notice = ref('');
 const selectedId = ref('');
 const history = ref<ManagementEvent[]>([]);
@@ -33,7 +37,7 @@ const confirmation = ref('');
 let listRequest: AbortController | undefined;
 let eventRequest: AbortController | undefined;
 const lifetime = new AbortController();
-const selected = computed(() => page.value?.items.find(item => item.id === selectedId.value));
+const selected = computed(() => items.value.find(item => item.id === selectedId.value));
 const actionLabel: Record<Operation, string> = { suspend: '停用群组', resume: '恢复群组', dissolve: '解散群聊', ban: '封禁本服账号', unban: '解除本服封禁' };
 const actionDescription: Record<Operation, string> = {
   suspend: '成员仍可查看历史消息。停用期间无法发消息、加入群组或进入语音。',
@@ -51,26 +55,52 @@ function escape() { if (!busy.value && operation.value) operation.value = undefi
 function name(item: ManagedGroup | ManagedMember) { return 'name' in item ? item.name : item.nickname; }
 function date(value: string) { return new Date(value).toLocaleString('zh-CN', { dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23' }); }
 function errorMessage(cause: unknown, fallback: string) {
-  const message = cause instanceof Error ? cause.message : fallback;
+  const message = cause instanceof ApiRequestError && cause.status < 500 ? cause.message : fallback;
   if (cause instanceof ApiRequestError && (cause.status === 401 || cause.status === 403)) emit('denied', message);
   return message;
 }
 
-async function load() {
+function checkScroll() {
+  const element = list.value;
+  if (!element?.clientHeight || !hasMore || loading.value || busy.value || listError.value || lifetime.signal.aborted) return;
+  if (element.scrollHeight - element.scrollTop - element.clientHeight < LIST_PRELOAD_PX) void load();
+}
+
+async function load(updatedId?: string) {
   listRequest?.abort();
   const request = listRequest = new AbortController();
   loading.value = true;
   listError.value = '';
   try {
-    const params = new URLSearchParams({ search: query.value, offset: String(offset.value) });
-    const response = await managementRequest<ManagementPage<ManagedGroup | ManagedMember>>(`${props.mode}?${params}`, 'GET', undefined, request.signal);
+    // 停用和封禁不改变排序，从操作行开始核对，无需重读前面各批。
+    const start = updatedId ? items.value.findIndex(item => item.id === updatedId) : offset;
+    const params = new URLSearchParams({ search: query.value, offset: String(start) });
+    const response = await readWithRetry(
+      () => managementRequest<ManagementPage<ManagedGroup | ManagedMember>>(`${props.mode}?${params}`, 'GET', undefined, request.signal),
+      () => !request.signal.aborted);
     if (request.signal.aborted) return;
-    if (!response.items.length && offset.value) { offset.value -= pageSize; await load(); return; }
-    page.value = response;
-    if (selectedId.value && !selected.value) showDetails('');
+    if (updatedId) {
+      const updated = response.items.find(item => item.id === updatedId);
+      if (updated) items.value[start] = updated;
+      else listError.value = '列表已变化，请关闭窗口后重新打开。';
+    } else {
+      const ids = new Set(items.value.map(item => item.id));
+      const added = response.items.filter(item => !ids.has(item.id));
+      items.value.push(...added);
+      offset += response.items.length;
+      hasMore = response.hasMore && added.length > 0;
+    }
   } catch (cause) {
-    if (!request.signal.aborted) listError.value = errorMessage(cause, '无法读取列表，请重试。');
-  } finally { if (!request.signal.aborted) loading.value = false; }
+    if (!request.signal.aborted) listError.value = errorMessage(cause, updatedId ? '列表未能更新，请关闭窗口后重新打开。'
+      : offset ? '无法加载更多，请关闭窗口后重新打开。' : '列表加载失败，请关闭窗口后重新打开。');
+  } finally {
+    if (!request.signal.aborted) {
+      if (updatedId && listError.value) staleIds.value.add(updatedId);
+      loading.value = false;
+      await nextTick();
+      checkScroll();
+    }
+  }
 }
 
 async function loadHistory(id: string) {
@@ -79,10 +109,12 @@ async function loadHistory(id: string) {
   detailsError.value = '';
   readingHistory.value = true;
   try {
-    const result = await managementRequest<ManagementEvent[]>(`events/${id}`, 'GET', undefined, request.signal);
+    const result = await readWithRetry(
+      () => managementRequest<ManagementEvent[]>(`events/${id}`, 'GET', undefined, request.signal),
+      () => !request.signal.aborted);
     if (!request.signal.aborted) history.value = result;
   } catch (cause) {
-    if (!request.signal.aborted) detailsError.value = errorMessage(cause, '无法读取操作记录。');
+    if (!request.signal.aborted) detailsError.value = errorMessage(cause, '操作记录加载失败，请收起详情后重新展开。');
   } finally { if (!request.signal.aborted) readingHistory.value = false; }
 }
 
@@ -97,12 +129,12 @@ function showDetails(id: string) {
 
 function submitSearch() {
   query.value = search.value.trim();
-  showPage(0);
-}
-
-function showPage(next: number) {
-  offset.value = next;
-  page.value = undefined;
+  staleIds.value.clear();
+  items.value = [];
+  offset = 0;
+  hasMore = true;
+  notice.value = '';
+  if (list.value) list.value.scrollTop = 0;
   showDetails('');
   void load();
 }
@@ -135,13 +167,21 @@ async function apply() {
     if (lifetime.signal.aborted) return;
     operation.value = undefined;
     notice.value = { suspend: '群组已停用。', resume: '群组已恢复。', dissolve: '群聊已解散。', ban: '账号已封禁。', unban: '账号已解封。' }[action];
-    await load();
-    if (selectedId.value === item.id) void loadHistory(item.id);
+    if (action === 'dissolve') {
+      listRequest?.abort();
+      loading.value = false;
+      items.value = items.value.filter(group => group.id !== id);
+      offset--;
+      showDetails('');
+    } else {
+      await load(id);
+    }
+    if (!lifetime.signal.aborted && selectedId.value === item.id) void loadHistory(item.id);
     await nextTick();
     dialog.value?.focus({ preventScroll: true });
   } catch (cause) {
-    if (!lifetime.signal.aborted) actionError.value = errorMessage(cause, '操作未完成，请重试。');
-  } finally { busy.value = false; }
+    if (!lifetime.signal.aborted) actionError.value = errorMessage(cause, '无法确认操作结果，请重新打开窗口核对。');
+  } finally { busy.value = false; await nextTick(); checkScroll(); }
 }
 
 onMounted(() => { dialog.value?.focus(); void load(); });
@@ -159,11 +199,10 @@ onScopeDispose(() => { lifetime.abort(); listRequest?.abort(); eventRequest?.abo
         <input v-model="search" type="search" :aria-label="mode === 'groups' ? '搜索群组' : '搜索成员'" :placeholder="mode === 'groups' ? '搜索群名或群主' : '搜索昵称或账号 ID'" maxlength="100" :disabled="busy" />
         <button type="submit" class="settings-button" :disabled="busy">搜索</button>
       </form>
-      <InlineFeedback :message="listError" :status="notice" :pending="loading ? '正在读取…' : ''" />
-      <button v-if="listError" type="button" class="settings-button" :disabled="busy || loading" @click="load">重试</button>
-      <div class="management-list" :aria-busy="loading">
-        <p v-if="page && !page.items.length" class="management-meta">{{ query ? '没有找到匹配的记录。' : '暂无记录。' }}</p>
-        <article v-for="item in page?.items" :key="item.id" class="management-row">
+      <InlineFeedback :status="notice" />
+      <div ref="list" class="management-list" :aria-busy="loading" @scroll.passive="checkScroll">
+        <p v-if="!loading && !listError && !items.length" class="management-meta">{{ query ? '没有找到匹配的记录。' : '暂无记录。' }}</p>
+        <article v-for="item in items" :key="item.id" class="management-row">
           <div class="management-heading">
             <span v-if="'name' in item" class="management-group-avatar">
               <img v-if="item.avatar" :src="item.avatar" alt="" />
@@ -186,18 +225,17 @@ onScopeDispose(() => { lifetime.abort(); listRequest?.abort(); eventRequest?.abo
               <p v-if="'bannedAt' in item && item.bannedAt" class="management-meta">{{ date(item.bannedAt) }} 封禁</p>
               <p v-if="'nickname' in item" class="management-meta management-id">账号 ID {{ item.id }}</p>
               <InlineFeedback :message="detailsError" :pending="readingHistory ? '正在读取操作记录…' : ''" />
-              <button v-if="detailsError" type="button" class="settings-button" @click="loadHistory(item.id)">重试</button>
               <ul v-if="history.length" class="management-history" aria-label="最近的管理操作">
                 <li v-for="(event, index) in history" :key="index">{{ event.actorNickname }} {{ date(event.createdAt) }} {{ eventLabel[event.action] }}<template v-if="event.reason"> · {{ suspensionLabels[event.reason] }}</template></li>
               </ul>
-              <div v-if="!operation" class="management-actions" :class="{ 'management-group-actions': 'name' in item }">
+              <div v-if="!operation && !staleIds.has(item.id)" class="management-actions" :class="{ 'management-group-actions': 'name' in item }">
                 <template v-if="'name' in item">
                   <button type="button" class="settings-button" @click="start(item.suspendedAt ? 'resume' : 'suspend')">{{ item.suspendedAt ? '恢复群组' : '停用群组' }}</button>
                   <button type="button" class="settings-button management-danger" @click="start('dissolve')"><Trash2 :size="15" aria-hidden="true" />解散群聊</button>
                 </template>
                 <button v-else-if="!item.administrator && !item.deletedAt" type="button" class="settings-button" :class="{ 'management-danger': !item.bannedAt }" @click="start(item.bannedAt ? 'unban' : 'ban')">{{ item.bannedAt ? '解除本服封禁' : '封禁本服账号' }}</button>
               </div>
-              <form v-else class="management-confirm" @submit.prevent="apply">
+              <form v-else-if="operation" class="management-confirm" @submit.prevent="apply">
                 <strong>{{ actionLabel[operation] }} · {{ name(item) }}</strong>
                 <p class="management-meta">{{ actionDescription[operation] }}</p>
                 <label v-if="operation === 'dissolve'" class="settings-field">输入完整群名确认<input v-model="confirmation" :disabled="busy" maxlength="100" /></label>
@@ -215,23 +253,21 @@ onScopeDispose(() => { lifetime.abort(); listRequest?.abort(); eventRequest?.abo
             <ChevronRight :size="12" aria-hidden="true" class="disclosure-arrow" :class="{ 'is-open': selectedId === item.id }" />{{ selectedId === item.id ? '收起详情' : '展开详情' }}
           </button>
         </article>
+        <InlineFeedback :pending="loading ? '正在读取…' : ''" />
       </div>
-      <footer v-if="offset || page?.hasMore" class="management-actions">
-        <button type="button" class="settings-button" :disabled="busy || loading || offset === 0" @click="showPage(offset - pageSize)">上一页</button>
-        <button type="button" class="settings-button" :disabled="busy || loading || !page?.hasMore" @click="showPage(offset + pageSize)">下一页</button>
-      </footer>
+      <InlineFeedback :message="listError" />
     </section>
   </div>
 </template>
 
 <style scoped>
-.management-dialog { display: flex; flex-direction: column; gap: 12px; width: min(560px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 24px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); font-size: 14px; }
+.management-dialog { display: flex; flex-direction: column; gap: 12px; width: min(560px, calc(100vw - 32px)); height: min(640px, calc(100dvh - 32px)); padding: 24px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); font-size: 14px; }
 .management-header, .management-heading, .management-search, .management-actions { display: flex; align-items: center; gap: 8px; }
 .management-header { justify-content: space-between; }
 .management-header h2, .management-details p { margin: 0; }
 .management-search input, .management-confirm input, .management-confirm select { min-width: 0; min-height: 36px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); color: var(--text); font: inherit; }
 .management-search input { flex: 1; }
-.management-list { min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
+.management-list { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
 .management-row { display: grid; gap: 6px; padding: 12px 0; border-bottom: 1px solid var(--border-soft); }
 .management-identity { display: grid; flex: 1; min-width: 0; }
 .management-identity strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

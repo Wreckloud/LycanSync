@@ -259,8 +259,22 @@ test('服主可开通建群、停用恢复群组、确认解散及封禁解封',
   await expect(groupDialog.getByText('周末联机', { exact: true })).toHaveCount(0);
   await groupDialog.getByRole('button', { name: '关闭' }).click();
 
+  let release!: () => void;
+  const firstBatch = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/server-management/members?*', async route => {
+    await firstBatch;
+    await route.fallback();
+  }, { times: 1 });
   await page.getByRole('button', { name: '成员管理', exact: true }).click();
   const memberDialog = page.getByRole('dialog', { name: '成员管理' });
+  const search = memberDialog.getByRole('searchbox', { name: '搜索成员' });
+  await expect(memberDialog.getByText('正在读取…')).toBeVisible();
+  const bounds = await memberDialog.boundingBox();
+  const inputBounds = await search.boundingBox();
+  release();
+  await expect(memberDialog.getByText('风铃', { exact: true })).toBeVisible();
+  expect(await memberDialog.boundingBox()).toEqual(bounds);
+  expect(await search.boundingBox()).toEqual(inputBounds);
   await memberDialog.getByRole('button', { name: '展开详情，服主' }).click();
   await expect(memberDialog.getByRole('button', { name: '封禁本服账号' })).toHaveCount(0);
   await memberDialog.getByRole('button', { name: '展开详情，风铃' }).click();
@@ -274,18 +288,48 @@ test('服主可开通建群、停用恢复群组、确认解散及封禁解封',
   await memberDialog.getByRole('button', { name: '确认解除本服封禁' }).click();
   await expect(memberDialog.getByText('已封禁', { exact: true })).toHaveCount(0);
   members.push(...Array.from({ length: 31 }, (_, i) => ({ ...members[1]!, id: `guest-${i}`, nickname: `访客${i}` })));
-  const search = memberDialog.getByRole('searchbox', { name: '搜索成员' });
   await search.fill('访客');
   await search.press('Enter');
   await expect(memberDialog.getByText('访客0', { exact: true })).toBeVisible();
   await search.fill('风铃');
-  await memberDialog.getByRole('button', { name: '下一页' }).click();
+  const batches: string[] = [];
+  await page.route('**/server-management/members?*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    batches.push(params.get('search') + ':' + params.get('offset'));
+    return route.fallback();
+  });
+  const list = memberDialog.locator('.management-list');
+  await expect(memberDialog.getByRole('button', { name: '下一页' })).toHaveCount(0);
+  await list.evaluate(node => {
+    node.scrollTop = node.scrollHeight - node.clientHeight - 180;
+    node.dispatchEvent(new Event('scroll'));
+    node.dispatchEvent(new Event('scroll'));
+  });
   await expect(memberDialog.getByText('访客30', { exact: true })).toBeVisible();
   await expect(search).toHaveValue('风铃');
+  await expect(list.locator('article')).toHaveCount(31);
+  expect(await memberDialog.boundingBox()).toEqual(bounds);
+  expect(await search.boundingBox()).toEqual(inputBounds);
+  expect(await list.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
+  await list.evaluate(node => { node.scrollTop = node.scrollHeight; });
   await memberDialog.screenshot({ path: testInfo.outputPath('member-search-draft.png'), animations: 'disabled' });
   await memberDialog.getByRole('button', { name: '搜索', exact: true }).click();
   await expect(memberDialog.getByText('风铃', { exact: true })).toBeVisible();
   await expect(memberDialog.getByRole('button', { name: '上一页' })).toHaveCount(0);
+  expect(await list.evaluate(node => node.scrollTop)).toBe(0);
+  expect(batches).toEqual(['访客:30', '风铃:0']);
+
+  let failures = 0;
+  await page.route('**/server-management/members?*', route => {
+    failures++;
+    return route.fulfill({ status: 503, json: { detail: '暂时不可用' } });
+  });
+  await search.fill('不存在');
+  await search.press('Enter');
+  await expect(memberDialog.getByText('列表加载失败，请关闭窗口后重新打开。')).toBeVisible();
+  expect(failures).toBe(2);
+  expect(await memberDialog.boundingBox()).toEqual(bounds);
+  await expect(memberDialog.getByRole('button', { name: '重试' })).toHaveCount(0);
   await expect(memberDialog.getByText('账号已注销', { exact: true })).toHaveCount(0);
 });
 
