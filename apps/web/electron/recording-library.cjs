@@ -14,6 +14,7 @@ function createRecordingLibrary({ dataDirectory, isActive, io = fs }) {
   let entries;
   let loaded;
   let saving = Promise.resolve();
+  let durationBatch;
 
   async function load() {
     loaded ??= (async () => {
@@ -39,9 +40,12 @@ function createRecordingLibrary({ dataDirectory, isActive, io = fs }) {
     catch (error) { loaded = undefined; throw error; }
   }
   function change(update) {
+    // 删除、重新关联等操作是批次边界，之后收到的时长必须排在它们后面。
+    durationBatch = undefined;
     const result = saving.then(async () => {
       await load();
       const next = await update(entries);
+      if (next === entries) return;
       await io.mkdir(dataDirectory, { recursive: true });
       await io.writeFile(indexPath + '.pending', JSON.stringify({ schemaVersion: 1, entries: next }));
       await io.rename(indexPath + '.pending', indexPath);
@@ -72,6 +76,40 @@ function createRecordingLibrary({ dataDirectory, isActive, io = fs }) {
     } catch (error) {
       return { availability: error.code === 'ENOENT' ? 'missing' : 'unavailable', bytes: null };
     }
+  }
+  function queueDuration(id, durationMs) {
+    if (!durationBatch) {
+      const updates = new Map();
+      const saved = change(async items => {
+        const byId = new Map(items.map(item => [item.id, item]));
+        let changed = false;
+        for (const [key, update] of updates) {
+          const entry = byId.get(key);
+          if (!entry) update.error = 'recordingEntryMissing';
+          else if (isActive(key)) update.error = 'recordingBusy';
+          else if (entry.durationMs === null) {
+            const file = await inspect(entry);
+            if (file.availability !== 'available' || !file.bytes) update.error = 'recordingFileUnavailable';
+            else {
+              byId.set(key, { ...entry, durationMs: update.durationMs });
+              changed = true;
+            }
+          }
+        }
+        if (durationBatch?.updates === updates) durationBatch = undefined;
+        return changed ? [...byId.values()] : items;
+      }).finally(() => {
+        if (durationBatch?.updates === updates) durationBatch = undefined;
+      });
+      durationBatch = { updates, saved };
+    }
+    const { updates, saved } = durationBatch;
+    // 同一条只接收第一次补录，失败只通知对应的调用方。
+    if (!updates.has(id)) updates.set(id, { durationMs });
+    return saved.then(() => {
+      const error = updates.get(id).error;
+      if (error) throw new Error(error);
+    });
   }
   async function fileSource(id) {
     await saving;
@@ -122,14 +160,7 @@ function createRecordingLibrary({ dataDirectory, isActive, io = fs }) {
     },
     updateDuration(id, durationMs) {
       if (!Number.isSafeInteger(durationMs) || durationMs <= 0) throw new Error('recordingMetadataInvalid');
-      return change(async items => {
-        const entry = await find(id);
-        if (isActive(id)) throw new Error('recordingBusy');
-        const file = await inspect(entry);
-        if (file.availability !== 'available' || !file.bytes) throw new Error('recordingFileUnavailable');
-        // 播放器只补齐缺失时长，不能覆盖录制宿主已经确认的结果。
-        return items.map(item => item.id === entry.id && item.durationMs === null ? { ...item, durationMs } : item);
-      });
+      return queueDuration(id, durationMs);
     },
     fileSource,
     async filePath(id) { return (await fileSource(id)).path; },

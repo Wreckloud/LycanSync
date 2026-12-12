@@ -1,0 +1,62 @@
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { join, resolve } = require('node:path');
+const { createRecordingLibrary } = require('./recording-library.cjs');
+
+function fixture(count, overrides = {}) {
+  const dataDirectory = resolve('fixture-recordings');
+  const entries = Array.from({ length: count }, (_, index) => {
+    const id = '12345678-1234-1234-1234-' + String(index).padStart(12, '0');
+    return { id, sessionId: id, path: join(dataDirectory, `Fixture-${id}.mkv`), fileIdentity: 'v2:1:2',
+      createdAt: index + 1, durationMs: null, width: 1920, height: 1080, state: 'saved' };
+  });
+  const files = new Set(entries.map(entry => entry.path));
+  const writes = [];
+  const io = {
+    readFile: async () => JSON.stringify({ schemaVersion: 1, entries }),
+    mkdir: async () => {},
+    writeFile: async (_, value) => writes.push(JSON.parse(value).entries),
+    rename: async () => {},
+    lstat: async path => {
+      if (!files.has(path)) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+      return { dev: 1n, ino: 2n, size: 1024n, isFile: () => true };
+    },
+    ...overrides,
+  };
+  const library = createRecordingLibrary({ dataDirectory, io, isActive: () => false });
+  return { library, entries, files, writes };
+}
+
+test('并发补齐 30 条时长只写一次，重复补录保留首次时长且不写盘', async () => {
+  const { library, entries, writes } = fixture(1000);
+  const updates = entries.slice(0, 30).map(entry => library.updateDuration(entry.id, 120000));
+  await Promise.all([...updates, library.updateDuration(entries[0].id, 1)]);
+  await library.updateDuration(entries[0].id, 2);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].length, 1000);
+  assert.equal(writes[0].filter(entry => entry.durationMs === 120000).length, 30);
+});
+
+test('同批失效文件不阻塞有效时长，移除后补录不能复活旧记录', async () => {
+  const { library, entries: [a, b], writes, files } = fixture(2);
+  files.delete(b.path);
+  await Promise.all([
+    library.updateDuration(a.id, 200),
+    assert.rejects(library.updateDuration(b.id, 201), /recordingFileUnavailable/),
+    library.remove(a.id, { deleteFile: false }),
+    assert.rejects(library.updateDuration(a.id, 202), /recordingEntryMissing/),
+  ]);
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[1].map(entry => entry.id), [b.id]);
+});
+
+test('批次保存失败时不提交内存结果，随后可重新补录', async () => {
+  let attempts = 0;
+  const { library, entries: [a] } = fixture(1, { rename: async () => {
+    if (++attempts === 1) throw new Error('write failed');
+  } });
+  await assert.rejects(library.updateDuration(a.id, 200), /recordingLibraryUnavailable/);
+  assert.equal((await library.entry(a.id)).durationMs, null);
+  await library.updateDuration(a.id, 202);
+  assert.equal((await library.entry(a.id)).durationMs, 202);
+});
