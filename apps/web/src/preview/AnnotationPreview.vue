@@ -1,29 +1,25 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, useId, watch } from 'vue';
-import { ChevronRight, Eraser, MousePointer2, Palette, Pencil, PenLine, Trash2 } from '@lucide/vue';
+import { ChevronRight, Eraser, MousePointer2, Palette, Pencil, Trash2 } from '@lucide/vue';
 import ExpandSection from '../components/ExpandSection.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import defaultAvatar from '../../../../services/api/src/main/resources/account/default.png';
 import AnnotationStrokeComparison from './AnnotationStrokeComparison.vue';
+import { ANNOTATION_MIN_HOLD_MS, ANNOTATION_MODES, type AnnotationMode } from '../rtc/annotationBrush';
 import { ANNOTATION_CAPTION_GAP, ANNOTATION_CAPTION_HOLD_MS, ANNOTATION_FADE_MS, annotationCaptionPlacement, annotationPath,
   type AnnotationCaptionPlacement, type StrokePoint as Point, type StrokeStyle } from '../rtc/annotationGeometry';
 import '../viewing/viewer.css';
 
 const layouts = [{ id: 'focus', label: '聚焦' }, { id: 'remote', label: '远控' }] as const;
 const inputs = [{ id: 'brush', label: '画笔' }, { id: 'pointer', label: '鼠标' }] as const;
-const modes = [
-  { id: 'fade', label: '淡出', title: '松手后自动淡出' },
-  { id: 'keep', label: '保留', title: '保留笔迹，可擦除或清屏' },
-] as const;
 const widths = [3, 5, 8, 12] as const;
 const styles = [{ id: 'original', label: '原版' }, { id: 'smooth', label: '轻度平滑' }] as const;
 const authors = [{ id: 'me', label: '我' }, { id: 'teammate', label: '队友' }, { id: 'host', label: '共享者' }] as const;
 type Layout = typeof layouts[number]['id'];
-type Mode = typeof modes[number]['id'];
 type Author = typeof authors[number]['id'];
 type Perspective = 'self' | 'teammate';
 type BrushColor = { color: string; hue: number };
-type StrokeIdentity = { id: number; author: Author; mode: Mode; color: string; width: number };
+type StrokeIdentity = { id: number; author: Author; mode: AnnotationMode; color: string; width: number };
 type Stroke = StrokeIdentity & { paths: Record<StrokeStyle, string>; fade?: { startedAt: number; delay: number } };
 type PenCaption = Pick<Stroke, 'author' | 'color'> & { point: Point };
 const fadeDuration = ANNOTATION_FADE_MS;
@@ -39,7 +35,7 @@ const presets = [
   { label: '白色', color: '#f5f7fa', hue: 0 },
 ];
 const layout = ref<Layout>('focus');
-const mode = ref<Mode>('fade');
+const mode = ref<AnnotationMode>('fade');
 const strokeStyle = ref<StrokeStyle>('original');
 const widthIndex = ref(1);
 const width = computed(() => widths[widthIndex.value]!);
@@ -49,13 +45,14 @@ const teammateShownAt = ref<number>();
 const showTeammate = computed(() => teammateShownAt.value !== undefined);
 const perspectives = computed<readonly Perspective[]>(() => showTeammate.value ? ['self', 'teammate'] : ['self']);
 const tool = ref<'brush' | 'eraser'>('brush');
+const rightPressed = ref(false);
+const erasing = computed(() => (tool.value === 'eraser') !== rightPressed.value);
 const palette = ref(false);
 const customOpen = ref(false);
 const customColorId = useId();
 const captionAvatarClipId = useId();
 const captionWidth = 80;
 const captionHeight = 22;
-const confirmClear = ref(false);
 const colorButtons = ref<HTMLButtonElement[]>([]);
 const picked = ref<Partial<Record<Author, BrushColor & { source: 'preset' | 'custom' }>>>({});
 const draftHue = ref<number>();
@@ -83,7 +80,6 @@ const visibleTip = computed(() => hoverPoint.value && {
 });
 const recentCaption = ref<PenCaption>();
 const erasingId = ref<number>();
-const shortcutErase = ref(false);
 const teammateCaption = computed(() => {
   const stroke = activeStroke.value;
   return stroke ? { author: stroke.author, color: stroke.color, point: stroke.tip } : recentCaption.value;
@@ -92,11 +88,10 @@ const teammatePlacement = computed<AnnotationCaptionPlacement | undefined>(previ
   if (teammateCaption.value) return annotationCaptionPlacement(teammateCaption.value.point, { width: 760, height: 400 },
     previous, { width: captionWidth * 2, height: captionHeight * 2 });
 });
-const canErase = (stroke: Stroke) => author.value === 'host' || stroke.author === author.value;
-const eligible = (stroke: Stroke) => stroke.mode === 'keep' && canErase(stroke);
-const canClear = computed(() => strokes.value.some(eligible));
+const canErase = (stroke: Stroke) => stroke.author === author.value;
+const canClear = computed(() => strokes.value.some(canErase));
 const menuMotion = computed(() => layout.value === 'focus' ? 'surface-panel' : 'group-menu');
-const expiry = new Set<number>();
+const expiry = new Map<number, number>();
 let nextStroke = 0;
 let pointerId: number | undefined;
 let pointerTarget: SVGSVGElement | undefined;
@@ -122,7 +117,6 @@ function commitHue() {
 function dismissMenus() {
   palette.value = false;
   customOpen.value = false;
-  confirmClear.value = false;
   draftHue.value = undefined;
 }
 
@@ -135,12 +129,6 @@ function togglePalette() {
 function toggleCustomColor() {
   draftHue.value = undefined;
   customOpen.value = !customOpen.value;
-}
-
-function toggleClear() {
-  const open = !confirmClear.value;
-  dismissMenus();
-  confirmClear.value = open;
 }
 
 function toggleTeammate() {
@@ -158,11 +146,35 @@ function resetCaption() {
   recentCaption.value = undefined;
 }
 
-function selectMode(value: Mode) {
+function cancelFade(stroke: Stroke) {
+  const timer = expiry.get(stroke.id);
+  if (timer !== undefined) {
+    window.clearTimeout(timer);
+    expiry.delete(stroke.id);
+  }
+  delete stroke.fade;
+}
+
+function scheduleFade(stroke: Stroke, delay: number, startedAt = performance.now()) {
+  cancelFade(stroke);
+  stroke.fade = { startedAt, delay };
+  const timer = window.setTimeout(() => {
+    strokes.value = strokes.value.filter(item => item.id !== stroke.id);
+    expiry.delete(stroke.id);
+  }, delay + fadeDuration);
+  expiry.set(stroke.id, timer);
+}
+
+function selectMode(value: AnnotationMode) {
   mode.value = value;
-  tool.value = 'brush';
   erasingId.value = undefined;
   dismissMenus();
+  for (const stroke of strokes.value) {
+    if (stroke.author !== author.value || stroke.mode === value) continue;
+    stroke.mode = value;
+    if (value === 'fade') scheduleFade(stroke, ANNOTATION_MIN_HOLD_MS);
+    else cancelFade(stroke);
+  }
 }
 
 function selectTool(value: 'brush' | 'eraser') {
@@ -172,9 +184,13 @@ function selectTool(value: 'brush' | 'eraser') {
 }
 
 function clearMarks() {
-  strokes.value = strokes.value.filter(stroke => !eligible(stroke));
+  dismissMenus();
+  strokes.value = strokes.value.filter(stroke => {
+    if (!canErase(stroke)) return true;
+    cancelFade(stroke);
+    return false;
+  });
   erasingId.value = undefined;
-  confirmClear.value = false;
   resetCaption();
 }
 
@@ -223,7 +239,7 @@ function adjustWidth(event: WheelEvent) {
   if (event.deltaMode === WheelEvent.DOM_DELTA_PIXEL && Math.abs(event.deltaY) < 50 && event.timeStamp - lastWheelStep < 75) return;
   lastWheelStep = event.timeStamp;
   widthIndex.value = Math.max(0, Math.min(widths.length - 1, widthIndex.value - Math.sign(event.deltaY)));
-  if (pointerId === undefined && tool.value === 'brush') hoverPoint.value = mapPoint(event);
+  if (pointerId === undefined && !erasing.value) hoverPoint.value = mapPoint(event);
 }
 
 function start(event: PointerEvent) {
@@ -234,8 +250,9 @@ function start(event: PointerEvent) {
   pointerTarget = event.currentTarget as SVGSVGElement;
   pointerTarget.setPointerCapture(event.pointerId);
   pointerId = event.pointerId;
-  if (event.button === 2 || tool.value === 'eraser') {
-    shortcutErase.value = event.button === 2;
+  rightPressed.value = event.button === 2;
+  erasingId.value = undefined;
+  if (erasing.value) {
     leaveCanvas();
     resetCaption();
     eraseAtPointer(event);
@@ -249,7 +266,8 @@ function start(event: PointerEvent) {
 
 function move(event: PointerEvent, finish = false) {
   if (!drawing.value || !event.isPrimary) return;
-  if (shortcutErase.value || tool.value === 'eraser') {
+  if (erasing.value) {
+    hoverPoint.value = undefined;
     if (event.pointerId === pointerId) eraseAtPointer(event);
     else if (pointerId === undefined) erasingId.value = hitStroke(event);
     return;
@@ -290,7 +308,7 @@ function discardGesture() {
   pointerTarget = undefined;
   activeStroke.value = undefined;
   erasingId.value = undefined;
-  shortcutErase.value = false;
+  rightPressed.value = false;
   eraserPosition = undefined;
   if (captured !== undefined && target?.hasPointerCapture(captured)) target.releasePointerCapture(captured);
 }
@@ -303,8 +321,7 @@ function resetGesture() {
 
 function finish(event: PointerEvent) {
   if (pointerId !== event.pointerId) return;
-  const resumeBrush = shortcutErase.value && tool.value === 'brush';
-  if (shortcutErase.value || tool.value === 'eraser') {
+  if (erasing.value) {
     eraseAtPointer(event);
   } else if (activeStroke.value) {
     move(event, true);
@@ -315,22 +332,15 @@ function finish(event: PointerEvent) {
       paths: { original: annotationPath(points, 'original'), smooth: annotationPath(points, 'smooth') } };
     if (mode === 'fade') {
       const now = performance.now();
-      stroke.fade = { startedAt: now, delay: Math.min(3600, Math.round(2000 + (now - startedAt) * .65)) };
+      scheduleFade(stroke, Math.min(3600, Math.round(ANNOTATION_MIN_HOLD_MS + (now - startedAt) * .65)), now);
     }
     strokes.value.push(stroke);
-    if (stroke.fade) {
-      const timer = window.setTimeout(() => {
-        strokes.value = strokes.value.filter(item => item.id !== id);
-        expiry.delete(timer);
-      }, stroke.fade.delay + fadeDuration);
-      expiry.add(timer);
-    }
     recentCaption.value = { author, color, point: tip };
     captionTimer = window.setTimeout(resetCaption, ANNOTATION_CAPTION_HOLD_MS);
   }
   discardGesture();
-  if (event.pointerType === 'touch') leaveCanvas();
-  else if (resumeBrush) hoverPoint.value = mapPoint(event);
+  if (event.pointerType === 'touch' || tool.value === 'eraser') leaveCanvas();
+  else hoverPoint.value = mapPoint(event);
 }
 
 function strokeFadeStyle(stroke: Stroke, perspective: Perspective) {
@@ -362,7 +372,7 @@ onScopeDispose(() => {
     <div class="annotation-preview-heading">
       <div class="preview-section-heading">
         <h2>画面标记</h2>
-        <p>左键画笔，按住右键擦除，滚轮调整粗细。切换身份可试多人笔迹。</p>
+        <p>左键使用当前工具，按住右键临时换用另一种工具。滚轮调整粗细，切换身份可试多人笔迹。</p>
       </div>
       <div class="annotation-preview-selectors">
         <SegmentedControl v-model="layout" label="观看布局" :options="layouts" @update:model-value="dismissMenus" />
@@ -389,7 +399,7 @@ onScopeDispose(() => {
             <Pencil :size="15" aria-hidden="true" />
           </button>
           <template v-if="drawing">
-            <SegmentedControl :model-value="mode" label="绘制模式" :options="modes" @update:model-value="selectMode" />
+            <SegmentedControl :model-value="mode" label="绘制模式" :options="ANNOTATION_MODES" @update:model-value="selectMode" />
             <button ref="colorButtons" type="button" class="annotation-preview-tool" aria-label="画笔颜色" title="画笔颜色"
               :aria-expanded="palette" @click="togglePalette">
               <span class="annotation-preview-color-icon" :style="{ '--brush-color': swatch }" aria-hidden="true">
@@ -397,16 +407,12 @@ onScopeDispose(() => {
                 <span class="annotation-preview-ink" />
               </span>
             </button>
-            <template v-if="mode === 'keep'">
-              <button type="button" class="annotation-preview-tool" :title="tool === 'eraser' ? '返回画笔' : '擦除整笔'"
-                :aria-label="tool === 'eraser' ? '返回画笔' : '擦除整笔'" :aria-pressed="tool === 'eraser'"
-                @click="selectTool(tool === 'eraser' ? 'brush' : 'eraser')">
-                <PenLine v-if="tool === 'eraser'" :size="15" aria-hidden="true" />
-                <Eraser v-else :size="15" aria-hidden="true" />
-              </button>
-              <button type="button" class="annotation-preview-tool" aria-label="清屏" title="清屏"
-                :disabled="!canClear" :aria-expanded="confirmClear" @click="toggleClear"><Trash2 :size="14" /></button>
-            </template>
+            <button type="button" class="annotation-preview-tool" aria-label="橡皮" title="橡皮"
+              :aria-pressed="tool === 'eraser'" @click="selectTool(tool === 'eraser' ? 'brush' : 'eraser')">
+              <Eraser :size="15" aria-hidden="true" />
+            </button>
+            <button type="button" class="annotation-preview-tool" aria-label="清屏" title="清屏"
+              :disabled="!canClear" @click="clearMarks"><Trash2 :size="14" /></button>
           </template>
           <Transition :name="menuMotion">
             <div v-if="drawing && palette" class="annotation-brush-panel annotation-preview-palette" role="group" aria-label="画笔粗细和颜色">
@@ -441,21 +447,12 @@ onScopeDispose(() => {
               </ExpandSection>
             </div>
           </Transition>
-          <Transition :name="menuMotion">
-            <div v-if="drawing && mode === 'keep' && confirmClear" class="annotation-brush-panel annotation-preview-confirm">
-              <span>{{ author === 'host' ? '清空这路画面的全部留痕？' : '清空自己的留痕？' }}</span>
-              <div>
-                <button type="button" @click="confirmClear = false">取消</button>
-                <button type="button" @click="clearMarks">清空</button>
-              </div>
-            </div>
-          </Transition>
         </div>
       </div>
       <div v-else class="annotation-preview-teammate-heading">队友视角</div>
       <svg class="annotation-preview-map" viewBox="0 0 760 400"
         :aria-label="perspective === 'self' ? '共享画面练习区' : '队友看到的共享画面'"
-        :class="{ 'is-drawing': perspective === 'self' && drawing, 'is-erasing': perspective === 'self' && drawing && (shortcutErase || tool === 'eraser') }"
+        :class="{ 'is-drawing': perspective === 'self' && drawing, 'is-erasing': perspective === 'self' && drawing && erasing }"
         v-on="perspective === 'self' ? canvasEvents : {}">
         <defs>
           <pattern :id="`annotation-preview-map-grid-${perspective}`" width="30" height="30" patternUnits="userSpaceOnUse">
@@ -571,9 +568,6 @@ onScopeDispose(() => {
   border: 0; border-radius: 50%; background: var(--brush-color);
   box-shadow: 0 0 0 2px var(--text), 0 0 0 3px var(--panel-raised); }
 .annotation-preview-color-row .annotation-brush-dot { width: var(--hue-track-height); height: var(--hue-track-height); }
-.annotation-preview-confirm { gap: 8px; }
-.annotation-preview-confirm > div { display: flex; justify-content: end; gap: 6px; }
-.annotation-preview-confirm button { width: auto; padding: 1px 6px; color: var(--text); font-size: 12px; }
 .annotation-preview-map { display: block; width: 100%; height: auto; min-height: 200px; max-height: 510px; background: #10191d; user-select: none; }
 .annotation-preview-map.is-drawing { touch-action: none;
   cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke-linejoin='round' stroke-linecap='round'%3E%3Cdefs%3E%3Cpath id='shape' d='M3 21l1.5-5.5L17 3a2.8 2.8 0 0 1 4 4L8.5 19.5 3 21ZM14.5 5.5l4 4'/%3E%3C/defs%3E%3Cuse href='%23shape' stroke='%2310151a' stroke-width='4'/%3E%3Cuse href='%23shape' stroke='white' stroke-width='1.6'/%3E%3C/svg%3E") 3 18, default; }
