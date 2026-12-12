@@ -890,7 +890,10 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
           revocationReason, revokedBy: revocationReason === 'MANUAL' ? { nickname: '新服主', avatar } : null,
           usedBy: current!.consumedAt ? { nickname: '实际使用人', avatar } : null } });
       }
-      if (failList) return route.fulfill({ status: 503, json: { detail: '暂时无法读取链接' } });
+      if (failList) {
+        failList = false;
+        return route.fulfill({ status: 503, json: { detail: '暂时无法读取链接' } });
+      }
       if (delayList) await new Promise(resolve => setTimeout(resolve, 400));
       const status = url.searchParams.get('status');
       const kind = url.searchParams.get('kind');
@@ -1030,9 +1033,7 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
   failList = true;
   await page.getByRole('button', { name: '链接管理', exact: true }).click();
   const management = page.getByRole('dialog', { name: '链接管理', exact: true });
-  await expect(management.getByText('暂时无法读取链接', { exact: true })).toBeVisible();
-  failList = false;
-  await management.getByRole('button', { name: '重试', exact: true }).click();
+  await expect(management.getByRole('button', { name: '重试', exact: true })).toHaveCount(0);
   await expect(management.locator('.access-record')).toHaveCount(2);
   await expect(management.getByRole('tab', { name: '待使用', exact: true })).toHaveAttribute('aria-selected', 'true');
   const copyButton = management.locator('[data-link-id="link-2"]').getByRole('button', { name: '复制链接', exact: true });
@@ -1176,6 +1177,34 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
     await management.locator(`[data-link-id="${id}"]`).getByRole('button', { name: /展开详情/ }).click();
     await expect(management.locator(`#access-details-${id} p`)).toContainText(text);
   }
+
+  const offsets: number[] = [];
+  const batch = Array.from({ length: 112 }, (_, i) => ({ ...pendingRecord, id: 'batch-' + i, note: '测试邀请' + i }));
+  await page.route('**/api/auth/access/links?*', route => {
+    const offset = Number(new URL(route.request().url()).searchParams.get('offset'));
+    offsets.push(offset);
+    return route.fulfill({ json: batch.slice(offset, offset + 100) });
+  });
+  await management.getByRole('tab', { name: '待使用', exact: true }).click();
+  const panel = management.getByRole('tabpanel');
+  await expect(panel.locator('.access-record')).toHaveCount(100);
+  await panel.evaluate(el => el.scrollTop = el.scrollHeight);
+  await expect(panel.locator('.access-record')).toHaveCount(112);
+  await panel.evaluate(el => el.scrollTop = el.scrollHeight);
+  await panel.locator('[data-link-id="batch-111"]').getByRole('button', { name: '修改备注' }).click();
+  const draft = panel.getByLabel('备注', { exact: true });
+  await draft.fill('尚未保存');
+  const top = await panel.evaluate(el => el.scrollTop);
+  batch[110]!.note = '已核对的邀请';
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(panel.getByText('已核对的邀请', { exact: true })).toBeVisible();
+  await expect(draft).toHaveValue('尚未保存');
+  expect(await panel.evaluate(el => el.scrollTop)).toBe(top);
+  await management.screenshot({ path: testInfo.outputPath('links.png') });
+  expect(offsets.at(-1)).toBe(100);
+  await panel.evaluate(el => el.scrollTop = 0);
+  await expect.poll(() => offsets.at(-1)).toBe(0);
+  await expect(panel.locator('.access-record')).toHaveCount(112);
 });
 
 for (const configured of [true, false]) test(`注销保留账号页，密码配置为 ${configured} 时通过弹窗完成交接`, async ({ page }, testInfo) => {

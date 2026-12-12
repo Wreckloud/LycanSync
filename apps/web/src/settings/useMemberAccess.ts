@@ -1,4 +1,5 @@
 import { computed, onScopeDispose, ref, watch, type Ref } from 'vue';
+import { readWithRetry } from '../auth/readWithRetry';
 import { authRequest } from '../auth/authApi';
 import { accessLinkStatus, type AccessLinkDetails, type AccessLinkRecord } from '../auth/accountAccess';
 
@@ -8,7 +9,9 @@ interface GeneratedLink { record: AccessLinkRecord; url: string | null }
 
 export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAccessMode, notice: (message: string) => void) {
   const links = ref<AccessLinkRecord[]>([]);
-  const offset = ref(0);
+  const hasMore = ref(false);
+  let visibleStart = 0;
+  let lastReadStart = 0;
   const filter = ref<AccessLinkFilter>('PENDING');
   const note = ref('');
   const target = ref('');
@@ -44,10 +47,12 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
     collapseDetails(); expandedId.value = id; loadingDetails.value = true;
     const request = new AbortController(); detailsRequest = request;
     try {
-      const result = await authRequest<AccessLinkDetails>(`access/links/${id}/details`, 'GET', undefined, requestSignal(request));
+      const result = await readWithRetry(
+        () => authRequest<AccessLinkDetails>(`access/links/${id}/details`, 'GET', undefined, requestSignal(request)),
+        () => detailsRequest === request && current(controller));
       if (detailsRequest === request) details.value = result;
     } catch (exception) {
-      if (detailsRequest === request) detailsError.value = message(exception);
+      if (detailsRequest === request) detailsError.value = message(exception) + ' 请收起详情后重新展开。';
     } finally {
       if (detailsRequest === request) loadingDetails.value = false;
     }
@@ -58,28 +63,44 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
     const pending = links.value.some(link => accessLinkStatus(link, Date.now()) === '待使用');
     timer = setTimeout(() => { void refresh(); }, pending && !recordsError.value ? 5_000 : 30_000);
   }
-  async function refresh() {
+  function viewRecords(start: number) {
+    if (start === visibleStart) return;
+    visibleStart = start;
+    if (!locked.value && start !== lastReadStart) void refresh();
+  }
+  async function refresh(append = false) {
     if (!visible()) return;
     clearTimeout(timer); listRequest?.abort();
     const request = new AbortController(); listRequest = request;
     refreshing.value = true; currentTime.value = Date.now();
     try {
       const records: AccessLinkRecord[] = [];
-      let start = mode === 'recovery' ? 0 : offset.value;
+      let start = append ? links.value.length : visibleStart;
       while (true) {
         const query = new URLSearchParams({ offset: String(start), status: mode === 'links' ? filter.value : 'PENDING' });
         if (mode !== 'links') query.set('kind', mode === 'invite' ? 'INVITE' : 'RECOVERY');
-        const page = await authRequest<AccessLinkRecord[]>(`access/links?${query}`, 'GET', undefined,
-          AbortSignal.any([controller.signal, request.signal, AbortSignal.timeout(15_000)]));
+        const page = await readWithRetry(
+          () => authRequest<AccessLinkRecord[]>(`access/links?${query}`, 'GET', undefined, requestSignal(request)),
+          () => !request.signal.aborted && current(controller));
         if (request.signal.aborted || !current(controller)) return false;
         records.push(...page);
         if (mode !== 'recovery' || page.length < 100) break;
         start += page.length;
       }
-      links.value = records; recordsError.value = ''; recordsLoaded.value = true; currentTime.value = Date.now();
+      if (mode === 'links') {
+        const previous = links.value;
+        const ids = new Set(records.map(record => record.id));
+        // 其他区段保留原位。待使用链接被消费后，相邻批次可能移入同一条记录。
+        const before = previous.slice(0, start).filter(link => !ids.has(link.id));
+        const after = records.length === 100 ? previous.slice(start + 100).filter(link => !ids.has(link.id)) : [];
+        links.value = [...before, ...records, ...after];
+        if (!after.length) hasMore.value = records.length === 100 && (!append || links.value.length > previous.length);
+        lastReadStart = start;
+      } else links.value = records;
+      recordsError.value = ''; recordsLoaded.value = true; currentTime.value = Date.now();
       return true;
     } catch (exception) {
-      if (!request.signal.aborted && current(controller)) recordsError.value = message(exception);
+      if (!request.signal.aborted && current(controller)) recordsError.value = message(exception) + ' 请关闭窗口后重新打开。';
     } finally {
       if (!request.signal.aborted && current(controller)) { refreshing.value = false; scheduleRefresh(); }
     }
@@ -130,8 +151,10 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
       if (!current(request)) return false;
       created = true; generatedRecord.value = result.record; generatedUrl.value = result.url ?? '';
       if (mode === 'recovery') links.value = [...links.value.filter(link => link.targetId !== result.record.targetId), result.record];
-      offset.value = 0;
-      if (mode === 'links') filter.value = 'PENDING';
+      if (mode === 'links') {
+        visibleStart = 0;
+        filter.value = 'PENDING';
+      }
       if (!result.url) error.value = '这个旧链接无法再次复制，请在链接管理中重新生成。';
       await refresh();
     } catch (exception) { if (current(request)) error.value = message(exception); }
@@ -178,18 +201,13 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
     catch (exception) { if (current(request)) error.value = message(exception); }
     finally { if (current(request)) busy.value = false; }
   }
-  function page(direction: -1 | 1) {
-    if (locked.value || (direction < 0 ? offset.value === 0 : links.value.length < 100)) return;
-    offset.value += direction * 100;
-    recordsLoaded.value = false; recordsError.value = ''; links.value = [];
-    void refresh();
-  }
   watch(filter, () => {
-    offset.value = 0; recordsLoaded.value = false; recordsError.value = ''; links.value = [];
+    visibleStart = lastReadStart = 0;
+    hasMore.value = recordsLoaded.value = false; recordsError.value = ''; links.value = [];
     // 生成流程会统一刷新，避免切回待使用分类时重复读取列表。
     if (!busy.value) void refresh();
   }, { flush: 'sync' });
-  watch([filter, offset, active], collapseDetails, { flush: 'sync' });
+  watch([filter, active], collapseDetails, { flush: 'sync' });
   watch(links, (records, previous) => {
     if (!expandedId.value) return;
     const link = records.find(item => item.id === expandedId.value);
@@ -212,7 +230,7 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
     controller.abort(); listRequest?.abort(); collapseDetails(); clearTimeout(timer);
     document.removeEventListener('visibilitychange', visibilityChanged);
   });
-  return { links, offset, filter, note, target, generatedUrl, generatedRecord, error, recordsError, recordsLoaded,
-    busy, refreshing, copying, locked, currentTime, refresh, prepareInvitation, generate, revoke, copyLink, saveNote, page,
+  return { links, hasMore, filter, note, target, generatedUrl, generatedRecord, error, recordsError, recordsLoaded,
+    busy, refreshing, copying, locked, currentTime, refresh, prepareInvitation, generate, revoke, copyLink, saveNote, viewRecords,
     expandedId, details, detailsError, loadingDetails, loadDetails, collapseDetails };
 }

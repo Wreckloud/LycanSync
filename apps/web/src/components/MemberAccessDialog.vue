@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { ArrowRight, ChevronRight, Copy, Pencil, RefreshCw, Trash2, X } from '@lucide/vue';
 import Avatar from './Avatar.vue';
 import ExpandSection from './ExpandSection.vue';
+import { useListEnd } from './useListEnd';
 import InlineFeedback from './InlineFeedback.vue';
 import { motionDurationMs } from '../styles/motion';
 import MemberPicker, { type MemberOption } from './MemberPicker.vue';
@@ -30,10 +31,22 @@ const editingNote = ref('');
 const editingNoteId = ref('');
 let noteButton: HTMLElement | null = null;
 const generatedForConfirmation = ref(false);
-const { links, offset, filter, note, target, generatedUrl, generatedRecord, error, recordsError,
+const { links, hasMore, filter, note, target, generatedUrl, generatedRecord, error, recordsError,
   recordsLoaded, busy, refreshing, locked, currentTime, refresh, prepareInvitation,
-  generate, revoke, copyLink, saveNote, page, expandedId, details, detailsError, loadingDetails,
+  generate, revoke, copyLink, saveNote, viewRecords, expandedId, details, detailsError, loadingDetails,
   loadDetails, collapseDetails } = useMemberAccess(computed(() => props.active), props.mode, message => emit('notice', message));
+const records = ref<HTMLElement>();
+useListEnd(records, () => props.active && hasMore.value && !refreshing.value && !recordsError.value
+  && !locked.value && !operation.value, () => refresh(true));
+function checkVisibleRecords() {
+  const list = records.value;
+  if (!list) return;
+  const middle = list.getBoundingClientRect().top + list.clientHeight / 2;
+  let start = 0;
+  while (start + 100 < links.value.length && list.children[start + 100]!.getBoundingClientRect().top <= middle) start += 100;
+  viewRecords(start);
+}
+watch(filter, () => records.value?.scrollTo(0, 0));
 const title = computed(() => ({ invite: '邀请新朋友', recovery: '恢复成员登录', links: '链接管理' })[props.mode]);
 const pending = (link: AccessLinkRecord) => accessLinkStatus(link, currentTime.value) === '待使用';
 const linkKind = (link: AccessLinkRecord) => link.kind === 'RECOVERY' ? '恢复链接' : '邀请链接';
@@ -187,7 +200,6 @@ onMounted(() => dialog.value?.focus());
           <template #action-label="{ member }">{{ recoveryTargets.has(member.userId) ? '已生成' : '选择' }}</template>
         </MemberPicker>
         <InlineFeedback :message="recordsError" :pending="!recordsLoaded && refreshing ? '正在读取链接…' : ''" />
-        <button v-if="recordsError" type="button" :disabled="locked || refreshing" @click="refresh">重试</button>
       </div>
       <div v-else-if="mode === 'invite'" class="access-body invite-body">
         <template v-if="generatedRecord">
@@ -199,11 +211,11 @@ onMounted(() => dialog.value?.focus());
           </form>
         </template>
         <InlineFeedback :message="error || recordsError" :pending="busy ? '正在生成链接…' : refreshing && !recordsLoaded ? '正在读取链接…' : ''" />
-        <button v-if="recordsError || error && !generatedRecord" type="button" :disabled="locked || refreshing" @click="prepareInvitation">重试</button>
+        <button v-if="error && !generatedRecord" type="button" :disabled="locked || refreshing" @click="prepareInvitation">重试</button>
       </div>
       <div v-else class="access-body">
         <SegmentedControl :model-value="filter" :options="filters" :disabled="locked" tabs label="链接分类" id-prefix="access-filter" controls="access-records" @update:model-value="changeFilter" />
-        <div id="access-records" class="access-records" role="tabpanel" :aria-labelledby="`access-filter-${filter}`" :aria-busy="!recordsLoaded && refreshing">
+        <div id="access-records" ref="records" @scrollend="checkVisibleRecords" class="access-records" role="tabpanel" :aria-labelledby="`access-filter-${filter}`" :aria-busy="!recordsLoaded && refreshing">
           <p v-if="recordsLoaded && !links.length && !recordsError">暂无{{ filter === 'PENDING' ? '待使用的链接' : '记录' }}</p>
           <article v-for="link in links" :key="link.id" class="access-record" :data-link-id="link.id">
             <div class="access-record-heading">
@@ -225,7 +237,6 @@ onMounted(() => dialog.value?.focus());
             <ExpandSection :open="expandedId === link.id" :id="`access-details-${link.id}`" unmount-on-close>
               <div class="access-details" :aria-busy="loadingDetails">
                 <InlineFeedback :message="detailsError" :pending="loadingDetails ? '正在读取详情…' : ''" />
-                <button v-if="detailsError" type="button" @click="loadDetails(link.id)">重试</button>
                 <p v-if="details">
                   <span class="access-event">
                     <span v-if="details.creatorNickname" class="access-account" :title="details.creatorNickname"><Avatar v-if="details.creatorAvatar" :src="details.creatorAvatar" :icon-size="16" /><strong>{{ details.creatorNickname }}</strong></span>
@@ -264,15 +275,10 @@ onMounted(() => dialog.value?.focus());
               {{ expandedId === link.id ? '收起详情' : '展开详情' }}
             </button>
           </article>
-          <InlineFeedback :message="recordsError" :pending="!recordsLoaded && refreshing ? '正在读取链接…' : ''" />
-          <button v-if="recordsError" type="button" :disabled="locked" @click="refresh">重试</button>
         </div>
+        <InlineFeedback :message="recordsError" :pending="!recordsLoaded && refreshing ? '正在读取链接…' : ''" />
         <InlineFeedback :message="operation || editingNoteId ? '' : error" />
         <label v-if="!operation && error && generatedUrl" class="settings-field">链接<input ref="linkInput" :value="generatedUrl" readonly aria-label="手动复制链接" /></label>
-        <div v-if="offset || links.length === 100" class="access-pagination">
-          <button type="button" :disabled="locked || offset === 0" @click="page(-1)">上一页记录</button>
-          <button type="button" :disabled="locked || links.length < 100" @click="page(1)">下一页记录</button>
-        </div>
       </div>
       <footer v-if="mode === 'invite' && generatedRecord" class="card-actions">
         <button type="button" :disabled="locked" @click="generate('INVITE')">生成新链接</button>
@@ -342,7 +348,7 @@ small { font-size: 12px; }
 .access-account { display: inline-flex; min-width: 0; align-items: center; gap: 4px; color: var(--text); }
 .access-account strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .access-account img, .access-account svg { width: 16px; height: 16px; flex-shrink: 0; border-radius: 50%; object-fit: cover; }
-.access-record .button-actions, .access-pagination { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.access-record .button-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .access-record .button-actions button { display: inline-flex; align-items: center; gap: 5px; }
 .access-revoke { color: var(--danger); }
 @media (max-width: 420px) { .member-access-dialog { padding: 20px; } .invitation-note { grid-template-columns: minmax(0, 1fr); } }

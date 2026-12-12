@@ -4,7 +4,7 @@ import { authRequest } from '../auth/authApi';
 import { type AccessLinkRecord } from '../auth/accountAccess';
 import { useMemberAccess, type MemberAccessMode } from './useMemberAccess';
 
-vi.mock('../auth/authApi', () => ({ authRequest: vi.fn() }));
+vi.mock('../auth/authApi', () => ({ authRequest: vi.fn(), ApiRequestError: class extends Error {} }));
 const request = vi.mocked(authRequest);
 const member = { id: 'member-a', nickname: '朋友', avatar: '', administrator: false };
 const url = 'https://example.com/access#token=private';
@@ -154,9 +154,9 @@ describe('成员访问链接', () => {
 
   it('分类查询由服务器过滤，切换分类重置分页', async () => {
     const { state } = await open();
-    state.offset.value = 100;
+    state.viewRecords(100);
     state.filter.value = 'USED'; await settle();
-    expect(state.offset.value).toBe(0);
+    expect(state.hasMore.value).toBe(false);
     expect(request).toHaveBeenLastCalledWith('access/links?offset=0&status=USED', 'GET', undefined, expect.any(AbortSignal));
   });
 
@@ -171,7 +171,7 @@ describe('成员访问链接', () => {
     expect(state.links.value).toEqual([]);
   });
 
-  it('后台刷新时仍可翻页，旧页的迟到结果不能覆盖新页', async () => {
+  it('滚动追加不清空前段，停留只核对当前段，回滚时再查前段', async () => {
     serverLinks = Array.from({ length: 100 }, (_, index) => link({ id: `link-${index}` }));
     const { state } = await open();
     const firstPage = serverLinks;
@@ -180,15 +180,19 @@ describe('成员访问链接', () => {
     const background = state.refresh();
     serverLinks = [link({ id: 'next-page' })];
 
-    state.page(1);
-    expect(state.recordsLoaded.value).toBe(false);
-    expect(state.links.value).toEqual([]);
-    await settle();
+    await state.refresh(true);
+    expect(state.links.value).toHaveLength(101);
     finish(firstPage); await background;
-
+    state.viewRecords(100);
+    request.mockClear();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(request).toHaveBeenCalledTimes(1);
     expect(request).toHaveBeenLastCalledWith('access/links?offset=100&status=PENDING', 'GET', undefined, expect.any(AbortSignal));
-    expect(state.recordsLoaded.value).toBe(true);
-    expect(state.links.value.map(record => record.id)).toEqual(['next-page']);
+    expect(state.links.value.at(-1)?.id).toBe('next-page');
+    serverLinks = firstPage;
+    state.viewRecords(0); await settle();
+    expect(request).toHaveBeenLastCalledWith('access/links?offset=0&status=PENDING', 'GET', undefined, expect.any(AbortSignal));
+    expect(state.links.value).toHaveLength(101);
   });
 
   it('从已撤销分类重新生成后只刷新一次待使用列表', async () => {
@@ -235,7 +239,7 @@ describe('成员访问链接', () => {
     await vi.advanceTimersByTimeAsync(29_999); expect(request).not.toHaveBeenCalled();
     request.mockRejectedValue(new Error('读取失败')); state.error.value = '复制失败';
     await vi.advanceTimersByTimeAsync(1);
-    expect(state.recordsError.value).toBe('读取失败');
+    expect(state.recordsError.value).toContain('读取失败');
     expect(state.error.value).toBe('复制失败');
   });
 
