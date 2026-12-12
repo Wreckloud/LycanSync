@@ -799,7 +799,10 @@ function handleVisibilityChange() {
   if (document.visibilityState === 'hidden') {
     if (calendarTimer) clearTimeout(calendarTimer);
     calendarTimer = null;
-  } else refreshCalendar();
+  } else {
+    refreshCalendar();
+    scroll.updateReadMessages();
+  }
   synchronization.handleVisibilityChange();
 }
 
@@ -863,12 +866,12 @@ onScopeDispose(() => {
         </div>
         <template v-for="(message, index) in messages" :key="message.id">
           <div v-if="startsNewDate(message, index)" class="chat-date-divider"><time :datetime="message.createdAt">{{ formatMessageDateDivider(message.createdAt) }}</time></div>
-          <article v-if="message.deleted || isChatSystemNotice(message)" class="chat-message chat-system-notice" :data-message-id="message.id" tabindex="-1">
+          <article v-if="message.deleted || isChatSystemNotice(message)" class="chat-message chat-system-notice" :id="`chat-message-${message.id}`" :data-message-id="message.id" tabindex="-1">
             <span>{{ message.deleted ? '消息已删除' : message.content }}</span>
             <button v-if="message.deleted && message.senderUserId === user.id && !group.suspendedAt && reedits?.entries.has(message.id)"
               type="button" class="chat-reedit-link" :disabled="reeditBusy || !!editingDeleted" @click="requestReedit(message.id)">重新编辑</button>
           </article>
-          <article v-else class="chat-message" :data-message-id="message.id" tabindex="-1" :class="{ 'is-own': message.senderUserId === user.id, 'is-text': message.type === 'TEXT', 'is-grouped': !startsNewMessageGroup(message, index) }">
+          <article v-else class="chat-message" :id="`chat-message-${message.id}`" :data-message-id="message.id" tabindex="-1" :class="{ 'is-own': message.senderUserId === user.id, 'is-text': message.type === 'TEXT', 'is-grouped': !startsNewMessageGroup(message, index) }">
             <template v-if="startsNewMessageGroup(message, index)">
               <img v-if="senderAvatar(message)" class="chat-message-avatar" :src="senderAvatar(message)" alt="" />
               <span v-else class="chat-message-avatar chat-message-initial">{{ senderName(message).slice(0, 1) }}</span>

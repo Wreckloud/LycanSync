@@ -111,3 +111,21 @@ it('销毁释放尺寸观察和动态偏好监听，排队中的滚动不能再�
   expect(f.disconnect).toHaveBeenCalledOnce();
   expect(f.preference.removeEventListener).toHaveBeenCalledWith('change', f.scroll.stopAnimatedScroll);
 });
+
+it('只按未读 ID 定位消息，不遍历历史节点或误读其他列表', () => {
+  const { list, scroll } = setup();
+  const lookup = vi.fn(() => ({ getBoundingClientRect: () => ({ top: 1300, bottom: 1360 }) }));
+  const scan = vi.fn(() => Array.from({ length: 1000 }, (_, i) => ({ dataset: { messageId: String(i) } })));
+  Object.assign(list.ownerDocument, { getElementById: lookup });
+  Object.assign(list, { contains: () => true, querySelectorAll: scan });
+  scroll.unreadMessageIds.value = ['offscreen'];
+  for (let i = 0; i < 10; i++) scroll.updateReadMessages();
+  expect(scroll.unreadMessageIds.value).toEqual(['offscreen']);
+  expect(scan).not.toHaveBeenCalled();
+  expect(lookup).toHaveBeenCalledTimes(10);
+  expect(lookup).toHaveBeenCalledWith('chat-message-offscreen');
+  Object.assign(list, { contains: () => false });
+  lookup.mockReturnValue({ getBoundingClientRect: () => ({ top: 120, bottom: 180 }) });
+  scroll.updateReadMessages();
+  expect(scroll.unreadMessageIds.value).toEqual(['offscreen']);
+});

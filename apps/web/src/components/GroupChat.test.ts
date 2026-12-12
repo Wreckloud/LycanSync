@@ -39,6 +39,20 @@ function message(id: string): ChatMessage {
     createdAt: '2026-10-14T12:00:00Z', attachment: null };
 }
 
+function messageLookup(findTop: (id: string) => number | undefined) {
+  return {
+    contains: () => true,
+    ownerDocument: { getElementById(key: string) {
+      const id = key.slice('chat-message-'.length);
+      if (findTop(id) === undefined) return null;
+      return { getBoundingClientRect: () => {
+        const top = findTop(id)!;
+        return { top, bottom: top + 80 };
+      } };
+    } },
+  };
+}
+
 function setup(cache: AccountCache | null = null) {
   const scope = effectScope();
   const props = reactive({ group: { id: 'first', name: '群聊' }, members: [], user: { id: 'self', nickname: '自己' }, syncError: '', recordingAttachment: undefined as RecordingLibraryEntry | undefined });
@@ -365,7 +379,7 @@ it.each(['wheel', 'reduce'] as const)('平滑滚动未到底就被%s打断，保
   const { scope, chat } = setup();
   try {
     const element = { scrollHeight: 3000, clientHeight: 600, scrollTop: 200,
-      getBoundingClientRect: () => ({ top: 0, bottom: 600 }), querySelectorAll: () => [],
+      getBoundingClientRect: () => ({ top: 0, bottom: 600 }), ...messageLookup(() => undefined),
       scrollTo: vi.fn((options: ScrollToOptions) => {
         if (options.behavior === 'auto') element.scrollTop = Math.min(options.top!, 2400);
       }) };
@@ -390,6 +404,22 @@ it.each(['wheel', 'reduce'] as const)('平滑滚动未到底就被%s打断，保
     element.scrollTop = 2400;
     chat.onScrollEnd();
     expect(chat.atBottom.value).toBe(true);
+    expect(chat.unseenMessages.value).toBe(0);
+  } finally { scope.stop(); }
+});
+
+it('页面隐藏时自动滚到底不确认已读，重新可见后再核对', async () => {
+  const { scope, chat, document } = setup();
+  try {
+    const element = { scrollHeight: 3000, clientHeight: 600, scrollTop: 200,
+      scrollTo: () => { element.scrollTop = 2400; } };
+    chat.list.value = element as unknown as HTMLElement;
+    chat.unreadMessageIds.value = ['new'];
+    document.visibilityState = 'hidden';
+    await chat.scrollToBottom('auto', true);
+    expect(chat.unseenMessages.value).toBe(1);
+    document.visibilityState = 'visible';
+    chat.handleVisibilityChange();
     expect(chat.unseenMessages.value).toBe(0);
   } finally { scope.stop(); }
 });
@@ -476,8 +506,7 @@ it.each([false, true])('跳转首条未读，不跳过后续未读，减少动�
     const positions = new Map([['first', 1200], ['second', 2100], ['third', 2700]]);
     const element = { scrollHeight: 4000, clientHeight: 600, scrollTop: 200,
       getBoundingClientRect: () => ({ top: 100, bottom: 700 }),
-      querySelectorAll: () => [...positions].map(([id, top]) => ({ dataset: { messageId: id },
-        getBoundingClientRect: () => ({ top: 100 + top - element.scrollTop, bottom: 180 + top - element.scrollTop }) })),
+      ...messageLookup((id): number => 100 + positions.get(id)! - element.scrollTop),
       scrollTo: vi.fn((options: ScrollToOptions) => {
         if (options.behavior === 'auto') element.scrollTop = options.top!;
       }) };
@@ -514,8 +543,7 @@ it('未读定位中途被打断不清零；手动读到其中一条只移除该�
   try {
     const element = { scrollHeight: 4000, clientHeight: 600, scrollTop: 100,
       getBoundingClientRect: () => ({ top: 0, bottom: 600 }),
-      querySelectorAll: () => [1500, 2500].map((top, index) => ({ dataset: { messageId: String(index) },
-        getBoundingClientRect: () => ({ top: top - element.scrollTop, bottom: top + 80 - element.scrollTop }) })),
+      ...messageLookup((id): number => [1500, 2500][Number(id)] - element.scrollTop),
       scrollTo: vi.fn() };
     chat.list.value = element as unknown as HTMLElement;
     chat.unreadMessageIds.value = ['0', '1'];
@@ -536,8 +564,7 @@ it('语音覆盖下的消息不能误标已读，定位时避开覆盖区域', a
     const element = { scrollHeight: 3000, clientHeight: 600, scrollTop: 500,
       parentElement: { closest: () => ({ querySelector: () => ({ getBoundingClientRect: () => ({ bottom: 400 }) }) }) },
       getBoundingClientRect: () => ({ top: 100, bottom: 700 }),
-      querySelectorAll: () => [{ dataset: { messageId: 'covered' },
-        getBoundingClientRect: () => ({ top: 700 - element.scrollTop, bottom: 780 - element.scrollTop }) }],
+      ...messageLookup((): number => 700 - element.scrollTop),
       scrollTo: vi.fn((options: ScrollToOptions) => { element.scrollTop = options.top!; }) };
     chat.list.value = element as unknown as HTMLElement;
     chat.unreadMessageIds.value = ['covered'];

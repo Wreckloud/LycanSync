@@ -47,7 +47,7 @@ export function useChatScroll(loadOlder: () => void) {
     element.scrollTo({ top: element.scrollHeight, behavior: reduce ? 'auto' : behavior });
     // 发起滚动不代表已读到最新；中途停止时必须保留尚未看到的计数。
     atBottom.value = isAtBottom();
-    if (atBottom.value) unreadMessageIds.value = [];
+    if (atBottom.value) updateReadMessages();
     lastScrollTop = element.scrollTop;
   }
 
@@ -57,14 +57,18 @@ export function useChatScroll(loadOlder: () => void) {
         || !unreadMessageIds.value.length) return;
     if (isAtBottom()) { unreadMessageIds.value = []; return; }
     const bounds = visibleMessageBounds(element);
-    const unread = new Set(unreadMessageIds.value);
-    for (const message of element.querySelectorAll<HTMLElement>('[data-message-id]')) {
-      const id = message.dataset.messageId!;
-      if (!unread.has(id)) continue;
+    const remaining = unreadMessageIds.value.filter(id => {
+      const message = messageElement(element, id);
+      if (!message) return true;
       const rect = message.getBoundingClientRect();
-      if (rect.top < bounds.bottom && rect.bottom > bounds.top) unread.delete(id);
-    }
-    unreadMessageIds.value = unreadMessageIds.value.filter(id => unread.has(id));
+      return rect.top >= bounds.bottom || rect.bottom <= bounds.top;
+    });
+    if (remaining.length !== unreadMessageIds.value.length) unreadMessageIds.value = remaining;
+  }
+
+  function messageElement(element: HTMLElement, id: string) {
+    const message = element.ownerDocument.getElementById(`chat-message-${id}`);
+    return message && element.contains(message) ? message : null;
   }
 
   function visibleMessageBounds(element: HTMLElement) {
@@ -145,8 +149,7 @@ export function useChatScroll(loadOlder: () => void) {
     await nextTick();
     const element = list.value;
     if (disposed || !element) return;
-    const target = [...element.querySelectorAll<HTMLElement>('[data-message-id]')]
-      .find(message => message.dataset.messageId === id);
+    const target = messageElement(element, id);
     if (!target) return;
     sidebarAnchor = undefined;
     layoutScrollRemainder = 0;
