@@ -187,7 +187,7 @@ interface Window {
   };
   lycanAnnotationView?: {
     ready(): Promise<void>;
-    onPaths(callback: (paths: import('./rtc/screenAnnotations').AnnotationOverlayPath[]) => void): void;
+    onPaths(callback: (paths: (import('./rtc/screenAnnotations').AnnotationOverlayPath | string)[]) => void): void;
   };
   lycanDesktop?: {
     updateScreenAnnotationOverlay(sessionId: string, paths: import('./rtc/screenAnnotations').AnnotationOverlayPath[]): void;

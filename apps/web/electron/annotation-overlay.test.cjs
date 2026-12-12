@@ -96,12 +96,48 @@ test('保留笔迹不受旧空闲时限影响，按时清理淡出笔迹和临�
   assert.deepEqual(window.message.paths, [retained, fading, { ...active, avatar: undefined }]);
   context.mock.timers.tick(1_600);
   assert.equal(window.isVisible(), true);
-  assert.deepEqual(window.message.paths, [retained, { ...active, avatar: undefined }]);
+  assert.deepEqual(window.message.paths, [retained.id, active.id]);
   context.mock.timers.tick(8_000);
   assert.equal(window.isVisible(), true);
-  assert.deepEqual(window.message.paths, [retained]);
+  assert.deepEqual(window.message.paths, [retained.id]);
   f.manager.update('share', []);
   assert.equal(window.isVisible(), false);
+});
+
+test('移动一笔只发送变化的坐标，重新就绪和清空后恢复完整数据', context => {
+  const f = fixture();
+  context.after(() => f.manager.stop('share'));
+  const history = Array.from({ length: 64 }, (_, index) => ({
+    id: 'stroke-' + index, points: Array.from({ length: 64 }, (_, point) => [100 + point, 200 + index]),
+    color: '#77bcff', width: 3,
+  }));
+  f.manager.update('share', history);
+  const [window] = f.windows;
+  f.ready(window);
+  assert.deepEqual(window.message.paths, history);
+  const messages = [];
+  window.webContents.send = (_channel, entries) => { messages.push(entries); };
+  for (let frame = 0; frame < 12; frame++) {
+    const board = structuredClone(history);
+    board[63].active = true;
+    board[63].points[63] = [400 + frame, 350];
+    f.manager.update('share', board);
+  }
+  const points = messages.flat().reduce((count, entry) => count + (entry.points?.length ?? 0), 0);
+  const jsonBytes = messages.reduce((bytes, entries) => bytes + Buffer.byteLength(JSON.stringify(entries)), 0);
+  console.log('Overlay stroke updates:', { messages: messages.length, points, jsonBytes });
+  assert.equal(messages.length, 12);
+  assert.equal(points, 768);
+  assert.deepEqual(messages[11].slice(0, 63), history.slice(0, 63).map(path => path.id));
+  assert.deepEqual(messages[11][63].points.at(-1), [411, 350]);
+
+  f.ready(window);
+  assert.equal(messages.at(-1).filter(entry => typeof entry === 'object').length, 64);
+  f.manager.update('share', []);
+  assert.equal(window.isVisible(), false);
+  assert.deepEqual(messages.at(-1), []);
+  f.manager.update('share', [history[0]]);
+  assert.deepEqual(messages.at(-1), [history[0]]);
 });
 
 test('WGC 仅在采集尺寸和窗口位置匹配时显示，移动时先撤下，变尺寸后丢弃旧笔迹', async context => {

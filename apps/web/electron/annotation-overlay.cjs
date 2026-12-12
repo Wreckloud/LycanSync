@@ -13,6 +13,13 @@ function sameBounds(left, right) {
   return Boolean(left && right && RECT_KEYS.every(key => left[key] === right[key]));
 }
 
+function samePath(previous, path) {
+  return previous && previous.color === path.color && previous.width === path.width
+    && previous.fadeAt === path.fadeAt && previous.active === path.active && previous.author === path.author
+    && previous.name === path.name && previous.avatar === path.avatar && previous.points.length === path.points.length
+    && path.points.every(([x, y], index) => previous.points[index][0] === x && previous.points[index][1] === y);
+}
+
 function validPaths(paths) {
   return Array.isArray(paths) && paths.length <= 64 && paths.every(path =>
     typeof path?.id === 'string' && path.id.length >= 1 && path.id.length <= 384
@@ -77,6 +84,7 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
   function conceal(overlay) {
     if (!overlay.window) return;
     overlay.window.hide();
+    overlay.sentPaths = undefined;
     if (overlay.ready) overlay.window.webContents.send('annotation-overlay:paths', []);
   }
 
@@ -135,7 +143,10 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
       ? overlay.paths.filter(path => !overlay.discardedIds.has(path.id))
       : overlay.paths;
     if (!paths.length) { conceal(overlay); return; }
-    overlay.window.webContents.send('annotation-overlay:paths', paths);
+    // 保留当前绘制顺序和删除语义，已发送且未变化的笔迹只传 ID。
+    const entries = paths.map(path => samePath(overlay.sentPaths?.get(path.id), path) ? path.id : path);
+    overlay.window.webContents.send('annotation-overlay:paths', entries);
+    overlay.sentPaths = new Map(paths.map(path => [path.id, path]));
     if (!overlay.window.isVisible()) overlay.window.showInactive();
   }
 
@@ -278,6 +289,7 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
     if (!current?.window || event.sender !== current.window.webContents || event.senderFrame !== current.window.webContents.mainFrame
         || event.senderFrame.url !== ANNOTATION_URL) throw new Error('请求来源无效');
     current.ready = true;
+    current.sentPaths = undefined;
     clearTimeout(current.readyTimer);
     show(current);
   }

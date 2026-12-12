@@ -10,8 +10,7 @@ const markerFadeMs = 160;
 
 interface DesktopStroke {
   element: SVGPathElement;
-  pointsKey: string;
-  fadeAt?: number;
+  path?: AnnotationOverlayPath;
   fade?: Animation;
 }
 
@@ -36,23 +35,19 @@ function updateStroke(path: AnnotationOverlayPath) {
     const element = document.createElementNS(svgNamespace, 'path');
     element.dataset.strokeId = path.id;
     strokeLayer.append(element);
-    stroke = { element, pointsKey: '' };
+    stroke = { element };
     strokes.set(path.id, stroke);
   }
-  const pointsKey = path.points.join(';');
-  if (stroke.pointsKey !== pointsKey) {
-    stroke.pointsKey = pointsKey;
-    stroke.element.setAttribute('d', annotationPath(path.points));
-  }
+  stroke.element.setAttribute('d', annotationPath(path.points));
   stroke.element.setAttribute('stroke', path.color);
   stroke.element.setAttribute('stroke-width', String(path.width ?? 3));
-  if (stroke.fadeAt !== path.fadeAt) {
+  if (stroke.path?.fadeAt !== path.fadeAt) {
     stroke.fade?.cancel();
-    stroke.fadeAt = path.fadeAt;
     stroke.fade = path.fadeAt === undefined ? undefined : stroke.element.animate({ opacity: [1, 0] }, {
       duration: ANNOTATION_FADE_MS, delay: path.fadeAt - Date.now(), easing: 'linear', fill: 'both',
     });
   }
+  stroke.path = path;
 }
 
 function createMarker(): DesktopMarker {
@@ -119,8 +114,8 @@ function updateMarker(path: AnnotationOverlayPath) {
   }
 }
 
-window.lycanAnnotationView?.onPaths(paths => {
-  const ids = new Set(paths.map(path => path.id));
+window.lycanAnnotationView?.onPaths(entries => {
+  const ids = new Set(entries.map(entry => typeof entry === 'string' ? entry : entry.id));
   for (const [id, stroke] of strokes) {
     if (ids.has(id)) continue;
     stroke.fade?.cancel();
@@ -129,15 +124,16 @@ window.lycanAnnotationView?.onPaths(paths => {
   }
 
   const visibleMarkers = new Map<string, AnnotationOverlayPath>();
-  for (const path of paths) {
-    updateStroke(path);
-    if (!path.active && !path.name) continue;
+  for (const entry of entries) {
+    if (typeof entry !== 'string') updateStroke(entry);
+    const path = typeof entry === 'string' ? strokes.get(entry)?.path : entry;
+    if (!path || !path.active && !path.name) continue;
     const key = path.author ?? path.id;
     if (path.active || !visibleMarkers.get(key)?.active) visibleMarkers.set(key, path);
   }
   visibleMarkers.forEach(updateMarker);
   for (const [key, marker] of markers) {
-    if (!paths.length) { removeMarker(key, marker); continue; }
+    if (!entries.length) { removeMarker(key, marker); continue; }
     if (visibleMarkers.has(key) || marker.removal !== undefined) continue;
     marker.tip.classList.add('is-leaving');
     marker.anchor.classList.add('is-leaving');
