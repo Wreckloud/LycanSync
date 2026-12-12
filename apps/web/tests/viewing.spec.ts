@@ -3593,7 +3593,11 @@ test('收起手柄后标题、聊天和成员名单与未加入语音时等高',
 });
 
 test('聚焦信息栏与下方手柄同步显隐，展开卡片后恢复成员底色', async ({ page }) => {
-  await sharing(page, ['A']);
+  await sharing(page, ['A', 'B']);
+  await page.evaluate(() => {
+    const rtc = (window as unknown as { __viewingTest: { authorizeAnnotationOwner(id: string): void } }).__viewingTest;
+    rtc.authorizeAnnotationOwner('A');
+  });
   await page.getByRole('button', { name: '观看成员A的共享画面' }).click();
   await page.getByRole('button', { name: '收起成员', exact: true }).click();
   const surface = page.locator('.viewing-surface');
@@ -3606,6 +3610,21 @@ test('聚焦信息栏与下方手柄同步显隐，展开卡片后恢复成员�
   await page.mouse.move(2, 2);
   await expect.poll(opacity).toBe('0');
   await expect(actions).toHaveCSS('opacity', '0');
+  await page.getByRole('button', { name: '下一个共享画面' }).hover();
+  await expect(actions).toHaveCSS('opacity', '1');
+  await expect.poll(opacity).toBe('1');
+  await surface.hover();
+  const height = (await actions.boundingBox())!.height;
+  await page.getByRole('button', { name: '开启画笔', exact: true }).click();
+  await page.mouse.move(2, 2);
+  await expect(actions).toHaveCSS('height', height + 'px');
+  // 移出后即使隐藏延迟尚未结束，手柄也不应开始淡出。
+  await expect.poll(() => strip.evaluate(el => getComputedStyle(el, '::before').transitionDelay)).toBe('0s');
+  await expect.poll(opacity).toBe('1');
+  await page.getByRole('button', { name: '退出绘制', exact: true }).click();
+  await page.mouse.move(2, 2);
+  await expect(actions).toHaveCSS('opacity', '0');
+  await expect.poll(opacity).toBe('0');
   await surface.hover();
   await page.getByRole('button', { name: '展开成员', exact: true }).click();
   await expect(strip).not.toHaveClass(/is-under-focus/);
