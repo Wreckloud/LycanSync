@@ -12,6 +12,7 @@ import com.lycansync.api.group.dto.GroupDetailResponse;
 import com.lycansync.api.group.dto.GroupMemberResponse;
 import com.lycansync.api.group.dto.GroupSummaryResponse;
 import com.lycansync.api.group.event.GroupChangedEvent;
+import com.lycansync.api.group.event.GroupDetailsChangedEvent;
 import com.lycansync.api.group.exception.GroupException;
 import com.lycansync.api.group.mapper.GroupMapper;
 import com.lycansync.api.group.model.ChatGroup;
@@ -184,8 +185,12 @@ public class GroupService {
         String previousName = mapper.findGroup(groupId, user.id()).name();
         Instant now = Instant.now(systemClock);
         mapper.updateGroup(groupId, name, description, avatar, now);
-        if (!name.equals(previousName)) chatNotices.groupRenamed(groupId, user.id(), name, now);
-        changed(groupId, false);
+        if (name.equals(previousName)) {
+            events.publishEvent(new GroupDetailsChangedEvent(groupId));
+        } else {
+            chatNotices.groupRenamed(groupId, user.id(), name, now);
+            changed(groupId, false);
+        }
         return findGroup(groupId, user);
     }
 
@@ -265,7 +270,7 @@ public class GroupService {
         if (mapper.membersCanInvite(groupId) != allowed) {
             mapper.setMembersCanInvite(groupId, allowed, Instant.now(systemClock));
             if (!allowed) rotateInviteCode(groupId);
-            changed(groupId, false);
+            events.publishEvent(new GroupDetailsChangedEvent(groupId));
         }
         return findGroup(groupId, user);
     }

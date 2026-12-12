@@ -3,6 +3,7 @@ package com.lycansync.api.group.service;
 import com.lycansync.api.group.dto.GroupPresenceChangeResponse;
 import com.lycansync.api.group.mapper.GroupMapper;
 import com.lycansync.api.group.event.GroupChangedEvent;
+import com.lycansync.api.group.event.GroupDetailsChangedEvent;
 import com.lycansync.api.presence.event.PresenceChangedEvent;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.context.request.async.DeferredResult;
@@ -110,5 +111,8 @@ class GroupPresenceChangeServiceTests {
         service.groupChanged(new GroupChangedEvent(groupId, false));
         var details = response(service.await(userId, groupId, UUID.randomUUID(), 3, null, null));
         assertThat(details.detailVersion()).isEqualTo(presence.detailVersion() + 1);
+        var waiting = service.await(userId, groupId, UUID.randomUUID(), 4, details.serverInstanceId(), details.version());
+        service.groupDetailsChanged(new GroupDetailsChangedEvent(groupId));
+        assertThat(response(waiting).detailVersion()).isEqualTo(details.detailVersion() + 1);
     }
 }

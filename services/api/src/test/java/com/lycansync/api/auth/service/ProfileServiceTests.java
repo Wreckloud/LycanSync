@@ -7,7 +7,7 @@ import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.auth.model.AuthUser;
 import com.lycansync.api.common.image.AvatarImageProcessor;
 import com.lycansync.api.group.mapper.GroupMapper;
-import com.lycansync.api.group.event.GroupChangedEvent;
+import com.lycansync.api.group.event.GroupDetailsChangedEvent;
 import org.springframework.context.ApplicationEventPublisher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -69,7 +69,7 @@ class ProfileServiceTests {
 
         assertThat(updated.avatar()).isEqualTo(normalizedAvatar).isNotEqualTo(avatar);
         verify(mapper).updateProfile(USER_ID, "透明头像", normalizedAvatar, null);
-        verify(events).publishEvent(new GroupChangedEvent(groupId, false));
+        verify(events).publishEvent(new GroupDetailsChangedEvent(groupId));
     }
 
     @Test

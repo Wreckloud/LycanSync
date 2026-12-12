@@ -8,7 +8,7 @@ import com.lycansync.api.auth.model.AuthUser;
 import com.lycansync.api.common.error.ApiErrorCode;
 import com.lycansync.api.common.image.AvatarImageProcessor;
 import com.lycansync.api.group.mapper.GroupMapper;
-import com.lycansync.api.group.event.GroupChangedEvent;
+import com.lycansync.api.group.event.GroupDetailsChangedEvent;
 import org.springframework.context.ApplicationEventPublisher;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -70,7 +70,7 @@ public class ProfileService {
             throw new AuthException(HttpStatus.NOT_FOUND, ApiErrorCode.ACCOUNT_NOT_FOUND, "账号不存在");
         }
         groupMapper.findGroupIdsByMember(user.id()).stream().map(UUID::fromString)
-                .forEach(groupId -> events.publishEvent(new GroupChangedEvent(groupId, false)));
+                .forEach(groupId -> events.publishEvent(new GroupDetailsChangedEvent(groupId)));
         return findProfile(user);
     }
 

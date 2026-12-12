@@ -4,6 +4,8 @@ import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.chat.service.ChatSystemNoticeService;
 import com.lycansync.api.group.dto.CreateGroupRequest;
 import com.lycansync.api.group.dto.GroupMemberProfileResponse;
+import com.lycansync.api.group.event.GroupChangedEvent;
+import com.lycansync.api.group.event.GroupDetailsChangedEvent;
 import com.lycansync.api.group.exception.GroupException;
 import com.lycansync.api.group.mapper.GroupMapper;
 import com.lycansync.api.group.model.ChatGroup;
@@ -29,6 +31,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
@@ -40,6 +43,31 @@ import static org.mockito.Mockito.when;
  * @since 2026-10-11
  */
 class GroupServiceTests {
+
+    @Test
+    void onlyRenamingWritesAChatNoticeAndWakesChatListeners() {
+        GroupMapper mapper = mock(GroupMapper.class);
+        var events = mock(ApplicationEventPublisher.class);
+        var notices = mock(ChatSystemNoticeService.class);
+        var service = new GroupService(mapper, Clock.systemUTC(), events, mock(GroupRtcAccessService.class), notices);
+        var owner = new AuthenticatedUser(UUID.randomUUID(), "群主", false);
+        UUID id = UUID.randomUUID();
+        when(mapper.lockAccountState()).thenReturn(1L);
+        when(mapper.activeUser(owner.id())).thenReturn(true);
+        when(mapper.lockOwner(id)).thenReturn(owner.id().toString());
+        when(mapper.memberExists(id, owner.id())).thenReturn(true);
+        when(mapper.findGroup(id, owner.id())).thenReturn(new GroupView(id, "小队", "", "",
+                GroupRole.OWNER, 1, null, null, null, null, false));
+
+        service.updateGroup(id, owner, new CreateGroupRequest("小队", "新简介", ""));
+        service.setMemberInvitations(id, owner, true);
+        verify(events, times(2)).publishEvent(new GroupDetailsChangedEvent(id));
+        verify(events, never()).publishEvent(any(GroupChangedEvent.class));
+
+        service.updateGroup(id, owner, new CreateGroupRequest("周末小队", "", ""));
+        verify(notices).groupRenamed(eq(id), eq(owner.id()), eq("周末小队"), any());
+        verify(events).publishEvent(new GroupChangedEvent(id, false));
+    }
 
     @Test
     void shouldReadLockedRoomAndThenCheckMembership() {
