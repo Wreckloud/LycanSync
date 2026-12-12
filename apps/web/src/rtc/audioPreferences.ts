@@ -24,7 +24,6 @@ export interface AudioPreferences extends AudioProcessingSettings {
 
 export const AUDIO_VOLUME_MAX = 2;
 export const SHARE_VOLUME_MAX = 1;
-const LEGACY_SHARE_VOLUME_DEFAULT = 0.35;
 export const MEDIA_VOLUME_STEP = 0.01;
 export const AUDIO_VOLUME_STEP = 0.05;
 export const PARTICIPANT_SHARE_VOLUME_STEP = AUDIO_VOLUME_STEP * SHARE_VOLUME_MAX / AUDIO_VOLUME_MAX;
@@ -34,8 +33,8 @@ export const DEFAULT_AUDIO_PREFERENCES: AudioPreferences = {
   outputDeviceId: 'default',
   inputGain: 1,
   outputVolume: 1,
-  backgroundMediaVolume: 0.10,
-  focusedShareVolume: 0.20,
+  backgroundMediaVolume: 0.25,
+  focusedShareVolume: 0.50,
   focusedMediaBackground: 'reduce',
   voiceVolumeBalance: true,
   echoCancellation: true,
@@ -61,10 +60,18 @@ export function normalizeMediaVolume(value: number, fallback: number) {
   return Math.min(SHARE_VOLUME_MAX, Math.max(0, Math.round(value * 100) / 100));
 }
 
-function loadMediaVolume(value: number | undefined, legacy: number | undefined, fallback: number) {
+type StoredAudioPreferences = Partial<AudioPreferences> & { screenShareVolume?: number };
+// 旧版单滑块按首次拆分时的比例换算，避免新默认值放大已保存的音量。
+const LEGACY_SHARE_VOLUME_DEFAULT = 0.35;
+const LEGACY_MEDIA_VOLUMES = { backgroundMediaVolume: 0.10, focusedShareVolume: 0.20 };
+
+function loadMediaVolume(stored: StoredAudioPreferences, key: keyof typeof LEGACY_MEDIA_VOLUMES) {
+  const value = stored[key];
+  const fallback = DEFAULT_AUDIO_PREFERENCES[key];
   if (typeof value === 'number' && Number.isFinite(value)) return normalizeMediaVolume(value, fallback);
+  const legacy = stored.screenShareVolume;
   if (typeof legacy !== 'number' || !Number.isFinite(legacy)) return fallback;
-  const scaled = normalizeAudioVolume(legacy, SHARE_VOLUME_MAX) * fallback / LEGACY_SHARE_VOLUME_DEFAULT;
+  const scaled = normalizeAudioVolume(legacy, SHARE_VOLUME_MAX) * LEGACY_MEDIA_VOLUMES[key] / LEGACY_SHARE_VOLUME_DEFAULT;
   return scaled > 0 ? Math.max(MEDIA_VOLUME_STEP, normalizeMediaVolume(scaled, fallback)) : 0;
 }
 
@@ -94,7 +101,7 @@ export function loadAudioPreferences(userId: string, storage: Pick<Storage, 'get
   try {
     const value = storage.getItem(STORAGE_PREFIX + userId);
     if (!value) return defaultAudioPreferences();
-    const stored = JSON.parse(value) as Partial<AudioPreferences> & { screenShareVolume?: number };
+    const stored = JSON.parse(value) as StoredAudioPreferences;
     return {
       inputDeviceId: typeof stored.inputDeviceId === 'string' && stored.inputDeviceId.length > 0
         && stored.inputDeviceId.length <= 1024 && !/[\u0000-\u001f\u007f]/.test(stored.inputDeviceId)
@@ -104,8 +111,8 @@ export function loadAudioPreferences(userId: string, storage: Pick<Storage, 'get
         ? stored.outputDeviceId : 'default',
       inputGain: normalizeAudioVolume(stored.inputGain ?? 1),
       outputVolume: normalizeAudioVolume(stored.outputVolume ?? 1),
-      backgroundMediaVolume: loadMediaVolume(stored.backgroundMediaVolume, stored.screenShareVolume, DEFAULT_AUDIO_PREFERENCES.backgroundMediaVolume),
-      focusedShareVolume: loadMediaVolume(stored.focusedShareVolume, stored.screenShareVolume, DEFAULT_AUDIO_PREFERENCES.focusedShareVolume),
+      backgroundMediaVolume: loadMediaVolume(stored, 'backgroundMediaVolume'),
+      focusedShareVolume: loadMediaVolume(stored, 'focusedShareVolume'),
       focusedMediaBackground: stored.focusedMediaBackground === 'mute' || stored.focusedMediaBackground === 'keep'
         ? stored.focusedMediaBackground : DEFAULT_AUDIO_PREFERENCES.focusedMediaBackground,
       voiceVolumeBalance: stored.voiceVolumeBalance !== false,
