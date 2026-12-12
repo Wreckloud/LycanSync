@@ -517,3 +517,45 @@ it.each(['framesDecoded', 'totalFreezesDuration', 'packetsReceived', 'packetsLos
     } finally { f.stop(); }
   }
 });
+
+it.each([
+  { name: '双层 LOW+MEDIUM 请求 LOW', layers: [VideoQuality.LOW, VideoQuality.MEDIUM], expected: VideoQuality.LOW },
+  { name: '双层 LOW+HIGH 请求 LOW', layers: [VideoQuality.LOW, VideoQuality.HIGH], expected: VideoQuality.LOW },
+  { name: '三层 LOW+MEDIUM+HIGH 仍请求 MEDIUM', layers: [VideoQuality.LOW, VideoQuality.MEDIUM, VideoQuality.HIGH], expected: VideoQuality.MEDIUM },
+])('持续拥塞时按实际发布层降档，恢复后解除限制（$name）', async ({ layers, expected }) => {
+  const f = receiving();
+  Object.assign(f.main, { trackInfo: { layers: layers.map(quality => ({ quality })) } });
+  f.preview.visible = false;
+  try {
+    await f.tick();
+    for (let i = 0; i < 3; i++) await f.tick({ packets: 80, lost: 20, frames: 0 });
+    expect(f.main.quality).toBe(expected);
+    for (let i = 0; i < 10; i++) await f.tick({ packets: 4, frames: 2 });
+    expect(f.main.quality).toBeUndefined();
+  } finally { f.stop(); }
+});
+
+it('无主画面的纯卡片观看严重丢包后恢复收包，最多触发一次共享刷新', async () => {
+  const f = receiving();
+  try {
+    f.main.primary = false;
+    await f.tick();
+    await f.tick({ packets: 75, lost: 25, frames: 0 });
+    for (let i = 0; i < 5; i++) await f.probeBoth();
+    expect(refresh).toHaveBeenCalledExactlyOnceWith(f.main, expect.any(AbortSignal));
+    for (let i = 0; i < 5; i++) await f.probeBoth();
+    expect(refresh).toHaveBeenCalledTimes(1);
+  } finally { f.stop(); }
+});
+
+it.each([true, false])('有主画面时卡片不占用刷新机会（开始时已有主画面 %s）', async initiallyPrimary => {
+  const f = receiving();
+  try {
+    f.main.primary = initiallyPrimary;
+    await f.tick();
+    await f.tick({}, { packets: 75, lost: 25, frames: 0 });
+    f.main.primary = true;
+    for (let i = 0; i < 5; i++) await f.recoveryProbe({ second: true });
+    expect(refresh).not.toHaveBeenCalled();
+  } finally { f.stop(); }
+});

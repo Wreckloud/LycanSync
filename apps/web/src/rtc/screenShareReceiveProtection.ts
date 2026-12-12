@@ -99,6 +99,16 @@ function trackBatch<T>(tracks: T[], limit: number, batch: number) {
   return Array.from({ length: limit }, (_, index) => tracks[(start + index) % tracks.length]);
 }
 
+function reducedQuality(publication: RemoteTrackPublication) {
+  const layers = publication.trackInfo?.layers;
+  // 双层共享可能把主画面标为 MEDIUM，只有 LOW 才能真正减少接收流量。
+  if (layers?.length === 2 && layers.some(layer => layer.quality === VideoQuality.LOW)
+    && layers.some(layer => layer.quality === VideoQuality.MEDIUM || layer.quality === VideoQuality.HIGH)) {
+    return VideoQuality.LOW;
+  }
+  return VideoQuality.MEDIUM;
+}
+
 export function classifyScreenShareReception(video: (MediaSample | null)[], microphone: (MediaSample | null)[],
   allTracksSampled = true) {
   // 单路语音异常可能出在那位成员的发送端，单路掉帧也可能源自编码或解码。
@@ -173,7 +183,7 @@ export function startScreenShareReceiveProtection(room: Room) {
     if (!start || start.frames === undefined || start.completeFrames === undefined
       || (last?.counters.id === start.counters.id && start.frames === last.frames)) return;
     const revision = readScreenShareViewing(publication)?.revision;
-    if (revision === undefined || !screenShareViewKinds(publication).primary) return;
+    if (revision === undefined) return;
     // 同一条轨道在重新解码前只观察一次，避免长时间断流时持续高频采样。
     lastProbe.set(track, start);
     const samples = [start];
@@ -214,8 +224,11 @@ export function startScreenShareReceiveProtection(room: Room) {
       if (interval.intervalMs !== null && interval.intervalMs >= RECOVERY_OBSERVATION_MS
         && interval.receivedPackets !== null && interval.receivedPackets >= 20
         && interval.lossPercent !== null && interval.lossPercent < 2) {
-        // 共用刷新冷却，避免几路同时恢复时一起请求关键帧。
-        if (refreshVisibleScreenShare(publication, recoveryLifetime.signal)) refreshAvailableAt = performance.now() + REFRESH_COOLDOWN_MS;
+        // 观察期间可能已点开另一路，卡片不能消耗主画面的刷新机会。
+        const canRefresh = screenShareViewKinds(publication).primary || !receivingTracks().videoShares.some(share => share.primary);
+        if (canRefresh && refreshVisibleScreenShare(publication, recoveryLifetime.signal)) {
+          refreshAvailableAt = performance.now() + REFRESH_COOLDOWN_MS;
+        }
         cancel();
         return;
       }
@@ -294,7 +307,7 @@ export function startScreenShareReceiveProtection(room: Room) {
       const next = new Set<RemoteTrackPublication>();
       for (const { publication, primary, preview } of shares) {
         const pause = stage !== 'normal' && hasPrimary && preview && !primary;
-        const limit = stage === 'reduced' && (primary || preview) ? VideoQuality.MEDIUM : undefined;
+        const limit = stage === 'reduced' && (primary || preview) ? reducedQuality(publication) : undefined;
         if (pause || limit !== undefined) {
           next.add(publication);
           limitScreenShareReceiving(publication, pause, limit);
@@ -304,7 +317,8 @@ export function startScreenShareReceiveProtection(room: Room) {
       limited.clear();
       for (const publication of next) limited.add(publication);
       for (const { primary, publication, track, sample } of video) {
-        if (primary && sample?.framesDecoded === 0 && sample.lost !== null && sample.lost >= 3
+        // 收起主画面后，卡片是唯一的观看入口，沿用同一套恢复条件和全房冷却。
+        if ((primary || !hasPrimary) && sample?.framesDecoded === 0 && sample.lost !== null && sample.lost >= 3
           && sample.loss !== null && sample.loss >= 15) watchForStalledRecovery(publication, track);
       }
     } finally {
