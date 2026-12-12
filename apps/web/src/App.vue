@@ -491,10 +491,12 @@ async function loadGroup(groupId: string, { preferCache = false, invalidatePendi
     if (request.signal.aborted) return;
     if (accountCache.revision === cacheRevision) rememberGroupDetail(detail);
     const summary = groups.value.find(group => group.id === groupId);
-    if (summary) {
-      summary.suspendedAt = detail.suspendedAt;
-      summary.suspensionReason = detail.suspensionReason;
-      summary.membersCanInvite = detail.membersCanInvite;
+    const { suspendedAt, suspensionReason, membersCanInvite } = detail;
+    if (summary && (summary.suspendedAt !== suspendedAt || summary.suspensionReason !== suspensionReason
+        || summary.membersCanInvite !== membersCanInvite)) {
+      // 列表校验值只对应服务端返回的原内容，详情更新不能就地改写它。
+      groups.value = groups.value.map(group => group.id === groupId
+        ? { ...group, suspendedAt, suspensionReason, membersCanInvite } : group);
     }
     if (detail.suspendedAt && (joinedGroupId.value === groupId || joiningGroupId.value === groupId)) leaveVoice();
     if (joinedGroupId.value === groupId || joiningGroupId.value === groupId) joinedGroupDetail.value = detail;

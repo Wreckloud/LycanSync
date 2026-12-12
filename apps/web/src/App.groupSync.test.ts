@@ -50,6 +50,19 @@ function setup(selected = true) {
   return { ...state, ...app };
 }
 
+it('详情一致时复用群列表，停用状态变化后不能再用原列表的校验值', async () => {
+  const f = setup();
+  const original = toRaw(f.groups.value);
+  await f.loadGroup(detail.id);
+  expect(toRaw(f.groups.value)).toBe(original);
+  const suspendedAt = '2026-12-12T05:00:00Z';
+  f.findGroup.mockResolvedValueOnce({ ...detail, suspendedAt, suspensionReason: 'MODERATION' });
+  await f.loadGroup(detail.id);
+  expect(f.groups.value[0].suspendedAt).toBe(suspendedAt);
+  expect(toRaw(f.groups.value)).not.toBe(original);
+  expect(original[0].suspendedAt).toBeUndefined();
+});
+
 it('群资料保存后不回填迟到的旧列表，重新核对新列表', async () => {
   const f = setup();
   const original = toRaw(f.groups.value);
