@@ -548,6 +548,28 @@ it('无主画面的纯卡片观看严重丢包后恢复收包，最多触发一�
   } finally { f.stop(); }
 });
 
+it.each(['仍缺帧', '收到完整帧', '再次切换布局', '退回卡片'] as const)('停帧卡片转为主画面后重新确认收包（%s）', async change => {
+  const f = receiving();
+  try {
+    f.main.primary = false;
+    await f.tick();
+    await f.tick({ packets: 75, lost: 25, frames: 0 });
+    for (let i = 0; i < 4; i++) await f.probeBoth();
+    f.preview.primary = true;
+    f.preview.revision++;
+    await f.probeBoth();
+    // 切换前的收包不能用于提前刷新，另一张卡片也不能抢占机会。
+    expect(refresh).not.toHaveBeenCalled();
+    if (change === '再次切换布局' || change === '退回卡片') f.preview.revision++;
+    if (change === '退回卡片') f.preview.primary = false;
+    for (let i = 0; i < 5; i++) {
+      await f.recoveryProbe({ second: true, receivedFrames: change === '收到完整帧' ? 1 : 0 });
+    }
+    if (change === '仍缺帧') expect(refresh).toHaveBeenCalledExactlyOnceWith(f.preview, expect.any(AbortSignal));
+    else expect(refresh).not.toHaveBeenCalled();
+  } finally { f.stop(); }
+});
+
 it.each([true, false])('有主画面时卡片不占用刷新机会（开始时已有主画面 %s）', async initiallyPrimary => {
   const f = receiving();
   try {

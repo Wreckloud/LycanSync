@@ -182,17 +182,19 @@ export function startScreenShareReceiveProtection(room: Room) {
     const last = lastProbe.get(track);
     if (!start || start.frames === undefined || start.completeFrames === undefined
       || (last?.counters.id === start.counters.id && start.frames === last.frames)) return;
-    const revision = readScreenShareViewing(publication)?.revision;
+    let revision = readScreenShareViewing(publication)?.revision;
     if (revision === undefined) return;
     // 同一条轨道在重新解码前只观察一次，避免长时间断流时持续高频采样。
     lastProbe.set(track, start);
+    let watchingPreview = !screenShareViewKinds(publication).primary;
     const samples = [start];
     const until = performance.now() + RECOVERY_PROBE_MS;
 
     const stillWatching = () => !stopped && performance.now() < until && performance.now() >= refreshAvailableAt
       && room.state === ConnectionState.Connected
       && publication.track === track && publication.isEnabled && !publication.isMuted
-      && readScreenShareViewing(publication)?.revision === revision;
+      && (readScreenShareViewing(publication)?.revision === revision
+        || (watchingPreview && screenShareViewKinds(publication).primary));
 
     let timer: ReturnType<typeof setTimeout> | undefined;
     let deadline: ReturnType<typeof sampleDeadline> | undefined;
@@ -218,6 +220,12 @@ export function startScreenShareReceiveProtection(room: Room) {
       if (!Number.isFinite(timestamp) || timestamp < samples[samples.length - 1].counters.timestamp) {
         cancel();
         return;
+      }
+      // 同一轨道从卡片进入主画面时，重新累计干净收包时间，不延长本次观察期限。
+      if (watchingPreview && screenShareViewKinds(publication).primary) {
+        watchingPreview = false;
+        revision = readScreenShareViewing(publication)?.revision;
+        samples.splice(0, samples.length, current);
       }
       while (samples.length > 1 && timestamp - samples[1].counters.timestamp >= RECOVERY_OBSERVATION_MS) samples.shift();
       const interval = readAudioQuality(current.counters, samples[0].counters);
