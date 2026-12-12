@@ -104,7 +104,23 @@ async function groupRequest<T>(path: string, method = 'GET', body?: unknown, sig
   return response.json() as Promise<T>;
 }
 
-export const findGroups = (signal?: AbortSignal) => groupRequest<GroupSummary[]>('', 'GET', undefined, signal);
+// 只有原列表仍在使用时才复用校验值，编辑、失权或切换账号后重新取完整列表。
+const groupListTags = new WeakMap<GroupSummary[], string>();
+
+export async function findGroups(signal?: AbortSignal, previous?: GroupSummary[]) {
+  const tag = previous && groupListTags.get(previous);
+  const response = await authenticatedFetch('/api/groups', {
+    method: 'GET', headers: { Accept: 'application/json', ...(tag ? { 'If-None-Match': tag } : {}) },
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
+  });
+  if (response.status === 304 && tag && previous) return previous;
+  if (!response.ok) throw await readApiError(response);
+  const groups: GroupSummary[] = await response.json();
+  const nextTag = response.headers.get('ETag');
+  if (nextTag) groupListTags.set(groups, nextTag);
+  return groups;
+}
+
 export const findGroup = (groupId: string, signal?: AbortSignal) =>
   groupRequest<GroupDetail>('/' + encodeURIComponent(groupId), 'GET', undefined, signal);
 export const findGroupPresences = (groupId: string, signal?: AbortSignal) =>

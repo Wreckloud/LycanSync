@@ -1,8 +1,25 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { createGroup, nextPresenceWaitRequest, waitForGroupPresenceChanges } from './groupApi';
+import { createGroup, findGroups, nextPresenceWaitRequest, waitForGroupPresenceChanges } from './groupApi';
 
 describe('group presence change waiting API', () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  test('仅用同一份群列表接收 304，列表替换或旧服务未返回校验值时仍取完整列表', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json([{ id: 'one' }], { headers: { ETag: '"first"' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 304 }))
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json([{ id: 'two' }]));
+    vi.stubGlobal('fetch', fetchMock);
+    const signal = new AbortController().signal;
+    const first = await findGroups(signal);
+    expect(await findGroups(signal, first)).toBe(first);
+    const replaced = await findGroups(signal, [...first]);
+    expect(replaced).toEqual([]);
+    expect(await findGroups(signal, replaced)).toEqual([{ id: 'two' }]);
+    expect(fetchMock.mock.calls.map(([, init]) => init.headers.get('If-None-Match')))
+      .toEqual([null, '"first"', null, null]);
+  });
 
   test('创建群组的空正文 413 使用统一错误文案，不返回默认群组', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 413 })));

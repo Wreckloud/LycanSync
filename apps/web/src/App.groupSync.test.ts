@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { parse } from '@vue/compiler-sfc';
 import ts from 'typescript';
-import { computed, ref } from 'vue';
+import { computed, ref, toRaw } from 'vue';
 import { expect, it, vi } from 'vitest';
 import { ApiRequestError } from './auth/authApi';
 import type { GroupDetail, GroupSummary } from './group/groupApi';
@@ -39,7 +39,7 @@ function setup(selected = true) {
   };
   const app = runInNewContext(`let listRequest = null;\n${compiled}\n({ loadGroup, refreshGroups, retryGroupSync, retryGroupDetail, rejectGroupAccess, groupError })`,
     { ...state, selectedGroup: computed(() => state.groups.value.find(group => group.id === state.selectedGroupId.value)),
-      AbortController, Error, readWithRetry, ApiRequestError, computed, ref }) as {
+      AbortController, Error, readWithRetry, ApiRequestError, computed, ref, toRaw }) as {
       loadGroup(groupId: string): Promise<void>;
       refreshGroups(refreshDetail?: boolean, refreshOccupancy?: boolean): Promise<void>;
       retryGroupSync(): void;
@@ -49,6 +49,21 @@ function setup(selected = true) {
     };
   return { ...state, ...app };
 }
+
+it('群资料保存后不回填迟到的旧列表，重新核对新列表', async () => {
+  const f = setup();
+  const original = toRaw(f.groups.value);
+  const edited = [{ ...detail, name: '新群名' }];
+  let finish!: (groups: GroupSummary[]) => void;
+  f.findGroups.mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockResolvedValueOnce(edited);
+  const refresh = f.refreshGroups(false, false);
+  f.groups.value = edited;
+  finish(original);
+  await refresh;
+  expect(f.findGroups).toHaveBeenCalledTimes(2);
+  expect(f.findGroups).toHaveBeenLastCalledWith(expect.any(AbortSignal), edited);
+  expect(f.groups.value[0].name).toBe('新群名');
+});
 
 it('群权限失效会取消旧群列表，迟到的旧列表不会恢复群权限', async () => {
   const f = setup();

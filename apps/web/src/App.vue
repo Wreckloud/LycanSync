@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { applicationAudioName, screenAudioPublication } from './rtc/applicationAudio';
-import { computed, nextTick, onMounted, onScopeDispose, provide, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onScopeDispose, provide, reactive, ref, toRaw, watch } from 'vue';
 import { useChatActivity } from './chat/useChatActivity';
 import { ACCOUNT_CACHE, clearOtherAccountContentCaches, createAccountCache } from './cache/localCache';
 import { useNotice } from './feedback/useNotice';
@@ -539,8 +539,13 @@ async function refreshGroups(refreshDetail = true, refreshOccupancy = true) {
   const request = new AbortController();
   listRequest = request;
   try {
-    const result = await findGroups(request.signal);
+    const previous = toRaw(groups.value);
+    const result = await findGroups(request.signal, previous);
     if (request.signal.aborted) return;
+    if (previous !== toRaw(groups.value)) {
+      void refreshGroups(refreshDetail, refreshOccupancy);
+      return;
+    }
     const removed = groups.value.filter(previous => !result.some(group => group.id === previous.id));
     groups.value = result;
     if (joinedGroupId.value && !result.some((group) => group.id === joinedGroupId.value)) leaveVoice();

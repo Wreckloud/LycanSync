@@ -34,6 +34,23 @@ function proxyFixture(overrides = {}) {
   return { serve, forwarded, context };
 }
 
+test('只为群列表转发条件请求头和校验值，保留 304 的空正文', async () => {
+  const { serve, context } = proxyFixture();
+  const headers = { 'If-None-Match': '"groups"' };
+  const tags = [];
+  context.net.fetch = async (_url, options) => {
+    tags.push(options.headers['If-None-Match']);
+    return new Response(null, { status: 304, headers: { ETag: '"groups"' } });
+  };
+  const list = await serve(new Request('lycan://app/api/groups', { headers }));
+  assert.equal(list.status, 304);
+  assert.equal(list.headers.get('ETag'), '"groups"');
+  assert.equal(list.body, null);
+  const detail = await serve(new Request('lycan://app/api/groups/c2b79fe1-4b3e-4655-ac6b-484cbd7f79a1', { headers }));
+  assert.equal(detail.headers.get('ETag'), null);
+  assert.deepEqual(tags, ['"groups"', undefined]);
+});
+
 test('0.9 管理和邀请接口按实际方法转发，保留本服会话及响应', async () => {
   const { serve, forwarded } = proxyFixture();
   const id = 'c2b79fe1-4b3e-4655-ac6b-484cbd7f79a1';

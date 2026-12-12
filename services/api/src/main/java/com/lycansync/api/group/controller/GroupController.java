@@ -1,6 +1,9 @@
 package com.lycansync.api.group.controller;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lycansync.api.auth.model.AuthenticatedUser;
+import com.lycansync.api.auth.service.AuthSecrets;
 import com.lycansync.api.group.dto.CreateGroupRequest;
 import com.lycansync.api.group.dto.GroupCandidateResponse;
 import com.lycansync.api.group.dto.GroupDetailResponse;
@@ -63,15 +66,20 @@ public class GroupController {
     private final GroupService groupService;
     private final GroupMemberPresenceService groupMemberPresenceService;
     private final GroupPresenceChangeService groupPresenceChangeService;
+    private final ObjectMapper json;
 
     @GetMapping
-    @Operation(summary = "查询当前账号已加入的群组")
+    @Operation(summary = "查询当前账号已加入的群组", description = "可用上次的 ETag 作为 If-None-Match，列表未变化时返回 304")
     public ResponseEntity<List<GroupSummaryResponse>> findGroups(
             @AuthenticationPrincipal AuthenticatedUser user
-    ) {
+    ) throws JsonProcessingException {
+        // 每次都重新核对可见群组，内容未变时避免定时刷新重复传输内嵌头像。
+        List<GroupSummaryResponse> groups = groupService.findGroups(user);
+        String tag = AuthSecrets.hash(json.writeValueAsString(List.of(user.id(), groups)));
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
-                .body(groupService.findGroups(user));
+                .eTag(tag)
+                .body(groups);
     }
 
     @GetMapping("/{groupId}/members/{memberUserId}/profile")

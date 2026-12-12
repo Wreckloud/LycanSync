@@ -800,9 +800,11 @@ async function serveApplication(request) {
       }
       failureMessage = '无法连接服务器，请检查网络和服务器状态。';
       if (tokenRequest) tokenRequest.sentAt = performance.now();
+      const groupList = request.method === 'GET' && url.pathname === '/api/groups';
       const response = await net.fetch(new URL(url.pathname + url.search, backend).href, {
         method: request.method,
         headers: { ...(body ? { 'Content-Type': request.headers.get('Content-Type') || 'application/json' } : {}),
+          ...(groupList && request.headers.has('If-None-Match') ? { 'If-None-Match': request.headers.get('If-None-Match') } : {}),
           ...(groupFileMediaPath.test(url.pathname) && request.headers.has('Range') ? { Range: request.headers.get('Range') } : {}),
           ...(streamingUpload ? {
             ...(request.headers.has('X-File-Message') ? { 'X-File-Message': request.headers.get('X-File-Message') } : {}),
@@ -859,6 +861,7 @@ async function serveApplication(request) {
       }
       return new Response(response.body, { status: response.status, headers: {
         'Content-Type': response.headers.get('Content-Type') || 'application/json',
+        ...(groupList && response.headers.has('ETag') ? { ETag: response.headers.get('ETag') } : {}),
         // net.fetch 已解压响应体，压缩后的长度不能用于页面收到的内容。
         ...((!response.headers.has('Content-Encoding') || response.headers.get('Content-Encoding') === 'identity')
           && response.headers.has('Content-Length') ? { 'Content-Length': response.headers.get('Content-Length') } : {}),
