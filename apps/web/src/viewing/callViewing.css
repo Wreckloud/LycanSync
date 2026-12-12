@@ -95,10 +95,19 @@
 .viewing-actions:has(.member-audio-controls :is(.is-dragging, .volume-rail-input:active)) { opacity: 1; transform: none; transition-delay: 0s; }
 .viewing-actions .volume-rail:not(.volume-rail-leave-active) { pointer-events: auto; }
 .viewing-grid.is-focus .viewing-tile { container: focus-tile / inline-size; }
+@container focus-tile (max-width: 740px) {
+  .is-annotating .viewing-actions .viewing-expand-members { position: static; margin-left: auto; transform: none; }
+}
+@container focus-tile (max-width: 540px) {
+  .is-annotating .viewing-caption :is(time, .viewing-connection) { display: none; }
+  .is-annotating .viewing-actions { gap: 4px; }
+}
 @container focus-tile (max-width: 410px) {
+  .is-annotating .viewing-caption { display: none; }
+  .is-annotating .viewing-actions { justify-content: end; }
   .viewing-actions:has(.member-audio-controls) .viewing-expand-members { position: static; margin-left: auto; transform: none; }
-  .viewing-actions:has(.viewing-expand-members) .viewing-action-buttons:has(.member-audio-controls) { padding-inline-start: clamp(44px, calc(50cqi - 160px), 84px); }
-  .is-detached .viewing-actions:has(.viewing-expand-members) .viewing-action-buttons:has(.member-audio-controls) { padding-inline-start: clamp(44px, calc(50cqi - 192px), 84px); }
+  .viewing-tile:not(.is-annotating) .viewing-actions:has(.viewing-expand-members) .viewing-action-buttons:has(.member-audio-controls) { padding-inline-start: clamp(44px, calc(50cqi - 160px), 84px); }
+  .is-detached .viewing-tile:not(.is-annotating) .viewing-actions:has(.viewing-expand-members) .viewing-action-buttons:has(.member-audio-controls) { padding-inline-start: clamp(44px, calc(50cqi - 192px), 84px); }
 }
 .viewing-tile:is(:hover, :has(:focus-visible)) .viewing-connection { pointer-events: auto; }
 .viewing-action-buttons { display: flex; flex-shrink: 0; gap: 4px; }

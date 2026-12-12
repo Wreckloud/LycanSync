@@ -1952,14 +1952,20 @@ test('观看小窗缩到最小时，竖向音量滑条不遮挡状态和画笔',
       return Math.min(members.left - caption.right, brushBounds.left - members.right,
         slider.left - brushBounds.right, bar.right - buttons.right);
     })).toBeGreaterThanOrEqual(4);
-    await brush.click({ trial: true });
+    await brush.click();
+    const exitBrush = tile.getByRole('button', { name: '退出绘制', exact: true });
+    await expect(exitBrush).toHaveAttribute('aria-pressed', 'true');
+    await tile.locator('.viewing-actions').screenshot({ path: testInfo.outputPath(`drawing-toolbar-${width}.png`) });
+    let right = 0;
+    for (const button of (await buttonPositions()).sort((a, b) => a.x - b.x)) {
+      expect(button.x).toBeGreaterThanOrEqual(right);
+      right = button.x + button.width;
+    }
+    expect(right).toBeLessThanOrEqual(width);
+    await exitBrush.click();
     await expect(viewer.locator('.viewing-stage .horizontal-viewport')).toHaveCSS('mask-image', 'none');
   }
   await viewer.screenshot({ path: testInfo.outputPath('480px-viewing-toolbar.png'), clip: { x: 0, y: 360, width: 480, height: 120 }, animations: 'disabled' });
-  await brush.click();
-  const exitBrush = tile.getByRole('button', { name: '退出绘制', exact: true });
-  await expect(exitBrush).toHaveAttribute('aria-pressed', 'true');
-  await exitBrush.click();
   await tile.getByRole('button', { name: '返回主界面', exact: true }).click();
   await expect.poll(() => viewer.isClosed()).toBe(true);
 });
