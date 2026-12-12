@@ -346,6 +346,75 @@ test('收件按账号隔离，校验权限，删除后不重新下载，并可�
   await assert.rejects(f.handlers.get('diagnostics:open-inbox')({ trusted: false }), /不能打开/);
 });
 
+test('远端响应暂停时，本地提交副本仍能完成', async t => {
+  const { directory } = await fixture(t);
+  const copies = createDiagnosticCopies(directory);
+  const controller = new AbortController();
+  const { signal } = controller;
+  const downloading = Promise.withResolvers();
+  const intake = copies.receive({
+    server: 'https://example.test', userId: '217e00df-f909-4cde-a9a8-dcd2a44ab151',
+    entries: [{ id: '30122072-cabb-4be1-89ab-a49351c83457', userId: '640d8632-a8af-44dc-ad96-15418a6b2f51',
+      uploadedAt: new Date().toISOString(), byteSize: 2 }],
+    signal, ensureCurrent: () => signal.throwIfAborted(), async openFolder() {},
+    async download() {
+      downloading.resolve();
+      return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    },
+  });
+  const aborted = assert.rejects(intake, { name: 'AbortError' });
+  await downloading.promise;
+  const local = copies.submit('{}', () => {});
+  let timer;
+  try {
+    const file = await Promise.race([local, new Promise(resolve => { timer = setTimeout(resolve, 1000); })]);
+    assert.ok(file, '远端报告仍在下载时，本地文件就应保存完成');
+    assert.equal(await readFile(file, 'utf8'), '{}');
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+    await Promise.all([aborted, local]);
+  }
+});
+
+test('收件响应体下载期间新增的本地副本会计入发布容量', { timeout: 5_000 }, async t => {
+  const { directory } = await fixture(t);
+  const { readdir, stat, truncate } = require('node:fs/promises');
+  const copies = createDiagnosticCopies(directory);
+  const existing = await copies.submit('{}', () => {});
+  await truncate(existing, 128 * 1024 * 1024 - 2);
+  const reading = Promise.withResolvers();
+  let folder;
+  let body;
+  const intake = copies.receive({
+    server: 'https://example.test', userId: '217e00df-f909-4cde-a9a8-dcd2a44ab151',
+    entries: [{ id: '30122072-cabb-4be1-89ab-a49351c83457', userId: '640d8632-a8af-44dc-ad96-15418a6b2f51',
+      uploadedAt: new Date(Date.now() - 60_000).toISOString(), byteSize: 2 }],
+    signal: new AbortController().signal, ensureCurrent() {}, async openFolder(path) { folder = path; },
+    async download() {
+      return new Response(new ReadableStream({
+        pull(controller) {
+          body = controller;
+          reading.resolve();
+        },
+      }, { highWaterMark: 0 }));
+    },
+  });
+  await reading.promise;
+  let saved;
+  try {
+    saved = await copies.submit('{}', () => {});
+    assert.equal(await readFile(saved, 'utf8'), '{}');
+    assert.ok((await readdir(folder)).every(name => !name.endsWith('.json')));
+  } finally {
+    body.enqueue(new Uint8Array([123, 125]));
+    body.close();
+  }
+  assert.deepEqual(await intake, { receivedCount: 0, capacityReached: true });
+  assert.deepEqual(await readdir(folder), []);
+  assert.equal((await stat(existing)).size + (await stat(saved)).size, 128 * 1024 * 1024);
+});
+
 test('自动副本按三天和合计容量清理，保护导出、未知文件和其他目录', async t => {
   const { directory } = await fixture(t);
   const copies = createDiagnosticCopies(directory);

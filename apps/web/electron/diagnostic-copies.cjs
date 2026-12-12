@@ -20,6 +20,8 @@ function createDiagnosticCopies(base) {
   const submitted = join(base, 'diagnostics', 'submitted');
   const receipts = join(base, 'diagnostics', 'receipts');
   let pending = Promise.resolve();
+  let receiving = Promise.resolve();
+  let archiveRevision = 0;
   function run(operation) {
     const task = pending.then(operation);
     pending = task.catch(() => {});
@@ -126,17 +128,11 @@ function createDiagnosticCopies(base) {
     const scope = createHash('sha256').update(JSON.stringify([server, userId])).digest('hex').slice(0, 32);
     const folder = join(received, 'inbox-' + scope);
     const receiptFile = join(receipts, scope + '.json');
-    await directory(folder, true);
+    await run(() => directory(folder, true));
     ensureCurrent();
     await openFolder(folder);
-    ensureCurrent();
-    await directory(receipts, true);
-    const stat = await info(receiptFile);
-    if (stat && (!stat.isFile() || stat.size > 16 * 1024)) throw new Error('日志收件记录无效。');
-    const previous = stat ? JSON.parse(await readFile(receiptFile, 'utf8')) : [];
-    if (!Array.isArray(previous) || previous.some(id => !reportIdPattern.test(id))) throw new Error('日志收件记录无效。');
-    const available = new Set(entries.map(entry => entry.id));
-    const seen = new Set(previous.filter(id => available.has(id)));
+    const seen = new Set();
+    let total, retained, files, scannedRevision;
     async function remember() {
       const part = join(receipts, '.lycansync-' + randomUUID() + '.part');
       try {
@@ -147,10 +143,38 @@ function createDiagnosticCopies(base) {
         try { await unlink(part); } catch (error) { if (error.code !== 'ENOENT') throw error; }
       }
     }
-    if (previous.length !== seen.size) await remember();
-    let { total, retained } = await prune();
+    async function refreshArchive() {
+      // 只有本地保存或清理插队时，才重新读取归档及容量。
+      if (scannedRevision === archiveRevision) return;
+      ({ total, retained } = await prune());
+      files = await readdir(folder);
+      scannedRevision = archiveRevision;
+    }
+    await run(async () => {
+      ensureCurrent();
+      await directory(receipts, true);
+      const stat = await info(receiptFile);
+      if (stat && (!stat.isFile() || stat.size > 16 * 1024)) throw new Error('日志收件记录无效。');
+      const previous = stat ? JSON.parse(await readFile(receiptFile, 'utf8')) : [];
+      if (!Array.isArray(previous) || previous.some(id => !reportIdPattern.test(id))) throw new Error('日志收件记录无效。');
+      const available = new Set(entries.map(entry => entry.id));
+      for (const id of previous) if (available.has(id)) seen.add(id);
+      if (previous.length !== seen.size) await remember();
+      await refreshArchive();
+    });
+    function planEviction(size, time) {
+      const eviction = [];
+      let remaining = total;
+      // 服务端从新到旧返回。旧报告不能挤掉已收的新报告或同一秒的其他报告。
+      const stampTime = Math.floor(time / 1000) * 1000;
+      for (const file of retained) {
+        if (remaining + size <= capacity || file.time >= stampTime) break;
+        remaining -= file.stat.size;
+        eviction.push(file);
+      }
+      return { eviction, remaining, capacityReached: remaining + size > capacity };
+    }
     let receivedCount = 0;
-    const files = await readdir(folder);
     for (const entry of entries) {
       ensureCurrent();
       if (entry.userId === userId || seen.has(entry.id)) continue;
@@ -160,59 +184,82 @@ function createDiagnosticCopies(base) {
       const stamp = new Date(time).toISOString().slice(0, 19).replace(/:/g, '-') + 'Z';
       const nickname = String(entry.nickname || '成员').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim().slice(0, 24);
       const path = join(folder, `LycanSync-diagnostics-${stamp}-${nickname}-${entry.id}.json`);
-      const existing = files.find(name => name.endsWith('-' + entry.id + '.json'));
-      const existingFile = existing && await info(join(folder, existing));
-      const legacy = existingFile ? null : await locate(entry);
-      if (legacy || existingFile?.isFile() && existingFile.size === entry.byteSize) {
+      const preparation = await run(async () => {
         ensureCurrent();
-        if (legacy) {
-          await rename(legacy, path);
-          const copy = retained.find(file => file.path === legacy);
-          if (copy) {
-            const moved = await info(path);
-            if (!moved?.isFile() || moved.size !== copy.stat.size) throw new Error('日志副本已变化，请重新打开管理器。');
-            copy.path = path;
-            copy.stat = moved;
-            copy.time = time;
-            retained.sort((a, b) => a.time - b.time);
+        await refreshArchive();
+        const existing = files.find(name => name.endsWith('-' + entry.id + '.json'));
+        const existingFile = existing && await info(join(folder, existing));
+        const legacy = existingFile ? null : await locate(entry);
+        if (legacy || existingFile?.isFile() && existingFile.size === entry.byteSize) {
+          ensureCurrent();
+          if (legacy) {
+            await rename(legacy, path);
+            const copy = retained.find(file => file.path === legacy);
+            if (copy) {
+              const moved = await info(path);
+              if (!moved?.isFile() || moved.size !== copy.stat.size) throw new Error('日志副本已变化，请重新打开管理器。');
+              copy.path = path;
+              copy.stat = moved;
+              copy.time = time;
+              retained.sort((a, b) => a.time - b.time);
+            }
           }
+          seen.add(entry.id);
+          await remember();
+          return 'existing';
         }
-        seen.add(entry.id);
-        await remember();
-        continue;
-      }
-      const eviction = [];
-      let remaining = total;
-      // 服务端从新到旧返回。旧报告不能挤掉已收的新报告或同一秒的其他报告。
-      const stampTime = Math.floor(time / 1000) * 1000;
-      for (const file of retained) {
-        if (remaining + entry.byteSize <= capacity || file.time >= stampTime) break;
-        remaining -= file.stat.size;
-        eviction.push(file);
-      }
-      if (remaining + entry.byteSize > capacity) return { receivedCount, capacityReached: true };
-      if (await info(path)) throw new Error('收件目录存在同名文件，请检查后重试。');
+        if (planEviction(entry.byteSize, time).capacityReached) return 'full';
+        if (await info(path)) throw new Error('收件目录存在同名文件，请检查后重试。');
+        return 'download';
+      });
+      if (preparation === 'existing') continue;
+      if (preparation === 'full') return { receivedCount, capacityReached: true };
+      ensureCurrent();
       const response = await download(entry.id);
       ensureCurrent();
       if (response.status === 404) continue;
       if (!response.ok) throw new Error('日志补收已停止，请确认登录状态、服主权限和网络。');
-      await saveChatDownload(path, response, entry.byteSize, signal, ensureCurrent);
-      // 确认新文件完整后再清理旧副本，下载失败时仍能打开已有日志。
-      ensureCurrent();
-      for (const file of eviction) await discard(file.path, file.stat);
-      retained = retained.slice(eviction.length);
-      seen.add(entry.id);
-      await remember();
-      total = remaining + entry.byteSize;
+      const staging = join(folder, '.lycansync-' + randomUUID() + '.part');
+      if (!await directory(folder)) throw new Error('日志目录已更换，请检查保存位置。');
+      await saveChatDownload(staging, response, entry.byteSize, signal, ensureCurrent);
+      try {
+        const published = await run(async () => {
+          ensureCurrent();
+          if (!await directory(folder)) throw new Error('日志目录已更换，请检查保存位置。');
+          await refreshArchive();
+          const { eviction, remaining, capacityReached } = planEviction(entry.byteSize, time);
+          if (capacityReached) return false;
+          if (await info(path)) throw new Error('收件目录存在同名文件，请检查后重试。');
+          ensureCurrent();
+          await rename(staging, path);
+          // 新文件已完整发布，才清理旧副本。
+          for (const file of eviction) await discard(file.path, file.stat);
+          retained = retained.slice(eviction.length);
+          seen.add(entry.id);
+          await remember();
+          total = remaining + entry.byteSize;
+          return true;
+        });
+        if (!published) return { receivedCount, capacityReached: true };
+      } finally {
+        if (await directory(folder)) {
+          try { await unlink(staging); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+        }
+      }
       receivedCount++;
     }
     return { receivedCount, capacityReached: false };
   }
   return {
-    receive: options => run(() => receive(options)),
-    clean: () => run(() => prune()),
+    receive: options => {
+      const task = receiving.then(() => receive(options));
+      receiving = task.catch(() => {});
+      return task;
+    },
+    clean: () => run(() => { archiveRevision++; return prune(); }),
     submit: (json, ensureCurrent) => run(async () => {
       ensureCurrent();
+      archiveRevision++;
       await directory(submitted, true);
       const id = randomUUID();
       const temp = join(submitted, '.lycansync-' + id + '.part');
