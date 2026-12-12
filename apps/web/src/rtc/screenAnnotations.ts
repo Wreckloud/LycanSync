@@ -12,6 +12,7 @@ export const ANNOTATION_PART_LIMIT = 256;
 export const ANNOTATION_COORDINATE_MAX = 1_000;
 const activeLifetimeMs = 6_000;
 const strokeLimit = 64;
+const undoLimit = 20;
 const targetBatchSize = 8;
 const removalLifetimeMs = 15_000;
 
@@ -37,6 +38,7 @@ type Message = { type: 'query'; sid: string; sync?: true }
     | { type: 'modeChanged'; author: string } & ModeChange
     | { type: 'erase'; targets: AnnotationTarget[]; operationId?: string }
     | { type: 'removed'; targets: AnnotationTarget[] }
+    | { type: 'undoState'; available: boolean }
     | { type: 'undo' }));
 
 export interface AnnotationStroke extends AnnotationTarget {
@@ -86,6 +88,7 @@ function decodeMessage(payload: Uint8Array): Message | null {
     if (message.type === 'permit') return message.key === null || validId(message.key) ? message : null;
     if (!validId(message.key)) return null;
     if (message.type === 'undo') return message;
+    if (message.type === 'undoState' && typeof message.available === 'boolean') return message;
     if ((message.type === 'setMode' || message.type === 'modeChanged' && validAuthor(message.author))
         && (message.mode === 'fade' || message.mode === 'keep') && Array.isArray(message.ids)
         && message.ids.length > 0 && message.ids.length <= targetBatchSize && message.ids.every(validId)) return message;
@@ -103,11 +106,11 @@ function decodeMessage(payload: Uint8Array): Message | null {
 export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: AnnotationOptions) {
   const brush = useAnnotationBrush(avatar);
   const ownPermit = shallowRef<(Permit & AnnotationShare & { owner: string }) | null>(null);
-  const permits = shallowRef(new Map<string, Permit>());
+  const permits = shallowRef(new Map<string, Permit & { canUndo?: boolean }>());
   const strokes = shallowRef<AnnotationStroke[]>([]);
   const received = new Map<string, { started: number; count: number }>();
   const removed = new Map<string, number>();
-  const lastOperations = new Map<string, UndoableOperation>();
+  const histories = new Map<string, UndoableOperation[]>();
   const pendingPreviews = new Map<string, Promise<void>>();
   let expiration: ReturnType<typeof setTimeout> | undefined;
 
@@ -126,12 +129,18 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
 
   function scheduleExpiration() {
     clearTimeout(expiration);
-    const nextExpiration = Math.min(...strokes.value.map(stroke => Math.min(stroke.expires, stroke.captionUntil ?? Infinity)));
+    let nextExpiration = Math.min(...strokes.value.map(stroke => Math.min(stroke.expires, stroke.captionUntil ?? Infinity)));
+    // 清屏后画面可能已空，仍需在最后一条可恢复笔迹淡完时禁用撤销。
+    for (const history of histories.values()) {
+      const last = history.at(-1);
+      if (last?.type === 'erase') nextExpiration = Math.min(nextExpiration, Math.max(...last.strokes.map(stroke => stroke.expires)));
+    }
     if (!Number.isFinite(nextExpiration)) return;
     expiration = setTimeout(() => {
       const now = Date.now();
       strokes.value = strokes.value.filter(stroke => stroke.expires > now)
         .map(stroke => stroke.captionUntil !== undefined && stroke.captionUntil <= now ? { ...stroke, captionUntil: undefined } : stroke);
+      for (const actor of histories.keys()) pruneHistory(actor);
       scheduleExpiration();
     }, Math.max(1, nextExpiration - Date.now()));
   }
@@ -199,8 +208,7 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
 
   function clearStrokes(owner: string, sid?: string) {
     const next = strokes.value.filter(stroke => stroke.owner !== owner || (sid && stroke.sid !== sid));
-    if (next.length === strokes.value.length) return;
-    strokes.value = next;
+    if (next.length !== strokes.value.length) strokes.value = next;
     scheduleExpiration();
   }
 
@@ -215,10 +223,10 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
     if (previous?.sid === share?.sid && previous?.onlyViewer === share?.onlyViewer) return;
     ownPermit.value = null;
     if (previous) {
+      histories.clear();
       clearStrokes(previous.owner, previous.sid);
       if (currentRoom) send(currentRoom, viewers(currentRoom, previous), { type: 'permit', sid: previous.sid, key: null });
       received.clear();
-      lastOperations.clear();
     }
     if (!share || !currentRoom) return;
     const key = crypto.randomUUID();
@@ -235,6 +243,7 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
     const key = permit?.sid === share.sid && permit.onlyViewer === share.onlyViewer ? permit.key : null;
     send(currentRoom, [identity], { type: 'permit', sid: share.sid, key, ...(sync && { reset: true }) });
     if (!sync || !key) return;
+    sendUndoState(identity, histories.has(identity));
     const now = Date.now();
     // Reliable packets preserve the order of the board snapshot and subsequent erasures.
     for (const stroke of strokes.value) {
@@ -325,6 +334,53 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
     return strokes.value.some(stroke => stroke.owner === owner && stroke.sid === sid && canErase(owner, sid, stroke.author));
   }
 
+  function canUndo(owner: string, sid: string) {
+    return !!permits.value.get(owner)?.canUndo && canDraw(owner, sid);
+  }
+
+  function sendUndoState(actor: string, available: boolean) {
+    const currentRoom = room();
+    const permit = ownPermit.value;
+    if (currentRoom && permit) send(currentRoom, [actor], { type: 'undoState', sid: permit.sid, key: permit.key, available });
+  }
+
+  function remember(actor: string, operation: UndoableOperation) {
+    const history = histories.get(actor) ?? [];
+    const last = history.at(-1);
+    // 分批清屏、连续擦除和同一次按下产生的长笔迹各占一步。
+    if (last?.id === operation.id && last.type === operation.type) {
+      if (last.type === 'erase' && operation.type === 'erase') {
+        last.strokes = [...last.strokes, ...operation.strokes].slice(0, ANNOTATION_PART_LIMIT);
+      } else if (last.type === 'draw' && operation.type === 'draw') {
+        const target = operation.targets[0]!;
+        if (!last.targets.some(entry => entry.id === target.id)) last.targets = [...last.targets, target].slice(-strokeLimit);
+      }
+      return;
+    }
+    history.push(operation);
+    if (history.length > undoLimit) history.shift();
+    if (!histories.has(actor)) {
+      histories.set(actor, history);
+      sendUndoState(actor, true);
+    }
+  }
+
+  function pruneHistory(actor: string) {
+    const history = histories.get(actor);
+    const permit = ownPermit.value;
+    if (!history || !permit) return;
+    const now = Date.now();
+    while (history.length) {
+      const last = history.at(-1)!;
+      if (last.type === 'erase' ? last.strokes.some(stroke => stroke.expires > now)
+        : strokes.value.some(stroke => stroke.owner === permit.owner && stroke.sid === permit.sid && stroke.author === actor
+          && stroke.expires > now && last.targets.some(target => target.id === stroke.id))) return;
+      history.pop();
+    }
+    histories.delete(actor);
+    sendUndoState(actor, false);
+  }
+
   function publishRemoval(currentRoom: Room, owner: string, permit: Permit, targets: AnnotationTarget[], destinations: string[],
     relay: boolean, operationId?: string) {
     for (let index = 0; index < targets.length; index += targetBatchSize) {
@@ -339,12 +395,7 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
     targets: AnnotationTarget[], operationId: string) {
     const erased = strokes.value.filter(stroke => stroke.owner === permit.owner && stroke.sid === permit.sid
       && targets.some(target => target.author === stroke.author && target.id === stroke.id));
-    if (erased.length) {
-      const previous = lastOperations.get(actor);
-      // 拖动橡皮或分批清屏时，多条删除消息仍属于同一次操作。
-      const earlier = previous?.type === 'erase' && previous.id === operationId ? previous.strokes : [];
-      lastOperations.set(actor, { type: 'erase', id: operationId, strokes: [...earlier, ...erased].slice(0, ANNOTATION_PART_LIMIT) });
-    }
+    if (erased.length) remember(actor, { type: 'erase', id: operationId, strokes: erased });
     publishRemoval(currentRoom, permit.owner, permit, targets, viewers(currentRoom, permit), true);
   }
 
@@ -368,12 +419,14 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
   }
 
   function undoOperation(currentRoom: Room, permit: Permit & AnnotationShare & { owner: string }, actor: string) {
-    const operation = lastOperations.get(actor);
-    if (!operation) return;
-    lastOperations.delete(actor);
+    pruneHistory(actor);
+    const history = histories.get(actor);
+    const operation = history?.pop();
+    if (!history || !operation) return;
     const destinations = viewers(currentRoom, permit);
     if (operation.type === 'draw') {
       publishRemoval(currentRoom, permit.owner, permit, operation.targets, destinations, true);
+      pruneHistory(actor);
       return;
     }
 
@@ -397,6 +450,11 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
       available -= parts.length;
       // 新 ID 让旧客户端也能收下笔迹，同时迟到的旧笔迹包仍受撤销记录拦截。
       const id = crypto.randomUUID();
+      // 前一步绘制仍指向被擦掉的旧 ID，继续撤销时必须能找到恢复后的同一笔。
+      for (const previous of history) {
+        if (previous.type !== 'draw') continue;
+        for (const target of previous.targets) if (target.id === parts[0]!.id) target.id = id;
+      }
       for (const stroke of parts) {
         const remainingHoldMs = stroke.fadeAt === undefined ? undefined : stroke.fadeAt - now;
         const packet = { type: 'ink' as const, sid: permit.sid, key: permit.key, author: stroke.author, id,
@@ -405,6 +463,8 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
         if (putStroke(permit.owner, stroke.author, packet, remainingHoldMs)) send(currentRoom, destinations, packet);
       }
     }
+    pruneHistory(actor);
+    scheduleExpiration();
   }
 
   function undo(owner: string, sid: string) {
@@ -421,11 +481,11 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
       next.delete(identity);
       permits.value = next;
     }
-    clearStrokes(identity, sid);
     if (!sid) {
       received.delete(identity);
-      lastOperations.delete(identity);
+      histories.delete(identity);
     }
+    clearStrokes(identity, sid);
   }
 
   function relayStroke(currentRoom: Room, permit: Permit & AnnotationShare & { owner: string }, author: string, message: StrokePacket & Permit) {
@@ -434,16 +494,13 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
     const destinations = viewers(currentRoom, permit);
     if (result.evicted) {
       const { author: previousAuthor, id } = result.evicted;
+      pruneHistory(previousAuthor);
       send(currentRoom, destinations, { type: 'removed', sid: permit.sid, key: permit.key, targets: [{ author: previousAuthor, id }] });
       if (previousAuthor === author && id === message.id) return;
     }
     const { id, part, points, phase, color, width, mode } = result.stroke;
     if (phase === 'complete') {
-      const operationId = message.operationId ?? id;
-      const previous = lastOperations.get(author);
-      const targets = previous?.type === 'draw' && previous.id === operationId ? previous.targets : [];
-      if (!targets.some(target => target.id === id)) targets.push({ author, id });
-      lastOperations.set(author, { type: 'draw', id: operationId, targets: targets.slice(-strokeLimit) });
+      remember(author, { type: 'draw', id: message.operationId ?? id, targets: [{ author, id }] });
     }
     send(currentRoom, destinations.filter(viewer => viewer !== author),
       { type: 'ink', sid: permit.sid, key: permit.key, author, id, part, points, phase, color, width, mode, holdMs: message.holdMs },
@@ -465,6 +522,13 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
       }
       if (previous) forgetPeer(identity, previous.sid);
       if (message.key) permits.value = new Map(permits.value).set(identity, { sid: message.sid, key: message.key });
+      return;
+    }
+    if (message.type === 'undoState') {
+      const permit = permits.value.get(identity);
+      if (permit?.key === message.key && canDraw(identity, message.sid)) {
+        permits.value = new Map(permits.value).set(identity, { ...permit, canUndo: message.available });
+      }
       return;
     }
     if (message.type === 'ink' || message.type === 'removed' || message.type === 'modeChanged') {
@@ -497,7 +561,7 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
   function ownTrackEnded(identity: string, sid: string) {
     if (ownPermit.value?.sid === sid) {
       ownPermit.value = null;
-      lastOperations.clear();
+      histories.clear();
     }
     clearStrokes(identity, sid);
   }
@@ -508,12 +572,12 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
     strokes.value = [];
     received.clear();
     removed.clear();
-    lastOperations.clear();
+    histories.clear();
     clearTimeout(expiration);
     pendingPreviews.clear();
   }
 
-  return { brush, strokes, updateLocalShare, canDraw, drawingKey, draw, setMode, canErase, canClear, erase, clear, undo, authorFor, localAuthor,
+  return { brush, strokes, updateLocalShare, canDraw, drawingKey, draw, setMode, canErase, canClear, canUndo, erase, clear, undo, authorFor, localAuthor,
     query, receive, forgetPeer, ownTrackEnded, reset };
 }
 

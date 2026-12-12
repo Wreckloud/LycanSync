@@ -61,9 +61,12 @@ describe('共享画面标记', () => {
       const first: AnnotationPoint[] = [[75, 150], [100, 156], [150, 160]];
       const last: AnnotationPoint[] = [[150, 160], [160, 200]];
       const style = { width: 8, mode: 'keep' } as const;
+      expect(painter.annotations.canUndo('owner', sid)).toBe(false);
       painter.annotations.draw('owner', sid, 'hill', first, 'segment', '#77bcff', { ...style, part: 0 });
       expect(teammate.annotations.strokes.value[0]?.active).toBe(true);
       painter.annotations.draw('owner', sid, 'hill', last, 'complete', '#77bcff', { ...style, part: 1 });
+      expect(painter.annotations.canUndo('owner', sid)).toBe(true);
+      expect(teammate.annotations.canUndo('owner', sid)).toBe(false);
       const recent = () => teammate.annotations.strokes.value.find(stroke => stroke.captionUntil !== undefined);
       expect(recent()).toMatchObject({ points: last, part: 1, active: false, captionUntil: Date.now() + ANNOTATION_CAPTION_HOLD_MS });
       expect(owner.annotations.strokes.value.find(stroke => stroke.captionUntil !== undefined)?.captionUntil).toBe(recent()?.captionUntil);
@@ -104,6 +107,11 @@ describe('共享画面标记', () => {
       painter.annotations.erase('owner', sid, [{ author: 'painter', id: 'hill' }]);
       owner.annotations.receive(owner.room, 'painter', retained);
       for (const client of peers.values()) expect(geometry(client)).toHaveLength(0);
+      painter.annotations.undo('owner', sid);
+      expect(geometry(owner)).toHaveLength(2);
+      painter.annotations.undo('owner', sid);
+      for (const client of peers.values()) expect(geometry(client)).toHaveLength(0);
+      expect(painter.annotations.canUndo('owner', sid)).toBe(false);
 
       painter.annotations.draw('owner', sid, 'simultaneous', first, 'preview', '#77bcff', { ...style, part: 0 });
       teammate.annotations.draw('owner', sid, 'simultaneous', last, 'preview', '#ff737e', { ...style, part: 0 });
@@ -118,6 +126,7 @@ describe('共享画面标记', () => {
       teammate.annotations.draw('owner', sid, 'simultaneous', last, 'complete', '#ff737e', { ...style, part: 0 });
       painter.annotations.setMode('owner', sid, 'fade');
       vi.advanceTimersByTime(2_000 + ANNOTATION_FADE_MS);
+      expect(painter.annotations.canUndo('owner', sid)).toBe(false);
       painter.annotations.setMode('owner', sid, 'keep');
       for (const client of peers.values()) expect(geometry(client)).toMatchObject([{ author: 'teammate', points: last, color: '#ff737e' }]);
       teammate.annotations.clear('owner', sid);
@@ -229,7 +238,28 @@ describe('共享画面标记', () => {
     } finally { f.annotations.reset(); }
   });
 
-  it('每人只撤销一步，整笔绘制、连续擦除和清屏都由分享端同步', () => {
+  it('每人只保留最近二十步，淡出的笔迹清空后仍按原期限失效', () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    try {
+      f.setEnabled(true);
+      const permit = f.lastPacket().message;
+      for (let i = 0; i < 21; i++) {
+        f.receive('viewer', { ...permit, type: 'stroke', id: 'line-' + i, mode: 'keep', points: [[1, 2]] });
+      }
+      for (let i = 0; i < 21; i++) f.receive('viewer', { ...permit, type: 'undo' });
+      expect(f.annotations.strokes.value.map(stroke => stroke.id)).toEqual(['line-0']);
+      expect(f.lastPacket().message).toMatchObject({ type: 'undoState', available: false });
+      f.receive('viewer', { ...permit, type: 'stroke', id: 'temp', mode: 'fade', holdMs: 2000, points: [[2, 3]] });
+      f.receive('viewer', { ...permit, type: 'erase', targets: [{ author: 'viewer', id: 'temp' }] });
+      vi.advanceTimersByTime(2000 + ANNOTATION_FADE_MS);
+      expect(f.lastPacket().message).toMatchObject({ type: 'undoState', available: false });
+      f.receive('viewer', { ...permit, type: 'undo' });
+      expect(f.annotations.strokes.value.map(stroke => stroke.id)).toEqual(['line-0']);
+    } finally { f.annotations.reset(); vi.useRealTimers(); }
+  });
+
+  it('每人独立多步撤销，整笔绘制、连续擦除和清屏都由分享端同步', () => {
     const f = fixture();
     const sid = 'owner-video';
     const points: AnnotationPoint[] = [[15, 40], [40, 60]];
@@ -254,8 +284,6 @@ describe('共享画面标记', () => {
       draw('viewer', 'long-last', 'long-gesture');
       undo('viewer');
       const earlier = [{ author: 'viewer', id: 'first' }, { author: 'viewer', id: 'second' }, { author: 'other', id: 'peer-line' }];
-      expect(visible()).toEqual(earlier);
-      undo('viewer');
       expect(visible()).toEqual(earlier);
 
       erase('first');
@@ -284,7 +312,9 @@ describe('共享画面标记', () => {
       expect(visible()).toHaveLength(countBeforeClear + 1);
       expect(visible().slice(0, 2)).toEqual([earlier[2], { author: 'other', id: 'new-line' }]);
       undo('viewer');
-      expect(visible()).toHaveLength(countBeforeClear + 1);
+      expect(visible()).toHaveLength(countBeforeClear);
+      undo('viewer');
+      expect(visible()).toHaveLength(countBeforeClear - 1);
       undo('other');
       expect(visible().some(({ id }) => id === 'new-line')).toBe(false);
 
