@@ -423,6 +423,11 @@ test('音频分包重组保留发言代次，有界队列丢弃最旧块，仅�
   const delivery = diagnostic.microphoneDelivery;
   assert.deepEqual([delivery.hostDroppedChunks, delivery.mainDroppedChunks, delivery.rendererDroppedChunks,
     delivery.workletDroppedChunks, delivery.pipeReadPackets], [3, 2, 1, 4, 15]);
+  assert.equal(delivery.acknowledgedChunks, 2);
+  assert.ok(Number.isFinite(delivery.maxAckMs));
+  assert.equal(delivery.lastDropBatchChunks, 14);
+  assert.ok(Number.isFinite(delivery.lastDropAckWaitMs));
+  assert.ok(Number.isFinite(delivery.lastDropAgeMs));
   assert.equal(diagnostic.microphoneCapture.processingMetrics.samples, 480);
   const stopping = f.capture.stop('voice-session');
   socket.emit('data', microphonePacket()); f.capture.acknowledge('voice-session', 2, 1, 4);
@@ -456,6 +461,10 @@ test('已有三块待确认时，麦克风总积压仍保留最新十三块以�
     const delivery = (await f.capture.diagnostics()).microphoneDelivery;
     assert.equal(delivery.queuedChunks, 10);
     assert.equal(delivery.mainDroppedChunks, 2);
+    assert.equal(delivery.acknowledgedChunks, 0);
+    assert.equal(delivery.maxAckMs, null);
+    assert.equal(delivery.lastDropBatchChunks, 12);
+    assert.ok(Number.isFinite(delivery.lastDropPipeGapMs));
     f.capture.acknowledge('voice-session', 2, 0);
     assert.equal(f.messages[3][1].transmissionEpoch, 6);
   } finally {

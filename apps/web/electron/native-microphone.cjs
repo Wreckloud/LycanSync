@@ -27,6 +27,12 @@ function microphoneDelivery(audio, now = performance.now()) {
     mainStallThreadCpuMs: stall?.threadCpuMs ?? null,
     hostDroppedChunks: audio.hostDroppedChunks,
     hostDropSampleAgeMs: audio.hostSampleAt === null ? null : Math.round(now - audio.hostSampleAt),
+    lastDropAgeMs: audio.lastDrop ? Math.round(now - audio.lastDrop.at) : null,
+    lastDropPipeGapMs: audio.lastDrop?.gap ?? null,
+    lastDropBatchChunks: audio.lastDrop?.batch ?? null,
+    lastDropAckWaitMs: audio.lastDrop?.ackWait ?? null,
+    acknowledgedChunks: audio.acknowledgedChunks,
+    maxAckMs: audio.maxAckMs,
     mainDroppedChunks: audio.droppedChunks, rendererDroppedChunks: audio.rendererDroppedChunks,
     workletDroppedChunks: audio.workletDroppedChunks, queuedChunks: audio.queue.length,
   };
@@ -69,6 +75,7 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, isClosing, writ
     if (gap >= 500) void writeMediaDiagnostic({ stage: 'microphonePipeReadResumed', ...microphoneDelivery(audio, now) });
     audio.lastRead = now;
     audio.buffer = audio.buffer.length ? Buffer.concat([audio.buffer, incoming]) : incoming;
+    const beforeRead = audio.pipeReadPackets;
     while (audio.buffer.length >= 8) {
       const frames = audio.buffer.readUInt32LE(0);
       const transmissionEpoch = audio.buffer.readUInt32LE(4);
@@ -84,6 +91,10 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, isClosing, writ
       if (audio.queue.length >= Math.min(MAX_MICROPHONE_QUEUED_CHUNKS, MAX_MICROPHONE_PENDING_CHUNKS - audio.inFlight.size)) {
         audio.queue.shift();
         audio.droppedChunks++;
+        // 记录丢块现场，区分管道批量到达与下游确认滞后。
+        const oldest = audio.inFlight.values().next().value;
+        audio.lastDrop = { at: now, gap, batch: audio.pipeReadPackets - beforeRead,
+          ackWait: oldest === undefined ? null : Math.round(now - oldest) };
       }
       audio.queue.push({ frames, pcm, transmissionEpoch });
     }
@@ -102,7 +113,7 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, isClosing, writ
     while (audio.queue.length && audio.inFlight.size < MAX_MICROPHONE_IN_FLIGHT_CHUNKS) {
       const sequence = ++audio.sequence;
       const packet = audio.queue.shift();
-      audio.inFlight.add(sequence);
+      audio.inFlight.set(sequence, performance.now());
       mainWindow.webContents.send('media:native-microphone-frame', {
         sessionId: audio.sessionId, sequence, frames: packet.frames, sampleRate: 48_000, channels: 1, pcm: packet.pcm, transmissionEpoch: packet.transmissionEpoch,
       });
@@ -114,7 +125,12 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, isClosing, writ
         || !Number.isSafeInteger(droppedChunks) || droppedChunks < 0
         || !Number.isSafeInteger(workletDropped) || workletDropped < 0) return;
     const audio = nativeMicrophoneSession;
-    if (!audio || audio.sessionId !== sessionId || !audio.inFlight.delete(sequence)) return;
+    if (!audio || audio.sessionId !== sessionId) return;
+    const sentAt = audio.inFlight.get(sequence);
+    if (sentAt === undefined) return;
+    audio.inFlight.delete(sequence);
+    audio.acknowledgedChunks++;
+    audio.maxAckMs = Math.max(audio.maxAckMs ?? 0, Math.round(performance.now() - sentAt));
     audio.rendererDroppedChunks = Math.max(audio.rendererDroppedChunks, droppedChunks);
     audio.workletDroppedChunks = Math.max(audio.workletDroppedChunks, workletDropped);
     drainNativeMicrophoneQueue(audio);
@@ -150,7 +166,7 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, isClosing, writ
     const server = createPipeServer();
     const audio = {
       sessionId, pipeId, server, socket: undefined, buffer: Buffer.alloc(0), queue: [],
-      inFlight: new Set(), sequence: 0, droppedChunks: 0, rendererDroppedChunks: 0,
+      inFlight: new Map(), acknowledgedChunks: 0, maxAckMs: null, lastDrop: null, sequence: 0, droppedChunks: 0, rendererDroppedChunks: 0,
       stopping: false, failureNotified: false, hostDroppedChunks: null, hostStarted: false, hostReady: false,
       hostSampleAt: null, pipeReadPackets: 0, lastRead: null, maxReadGap: null, workletDroppedChunks: 0,
       loopTick: performance.now(), loopThreadCpu: process.threadCpuUsage?.(), lastStall: null,

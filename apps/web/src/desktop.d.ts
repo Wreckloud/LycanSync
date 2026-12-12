@@ -107,6 +107,8 @@ interface NativeCaptureDiagnostics {
     pipeReadPackets: number; lastPipeReadAgeMs: number | null; maxPipeReadGapMs: number | null;
     lastMainStallMs: number | null; lastMainStallAgeMs: number | null;
     hostDroppedChunks: number | null; hostDropSampleAgeMs: number | null;
+    lastDropAgeMs: number | null; lastDropPipeGapMs: number | null; lastDropBatchChunks: number | null;
+    lastDropAckWaitMs: number | null; acknowledgedChunks: number; maxAckMs: number | null;
     mainDroppedChunks: number; rendererDroppedChunks: number; workletDroppedChunks: number; queuedChunks: number;
   };
   microphoneCapture?: { sourceState: number; sourceFrames: number; framesReceived: number;
