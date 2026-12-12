@@ -117,7 +117,7 @@ test('共享菜单复用开始与关闭的位置，闲置时也能预设音频',
   await expect(drawing).not.toBeChecked();
   await menu.getByRole('button', { name: '共享设置' }).click();
   const quality = page.getByRole('region', { name: '共享设置', exact: true });
-  await expect(quality.getByRole('group', { name: '画质预设' }).getByRole('radio')).toHaveCount(4);
+  await expect(quality.getByRole('group', { name: '画质预设' }).getByRole('radio')).toHaveCount(5);
   await expect(quality.getByRole('checkbox', { name: '共享音频' })).toBeVisible();
   await expect(quality.getByRole('checkbox', { name: '允许观看者绘制' })).toHaveCount(0);
   await expect(menu).toBeHidden();

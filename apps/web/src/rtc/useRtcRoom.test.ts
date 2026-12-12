@@ -888,7 +888,8 @@ describe('room media lifecycle', () => {
       const session = rtcMocks.nativeVideoInstances[0] as { switchGameSource(sourceId: string, sessionId: string): Promise<void> };
       await session.switchGameSource('window:2:0', 'game-capture');
       expect(rtcMocks.nativeAudioStarts).toHaveBeenLastCalledWith('window:2:0', 'game-capture', expect.any(String));
-      expect(await rtc.setScreenShareQuality('highFrameRate')).toBe(true);
+      expect(rtc.currentScreenShareQuality.value).toBe('highFrameRate');
+      expect(await rtc.setScreenShareQuality('extreme')).toBe(true);
       expect(rtc.screenShareActive.value).toBe(true);
       expect(mockRoom().localParticipant.getTrackPublication(Track.Source.ScreenShareAudio)).toBeUndefined();
       await rtc.leave();
@@ -2012,8 +2013,9 @@ describe('room media lifecycle', () => {
 
   it.each([
     { quality: 'economy', fps: 30, bitrate: 2_000_000, degradation: 'maintain-resolution' },
-    { quality: 'standard', fps: 60, bitrate: 6_000_000, degradation: 'maintain-resolution' },
-    { quality: 'highFrameRate', fps: 60, bitrate: 10_000_000, degradation: 'maintain-framerate' },
+    { quality: 'standard', fps: 60, bitrate: 10_000_000, degradation: 'maintain-resolution' },
+    { quality: 'extreme', fps: 120, bitrate: 8_000_000, degradation: 'maintain-framerate' },
+    { quality: 'highFrameRate', fps: 60, bitrate: 16_000_000, degradation: 'maintain-framerate' },
     { quality: 'custom', fps: 60, bitrate: 5_000_000, degradation: 'maintain-framerate' },
   ] as const)('passes the $quality selection to native capture and publication', async ({ quality, fps, bitrate, degradation }) => {
     configureNativeScreenDesktop();
@@ -2028,7 +2030,8 @@ describe('room media lifecycle', () => {
       expect(await rtc.join('quality-room')).toBe(true);
       await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
       expect(rtcMocks.nativeStarts).toHaveBeenCalledWith('window:test:0', fps, { hideCursor: false, hideBorder: false },
-        { width: quality === 'economy' ? 1280 : 1920, height: quality === 'economy' ? 720 : 1080 });
+        quality === 'extreme' ? { width: 2560, height: 1440 }
+          : { width: quality === 'economy' ? 1280 : 1920, height: quality === 'economy' ? 720 : 1080 });
       expect(rtcMocks.published).toHaveBeenCalledWith(expect.anything(), {
         source: Track.Source.ScreenShare,
         screenShareEncoding: expect.objectContaining({ maxFramerate: fps, maxBitrate: bitrate, priority: 'high' }),

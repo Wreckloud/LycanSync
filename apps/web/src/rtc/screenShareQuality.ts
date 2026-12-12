@@ -1,15 +1,19 @@
 import { VideoPreset } from 'livekit-client';
 
-// 自定义档的码率上限按输出像素数和所选帧率分档。
+// 极致和自定义的推荐码率按输出像素数和所选帧率分档。
 const RECOMMENDED_BITRATES = {
   720: { 30: 3_000_000, 60: 5_000_000, 120: 8_000_000 },
   1080: { 30: 8_000_000, 60: 12_000_000, 120: 20_000_000 },
-  1440: { 30: 12_000_000, 60: 20_000_000, 120: 30_000_000 },
+  1440: { 30: 12_000_000, 60: 20_000_000, 120: 36_000_000 },
 } as const;
 
+const EXTREME_QUALITY = { resolution: 1440, fps: 120 } as const;
+export const DEFAULT_SCREEN_SHARE_QUALITY = 'highFrameRate';
+
 export const SCREEN_SHARE_QUALITIES = [
-  { id: 'highFrameRate', guidance: '适合射击、竞速等快速运动的游戏，优先保持转视角时的流畅度。', label: '游戏', description: '1080p · 60 FPS · 上限 10 Mbps', width: 1920, height: 1080, fps: 60, bitrate: 10_000_000 },
-  { id: 'standard', guidance: '适合日常共享、绘画和文档，优先保留文字与笔画细节。', label: '标准', description: '1080p · 60 FPS · 上限 6 Mbps', width: 1920, height: 1080, fps: 60, bitrate: 6_000_000 },
+  { id: 'extreme', guidance: '适合高刷新率游戏，对电脑性能和网络要求较高。', label: '极致', description: '1440p · 120 FPS · 上限 36 Mbps', width: 2560, height: EXTREME_QUALITY.resolution, fps: EXTREME_QUALITY.fps, bitrate: RECOMMENDED_BITRATES[1440][120] },
+  { id: 'highFrameRate', guidance: '适合射击、竞速等快速运动的游戏，优先保持转视角时的流畅度。', label: '游戏', description: '1080p · 60 FPS · 上限 16 Mbps', width: 1920, height: 1080, fps: 60, bitrate: 16_000_000 },
+  { id: 'standard', guidance: '适合日常共享、绘画和文档，优先保留文字与笔画细节。', label: '标准', description: '1080p · 60 FPS · 上限 10 Mbps', width: 1920, height: 1080, fps: 60, bitrate: 10_000_000 },
   { id: 'economy', guidance: '适合带宽有限或波动时共享，以较低帧率保留画面细节。', label: '稳定', description: '720p · 30 FPS · 上限 2 Mbps', width: 1280, height: 720, fps: 30, bitrate: 2_000_000 },
   { id: 'custom', guidance: '分享小字或绘画时可选 30 FPS，优先保留细节。60 和 120 FPS 优先保持流畅。', label: '自定义', description: '自行选择分辨率和帧率', width: 1920, height: 1080, fps: 60, bitrate: RECOMMENDED_BITRATES[1080][60] },
 ] as const;
@@ -43,7 +47,12 @@ export function validateCustomScreenShareQuality(value: CustomScreenShareQuality
     ...(value.bitrateMbps !== undefined ? { bitrateMbps: value.bitrateMbps } : {}) };
 }
 
-function customScreenShareBitrate(custom: CustomScreenShareQuality, frame?: { width: number; height: number }) {
+export function recommendedScreenShareQuality(id: ScreenShareQualityId, custom = DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY): CustomScreenShareQuality | undefined {
+  if (id === 'extreme') return EXTREME_QUALITY;
+  return id === 'custom' && custom.bitrateMbps === undefined ? custom : undefined;
+}
+
+function screenShareBitrate(custom: CustomScreenShareQuality, frame?: { width: number; height: number }) {
   if (custom.bitrateMbps !== undefined) return custom.bitrateMbps * 1_000_000;
   let resolution = custom.resolution;
   if (frame && frame.width > 0 && frame.height > 0) {
@@ -58,9 +67,10 @@ export function screenShareQuality(id: ScreenShareQualityId, custom = DEFAULT_CU
   frame?: { width: number; height: number }) {
   const quality = SCREEN_SHARE_QUALITIES.find((quality) => quality.id === id);
   if (!quality) throw new Error('invalidScreenShareQuality');
+  if (id === 'extreme' && frame) return { ...quality, bitrate: screenShareBitrate(EXTREME_QUALITY, frame) };
   if (id === 'custom') {
     const { resolution, fps } = validateCustomScreenShareQuality(custom);
-    const bitrate = customScreenShareBitrate(custom, frame);
+    const bitrate = screenShareBitrate(custom, frame);
     return { ...quality, width: resolution * 16 / 9, height: resolution, fps, bitrate,
       description: `${resolution}p · ${fps} FPS` };
   }
@@ -135,7 +145,7 @@ export function readScreenShareQuality(): { quality: ScreenShareQualityId; custo
   // 仅迁移已保存的旧选择，不保留旧文字模式的采集或编码分支。
   if (stored === 'text') return { quality: 'custom', customQuality: { resolution: 1080, fps: 30 } };
   if (!stored || SCREEN_SHARE_QUALITIES.some(quality => quality.id === stored)) {
-    return { quality: stored ? stored as ScreenShareQualityId : 'standard', customQuality: { ...DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY } };
+    return { quality: stored ? stored as ScreenShareQualityId : DEFAULT_SCREEN_SHARE_QUALITY, customQuality: { ...DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY } };
   }
   let preference: { quality?: ScreenShareQualityId; customQuality?: Omit<CustomScreenShareQuality, 'resolution' | 'fps'> & { resolution: number; fps: number } };
   try { preference = JSON.parse(stored); } catch { throw new Error('invalidScreenShareQualityPreference'); }

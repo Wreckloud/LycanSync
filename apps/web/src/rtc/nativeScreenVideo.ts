@@ -1,6 +1,6 @@
 import { readScreenSharePreferences, type ScreenSharePreferences } from '../settings/screenSharePreferences';
 import { LocalVideoTrack } from 'livekit-client';
-import { DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY, SCREEN_SHARE_LOWER_LAYER_FPS, screenShareContentHint, screenShareDegradationPreference, screenShareLowerLayers, screenShareQuality, type CustomScreenShareQuality, type ScreenShareQualityId } from './screenShareQuality';
+import { recommendedScreenShareQuality, SCREEN_SHARE_LOWER_LAYER_FPS, screenShareContentHint, screenShareDegradationPreference, screenShareLowerLayers, screenShareQuality, type CustomScreenShareQuality, type ScreenShareQualityId } from './screenShareQuality';
 import { applyScreenShareEncoding, hasScreenShareSimulcast, readScreenShareEncoding, screenShareEncodingLimits } from './screenShareEncoding';
 
 export interface NativeVideoDesktopBridge {
@@ -345,7 +345,7 @@ export class NativeScreenVideoSession {
       // 手动画质优先；先收口已发送的节流请求，不与同一宿主的配置命令竞争。
       if (this.demandChange) await this.demandChange;
       await this.applyQuality(id, custom);
-      this.recommendedQuality = id === 'custom' && custom?.bitrateMbps === undefined ? custom ?? DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY : undefined;
+      this.recommendedQuality = recommendedScreenShareQuality(id, custom);
     } finally {
       this.configuring = false;
       if (this.layerResizeTimer !== undefined || this.recommendedQuality) this.scheduleLayerResize();

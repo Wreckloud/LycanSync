@@ -794,7 +794,7 @@ it('导出按记录时参数保存，匿名化身份/轨道ID，不使用导出�
   expect(result.startSettings.quality).toBe('standard'); expect(result.endSettings.quality).toBe('economy');
   expect(result.startSettings.voiceVolumeBalance).toBe(false);
   expect(result.endSettings.voiceVolumeBalance).toBe(true);
-  expect(result.startSettings.preset).toEqual({ width: 1920, height: 1080, maxFrameRate: 60, maxBitrate: 6_000_000 });
+  expect(result.startSettings.preset).toEqual({ width: 1920, height: 1080, maxFrameRate: 60, maxBitrate: 10_000_000 });
   expect(result.endSettings.preset).toEqual({ width: 1280, height: 720, maxFrameRate: 30, maxBitrate: 2_000_000 });
   expect(result.samples.map((sample: { requestedSettings: { quality: string } }) => sample.requestedSettings.quality)).toEqual(['standard', 'economy']);
   expect(result.samples[0].actualIntervalMs).toBeNull();
@@ -890,7 +890,7 @@ it('自定义同模式切换帧率时另起分段，摘要记录确认参数而�
   await vi.advanceTimersByTimeAsync(2000);
   report.stop(); await report.save('');
   const result = JSON.parse(exportDiagnosticReport.mock.calls[0][0]);
-  expect(result.startSettings.preset).toEqual({ width: 2560, height: 1440, maxFrameRate: 120, maxBitrate: 30_000_000 });
+  expect(result.startSettings.preset).toEqual({ width: 2560, height: 1440, maxFrameRate: 120, maxBitrate: 36_000_000 });
   expect(result.samples[1].streams[0].segmentReason).toBe('quality-change');
   expect(result.summary.segments).toHaveLength(2);
   expect(result.summary.segments[0].preset.maxFrameRate).toBe(120);

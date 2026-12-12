@@ -1068,7 +1068,11 @@ test('共享与录制入口合并设置，默认画质与共享偏好重开后�
   await page.getByRole('button', { name: '共享与录制', exact: true }).click();
   await expect(page.getByRole('heading', { name: '共享与录制', exact: true })).toBeVisible();
   const presets = page.getByRole('group', { name: '共享画质' });
+  await expect(presets.getByRole('button', { name: '游戏', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await presets.getByRole('button', { name: '极致', exact: true }).click();
+  await expect(page.locator('.share-quality-description')).toContainText('1440p · 120 FPS · 上限 36 Mbps');
   await presets.getByRole('button', { name: '游戏', exact: true }).click();
+  await expect(page.locator('.share-quality-description')).toContainText('1080p · 60 FPS · 上限 16 Mbps');
   await expect(page.getByRole('checkbox', { name: '共享声音', exact: true })).toHaveCount(0);
   await page.getByRole('checkbox', { name: /隐藏共享画面中的光标/ }).check();
   await page.getByRole('button', { name: '返回应用', exact: true }).click();

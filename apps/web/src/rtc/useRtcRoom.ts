@@ -19,13 +19,13 @@ import { nativeScreenAudioMode, resolveNativeScreenAudioCapability, type NativeS
 import { REMOTE_CONTROL_TOPIC, type RemoteControlInput } from './remoteControl';
 import { RemoteControlSession, type RemoteControlShare } from './remoteControlSession';
 import { SCREEN_ANNOTATIONS_TOPIC, useScreenAnnotations, type AnnotationOverlayPath } from './screenAnnotations';
-import { DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY, validateCustomScreenShareQuality, canPublishScreenShareMiddleLayer, screenShareContentHint, screenShareDegradationPreference, screenShareLowerLayers, screenShareQuality, screenShareThumbnailPreset, screenShareVideoPreset, type CustomScreenShareQuality, type ScreenShareQualityId } from './screenShareQuality';
+import { DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY, DEFAULT_SCREEN_SHARE_QUALITY, recommendedScreenShareQuality, validateCustomScreenShareQuality, canPublishScreenShareMiddleLayer, screenShareContentHint, screenShareDegradationPreference, screenShareLowerLayers, screenShareQuality, screenShareThumbnailPreset, screenShareVideoPreset, type CustomScreenShareQuality, type ScreenShareQualityId } from './screenShareQuality';
 import { syncScreenShareViewing } from './screenShareViewing';
 import { startScreenShareReceiveProtection } from './screenShareReceiveProtection';
 
 type RoomStatus = 'idle' | 'joining' | 'connected' | 'reconnecting';
 type MediaSource = Track.Source.Microphone | Track.Source.ScreenShare;
-const SCREEN_SHARE_PRESET = screenShareVideoPreset('standard');
+const SCREEN_SHARE_PRESET = screenShareVideoPreset(DEFAULT_SCREEN_SHARE_QUALITY);
 const ENTRANCE_SOUND_RECEIVE_TIMEOUT_MS = 8_000;
 const PROCESSING_RESTART_NOTICE = '重新开启麦克风后，部分声音处理设置才会生效。';
 const PROCESSING_UNSUPPORTED_NOTICE = '这项声音处理设置需要重新开启麦克风后生效。';
@@ -199,7 +199,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   let nativeMicrophoneSession: NativeMicrophoneAudioSession | null = null;
   let screenShareResource: ScreenShareResource | null = null;
   let screenShareIntentVersion = 0;
-  const currentScreenShareQuality = ref<ScreenShareQualityId>(options?.screenShareQuality ?? 'standard');
+  const currentScreenShareQuality = ref<ScreenShareQualityId>(options?.screenShareQuality ?? DEFAULT_SCREEN_SHARE_QUALITY);
   const currentCustomScreenShareQuality = ref<CustomScreenShareQuality>({ ...(options?.customScreenShareQuality ?? DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY) });
   const screenShareQualityBusy = ref(false);
   const screenShareSourceBusy = ref(false);
@@ -1243,7 +1243,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     notice.value = '';
     if (enabled) screenShareSelectionCancelled.value = false;
     let capturedTracks: LocalTrack[] = [];
-    let selectedQuality = options?.screenShareQuality ?? 'standard';
+    let selectedQuality = options?.screenShareQuality ?? DEFAULT_SCREEN_SHARE_QUALITY;
     let selectedCustomQuality = validateCustomScreenShareQuality(currentCustomScreenShareQuality.value);
     let nativeVideo: NativeScreenVideoSession | null = null;
     let shareResource: ScreenShareResource | null = null;
@@ -1362,7 +1362,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         const kind = sourceId.startsWith('monitor:') ? 'monitor' : 'window';
         nativeVideo = new NativeScreenVideoSession(desktop, {
           maxFps: selectedProfile.fps,
-          recommendedQuality: selectedQuality === 'custom' && selectedCustomQuality.bitrateMbps === undefined ? selectedCustomQuality : undefined,
+          recommendedQuality: recommendedScreenShareQuality(selectedQuality, selectedCustomQuality),
           captureSettings: selection.captureSettings,
           resolution: { width: selectedProfile.width, height: selectedProfile.height },
           contentHint: screenShareContentHint(selectedQuality, selectedCustomQuality),

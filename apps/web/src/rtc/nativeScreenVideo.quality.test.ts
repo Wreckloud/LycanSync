@@ -65,21 +65,21 @@ it('游戏档切到等效自定义档时跳过发送器写入，仍更新重发�
     const previousPublishEncoding = track.publishOptions.screenShareEncoding;
     sender.setParameters.mockClear();
 
-    await session.configureQuality('custom', { resolution: 1080, fps: 60, bitrateMbps: 10 });
+    await session.configureQuality('custom', { resolution: 1080, fps: 60, bitrateMbps: 16 });
     expect(sender.setParameters).not.toHaveBeenCalled();
     expect(desktop.configureNativeVideo).not.toHaveBeenCalled();
     expect(sender.getParameters()).toEqual(previous);
     expect(session.track).toBe(track);
     expect(track.publishOptions.screenShareEncoding).not.toBe(previousPublishEncoding);
-    expect(track.publishOptions.screenShareEncoding).toEqual({ maxBitrate: 10_000_000, maxFramerate: 60, priority: 'high' });
+    expect(track.publishOptions.screenShareEncoding).toEqual({ maxBitrate: 16_000_000, maxFramerate: 60, priority: 'high' });
   } finally { await session.stop(); }
 });
 
-it('四档画质依次切换只更新同一轨道的发送参数及后续帧尺寸', async () => {
+it('四档预设和自定义依次切换只更新同一轨道的发送参数及后续帧尺寸', async () => {
   const { session, desktop, sender, track, writes, sendFrame } = await createSession();
   try {
     for (const [quality, fps, width, height] of [
-      ['highFrameRate', 60, 1920, 1080], ['custom', 30, 1920, 1080],
+      ['highFrameRate', 60, 1920, 1080], ['extreme', 120, 2560, 1440], ['custom', 30, 1920, 1080],
       ['standard', 60, 1920, 1080], ['economy', 30, 1280, 720],
     ] as const) {
       await session.configureQuality(quality, { resolution: 1080, fps: 30 });
@@ -89,7 +89,7 @@ it('四档画质依次切换只更新同一轨道的发送参数及后续帧尺�
       if (quality === 'custom' && fps === 30) expect(sender.getParameters().degradationPreference).toBe('maintain-resolution');
       expect(track.publishOptions.screenShareEncoding.maxFramerate).toBe(fps);
       expect(session.track).toBe(track);
-      await sendFrame();
+      await sendFrame(2560, 1440);
       expect(writes.at(-1)?.displayWidth).toBe(width);
       expect(writes.at(-1)?.displayHeight).toBe(height);
     }
@@ -108,7 +108,7 @@ it('1440p120 传到原生并接收真实尺寸，保留同一轨道及 SDK 的�
     expect(desktop.configureNativeVideo).toHaveBeenLastCalledWith('quality-session', 120, { width: 2560, height: 1440 });
     expect(sender.getParameters().encodings).toEqual([
       { rid: 'q', active: false, maxBitrate: 1_000_000, maxFramerate: 30, scaleResolutionDownBy: 4 },
-      { rid: 'h', active: true, maxBitrate: 30_000_000, maxFramerate: 120, scaleResolutionDownBy: 1 },
+      { rid: 'h', active: true, maxBitrate: 36_000_000, maxFramerate: 120, scaleResolutionDownBy: 1 },
     ]);
     await sendFrame(2560, 1440);
     expect([writes.at(-1)?.displayWidth, writes.at(-1)?.displayHeight]).toEqual([2560, 1440]);
@@ -120,7 +120,7 @@ it('1440p120 传到原生并接收真实尺寸，保留同一轨道及 SDK 的�
     await expect(session.configureQuality('economy')).rejects.toThrow('resize failed');
     expect(desktop.configureNativeVideo).toHaveBeenLastCalledWith('quality-session', 120, { width: 2560, height: 1440 });
     expect(track.publishOptions.screenShareEncoding.maxFramerate).toBe(120);
-    expect(sender.getParameters().encodings[1].maxBitrate).toBe(30_000_000);
+    expect(sender.getParameters().encodings[1].maxBitrate).toBe(36_000_000);
   } finally { await session.stop(); }
 });
 
@@ -136,6 +136,24 @@ it.each([false, true])('按实际画面恢复推荐码率，单层和双层都�
         expect(track.publishOptions.screenShareEncoding.maxBitrate).toBe(bitrate);
       }, { timeout: 2000 });
     }
+  } finally { await session.stop(); }
+});
+
+it('极致随实际尺寸调整码率，切回游戏后不再跟随极致预算', async () => {
+  const { session, sender, track, sendFrame } = await createSession(true);
+  try {
+    await session.configureQuality('extreme', { resolution: 720, fps: 30, bitrateMbps: 1 });
+    for (const [width, height, bitrate] of [[1920, 1080, 20_000_000], [2560, 1440, 36_000_000]]) {
+      await sendFrame(width, height);
+      await vi.waitFor(() => {
+        expect(sender.getParameters().encodings.at(-1)).toMatchObject({ maxBitrate: bitrate, maxFramerate: 120 });
+        expect(track.publishOptions.screenShareEncoding.maxBitrate).toBe(bitrate);
+      }, { timeout: 2000 });
+    }
+    await session.configureQuality('highFrameRate');
+    await sendFrame(1280, 720);
+    await vi.waitFor(() => expect(sender.getParameters().encodings[0].scaleResolutionDownBy).toBe(2));
+    expect(sender.getParameters().encodings.at(-1)).toMatchObject({ maxBitrate: 16_000_000, maxFramerate: 60 });
   } finally { await session.stop(); }
 });
 
@@ -222,7 +240,7 @@ it('双层切换同时更新主层与缩略层，保持 RID、暂停状态和采
     await session.configureQuality('highFrameRate');
     expect(sender.getParameters().encodings).toEqual([
       { rid: 'q', active: false, maxBitrate: 1_000_000, maxFramerate: 30, scaleResolutionDownBy: 3 },
-      { rid: 'h', active: true, maxBitrate: 10_000_000, maxFramerate: 60, scaleResolutionDownBy: 1 },
+      { rid: 'h', active: true, maxBitrate: 16_000_000, maxFramerate: 60, scaleResolutionDownBy: 1 },
     ]);
     expect(track.publishOptions.screenShareEncoding.maxFramerate).toBe(60);
     expect(desktop.startNativeVideo).toHaveBeenCalledOnce();
