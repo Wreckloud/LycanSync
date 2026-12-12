@@ -366,6 +366,8 @@ test('回复引用按聊天宽度展开，同一行优先显示完整昵称', as
     if (url.pathname === `/api/groups/${groupId}/messages`) return route.fulfill({ json: {
       messages: url.searchParams.has('afterMessageId') ? [] : replies, hasMore: false, replySupported: true,
     } });
+    if (url.pathname.endsWith('/presences')) return route.fulfill({ json: [] });
+    if (url.pathname.endsWith('/presence-changes')) return new Promise<void>(() => {});
     return route.fulfill({ status: 404 });
   });
   const quoteLinks = page.locator('.chat-reply-link');
@@ -745,8 +747,8 @@ test('群头像右上角显示未读数，超过 99 显示 99+，打开群后清
   const otherGroup = { ...group, id: '38eaf34f-17a2-4cbc-86f9-e1b4788bb1ee', name: '画画小队' };
   const avatarPath = new URL('../../../services/api/src/main/resources/account/default.png', import.meta.url);
   const unreadGroup = { ...group, avatar: 'data:image/png;base64,' + readFileSync(avatarPath).toString('base64') };
-  let activityStarted = false;
-  const updates = [2, 99, 100].map(count => {
+  let lastCursor: number | undefined;
+  const updates = [2, 99, 100, 101].map(count => {
     let publish!: () => void;
     const promise = new Promise<void>(resolve => { publish = resolve; });
     return { count, promise, publish };
@@ -755,12 +757,12 @@ test('群头像右上角显示未读数，超过 99 显示 99+，打开群后清
   await page.route('**/api/chat/activity', async route => {
     const { cursors } = route.request().postDataJSON();
     if (!cursors) return route.fulfill({ json: [group, otherGroup].map(({ id }) => ({ groupId: id, cursor: 10, newMessages: 0 })) });
+    lastCursor = cursors[groupId];
     const update = updates[nextUpdate++];
     if (!update) return route.fulfill({ status: 404 });
-    activityStarted = true;
     await update.promise;
     const cursor = 10 + update.count;
-    return route.fulfill({ json: [{ groupId, cursor, newMessages: cursor - cursors[groupId] },
+    return route.fulfill({ json: [{ groupId, cursor, newMessages: update === updates[3] ? 0 : cursor - cursors[groupId] },
       { groupId: otherGroup.id, cursor: 10, newMessages: 0 }] });
   });
   await page.route('**/api/groups**', async route => {
@@ -785,7 +787,7 @@ test('群头像右上角显示未读数，超过 99 显示 99+，打开群后清
   await expect(firstGroup).toHaveAttribute('aria-pressed', 'false');
   await expect.poll(() => avatar.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   await expect(badge).toHaveCount(0);
-  await expect.poll(() => activityStarted).toBe(true);
+  await expect.poll(() => lastCursor).toBe(10);
   updates[0].publish();
   await expect(badge).toHaveText('2');
   await expect(badge).toHaveCSS('height', '16px');
@@ -811,6 +813,10 @@ test('群头像右上角显示未读数，超过 99 显示 99+，打开群后清
   expect(badgeBounds.y).toBeGreaterThanOrEqual(listBounds.y);
   await firstGroup.hover();
   await expect(page.getByRole('tooltip')).toContainText('100 条新消息未读');
+  // 撤回只推进游标，已收到的提醒保留到打开群。
+  updates[3].publish();
+  await expect.poll(() => lastCursor).toBe(111);
+  await expect(firstGroup).toHaveAccessibleName(/100 条新消息未读/);
   await firstGroup.click();
   await expect(firstGroup).toHaveAttribute('aria-pressed', 'true');
   await expect(badge).toHaveCount(0);
@@ -965,6 +971,7 @@ test('侧栏收展时保持正在阅读的长消息，贴底时继续显示最�
     if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
     if (pathname.endsWith('/messages')) return route.fulfill({ json: { messages: searchParams.has('afterMessageId') ? [] : rows, hasMore: false } });
     if (pathname.endsWith('/presences')) return route.fulfill({ json: [] });
+    if (pathname.endsWith('/presence-changes')) return new Promise<void>(() => {});
     return route.fulfill({ status: 404 });
   });
   await page.goto('/');
@@ -1051,6 +1058,9 @@ test('触顶只取一页旧消息，与新消息轮询并行，去重并保持�
   await mockChatShell(page);
   const initial = Array.from({ length: 30 }, (_, index) => chatMessage(index + 31));
   const older = Array.from({ length: 29 }, (_, index) => chatMessage(index + 2));
+  // 明确让增量消息在上翻后才到，避免首屏的自动跟随与测试设置的滚动位置竞争。
+  let deliverMessage!: () => void;
+  const messageGate = new Promise<void>(resolve => { deliverMessage = resolve; });
   let releaseHistory!: () => void;
   const historyGate = new Promise<void>((resolve) => { releaseHistory = resolve; });
   const beforeCursors: string[] = [];
@@ -1066,10 +1076,13 @@ test('触顶只取一页旧消息，与新消息轮询并行，去重并保持�
         return route.fulfill({ json: { messages: [...older, initial[0]], hasMore: true } });
       }
       if (url.searchParams.get('afterMessageId')) {
+        await messageGate;
         return route.fulfill({ json: { messages: [initial.at(-1), chatMessage(61)], hasMore: false } });
       }
       return route.fulfill({ json: { messages: initial, hasMore: true } });
     }
+    if (url.pathname.endsWith('/presences')) return route.fulfill({ json: [] });
+    if (url.pathname.endsWith('/presence-changes')) return new Promise<void>(() => {});
     return route.fulfill({ status: 404 });
   });
 
@@ -1077,12 +1090,13 @@ test('触顶只取一页旧消息，与新消息轮询并行，去重并保持�
   const list = page.locator('.message-list');
   await expect(page.locator('[data-message-id="A60"]')).toHaveCount(1);
   await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  await expect(page.locator('.app-content')).not.toHaveAttribute('inert');
   await list.evaluate((element) => { element.scrollTop = 0; });
   await list.dispatchEvent('wheel', { deltaY: -100 });
   await expect.poll(() => beforeCursors).toEqual(['A31']);
   await list.dispatchEvent('wheel', { deltaY: -100 });
   expect(beforeCursors).toEqual(['A31']);
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  deliverMessage();
   await expect(page.locator('[data-message-id="A61"]')).toHaveCount(1);
   const anchor = page.locator('[data-message-id="A31"]');
   const anchorTop = (await anchor.boundingBox())!.y;
