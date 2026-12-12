@@ -199,6 +199,7 @@ contextBridge.exposeInMainWorld('lycanDesktop', {
     return () => ipcRenderer.removeListener('recording:clip-progress', listener);
   },
   updateRecordingDuration: (id, durationMs) => ipcRenderer.invoke('recording:duration', id, durationMs),
+  hasAvailableRecording: () => ipcRenderer.invoke('recording:available'),
   getRecordingLibrary: (offset, kind) => ipcRenderer.invoke('recording:library', offset, kind),
   recordingFile: (id, action) => ipcRenderer.invoke('recording:file', id, action),
   onRecordingState: (callback) => {

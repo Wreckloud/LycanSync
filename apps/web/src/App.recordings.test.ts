@@ -11,7 +11,7 @@ const callbacks = source.statements.filter(statement => ts.isFunctionDeclaration
   && ['toggleScreenShare', 'toggleRecording', 'refreshRecordingAvailability', 'openSavedRecordings'].includes(statement.name?.text ?? ''));
 const compiled = ts.transpile(callbacks.map(statement => statement.getText(source)).join('\n'), { target: ts.ScriptTarget.ES2022 });
 function fixture() {
-  const state = { desktop: { getRecordingLibrary: vi.fn() }, hasRecordings: ref<boolean | null>(null), recordingLibraryRevision: 0,
+  const state = { desktop: { hasAvailableRecording: vi.fn() }, hasRecordings: ref<boolean | null>(null), recordingLibraryRevision: 0,
     appDisposed: false, appNotice: ref({ id: 1 }), console: { warn: vi.fn() }, settingsOpen: ref(false), settingsSection: ref('account'),
     settingsView: ref({ interactionBlocked: false, leaving: false }), recordingLibraryContext: ref<{ groupId?: string } | null>(null),
     openSettings: vi.fn(async () => { state.settingsOpen.value = true; state.settingsSection.value = 'recording'; }), dismissAppNotice: vi.fn(),
@@ -67,15 +67,11 @@ it('取消共享或发布期间切换房间时不启动自动录制', async () =
   await f.toggleScreenShare();
   expect(f.state.recording.start).not.toHaveBeenCalled();
 });
-it('只显示存在可读视频的入口，失效和活动条目不算，继续检查后续页', async () => {
+it('个人菜单只请求可用性，不加载录像列表', async () => {
   const f = fixture();
-  f.state.desktop.getRecordingLibrary.mockResolvedValueOnce({ items: [
-    { availability: 'missing', state: 'saved', bytes: 100 }, { availability: 'available', state: 'recording', bytes: 100 },
-  ], hasMore: true }).mockResolvedValueOnce({ items: [{ availability: 'available', state: 'saved', bytes: 100 }], hasMore: false });
+  f.state.desktop.hasAvailableRecording.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
   await f.refreshRecordingAvailability();
   expect(f.state.hasRecordings.value).toBe(true);
-  expect(f.state.desktop.getRecordingLibrary).toHaveBeenLastCalledWith(2);
-  f.state.desktop.getRecordingLibrary.mockResolvedValue({ items: [], hasMore: false });
   await f.refreshRecordingAvailability();
   expect(f.state.hasRecordings.value).toBe(false);
 });
@@ -94,14 +90,14 @@ it('打开设置期间出现的新通知不会被旧录像通知的跳转清掉'
 it('旧列表响应不能覆盖新保存结果，读取失败不假报有录像', async () => {
   const f = fixture();
   let resolve!: (value: unknown) => void;
-  f.state.desktop.getRecordingLibrary.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  f.state.desktop.hasAvailableRecording.mockReturnValueOnce(new Promise(done => { resolve = done; }));
   const reading = f.refreshRecordingAvailability();
   f.state.recordingLibraryRevision++;
   f.state.hasRecordings.value = true;
-  resolve({ items: [], hasMore: false });
+  resolve(false);
   await reading;
   expect(f.state.hasRecordings.value).toBe(true);
-  f.state.desktop.getRecordingLibrary.mockRejectedValueOnce(new Error('unavailable'));
+  f.state.desktop.hasAvailableRecording.mockRejectedValueOnce(new Error('unavailable'));
   await f.refreshRecordingAvailability();
   expect(f.state.hasRecordings.value).toBeNull();
   expect(f.state.console.warn).toHaveBeenCalledOnce();

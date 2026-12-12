@@ -145,6 +145,23 @@ function createRecordingLibrary({ dataDirectory, isActive, io = fs }) {
           width: current.width ?? null, height: current.height ?? null } : entry);
       });
     },
+    async hasAvailable() {
+      await saving; await load();
+      const snapshot = entries;
+      // 新登记的原片在末尾。先查最近一条，未命中再分批核对，避免为菜单组装整页资料。
+      const available = async entry => {
+        if (isActive(entry.id)) return false;
+        const file = await inspect(entry);
+        return file.availability === 'available' && file.bytes > 0;
+      };
+      if (!snapshot.length) return false;
+      if (await available(snapshot.at(-1))) return true;
+      for (let end = snapshot.length - 1; end > 0; end -= 50) {
+        const batch = snapshot.slice(Math.max(0, end - 50), end);
+        if ((await Promise.all(batch.map(available))).some(Boolean)) return true;
+      }
+      return false;
+    },
     async list(offset = 0, kind = 'all') {
       if (!['all', 'recording', 'replay', 'clip'].includes(kind)) throw new Error('recordingEntryMissing');
       if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('recordingEntryMissing');

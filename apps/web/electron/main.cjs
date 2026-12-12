@@ -1641,6 +1641,10 @@ ipcMain.handle('recording:library', (event, offset, kind) => {
   if (!trustedSender(event) || closing) throw new Error('请求来源无效');
   return recording.library.list(offset, kind);
 });
+ipcMain.handle('recording:available', event => {
+  if (!trustedSender(event) || closing) throw new Error('请求来源无效');
+  return recording.library.hasAvailable();
+});
 ipcMain.handle('recording:duration', (event, id, durationMs) => {
   if (!trustedSender(event) || closing) throw new Error('请求来源无效');
   return recording.library.updateDuration(id, durationMs);

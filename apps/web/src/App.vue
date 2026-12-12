@@ -808,17 +808,8 @@ async function refreshRecordingAvailability() {
   if (!desktop) return;
   const revision = ++recordingLibraryRevision;
   try {
-    let offset = 0;
-    while (!appDisposed && revision === recordingLibraryRevision) {
-      const result = await desktop.getRecordingLibrary(offset);
-      if (appDisposed || revision !== recordingLibraryRevision) return;
-      if (result.items.some(entry => entry.availability === 'available' && entry.state !== 'recording' && (entry.bytes ?? 0) > 0)) {
-        hasRecordings.value = true;
-        return;
-      }
-      if (!result.hasMore || !result.items.length) { hasRecordings.value = false; return; }
-      offset += result.items.length;
-    }
+    const available = await desktop.hasAvailableRecording();
+    if (!appDisposed && revision === recordingLibraryRevision) hasRecordings.value = available;
   } catch (error) {
     if (!appDisposed && revision === recordingLibraryRevision) {
       hasRecordings.value = null;

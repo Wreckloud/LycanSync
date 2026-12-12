@@ -3,7 +3,7 @@ const { test } = require('node:test');
 const { join, resolve } = require('node:path');
 const { createRecordingLibrary } = require('./recording-library.cjs');
 
-function fixture(count, overrides = {}) {
+function fixture(count, overrides = {}, isActive = () => false) {
   const dataDirectory = resolve('fixture-recordings');
   const entries = Array.from({ length: count }, (_, index) => {
     const id = '12345678-1234-1234-1234-' + String(index).padStart(12, '0');
@@ -11,20 +11,21 @@ function fixture(count, overrides = {}) {
       createdAt: index + 1, durationMs: null, width: 1920, height: 1080, state: 'saved' };
   });
   const files = new Set(entries.map(entry => entry.path));
-  const writes = [];
+  const writes = [], reads = [];
   const io = {
     readFile: async () => JSON.stringify({ schemaVersion: 1, entries }),
     mkdir: async () => {},
     writeFile: async (_, value) => writes.push(JSON.parse(value).entries),
     rename: async () => {},
     lstat: async path => {
+      reads.push(path);
       if (!files.has(path)) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
       return { dev: 1n, ino: 2n, size: 1024n, isFile: () => true };
     },
     ...overrides,
   };
-  const library = createRecordingLibrary({ dataDirectory, io, isActive: () => false });
-  return { library, entries, files, writes };
+  const library = createRecordingLibrary({ dataDirectory, io, isActive });
+  return { library, entries, files, writes, reads };
 }
 
 test('并发补齐 30 条时长只写一次，重复补录保留首次时长且不写盘', async () => {
@@ -59,4 +60,25 @@ test('批次保存失败时不提交内存结果，随后可重新补录', async
   assert.equal((await library.entry(a.id)).durationMs, null);
   await library.updateDuration(a.id, 202);
   assert.equal((await library.entry(a.id)).durationMs, 202);
+});
+
+test('菜单只核对最近一条可用录像，失效后继续核对更早的记录', async () => {
+  const { library, entries, files, reads, writes } = fixture(1000);
+  assert.equal(await library.hasAvailable(), true);
+  assert.deepEqual(reads, [entries.at(-1).path]);
+  files.clear();
+  files.add(entries[0].path);
+  assert.equal(await library.hasAvailable(), true);
+  files.clear();
+  assert.equal(await library.hasAvailable(), false);
+  assert.equal(writes.length, 0);
+});
+
+test('空库、正在录制、空文件、文件身份变化都不显示录像入口', async () => {
+  assert.equal(await fixture(0).library.hasAvailable(), false);
+  assert.equal(await fixture(1, {}, () => true).library.hasAvailable(), false);
+  for (const [ino, size] of [[2n, 0n], [3n, 10n]]) {
+    const f = fixture(1, { lstat: async () => ({ dev: 1n, ino, size, isFile: () => true }) });
+    assert.equal(await f.library.hasAvailable(), false);
+  }
 });

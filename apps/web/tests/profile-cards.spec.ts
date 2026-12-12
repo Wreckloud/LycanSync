@@ -1117,6 +1117,7 @@ test('共享与录制入口合并设置，默认画质与共享偏好重开后�
   await expect(manager).toHaveCount(0);
   await expect(managerButton).toBeFocused();
   await page.evaluate(() => {
+    window.lycanDesktop!.hasAvailableRecording = async () => true;
     window.lycanDesktop!.getRecordingLibrary = async () => ({ items: [{ id: 'settings-clip', sessionId: 'session',
       createdAt: 1, durationMs: 1000, width: 640, height: 360, bytes: 100, state: 'saved', availability: 'available' }], hasMore: false });
     // 浏览器没有桌面录像协议，用同一段合成媒体验证实际播放。
