@@ -57,7 +57,8 @@ test('整屏画笔独立于主窗口、按显示器坐标绘制，撤权和停�
     const livePath = page.locator('[data-stroke-id="red"]');
     await expect(keptPath).toHaveAttribute('d', annotationPath(retained.points));
     await expect(keptPath).toHaveAttribute('d', /Q460,427/);
-    await expect(keptPath).toHaveAttribute('stroke-width', '8');
+    await expect(keptPath).toHaveCSS('filter', 'none');
+    expect(await keptPath.evaluate(el => Number(el.getAttribute('stroke-width')) * 1920 / Math.max(innerWidth, innerHeight))).toBeCloseTo(8);
     await expect(livePath).toHaveAttribute('stroke', '#ff737e');
     await expect(page.locator('.annotation-name')).toHaveText('测试队友');
     await expect(page.locator('.annotation-avatar img')).toHaveAttribute('src', portrait);

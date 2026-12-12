@@ -2,7 +2,7 @@
 import { computed, onScopeDispose, shallowRef, watch } from 'vue';
 import defaultAvatar from '../../../../services/api/src/main/resources/account/default.png';
 import { ANNOTATION_MIN_HOLD_MS, ANNOTATION_WIDTHS, DEFAULT_ANNOTATION_COLOR, type AnnotationMode, type AnnotationWidth } from '../rtc/annotationBrush';
-import { ANNOTATION_CAPTION_GAP, annotationCaptionPlacement, annotationPath,
+import { ANNOTATION_CAPTION_GAP, annotationCaptionPlacement, annotationCaptionScale, annotationPath, annotationScale,
   type AnnotationCaptionPlacement } from '../rtc/annotationGeometry';
 import { ANNOTATION_PREVIEW_MS, nextAnnotationPreview, vAnnotationFade, vAnnotationInk } from '../rtc/annotationMotion';
 import { mapRemotePointerToScreen } from '../rtc/remoteControl';
@@ -54,7 +54,9 @@ const canvas = computed(() => {
   const { width, height } = videoSize.value;
   const box = viewport.value;
   const scale = width && height ? Math.min(box.width / width, box.height / height) : 0;
-  return { width: width * scale, height: height * scale };
+  const w = width * scale;
+  const h = height * scale;
+  return { width: w, height: h, inkScale: annotationScale(w, h), captionScale: annotationCaptionScale(w, h) };
 });
 
 const strokePath = new WeakMap<AnnotationPoint[], string>();
@@ -340,18 +342,18 @@ watch([() => props.brushColor, () => props.brushWidth], () => {
       <rect v-if="drawing" class="screen-annotation-interaction" :width="ANNOTATION_COORDINATE_MAX" :height="ANNOTATION_COORDINATE_MAX" fill="transparent" />
       <g v-for="{ stroke, path, preview } in paths" :key="`${targetKey(stroke)}:${stroke.part}`"
         v-annotation-fade="stroke.fadeAt" :class="{ 'is-fading': stroke.fadeAt !== undefined, 'is-erase-target': eraseHover?.has(targetKey(stroke)) }">
-        <path class="screen-annotation-ink" v-annotation-ink="{ path, preview }" :stroke="stroke.color" :stroke-width="stroke.width" />
+        <path class="screen-annotation-ink" v-annotation-ink="{ path, preview }" :stroke="stroke.color" :stroke-width="stroke.width * canvas.inkScale" />
         <path v-if="drawing && !stroke.active && canErase?.(stroke.author)" class="screen-annotation-hit"
           :d="path" :data-annotation-author="stroke.author" :data-annotation-id="stroke.id" />
       </g>
     </svg>
     <span v-if="hoverTip" class="screen-annotation-tip screen-annotation-hover-tip" :style="{ ...positionOnCanvas(hoverTip.point),
-      '--annotation-tip-width': `${hoverTip.width}px`, '--annotation-tip-color': hoverTip.color }" />
+      '--annotation-tip-width': `${hoverTip.width * canvas.inkScale}px`, '--annotation-tip-color': hoverTip.color }" />
     <TransitionGroup name="screen-annotation-marker">
       <span v-for="caption in captions" :key="caption.author" class="screen-annotation-anchor"
         :class="{ 'is-left': caption.placement?.left, 'is-below': caption.placement?.below }"
         :style="{ ...positionOnCanvas(caption.point), '--annotation-caption-gap': `${ANNOTATION_CAPTION_GAP}px` }">
-        <span class="screen-annotation-caption" :style="{ color: caption.color }">
+        <span class="screen-annotation-caption" :style="{ color: caption.color, zoom: canvas.captionScale }">
           <img :src="caption.profile.avatar || defaultAvatar" alt="" :style="{ backgroundColor: caption.color }" />
           <span>{{ caption.profile.name }}</span>
         </span>

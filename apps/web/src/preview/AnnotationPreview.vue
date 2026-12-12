@@ -5,15 +5,15 @@ import ExpandSection from '../components/ExpandSection.vue';
 import SegmentedControl from '../components/SegmentedControl.vue';
 import defaultAvatar from '../../../../services/api/src/main/resources/account/default.png';
 import AnnotationStrokeComparison from './AnnotationStrokeComparison.vue';
-import { ANNOTATION_MIN_HOLD_MS, ANNOTATION_MODES, type AnnotationMode } from '../rtc/annotationBrush';
-import { ANNOTATION_CAPTION_GAP, ANNOTATION_CAPTION_HOLD_MS, ANNOTATION_FADE_MS, annotationCaptionPlacement, annotationPath,
+import { ANNOTATION_MIN_HOLD_MS, ANNOTATION_MODES, ANNOTATION_WIDTHS as widths, type AnnotationMode } from '../rtc/annotationBrush';
+import { ANNOTATION_CAPTION_GAP, ANNOTATION_CAPTION_HOLD_MS, ANNOTATION_FADE_MS, annotationCaptionPlacement, annotationPath, annotationScale,
   type AnnotationCaptionPlacement, type StrokePoint as Point, type StrokeStyle } from '../rtc/annotationGeometry';
 import { nextAnnotationPreview, vAnnotationFade, vAnnotationInk } from '../rtc/annotationMotion';
 import '../viewing/viewer.css';
 
 const layouts = [{ id: 'focus', label: '聚焦' }, { id: 'remote', label: '远控' }] as const;
 const inputs = [{ id: 'brush', label: '画笔' }, { id: 'pointer', label: '鼠标' }] as const;
-const widths = [3, 5, 8, 12] as const;
+const mapInkScale = annotationScale(760, 400);
 const styles = [{ id: 'original', label: '原版' }, { id: 'smooth', label: '轻度平滑' }] as const;
 const authors = [{ id: 'me', label: '我' }, { id: 'teammate', label: '队友' }, { id: 'host', label: '共享者' }] as const;
 type Layout = typeof layouts[number]['id'];
@@ -481,18 +481,18 @@ onScopeDispose(() => {
         </g>
         <g v-for="stroke in strokes" :key="stroke.id" :class="{ 'is-fading': stroke.fadeAt !== undefined, 'is-erase-target': perspective === 'self' && erasingId === stroke.id }"
           v-annotation-fade="stroke.fadeAt">
-          <path class="annotation-preview-line" :d="stroke.paths[strokeStyle]" :stroke="stroke.color" :stroke-width="stroke.width" />
+          <path class="annotation-preview-line" :d="stroke.paths[strokeStyle]" :stroke="stroke.color" :stroke-width="stroke.width * mapInkScale" />
           <path v-if="perspective === 'self' && drawing && canErase(stroke)" class="annotation-preview-hit"
             :d="stroke.paths[strokeStyle]" :data-eraser-hit="stroke.id" />
         </g>
         <g v-if="activeStroke" class="annotation-preview-active">
           <path v-if="perspective === 'teammate'" v-annotation-ink="teammateInk" class="annotation-preview-line"
-            :stroke="activeStroke.color" :stroke-width="activeStroke.width" />
+            :stroke="activeStroke.color" :stroke-width="activeStroke.width * mapInkScale" />
           <path v-else class="annotation-preview-line" :d="activePath"
-            :stroke="activeStroke.color" :stroke-width="activeStroke.width" />
+            :stroke="activeStroke.color" :stroke-width="activeStroke.width * mapInkScale" />
         </g>
         <path v-if="visibleTip && perspective === 'self'" class="annotation-preview-line annotation-preview-tip"
-          :d="annotationPath([visibleTip.point], 'original')" :stroke="visibleTip.color" :stroke-width="visibleTip.width" aria-hidden="true" />
+          :d="annotationPath([visibleTip.point], 'original')" :stroke="visibleTip.color" :stroke-width="visibleTip.width * mapInkScale" aria-hidden="true" />
         <Transition name="annotation-preview-marker">
           <g v-if="perspective === 'teammate' && teammateCaption" class="annotation-preview-name"
             :class="{ 'is-left': teammatePlacement?.left, 'is-below': teammatePlacement?.below }"
@@ -583,9 +583,9 @@ onScopeDispose(() => {
 .annotation-preview-map-labels circle { fill: #9ca89b; stroke: #344b49; stroke-width: 3; }
 .annotation-preview-map-labels text { fill: #becbc2; font: 13px system-ui, sans-serif; text-anchor: middle; }
 .annotation-preview-map :is(.annotation-preview-line, .annotation-preview-hit) {
-  fill: none; vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; }
-.annotation-preview-line { pointer-events: none; filter: drop-shadow(0 1px 1px #10151a); }
-.annotation-preview-hit { stroke: transparent; stroke-width: 22; pointer-events: stroke; }
+  fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.annotation-preview-line { pointer-events: none; }
+.annotation-preview-hit { vector-effect: non-scaling-stroke; stroke: transparent; stroke-width: 22; pointer-events: stroke; }
 .is-erase-target .annotation-preview-line { opacity: .4; }
 .annotation-preview-active, .annotation-preview-name { pointer-events: none; }
 .annotation-preview-name { --caption-x: var(--annotation-caption-gap); --caption-y: calc(-100% - var(--annotation-caption-gap));

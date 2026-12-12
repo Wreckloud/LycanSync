@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { annotationCaptionPlacement, annotationPath } from './annotationGeometry';
+import { annotationCaptionPlacement, annotationCaptionScale, annotationPath, annotationScale } from './annotationGeometry';
+
+it('横屏和竖屏都按画面长边缩放，缩略图只给名字保留可读下限', () => {
+  expect(annotationScale(1920, 1080)).toBe(1);
+  expect(annotationScale(540, 960)).toBe(.5);
+  expect(annotationScale(224, 126) * 5).toBeCloseTo(.5833);
+  expect(annotationCaptionScale(224, 126)).toBe(.75);
+  expect(annotationCaptionScale(1920, 1080)).toBe(1);
+});
 
 describe('annotationPath', () => {
   it('默认仅圆化缓弯，保留起点和收笔位置', () => {
@@ -25,17 +33,17 @@ it('碰到一侧边缘才换方向，回到中间时保持，直到碰到相反�
 });
 
 it('窄画面只有一侧能放下字幕和间隙时立即换边，刚好放下也算', () => {
-  const surface = { width: 210, height: 46 };
-  const flipped = annotationCaptionPlacement([112, 22], surface);
+  const surface = { width: 160, height: 37 };
+  const flipped = annotationCaptionPlacement([85, 18], surface);
   expect(flipped).toEqual({ left: true, below: true });
-  expect(annotationCaptionPlacement([102, 24], surface, flipped)).toEqual({ left: false, below: false });
+  expect(annotationCaptionPlacement([78, 19], surface, flipped)).toEqual({ left: false, below: false });
 });
 
 it('两侧都放不下时保留中心区域的方向，靠近边缘才切换', () => {
-  const surface = { width: 160, height: 40 };
-  const initial = annotationCaptionPlacement([80, 20], surface);
+  const surface = { width: 120, height: 30 };
+  const initial = annotationCaptionPlacement([60, 15], surface);
   expect(initial).toEqual({ left: false, below: false });
-  const flipped = annotationCaptionPlacement([90, 17], surface, initial);
+  const flipped = annotationCaptionPlacement([70, 12], surface, initial);
   expect(flipped).toEqual({ left: true, below: true });
-  expect(annotationCaptionPlacement([80, 20], surface, flipped)).toEqual(flipped);
+  expect(annotationCaptionPlacement([60, 15], surface, flipped)).toEqual(flipped);
 });

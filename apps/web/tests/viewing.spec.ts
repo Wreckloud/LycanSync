@@ -2715,7 +2715,7 @@ test('接收端名字消失不提前淡出，减少动态效果时笔迹仍渐�
   await expect(stroke).toHaveCSS('opacity', '0.5');
 });
 
-test('独立观看窗缩放后笔迹仍贴合竖屏共享画面', async ({ page }, testInfo) => {
+test('独立观看窗缩放后笔迹和粗细仍贴合竖屏共享画面', async ({ page }, testInfo) => {
   await page.evaluate(() => {
     // 模拟主窗切入后台后，跨窗口的尺寸通知无法及时送达。
     window.ResizeObserver = class extends ResizeObserver {
@@ -2759,6 +2759,8 @@ test('独立观看窗缩放后笔迹仍贴合竖屏共享画面', async ({ page 
         Math.abs(layer.x + layer.width / 2 - frame.x - frame.width / 2),
         Math.abs(layer.y + layer.height / 2 - frame.y - frame.height / 2));
     }), { timeout: 5000 }).toBeLessThan(1);
+    const layer = await media.locator('.screen-annotation-layer').boundingBox();
+    expect(Number(await ink.getAttribute('stroke-width'))).toBeCloseTo(8 * Math.max(layer!.width, layer!.height) / 1920, 1);
   }
   await media.screenshot({ path: testInfo.outputPath('resized-viewer-annotation.png'), animations: 'disabled' });
 });
@@ -3145,7 +3147,8 @@ test('共享画笔受当前画面授权，在聚焦和远控保留相同画笔�
   await controller.mouse.move(from.x, from.y);
   await expect(canvas.locator('.screen-annotation-hover-tip')).toBeVisible();
   await controller.mouse.wheel(0, -100);
-  await expect(canvas.locator('.screen-annotation-hover-tip')).toHaveCSS('width', '12px');
+  const scaledWidth = 12 * Math.max(bounds.width, bounds.height) / 1920;
+  await expect.poll(async () => (await canvas.locator('.screen-annotation-hover-tip').boundingBox())?.width).toBeCloseTo(scaledWidth, 1);
   await remoteColor.click();
   await expect(remoteWidth).toHaveAttribute('aria-valuetext', '12 像素');
   await remoteColor.click();
@@ -3162,7 +3165,7 @@ test('共享画笔受当前画面授权，在聚焦和远控保留相同画笔�
   await expect(canvas.locator('.screen-annotation-caption')).toHaveCount(0);
   const inkPaths = canvas.locator('.screen-annotation-ink[stroke="#77bcff"]');
   await expect(inkPaths).toHaveCount(1);
-  await expect(inkPaths.first()).toHaveAttribute('stroke-width', '12');
+  expect(Number(await inkPaths.first().getAttribute('stroke-width'))).toBeCloseTo(scaledWidth, 1);
   const publishedPath = await inkPaths.first().getAttribute('d');
   expect(publishedPath).toBeTruthy();
   await controller.keyboard.press('c');
@@ -3224,7 +3227,8 @@ test('共享画笔受当前画面授权，在聚焦和远控保留相同画笔�
   const teammateInk = page.locator('.viewing-tile .screen-annotation-ink[stroke="#77bcff"]');
   await expect(teammateInk).toHaveAttribute('d', publishedPath!);
   await expect(teammateInk).toHaveAttribute('stroke', '#77bcff');
-  await expect(teammateInk).toHaveAttribute('stroke-width', '12');
+  const focusFrame = await teammateInk.evaluate(path => path.closest('svg')!.getBoundingClientRect().toJSON());
+  expect(Number(await teammateInk.getAttribute('stroke-width'))).toBeCloseTo(12 * Math.max(focusFrame!.width, focusFrame!.height) / 1920, 1);
   await expect(inkPaths).toHaveAttribute('d', publishedPath!);
   await expect(clear).toBeDisabled();
 

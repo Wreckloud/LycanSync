@@ -5,7 +5,14 @@ export const ANNOTATION_CAPTION_HOLD_MS = 600;
 export const ANNOTATION_CAPTION_GAP = 4;
 export type AnnotationCaptionPlacement = { left: boolean; below: boolean };
 
-const defaultCaptionSize = { width: 104, height: 20 };
+// 以 1080p 画面的长边为基准，不能用视频分辨率，观看者可能收到不同清晰度的流。
+export function annotationScale(width: number, height: number) {
+  return Math.max(width, height) / 1920;
+}
+
+export function annotationCaptionScale(width: number, height: number) {
+  return Math.max(.75, Math.min(1, Math.max(width, height) / 960));
+}
 
 function useOppositeSide(preferred: number, opposite: number, size: number, wasOpposite = false): boolean {
   const required = size + ANNOTATION_CAPTION_GAP;
@@ -20,10 +27,11 @@ function useOppositeSide(preferred: number, opposite: number, size: number, wasO
 }
 
 export function annotationCaptionPlacement([x, y]: StrokePoint, surface: { width: number; height: number },
-  previous?: AnnotationCaptionPlacement, size = defaultCaptionSize): AnnotationCaptionPlacement {
+  previous?: AnnotationCaptionPlacement, size?: { width: number; height: number }): AnnotationCaptionPlacement {
+  const scale = annotationCaptionScale(surface.width, surface.height);
   return {
-    left: useOppositeSide(surface.width - x, x, size.width, previous?.left),
-    below: useOppositeSide(y, surface.height - y, size.height, previous?.below),
+    left: useOppositeSide(surface.width - x, x, size?.width ?? 104 * scale, previous?.left),
+    below: useOppositeSide(y, surface.height - y, size?.height ?? 20 * scale, previous?.below),
   };
 }
 

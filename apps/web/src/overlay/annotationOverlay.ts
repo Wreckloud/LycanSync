@@ -1,5 +1,6 @@
+import defaultAvatar from '../../../../services/api/src/main/resources/account/default.png';
 import type { AnnotationOverlayPath } from '../rtc/screenAnnotations';
-import { ANNOTATION_CAPTION_GAP, annotationCaptionPlacement, annotationPath,
+import { ANNOTATION_CAPTION_GAP, annotationCaptionPlacement, annotationCaptionScale, annotationPath, annotationScale,
   type AnnotationCaptionPlacement } from '../rtc/annotationGeometry';
 import { renderAnnotationInk, setAnnotationFade, stopAnnotationFrame, type AnnotationInk } from '../rtc/annotationMotion';
 import './annotationOverlay.css';
@@ -22,6 +23,7 @@ interface DesktopMarker {
   avatar: HTMLSpanElement;
   portrait: HTMLImageElement;
   name: HTMLSpanElement;
+  path?: AnnotationOverlayPath;
   placement?: AnnotationCaptionPlacement;
   removal?: number;
 }
@@ -29,6 +31,10 @@ interface DesktopMarker {
 const strokes = new Map<string, DesktopStroke>();
 const markers = new Map<string, DesktopMarker>();
 labels.style.setProperty('--annotation-caption-gap', `${ANNOTATION_CAPTION_GAP}px`);
+
+function inkWidth(path: AnnotationOverlayPath) {
+  return (path.width ?? 3) * annotationScale(innerWidth, innerHeight);
+}
 
 function updateStroke(path: AnnotationOverlayPath) {
   let stroke = strokes.get(path.id);
@@ -43,7 +49,7 @@ function updateStroke(path: AnnotationOverlayPath) {
   renderAnnotationInk(stroke.element, ink, stroke.ink);
   stroke.ink = ink;
   stroke.element.setAttribute('stroke', path.color);
-  stroke.element.setAttribute('stroke-width', String(path.width ?? 3));
+  stroke.element.setAttribute('stroke-width', String(inkWidth(path)));
   if (stroke.path?.fadeAt !== path.fadeAt) setAnnotationFade(stroke.element, path.fadeAt);
   stroke.path = path;
 }
@@ -90,27 +96,36 @@ function updateMarker(path: AnnotationOverlayPath) {
   marker.tip.classList.toggle('is-leaving', !path.active);
   marker.tip.hidden = Boolean(path.name);
   marker.anchor.classList.remove('is-leaving');
-  marker.tip.style.setProperty('--annotation-tip-width', `${path.width ?? 3}px`);
+  marker.path = path;
+  marker.tip.style.setProperty('--annotation-tip-width', `${inkWidth(path)}px`);
   marker.tip.style.backgroundColor = path.color;
   marker.label.hidden = !path.name;
   if (marker.name.textContent !== (path.name ?? '')) marker.name.textContent = path.name ?? '';
-  marker.portrait.hidden = !path.avatar;
-  if (marker.portrait.getAttribute('src') !== path.avatar) {
-    if (path.avatar) marker.portrait.src = path.avatar;
-    else marker.portrait.removeAttribute('src');
-  }
+  const portrait = path.avatar || defaultAvatar;
+  if (marker.portrait.getAttribute('src') !== portrait) marker.portrait.src = portrait;
   marker.avatar.style.backgroundColor = path.color;
   marker.label.style.color = path.color;
   const [x, y] = point;
   marker.tip.style.left = marker.anchor.style.left = `${x / 10}%`;
   marker.tip.style.top = marker.anchor.style.top = `${y / 10}%`;
   if (path.name) {
+    marker.label.style.zoom = String(annotationCaptionScale(innerWidth, innerHeight));
     marker.placement = annotationCaptionPlacement([x / 1000 * innerWidth, y / 1000 * innerHeight],
       { width: innerWidth, height: innerHeight }, marker.placement);
     marker.label.classList.toggle('is-left', marker.placement.left);
     marker.label.classList.toggle('is-below', marker.placement.below);
   }
 }
+
+// 已保留的路径在窗口缩放时不会重发坐标。
+window.addEventListener('resize', () => {
+  for (const { element, path } of strokes.values()) {
+    if (path) element.setAttribute('stroke-width', String(inkWidth(path)));
+  }
+  for (const marker of markers.values()) {
+    if (marker.path && marker.removal === undefined) updateMarker(marker.path);
+  }
+});
 
 window.lycanAnnotationView?.onPaths(entries => {
   const ids = new Set(entries.map(entry => typeof entry === 'string' ? entry : entry.id));
