@@ -500,6 +500,7 @@ test('双人同时语音和共享：实际收包、多画面观看、静音、�
       )).toBe(true);
     }
     const viewer = await openSharedViewer(page, '福州小狼');
+    await viewer.locator('.viewing-tile').hover();
     await viewer.getByRole('button', { name: '查看全部共享画面', exact: true }).click();
     await expect(page.locator('.chat-panel')).toBeVisible();
     await expect(viewer.getByTestId('viewer-screen').locator('video')).toHaveCount(2);
@@ -519,13 +520,13 @@ test('双人同时语音和共享：实际收包、多画面观看、静音、�
     const remoteCard = page.getByTestId('participant-card').filter({ hasText: '福州小狼' });
     const remoteMic = remoteCard.getByRole('button', { name: /福州小狼(?:麦克风已开启|正在说话).*点击取消收听/ });
     await remoteMic.hover();
-    await expect(remoteCard.getByRole('slider')).toHaveCount(0);
-    await expect(remoteCard.locator('.participant-volume-popover')).toHaveCount(0);
-    await remoteMic.dispatchEvent('wheel', { deltaY: -100 });
+    await expect(remoteMic).toHaveAttribute('aria-description', /100%/);
+    await page.mouse.wheel(0, -100);
+    await expect(remoteMic).toHaveAttribute('aria-description', /105%/);
     await page.getByRole('button', { name: '收听选项', exact: true }).click();
     await page.getByRole('button', { name: '成员音量', exact: true }).click();
     const volume = page.getByRole('slider', { name: '福州小狼接收音量', exact: true });
-    await expect(volume).toHaveValue('1');
+    await expect(volume).toHaveValue('1.05');
     await volume.fill('2');
     await page.getByRole('button', { name: '收听选项', exact: true }).click();
     await remoteMic.click();
@@ -695,6 +696,7 @@ test('四人同时发布，每位成员均收到其他三人的音视频', async
       })).toEqual({ audio: 3, video: 3 });
     }
     const viewer = await openSharedViewer(pages[0], '福州小狼');
+    await viewer.locator('.viewing-tile').hover();
     await viewer.getByRole('button', { name: '查看全部共享画面', exact: true }).click();
     await expect(viewer.getByTestId('viewer-screen')).toHaveCount(4);
     await expect.poll(() => viewer.getByTestId('viewer-screen').locator('video').evaluateAll(
