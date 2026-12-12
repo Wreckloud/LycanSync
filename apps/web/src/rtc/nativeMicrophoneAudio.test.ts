@@ -1,11 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NativeMicrophoneAudioSession, type NativeMicrophoneDesktopBridge } from './nativeMicrophoneAudio';
 
 class FakePort {
-  onmessage: ((event: MessageEvent) => void) | null = null;
   postMessage = vi.fn();
   close = vi.fn();
-  dispatch(data: unknown) { this.onmessage?.({ data } as MessageEvent); }
 }
 
 function createFakes() {
@@ -23,155 +21,72 @@ function createFakes() {
     port, addModule: context.audioWorklet.addModule, close: context.close, connect: node.connect, disconnect: node.disconnect };
 }
 
-afterEach(() => vi.restoreAllMocks());
+beforeEach(() => vi.stubGlobal('window', new EventTarget()));
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+function transferPort(sessionId: string, source: EventTarget = window) {
+  const port = {};
+  window.dispatchEvent(Object.assign(new Event('message'), {
+    data: { type: 'lycan-native-microphone-port', sessionId }, source, ports: [port],
+  }));
+  return port;
+}
 
 describe('NativeMicrophoneAudioSession', () => {
-  it('按键只更新发送授权，不重启采集，旧批次 PCM 不能进入新一次按住', async () => {
-    const f = createFakes();
-    let receive!: Parameters<NativeMicrophoneDesktopBridge['onNativeMicrophoneChunk']>[0];
-    const transmission = vi.fn(), acknowledge = vi.fn();
-    const start = vi.fn(async () => ({ sampleRate: 48000 as const, channels: 1 as const,
-      bitsPerSample: 32 as const, nominalChunkMs: 10 as const }));
-    const session = new NativeMicrophoneAudioSession({
-      startNativeMicrophone: start, setNativeMicrophoneTransmission: transmission,
-      configureNativeMicrophone: vi.fn(async () => ({ changed: true })),
-      stopNativeMicrophone: vi.fn(async () => ({ changed: true })),
-      onNativeMicrophoneChunk: callback => { receive = callback; return vi.fn(); },
-      acknowledgeNativeMicrophoneChunk: acknowledge, onNativeMicrophoneError: () => vi.fn(),
-    }, { pushToTalk: true, createContext: () => f.context, createWorkletNode: () => f.node,
-      createLocalTrack: () => ({ stop: vi.fn() }) as never });
-    await session.start('ptt-session', { inputGain: 1, noiseSuppression: true, autoGainControl: true, voiceEnhancement: true, echoCancellation: true });
-    session.setTransmission(true, true);
-    const firstEpoch = transmission.mock.calls.at(-1)![3];
-    session.setTransmission(true, false);
-    session.setTransmission(true, true);
-    const nextEpoch = transmission.mock.calls.at(-1)![3];
-    expect(nextEpoch).toBeGreaterThan(firstEpoch);
-    f.port.postMessage.mockClear();
-    receive({ sessionId: 'ptt-session', sequence: 1, transmissionEpoch: firstEpoch, frames: 480,
-      sampleRate: 48000, channels: 1, pcm: new Uint8Array(1920) });
-    expect(f.port.postMessage).not.toHaveBeenCalled();
-    expect(acknowledge).toHaveBeenCalledWith('ptt-session', 1, 1);
-    receive({ sessionId: 'ptt-session', sequence: 2, transmissionEpoch: nextEpoch, frames: 480,
-      sampleRate: 48000, channels: 1, pcm: new Uint8Array(1920) });
-    expect(f.port.postMessage).toHaveBeenCalledOnce();
-    expect(start).toHaveBeenCalledOnce();
-    session.setTransmission(false, false);
-    expect(transmission.mock.calls.at(-1)!.slice(0, 3)).toEqual(['ptt-session', false, false]);
-    await session.stop();
-  });
-  it('sends bounded mono PCM to the worklet and releases the capture session', async () => {
-    const fakes = createFakes();
-    const settings = { inputGain: 1, noiseSuppression: true, autoGainControl: true, voiceEnhancement: true, echoCancellation: true };
-    const started = vi.fn(async () => ({ sampleRate: 48_000 as const, channels: 1 as const,
-      bitsPerSample: 32 as const, nominalChunkMs: 10 as const }));
-    const stopped = vi.fn(async () => ({ changed: true }));
-    const configured = vi.fn(async () => ({ changed: true }));
-    const acknowledge = vi.fn();
-    let receiveChunk: Parameters<NativeMicrophoneDesktopBridge['onNativeMicrophoneChunk']>[0] | undefined;
-    const desktop: NativeMicrophoneDesktopBridge = {
-      startNativeMicrophone: started,
-      setNativeMicrophoneTransmission: vi.fn(),
-      configureNativeMicrophone: configured,
-      stopNativeMicrophone: stopped,
-      onNativeMicrophoneChunk: (callback) => { receiveChunk = callback; return () => { receiveChunk = undefined; }; },
-      acknowledgeNativeMicrophoneChunk: acknowledge,
-      onNativeMicrophoneError: () => () => {},
-    };
-    const track = { stop: vi.fn() };
-    const session = new NativeMicrophoneAudioSession(desktop, {
-      createContext: () => fakes.context,
-      createWorkletNode: () => fakes.node,
-      createLocalTrack: () => track as never,
-    });
-
-    expect(await session.start('microphone-session', settings)).toBe(track);
-    expect(stopped).not.toHaveBeenCalled();
-    expect(fakes.addModule).toHaveBeenCalledWith(expect.stringContaining('nativeMicrophoneAudio.worklet.js'));
-    expect(fakes.addModule.mock.calls[0][0]).not.toMatch(/^(blob:|data:)/);
-    await session.configure({ ...settings, inputGain: 0.75 });
-    receiveChunk?.({ sessionId: 'microphone-session', sequence: 3, frames: 480, sampleRate: 48_000,
-      channels: 1, transmissionEpoch: 0, pcm: new Uint8Array(480 * 4) });
-    expect(fakes.port.postMessage).toHaveBeenCalledOnce();
-    const [message, transfer] = fakes.port.postMessage.mock.calls[0];
-    expect(message).toMatchObject({ type: 'chunk', sequence: 3 });
-    expect((message as { pcm: ArrayBuffer }).pcm.byteLength).toBe(480 * 4);
-    expect(transfer).toHaveLength(1);
-    fakes.port.dispatch({ type: 'accepted', sequence: 3, droppedChunks: 0 });
-    expect(acknowledge).toHaveBeenCalledWith('microphone-session', 3, 0, 0);
-
-    await session.stop();
-    await session.stop();
-    fakes.port.dispatch({ type: 'accepted', sequence: 3, droppedChunks: 0 });
-    expect(acknowledge).toHaveBeenCalledOnce();
-    expect(started).toHaveBeenCalledWith('microphone-session', settings, 'default', false);
-    expect(configured).toHaveBeenCalledOnce();
-    expect(stopped).toHaveBeenCalledWith('microphone-session');
-    expect(track.stop).toHaveBeenCalledOnce();
-    expect(fakes.close).toHaveBeenCalledOnce();
-    expect(fakes.disconnect).toHaveBeenCalledOnce();
-    expect(receiveChunk).toBeUndefined();
+  it('只把当前窗口和本次会话的端口转交一次，停止后撤销监听', async () => {
+    const h = cleanupHarness();
+    await h.start();
+    transferPort('session', new EventTarget());
+    transferPort('old');
+    expect(h.port.postMessage).not.toHaveBeenCalled();
+    const port = transferPort('session');
+    transferPort('session');
+    expect(h.port.postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'connect', sessionId: 'session' }, [port]);
+    await h.session.configure({ inputGain: 0.75, noiseSuppression: true, autoGainControl: true,
+      voiceEnhancement: true, echoCancellation: true });
+    expect(h.configured).toHaveBeenCalledWith('session', expect.objectContaining({ inputGain: 0.75 }));
+    await h.session.stop();
+    transferPort('session');
+    expect(h.port.postMessage).toHaveBeenCalledOnce();
+    expect(h.stopped).toHaveBeenCalledWith('session');
+    expect(h.addModule).toHaveBeenCalledWith(expect.stringContaining('nativeMicrophoneAudio.worklet.js'));
   });
 
-  it('does not send malformed audio chunks to the renderer track', async () => {
-    const fakes = createFakes();
-    let receiveChunk: Parameters<NativeMicrophoneDesktopBridge['onNativeMicrophoneChunk']>[0] | undefined;
-    const acknowledge = vi.fn();
-    const desktop: NativeMicrophoneDesktopBridge = {
-      startNativeMicrophone: vi.fn(async () => ({ sampleRate: 48_000 as const, channels: 1 as const,
-        bitsPerSample: 32 as const, nominalChunkMs: 10 as const })),
-      setNativeMicrophoneTransmission: vi.fn(),
-      configureNativeMicrophone: vi.fn(async () => ({ changed: true })),
-      stopNativeMicrophone: vi.fn(async () => ({ changed: true })),
-      onNativeMicrophoneChunk: (callback) => { receiveChunk = callback; return () => { receiveChunk = undefined; }; },
-      acknowledgeNativeMicrophoneChunk: acknowledge,
-      onNativeMicrophoneError: () => () => {},
-    };
-    const session = new NativeMicrophoneAudioSession(desktop, {
-      createContext: () => fakes.context,
-      createWorkletNode: () => fakes.node,
-      createLocalTrack: () => ({ stop: vi.fn() }) as never,
-    });
-    await session.start('microphone-session', { inputGain: 1, noiseSuppression: true, autoGainControl: true, voiceEnhancement: true, echoCancellation: true });
-    receiveChunk?.({ sessionId: 'microphone-session', sequence: 4, frames: 479, sampleRate: 48_000,
-      channels: 1, transmissionEpoch: 0, pcm: new Uint8Array(479 * 4) });
-    expect(fakes.port.postMessage).not.toHaveBeenCalled();
-    expect(acknowledge).toHaveBeenCalledWith('microphone-session', 4, 1);
-    await session.stop();
+  it('按键只更新发送授权，音频线程与宿主使用同一发言代次', async () => {
+    const h = cleanupHarness();
+    await h.start();
+    for (const held of [true, false, true]) {
+      h.session.setTransmission(true, held);
+      const epoch = h.transmission.mock.calls.at(-1)![3];
+      expect(h.port.postMessage).toHaveBeenLastCalledWith({ type: 'gate', pushToTalk: true, held, epoch });
+    }
+    expect(h.transmission.mock.calls.at(-1)![3]).toBeGreaterThan(h.transmission.mock.calls[0][3]);
+    expect(h.started).toHaveBeenCalledOnce();
+    await h.session.stop();
   });
 
-  it('ignores late PCM from a stopped session while a new session is active', async () => {
-    const fakes = createFakes();
-    let receiveChunk: Parameters<NativeMicrophoneDesktopBridge['onNativeMicrophoneChunk']>[0] | undefined;
-    const acknowledge = vi.fn();
-    const desktop: NativeMicrophoneDesktopBridge = {
-      startNativeMicrophone: vi.fn(async () => ({ sampleRate: 48_000 as const, channels: 1 as const,
-        bitsPerSample: 32 as const, nominalChunkMs: 10 as const })),
-      setNativeMicrophoneTransmission: vi.fn(),
-      configureNativeMicrophone: vi.fn(async () => ({ changed: true })),
-      stopNativeMicrophone: vi.fn(async () => ({ changed: true })),
-      onNativeMicrophoneChunk: (callback) => { receiveChunk = callback; return () => { receiveChunk = undefined; }; },
-      acknowledgeNativeMicrophoneChunk: acknowledge,
-      onNativeMicrophoneError: () => () => {},
-    };
-    const session = new NativeMicrophoneAudioSession(desktop, {
-      createContext: () => fakes.context,
-      createWorkletNode: () => fakes.node,
-      createLocalTrack: () => ({ stop: vi.fn() }) as never,
-    });
-    await session.start('session-b', { inputGain: 1, noiseSuppression: true, autoGainControl: true, voiceEnhancement: true, echoCancellation: true });
+  it('转交失败时立即关闭端口和采集，不等待超时', async () => {
+    const h = cleanupHarness();
+    await h.start();
+    const port = { close: vi.fn() };
+    h.port.postMessage.mockImplementation(() => { throw new Error('transfer failed'); });
+    window.dispatchEvent(Object.assign(new Event('message'), {
+      data: { type: 'lycan-native-microphone-port', sessionId: 'session' }, source: window, ports: [port],
+    }));
+    await h.session.stop();
+    expect(port.close).toHaveBeenCalledOnce();
+    expect(h.onError).toHaveBeenCalledWith('microphoneWorkletFailed');
+    expect(h.stopped).toHaveBeenCalledOnce();
+  });
 
-    receiveChunk?.({ sessionId: 'session-a', sequence: 1, frames: 480, sampleRate: 48_000,
-      channels: 1, transmissionEpoch: 0, pcm: new Uint8Array(480 * 4) });
-    expect(fakes.port.postMessage).not.toHaveBeenCalled();
-    expect(acknowledge).not.toHaveBeenCalled();
-
-    receiveChunk?.({ sessionId: 'session-b', sequence: 1, frames: 480, sampleRate: 48_000,
-      channels: 1, transmissionEpoch: 0, pcm: new Uint8Array(480 * 4) });
-    expect(fakes.port.postMessage).toHaveBeenCalledOnce();
-    fakes.port.dispatch({ type: 'accepted', sequence: 1, droppedChunks: 0 });
-    expect(acknowledge).toHaveBeenCalledWith('session-b', 1, 0, 0);
-    await session.stop();
+  it('音频线程异常时通知调用方并关闭会话', async () => {
+    const h = cleanupHarness();
+    await h.start();
+    h.node.onprocessorerror!(new Event('processorerror') as ErrorEvent);
+    await h.session.stop();
+    expect(h.onError).toHaveBeenCalledWith('microphoneWorkletFailed');
+    expect(h.node.onprocessorerror).toBeNull();
+    expect(h.stopped).toHaveBeenCalledOnce();
   });
 });
 
@@ -181,24 +96,23 @@ function cleanupHarness() {
     bitsPerSample: 32 as const, nominalChunkMs: 10 as const };
   const started = vi.fn(async () => format);
   const stopped = vi.fn(async () => ({ changed: true }));
-  const removeChunks = vi.fn();
+  const transmission = vi.fn();
+  const configured = vi.fn(async () => ({ changed: true }));
   const removeErrors = vi.fn();
   const track = { stop: vi.fn() };
   const onError = vi.fn();
   let reportError!: () => void;
   const desktop: NativeMicrophoneDesktopBridge = {
     startNativeMicrophone: started,
-    setNativeMicrophoneTransmission: vi.fn(),
+    setNativeMicrophoneTransmission: transmission,
     stopNativeMicrophone: stopped,
-    configureNativeMicrophone: vi.fn(async () => ({ changed: true })),
-    onNativeMicrophoneChunk: () => removeChunks,
-    acknowledgeNativeMicrophoneChunk: vi.fn(),
+    configureNativeMicrophone: configured,
     onNativeMicrophoneError: (callback) => { reportError = () => callback({ sessionId: 'session', code: 'microphoneDeviceUnavailable' }); return removeErrors; },
   };
   const session = new NativeMicrophoneAudioSession(desktop, { onError,
     createContext: () => fakes.context, createWorkletNode: () => fakes.node,
     createLocalTrack: () => track as never });
-  return { ...fakes, format, started, stopped, removeChunks, removeErrors, track, onError, session,
+  return { ...fakes, format, started, stopped, transmission, configured, removeErrors, track, onError, session,
     start: () => session.start('session', { inputGain: 1, noiseSuppression: true, autoGainControl: true, voiceEnhancement: true, echoCancellation: true }), reportError: () => reportError() };
 }
 
@@ -221,7 +135,6 @@ describe('NativeMicrophoneAudioSession cleanup failures', () => {
     if (failure === 'both') {
       await expect(stopping).rejects.toMatchObject({ name: 'AggregateError', errors: [contextError, nativeError] });
     } else await expect(stopping).rejects.toBe(failure === 'context' ? contextError : nativeError);
-    expect(harness.removeChunks).toHaveBeenCalledOnce();
     expect(harness.removeErrors).toHaveBeenCalledOnce();
     expect(harness.port.close).toHaveBeenCalledOnce();
     expect(harness.disconnect).toHaveBeenCalledOnce();
@@ -277,7 +190,6 @@ describe('NativeMicrophoneAudioSession cleanup failures', () => {
     harness.addModule.mockRejectedValue(startupError);
     harness.close.mockRejectedValue(cleanupError);
     await expect(harness.start()).rejects.toMatchObject({ name: 'AggregateError', errors: [startupError, cleanupError] });
-    expect(harness.removeChunks).toHaveBeenCalledOnce();
     expect(harness.removeErrors).toHaveBeenCalledOnce();
     expect(harness.close).toHaveBeenCalledOnce();
     expect(harness.started).not.toHaveBeenCalled();

@@ -1,5 +1,9 @@
 const { contextBridge, ipcRenderer, sharedTexture } = require('electron');
 
+ipcRenderer.on('media:native-microphone-port', (event, sessionId) => {
+  window.postMessage({ type: 'lycan-native-microphone-port', sessionId }, '*', event.ports);
+});
+
 if (process.platform === 'win32') contextBridge.exposeInMainWorld('lycanAudioShortcuts', {
   begin: () => ipcRenderer.invoke('audio-shortcuts:begin'),
   configure: (owner, bindings, pushToTalk) => ipcRenderer.invoke('audio-shortcuts:configure', owner, bindings, pushToTalk),
@@ -309,13 +313,6 @@ contextBridge.exposeInMainWorld('lycanDesktop', {
   setNativeMicrophoneTransmission: (sessionId, pushToTalk, held, epoch) => ipcRenderer.send('media:native-microphone:transmission', sessionId, pushToTalk, held, epoch),
   configureNativeMicrophone: (sessionId, settings) => ipcRenderer.invoke('media:native-microphone:configure', sessionId, settings),
   stopNativeMicrophone: (sessionId) => ipcRenderer.invoke('media:native-microphone:stop', sessionId),
-  onNativeMicrophoneChunk: (callback) => {
-    const listener = (_event, chunk) => callback(chunk);
-    ipcRenderer.on('media:native-microphone-frame', listener);
-    return () => ipcRenderer.removeListener('media:native-microphone-frame', listener);
-  },
-  acknowledgeNativeMicrophoneChunk: (sessionId, sequence, droppedChunks, workletDropped) =>
-    ipcRenderer.send('media:native-microphone:consumed', sessionId, sequence, droppedChunks, workletDropped),
   onNativeMicrophoneError: (callback) => {
     const listener = (_event, failure) => callback(failure);
     ipcRenderer.on('media:native-microphone-error', listener);

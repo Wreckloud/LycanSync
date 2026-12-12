@@ -6,16 +6,6 @@ export interface NativeMicrophoneSettings extends AudioProcessingSettings {
   inputGain: number;
 }
 
-export interface NativeMicrophoneChunk {
-  sessionId: string;
-  sequence: number;
-  frames: number;
-  sampleRate: number;
-  channels: 1;
-  pcm: Uint8Array;
-  transmissionEpoch: number;
-}
-
 export interface NativeMicrophoneDesktopBridge {
   startNativeMicrophone(sessionId: string, settings: NativeMicrophoneSettings, deviceId: string, pushToTalk: boolean): Promise<{
     sampleRate: 48000; channels: 1; bitsPerSample: 32; nominalChunkMs: 10;
@@ -23,8 +13,6 @@ export interface NativeMicrophoneDesktopBridge {
   configureNativeMicrophone(sessionId: string, settings: NativeMicrophoneSettings): Promise<{ changed: boolean }>;
   stopNativeMicrophone(sessionId: string): Promise<{ changed: boolean }>;
   setNativeMicrophoneTransmission(sessionId: string, pushToTalk: boolean, held: boolean, epoch: number): void;
-  onNativeMicrophoneChunk(callback: (chunk: NativeMicrophoneChunk) => void): () => void;
-  acknowledgeNativeMicrophoneChunk(sessionId: string, sequence: number, droppedChunks: number, workletDropped?: number): void;
   onNativeMicrophoneError(callback: (failure: { sessionId: string; code: string }) => void): () => void;
 }
 
@@ -45,13 +33,11 @@ export class NativeMicrophoneAudioSession {
   private node?: AudioWorkletNode;
   private sessionId?: string;
   private startCommand?: Promise<void>;
-  private removeChunkListener?: () => void;
   private removeErrorListener?: () => void;
   private stopPromise?: Promise<void>;
   private nativeStartCommand?: ReturnType<NativeMicrophoneDesktopBridge['startNativeMicrophone']>;
   private stopped = false;
   private started = false;
-  private droppedChunks = 0;
   private readonly onError?: (code: string) => void;
   private readonly inputDeviceId: string;
   private pushToTalk: boolean;
@@ -98,8 +84,8 @@ export class NativeMicrophoneAudioSession {
     if (previous !== pushToTalk || this.transmissionHeld !== nextHeld) this.transmissionEpoch++;
     this.pushToTalk = pushToTalk;
     this.transmissionHeld = nextHeld;
-    if (this.node && (previous || pushToTalk)) {
-      this.node.port.postMessage({ type: 'gate', pushToTalk, held: pushToTalk && held });
+    if (this.node && (previous || pushToTalk || this.transmissionEpoch !== 0)) {
+      this.node.port.postMessage({ type: 'gate', pushToTalk, held: nextHeld, epoch: this.transmissionEpoch });
     }
     if (this.started && this.sessionId) {
       this.desktop.setNativeMicrophoneTransmission(this.sessionId, pushToTalk, held, this.transmissionEpoch);
@@ -108,7 +94,6 @@ export class NativeMicrophoneAudioSession {
 
   private async startGraphAndCapture(sessionId: string, settings: NativeMicrophoneSettings) {
     this.sessionId = sessionId;
-    this.removeChunkListener = this.desktop.onNativeMicrophoneChunk((chunk) => this.acceptChunk(chunk));
     this.removeErrorListener = this.desktop.onNativeMicrophoneError((failure) => {
       if (failure?.sessionId === this.sessionId) this.fail(failure.code);
     });
@@ -118,18 +103,12 @@ export class NativeMicrophoneAudioSession {
       if (this.stopped) throw new Error('microphoneSessionStopped');
       this.node = this.createWorkletNode(this.context);
       this.setTransmission(this.pushToTalk, false);
-      const workletSessionId = sessionId;
       const destination = this.context.createMediaStreamDestination();
       destination.channelCount = 1;
       destination.channelCountMode = 'explicit';
       this.node.connect(destination);
-      this.node.port.onmessage = (event: MessageEvent) => {
-        if (!this.stopped && event.data?.type === 'accepted' && Number.isSafeInteger(event.data.sequence)) {
-          const workletDropped = Number.isSafeInteger(event.data.droppedChunks) ? event.data.droppedChunks : 0;
-          this.desktop.acknowledgeNativeMicrophoneChunk(workletSessionId,
-            event.data.sequence, this.droppedChunks, workletDropped);
-        }
-      };
+      window.addEventListener('message', this.attachAudioPort);
+      this.node.onprocessorerror = () => this.fail('microphoneWorkletFailed');
       await this.context.resume();
       if (this.stopped) throw new Error('microphoneSessionStopped');
       this.track = this.createLocalTrack(destination.stream.getAudioTracks()[0], this.context);
@@ -154,15 +133,14 @@ export class NativeMicrophoneAudioSession {
     this.stopPromise = Promise.resolve().then(async () => {
       const context = this.context;
       const node = this.node;
-      const removeChunks = this.removeChunkListener;
+      window.removeEventListener('message', this.attachAudioPort);
+      if (node) node.onprocessorerror = null;
       const removeErrors = this.removeErrorListener;
       this.context = undefined;
       this.node = undefined;
-      this.removeChunkListener = undefined;
       this.removeErrorListener = undefined;
       // 分别尝试每项清理，单个资源失败不能阻断其余释放。
       const cleanups = [
-        Promise.resolve().then(() => removeChunks?.()),
         Promise.resolve().then(() => removeErrors?.()),
         Promise.resolve().then(() => node?.port.close()),
         Promise.resolve().then(() => node?.disconnect()),
@@ -184,20 +162,17 @@ export class NativeMicrophoneAudioSession {
     return this.stopPromise;
   }
 
-  private acceptChunk(chunk: NativeMicrophoneChunk) {
-    if (this.stopped || !chunk || chunk.sessionId !== this.sessionId || !Number.isSafeInteger(chunk.sequence)) return;
-    if (!this.node) {
-      this.desktop.acknowledgeNativeMicrophoneChunk(this.sessionId!, chunk.sequence, ++this.droppedChunks);
-      return;
+  private readonly attachAudioPort = (event: MessageEvent) => {
+    if (event.source !== window || event.data?.type !== 'lycan-native-microphone-port'
+        || event.data.sessionId !== this.sessionId || event.ports.length !== 1 || this.stopped || !this.node) return;
+    window.removeEventListener('message', this.attachAudioPort);
+    try {
+      this.node.port.postMessage({ type: 'connect', sessionId: this.sessionId }, [event.ports[0]]);
+    } catch {
+      event.ports[0].close();
+      this.fail('microphoneWorkletFailed');
     }
-    if (chunk.transmissionEpoch !== this.transmissionEpoch || chunk.frames !== 480 || chunk.sampleRate !== 48_000 || chunk.channels !== 1
-        || !(chunk.pcm instanceof Uint8Array) || chunk.pcm.byteLength !== 480 * 4) {
-      this.desktop.acknowledgeNativeMicrophoneChunk(this.sessionId!, chunk.sequence, ++this.droppedChunks);
-      return;
-    }
-    const pcm = chunk.pcm.slice();
-    this.node.port.postMessage({ type: 'chunk', sequence: chunk.sequence, pcm: pcm.buffer }, [pcm.buffer]);
-  }
+  };
 
   private fail(code: string) {
     if (this.stopped) return;

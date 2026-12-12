@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, protocol, screen, session, safeStorage, shell, sharedTexture, Tray } = require('electron');
+const { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeImage, net, Notification, powerMonitor, protocol, screen, session, safeStorage, shell, sharedTexture, Tray } = require('electron');
 const { release: osRelease } = require('node:os');
 const { existsSync } = require('node:fs');
 const { Module } = require('node:module');
@@ -416,6 +416,7 @@ const obsAudioHost = new ObsAudioHostManager({
 });
 
 const nativeMicrophone = createNativeMicrophone({ host: obsAudioHost, getWindow: () => mainWindow,
+  createChannel: () => new MessageChannelMain(),
   isClosing: () => closing, writeDiagnostic: writeMediaDiagnostic });
 
 const applicationSources = createApplicationAudioSources(
@@ -1769,10 +1770,6 @@ ipcMain.handle('media:native-microphone:stop', (event, sessionId) => {
     throw new Error('请求参数无效');
   }
   return nativeMicrophone.stop(sessionId);
-});
-ipcMain.on('media:native-microphone:consumed', (event, sessionId, sequence, droppedChunks, workletDropped) => {
-  if (!trustedSender(event)) return;
-  nativeMicrophone.acknowledge(sessionId, sequence, droppedChunks, workletDropped);
 });
 ipcMain.on('media:native-video:receiver-error', (event, failure) => {
   if (!trustedSender(event) || !nativeVideo.current || nativeVideo.current.stopping

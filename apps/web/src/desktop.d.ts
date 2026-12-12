@@ -107,6 +107,8 @@ interface NativeCaptureDiagnostics {
     pipeReadPackets: number; lastPipeReadAgeMs: number | null; maxPipeReadGapMs: number | null;
     lastMainStallMs: number | null; lastMainStallAgeMs: number | null;
     hostDroppedChunks: number | null; hostDropSampleAgeMs: number | null;
+    lastDropAgeMs: number | null; lastDropPipeGapMs: number | null; lastDropBatchChunks: number | null;
+    lastDropAckWaitMs: number | null; acknowledgedChunks: number; maxAckMs: number | null;
     mainDroppedChunks: number; rendererDroppedChunks: number; workletDroppedChunks: number; queuedChunks: number;
   };
   microphoneCapture?: { sourceState: number; sourceFrames: number; framesReceived: number;
@@ -134,16 +136,6 @@ interface NativeScreenAudioChunk {
   frames: number;
   sampleRate: number;
   channels: 2;
-  pcm: Uint8Array;
-}
-
-interface NativeMicrophoneChunk {
-  transmissionEpoch: number;
-  sessionId: string;
-  sequence: number;
-  frames: number;
-  sampleRate: number;
-  channels: 1;
   pcm: Uint8Array;
 }
 
@@ -313,8 +305,6 @@ interface Window {
     configureNativeMicrophone(sessionId: string, settings: import('./rtc/nativeMicrophoneAudio').NativeMicrophoneSettings): Promise<{ changed: boolean }>;
     stopNativeMicrophone(sessionId: string): Promise<{ changed: boolean }>;
     setNativeMicrophoneTransmission(sessionId: string, pushToTalk: boolean, held: boolean, epoch: number): void;
-    onNativeMicrophoneChunk(callback: (chunk: NativeMicrophoneChunk) => void): () => void;
-  acknowledgeNativeMicrophoneChunk(sessionId: string, sequence: number, droppedChunks: number, workletDropped?: number): void;
     onNativeMicrophoneError(callback: (failure: { sessionId: string; code: string }) => void): () => void;
     getNativeMediaDiagnostics(): Promise<NativeCaptureDiagnostics>;
     onActivityChange(callback: (activity: DetectedActivity | null) => void): () => void;

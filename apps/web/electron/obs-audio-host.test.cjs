@@ -329,9 +329,24 @@ test('不合法配置及错误会话不能启动或更改设备', async context 
   await manager.stop('voice-session');
 });
 
-function microphoneBridge({ host, writeDiagnostic = async () => {}, window, platform = 'win32', isClosing = () => false } = {}) {
-  const servers = [], requests = [], messages = [];
-  window ??= { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: (...args) => messages.push(args) } };
+function microphoneBridge({ readyPort = true, host, writeDiagnostic = async () => {}, window, platform = 'win32', isClosing = () => false } = {}) {
+  const servers = [], requests = [], messages = [], ports = [];
+  function createChannel() {
+    const port = new EventEmitter();
+    port.postMessage = packet => messages.push(['chunk', packet]);
+    port.start = () => {};
+    port.close = () => { port.closed = true; port.emit('close'); };
+    ports.push(port);
+    return { port1: port, port2: port };
+  }
+  function acknowledge(sessionId, sequence, rejectedChunks, droppedChunks = 0) {
+    ports.at(-1).emit('message', { data: { type: 'accepted', sessionId, sequence, rejectedChunks, droppedChunks } });
+  }
+  window ??= { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: (...args) => messages.push(args),
+    postMessage: (channel, sessionId, [port]) => {
+      assert.equal(channel, 'media:native-microphone-port');
+      if (readyPort) port.emit('message', { data: { type: 'ready', sessionId } });
+    } } };
   let resolveStart, rejectStart, resolveStop, stopPromise;
   host ??= {
     start: (_pipe, session) => {
@@ -346,7 +361,7 @@ function microphoneBridge({ host, writeDiagnostic = async () => {}, window, plat
     },
     getDiagnostics: async () => ({ droppedChunks: 0 }),
   };
-  const capture = createNativeMicrophone({ host, writeDiagnostic, getWindow: () => window, isClosing, platform,
+  const capture = createNativeMicrophone({ host, createChannel, writeDiagnostic, getWindow: () => window, isClosing, platform,
     createPipeServer: () => {
       const server = new EventEmitter();
       server.listen = () => {};
@@ -354,7 +369,7 @@ function microphoneBridge({ host, writeDiagnostic = async () => {}, window, plat
       servers.push(server); return server;
     } });
   const listen = () => { servers.at(-1).listening = true; servers.at(-1).emit('listening'); };
-  return { capture, host, servers, requests, messages, window, listen,
+  return { capture, host, servers, requests, messages, ports, acknowledge, window, listen,
     ready: () => resolveStart({ sampleRate: 48000, channels: 1, bitsPerSample: 32, nominalChunkMs: 10 }),
     failStart: code => rejectStart(new Error(code)),
     stopped: () => resolveStop({ changed: true }) };
@@ -402,19 +417,19 @@ test('音频分包重组保留发言代次，有界队列丢弃最旧块，仅�
   const socket = connectMicrophonePipe(f), first = microphonePacket(0xffffffff);
   socket.emit('data', first.subarray(0, 4)); assert.equal(f.messages.length, 0);
   socket.emit('data', first.subarray(4));
-  assert.equal(f.messages[0][0], 'media:native-microphone-frame');
+  assert.equal(f.messages[0][0], 'chunk');
   assert.equal(f.messages[0][1].transmissionEpoch, 0xffffffff);
-  assert.equal(f.messages[0][1].frames, 480);
+  assert.equal(f.messages[0][1].pcm.byteLength, 1920);
   assert.equal(Buffer.from(f.messages[0][1].pcm).readFloatLE(0), 0.25);
   socket.emit('data', Buffer.concat(Array.from({ length: 14 }, (_, i) => microphonePacket(i + 1))));
   assert.deepEqual(f.messages.map(([, packet]) => packet.transmissionEpoch), [0xffffffff, 3, 4]);
-  f.capture.acknowledge('other', 1, 0); f.capture.acknowledge('voice-session', 99, 0);
-  f.capture.acknowledge('voice-session', 1, -1); assert.equal(f.messages.length, 3);
-  f.capture.acknowledge('voice-session', 3, 1, 4);
+  f.acknowledge('other', 1, 0); f.acknowledge('voice-session', 99, 0);
+  f.acknowledge('voice-session', 1, -1); assert.equal(f.messages.length, 3);
+  f.acknowledge('voice-session', 3, 1, 4);
   assert.equal(f.messages[3][1].transmissionEpoch, 5);
-  f.capture.acknowledge('voice-session', 3, 100, 100);
+  f.acknowledge('voice-session', 3, 100, 100);
   assert.equal(f.messages.length, 4);
-  f.capture.acknowledge('voice-session', 1, 1, 4);
+  f.acknowledge('voice-session', 1, 1, 4);
   assert.equal(f.messages[4][1].transmissionEpoch, 6);
   f.host.getDiagnostics = async () => ({ droppedChunks: 3, sourceState: 1, sourceFrames: 15, framesReceived: 15,
     pushToTalk: true, transmissionAllowed: true, processingMetrics: { samples: 480 } });
@@ -423,13 +438,64 @@ test('音频分包重组保留发言代次，有界队列丢弃最旧块，仅�
   const delivery = diagnostic.microphoneDelivery;
   assert.deepEqual([delivery.hostDroppedChunks, delivery.mainDroppedChunks, delivery.rendererDroppedChunks,
     delivery.workletDroppedChunks, delivery.pipeReadPackets], [3, 2, 1, 4, 15]);
+  assert.equal(delivery.acknowledgedChunks, 2);
+  assert.ok(Number.isFinite(delivery.maxAckMs));
+  assert.equal(delivery.lastDropBatchChunks, 14);
+  assert.ok(Number.isFinite(delivery.lastDropAckWaitMs));
+  assert.ok(Number.isFinite(delivery.lastDropAgeMs));
   assert.equal(diagnostic.microphoneCapture.processingMetrics.samples, 480);
   const stopping = f.capture.stop('voice-session');
-  socket.emit('data', microphonePacket()); f.capture.acknowledge('voice-session', 2, 1, 4);
+  socket.emit('data', microphonePacket()); f.acknowledge('voice-session', 2, 1, 4);
   assert.equal(f.messages.length, 5);
   f.stopped(); await stopping;
   assert.equal(socket.destroyed, true);
   assert.equal((await f.capture.diagnostics()).microphoneCaptureDroppedChunks, 10);
+});
+
+test('音频线程接通之前不开设备，取消后旧端口的就绪与确认无效', async () => {
+  const f = microphoneBridge({ readyPort: false });
+  const rejected = assert.rejects(f.capture.start('voice-session', settings), /microphoneCaptureSessionStopped/);
+  f.listen(); await delay(0);
+  const old = f.ports[0];
+  assert.equal(f.requests.length, 0);
+  await f.capture.stop('voice-session');
+  await rejected;
+  assert.equal(old.closed, true);
+  old.emit('message', { data: { type: 'ready', sessionId: 'voice-session' } });
+  assert.equal(f.requests.length, 0);
+});
+
+test('音频端口意外关闭会停止采集，旧端口不能确认重开后的同序号音频', async () => {
+  const f = microphoneBridge();
+  await startMicrophoneBridge(f);
+  const old = f.ports[0];
+  old.close();
+  assert.deepEqual(f.messages[0], ['media:native-microphone-error',
+    { sessionId: 'voice-session', code: 'microphoneWorkletClosed' }]);
+  const stopped = f.capture.stop('voice-session');
+  f.stopped(); await stopped;
+  await startMicrophoneBridge(f);
+  connectMicrophonePipe(f).emit('data', microphonePacket());
+  old.emit('message', { data: { type: 'accepted', sessionId: 'voice-session', sequence: 1, rejectedChunks: 0, droppedChunks: 1 } });
+  assert.equal((await f.capture.diagnostics()).microphoneDelivery.acknowledgedChunks, 0);
+  f.acknowledge('voice-session', 1, 0);
+  assert.equal((await f.capture.diagnostics()).microphoneDelivery.acknowledgedChunks, 1);
+  await f.capture.stop('voice-session');
+});
+
+test('音频端口超时或提前关闭时回收本次启动，不留下占用', async context => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const timeout of [false, true]) {
+    const f = microphoneBridge({ readyPort: false });
+    const failed = assert.rejects(f.capture.start('voice-session', settings), timeout ? /microphoneWorkletTimedOut/ : /microphoneWorkletClosed/);
+    f.listen(); await Promise.resolve();
+    if (timeout) context.mock.timers.tick(5000);
+    else f.ports[0].close();
+    await failed;
+    assert.equal(f.capture.sessionId, undefined);
+    assert.equal(f.ports[0].closed, true);
+    assert.equal(f.requests.length, 0);
+  }
 });
 
 test('麦克风停止等待期间不接收迟到的管道连接', async () => {
@@ -456,7 +522,11 @@ test('已有三块待确认时，麦克风总积压仍保留最新十三块以�
     const delivery = (await f.capture.diagnostics()).microphoneDelivery;
     assert.equal(delivery.queuedChunks, 10);
     assert.equal(delivery.mainDroppedChunks, 2);
-    f.capture.acknowledge('voice-session', 2, 0);
+    assert.equal(delivery.acknowledgedChunks, 0);
+    assert.equal(delivery.maxAckMs, null);
+    assert.equal(delivery.lastDropBatchChunks, 12);
+    assert.ok(Number.isFinite(delivery.lastDropPipeGapMs));
+    f.acknowledge('voice-session', 2, 0);
     assert.equal(f.messages[3][1].transmissionEpoch, 6);
   } finally {
     const stopping = f.capture.stop('voice-session');
@@ -665,7 +735,7 @@ for (const reason of ['explicit', 'failure', 'startFailure']) test(`宿主退出
   f.manager.onFailure = (sessionId, code) => bridge.capture.notifyFailure(sessionId, code);
   const starting = bridge.capture.start('voice-session', settings);
   const rejectedStart = reason === 'startFailure' ? assert.rejects(starting, /microphoneCaptureStartFailed/) : null;
-  bridge.listen(); await Promise.resolve();
+  bridge.listen(); await new Promise(resolve => setImmediate(resolve));
   if (reason === 'startFailure') f.children[0].send({ event: 'failed', code: 'microphoneCaptureStartFailed' });
   else { f.children[0].send(ready); await starting; }
   let rejectedStop;

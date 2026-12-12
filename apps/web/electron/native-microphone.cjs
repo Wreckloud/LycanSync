@@ -3,6 +3,7 @@ const { randomUUID } = require('node:crypto');
 
 const { validNativeAudioSessionId } = require('./native-audio-session.cjs');
 const LOOP_SAMPLE_MS = 250;
+const WORKLET_CONNECT_TIMEOUT_MS = 5000;
 const MAX_MICROPHONE_QUEUED_CHUNKS = 12;
 const MAX_MICROPHONE_PENDING_CHUNKS = 13;
 const MAX_MICROPHONE_IN_FLIGHT_CHUNKS = 3;
@@ -27,6 +28,12 @@ function microphoneDelivery(audio, now = performance.now()) {
     mainStallThreadCpuMs: stall?.threadCpuMs ?? null,
     hostDroppedChunks: audio.hostDroppedChunks,
     hostDropSampleAgeMs: audio.hostSampleAt === null ? null : Math.round(now - audio.hostSampleAt),
+    lastDropAgeMs: audio.lastDrop ? Math.round(now - audio.lastDrop.at) : null,
+    lastDropPipeGapMs: audio.lastDrop?.gap ?? null,
+    lastDropBatchChunks: audio.lastDrop?.batch ?? null,
+    lastDropAckWaitMs: audio.lastDrop?.ackWait ?? null,
+    acknowledgedChunks: audio.acknowledgedChunks,
+    maxAckMs: audio.maxAckMs,
     mainDroppedChunks: audio.droppedChunks, rendererDroppedChunks: audio.rendererDroppedChunks,
     workletDroppedChunks: audio.workletDroppedChunks, queuedChunks: audio.queue.length,
   };
@@ -43,17 +50,52 @@ function validMicrophoneSettings(settings) {
     && typeof settings.echoCancellation === 'boolean';
 }
 
-// OBS 宿主持有采集进程；本模块独占页面音频管道、交付队列和该会话的停止状态。
-function createNativeMicrophone({ host: obsAudioHost, getWindow, isClosing, writeDiagnostic: writeMediaDiagnostic,
+// OBS 宿主持有采集进程；本模块独占麦克风管道、交付队列和该会话的停止状态。
+function createNativeMicrophone({ host: obsAudioHost, getWindow, createChannel, isClosing, writeDiagnostic: writeMediaDiagnostic,
   platform = process.platform, createPipeServer = createServer }) {
   let nativeMicrophoneSession;
   let lastMicrophoneDroppedChunks = 0;
+  // 每次开麦只经页面转交一次端口，后续 PCM 和确认直接在主进程与 Worklet 之间传递。
+  function connectWorklet(audio) {
+    const { port1, port2 } = createChannel();
+    audio.port = port1;
+    return new Promise((resolve, reject) => {
+      audio.connectTimeout = setTimeout(() => reject(new Error('microphoneWorkletTimedOut')), WORKLET_CONNECT_TIMEOUT_MS);
+      audio.cancelConnect = () => reject(new Error('microphoneCaptureSessionStopped'));
+      port1.on('message', ({ data }) => {
+        if (audio !== nativeMicrophoneSession || audio.stopping || data?.sessionId !== audio.sessionId) return;
+        if (data.type === 'ready') resolve();
+        if (data.type === 'accepted') {
+          acknowledgeNativeMicrophoneChunk(audio, data.sequence, data.rejectedChunks, data.droppedChunks);
+        }
+      });
+      port1.once('close', () => {
+        if (audio.stopping) return;
+        if (audio.cancelConnect) reject(new Error('microphoneWorkletClosed'));
+        else notifyNativeMicrophoneError(audio, 'microphoneWorkletClosed');
+      });
+      port1.start();
+      try {
+        getWindow().webContents.postMessage('media:native-microphone-port', audio.sessionId, [port2]);
+      } catch (error) {
+        port2.close();
+        reject(error);
+      }
+    }).finally(() => {
+      clearTimeout(audio.connectTimeout);
+      audio.cancelConnect = null;
+    });
+  }
+
   function finishNativeMicrophonePipe(audio, { destroy = false } = {}) {
     if (!audio) return;
     clearInterval(audio.loopTimer);
     audio.stopping = true;
     audio.queue.length = 0;
     audio.inFlight.clear();
+    audio.cancelConnect?.();
+    audio.port?.close();
+    audio.port = null;
     audio.buffer = Buffer.alloc(0);
     if (audio.socket && !audio.socket.destroyed) {
       if (destroy) audio.socket.destroy(); else audio.socket.end();
@@ -69,6 +111,7 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, isClosing, writ
     if (gap >= 500) void writeMediaDiagnostic({ stage: 'microphonePipeReadResumed', ...microphoneDelivery(audio, now) });
     audio.lastRead = now;
     audio.buffer = audio.buffer.length ? Buffer.concat([audio.buffer, incoming]) : incoming;
+    const beforeRead = audio.pipeReadPackets;
     while (audio.buffer.length >= 8) {
       const frames = audio.buffer.readUInt32LE(0);
       const transmissionEpoch = audio.buffer.readUInt32LE(4);
@@ -84,8 +127,12 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, isClosing, writ
       if (audio.queue.length >= Math.min(MAX_MICROPHONE_QUEUED_CHUNKS, MAX_MICROPHONE_PENDING_CHUNKS - audio.inFlight.size)) {
         audio.queue.shift();
         audio.droppedChunks++;
+        // 记录丢块现场，区分管道批量到达与下游确认滞后。
+        const oldest = audio.inFlight.values().next().value;
+        audio.lastDrop = { at: now, gap, batch: audio.pipeReadPackets - beforeRead,
+          ackWait: oldest === undefined ? null : Math.round(now - oldest) };
       }
-      audio.queue.push({ frames, pcm, transmissionEpoch });
+      audio.queue.push({ pcm, transmissionEpoch });
     }
     if (audio.buffer.length > 65_536) {
       notifyNativeMicrophoneError(audio, 'microphoneCaptureBufferOverflow');
@@ -95,26 +142,30 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, isClosing, writ
   }
 
   function drainNativeMicrophoneQueue(audio) {
-    const mainWindow = getWindow();
-    if (nativeMicrophoneSession !== audio || audio.stopping
-        || !mainWindow || mainWindow.isDestroyed() || mainWindow.webContents.isDestroyed()) return;
+    if (nativeMicrophoneSession !== audio || audio.stopping || !audio.port) return;
     // 每块仍由 Worklet 确认，流水发送让正常音频不受单次跨进程往返阻塞。
     while (audio.queue.length && audio.inFlight.size < MAX_MICROPHONE_IN_FLIGHT_CHUNKS) {
       const sequence = ++audio.sequence;
       const packet = audio.queue.shift();
-      audio.inFlight.add(sequence);
-      mainWindow.webContents.send('media:native-microphone-frame', {
-        sessionId: audio.sessionId, sequence, frames: packet.frames, sampleRate: 48_000, channels: 1, pcm: packet.pcm, transmissionEpoch: packet.transmissionEpoch,
-      });
+      audio.inFlight.set(sequence, performance.now());
+      try {
+        audio.port.postMessage({ sequence, pcm: packet.pcm.buffer, transmissionEpoch: packet.transmissionEpoch });
+      } catch {
+        notifyNativeMicrophoneError(audio, 'microphoneWorkletClosed');
+        return;
+      }
     }
   }
 
-  function acknowledgeNativeMicrophoneChunk(sessionId, sequence, droppedChunks, workletDropped = 0) {
-    if (!validNativeAudioSessionId(sessionId) || !Number.isSafeInteger(sequence)
+  function acknowledgeNativeMicrophoneChunk(audio, sequence, droppedChunks, workletDropped) {
+    if (!Number.isSafeInteger(sequence)
         || !Number.isSafeInteger(droppedChunks) || droppedChunks < 0
         || !Number.isSafeInteger(workletDropped) || workletDropped < 0) return;
-    const audio = nativeMicrophoneSession;
-    if (!audio || audio.sessionId !== sessionId || !audio.inFlight.delete(sequence)) return;
+    const sentAt = audio.inFlight.get(sequence);
+    if (sentAt === undefined) return;
+    audio.inFlight.delete(sequence);
+    audio.acknowledgedChunks++;
+    audio.maxAckMs = Math.max(audio.maxAckMs ?? 0, Math.round(performance.now() - sentAt));
     audio.rendererDroppedChunks = Math.max(audio.rendererDroppedChunks, droppedChunks);
     audio.workletDroppedChunks = Math.max(audio.workletDroppedChunks, workletDropped);
     drainNativeMicrophoneQueue(audio);
@@ -150,7 +201,8 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, isClosing, writ
     const server = createPipeServer();
     const audio = {
       sessionId, pipeId, server, socket: undefined, buffer: Buffer.alloc(0), queue: [],
-      inFlight: new Set(), sequence: 0, droppedChunks: 0, rendererDroppedChunks: 0,
+      inFlight: new Map(), acknowledgedChunks: 0, maxAckMs: null, lastDrop: null,
+      sequence: 0, droppedChunks: 0, rendererDroppedChunks: 0,
       stopping: false, failureNotified: false, hostDroppedChunks: null, hostStarted: false, hostReady: false,
       hostSampleAt: null, pipeReadPackets: 0, lastRead: null, maxReadGap: null, workletDroppedChunks: 0,
       loopTick: performance.now(), loopThreadCpu: process.threadCpuUsage?.(), lastStall: null,
@@ -187,6 +239,8 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, isClosing, writ
           server.once('listening', onListening);
           server.listen(`\\\\.\\pipe\\lycansync-microphone-audio-${pipeId}`);
         });
+        if (nativeMicrophoneSession !== audio || audio.stopping) throw new Error('microphoneCaptureSessionStopped');
+        await connectWorklet(audio);
         if (nativeMicrophoneSession !== audio || audio.stopping) throw new Error('microphoneCaptureSessionStopped');
         audio.hostStarted = true;
         const format = await obsAudioHost.start(pipeId, sessionId, settings, deviceId, pushToTalk);
@@ -281,7 +335,7 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, isClosing, writ
   }
 
   return { start: startNativeMicrophoneCapture, stop: stopNativeMicrophoneCapture,
-    acknowledge: acknowledgeNativeMicrophoneChunk, notifyFailure, diagnostics, setTransmission,
+    notifyFailure, diagnostics, setTransmission,
     configure: (sessionId, settings) => obsAudioHost.configure(sessionId, settings),
     cancelTransmission: () => { if (nativeMicrophoneSession) obsAudioHost.cancelTransmission(nativeMicrophoneSession.sessionId); },
     get sessionId() { return nativeMicrophoneSession?.sessionId; } };

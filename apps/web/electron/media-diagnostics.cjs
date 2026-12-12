@@ -178,6 +178,7 @@ async function readDiagnosticEvents(path, startedAt, endedAt) {
         if (stage === 'microphoneCaptureFailed' || stage === 'microphonePipeReadResumed') {
           for (const key of ['pipeReadPackets', 'lastPipeReadAgeMs', 'maxPipeReadGapMs', 'lastMainStallMs', 'lastMainStallAgeMs',
             'mainStallWindowMs', 'mainStallThreadCpuMs',
+            'lastDropAgeMs', 'lastDropPipeGapMs', 'lastDropBatchChunks', 'lastDropAckWaitMs', 'acknowledgedChunks', 'maxAckMs',
             'hostDroppedChunks', 'hostDropSampleAgeMs', 'mainDroppedChunks', 'rendererDroppedChunks', 'workletDroppedChunks', 'queuedChunks']) {
             if (Number.isSafeInteger(entry[key]) && entry[key] >= 0) details[key] = entry[key];
           }

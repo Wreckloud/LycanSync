@@ -8,7 +8,7 @@ interface Processor {
   queue: unknown[];
   pendingAcknowledgements: number[];
   dropped: number;
-  port: { onmessage: (event: { data: unknown }) => void };
+  port: { onmessage: (event: { data: unknown; ports?: unknown[] }) => void };
   process(inputs: unknown[], outputs: Float32Array[][]): boolean;
 }
 function worklet(channels: number) {
@@ -23,19 +23,27 @@ function worklet(channels: number) {
     registerProcessor: (_name: string, type: new () => Processor) => { constructor = type; },
   });
   const processor = new constructor();
+  const audio = {
+    onmessage: (_event: { data: unknown }) => {},
+    postMessage(message: { type: string; sequence: number; droppedChunks: number }) {
+      if (message.type === 'accepted') acknowledgements.push(message);
+    },
+  };
+  if (channels === 1) processor.port.onmessage({ data: { type: 'connect', sessionId: 'session-b' }, ports: [audio] });
+  const input = channels === 1 ? audio : processor.port;
   const send = (sequence: number) => {
     const samples = new Float32Array(480 * channels);
     for (let frame = 0; frame < 480; frame++) {
       for (let channel = 0; channel < channels; channel++) samples[frame * channels + channel] = sequence + channel / 2;
     }
-    processor.port.onmessage({ data: { type: 'chunk', sequence, pcm: samples.buffer } });
+    input.onmessage({ data: { type: 'chunk', transmissionEpoch: 0, sequence, pcm: samples.buffer } });
   };
   const render = (frames = 480) => {
     const output = Array.from({ length: channels }, () => new Float32Array(frames));
     expect(processor.process([], [output])).toBe(true);
     return output;
   };
-  return { processor, acknowledgements, send, render };
+  return { processor, input, acknowledgements, send, render };
 }
 
 describe.each([1, 2])('native audio %i-channel playback flow control', (channels) => {
@@ -105,12 +113,21 @@ async function mainAudio(channels: number, publishing = true) {
   const sent: { sessionId: string; sequence: number; pcm: Uint8Array }[] = [];
   const format = { sampleRate: 48000, channels, bitsPerSample: 32, nominalChunkMs: 10 };
   const window = { isDestroyed: () => false, webContents: { isDestroyed: () => false,
-    send: (_channel: string, packet: typeof sent[number]) => sent.push(packet) } };
+    send: (_channel: string, packet: typeof sent[number]) => sent.push(packet),
+    postMessage: (_channel: string, sessionId: string) => port.emit('message', { data: { type: 'ready', sessionId } }) } };
+  const port = Object.assign(new EventEmitter(), {
+    start() {},
+    close() {},
+    postMessage(packet: { sequence: number; pcm: ArrayBuffer }) {
+      sent.push({ sessionId: 'session-b', sequence: packet.sequence, pcm: new Uint8Array(packet.pcm) });
+    },
+  });
   const video = { sessionId: 'video-b', sourceId: 'monitor:7:0' };
   const capture = (channels === 1 ? createNativeMicrophone : createNativeScreenAudio)({
     host: { start: async () => format, startScreenAudio: async () => format,
       stop: async () => ({ changed: true }), stopScreenAudio: async () => ({ changed: true }),
       getDiagnostics: async () => ({ droppedChunks: 0 }) },
+    createChannel: () => ({ port1: port, port2: {} }),
     getWindow: () => window, getVideo: () => video,
     getRecording: () => ({}), isClosing: () => false, platform: 'win32',
     capability: () => ({ available: true, reason: 'windowsApplicationLoopbackProcessTree' }),
@@ -137,7 +154,8 @@ async function mainAudio(channels: number, publishing = true) {
     return bytes;
   };
   const acknowledge = (sessionId = 'session-b', sequence = sent.at(-1)!.sequence, droppedChunks = 0) =>
-    capture.acknowledge(sessionId, sequence, droppedChunks);
+    channels === 1 ? port.emit('message', { data: { type: 'accepted', sequence, sessionId, rejectedChunks: 0, droppedChunks } })
+      : capture.acknowledge(sessionId, sequence, droppedChunks);
   return { sent, receive: (bytes: Buffer) => socket.emit('data', bytes), packet, acknowledge,
     resumePublishing: () => capture.start('monitor:7:0', 'video-b', 'session-b'),
     stop,
@@ -166,7 +184,7 @@ describe.each([1, 2])('native audio %i-channel pipe buffering', (channels) => {
     const deliver = () => {
       while (sentIndex < main.sent.length) {
         const packet = main.sent[sentIndex++];
-        playback.processor.port.onmessage({ data: { type: 'chunk', sequence: packet.sequence,
+        playback.input.onmessage({ data: { type: 'chunk', transmissionEpoch: 0, sequence: packet.sequence,
           pcm: packet.pcm.buffer.slice(packet.pcm.byteOffset, packet.pcm.byteOffset + packet.pcm.byteLength) } });
         while (acknowledgementIndex < playback.acknowledgements.length) {
           const acknowledgement = playback.acknowledgements[acknowledgementIndex++];
