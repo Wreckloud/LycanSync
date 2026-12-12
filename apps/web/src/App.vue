@@ -1545,7 +1545,7 @@ function participantListening(participant: Participant) {
                       <span><span class="call-state-summary"><strong :class="{ 'is-waiting': callbarConnection !== 'connected' }">{{ STATUS_LABELS[callbarConnection] }}</strong>
                         <ViewingConnectionStatus v-if="connected && localParticipant && !callbarLeaving" :participant="localParticipant"
                           local :revision="rtc.revision" :active="mainWindowVisible && !settingsPresented"
-                          :room="rtc.room" />
+                          voice-only />
                       </span>
                         <small v-if="!callbarLeaving && quickShareWaiting">正在等待游戏窗口…</small>
                         <small v-else-if="!callbarLeaving && connected && rtc.screenShareStarting">正在启动屏幕共享…</small>

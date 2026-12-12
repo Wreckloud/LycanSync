@@ -21,6 +21,7 @@ import { RemoteControlSession, type RemoteControlShare } from './remoteControlSe
 import { SCREEN_ANNOTATIONS_TOPIC, useScreenAnnotations, type AnnotationOverlayPath } from './screenAnnotations';
 import { DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY, DEFAULT_SCREEN_SHARE_QUALITY, recommendedScreenShareQuality, validateCustomScreenShareQuality, canPublishScreenShareMiddleLayer, screenShareContentHint, screenShareDegradationPreference, screenShareLowerLayers, screenShareQuality, screenShareThumbnailPreset, screenShareVideoPreset, type CustomScreenShareQuality, type ScreenShareQualityId } from './screenShareQuality';
 import { syncScreenShareViewing } from './screenShareViewing';
+import { startRoomLatency } from './roomLatency';
 import { startScreenShareReceiveProtection } from './screenShareReceiveProtection';
 
 type RoomStatus = 'idle' | 'joining' | 'connected' | 'reconnecting';
@@ -156,6 +157,9 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   const status = ref<RoomStatus>('idle');
   const joinStage = ref<'microphone' | 'credentials' | 'connecting' | null>(null);
   const participants = shallowRef<Participant[]>([]);
+  watch(() => status.value === 'connected' ? room.value : null, (current, _, onCleanup) => {
+    if (current) onCleanup(startRoomLatency(current));
+  }, { flush: 'sync' });
   watch(() => {
     const current = room.value;
     return status.value === 'connected' && current && participants.value.some(participant =>

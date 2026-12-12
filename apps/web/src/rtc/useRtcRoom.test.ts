@@ -2,6 +2,7 @@ import { computed, effectScope, ref, watch } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LocalAudioTrack, Track } from 'livekit-client';
 import { useRtcRoom } from './useRtcRoom';
+import { roomLatency } from './roomLatency';
 import type { CustomScreenShareQuality } from './screenShareQuality';
 import type { ScreenSharePreferences } from '../settings/screenSharePreferences';
 import { encodeRemoteControlMessage, REMOTE_CONTROL_TOPIC, type RemoteControlMessage } from './remoteControl';
@@ -239,6 +240,10 @@ vi.mock('livekit-client', () => {
       this.handlers.set(event, [...(this.handlers.get(event) ?? []), callback]);
       return this;
     }
+    off(event: string, callback: (...args: unknown[]) => void) {
+      this.handlers.set(event, this.handlers.get(event)?.filter(listener => listener !== callback) ?? []);
+      return this;
+    }
     emit(event: string, ...args: unknown[]) { this.handlers.get(event)?.forEach((callback) => callback(...args)); }
     registerByteStreamHandler = vi.fn();
     async connect() {
@@ -427,6 +432,57 @@ function configureNativeScreenDesktop(options: {
 
 describe('room media lifecycle', () => {
   const musicSource = { id: 'isolated-player', application: 'vlc', name: 'VLC' };
+
+  it('没有共享或麦克风轨道也能交换各自的延迟，旧反馈到期且离房后不再接收', async () => {
+    configureNativeMicrophoneDesktop();
+    vi.useFakeTimers();
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom())!;
+    try {
+      const friend = addRemoteParticipant('friend');
+      await rtc.join('voice');
+      await rtc.setMediaEnabled(Track.Source.Microphone, false);
+      const room = rtc.room.value!;
+      const remote = room.remoteParticipants.get(friend.identity)!;
+      const topic = 'lycansync.latency.v1';
+      const receive = (payload: Uint8Array, sender = friend) => mockRoom().emit('dataReceived', payload, sender, 1, topic);
+      const getStats = vi.fn(async () => new Map<string, unknown>([
+        ['transport', { id: 'transport', type: 'transport', selectedCandidatePairId: 'pair' }],
+        ['pair', { type: 'candidate-pair', id: 'pair', state: 'succeeded', responsesReceived: 1, currentRoundTripTime: 0.302 }],
+      ]));
+      Object.assign(room, { engine: { pcManager: { publisher: { getStats } } } });
+      receive(Uint8Array.of(0, 1), { ...friend });
+      receive(Uint8Array.of(1));
+      expect(roomLatency(remote)).toBeUndefined();
+      receive(Uint8Array.of(0, 32));
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(roomLatency(remote)).toBe(32);
+      expect(roomLatency(room.localParticipant)).toBe(302);
+      expect(rtcMocks.publishData).toHaveBeenCalledWith(Uint8Array.of(1, 46), { topic, reliable: false });
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(roomLatency(remote)).toBeUndefined();
+      expect(roomLatency(room.localParticipant)).toBeUndefined();
+      expect(rtcMocks.sentPackets.filter(packet => packet.options.topic === topic)).toHaveLength(1);
+      receive(Uint8Array.of(1, 2));
+      expect(roomLatency(remote)).toBe(258);
+      mockRoom().emit('connectionStateChanged', 'reconnecting');
+      expect(roomLatency(remote)).toBeUndefined();
+      receive(Uint8Array.of(0, 24));
+      expect(roomLatency(remote)).toBeUndefined();
+      mockRoom().emit('connectionStateChanged', 'connected');
+      receive(Uint8Array.of(0, 24));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(roomLatency(remote)).toBe(24);
+      expect(roomLatency(room.localParticipant)).toBe(302);
+      room.remoteParticipants.delete(friend.identity);
+      mockRoom().emit('participantDisconnected', friend);
+      expect(roomLatency(remote)).toBeUndefined();
+      await rtc.leave();
+      receive(Uint8Array.of(0, 25));
+      expect(roomLatency(remote)).toBeUndefined();
+      expect(roomLatency(room.localParticipant)).toBeUndefined();
+    } finally { scope.stop(); vi.useRealTimers(); }
+  });
 
   it('伴奏独立发布立体声音轨，停止画面时继续播放，离房释放', async () => {
     configureNativeScreenDesktop();

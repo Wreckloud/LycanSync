@@ -1,0 +1,65 @@
+import { shallowReactive } from 'vue';
+import { RoomEvent, type Participant, type RemoteParticipant, type Room } from 'livekit-client';
+import { createRoomLatencySampler } from './mediaStats';
+
+const LATENCY_TOPIC = 'lycansync.latency.v1';
+const SAMPLE_MS = 2_000;
+const EXPIRE_MS = 12_000;
+const milliseconds = shallowReactive(new WeakMap<Participant, number>());
+
+export function roomLatency(participant: Participant) {
+  return milliseconds.get(participant);
+}
+
+/** 每个成员只测自己的主连接。接收远端轨道测到的往返时间仍属于本机。 */
+export function startRoomLatency(room: Room) {
+  const measure = createRoomLatencySampler(room);
+  const expiry = new Map<Participant, ReturnType<typeof setTimeout>>();
+  let timer: ReturnType<typeof setTimeout>;
+  let stopped = false;
+
+  function forget(participant: Participant) {
+    clearTimeout(expiry.get(participant));
+    expiry.delete(participant);
+    milliseconds.delete(participant);
+  }
+
+  function update(participant: Participant, value: number) {
+    clearTimeout(expiry.get(participant));
+    milliseconds.set(participant, value);
+    expiry.set(participant, setTimeout(() => forget(participant), EXPIRE_MS));
+  }
+
+  function receive(payload: Uint8Array, sender?: RemoteParticipant, _kind?: unknown, topic?: string) {
+    if (topic !== LATENCY_TOPIC || payload.length !== 2 || !sender || room.remoteParticipants.get(sender.identity) !== sender) return;
+    update(sender, payload[0] * 256 + payload[1]);
+  }
+
+  async function sample() {
+    try {
+      const measured = await measure();
+      if (stopped || measured === null) return;
+      const value = Math.round(measured);
+      if (value < 0 || value > 0xffff) return;
+      update(room.localParticipant, value);
+      if (!room.remoteParticipants.size || room.localParticipant.permissions?.canPublishData === false) return;
+      // 两字节大端毫秒数，过期样本不重传，身份只取房间事件中的发送者。
+      await room.localParticipant.publishData(Uint8Array.of(value >> 8, value), { topic: LATENCY_TOPIC, reliable: false });
+    } catch {
+      // 统计或数据通道暂不可用时等下次新样本，已有数值按原期限失效。
+    } finally {
+      if (!stopped) timer = setTimeout(sample, SAMPLE_MS);
+    }
+  }
+
+  room.on(RoomEvent.DataReceived, receive);
+  room.on(RoomEvent.ParticipantDisconnected, forget);
+  void sample();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    room.off(RoomEvent.DataReceived, receive);
+    room.off(RoomEvent.ParticipantDisconnected, forget);
+    for (const participant of expiry.keys()) forget(participant);
+  };
+}

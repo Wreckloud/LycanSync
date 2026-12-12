@@ -63,6 +63,7 @@ test.beforeEach(async ({ page }, testInfo) => {
 import { ref, shallowRef, markRaw } from ${JSON.stringify(vuePath)};
 import { LocalVideoTrack, RemoteAudioTrack, RemoteVideoTrack, RemoteTrackPublication, Track, TrackEvent, RoomEvent } from ${JSON.stringify(livekitPath)};
 import { useScreenAnnotations } from '/src/rtc/screenAnnotations.ts';
+import { startRoomLatency } from '/src/rtc/roomLatency.ts';
 export function useRtcRoom(options) {
   const revision = ref(0), status = ref('idle'), room = shallowRef(null), participants = shallowRef([]);
   const listening = ref(true), microphoneIntent = ref(false), microphoneEnabled = ref(false);
@@ -76,9 +77,11 @@ export function useRtcRoom(options) {
     const publication = local.getTrackPublication(Track.Source.ScreenShare);
     return publication ? { sid: publication.trackSid } : null;
   }, avatar: options?.annotationAvatar }));
+  let stopLatency;
   const makeRoom = () => {
     const callbacks = new Map();
-    return markRaw({ localParticipant: local, remoteParticipants: new Map(friends.map((member) => [member.identity, member])), state: 'connected',
+    return markRaw({ engine: { pcManager: { publisher: { getStats: async () => reports.local || new Map() } } },
+      localParticipant: local, remoteParticipants: new Map(friends.map((member) => [member.identity, member])), state: 'connected',
       on(name, callback) { const listeners = callbacks.get(name) || new Set(); listeners.add(callback); callbacks.set(name, listeners); return this; },
       off(name, callback) { callbacks.get(name)?.delete(callback); return this; },
       emit(name, ...args) { for (const callback of callbacks.get(name) || []) callback(...args); }
@@ -121,6 +124,7 @@ export function useRtcRoom(options) {
   }); };
   const local = makeParticipant('user-viewing-user', '自己', true);
   local.publishData = async (payload, options) => {
+    if (options?.topic === 'lycansync.latency.v1') return;
     annotationPackets.push({ message: JSON.parse(new TextDecoder().decode(payload)), options });
     for (const identity of options?.destinationIdentities ?? []) {
       const owner = annotationOwners.get(identity);
@@ -142,14 +146,14 @@ export function useRtcRoom(options) {
     requestControl(identity) { remoteControlRequest.value = { identity, requestId: identity + '-incoming' }; },
     controlApprovals() { return controlApprovals.slice(); },
     transport(identity, ms) {
-      const participant = friends.find(friend => friend.identity === identity);
+      const participant = identity === 'local' ? local : friends.find(friend => friend.identity === identity);
       participant.connectionQuality = 'good';
-      participant.isMicrophoneEnabled = true;
+      if (participant !== local) room.value.emit(RoomEvent.DataReceived, Uint8Array.of(ms >> 8, ms), participant, 1, 'lycansync.latency.v1');
       reports[identity] = new Map([
         ['audio', { id: 'audio', type: 'inbound-rtp', kind: 'audio', transportId: 'transport' }],
         ['video', { id: 'video', type: 'inbound-rtp', kind: 'video', frameWidth: 1280, frameHeight: 720, transportId: 'transport',
           get timestamp() { return performance.now(); }, get framesDecoded() { return Math.floor(performance.now() * .06); } }],
-        ['transport', { type: 'transport', selectedCandidatePairId: 'pair' }],
+        ['transport', { id: 'transport', type: 'transport', selectedCandidatePairId: 'pair' }],
         ['pair', { id: 'pair', type: 'candidate-pair', state: 'succeeded', currentRoundTripTime: ms / 1000, responsesReceived: ms }],
       ]);
       revision.value++;
@@ -269,11 +273,13 @@ export function useRtcRoom(options) {
     screenShareQualityBusy: ref(false), screenShareSourceBusy: ref(false),
     currentScreenShareAudioMode: ref('unavailable'),
     async join(_groupId, onConnected) { room.value = makeRoom();
+      stopLatency = startRoomLatency(room.value);
       listening.value = true; microphoneIntent.value = true; microphoneEnabled.value = true;
       local.isMicrophoneEnabled = true;
       participants.value = [local, ...friends]; status.value = 'connected'; revision.value++;
       onConnected?.(); return true; },
-    async leave() { [local, ...friends].forEach((member) => member.isScreenShareEnabled = false);
+    async leave() { stopLatency();
+      [local, ...friends].forEach((member) => member.isScreenShareEnabled = false);
       microphoneIntent.value = false; microphoneEnabled.value = false; local.isMicrophoneEnabled = false;
       room.value = null; participants.value = []; status.value = 'idle'; revision.value++; },
     async updateListeningState(enabled) {
@@ -1044,21 +1050,37 @@ test('窄网格保留刚聚焦画面的中层，其余画面维持低层', async
 });
 
 test('观看状态使用实际往返延迟，滚轮进网格且网格选中一路后放大', async ({ page }, testInfo) => {
-  await sharing(page, ['A', 'B']);
   const memberSignal = (name: string) => page.getByTestId('participant-card').filter({ hasText: name }).locator('.member-signal .signal-bars');
   const tooltip = page.getByRole('tooltip');
+  async function captureSignal(name: string) {
+    await expect(tooltip).toBeVisible();
+    await page.evaluate(() => Promise.all(document.getAnimations().filter(animation =>
+      (animation.effect as KeyframeEffect)?.target?.matches('.hover-hint')).map(animation => animation.finished)));
+    const bounds = (await tooltip.boundingBox())!;
+    await page.screenshot({ path: testInfo.outputPath(name), clip: {
+      x: Math.max(0, bounds.x - 165), y: Math.max(0, bounds.y - 36), width: bounds.width + 185, height: bounds.height + 72,
+    } });
+  }
   const audioOnly = memberSignal('成员C');
   await audioOnly.hover();
   await expect(tooltip).toContainText('延迟：暂无数据');
   await page.evaluate(() => (window as unknown as { __viewingTest: { transport(id: string, ms: number): void } }).__viewingTest.transport('C', 32));
   await expect(tooltip).toContainText('连接质量：良好 延迟：32 ms');
   await expect(tooltip).not.toContainText('画面');
+  await captureSignal('voice-member.png');
   await page.mouse.move(2, 2);
   await expect(tooltip).toHaveCount(0);
   await page.keyboard.press('Tab');
   await audioOnly.focus();
   await expect(audioOnly).toHaveAccessibleDescription(/延迟：32 ms/);
   await audioOnly.blur();
+  const latency = page.locator('.callbar .latency');
+  await page.evaluate(() => (window as unknown as { __viewingTest: { transport(id: string, ms: number): void } }).__viewingTest.transport('local', 38));
+  await expect(latency).toHaveText('38 ms');
+  await page.locator('.callbar .signal-bars').hover();
+  await expect(tooltip).toHaveText('连接质量：良好 延迟：38 ms');
+  await captureSignal('voice-self.png');
+  await sharing(page, ['A', 'B']);
   await page.evaluate(() => (window as unknown as { __viewingTest: { microphones(ids: string[]): void } }).__viewingTest.microphones([]));
   await page.evaluate(() => {
     const room = (window as unknown as { __viewingTest: { control(id: string): void; addShareAudio(ids: string[]): void } }).__viewingTest;
@@ -1068,23 +1090,23 @@ test('观看状态使用实际往返延迟，滚轮进网格且网格选中一�
   await page.getByRole('button', { name: '观看成员A的共享画面' }).click();
   const connection = page.locator('.viewing-tile .viewing-connection');
   await expect(connection).not.toHaveAttribute('title');
-  const latency = page.locator('.callbar .latency');
-  await expect(latency).toHaveText('—');
+  await expect(latency).toHaveText('38 ms');
   await expect(connection.locator('.latency')).toHaveCount(0);
   const cardSignal = page.locator('.participant-card.is-card .participant-name .member-signal').first();
   const bounds = await cardSignal.boundingBox();
   expect(bounds!.width).toBe(bounds!.height);
+  await page.locator('.viewing-surface').hover();
+  await connection.locator('.signal-bars').hover();
   const initialWidth = (await connection.boundingBox())!.width;
   for (const ms of [9, 100]) {
     await page.evaluate(value => (window as unknown as { __viewingTest: { transport(id: string, ms: number): void } }).__viewingTest.transport('A', value), ms);
-    await expect(latency).toHaveText(ms + ' ms');
+    await expect(connection.locator('.signal-bars')).toHaveAccessibleDescription(new RegExp('延迟：' + ms + ' ms'));
+    await expect(latency).toHaveText('38 ms');
     expect((await connection.boundingBox())!.width).toBe(initialWidth);
     await expect(cardSignal.locator('i')).toHaveCount(3);
     await expect(cardSignal.locator('.lit')).toHaveCount(2);
     await expect(page.locator('.viewing-tile .signal-bars .lit')).toHaveCount(2);
   }
-  await page.locator('.viewing-surface').hover();
-  await connection.locator('.signal-bars').hover();
   await expect(page.getByRole('tooltip')).toContainText('连接质量：良好 延迟：100 ms');
   await expect(page.getByRole('tooltip')).toContainText('画面：1280×720 · 60 fps');
   await page.screenshot({ path: testInfo.outputPath('focus-network.png') });

@@ -371,7 +371,7 @@ onBeforeUnmount(() => {
         <strong :title="media.name">{{ media.name }}{{ isLocal ? '（你）' : '' }}</strong>
         <ViewingConnectionStatus v-if="variant === 'card' && !isLocal" class="member-signal" compact :local="false"
           :participant="participant" :subject="media.name" :revision="revision" :active="viewActive && !privateControl"
-          :voice-track="participant.getTrackPublication(Track.Source.Microphone)?.track" :snapshot="snapshot" />
+          :snapshot="snapshot" />
       </span>
       <button v-if="variant === 'viewer' && showFullscreen" type="button" class="viewer-action"
         :aria-label="'切换全屏观看' + media.name + '的共享画面'" :disabled="!media.track || sharePaused || !fullscreenAvailable"

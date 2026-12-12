@@ -1,23 +1,20 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import ConnectionSignal from './ConnectionSignal.vue';
-import { Track, type Participant, type Room } from 'livekit-client';
+import { Track, type Participant } from 'livekit-client';
 import type { MediaDiagnosticsSnapshot } from '../diagnostics/mediaDiagnostics';
-import { createRoomLatencySampler, readVideoLayers, type VideoLayerStats } from '../rtc/mediaStats';
+import { roomLatency } from '../rtc/roomLatency';
+import { readVideoLayers, type VideoLayerStats } from '../rtc/mediaStats';
 
 const props = defineProps<{ participant: Participant; revision: number; active: boolean; local: boolean;
-  compact?: boolean; subject?: string; room?: Room | null; snapshot?: MediaDiagnosticsSnapshot | null }>();
+  compact?: boolean; subject?: string; voiceOnly?: boolean; snapshot?: MediaDiagnosticsSnapshot | null }>();
 const indicator = ref<HTMLElement | null>(null);
-const latency = ref<number>();
-const measuredRoomLatency = ref(false);
+const latency = computed(() => roomLatency(props.participant));
 const picture = ref('');
 const hovered = ref(false);
 const focused = ref(false);
 const detail = computed(() => [
-  props.room
-    ? latency.value !== undefined ? '到语音服务器的延迟：' + latency.value + ' ms'
-      : measuredRoomLatency.value ? '暂未收到新的延迟数据' : '正在测量到语音服务器的延迟'
-    : '延迟：' + (latency.value === undefined ? '暂无数据' : latency.value + ' ms'),
+  '延迟：' + (latency.value === undefined ? '暂无数据' : latency.value + ' ms'),
   picture.value,
 ].filter(Boolean).join('\n'));
 const visible = ref(false);
@@ -44,32 +41,19 @@ const quality = computed(() => {
   return props.participant.connectionQuality;
 });
 const sampling = computed(() => props.active && visible.value && (!props.compact || hovered.value || focused.value));
-watch([() => sampling.value ? props.room : undefined, () => {
+watch(() => {
   void props.revision;
-  if (sampling.value && !props.room) return props.participant.getTrackPublication(Track.Source.ScreenShare)?.track;
-}], ([room, track], _, cleanup) => {
-  latency.value = undefined;
-  measuredRoomLatency.value = false;
+  if (sampling.value && !props.voiceOnly) return props.participant.getTrackPublication(Track.Source.ScreenShare)?.track;
+}, (track, _, cleanup) => {
   picture.value = '';
-  if (!room && !track) return;
-  const sampleRoomLatency = room && createRoomLatencySampler(room);
+  if (!track) return;
   const previous: Parameters<typeof readVideoLayers>[2] = new Map();
   const trackId = track?.mediaStreamTrack?.id;
   let timer: ReturnType<typeof setTimeout>;
   let stopped = false;
-  let lastLatencyAt = 0;
   cleanup(() => { stopped = true; clearTimeout(timer); });
   async function sample() {
     try {
-      if (sampleRoomLatency) {
-        const milliseconds = await sampleRoomLatency();
-        if (!stopped && milliseconds !== null) {
-          latency.value = Math.round(milliseconds);
-          measuredRoomLatency.value = true;
-          lastLatencyAt = Date.now();
-        }
-        return;
-      }
       const snapshot = props.snapshot;
       const time = snapshot ? Date.parse(snapshot.time) : 0;
       const stream = Date.now() - time < 4000 && snapshot?.streams.find(item =>
@@ -85,18 +69,10 @@ watch([() => sampling.value ? props.room : undefined, () => {
       const layer = layers.find(item => (item.bitrateKbps ?? 0) > 0) ?? layers[0];
       const metrics = layer && [layer.size === '未知' ? '' : layer.size, layer.fps == null ? '' : layer.fps + ' fps'].filter(Boolean).join(' · ');
       picture.value = metrics ? '画面：' + metrics : '';
-      if (layer?.transportRoundTripMs != null) {
-        latency.value = layer.transportRoundTripMs;
-        lastLatencyAt = stream ? time : Date.now();
-      }
     } catch {
       if (!stopped) picture.value = '';
-      // 暂留最近一次有效采样，超过有效期时统一清空。
     } finally {
-      if (!stopped) {
-        if (Date.now() - lastLatencyAt > 12000) latency.value = undefined;
-        timer = setTimeout(sample, 2000);
-      }
+      if (!stopped) timer = setTimeout(sample, 2000);
     }
   }
   void sample();
