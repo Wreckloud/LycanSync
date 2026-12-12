@@ -64,3 +64,42 @@ it('缓存只留32张，重新关联后丢弃旧封面；失败不缓存', async
   const retried = f.loadRecordingThumbnail('lycan://app/recordings/0', new AbortController().signal);
   await f.finish(35); await retried; expect(f.videos).toHaveLength(36);
 });
+
+it('同一封面共享解码，单个调用方取消不影响另一个', async () => {
+  const f = await fixture();
+  const list = new AbortController();
+  const first = f.loadRecordingThumbnail('same', list.signal).catch(() => 'cancelled');
+  const second = f.loadRecordingThumbnail('same', new AbortController().signal);
+  const other = f.loadRecordingThumbnail('other', new AbortController().signal);
+  expect(f.videos.map(video => video.src)).toEqual(['same', 'other']);
+  list.abort();
+  expect(await first).toBe('cancelled');
+  expect(f.videos[0]!.pause).not.toHaveBeenCalled();
+  await f.finish(0); await f.finish(1);
+  expect(await second).toBe(f.cover);
+  await other;
+});
+
+it('失效时取消全部等待者，新请求不会复用旧任务', async () => {
+  const f = await fixture();
+  const source = 'lycan://app/recordings/old';
+  const old = [1, 2].map(() => f.loadRecordingThumbnail(source, new AbortController().signal).catch(() => 'cancelled'));
+  f.forgetRecordingThumbnail('old');
+  const fresh = f.loadRecordingThumbnail(source, new AbortController().signal);
+  expect(await Promise.all(old)).toEqual(['cancelled', 'cancelled']);
+  expect(f.videos[0]!.removeAttribute).toHaveBeenCalledWith('src');
+  await f.finish(1);
+  expect(await fresh).toBe(f.cover);
+});
+
+it('排队期间所有调用方离开，不再创建播放器', async () => {
+  const f = await fixture();
+  const visible = ['one', 'two'].map(source => f.loadRecordingThumbnail(source, new AbortController().signal));
+  const first = new AbortController(), second = new AbortController();
+  const queued = [first, second].map(owner => f.loadRecordingThumbnail('queued', owner.signal).catch(() => 'cancelled'));
+  first.abort(); second.abort();
+  expect(await Promise.all(queued)).toEqual(['cancelled', 'cancelled']);
+  await f.finish(0); await f.finish(1);
+  await Promise.all(visible);
+  expect(f.videos).toHaveLength(2);
+});

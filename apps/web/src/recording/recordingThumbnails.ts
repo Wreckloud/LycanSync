@@ -3,7 +3,13 @@ const durations = new WeakMap<ImageData, number>();
 export function recordingThumbnailDuration(cover: ImageData) { return durations.get(cover); }
 
 const covers = new Map<string, ImageData>();
-const pending = new Set<{ source: string; signal: AbortSignal; resolve: (cover: ImageData) => void; reject: (error: unknown) => void; abort: () => void }>();
+interface ThumbnailTask {
+  source: string;
+  controller: AbortController;
+  waiters: Set<(cover?: ImageData, error?: unknown) => void>;
+}
+const tasks = new Map<string, ThumbnailTask>();
+const pending = new Set<ThumbnailTask>();
 let decoding = 0;
 
 // 只附带已解码的缩略图，立即发送时不因读取原片而阻塞群消息登记。
@@ -20,7 +26,10 @@ export function cachedRecordingJpeg(source: string): string | undefined {
 }
 
 export function forgetRecordingThumbnail(id: string) {
-  covers.delete(`lycan://app/recordings/${encodeURIComponent(id)}`);
+  const source = `lycan://app/recordings/${encodeURIComponent(id)}`;
+  covers.delete(source);
+  const task = tasks.get(source);
+  if (task) cancel(task);
 }
 
 export function loadRecordingThumbnail(source: string, signal: AbortSignal): Promise<ImageData> {
@@ -30,33 +39,58 @@ export function loadRecordingThumbnail(source: string, signal: AbortSignal): Pro
     covers.delete(source); covers.set(source, cached);
     return Promise.resolve(cached);
   }
+  const existing = tasks.get(source);
+  const task: ThumbnailTask = existing ?? { source, controller: new AbortController(), waiters: new Set() };
   return new Promise((resolve, reject) => {
-    const task = { source, signal, resolve, reject, abort: () => {
-      if (pending.delete(task)) reject(signal.reason);
-    } };
+    const finish = (cover?: ImageData, error?: unknown) => {
+      signal.removeEventListener('abort', abort);
+      if (cover) resolve(cover); else reject(error);
+    };
+    const abort = () => {
+      task.waiters.delete(finish);
+      reject(signal.reason);
+      if (!task.waiters.size) cancel(task);
+    };
+    task.waiters.add(finish);
+    signal.addEventListener('abort', abort, { once: true });
+    if (existing) return;
+    tasks.set(source, task);
     pending.add(task);
-    signal.addEventListener('abort', task.abort, { once: true });
     drain();
   });
+}
+
+function cancel(task: ThumbnailTask) {
+  tasks.delete(task.source);
+  pending.delete(task);
+  task.controller.abort();
+  for (const finish of task.waiters) finish(undefined, task.controller.signal.reason);
+  task.waiters.clear();
 }
 
 function drain() {
   while (decoding < 2 && pending.size) {
     const task = pending.values().next().value!;
     pending.delete(task);
-    task.signal.removeEventListener('abort', task.abort);
-    const cached = covers.get(task.source);
-    if (cached) {
-      covers.delete(task.source); covers.set(task.source, cached);
-      task.resolve(cached); continue;
-    }
     decoding++;
-    void decode(task.source, task.signal).then(cover => {
-      if (task.signal.aborted) { task.reject(task.signal.reason); return; }
-      covers.delete(task.source); covers.set(task.source, cover);
-      if (covers.size > 32) covers.delete(covers.keys().next().value!);
-      task.resolve(cover);
-    }, task.reject).finally(() => { decoding--; drain(); });
+    void decodeThumbnail(task);
+  }
+}
+
+async function decodeThumbnail(task: ThumbnailTask) {
+  const { source, controller, waiters } = task;
+  try {
+    const cover = await decode(source, controller.signal);
+    if (controller.signal.aborted) return;
+    covers.set(source, cover);
+    if (covers.size > 32) covers.delete(covers.keys().next().value!);
+    for (const finish of waiters) finish(cover);
+  } catch (error) {
+    for (const finish of waiters) finish(undefined, error);
+  } finally {
+    if (tasks.get(source) === task) tasks.delete(source);
+    decoding--;
+    drain();
   }
 }
 
