@@ -157,6 +157,55 @@ function persistenceBridge() {
   return bridge;
 }
 
+it('同一次快照写入期间的多个问题标记只补存一次，并保留全部标记', async () => {
+  const { report } = setup(true);
+  const bridge = persistenceBridge();
+  const saves = vi.mocked(bridge.saveDiagnosticSnapshot);
+  let finishFirst!: (bytes: number) => void;
+  saves.mockReturnValueOnce(new Promise(resolve => { finishFirst = resolve; }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(saves).toHaveBeenCalledOnce();
+  report.markProblem('audio-breakup');
+  report.markProblem('no-audio');
+  report.markProblem('other');
+  finishFirst(2048);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(saves).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(saves.mock.lastCall![0]).problemMarkers.map((marker: { category: string }) => marker.category))
+    .toEqual(['audio-breakup', 'no-audio', 'other']);
+});
+
+it('补存启动后记下的新标记在退出时继续保存，清除等待最终写入', async () => {
+  const { report } = setup(true);
+  const bridge = persistenceBridge();
+  const saves = vi.mocked(bridge.saveDiagnosticSnapshot);
+  let failActive!: (error: Error) => void;
+  saves.mockReturnValueOnce(new Promise((_resolve, reject) => { failActive = reject; }));
+  await vi.advanceTimersByTimeAsync(0);
+  report.markProblem('audio-breakup');
+  let finishQueued!: (bytes: number) => void;
+  saves.mockReturnValueOnce(new Promise(resolve => { finishQueued = resolve; }));
+  failActive(new Error('disk busy'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(saves).toHaveBeenCalledTimes(2);
+  expect(report.persistenceError.value).toContain('自动保存失败');
+  report.markProblem('no-audio');
+  report.beginClose();
+  const flushing = report.flush();
+  const clearing = report.clearSaved();
+  expect(bridge.clearSavedDiagnosticReports).not.toHaveBeenCalled();
+  finishQueued(2048);
+  await Promise.all([flushing, clearing]);
+  expect(saves).toHaveBeenCalledTimes(3);
+  expect(JSON.parse(saves.mock.lastCall![0])).toMatchObject({
+    stopReason: 'closed',
+    problemMarkers: [{ category: 'audio-breakup' }, { category: 'no-audio' }],
+  });
+  expect(bridge.clearSavedDiagnosticReports).toHaveBeenCalledAfter(saves);
+  expect(report.problemMarkers.value).toHaveLength(0);
+  expect(report.persistenceError.value).toBe('');
+});
+
 it('只在用户点击时上传诊断，失败后保留本机报告并允许重试', async () => {
   const { report } = setup(true);
   const bridge = persistenceBridge();

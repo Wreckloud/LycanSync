@@ -466,6 +466,8 @@ export function useDiagnosticReport(options: {
   let nextSegmentNumber = 1;
   let lastCheckpointAt = -Infinity;
   let checkpointPromise: Promise<void> | null = null;
+  let checkpointRequested = false;
+  let clearingSaved = false;
   let savedReportRefreshedAfterCheckpoint = false;
   let closing = false;
   let savedReportGeneration = 0;
@@ -788,29 +790,45 @@ export function useDiagnosticReport(options: {
     }
   }
 
+  function hasCheckpointContent(force: boolean) {
+    const latestSample = samples.at(-1);
+    return startedAt !== null && (problemMarkers.value.length > 0
+      || (force ? samples.some(hasUsage) : latestSample !== undefined && hasUsage(latestSample)));
+  }
+
+  async function writeCheckpoint(bridge: NonNullable<typeof window.lycanDesktop>, force: boolean) {
+    lastCheckpointAt = performance.now();
+    try {
+      const bytes = await bridge.saveDiagnosticSnapshot(await serializeDiagnosticReport(createReport('')));
+      if (disposed || bytes === null) return;
+      savedSizeBytes.value = bytes;
+      persistenceError.value = '';
+      if (force || !savedReportRefreshedAfterCheckpoint) {
+        await refreshSavedReport(); savedReportRefreshedAfterCheckpoint = true;
+      }
+    } catch { if (!disposed) persistenceError.value = '详细报告自动保存失败，当前内存记录仍可导出；请检查安装目录空间和写入权限。'; }
+  }
+
   async function checkpoint(force = false): Promise<void> {
     const bridge = window.lycanDesktop;
-    if (!bridge?.saveDiagnosticSnapshot || !startedAt || (!samples.length && !problemMarkers.value.length)
-        || (!problemMarkers.value.length && (force ? !samples.some(hasUsage) : !hasUsage(samples[samples.length - 1])))) return;
+    if (clearingSaved || !bridge?.saveDiagnosticSnapshot || !hasCheckpointContent(force)) return;
     if (checkpointPromise) {
-      if (force) { await checkpointPromise; return checkpoint(true); }
-      return;
+      if (!force) return;
+      checkpointRequested = true;
+      return checkpointPromise;
     }
     if (!force && performance.now() - lastCheckpointAt < CHECKPOINT_INTERVAL_MS) return;
-    lastCheckpointAt = performance.now();
-    checkpointPromise = serializeDiagnosticReport(createReport(''))
-      .then(text => bridge.saveDiagnosticSnapshot(text))
-      .then(async (bytes) => {
-        if (disposed || bytes === null) return;
-        savedSizeBytes.value = bytes;
-        persistenceError.value = '';
-        if (force || !savedReportRefreshedAfterCheckpoint) {
-          await refreshSavedReport(); savedReportRefreshedAfterCheckpoint = true;
-        }
-      })
-      .catch(() => { if (!disposed) persistenceError.value = '详细报告自动保存失败，当前内存记录仍可导出；请检查安装目录空间和写入权限。'; })
-      .finally(() => { checkpointPromise = null; });
-    await checkpointPromise;
+    checkpointPromise = (async () => {
+      try {
+        do {
+          // 本次写入取走已有请求，期间的新标记再触发下一份快照。
+          checkpointRequested = false;
+          await writeCheckpoint(bridge, force);
+          force = true;
+        } while (checkpointRequested && hasCheckpointContent(true));
+      } finally { checkpointPromise = null; }
+    })();
+    return checkpointPromise;
   }
 
   // 退出仍要写完诊断快照，此时主进程已停止提供报告列表。
@@ -829,7 +847,7 @@ export function useDiagnosticReport(options: {
   async function clearSaved() {
     const bridge = window.lycanDesktop;
     if (!bridge || disposed || saving.value || recording.value) return;
-    saving.value = true; error.value = '';
+    clearingSaved = true; saving.value = true; error.value = '';
     generation++;
     savedReportGeneration++;
     try {
@@ -849,7 +867,7 @@ export function useDiagnosticReport(options: {
       lastCheckpointAt = -Infinity;
       sampler = createMediaDiagnosticsSampler();
     } catch { if (!disposed) error.value = '无法清除详细报告，请检查安装目录写入权限后重试。'; }
-    finally { saving.value = false; }
+    finally { clearingSaved = false; saving.value = false; }
   }
 
   const uploadLifetime = new AbortController();
