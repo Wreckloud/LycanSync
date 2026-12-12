@@ -144,7 +144,7 @@ function createDiagnosticCopies(base) {
       }
     }
     async function refreshArchive() {
-      // 只有本地保存或清理插队时，才重新读取归档及容量。
+      // 准备补收时才读取归档，随后仅在本地提交或清理改变容量后重读。
       if (scannedRevision === archiveRevision) return;
       ({ total, retained } = await prune());
       files = await readdir(folder);
@@ -160,7 +160,6 @@ function createDiagnosticCopies(base) {
       const available = new Set(entries.map(entry => entry.id));
       for (const id of previous) if (available.has(id)) seen.add(id);
       if (previous.length !== seen.size) await remember();
-      await refreshArchive();
     });
     function planEviction(size, time) {
       const eviction = [];
