@@ -4,6 +4,7 @@ import ts from 'typescript';
 import * as vue from 'vue';
 import { describe, expect, it, vi } from 'vitest';
 import type { useRtcRoom } from '../../src/rtc/useRtcRoom';
+import * as roomLatency from '../../src/rtc/roomLatency';
 import * as screenAnnotations from '../../src/rtc/screenAnnotations';
 
 function viewingRtc() {
@@ -29,6 +30,7 @@ function viewingRtc() {
   runInNewContext(ts.transpile(body, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS }), {
     exports, require: (name: string) => {
       if (name === 'vue') return vue;
+      if (name === '/src/rtc/roomLatency.ts') return roomLatency;
       if (name.includes('screenAnnotations')) return screenAnnotations;
       return sdk;
     },
@@ -67,5 +69,6 @@ describe('观看 RTC 模拟与当前调用方一致', () => {
     await rtc.updateListeningState(true);
     expect(rtc.microphoneEnabled.value).toBe(intent);
     expect(rtc.room.value?.localParticipant.isMicrophoneEnabled).toBe(intent);
+    await rtc.leave();
   });
 });

@@ -162,7 +162,8 @@ it('输入区变高会收窄可用空间，成员折叠使用最终自然高度�
 it('弹出观看区及主动占满窗口按各自区域计算，销毁取消观察与迟到帧', async () => {
   const f = fixture();
   f.detached.value = true; f.measure();
-  expect(f.size.height.value).toBe(400);
+  // 独立窗口扣除成员栏本身的高度，不含外层预留的 12 像素。
+  expect(f.size.height.value).toBe(600 - (200 - 12));
   f.expanded.value = true; f.showMembers.value = false;
   await nextTick();
   expect(f.size.height.value).toBe(600);
