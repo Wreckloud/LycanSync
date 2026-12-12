@@ -16,6 +16,23 @@ function fixture() {
   return { desktop, scope, library };
 }
 
+it('追加整批重复时停下，切换分类失败时不展示旧分类', async () => {
+  const f = fixture();
+  try {
+    f.desktop.getRecordingLibrary.mockResolvedValue({ items: [entry], hasMore: true });
+    await f.library.load();
+    await f.library.load(true);
+    expect(f.library.entries.value).toEqual([entry]);
+    expect(f.library.hasMore.value).toBe(false);
+    f.library.kind.value = 'clip';
+    f.desktop.getRecordingLibrary.mockRejectedValueOnce(new Error('unavailable'));
+    await f.library.load();
+    expect(f.library.entries.value).toEqual([]);
+    expect(f.library.hasMore.value).toBe(false);
+    expect(f.library.notice.value).toContain('重新打开录像管理器');
+  } finally { f.scope.stop(); }
+});
+
 it('重叠刷新只采用最新结果，离开设置后不再接收迟到数据', async () => {
   const f = fixture();
   try {

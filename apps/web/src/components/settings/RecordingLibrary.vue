@@ -9,6 +9,7 @@ import SegmentedControl from '../SegmentedControl.vue';
 import DialogTransition from '../DialogTransition.vue';
 import RecordingPreview from './RecordingPreview.vue';
 import RecordingThumbnail from './RecordingThumbnail.vue';
+import { useListEnd } from '../useListEnd';
 import InlineFeedback from '../InlineFeedback.vue';
 import { useBackdropDismiss } from '../useBackdropDismiss';
 import { keepDialogFocus } from '../dialogFocus';
@@ -38,6 +39,8 @@ const exportStatus = computed(() => {
 const resumePosition = exporting.value?.position;
 const library = useRecordingLibrary(resumePosition?.kind);
 const { entries, hasMore, loading, pendingId, notice } = library;
+useListEnd(content, () => hasMore.value && !loading.value && !pendingId.value && !preview.value && !deletion.value,
+  () => library.load(true));
 const unavailable = computed(() => entries.value.filter(entry => entry.state !== 'recording' && entry.availability !== 'available'));
 const groups = computed(() => {
   const result: { date: string; items: RecordingLibraryEntry[] }[] = [];
@@ -122,8 +125,8 @@ function state(entry: RecordingLibraryEntry) {
   return entry.state === 'saved' ? '已保存' : '保存未确认，请检查原片';
 }
 watch(() => [props.status.recordingId, props.status.phase], () => { void library.load(); });
-watch([entries, notice], () => {
-  // 重试按钮或已删除的录像退场后，将丢失的键盘焦点留在管理器内。
+watch(entries, () => {
+  // 已删除的录像退场后，将丢失的键盘焦点留在管理器内。
   if (document.activeElement === document.body && !dialog.value?.inert) dialog.value?.focus();
 }, { flush: 'post' });
 function refreshOnReturn() {
@@ -148,9 +151,8 @@ onScopeDispose(() => window.removeEventListener('focus', refreshOnReturn));
       </header>
       <p class="library-intro">查看录制和回放，截取精彩片段，分享给群里的朋友。</p>
       <SegmentedControl v-model="library.kind.value" :options="filters" label="录像类型" />
+      <InlineFeedback :message="notice" :pending="loading && !entries.length ? '正在读取录像列表…' : ''" />
       <div ref="content" class="recording-library-content">
-        <InlineFeedback :message="notice" :pending="loading ? '正在读取录像列表…' : ''" />
-        <button v-if="notice" :disabled="loading" @click="library.load()">重新读取</button>
         <p v-if="!entries.length && !loading && !notice" class="library-empty">暂无录像</p>
         <section v-for="group in groups" :key="group.date" class="library-day">
           <h3>{{ group.date }}</h3>
@@ -193,7 +195,7 @@ onScopeDispose(() => window.removeEventListener('focus', refreshOnReturn));
           </ExpandSection>
           <button class="library-disclosure" :aria-expanded="expandedUnavailable" @click="expandedUnavailable = !expandedUnavailable"><component :is="expandedUnavailable ? ChevronUp : ChevronDown" :size="12" />{{ expandedUnavailable ? '收起' : '查看' }}无法读取的记录（{{ unavailable.length }}）</button>
         </section>
-        <button v-if="hasMore" :disabled="loading || !!pendingId" @click="library.load(true)">加载更多</button>
+
       </div>
     </section>
     <DialogTransition>

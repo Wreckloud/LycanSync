@@ -913,7 +913,7 @@ async function installRecordingDesktop(page: Page) {
       getRecordingLibrary: async () => {
         const reads = Number(localStorage.getItem('test.libraryReads') ?? 0) + 1;
         localStorage.setItem('test.libraryReads', String(reads));
-        if (reads === 1) throw new Error('test read failure');
+        if (reads === 1) throw new Error('recordingLibraryUnavailable');
         return { items: [], hasMore: false };
       },
       onRecordingClipProgress: (listener: (event: { requestId: string; percent: number }) => void) => {
@@ -983,7 +983,9 @@ test('从原录像封面跟踪、取消和完成剪辑，关闭列表或浏览�
   const manager = page.getByRole('dialog', { name: '本地录像管理器' });
   const filter = manager.getByRole('button', { name: '录制', exact: true });
   await filter.click();
-  await manager.getByRole('button', { name: '加载更多' }).click();
+  await expect(manager.locator('[data-recording-id]')).toHaveCount(50);
+  await manager.locator('.recording-library-content').evaluate(el => el.scrollTop = el.scrollHeight);
+  await expect(manager.locator('[data-recording-id]')).toHaveCount(57);
   const row = manager.locator('[data-recording-id="53"]');
   const preview = page.getByRole('dialog', { name: '录像预览' });
   const confirm = page.getByRole('dialog', { name: '导出选中片段？' });
@@ -1098,8 +1100,7 @@ test('共享与录制入口合并设置，默认画质与共享偏好重开后�
   await managerButton.click();
   const manager = page.getByRole('dialog', { name: '本地录像管理器', exact: true });
   await expect(manager).toBeVisible();
-  await expect(manager.getByText('无法读取录像列表，请检查安装目录的读写权限后重试。')).toBeVisible();
-  await manager.getByRole('button', { name: '重新读取', exact: true }).click();
+  await expect(manager.getByRole('button', { name: '重新读取' })).toHaveCount(0);
   await expect(manager.getByText('暂无录像', { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('recording-library.png') });
   await page.keyboard.press('Escape');

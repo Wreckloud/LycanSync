@@ -18,25 +18,41 @@ export function useRecordingLibrary(initialKind: 'all' | NonNullable<RecordingLi
     const version = ++revision;
     const requestedKind = kind.value;
     const targetCount = requestedKind === loadedKind ? Math.max(entries.value.length, minimumCount) : 0;
+    if (requestedKind !== loadedKind) {
+      entries.value = [];
+      hasMore.value = false;
+    }
     loading.value = true;
     notice.value = '';
     try {
       const refreshed: RecordingLibraryEntry[] = [];
       let more = false;
       do {
-        const result = await desktop.getRecordingLibrary(append ? entries.value.length : refreshed.length, requestedKind);
+        const offset = append ? entries.value.length : refreshed.length;
+        const read = () => desktop.getRecordingLibrary(offset, requestedKind);
+        const result = await read().catch(async cause => {
+          // 桌面端把索引暂时占用和持续不可读都报告为同一错误，只补读本批一次。
+          if (!(cause instanceof Error) || !cause.message.includes('recordingLibraryUnavailable')) throw cause;
+          await new Promise(resolve => setTimeout(resolve, 500));
+          if (disposed || version !== revision) throw cause;
+          return read();
+        });
         if (disposed || version !== revision) return;
         refreshed.push(...result.items);
-        more = result.hasMore;
+        more = result.hasMore && result.items.length > 0;
         if (!result.items.length) break;
       } while (!append && more && refreshed.length < targetCount);
       // 后台刷新完整读取已展开的范围，再一次替换，避免中间页闪空或回到第一页。
       for (const entry of refreshed) if (entry.availability !== 'available') forgetRecordingThumbnail(entry.id);
-      entries.value = append ? [...entries.value, ...refreshed.filter(item => !entries.value.some(entry => entry.id === item.id))] : refreshed;
+      const known = new Set(append ? entries.value.map(entry => entry.id) : []);
+      const added = refreshed.filter(entry => !known.has(entry.id));
+      entries.value = append ? [...entries.value, ...added] : added;
       loadedKind = requestedKind;
-      hasMore.value = more;
+      hasMore.value = more && added.length > 0;
     } catch {
-      if (!disposed && version === revision) notice.value = '无法读取录像列表，请检查安装目录的读写权限后重试。';
+      if (disposed || version !== revision) return;
+      hasMore.value = false;
+      notice.value = '录像列表加载失败，请检查安装目录的读写权限后重新打开录像管理器。';
     } finally { if (!disposed && version === revision) loading.value = false; }
   }
   async function updateDuration(entry: RecordingLibraryEntry, durationMs: number) {
