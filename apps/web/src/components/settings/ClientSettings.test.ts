@@ -101,7 +101,7 @@ it('进入客户端设置才读取托盘偏好，沿用已关闭选择且不修�
   } finally { f.scope.stop(); }
 });
 
-it('托盘保存期间禁止并发，失败恢复开关并允许重试', async () => {
+it('托盘保存期间保持已确认的关窗行为，失败后允许重试', async () => {
   const f = setup();
   try {
     await nextTick();
@@ -112,6 +112,9 @@ it('托盘保存期间禁止并发，失败恢复开关并允许重试', async (
     const saving = f.settings.updateCloseToTray(event);
     await f.settings.updateCloseToTray(event);
     expect(f.bridge.setCloseToTray).toHaveBeenCalledOnce();
+    expect(f.bridge.setCloseToTray).toHaveBeenCalledWith(true);
+    expect(input.checked).toBe(false);
+    expect(f.settings.closeToTray.value).toBe(false);
     expect(f.settings.trayBusy.value).toBe(true);
     pending.reject(new Error('无法保存托盘设置，请重试。'));
     await saving;
@@ -122,6 +125,16 @@ it('托盘保存期间禁止并发，失败恢复开关并允许重试', async (
     await f.settings.updateCloseToTray({ target: { checked: true } } as unknown as Event);
     expect(f.settings.trayError.value).toBe('');
     expect(f.settings.closeToTray.value).toBe(true);
+    const disabling = deferred<{ supported: boolean; enabled: boolean; error: string }>();
+    f.bridge.setCloseToTray.mockReturnValueOnce(disabling.promise);
+    const off = { checked: false };
+    const savingOff = f.settings.updateCloseToTray({ target: off } as unknown as Event);
+    expect(f.bridge.setCloseToTray).toHaveBeenLastCalledWith(false);
+    expect(off.checked).toBe(true);
+    expect(f.settings.closeToTray.value).toBe(true);
+    disabling.resolve({ supported: true, enabled: false, error: '' });
+    await savingOff;
+    expect(f.settings.closeToTray.value).toBe(false);
   } finally { f.scope.stop(); }
 });
 

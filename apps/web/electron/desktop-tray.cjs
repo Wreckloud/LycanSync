@@ -8,7 +8,7 @@ function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, g
   let tray;
   let closeToTray = true;
   let quitting = false;
-  let saving = false;
+  let saving;
   let notified = false;
   let error = '';
   let remoteRequestId = null;
@@ -19,6 +19,14 @@ function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, g
   function settings() {
     const supported = Boolean(tray && !tray.isDestroyed());
     return { supported, enabled: supported && closeToTray, error };
+  }
+
+  async function saveSettings(enabled) {
+    await mkdir(dirname(settingsPath), { recursive: true });
+    await writeFile(`${settingsPath}.tmp`, `${JSON.stringify({ closeToTray: enabled }, null, 2)}\n`, 'utf8');
+    await rename(`${settingsPath}.tmp`, settingsPath);
+    closeToTray = enabled;
+    error = '';
   }
 
   function show() {
@@ -128,7 +136,9 @@ function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, g
   }
 
   return {
-    settings, show, quit, prepareToQuit, setRemoteRequest, dismissRemoteRequestNotice, showChatNotice, dismissChatNotice,
+    // 保存中重开设置页要等写入结束，失败时仍读取原值。关窗直接使用当前生效值。
+    settings: () => saving ? saving.then(settings, settings) : settings(),
+    show, quit, prepareToQuit, setRemoteRequest, dismissRemoteRequestNotice, showChatNotice, dismissChatNotice,
     setRemoteControlActive(active) {
       if (remoteControlActive === active) return;
       remoteControlActive = active;
@@ -164,17 +174,13 @@ function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, g
       if (typeof enabled !== 'boolean') throw new Error('托盘设置无效');
       if (!settings().supported || quitting) throw new Error('当前无法使用托盘');
       if (saving) throw new Error('正在保存托盘设置');
-      saving = true;
+      saving = saveSettings(enabled);
       try {
-        await mkdir(dirname(settingsPath), { recursive: true });
-        await writeFile(`${settingsPath}.tmp`, `${JSON.stringify({ closeToTray: enabled }, null, 2)}\n`, 'utf8');
-        await rename(`${settingsPath}.tmp`, settingsPath);
-        closeToTray = enabled;
-        error = '';
+        await saving;
         return settings();
       } catch {
         throw new Error('无法保存托盘设置，请重试。');
-      } finally { saving = false; }
+      } finally { saving = undefined; }
     },
     handleClose(event) {
       const window = getWindow();

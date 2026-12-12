@@ -72,8 +72,10 @@ test('桌面入房、取消选择、窗口共享及离房释放', async () => {
     await page.getByRole('button', { name: '设置', exact: true }).click();
     await page.getByRole('button', { name: '客户端', exact: true }).click();
     const tray = await page.evaluate(() => window.lycanDesktop!.getTraySettings());
-    if (tray.supported) {
-      await page.getByRole('checkbox', { name: '关闭时收起到托盘', exact: true }).uncheck();
+    if (tray.enabled) {
+      const closeToTray = page.getByRole('checkbox', { name: '关闭时收起到托盘', exact: true });
+      await closeToTray.click();
+      await expect(closeToTray).not.toBeChecked();
       await expect.poll(() => page.evaluate(() => window.lycanDesktop!.getTraySettings())).toMatchObject({ enabled: false });
     }
     await page.getByRole('button', { name: '返回应用', exact: true }).click();

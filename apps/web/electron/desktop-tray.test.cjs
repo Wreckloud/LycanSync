@@ -205,8 +205,10 @@ test('系统结束会话绕过驻留；保存失败保留旧值并允许重试',
   const f = fixture(context);
   f.manager.initialize();
   mkdirSync(f.settingsPath);
-  await assert.rejects(f.manager.setEnabled(false), /无法保存托盘设置/);
-  assert.equal(f.manager.settings().enabled, true);
+  const saving = f.manager.setEnabled(false);
+  const reopened = f.manager.settings();
+  await assert.rejects(saving, /无法保存托盘设置/);
+  assert.equal((await reopened).enabled, true);
   rmSync(f.settingsPath, { recursive: true });
   await f.manager.setEnabled(true);
   f.manager.prepareToQuit();
@@ -214,15 +216,17 @@ test('系统结束会话绕过驻留；保存失败保留旧值并允许重试',
   await assert.rejects(f.manager.setEnabled(false), /当前无法使用托盘/);
 });
 
-test('保存中拒绝并发及非法参数，成功写入之前不改变关窗行为', async context => {
+test('保存中拒绝并发，关窗按已保存值执行，重开设置能读到保存结果', async context => {
   const f = fixture(context, '{"closeToTray":false}');
   f.manager.initialize();
   await assert.rejects(f.manager.setEnabled('true'), /托盘设置无效/);
   const saving = f.manager.setEnabled(true);
+  const reopened = f.manager.settings();
   assert.deepEqual(f.close(), { hidden: false, prevented: false });
   await assert.rejects(f.manager.setEnabled(false), /正在保存/);
   await saving;
-  assert.equal(f.manager.settings().enabled, true);
+  assert.equal((await reopened).enabled, true);
+  assert.deepEqual(f.close(), { hidden: true, prevented: true });
 });
 
 test('配置损坏明确报告且默认退出，重新保存可修正', async context => {
