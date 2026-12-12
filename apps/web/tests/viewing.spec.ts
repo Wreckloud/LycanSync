@@ -2724,6 +2724,23 @@ test('共享画笔切换不撑高底栏，Ctrl+Z 恢复上一次笔迹操作', a
   await expect(layer).toHaveClass(/is-erasing/);
   await expect(ink).toHaveCount(1);
   expect(await ink.evaluate(path => (path as SVGPathElement).getTotalLength())).toBeGreaterThan(50);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await tile.getByRole('button', { name: '淡出', exact: true }).click();
+  const fading = layer.locator('g.is-fading');
+  await expect(fading).toHaveCount(1);
+  await expect(eraser).toHaveAttribute('aria-pressed', 'true');
+  await fading.evaluate(group => {
+    const animation = group.getAnimations()[0]!;
+    animation.pause();
+    animation.currentTime = animation.effect!.getTiming().delay! + 500;
+  });
+  await expect(fading).toHaveCSS('opacity', '0.5');
+  await tile.screenshot({ path: testInfo.outputPath('brush-mid-fade.png') });
+  await restore.click();
+  await expect(fading).toHaveCount(0);
+  await expect(ink.locator('..')).toHaveCSS('opacity', '1');
+  await expect(layer).toHaveClass(/is-erasing/);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await tile.screenshot({ path: testInfo.outputPath('brush-eraser-selected.png') });
   await page.mouse.click(x + step, y);
   await expect(ink).toHaveCount(0);

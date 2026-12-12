@@ -1,7 +1,7 @@
 import type { Room } from 'livekit-client';
 import { describe, expect, it, vi } from 'vitest';
 import { SCREEN_ANNOTATIONS_TOPIC, useScreenAnnotations, type AnnotationPoint } from './screenAnnotations';
-import { ANNOTATION_CAPTION_HOLD_MS } from './annotationGeometry';
+import { ANNOTATION_CAPTION_HOLD_MS, ANNOTATION_FADE_MS } from './annotationGeometry';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -87,6 +87,20 @@ describe('共享画面标记', () => {
       teammate.annotations.erase('owner', sid, [{ author: 'painter', id: 'hill' }]);
       expect(geometry(teammate)).toHaveLength(2);
       const retained = painter.publishData.mock.calls.at(-1)![0];
+      painter.annotations.setMode('owner', sid, 'fade');
+      const fadeAt = Date.now() + 2_000;
+      for (const { annotations } of peers.values()) {
+        expect(annotations.strokes.value.map(part => part.fadeAt)).toEqual([fadeAt, fadeAt]);
+      }
+      vi.advanceTimersByTime(2_000 + ANNOTATION_FADE_MS / 2);
+      newcomer.annotations.query('owner', sid);
+      expect(newcomer.annotations.strokes.value[0]?.fadeAt).toBe(fadeAt);
+      painter.annotations.setMode('owner', sid, 'keep');
+      vi.advanceTimersByTime(5_000);
+      for (const client of peers.values()) {
+        expect(geometry(client)).toHaveLength(2);
+        expect(client.annotations.strokes.value.every(part => part.mode === 'keep' && part.fadeAt === undefined)).toBe(true);
+      }
       painter.annotations.erase('owner', sid, [{ author: 'painter', id: 'hill' }]);
       owner.annotations.receive(owner.room, 'painter', retained);
       for (const client of peers.values()) expect(geometry(client)).toHaveLength(0);
@@ -102,7 +116,9 @@ describe('共享画面标记', () => {
         { author: 'teammate', points: last, active: true },
       ]);
       teammate.annotations.draw('owner', sid, 'simultaneous', last, 'complete', '#ff737e', { ...style, part: 0 });
-      painter.annotations.erase('owner', sid, [{ author: 'painter', id: 'simultaneous' }]);
+      painter.annotations.setMode('owner', sid, 'fade');
+      vi.advanceTimersByTime(2_000 + ANNOTATION_FADE_MS);
+      painter.annotations.setMode('owner', sid, 'keep');
       for (const client of peers.values()) expect(geometry(client)).toMatchObject([{ author: 'teammate', points: last, color: '#ff737e' }]);
       teammate.annotations.clear('owner', sid);
 
@@ -125,6 +141,47 @@ describe('共享画面标记', () => {
       for (const client of peers.values()) client.annotations.reset();
       vi.useRealTimers();
     }
+  });
+
+  it('切换模式只同步当前画面自己完成的笔迹，按整笔分批且不覆盖撤销记录', () => {
+    const f = fixture();
+    const sid = 'viewer-video';
+    try {
+      f.receive('viewer', { type: 'permit', sid, key: 'viewer-permit' });
+      for (let i = 0; i < 9; i++) f.annotations.draw('viewer', sid, 'mark-' + i, [[1, 2]], 'complete');
+      f.annotations.draw('viewer', sid, 'pending', [[1, 2]], 'segment');
+      f.annotations.draw('viewer', sid, 'pending', [[2, 3]], 'preview', '#77bcff', { part: 1, mode: 'fade', width: 5 });
+      f.publishData.mockClear();
+      f.annotations.setMode('viewer', 'old-video', 'keep');
+      expect(f.annotations.brush.mode.value).toBe('fade');
+      f.annotations.setMode('viewer', sid, 'keep');
+      expect(f.publishData).toHaveBeenCalledTimes(2);
+      expect(f.lastPacket()).toMatchObject({
+        message: { type: 'setMode', ids: ['mark-8'], mode: 'keep', sid, key: 'viewer-permit' },
+        options: { reliable: true, destinationIdentities: ['viewer'] },
+      });
+      expect(f.annotations.strokes.value.filter(part => part.mode === 'fade').map(part => part.id)).toEqual(['pending', 'pending']);
+      f.annotations.setMode('viewer', sid, 'keep');
+      expect(f.publishData).toHaveBeenCalledTimes(2);
+
+      f.setEnabled(true);
+      const permit = f.lastPacket().message;
+      f.receive('viewer', { ...permit, type: 'stroke', id: 'mark-8', points: [[1, 2]] });
+      const change = { ...permit, type: 'setMode', mode: 'keep', ids: ['mark-8'] };
+      f.publishData.mockClear();
+      f.receive('other', { ...change, author: 'viewer' });
+      f.receive('viewer', { ...change, key: 'expired' });
+      f.receive('viewer', { ...change, mode: 'invalid' });
+      f.receive('viewer', { ...change, ids: Array(9).fill('mark-8') });
+      expect(f.publishData).not.toHaveBeenCalled();
+      f.receive('viewer', change);
+      expect(f.lastPacket()).toMatchObject({
+        message: { type: 'modeChanged', author: 'viewer', mode: 'keep', ids: ['mark-8'] },
+        options: { reliable: true, destinationIdentities: ['other'] },
+      });
+      f.receive('viewer', { ...permit, type: 'undo' });
+      expect(f.annotations.strokes.value.filter(part => part.id === 'mark-8')).toMatchObject([{ owner: 'viewer', mode: 'keep' }]);
+    } finally { f.annotations.reset(); }
   });
 
   it('每人只撤销一步，整笔绘制、连续擦除和清屏都由分享端同步', () => {

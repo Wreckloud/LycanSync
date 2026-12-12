@@ -1,7 +1,7 @@
 import { shallowRef, type InjectionKey } from 'vue';
 import { Track, type Room } from 'livekit-client';
 import {
-  ANNOTATION_WIDTHS, DEFAULT_ANNOTATION_COLOR, normalizeAnnotationColor, useAnnotationBrush,
+  ANNOTATION_MIN_HOLD_MS, ANNOTATION_WIDTHS, DEFAULT_ANNOTATION_COLOR, normalizeAnnotationColor, useAnnotationBrush,
   type AnnotationMode, type AnnotationWidth,
 } from './annotationBrush';
 import { ANNOTATION_CAPTION_HOLD_MS, ANNOTATION_FADE_MS } from './annotationGeometry';
@@ -11,7 +11,7 @@ export const ANNOTATION_POINT_LIMIT = 64;
 export const ANNOTATION_COORDINATE_MAX = 1_000;
 const activeLifetimeMs = 6_000;
 const strokeLimit = 64;
-const removalBatchSize = 8;
+const targetBatchSize = 8;
 const removalLifetimeMs = 15_000;
 
 export type AnnotationPoint = [x: number, y: number];
@@ -27,10 +27,13 @@ type AnnotationShare = { sid: string; onlyViewer?: string };
 type Phase = Exclude<AnnotationDelivery, 'local'>;
 type StrokePacket = { id: string; points: AnnotationPoint[]; color?: string; phase?: Phase } & Partial<Omit<AnnotationStrokeDetails, 'key'>>;
 type RelayPacket = StrokePacket & { author: string; remainingHoldMs?: number };
+type ModeChange = { mode: AnnotationMode; ids: string[] };
 type Message = { type: 'query'; sid: string; sync?: true }
   | { type: 'permit'; sid: string; key: string | null; reset?: true }
   | (Permit & ({ type: 'stroke' } & StrokePacket
     | { type: 'ink' } & RelayPacket
+    | { type: 'setMode' } & ModeChange
+    | { type: 'modeChanged'; author: string } & ModeChange
     | { type: 'erase'; targets: AnnotationTarget[]; operationId?: string }
     | { type: 'removed'; targets: AnnotationTarget[] }
     | { type: 'undo' }));
@@ -67,7 +70,7 @@ function validStroke(message: StrokePacket) {
     && (message.width === undefined || ANNOTATION_WIDTHS.includes(message.width))
     && (message.mode === undefined || message.mode === 'fade' || message.mode === 'keep')
     && (message.phase === undefined || ['preview', 'segment', 'complete'].includes(message.phase))
-    && (message.holdMs === undefined || validInteger(message.holdMs, 2_000, 4_000))
+    && (message.holdMs === undefined || validInteger(message.holdMs, ANNOTATION_MIN_HOLD_MS, 4_000))
     && message.points.length >= 1 && message.points.length <= ANNOTATION_POINT_LIMIT
     && message.points.every(point => Array.isArray(point) && point.length === 2 && point.every(validCoordinate));
 }
@@ -81,11 +84,14 @@ function decodeMessage(payload: Uint8Array): Message | null {
     if (message.type === 'permit') return message.key === null || validId(message.key) ? message : null;
     if (!validId(message.key)) return null;
     if (message.type === 'undo') return message;
+    if ((message.type === 'setMode' || message.type === 'modeChanged' && validAuthor(message.author))
+        && (message.mode === 'fade' || message.mode === 'keep') && Array.isArray(message.ids)
+        && message.ids.length > 0 && message.ids.length <= targetBatchSize && message.ids.every(validId)) return message;
     if (message.type === 'stroke' && validStroke(message)) return message;
     if (message.type === 'ink' && validAuthor(message.author) && validStroke(message)
         && (message.remainingHoldMs === undefined || validInteger(message.remainingHoldMs, -ANNOTATION_FADE_MS, 4_000))) return message;
     if ((message.type === 'erase' || message.type === 'removed') && Array.isArray(message.targets)
-        && message.targets.length > 0 && message.targets.length <= removalBatchSize
+        && message.targets.length > 0 && message.targets.length <= targetBatchSize
         && (message.type !== 'erase' || message.operationId === undefined || validId(message.operationId))
         && message.targets.every((target: AnnotationTarget | null) => target && validAuthor(target.author) && validId(target.id))) return message;
     return null;
@@ -276,14 +282,45 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
     return author === localAuthor() && canDraw(owner, sid);
   }
 
+  function applyMode(owner: string, sid: string, author: string, mode: AnnotationMode, ids?: string[]) {
+    const now = Date.now();
+    const fadeAt = mode === 'fade' ? now + ANNOTATION_MIN_HOLD_MS : undefined;
+    const expires = fadeAt === undefined ? Infinity : fadeAt + ANNOTATION_FADE_MS;
+    const changed = new Set<string>();
+    const next = strokes.value.map(stroke => {
+      if (stroke.owner !== owner || stroke.sid !== sid || stroke.author !== author || stroke.mode === mode
+          || stroke.expires <= now || (ids && !ids.includes(stroke.id))) return stroke;
+      // 长笔画尚未松手时，前面的分段也在等待完成，不能把预览变成永久笔迹。
+      if (stroke.fadeAt === undefined && stroke.expires !== Infinity) return stroke;
+      changed.add(stroke.id);
+      return { ...stroke, mode, fadeAt, expires };
+    });
+    if (changed.size) {
+      strokes.value = next;
+      scheduleExpiration();
+    }
+    return [...changed];
+  }
+
+  function setMode(owner: string, sid: string, mode: AnnotationMode) {
+    const currentRoom = room();
+    const key = drawingKey(owner, sid);
+    if (!currentRoom || !key) return;
+    brush.mode.value = mode;
+    const ids = applyMode(owner, sid, currentRoom.localParticipant.identity, mode);
+    for (let index = 0; index < ids.length; index += targetBatchSize) {
+      send(currentRoom, [owner], { type: 'setMode', sid, key, mode, ids: ids.slice(index, index + targetBatchSize) });
+    }
+  }
+
   function canClear(owner: string, sid: string) {
     return strokes.value.some(stroke => stroke.owner === owner && stroke.sid === sid && canErase(owner, sid, stroke.author));
   }
 
   function publishRemoval(currentRoom: Room, owner: string, permit: Permit, targets: AnnotationTarget[], destinations: string[],
     relay: boolean, operationId?: string) {
-    for (let index = 0; index < targets.length; index += removalBatchSize) {
-      const batch = targets.slice(index, index + removalBatchSize);
+    for (let index = 0; index < targets.length; index += targetBatchSize) {
+      const batch = targets.slice(index, index + targetBatchSize);
       applyRemoval(owner, permit, batch);
       const packet = { sid: permit.sid, key: permit.key, targets: batch };
       send(currentRoom, destinations, relay ? { ...packet, type: 'removed' } : { ...packet, type: 'erase', operationId });
@@ -418,9 +455,10 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
       if (message.key) permits.value = new Map(permits.value).set(identity, { sid: message.sid, key: message.key });
       return;
     }
-    if (message.type === 'ink' || message.type === 'removed') {
+    if (message.type === 'ink' || message.type === 'removed' || message.type === 'modeChanged') {
       if (!canDraw(identity, message.sid) || permits.value.get(identity)?.key !== message.key) return;
       if (message.type === 'ink') putStroke(identity, message.author, message, message.remainingHoldMs);
+      else if (message.type === 'modeChanged') applyMode(identity, message.sid, message.author, message.mode, message.ids);
       else applyRemoval(identity, message, message.targets);
       return;
     }
@@ -432,7 +470,12 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
     let rate = received.get(identity);
     if (!rate || now - rate.started >= 1000) { rate = { started: now, count: 0 }; received.set(identity, rate); }
     if (++rate.count > 60) return;
-    if (message.type === 'erase') {
+    if (message.type === 'setMode') {
+      const ids = applyMode(permit.owner, permit.sid, identity, message.mode, message.ids);
+      if (ids.length) send(currentRoom, viewers(currentRoom, permit).filter(viewer => viewer !== identity), {
+        type: 'modeChanged', sid: permit.sid, key: permit.key, author: identity, mode: message.mode, ids,
+      });
+    } else if (message.type === 'erase') {
       const targets = message.targets.filter(target => target.author === identity);
       relayErasure(currentRoom, permit, identity, targets, message.operationId ?? crypto.randomUUID());
     } else if (message.type === 'undo') undoOperation(currentRoom, permit, identity);
@@ -458,7 +501,7 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
     pendingPreviews.clear();
   }
 
-  return { brush, strokes, updateLocalShare, canDraw, drawingKey, draw, canErase, canClear, erase, clear, undo, authorFor, localAuthor,
+  return { brush, strokes, updateLocalShare, canDraw, drawingKey, draw, setMode, canErase, canClear, erase, clear, undo, authorFor, localAuthor,
     query, receive, forgetPeer, ownTrackEnded, reset };
 }
 

@@ -3,7 +3,7 @@ import { computed, inject, ref, useId, watch } from 'vue';
 import { ChevronRight, Eraser, MousePointer2, Palette, Pencil, Trash2 } from '@lucide/vue';
 import {
   ANNOTATION_HUE_LIGHTNESS, ANNOTATION_HUE_SATURATION, ANNOTATION_WIDTHS, annotationColorAtHue, annotationColorHue,
-  DEFAULT_ANNOTATION_COLOR, type AnnotationMode,
+  ANNOTATION_MODES, DEFAULT_ANNOTATION_COLOR, type AnnotationMode,
 } from '../rtc/annotationBrush';
 import { screenAnnotationsKey } from '../rtc/screenAnnotations';
 import ExpandSection from './ExpandSection.vue';
@@ -13,10 +13,6 @@ const props = defineProps<{ owner: string; sid: string; above?: boolean; drawing
 const emit = defineEmits<{ toggle: [] }>();
 const annotations = inject(screenAnnotationsKey, undefined);
 const brush = annotations?.brush;
-const modes = [
-  { id: 'fade', label: '淡出', title: '松手后自动淡出' },
-  { id: 'keep', label: '保留', title: '保留笔迹，可擦除或清屏' },
-] as const;
 const inputs = [{ id: 'brush', label: '画笔' }, { id: 'pointer', label: '鼠标' }] as const;
 const swatches = [
   { label: '黄色', color: DEFAULT_ANNOTATION_COLOR }, { label: '红色', color: '#ff737e' },
@@ -65,8 +61,7 @@ function selectInput(input: typeof inputs[number]['id']) {
 }
 
 function selectMode(mode: AnnotationMode) {
-  if (!brush || brush.mode.value === mode) return;
-  brush.mode.value = mode;
+  annotations?.setMode(props.owner, props.sid, mode);
   setPalette();
 }
 
@@ -121,7 +116,7 @@ function escape(event: KeyboardEvent) {
     </SegmentedControl>
 
     <template v-if="drawing">
-      <SegmentedControl :model-value="brush.mode.value" label="绘制模式" :options="modes" @update:model-value="selectMode" />
+      <SegmentedControl :model-value="brush.mode.value" label="绘制模式" :options="ANNOTATION_MODES" @update:model-value="selectMode" />
       <button ref="paletteTrigger" type="button" class="annotation-brush-tool" aria-label="画笔颜色" title="画笔颜色"
         :aria-expanded="paletteOpen" :aria-controls="paletteOpen ? paletteId : undefined" @click="setPalette(!paletteOpen)">
         <span class="annotation-brush-swatch" :style="{ '--brush-color': draftHue !== undefined ? previewColor : brush.current.value }" aria-hidden="true">

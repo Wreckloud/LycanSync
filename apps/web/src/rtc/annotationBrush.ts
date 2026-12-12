@@ -4,7 +4,12 @@ import { readAvatarTint } from '../profile/avatarTint';
 export const DEFAULT_ANNOTATION_COLOR = '#fff0a3';
 export const ANNOTATION_WIDTHS = [3, 5, 8, 12] as const;
 export type AnnotationWidth = typeof ANNOTATION_WIDTHS[number];
-export type AnnotationMode = 'fade' | 'keep';
+export const ANNOTATION_MODES = [
+  { id: 'fade', label: '淡出', title: '让自己的现有和后续笔迹自动淡出' },
+  { id: 'keep', label: '保留', title: '保留自己的现有和后续笔迹' },
+] as const;
+export type AnnotationMode = typeof ANNOTATION_MODES[number]['id'];
+export const ANNOTATION_MIN_HOLD_MS = 2_000;
 export const ANNOTATION_HUE_SATURATION = 80;
 export const ANNOTATION_HUE_LIGHTNESS = 66;
 const COLOR_PREFERENCE = 'lycansync.annotation-color';

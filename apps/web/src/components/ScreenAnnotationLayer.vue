@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, shallowRef, watch } from 'vue';
 import defaultAvatar from '../../../../services/api/src/main/resources/account/default.png';
-import { ANNOTATION_WIDTHS, DEFAULT_ANNOTATION_COLOR, type AnnotationMode, type AnnotationWidth } from '../rtc/annotationBrush';
+import { ANNOTATION_MIN_HOLD_MS, ANNOTATION_WIDTHS, DEFAULT_ANNOTATION_COLOR, type AnnotationMode, type AnnotationWidth } from '../rtc/annotationBrush';
 import { ANNOTATION_CAPTION_GAP, ANNOTATION_FADE_MS, annotationCaptionPlacement, annotationPath,
   type AnnotationCaptionPlacement } from '../rtc/annotationGeometry';
 import { mapRemotePointerToScreen } from '../rtc/remoteControl';
@@ -161,7 +161,7 @@ function eraseAt(event: PointerEvent, stroke: ErasePress) {
 }
 
 function publish(stroke: DrawPress, delivery: AnnotationDelivery, now = performance.now()) {
-  const holdMs = Math.min(3600, Math.round(2000 + (now - stroke.startedAt) * .65));
+  const holdMs = Math.min(3600, Math.round(ANNOTATION_MIN_HOLD_MS + (now - stroke.startedAt) * .65));
   const points = stroke.points;
   const [x, y] = points.at(-1)!;
   const hasPendingTip = (delivery === 'local' || delivery === 'preview') && (x !== stroke.tip[0] || y !== stroke.tip[1]);
