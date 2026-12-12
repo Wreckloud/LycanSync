@@ -93,6 +93,20 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
     conceal(overlay);
   }
 
+  function hasWindowPaths(overlay) {
+    return overlay.paths.some(path => !overlay.discardedIds.has(path.id));
+  }
+
+  function resetWindowPlacement(overlay) {
+    clearTimeout(overlay.refresh);
+    clearTimeout(overlay.lease);
+    overlay.refresh = undefined;
+    overlay.sample = undefined;
+    overlay.placementValid = false;
+    overlay.placementVersion += 1;
+    conceal(overlay);
+  }
+
   function pruneTransientPaths(overlay) {
     clearTimeout(overlay.timer);
     const now = Date.now();
@@ -105,6 +119,7 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
       return true;
     });
     if (!overlay.paths.length) { hide(overlay); return; }
+    if (overlay.mode === 'window' && !hasWindowPaths(overlay)) resetWindowPlacement(overlay);
     if (Number.isFinite(nextExpiry)) {
       overlay.timer = setTimeout(() => {
         if (current !== overlay) return;
@@ -155,7 +170,7 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
   }
 
   async function refreshWindow(overlay) {
-    if (overlay.reading || overlay.refresh || !overlay.paths.length) return;
+    if (overlay.reading || overlay.refresh || !hasWindowPaths(overlay)) return;
     overlay.reading = true;
     const requestedAt = performance.now();
     const placementVersion = overlay.placementVersion;
@@ -163,7 +178,7 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
       const handle = overlay.window?.getNativeWindowHandle();
       const windowId = handle && (handle.length === 8 ? handle.readBigUInt64LE() : handle.readUInt32LE()).toString();
       const placement = await readWindowPlacement(overlay.sessionId, windowId);
-      if (current !== overlay || placementVersion !== overlay.placementVersion || !overlay.paths.length) return;
+      if (current !== overlay || placementVersion !== overlay.placementVersion || !hasWindowPaths(overlay)) return;
       const capture = getVideo();
       const physical = placement?.bounds;
       const frame = capture?.annotationFrameSize;
@@ -175,6 +190,8 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
       if (previous && (!bounds || placement.dpi !== previous.dpi || physical.width !== previous.bounds.width
           || physical.height !== previous.bounds.height)) {
         for (const path of overlay.paths) overlay.discardedIds.add(path.id);
+        resetWindowPlacement(overlay);
+        return;
       }
       overlay.sample = bounds ? placement : null;
       clearTimeout(overlay.lease);
@@ -194,7 +211,7 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
       if (current === overlay) fail(overlay.sessionId, error.message === 'overlayBoundsMismatch' ? error.message : 'windowPlacementUnavailable');
     } finally {
       overlay.reading = false;
-      if (current === overlay && overlay.paths.length) {
+      if (current === overlay && hasWindowPaths(overlay)) {
         overlay.refresh = setTimeout(() => {
           overlay.refresh = undefined;
           void refreshWindow(overlay);
@@ -249,12 +266,8 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
       const overlay = current;
       if (!overlay || overlay.sessionId !== capture.sessionId) return;
       // 窗口可以重新测量。旧桌面笔迹和已发出的测量必须同时失效。
-      clearTimeout(overlay.lease);
-      overlay.sample = undefined;
-      overlay.placementValid = false;
-      overlay.placementVersion += 1;
       for (const path of overlay.paths) overlay.discardedIds.add(path.id);
-      conceal(overlay);
+      resetWindowPlacement(overlay);
       return;
     }
     unavailableSessionId = capture.sessionId;

@@ -108,7 +108,8 @@ test('WGC 仅在采集尺寸和窗口位置匹配时显示，移动时先撤下�
   context.mock.timers.enable({ apis: ['setTimeout'] });
   let placement = { bounds: { x: 200, y: 100, width: 800, height: 450 }, dpi: 96 };
   let overlayWindowId;
-  const f = fixture(async (_sessionId, id) => { overlayWindowId = id; return placement; });
+  let placementReads = 0;
+  const f = fixture(async (_sessionId, id) => { placementReads++; overlayWindowId = id; return placement; });
   context.after(() => f.manager.stop(f.capture.sessionId));
   Object.assign(f.capture, { sourceKind: 'window', helperState: { captureMethod: 'wgc-window' },
     annotationFrameSize: { width: 800, height: 450 } });
@@ -138,11 +139,15 @@ test('WGC 仅在采集尺寸和窗口位置匹配时显示，移动时先撤下�
   await next();
   assert.equal(window.isVisible(), false);
   f.capture.annotationFrameSize = { width: 840, height: 450 };
-  await next();
-  await next();
+  const readsWhileHidden = placementReads;
+  for (let index = 0; index < 25; index++) await next();
+  assert.equal(placementReads - readsWhileHidden, 0);
   assert.equal(window.isVisible(), false);
   const nextPath = { id: 'new', points: [[200, 200]], color: '#ff737e' };
   f.manager.update('share', [...paths, nextPath]);
+  await settled();
+  assert.equal(window.isVisible(), false);
+  await next();
   assert.equal(window.isVisible(), true);
   assert.deepEqual(window.message.paths, [nextPath]);
 
@@ -210,6 +215,9 @@ test('从 100% 主屏跨到 150% 副屏时清除旧笔迹，拓扑变化后同�
   assert.equal(window.isVisible(), false);
   const nextPath = { ...paths[0], id: 'secondary' };
   f.manager.update('share', [...paths, nextPath]);
+  await settled();
+  assert.equal(window.isVisible(), false);
+  await next();
   assert.equal(window.isVisible(), true);
   assert.deepEqual(window.getContentBounds(), { x: -800, y: 100, width: 400, height: 200 });
   assert.deepEqual(window.message.paths, [nextPath]);
@@ -226,7 +234,7 @@ test('从 100% 主屏跨到 150% 副屏时清除旧笔迹，拓扑变化后同�
   assert.equal(window.isVisible(), false);
   const afterDisplayChange = { ...nextPath, id: 'after-display-change' };
   f.manager.update('share', [...paths, nextPath, afterDisplayChange]);
-  await next();
+  await settled();
   assert.equal(window.isVisible(), false);
   assert.equal(queries, beforeResult + 1);
   await next();
