@@ -97,7 +97,8 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
         job.controller.signal, loaded => { job.progress = loaded; }, job.message.id);
       complete(job, message);
     } catch (reason) {
-      await failed(job, reason);
+      // 停止确认只影响原消息重试，不占用下一份文件的上传名额。
+      return failed(job, reason);
     } finally {
       controller.abort();
       uploading--;

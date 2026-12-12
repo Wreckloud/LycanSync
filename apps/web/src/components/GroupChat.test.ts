@@ -701,6 +701,36 @@ it('切群后旧查询中止，已发送的附件继续上传', async () => {
   await vi.waitFor(() => expect(f.transfers.outgoing.size).toBe(0));
 });
 
+it('上传失败立即让下一份文件开传，原消息等停止确认后才能重试', async () => {
+  const f = setup();
+  const first = deferred<ChatMessage>();
+  const second = deferred<ChatMessage>();
+  const stopped = deferred<void>();
+  try {
+    f.sendFile.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    vi.mocked(stopFile).mockReturnValueOnce(stopped.promise);
+    for (const id of ['a', 'b', 'c']) {
+      f.transfers.enqueue('first', { id, kind: 'FILE', file: new File(['file'], id), previewUrl: '' });
+    }
+    await vi.waitFor(() => expect(f.sendFile).toHaveBeenCalledTimes(2));
+    const job = f.transfers.outgoing.get('a')!;
+    const attemptId = job.attemptId;
+    first.reject(new Error('传输中断'));
+    await vi.waitFor(() => expect(f.sendFile.mock.calls.map(call => call[2])).toEqual(['a', 'b', 'c']));
+    await f.transfers.retry(job);
+    expect(job.attemptId).toBe(attemptId);
+    expect(f.sendFile).toHaveBeenCalledTimes(3);
+    stopped.resolve();
+    await vi.waitFor(() => expect(job.state).toBe('failed'));
+    expect(job.error).toBe('传输中断');
+  } finally {
+    stopped.resolve();
+    second.resolve(message('b'));
+    f.transfers.dispose();
+    f.scope.stop();
+  }
+});
+
 it('取消发送后可在原消息重试，重复提交输入框不会再次上传', async () => {
   const f = setup();
   try {
