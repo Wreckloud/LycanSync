@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
-import { RemoteTrackPublication, Room, Track, TrackEvent, VideoQuality } from 'livekit-client';
+import { ConnectionState, RemoteTrackPublication, Room, Track, TrackEvent, VideoQuality } from 'livekit-client';
+import { startScreenShareReceiveProtection } from './screenShareReceiveProtection';
 import { isScreenShareViewVisible, limitScreenShareReceiving, observeScreenShareView, readScreenShareViewing, refreshVisibleScreenShare,
   syncScreenShareViewing } from './screenShareViewing';
 
@@ -52,6 +53,51 @@ it('刷新沿用当前画质，关闭观看窗或取消刷新时只恢复仍可�
     expect(readScreenShareViewing(main.publication)?.requestedQuality).toBe('medium');
     next.stop();
   } finally { vi.useRealTimers(); }
+});
+
+it('低层卡片连续丢包触发保护时，保留原恢复观察，后打开的主画面仍遵守上限', async () => {
+  vi.useFakeTimers();
+  const main = viewing();
+  const { publication } = main;
+  const card = observeScreenShareView(publication, main.element(), VideoQuality.LOW, true, () => {});
+  const stat = { id: 'card', type: 'inbound-rtp', kind: 'video', timestamp: 0, packetsReceived: 0,
+    packetsLost: 0, framesReceived: 10, framesDecoded: 10, totalFreezesDuration: 0 };
+  publication.track = { getRTCStatsReport: async () => new Map([['card', { ...stat }]]) } as never;
+  const participant = { getTrackPublication: (source: Track.Source) => source === Track.Source.ScreenShare ? publication : undefined };
+  const stop = startScreenShareReceiveProtection({ state: ConnectionState.Connected,
+    remoteParticipants: new Map([['member', participant]]) } as unknown as Room);
+  try {
+    await vi.advanceTimersByTimeAsync(2000);
+    for (let i = 0; i < 3; i++) {
+      stat.timestamp += 2000;
+      stat.packetsReceived += 75;
+      stat.packetsLost += 25;
+      await vi.advanceTimersByTimeAsync(2000);
+    }
+    expect(readScreenShareViewing(publication)).toMatchObject({ requestedQuality: 'low', networkQualityLimit: 'medium' });
+    // 包已恢复，仍没有一帧能组装完成。
+    for (let i = 0; i < 5; i++) {
+      stat.timestamp += 180;
+      stat.packetsReceived += 30;
+      await vi.advanceTimersByTimeAsync(180);
+    }
+    expect(readScreenShareViewing(publication)?.recoveryRefreshes).toBe(1);
+    expect(publication.isEnabled).toBe(false);
+    await vi.advanceTimersByTimeAsync(170);
+    expect(publication.isEnabled).toBe(true);
+    const focus = observeScreenShareView(publication, main.element(), VideoQuality.HIGH);
+    expect(publication.videoQuality).toBe(VideoQuality.MEDIUM);
+    for (let i = 0; i < 10; i++) {
+      stat.timestamp += 2000;
+      stat.packetsReceived += 100;
+      stat.framesReceived += 30;
+      stat.framesDecoded += 30;
+      await vi.advanceTimersByTimeAsync(2000);
+    }
+    expect(publication.videoQuality).toBe(VideoQuality.HIGH);
+    expect(readScreenShareViewing(publication)?.recoveryRefreshes).toBe(1);
+    focus.stop();
+  } finally { stop(); card.stop(); vi.useRealTimers(); }
 });
 
 it('弱网只暂停卡片预览，主动打开的观看窗按上限接收且恢复后回到用户选择', () => {

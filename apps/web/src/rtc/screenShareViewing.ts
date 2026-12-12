@@ -36,9 +36,12 @@ export function screenShareViewKinds(publication: RemoteTrackPublication) {
 export function limitScreenShareReceiving(publication: RemoteTrackPublication, pausePreviews: boolean, limit?: VideoQuality) {
   let state = viewingDemands.get(publication);
   if (!state) { state = { demands: new Set(), revision: 0 }; viewingDemands.set(publication, state); }
-  if (Boolean(state.pausePreviews) === pausePreviews && state.limit === limit) return;
+  const pauseChanged = Boolean(state.pausePreviews) !== pausePreviews;
+  if (!pauseChanged && state.limit === limit) return;
   state.pausePreviews = pausePreviews;
   state.limit = limit;
+  // 最低层仍按原画质接收，保留停帧恢复观察。新打开的主画面会读取已保存的上限。
+  if (!pauseChanged && [...state.demands].every(demand => demand.reason !== 'visible' || demand.quality === VideoQuality.LOW)) return;
   updateViewing(publication, state);
 }
 
