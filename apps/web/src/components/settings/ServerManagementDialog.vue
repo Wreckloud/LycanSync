@@ -95,8 +95,12 @@ function showDetails(id: string) {
   if (selectedId.value) void loadHistory(selectedId.value);
 }
 
-function searchPage(next: number) {
+function submitSearch() {
   query.value = search.value.trim();
+  showPage(0);
+}
+
+function showPage(next: number) {
   offset.value = next;
   page.value = undefined;
   showDetails('');
@@ -151,7 +155,7 @@ onScopeDispose(() => { lifetime.abort(); listRequest?.abort(); eventRequest?.abo
         <h2 id="management-title">{{ title }}</h2>
         <button type="button" class="dialog-close" :disabled="busy" @click="close"><X :size="16" aria-hidden="true" />关闭</button>
       </header>
-      <form class="management-search" @submit.prevent="searchPage(0)">
+      <form class="management-search" @submit.prevent="submitSearch">
         <input v-model="search" type="search" :aria-label="mode === 'groups' ? '搜索群组' : '搜索成员'" :placeholder="mode === 'groups' ? '搜索群名或群主' : '搜索昵称或账号 ID'" maxlength="100" :disabled="busy" />
         <button type="submit" class="settings-button" :disabled="busy">搜索</button>
       </form>
@@ -213,8 +217,8 @@ onScopeDispose(() => { lifetime.abort(); listRequest?.abort(); eventRequest?.abo
         </article>
       </div>
       <footer v-if="offset || page?.hasMore" class="management-actions">
-        <button type="button" class="settings-button" :disabled="busy || loading || offset === 0" @click="searchPage(offset - pageSize)">上一页</button>
-        <button type="button" class="settings-button" :disabled="busy || loading || !page?.hasMore" @click="searchPage(offset + pageSize)">下一页</button>
+        <button type="button" class="settings-button" :disabled="busy || loading || offset === 0" @click="showPage(offset - pageSize)">上一页</button>
+        <button type="button" class="settings-button" :disabled="busy || loading || !page?.hasMore" @click="showPage(offset + pageSize)">下一页</button>
       </footer>
     </section>
   </div>

@@ -195,7 +195,8 @@ test('服主可开通建群、停用恢复群组、确认解散及封禁解封',
     if (!id) {
       const search = url.searchParams.get('search') ?? '';
       const items = resource === 'groups' ? groups.filter(group => group.name.includes(search)) : members.filter(member => member.nickname.includes(search));
-      return route.fulfill({ json: { items, hasMore: false } });
+      const offset = Number(url.searchParams.get('offset'));
+      return route.fulfill({ json: { items: items.slice(offset, offset + 30), hasMore: items.length > offset + 30 } });
     }
     if (resource === 'groups') {
       const group = groups.find(item => item.id === id)!;
@@ -272,8 +273,19 @@ test('服主可开通建群、停用恢复群组、确认解散及封禁解封',
   await memberDialog.getByRole('button', { name: '解除本服封禁', exact: true }).click();
   await memberDialog.getByRole('button', { name: '确认解除本服封禁' }).click();
   await expect(memberDialog.getByText('已封禁', { exact: true })).toHaveCount(0);
-  await memberDialog.getByRole('searchbox', { name: '搜索成员' }).fill('风铃');
+  members.push(...Array.from({ length: 31 }, (_, i) => ({ ...members[1]!, id: `guest-${i}`, nickname: `访客${i}` })));
+  const search = memberDialog.getByRole('searchbox', { name: '搜索成员' });
+  await search.fill('访客');
+  await search.press('Enter');
+  await expect(memberDialog.getByText('访客0', { exact: true })).toBeVisible();
+  await search.fill('风铃');
+  await memberDialog.getByRole('button', { name: '下一页' }).click();
+  await expect(memberDialog.getByText('访客30', { exact: true })).toBeVisible();
+  await expect(search).toHaveValue('风铃');
+  await memberDialog.screenshot({ path: testInfo.outputPath('member-search-draft.png'), animations: 'disabled' });
   await memberDialog.getByRole('button', { name: '搜索', exact: true }).click();
+  await expect(memberDialog.getByText('风铃', { exact: true })).toBeVisible();
+  await expect(memberDialog.getByRole('button', { name: '上一页' })).toHaveCount(0);
   await expect(memberDialog.getByText('账号已注销', { exact: true })).toHaveCount(0);
 });
 
