@@ -4,7 +4,7 @@ import { startScreenShareReceiveProtection } from './screenShareReceiveProtectio
 import { isScreenShareViewVisible, limitScreenShareReceiving, observeScreenShareView, readScreenShareViewing, refreshVisibleScreenShare,
   syncScreenShareViewing } from './screenShareViewing';
 
-function viewing() {
+function viewing(layers?: VideoQuality[]) {
   const callbacks = new Map<Element, IntersectionObserverCallback>();
   const observerWindow = Object.assign(new EventTarget(), { IntersectionObserver: class {
     constructor(private callback: IntersectionObserverCallback) {}
@@ -14,7 +14,7 @@ function viewing() {
   } });
   const page = Object.assign(new EventTarget(), { visibilityState: 'visible', defaultView: observerWindow });
   const publication = new RemoteTrackPublication(Track.Kind.Video, {
-    sid: 'screen', name: 'screen', type: 1, source: 3, simulcast: true,
+    sid: 'screen', name: 'screen', type: 1, source: 3, simulcast: true, layers: layers?.map(quality => ({ quality })),
   } as never, true);
   const updates: unknown[] = [];
   publication.on(TrackEvent.UpdateSettings, (settings) => updates.push(settings));
@@ -98,6 +98,56 @@ it('低层卡片连续丢包触发保护时，保留原恢复观察，后打开�
     expect(readScreenShareViewing(publication)?.recoveryRefreshes).toBe(1);
     focus.stop();
   } finally { stop(); card.stop(); vi.useRealTimers(); }
+});
+
+it.each([
+  { reason: '切到后台', layers: [VideoQuality.LOW, VideoQuality.MEDIUM], cap: VideoQuality.LOW },
+  { reason: '移出视口', layers: [VideoQuality.LOW, VideoQuality.HIGH], cap: VideoQuality.LOW },
+  { reason: '切换布局', layers: [VideoQuality.LOW, VideoQuality.MEDIUM, VideoQuality.HIGH], cap: VideoQuality.MEDIUM },
+])('降档后$reason超过一轮，恢复观看的首个请求遵守上限', async ({ reason, layers, cap }) => {
+  vi.useFakeTimers();
+  const main = viewing(layers);
+  const { publication, updates } = main;
+  const element = main.element();
+  const view = observeScreenShareView(publication, element, VideoQuality.HIGH);
+  const stat = { id: 'screen', type: 'inbound-rtp', kind: 'video', timestamp: 0, packetsReceived: 0,
+    packetsLost: 0, framesReceived: 0, framesDecoded: 0, totalFreezesDuration: 0 };
+  publication.track = { getRTCStatsReport: async () => new Map([['screen', { ...stat }]]) } as never;
+  const participant = { getTrackPublication: (source: Track.Source) => source === Track.Source.ScreenShare ? publication : undefined };
+  const stop = startScreenShareReceiveProtection({ state: ConnectionState.Connected,
+    remoteParticipants: new Map([['member', participant]]) } as unknown as Room);
+  const setVisible = (visible: boolean) => {
+    if (reason === '切到后台') main.background(!visible);
+    else if (reason === '移出视口') main.visible(element, visible);
+    else view.setActive(visible);
+  };
+  async function tick(lost = 0) {
+    stat.timestamp += 2000;
+    stat.packetsReceived += 100 - lost;
+    stat.packetsLost += lost;
+    stat.framesReceived += 10;
+    stat.framesDecoded += 10;
+    await vi.advanceTimersByTimeAsync(2000);
+  }
+  try {
+    await tick();
+    for (let i = 0; i < 3; i++) await tick(25);
+    expect(publication.videoQuality).toBe(cap);
+    setVisible(false);
+    updates.length = 0;
+    await tick();
+    await tick();
+    expect(publication.isEnabled).toBe(false);
+    expect(updates).toHaveLength(0);
+    setVisible(true);
+    expect(updates).toEqual([expect.objectContaining({ disabled: false, quality: cap })]);
+    // 回来先建立收包基线，再连续确认恢复。
+    await tick();
+    for (let i = 0; i < 9; i++) await tick();
+    expect(publication.videoQuality).toBe(cap);
+    await tick();
+    expect(publication.videoQuality).toBe(VideoQuality.HIGH);
+  } finally { stop(); view.stop(); vi.useRealTimers(); }
 });
 
 it('弱网只暂停卡片预览，主动打开的观看窗按上限接收且恢复后回到用户选择', () => {

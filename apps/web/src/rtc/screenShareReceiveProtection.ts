@@ -323,7 +323,8 @@ export function startScreenShareReceiveProtection(room: Room) {
       const next = new Set<RemoteTrackPublication>();
       for (const { publication, primary, preview } of shares) {
         const pause = stage !== 'normal' && hasPrimary && preview && !primary;
-        const limit = stage === 'reduced' && (primary || preview) ? reducedQuality(publication) : undefined;
+        // 隐藏期间不收视频，但仍保留上限，避免重新可见时先抢一轮高清流量。
+        const limit = stage === 'reduced' ? reducedQuality(publication) : undefined;
         if (pause || limit !== undefined) {
           next.add(publication);
           limitScreenShareReceiving(publication, pause, limit);
