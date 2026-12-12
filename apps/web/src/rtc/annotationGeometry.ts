@@ -7,14 +7,23 @@ export type AnnotationCaptionPlacement = { left: boolean; below: boolean };
 
 const defaultCaptionSize = { width: 104, height: 20 };
 
+function useOppositeSide(preferred: number, opposite: number, size: number, wasOpposite = false): boolean {
+  const required = size + ANNOTATION_CAPTION_GAP;
+  const preferredFits = preferred >= required;
+  const oppositeFits = opposite >= required;
+  if (preferredFits !== oppositeFits) return oppositeFits;
+  if (preferredFits) return wasOpposite;
+
+  // 两侧都放不下时，保留中间 10% 的缓冲区，避免笔尖在中心附近移动时反复换边。
+  const edge = (preferred + opposite) * .45;
+  return wasOpposite ? opposite >= edge : preferred < edge;
+}
+
 export function annotationCaptionPlacement([x, y]: StrokePoint, surface: { width: number; height: number },
   previous?: AnnotationCaptionPlacement, size = defaultCaptionSize): AnnotationCaptionPlacement {
-  // Leave room between the two edge zones, including on narrow tiles.
-  const horizontalEdge = Math.min(size.width + ANNOTATION_CAPTION_GAP, surface.width * .45);
-  const verticalEdge = Math.min(size.height + ANNOTATION_CAPTION_GAP, surface.height * .45);
   return {
-    left: previous?.left ? x >= horizontalEdge : surface.width - x < horizontalEdge,
-    below: previous?.below ? surface.height - y >= verticalEdge : y < verticalEdge,
+    left: useOppositeSide(surface.width - x, x, size.width, previous?.left),
+    below: useOppositeSide(y, surface.height - y, size.height, previous?.below),
   };
 }
 
