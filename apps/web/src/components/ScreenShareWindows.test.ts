@@ -104,6 +104,7 @@ it('观看窗就绪设置标题，重复发布同一窗口时只随群名变化�
     const child = { document: { set title(title: string) { writeTitle(title); } } } as unknown as Window;
     f.select('A');
     f.detachWatching();
+    expect(f.view.membersVisible).toBe(false);
     const entry = f.entries.value[0]!;
     entry.window = child;
     entry.target = {} as HTMLElement;
@@ -115,6 +116,8 @@ it('观看窗就绪设置标题，重复发布同一窗口时只随群名变化�
     f.groupName.value = '新群名';
     expect(writeTitle).toHaveBeenCalledTimes(2);
     expect(writeTitle).toHaveBeenLastCalledWith('新群名 · 观看 · LycanSync');
+    f.closeWatching();
+    expect(f.view.membersVisible).toBe(true);
   } finally { f.scope.stop(); }
 });
 

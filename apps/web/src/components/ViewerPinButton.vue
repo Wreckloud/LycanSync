@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref } from 'vue';
 import { Pin, PinOff } from '@lucide/vue';
+import type { ViewerWindowState } from '../viewing/viewerPage';
 
 const props = defineProps<{ viewerWindow: Window; titlebar?: boolean }>();
-const emit = defineEmits<{ notice: [message: string] }>();
+const emit = defineEmits<{ notice: [message: string]; state: [state: ViewerWindowState] }>();
 const bridge = props.viewerWindow.lycanViewerWindow;
 const pinned = ref(false);
 const pending = ref(false);
@@ -12,13 +13,18 @@ let disposed = false;
 let receivedState = false;
 let stopState: (() => void) | undefined;
 
+function updateState(state: ViewerWindowState) {
+  pinned.value = state.pinned;
+  emit('state', state);
+}
+
 async function togglePinned() {
   if (!bridge || pending.value) return;
   pending.value = true;
   emit('notice', '');
   try {
     const state = await bridge.setPinned(!pinned.value);
-    if (!disposed) pinned.value = state.pinned;
+    if (!disposed) updateState(state);
   } catch {
     if (!disposed) emit('notice', '未能确认窗口置顶状态。');
   } finally {
@@ -28,10 +34,10 @@ async function togglePinned() {
 
 onMounted(async () => {
   if (!bridge) return;
-  stopState = bridge.onState(state => { receivedState = true; pinned.value = state.pinned; });
+  stopState = bridge.onState(state => { receivedState = true; updateState(state); });
   try {
     const state = await bridge.ready();
-    if (!disposed && !receivedState && !pending.value) pinned.value = state.pinned;
+    if (!disposed && !receivedState && !pending.value) updateState(state);
   } catch {
     if (!disposed) emit('notice', '未能确认窗口置顶状态。');
   }

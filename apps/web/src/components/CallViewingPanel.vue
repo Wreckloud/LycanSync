@@ -3,7 +3,7 @@ import { motionDurationMs } from '../styles/motion';
 import { computed, inject, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
 import type { UnwrapNestedRefs } from 'vue';
 import type { MediaDiagnosticsSnapshot } from '../diagnostics/mediaDiagnostics';
-import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Grid2X2, Maximize2, Minimize2, RectangleHorizontal, X } from '@lucide/vue';
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, ChevronsUp, ExternalLink, Grid2X2, Maximize2, Minimize2, RectangleHorizontal, X } from '@lucide/vue';
 import { Track, VideoQuality, type Room } from 'livekit-client';
 import type { useScreenShareLayout, ViewedShare } from '../viewing/useScreenShareLayout';
 import { useViewingSize } from '../viewing/useViewingSize';
@@ -517,8 +517,11 @@ function layoutWheel(event: WheelEvent) {
 }
 
 function escape(event: KeyboardEvent) {
-  if (drawing.value) drawing.value = false;
-  else if (cardsOnly.value) return;
+  if (drawing.value) {
+    drawing.value = false;
+    // 退出绘制后让键盘回到画面，否则画笔按钮的焦点会使下沿一直展开。
+    if (props.detached) stage.value?.querySelector<HTMLElement>('.viewing-tile:not([inert]) .viewing-surface')?.focus({ preventScroll: true });
+  } else if (cardsOnly.value) return;
   else if (props.view.expanded) props.view.expanded = false;
   else if (props.detached) collapseWatching();
   else props.view.collapse();
@@ -654,7 +657,7 @@ onScopeDispose(() => {
                 @video-ready="revealDetachedStage"
                 @notice="emit('notice', $event)" />
             </div>
-            <slot v-if="focus" name="control" :identity="share.participant.identity" />
+            <slot v-if="focus && !detached" name="control" :identity="share.participant.identity" />
             <div class="viewing-actions">
               <span class="viewing-caption"><span :title="share.participant.name">{{ share.participant.name || share.participant.identity }}</span>
                 <time aria-label="本次共享时长">{{ elapsed(share) }}</time>
@@ -665,6 +668,7 @@ onScopeDispose(() => {
                 :aria-label="view.membersVisible ? '收起成员' : '展开成员'" :aria-expanded="view.membersVisible"
                 @click="toggleMembers"><ChevronDown :size="16" /></button>
               <div class="viewing-action-buttons">
+                <slot v-if="focus && detached" name="control" :identity="share.participant.identity" />
                 <AnnotationBrushPicker v-if="drawingTarget?.key === share.key" above :drawing="drawing"
                   :owner="share.participant.identity" :sid="drawingTarget.sid"
                   @toggle="drawing = !drawing" />
@@ -676,12 +680,12 @@ onScopeDispose(() => {
                   @click="focus ? view.grid() : view.focusedShare && view.select(view.focusedShare.participant.identity)">
                   <Grid2X2 v-if="focus" :size="15" /><RectangleHorizontal v-else :size="15" />
                 </button>
-                <button type="button" :aria-label="view.expanded ? '恢复观看布局' : '占满窗口'"
+                <button v-if="!detached" type="button" :aria-label="view.expanded ? '恢复观看布局' : '占满窗口'"
                   :title="view.expanded ? '恢复观看布局' : '占满窗口'" :aria-pressed="view.expanded" @click="toggleExpanded"><Minimize2 v-if="view.expanded" :size="15" /><Maximize2 v-else :size="15" /></button>
                 <button type="button" :aria-label="detached ? '返回主界面' : '弹出观看区'" :title="detached ? '返回主界面' : '弹出观看区'"
                   @click="detached ? emit('return') : emit('detach')"><ArrowLeft v-if="detached" :size="15" /><ExternalLink v-else :size="15" /></button>
                 <button v-if="detached" type="button" aria-label="收起共享画面" title="收起共享画面"
-                  @click="collapseWatching"><X :size="15" /></button>
+                  @click="collapseWatching"><ChevronsUp :size="15" /></button>
                 <button v-else type="button" aria-label="退出观看" title="退出观看" @click="view.collapse()"><X :size="15" /></button>
               </div>
             </div>

@@ -40,7 +40,6 @@ export function useViewingSize(panel: Ref<HTMLElement | null>, options: ViewingS
     const container = element.closest<HTMLElement>('.group-main');
     const overlay = element.closest<HTMLElement>('.voice-panel');
     const watchingWindow = element.closest<HTMLElement>('.watching-window');
-    const watchingTitlebar = watchingWindow?.querySelector<HTMLElement>('.watching-titlebar');
     const conversation = container?.querySelector<HTMLElement>('.group-conversation');
     const composer = container?.querySelector<HTMLElement>('.composer');
     const callbar = container?.querySelector<HTMLElement>('.callbar');
@@ -60,7 +59,7 @@ export function useViewingSize(panel: Ref<HTMLElement | null>, options: ViewingS
       // 读取成员内容的自然高度，不把折叠动画的中间高度写成用户偏好。
       width.value = measuredWidth;
       if (watchingWindow) {
-        const usableHeight = watchingWindow.clientHeight - (watchingTitlebar?.offsetHeight ?? 0);
+        const usableHeight = watchingWindow.clientHeight;
         detachedContentHeight.value = usableHeight;
         if (lastDetachedHeight !== undefined && (usableHeight !== lastDetachedHeight || measuredWidth !== lastDetachedWidth)) {
           detachedResizing.value = true;

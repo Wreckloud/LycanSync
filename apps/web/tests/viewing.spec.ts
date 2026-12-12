@@ -1679,6 +1679,66 @@ async function openWatching(page: Page) {
   return viewer;
 }
 
+test('观看小窗仅边缘显示控件，拖动不聚焦，关闭恢复主窗口成员栏', async ({ page, context }) => {
+  // 模拟桌面桥；弹出页、窗口登记、真实控件和视频布局沿用正式实现。
+  await context.route(url => url.pathname === '/viewer.html', async route => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace('<head>', `<head><script>
+      const state = { visible: true, focused: true, pinned: true, maximized: false };
+      const listeners = new Set();
+      window.lycanViewerWindow = {
+        ready: async () => state,
+        onState: listener => { listeners.add(listener); return () => listeners.delete(listener); },
+        onDisarm: () => () => {},
+        toggleMaximize: async () => {
+          state.maximized = !state.maximized;
+          listeners.forEach(listener => listener(state));
+        },
+        move: async (x, y) => { document.body.dataset.moved = x + ',' + y; },
+      };
+    </script>`);
+    await route.fulfill({ response, body });
+  });
+  await sharing(page, ['A', 'B']);
+  await page.getByRole('button', { name: '观看成员A的共享画面', exact: true }).click();
+  const popup = page.waitForEvent('popup');
+  await page.getByRole('button', { name: '弹出观看区' }).click();
+  const viewer = await popup;
+  await viewer.setViewportSize({ width: 480, height: 270 });
+  const title = viewer.locator('.watching-titlebar'), actions = viewer.locator('.viewing-actions');
+  await expect(title).toBeAttached();
+  await viewer.mouse.move(240, 135);
+  await expect(title).toHaveCSS('opacity', '0');
+  await expect(actions).toHaveCSS('opacity', '0');
+  await expect(viewer.locator('.viewing-members-panel')).toBeHidden();
+  await expect.poll(() => viewer.locator('.viewing-stage video').boundingBox()).toEqual({ x: 0, y: 0, width: 480, height: 270 });
+  await viewer.mouse.move(240, 12);
+  await expect(title).toHaveCSS('opacity', '1');
+  await expect(actions).toHaveCSS('opacity', '0');
+  await viewer.getByRole('button', { name: '最大化窗口' }).click();
+  await viewer.mouse.move(240, 14);
+  await viewer.getByRole('button', { name: '还原窗口' }).click();
+  await viewer.mouse.move(220, 255);
+  await expect(actions).toHaveCSS('opacity', '1');
+  await expect(title).toHaveCSS('opacity', '0');
+  await viewer.getByRole('button', { name: '查看全部共享画面' }).click();
+  const tiles = viewer.locator('.viewing-tile:not([inert])');
+  await expect(tiles).toHaveCount(2);
+  await viewer.mouse.move(120, 135);
+  await viewer.mouse.down();
+  await viewer.mouse.move(150, 150);
+  await viewer.mouse.up();
+  await expect(viewer.locator('body')).toHaveAttribute('data-moved', '120,135');
+  await expect(tiles).toHaveCount(2);
+  await viewer.getByRole('button', { name: '聚焦成员B' }).click();
+  await expect(tiles).toHaveCount(1);
+  await viewer.mouse.move(240, 14);
+  await viewer.getByRole('button', { name: '关闭窗口' }).click();
+  await expect.poll(() => viewer.isClosed()).toBe(true);
+  await expect(page.locator('.viewing-caption')).toContainText('成员A');
+  await expect(page.locator('.viewing-members-panel')).toBeVisible();
+});
+
 test('观看小窗伴奏按钮复用主界面样式，菜单在当前窗口打开和关闭', { tag: '@viewer-accompaniment' }, async ({ page }) => {
   await sharing(page, ['A', 'B']);
   const viewer = await openWatching(page);
@@ -1745,7 +1805,7 @@ test('暂停提示在成员卡片、窄网格和聚焦画面使用同一套样�
   await viewer.close();
 });
 
-test('混合宽高比的三路和四路共享等格排列，主窗和弹出窗复用聚焦过渡', async ({ page }, testInfo) => {
+test('混合宽高比等格排列，主窗过渡和小窗直接聚焦均保留视频', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1412, height: 1000 });
   const sources = [
     { id: 'A', width: 640, height: 360, color: '#253e57' },
@@ -1762,7 +1822,7 @@ test('混合宽高比的三路和四路共享等格排列，主窗和弹出窗�
     const { x, y, width, height } = card.getBoundingClientRect();
     return { x, y, width, height };
   }));
-  async function checkGrid(window: Page, count: 3 | 4, name = `grid-${window === page ? 'inline' : 'detached'}-${count}`) {
+  async function checkGrid(window: Page, count: 3 | 4, singleColumn = false) {
     await expect(tiles(window)).toHaveCount(count);
     await expect.poll(() => tiles(window).locator('video').evaluateAll(videos => videos.map(video => {
       const media = video as HTMLVideoElement;
@@ -1772,10 +1832,12 @@ test('混合宽高比的三路和四路共享等格排列，主窗和弹出窗�
       const rects = await geometry(window);
       const [a, b, c, d] = rects;
       if (!a || !b || !c || !a.width || !a.height) return false;
-      return rects.every(rect => Math.abs(rect.width - a.width) < 1 && Math.abs(rect.height - a.height) < 1)
-        && Math.abs(a.y - b.y) < 1 && c.y > a.y
+      if (!rects.every(rect => Math.abs(rect.width - a.width) < 1 && Math.abs(rect.height - a.height) < 1)) return false;
+      if (singleColumn) return rects.every(rect => Math.abs(rect.x - a.x) < 1) && b.y > a.y && c.y > b.y;
+      return Math.abs(a.y - b.y) < 1 && c.y > a.y
         && (d ? Math.abs(c.x - a.x) < 1 && Math.abs(d.x - b.x) < 1 : Math.abs(c.x - (a.x + b.x) / 2) < 1);
     }).toBe(true);
+    const name = `grid-${window === page ? 'inline' : 'detached'}-${singleColumn ? 'narrow-' : ''}${count}`;
     await window.locator('.viewing-stage').screenshot({ path: testInfo.outputPath(`${name}.png`), animations: 'disabled' });
   }
   async function checkMotion(window: Page, expanded = false) {
@@ -1789,7 +1851,7 @@ test('混合宽高比的三路和四路共享等格排列，主窗和弹出窗�
       return { moved: frames.some(frame => frame.translate), resized: frames.some(frame => frame.translate && frame.width),
         retained: tile.querySelector('video') === video && video?.isConnected };
     });
-    expect(moved).toBe(true);
+    expect(moved).toBe(window === page);
     expect(retained).toBe(true);
     if (expanded) expect(resized).toBe(true);
     await expect(tiles(window)).toHaveCount(1);
@@ -1830,7 +1892,7 @@ test('混合宽高比的三路和四路共享等格排列，主窗和弹出窗�
   await sharing(page, ['A', 'B', 'C']);
   await checkGrid(viewer, 3);
   await viewer.setViewportSize({ width: 760, height: 680 });
-  await checkGrid(viewer, 3, 'grid-detached-narrow-3');
+  await checkGrid(viewer, 3, true);
 });
 
 test('网格与弹出卸载重复视频，顶部收回保留卡片实例和语音连接', async ({ page }) => {
@@ -1946,7 +2008,7 @@ test('观看小窗缩到最小时，竖向音量滑条不遮挡状态和画笔',
   }));
   for (const width of [680, 392, 480]) {
     await viewer.setViewportSize({ width, height: 480 });
-    await tile.locator('.viewing-surface').hover();
+    await tile.locator('.viewing-actions').hover();
     await expect(tile.locator('.viewing-actions')).toHaveCSS('opacity', '1');
     await expect(volume).toHaveCSS('height', '24px');
     await expect(volume).toHaveCSS('margin', '0px');
@@ -1975,7 +2037,14 @@ test('观看小窗缩到最小时，竖向音量滑条不遮挡状态和画笔',
       right = button.x + button.width;
     }
     expect(right).toBeLessThanOrEqual(width);
-    await exitBrush.click();
+    if (width === 480) {
+      await tile.locator('.viewing-surface').hover();
+      await viewer.keyboard.press('Escape');
+      await expect(tile.locator('.viewing-surface')).toBeFocused();
+      await expect(tile.locator('.viewing-actions')).toHaveCSS('opacity', '0');
+      await tile.locator('.viewing-actions').hover();
+      await expect(tile.locator('.viewing-actions')).toHaveCSS('opacity', '1');
+    } else await exitBrush.click();
     await expect(viewer.locator('.viewing-stage .horizontal-viewport')).toHaveCSS('mask-image', 'none');
   }
   await viewer.screenshot({ path: testInfo.outputPath('480px-viewing-toolbar.png'), clip: { x: 0, y: 360, width: 480, height: 120 }, animations: 'disabled' });
@@ -2146,7 +2215,7 @@ test('小窗网格仅在换列时短暂移动画面，缩放尺寸保持跟手',
   expect(await movingTiles()).toEqual([]);
 });
 
-test('小窗网格右上显示操作，底部状态同步显隐', async ({ page }) => {
+test('小窗网格底部按画面显示操作和状态，中央不遮挡', async ({ page }) => {
   await sharing(page, ['A', 'B', 'C', 'D']);
   const viewer = await openWatching(page);
   const tile = viewer.locator('.viewing-tile:not([inert])').first();
@@ -2154,25 +2223,25 @@ test('小窗网格右上显示操作，底部状态同步显隐', async ({ page 
   for (const width of [880, 1100]) {
     await viewer.setViewportSize({ width, height: 240 });
     await tile.locator('.viewing-surface').hover();
+    await expect(actions).toHaveCSS('opacity', '0');
+    await actions.hover();
     await expect(actions).toHaveCSS('opacity', '1');
     await expect.poll(() => tile.evaluate(element => {
       const tileBounds = element.getBoundingClientRect();
       const buttons = element.querySelector('.viewing-action-buttons')!.getBoundingClientRect();
       const caption = element.querySelector('.viewing-caption')!.getBoundingClientRect();
-      return [buttons.top - tileBounds.top, tileBounds.right - buttons.right, tileBounds.bottom - caption.bottom]
+      return [tileBounds.bottom - buttons.bottom, tileBounds.right - buttons.right, tileBounds.bottom - caption.bottom]
         .map(Math.round);
-    })).toEqual([4, 4, 0]);
+    })).toEqual([4, 4, 4]);
     await viewer.mouse.move(1, 1);
     await expect(actions).toHaveCSS('opacity', '0');
   }
-  await tile.locator('.viewing-surface').hover();
+  await actions.hover();
   const focusIcon = tile.getByRole('button', { name: '返回聚焦画面' }).locator('svg');
-  const expand = tile.getByRole('button', { name: '占满窗口' });
   await expect(focusIcon).toHaveClass(/lucide-rectangle-horizontal/);
-  await expect(expand.locator('svg')).toHaveClass(/lucide-maximize-2/);
-  await expand.click();
-  await expect(viewer.locator('.call-viewing-panel')).toHaveClass(/is-expanded/);
-  await expect(tile.getByRole('button', { name: '恢复观看布局' }).locator('svg')).toHaveClass(/lucide-minimize-2/);
+  await expect(tile.getByRole('button', { name: '占满窗口' })).toHaveCount(0);
+  await tile.getByRole('button', { name: '返回聚焦画面' }).click();
+  await expect(viewer.locator('.viewing-grid.is-focus')).toBeVisible();
 });
 
 test('小窗点击聚焦时直接对齐画面区域，视频保持同一节点', async ({ page }) => {

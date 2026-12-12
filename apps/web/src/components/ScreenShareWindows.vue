@@ -11,7 +11,7 @@ import { useScreenShareWindows, type ControlWindow } from '../viewing/useScreenS
 import { useScreenShareLayout } from '../viewing/useScreenShareLayout';
 import ScreenShareViewer from './ScreenShareViewer.vue';
 import CallViewingPanel from './CallViewingPanel.vue';
-import WatchingWindowTitleBar from './WatchingWindowTitleBar.vue';
+import WatchingWindow from './WatchingWindow.vue';
 import HorizontalScroll from './HorizontalScroll.vue';
 
 const props = defineProps<{
@@ -113,11 +113,14 @@ function detachWatching() {
   if (watching.value) { windows.openWatching(); return; }
   const previous = { room: props.rtc.room, mode: view.mode, focused: view.focused,
     membersVisible: view.membersVisible, height: view.height, expanded: view.expanded };
-  if (windows.openWatching()) {
+  const source = view.displayed.length === 1
+    ? view.displayed[0]?.participant.getTrackPublication(Track.Source.ScreenShare)?.dimensions : undefined;
+  if (windows.openWatching(source)) {
     const entry = entries.value.find(entry => entry.kind === 'watching');
     if (!entry) return;
     beforeDetach = { ...previous, id: entry.id };
     view.expanded = false;
+    view.membersVisible = false;
   }
 }
 
@@ -169,8 +172,7 @@ defineExpose({ closeAll, disarmAll: windows.disarmAll, count, inlineExpanded, in
     </CallViewingPanel>
   </Teleport>
   <Teleport v-if="watching?.target" :to="watching.target">
-    <section class="watching-window" aria-label="多人观看窗口">
-      <WatchingWindowTitleBar :viewer-window="watching.window" :group-name="groupName" />
+    <WatchingWindow :viewer-window="watching.window" :group-name="groupName">
       <CallViewingPanel ref="watchingPanel" :view="view" :room="rtc.room" :revision="rtc.revision" :snapshot="snapshot" :avatar="avatar" :listening="rtc.listening"
         :private-control="controlPlaceholder" :recording-elapsed="recordingElapsed"
         :share-volume="shareVolume" @change-share-volume="(id, volume) => emit('changeShareVolume', id, volume)" @toggle-share-audio="emit('toggleShareAudio', $event)"
@@ -181,7 +183,7 @@ defineExpose({ closeAll, disarmAll: windows.disarmAll, count, inlineExpanded, in
           <HorizontalScroll label="语音成员" :center-key="watchingCardsOnly ? undefined : focusedIdentity"><TransitionGroup name="member-card" tag="div" class="viewing-member-strip" @before-leave="($event as HTMLElement).inert = true"><slot :select="selectWatching" :visible="true" :previews-mounted="previewsMounted" :focused-identity="watchingCardsOnly ? undefined : focusedIdentity" :watching-elsewhere="false" /></TransitionGroup></HorizontalScroll>
         </template>
       </CallViewingPanel>
-    </section>
+    </WatchingWindow>
   </Teleport>
   <template v-for="entry in controls" :key="entry.id">
     <Teleport v-if="entry.target" :to="entry.target">

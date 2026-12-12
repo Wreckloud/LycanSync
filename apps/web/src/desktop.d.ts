@@ -175,6 +175,9 @@ interface Window {
     ready(): Promise<import('./viewing/viewerPage').ViewerWindowState>;
     setPinned(enabled: boolean): Promise<import('./viewing/viewerPage').ViewerWindowState>;
     compact(): Promise<void>;
+    minimize(): Promise<void>;
+    move(offsetX: number, offsetY: number): Promise<void>;
+    toggleMaximize(): Promise<void>;
     toggleFullscreen(): Promise<void>;
     exitFullscreen(): Promise<void>;
     onState(callback: (state: import('./viewing/viewerPage').ViewerWindowState) => void): () => void;

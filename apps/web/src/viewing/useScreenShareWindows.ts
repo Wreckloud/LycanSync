@@ -78,7 +78,7 @@ export function useScreenShareWindows(options: WindowOptions, owner: Window = wi
     if (changed) refresh();
   }
 
-  function open(kind: 'watching' | 'control', identity?: string) {
+  function open(kind: 'watching' | 'control', identity?: string, source?: Track.Dimensions) {
     const room = options.room();
     const participant = options.participants().find((candidate) => candidate.identity === identity);
     const controlSessionId = identity ? options.controlSessionId(identity) : undefined;
@@ -99,7 +99,14 @@ export function useScreenShareWindows(options: WindowOptions, owner: Window = wi
     if (previous) close(previous);
     const id = crypto.randomUUID();
     const frame = kind === 'watching' ? 'lycan-watching' : 'lycan-viewer';
-    const child = owner.open(`/viewer.html#${id}`, `${frame}-${id}`, 'popup,width=960,height=600');
+    // 只在弹出时按单路画面比例取尺寸，不打断后续手动缩放或切换画面。
+    let width = 960, height = kind === 'watching' ? 540 : 600;
+    if (source && source.width > 0 && source.height > 0) {
+      const scale = Math.min(width / source.width, Math.min(900, owner.screen.availHeight) / source.height);
+      width = Math.max(480, Math.round(source.width * scale));
+      height = Math.max(240, Math.round(source.height * scale));
+    }
+    const child = owner.open(`/viewer.html#${id}`, `${frame}-${id}`, `popup,width=${width},height=${height}`);
     if (!child) { options.notice('观看窗口被阻止，请允许应用打开弹出窗口后重试。'); return false; }
     const base = { id, room, window: child, target: null };
     const entry: ScreenShareWindow = kind === 'control'
@@ -164,7 +171,8 @@ export function useScreenShareWindows(options: WindowOptions, owner: Window = wi
     closeAll();
   });
   return {
-    entries, openControl: (identity: string) => open('control', identity), openWatching: () => open('watching'),
+    entries, openControl: (identity: string) => open('control', identity),
+    openWatching: (source?: Track.Dimensions) => open('watching', undefined, source),
     closeWatching: () => { for (const entry of [...entries.value]) if (entry.kind === 'watching') close(entry); },
     closeControl: () => { for (const entry of [...entries.value]) if (entry.kind === 'control') close(entry); },
     closeAll, disarmAll,

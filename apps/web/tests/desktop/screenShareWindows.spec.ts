@@ -43,7 +43,7 @@ test('同源安全辅助窗复用合成轨道、独立可见性、输入释放�
       deviceBridge: typeof window.lycanDesktop, openerBridge: typeof window.opener.lycanDesktop, opener: Boolean(window.opener),
       windowBridge: Object.keys(window.lycanViewerWindow!).sort(),
     }))).toEqual({ secure: true, node: 'undefined', deviceBridge: 'undefined', openerBridge: 'object', opener: true,
-      windowBridge: ['exitFullscreen', 'onDisarm', 'onState', 'ready', 'setPinned', 'toggleFullscreen'] });
+      windowBridge: ['compact', 'exitFullscreen', 'minimize', 'move', 'onDisarm', 'onState', 'ready', 'setPinned', 'toggleFullscreen', 'toggleMaximize'] });
     const pinResult = await red.evaluate(async () => {
       try { return { state: await window.lycanViewerWindow!.setPinned(true) }; }
       catch (error) { return { error: String(error) }; }

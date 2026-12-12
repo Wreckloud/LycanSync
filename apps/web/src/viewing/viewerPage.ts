@@ -1,4 +1,4 @@
-export type ViewerWindowState = { visible: boolean; focused: boolean; pinned: boolean };
+export type ViewerWindowState = { visible: boolean; focused: boolean; pinned: boolean; maximized?: boolean };
 
 async function loadOpenerStyles(view: Window) {
   const { document, location } = view;

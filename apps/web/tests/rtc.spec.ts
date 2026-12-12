@@ -450,12 +450,12 @@ test('标准共享发布中间层，观看区弹出、占满窗口和关闭不�
     const focusedVideo = viewer.getByTestId('viewer-screen').locator('video');
     await expect.poll(() => focusedVideo.evaluate((video: HTMLVideoElement) => video.videoHeight)).toBeGreaterThanOrEqual(1000);
     await expect(page.locator('.chat-panel')).toBeVisible();
-    await viewer.locator('.viewing-tile').hover();
-    await viewer.getByRole('button', { name: '占满窗口', exact: true }).click();
-    await expect(viewer.locator('.call-viewing-panel')).toHaveClass(/is-expanded/);
+    await expect(viewer.locator('.viewing-members-panel')).toBeHidden();
+    await expect.poll(() => focusedVideo.evaluate(video => video.clientHeight === innerHeight)).toBe(true);
     expect(await focusedVideo.evaluate((video: HTMLVideoElement) => video.muted && !video.controls)).toBe(true);
-    await viewer.getByRole('button', { name: '恢复观看布局', exact: true }).click();
-    await expect(viewer.locator('.call-viewing-panel')).not.toHaveClass(/is-expanded/);
+    await viewer.locator('.viewing-actions').hover();
+    await viewer.getByRole('button', { name: '展开成员', exact: true }).click();
+    await expect(viewer.locator('.viewing-members-panel')).toBeVisible();
     await viewer.close();
     await page.locator('.viewing-tile').hover();
     await page.getByRole('button', { name: '退出观看', exact: true }).click();

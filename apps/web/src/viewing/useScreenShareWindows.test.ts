@@ -19,7 +19,8 @@ function fixture(desktop?: Pick<NonNullable<Window['lycanDesktop']>, 'focusViewe
     windows.push(result);
     return result;
   }
-  const owner = Object.assign(new EventTarget(), { location: { origin: 'lycan://app' }, open: vi.fn(child), lycanDesktop: desktop });
+  const owner = Object.assign(new EventTarget(), { location: { origin: 'lycan://app' }, screen: { availHeight: 960 },
+    open: vi.fn(child), lycanDesktop: desktop });
   const room = shallowRef(new EventEmitter() as unknown as Room);
   const a = { identity: 'A', isScreenShareEnabled: true } as Participant;
   const b = { identity: 'B', isScreenShareEnabled: true } as Participant;
@@ -46,6 +47,19 @@ function controlEntry(f: ReturnType<typeof fixture>) {
   if (!entry || entry.kind !== 'control') throw new Error('缺少控制窗口');
   return entry;
 }
+
+it.each([
+  [undefined, '960,height=540'],
+  [{ width: 1920, height: 1080 }, '960,height=540'],
+  [{ width: 1080, height: 1920 }, '506,height=900'],
+  [{ width: 1600, height: 1200 }, '960,height=720'],
+  [{ width: 5120, height: 1080 }, '960,height=240'],
+] as const)('观看窗首次打开按共享比例取尺寸，保留最小窗限制 %j', (source, size) => {
+  const f = fixture();
+  f.manager.openWatching(source);
+  expect(f.owner.open).toHaveBeenCalledWith(expect.any(String), expect.any(String), 'popup,width=' + size);
+  f.scope.stop();
+});
 
 it('观看区与控制各一个窗口，重复打开唤回原窗口，就绪后才挂载', () => {
   const f = fixture();

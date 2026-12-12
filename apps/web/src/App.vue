@@ -1681,7 +1681,7 @@ function participantListening(participant: Participant) {
       @notice="viewerNotice = $event" @toggle-share-audio="toggleSharedAudio" @request-control="requestParticipantControl">
       <template #control="{ identity }">
         <button v-if="identity !== localParticipant?.identity && remoteControlCanRequest(identity)" type="button"
-          class="viewing-control-action" :class="{ 'is-engaged': remoteControlIsActive(identity) || remoteControlIsPending(identity) }"
+          class="viewing-control-action" :title="controlActionLabel(identity)" :class="{ 'is-engaged': remoteControlIsActive(identity) || remoteControlIsPending(identity) }"
           @click.stop="remoteControlIsActive(identity) ? rtc.exitRemoteControl() : remoteControlIsPending(identity) ? rtc.cancelPendingRemoteControl(identity) : requestParticipantControl(identity)">
           <Square v-if="remoteControlIsActive(identity)" :size="15" /><X v-else-if="remoteControlIsPending(identity)" :size="15" /><MousePointer2 v-else :size="15" />
           {{ controlActionLabel(identity) }}

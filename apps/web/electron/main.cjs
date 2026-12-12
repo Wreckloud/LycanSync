@@ -1159,6 +1159,18 @@ ipcMain.handle('viewer:compact', (event) => {
   if (closing) throw new Error('应用正在关闭。');
   screenShareWindows.compact(event);
 });
+ipcMain.handle('viewer:minimize', (event) => {
+  if (closing) throw new Error('应用正在关闭。');
+  screenShareWindows.minimize(event);
+});
+ipcMain.handle('viewer:toggle-maximize', (event) => {
+  if (closing) throw new Error('应用正在关闭。');
+  screenShareWindows.toggleMaximize(event);
+});
+ipcMain.handle('viewer:move', (event, offsetX, offsetY) => {
+  if (closing) throw new Error('应用正在关闭。');
+  screenShareWindows.move(event, offsetX, offsetY, screen.getCursorScreenPoint());
+});
 ipcMain.handle('viewer:focus', (event, id) => {
   if (!trustedSender(event) || closing) throw new Error('请求来源无效');
   screenShareWindows.focus(id);

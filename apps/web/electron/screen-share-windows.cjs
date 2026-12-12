@@ -29,7 +29,9 @@ function createScreenShareWindows() {
 
   function state(entry) {
     const window = entry.window;
-    return { visible: windowVisible(window), focused: window.isFocused(), pinned: window.isAlwaysOnTop() };
+    const current = { visible: windowVisible(window), focused: window.isFocused(), pinned: window.isAlwaysOnTop() };
+    if (entry.watching) current.maximized = window.isMaximized();
+    return current;
   }
 
   function publishState(entry) {
@@ -60,6 +62,12 @@ function createScreenShareWindows() {
     return entry;
   }
 
+  function watchingWindow(event) {
+    const entry = trustedEntry(event);
+    if (!entry.ready || !entry.watching) throw new Error('观看窗口不可用。');
+    return entry.window;
+  }
+
   function attach(window) {
     closeAll();
     detachMain?.();
@@ -84,7 +92,9 @@ function createScreenShareWindows() {
         if (isMainFrame) destroy(entry, true);
       });
       child.on('closed', () => forget(entry, false));
-      for (const name of ['show', 'hide', 'minimize', 'restore', 'focus', 'blur', 'always-on-top-changed']) {
+      const stateEvents = ['show', 'hide', 'minimize', 'restore', 'focus', 'blur', 'always-on-top-changed'];
+      if (entry.watching) stateEvents.push('maximize', 'unmaximize');
+      for (const name of stateEvents) {
         child.on(name, () => publishState(entry));
       }
       // 移动／缩放也要释放按键；恢复焦点只恢复显示，输入须由用户重新点击激活。
@@ -101,12 +111,10 @@ function createScreenShareWindows() {
       entry.timer.unref?.();
       viewers.set(id, entry);
       return { action: 'allow', outlivesOpener: false, overrideBrowserWindowOptions: {
-        width: 960, height: 600, minWidth: watching ? 480 : 320, minHeight: WATCHING_MIN_HEIGHT,
-        frame: true, show: false, backgroundColor: '#10151a', title: 'LycanSync · 观看共享', icon: resolve(__dirname, 'app-windows.ico'),
+        // 观看窗沿用 window.open 按画面比例计算的尺寸，远控窗保持原尺寸。
+        ...(watching ? { minWidth: 480 } : { width: 960, height: 600, minWidth: 320 }), minHeight: WATCHING_MIN_HEIGHT,
+        frame: !watching, show: false, backgroundColor: '#10151a', title: 'LycanSync · 观看共享', icon: resolve(__dirname, 'app-windows.ico'),
         autoHideMenuBar: true, alwaysOnTop: watching, resizable: true, maximizable: true, minimizable: true,
-        ...(watching && process.platform === 'win32' ? {
-          titleBarStyle: 'hidden', titleBarOverlay: { color: '#10151a', symbolColor: '#8d99a5', height: 32 },
-        } : {}),
         // 与主窗口保持同进程安全设置，复用轨道；观看页只直接安装自己的固定窗口桥。
         webPreferences: { preload: resolve(__dirname, 'viewer-preload.cjs'), sandbox: true,
           contextIsolation: true, nodeIntegration: false, webSecurity: true },
@@ -155,11 +163,26 @@ function createScreenShareWindows() {
       return current;
     },
     compact(event) {
-      const entry = trustedEntry(event);
-      if (!entry.ready || !entry.watching) throw new Error('观看窗口无法收起。');
-      const window = entry.window;
+      const window = watchingWindow(event);
       if (window.isMaximized()) window.unmaximize();
       window.setSize(window.getSize()[0], WATCHING_MIN_HEIGHT);
+    },
+    minimize(event) {
+      watchingWindow(event).minimize();
+    },
+    toggleMaximize(event) {
+      const window = watchingWindow(event);
+      if (window.isMaximized()) window.unmaximize();
+      else window.maximize();
+    },
+    move(event, offsetX, offsetY, cursor) {
+      const window = watchingWindow(event);
+      if (window.isMaximized() || window.isFullScreen() || !windowVisible(window)) return;
+      // 只接受窗内按下的位置，跨屏时以系统光标坐标为准。
+      const [width, height] = window.getSize();
+      if (!Number.isInteger(offsetX) || !Number.isInteger(offsetY)
+          || offsetX < 0 || offsetX >= width || offsetY < 0 || offsetY >= height) throw new Error('拖动位置无效。');
+      window.setPosition(cursor.x - offsetX, cursor.y - offsetY);
     },
     fullscreen(event, enabled) {
       const entry = trustedEntry(event);
