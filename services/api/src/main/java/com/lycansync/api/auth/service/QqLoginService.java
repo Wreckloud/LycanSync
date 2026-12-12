@@ -19,7 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
@@ -43,7 +43,8 @@ public class QqLoginService {
     private final TransactionTemplate transactions;
     private final Clock systemClock;
     private final AccessLinkService invitations;
-    private final Map<String, Pending> pending = new HashMap<>();
+    private static final int MAX_PENDING = 128;
+    private final Map<String, Pending> pending = new LinkedHashMap<>();
     private final Semaphore exchanging = new Semaphore(4);
 
     public record Start(String request, String authorizationUrl) { }
@@ -59,7 +60,7 @@ public class QqLoginService {
         final Instant expires;
         final String invitationHash;
         String browserHash;
-        String status = "PENDING";
+        volatile String status = "PENDING";
         String error = "";
         QqIdentityClient.Identity identity;
         UUID resultUser;
@@ -97,11 +98,22 @@ public class QqLoginService {
     }
 
     private synchronized Start startPending(QqConfiguration configuration, String challenge, boolean desktop, AuthenticatedUser user, String invitationHash) {
-        pending.entrySet().removeIf(entry -> !entry.getValue().expires.isAfter(now()));
-        if (pending.size() >= 128) throw new AuthException(HttpStatus.TOO_MANY_REQUESTS,
+        Instant current = now();
+        pending.values().removeIf(flow -> !flow.expires.isAfter(current));
+        // 浏览器仍需读取取消原因。只有满员时才让最早的失败记录腾出位置。
+        if (pending.size() >= MAX_PENDING) {
+            var flows = pending.values().iterator();
+            while (flows.hasNext()) {
+                if ("FAILED".equals(flows.next().status)) {
+                    flows.remove();
+                    break;
+                }
+            }
+        }
+        if (pending.size() >= MAX_PENDING) throw new AuthException(HttpStatus.TOO_MANY_REQUESTS,
                 ApiErrorCode.AUTH_RATE_LIMITED, "登录请求较多，请稍后再试");
         String request = AuthSecrets.generate();
-        pending.put(AuthSecrets.hash(request), new Pending(configuration, challenge, desktop, user, now().plus(Duration.ofMinutes(10)), invitationHash));
+        pending.put(AuthSecrets.hash(request), new Pending(configuration, challenge, desktop, user, current.plus(Duration.ofMinutes(10)), invitationHash));
         return new Start(request, configuration.publicUrl() + "/api/auth/qq/authorize?request=" + request);
     }
 
@@ -269,11 +281,19 @@ public class QqLoginService {
         return "__Host-lycan-qq-" + AuthSecrets.hash(request).substring(0, 12);
     }
 
-    private synchronized Pending find(String request) {
+    private Pending find(String request) {
         cookieName(request);
-        Pending flow = pending.get(AuthSecrets.hash(request));
-        if (flow == null || !flow.expires.isAfter(now())) throw invalid("登录请求已过期，请重新发起授权");
+        String key = AuthSecrets.hash(request);
+        Pending flow = pendingFlow(key);
+        // 配置查询不占用全局锁，查询期间解绑或过期的任务不能继续。
         requireCurrentConfiguration(flow);
+        if (pendingFlow(key) != flow) throw invalid("登录请求已过期，请重新发起授权");
+        return flow;
+    }
+
+    private synchronized Pending pendingFlow(String key) {
+        Pending flow = pending.get(key);
+        if (flow == null || !flow.expires.isAfter(now())) throw invalid("登录请求已过期，请重新发起授权");
         return flow;
     }
 

@@ -43,6 +43,7 @@ class QqLoginServiceTests {
     private static final Instant NOW = Instant.parse("2026-11-03T00:00:00Z");
     private static final String VERIFIER = "v".repeat(43);
     private static final String OPEN_ID = "A".repeat(32);
+    private final QqConfigurationMapper configurations = mock(QqConfigurationMapper.class);
     private final QqLoginProperties settings = new QqLoginProperties();
     private final QqIdentityClient client = mock(QqIdentityClient.class);
     private final QqIdentityMapper identities = mock(QqIdentityMapper.class);
@@ -64,7 +65,7 @@ class QqLoginServiceTests {
                 ((TransactionCallback<?>) invocation.getArgument(0)).doInTransaction(new SimpleTransactionStatus()));
         doAnswer(invocation -> { ((Consumer<org.springframework.transaction.TransactionStatus>) invocation.getArgument(0))
                 .accept(new SimpleTransactionStatus()); return null; }).when(transactions).executeWithoutResult(any());
-        service = new QqLoginService(new QqConfigurationService(settings, mock(QqConfigurationMapper.class)), client, identities, users, access, sessions,
+        service = new QqLoginService(new QqConfigurationService(settings, configurations), client, identities, users, access, sessions,
                 mock(AccountLifecycleService.class), transactions, Clock.fixed(NOW, ZoneOffset.UTC), mock(AccessLinkService.class));
     }
 
@@ -160,6 +161,30 @@ class QqLoginServiceTests {
         assertThat(service.result(start.request(), authorization.browserProof()).error()).contains("取消");
         assertThatThrownBy(() -> service.exchange(start.request(), VERIFIER)).isInstanceOf(AuthException.class);
         verifyNoInteractions(client, sessions);
+    }
+
+    @Test
+    void configurationLookupDoesNotHoldThePendingTableLock() {
+        var start = start(false, null);
+        when(configurations.find()).thenAnswer(call -> {
+            assertThat(Thread.holdsLock(service)).isFalse();
+            return null;
+        });
+        service.authorize(start.request(), null);
+        verify(configurations, times(2)).find();
+    }
+
+    @Test
+    void cancelledRequestsYieldCapacityWithoutEvictingActiveRequests() {
+        var active = start(false, null);
+        for (int i = 0; i < 128; i++) {
+            var cancelled = start(false, null);
+            var browser = service.authorize(cancelled.request(), null);
+            service.callback(cancelled.request(), browser.browserProof(), null, "access_denied");
+            assertThat(service.result(cancelled.request(), browser.browserProof()).error()).contains("取消");
+        }
+        ready(active);
+        assertThat(start(false, null)).isNotNull();
     }
 
     @Test
