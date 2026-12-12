@@ -121,7 +121,7 @@ it('外部点击、切换菜单、选择来源及断线均清除二级菜单状�
       f.props.connected = true;
       await nextTick();
       await f.controls.toggleMenu('share', { currentTarget: f.opener });
-      await f.controls.toggleSubmenu('call-share-settings');
+      await f.controls.toggleSubmenu('call-share-quality');
       await close();
       await nextTick();
       expect(f.controls.submenu.value).toBeNull();
@@ -145,7 +145,7 @@ it('最后一名远端成员离开时返回收听菜单，再次加入不会自�
   } finally { f.scope.stop(); }
 });
 
-it('共享设置子菜单包含画质和共享音频，自定义画质在预设最后', async () => {
+it('共享音频位于一级菜单，画质调整子菜单最后一项为自定义', async () => {
     const app = createSSRApp(CallControls, {
       connected: true, desktop: true, microphoneEnabled: false, microphoneIntent: false, microphoneBusy: false,
       microphoneLevel: 0, inputLevelPercent: 0, listening: true, inputGain: 1, outputVolume: 1,
@@ -153,11 +153,12 @@ it('共享设置子菜单包含画质和共享音频，自定义画质在预设�
       quality: 'custom', customQuality: { resolution: 1440, fps: 120 }, shareAudio: false, audioMode: 'process',
     });
     app.mixin({ created() {
-      Object.assign(this.$.setupState, { menu: 'share', submenu: 'call-share-settings' });
+      Object.assign(this.$.setupState, { menu: 'share', submenu: 'call-share-quality' });
     } });
     const html = await renderToString(app);
-    expect(html).toMatch(/id="call-share-settings" class="call-control-menu call-submenu"/);
-    expect(html).toMatch(/aria-label="共享设置"[\s\S]+共享音频/);
+    expect(html).toMatch(/id="call-share-quality" class="call-control-menu call-submenu"/);
+    expect(html).toMatch(/共享音频[\s\S]+aria-label="画质调整"/);
+    expect(html.match(/共享音频/g)).toHaveLength(1);
     expect(html.indexOf('value="highFrameRate"')).toBeLessThan(html.indexOf('value="standard"'));
     expect(html.indexOf('value="standard"')).toBeLessThan(html.indexOf('value="economy"'));
     expect(html.indexOf('value="economy"')).toBeLessThan(html.indexOf('value="custom"'));
