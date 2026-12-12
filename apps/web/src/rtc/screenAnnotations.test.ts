@@ -184,6 +184,51 @@ describe('共享画面标记', () => {
     } finally { f.annotations.reset(); }
   });
 
+  it('同一段连续预览复用到期检查，停笔后仍以最后一次更新为准', () => {
+    vi.useFakeTimers();
+    const timer = vi.spyOn(globalThis, 'setTimeout');
+    const f = fixture();
+    try {
+      f.receive('viewer', { type: 'permit', sid: 'viewer-video', key: 'permit' });
+      for (let x = 0; x < 50; x++) {
+        f.annotations.draw('viewer', 'viewer-video', 'line', [[x, 10]], 'local');
+        vi.advanceTimersByTime(10);
+      }
+      expect(timer).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(5_900);
+      expect(f.annotations.strokes.value).toHaveLength(1);
+      vi.advanceTimersByTime(100);
+      expect(f.annotations.strokes.value).toHaveLength(0);
+    } finally { f.annotations.reset(); timer.mockRestore(); vi.useRealTimers(); }
+  });
+
+  it('64 笔或 256 段满时整笔移除最早笔迹', () => {
+    const f = fixture();
+    try {
+      const sid = 'viewer-video';
+      f.receive('viewer', { type: 'permit', sid, key: 'permit' });
+      const draw = (id: string, count: number) => {
+        for (let part = 0; part < count; part++) {
+          f.annotations.draw('viewer', sid, id, [[1, 2]], part === count - 1 ? 'complete' : 'segment', '#77bcff',
+            { mode: 'keep', width: 5, part });
+        }
+      };
+      draw('first', 3);
+      for (let i = 1; i < 64; i++) draw('line-' + i, 1);
+      expect(f.annotations.strokes.value).toHaveLength(66);
+      draw('last', 1);
+      expect(f.annotations.strokes.value).toHaveLength(64);
+      expect(f.annotations.strokes.value[0]?.id).toBe('line-1');
+      f.annotations.clear('viewer', sid);
+      draw('long', 100);
+      draw('longer', 156);
+      expect(f.annotations.strokes.value).toHaveLength(256);
+      draw('extra', 1);
+      expect(f.annotations.strokes.value).toHaveLength(157);
+      expect(f.annotations.strokes.value[0]?.id).toBe('longer');
+    } finally { f.annotations.reset(); }
+  });
+
   it('每人只撤销一步，整笔绘制、连续擦除和清屏都由分享端同步', () => {
     const f = fixture();
     const sid = 'owner-video';

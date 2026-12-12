@@ -55,7 +55,7 @@ test('绑定采集中的实际副屏边界，透明、穿透、置顶，收到�
   f.manager.update('share', []);
   f.manager.update('old-share', paths);
   for (const invalid of [[{ ...paths[0], points: [[1001, 10]] }], [{ ...paths[0], color: 'url(#invalid)' }],
-    [{ ...paths[0], points: [[1, 10, 100]] }], [{ ...paths[0], width: 500 }], Array(65).fill(paths[0])]) f.manager.update('share', invalid);
+    [{ ...paths[0], points: [[1, 10, 100]] }], [{ ...paths[0], width: 500 }], Array(257).fill(paths[0])]) f.manager.update('share', invalid);
   assert.deepEqual(f.windows, []);
   f.manager.update('share', paths);
   const [window] = f.windows;
@@ -107,7 +107,7 @@ test('保留笔迹不受旧空闲时限影响，按时清理淡出笔迹和临�
 test('移动一笔只发送变化的坐标，重新就绪和清空后恢复完整数据', context => {
   const f = fixture();
   context.after(() => f.manager.stop('share'));
-  const history = Array.from({ length: 64 }, (_, index) => ({
+  const history = Array.from({ length: 256 }, (_, index) => ({
     id: 'stroke-' + index, points: Array.from({ length: 64 }, (_, point) => [100 + point, 200 + index]),
     color: '#77bcff', width: 3,
   }));
@@ -132,7 +132,7 @@ test('移动一笔只发送变化的坐标，重新就绪和清空后恢复完�
   assert.deepEqual(messages[11][63].points.at(-1), [411, 350]);
 
   f.ready(window);
-  assert.equal(messages.at(-1).filter(entry => typeof entry === 'object').length, 64);
+  assert.equal(messages.at(-1).filter(entry => typeof entry === 'object').length, history.length);
   f.manager.update('share', []);
   assert.equal(window.isVisible(), false);
   assert.deepEqual(messages.at(-1), []);

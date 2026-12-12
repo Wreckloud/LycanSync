@@ -21,7 +21,7 @@ function samePath(previous, path) {
 }
 
 function validPaths(paths) {
-  return Array.isArray(paths) && paths.length <= 64 && paths.every(path =>
+  return Array.isArray(paths) && paths.length <= 256 && paths.every(path =>
     typeof path?.id === 'string' && path.id.length >= 1 && path.id.length <= 384
     && typeof path.color === 'string' && /^#[0-9a-f]{6}$/i.test(path.color)
     && (path.width === undefined || BRUSH_WIDTHS.includes(path.width))

@@ -8,6 +8,7 @@ import { ANNOTATION_CAPTION_HOLD_MS, ANNOTATION_FADE_MS } from './annotationGeom
 
 export const SCREEN_ANNOTATIONS_TOPIC = 'lycan-screen-annotations-v1';
 export const ANNOTATION_POINT_LIMIT = 64;
+export const ANNOTATION_PART_LIMIT = 256;
 export const ANNOTATION_COORDINATE_MAX = 1_000;
 const activeLifetimeMs = 6_000;
 const strokeLimit = 64;
@@ -61,11 +62,12 @@ const validAuthor = (value: unknown) => typeof value === 'string' && value.lengt
 const validInteger = (value: unknown, min: number, max: number) =>
   typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
 const validCoordinate = (value: unknown) => validInteger(value, 0, ANNOTATION_COORDINATE_MAX);
+const strokeCount = (parts: AnnotationStroke[]) => new Set(parts.map(({ author, id }) => JSON.stringify([author, id]))).size;
 
 function validStroke(message: StrokePacket) {
   return validId(message.id) && Array.isArray(message.points)
     && (message.color === undefined || normalizeAnnotationColor(message.color))
-    && (message.part === undefined || validInteger(message.part, 0, strokeLimit - 1))
+    && (message.part === undefined || validInteger(message.part, 0, ANNOTATION_PART_LIMIT - 1))
     && (message.operationId === undefined || validId(message.operationId))
     && (message.width === undefined || ANNOTATION_WIDTHS.includes(message.width))
     && (message.mode === undefined || message.mode === 'fade' || message.mode === 'keep')
@@ -180,12 +182,18 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
       width: parts[0]?.width ?? message.width ?? 3, mode, fadeAt, captionUntil, expires };
     let next = strokes.value.map(entry => entry === older ? stroke : sameStroke(entry)
       ? { ...entry, active: !finished && entry.part === latestPart, fadeAt, expires } : entry);
-    if (!older) next.push(stroke);
-    const board = next.filter(onBoard);
-    const evicted = board.length > strokeLimit ? board[0] : undefined;
-    if (evicted) next = removeTargets(next, owner, message, [evicted]);
+    let evicted: AnnotationStroke | undefined;
+    if (!older) {
+      next.push(stroke);
+      const board = next.filter(onBoard);
+      if (board.length > ANNOTATION_PART_LIMIT || (!parts.length && board.length > strokeLimit && strokeCount(board) > strokeLimit)) {
+        evicted = board[0]!;
+        next = removeTargets(next, owner, message, [evicted]);
+      }
+    }
     strokes.value = next;
-    scheduleExpiration();
+    // 同一段的预览只延后过期时间，原定时器触发时会按最新时间复查。
+    if (!older || phase !== 'preview') scheduleExpiration();
     return { stroke, evicted };
   }
 
@@ -335,7 +343,7 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
       const previous = lastOperations.get(actor);
       // 拖动橡皮或分批清屏时，多条删除消息仍属于同一次操作。
       const earlier = previous?.type === 'erase' && previous.id === operationId ? previous.strokes : [];
-      lastOperations.set(actor, { type: 'erase', id: operationId, strokes: [...earlier, ...erased].slice(0, strokeLimit) });
+      lastOperations.set(actor, { type: 'erase', id: operationId, strokes: [...earlier, ...erased].slice(0, ANNOTATION_PART_LIMIT) });
     }
     publishRemoval(currentRoom, permit.owner, permit, targets, viewers(currentRoom, permit), true);
   }
@@ -379,9 +387,13 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
       else groups.set(key, [stroke]);
     }
     // 恢复时保留其他成员后来加的笔迹。整笔放不下时跳过，避免只恢复半笔。
-    let available = strokeLimit - strokes.value.filter(stroke => stroke.owner === permit.owner && stroke.sid === permit.sid).length;
+    const board = strokes.value.filter(stroke => stroke.owner === permit.owner && stroke.sid === permit.sid);
+    let availableStrokes = strokeLimit - strokeCount(board);
+    let available = ANNOTATION_PART_LIMIT - board.length;
     for (const parts of groups.values()) {
+      if (!availableStrokes) break;
       if (parts.length > available) continue;
+      availableStrokes--;
       available -= parts.length;
       // 新 ID 让旧客户端也能收下笔迹，同时迟到的旧笔迹包仍受撤销记录拦截。
       const id = crypto.randomUUID();

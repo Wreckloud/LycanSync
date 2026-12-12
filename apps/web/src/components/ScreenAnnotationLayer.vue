@@ -5,7 +5,7 @@ import { ANNOTATION_MIN_HOLD_MS, ANNOTATION_WIDTHS, DEFAULT_ANNOTATION_COLOR, ty
 import { ANNOTATION_CAPTION_GAP, ANNOTATION_FADE_MS, annotationCaptionPlacement, annotationPath,
   type AnnotationCaptionPlacement } from '../rtc/annotationGeometry';
 import { mapRemotePointerToScreen } from '../rtc/remoteControl';
-import { ANNOTATION_COORDINATE_MAX, ANNOTATION_POINT_LIMIT, type AnnotationDelivery, type AnnotationPoint,
+import { ANNOTATION_COORDINATE_MAX, ANNOTATION_PART_LIMIT, ANNOTATION_POINT_LIMIT, type AnnotationDelivery, type AnnotationPoint,
   type AnnotationStroke, type AnnotationStrokeDetails, type AnnotationTarget } from '../rtc/screenAnnotations';
 
 type PenTip = { point: AnnotationPoint; color: string; width: AnnotationWidth };
@@ -204,7 +204,7 @@ function startPress(event: PointerEvent) {
 
 function openNextPart(stroke: DrawPress, now: number) {
   const last = stroke.points.at(-1)!;
-  if (stroke.part < 63) {
+  if (stroke.part + 1 < ANNOTATION_PART_LIMIT) {
     publish(stroke, 'segment');
     stroke.part++;
   } else {
