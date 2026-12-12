@@ -83,6 +83,40 @@ test('远控申请在前台沿用窗口，后台只通知一次，点击通知�
   assert.deepEqual(f.calls, ['show', 'focus']);
 });
 
+test('前台申请转入后台时只提醒一次，恢复焦点后再切走不重复提醒', context => {
+  const f = fixture(context);
+  const mainWindow = new EventEmitter();
+  const source = readFileSync(resolve(__dirname, 'main.cjs'), 'utf8');
+  const start = source.indexOf("mainWindow.on('focus'");
+  runInNewContext(source.slice(start, source.indexOf("mainWindow.on('close'", start)), { mainWindow, desktopTray: f.manager });
+  for (const [event, state] of [['blur', { focused: false }], ['minimize', { minimized: true }], ['hide', { visible: false }]]) {
+    const count = f.remoteNotices.length;
+    f.manager.setRemoteRequest(event);
+    assert.equal(f.remoteNotices.length, count);
+    Object.assign(f.window, state);
+    mainWindow.emit(event);
+    assert.equal(f.remoteNotices.length, count + 1);
+    const notice = f.remoteNotices[count];
+    assert.equal(notice.shown, true);
+    mainWindow.emit('blur');
+    mainWindow.emit('hide');
+    Object.assign(f.window, { visible: true, focused: true, minimized: false });
+    mainWindow.emit('focus');
+    assert.equal(notice.closed, true);
+    f.window.focused = false;
+    mainWindow.emit('blur');
+    notice.emit('click');
+    assert.equal(f.remoteNotices.length, count + 1);
+    f.window.focused = true;
+  }
+  f.manager.setRemoteRequest('cancelled');
+  f.manager.setRemoteRequest(null);
+  f.window.focused = false;
+  mainWindow.emit('blur');
+  assert.equal(f.remoteNotices.length, 3);
+  assert.deepEqual(f.calls, []);
+});
+
 test('申请取消、窗口转为前台或退出后，旧通知不能再次打开窗口', context => {
   const f = fixture(context);
   f.window.focused = false;

@@ -12,6 +12,7 @@ function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, g
   let notified = false;
   let error = '';
   let remoteRequestId = null;
+  let remoteRequestNotified = false;
   let remoteRequestNotice;
   let remoteControlActive = false;
   const chatNotices = new Map();
@@ -53,8 +54,16 @@ function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, g
   function setRemoteRequest(requestId) {
     if (remoteRequestId === requestId || quitting || platform !== 'win32') return;
     remoteRequestId = requestId;
+    remoteRequestNotified = false;
     dismissRemoteRequestNotice();
-    if (!requestId || !notificationWindow()) return;
+    notifyPendingRemoteRequest();
+  }
+
+  function notifyPendingRemoteRequest() {
+    const requestId = remoteRequestId;
+    if (!requestId || remoteRequestNotified || !notificationWindow()) return;
+    // 恢复焦点会关闭横幅，同一申请再次转入后台时不重复提醒。
+    remoteRequestNotified = true;
     try {
       const notice = new Notification({ title: 'LycanSync · 远程控制申请', body: '打开 LycanSync 查看申请。' });
       remoteRequestNotice = notice;
@@ -138,7 +147,8 @@ function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, g
   return {
     // 保存中重开设置页要等写入结束，失败时仍读取原值。关窗直接使用当前生效值。
     settings: () => saving ? saving.then(settings, settings) : settings(),
-    show, quit, prepareToQuit, setRemoteRequest, dismissRemoteRequestNotice, showChatNotice, dismissChatNotice,
+    show, quit, prepareToQuit, setRemoteRequest, notifyPendingRemoteRequest, dismissRemoteRequestNotice,
+    showChatNotice, dismissChatNotice,
     setRemoteControlActive(active) {
       if (remoteControlActive === active) return;
       remoteControlActive = active;

@@ -244,8 +244,8 @@ const microphoneTest = reactive(useMicrophoneTest({
   publishedTrack: () => publishedMicrophoneTrack.value,
 }));
 
-watch(() => rtc.remoteControlRequest?.requestId ?? null, (requestId) => desktop?.setRemoteControlRequestNotice(requestId),
-  { flush: 'sync' });
+watch(() => rtc.remoteControlGranting ? null : rtc.remoteControlRequest?.requestId ?? null,
+  (requestId) => desktop?.setRemoteControlRequestNotice(requestId), { flush: 'sync' });
 onScopeDispose(() => desktop?.setRemoteControlRequestNotice(null));
 
 provide(screenAnnotationsKey, rtc.annotations);
