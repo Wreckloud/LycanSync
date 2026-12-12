@@ -8,10 +8,10 @@ import { ANNOTATION_CAPTION_HOLD_MS, ANNOTATION_FADE_MS } from './annotationGeom
 
 export const SCREEN_ANNOTATIONS_TOPIC = 'lycan-screen-annotations-v1';
 export const ANNOTATION_POINT_LIMIT = 64;
-export const ANNOTATION_PART_LIMIT = 256;
+export const ANNOTATION_PART_LIMIT = 512;
 export const ANNOTATION_COORDINATE_MAX = 1_000;
 const activeLifetimeMs = 6_000;
-const strokeLimit = 64;
+const strokeLimit = 128;
 const undoLimit = 20;
 const targetBatchSize = 8;
 const removalLifetimeMs = 15_000;
@@ -108,7 +108,7 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
   const ownPermit = shallowRef<(Permit & AnnotationShare & { owner: string }) | null>(null);
   const permits = shallowRef(new Map<string, Permit & { canUndo?: boolean }>());
   const strokes = shallowRef<AnnotationStroke[]>([]);
-  const received = new Map<string, { started: number; count: number }>();
+  const received = new Map<string, { started: number; previews: number; operations: number }>();
   const removed = new Map<string, number>();
   const histories = new Map<string, UndoableOperation[]>();
   const pendingPreviews = new Map<string, Promise<void>>();
@@ -395,8 +395,10 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
     targets: AnnotationTarget[], operationId: string) {
     const erased = strokes.value.filter(stroke => stroke.owner === permit.owner && stroke.sid === permit.sid
       && targets.some(target => target.author === stroke.author && target.id === stroke.id));
-    if (erased.length) remember(actor, { type: 'erase', id: operationId, strokes: erased });
-    publishRemoval(currentRoom, permit.owner, permit, targets, viewers(currentRoom, permit), true);
+    if (!erased.length) return;
+    remember(actor, { type: 'erase', id: operationId, strokes: erased });
+    const matched = new Set(erased.map(stroke => stroke.id));
+    publishRemoval(currentRoom, permit.owner, permit, targets.filter(target => matched.has(target.id)), viewers(currentRoom, permit), true);
   }
 
   function erase(owner: string, sid: string, targets: AnnotationTarget[], operationId: string = crypto.randomUUID()) {
@@ -542,18 +544,25 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
     const permit = ownPermit.value;
     if (!share || share.sid !== message.sid || permit?.sid !== message.sid || permit.onlyViewer !== share.onlyViewer || permit.key !== message.key
         || (share.onlyViewer && share.onlyViewer !== identity)) return;
+    // 连续擦除可能一次扫过整板。只转发实际删掉的本人笔迹，不让预览限频丢掉已在本地生效的删除。
+    if (message.type === 'erase') {
+      const targets = message.targets.filter(target => target.author === identity);
+      if (targets.length) relayErasure(currentRoom, permit, identity, targets, message.operationId ?? crypto.randomUUID());
+      return;
+    }
     const now = Date.now();
     let rate = received.get(identity);
-    if (!rate || now - rate.started >= 1000) { rate = { started: now, count: 0 }; received.set(identity, rate); }
-    if (++rate.count > 60) return;
+    if (!rate || now - rate.started >= 1000) {
+      rate = { started: now, previews: 0, operations: 0 };
+      received.set(identity, rate);
+    }
+    const bucket = message.type === 'stroke' && message.phase === 'preview' ? 'previews' : 'operations';
+    if (++rate[bucket] > 60) return;
     if (message.type === 'setMode') {
       const ids = applyMode(permit.owner, permit.sid, identity, message.mode, message.ids);
       if (ids.length) send(currentRoom, viewers(currentRoom, permit).filter(viewer => viewer !== identity), {
         type: 'modeChanged', sid: permit.sid, key: permit.key, author: identity, mode: message.mode, ids,
       });
-    } else if (message.type === 'erase') {
-      const targets = message.targets.filter(target => target.author === identity);
-      relayErasure(currentRoom, permit, identity, targets, message.operationId ?? crypto.randomUUID());
     } else if (message.type === 'undo') undoOperation(currentRoom, permit, identity);
     else if (message.type === 'stroke') relayStroke(currentRoom, permit, identity, message);
   }

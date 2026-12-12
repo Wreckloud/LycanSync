@@ -211,7 +211,7 @@ describe('共享画面标记', () => {
     } finally { f.annotations.reset(); timer.mockRestore(); vi.useRealTimers(); }
   });
 
-  it('64 笔或 256 段满时整笔移除最早笔迹', () => {
+  it('128 笔或 512 段满时整笔移除最早笔迹', () => {
     const f = fixture();
     try {
       const sid = 'viewer-video';
@@ -223,19 +223,54 @@ describe('共享画面标记', () => {
         }
       };
       draw('first', 3);
-      for (let i = 1; i < 64; i++) draw('line-' + i, 1);
-      expect(f.annotations.strokes.value).toHaveLength(66);
+      for (let i = 1; i < 128; i++) draw('line-' + i, 1);
+      expect(f.annotations.strokes.value).toHaveLength(130);
       draw('last', 1);
-      expect(f.annotations.strokes.value).toHaveLength(64);
+      expect(f.annotations.strokes.value).toHaveLength(128);
       expect(f.annotations.strokes.value[0]?.id).toBe('line-1');
       f.annotations.clear('viewer', sid);
       draw('long', 100);
-      draw('longer', 156);
-      expect(f.annotations.strokes.value).toHaveLength(256);
+      draw('longer', 412);
+      expect(f.annotations.strokes.value).toHaveLength(512);
       draw('extra', 1);
-      expect(f.annotations.strokes.value).toHaveLength(157);
+      expect(f.annotations.strokes.value).toHaveLength(413);
       expect(f.annotations.strokes.value[0]?.id).toBe('longer');
     } finally { f.annotations.reset(); }
+  });
+
+  it('预览限频后仍能收笔、连续擦完整板、一步撤销及分批清屏', () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    try {
+      f.setEnabled(true);
+      const permit = f.lastPacket().message;
+      const stroke = { ...permit, type: 'stroke', points: [[1, 2]], mode: 'keep' };
+      for (let i = 0; i < 127; i++) {
+        f.receive('viewer', { ...stroke, id: 'line-' + i });
+        vi.advanceTimersByTime(100);
+      }
+      for (let i = 0; i < 65; i++) f.receive('viewer', { ...stroke, id: 'last', phase: 'preview' });
+      f.receive('viewer', { ...stroke, id: 'last', phase: 'complete' });
+      expect(f.annotations.strokes.value.at(-1)).toMatchObject({ id: 'last', active: false });
+      const erase = (operationId: string, batchSize: number) => {
+        const targets = f.annotations.strokes.value.map(({ id, author }) => ({ id, author }));
+        expect(targets).toHaveLength(128);
+        f.publishData.mockClear();
+        for (let i = 0; i < targets.length; i += batchSize) {
+          f.receive('viewer', { ...permit, type: 'erase', operationId, targets: targets.slice(i, i + batchSize) });
+        }
+        expect(f.annotations.strokes.value).toHaveLength(0);
+        expect(f.publishData).toHaveBeenCalledTimes(128 / batchSize);
+        expect(f.lastPacket()).toMatchObject({ message: { type: 'removed' }, options: { reliable: true } });
+        f.receive('viewer', { ...permit, type: 'erase', operationId, targets: targets.slice(0, 1) });
+        expect(f.publishData).toHaveBeenCalledTimes(128 / batchSize);
+      };
+      erase('drag', 1);
+      f.receive('viewer', { ...permit, type: 'undo' });
+      erase('clear', 8);
+      f.receive('viewer', { ...permit, type: 'undo' });
+      expect(f.annotations.strokes.value).toHaveLength(128);
+    } finally { f.annotations.reset(); vi.useRealTimers(); }
   });
 
   it('每人只保留最近二十步，淡出的笔迹清空后仍按原期限失效', () => {
