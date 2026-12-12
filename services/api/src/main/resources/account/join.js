@@ -7,6 +7,11 @@ const status = document.getElementById('status');
 const open = document.getElementById('open');
 const retry = document.getElementById('retry');
 const error = document.getElementById('error');
+const defaultPageTitle = document.title;
+const headings = ['title', 'kind', 'subtitle'].map(id => {
+  const element = document.getElementById(id);
+  return { element, initial: element.textContent };
+});
 const kinds = {
   ACTIVATE: { label: '激活服务器', subtitle: '开启你的朋友小天地' },
   INVITE: { label: '邀请加入', subtitle: '和朋友一起开黑，一起看' },
@@ -38,6 +43,8 @@ async function checkLink() {
   retry.hidden = true;
   open.disabled = true;
   error.textContent = '';
+  document.title = defaultPageTitle;
+  for (const { element, initial } of headings) element.textContent = initial;
   const fields = new URLSearchParams(currentFragment.slice(1));
   const token = fields.get('token') ?? '';
   const groupCode = fields.get('group') ?? '';

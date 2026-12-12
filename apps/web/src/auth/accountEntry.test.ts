@@ -11,7 +11,10 @@ function entry(fetchMock: ReturnType<typeof vi.fn>, hash = `#token=${token}`) {
       listeners: {} as Record<string, () => void | Promise<void>>,
       addEventListener(event: string, callback: () => void | Promise<void>) { this.listeners[event] = callback; } }]));
   const location = { hash, host: 'friends.example', origin: 'https://friends.example', href: '' };
-  const document = { title: '', getElementById: (id: string) => elements[id] };
+  elements.title.textContent = '与你的朋友相聚';
+  elements.kind.textContent = '· 账号入口';
+  elements.subtitle.textContent = '一起开黑，一起看';
+  const document = { title: 'LycanSync · 账号入口', getElementById: (id: string) => elements[id] };
   const events: Record<string, () => void | Promise<void>> = {};
   const window = { addEventListener: (name: string, callback: () => void | Promise<void>) => { events[name] = callback; } };
   runInNewContext(script, { window, document, location, fetch: fetchMock, URLSearchParams, AbortSignal, AbortController, Error });
@@ -23,6 +26,25 @@ function preview(kind = 'INVITE', status = 'PENDING') {
 }
 
 describe('浏览器账号入口', () => {
+  test('复用网页时立即恢复默认标题，新链接不完整或检查失败都不显示旧队伍', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(preview('ACTIVATE')).mockRejectedValueOnce(new Error('offline'));
+    const state = entry(fetchMock);
+    await vi.waitFor(() => expect(state.elements.title.textContent).toBe('朋友的小队'));
+    await state.changeHash('#token=bad');
+    expect(state.elements.status.textContent).toContain('链接不完整');
+    expect(state.elements.open.disabled).toBe(true);
+    expect(state.document.title).toBe('LycanSync · 账号入口');
+    expect(state.elements.title.textContent).toBe('与你的朋友相聚');
+    expect(state.elements.kind.textContent).toBe('· 账号入口');
+    expect(state.elements.subtitle.textContent).toBe('一起开黑，一起看');
+    await state.changeHash('#group=Room-Only-Code01');
+    const checking = state.changeHash(`#token=${token}`);
+    expect(state.elements.title.textContent).toBe('与你的朋友相聚');
+    await checking;
+    expect(state.document.title).toBe('LycanSync · 账号入口');
+    expect(state.elements.open.disabled).toBe(true);
+  });
+
   test('普通成员的链接可以打开入群确认，浏览器不调用注册接口', () => {
     const fetchMock = vi.fn();
     const group = 'Room-Only-Code01';
