@@ -326,6 +326,21 @@ class AccessLinkServiceTests {
     }
 
     @Test
+    void shouldCheckOnlyTheDisplayedServerInvitationWithoutReadingItsToken() {
+        AccessLink used = link("INVITE", NOW, NOW.plusSeconds(60));
+        AccessLink expired = link("INVITE", null, NOW);
+        AccessLink recovery = link("RECOVERY", null, NOW.plusSeconds(60));
+        for (AccessLink record : List.of(used, expired, recovery)) when(links.findById(record.id())).thenReturn(record);
+        assertThat(service.invitationStatus(owner, used.id()).status()).isEqualTo("COMPLETED");
+        assertThat(service.invitationStatus(owner, expired.id()).status()).isEqualTo("EXPIRED");
+        assertThatThrownBy(() -> service.invitationStatus(owner, recovery.id())).isInstanceOf(AuthException.class);
+        assertThatThrownBy(() -> service.invitationStatus(new AuthenticatedUser(member.id(), "朋友", false), used.id()))
+                .isInstanceOf(AuthException.class);
+        verify(links, never()).pendingToken(any());
+        verify(links, never()).lockInitialization();
+    }
+
+    @Test
     void shouldInvalidatePreviousUnconsumedLinkWhenRenewed() {
         AccessLink previous = link("INVITE", null, NOW.minusSeconds(1));
         when(links.lockById(previous.id())).thenReturn(previous);

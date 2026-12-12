@@ -213,6 +213,21 @@ public class AccessLinkService {
         });
     }
 
+    /**
+     * 邀请窗口只需核对当前链接，不返回邀请地址。
+     *
+     * @author Wreckloud
+     * @since 2026-12-12
+     */
+    public record InvitationStatus(String status) { }
+
+    public InvitationStatus invitationStatus(AuthenticatedUser administrator, UUID id) {
+        requireAdministrator(administrator);
+        AccessLink link = links.findById(id);
+        if (link == null || !"INVITE".equals(link.kind()) || link.inviteGroupId() != null) throw notFound();
+        return new InvitationStatus(linkStatus(link, now()));
+    }
+
     public GeneratedLink read(AuthenticatedUser administrator, UUID id) {
         requireAdministrator(administrator);
         return transactions.execute(status -> {

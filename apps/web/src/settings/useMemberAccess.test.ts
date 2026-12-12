@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { effectScope, ref, type EffectScope } from 'vue';
-import { authRequest } from '../auth/authApi';
+import { ApiRequestError, authRequest } from '../auth/authApi';
 import { type AccessLinkRecord } from '../auth/accountAccess';
 import { useMemberAccess, type MemberAccessMode } from './useMemberAccess';
 
-vi.mock('../auth/authApi', () => ({ authRequest: vi.fn(), ApiRequestError: class extends Error {} }));
+vi.mock('../auth/authApi', async importOriginal => ({
+  ...await importOriginal<typeof import('../auth/authApi')>(), authRequest: vi.fn(),
+}));
 const request = vi.mocked(authRequest);
 const member = { id: 'member-a', nickname: '朋友', avatar: '', administrator: false };
 const url = 'https://example.com/access#token=private';
@@ -42,6 +44,7 @@ beforeEach(() => {
   vi.stubGlobal('navigator', { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
   serverLinks = [link()];
   request.mockImplementation(async (path, method) => {
+    if (path.endsWith('/status')) return { status: 'PENDING' };
     if (method === 'POST' || path.endsWith('/url')) return { url, record: link() };
     if (method === 'DELETE' || method === 'PUT') return undefined;
     return path.startsWith('access/members') ? [member] : serverLinks;
@@ -73,11 +76,11 @@ describe('成员访问链接', () => {
     expect(state.details.value).toBeNull();
   });
 
-  it('已有邀请时展示最新链接，只在点击生成时创建额外链接', async () => {
+  it('开窗仅调用全服邀请专用接口，显式生成才调用通用创建', async () => {
+    serverLinks = [link({ inviteGroupId: 'group' })];
     const { state } = await open(ref(true), 'invite');
     expect(state.generatedUrl.value).toBe(url);
-    expect(request.mock.calls.filter(([, method]) => method === 'POST')).toHaveLength(0);
-    expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
+    expect(request).toHaveBeenCalledExactlyOnceWith('access/links/invite', 'POST', undefined, expect.any(AbortSignal));
     await state.generate('INVITE');
     expect(request).toHaveBeenCalledWith('access/links', 'POST', { kind: 'INVITE', targetId: null, note: '' }, expect.any(AbortSignal));
     expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
@@ -112,11 +115,11 @@ describe('成员访问链接', () => {
   it('修改备注只写备注，保留链接与有效期', async () => {
     const { state } = await open(ref(true), 'invite');
     await state.generate('INVITE');
-    const expiry = state.links.value[0].expiresAt;
+    const expiry = state.generatedRecord.value!.expiresAt;
     request.mockClear();
     expect(await state.saveNote('link-a', '  给朋友  ')).toBe(true);
     expect(request).toHaveBeenCalledExactlyOnceWith('access/links/link-a/note', 'PUT', { note: '  给朋友  ' }, expect.any(AbortSignal));
-    expect(state.links.value[0]).toMatchObject({ note: '给朋友', expiresAt: expiry });
+    expect(state.generatedRecord.value).toMatchObject({ note: '给朋友', expiresAt: expiry });
     expect(state.generatedUrl.value).toBe(url);
   });
 
@@ -144,11 +147,12 @@ describe('成员访问链接', () => {
   it('链接失效后不再展示或复制缓存地址', async () => {
     const { state } = await open(ref(true), 'invite');
     await state.generate('INVITE');
-    request.mockRejectedValue(new Error('链接已使用'));
+    request.mockRejectedValueOnce(new ApiRequestError(409, 'INVALID_REQUEST', '链接已失效'))
+      .mockResolvedValueOnce({ status: 'COMPLETED' });
     vi.mocked(navigator.clipboard.writeText).mockClear();
     expect(await state.copyLink()).toBe(false);
     expect(state.generatedUrl.value).toBe('');
-    expect(state.error.value).toBe('链接已使用');
+    expect(state.endedInvitation.value).toBe('已使用');
     expect(navigator.clipboard.writeText).not.toHaveBeenCalled();
   });
 
@@ -280,19 +284,36 @@ describe('成员访问链接', () => {
     expect(notice).not.toHaveBeenCalled();
   });
 
-  it('生成后列表刷新期间仍禁止重复生成', async () => {
+  it.each([['COMPLETED', '已使用'], ['REVOKED', '已撤销'], ['EXPIRED', '已过期']])('只核对当前邀请，%s 后清空地址并等待手动生成', async (status, label) => {
     const { state } = await open(ref(true), 'invite');
-    const original = request.getMockImplementation()!;
-    let finish!: (value: AccessLinkRecord[]) => void;
-    request.mockImplementation((path, ...args) => path.includes('access/links?')
-      ? new Promise(resolve => { finish = resolve; }) : original(path, ...args));
+    request.mockClear();
+    request.mockResolvedValueOnce({ status });
+    await vi.advanceTimersByTimeAsync(35000);
+    expect(request).toHaveBeenCalledExactlyOnceWith('access/links/invite/link-a/status', 'GET', undefined, expect.any(AbortSignal));
+    expect(state.generatedUrl.value).toBe('');
+    expect(state.endedInvitation.value).toBe(label);
+    expect(await state.copyLink()).toBe(false);
+    await state.generate('INVITE');
+    expect(state.generatedUrl.value).toBe(url);
+    expect(state.endedInvitation.value).toBe('');
+  });
+
+  it('断网保留邀请，旧状态迟到不会清掉新链接，生成期间阻止重复点击', async () => {
+    const { state } = await open(ref(true), 'invite');
+    request.mockRejectedValueOnce(new Error('offline'));
+    await state.refresh();
+    expect(state.generatedUrl.value).toBe(url);
+    expect(state.recordsError.value).toContain('检查网络');
+    let finish!: (result: unknown) => void;
+    request.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const pending = state.refresh();
+    request.mockResolvedValueOnce({ record: link({ id: 'new' }), url: 'new-url' });
     const generating = state.generate('INVITE');
-    await settle();
-    expect(state.locked.value).toBe(true);
     expect(await state.generate('INVITE')).toBe(false);
-    finish([link()]); await generating;
-    expect(state.locked.value).toBe(false);
-    expect(request.mock.calls.filter(([, method]) => method === 'POST')).toHaveLength(1);
+    await generating;
+    finish({ status: 'REVOKED' }); await pending;
+    expect(state.generatedUrl.value).toBe('new-url');
+    expect(state.recordsError.value).toBe('');
   });
 
   it('恢复入口不再定时拉取全服链接，恢复可见也不读取', async () => {
@@ -302,14 +323,14 @@ describe('成员访问链接', () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it('未能核对已有邀请时不自动生成，重试后读取已有链接', async () => {
-    request.mockRejectedValueOnce(new Error('读取失败'));
+  it('开窗请求失败不自动重发，手动重试仍走复用接口', async () => {
+    request.mockRejectedValueOnce(new TypeError('读取失败'));
     const { state } = await open(ref(true), 'invite');
-    expect(state.recordsLoaded.value).toBe(false);
-    expect(request.mock.calls.filter(([, method]) => method === 'POST')).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(request).toHaveBeenCalledTimes(1);
     await state.prepareInvitation();
     expect(state.generatedUrl.value).toBe(url);
-    expect(request.mock.calls.filter(([, method]) => method === 'POST')).toHaveLength(0);
+    expect(request.mock.calls.map(([path]) => path)).toEqual(['access/links/invite', 'access/links/invite']);
   });
 
   it('撤销当前链接后清理复制结果', async () => {

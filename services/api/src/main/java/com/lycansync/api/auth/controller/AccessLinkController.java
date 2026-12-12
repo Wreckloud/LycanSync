@@ -95,6 +95,13 @@ public class AccessLinkController {
         return noStore(links.invitation(user));
     }
 
+    @GetMapping("/access/links/invite/{id}/status")
+    @Operation(summary = "服主核对全服邀请状态", description = "仅查询指定的全服邀请，返回 PENDING、COMPLETED、REVOKED 或 EXPIRED")
+    public ResponseEntity<AccessLinkService.InvitationStatus> invitationStatus(@AuthenticationPrincipal AuthenticatedUser user,
+                                                                             @PathVariable UUID id) {
+        return noStore(links.invitationStatus(user, id));
+    }
+
     @GetMapping("/access/links/{id}/url")
     @Operation(summary = "服主读取待使用链接", description = "已使用、撤销或过期链接不可读取，旧版本生成的链接可能无法还原")
     public ResponseEntity<AccessLinkService.GeneratedLink> read(@AuthenticationPrincipal AuthenticatedUser user, @PathVariable UUID id) {

@@ -31,7 +31,7 @@ const editingNote = ref('');
 const editingNoteId = ref('');
 let noteButton: HTMLElement | null = null;
 const generatedForConfirmation = ref(false);
-const { links, hasMore, recoveryChanged, filter, note, target, generatedUrl, generatedRecord, error, recordsError,
+const { links, hasMore, endedInvitation, recoveryChanged, filter, note, target, generatedUrl, generatedRecord, error, recordsError,
   recordsLoaded, busy, refreshing, locked, currentTime, refresh, prepareInvitation,
   generate, revoke, copyLink, saveNote, viewRecords, expandedId, details, detailsError, loadingDetails,
   loadDetails, collapseDetails } = useMemberAccess(computed(() => props.active), props.mode, message => emit('notice', message));
@@ -195,7 +195,7 @@ onMounted(() => dialog.value?.focus());
       <div v-show="!operation" class="access-main">
       <header>
         <div class="access-heading"><h2>{{ title }}</h2><button type="button" class="dialog-close" :disabled="locked" @click="close"><X :size="16" aria-hidden="true" /><span>关闭</span></button></div>
-        <p v-if="mode === 'invite'">复制链接发给朋友，每条链接可邀请一人。</p>
+        <p v-if="mode === 'invite'">{{ endedInvitation ? '每条链接只能邀请一人。' : '复制链接发给朋友，每条链接可邀请一人。' }}</p>
         <p v-else-if="mode === 'recovery'">找到需要恢复登录的成员，核对后生成链接。</p>
         <p v-else>查看邀请与恢复链接，修改备注或撤销不再需要的链接。</p>
       </header>
@@ -204,8 +204,9 @@ onMounted(() => dialog.value?.focus());
           <template #action-label="{ member }">{{ member.pendingRecoveryId ? '已生成' : '选择' }}</template>
         </MemberPicker>
       </div>
-      <div v-else-if="mode === 'invite'" class="access-body invite-body">
-        <template v-if="generatedRecord">
+      <div v-else-if="mode === 'invite'" class="access-body invite-body" :class="{ 'invite-ended': endedInvitation }">
+        <p v-if="endedInvitation" role="status">邀请链接{{ endedInvitation }}，请点击「生成新链接」。</p>
+        <template v-else-if="generatedRecord">
           <label class="settings-field">邀请链接<input ref="linkInput" :value="generatedUrl" readonly aria-label="生成的链接" /></label>
           <div class="invitation-status"><small>{{ accessLinkStatus(generatedRecord, currentTime) }} · 到期：{{ new Date(generatedRecord.expiresAt).toLocaleString() }}</small><button type="button" class="access-manage" :disabled="locked" @click="emit('manage')">链接管理<ArrowRight :size="14" aria-hidden="true" /></button></div>
           <form class="invitation-note" @submit.prevent="saveInvitationNote">
@@ -214,7 +215,7 @@ onMounted(() => dialog.value?.focus());
           </form>
         </template>
         <InlineFeedback :message="error || recordsError" :pending="busy ? '正在生成链接…' : refreshing && !recordsLoaded ? '正在读取链接…' : ''" />
-        <button v-if="error && !generatedRecord" type="button" :disabled="locked || refreshing" @click="prepareInvitation">重试</button>
+        <button v-if="error && !generatedRecord && !endedInvitation" type="button" :disabled="locked || refreshing" @click="prepareInvitation">重试</button>
       </div>
       <div v-else class="access-body">
         <SegmentedControl :model-value="filter" :options="filters" :disabled="locked" tabs label="链接分类" id-prefix="access-filter" controls="access-records" @update:model-value="changeFilter" />
@@ -283,9 +284,9 @@ onMounted(() => dialog.value?.focus());
         <InlineFeedback :message="operation || editingNoteId ? '' : error" />
         <label v-if="!operation && error && generatedUrl" class="settings-field">链接<input ref="linkInput" :value="generatedUrl" readonly aria-label="手动复制链接" /></label>
       </div>
-      <footer v-if="mode === 'invite' && generatedRecord" class="card-actions">
+      <footer v-if="mode === 'invite' && (generatedRecord || endedInvitation)" class="card-actions">
         <button type="button" :disabled="locked" @click="generate('INVITE')">生成新链接</button>
-        <button type="button" class="confirm-button card-actions-end" :disabled="locked" @click="copy()">复制链接</button>
+        <button v-if="generatedUrl" type="button" class="confirm-button card-actions-end" :disabled="locked" @click="copy()">复制链接</button>
       </footer>
       </div>
         <form v-if="operation" class="access-confirm" @submit.prevent="confirmOperation">
@@ -333,6 +334,7 @@ small { font-size: 12px; }
 .access-body input { width: 100%; min-width: 0; height: 40px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); color: var(--text); font: inherit; }
 .access-body input:focus { border-color: var(--subtle); }
 .invite-body { min-height: 172px; align-content: start; }
+.invite-body.invite-ended { align-content: center; text-align: center; }
 .invitation-note { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
 .invitation-note button { min-height: 40px; }
 .access-records { height: min(360px, 45dvh); overflow-y: auto; }

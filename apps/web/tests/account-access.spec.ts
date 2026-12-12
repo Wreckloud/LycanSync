@@ -688,8 +688,8 @@ test('仅服主显示邀请面板且生成链接只在成功后展示', async ({
     : { json: { bound: qqBound, nickname: qqBound ? '测试 QQ' : '' } }));
   const invitation = { id: 'new-link', kind: 'INVITE', note: '', createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 86400000).toISOString(), consumedAt: null, revokedAt: null };
   await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => {} } }));
-  await page.route('**/api/auth/access/links**', route => route.fulfill({ json: route.request().url().includes('?')
-    ? [invitation] : { record: invitation, url: `https://example.com/join#token=${'a'.repeat(43)}` } }));
+  await page.route('**/api/auth/access/links**', route => route.fulfill({ json: route.request().url().endsWith('/status')
+    ? { status: 'PENDING' } : { record: invitation, url: `https://example.com/join#token=${'a'.repeat(43)}` } }));
   await page.goto('/');
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '服主管理', exact: true }).click();
@@ -883,6 +883,7 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
     const current = records.find(record => url.pathname.includes(`/${record.id}`));
     const result = (record: typeof records[number]) => ({ record, url: `https://example.com/join#token=${record.id}` });
     if (request.method() === 'GET') {
+      if (url.pathname.endsWith('/status')) return route.fulfill({ json: { status: current!.consumedAt ? 'COMPLETED' : current!.revokedAt ? 'REVOKED' : 'PENDING' } });
       if (url.pathname.endsWith('/url')) return route.fulfill({ json: result(current!) });
       if (url.pathname.endsWith('/details')) {
         detailRequests.push(current!.id);
@@ -913,7 +914,8 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
     }
     if (failGeneration) return route.fulfill({ status: 503, json: { detail: '暂时无法生成链接' } });
     const ensure = url.pathname.endsWith('/invite');
-    const pending = records.find(record => record.kind === 'INVITE' && !record.consumedAt && !record.revokedAt);
+    const pending = records.find(record => record.kind === 'INVITE' && !record.consumedAt && !record.revokedAt
+      && Date.parse(record.expiresAt) > Date.now());
     if (ensure && pending) return route.fulfill({ json: result(pending) });
     generationCount++;
     if (current) {
@@ -1227,6 +1229,22 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
   await panel.evaluate(el => el.scrollTop = 0);
   await expect.poll(() => offsets.at(-1)).toBe(0);
   await expect(panel.locator('.access-record')).toHaveCount(112);
+  await draft.press('Escape');
+  await expect(draft).toHaveCount(0);
+  await management.getByRole('button', { name: '关闭', exact: true }).click();
+  await page.getByRole('button', { name: '邀请新朋友', exact: true }).click();
+  await expect(inviteAgain.getByLabel('生成的链接')).toHaveValue('https://example.com/join#token=link-5');
+  pendingRecord.consumedAt = new Date().toISOString();
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(inviteAgain.getByText('邀请链接已使用，请点击「生成新链接」。')).toBeVisible();
+  await expect(inviteAgain.getByText(/复制链接发给朋友/)).toHaveCount(0);
+  await expect(inviteAgain.getByLabel('生成的链接')).toHaveCount(0);
+  await expect(inviteAgain.getByRole('button', { name: '复制链接' })).toHaveCount(0);
+  expect(generationCount).toBe(5);
+  await inviteAgain.screenshot({ path: testInfo.outputPath('used-invitation.png'), animations: 'disabled' });
+  await inviteAgain.getByRole('button', { name: '生成新链接' }).click();
+  await expect(inviteAgain.getByLabel('生成的链接')).toHaveValue('https://example.com/join#token=link-6');
+  expect(generationCount).toBe(6);
 });
 
 for (const configured of [true, false]) test(`注销保留账号页，密码配置为 ${configured} 时通过弹窗完成交接`, async ({ page }, testInfo) => {

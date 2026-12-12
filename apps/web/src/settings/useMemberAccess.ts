@@ -5,6 +5,8 @@ import { accessLinkStatus, type AccessLinkDetails, type AccessLinkRecord } from 
 
 export type MemberAccessMode = 'invite' | 'recovery' | 'links';
 export type AccessLinkFilter = 'PENDING' | 'USED' | 'REVOKED' | 'ALL';
+const invitationEnd = { COMPLETED: '已使用', REVOKED: '已撤销', EXPIRED: '已过期' };
+type InvitationStatus = 'PENDING' | keyof typeof invitationEnd;
 interface GeneratedLink { record: AccessLinkRecord; url: string | null }
 
 export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAccessMode, notice: (message: string) => void) {
@@ -15,6 +17,7 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
   const filter = ref<AccessLinkFilter>('PENDING');
   const note = ref('');
   const target = ref('');
+  const endedInvitation = ref('');
   const generatedUrl = ref('');
   const generatedRecord = ref<AccessLinkRecord | null>(null);
   const error = ref('');
@@ -61,7 +64,7 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
   function scheduleRefresh() {
     clearTimeout(timer);
     if (mode === 'recovery' || !visible() || (mode === 'invite' && !generatedRecord.value)) return;
-    const pending = links.value.some(link => accessLinkStatus(link, Date.now()) === '待使用');
+    const pending = mode === 'invite' || links.value.some(link => accessLinkStatus(link, Date.now()) === '待使用');
     timer = setTimeout(() => { void refresh(); }, pending && !recordsError.value ? 5_000 : 30_000);
   }
   function viewRecords(start: number) {
@@ -70,19 +73,28 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
     if (!locked.value && start !== lastReadStart) void refresh();
   }
   async function refresh(append = false) {
-    if (mode === 'recovery' || !visible()) return;
+    if (mode === 'recovery' || !visible() || mode === 'invite' && (!generatedRecord.value || busy.value)) return;
     clearTimeout(timer); listRequest?.abort();
     const request = new AbortController(); listRequest = request;
     refreshing.value = true; currentTime.value = Date.now();
     try {
-      const start = append ? links.value.length : visibleStart;
-      const query = new URLSearchParams({ offset: String(start), status: mode === 'links' ? filter.value : 'PENDING' });
-      if (mode === 'invite') query.set('kind', 'INVITE');
-      const records = await readWithRetry(
-        () => authRequest<AccessLinkRecord[]>(`access/links?${query}`, 'GET', undefined, requestSignal(request)),
-        () => !request.signal.aborted && current(controller));
-      if (request.signal.aborted || !current(controller)) return false;
-      if (mode === 'links') {
+      const activeRead = () => !request.signal.aborted && current(controller);
+      if (mode === 'invite') {
+        const id = generatedRecord.value!.id;
+        const { status } = await readWithRetry(() => authRequest<{ status: InvitationStatus }>(
+          `access/links/invite/${id}/status`, 'GET', undefined, requestSignal(request)), activeRead);
+        if (!activeRead() || generatedRecord.value?.id !== id) return false;
+        if (status !== 'PENDING') {
+          endedInvitation.value = invitationEnd[status];
+          generatedRecord.value = null;
+          generatedUrl.value = error.value = '';
+        }
+      } else {
+        const start = append ? links.value.length : visibleStart;
+        const query = new URLSearchParams({ offset: String(start), status: filter.value });
+        const records = await readWithRetry(
+          () => authRequest<AccessLinkRecord[]>(`access/links?${query}`, 'GET', undefined, requestSignal(request)), activeRead);
+        if (!activeRead()) return false;
         const previous = links.value;
         const ids = new Set(records.map(record => record.id));
         // 其他区段保留原位。待使用链接被消费后，相邻批次可能移入同一条记录。
@@ -95,11 +107,16 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
           hasMore.value = records.length === 100 && (append ? links.value.length > previous.length : hasMore.value || changedEnd);
         }
         lastReadStart = start;
-      } else links.value = records;
+      }
       recordsError.value = ''; recordsLoaded.value = true; currentTime.value = Date.now();
       return true;
     } catch (exception) {
-      if (!request.signal.aborted && current(controller)) recordsError.value = message(exception) + ' 请关闭窗口后重新打开。';
+      if (request.signal.aborted || !current(controller)) return;
+      if (mode === 'invite' && exception instanceof ApiRequestError && [403, 404].includes(exception.status)) {
+        generatedRecord.value = null;
+        generatedUrl.value = '';
+        recordsError.value = exception.message + ' 请关闭窗口后重新打开。';
+      } else recordsError.value = mode === 'invite' ? '暂时无法确认邀请状态，请检查网络。' : message(exception) + ' 请关闭窗口后重新打开。';
     } finally {
       if (!request.signal.aborted && current(controller)) { refreshing.value = false; scheduleRefresh(); }
     }
@@ -107,15 +124,22 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
   async function copyLink(id = generatedRecord.value?.id) {
     if (!id || !current(controller) || locked.value) return false;
     const request = controller;
+    if (mode === 'invite') { clearTimeout(timer); listRequest?.abort(); refreshing.value = false; }
     copying.value = true;
     try { return await readAndCopyLink(id, request); }
-    finally { if (current(request)) copying.value = false; }
+    finally {
+      if (current(request)) {
+        copying.value = false;
+        if (mode === 'invite') scheduleRefresh();
+      }
+    }
   }
   async function readLink(id: string, request: AbortController) {
-    generatedUrl.value = '';
+    if (mode !== 'invite') generatedUrl.value = '';
     const result = await authRequest<GeneratedLink>(`access/links/${id}/url`, 'GET', undefined, requestSignal(request));
     if (!current(request)) return null;
     generatedRecord.value = result.record; generatedUrl.value = result.url ?? '';
+    recordsError.value = '';
     if (!result.url) throw new Error('这个旧链接无法再次复制，请在链接管理中重新生成。');
     return result;
   }
@@ -135,6 +159,11 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
     } catch (exception) {
       if (current(request)) error.value = received
         ? '复制失败，请选择链接手动复制。' : message(exception);
+      if (current(request) && mode === 'invite' && !received && exception instanceof ApiRequestError
+          && [403, 404, 409].includes(exception.status)) {
+        generatedUrl.value = '';
+        await refresh();
+      }
       return false;
     }
   }
@@ -157,7 +186,8 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
         filter.value = 'PENDING';
       }
       if (!result.url) error.value = '这个旧链接无法再次复制，请在链接管理中重新生成。';
-      if (mode !== 'recovery') await refresh();
+      if (mode === 'links') await refresh();
+      if (mode === 'invite') { endedInvitation.value = recordsError.value = ''; currentTime.value = Date.now(); }
     } catch (exception) {
       if (!current(request)) return false;
       recoveryChanged.value = exception instanceof ApiRequestError && exception.code === 'RECOVERY_LINK_CHANGED';
@@ -197,13 +227,17 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
   async function prepareInvitation() {
     if (locked.value || refreshing.value) return;
     error.value = '';
-    if (!await refresh()) return;
-    const latest = links.value.find(link => accessLinkStatus(link, Date.now()) === '待使用');
-    if (!latest) { await generate('INVITE'); return; }
     const request = controller;
     busy.value = true;
-    try { await readLink(latest.id, request); }
-    catch (exception) { if (current(request)) error.value = message(exception); }
+    try {
+      // 服务端在同一事务中复用或创建全服邀请，避免并发开窗重复生成。
+      const result = await authRequest<GeneratedLink>('access/links/invite', 'POST', undefined, requestSignal(request));
+      if (!current(request)) return;
+      generatedRecord.value = result.record;
+      generatedUrl.value = result.url ?? '';
+      currentTime.value = Date.now();
+      if (!result.url) error.value = '这个旧链接无法再次复制，请点击「生成新链接」。';
+    } catch (exception) { if (current(request)) error.value = message(exception); }
     finally { if (current(request)) { busy.value = false; scheduleRefresh(); } }
   }
   watch(filter, () => {
@@ -238,7 +272,7 @@ export function useMemberAccess(active: Readonly<Ref<boolean>>, mode: MemberAcce
     controller.abort(); listRequest?.abort(); collapseDetails(); clearTimeout(timer);
     document.removeEventListener('visibilitychange', visibilityChanged);
   });
-  return { links, hasMore, recoveryChanged, filter, note, target, generatedUrl, generatedRecord, error, recordsError, recordsLoaded,
+  return { links, hasMore, endedInvitation, recoveryChanged, filter, note, target, generatedUrl, generatedRecord, error, recordsError, recordsLoaded,
     busy, refreshing, copying, locked, currentTime, refresh, prepareInvitation, generate, revoke, copyLink, saveNote, viewRecords,
     expandedId, details, detailsError, loadingDetails, loadDetails, collapseDetails };
 }
