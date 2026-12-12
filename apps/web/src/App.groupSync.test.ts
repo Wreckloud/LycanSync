@@ -1,3 +1,4 @@
+import { readWithRetry } from './auth/readWithRetry';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { parse } from '@vue/compiler-sfc';
@@ -38,7 +39,7 @@ function setup(selected = true) {
   };
   const app = runInNewContext(`let listRequest = null;\n${compiled}\n({ loadGroup, refreshGroups, retryGroupSync, retryGroupDetail, rejectGroupAccess, groupError })`,
     { ...state, selectedGroup: computed(() => state.groups.value.find(group => group.id === state.selectedGroupId.value)),
-      AbortController, Error, ApiRequestError, computed, ref }) as {
+      AbortController, Error, readWithRetry, ApiRequestError, computed, ref }) as {
       loadGroup(groupId: string): Promise<void>;
       refreshGroups(refreshDetail?: boolean, refreshOccupancy?: boolean): Promise<void>;
       retryGroupSync(): void;

@@ -3674,34 +3674,47 @@ test('群资料和邀请窗口在网络读取完成前可操作', async ({ page 
   } finally { release(); }
 });
 
-test('移出成功后立即更新名单，详情失败只重读资料', async ({ page }, testInfo) => {
+test('移出成功后自动补读一次，连续失败重开只读资料', async ({ page }, testInfo) => {
   let removals = 0;
   let reads = 0;
   const group = groups[0]!;
-  const members = group.members.filter(member => member.userId !== 'A');
-  await page.route('**/api/groups/viewing-group-0/members/A', route => {
+  const members = group.members.filter(member => member.userId !== 'D');
+  await page.route('**/api/groups/viewing-group-0/members/D', route => {
     expect(route.request().method()).toBe('DELETE');
     removals++;
     return route.fulfill({ status: 204 });
   });
   await page.route('**/api/groups/viewing-group-0', route => {
     if (!removals) return route.fallback();
-    if (++reads === 1) return route.fulfill({ status: 503, json: { detail: '暂时无法读取成员' } });
+    if (++reads <= 2) return route.fulfill({ status: 503, json: { detail: '暂时无法读取成员' } });
     return route.fulfill({ json: { ...group, members, memberCount: members.length } });
   });
   await page.getByRole('button', { name: '群组菜单' }).click();
   await page.getByRole('button', { name: '管理成员', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '管理成员' });
-  await dialog.locator('.member-picker-row').filter({ hasText: '成员A' }).getByRole('button', { name: '移出' }).click();
+  const list = dialog.locator('.member-picker-list');
+  const remove = dialog.locator('.member-picker-row').filter({ hasText: '成员D' }).getByRole('button', { name: '移出' });
+  await expect(remove).toBeVisible();
+  // 直接点击可见行，避免定位器在点击前自行滚动列表。
+  await list.evaluate(node => { node.scrollTop = 104; });
+  await expect(remove).toBeInViewport({ ratio: 1 });
+  const button = (await remove.boundingBox())!;
+  await page.mouse.click(button.x + button.width / 2, button.y + button.height / 2);
   await dialog.getByRole('button', { name: '移出成员' }).click();
-  const error = dialog.getByText('成员已移出，群信息刷新失败。');
+  const error = dialog.getByText('成员已移出，名单更新失败。请关闭此窗口后重新打开。');
   await expect(error).toBeVisible();
-  await expect(dialog.getByText('成员A', { exact: true })).toHaveCount(0);
+  expect(await list.evaluate(node => node.scrollTop)).toBe(104);
+  await expect(dialog.getByText('成员D', { exact: true })).toHaveCount(0);
   await expect(dialog.getByText('成员B', { exact: true })).toBeVisible();
   await dialog.screenshot({ path: testInfo.outputPath('member-removed.png'), animations: 'disabled' });
-  await dialog.getByRole('button', { name: '重新读取' }).click();
-  await expect(error).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: '重新读取' })).toHaveCount(0);
   expect(reads).toBe(2);
+  await dialog.getByRole('button', { name: '关闭' }).click();
+  await page.getByRole('button', { name: '群组菜单' }).click();
+  await page.getByRole('button', { name: '管理成员', exact: true }).click();
+  await expect(dialog.getByText('成员B', { exact: true })).toBeVisible();
+  await expect.poll(() => reads).toBe(3);
+  await expect(error).toHaveCount(0);
   expect(removals).toBe(1);
 });
 
@@ -3738,7 +3751,7 @@ test('群资料和邀请窗口之外的成员管理与转让也可在首次读�
     await dialog.getByPlaceholder('搜索成员').fill('成员A');
     expect(reads).toBe(1);
     release();
-    await dialog.getByRole('button', { name: '重新读取' }).click();
+    await expect(dialog.getByRole('button', { name: '重新读取' })).toHaveCount(0);
     await expect(dialog.getByPlaceholder('搜索成员')).toHaveValue('成员A');
     await expect(dialog.getByText('成员A', { exact: true })).toBeVisible();
     expect(reads).toBe(2);

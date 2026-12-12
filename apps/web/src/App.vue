@@ -65,6 +65,7 @@ import { normalizeVoiceLevel } from './rtc/voiceLevel';
 import { useGroupPresences } from './group/useGroupPresences';
 import { useOwnPresence } from './presence/useOwnPresence';
 import { PRESENCE_STATUS_LABELS } from './presence/presenceApi';
+import { readWithRetry } from './auth/readWithRetry';
 import { ApiRequestError, type AuthUser, type ProfileUpdate } from './auth/authApi';
 import type { SettingsSectionId } from './settings/settingsSections';
 import { usePresenceVisibility } from './settings/usePresenceVisibility';
@@ -322,10 +323,15 @@ provide(RECORDING_SHARE, recordingShare);
 const selectedGroupDetail = ref<GroupDetail | null>(null);
 const joinedGroupDetail = ref<GroupDetail | null>(null);
 const groupListError = ref('');
-const groupDetailFailure = ref<{ groupId: string; message: string } | null>(null);
+const groupDetailFailure = ref<{ groupId: string; message: string; memberRemoved?: boolean } | null>(null);
 const groupDetailError = computed(() => {
   const failure = groupDetailFailure.value;
   return failure?.groupId === selectedGroupId.value ? failure.message : '';
+});
+const managementMembersError = computed(() => {
+  if (!groupDetailError.value) return '';
+  if (groupDetailFailure.value?.memberRemoved) return groupDetailError.value;
+  return management.value?.group.members ? '成员名单更新失败。' : '成员名单加载失败。';
 });
 const groupError = computed(() => groupDetailError.value || groupListError.value);
 const summaryError = ref<string | null>(null);
@@ -440,7 +446,7 @@ function matchesGroupSummary(detail: GroupDetail, summary: GroupSummary | null |
     && detail.role === summary.role && (detail.suspendedAt ?? null) === (summary.suspendedAt ?? null);
 }
 
-async function loadGroup(groupId: string, { preferCache = false, invalidatePending = false, failureMessage = '' } = {}) {
+async function loadGroup(groupId: string, { preferCache = false, invalidatePending = false, memberRemoved = false } = {}) {
   const cacheRevision = accountCache.revision;
   // 切换预览时，正在加入或已连接的群仍需要这份成员资料。
   for (const [id, pending] of detailRequests) {
@@ -478,7 +484,9 @@ async function loadGroup(groupId: string, { preferCache = false, invalidatePendi
     }
   });
   try {
-    const detail = await findGroup(groupId, request.signal);
+    const detail = await readWithRetry(() => findGroup(groupId, request.signal), () =>
+      !request.signal.aborted && management.value?.group.id === groupId
+        && (management.value.mode === 'members' || management.value.mode === 'transfer'));
     if (request.signal.aborted) return;
     if (accountCache.revision === cacheRevision) rememberGroupDetail(detail);
     const summary = groups.value.find(group => group.id === groupId);
@@ -499,7 +507,9 @@ async function loadGroup(groupId: string, { preferCache = false, invalidatePendi
     if (!request.signal.aborted) {
       if (cached) cached.needsRefresh = true;
       if (selectedGroupId.value === groupId) {
-        groupDetailFailure.value = { groupId, message: failureMessage || (error instanceof Error ? error.message : '无法读取群组资料') };
+        groupDetailFailure.value = memberRemoved
+          ? { groupId, memberRemoved, message: '成员已移出，名单更新失败。' }
+          : { groupId, message: error instanceof Error ? error.message : '无法读取群组资料' };
       }
       // 旧预览不覆盖当前提示；若它仍是通话群，失去成员资格仍须正常离房。
       if (error instanceof ApiRequestError && (error.status === 404 || error.status === 403)) {
@@ -682,7 +692,7 @@ function onMemberRemoved(groupId: string, userId: string) {
   // 移出已提交。先同步本地名单，刷新失败时只需重读群资料。
   const members = detail.members.filter(member => member.userId !== userId);
   applyGroupDetail({ ...detail, members, memberCount: members.length });
-  void loadGroup(groupId, { failureMessage: '成员已移出，群信息刷新失败。' });
+  void loadGroup(groupId, { memberRemoved: true });
 }
 
 function joinedFromCode(detail: GroupDetail) {
@@ -707,7 +717,9 @@ async function openGroupAction(action: 'edit' | NonNullable<typeof management.va
   const detail = selectedGroupDetail.value;
   management.value = { group: detail?.id === groupId ? { ...detail, ...summary } : summary, mode: action };
   // 首次打开复用当前群的成员请求，窗口可在请求完成前关闭或搜索。
-  if ((action === 'members' || action === 'transfer') && !management.value.group.members && !groupLoading.value) {
+  if ((action === 'members' || action === 'transfer') && (!management.value.group.members || groupDetailError.value)
+      && !groupLoading.value) {
+    if (groupDetailFailure.value?.groupId === groupId) groupDetailFailure.value = null;
     await loadGroup(groupId);
   }
 }
@@ -1616,7 +1628,8 @@ function participantListening(participant: Participant) {
     </DialogTransition>
     <DialogTransition>
     <GroupManagementDialog v-if="management" :group="management.group" :mode="management.mode" :user-id="user.id" :server-origin="serverOrigin"
-      :members-error="groupDetailError" @retry-members="retryGroupDetail" @member-removed="onMemberRemoved"
+      :members-error="managementMembersError"
+      @member-removed="onMemberRemoved"
       @notice="showAppNotice($event, 'group', 'success')" @updated="applyGroupDetail" @removed="rejectGroupAccess" @close="management = null" />
     </DialogTransition>
     </div>

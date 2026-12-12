@@ -1,3 +1,4 @@
+import { readWithRetry } from './auth/readWithRetry';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { parse } from '@vue/compiler-sfc';
@@ -46,7 +47,7 @@ function setup() {
     editorOpen: ref(false), editingGroup: ref<GroupDetail | null>(null), groupEntryInvitation: ref(''),
     management: ref<{ group: GroupDetail; mode: string } | null>(null), groupLoading: ref(false),
     accountCache: { revision: 0, read: vi.fn(async (): Promise<GroupDetail | null> => null), write: vi.fn(),
-      discard: vi.fn(), revokeGroup: vi.fn() }, ApiRequestError,
+      discard: vi.fn(), revokeGroup: vi.fn() }, readWithRetry, ApiRequestError,
     viewingWindows: { value: { closeAll: vi.fn() } },
     findGroup: vi.fn((_id: string, _signal: AbortSignal): Promise<GroupDetail> => Promise.resolve(detail('one'))),
     createGroup: vi.fn(async () => detail('created')), updateGroup: vi.fn(async () => detail('one')),
@@ -144,6 +145,16 @@ it('打开创建窗口后，迟到的菜单结果不能打开第二个弹窗', a
   await opening;
   expect(state.editorOpen.value).toBe(true);
   expect(state.editingGroup.value).toBeNull();
+  expect(state.management.value).toBeNull();
+});
+
+it('管理成员失权时直接撤销访问，不补读旧名单', async () => {
+  const { state, app } = setup();
+  state.selectedGroupDetail.value = null;
+  state.findGroup.mockRejectedValueOnce(new ApiRequestError(403, 'FORBIDDEN', '已失去群成员资格'));
+  await app.openGroupAction('members');
+  expect(state.findGroup).toHaveBeenCalledOnce();
+  expect(state.accountCache.revokeGroup).toHaveBeenCalledExactlyOnceWith('one');
   expect(state.management.value).toBeNull();
 });
 

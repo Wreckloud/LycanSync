@@ -15,10 +15,12 @@ import { groupInvitationUrl } from '../group/groupInvitation';
 const props = defineProps<{ group: GroupSummary & Partial<Pick<GroupDetail, 'members'>>; userId: string; mode: 'invite' | 'invitationSettings' | 'members' | 'transfer' | 'leave' | 'dissolve' | 'resolve'; remaining?: number; pending?: boolean; membersError?: string; serverOrigin?: string }>();
 const disposition = ref<'transfer' | 'dissolve' | null>(null);
 const mode = computed(() => props.mode === 'resolve' ? disposition.value ?? 'resolve' : props.mode);
-const emit = defineEmits<{ 'retry-members': []; close: []; updated: [group: GroupDetail]; 'member-removed': [groupId: string, userId: string];
+const emit = defineEmits<{ close: []; updated: [group: GroupDetail]; 'member-removed': [groupId: string, userId: string];
   removed: [groupId: string]; notice: [message: string] }>();
 const dialog = ref<HTMLElement | null>(null);
 const search = ref('');
+const memberScroll = ref(0);
+const listError = computed(() => props.membersError && props.membersError + '请关闭此窗口后重新打开。');
 const code = ref('');
 const invitationUrl = computed(() => code.value && props.serverOrigin ? groupInvitationUrl(props.serverOrigin, code.value) : '');
 const loadingCode = ref(false);
@@ -136,8 +138,10 @@ async function confirm() {
       const result = await transferGroupOwner(props.group.id, target.userId);
       if (disposed) return;
       emit('updated', result);
-      if (props.mode !== 'resolve') confirmation.value = null;
-      if (props.mode !== 'resolve') emit('close');
+      if (props.mode !== 'resolve') {
+        confirmation.value = null;
+        emit('close');
+      }
     }
   });
 }
@@ -245,12 +249,9 @@ onScopeDispose(() => {
         </div>
       </div>
       <div v-else class="management-body">
-        <MemberPicker v-model:search="search" :members="group.members" :pending-members="!group.members" :members-error="!group.members ? membersError : undefined"
-          @retry-members="emit('retry-members')" :selected="confirmation?.userId" :disabled="busy" :action="mode === 'transfer' ? '选择' : '移出'" @select="selectMember" />
-        <div v-if="mode === 'members' && group.members && membersError">
-          <InlineFeedback :message="membersError" />
-          <button type="button" class="settings-button" @click="emit('retry-members')">重新读取</button>
-        </div>
+        <MemberPicker v-model:search="search" v-model:scroll-position="memberScroll" :members="group.members"
+          :pending-members="!group.members" :members-error="listError"
+          :selected="confirmation?.userId" :disabled="busy" :action="mode === 'transfer' ? '选择' : '移出'" @select="selectMember" />
       </div>
       </div>
       </Transition>

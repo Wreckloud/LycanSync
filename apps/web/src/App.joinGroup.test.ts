@@ -1,3 +1,4 @@
+import { readWithRetry } from './auth/readWithRetry';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { ScriptTarget, transpileModule } from 'typescript';
@@ -21,7 +22,7 @@ function deferred<T>() {
 function joining() {
   const context = {
     recentGroupDetails: new Map(), RECENT_GROUP_DETAILS: 2, forgetGroupPresence: vi.fn(),
-    performance, AbortController, Error, ApiRequestError: class extends Error {},
+    performance, AbortController, Error, readWithRetry, ApiRequestError: class extends Error {},
     groups: { value: [] as { id: string; suspendedAt?: string }[] }, showAppNotice: vi.fn(),
     detailRequests: new Map<string, AbortController>(), groupLoading: { value: false }, groupDetailFailure: { value: null },
     management: { value: null }, accountCache: { revision: 0, read: vi.fn(async () => null), write: vi.fn() },
