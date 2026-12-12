@@ -1140,6 +1140,22 @@ test('共享与录制入口合并设置，默认画质与共享偏好重开后�
   await destinations.getByRole('button', { name: '取消' }).click();
   await expect(manager).toBeVisible();
   await expect(page.locator('.composer-attachment')).toHaveCount(0);
+  await page.evaluate(() => {
+    const desktop = window.lycanDesktop!;
+    desktop.recordingFile = async (_id, action) => {
+      if (action !== 'delete') throw new Error('unexpected action');
+      localStorage.setItem('test.deletes', String(Number(localStorage.getItem('test.deletes')) + 1));
+      desktop.getRecordingLibrary = async () => ({ items: [], hasMore: false });
+      throw new Error('recordingDeletedIndexUnavailable');
+    };
+  });
+  await manager.getByRole('button', { name: '删除录像' }).click();
+  await page.getByRole('dialog', { name: '删除这段录像？' }).getByRole('button', { name: '删除录像' }).click();
+  await expect(manager.getByText('原片已删除，但录像列表未能保存。请检查安装目录的写入权限。')).toBeVisible();
+  await expect(recording).toHaveCount(0);
+  await expect(manager.getByRole('button', { name: '删除录像' })).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('test.deletes'))).toBe('1');
+  await manager.screenshot({ path: testInfo.outputPath('recording-deleted.png'), animations: 'disabled' });
   expect(cacheErrors).toEqual([]);
 });
 

@@ -65,6 +65,35 @@ it('删除取消保留列表，确认后刷新；活动录像不执行文件操�
   } finally { f.scope.stop(); }
 });
 
+it('原片已删但索引写入失败，立即移除且只刷新列表，不再删除', async () => {
+  const f = fixture();
+  try {
+    await f.library.load();
+    f.desktop.recordingFile.mockRejectedValueOnce(new Error('Error: recordingDeletedIndexUnavailable'));
+    f.desktop.getRecordingLibrary.mockResolvedValueOnce({ items: [], hasMore: false });
+    await f.library.file(entry, 'delete');
+    expect(f.library.entries.value).toEqual([]);
+    expect(f.library.notice.value).toContain('原片已删除，但录像列表未能保存');
+    expect(f.desktop.recordingFile).toHaveBeenCalledTimes(1);
+    expect(f.desktop.getRecordingLibrary).toHaveBeenCalledTimes(2);
+  } finally { f.scope.stop(); }
+});
+
+it('删除本身失败保留原条目，成功后刷新失败不再显示已删条目', async () => {
+  const f = fixture();
+  try {
+    await f.library.load();
+    f.desktop.recordingFile.mockRejectedValueOnce(new Error('unavailable'));
+    await f.library.file(entry, 'delete');
+    expect(f.library.entries.value).toEqual([entry]);
+    expect(f.library.notice.value).toContain('录像未能删除');
+    f.desktop.getRecordingLibrary.mockRejectedValueOnce(new Error('unavailable'));
+    await f.library.file(entry, 'delete');
+    expect(f.library.entries.value).toEqual([]);
+    expect(f.library.notice.value).toContain('原片已删除，但列表刷新失败');
+  } finally { f.scope.stop(); }
+});
+
 it('播放器失败留在当前页并显示操作附近的反馈，不输出异常正文', async () => {
   const f = fixture();
   try {

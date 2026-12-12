@@ -82,3 +82,21 @@ test('空库、正在录制、空文件、文件身份变化都不显示录像�
     assert.equal(await f.library.hasAvailable(), false);
   }
 });
+
+for (const persistent of [false, true]) {
+  test(`原片只删除一次，索引失败只补存一次，持续失败=${persistent}`, async () => {
+    let deletes = 0, attempts = 0;
+    const { library, entries: [a] } = fixture(1, {
+      unlink: async () => { deletes++; },
+      rename: async () => {
+        if (++attempts === 1 || persistent) throw new Error('access denied');
+      },
+    });
+    const result = library.remove(a.id);
+    if (persistent) await assert.rejects(result, /recordingDeletedIndexUnavailable/);
+    else await result;
+    assert.equal(deletes, 1);
+    assert.equal(attempts, 2);
+    assert.deepEqual((await library.list()).items, []);
+  });
+}

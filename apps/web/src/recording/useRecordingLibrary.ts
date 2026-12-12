@@ -68,10 +68,21 @@ export function useRecordingLibrary(initialKind: 'all' | NonNullable<RecordingLi
     if (!desktop || pendingId.value || entry.state === 'recording') return;
     pendingId.value = entry.id; notice.value = '';
     try {
-      const changed = await desktop.recordingFile(entry.id, action);
+      let indexFailed = false;
+      const changed = await desktop.recordingFile(entry.id, action).catch(cause => {
+        if (action !== 'delete' || !(cause instanceof Error) || !cause.message.includes('recordingDeletedIndexUnavailable')) throw cause;
+        indexFailed = true;
+        return true;
+      });
       if (!disposed && ['delete', 'removeRecord', 'relink', 'clearUnavailable'].includes(action) && changed) {
         forgetRecordingThumbnail(entry.id);
+        if (action === 'delete' || action === 'removeRecord') {
+          entries.value = entries.value.filter(item => item.id !== entry.id);
+        }
         await load();
+        if (disposed) return;
+        if (indexFailed) notice.value = '原片已删除，但录像列表未能保存。请检查安装目录的写入权限。';
+        else if (notice.value && action === 'delete') notice.value = '原片已删除，但列表刷新失败。请重新打开录像管理器。';
       }
     } catch {
       if (!disposed) notice.value = action === 'play' ? '无法打开录像，请确认原片仍存在，并安装支持 MKV 的播放器。'

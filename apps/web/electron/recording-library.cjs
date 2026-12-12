@@ -39,23 +39,30 @@ function createRecordingLibrary({ dataDirectory, isActive, io = fs }) {
     try { await loaded; }
     catch (error) { loaded = undefined; throw error; }
   }
-  function change(update) {
+  function enqueue(update) {
     // 删除、重新关联等操作是批次边界，之后收到的时长必须排在它们后面。
     durationBatch = undefined;
     const result = saving.then(async () => {
       await load();
-      const next = await update(entries);
-      if (next === entries) return;
-      await io.mkdir(dataDirectory, { recursive: true });
-      await io.writeFile(indexPath + '.pending', JSON.stringify({ schemaVersion: 1, entries: next }));
-      await io.rename(indexPath + '.pending', indexPath);
-      entries = next;
+      return update(entries);
     }).catch(error => {
-      if (['recordingFileUnavailable', 'recordingBusy', 'recordingEntryMissing'].includes(error.message)) throw error;
+      if (['recordingFileUnavailable', 'recordingBusy', 'recordingEntryMissing', 'recordingDeletedIndexUnavailable'].includes(error.message)) throw error;
       throw new Error('recordingLibraryUnavailable');
     });
     saving = result.catch(() => {});
     return result;
+  }
+  async function save(next) {
+    await io.mkdir(dataDirectory, { recursive: true });
+    await io.writeFile(indexPath + '.pending', JSON.stringify({ schemaVersion: 1, entries: next }));
+    await io.rename(indexPath + '.pending', indexPath);
+    entries = next;
+  }
+  function change(update) {
+    return enqueue(async items => {
+      const next = await update(items);
+      if (next !== items) await save(next);
+    });
   }
   async function find(id) {
     if (typeof id !== 'string' || !ID.test(id)) throw new Error('recordingEntryMissing');
@@ -198,15 +205,22 @@ function createRecordingLibrary({ dataDirectory, isActive, io = fs }) {
       });
     },
     remove(id, { deleteFile = true } = {}) {
-      return change(async items => {
+      return enqueue(async items => {
         const entry = await find(id);
         if (isActive(id)) throw new Error('recordingBusy');
-        if (deleteFile) {
-          const file = await inspect(entry);
-          if (file.availability === 'available') await io.unlink(entry.path);
-          else if (!['missing', 'changed'].includes(file.availability)) throw new Error('recordingFileUnavailable');
+        const next = items.filter(item => item.id !== id);
+        if (!deleteFile) return save(next);
+        const file = await inspect(entry);
+        if (['missing', 'changed'].includes(file.availability)) return save(next);
+        if (file.availability !== 'available') throw new Error('recordingFileUnavailable');
+        await io.unlink(entry.path);
+        // 原片已删除，不能回滚列表或重放删除。补存仍失败时保留真实的内存状态。
+        entries = next;
+        try { await save(next); }
+        catch {
+          try { await save(next); }
+          catch { throw new Error('recordingDeletedIndexUnavailable'); }
         }
-        return items.filter(item => item.id !== id);
       });
     },
   };
