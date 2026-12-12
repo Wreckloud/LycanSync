@@ -59,13 +59,13 @@ onMounted(() => {
     Object.assign(element.style, { left: x + 'px', top: y + 'px', visibility: 'visible' });
     if (!placed) { placed = true; element.focus({ preventScroll: true }); }
   });
-  ownerDocument.addEventListener('pointerdown', dismissOutside);
+  ownerDocument.addEventListener('pointerdown', dismissOutside, true);
   ownerDocument.addEventListener('focusin', dismissOutside);
 });
 onScopeDispose(() => {
   calculation++;
   stopPositioning?.();
-  ownerDocument?.removeEventListener('pointerdown', dismissOutside);
+  ownerDocument?.removeEventListener('pointerdown', dismissOutside, true);
   ownerDocument?.removeEventListener('focusin', dismissOutside);
 });
 </script>

@@ -2687,6 +2687,49 @@ test('远控授权和画面匹配后才打开专用控制窗，普通观看关�
   await expect(page.getByRole('button', { name: '请求远程控制', exact: true })).toHaveCSS('opacity', '1');
 });
 
+test('画布按下即收起共享菜单，第一笔绘制和右键擦除都生效', { tag: '@desktop-annotations' }, async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await sharing(page, ['A']);
+  await page.evaluate(() => {
+    const rtc = (window as unknown as { __viewingTest: {
+      authorizeAnnotationOwner(id: string): void; paintShare(id: string, width: number, height: number, color: string): void;
+    } }).__viewingTest;
+    rtc.authorizeAnnotationOwner('A');
+    rtc.paintShare('A', 320, 180, '#304554');
+  });
+  await page.getByRole('button', { name: '观看成员A的共享画面', exact: true }).click();
+  const tile = page.locator('.viewing-tile:not([inert])');
+  await tile.hover();
+  await tile.getByRole('button', { name: '开启画笔', exact: true }).click();
+  await tile.getByRole('button', { name: '保留', exact: true }).click();
+  const canvas = tile.locator('.screen-annotation-interaction');
+  const ink = tile.locator('.screen-annotation-ink');
+  const opener = page.getByRole('button', { name: '共享选项', exact: true });
+  const menu = page.getByRole('region', { name: '共享选项', exact: true });
+  await opener.click();
+  await menu.getByRole('button', { name: '画质调整' }).click();
+  const quality = page.getByRole('region', { name: '画质调整', exact: true });
+  await expect(quality).toBeVisible();
+  const box = (await canvas.boundingBox())!;
+  const x = box.x + box.width * .25;
+  const y = box.y + box.height * .3;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await expect(opener).toHaveAttribute('aria-expanded', 'false');
+  await expect(quality).toBeHidden();
+  await page.mouse.move(x + 80, y, { steps: 8 });
+  await page.mouse.up();
+  await expect(ink).toHaveCount(1);
+  await opener.click();
+  await expect(menu).toBeVisible();
+  await page.mouse.move(x + 40, y);
+  await page.mouse.down({ button: 'right' });
+  await expect(menu).toBeHidden();
+  await page.mouse.up({ button: 'right' });
+  await expect(ink).toHaveCount(0);
+  await expect(canvas).toBeVisible();
+});
+
 test('共享画笔切换不撑高底栏，Ctrl+Z 恢复上一次笔迹操作', async ({ page }, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await sharing(page, ['A']);

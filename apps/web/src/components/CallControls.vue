@@ -12,6 +12,7 @@ import type { VoiceMode } from '../settings/useAudioShortcuts';
 import { settingsSectionTitle } from '../settings/settingsSections';
 import InlineFeedback from './InlineFeedback.vue';
 import VoiceModeSwitch from './VoiceModeSwitch.vue';
+import { useOutsidePress } from './useOutsidePress';
 
 const props = withDefaults(defineProps<{
   connected: boolean; desktop: boolean;
@@ -91,9 +92,7 @@ async function toggleMenu(kind: ControlMenu, event: Event) {
   if (menu.value === kind) opener?.closest('.call-control-split')?.querySelector<HTMLElement>('.call-control-menu input:not(:disabled), .call-control-menu button:not(:disabled)')?.focus();
 }
 
-function dismiss(event: PointerEvent) {
-  if (!root.value?.contains(event.target as Node)) closeMenu();
-}
+useOutsidePress(() => menu.value ? root.value : null, closeMenu);
 function dismissAfterFocus(event: FocusEvent) {
   if (event.relatedTarget && !root.value?.contains(event.relatedTarget as Node)) closeMenu();
 }
@@ -169,13 +168,9 @@ watch(() => props.memberVolumes?.length, async count => {
 });
 watch(() => props.pushToTalkBinding, binding => { if (binding) missingTalkBinding.value = false; });
 watch(() => props.shareBusy, busy => { if (busy && menu.value === 'share') opener?.focus(); });
-onMounted(() => {
-  document.addEventListener('pointerdown', dismiss);
-  window.addEventListener('resize', resizeMenu);
-});
+onMounted(() => window.addEventListener('resize', resizeMenu));
 onScopeDispose(() => {
   cancelShareIntent();
-  document.removeEventListener('pointerdown', dismiss);
   window.removeEventListener('resize', resizeMenu);
 });
 </script>

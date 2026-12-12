@@ -8,6 +8,7 @@ import {
 import { screenAnnotationsKey } from '../rtc/screenAnnotations';
 import ExpandSection from './ExpandSection.vue';
 import SegmentedControl from './SegmentedControl.vue';
+import { useOutsidePress } from './useOutsidePress';
 
 const props = defineProps<{ owner: string; sid: string; above?: boolean; drawing: boolean }>();
 const emit = defineEmits<{ toggle: [] }>();
@@ -46,15 +47,7 @@ function setPalette(open = false) {
   draftHue.value = undefined;
 }
 
-watch(paletteOpen, (visible, _, onCleanup) => {
-  if (!visible || !root.value) return;
-  const ownerDocument = root.value.ownerDocument;
-  const closeOutside = (event: PointerEvent) => {
-    if (!event.composedPath().includes(root.value!)) setPalette();
-  };
-  ownerDocument.addEventListener('pointerdown', closeOutside, true);
-  onCleanup(() => ownerDocument.removeEventListener('pointerdown', closeOutside, true));
-});
+useOutsidePress(() => paletteOpen.value ? root.value : null, setPalette);
 watch(() => props.drawing, (drawing) => { if (!drawing) setPalette(); });
 
 function selectInput(input: typeof inputs[number]['id']) {

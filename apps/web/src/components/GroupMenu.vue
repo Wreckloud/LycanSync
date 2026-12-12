@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onMounted, onScopeDispose, ref } from 'vue';
+import { ref } from 'vue';
 import { ArrowRightLeft, ChevronDown, LogOut, Pencil, Settings, Trash2, UserPlus, UsersRound } from '@lucide/vue';
 import type { GroupSummary } from '../group/groupApi';
+import { useOutsidePress } from './useOutsidePress';
 
 defineProps<{ group: GroupSummary }>();
 type GroupAction = 'edit' | 'invite' | 'invitationSettings' | 'members' | 'transfer' | 'leave' | 'dissolve';
@@ -9,7 +10,7 @@ const emit = defineEmits<{ select: [action: GroupAction] }>();
 const root = ref<HTMLElement | null>(null);
 const trigger = ref<HTMLButtonElement | null>(null);
 const open = ref(false);
-function dismiss(event: PointerEvent) { if (!root.value?.contains(event.target as Node)) open.value = false; }
+useOutsidePress(() => open.value ? root.value : null, () => { open.value = false; });
 function dismissAfterFocus(event: FocusEvent) {
   if (event.relatedTarget && !root.value?.contains(event.relatedTarget as Node)) open.value = false;
 }
@@ -19,8 +20,6 @@ function choose(action: GroupAction) {
   trigger.value?.focus();
   emit('select', action);
 }
-onMounted(() => document.addEventListener('pointerdown', dismiss));
-onScopeDispose(() => document.removeEventListener('pointerdown', dismiss));
 </script>
 
 <template>

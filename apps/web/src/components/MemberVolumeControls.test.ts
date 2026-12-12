@@ -12,7 +12,7 @@ function mountHandlers(file: string, props: object, handlers: string, emit: Retu
   const compiled = ts.transpile(source.statements.filter(statement => !ts.isImportDeclaration(statement))
     .map(statement => statement.getText(source)).join('\n'), { target: ts.ScriptTarget.ES2022 });
   return runInNewContext(`${compiled}\n(${handlers})`, {
-    computed, ref, watch: vi.fn(), onBeforeUnmount: vi.fn(), defineProps: () => props, defineEmits: () => emit,
+    computed, ref, watch: vi.fn(), useOutsidePress: vi.fn(), onBeforeUnmount: vi.fn(), defineProps: () => props, defineEmits: () => emit,
     withDefaults: (settings: object, defaults: object) => ({ ...defaults, ...settings }),
     AUDIO_VOLUME_MAX, AUDIO_VOLUME_STEP, PARTICIPANT_SHARE_VOLUME_STEP, SHARE_VOLUME_MAX, normalizeAudioVolume,
   });

@@ -3,9 +3,10 @@ import { runInNewContext } from 'node:vm';
 import { parse } from '@vue/compiler-sfc';
 import { renderToString } from '@vue/server-renderer';
 import ts from 'typescript';
-import { createSSRApp, effectScope, nextTick, onScopeDispose, reactive, ref, watch, type Ref } from 'vue';
+import { createSSRApp, effectScope, markRaw, nextTick, onScopeDispose, reactive, ref, watch, type Ref } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import CallControls from './CallControls.vue';
+import { useOutsidePress } from './useOutsidePress';
 import { DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY, type ScreenShareQualityId } from '../rtc/screenShareQuality';
 
 const script = parse(readFileSync(new URL('./CallControls.vue', import.meta.url), 'utf8')).descriptor.scriptSetup!.content;
@@ -21,7 +22,8 @@ function setup(width = 1280, right = 1000) {
     memberVolumes: [{ identity: 'A', name: '成员A', volume: 1 }] });
   const focus = vi.fn();
   const inputs = [{ value: 'standard', checked: false }, { value: 'custom', checked: true }];
-  const root = { contains: (target: unknown) => target === 'inside', closest: () => ({ getBoundingClientRect: () => ({ top: 700 }) }),
+  const ownerDocument = markRaw(new EventTarget());
+  const root = { ownerDocument, contains: (target: unknown) => target === 'inside', closest: () => ({ getBoundingClientRect: () => ({ top: 700 }) }),
     querySelector: vi.fn(() => ({ focus })), querySelectorAll: () => inputs };
   const opener = { focus: vi.fn(), closest: () => ({ getBoundingClientRect: () => ({ top: 700, right }), querySelector: root.querySelector }) };
   const emit = vi.fn();
@@ -30,15 +32,15 @@ function setup(width = 1280, right = 1000) {
   const scope = effectScope();
   // 执行正式菜单回调，仅替换 DOM 边界；不连接房间、采集或启动客户端。
   const controls = scope.run(() => runInNewContext(`${compiled}\n({ root, menu, submenu, submenuPlacement,
-    changeVoiceMode, missingTalkBinding, openShortcutSettings, toggleMenu, toggleSubmenu, chooseQuality, escape, dismiss, dismissAfterFocus, prepareShare, scheduleShareIntent, cancelShareIntent })`, {
+    changeVoiceMode, missingTalkBinding, openShortcutSettings, toggleMenu, toggleSubmenu, chooseQuality, escape, dismissAfterFocus, prepareShare, scheduleShareIntent, cancelShareIntent })`, {
     setTimeout, clearTimeout,
-    ref, watch, nextTick, onScopeDispose, document, window, onMounted: () => {}, defineProps: () => props,
+    ref, watch, nextTick, useOutsidePress, onScopeDispose, document, window, onMounted: () => {}, defineProps: () => props,
     withDefaults: (value: unknown) => value, defineEmits: () => emit, DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY,
   })) as { root: Ref<unknown>; menu: Ref<string | null>; submenu: Ref<string | null>; submenuPlacement: Ref<string>;
     changeVoiceMode(mode: string): void;
     missingTalkBinding: Ref<boolean>; openShortcutSettings(): void;
     toggleMenu(kind: string, event: unknown): Promise<void>; toggleSubmenu(kind: string): Promise<void>; chooseQuality(id: string): void;
-    escape(event: unknown): void; dismiss(event: unknown): void; dismissAfterFocus(event: unknown): void;
+    escape(event: unknown): void; dismissAfterFocus(event: unknown): void;
     prepareShare(): void; scheduleShareIntent(): void; cancelShareIntent(): void };
   controls.root.value = root;
   return { scope, props, controls, opener, emit, inputs, focus, root };
@@ -110,10 +112,31 @@ it('选择和同档重试只发出画质请求，确认前不伪造勾选；忙�
   } finally { f.scope.stop(); }
 });
 
+it('菜单仅在展开时捕获所在窗口的按下事件，关闭和卸载都解除监听', async () => {
+  const f = setup();
+  const owner = f.root.ownerDocument;
+  const add = vi.spyOn(owner, 'addEventListener');
+  const remove = vi.spyOn(owner, 'removeEventListener');
+  try {
+    await f.controls.toggleMenu('share', { currentTarget: f.opener });
+    expect(add).toHaveBeenCalledWith('pointerdown', expect.any(Function), true);
+    const inside = new Event('pointerdown');
+    inside.composedPath = () => [f.controls.root.value as EventTarget];
+    owner.dispatchEvent(inside);
+    expect(f.controls.menu.value).toBe('share');
+    owner.dispatchEvent(new Event('pointerdown'));
+    await nextTick();
+    expect(f.controls.menu.value).toBeNull();
+    expect(remove).toHaveBeenCalledWith(...add.mock.calls[0]!);
+    await f.controls.toggleMenu('share', { currentTarget: f.opener });
+  } finally { f.scope.stop(); }
+  expect(remove.mock.calls).toEqual(add.mock.calls);
+});
+
 it('外部点击、切换菜单、选择来源及断线均清除二级菜单状态', async () => {
   const f = setup();
   try {
-    for (const close of [() => f.controls.dismiss({ target: 'outside' }),
+    for (const close of [() => f.root.ownerDocument.dispatchEvent(new Event('pointerdown')),
       () => f.controls.dismissAfterFocus({ relatedTarget: 'outside' }),
       () => f.controls.toggleMenu('microphone', { currentTarget: f.opener }),
       () => { f.props.choosingSource = true; }, () => { f.props.connected = false; }]) {

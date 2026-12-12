@@ -4,6 +4,7 @@ import { MicOff, Volume2, VolumeX } from '@lucide/vue';
 import { AUDIO_VOLUME_MAX, AUDIO_VOLUME_STEP, PARTICIPANT_SHARE_VOLUME_STEP, SHARE_VOLUME_MAX } from '../rtc/audioPreferences';
 import MemberVolumeButton from './MemberVolumeButton.vue';
 import VoiceLevelMic from './VoiceLevelMic.vue';
+import { useOutsidePress } from './useOutsidePress';
 
 type Channel = 'media' | 'voice';
 const props = defineProps<{ name: string; shareAudio: boolean; shareVolume: number; voice?: { volume: number; label: string; speaking: boolean } }>();
@@ -89,13 +90,7 @@ function wheel(channel: Channel, volume: number, event: WheelEvent) {
 }
 
 watch(channels, available => { if (active.value && !available.some(item => item.channel === active.value)) close(); });
-watch(() => active.value !== undefined, (expanded, _, onCleanup) => {
-  const element = controls.value;
-  if (!expanded || !element) return;
-  const closeOutside = (event: PointerEvent) => { if (!event.composedPath().includes(element)) close(); };
-  element.ownerDocument.addEventListener('pointerdown', closeOutside, true);
-  onCleanup(() => element.ownerDocument.removeEventListener('pointerdown', closeOutside, true));
-});
+useOutsidePress(() => active.value ? controls.value : null, close);
 onBeforeUnmount(() => clearTimeout(closeTimer));
 </script>
 

@@ -118,12 +118,12 @@ watch(() => [props.anchor, surface.value, props.placement, props.positionAnchor]
   if (props.inline || !anchor || !element) return;
   position.value.visibility = 'hidden';
   const document = anchor.ownerDocument;
-  document.addEventListener('pointerdown', dismissOutside);
+  document.addEventListener('pointerdown', dismissOutside, true);
   document.addEventListener('focusin', dismissOutside);
   document.addEventListener('keydown', dismissOnEscape, true);
   let stopPositioning: (() => void) | undefined;
   onCleanup(() => {
-    document.removeEventListener('pointerdown', dismissOutside);
+    document.removeEventListener('pointerdown', dismissOutside, true);
     document.removeEventListener('focusin', dismissOutside);
     document.removeEventListener('keydown', dismissOnEscape, true);
     stopPositioning?.();
