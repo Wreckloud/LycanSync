@@ -225,6 +225,11 @@ function createScreenShareWindows(workAreaFor) {
       if (current.pinned !== enabled) throw new Error('系统未能确认窗口置顶。');
       return current;
     },
+    opacity(event, percent) {
+      const { window } = watchingEntry(event);
+      if (!Number.isInteger(percent) || percent < 40 || percent > 100) throw new Error('窗口不透明度无效。');
+      window.setOpacity(percent / 100);
+    },
     layout(event, mode, aspect) {
       const entry = watchingEntry(event);
       const window = entry.window;

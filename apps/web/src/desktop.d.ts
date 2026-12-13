@@ -166,6 +166,7 @@ interface Window {
   lycanViewerWindow?: {
     ready(): Promise<import('./viewing/viewerPage').ViewerWindowState>;
     setPinned(enabled: boolean): Promise<import('./viewing/viewerPage').ViewerWindowState>;
+    setOpacity(percent: number): Promise<void>;
     layout(mode: 'single' | 'regular' | 'cards' | 'toggle', aspect?: number): Promise<void>;
     minimize(): Promise<void>;
     move(offsetX: number, offsetY: number): Promise<void>;

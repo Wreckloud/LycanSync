@@ -51,6 +51,7 @@ function fixture() {
       this.setBounds({ ...this.getBounds(), ...bounds });
       this.emit('resized');
     }
+    setOpacity(value) { this.opacity = value; }
     setPosition(x, y) { this.position = [x, y]; }
     isAlwaysOnTop() { return this.pinned; }
     setAlwaysOnTop(value) { this.pinned = value; this.emit('always-on-top-changed'); }
@@ -101,6 +102,25 @@ test('弹出观看默认置顶、无边框并沿用请求尺寸，远控保持�
   assert.equal(f.manager.pin(f.event(watching.child), true).pinned, true);
   assert.equal(f.main.isAlwaysOnTop(), false);
   assert.equal(control.child.isAlwaysOnTop(), false);
+});
+
+test('不透明度只允许已就绪的普通观看窗在 40% 至 100% 内调整', () => {
+  const f = fixture();
+  const { child, ready } = f.create(firstId, true);
+  const event = f.event(child);
+  assert.throws(() => f.manager.opacity(event, 70), /不可用/);
+  ready();
+  const control = f.create(secondId);
+  control.ready();
+  assert.throws(() => f.manager.opacity(f.event(control.child), 70), /不可用/);
+  assert.throws(() => f.manager.opacity(f.event(f.main), 70), /请求来源无效/);
+  for (const value of [39, 101, NaN, '75', 55.5]) {
+    assert.throws(() => f.manager.opacity(event, value), /不透明度无效/);
+  }
+  for (const value of [40, 75, 100]) {
+    f.manager.opacity(event, value);
+    assert.equal(child.opacity, value / 100);
+  }
 });
 
 test('单画面在旧下限贴合比例，回到普通尺寸允许自由缩放', () => {
@@ -360,17 +380,17 @@ test('观看 preload 只暴露固定窗口能力（含最小化/最大化），�
   assert.deepEqual(Object.keys(exposed), ['lycanViewerWindow']);
   const bridge = exposed.lycanViewerWindow;
   assert.deepEqual(Object.keys(bridge).sort(), ['exitFullscreen', 'layout', 'minimize', 'move', 'onDisarm', 'onState',
-    'ready', 'setPinned', 'toggleFullscreen', 'toggleMaximize']);
+    'ready', 'setOpacity', 'setPinned', 'toggleFullscreen', 'toggleMaximize']);
   const states = [], disarms = [];
   const stopState = bridge.onState((state) => states.push(state));
   const stopDisarm = bridge.onDisarm(() => disarms.push(true));
   await bridge.ready(); await bridge.setPinned(true); await bridge.toggleFullscreen(); await bridge.exitFullscreen();
-  await bridge.layout('single', 16 / 9); await bridge.minimize(); await bridge.toggleMaximize(); await bridge.move(10, 20);
+  await bridge.setOpacity(75); await bridge.layout('single', 16 / 9); await bridge.minimize(); await bridge.toggleMaximize(); await bridge.move(10, 20);
   emitter.emit('viewer:state', {}, { visible: false }); emitter.emit('viewer:disarm', {});
   stopState(); stopDisarm();
   emitter.emit('viewer:state', {}, { visible: true }); emitter.emit('viewer:disarm', {});
   assert.deepEqual(calls, [['viewer:ready'], ['viewer:pin', true], ['viewer:fullscreen'], ['viewer:fullscreen', false],
-    ['viewer:layout', 'single', 16 / 9], ['viewer:minimize'], ['viewer:toggle-maximize'], ['viewer:move', 10, 20]]);
+    ['viewer:opacity', 75], ['viewer:layout', 'single', 16 / 9], ['viewer:minimize'], ['viewer:toggle-maximize'], ['viewer:move', 10, 20]]);
   assert.deepEqual(states, [{ visible: false }]); assert.deepEqual(disarms, [true]);
 });
 
@@ -389,6 +409,7 @@ test('正式 IPC 仅主页面可唤回窗口，就绪／置顶／全屏仍交由
       mainVisible: () => true,
       ready: (event) => calls.push(['ready', event]),
       pin: (event, enabled) => calls.push(['pin', event, enabled]),
+      opacity: (...args) => calls.push(['opacity', ...args]),
       layout: (...args) => calls.push(['layout', ...args]),
       minimize: (event) => calls.push(['minimize', event]),
       toggleMaximize: (event) => calls.push(['toggleMaximize', event]),
@@ -406,11 +427,13 @@ test('正式 IPC 仅主页面可唤回窗口，就绪／置顶／全屏仍交由
   const childEvent = {};
   handlers.get('viewer:ready')(childEvent); handlers.get('viewer:pin')(childEvent, true);
   handlers.get('viewer:fullscreen')(childEvent);
+  handlers.get('viewer:opacity')(childEvent, 80);
   handlers.get('viewer:layout')(childEvent, 'single', 16 / 9);
   handlers.get('viewer:minimize')(childEvent);
   handlers.get('viewer:toggle-maximize')(childEvent);
   handlers.get('viewer:move')(childEvent, 10, 20);
-  assert.deepEqual(calls, [['focus', firstId], ['ready', childEvent], ['pin', childEvent, true], ['fullscreen', childEvent], ['layout', childEvent, 'single', 16 / 9],
+  assert.deepEqual(calls, [['focus', firstId], ['ready', childEvent], ['pin', childEvent, true], ['fullscreen', childEvent],
+    ['opacity', childEvent, 80], ['layout', childEvent, 'single', 16 / 9],
     ['minimize', childEvent], ['toggleMaximize', childEvent], ['move', childEvent, 10, 20, { x: 50, y: 30 }]]);
   realm.closing = true;
   assert.throws(() => handlers.get('viewer:ready')(childEvent), /正在关闭/);
@@ -418,10 +441,10 @@ test('正式 IPC 仅主页面可唤回窗口，就绪／置顶／全屏仍交由
   assert.throws(() => handlers.get('viewer:fullscreen')(childEvent), /正在关闭/);
   assert.throws(() => handlers.get('viewer:layout')(childEvent, 'single', 16 / 9), /正在关闭/);
   assert.throws(() => handlers.get('viewer:focus')(mainEvent, firstId), /来源无效/);
-  for (const channel of ['viewer:minimize', 'viewer:toggle-maximize', 'viewer:move']) {
+  for (const channel of ['viewer:opacity', 'viewer:minimize', 'viewer:toggle-maximize', 'viewer:move']) {
     assert.throws(() => handlers.get(channel)(childEvent), /正在关闭/);
   }
-  assert.equal(calls.length, 8);
+  assert.equal(calls.length, 9);
 });
 
 test('唤回恢复最小化窗口，准备中不提前闪出；全屏由本窗操作并先解除输入', () => {

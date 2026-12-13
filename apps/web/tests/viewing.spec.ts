@@ -1714,6 +1714,10 @@ async function mockWatchingWindow(context: ReturnType<Page['context']>) {
       const listeners = new Set();
       window.lycanViewerWindow = {
         ready: async () => state,
+        setOpacity: async value => {
+          document.body.dataset.opacity = String(value);
+          if (value > 40 && value < 100) document.body.dataset.faded = 'true';
+        },
         onState: listener => { listeners.add(listener); return () => listeners.delete(listener); },
         onDisarm: () => () => {},
         layout: async (mode, aspect) => {
@@ -1730,6 +1734,56 @@ async function mockWatchingWindow(context: ReturnType<Page['context']>) {
     await route.fulfill({ response, body });
   });
 }
+
+test('观看窗口设置支持滑条预览、进出渐变、重新打开和恢复默认', async ({ page, context }, testInfo) => {
+  await mockWatchingWindow(context);
+  await sharing(page, ['A']);
+  await page.evaluate(() => {
+    (window as unknown as { __viewingTest: { paintShare(id: string, w: number, h: number, color: string, label: string): void } })
+      .__viewingTest.paintShare('A', 640, 360, '#304b62', '成员 A · 模拟共享画面');
+  });
+  await page.getByRole('button', { name: '观看成员A的共享画面', exact: true }).click();
+  async function openWindow() {
+    const popup = page.waitForEvent('popup');
+    await page.getByRole('button', { name: '弹出观看区' }).click();
+    const viewer = await popup;
+    await viewer.setViewportSize({ width: 320, height: 180 });
+    await expect(viewer.locator('.watching-titlebar')).toBeAttached();
+    await viewer.mouse.move(24, 15);
+    await viewer.getByRole('button', { name: '观看窗口设置' }).click();
+    return viewer;
+  }
+  const viewer = await openWindow();
+  const slider = viewer.getByRole('slider', { name: '窗口不透明度' });
+  const body = viewer.locator('body');
+  await expect(slider).toHaveValue('100');
+  const box = (await slider.boundingBox())!;
+  await viewer.mouse.move(box.x + 1, box.y + box.height / 2);
+  await viewer.mouse.down();
+  await expect(body).toHaveAttribute('data-opacity', '40');
+  await viewer.mouse.up();
+  await expect(body).toHaveAttribute('data-opacity', '100');
+  await expect(body).toHaveAttribute('data-faded', 'true');
+  await viewer.screenshot({ path: testInfo.outputPath('settings.png'), animations: 'disabled' });
+  await slider.press('Escape');
+  await expect(slider).toBeHidden();
+  await viewer.mouse.move(-5, -5);
+  await expect(body).toHaveAttribute('data-opacity', '40');
+  await viewer.mouse.move(120, 90);
+  await viewer.mouse.move(-5, -5);
+  await viewer.mouse.move(120, 90);
+  await expect(body).toHaveAttribute('data-opacity', '100');
+  await viewer.close();
+  const reopened = await openWindow();
+  await expect(reopened.getByRole('slider', { name: '窗口不透明度' })).toHaveValue('40');
+  await reopened.setViewportSize({ width: 180, height: 320 });
+  const reset = reopened.getByRole('button', { name: '恢复默认设置' });
+  await expect(reset).toBeInViewport({ ratio: 1 });
+  await reset.click();
+  await expect(reopened.getByRole('slider', { name: '窗口不透明度' })).toHaveValue('100');
+  await reopened.mouse.click(90, 225);
+  await expect(reset).toBeHidden();
+});
 
 test('迷你窗口保留单画面和音量，切换成员后恢复聚焦', async ({ page, context }, testInfo) => {
   await mockWatchingWindow(context);

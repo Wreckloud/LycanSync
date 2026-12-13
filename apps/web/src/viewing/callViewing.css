@@ -293,20 +293,43 @@
   gap: 8px; padding: 6px; height: 36px; font-size: 12px; opacity: 0; pointer-events: none;
   transition: opacity var(--motion-surface-duration) ease;
 }
-.watching-window.is-near-top .watching-titlebar, .watching-titlebar:has(:focus-visible) { opacity: 1; }
-.watching-titlebar > span, .watching-titlebar .window-actions, .watching-notice {
+.watching-window.is-near-top .watching-titlebar, .watching-titlebar:is(.settings-open, :has(:focus-visible)) { opacity: 1; }
+.watching-settings-trigger, .watching-titlebar .window-actions, .watching-notice {
   background: var(--media-toolbar-tint); border-radius: var(--control-radius); overflow: hidden;
 }
-.watching-titlebar > span { padding: 3px 6px; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
+.watching-settings { min-width: 0; }
+.watching-settings-trigger, .watching-settings-panel button {
+  display: flex; align-items: center; gap: 4px; border: 0; font: inherit; cursor: pointer;
+}
+.watching-settings-trigger { max-width: 100%; height: 24px; padding: 0 6px; }
+.watching-settings-trigger span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.watching-settings-trigger svg { flex: none; color: var(--muted); }
+.watching-settings-trigger:is(:hover, [aria-expanded=true]) svg { color: var(--text); }
+.watching-settings-panel {
+  position: absolute; top: 36px; left: 6px; width: min(208px, calc(100% - 12px));
+  padding: 10px; border: 1px solid var(--border); border-radius: var(--control-radius);
+  background: var(--panel-raised); color: var(--text); pointer-events: auto;
+}
+.watching-settings-panel label { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; }
+.watching-settings-panel strong { color: var(--accent); font-variant-numeric: tabular-nums; }
+.watching-settings-panel input[type=range] { width: 100%; margin: 0; accent-color: var(--accent); }
+.watching-settings-panel button {
+  width: 100%; border-top: 1px solid var(--border); background: none; color: var(--muted); margin-top: 8px; padding: 8px 0 0;
+}
+.watching-settings-panel button:hover { color: var(--text); }
+@media (max-width: 200px) {
+  .watching-settings-trigger span { display: none; }
+}
 .watching-titlebar .window-actions { flex: none; }
 .watching-titlebar .window-actions button { width: 32px; min-height: 24px; height: 24px; }
 .watching-titlebar .window-actions button[aria-pressed=true] { color: var(--text); }
-.watching-window.is-near-top .window-actions, .watching-titlebar:has(:focus-visible) .window-actions,
+.watching-window.is-near-top :is(.window-actions, .watching-settings),
+.watching-titlebar:is(.settings-open, :has(:focus-visible)) :is(.window-actions, .watching-settings),
 .watching-window.is-near-top:has(.is-cards-only) .watching-titlebar { pointer-events: auto; }
 .watching-notice { position: absolute; z-index: 4; top: 40px; right: 6px; padding: 4px 10px; font-size: 12px; }
 @media (hover: none) {
   .watching-titlebar { opacity: 1; }
-  .watching-titlebar .window-actions { pointer-events: auto; }
+  .watching-titlebar :is(.window-actions, .watching-settings) { pointer-events: auto; }
   .viewing-stage .viewing-step { opacity: 1; color: var(--muted); }
   .viewing-control-action, .viewing-actions .viewing-connection { opacity: 1; pointer-events: auto; }
   .viewing-actions { opacity: 1; transform: none; }

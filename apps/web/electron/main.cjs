@@ -1156,6 +1156,10 @@ ipcMain.handle('viewer:pin', (event, enabled) => {
   if (closing) throw new Error('应用正在关闭。');
   return screenShareWindows.pin(event, enabled);
 });
+ipcMain.handle('viewer:opacity', (event, percent) => {
+  if (closing) throw new Error('应用正在关闭。');
+  screenShareWindows.opacity(event, percent);
+});
 ipcMain.handle('viewer:layout', (event, mode, aspect) => {
   if (closing) throw new Error('应用正在关闭。');
   screenShareWindows.layout(event, mode, aspect);
