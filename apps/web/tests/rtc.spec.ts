@@ -453,7 +453,7 @@ test('标准共享发布中间层，观看区弹出、占满窗口和关闭不�
     await expect(viewer.locator('.viewing-members-panel')).toBeHidden();
     await expect.poll(() => focusedVideo.evaluate(video => video.clientHeight === innerHeight)).toBe(true);
     expect(await focusedVideo.evaluate((video: HTMLVideoElement) => video.muted && !video.controls)).toBe(true);
-    await viewer.locator('.viewing-actions').hover();
+    await viewer.locator('.viewing-surface').hover();
     await viewer.getByRole('button', { name: '展开成员', exact: true }).click();
     await expect(viewer.locator('.viewing-members-panel')).toBeVisible();
     await viewer.close();

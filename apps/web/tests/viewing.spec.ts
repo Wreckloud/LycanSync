@@ -1841,8 +1841,7 @@ test('迷你窗口保留单画面和音量，切换成员后恢复聚焦', async
   await viewer.setViewportSize({ width: 320, height: 180 });
   await expect.poll(() => viewer.locator('.viewing-stage video').boundingBox()).toEqual({ x: 0, y: 0, width: 320, height: 180 });
   await viewer.mouse.move(160, 90);
-  await expect(viewer.locator('.viewing-actions')).toHaveCSS('opacity', '0');
-  await viewer.mouse.move(160, 169);
+  await expect(viewer.locator('.watching-titlebar')).toHaveCSS('opacity', '1');
   await expect(viewer.locator('.viewing-actions')).toHaveCSS('opacity', '1');
   await expect(viewer.getByRole('button', { name: '静音这路共享声音' })).toBeInViewport();
   await expect(viewer.getByRole('button', { name: '开启画笔' })).toHaveCount(0);
@@ -1872,7 +1871,7 @@ test('迷你窗口保留单画面和音量，切换成员后恢复聚焦', async
   await expect(viewer.getByRole('button', { name: '查看全部共享画面' })).toBeAttached();
 });
 
-test('观看小窗仅边缘显示控件，拖动不聚焦，关闭恢复主窗口成员栏', async ({ page, context }) => {
+test('观看小窗整幅移入同步滑出上下栏，拖动不聚焦，关闭恢复主窗口成员栏', async ({ page, context }) => {
   await mockWatchingWindow(context);
   await sharing(page, ['A', 'B']);
   await page.getByRole('button', { name: '观看成员A的共享画面', exact: true }).click();
@@ -1882,31 +1881,44 @@ test('观看小窗仅边缘显示控件，拖动不聚焦，关闭恢复主窗�
   await viewer.setViewportSize({ width: 480, height: 270 });
   const title = viewer.locator('.watching-titlebar'), actions = viewer.locator('.viewing-actions');
   await expect(title).toBeAttached();
-  await viewer.mouse.move(240, 135);
+  await viewer.mouse.move(-5, -5);
   await expect(title).toHaveCSS('opacity', '0');
   await expect(actions).toHaveCSS('opacity', '0');
   await expect(viewer.locator('.viewing-members-panel')).toBeHidden();
   await expect.poll(() => viewer.locator('.viewing-stage video').boundingBox()).toEqual({ x: 0, y: 0, width: 480, height: 270 });
-  await viewer.mouse.move(240, 65);
+  const leave = await actions.evaluate(el => getComputedStyle(el).transition);
+  await expect(title).toHaveCSS('transition', leave);
+  await expect(title).toHaveCSS('transition-delay', '0.36s, 0.36s');
+  await viewer.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await viewer.mouse.move(240, 135);
   await expect(title).toHaveCSS('opacity', '1');
-  await expect(actions).toHaveCSS('opacity', '0');
+  await expect(actions).toHaveCSS('opacity', '1');
+  await expect(title).toHaveCSS('transition', await actions.evaluate(el => getComputedStyle(el).transition));
+  await expect(actions).toHaveCSS('transition-duration', '0.12s, 0.12s');
+  await expect(actions).toHaveCSS('transition-delay', '0s');
+  await viewer.evaluate(() => window.dispatchEvent(new Event('focus')));
   await viewer.getByRole('button', { name: '最大化窗口' }).click();
   await viewer.mouse.move(240, 14);
   await viewer.getByRole('button', { name: '还原窗口' }).click();
   await viewer.mouse.move(220, 205);
   await expect(actions).toHaveCSS('opacity', '1');
-  await expect(title).toHaveCSS('opacity', '0');
+  await expect(title).toHaveCSS('opacity', '1');
   await expect(actions).toHaveCSS('height', '34px');
   await viewer.setViewportSize({ width: 960, height: 540 });
-  await viewer.mouse.move(480, 98);
-  await expect(title).toHaveCSS('opacity', '0');
-  await viewer.mouse.move(480, 94);
+  await viewer.mouse.move(480, 270);
   await expect(title).toHaveCSS('opacity', '1');
-  await viewer.mouse.move(480, 442);
-  await expect(actions).toHaveCSS('opacity', '0');
-  await viewer.mouse.move(480, 446);
   await expect(actions).toHaveCSS('opacity', '1');
+  await viewer.mouse.move(-5, -5);
+  await expect(actions).toHaveCSS('opacity', '0');
+  await expect(title).toHaveCSS('opacity', '0');
+  await viewer.emulateMedia({ reducedMotion: 'reduce' });
+  await viewer.mouse.move(480, 270);
+  for (const bar of [title, actions]) {
+    await expect(bar).toHaveCSS('transition-duration', '0s');
+    await expect(bar).toHaveCSS('opacity', '1');
+  }
   await viewer.setViewportSize({ width: 480, height: 270 });
+  await viewer.mouse.move(240, 135);
   await viewer.getByRole('button', { name: '查看全部共享画面' }).click();
   const tiles = viewer.locator('.viewing-tile:not([inert])');
   await expect(tiles).toHaveCount(2);
@@ -2238,7 +2250,7 @@ test('观看小窗缩到最小时，竖向音量滑条不遮挡状态和画笔',
       await page.evaluate(() => (window as unknown as { __viewingTest: { control(id: string): void } }).__viewingTest.control('A'));
       await expect(tile.getByRole('button', { name: '请求远程控制', exact: true })).toBeAttached();
     }
-    await tile.locator('.viewing-actions').hover();
+    await tile.locator('.viewing-surface').hover();
     await expect(tile.locator('.viewing-actions')).toHaveCSS('opacity', '1');
     await expect(volume).toHaveCSS('height', '24px');
     await expect(volume).toHaveCSS('margin', '0px');
@@ -2261,7 +2273,6 @@ test('观看小窗缩到最小时，竖向音量滑条不遮挡状态和画笔',
     const exitBrush = tile.getByRole('button', { name: '退出绘制', exact: true });
     await expect(exitBrush).toHaveAttribute('aria-pressed', 'true');
     await expect(tile.locator('.annotation-brush-tools')).toHaveCSS('animation-name', width === 392 ? 'none' : 'brush-tools-in');
-    await expect(tile.locator('.viewing-action-edge')).toHaveCount(0);
     await expect(tile.locator('.viewing-actions')).toHaveCSS('height', '34px');
     await tile.locator('.viewing-actions').screenshot({ path: testInfo.outputPath(`drawing-toolbar-${width}.png`), animations: 'disabled' });
     let right = 0;
@@ -2274,8 +2285,6 @@ test('观看小窗缩到最小时，竖向音量滑条不遮挡状态和画笔',
       await tile.locator('.viewing-surface').hover();
       await viewer.keyboard.press('Escape');
       await expect(tile.locator('.viewing-surface')).toBeFocused();
-      await expect(tile.locator('.viewing-actions')).toHaveCSS('opacity', '0');
-      await tile.locator('.viewing-actions').hover();
       await expect(tile.locator('.viewing-actions')).toHaveCSS('opacity', '1');
     } else await exitBrush.click();
     await expect(viewer.locator('.viewing-stage .horizontal-viewport')).toHaveCSS('mask-image', 'none');
@@ -2456,8 +2465,7 @@ test('小窗网格底部按画面显示操作和状态，中央不遮挡', async
   for (const width of [880, 1100]) {
     await viewer.setViewportSize({ width, height: 240 });
     await tile.locator('.viewing-surface').hover();
-    await expect(actions).toHaveCSS('opacity', '0');
-    await actions.hover();
+    await expect(viewer.locator('.viewing-actions').nth(1)).toHaveCSS('opacity', '0');
     await expect(actions).toHaveCSS('opacity', '1');
     await expect.poll(() => tile.evaluate(element => {
       const tileBounds = element.getBoundingClientRect();
@@ -2469,7 +2477,7 @@ test('小窗网格底部按画面显示操作和状态，中央不遮挡', async
     await viewer.mouse.move(1, 1);
     await expect(actions).toHaveCSS('opacity', '0');
   }
-  await actions.hover();
+  await tile.locator('.viewing-surface').hover();
   const focusIcon = tile.getByRole('button', { name: '返回聚焦画面' }).locator('svg');
   await expect(focusIcon).toHaveClass(/lucide-rectangle-horizontal/);
   await expect(tile.getByRole('button', { name: '占满窗口' })).toHaveCount(0);
@@ -3005,8 +3013,9 @@ test('远控授权和画面匹配后才打开专用控制窗，普通观看关�
   await expect(viewer.getByRole('button', { name: '请求远程控制' })).toHaveCount(0);
   await viewer.getByRole('button', { name: '聚焦成员A', exact: true }).click();
   const request = viewer.getByRole('button', { name: '请求远程控制', exact: true });
-  await request.hover();
+  await viewer.locator('.viewing-surface').hover();
   await expect(viewer.locator('.viewing-actions')).toHaveCSS('opacity', '1');
+  await request.hover();
   expect(await request.evaluate(button => {
     const icon = button.querySelector('svg')!.getBoundingClientRect();
     const box = button.getBoundingClientRect();

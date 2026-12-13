@@ -8,7 +8,6 @@ import ViewerPinButton from './ViewerPinButton.vue';
 const props = defineProps<{ viewerWindow: Window; groupName: string }>();
 const bridge = props.viewerWindow.lycanViewerWindow;
 const maximized = ref(false);
-const nearTop = ref(false);
 const notice = ref('');
 const settingsOpen = ref(false);
 const settingsTrigger = ref<HTMLButtonElement>();
@@ -25,7 +24,7 @@ function updateWindowState(state: ViewerWindowState) {
   if (!state.visible) {
     settingsOpen.value = false;
     preview.value = false;
-    hovered.value = nearTop.value = false;
+    hovered.value = false;
   }
 }
 
@@ -87,7 +86,6 @@ async function windowAction(action: 'minimize' | 'toggleMaximize') {
   notice.value = '';
   try {
     await bridge[action]();
-    if (action === 'minimize') nearTop.value = false;
   } catch {
     notice.value = action === 'minimize' ? '窗口未能最小化。' : '未能调整窗口大小。';
   }
@@ -111,7 +109,6 @@ function startDrag(event: PointerEvent) {
 
 function pointerMove(event: PointerEvent) {
   if (!bridge) return;
-  if (!event.buttons) nearTop.value = event.clientY <= Math.min(props.viewerWindow.innerHeight / 4, 96);
   if (!drag || event.pointerId !== drag.pointer || !(event.buttons & 1)) return;
   if (!moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return;
   moved = true;
@@ -135,8 +132,8 @@ function suppressDragClick(event: MouseEvent) {
 </script>
 
 <template>
-  <section class="watching-window" aria-label="多人观看窗口" :class="{ 'is-near-top': nearTop }"
-    @pointerdown="startDrag" @pointermove="pointerMove" @pointerenter="hovered = true" @pointerleave="hovered = nearTop = false"
+  <section class="watching-window" aria-label="多人观看窗口"
+    @pointerdown="startDrag" @pointermove="pointerMove" @pointerenter="hovered = true" @pointerleave="hovered = false"
     @lostpointercapture="stopDrag" @pointercancel="stopDrag" @pointerup="stopDrag" @click.capture="suppressDragClick">
     <header v-if="bridge" class="watching-titlebar" :class="{ 'settings-open': settingsOpen }">
       <div class="watching-settings" @keydown.esc.stop="dismissSettings">

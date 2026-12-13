@@ -718,10 +718,9 @@ onScopeDispose(() => {
                 :annotation-mode="drawing && drawingTarget?.key === share.key"
                 @video-ready="revealDetachedStage"
                 @notice="emit('notice', $event)" />
-              <span v-if="detached && !drawing" class="viewing-action-edge" aria-hidden="true" />
             </div>
             <slot v-if="focus && !detached" name="control" :identity="share.participant.identity" />
-            <div class="viewing-actions" :class="{ 'keep-hover-motion': !detached && (focus || view.expanded) }">
+            <div class="viewing-actions keep-hover-motion">
               <span class="viewing-caption"><span :title="share.participant.name">{{ share.participant.name || share.participant.identity }}</span>
                 <time v-if="!mini" aria-label="本次共享时长">{{ elapsed(share) }}</time>
                 <ViewingConnectionStatus v-if="!mini && (detached || share.participant !== room?.localParticipant)" :compact="!detached" :participant="share.participant" :local="share.participant === room?.localParticipant"

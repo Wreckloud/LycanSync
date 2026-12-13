@@ -9,7 +9,7 @@ export function observeWindowLayoutRestore(owner: Window) {
     const animations = new Set([...page.querySelectorAll(scopes)]
       .flatMap(element => element.getAnimations({ subtree: true })));
     for (const animation of animations) {
-      // 主窗失焦时仍能悬停观看，信息栏和下方手柄的显隐不改变布局。
+      // 窗口失焦时仍能悬停观看，信息栏和下方手柄的显隐不改变布局。
       const target = (animation.effect as KeyframeEffect | null)?.target;
       if (target?.matches('.keep-hover-motion, .viewing-fold-strip.is-under-focus')) continue;
       if (animation.playState !== 'finished' && animation.playState !== 'idle'

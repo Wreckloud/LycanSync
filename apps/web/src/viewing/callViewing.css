@@ -6,7 +6,7 @@
 .call-viewing-panel.is-detached .viewing-stage .horizontal-viewport { mask-image: none; }
 
 .call-viewing-panel { position: relative; min-width: 0; }
-.call-viewing-panel, .viewing-fold-strip { --viewing-actions-hide-delay: 360ms; }
+.call-viewing-panel, .viewing-fold-strip, .watching-window { --viewing-actions-hide-delay: 360ms; }
 .voice-panel:has(.viewing-fold) { display: flex; flex-direction: column; background: transparent; pointer-events: none; }
 .voice-panel:has(.viewing-fold):not([inert]) { overflow: visible; }
 .voice-panel:has(.viewing-fold) > .call-viewing-panel { min-height: 0; overflow: clip; background: var(--panel-soft); pointer-events: auto; }
@@ -77,14 +77,22 @@
 .viewing-tile .participant-media { min-height: 0; width: 100%; height: 100%; border-bottom: 0; }
 .viewing-tile .participant-card { height: 100%; border: 0; border-radius: 0; }
 .viewing-tile .participant-meta { display: none; }
-.viewing-actions { position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 8px; background: var(--media-toolbar-tint); opacity: 0; transform: translateY(100%); pointer-events: none; transition: transform var(--motion-surface-duration) var(--motion-ease) var(--viewing-actions-hide-delay), opacity var(--motion-surface-duration) ease var(--viewing-actions-hide-delay); }
+.viewing-actions { position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 8px; background: var(--media-toolbar-tint); transform: translateY(100%); }
+.viewing-actions, .watching-titlebar {
+  opacity: 0; pointer-events: none;
+  transition: transform var(--motion-surface-duration) var(--motion-ease) var(--viewing-actions-hide-delay),
+    opacity var(--motion-surface-duration) ease var(--viewing-actions-hide-delay);
+}
 /* 聚焦时手柄是信息栏的延伸，绘制或拖动音量时两者一起保留。 */
-.call-viewing-panel:not(.is-detached):has(.is-focus-stage :is(.viewing-tile:hover, .viewing-tile.is-annotating, :focus-visible,
+.call-viewing-panel:has(.is-focus-stage :is(.viewing-tile:hover, .viewing-tile.is-annotating, :focus-visible,
     .viewing-step:hover, .member-audio-controls .is-dragging, .volume-rail-input:active)) {
   & .viewing-tile:not([inert]) .viewing-actions,
   & ~ .viewing-fold-strip.is-under-focus::before { opacity: 1; transform: none; transition-delay: 0s; }
 }
-.call-viewing-panel:not(.is-detached) .viewing-grid:not(.is-focus) .viewing-tile:is(:hover, :has(:focus-visible)) .viewing-actions {
+.viewing-grid:not(.is-focus) .viewing-tile:is(:hover, .is-annotating, :has(:focus-visible, .member-audio-controls .is-dragging, .volume-rail-input:active)) .viewing-actions,
+.watching-window:hover .is-single-stage .viewing-tile:not([inert]) .viewing-actions,
+.watching-window:hover .watching-titlebar,
+.watching-titlebar:is(.settings-open, :has(:focus-visible)) {
   opacity: 1; transform: none; transition-delay: 0s;
 }
 .viewing-tile:is(:hover, :has(:focus-visible), .is-annotating) .viewing-actions button { pointer-events: auto; }
@@ -258,15 +266,7 @@
 .watching-window > .call-viewing-panel { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
 .is-detached > .viewing-stage { flex: 1 1 0; min-height: 0; }
 .is-detached > .viewing-stage .participant-media video { background: color-mix(in srgb, var(--panel-sidebar) 50%, #050608); }
-/* 感应区留在画面内，点击、拖窗仍由画面接收，绘制时交还画布。 */
-.viewing-action-edge { position: absolute; inset: auto 0 0; height: min(25%, 96px); }
-.is-detached .viewing-actions {
-  transform: none; pointer-events: auto;
-  transition: opacity var(--motion-surface-duration) ease;
-}
-.is-detached .viewing-actions:is(:hover, :has(:focus-visible, .is-dragging, .volume-rail-input:active)),
-.viewing-surface:has(.viewing-action-edge:hover) + .viewing-actions,
-.is-detached .is-annotating .viewing-actions { opacity: 1; }
+.is-detached .viewing-actions { pointer-events: auto; }
 .is-detached .viewing-actions .viewing-control-action {
   position: static; display: inline-flex; justify-content: center; font-size: 0; gap: 0; opacity: 1; transition: none;
 }
@@ -290,10 +290,8 @@
 .is-detached:is(.is-cards-only, .is-stage-restoring) .viewing-actions { visibility: hidden; }
 .watching-titlebar {
   position: absolute; z-index: 4; inset: 0 0 auto; display: flex; align-items: center; justify-content: space-between;
-  gap: 8px; padding: 6px; height: 36px; font-size: 12px; opacity: 0; pointer-events: none;
-  transition: opacity var(--motion-surface-duration) ease;
+  gap: 8px; padding: 6px; height: 36px; font-size: 12px; transform: translateY(-100%);
 }
-.watching-window.is-near-top .watching-titlebar, .watching-titlebar:is(.settings-open, :has(:focus-visible)) { opacity: 1; }
 .watching-settings-trigger, .watching-titlebar .window-actions, .watching-notice {
   background: var(--media-toolbar-tint); border-radius: var(--control-radius); overflow: hidden;
 }
@@ -326,12 +324,12 @@
 .watching-titlebar .window-actions { flex: none; }
 .watching-titlebar .window-actions button { width: 32px; min-height: 24px; height: 24px; }
 .watching-titlebar .window-actions button[aria-pressed=true] { color: var(--text); }
-.watching-window.is-near-top :is(.window-actions, .watching-settings),
+.watching-window:hover :is(.window-actions, .watching-settings),
 .watching-titlebar:is(.settings-open, :has(:focus-visible)) :is(.window-actions, .watching-settings),
-.watching-window.is-near-top:has(.is-cards-only) .watching-titlebar { pointer-events: auto; }
+.watching-window:hover:has(.is-cards-only) .watching-titlebar { pointer-events: auto; }
 .watching-notice { position: absolute; z-index: 4; top: 40px; right: 6px; padding: 4px 10px; font-size: 12px; }
 @media (hover: none) {
-  .watching-titlebar { opacity: 1; }
+  .watching-titlebar { opacity: 1; transform: none; }
   .watching-titlebar :is(.window-actions, .watching-settings) { pointer-events: auto; }
   .viewing-stage .viewing-step { opacity: 1; color: var(--muted); }
   .viewing-control-action, .viewing-actions .viewing-connection { opacity: 1; pointer-events: auto; }
@@ -339,7 +337,7 @@
   .viewing-fold-strip.is-under-focus::before { opacity: 1; }
   .viewing-actions button { pointer-events: auto; }
 }
-@media (prefers-reduced-motion: reduce) { .viewing-actions, .is-detached .viewing-actions, .watching-titlebar, .viewing-stage .viewing-step { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .viewing-actions, .watching-titlebar, .viewing-stage .viewing-step { transition: none; } }
 
 .member-card-move { transition: transform var(--motion-layout-duration) var(--motion-ease); }
 /* 拖动交接改变的是整条成员栏的位置，卡片无需再执行列表排序动画。 */
