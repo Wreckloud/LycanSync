@@ -2045,6 +2045,11 @@ test('观看小窗缩到最小时，竖向音量滑条不遮挡状态和画笔',
   }));
   for (const width of [680, 392, 480]) {
     await viewer.setViewportSize({ width, height: 480 });
+    await viewer.emulateMedia({ reducedMotion: width === 392 ? 'reduce' : 'no-preference' });
+    if (width === 480) {
+      await page.evaluate(() => (window as unknown as { __viewingTest: { control(id: string): void } }).__viewingTest.control('A'));
+      await expect(tile.getByRole('button', { name: '请求远程控制', exact: true })).toBeAttached();
+    }
     await tile.locator('.viewing-actions').hover();
     await expect(tile.locator('.viewing-actions')).toHaveCSS('opacity', '1');
     await expect(volume).toHaveCSS('height', '24px');
@@ -2067,7 +2072,10 @@ test('观看小窗缩到最小时，竖向音量滑条不遮挡状态和画笔',
     await brush.click();
     const exitBrush = tile.getByRole('button', { name: '退出绘制', exact: true });
     await expect(exitBrush).toHaveAttribute('aria-pressed', 'true');
-    await tile.locator('.viewing-actions').screenshot({ path: testInfo.outputPath(`drawing-toolbar-${width}.png`) });
+    await expect(tile.locator('.annotation-brush-tools')).toHaveCSS('animation-name', width === 392 ? 'none' : 'brush-tools-in');
+    await expect(tile.locator('.viewing-action-edge')).toHaveCount(0);
+    await expect(tile.locator('.viewing-actions')).toHaveCSS('height', '34px');
+    await tile.locator('.viewing-actions').screenshot({ path: testInfo.outputPath(`drawing-toolbar-${width}.png`), animations: 'disabled' });
     let right = 0;
     for (const button of (await buttonPositions()).sort((a, b) => a.x - b.x)) {
       expect(button.x).toBeGreaterThanOrEqual(right);
