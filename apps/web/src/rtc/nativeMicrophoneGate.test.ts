@@ -59,8 +59,8 @@ it.each([0, 155, 223, 440])('100 ms 停顿后逐步追赶静音或 %i Hz 周期�
 
 it('短暂批量交付不加速，持续积压时保留孤立的短音', () => {
   const f = fixture();
-  for (let i = 0; i < 9; i++) f.send(0);
-  for (let i = 0; i < 9; i++) f.render();
+  for (let i = 0; i < 12; i++) f.send(0);
+  for (let i = 0; i < 12; i++) f.render();
   expect(f.recovered()).toBe(0);
   for (let i = 0; i < 9; i++) f.send(0);
   for (let i = 0; i < 9; i++) f.render();
@@ -68,8 +68,8 @@ it('短暂批量交付不加速，持续积压时保留孤立的短音', () => {
   const pulse = new Float32Array(480);
   pulse[101] = 0.5;
   for (let i = 0; i < 3; i++) f.send(0);
-  for (let i = 0; i < 9; i++) {
-    if (i === 6) f.sendSamples(pulse);
+  for (let i = 0; i < 10; i++) {
+    if (i === 7) f.sendSamples(pulse);
     else f.send(0);
     f.render();
   }
@@ -86,7 +86,7 @@ it('短暂批量交付不加速，持续积压时保留孤立的短音', () => {
 it('切换按键清空追赶状态，空队列也按实际输出时间关闭发言', () => {
   const f = fixture();
   for (let i = 0; i < 3; i++) f.send(0);
-  for (let i = 0; i < 9; i++) { f.send(0); f.render(); }
+  for (let i = 0; i < 10; i++) { f.send(0); f.render(); }
   f.gate(true, true);
   for (let i = 0; i < 4; i++) f.send(0.25);
   f.render();

@@ -35,7 +35,7 @@ class LycanMicrophoneProcessor extends AudioWorkletProcessor {
     this.queue = [];
     this.current = null;
     this.dropped = 0;
-    this.backloggedChunks = 0;
+    this.backloggedSamples = 0;
     this.recoveredSamples = 0;
     this.pendingAcknowledgements = [];
     this.pushToTalk = false;
@@ -59,7 +59,7 @@ class LycanMicrophoneProcessor extends AudioWorkletProcessor {
         if (changed || wasOpen !== (!this.pushToTalk || this.remaining > 0)) {
           this.queue.length = 0;
           this.current = null;
-          this.backloggedChunks = 0;
+          this.backloggedSamples = 0;
           this.acknowledgeAvailableCapacity();
         }
       }
@@ -100,13 +100,16 @@ class LycanMicrophoneProcessor extends AudioWorkletProcessor {
   }
   nextChunk() {
     const chunk = this.queue.shift();
-    // 连续约 100 ms 都有至少两块余量才追赶一次，不因偶尔成批交付而消耗防抖余量。
-    if (this.queue.length < 2) this.backloggedChunks = 0;
-    else if (++this.backloggedChunks >= 10 && chunk.offset === 0) {
+    // 先播满 100 ms，仍有至少两块余量才追赶。单次填满队列后自然排空不会触发。
+    if (this.queue.length < 2) {
+      this.backloggedSamples = 0;
+      return chunk || null;
+    }
+    if (this.backloggedSamples >= 4800 && chunk.offset === 0) {
       const next = this.queue[0];
       const shift = recoveryOffset(chunk.samples, next.samples);
       // 不合适时隔 20 ms 再找，避免错过两句话之间的短暂停顿。
-      this.backloggedChunks = shift > 0 ? 0 : 8;
+      this.backloggedSamples = shift > 0 ? 0 : 4800 - 960;
       if (shift > 0) {
         // 从前往后原地交叉淡化，后面的源样本尚未被写入，不在音频回调中分配缓冲。
         for (let i = 0; i < 480; i++) {
@@ -118,7 +121,8 @@ class LycanMicrophoneProcessor extends AudioWorkletProcessor {
         this.recoveredSamples += shift;
       }
     }
-    return chunk || null;
+    this.backloggedSamples += chunk.samples.length - chunk.offset;
+    return chunk;
   }
   process(_inputs, outputs) {
     const output = outputs[0];
