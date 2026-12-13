@@ -37,7 +37,7 @@ function setup(automaticDefault = false) {
   const room = shallowRef<Room | null>({} as Room);
   const settings = { quality: 'standard', customQuality: { resolution: 1080, fps: 60 } as CustomScreenShareQuality,
     inputGain: 1, outputVolume: 1, screenShareVolume: 1,
-    voiceVolumeBalance: false,
+    voiceVolumeBalance: false, lowLatency: true,
     noiseSuppression: true, autoGainControl: true, voiceEnhancement: true, echoCancellation: false,
     viewerCount: 1 };
   const exportDiagnosticReport = vi.fn(async (_text: string) => ({ saved: true }));
@@ -566,7 +566,7 @@ it('语音报告只保存有效配对摘要和区间丢弃计数', () => {
 });
 
 it('自动记录超过三十分钟持续滚动且不超过900份，导出窗口首样本不混入窗外基线', async () => {
-  const uplink = { sentPackets: 72, intervalMs: 2000, receiverReportedLossPercent: 0, receiverReportedLostPackets: 30, feedbackAgeMs: 230 };
+  const uplink = { sentPackets: 72, packetSendDelayMs: 1.3, intervalMs: 2000, receiverReportedLossPercent: 0, receiverReportedLostPackets: 30, feedbackAgeMs: 230 };
   collect.mockImplementation(async () => {
     const next = snapshot();
     next.streams[0].layers[0].averageEncodeQp = 35;
@@ -588,7 +588,7 @@ it('自动记录超过三十分钟持续滚动且不超过900份，导出窗口�
   expect(result.samples[0].streams[0].layers[0]).not.toHaveProperty('averageEncodeQp');
   expect(result.samples[0].streams[0].layers[0].targetEncodeKbps).toBe(1550);
   expect(result.samples[1].streams[0].layers[0].averageEncodeQp).toBe(35);
-  expect(result.samples[0].audio[0].uplink).toEqual({ ...uplink, intervalMs: null, sentPackets: null });
+  expect(result.samples[0].audio[0].uplink).toEqual({ ...uplink, intervalMs: null, sentPackets: null, packetSendDelayMs: null });
   expect(result.samples[1].audio[0].uplink).toEqual(uplink);
   expect(result.samples.at(-1).streams[0].segmentReason).toBe('continuation');
   expect(result.samples.at(-1).elapsedMs).toBeLessThanOrEqual(30 * 60_000);
@@ -665,6 +665,32 @@ it('报告只导出诊断字段，摘要包含各阶段证据和编码网络统�
   expect(result.measurements.powerEfficientEncoder).toContain('not-proof');
   expect(text).not.toMatch(/private-ip-address|private-remote-id/);
   expect(result.samples[0].streams[0].layers[0]).toMatchObject({ receiveLossPercent: null, jitterBufferMs: null, packetSendDelayMs: null });
+});
+
+it('通话中切换低延迟只划分接收段，跨模式的音视频区间不算入新样本', async () => {
+  const { report, settings, exportDiagnosticReport } = setup();
+  collect.mockImplementation(async () => {
+    const next = snapshot();
+    const playoutPreference = settings.lowLatency ? 0 : 'auto';
+    next.streams.push({ ...next.streams[0], direction: '接收', playoutPreference });
+    next.audio.push({ identity: 'friend', direction: '接收', source: 'microphone', playoutPreference,
+      channels: 1, sampleRate: 48000, jitterMs: 2, packetsLost: 0,
+      quality: { intervalMs: 2000, receivedPackets: 100, lostPackets: 0, lossPercent: 0, discardedPackets: 0,
+        concealedSamples: 0, silentConcealedSamples: 0, concealmentEvents: 0, concealmentPercent: 0,
+        jitterBufferMs: 30, jitterBufferMinimumMs: 15, jitterBufferTargetMs: 20 } });
+    return next;
+  });
+  report.start(); await vi.advanceTimersByTimeAsync(2000);
+  settings.lowLatency = false;
+  await vi.advanceTimersByTimeAsync(4000);
+  report.stop(); await report.save('');
+  const { samples, summary } = JSON.parse(exportDiagnosticReport.mock.calls[0][0]);
+  expect(samples[1].streams[1].playoutPreference).toBe(0);
+  expect(samples[2].streams[0].segmentReason).toBe('continuation');
+  expect(samples[2].streams[1]).toMatchObject({ segmentReason: 'latency-mode-change', playoutPreference: 'auto', layers: [{ jitterBufferMs: null }] });
+  expect(samples[2].audio[0].quality).toBeNull();
+  expect(samples[3].audio[0]).toMatchObject({ playoutPreference: 'auto', quality: { jitterBufferMinimumMs: 15, jitterBufferTargetMs: 20 } });
+  expect(summary.segments).toMatchObject([{}, { lowLatency: true }, { lowLatency: false }]);
 });
 
 it('接收帧时序和缓冲目标不跨画质边界，导出不包含原始时间戳', async () => {

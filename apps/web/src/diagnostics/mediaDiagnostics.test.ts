@@ -60,7 +60,7 @@ it('旧房间的轨道不回包时仍读取本机进程并在下一周期记录�
   const report = scope.run(() => useDiagnosticReport({ room: () => room.value, automaticDefault: false,
     participants: () => (room.value === old.room ? old : next).participants.slice(0, 1),
     settings: () => ({ quality: 'standard', customQuality: { resolution: 1080, fps: 60 }, inputGain: 1, outputVolume: 1,
-      screenShareVolume: 1, voiceVolumeBalance: false, noiseSuppression: true, autoGainControl: true,
+      screenShareVolume: 1, voiceVolumeBalance: false, lowLatency: true, noiseSuppression: true, autoGainControl: true,
       voiceEnhancement: true, echoCancellation: false, viewerCount: 1 }) }))!;
   try {
     report.setViewing(true);
@@ -436,6 +436,7 @@ it('语音补偿区间在统计失败、静音和轨道移除后重新建立，�
     packetsReceived: 100, packetsLost: 0, packetsDiscarded: 5, totalSamplesReceived: 48000, concealedSamples: 0,
     transportId: 'audio-transport' };
   const track = { mediaStreamTrack: { id: 'voice-track', getSettings: () => ({}) },
+    receiver: { jitterBufferTarget: 0 as number | null },
     getRTCStatsReport: vi.fn(async () => new Map<string, object>([['audio', stats],
       ['audio-transport', { type: 'transport', selectedCandidatePairId: 'audio-pair' }],
       ['audio-pair', { type: 'candidate-pair', state: 'succeeded', remoteCandidateId: 'audio-remote' }],
@@ -446,9 +447,12 @@ it('语音补偿区间在统计失败、静音和轨道移除后重新建立，�
   const sampler = createMediaDiagnosticsSampler();
   const initial = (await sampler.collect(room, [remote])).audio[0];
   expect(initial.iceProtocol).toBe('tcp');
+  expect(initial.playoutPreference).toBe(0);
+  track.receiver.jitterBufferTarget = null;
   expect(initial.quality?.lossPercent).toBeNull();
   stats = { ...stats, timestamp: 3000, packetsReceived: 190, packetsLost: 10, packetsDiscarded: 8, totalSamplesReceived: 144000, concealedSamples: 4800 };
-  expect((await sampler.collect(room, [remote])).audio[0].quality).toMatchObject({ lossPercent: 10, concealmentPercent: 5, discardedPackets: 3 });
+  expect((await sampler.collect(room, [remote])).audio[0]).toMatchObject({ playoutPreference: 'auto',
+    quality: { lossPercent: 10, concealmentPercent: 5, discardedPackets: 3 } });
   stats = { ...stats, timestamp: 4000, packetsReceived: 235 };
   track.getRTCStatsReport.mockResolvedValueOnce(new Map([
     ['old', { ...stats, id: 'previous-rtp-stream', packetsReceived: 1000 }],
@@ -471,7 +475,7 @@ it('语音补偿区间在统计失败、静音和轨道移除后重新建立，�
 
 it('麦克风区间包数在换轨和静音后重新起算，最近回报保留年龄且不借用其他发送流', async () => {
   const { room } = setup();
-  const out = { type: 'outbound-rtp', kind: 'audio', id: 'voice', remoteId: 'rr', timestamp: 1000, packetsSent: 50 };
+  const out = { type: 'outbound-rtp', kind: 'audio', id: 'voice', remoteId: 'rr', timestamp: 1000, packetsSent: 50, totalPacketSendDelay: 1 };
   const rr = { type: 'remote-inbound-rtp', id: 'rr', localId: 'voice', timestamp: 900, fractionLost: 0.125, packetsLost: 6 };
   const stats = new Map<string, object>([['voice', out], ['rr', rr]]);
   const track = { mediaStreamTrack: { id: 'mic', getSettings: () => ({}) }, getRTCStatsReport: vi.fn(async () => stats) };
@@ -480,14 +484,14 @@ it('麦克风区间包数在换轨和静音后重新起算，最近回报保留�
   local.getTrackPublication = vi.fn(source => source === Track.Source.Microphone ? pub : undefined) as typeof local.getTrackPublication;
   const sampler = createMediaDiagnosticsSampler();
   const sample = async () => (await sampler.collect(room, [local])).audio[0].uplink;
-  expect(await sample()).toEqual({ sentPackets: null, intervalMs: null, receiverReportedLossPercent: 12.5,
+  expect(await sample()).toEqual({ sentPackets: null, packetSendDelayMs: null, intervalMs: null, receiverReportedLossPercent: 12.5,
     receiverReportedLostPackets: 6, feedbackAgeMs: 100 });
-  out.timestamp += 2000; out.packetsSent += 24;
+  out.timestamp += 2000; out.packetsSent += 24; out.totalPacketSendDelay += 0.06;
   rr.timestamp = 2900; rr.fractionLost = 0; rr.packetsLost = 9;
-  expect(await sample()).toEqual({ sentPackets: 24, intervalMs: 2000, receiverReportedLossPercent: 0,
+  expect(await sample()).toEqual({ sentPackets: 24, packetSendDelayMs: 2.5, intervalMs: 2000, receiverReportedLossPercent: 0,
     receiverReportedLostPackets: 9, feedbackAgeMs: 100 });
   rr.localId = 'other'; out.timestamp += 2000;
-  expect(await sample()).toEqual({ sentPackets: 0, intervalMs: 2000, receiverReportedLossPercent: null,
+  expect(await sample()).toEqual({ sentPackets: 0, packetSendDelayMs: null, intervalMs: 2000, receiverReportedLossPercent: null,
     receiverReportedLostPackets: null, feedbackAgeMs: null });
   out.id = 'new'; out.timestamp += 2000;
   expect((await sample())?.sentPackets).toBeNull();

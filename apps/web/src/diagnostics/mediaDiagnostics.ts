@@ -26,6 +26,19 @@ async function readWithinSample<Source extends object, Value>(pending: WeakSet<S
   return result;
 }
 
+// 字段可写不代表浏览器按请求的时长播放。单独记录接收器读回值，和统计到的实际等待对照。
+function playoutPreference(track: Track): number | 'auto' | null {
+  if (!('receiver' in track)) return null;
+  const receiver = track.receiver as RTCRtpReceiver | undefined;
+  try {
+    const target = receiver?.jitterBufferTarget;
+    return target === null ? 'auto' : typeof target === 'number' && Number.isFinite(target) ? target : null;
+  } catch {
+    // 接收器已失效时仍保留同轮取得的其他统计。
+    return null;
+  }
+}
+
 export interface StreamStats {
   identity: string;
   name: string;
@@ -38,6 +51,7 @@ export interface StreamStats {
   playbackFps: number | null;
   playbackIntervalMs: number | null;
   playbackDrops: number | null;
+  playoutPreference?: ReturnType<typeof playoutPreference>;
   frameTiming?: ReturnType<typeof frameTimingInterval>;
   layers: VideoLayerStats[];
   nativeInput: ReturnType<typeof readNativeVideoInput>;
@@ -63,6 +77,7 @@ export interface MediaDiagnosticsSnapshot {
   streams: StreamStats[];
   audio: { identity: string; source: 'microphone' | 'screen_share_audio'; direction: '发送' | '接收';
     microphoneReference?: string;
+    playoutPreference?: ReturnType<typeof playoutPreference>;
     statsSampledAt?: string | null;
     iceProtocol?: VideoLayerStats['iceProtocol'];
     sampleRate: number | null; channels: number | null; packetsLost: number | null; jitterMs: number | null;
@@ -268,6 +283,7 @@ export function createMediaDiagnosticsSampler() {
               sourceFrames: sourceSample.frames, sourceFps: sourceSample.fps, sourceIntervalMs: sourceSample.intervalMs,
               playbackFrames: playback.frames, playbackFps: playback.fps, playbackIntervalMs: playback.intervalMs,
               playbackDrops: playback.dropped, frameTiming: playback.timing,
+              playoutPreference: local ? undefined : playoutPreference(track),
               nativeInput, nativeInputInterval,
               sessionKey: local ? `${trackId}:${nativeInput?.sessionId ?? ''}` : trackId,
               shareReference: await shareReference,
@@ -314,6 +330,7 @@ export function createMediaDiagnosticsSampler() {
               ? 'microphone' : 'screen_share_audio', direction, sampleRate: settings.sampleRate ?? null,
               ...(source === Track.Source.Microphone && { microphoneReference: await publicationReferenceFor(publication, 'microphone') }),
               statsSampledAt: rtpStats && Number.isFinite(rtpStats.timestamp) ? new Date(rtpStats.timestamp).toJSON() : null,
+              playoutPreference: local ? undefined : playoutPreference(track),
               channels: settings.channelCount ?? null, packetsLost, jitterMs, quality, uplink, iceProtocol });
             if (!quality && !uplink) previousAudio.delete(trackId);
           }
