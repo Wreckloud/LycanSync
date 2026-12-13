@@ -683,7 +683,7 @@ onScopeDispose(() => {
               <span v-if="detached && !drawing" class="viewing-action-edge" aria-hidden="true" />
             </div>
             <slot v-if="focus && !detached" name="control" :identity="share.participant.identity" />
-            <div class="viewing-actions">
+            <div class="viewing-actions" :class="{ 'keep-hover-motion': !detached && (focus || view.expanded) }">
               <span class="viewing-caption"><span :title="share.participant.name">{{ share.participant.name || share.participant.identity }}</span>
                 <time aria-label="本次共享时长">{{ elapsed(share) }}</time>
                 <ViewingConnectionStatus v-if="detached || share.participant !== room?.localParticipant" :compact="!detached" :participant="share.participant" :local="share.participant === room?.localParticipant"

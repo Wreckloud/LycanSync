@@ -1965,6 +1965,45 @@ test('网格与弹出卸载重复视频，顶部收回保留卡片实例和语�
   console.log('合成双画面连续收回首帧耗时(ms):', restoreTimes.map(value => Math.round(value)));
 });
 
+test('主窗口失焦后聚焦和占满窗口仍整幅触发信息栏，重新聚焦不中断滑出', async ({ page }) => {
+  await sharing(page, ['A']);
+  await page.getByRole('button', { name: '观看成员A的共享画面', exact: true }).click();
+  const panel = page.locator('#inline-call-view');
+  const bar = panel.locator('.viewing-actions');
+  const surface = panel.locator('.viewing-surface');
+  await surface.hover();
+  await expect(bar).toHaveCSS('opacity', '1');
+  const enter = await bar.evaluate(el => getComputedStyle(el).transition);
+  await page.mouse.move(2, 2);
+  await expect(bar).toHaveCSS('opacity', '0');
+  const leave = await bar.evaluate(el => getComputedStyle(el).transition);
+  for (const expanded of [false, true]) {
+    if (expanded) {
+      await surface.hover();
+      await bar.getByRole('button', { name: '占满窗口', exact: true }).click();
+      await expect(panel).toHaveClass(/is-expanded/);
+      await page.mouse.move(2, 2);
+      await expect(bar).toHaveCSS('opacity', '0');
+    }
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await expect(page.locator('html')).toHaveClass(/is-restoring-layout/);
+    await surface.hover();
+    await expect(bar).toHaveCSS('transition', enter);
+    await expect(bar).toHaveCSS('opacity', '1');
+    await page.mouse.move(2, 2);
+    expect(await bar.evaluate(el => {
+      const transition = getComputedStyle(el).transition;
+      const sliding = el.getAnimations().find(a => (a as CSSTransition).transitionProperty === 'transform');
+      window.dispatchEvent(new Event('focus'));
+      return { transition, playing: sliding?.playState };
+    })).toEqual({ transition: leave, playing: 'running' });
+    await expect(bar).toHaveCSS('opacity', '0');
+  }
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await surface.hover();
+  await expect(bar).toHaveCSS('transition-duration', '0s');
+});
+
 test('占满窗口与恢复均有纵向画面过渡，不替换视频元素', async ({ page }) => {
   await sharing(page, ['A']);
   await page.getByRole('button', { name: '观看成员A的共享画面', exact: true }).click();

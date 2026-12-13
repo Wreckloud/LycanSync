@@ -84,7 +84,7 @@
 .member-search-leave-active { pointer-events: none; }
 
 .is-restoring-layout :is(.voice-panel, .call-viewing-panel, .profile-popover),
-.is-restoring-layout :is(.voice-panel, .call-viewing-panel, .profile-popover) * {
+.is-restoring-layout :is(.voice-panel, .call-viewing-panel, .profile-popover) :not(.keep-hover-motion) {
   transition: none !important;
   animation: none !important;
 }
