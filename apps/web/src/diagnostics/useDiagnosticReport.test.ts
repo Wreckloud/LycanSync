@@ -644,26 +644,50 @@ it('未入房或开始记录也能导出自动事件，不启动媒体采样', a
 it('报告只导出诊断字段，摘要包含各阶段证据和编码网络统计，不推断硬件编码或端到端延迟', async () => {
   const next = snapshot();
   next.streams[0].layers[0].averageEncodeMs = 2.4;
-  Object.assign(next.streams[0].layers[0], { receiveLossPercent: 3, jitterBufferMs: 18.5 });
+  Object.assign(next.streams[0].layers[0], { receiveLossPercent: 3, jitterBufferMs: 18.5, packetSendDelayMs: 2.6 });
   Object.assign(next.streams[0].layers[0], { address: 'private-ip-address', remoteId: 'private-remote-id' });
-  collect.mockResolvedValueOnce(snapshot()).mockResolvedValueOnce(next);
+  collect.mockResolvedValueOnce(structuredClone(next)).mockResolvedValueOnce(next);
   const { report, exportDiagnosticReport } = setup();
   report.start(); await vi.advanceTimersByTimeAsync(2000); report.stop(); await report.save('');
   const text = exportDiagnosticReport.mock.calls[0][0];
   const result = JSON.parse(text);
   expect(result.samples[1].streams[0].layers[0]).toMatchObject({ powerEfficientEncoder: true,
+    packetSendDelayMs: 2.6,
     roundTripMs: 25, transportRoundTripMs: 5, receiverReportedLossPercent: 1.5, receiveLossPercent: 3, jitterBufferMs: 18.5 });
   const segment = result.summary.segments[0];
   expect(segment.typicalFps.encodingLayers[0]).toMatchObject({ typicalBitrateKbps: 8000, typicalEncodeMs: 2.4,
     encoderImplementations: ['testEncoder'], powerEfficientEncoderValues: [true],
-    network: { typicalRoundTripMs: 25, typicalTransportRoundTripMs: 5,
+    network: { typicalRoundTripMs: 25, typicalTransportRoundTripMs: 5, typicalPacketSendDelayMs: 2.6,
       typicalReceiverReportedLossPercent: 1.5, typicalReceiveLossPercent: 3,
       typicalJitterBufferMs: 18.5, validSamples: { receiveLoss: 1, jitterBuffer: 1 } } });
   expect(segment.evidence).toContainEqual({ stage: '网络反馈', available: true });
   expect(segment.evidence).toContainEqual({ stage: '本机播放', available: false });
   expect(result.measurements.powerEfficientEncoder).toContain('not-proof');
   expect(text).not.toMatch(/private-ip-address|private-remote-id/);
-  expect(result.samples[0].streams[0].layers[0]).toMatchObject({ receiveLossPercent: null, jitterBufferMs: null });
+  expect(result.samples[0].streams[0].layers[0]).toMatchObject({ receiveLossPercent: null, jitterBufferMs: null, packetSendDelayMs: null });
+});
+
+it('接收帧时序和缓冲目标不跨画质边界，导出不包含原始时间戳', async () => {
+  const sample = snapshot();
+  const stream = sample.streams[0];
+  stream.direction = '接收';
+  stream.frameTiming = { received: 50, captured: 40, receiveToDisplayMs: 62, estimatedCaptureToDisplayMs: 121 };
+  Object.assign(stream.frameTiming, { captureTime: 12345 });
+  Object.assign(stream.layers[0], { jitterBufferMinimumMs: 31, jitterBufferTargetMs: 57 });
+  const changed = structuredClone(sample);
+  changed.streams[0].layers[0].size = '320×180';
+  collect.mockResolvedValueOnce(sample).mockResolvedValueOnce(sample).mockResolvedValueOnce(changed);
+  const { report, exportDiagnosticReport } = setup();
+  report.start(); await vi.advanceTimersByTimeAsync(4000); report.stop(); await report.save('');
+  const { samples, summary } = JSON.parse(exportDiagnosticReport.mock.calls[0][0]);
+  expect(summary.segments[0]).toMatchObject({ typicalFrameTimingMs: { receiveToDisplay: 62, estimatedCaptureToDisplay: 121 },
+    typicalFps: { encodingLayers: [{ network: { typicalJitterBufferMinimumMs: 31, typicalJitterBufferTargetMs: 57 } }] } });
+  expect(samples[0].streams[0].frameTiming).toBeNull();
+  expect(samples[1].streams[0].frameTiming).toEqual({
+    received: 50, captured: 40, receiveToDisplayMs: 62, estimatedCaptureToDisplayMs: 121 });
+  expect(samples[1].streams[0].layers[0]).toMatchObject({ jitterBufferMinimumMs: 31, jitterBufferTargetMs: 57 });
+  expect(samples[2].streams[0]).toMatchObject({ frameTiming: null,
+    layers: [{ jitterBufferMinimumMs: null, jitterBufferTargetMs: null }] });
 });
 
 it('分进程内存只导出角色、状态和数值，不泄露PID、路径或任意进程字段', () => {
@@ -948,6 +972,7 @@ it.each(['capture', 'unsubscribed', 'disabled', 'muted'])(
     normal.native = { state: 'running', sessionId: 'private-native-session', captureSuspended: false } as NativeCaptureDiagnostics;
     normal.nativeInterval = { elapsedMs: 2000, framesReceived: 120, framesProcessed: 100, receivedFps: 60, processedFps: 50 };
     normal.streams[0].nativeInput = { sessionId: 'private-native-session', receivedFrames: 200, submittedFrames: 150,
+      totalPendingMs: 125, totalWriteMs: 225,
       backpressureDroppedFrames: 50, suspendedDroppedFrames: 0, completedWrites: 150, writeFailures: 0,
       pendingWrite: false, firstFrameMs: 20,
       requestedFrameRate: 120, captureFrameRate: 30, deliveryFrameRate: 30, frameRateAdjustmentFailed: false };
@@ -1030,6 +1055,7 @@ it('新增诊断只导出版本、后端和计数，不导出会话、帧对象�
   input.native = { helperVersion: '32.2.2', captureBackend: 'obsLibobs', state: 'running',
     sessionId: 'private-native-session', available: true, sourceKind: 'window' } as NativeCaptureDiagnostics;
   input.streams[0].nativeInput = { sessionId: 'private-session', receivedFrames: 10, submittedFrames: 7, completedWrites: 6,
+    totalPendingMs: 14, totalWriteMs: 60,
     backpressureDroppedFrames: 2, suspendedDroppedFrames: 1, writeFailures: 0,
     pendingWrite: true, firstFrameMs: 20, requestedFrameRate: 120, captureFrameRate: 30, deliveryFrameRate: 30, frameRateAdjustmentFailed: true };
   Object.assign(input.streams[0].nativeInput!, { frame: { secret: 'private-frame' }, sessionId: 'private-session' });
@@ -1078,6 +1104,7 @@ it('观看需求变化会分段，短暂暂停再恢复不混入平均帧率，�
 it('自动恢复失败保留最后确认帧率并在摘要提示，不把用户目标当作已应用', async () => {
   const next = snapshot();
   next.streams[0].nativeInput = { sessionId: 'session', receivedFrames: 10, submittedFrames: 7, completedWrites: 6,
+    totalPendingMs: 14, totalWriteMs: 60,
     backpressureDroppedFrames: 2, suspendedDroppedFrames: 1, writeFailures: 0,
     pendingWrite: false, firstFrameMs: 20, requestedFrameRate: 120, captureFrameRate: 30, deliveryFrameRate: 30, frameRateAdjustmentFailed: true };
   collect.mockResolvedValue(next);
@@ -1106,6 +1133,7 @@ it('OBS 摘要分开记录宿主、页面和编码帧率，纹理桥丢帧只取
   Object.assign(first.native.obsRender, { windowTitle: 'private-title', luid: 'private-device' });
   first.streams[0].sessionKey = 'private-obs-session';
   first.streams[0].nativeInput = { sessionId: 'private-obs-session', receivedFrames: 180, submittedFrames: 160,
+    totalPendingMs: 320, totalWriteMs: 1600,
     backpressureDroppedFrames: 20, suspendedDroppedFrames: 0, completedWrites: 160, writeFailures: 0,
     pendingWrite: false, firstFrameMs: 30,
     requestedFrameRate: 120, captureFrameRate: 30, deliveryFrameRate: 30, frameRateAdjustmentFailed: false };
@@ -1113,10 +1141,12 @@ it('OBS 摘要分开记录宿主、页面和编码帧率，纹理桥丢帧只取
   Object.assign(next.native!, { framesReceived: 320, framesProcessed: 270, obsBridgeDroppedFrames: 50 });
   Object.assign(next.native!.obsRender!, { elapsedMs: 4000, totalFrames: 240, laggedFrames: 4, averageRenderMs: 2 });
   next.obsRenderInterval = { elapsedMs: 2000, totalFrames: 120, laggedFrames: 4, renderedFps: 58, laggedPercent: 3.33 };
-  next.nativeInterval = { elapsedMs: 2000, framesReceived: 120, framesProcessed: 90, receivedFps: 60, processedFps: 45 };
+  next.nativeInterval = { elapsedMs: 2000, framesReceived: 120, framesProcessed: 90, receivedFps: 60, processedFps: 45,
+    averageGpuCopyMs: 1.3, averageTextureTransferMs: 0.8 };
   next.streams[0].sourceFps = 40;
   Object.assign(next.streams[0].nativeInput!, { receivedFrames: 264, submittedFrames: 240, backpressureDroppedFrames: 24 });
   next.streams[0].nativeInputInterval = { elapsedMs: 2000, receivedFrames: 84, submittedFrames: 80,
+    averagePendingMs: 1.2, averageWriteMs: 1.9,
     backpressureDroppedFrames: 4, receivedFps: 42, submittedFps: 40, backpressureDropRate: 4.8 };
   next.streams[0].layers[0].fps = 39;
   collect.mockResolvedValueOnce(first).mockResolvedValueOnce(next);
@@ -1134,6 +1164,7 @@ it('OBS 摘要分开记录宿主、页面和编码帧率，纹理桥丢帧只取
     acknowledgedChunks: 100, maxAckMs: 330, hostDroppedChunks: 95, mainDroppedChunks: 16, rendererDroppedChunks: 3, workletDroppedChunks: 1, recoveredAudioMs: 75 });
   expect(result.samples[0].native.microphoneDelivery).not.toHaveProperty('device');
   expect(result.summary.segments[0]).toMatchObject({ captureMode: 'obsLibobs',
+    typicalFrameTimingMs: { gpuCopy: 1.3, textureTransfer: 0.8, pending: 1.2, write: 1.9 },
     typicalFps: { nativeCapture: 60, nativeProcessed: 45, pageReceived: 42, pageSubmitted: 40,
       encodingLayers: [{ typicalFps: 39 }] } });
   expect(result.summary.segments[0].observations).toContain('记录期间 OBS 纹理桥累计丢帧 30（槽位忙或 GPU 等待跳过）。');

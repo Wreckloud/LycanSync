@@ -76,6 +76,8 @@ function summarizeSegments(samples: DiagnosticSample[], clientVersion: string, d
       .filter((value): value is number => typeof value === 'number');
     const renderEntries = comparableEntries.filter(({ stream, sample }) =>
       stream.direction === '发送' && sample.nativeVideoSessionMatched);
+    const typicalMs = (values: (number | null | undefined)[]) =>
+      median(values.filter((value): value is number => typeof value === 'number'), 1);
     const obsRenderFps = renderEntries.map(({ sample }) => sample.obsRenderInterval?.renderedFps)
       .filter((value): value is number => typeof value === 'number');
     const renderMs = renderEntries.map(({ sample }) => sample.native?.obsRender?.averageRenderMs)
@@ -99,6 +101,10 @@ function summarizeSegments(samples: DiagnosticSample[], clientVersion: string, d
         encoderImplementations: [...new Set(matching.map((item) => item.encoder).filter((value) => value !== null))],
         powerEfficientEncoderValues: [...new Set(matching.map((item) => item.powerEfficientEncoder).filter((value) => value !== null))],
         network: { typicalRoundTripMs: median(numbers('roundTripMs')),
+          ...(first.stream.direction === '发送'
+            ? { typicalPacketSendDelayMs: typicalMs(measured.map(item => item.packetSendDelayMs)) }
+            : { typicalJitterBufferMinimumMs: typicalMs(measured.map(item => item.jitterBufferMinimumMs)),
+              typicalJitterBufferTargetMs: typicalMs(measured.map(item => item.jitterBufferTargetMs)) }),
           typicalTransportRoundTripMs: median(numbers('transportRoundTripMs')),
           typicalReceiverReportedLossPercent: median(numbers('receiverReportedLossPercent'), 2),
           typicalReceiveLossPercent: median(numbers('receiveLossPercent'), 2), typicalJitterBufferMs: median(numbers('jitterBufferMs'), 1),
@@ -199,6 +205,15 @@ function summarizeSegments(samples: DiagnosticSample[], clientVersion: string, d
       pageBackpressureDropRate: totalReceived > 0 ? Math.round(totalBackpressureDrops / totalReceived * 10_000) / 100 : null,
       pageBackpressureDroppedFrames: totalBackpressureDrops, pageReceivedFrames: totalReceived,
       localFirstFrameMs: firstNativeInput?.firstFrameMs ?? null,
+      typicalFrameTimingMs: first.stream.direction === '发送' ? {
+        gpuCopy: typicalMs(renderEntries.map(({ sample }) => sample.nativeInterval?.averageGpuCopyMs)),
+        textureTransfer: typicalMs(renderEntries.map(({ sample }) => sample.nativeInterval?.averageTextureTransferMs)),
+        pending: typicalMs(comparableEntries.map(({ stream }) => stream.nativeInputInterval?.averagePendingMs)),
+        write: typicalMs(comparableEntries.map(({ stream }) => stream.nativeInputInterval?.averageWriteMs)),
+      } : {
+        receiveToDisplay: typicalMs(comparableEntries.map(({ stream }) => stream.frameTiming?.receiveToDisplayMs)),
+        estimatedCaptureToDisplay: typicalMs(comparableEntries.map(({ stream }) => stream.frameTiming?.estimatedCaptureToDisplayMs)),
+      },
       obsRender: { typicalFps: median(obsRenderFps), typicalRenderMs: median(renderMs, 2),
         validSamples: obsRenderFps.length, averageValidSamples: renderMs.length,
         totalFrames: obsRenderFps.length ? renderTotal : null, laggedFrames: obsRenderFps.length ? renderLagged : null,
@@ -240,6 +255,8 @@ export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, alias
       framesProcessed: numeric(snapshot.nativeInterval.framesProcessed),
       receivedFps: numeric(snapshot.nativeInterval.receivedFps),
       processedFps: numeric(snapshot.nativeInterval.processedFps),
+      averageGpuCopyMs: numeric(snapshot.nativeInterval.averageGpuCopyMs),
+      averageTextureTransferMs: numeric(snapshot.nativeInterval.averageTextureTransferMs),
     },
     obsRenderInterval: snapshot.obsRenderInterval && {
       elapsedMs: numeric(snapshot.obsRenderInterval.elapsedMs), totalFrames: numeric(snapshot.obsRenderInterval.totalFrames),
@@ -267,6 +284,11 @@ export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, alias
       playbackFrames: numeric(stream.playbackFrames), playbackFps: numeric(stream.playbackFps),
       playbackIntervalMs: numeric(stream.playbackIntervalMs),
       playbackDrops: numeric(stream.playbackDrops),
+      frameTiming: stream.direction === '接收' && stream.frameTiming ? {
+        received: numeric(stream.frameTiming.received), captured: numeric(stream.frameTiming.captured),
+        receiveToDisplayMs: numeric(stream.frameTiming.receiveToDisplayMs),
+        estimatedCaptureToDisplayMs: numeric(stream.frameTiming.estimatedCaptureToDisplayMs),
+      } : null,
       subscription: { subscribed: stream.subscription.subscribed, enabled: stream.subscription.enabled,
         muted: stream.subscription.muted },
       viewing: stream.viewing && {
@@ -298,6 +320,8 @@ export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, alias
         receivedFps: numeric(stream.nativeInputInterval.receivedFps),
         submittedFps: numeric(stream.nativeInputInterval.submittedFps),
         backpressureDropRate: numeric(stream.nativeInputInterval.backpressureDropRate),
+        averagePendingMs: numeric(stream.nativeInputInterval.averagePendingMs),
+        averageWriteMs: numeric(stream.nativeInputInterval.averageWriteMs),
       },
       layers: stream.layers.map((layer, index) => ({ layer: index + 1, rid: layer.rid ?? null, size: layer.size, codec: label(layer.codec),
         ...(layer.codec === 'H264' && layer.h264ProfileLevelId && /^[0-9a-f]{6}$/.test(layer.h264ProfileLevelId)
@@ -306,6 +330,7 @@ export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, alias
         frameCount: numeric(layer.frameCount), fps: numeric(layer.fps), intervalMs: numeric(layer.intervalMs),
         keyFrames: numeric(layer.keyFrames), nackCount: numeric(layer.nackCount), pliCount: numeric(layer.pliCount),
         ...(stream.direction === '接收' && { framesReceived: numeric(layer.framesReceived),
+          jitterBufferMinimumMs: numeric(layer.jitterBufferMinimumMs), jitterBufferTargetMs: numeric(layer.jitterBufferTargetMs),
           jitterBufferEmittedCount: numeric(layer.jitterBufferEmittedCount),
           retransmittedPacketsReceived: numeric(layer.retransmittedPacketsReceived) }),
         bitrateKbps: numeric(layer.bitrateKbps), encoder: label(layer.encoder),
@@ -318,6 +343,7 @@ export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, alias
         receiverReportedLossPercent: numeric(layer.receiverReportedLossPercent),
         ...(stream.direction === '发送' && {
           receiverReportedLostPackets: numeric(layer.receiverReportedLostPackets),
+          packetSendDelayMs: numeric(layer.packetSendDelayMs),
           ...(numeric(layer.averageEncodeQp) !== null && { averageEncodeQp: layer.averageEncodeQp }),
           ...(numeric(layer.targetEncodeKbps) !== null && { targetEncodeKbps: layer.targetEncodeKbps }),
         }),
@@ -405,6 +431,12 @@ export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, alias
         lastError: errorCode(native.screenShareAudio.lastError) },
     },
   };
+}
+
+function resetLayerInterval(layer: DiagnosticSample['streams'][number]['layers'][number]) {
+  return { ...layer, fps: null, intervalMs: null, bitrateKbps: null, averageEncodeMs: null, averageEncodeQp: undefined,
+    averageDecodeMs: null, receiveLossPercent: null, jitterBufferMs: null,
+    ...('packetSendDelayMs' in layer ? { packetSendDelayMs: null } : { jitterBufferMinimumMs: null, jitterBufferTargetMs: null }) };
 }
 
 export function useDiagnosticReport(options: {
@@ -603,8 +635,8 @@ export function useDiagnosticReport(options: {
             stream.sourceFps = null; stream.sourceIntervalMs = null;
             stream.playbackFps = null; stream.playbackIntervalMs = null;
             stream.nativeInputInterval = null;
-            stream.layers = stream.layers.map((layer) => ({ ...layer, fps: null, intervalMs: null,
-              bitrateKbps: null, averageEncodeMs: null, averageEncodeQp: undefined, averageDecodeMs: null, receiveLossPercent: null, jitterBufferMs: null }));
+            stream.frameTiming = null;
+            stream.layers = stream.layers.map(resetLayerInterval);
             if (stream.direction === '发送') { exported.nativeInterval = null; exported.obsRenderInterval = null; }
           }
           return { ...stream, segmentId: segment.segmentId, segmentReason };
@@ -692,8 +724,7 @@ export function useDiagnosticReport(options: {
           uplink: audio.uplink && { ...audio.uplink, intervalMs: null, sentPackets: null } })),
         streams: first.streams.map((stream) => ({ ...stream, segmentReason: 'retained-window',
           sourceFps: null, sourceIntervalMs: null, playbackFps: null, playbackIntervalMs: null, nativeInputInterval: null,
-          layers: stream.layers.map((layer) => ({ ...layer, fps: null, intervalMs: null, bitrateKbps: null,
-            averageEncodeMs: null, averageEncodeQp: undefined, averageDecodeMs: null, receiveLossPercent: null, jitterBufferMs: null })) })) };
+          frameTiming: null, layers: stream.layers.map(resetLayerInterval) })) };
       for (let index = 0; index < exportedSamples.length; index++) {
         exportedSamples[index] = { ...exportedSamples[index], elapsedMs: exportedSamples[index].elapsedMs - first.elapsedMs };
       }
@@ -736,12 +767,18 @@ export function useDiagnosticReport(options: {
           io: 'owned-native-process-transfer-bytes; includes-files-network-and-pipes; not-physical-disk-throughput',
           excludesOtherClientsAndServer: true },
         native: { scope: 'current-or-last-capture-snapshot', stateDeterminesWhetherCaptureIsRunning: true },
-        nativeInterval: { scope: 'running-helper-samples', counters: ['framesReceived', 'framesProcessed'] },
+        nativeInterval: { scope: 'running-helper-samples', counters: ['framesReceived', 'framesProcessed'],
+          averageGpuCopyMs: 'successful-bridge-frames-copy-through-gpu-fence',
+          averageTextureTransferMs: 'electron-import-through-transfer-acknowledgement' },
         obsRender: { scope: 'running-configuration-only', warmupMs: 2000,
           intervalFps: '(delta-totalFrames-minus-delta-laggedFrames)/native-monotonic-seconds',
           averages: 'OBS approximately-one-second-rolling-render-loop; not-source-or-encoder-latency' },
         nativeInput: { scope: 'current-track-session', firstFrameMs: 'start-request-to-first-real-frame-submitted',
-          completedWrites: 'real-frame-writes-resolved-not-network-delivered' },
+          completedWrites: 'real-frame-writes-resolved-not-network-delivered',
+          averagePendingMs: 'pending-time-per-submitted-frame-including-immediate-frames',
+          averageWriteMs: 'generator-write-time-per-completed-write' },
+        frameTiming: { receiveToDisplayMs: 'last-packet-to-expected-display-per-received-frame-callback',
+          estimatedCaptureToDisplayMs: 'browser-estimated-capture-to-expected-display-per-callback-with-capture-time' },
         layerActive: 'outbound-rtp-active-or-matching-sender-encoding',
         layerRid: 'browser-reported-outbound-simulcast-rid; layer-number-is-display-order',
         encoderCompression: { averageEncodeQp: 'delta-qpSum/delta-framesEncoded-for-the-same-outbound-layer-and-codec',
@@ -758,10 +795,14 @@ export function useDiagnosticReport(options: {
           discardedPackets: 'browser audio jitter-buffer counter delta; can rise with RED during clean playback',
           receiveLossPercent: 'interval-lost-divided-by-received-plus-lost; reset-or-late-recovery-is-null',
           jitterBufferMs: 'interval-buffer-delay-divided-by-emitted-frames-not-end-to-end',
+          jitterBufferMinimumMs: 'network-minimum-per-emitted-frame',
+          jitterBufferTargetMs: 'browser-target-per-emitted-frame',
+          packetSendDelayMs: 'packetizer-to-local-socket-per-sent-packet',
           feedbackAgeMs: 'local-stats-timestamp-minus-last-receiver-report-timestamp' },
         powerEfficientEncoder: 'browser-reported-hint-not-proof-of-hardware-encoding',
       },
-      limitations: ['null表示未取得；轨道目标不等于实测；统计不包含端到端延迟或GPU利用率',
+      limitations: ['null表示未取得；轨道目标不等于实测；统计不包含真实屏幕到屏幕延迟或GPU利用率',
+        '帧时序使用浏览器估计的采集和预计显示时间，可能受转发和时钟映射影响；接收至显示与缓冲、解码等阶段重叠，不能相加',
         '网络统计只描述本机与SFU的一段；ICE连接RTT与RTCP报告RTT分别保留，不相互替代或截断大值；RTT不能除以二冒充端到端延迟；接收缓冲等待不含完整解码与显示耗时',
         '节能编码标志是浏览器提供的线索，不单独证明硬件编码；旧接收报告保留年龄，不重复计为新反馈',
         '仅记录本客户端及其原生子进程，不含其他客户端、压测端和服务器；clientCpuMachinePercent是按逻辑处理器数归一的合计，缺少任一运行进程数据时为null。旧cpuPercent与memoryMb仍仅含Electron。工作集可能重复计算共享页，私有提交不等于驻留RAM；不含显存',

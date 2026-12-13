@@ -12,7 +12,8 @@ const monitorName = '\\\\.\\DISPLAY2';
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 const idleAudio = { state: 'idle', sampleRate: null, channels: null, packetsReceived: 0, framesReceived: 0,
   silentPackets: 0, droppedAudioChunks: 0, lastError: null };
-const obsRender = { configuration: 1, elapsedMs: 4000, totalFrames: 240, laggedFrames: 2, activeFps: 59.5, averageRenderMs: 1.25 };
+const obsRender = { configuration: 1, elapsedMs: 4000, totalFrames: 240, laggedFrames: 2, activeFps: 59.5,
+  averageRenderMs: 1.25, totalGpuCopyUs: 120000 };
 
 function fixture(context, { closeOnShutdown = true, closeOnKill = true, blockShutdownWrite = false, shutdownDelayMs = 0 } = {}) {
   const child = new EventEmitter();
@@ -552,8 +553,12 @@ test('OBS 渲染统计只投影固定字段，统计异常不结束共享，旧�
   reply('1', { ...obsRender, windowTitle: 'private-title', deviceLuid: 'private-device' });
   assert.deepEqual((await reading).obsRender, obsRender);
   let requestId = 1;
+  const withoutCopy = manager.getDiagnostics(sessionId);
+  reply(String(++requestId), { ...obsRender, totalGpuCopyUs: undefined });
+  assert.equal((await withoutCopy).obsRender.totalGpuCopyUs, undefined);
   for (const render of [undefined, { ...obsRender, activeFps: -1 }, { ...obsRender, averageRenderMs: Infinity },
     { ...obsRender, configuration: 0 }, { ...obsRender, laggedFrames: 999 },
+    { ...obsRender, totalGpuCopyUs: -1 },
     { ...obsRender, totalFrames: -1 }, { ...obsRender, elapsedMs: 1000 }]) {
     const rejected = assert.rejects(manager.getDiagnostics(sessionId), /obsRenderDiagnosticsInvalid/);
     reply(String(++requestId), render);

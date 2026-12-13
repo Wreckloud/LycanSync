@@ -102,6 +102,7 @@ function createNativeVideoSession({ host: obsCaptureHost, mediaHelper, getSource
     const source = getSources().get(sourceId);
     if (!source || !sourceId.startsWith(`${source.kind}:`)) throw new Error('videoSourceExpired');
     const video = { sessionId, sourceId, sourceKind: source.kind, starting: true,
+      textureTransfers: 0, totalTextureTransferMs: 0,
       startedAt: performance.now(),
       imported: new Map(), pendingSlotReleases: new Set(), stopping: false, failureNotified: false };
     nativeVideoSession = video;

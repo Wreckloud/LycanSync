@@ -386,6 +386,7 @@ describe('NativeScreenVideoSession', () => {
     expect(desktop.recordScreenShareStartupTiming).toHaveBeenCalledExactlyOnceWith('diagnostic-session', 'screenVideoFirstFrame', 25);
     expect(dropped.close).toHaveBeenCalledOnce();
     expect(latest.close).not.toHaveBeenCalled();
+    now += 12;
     writeGate.resolve();
     await vi.waitFor(() => expect(readNativeVideoInput(track)?.pendingWrite).toBe(false));
     expect(writes[1]).toBe(latest);
@@ -393,7 +394,7 @@ describe('NativeScreenVideoSession', () => {
     suspended({ sessionId: 'diagnostic-session', suspended: true });
     dispatchFrame(target, createFrame(), 'diagnostic-session');
     expect(readNativeVideoInput(track)).toMatchObject({ receivedFrames: 4, submittedFrames: 2,
-      suspendedDroppedFrames: 1, completedWrites: 2, backpressureDroppedFrames: 1 });
+      suspendedDroppedFrames: 1, completedWrites: 2, backpressureDroppedFrames: 1, totalPendingMs: 12, totalWriteMs: 12 });
     expect(desktop.recordScreenShareStartupTiming).toHaveBeenCalledOnce();
     await session.stop();
     expect(readNativeVideoInput(track)).toBeNull();

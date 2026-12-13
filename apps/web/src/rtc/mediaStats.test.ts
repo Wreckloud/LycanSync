@@ -6,6 +6,25 @@ function report(stats: Record<string, unknown>[]): RTCStatsReport {
   return new Map(stats.map((stat) => [stat.id as string, stat])) as RTCStatsReport;
 }
 
+it('发送排队按包、缓冲目标与下限按出队帧差分，缺值、重置与空窗不报零', () => {
+  const previous = new Map();
+  const send = (timestamp: number, packetsSent: number, totalPacketSendDelay?: number) => readVideoLayers(report([
+    { id: 'out', type: 'outbound-rtp', kind: 'video', timestamp, packetsSent, totalPacketSendDelay },
+  ]), 'outbound-rtp', previous, 'track')[0];
+  expect(send(0, 1, 1).packetSendDelayMs).toBeNull();
+  expect(send(2000, 101, 1.35).packetSendDelayMs).toBe(3.5);
+  expect(send(3000, 101, 1.35).packetSendDelayMs).toBeNull();
+  expect(send(4000, 120, 0.3).packetSendDelayMs).toBeNull();
+  expect(send(5000, 130).packetSendDelayMs).toBeNull();
+  const receive = (timestamp: number, jitterBufferEmittedCount: number, jitterBufferTargetDelay: number,
+    jitterBufferMinimumDelay?: number) => readVideoLayers(report([{ id: 'in', type: 'inbound-rtp', kind: 'video',
+    timestamp, jitterBufferEmittedCount, jitterBufferTargetDelay, jitterBufferMinimumDelay }]), 'inbound-rtp', previous, 'track')[0];
+  expect(receive(0, 10, 1, 0.6).jitterBufferMinimumMs).toBeNull();
+  expect(receive(2000, 110, 7, 4.6)).toMatchObject({ jitterBufferTargetMs: 60, jitterBufferMinimumMs: 40 });
+  expect(receive(3000, 120, 7.5)).toMatchObject({ jitterBufferTargetMs: 50, jitterBufferMinimumMs: null });
+  expect(receive(4000, 0, 8, 5).jitterBufferTargetMs).toBeNull();
+});
+
 it('房间延迟只查询主 ICE 连接，没有麦克风或其他 RTP 轨道时仍可更新', async () => {
   const stats = (responsesReceived: number, currentRoundTripTime: number) => report([
     { id: 'other', type: 'candidate-pair', state: 'succeeded', responsesReceived: 9, currentRoundTripTime: 0.001 },

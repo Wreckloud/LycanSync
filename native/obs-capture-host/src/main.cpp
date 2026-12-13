@@ -112,6 +112,7 @@ struct HostState {
   std::chrono::steady_clock::time_point started_at = std::chrono::steady_clock::now();
   uint64_t rendered_frames = 0;
   uint64_t frame_count = 0;
+  uint64_t total_gpu_copy_us = 0;
   uint64_t dropped_frames = 0;
   bool textures_initialized = false;
   bool texture_setup_failed = false;
@@ -281,6 +282,7 @@ void write_diagnostics_event(std::string_view request_id, const ScreenAudioSnaps
             << g_host.rendered_frames << ",\"bridgeFrames\":" << g_host.frame_count
             << ",\"bridgeDroppedFrames\":" << g_host.dropped_frames
             << ",\"obsRender\":{\"configuration\":" << g_host.render_configuration
+            << ",\"totalGpuCopyUs\":" << g_host.total_gpu_copy_us
             << ",\"elapsedMs\":" << render_elapsed_ms << ",\"totalFrames\":" << obs_get_total_frames()
             << ",\"laggedFrames\":" << obs_get_lagged_frames() << ",\"activeFps\":"
             << (render_statistics_ready ? std::to_string(obs_get_active_fps()) : "null")
@@ -553,8 +555,10 @@ void render_shared_frame(void *parameter) {
   }
   g_host.mutex_wait_started.reset();
   // 直接复制 OBS 已渲染的主纹理；wrap_obj 不会把外部纹理变成可绘制目标。
+  const auto copy_started = std::chrono::steady_clock::now();
   context->CopyResource(slot.d3d_texture.Get(), source);
   const HRESULT gpu_ready = wait_for_gpu_frame(context.Get(), slot.gpu_ready.Get(), kGpuFenceTimeout);
+  const auto copy_elapsed = std::chrono::steady_clock::now() - copy_started;
   // GPU 完成且互斥量归还后才交付，消费者释放全部引用后再复用此槽。
   const bool mutex_released = gpu_operation_succeeded(slot.keyed_mutex->ReleaseSync(0), "releaseTexture");
   if (!mutex_released) {
@@ -594,6 +598,8 @@ void render_shared_frame(void *parameter) {
   const auto elapsed = std::chrono::steady_clock::now() - g_host.started_at;
   const auto timestamp_micros = std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count();
   ++g_host.frame_count;
+  // 和 bridgeFrames 使用相同的成功交付口径，超时和丢弃帧单独统计。
+  g_host.total_gpu_copy_us += static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(copy_elapsed).count());
   write_frame_event(slot_index, slot, static_cast<uint64_t>(timestamp_micros), source_width, source_height);
 }
 

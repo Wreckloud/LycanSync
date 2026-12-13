@@ -4,6 +4,7 @@ import { effectScope, shallowRef } from 'vue';
 import { Track, VideoQuality, type Participant, type RemoteTrackPublication, type Room } from 'livekit-client';
 import { createMediaDiagnosticsSampler, type MediaDiagnosticsSnapshot } from './mediaDiagnostics';
 import { observeScreenShareView } from '../rtc/screenShareViewing';
+import { observeFrameTiming } from './videoFrameTiming';
 import { diagnosticReportSample, useDiagnosticReport } from './useDiagnosticReport';
 
 const { buildTimeline } = createRequire(import.meta.url)('../../../../scripts/rtc-timeline.cjs');
@@ -211,13 +212,32 @@ it('主窗口留在设置页时不采样其隐藏大画面，只读取仍可见�
     source === Track.Source.ScreenShare ? publication : undefined } as unknown as Participant;
   const mainView = observeScreenShareView(publication, main, VideoQuality.HIGH, false);
   const popupView = observeScreenShareView(publication, popup, VideoQuality.HIGH);
+  let now = 1000;
+  vi.stubGlobal('performance', { now: () => now });
+  const timing = observeFrameTiming(popup);
   try {
     const sampler = createMediaDiagnosticsSampler();
     expect((await sampler.collect(room, [remote])).streams[0]).toMatchObject({ playbackFrames: 25,
       viewing: { visibleViews: 1, inactiveViews: 1 } });
+    timing.record({ captureTime: 900, receiveTime: 970, expectedDisplayTime: 1020 } as VideoFrameCallbackMetadata);
+    timing.record({ receiveTime: 1000, expectedDisplayTime: 1070 } as VideoFrameCallbackMetadata);
+    timing.record({ receiveTime: 1200, expectedDisplayTime: 1180 } as VideoFrameCallbackMetadata);
+    timing.record({ expectedDisplayTime: 1300 } as VideoFrameCallbackMetadata);
+    now += 2000;
+    Object.assign(popup, { getVideoPlaybackQuality: () => ({ totalVideoFrames: 29, droppedVideoFrames: 0 }) });
+    const measured = await sampler.collect(room, [remote]);
+    expect(diagnosticReportSample(measured, new Map()).streams[0].frameTiming).toEqual({
+      received: 2, captured: 1, receiveToDisplayMs: 60, estimatedCaptureToDisplayMs: 120 });
+    const rebound = observeFrameTiming(popup);
+    timing.stop();
+    rebound.record({ receiveTime: 3000, expectedDisplayTime: 3075 } as VideoFrameCallbackMetadata);
+    now += 2000;
+    Object.assign(popup, { getVideoPlaybackQuality: () => ({ totalVideoFrames: 30, droppedVideoFrames: 0 }) });
+    expect((await sampler.collect(room, [remote])).streams[0].frameTiming).toBeNull();
+    rebound.stop();
     popupView.setActive(false);
     expect((await sampler.collect(room, [remote])).streams[0].playbackFrames).toBeNull();
-  } finally { mainView.stop(); popupView.stop(); }
+  } finally { timing.stop(); mainView.stop(); popupView.stop(); }
 });
 
 it('OBS 延误时隙不算成功渲染，使用宿主实际区间，预热均值不进入统计', async () => {
@@ -369,15 +389,18 @@ it('同尺寸的新原生会话重新建立基线，不与旧会话计数相减'
   const native = { state: 'running', helperVersion: 'test', captureBackend: 'obsLibobs',
     sourceKind: 'window', frameWidth: 1920, frameHeight: 1080 } as NativeCaptureDiagnostics;
   bridge.getNativeMediaDiagnostics.mockResolvedValueOnce({ ...native, sessionId: 'old', framesReceived: 20, framesProcessed: 10 } as NativeCaptureDiagnostics)
-    .mockResolvedValueOnce({ ...native, sessionId: 'new', framesReceived: 100, framesProcessed: 50 } as NativeCaptureDiagnostics)
-    .mockResolvedValueOnce({ ...native, sessionId: 'new', framesReceived: 340, framesProcessed: 170 } as NativeCaptureDiagnostics);
+    .mockResolvedValueOnce({ ...native, sessionId: 'new', framesReceived: 100, framesProcessed: 50,
+      textureTransfers: 40, totalTextureTransferMs: 100, obsRender: { totalGpuCopyUs: 50000 } } as NativeCaptureDiagnostics)
+    .mockResolvedValueOnce({ ...native, sessionId: 'new', framesReceived: 340, framesProcessed: 170,
+      textureTransfers: 140, totalTextureTransferMs: 260, obsRender: { totalGpuCopyUs: 350000 } } as NativeCaptureDiagnostics);
   const sampler = createMediaDiagnosticsSampler();
   expect((await sampler.collect(room, [local] as unknown as Participant[])).nativeInterval).toBeNull();
   now = 3000;
   expect((await sampler.collect(room, [local] as unknown as Participant[])).nativeInterval).toBeNull();
   now = 5000;
   expect((await sampler.collect(room, [local] as unknown as Participant[])).nativeInterval).toEqual({
-    elapsedMs: 2000, framesReceived: 240, framesProcessed: 120, receivedFps: 120, processedFps: 60 });
+    elapsedMs: 2000, framesReceived: 240, framesProcessed: 120, receivedFps: 120, processedFps: 60,
+    averageGpuCopyMs: 2.5, averageTextureTransferMs: 1.6 });
 });
 
 it('轨道消失后清理差分缓存，旧对象重新出现的首样本不会沿用旧码率', async () => {

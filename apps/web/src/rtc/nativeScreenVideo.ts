@@ -130,6 +130,8 @@ export class NativeScreenVideoSession {
   private suspendedDroppedFrames = 0;
   private submittedFrames = 0;
   private completedWrites = 0;
+  private totalPendingMs = 0;
+  private totalWriteMs = 0;
   private writeFailures = 0;
   private startedAt: number | undefined;
   private firstFrameMs: number | null = null;
@@ -186,6 +188,7 @@ export class NativeScreenVideoSession {
       backpressureDroppedFrames: this.backpressureDroppedFrames,
       suspendedDroppedFrames: this.suspendedDroppedFrames, submittedFrames: this.submittedFrames,
       completedWrites: this.completedWrites, writeFailures: this.writeFailures,
+      totalPendingMs: this.totalPendingMs, totalWriteMs: this.totalWriteMs,
       pendingWrite: this.writing, firstFrameMs: this.firstFrameMs,
       requestedFrameRate: this.maxFps, captureFrameRate: this.captureFrameRate,
       deliveryFrameRate: this.deliveryFrameRate,
@@ -530,7 +533,7 @@ export class NativeScreenVideoSession {
     this.submitFrame(frame);
   }
 
-  private submitFrame(frame: VideoFrame): void {
+  private submitFrame(frame: VideoFrame, pendingMs = 0): void {
     this.gameFirstFrameResolve?.();
     this.gameFirstFrameResolve = undefined;
     const init: VideoFrameInit = {};
@@ -569,6 +572,7 @@ export class NativeScreenVideoSession {
       if (this.track.sender) this.scheduleLayerResize();
     }
     this.submittedFrames++;
+    this.totalPendingMs += pendingMs;
     if (this.firstFrameMs === null && this.startedAt !== undefined) {
       clearTimeout(this.restoreTimer);
       this.firstFrameMs = Math.max(0, this.now() - this.startedAt);
@@ -659,8 +663,10 @@ export class NativeScreenVideoSession {
   private writeFrame(frame: VideoFrame): void {
     if (Number.isFinite(frame.timestamp)) this.lastTimestamp = Math.max(this.lastTimestamp, frame.timestamp);
     this.writingFrame = frame;
+    const started = this.now();
     this.writePromise = this.writer.write(frame).then(() => {
       this.completedWrites++;
+      this.totalWriteMs += this.now() - started;
     }, () => {
       this.writeFailures++;
       this.fail('nativeVideoTrackWriteFailed');
@@ -676,11 +682,12 @@ export class NativeScreenVideoSession {
     const pending = this.pendingFrame;
     if (!pending) return;
     this.pendingFrame = undefined;
-    if (this.now() - pending.receivedAt > MAX_PENDING_FRAME_AGE_MS) {
+    const pendingMs = this.now() - pending.receivedAt;
+    if (pendingMs > MAX_PENDING_FRAME_AGE_MS) {
       pending.frame.close();
       this.backpressureDroppedFrames++;
     } else {
-      this.submitFrame(pending.frame);
+      this.submitFrame(pending.frame, pendingMs);
     }
   }
 

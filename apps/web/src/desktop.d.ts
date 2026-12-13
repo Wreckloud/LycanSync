@@ -85,6 +85,7 @@ interface ObsRenderDiagnostics {
   laggedFrames: number;
   activeFps: number | null;
   averageRenderMs: number | null;
+  totalGpuCopyUs?: number;
 }
 
 interface NativeCaptureDiagnostics {
@@ -98,6 +99,8 @@ interface NativeCaptureDiagnostics {
   frameHeight: number | null;
   framesReceived: number | null;
   framesProcessed: number | null;
+  textureTransfers?: number;
+  totalTextureTransferMs?: number;
   obsBridgeDroppedFrames: number | null;
   obsRender: ObsRenderDiagnostics | null;
   recording?: Pick<DesktopRecordingStatus, 'phase' | 'holdingResources'> & { applicationAudio: boolean; microphone: boolean; friends: boolean; };

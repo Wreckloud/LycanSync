@@ -415,6 +415,7 @@ class ObsCaptureHostManager {
       request.finish(undefined, { helperVersion: state.helperVersion, renderedFrames: event.renderedFrames,
         bridgeFrames: event.bridgeFrames, bridgeDroppedFrames: event.bridgeDroppedFrames, screenShareAudio: event.screenShareAudio,
         obsRender: { configuration: event.obsRender.configuration, elapsedMs: event.obsRender.elapsedMs,
+          totalGpuCopyUs: event.obsRender.totalGpuCopyUs,
           totalFrames: event.obsRender.totalFrames, laggedFrames: event.obsRender.laggedFrames,
           activeFps: event.obsRender.activeFps, averageRenderMs: event.obsRender.averageRenderMs } });
       return;
@@ -832,6 +833,7 @@ function validCounters(event) {
 
 function validObsRender(render) {
   return render && Number.isSafeInteger(render.configuration) && render.configuration > 0
+    && (render.totalGpuCopyUs === undefined || (Number.isSafeInteger(render.totalGpuCopyUs) && render.totalGpuCopyUs >= 0))
     && Number.isSafeInteger(render.elapsedMs) && render.elapsedMs >= 0
     && [render.totalFrames, render.laggedFrames].every(value => Number.isInteger(value) && value >= 0 && value <= 0xffffffff)
     && render.laggedFrames <= render.totalFrames

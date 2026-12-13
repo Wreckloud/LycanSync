@@ -49,12 +49,17 @@ export interface VideoLayerStats {
   feedbackAgeMs: number | null;
   receiveLossPercent: number | null;
   jitterBufferMs: number | null;
+  jitterBufferTargetMs?: number | null;
+  jitterBufferMinimumMs?: number | null;
+  packetSendDelayMs?: number | null;
 }
 
 type PreviousSample = { bytes: number | null; frames: number | null; timestamp: number; encodeTime: number | null;
   encodedQpSum: number | null; codecId: string | undefined; h264ProfileLevelId: string | undefined;
   decodeTime: number | null;
   packetsReceived: number | null; packetsLost: number | null; jitterBufferDelay: number | null;
+  jitterBufferTargetDelay: number | null; jitterBufferMinimumDelay: number | null;
+  packetsSent: number | null; totalPacketSendDelay: number | null;
   jitterBufferEmittedCount: number | null; feedbackTimestamp: number | null;
   candidatePairId: string | null; candidatePairResponses: number | null };
 type PreviousSourceSample = { frames: number; timestamp: number };
@@ -203,18 +208,23 @@ export function readVideoLayers(
     const packetsReceived = direction === 'inbound-rtp' ? finite(stat.packetsReceived) : null;
     const packetsLost = direction === 'inbound-rtp' ? finite(stat.packetsLost) : null;
     const jitterBufferDelay = direction === 'inbound-rtp' ? finite(stat.jitterBufferDelay) : null;
+    const jitterBufferTargetDelay = direction === 'inbound-rtp' ? finite(stat.jitterBufferTargetDelay) : null;
+    const jitterBufferMinimumDelay = direction === 'inbound-rtp' ? finite(stat.jitterBufferMinimumDelay) : null;
+    const packetsSent = direction === 'outbound-rtp' ? nonNegativeCounter(stat.packetsSent) : null;
+    const totalPacketSendDelay = direction === 'outbound-rtp' ? finite(stat.totalPacketSendDelay) : null;
     const jitterBufferEmittedCount = direction === 'inbound-rtp' ? finite(stat.jitterBufferEmittedCount) : null;
     previous.set(sampleKey, {
       bytes: finite(bytes),
       frames: typeof frames === 'number' ? frames : null, timestamp: stat.timestamp, encodeTime, decodeTime,
       encodedQpSum, codecId, h264ProfileLevelId,
       packetsReceived, packetsLost, jitterBufferDelay, jitterBufferEmittedCount, feedbackTimestamp,
+      jitterBufferTargetDelay, jitterBufferMinimumDelay, packetsSent, totalPacketSendDelay,
       candidatePairId, candidatePairResponses,
     });
     const elapsedSeconds = last ? (stat.timestamp - last.timestamp) / 1000 : 0;
     const receivedDelta = elapsedSeconds > 0 ? counterDelta(packetsReceived, last?.packetsReceived) : null;
     const lostDelta = elapsedSeconds > 0 ? counterDelta(packetsLost, last?.packetsLost) : null;
-    const bufferDelayDelta = elapsedSeconds > 0 ? counterDelta(jitterBufferDelay, last?.jitterBufferDelay) : null;
+    const sentDelta = elapsedSeconds > 0 ? counterDelta(packetsSent, last?.packetsSent) : null;
     const bufferFramesDelta = elapsedSeconds > 0 ? counterDelta(jitterBufferEmittedCount, last?.jitterBufferEmittedCount) : null;
     const bitrateKbps = last && last.bytes !== null && typeof bytes === 'number' && elapsedSeconds > 0 && bytes >= last.bytes
       ? Math.round((bytes - last.bytes) * 8 / elapsedSeconds / 1000) : null;
@@ -260,7 +270,7 @@ export function readVideoLayers(
         ? stat.encoderImplementation : null,
       powerEfficientEncoder: direction === 'outbound-rtp' && typeof stat.powerEfficientEncoder === 'boolean'
         ? stat.powerEfficientEncoder : null,
-      averageEncodeMs: encodeTime !== null && last?.encodeTime !== null && last?.encodeTime !== undefined
+      averageEncodeMs: hasComparableFrames && encodeTime !== null && last?.encodeTime !== null && last?.encodeTime !== undefined
         && frameDelta > 0 && encodeTime >= last.encodeTime
         ? Math.round((encodeTime - last.encodeTime) / frameDelta * 1000 * 10) / 10 : null,
       decoder: direction === 'inbound-rtp' && typeof stat.decoderImplementation === 'string' ? stat.decoderImplementation : null,
@@ -290,11 +300,19 @@ export function readVideoLayers(
         ? Math.round(stat.timestamp - feedbackTimestamp) : null,
       receiveLossPercent: receivedDelta !== null && lostDelta !== null && receivedDelta + lostDelta > 0
         ? Math.round(lostDelta / (receivedDelta + lostDelta) * 10_000) / 100 : null,
-      jitterBufferMs: bufferDelayDelta !== null && bufferFramesDelta !== null && bufferFramesDelta > 0
-        ? Math.round(bufferDelayDelta / bufferFramesDelta * 1000 * 10) / 10 : null,
+      jitterBufferMs: meanDelayMs(jitterBufferDelay, last?.jitterBufferDelay, bufferFramesDelta),
+      ...(direction === 'inbound-rtp' ? {
+        jitterBufferTargetMs: meanDelayMs(jitterBufferTargetDelay, last?.jitterBufferTargetDelay, bufferFramesDelta),
+        jitterBufferMinimumMs: meanDelayMs(jitterBufferMinimumDelay, last?.jitterBufferMinimumDelay, bufferFramesDelta),
+      } : { packetSendDelayMs: meanDelayMs(totalPacketSendDelay, last?.totalPacketSendDelay, sentDelta) }),
     });
   });
   return layers.sort((left, right) => left.size.localeCompare(right.size));
+}
+
+function meanDelayMs(seconds: number | null, previous: number | null | undefined, count: number | null) {
+  const elapsed = counterDelta(seconds, previous);
+  return elapsed !== null && count !== null && count > 0 ? Math.round(elapsed * 10_000 / count) / 10 : null;
 }
 
 function finite(value: unknown): number | null {

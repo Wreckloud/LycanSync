@@ -2,6 +2,7 @@ import { Track, type LocalVideoTrack, type Participant, type Room, type TrackPub
 import { readTrackStats, readTrackTarget, readTransportFeedback, readVideoLayers, readVideoSourceSample, type TrackTarget, type VideoLayerStats } from '../rtc/mediaStats';
 import { readNativeVideoInput } from '../rtc/nativeScreenVideo';
 import { audioCounters, readAudioQuality, readMicrophoneUplink } from './audioQuality';
+import { frameTimingInterval, readFrameTiming } from './videoFrameTiming';
 import { isScreenShareViewVisible, readScreenShareViewing } from '../rtc/screenShareViewing';
 
 const SAMPLE_DEADLINE_MS = 1_000;
@@ -37,9 +38,11 @@ export interface StreamStats {
   playbackFps: number | null;
   playbackIntervalMs: number | null;
   playbackDrops: number | null;
+  frameTiming?: ReturnType<typeof frameTimingInterval>;
   layers: VideoLayerStats[];
   nativeInput: ReturnType<typeof readNativeVideoInput>;
   nativeInputInterval: { elapsedMs: number; receivedFrames: number; submittedFrames: number; backpressureDroppedFrames: number;
+    averagePendingMs?: number | null; averageWriteMs?: number | null;
     receivedFps: number; submittedFps: number; backpressureDropRate: number | null } | null;
   /** 仅供本次报告识别轨道重建；不得导出。 */
   sessionKey: string | null;
@@ -67,10 +70,16 @@ export interface MediaDiagnosticsSnapshot {
   process: DesktopProcessMetrics | null;
   native: NativeCaptureDiagnostics | null;
   nativeInterval: { elapsedMs: number; framesReceived: number; framesProcessed: number;
+    averageGpuCopyMs?: number | null; averageTextureTransferMs?: number | null;
     receivedFps: number; processedFps: number } | null;
   obsRenderInterval: { elapsedMs: number; totalFrames: number; laggedFrames: number;
     renderedFps: number; laggedPercent: number | null } | null;
   failures: string[];
+}
+
+function intervalMean(total: number | undefined, previous: number | undefined, count: number) {
+  return total !== undefined && previous !== undefined && total >= previous && count > 0
+    ? Math.round((total - previous) * 10 / count) / 10 : null;
 }
 
 /** 面板和主动记录共用同一采样器；只读现有轨道，不创建采集、订阅或房间。 */
@@ -78,11 +87,12 @@ export function createMediaDiagnosticsSampler() {
   const previousAudio = new Map<string, ReturnType<typeof audioCounters>>();
   const previous: Parameters<typeof readVideoLayers>[2] = new Map();
   const previousSource: Parameters<typeof readVideoSourceSample>[2] = new Map();
-  const previousPlayback = new WeakMap<HTMLVideoElement, { trackId: string; viewingRevision: number | null; frames: number; timestamp: number }>();
-  const previousNativeInput = new Map<string, { receivedFrames: number; submittedFrames: number;
-    backpressureDroppedFrames: number; timestamp: number }>();
+  const previousPlayback = new WeakMap<HTMLVideoElement, { trackId: string; viewingRevision: number | null; frames: number;
+    timestamp: number; timing: ReturnType<typeof readFrameTiming> }>();
+  const previousNativeInput = new Map<string, NonNullable<StreamStats['nativeInput']> & { timestamp: number }>();
   const publicationReferences = new WeakMap<TrackPublication, { sid: string; value: Promise<string | undefined> }>();
-  let previousNative: { signature: string; framesReceived: number; framesProcessed: number; timestamp: number } | null = null;
+  let previousNative: { signature: string; framesReceived: number; framesProcessed: number; timestamp: number;
+    gpuCopyMs?: number; textureTransfers?: number; totalTextureTransferMs?: number } | null = null;
   let previousObsRender: { signature: string; counters: ObsRenderDiagnostics } | null = null;
 
   function publicationReferenceFor(publication: TrackPublication | undefined, kind: 'share' | 'microphone') {
@@ -130,12 +140,17 @@ export function createMediaDiagnosticsSampler() {
     const signature = [native.sessionId, native.helperVersion, native.captureBackend, native.sourceKind,
       native.frameWidth, native.frameHeight, native.obsRender?.configuration].join('|');
     const last = previousNative;
-    previousNative = { signature, framesReceived: native.framesReceived, framesProcessed: native.framesProcessed, timestamp };
+    const gpuCopyMs = native.obsRender?.totalGpuCopyUs === undefined ? undefined : native.obsRender.totalGpuCopyUs / 1000;
+    previousNative = { signature, framesReceived: native.framesReceived, framesProcessed: native.framesProcessed, timestamp,
+      gpuCopyMs, textureTransfers: native.textureTransfers, totalTextureTransferMs: native.totalTextureTransferMs };
     const elapsedMs = last && signature === last.signature ? timestamp - last.timestamp : 0;
     if (!last || elapsedMs <= 0 || signature !== last.signature
         || native.framesReceived < last.framesReceived || native.framesProcessed < last.framesProcessed) return null;
     return { elapsedMs: Math.round(elapsedMs), framesReceived: native.framesReceived - last.framesReceived,
       framesProcessed: native.framesProcessed - last.framesProcessed,
+      averageGpuCopyMs: intervalMean(gpuCopyMs, last.gpuCopyMs, native.framesProcessed - last.framesProcessed),
+      averageTextureTransferMs: native.textureTransfers !== undefined && last.textureTransfers !== undefined
+        ? intervalMean(native.totalTextureTransferMs, last.totalTextureTransferMs, native.textureTransfers - last.textureTransfers) : null,
       receivedFps: Math.round((native.framesReceived - last.framesReceived) * 1000 / elapsedMs),
       processedFps: Math.round((native.framesProcessed - last.framesProcessed) * 1000 / elapsedMs) };
   }
@@ -156,10 +171,12 @@ export function createMediaDiagnosticsSampler() {
     const previous = previousPlayback.get(video);
     const viewingRevision = viewing?.revision ?? null;
     const last = previous?.trackId === trackId && previous.viewingRevision === viewingRevision ? previous : undefined;
-    previousPlayback.set(video, { trackId, viewingRevision, frames: displayedFrames, timestamp });
+    const timing = readFrameTiming(video);
+    previousPlayback.set(video, { trackId, viewingRevision, frames: displayedFrames, timestamp, timing });
     const elapsedSeconds = last ? (timestamp - last.timestamp) / 1000 : 0;
     const comparable = last && elapsedSeconds > 0 && displayedFrames >= last.frames;
     return { frames: displayedFrames, fps: comparable ? Math.round((displayedFrames - last.frames) / elapsedSeconds) : null,
+      timing: comparable && displayedFrames > last.frames ? frameTimingInterval(timing, last.timing) : null,
       intervalMs: comparable ? Math.round(elapsedSeconds * 1000) : null, dropped: quality.droppedVideoFrames };
   }
 
@@ -225,11 +242,9 @@ export function createMediaDiagnosticsSampler() {
             const previousInput = nativeInput ? previousNativeInput.get(trackId) : undefined;
             let nativeInputInterval: StreamStats['nativeInputInterval'] = null;
             if (nativeInput) {
-              previousNativeInput.set(trackId, { receivedFrames: nativeInput.receivedFrames,
-                submittedFrames: nativeInput.submittedFrames, backpressureDroppedFrames: nativeInput.backpressureDroppedFrames,
-                timestamp: nativeTimestamp });
+              previousNativeInput.set(trackId, { ...nativeInput, timestamp: nativeTimestamp });
               const elapsedMs = previousInput ? nativeTimestamp - previousInput.timestamp : 0;
-              if (previousInput && elapsedMs > 0
+              if (previousInput && previousInput.sessionId === nativeInput.sessionId && elapsedMs > 0
                   && nativeInput.receivedFrames >= previousInput.receivedFrames
                   && nativeInput.submittedFrames >= previousInput.submittedFrames
                   && nativeInput.backpressureDroppedFrames >= previousInput.backpressureDroppedFrames) {
@@ -237,6 +252,9 @@ export function createMediaDiagnosticsSampler() {
                 const submitted = nativeInput.submittedFrames - previousInput.submittedFrames;
                 const backpressureDropped = nativeInput.backpressureDroppedFrames - previousInput.backpressureDroppedFrames;
                 nativeInputInterval = { elapsedMs: Math.round(elapsedMs), receivedFrames: received,
+                  averagePendingMs: intervalMean(nativeInput.totalPendingMs, previousInput.totalPendingMs, submitted),
+                  averageWriteMs: intervalMean(nativeInput.totalWriteMs, previousInput.totalWriteMs,
+                    nativeInput.completedWrites - previousInput.completedWrites),
                   submittedFrames: submitted, backpressureDroppedFrames: backpressureDropped,
                   receivedFps: Math.round(received * 1000 / elapsedMs),
                   submittedFps: Math.round(submitted * 1000 / elapsedMs),
@@ -249,7 +267,7 @@ export function createMediaDiagnosticsSampler() {
               direction, target: local ? readTrackTarget(track.mediaStreamTrack.getSettings()) : null,
               sourceFrames: sourceSample.frames, sourceFps: sourceSample.fps, sourceIntervalMs: sourceSample.intervalMs,
               playbackFrames: playback.frames, playbackFps: playback.fps, playbackIntervalMs: playback.intervalMs,
-              playbackDrops: playback.dropped,
+              playbackDrops: playback.dropped, frameTiming: playback.timing,
               nativeInput, nativeInputInterval,
               sessionKey: local ? `${trackId}:${nativeInput?.sessionId ?? ''}` : trackId,
               shareReference: await shareReference,
