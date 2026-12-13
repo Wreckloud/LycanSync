@@ -21,11 +21,12 @@ let moved = false;
 
 function updateWindowState(state: ViewerWindowState) {
   maximized.value = !!state.maximized;
-  if (!state.visible || !state.focused) {
+  // 置顶小窗可在其他应用获得焦点时继续调整，失焦不代表用户要收起设置。
+  if (!state.visible) {
     settingsOpen.value = false;
     preview.value = false;
+    hovered.value = nearTop.value = false;
   }
-  if (!state.visible) hovered.value = nearTop.value = false;
 }
 
 function dismissSettings() {

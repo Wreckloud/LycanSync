@@ -1712,6 +1712,10 @@ async function mockWatchingWindow(context: ReturnType<Page['context']>) {
     const body = (await response.text()).replace('<head>', `<head><script>
       const state = { visible: true, focused: true, pinned: true, maximized: false };
       const listeners = new Set();
+      for (const event of ['blur', 'focus']) window.addEventListener(event, () => {
+        state.focused = event === 'focus';
+        listeners.forEach(listener => listener(state));
+      });
       window.lycanViewerWindow = {
         ready: async () => state,
         setOpacity: async value => {
@@ -1761,6 +1765,10 @@ test('观看窗口设置支持滑条预览、进出渐变、重新打开和恢�
   const slider = viewer.getByRole('slider', { name: '窗口不透明度' });
   const body = viewer.locator('body');
   await expect(slider).toHaveValue('100');
+  await viewer.mouse.move(-5, -5);
+  await viewer.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await expect(viewer.getByRole('button', { name: '观看窗口设置' })).toHaveAttribute('aria-expanded', 'true');
+  await viewer.evaluate(() => window.dispatchEvent(new Event('focus')));
   const box = (await slider.boundingBox())!;
   await viewer.mouse.move(box.x + 1, box.y + box.height / 2);
   await viewer.mouse.down();
