@@ -1705,7 +1705,7 @@ test('主窗口暂停刷新时，小窗展开成员和只看卡片都能显示�
   await viewer.screenshot({ path: testInfo.outputPath('cards-only.png') });
 });
 
-test('观看小窗仅边缘显示控件，拖动不聚焦，关闭恢复主窗口成员栏', async ({ page, context }) => {
+async function mockWatchingWindow(context: ReturnType<Page['context']>) {
   // 模拟桌面桥；弹出页、窗口登记、真实控件和视频布局沿用正式实现。
   await context.route(url => url.pathname === '/viewer.html', async route => {
     const response = await route.fetch();
@@ -1716,6 +1716,10 @@ test('观看小窗仅边缘显示控件，拖动不聚焦，关闭恢复主窗�
         ready: async () => state,
         onState: listener => { listeners.add(listener); return () => listeners.delete(listener); },
         onDisarm: () => () => {},
+        layout: async (mode, aspect) => {
+          document.body.dataset.layout = mode;
+          document.body.dataset.aspect = String(aspect);
+        },
         toggleMaximize: async () => {
           state.maximized = !state.maximized;
           listeners.forEach(listener => listener(state));
@@ -1725,6 +1729,68 @@ test('观看小窗仅边缘显示控件，拖动不聚焦，关闭恢复主窗�
     </script>`);
     await route.fulfill({ response, body });
   });
+}
+
+test('迷你窗口保留单画面和音量，切换成员后恢复聚焦', async ({ page, context }, testInfo) => {
+  await mockWatchingWindow(context);
+  await sharing(page, ['A', 'B']);
+  await page.evaluate(() => {
+    const rtc = (window as unknown as { __viewingTest: {
+      addShareAudio(ids: string[]): void;
+      authorizeAnnotationOwner(id: string): void;
+      paintShare(id: string, width: number, height: number, color: string, label: string): void;
+    } }).__viewingTest;
+    rtc.addShareAudio(['A']);
+    rtc.authorizeAnnotationOwner('A');
+    rtc.paintShare('A', 640, 360, '#304b62', '成员 A · 模拟共享画面');
+    rtc.paintShare('B', 360, 640, '#3d5146', '成员 B · 竖屏画面');
+  });
+  const quality = () => page.evaluate(() =>
+    (window as unknown as { __viewingTest: { quality(): Record<string, number> } }).__viewingTest.quality());
+  await page.getByRole('button', { name: '观看成员A的共享画面', exact: true }).click();
+  await expect.poll(quality).toMatchObject({ A: 2 });
+  const popup = page.waitForEvent('popup');
+  await page.getByRole('button', { name: '弹出观看区' }).click();
+  const viewer = await popup;
+  const body = viewer.locator('body');
+  await expect(body).toHaveAttribute('data-layout', 'single');
+  await expect(body).toHaveAttribute('data-aspect', String(16 / 9));
+  await viewer.setViewportSize({ width: 320, height: 180 });
+  await expect.poll(() => viewer.locator('.viewing-stage video').boundingBox()).toEqual({ x: 0, y: 0, width: 320, height: 180 });
+  await viewer.mouse.move(160, 90);
+  await expect(viewer.locator('.viewing-actions')).toHaveCSS('opacity', '0');
+  await viewer.mouse.move(160, 169);
+  await expect(viewer.locator('.viewing-actions')).toHaveCSS('opacity', '1');
+  await expect(viewer.getByRole('button', { name: '静音这路共享声音' })).toBeInViewport();
+  await expect(viewer.getByRole('button', { name: '开启画笔' })).toHaveCount(0);
+  await expect(viewer.getByRole('button', { name: '查看全部共享画面' })).toHaveCount(0);
+  await expect.poll(quality).toMatchObject({ A: 2 });
+  await viewer.screenshot({ path: testInfo.outputPath('mini.png'), animations: 'disabled' });
+  await viewer.getByRole('button', { name: '查看成员卡片' }).click();
+  await expect(body).toHaveAttribute('data-layout', 'cards');
+  await viewer.setViewportSize({ width: 480, height: 240 });
+  const cards = viewer.getByRole('region', { name: '语音成员', exact: true });
+  await expect(cards).toBeInViewport({ ratio: 0.95 });
+  await viewer.screenshot({ path: testInfo.outputPath('cards.png'), animations: 'disabled' });
+  await cards.getByRole('button', { name: '观看成员B的共享画面', exact: true }).click();
+  await expect(body).toHaveAttribute('data-layout', 'single');
+  await expect(body).toHaveAttribute('data-aspect', String(9 / 16));
+  await viewer.setViewportSize({ width: 180, height: 320 });
+  await expect(viewer.locator('.viewing-caption')).toContainText('成员B');
+  await expect.poll(() => viewer.locator('.viewing-stage video').boundingBox()).toEqual({ x: 0, y: 0, width: 180, height: 320 });
+  await expect.poll(quality).toMatchObject({ B: 2 });
+  await viewer.mouse.move(90, 303);
+  await expect(viewer.locator('.viewing-actions')).toHaveCSS('opacity', '1');
+  await expect(viewer.getByRole('button', { name: '放大观看窗口' })).toBeInViewport();
+  await viewer.screenshot({ path: testInfo.outputPath('portrait.png'), animations: 'disabled' });
+  await viewer.locator('.viewing-surface').dblclick();
+  await expect(body).toHaveAttribute('data-layout', 'toggle');
+  await viewer.setViewportSize({ width: 960, height: 540 });
+  await expect(viewer.getByRole('button', { name: '查看全部共享画面' })).toBeAttached();
+});
+
+test('观看小窗仅边缘显示控件，拖动不聚焦，关闭恢复主窗口成员栏', async ({ page, context }) => {
+  await mockWatchingWindow(context);
   await sharing(page, ['A', 'B']);
   await page.getByRole('button', { name: '观看成员A的共享画面', exact: true }).click();
   const popup = page.waitForEvent('popup');

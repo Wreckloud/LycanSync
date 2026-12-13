@@ -5,6 +5,8 @@ html:has(#viewer-root), body:has(#viewer-root) {
   overflow: hidden;
 }
 
+body:has(#viewer-root > .watching-window) { min-width: 0; }
+
 #viewer-root {
   width: 100%;
   height: 100%;

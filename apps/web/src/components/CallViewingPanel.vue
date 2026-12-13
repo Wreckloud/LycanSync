@@ -80,7 +80,7 @@ const now = ref(performance.now());
 const focus = computed(() => props.view.mode === 'focus');
 const singleStage = computed(() => props.view.displayed.length === 1 && (props.detached || props.view.expanded));
 const showMembers = computed<boolean>(() => !props.folded && !props.hidden &&
-  (cardsOnly.value || !props.active || focus.value && props.view.membersVisible && !props.view.expanded && detachedMembersFit.value));
+  (cardsOnly.value || !props.active || focus.value && !mini.value && props.view.membersVisible && !props.view.expanded && detachedMembersFit.value));
 const { width, height, minimumHeight, maximumHeight, shortDetached, detachedContentHeight, detachedMembersFit, detachedResizing, changeHeight } = useViewingSize(panel, {
   active: () => props.active,
   detached: () => Boolean(props.detached), expanded: () => props.view.expanded && !cardsOnly.value,
@@ -114,6 +114,32 @@ const detachedGridTooSmall = computed<boolean>((wasTooSmall) => Boolean(props.de
   && detachedGrid.value.width < (wasTooSmall ? compactGridRestoreWidth : compactGridMinWidth));
 const manuallyCollapsed = ref(false);
 const cardsOnly = computed(() => Boolean(props.detached) && (manuallyCollapsed.value || detachedGridTooSmall.value));
+const mini = computed(() => props.detached && singleStage.value && !cardsOnly.value
+  && (width.value < 480 || detachedContentHeight.value < 240) && Boolean(panel.value?.ownerDocument.defaultView?.lycanViewerWindow));
+watch(mini, (active) => {
+  if (active && !focus.value) props.view.select(props.view.displayed[0]!.participant.identity);
+});
+const videoAspect = ref<{ key: number; ratio: number }>();
+function readVideoAspect() {
+  if (!props.detached || !singleStage.value) return;
+  const share = props.view.displayed[0];
+  const video = stage.value?.querySelector<HTMLVideoElement>(`[data-view-key="${share.key}"] video`);
+  if (!video?.videoWidth || !video.videoHeight) return;
+  videoAspect.value = { key: share.key, ratio: video.videoWidth / video.videoHeight };
+}
+const watchingAspect = computed(() => {
+  if (!singleStage.value || drawing.value || manuallyCollapsed.value) return;
+  const share = props.view.displayed[0]!;
+  if (videoAspect.value?.key === share.key) return videoAspect.value.ratio;
+  const size = share.participant.getTrackPublication(Track.Source.ScreenShare)?.dimensions;
+  return size?.width && size.height ? size.width / size.height : 16 / 9;
+});
+
+function toggleWatchingSize() {
+  if (!props.detached || !watchingAspect.value) return;
+  const bridge = panel.value?.ownerDocument.defaultView?.lycanViewerWindow;
+  void bridge?.layout('toggle').catch(() => emit('notice', '未能切换观看窗口大小。'));
+}
 watch(shortDetached, (short) => { if (!short) manuallyCollapsed.value = false; });
 const restoringDetachedStage = ref(false);
 const outgoingStageHeight = ref<number | null>(null);
@@ -203,11 +229,7 @@ function restoreStage() {
 function collapseWatching() {
   const owner = panel.value?.ownerDocument.defaultView;
   if (!owner) return;
-  if (owner.lycanViewerWindow) {
-    void owner.lycanViewerWindow.compact().catch(() => emit('notice', '无法收低观看窗口，请拖动窗框调整。'));
-  } else {
-    owner.resizeTo(owner.outerWidth, 240);
-  }
+  if (!owner.lycanViewerWindow) owner.resizeTo(Math.max(480, owner.outerWidth), 240);
   props.view.expanded = false;
   manuallyCollapsed.value = true;
 }
@@ -532,7 +554,8 @@ function layoutWheel(event: WheelEvent) {
   const now = performance.now();
   if (now - lastLayoutWheelAt >= 160) {
     if (!focus.value || props.view.shares.length < 2) return;
-    props.view.grid();
+    if (mini.value) stepFocus(event.deltaY > 0 ? 1 : -1);
+    else props.view.grid();
   }
   lastLayoutWheelAt = now;
   event.preventDefault();
@@ -634,7 +657,22 @@ watch(() => props.view.expanded, async () => {
   active.finished.then(() => { if (panelAnimation === active) stopPanelMotion(); }, () => {});
 }, { flush: 'pre' });
 onMounted(() => {
-  if (props.detached) stopWindowRestore = observeWindowLayoutRestore(panel.value!.ownerDocument.defaultView!).stop;
+  if (props.detached) {
+    const owner = panel.value!.ownerDocument.defaultView!;
+    stopWindowRestore = observeWindowLayoutRestore(owner).stop;
+    const bridge = owner.lycanViewerWindow;
+    if (bridge) {
+      // 从网格聚焦会复用现有视频，此时不一定再触发视频的 resize 事件。
+      watch(singleStage, readVideoAspect, { immediate: true, flush: 'post' });
+      watch([manuallyCollapsed, watchingAspect], ([cards, aspect]) => {
+        void bridge.layout(cards ? 'cards' : aspect ? 'single' : 'regular', aspect).catch(() => {
+          if (owner.closed) return;
+          if (cards) manuallyCollapsed.value = false;
+          emit('notice', '未能调整观看窗口，请拖动窗框调整。');
+        });
+      }, { immediate: true });
+    }
+  }
   motionPreference = panel.value!.ownerDocument.defaultView!.matchMedia('(prefers-reduced-motion: reduce)');
   motionPreference.addEventListener('change', reducePanelMotion);
 });
@@ -656,7 +694,7 @@ onScopeDispose(() => {
 <template>
   <section ref="panel" :id="detached ? undefined : 'inline-call-view'" class="call-viewing-panel" :class="{ 'is-detached': detached, 'is-expanded': active && view.expanded && !cardsOnly, 'is-resizing': resizing, 'is-detached-resizing': detachedResizing, 'is-collapsed': !active, 'is-framing': framing, 'is-cards-only': cardsOnly, 'is-stage-restoring': restoringDetachedStage }"
     :aria-label="active ? '共享观看区' : undefined" @keydown.esc="escape" @keydown.tab="trapFocus">
-    <div ref="stage" class="viewing-stage" @wheel.capture="layoutWheel" :class="{ 'is-focus-stage': focus && (!cardsOnly || outgoingStageHeight !== null), 'is-single-stage': singleStage }"
+    <div ref="stage" class="viewing-stage" @wheel.capture="layoutWheel" @resize.capture="readVideoAspect" :class="{ 'is-focus-stage': focus && (!cardsOnly || outgoingStageHeight !== null), 'is-single-stage': singleStage }"
       :style="{ height: (outgoingStageHeight ?? (active && !folded && !cardsOnly ? stageHeight : 0)) + 'px', opacity: memberBlend ? 1 - memberBlend : undefined,
         '--annotation-panel-height': `max(0px, ${stageHeight - 38}px)` }" :inert="!active || folded || detachedCardsVisible"
       :aria-hidden="detachedCardsVisible || undefined">
@@ -669,7 +707,7 @@ onScopeDispose(() => {
             :class="{ 'is-annotating': drawing && drawingTarget?.key === share.key }">
             <div class="viewing-surface" role="button" tabindex="0"
               :aria-label="focus ? '放大聚焦画面' : '聚焦' + share.participant.name"
-              @click="select(share)" @keydown.enter.self.prevent="select(share)" @keydown.space.self.prevent="select(share)">
+              @click="select(share)" @dblclick="toggleWatchingSize" @keydown.enter.self.prevent="select(share)" @keydown.space.self.prevent="select(share)">
               <ParticipantCard :participant="share.participant" :revision="revision" variant="viewer"
                 :view-active="videoActive"
                 :avatar="avatar(share.participant.identity)" :is-local="share.participant === room?.localParticipant"
@@ -685,22 +723,23 @@ onScopeDispose(() => {
             <slot v-if="focus && !detached" name="control" :identity="share.participant.identity" />
             <div class="viewing-actions" :class="{ 'keep-hover-motion': !detached && (focus || view.expanded) }">
               <span class="viewing-caption"><span :title="share.participant.name">{{ share.participant.name || share.participant.identity }}</span>
-                <time aria-label="本次共享时长">{{ elapsed(share) }}</time>
-                <ViewingConnectionStatus v-if="detached || share.participant !== room?.localParticipant" :compact="!detached" :participant="share.participant" :local="share.participant === room?.localParticipant"
+                <time v-if="!mini" aria-label="本次共享时长">{{ elapsed(share) }}</time>
+                <ViewingConnectionStatus v-if="!mini && (detached || share.participant !== room?.localParticipant)" :compact="!detached" :participant="share.participant" :local="share.participant === room?.localParticipant"
                   :revision="revision" :snapshot="snapshot" :active="videoActive && !folded && !reconnecting" />
               </span>
-              <button v-if="focus && !view.expanded && detachedMembersFit" type="button" class="viewing-expand-members"
+              <button v-if="!mini && focus && !view.expanded && detachedMembersFit" type="button" class="viewing-expand-members"
                 :aria-label="view.membersVisible ? '收起成员' : '展开成员'" :aria-expanded="view.membersVisible"
                 @click="toggleMembers"><ChevronDown :size="16" /></button>
               <div class="viewing-action-buttons">
-                <slot v-if="focus && detached" name="control" :identity="share.participant.identity" />
-                <AnnotationBrushPicker v-if="drawingTarget?.key === share.key" above :drawing="drawing"
+                <slot v-if="focus && detached && !mini" name="control" :identity="share.participant.identity" />
+                <AnnotationBrushPicker v-if="!mini && drawingTarget?.key === share.key" above :drawing="drawing"
                   :owner="share.participant.identity" :sid="drawingTarget.sid"
                   @toggle="drawing = !drawing" />
                 <MemberAudioControls v-if="focus && listening && share.participant !== room?.localParticipant && screenAudioPublication(share.participant)?.track"
                   :name="share.participant.name || share.participant.identity" share-audio :share-volume="shareVolume(share.participant.identity)"
                   @toggle-media="emit('toggleShareAudio', share.participant.identity)" @change-media="emit('changeShareVolume', share.participant.identity, $event)" />
-                <button type="button" :aria-label="focus ? '查看全部共享画面' : '返回聚焦画面'"
+                <button v-if="mini" type="button" aria-label="放大观看窗口" title="放大观看窗口" @click="toggleWatchingSize"><Maximize2 :size="15" /></button>
+                <button v-else type="button" :aria-label="focus ? '查看全部共享画面' : '返回聚焦画面'"
                   :title="focus ? '点击查看全部共享画面' : '返回聚焦画面'" :disabled="!focus && !view.focusedShare"
                   @click="focus ? view.grid() : view.focusedShare && view.select(view.focusedShare.participant.identity)">
                   <Grid2X2 v-if="focus" :size="15" /><RectangleHorizontal v-else :size="15" />
@@ -709,7 +748,7 @@ onScopeDispose(() => {
                   :title="view.expanded ? '恢复观看布局' : '占满窗口'" :aria-pressed="view.expanded" @click="toggleExpanded"><Minimize2 v-if="view.expanded" :size="15" /><Maximize2 v-else :size="15" /></button>
                 <button type="button" :aria-label="detached ? '返回主界面' : '弹出观看区'" :title="detached ? '返回主界面' : '弹出观看区'"
                   @click="detached ? emit('return') : emit('detach')"><ArrowLeft v-if="detached" :size="15" /><ExternalLink v-else :size="15" /></button>
-                <button v-if="detached" type="button" aria-label="收起共享画面" title="收起共享画面"
+                <button v-if="detached" type="button" :aria-label="mini ? '查看成员卡片' : '收起共享画面'" :title="mini ? '查看成员卡片' : '收起共享画面'"
                   @click="collapseWatching"><ChevronsUp :size="15" /></button>
                 <button v-else type="button" aria-label="退出观看" title="退出观看" @click="view.collapse()"><X :size="15" /></button>
               </div>

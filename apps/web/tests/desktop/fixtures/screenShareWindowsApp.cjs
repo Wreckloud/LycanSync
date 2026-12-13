@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, protocol, session } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, screen, session } = require('electron');
 const { readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const { transpileModule, ModuleKind, ScriptTarget } = require('typescript');
@@ -51,11 +51,11 @@ app.whenReady().then(async () => {
     preload: resolve('electron/preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false,
   } });
   const children = new Map();
-  const manager = createScreenShareWindows();
+  const manager = createScreenShareWindows(bounds => screen.getDisplayMatching(bounds).workArea);
   manager.attach(main);
   ipcMain.handle('viewer:ready', (event) => manager.ready(event));
   ipcMain.handle('viewer:pin', (event, enabled) => manager.pin(event, enabled));
-  ipcMain.handle('viewer:compact', (event) => manager.compact(event));
+  ipcMain.handle('viewer:layout', (event, mode, aspect) => manager.layout(event, mode, aspect));
   ipcMain.handle('viewer:fullscreen', (event, enabled) => manager.fullscreen(event, enabled));
   ipcMain.handle('window:visibility', (event) => {
     if (event.sender !== main.webContents || event.senderFrame !== main.webContents.mainFrame) throw new Error('来源无效');

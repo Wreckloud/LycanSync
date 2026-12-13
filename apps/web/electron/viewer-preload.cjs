@@ -4,7 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('lycanViewerWindow', {
   ready: () => ipcRenderer.invoke('viewer:ready'),
   setPinned: (enabled) => ipcRenderer.invoke('viewer:pin', enabled),
-  compact: () => ipcRenderer.invoke('viewer:compact'),
+  layout: (mode, aspect) => ipcRenderer.invoke('viewer:layout', mode, aspect),
   minimize: () => ipcRenderer.invoke('viewer:minimize'),
   move: (offsetX, offsetY) => ipcRenderer.invoke('viewer:move', offsetX, offsetY),
   toggleMaximize: () => ipcRenderer.invoke('viewer:toggle-maximize'),

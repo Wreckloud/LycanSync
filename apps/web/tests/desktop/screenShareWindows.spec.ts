@@ -15,15 +15,47 @@ interface WindowScenario {
   };
 }
 
-test('同源安全辅助窗复用合成轨道、独立可见性、输入释放和停止清理', async ({}, testInfo) => {
-  test.setTimeout(45_000);
-  const directory = testInfo.outputPath('viewer-profile');
+function launchViewer(directory: string): Promise<ElectronApplication> {
   mkdirSync(directory, { recursive: true });
   const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
   delete env.ELECTRON_RUN_AS_NODE;
-  const application: ElectronApplication = await electron.launch({
+  return electron.launch({
     args: [resolve('tests/desktop/fixtures/screenShareWindowsApp.cjs'), directory], env,
   });
+}
+
+test('迷你观看窗通过桌面桥切换实际窗口大小并恢复位置', async ({}, testInfo) => {
+  const application = await launchViewer(testInfo.outputPath('viewer-profile'));
+  try {
+    const main = await application.firstWindow();
+    await main.waitForFunction(() => Boolean((window as unknown as WindowScenario).screenShareWindowsScenario));
+    const popup = application.waitForEvent('window');
+    await main.evaluate(() => {
+      const id = crypto.randomUUID();
+      window.open('/viewer.html#' + id, 'lycan-watching-' + id, 'width=760,height=420');
+    });
+    const viewer = await popup;
+    await viewer.waitForFunction(() => document.visibilityState === 'visible' && window.lycanViewerWindow !== undefined);
+    const bounds = () => viewer.evaluate(() => ({ x: screenX, y: screenY, width: innerWidth, height: innerHeight }));
+    const normal = await bounds();
+    await viewer.evaluate(() => window.lycanViewerWindow!.layout('single', 16 / 9));
+    await viewer.evaluate(() => window.lycanViewerWindow!.layout('toggle'));
+    await expect.poll(bounds).toMatchObject({ width: 320, height: 180 });
+    const mini = await bounds();
+    await viewer.evaluate(() => window.lycanViewerWindow!.layout('cards'));
+    await expect.poll(bounds).toMatchObject({ width: 480, height: 240 });
+    await viewer.evaluate(() => window.lycanViewerWindow!.layout('single', 16 / 9));
+    await expect.poll(bounds).toEqual(mini);
+    await viewer.evaluate(() => window.lycanViewerWindow!.layout('toggle'));
+    await expect.poll(bounds).toEqual(normal);
+  } finally {
+    await application.close();
+  }
+});
+
+test('同源安全辅助窗复用合成轨道、独立可见性、输入释放和停止清理', async ({}, testInfo) => {
+  test.setTimeout(45_000);
+  const application = await launchViewer(testInfo.outputPath('viewer-profile'));
   let page: Page | undefined;
   try {
     page = await application.firstWindow();
@@ -43,7 +75,7 @@ test('同源安全辅助窗复用合成轨道、独立可见性、输入释放�
       deviceBridge: typeof window.lycanDesktop, openerBridge: typeof window.opener.lycanDesktop, opener: Boolean(window.opener),
       windowBridge: Object.keys(window.lycanViewerWindow!).sort(),
     }))).toEqual({ secure: true, node: 'undefined', deviceBridge: 'undefined', openerBridge: 'object', opener: true,
-      windowBridge: ['compact', 'exitFullscreen', 'minimize', 'move', 'onDisarm', 'onState', 'ready', 'setPinned', 'toggleFullscreen', 'toggleMaximize'] });
+      windowBridge: ['exitFullscreen', 'layout', 'minimize', 'move', 'onDisarm', 'onState', 'ready', 'setPinned', 'toggleFullscreen', 'toggleMaximize'] });
     const pinResult = await red.evaluate(async () => {
       try { return { state: await window.lycanViewerWindow!.setPinned(true) }; }
       catch (error) { return { error: String(error) }; }

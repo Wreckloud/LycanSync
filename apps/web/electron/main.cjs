@@ -176,7 +176,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'lycan', privileges: {
 } }]);
 
 let mainWindow;
-const screenShareWindows = createScreenShareWindows();
+const screenShareWindows = createScreenShareWindows(bounds => screen.getDisplayMatching(bounds).workArea);
 let closing = false;
 let canClose = false;
 let closeTimer;
@@ -1156,9 +1156,9 @@ ipcMain.handle('viewer:pin', (event, enabled) => {
   if (closing) throw new Error('应用正在关闭。');
   return screenShareWindows.pin(event, enabled);
 });
-ipcMain.handle('viewer:compact', (event) => {
+ipcMain.handle('viewer:layout', (event, mode, aspect) => {
   if (closing) throw new Error('应用正在关闭。');
-  screenShareWindows.compact(event);
+  screenShareWindows.layout(event, mode, aspect);
 });
 ipcMain.handle('viewer:minimize', (event) => {
   if (closing) throw new Error('应用正在关闭。');
