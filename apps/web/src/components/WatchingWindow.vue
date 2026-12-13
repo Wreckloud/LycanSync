@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ChevronDown, Copy, Minus, RotateCcw, Square, X } from '@lucide/vue';
-import { ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { useWatchingWindowOpacity } from '../viewing/useWatchingWindowOpacity';
 import type { ViewerWindowState } from '../viewing/viewerPage';
 import ViewerPinButton from './ViewerPinButton.vue';
@@ -13,12 +13,18 @@ const notice = ref('');
 const settingsOpen = ref(false);
 const settingsTrigger = ref<HTMLButtonElement>();
 const { opacity, hovered, preview, saveOpacity } = useWatchingWindowOpacity(props.viewerWindow, notice);
+const enhancedPinKey = 'lycansync.watching-enhanced-pin.v1';
+const enhancedPin = ref(false);
+const pinPending = ref(false);
 let drag: { pointer: number; x: number; y: number } | undefined;
 let moved = false;
 
 function updateWindowState(state: ViewerWindowState) {
   maximized.value = !!state.maximized;
-  if (!state.visible || !state.focused) settingsOpen.value = false;
+  if (!state.visible || !state.focused) {
+    settingsOpen.value = false;
+    preview.value = false;
+  }
   if (!state.visible) hovered.value = nearTop.value = false;
 }
 
@@ -28,7 +34,49 @@ function dismissSettings() {
   settingsTrigger.value?.focus();
 }
 
+async function setEnhancedPin(enabled: boolean, remember = true) {
+  if (!bridge || pinPending.value) return;
+  pinPending.value = true;
+  notice.value = '';
+  try {
+    const { requested, pinned } = await bridge.setEnhancedPin(enabled);
+    enhancedPin.value = enabled;
+    if (requested && !pinned) {
+      settingsOpen.value = false;
+      notice.value = '系统未确认窗口置顶，可点击图钉重试。';
+    }
+  } catch {
+    if (!props.viewerWindow.closed) notice.value = '未能调整增强置顶。';
+    return;
+  } finally {
+    pinPending.value = false;
+  }
+  if (remember) {
+    try {
+      localStorage.setItem(enhancedPinKey, String(enabled));
+    } catch {
+      notice.value = '增强置顶设置仅对本次观看生效。';
+    }
+  }
+}
+
+async function changeEnhancedPin(event: Event) {
+  const input = event.target as HTMLInputElement;
+  await setEnhancedPin(input.checked);
+  input.checked = enhancedPin.value;
+}
+
+onMounted(() => {
+  if (!bridge) return;
+  try {
+    if (localStorage.getItem(enhancedPinKey) === 'true') void setEnhancedPin(true, false);
+  } catch {
+    notice.value = '无法读取上次设置的增强置顶。';
+  }
+});
+
 function resetSettings() {
+  if (enhancedPin.value) void setEnhancedPin(false);
   opacity.value = 100;
   saveOpacity();
 }
@@ -92,7 +140,7 @@ function suppressDragClick(event: MouseEvent) {
     <header v-if="bridge" class="watching-titlebar" :class="{ 'settings-open': settingsOpen }">
       <div class="watching-settings" @keydown.esc.stop="dismissSettings">
         <button ref="settingsTrigger" class="watching-settings-trigger" type="button" aria-label="观看窗口设置"
-          :aria-expanded="settingsOpen" @click="settingsOpen = !settingsOpen">
+          :aria-expanded="settingsOpen" @click="notice = ''; settingsOpen = !settingsOpen">
           <span>{{ groupName }}</span><ChevronDown :size="13" />
         </button>
         <Transition name="group-menu">
@@ -102,7 +150,12 @@ function suppressDragClick(event: MouseEvent) {
                 @pointerdown="preview = true" @change="saveOpacity" @pointerup="preview = false"
                 @pointercancel="preview = false" @blur="preview = false" />
             </label>
-            <button type="button" @click="resetSettings"><RotateCcw :size="13" />恢复默认设置</button>
+            <label class="watching-enhanced-pin">
+              <span>增强置顶<small>置顶时可能遮挡任务栏</small></span>
+              <input type="checkbox" aria-label="增强置顶" :checked="enhancedPin" :disabled="pinPending"
+                @change="changeEnhancedPin" />
+            </label>
+            <button type="button" :disabled="pinPending" @click="resetSettings"><RotateCcw :size="13" />恢复默认设置</button>
           </div>
         </Transition>
       </div>

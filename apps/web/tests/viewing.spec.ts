@@ -1718,6 +1718,10 @@ async function mockWatchingWindow(context: ReturnType<Page['context']>) {
           document.body.dataset.opacity = String(value);
           if (value > 40 && value < 100) document.body.dataset.faded = 'true';
         },
+        setEnhancedPin: async enabled => {
+          document.body.dataset.enhanced = String(enabled);
+          return { requested: true, pinned: state.pinned };
+        },
         onState: listener => { listeners.add(listener); return () => listeners.delete(listener); },
         onDisarm: () => () => {},
         layout: async (mode, aspect) => {
@@ -1764,6 +1768,12 @@ test('观看窗口设置支持滑条预览、进出渐变、重新打开和恢�
   await viewer.mouse.up();
   await expect(body).toHaveAttribute('data-opacity', '100');
   await expect(body).toHaveAttribute('data-faded', 'true');
+  const enhanced = viewer.getByRole('checkbox', { name: '增强置顶' });
+  await expect(enhanced).not.toBeChecked();
+  await enhanced.click();
+  await expect(enhanced).toBeChecked();
+  await expect(body).toHaveAttribute('data-enhanced', 'true');
+  await expect(viewer.getByRole('button', { name: '恢复默认设置' })).toBeInViewport({ ratio: 1 });
   await viewer.screenshot({ path: testInfo.outputPath('settings.png'), animations: 'disabled' });
   await slider.press('Escape');
   await expect(slider).toBeHidden();
@@ -1773,13 +1783,24 @@ test('观看窗口设置支持滑条预览、进出渐变、重新打开和恢�
   await viewer.mouse.move(-5, -5);
   await viewer.mouse.move(120, 90);
   await expect(body).toHaveAttribute('data-opacity', '100');
+  await viewer.emulateMedia({ reducedMotion: 'reduce' });
+  await viewer.evaluate(() => { delete document.body.dataset.faded; });
+  await viewer.mouse.move(-5, -5);
+  await expect(body).toHaveAttribute('data-opacity', '40');
+  await expect(body).not.toHaveAttribute('data-faded', 'true');
   await viewer.close();
   const reopened = await openWindow();
   await expect(reopened.getByRole('slider', { name: '窗口不透明度' })).toHaveValue('40');
+  await expect(reopened.getByRole('checkbox', { name: '增强置顶' })).toBeChecked();
+  await expect(reopened.locator('body')).toHaveAttribute('data-enhanced', 'true');
   await reopened.setViewportSize({ width: 180, height: 320 });
+  await expect.poll(() => reopened.locator('.viewing-stage video').boundingBox()).toEqual({ x: 0, y: 0, width: 180, height: 320 });
   const reset = reopened.getByRole('button', { name: '恢复默认设置' });
   await expect(reset).toBeInViewport({ ratio: 1 });
+  await reopened.screenshot({ path: testInfo.outputPath('portrait-settings.png'), animations: 'disabled' });
   await reset.click();
+  await expect(reopened.getByRole('checkbox', { name: '增强置顶' })).not.toBeChecked();
+  await expect(reopened.locator('body')).toHaveAttribute('data-enhanced', 'false');
   await expect(reopened.getByRole('slider', { name: '窗口不透明度' })).toHaveValue('100');
   await reopened.mouse.click(90, 225);
   await expect(reset).toBeHidden();

@@ -55,6 +55,7 @@ app.whenReady().then(async () => {
   manager.attach(main);
   ipcMain.handle('viewer:ready', (event) => manager.ready(event));
   ipcMain.handle('viewer:pin', (event, enabled) => manager.pin(event, enabled));
+  ipcMain.handle('viewer:enhance-pin', (event, enabled) => manager.enhancePin(event, enabled));
   ipcMain.handle('viewer:opacity', (event, percent) => manager.opacity(event, percent));
   ipcMain.handle('viewer:layout', (event, mode, aspect) => manager.layout(event, mode, aspect));
   ipcMain.handle('viewer:fullscreen', (event, enabled) => manager.fullscreen(event, enabled));

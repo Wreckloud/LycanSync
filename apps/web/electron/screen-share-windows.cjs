@@ -45,6 +45,22 @@ function createScreenShareWindows(workAreaFor) {
     if (entry.ready && !entry.window.isDestroyed()) entry.window.webContents.send('viewer:state', state(entry));
   }
 
+  function applyPin(entry, enabled, enhanced) {
+    const window = entry.window;
+    if (enabled && enhanced) {
+      window.setAlwaysOnTop(true, 'screen-saver');
+      // Windows 切换层级后可能通知已置顶但实际仍未置顶，仅在读回失败时清除旧状态再申请一次。
+      if (!window.isAlwaysOnTop()) {
+        window.setAlwaysOnTop(false);
+        window.setAlwaysOnTop(true, 'screen-saver');
+      }
+      if (window.isAlwaysOnTop() && windowVisible(window)) window.moveTop();
+    } else {
+      window.setAlwaysOnTop(enabled);
+    }
+    return state(entry);
+  }
+
   function forget(entry, failed) {
     if (viewers.get(entry.id) !== entry) return;
     // 先撤销登记，销毁和迟到的就绪通知都不能再接回旧窗口。
@@ -169,7 +185,7 @@ function createScreenShareWindows(workAreaFor) {
       const id = viewerId(url, frameName);
       if (!id || viewers.has(id) || window.isDestroyed() || postBody || disposition === 'background-tab') return { action: 'deny' };
       const watching = frameName === `lycan-watching-${id}`;
-      const entry = { id, window: undefined, ready: false, watching };
+      const entry = { id, window: undefined, ready: false, watching, pinRequested: watching };
       entry.timer = setTimeout(() => destroy(entry, true), READY_TIMEOUT_MS);
       entry.timer.unref?.();
       viewers.set(id, entry);
@@ -207,6 +223,8 @@ function createScreenShareWindows(workAreaFor) {
       // 已显示的窗口只唤回焦点，避免重复 show 引起窗口重绘闪烁。
       if (!entry.window.isVisible()) entry.window.show();
       if (!entry.window.isFocused()) entry.window.focus();
+      // 只在用户主动唤回时重新提到前面，避免和其他置顶窗口反复争抢。
+      if (entry.pinRequested && entry.enhancedPin && entry.window.isAlwaysOnTop()) entry.window.moveTop();
     },
     ready(event) {
       const entry = trustedEntry(event);
@@ -220,10 +238,19 @@ function createScreenShareWindows(workAreaFor) {
     pin(event, enabled) {
       const entry = trustedEntry(event);
       if (!entry.ready || typeof enabled !== 'boolean') throw new Error('置顶设置无效。');
-      entry.window.setAlwaysOnTop(enabled);
-      const current = state(entry);
+      entry.pinRequested = enabled;
+      const current = applyPin(entry, enabled, entry.enhancedPin);
       if (current.pinned !== enabled) throw new Error('系统未能确认窗口置顶。');
       return current;
+    },
+    enhancePin(event, enabled) {
+      const entry = watchingEntry(event);
+      if (typeof enabled !== 'boolean') throw new Error('增强置顶设置无效。');
+      // 系统可能没有落实默认置顶。只有用户主动取消图钉才跳过重新申请。
+      if (entry.pinRequested) applyPin(entry, true, enabled);
+      entry.enhancedPin = enabled;
+      publishState(entry);
+      return { requested: entry.pinRequested, pinned: entry.window.isAlwaysOnTop() };
     },
     opacity(event, percent) {
       const { window } = watchingEntry(event);

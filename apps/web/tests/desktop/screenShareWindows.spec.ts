@@ -43,6 +43,17 @@ test('迷你观看窗通过桌面桥切换实际窗口大小并恢复位置', as
     await expect.poll(bounds).toMatchObject({ width: 320, height: 180 });
     const mini = await bounds();
     const nativeWindow = await application.browserWindow(viewer);
+    const enhanced = await viewer.evaluate(() => window.lycanViewerWindow!.setEnhancedPin(true));
+    expect(enhanced).toEqual({ requested: true, pinned: true });
+    expect(await nativeWindow.evaluate(win => win.isAlwaysOnTop())).toBe(true);
+    const ordinary = await viewer.evaluate(() => window.lycanViewerWindow!.setEnhancedPin(false));
+    expect(ordinary).toEqual({ requested: true, pinned: await nativeWindow.evaluate(win => win.isAlwaysOnTop()) });
+    await viewer.evaluate(() => window.lycanViewerWindow!.setPinned(false));
+    expect(await viewer.evaluate(() => window.lycanViewerWindow!.setEnhancedPin(true)))
+      .toEqual({ requested: false, pinned: false });
+    expect(await nativeWindow.evaluate(win => win.isAlwaysOnTop())).toBe(false);
+    await viewer.evaluate(() => window.lycanViewerWindow!.setPinned(true));
+    expect(await nativeWindow.evaluate(win => win.isAlwaysOnTop())).toBe(true);
     for (const percent of [40, 85, 100]) {
       await viewer.evaluate(value => window.lycanViewerWindow!.setOpacity(value), percent);
       expect(await nativeWindow.evaluate(win => win.getOpacity())).toBeCloseTo(percent / 100, 2);
@@ -80,7 +91,7 @@ test('同源安全辅助窗复用合成轨道、独立可见性、输入释放�
       deviceBridge: typeof window.lycanDesktop, openerBridge: typeof window.opener.lycanDesktop, opener: Boolean(window.opener),
       windowBridge: Object.keys(window.lycanViewerWindow!).sort(),
     }))).toEqual({ secure: true, node: 'undefined', deviceBridge: 'undefined', openerBridge: 'object', opener: true,
-      windowBridge: ['exitFullscreen', 'layout', 'minimize', 'move', 'onDisarm', 'onState', 'ready', 'setOpacity', 'setPinned', 'toggleFullscreen', 'toggleMaximize'] });
+      windowBridge: ['exitFullscreen', 'layout', 'minimize', 'move', 'onDisarm', 'onState', 'ready', 'setEnhancedPin', 'setOpacity', 'setPinned', 'toggleFullscreen', 'toggleMaximize'] });
     const pinResult = await red.evaluate(async () => {
       try { return { state: await window.lycanViewerWindow!.setPinned(true) }; }
       catch (error) { return { error: String(error) }; }
