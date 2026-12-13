@@ -153,10 +153,15 @@
   .screen-annotation-caption, .screen-annotation-anchor { transition: none; }
 }
 .annotation-brush { position: relative; display: flex; flex: none; flex-direction: row-reverse; align-items: center; gap: 4px; }
-.annotation-brush > :is(button, .segmented-control) { flex: none; }
-.annotation-brush.opens-above > .segmented-control { padding-block: 1px; }
+.annotation-brush-tools { display: flex; flex-direction: row-reverse; align-items: center; gap: inherit; }
+:is(.annotation-brush, .annotation-brush-tools) > :is(button, .segmented-control) { flex: none; }
+.annotation-brush.opens-above .segmented-control { padding-block: 1px; }
 .annotation-brush .segmented-control > button[aria-pressed] { width: auto; min-height: 22px; height: 22px; padding: 0 6px; font-size: 12px; }
-.annotation-brush-input:has(+ .segmented-control) { margin-left: 4px; }
+.annotation-brush-input:has(+ .annotation-brush-tools) { margin-left: 4px; }
+@media (prefers-reduced-motion: no-preference) {
+  .is-detached .annotation-brush-tools { animation: brush-tools-in var(--motion-expand-duration) var(--motion-ease); }
+}
+@keyframes brush-tools-in { from { clip-path: inset(0 0 0 100%); } to { clip-path: inset(0); } }
 .annotation-brush .annotation-brush-tool { display: grid; place-items: center; width: 25px; height: 24px; min-height: 0;
   padding: 0; color: var(--muted); border: 0; background: transparent; }
 .annotation-brush-tool:is([aria-pressed=true], [aria-expanded=true]) { color: var(--accent); background: var(--panel-soft); }
@@ -253,34 +258,28 @@
 .watching-window > .call-viewing-panel { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
 .is-detached > .viewing-stage { flex: 1 1 0; min-height: 0; }
 .is-detached > .viewing-stage .participant-media video { background: color-mix(in srgb, var(--panel-sidebar) 50%, #050608); }
-/* 只在画面下沿响应悬停，滑条和画笔面板展开时保留操作。 */
+/* 感应区留在画面内，点击、拖窗仍由画面接收，绘制时交还画布。 */
+.viewing-action-edge { position: absolute; inset: auto 0 0; height: min(25%, 96px); }
 .is-detached .viewing-actions {
-  background: transparent; transform: none; pointer-events: auto; padding: 6px;
+  transform: none; pointer-events: auto;
   transition: opacity var(--motion-surface-duration) ease;
 }
 .is-detached .viewing-actions:is(:hover, :has(:focus-visible, .is-dragging, .volume-rail-input:active)),
+.viewing-surface:has(.viewing-action-edge:hover) + .viewing-actions,
 .is-detached .is-annotating .viewing-actions { opacity: 1; }
-.is-detached .viewing-actions > :is(.viewing-caption, .viewing-action-buttons, .viewing-expand-members) {
-  background: var(--media-toolbar-tint); border-radius: var(--control-radius);
-}
-.is-detached .viewing-caption { padding: 3px 6px; align-items: center; min-height: 24px; }
 .is-detached .viewing-actions .viewing-control-action {
-  position: static; font-size: 0; gap: 0; opacity: 1; transition: none;
+  position: static; display: inline-flex; justify-content: center; font-size: 0; gap: 0; opacity: 1; transition: none;
 }
-.is-detached .viewing-action-buttons { position: static; flex-wrap: nowrap; }
+.is-detached .viewing-action-buttons { position: static; flex-wrap: nowrap; background: transparent; }
 @container grid-tile (max-width: 270px) {
-  .is-detached .viewing-caption { flex-wrap: nowrap; width: auto; }
+  .is-detached .viewing-caption { flex-wrap: nowrap; width: auto; min-height: 24px; align-items: center; }
   .is-detached .viewing-caption :is(time, .viewing-connection) { display: none; }
-  .is-detached .viewing-actions { gap: 3px; padding: 4px; }
+  .is-detached .viewing-actions { gap: 3px; padding: 5px 4px; }
 }
 .is-detached > .layout-reveal { position: relative; flex: none; grid-template-columns: minmax(0, 1fr); }
 /* 只过渡成员栏占用的空间，完整卡片始终贴底，可在大画面上淡入淡出。 */
 .is-detached > .layout-reveal > .layout-reveal-inner { display: flex; flex-direction: column; justify-content: flex-end; overflow: visible; }
 .is-detached .viewing-members-panel { flex: none; }
-.watching-members-enter-active, .watching-members-leave-active {
-  transition: grid-template-rows var(--motion-layout-duration) var(--motion-ease), opacity var(--motion-surface-duration) ease;
-}
-.watching-members-enter-from, .watching-members-leave-to { grid-template-rows: 0fr; opacity: 0; }
 .is-detached:is(.is-detached-resizing, .is-cards-only, .is-stage-restoring) > .viewing-stage { transition: none; }
 .is-detached .viewing-tile:not(.view-tile-enter-active, .view-tile-leave-active) { transition: none; }
 .is-detached:is(.is-cards-only, .is-stage-restoring) > .viewing-stage {

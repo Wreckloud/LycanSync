@@ -116,7 +116,7 @@ function escape(event: KeyboardEvent) {
       </template>
     </SegmentedControl>
 
-    <template v-if="drawing">
+    <div v-if="drawing" class="annotation-brush-tools">
       <SegmentedControl :model-value="brush.mode.value" label="绘制模式" :options="ANNOTATION_MODES" @update:model-value="selectMode" />
       <button ref="paletteTrigger" type="button" class="annotation-brush-tool" aria-label="画笔颜色" title="画笔颜色"
         :aria-expanded="paletteOpen" :aria-controls="paletteOpen ? paletteId : undefined" @click="setPalette(!paletteOpen)">
@@ -138,7 +138,7 @@ function escape(event: KeyboardEvent) {
         :disabled="!canUndo" @click="undoMark">
         <Undo2 :size="16" aria-hidden="true" />
       </button>
-    </template>
+    </div>
 
     <Transition :name="menuMotion" @before-leave="($event as HTMLElement).inert = true">
       <div v-if="drawing && paletteOpen" :id="paletteId" class="annotation-brush-panel" role="group" aria-label="画笔粗细和颜色">
