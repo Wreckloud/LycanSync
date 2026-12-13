@@ -119,10 +119,33 @@ const restoringDetachedStage = ref(false);
 const outgoingStageHeight = ref<number | null>(null);
 const detachedCardsVisible = computed(() => cardsOnly.value || restoringDetachedStage.value);
 const watchingMembersMotion = ref(false);
+let membersAnimation: Animation | undefined;
 watch(showMembers, () => {
   if (props.detached) watchingMembersMotion.value = focus.value && !props.view.expanded
     && !detachedCardsVisible.value && !motionPreference?.matches;
 });
+
+function animateWatchingMembers(element: Element, done: () => void) {
+  // 主窗口最小化时 Vue 的下一帧可能暂停，让成员栏在小窗自己的时间线上完成过渡。
+  membersAnimation?.cancel();
+  if (!watchingMembersMotion.value || element.ownerDocument.documentElement.classList.contains('is-restoring-layout')) {
+    done();
+    return;
+  }
+  const style = element.ownerDocument.defaultView!.getComputedStyle(element);
+  const duration = motionDurationMs(style.getPropertyValue('--motion-layout-duration'));
+  if (!duration) { done(); return; }
+  const collapsed = { gridTemplateRows: '0fr', opacity: 0 };
+  const expanded = { gridTemplateRows: '1fr', opacity: 1 };
+  const animation = element.animate(showMembers.value ? [collapsed, expanded] : [expanded, collapsed],
+    { duration, easing: style.getPropertyValue('--motion-ease').trim() });
+  membersAnimation = animation;
+  animation.onfinish = () => {
+    if (membersAnimation !== animation) return;
+    membersAnimation = undefined;
+    done();
+  };
+}
 let stageHandoff: Animation | undefined;
 let stageWait: ReturnType<typeof setTimeout> | undefined;
 
@@ -616,6 +639,7 @@ onMounted(() => {
   motionPreference.addEventListener('change', reducePanelMotion);
 });
 onScopeDispose(() => {
+  membersAnimation?.cancel();
   cancelStageHandoff();
   stopMemberSettle();
   clearTimeout(foldIdleTimer);
@@ -697,8 +721,8 @@ onScopeDispose(() => {
         <button class="viewing-step is-next" type="button" aria-label="下一个共享画面" @click="stepFocus(1)"><ChevronRight :size="18" /></button>
       </template>
     </div>
-    <Transition :name="detached ? 'watching-members' : 'layout-reveal'"
-      :css="!resizing && !detachedCardsVisible && (!detached || watchingMembersMotion)"
+    <Transition name="layout-reveal" :css="!detached && !resizing"
+      :on-enter="detached ? animateWatchingMembers : undefined" :on-leave="detached ? animateWatchingMembers : undefined"
       @before-enter="($event as HTMLElement).inert = false" @before-leave="($event as HTMLElement).inert = true"
       @after-enter="watchingMembersMotion = false" @after-leave="watchingMembersMotion = false">
       <div v-show="showMembers || restoringDetachedStage || memberBlend > 0" class="layout-reveal" :class="{ 'is-blending-members': memberBlend > 0 }"

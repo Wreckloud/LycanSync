@@ -277,10 +277,6 @@
 /* 只过渡成员栏占用的空间，完整卡片始终贴底，可在大画面上淡入淡出。 */
 .is-detached > .layout-reveal > .layout-reveal-inner { display: flex; flex-direction: column; justify-content: flex-end; overflow: visible; }
 .is-detached .viewing-members-panel { flex: none; }
-.watching-members-enter-active, .watching-members-leave-active {
-  transition: grid-template-rows var(--motion-layout-duration) var(--motion-ease), opacity var(--motion-surface-duration) ease;
-}
-.watching-members-enter-from, .watching-members-leave-to { grid-template-rows: 0fr; opacity: 0; }
 .is-detached:is(.is-detached-resizing, .is-cards-only, .is-stage-restoring) > .viewing-stage { transition: none; }
 .is-detached .viewing-tile:not(.view-tile-enter-active, .view-tile-leave-active) { transition: none; }
 .is-detached:is(.is-cards-only, .is-stage-restoring) > .viewing-stage {

@@ -1679,6 +1679,32 @@ async function openWatching(page: Page) {
   return viewer;
 }
 
+test('主窗口暂停刷新时，小窗展开成员和只看卡片都能显示完整成员栏', async ({ page }, testInfo) => {
+  await sharing(page, ['A']);
+  await page.getByRole('button', { name: '观看成员A的共享画面', exact: true }).click();
+  const popup = page.waitForEvent('popup');
+  await page.getByRole('button', { name: '弹出观看区' }).click();
+  const viewer = await popup;
+  await viewer.setViewportSize({ width: 960, height: 540 });
+  const members = viewer.locator('.is-detached > .layout-reveal');
+  await expect(members).toBeAttached();
+  await expect(members).toBeHidden();
+  // 模拟主窗口最小化后浏览器暂停它的动画帧，小窗仍正常刷新。
+  await page.evaluate(() => { window.requestAnimationFrame = () => 0; });
+  await viewer.mouse.move(480, 530);
+  await viewer.getByRole('button', { name: '展开成员', exact: true }).click();
+  await expect(members).toHaveCSS('opacity', '1', { timeout: 3000 });
+  await expect(members.getByTestId('participant-card').first()).toBeInViewport({ ratio: 0.99 });
+  await viewer.getByRole('button', { name: '收起成员', exact: true }).click();
+  await expect(members).toBeHidden({ timeout: 3000 });
+  await viewer.getByRole('button', { name: '收起共享画面', exact: true }).click();
+  await viewer.setViewportSize({ width: 960, height: 240 });
+  await expect(viewer.locator('.viewing-stage')).toHaveCSS('opacity', '0');
+  await expect(members).toHaveCSS('opacity', '1');
+  await expect(members.getByTestId('participant-card').first()).toBeInViewport({ ratio: 0.99 });
+  await viewer.screenshot({ path: testInfo.outputPath('cards-only.png') });
+});
+
 test('观看小窗仅边缘显示控件，拖动不聚焦，关闭恢复主窗口成员栏', async ({ page, context }) => {
   // 模拟桌面桥；弹出页、窗口登记、真实控件和视频布局沿用正式实现。
   await context.route(url => url.pathname === '/viewer.html', async route => {
@@ -2107,14 +2133,14 @@ test('矮窗保留聚焦，且能收起到成员卡片再换一路', async ({ pa
   await viewer.evaluate(() => {
     const reveal = document.querySelector('.is-detached > .layout-reveal')!;
     const measure = new MutationObserver(() => {
-      if (!reveal.classList.contains('watching-members-enter-active')) return;
+      if (!reveal.getAnimations().length) return;
       const clip = reveal.querySelector('.layout-reveal-inner')!.getBoundingClientRect();
       const card = reveal.querySelector('.participant-card')!.getBoundingClientRect();
       document.body.dataset.fullMemberCard = String(card.height > 150 && card.bottom <= Math.min(innerHeight, clip.bottom) + 1);
       document.body.dataset.stageHeightAtMemberEnter = String(reveal.previousElementSibling!.getBoundingClientRect().height);
       measure.disconnect();
     });
-    measure.observe(reveal, { attributes: true, attributeFilter: ['class'] });
+    measure.observe(reveal, { attributes: true, attributeFilter: ['style'] });
   });
   await viewer.getByRole('button', { name: '放大聚焦画面', exact: true }).hover();
   await viewer.getByRole('button', { name: '展开成员', exact: true }).click();
