@@ -38,7 +38,7 @@ function startDrag(event: PointerEvent) {
 
 function pointerMove(event: PointerEvent) {
   if (!bridge) return;
-  if (!event.buttons) nearTop.value = event.clientY <= 36;
+  if (!event.buttons) nearTop.value = event.clientY <= Math.min(props.viewerWindow.innerHeight / 4, 96);
   if (!drag || event.pointerId !== drag.pointer || !(event.buttons & 1)) return;
   if (!moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return;
   moved = true;

@@ -680,6 +680,7 @@ onScopeDispose(() => {
                 :annotation-mode="drawing && drawingTarget?.key === share.key"
                 @video-ready="revealDetachedStage"
                 @notice="emit('notice', $event)" />
+              <span v-if="detached && !drawing" class="viewing-action-edge" aria-hidden="true" />
             </div>
             <slot v-if="focus && !detached" name="control" :identity="share.participant.identity" />
             <div class="viewing-actions">

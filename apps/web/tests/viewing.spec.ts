@@ -1738,15 +1738,26 @@ test('观看小窗仅边缘显示控件，拖动不聚焦，关闭恢复主窗�
   await expect(actions).toHaveCSS('opacity', '0');
   await expect(viewer.locator('.viewing-members-panel')).toBeHidden();
   await expect.poll(() => viewer.locator('.viewing-stage video').boundingBox()).toEqual({ x: 0, y: 0, width: 480, height: 270 });
-  await viewer.mouse.move(240, 12);
+  await viewer.mouse.move(240, 65);
   await expect(title).toHaveCSS('opacity', '1');
   await expect(actions).toHaveCSS('opacity', '0');
   await viewer.getByRole('button', { name: '最大化窗口' }).click();
   await viewer.mouse.move(240, 14);
   await viewer.getByRole('button', { name: '还原窗口' }).click();
-  await viewer.mouse.move(220, 255);
+  await viewer.mouse.move(220, 205);
   await expect(actions).toHaveCSS('opacity', '1');
   await expect(title).toHaveCSS('opacity', '0');
+  await expect(actions).toHaveCSS('height', '34px');
+  await viewer.setViewportSize({ width: 960, height: 540 });
+  await viewer.mouse.move(480, 98);
+  await expect(title).toHaveCSS('opacity', '0');
+  await viewer.mouse.move(480, 94);
+  await expect(title).toHaveCSS('opacity', '1');
+  await viewer.mouse.move(480, 442);
+  await expect(actions).toHaveCSS('opacity', '0');
+  await viewer.mouse.move(480, 446);
+  await expect(actions).toHaveCSS('opacity', '1');
+  await viewer.setViewportSize({ width: 480, height: 270 });
   await viewer.getByRole('button', { name: '查看全部共享画面' }).click();
   const tiles = viewer.locator('.viewing-tile:not([inert])');
   await expect(tiles).toHaveCount(2);
@@ -2258,7 +2269,7 @@ test('小窗网格底部按画面显示操作和状态，中央不遮挡', async
       const caption = element.querySelector('.viewing-caption')!.getBoundingClientRect();
       return [tileBounds.bottom - buttons.bottom, tileBounds.right - buttons.right, tileBounds.bottom - caption.bottom]
         .map(Math.round);
-    })).toEqual([4, 4, 4]);
+    })).toEqual([5, 4, 5]);
     await viewer.mouse.move(1, 1);
     await expect(actions).toHaveCSS('opacity', '0');
   }
@@ -2791,14 +2802,22 @@ test('独立观看窗缩放后笔迹和粗细仍贴合竖屏共享画面', async
   await media.screenshot({ path: testInfo.outputPath('resized-viewer-annotation.png'), animations: 'disabled' });
 });
 
-test('远控授权和画面匹配后才打开专用控制窗，普通观看关窗不撤销控制', async ({ page, context }) => {
+test('远控授权和画面匹配后才打开专用控制窗，普通观看关窗不撤销控制', async ({ page, context }, testInfo) => {
   await sharing(page, ['A']);
   await page.evaluate(() => (window as unknown as { __viewingTest: { control(id: string): void } }).__viewingTest.control('A'));
   const viewer = await openWatching(page);
   await expect(viewer.getByRole('button', { name: '请求远程控制' })).toHaveCount(0);
   await viewer.getByRole('button', { name: '聚焦成员A', exact: true }).click();
-  await viewer.locator('.viewing-tile').hover();
-  await viewer.getByRole('button', { name: '请求远程控制', exact: true }).click();
+  const request = viewer.getByRole('button', { name: '请求远程控制', exact: true });
+  await request.hover();
+  await expect(viewer.locator('.viewing-actions')).toHaveCSS('opacity', '1');
+  expect(await request.evaluate(button => {
+    const icon = button.querySelector('svg')!.getBoundingClientRect();
+    const box = button.getBoundingClientRect();
+    return Math.hypot(icon.x + icon.width / 2 - box.x - box.width / 2, icon.y + icon.height / 2 - box.y - box.height / 2);
+  })).toBeLessThan(0.5);
+  await viewer.locator('.viewing-actions').screenshot({ path: testInfo.outputPath('toolbar.png') });
+  await request.click();
   expect(context.pages()).toHaveLength(2);
   const popup = page.waitForEvent('popup');
   await page.evaluate(() => (window as unknown as { __viewingTest: { grant(id: string): void } }).__viewingTest.grant('A'));
