@@ -1,9 +1,42 @@
+// 固定 48 kHz 单声道。只在持续积压时寻找 2.5～10 ms 的相似波形，保留短促、不重复的声音。
+function recoveryOffset(first, second) {
+  let quiet = true;
+  for (let i = 0; i < 480; i++) {
+    if (Math.abs(first[i]) > 0.001 || Math.abs(second[i]) > 0.001) {
+      quiet = false;
+      break;
+    }
+  }
+  if (quiet) return 480;
+
+  // 粗选后逐样本核实，避免抽样漏掉爆破音。误差相对于信号能量，音量变化大时也不拼接。
+  let best = 0, lowest = Infinity;
+  for (let shift = 480; shift >= 120; shift -= 4) {
+    let error = 0;
+    for (let i = 0; i < 480; i += 4) {
+      const delta = first[i] - (i + shift < 480 ? first[i + shift] : second[i + shift - 480]);
+      error += delta * delta;
+      if (error >= lowest) break;
+    }
+    if (error < lowest) { best = shift; lowest = error; }
+  }
+  let energy = 0, error = 0;
+  for (let i = 0; i < 480; i++) {
+    const a = first[i], b = i + best < 480 ? first[i + best] : second[i + best - 480];
+    energy += a * a + b * b;
+    error += (a - b) * (a - b);
+  }
+  return error <= energy * 0.02 ? best : 0;
+}
+
 class LycanMicrophoneProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     this.queue = [];
     this.current = null;
     this.dropped = 0;
+    this.backloggedChunks = 0;
+    this.recoveredSamples = 0;
     this.pendingAcknowledgements = [];
     this.pushToTalk = false;
     this.remaining = 0;
@@ -26,6 +59,7 @@ class LycanMicrophoneProcessor extends AudioWorkletProcessor {
         if (changed || wasOpen !== (!this.pushToTalk || this.remaining > 0)) {
           this.queue.length = 0;
           this.current = null;
+          this.backloggedChunks = 0;
           this.acknowledgeAvailableCapacity();
         }
       }
@@ -54,7 +88,7 @@ class LycanMicrophoneProcessor extends AudioWorkletProcessor {
   }
   acknowledge(sequence) {
     this.audioPort.postMessage({ type: 'accepted', sessionId: this.sessionId, sequence,
-      rejectedChunks: this.rejected, droppedChunks: this.dropped });
+      rejectedChunks: this.rejected, droppedChunks: this.dropped, recoveredSamples: this.recoveredSamples });
   }
   acknowledgeAvailableCapacity() {
     // 待播队列满时延后确认，让主进程暂停发送，避免持续积压。
@@ -64,13 +98,40 @@ class LycanMicrophoneProcessor extends AudioWorkletProcessor {
     }
     this.pendingAcknowledgements.length = 0;
   }
+  nextChunk() {
+    const chunk = this.queue.shift();
+    // 连续约 100 ms 都有至少两块余量才追赶一次，不因偶尔成批交付而消耗防抖余量。
+    if (this.queue.length < 2) this.backloggedChunks = 0;
+    else if (++this.backloggedChunks >= 10 && chunk.offset === 0) {
+      const next = this.queue[0];
+      const shift = recoveryOffset(chunk.samples, next.samples);
+      // 不合适时隔 20 ms 再找，避免错过两句话之间的短暂停顿。
+      this.backloggedChunks = shift > 0 ? 0 : 8;
+      if (shift > 0) {
+        // 从前往后原地交叉淡化，后面的源样本尚未被写入，不在音频回调中分配缓冲。
+        for (let i = 0; i < 480; i++) {
+          const later = i + shift < 480 ? chunk.samples[i + shift] : next.samples[i + shift - 480];
+          chunk.samples[i] += (later - chunk.samples[i]) * (i / 479);
+        }
+        if (shift === 480) this.queue.shift();
+        else next.offset = shift;
+        this.recoveredSamples += shift;
+      }
+    }
+    return chunk || null;
+  }
   process(_inputs, outputs) {
     const output = outputs[0];
     if (!output || output.length < 1) return true;
     const samples = output[0];
     for (let index = 0; index < samples.length; index++) {
-      if (!this.current || this.current.offset >= this.current.samples.length) this.current = this.queue.shift() || null;
-      const value = this.current ? this.current.samples[this.current.offset++] : 0;
+      if (!this.current || this.current.offset >= this.current.samples.length) this.current = this.nextChunk();
+      if (!this.current) {
+        samples.fill(0, index);
+        this.remaining = Math.max(0, this.remaining - (samples.length - index));
+        break;
+      }
+      const value = this.current.samples[this.current.offset++];
       samples[index] = !this.pushToTalk || this.remaining > 0 ? value : 0;
       if (this.remaining > 0) this.remaining--;
     }

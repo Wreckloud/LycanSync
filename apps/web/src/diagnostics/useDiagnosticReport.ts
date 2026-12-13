@@ -380,6 +380,7 @@ export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, alias
         rendererDroppedChunks: numeric(native.microphoneDelivery.rendererDroppedChunks),
         workletDroppedChunks: numeric(native.microphoneDelivery.workletDroppedChunks),
         queuedChunks: numeric(native.microphoneDelivery.queuedChunks),
+        recoveredAudioMs: numeric(native.microphoneDelivery.recoveredAudioMs),
       } : null,
       microphoneCapture: native.microphoneCapture ? {
         sourceState: [0, 1, 2].includes(native.microphoneCapture.sourceState) ? native.microphoneCapture.sourceState : null,

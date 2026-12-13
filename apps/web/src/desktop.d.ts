@@ -110,6 +110,7 @@ interface NativeCaptureDiagnostics {
     lastDropAgeMs: number | null; lastDropPipeGapMs: number | null; lastDropBatchChunks: number | null;
     lastDropAckWaitMs: number | null; acknowledgedChunks: number; maxAckMs: number | null;
     mainDroppedChunks: number; rendererDroppedChunks: number; workletDroppedChunks: number; queuedChunks: number;
+    recoveredAudioMs: number;
   };
   microphoneCapture?: { sourceState: number; sourceFrames: number; framesReceived: number;
     pushToTalk?: boolean; transmissionAllowed?: boolean;
