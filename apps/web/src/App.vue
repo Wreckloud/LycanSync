@@ -204,6 +204,7 @@ async function changeScreenShareAudio(enabled: boolean) {
   return true;
 }
 const rtc = reactive(useRtcRoom({
+  lowLatency: () => audioPreferences.lowLatency.value,
   inputDeviceId: audioPreferences.inputDeviceId.value,
   screenShareQuality: captureQuality.value,
   customScreenShareQuality: captureCustomQuality.value,

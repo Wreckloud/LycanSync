@@ -47,12 +47,15 @@ describe('useAudioPreferences', () => {
     expect(preferences.processing).toEqual(disabled);
     expect(preferences.inputGain.value).toBe(1.4);
     expect(preferences.voiceVolumeBalance.value).toBe(true);
+    expect(preferences.lowLatency.value).toBe(true);
+    preferences.setLowLatency(false);
     vi.advanceTimersByTime(150);
     expect(storage.setItem).toHaveBeenCalledTimes(1);
     scope.stop();
     const next = effectScope();
     const restored = next.run(() => useAudioPreferences('local-user', storage))!;
     expect(restored.processing).toEqual(disabled);
+    expect(restored.lowLatency.value).toBe(false);
     expect(restored.setProcessing({ echoCancellation: true, noiseSuppression: true,
       autoGainControl: true, voiceEnhancement: true })).toBe(true);
     next.stop();

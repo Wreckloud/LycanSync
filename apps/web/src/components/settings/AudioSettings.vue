@@ -34,6 +34,7 @@ const processingPartial = computed(() => !processingEnabled.value && supportedPr
 const inputGain = computed(() => props.preferences.inputGain.value);
 const outputVolume = computed(() => props.preferences.outputVolume.value);
 const shareVolumeOpen = ref(false);
+const supportsLowLatency = typeof RTCRtpReceiver !== 'undefined' && 'jitterBufferTarget' in RTCRtpReceiver.prototype;
 const shareVolumeId = useId();
 const mediaVolumes = computed(() => [
   { key: 'background', label: '背景音量', volume: props.preferences.backgroundMediaVolume.value,
@@ -162,6 +163,11 @@ function updateInputGain(gain: number) {
         <small>让不同成员的说话音量更接近，也可继续单独调节。</small></span>
         <input type="checkbox" aria-label="平衡成员语音音量" :checked="preferences.voiceVolumeBalance.value"
           @change="preferences.setVoiceVolumeBalance(($event.target as HTMLInputElement).checked)" /></div>
+      <div class="settings-toggle"><span><strong>低延迟模式</strong>
+        <small v-if="supportsLowLatency">尽量减少语音和共享画面的播放延迟。若出现断音或卡顿，可以关闭。</small>
+        <small v-else>当前浏览器不支持调节播放延迟。</small></span>
+        <input type="checkbox" aria-label="低延迟模式" :checked="supportsLowLatency && preferences.lowLatency.value"
+          :disabled="!supportsLowLatency" @change="preferences.setLowLatency(($event.target as HTMLInputElement).checked)" /></div>
       <div>
         <ExpandSection :open="shareVolumeOpen" :id="shareVolumeId">
           <div class="media-sound-settings">
