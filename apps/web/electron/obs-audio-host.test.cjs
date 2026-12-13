@@ -339,8 +339,8 @@ function microphoneBridge({ readyPort = true, host, writeDiagnostic = async () =
     ports.push(port);
     return { port1: port, port2: port };
   }
-  function acknowledge(sessionId, sequence, rejectedChunks, droppedChunks = 0) {
-    ports.at(-1).emit('message', { data: { type: 'accepted', sessionId, sequence, rejectedChunks, droppedChunks } });
+  function acknowledge(sessionId, sequence, rejectedChunks, droppedChunks = 0, recoveredSamples = 0) {
+    ports.at(-1).emit('message', { data: { type: 'accepted', sessionId, sequence, rejectedChunks, droppedChunks, recoveredSamples } });
   }
   window ??= { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: (...args) => messages.push(args),
     postMessage: (channel, sessionId, [port]) => {
@@ -425,7 +425,7 @@ test('音频分包重组保留发言代次，有界队列丢弃最旧块，仅�
   assert.deepEqual(f.messages.map(([, packet]) => packet.transmissionEpoch), [0xffffffff, 3, 4]);
   f.acknowledge('other', 1, 0); f.acknowledge('voice-session', 99, 0);
   f.acknowledge('voice-session', 1, -1); assert.equal(f.messages.length, 3);
-  f.acknowledge('voice-session', 3, 1, 4);
+  f.acknowledge('voice-session', 3, 1, 4, 1440);
   assert.equal(f.messages[3][1].transmissionEpoch, 5);
   f.acknowledge('voice-session', 3, 100, 100);
   assert.equal(f.messages.length, 4);
@@ -439,6 +439,7 @@ test('音频分包重组保留发言代次，有界队列丢弃最旧块，仅�
   assert.deepEqual([delivery.hostDroppedChunks, delivery.mainDroppedChunks, delivery.rendererDroppedChunks,
     delivery.workletDroppedChunks, delivery.pipeReadPackets], [3, 2, 1, 4, 15]);
   assert.equal(delivery.acknowledgedChunks, 2);
+  assert.equal(delivery.recoveredAudioMs, 30);
   assert.ok(Number.isFinite(delivery.maxAckMs));
   assert.equal(delivery.lastDropBatchChunks, 14);
   assert.ok(Number.isFinite(delivery.lastDropAckWaitMs));

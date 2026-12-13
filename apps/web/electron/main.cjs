@@ -1798,6 +1798,7 @@ ipcMain.handle('media:diagnostics', async (event) => {
       state: video.stopping ? 'stopping' : 'running', sessionId: video.sessionId, available: Boolean(state?.alive),
       sourceKind: video.sourceKind, frameWidth: video.frameWidth ?? null, frameHeight: video.frameHeight ?? null,
       framesReceived: obsDiagnostics.renderedFrames, framesProcessed: obsDiagnostics.bridgeFrames,
+      textureTransfers: video.textureTransfers, totalTextureTransferMs: video.totalTextureTransferMs,
       obsBridgeDroppedFrames: obsDiagnostics.bridgeDroppedFrames, captureSuspended: video.suspended ?? null,
       obsRender: obsDiagnostics.obsRender,
       screenShareAudio: { ...obsDiagnostics.screenShareAudio, sessionId: video.sessionId, sourceKind: video.sourceKind },

@@ -15,6 +15,7 @@ test('纹理交付、停止和迟到结果共用一次主进程引用释放', as
       const renderer = { mainFrame: {}, isDestroyed: () => false, isLoadingMainFrame: () => false,
         getBackgroundThrottling: () => false };
       const video = { sessionId: 'texture-session', startedAt: performance.now(), renderer,
+        textureTransfers: 0, totalTextureTransferMs: 0,
         imported: new Map(), pendingSlotReleases: new Set() };
       const state = { alive: true, closed: false, child: { pid: 1234 }, executablePath: 'C:\\host.exe',
         releaseSharedTextureSlot: async (...args) => slots.push(args) };
@@ -55,6 +56,8 @@ test('纹理交付、停止和迟到结果共用一次主进程引用释放', as
       assert.equal(releases, 1);
       assert.equal(video.imported.size, 1, '总释放回调之前必须继续登记未归还纹理，停止不能提前越过等待');
       assert.equal(notifications.length, mode === 'rejected' ? 1 : 0);
+      assert.equal(video.textureTransfers, mode === 'sent-then-stop' ? 1 : 0);
+      assert.ok(video.totalTextureTransferMs >= 0);
       assert.equal(failures.length, notifications.length);
       // 主进程引用释放不等于消费者已用完，只有 Electron 的总释放回调归还槽位。
       assert.equal(slots.length, 0);

@@ -36,6 +36,7 @@ function microphoneDelivery(audio, now = performance.now()) {
     maxAckMs: audio.maxAckMs,
     mainDroppedChunks: audio.droppedChunks, rendererDroppedChunks: audio.rendererDroppedChunks,
     workletDroppedChunks: audio.workletDroppedChunks, queuedChunks: audio.queue.length,
+    recoveredAudioMs: Math.round(audio.recoveredSamples / 48),
   };
 }
 
@@ -66,7 +67,7 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, createChannel, 
         if (audio !== nativeMicrophoneSession || audio.stopping || data?.sessionId !== audio.sessionId) return;
         if (data.type === 'ready') resolve();
         if (data.type === 'accepted') {
-          acknowledgeNativeMicrophoneChunk(audio, data.sequence, data.rejectedChunks, data.droppedChunks);
+          acknowledgeNativeMicrophoneChunk(audio, data.sequence, data.rejectedChunks, data.droppedChunks, data.recoveredSamples);
         }
       });
       port1.once('close', () => {
@@ -157,7 +158,7 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, createChannel, 
     }
   }
 
-  function acknowledgeNativeMicrophoneChunk(audio, sequence, droppedChunks, workletDropped) {
+  function acknowledgeNativeMicrophoneChunk(audio, sequence, droppedChunks, workletDropped, recoveredSamples) {
     if (!Number.isSafeInteger(sequence)
         || !Number.isSafeInteger(droppedChunks) || droppedChunks < 0
         || !Number.isSafeInteger(workletDropped) || workletDropped < 0) return;
@@ -168,6 +169,7 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, createChannel, 
     audio.maxAckMs = Math.max(audio.maxAckMs ?? 0, Math.round(performance.now() - sentAt));
     audio.rendererDroppedChunks = Math.max(audio.rendererDroppedChunks, droppedChunks);
     audio.workletDroppedChunks = Math.max(audio.workletDroppedChunks, workletDropped);
+    if (Number.isSafeInteger(recoveredSamples) && recoveredSamples > audio.recoveredSamples) audio.recoveredSamples = recoveredSamples;
     drainNativeMicrophoneQueue(audio);
   }
 
@@ -202,7 +204,7 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, createChannel, 
     const audio = {
       sessionId, pipeId, server, socket: undefined, buffer: Buffer.alloc(0), queue: [],
       inFlight: new Map(), acknowledgedChunks: 0, maxAckMs: null, lastDrop: null,
-      sequence: 0, droppedChunks: 0, rendererDroppedChunks: 0,
+      sequence: 0, droppedChunks: 0, rendererDroppedChunks: 0, recoveredSamples: 0,
       stopping: false, failureNotified: false, hostDroppedChunks: null, hostStarted: false, hostReady: false,
       hostSampleAt: null, pipeReadPackets: 0, lastRead: null, maxReadGap: null, workletDroppedChunks: 0,
       loopTick: performance.now(), loopThreadCpu: process.threadCpuUsage?.(), lastStall: null,

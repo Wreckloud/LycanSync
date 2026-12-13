@@ -9,6 +9,7 @@ import VoiceLevelMic from './VoiceLevelMic.vue';
 import { observeLocalScreenPreview } from '../rtc/localScreenPreview';
 import { setNativeScreenPreviewDemand } from '../rtc/nativeScreenVideo';
 import { observeScreenShareView } from '../rtc/screenShareViewing';
+import { observeFrameTiming } from '../diagnostics/videoFrameTiming';
 import { mapRemotePointerToScreen, RemoteInputPresses, remoteKeyFromCode, type RemoteControlInput } from '../rtc/remoteControl';
 import type { AnnotationWidth } from '../rtc/annotationBrush';
 import { screenAnnotationsKey, type AnnotationDelivery, type AnnotationPoint, type AnnotationStrokeDetails,
@@ -151,7 +152,10 @@ watch([videoElement, () => media.value.track, () => media.value.publication, () 
   element.addEventListener('resize', loaded);
   let lastPresentedMediaTime: number | undefined;
   let frameRequest: number | undefined;
-  const onVideoFrame: VideoFrameRequestCallback = (_, { mediaTime }) => {
+  const timing = isLocal ? undefined : observeFrameTiming(element);
+  const onVideoFrame: VideoFrameRequestCallback = (_, metadata) => {
+    const { mediaTime } = metadata;
+    if (mediaTime !== lastPresentedMediaTime && !media.value.muted) timing?.record(metadata);
     // LiveKit 重新绑定视频后，浏览器可能先重绘上一次的帧，时间戳相同。
     if (waitingForResumedFrame.value && !media.value.muted && mediaTime !== lastPresentedMediaTime) {
       waitingForResumedFrame.value = false;
@@ -188,6 +192,7 @@ watch([videoElement, () => media.value.track, () => media.value.publication, () 
   // 只解除当前元素的绑定，其他主画面或缩略图仍可使用同一轨道。
   onCleanup(() => {
     if (frameRequest !== undefined) element.cancelVideoFrameCallback(frameRequest);
+    timing?.stop();
     element.removeEventListener('loadeddata', loaded);
     element.removeEventListener('resize', loaded);
     videoReady.value = false;

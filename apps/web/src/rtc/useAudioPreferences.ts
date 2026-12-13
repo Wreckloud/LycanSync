@@ -22,6 +22,7 @@ export function useAudioPreferences(userId: string,
   const focusedShareVolume = ref(stored.focusedShareVolume);
   const focusedMediaBackground = ref(stored.focusedMediaBackground);
   const voiceVolumeBalance = ref(stored.voiceVolumeBalance);
+  const lowLatency = ref(stored.lowLatency);
   const processing = reactive<AudioProcessingSettings>({
     echoCancellation: stored.echoCancellation,
     noiseSuppression: stored.noiseSuppression,
@@ -45,6 +46,7 @@ export function useAudioPreferences(userId: string,
       focusedShareVolume: focusedShareVolume.value,
       focusedMediaBackground: focusedMediaBackground.value,
       voiceVolumeBalance: voiceVolumeBalance.value,
+      lowLatency: lowLatency.value,
       ...processing,
       participantVolumes: Object.fromEntries(participantVolumes),
       participantLastAudibleVolumes: Object.fromEntries(participantLastAudibleVolumes),
@@ -173,6 +175,12 @@ export function useAudioPreferences(userId: string,
     return true;
   }
 
+  function setLowLatency(enabled: boolean) {
+    if (lowLatency.value === enabled) return;
+    lowLatency.value = enabled;
+    scheduleSave();
+  }
+
   onScopeDispose(saveNow);
 
   return {
@@ -188,6 +196,8 @@ export function useAudioPreferences(userId: string,
     focusedShareVolume,
     focusedMediaBackground,
     voiceVolumeBalance,
+    lowLatency,
+    setLowLatency,
     processing,
     participantVolume,
     mutedParticipantIdentities,

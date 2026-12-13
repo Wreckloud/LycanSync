@@ -204,6 +204,7 @@ async function changeScreenShareAudio(enabled: boolean) {
   return true;
 }
 const rtc = reactive(useRtcRoom({
+  lowLatency: () => audioPreferences.lowLatency.value,
   inputDeviceId: audioPreferences.inputDeviceId.value,
   screenShareQuality: captureQuality.value,
   customScreenShareQuality: captureCustomQuality.value,
@@ -1370,6 +1371,7 @@ const diagnosticReport = useDiagnosticReport({
       || [...transfers.downloads.values()].some(transfer => transfer.controller),
   },
   settings: () => ({ quality: rtc.currentScreenShareQuality, customQuality: rtc.currentCustomScreenShareQuality,
+    lowLatency: audioPreferences.lowLatency.value,
     inputGain: inputGain.value, outputVolume: outputVolume.value,
     screenShareVolume: focusedShareVolume.value, voiceVolumeBalance: voiceVolumeBalance.value,
     ...audioProcessing, viewerCount: viewingWindows.value?.count ?? 0 }),

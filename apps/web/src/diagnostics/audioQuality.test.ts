@@ -12,6 +12,15 @@ it('丢包和迟到补偿按同一轨道区间计算，不把累计值当比例�
     concealedSamples: 4800, concealmentPercent: 5, concealmentEvents: 3, jitterBufferMs: 30,
   });
 });
+it('接收目标、网络下限和实际等待分别按音频样本数计算，缺字段不推算', () => {
+  const before = { ...baseline, jitterBufferMinimumDelay: 100, jitterBufferTargetDelay: 200 };
+  const next = audioCounters({ ...before, type: 'inbound-rtp', timestamp: 2000, jitterBufferEmittedCount: 96000,
+    jitterBufferDelay: 1920, jitterBufferMinimumDelay: 820, jitterBufferTargetDelay: 1160 } as RTCStats);
+  expect(readAudioQuality(next, before)).toMatchObject({ jitterBufferMs: 30, jitterBufferMinimumMs: 15, jitterBufferTargetMs: 20 });
+  expect(readAudioQuality(next, baseline).jitterBufferMinimumMs).toBeNull();
+  expect(readAudioQuality({ ...next, jitterBufferTargetDelay: 1 }, before).jitterBufferTargetMs).toBeNull();
+});
+
 it('首次、轨道重建、累计回退、零分母和缺失字段不伪造正常值', () => {
   expect(readAudioQuality(baseline, undefined).lossPercent).toBeNull();
   expect(readAudioQuality({ ...baseline, id: 'new', timestamp: 3000 }, baseline).intervalMs).toBeNull();

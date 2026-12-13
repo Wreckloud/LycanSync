@@ -44,6 +44,7 @@ function createNativeVideoTextures({ getVideo, getBridge, getWindow, sharedTextu
       }
       return;
     }
+    const transferStarted = performance.now();
     video.helperState = state;
     if (!video.sourceFrameReceived) {
       video.sourceFrameReceived = true;
@@ -130,7 +131,10 @@ function createNativeVideoTextures({ getVideo, getBridge, getWindow, sharedTextu
       }, 'native-screen-frame', video.sessionId).then(() => {
         transferPending = false;
         releaseImport();
-        if (!video.textureDelivered && !video.stopping && getVideo() === video) {
+        if (video.stopping || getVideo() !== video) return;
+        video.textureTransfers++;
+        video.totalTextureTransferMs += performance.now() - transferStarted;
+        if (!video.textureDelivered) {
           video.textureDelivered = true;
           void writeMediaDiagnostic({ stage: 'screenTextureDelivered', durationMs: Math.round(performance.now() - video.startedAt) });
         }
