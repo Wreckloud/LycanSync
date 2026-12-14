@@ -20,6 +20,7 @@ const { createDiagnosticCopies } = require('./diagnostic-copies.cjs');
 const { createSaveDirectories } = require('./save-directories.cjs');
 const { createRecording } = require('./recording.cjs');
 const { saveChatDownload } = require('./chat-download.cjs');
+const { updateFileTraffic, fetchFileDownload } = require('./chat-pacing.mjs');
 const { uploadChatFile } = require('./chat-upload.cjs');
 const { createChatVideoClipboard } = require('./chat-clipboard.cjs');
 const { serveRecordingMedia } = require('./recording-media.cjs');
@@ -201,6 +202,7 @@ function cleanChatClipboard() {
 }
 
 function cancelChatDownloads() {
+  updateFileTraffic('off');
   for (const controller of chatDownloads.values()) controller.abort();
 }
 let sessionMutationPromise = Promise.resolve();
@@ -737,7 +739,7 @@ async function finishClose() {
 }
 
 // 打包页面与业务接口同源；媒体连接仍由 LiveKit SDK 直接建立，不经此代理。
-async function serveApplication(request) {
+async function serveApplication(request, managedDownload = false) {
   const url = new URL(request.url);
   if (!trustedUrl(request.url)) return new Response(null, { status: 403 });
   if (url.pathname.startsWith('/recordings/')) {
@@ -819,12 +821,13 @@ async function serveApplication(request) {
       else if (streamingUpload || chatImageUpload || routePolicy.reportTransfer) {
         transport = session.fromPartition('background-transfers', { cache: false });
       }
+      const rangeRead = groupFileMediaPath.test(url.pathname) || (managedDownload && groupFileDownloadPath.test(url.pathname));
       const target = new URL(url.pathname + url.search, backend).href;
       const options = {
         method: request.method,
         headers: { ...(body ? { 'Content-Type': request.headers.get('Content-Type') || 'application/json' } : {}),
           ...(groupList && request.headers.has('If-None-Match') ? { 'If-None-Match': request.headers.get('If-None-Match') } : {}),
-          ...(groupFileMediaPath.test(url.pathname) && request.headers.has('Range') ? { Range: request.headers.get('Range') } : {}),
+          ...(rangeRead && request.headers.has('Range') ? { Range: request.headers.get('Range') } : {}),
           ...(streamingUpload ? {
             ...(request.headers.has('X-File-Message') ? { 'X-File-Message': request.headers.get('X-File-Message') } : {}),
             'X-File-Name': request.headers.get('X-File-Name') || '',
@@ -834,8 +837,9 @@ async function serveApplication(request) {
           } : {}),
           ...(!routePolicy.public && token ? { Authorization: 'Bearer ' + token } : {}) },
         body, redirect: 'error', credentials: 'omit',
-        signal: AbortSignal.any([request.signal,
-          AbortSignal.timeout(streamingUpload || routePolicy.reportTransfer || chatFileRead ? 30 * 60_000
+        // 文件已按实际进度检查停滞，通话让速期间不能再按固定总时长中断。
+        signal: streamingUpload || managedDownload ? request.signal : AbortSignal.any([request.signal,
+          AbortSignal.timeout(routePolicy.reportTransfer || chatFileRead ? 30 * 60_000
             : routePolicy.longPolling ? 52_000 : 15000)]),
       };
       const response = streamingUpload ? await uploadChatFile(net, transport, target, options)
@@ -1213,6 +1217,9 @@ ipcMain.handle('window:is-maximized', (event) => {
   if (!trustedSender(event)) throw new Error('请求来源无效');
   return mainWindow.isMaximized();
 });
+ipcMain.on('chat:file-traffic', (event, state) => {
+  if (trustedSender(event) && ['off', 'start', 'good', 'hold', 'busy', 'poor'].includes(state)) updateFileTraffic(state);
+});
 ipcMain.on('chat:cancel-download', (event, id) => {
   if (trustedSender(event)) chatDownloads.get(id)?.abort();
 });
@@ -1226,6 +1233,7 @@ ipcMain.handle('chat:download', async (event, id, path, name, size, copyToClipbo
   chatDownloads.set(id, controller);
   let idleTimer;
   let timedOut = false;
+  let expired = false;
   if (copyToClipboard) {
     clipboardVideoDownload?.abort();
     clipboardVideoDownload = controller;
@@ -1241,9 +1249,14 @@ ipcMain.handle('chat:download', async (event, id, path, name, size, copyToClipbo
       timedOut = true;
       controller.abort();
     }, 60_000);
-    const response = await serveApplication(new Request(APP_ORIGIN + path, { signal }));
+    const response = await fetchFileDownload(size, signal, async range => {
+      const request = new Request(APP_ORIGIN + path, { signal, headers: range ? { Range: range } : {} });
+      const part = await serveApplication(request, true);
+      expired = part.status === 401 && part.headers.get('X-Lycan-Session-Expired') === 'true';
+      return part;
+    });
     signal.throwIfAborted();
-    if (response.status === 401 && response.headers.get('X-Lycan-Session-Expired') === 'true') return 'expired';
+    if (expired) return 'expired';
     if (!response.ok) return { error: '文件下载失败，请检查连接和群聊访问权限后重试。' };
     const progress = () => idleTimer.refresh();
     if (copyToClipboard) {
@@ -1262,6 +1275,7 @@ ipcMain.handle('chat:download', async (event, id, path, name, size, copyToClipbo
     });
     return 'saved';
   } catch (error) {
+    if (expired) return 'expired';
     if (timedOut) return { error: '下载长时间没有进展，已停止。请重试。' };
     if (signal.aborted) return 'cancelled';
     if (error.code && /^(?:EACCES|EPERM|EBUSY|ENOSPC|ENOENT|EROFS)$/.test(error.code)) {

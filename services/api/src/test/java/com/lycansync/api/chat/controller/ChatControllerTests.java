@@ -93,6 +93,10 @@ class ChatControllerTests {
                 .andExpect(content().bytes(new byte[]{2, 3, 4}));
         mvc.perform(get(path + "/media").header("Range", "bytes=9-"))
                 .andExpect(status().isRequestedRangeNotSatisfiable()).andExpect(header().string("Content-Range", "bytes */6"));
+        mvc.perform(get(path).header("Range", "bytes=2-4"))
+                .andExpect(status().isPartialContent()).andExpect(header().string("Content-Range", "bytes 2-4/6"))
+                .andExpect(header().string("Content-Length", "3"))
+                .andExpect(content().bytes(new byte[]{2, 3, 4}));
         mvc.perform(get(path)).andExpect(status().isOk())
                 .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.startsWith("attachment;")))
                 .andExpect(content().bytes(new byte[]{0, 1, 2, 3, 4, 5}));

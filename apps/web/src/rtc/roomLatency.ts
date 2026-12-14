@@ -1,5 +1,7 @@
 import { shallowReactive } from 'vue';
 import { RoomEvent, type Participant, type RemoteParticipant, type Room } from 'livekit-client';
+import { createCallPressureSampler } from './callPressure';
+import type { FileTrafficState } from '../../electron/chat-pacing.mjs';
 import { createRoomLatencySampler } from './mediaStats';
 
 const LATENCY_TOPIC = 'lycansync.latency.v1';
@@ -12,7 +14,9 @@ export function roomLatency(participant: Participant) {
 }
 
 /** 每个成员只测自己的主连接。接收远端轨道测到的往返时间仍属于本机。 */
-export function startRoomLatency(room: Room) {
+export function startRoomLatency(room: Room, onTraffic?: (state: FileTrafficState) => void) {
+  const pressure = createCallPressureSampler();
+  let missing = 0;
   const measure = createRoomLatencySampler(room);
   const expiry = new Map<Participant, ReturnType<typeof setTimeout>>();
   let timer: ReturnType<typeof setTimeout>;
@@ -47,8 +51,14 @@ export function startRoomLatency(room: Room) {
   }
 
   async function sample() {
+    let state: FileTrafficState | undefined;
     try {
-      const measured = await measure();
+      const measured = await measure(onTraffic ? (report, pairId, rtt) => {
+        if (stopped) return;
+        const result = pressure(report, pairId, rtt);
+        // ICE 没有新回执时不累计健康次数，也不打断之前的恢复观察。
+        if (rtt !== null || result === 'poor') state = result;
+      } : undefined);
       if (stopped || measured === null) return;
       const value = Math.round(measured);
       if (value < 0 || value > 0xffff) return;
@@ -58,7 +68,16 @@ export function startRoomLatency(room: Room) {
     } catch {
       // 统计暂不可用时等下次新样本，已有数值按原期限失效。
     } finally {
-      if (!stopped) timer = setTimeout(sample, SAMPLE_MS);
+      if (!stopped) {
+        timer = setTimeout(sample, SAMPLE_MS);
+        if (onTraffic) {
+          const quality = room.localParticipant.connectionQuality;
+          missing = state ? 0 : missing + 1;
+          if (quality === 'poor' || quality === 'lost') onTraffic('poor');
+          else if (state) onTraffic(state);
+          else if (missing >= 4) onTraffic('busy');
+        }
+      }
     }
   }
 
