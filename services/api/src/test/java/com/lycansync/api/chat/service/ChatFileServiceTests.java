@@ -1,5 +1,6 @@
 package com.lycansync.api.chat.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lycansync.api.audio.config.AudioProcessingProperties;
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.chat.config.ChatFileProperties;
@@ -16,6 +17,7 @@ import com.lycansync.api.group.service.GroupService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.transaction.support.TransactionCallback;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.context.ApplicationEventPublisher;
@@ -31,6 +33,7 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -65,6 +68,7 @@ class ChatFileServiceTests {
     private final ChatFileStorageCoordinator coordinator = new ChatFileStorageCoordinator();
     private final AudioProcessingProperties media = new AudioProcessingProperties();
     private ChatFileService service;
+    private ChatService chat;
 
     @BeforeEach
     void setUp(@TempDir Path temporaryDirectory) {
@@ -73,6 +77,8 @@ class ChatFileServiceTests {
                 .thenReturn(new ChatUploadLimits(properties.getMaxFileSize(), properties.getMaxStorageSize()));
         ChatUploadSettingsService settings = new ChatUploadSettingsService(mapper, properties,
                 mock(OwnerSettingsService.class), mock(AccessLinkMapper.class));
+        chat = new ChatService(mapper, groupService, Clock.systemUTC(), mock(ApplicationEventPublisher.class),
+                settings, mock(ChatFileMediaService.class), new ChatReplyService(mapper));
         service = new ChatFileService(mapper, quotaService, groupService, properties,
                 Clock.systemUTC(), transactions, coordinator, mock(ApplicationEventPublisher.class), settings, new ChatVideoEncoder(media),
                 new ChatReplyService(mapper));
@@ -115,6 +121,64 @@ class ChatFileServiceTests {
     }
 
     @Test
+    void shouldAlwaysAdvertiseImageTransfersWithoutAcceptingItAsAnUploadSetting() throws Exception {
+        var json = new ObjectMapper();
+        var limits = json.readValue("""
+                {"maxFileBytes":1024,"maxStorageBytes":4096,"imageTransferSupported":false}
+                """, ChatUploadLimits.class);
+        assertThat(json.valueToTree(limits).path("imageTransferSupported").asBoolean()).isTrue();
+    }
+
+    @Test
+    void shouldRejectOversizedImageBeforeReservingOrder() {
+        String name = Base64.getUrlEncoder().encodeToString("image.png".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> service.declare(GROUP_ID, USER, UUID.randomUUID(), UUID.randomUUID(), name,
+                ChatImageValidator.MAX_BYTES + 1L, "", null, true)).isInstanceOf(GroupException.class);
+        verify(mapper, never()).allocateMessageSequence(GROUP_ID);
+    }
+
+    @Test
+    void shouldReserveImageOrderAndConsumeOnlyTheCurrentAttempt() {
+        byte[] png = Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+        var image = new MockMultipartFile("image", "image.png", "image/png", png);
+        UUID id = UUID.randomUUID();
+        UUID attempt = UUID.randomUUID();
+        String name = Base64.getUrlEncoder().encodeToString("image.png".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var pending = new ChatMessageView(id, USER.id(), USER.nickname(), ChatMessageType.IMAGE, "", Instant.now(),
+                id, "application/octet-stream", null, null, (long) png.length, "image.png", "", null, "PENDING", null, false);
+        var sent = new ChatMessageView(id, USER.id(), USER.nickname(), ChatMessageType.IMAGE, "", pending.createdAt(),
+                UUID.randomUUID(), "image/png", 1, 1, (long) png.length, null);
+        when(mapper.lockGroupForMessageSend(GROUP_ID)).thenReturn(1L);
+        when(mapper.allocateMessageSequence(GROUP_ID)).thenReturn(5L);
+        when(mapper.findDeliveries(GROUP_ID, List.of(id))).thenReturn(List.of()).thenReturn(List.of(pending));
+        assertThat(service.declare(GROUP_ID, USER, id, attempt, name, png.length, "", null, true)
+                .attachment().transferStatus()).isEqualTo("PENDING");
+        verify(mapper).insertDelivery(id, attempt, "image.png", png.length);
+        verify(mapper, never()).hasFileCapacity(png.length, properties.getMaxStorageSize());
+
+        when(mapper.findSubmittedMessage(GROUP_ID, id, USER.id())).thenReturn(pending);
+        when(mapper.isCurrentAttempt(id, attempt)).thenReturn(true);
+        assertThatThrownBy(() -> service.upload(GROUP_ID, USER, attempt, name, null, png.length,
+                new ByteArrayInputStream(png), id, false)).isInstanceOf(GroupException.class);
+        assertThatThrownBy(() -> chat.sendMessage(GROUP_ID, USER, "", image, id, null, null))
+                .isInstanceOf(GroupException.class);
+        assertThatThrownBy(() -> chat.sendMessage(GROUP_ID, USER, "", image, id, null, UUID.randomUUID()))
+                .isInstanceOfSatisfying(GroupException.class, error -> assertThat(error.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+        verify(mapper, never()).insertAttachment(any());
+
+        when(mapper.finishDelivery(id, attempt)).thenReturn(1);
+        when(mapper.findSubmittedMessage(GROUP_ID, id, USER.id())).thenReturn(pending, sent);
+        var completed = chat.sendMessage(GROUP_ID, USER, "", image, id, null, attempt);
+        assertThat(completed.attachment().id()).isEqualTo(sent.attachmentId());
+        assertThat(completed.createdAt()).isEqualTo(pending.createdAt());
+        assertThat(chat.sendMessage(GROUP_ID, USER, "", image, id, null, attempt)).isEqualTo(completed);
+        verify(mapper).allocateMessageSequence(GROUP_ID);
+        verify(mapper).insertAttachment(any());
+        verify(mapper).finishDelivery(id, attempt);
+    }
+
+    @Test
     void shouldRejectOversizedDeclarationWithoutAllocatingMessageOrReceivingBytes() {
         when(mapper.findUploadLimits(properties.getMaxFileSize(), properties.getMaxStorageSize()))
                 .thenReturn(new ChatUploadLimits(100L * 1024 * 1024, properties.getMaxStorageSize()));
@@ -122,7 +186,7 @@ class ChatFileServiceTests {
         UUID id = UUID.randomUUID();
         when(mapper.lockGroupForMessageSend(GROUP_ID)).thenReturn(1L);
         assertThatThrownBy(() -> service.declare(GROUP_ID, USER, id, UUID.randomUUID(), name,
-                300L * 1024 * 1024, "", null)).isInstanceOfSatisfying(GroupException.class, failure -> {
+                300L * 1024 * 1024, "", null, false)).isInstanceOfSatisfying(GroupException.class, failure -> {
                     assertThat(failure.getStatus()).isEqualTo(HttpStatus.PAYLOAD_TOO_LARGE);
                     assertThat(failure.getMessage()).contains("100 MiB");
                 });

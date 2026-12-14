@@ -155,6 +155,7 @@ public class ChatController {
     @Operation(summary = "发送群聊消息", description = "一条消息可包含文本和一张 PNG/JPEG 图片")
     @ApiResponses({
             @ApiResponse(responseCode = "201", description = "发送成功"),
+            @ApiResponse(responseCode = "409", description = "图片上传已取消、过期或已重试"),
             @ApiResponse(responseCode = "400", description = "消息或图片不符合要求",
                     content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
     })
@@ -164,11 +165,12 @@ public class ChatController {
             @RequestPart(value = "image", required = false) @Parameter(description = "PNG 或 JPEG 图片") MultipartFile image,
             @RequestParam(value = "messageId", required = false)
             @Parameter(description = "消息重试时保持不变的 ID") UUID messageId,
+            @RequestParam(required = false) @Parameter(description = "已登记图片本次上传的 ID") UUID attemptId,
             @RequestParam(required = false) @Parameter(description = "要回复的同群消息 ID") UUID replyToMessageId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
         return ResponseEntity.status(201).cacheControl(CacheControl.noStore())
-                .body(chatService.sendMessage(groupId, user, content, image, messageId, replyToMessageId));
+                .body(chatService.sendMessage(groupId, user, content, image, messageId, replyToMessageId, attemptId));
     }
 
     @PostMapping(value = "/files", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
@@ -197,29 +199,30 @@ public class ChatController {
                         request.getInputStream(), messageId, optimizeVideo));
     }
 
-    @Schema(description = "文件消息登记，可附带已生成的视频封面")
+    @Schema(description = "文件或图片消息登记，可附带已生成的缩略图")
     public record Declaration(@NotNull UUID attemptId, @NotNull @Size(max = 2048) String encodedName,
                               @PositiveOrZero long byteSize, @Size(max = 4000) String content,
+                              @Schema(description = "普通图片消息传 true，作为文件发送的原图不传") Boolean image,
                               @Schema(description = "可选图片缩略图或视频封面，JPEG 最多 16 KiB 和 32640 像素") @Size(max = 16384) byte[] thumbnail,
                               @Schema(description = "要回复的同群消息 ID") UUID replyToMessageId) { }
 
     @PostMapping("/files/transfers/{messageId}")
-    @Operation(summary = "登记文件消息并确定群内顺序")
+    @Operation(summary = "登记文件或图片消息并确定群内顺序")
     public ChatMessageResponse declare(@PathVariable UUID groupId, @PathVariable UUID messageId,
                                        @Valid @RequestBody Declaration request, @AuthenticationPrincipal AuthenticatedUser user) {
         return fileMedia.declare(groupId, user, messageId, request.attemptId(), request.encodedName(),
-                request.byteSize(), request.content(), request.thumbnail(), request.replyToMessageId());
+                request.byteSize(), request.content(), request.thumbnail(), request.replyToMessageId(), Boolean.TRUE.equals(request.image()));
     }
 
     @GetMapping("/files/transfers")
-    @Operation(summary = "更新已有文件消息的传输状态")
+    @Operation(summary = "更新文件或图片消息的传输状态")
     public List<ChatMessageResponse> deliveries(@PathVariable UUID groupId, @RequestParam @Size(min = 1, max = 50) List<UUID> ids,
                                                 @AuthenticationPrincipal AuthenticatedUser user) {
         return chatFileService.deliveries(groupId, user, ids);
     }
 
     @DeleteMapping("/files/transfers/{messageId}/{attemptId}")
-    @Operation(summary = "停止本次文件发送")
+    @Operation(summary = "停止本次文件或图片发送")
     public ResponseEntity<Void> stop(@PathVariable UUID groupId, @PathVariable UUID messageId, @PathVariable UUID attemptId,
                                      @AuthenticationPrincipal AuthenticatedUser user) {
         chatFileService.stop(groupId, user, messageId, attemptId);

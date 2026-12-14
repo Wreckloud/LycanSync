@@ -152,13 +152,13 @@ class ServerManagementApplicationIT {
         var group = groups.createGroup(member, new CreateGroupRequest("付费群", "", ""));
         var room = UUID.fromString(groupMapper.findRtcRoomKey(group.id()));
         var code = groups.inviteCode(group.id(), member, false);
-        chat.sendMessage(group.id(), member, "旧消息", null, null, null);
+        chat.sendMessage(group.id(), member, "旧消息", null, null, null, null);
         assertThatThrownBy(() -> management.suspend(member, group.id(), ServerManagement.SuspensionReason.MODERATION)).isInstanceOf(GroupException.class);
         management.suspend(owner, group.id(), ServerManagement.SuspensionReason.SERVICE_ENDED);
         verify(rtc).closeRoom(room);
         assertThat(groups.findGroup(group.id(), member).suspensionReason()).isEqualTo("SERVICE_ENDED");
         assertThat(chat.findMessages(group.id(), member, null, null).messages()).hasSize(1);
-        assertThatThrownBy(() -> chat.sendMessage(group.id(), member, "新消息", null, null, null)).isInstanceOf(GroupException.class);
+        assertThatThrownBy(() -> chat.sendMessage(group.id(), member, "新消息", null, null, null, null)).isInstanceOf(GroupException.class);
         assertThatThrownBy(() -> groups.joinByCode(invitee, code)).isInstanceOf(GroupException.class);
         assertThatThrownBy(() -> groups.lockMemberRoomKey(group.id(), member)).isInstanceOf(GroupException.class);
         assertThat(groupMapper.lockRtcGroup(room)).isNull();

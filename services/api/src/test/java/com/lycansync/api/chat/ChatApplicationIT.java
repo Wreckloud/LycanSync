@@ -286,6 +286,56 @@ class ChatApplicationIT {
     }
 
     @Test
+    void shouldKeepImagePositionThroughCancellationRetryAndLostReceipt() throws Exception {
+        String sender = localAuth.register(new LocalRegistrationRequest("Sender", PASSWORD)).sessionToken();
+        String member = localAuth.register(new LocalRegistrationRequest("Member", PASSWORD)).sessionToken();
+        String group = createGroup(sender);
+        addFriend(group, sender, member);
+        String messages = "/api/groups/" + group + "/messages";
+        String transfers = "/api/groups/" + group + "/files/transfers";
+        String auth = "Bearer " + sender;
+        UUID id = UUID.randomUUID();
+        UUID first = UUID.randomUUID();
+        UUID retry = UUID.randomUUID();
+        var image = new MockMultipartFile("image", "photo.png", "image/png", PNG);
+        mvc.perform(get("/api/chat/upload-limits").header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(jsonPath("$.imageTransferSupported").value(true));
+        for (UUID attempt : List.of(first, retry)) {
+            String declaration = objectMapper.writeValueAsString(Map.of("encodedName", encodeFileName("photo.png"),
+                    "image", true, "byteSize", PNG.length, "attemptId", attempt));
+            mvc.perform(post(transfers + "/" + id).header(HttpHeaders.AUTHORIZATION, auth)
+                            .contentType(MediaType.APPLICATION_JSON).content(declaration))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.type").value("IMAGE"))
+                    .andExpect(jsonPath("$.attachment.transferStatus").value("PENDING"));
+            if (attempt.equals(first)) {
+                mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, auth).param("content", "后发文字"))
+                        .andExpect(status().isCreated());
+                mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, auth)
+                                .param("replyToMessageId", id.toString()).param("content", "不可引用未完成图片"))
+                        .andExpect(status().isBadRequest());
+                mvc.perform(delete(transfers + "/" + id + "/" + first).header(HttpHeaders.AUTHORIZATION, auth))
+                        .andExpect(status().isNoContent());
+            }
+        }
+        mvc.perform(multipart(messages).file(image).header(HttpHeaders.AUTHORIZATION, auth)
+                        .param("messageId", id.toString()).param("attemptId", first.toString()))
+                .andExpect(status().isConflict());
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(multipart(messages).file(image).header(HttpHeaders.AUTHORIZATION, auth)
+                            .param("messageId", id.toString()).param("attemptId", retry.toString()))
+                    .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(id.toString()))
+                    .andExpect(jsonPath("$.attachment.contentType").value("image/png"));
+        }
+        mvc.perform(get(transfers).param("ids", id.toString()).header(HttpHeaders.AUTHORIZATION, "Bearer " + member))
+                .andExpect(jsonPath("$[0].attachment.transferStatus").doesNotExist())
+                .andExpect(jsonPath("$[0].attachment.width").value(1));
+        mvc.perform(get(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + member))
+                .andExpect(jsonPath("$.messages.length()").value(3))
+                .andExpect(jsonPath("$.messages[1].id").value(id.toString()))
+                .andExpect(jsonPath("$.messages[2].content").value("后发文字"));
+    }
+
+    @Test
     void shouldKeepFilePositionAndEnforceCurrentLimitsBeforeUpload() throws Exception {
         String sender = localAuth.register(new LocalRegistrationRequest("Sender", PASSWORD)).sessionToken();
         String member = localAuth.register(new LocalRegistrationRequest("Member", PASSWORD)).sessionToken();

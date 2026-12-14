@@ -203,9 +203,32 @@ public class ChatService {
         return new GroupException(HttpStatus.NOT_FOUND, ApiErrorCode.CHAT_MESSAGE_NOT_FOUND, "重新编辑已过期或不可用");
     }
 
+    private ChatMessageResponse completeImage(UUID groupId, AuthenticatedUser user, ChatMessageView existing,
+                                              ChatImageValidator.ValidatedImage image, UUID attemptId) {
+        if (image == null || attemptId == null || existing.attachmentByteSize() != image.data().length) {
+            throw invalid("图片与登记信息不一致");
+        }
+        settings.checkFileSize(image.data().length);
+        // 校验并消耗本次登记，和图片写入同一事务。迟到的旧请求不能覆盖取消或重试。
+        if (mapper.finishDelivery(existing.id(), attemptId) != 1) {
+            throw new GroupException(HttpStatus.CONFLICT, ApiErrorCode.INVALID_REQUEST, "图片发送状态已改变，请重试。");
+        }
+        saveImage(existing.id(), image);
+        events.publishEvent(new ChatMessageCreatedEvent(groupId));
+        return replies.response(groupId, mapper.findSubmittedMessage(groupId, existing.id(), user.id()));
+    }
+
+    private ChatAttachmentResponse saveImage(UUID messageId, ChatImageValidator.ValidatedImage image) {
+        UUID attachmentId = UUID.randomUUID();
+        mapper.insertAttachment(new ChatAttachment(attachmentId, messageId, image.contentType(),
+                image.width(), image.height(), image.data().length, image.data()));
+        return new ChatAttachmentResponse(attachmentId, image.contentType(), image.width(), image.height(),
+                (long) image.data().length, null);
+    }
+
     @Transactional
     public ChatMessageResponse sendMessage(UUID groupId, AuthenticatedUser user, String content, MultipartFile image,
-                                           UUID requestedId, UUID replyToMessageId) {
+                                           UUID requestedId, UUID replyToMessageId, UUID attemptId) {
         groupService.requireWritable(groupId, user);
         String text = normalizeContent(content);
         ChatImageValidator.ValidatedImage validatedImage = null;
@@ -217,6 +240,7 @@ public class ChatService {
             }
         }
         if (text.isEmpty() && validatedImage == null) throw invalid("请输入消息内容或选择一张图片");
+        if (attemptId != null && (requestedId == null || validatedImage == null)) throw invalid("图片上传缺少消息 ID 或图片");
 
         if (requestedId != null) {
             if (mapper.lockGroupForMessageSend(groupId) == null) {
@@ -231,8 +255,12 @@ public class ChatService {
                         || !Objects.equals(replyToMessageId, existing.replyToMessageId())) {
                     throw invalid("消息 ID 已被占用");
                 }
+                if (existing.transferStatus() != null) {
+                    return completeImage(groupId, user, existing, validatedImage, attemptId);
+                }
                 return replies.response(groupId, existing);
             }
+            if (attemptId != null) throw invalid("未找到对应的图片登记");
             if (mapper.messageIdExists(requestedId)) throw invalid("消息 ID 已被占用");
         }
 
@@ -247,14 +275,7 @@ public class ChatService {
         mapper.insertMessage(new ChatMessage(messageId, groupId, user.id(),
                 validatedImage == null ? ChatMessageType.TEXT : ChatMessageType.IMAGE, text, now, sequenceNumber, replyToMessageId));
 
-        ChatAttachmentResponse attachment = null;
-        if (validatedImage != null) {
-            UUID attachmentId = UUID.randomUUID();
-            mapper.insertAttachment(new ChatAttachment(attachmentId, messageId, validatedImage.contentType(),
-                    validatedImage.width(), validatedImage.height(), validatedImage.data().length, validatedImage.data()));
-            attachment = new ChatAttachmentResponse(attachmentId, validatedImage.contentType(),
-                    validatedImage.width(), validatedImage.height(), (long) validatedImage.data().length, null);
-        }
+        ChatAttachmentResponse attachment = validatedImage == null ? null : saveImage(messageId, validatedImage);
         events.publishEvent(new ChatMessageCreatedEvent(groupId));
         return new ChatMessageResponse(messageId, user.id(), user.nickname(),
                 validatedImage == null ? ChatMessageType.TEXT : ChatMessageType.IMAGE, text, now, attachment, "", null, replyTo);

@@ -105,7 +105,7 @@ public class ChatFileService {
         }
         if (declaredMessageId != null) {
             ChatMessageView declaration = declaration(groupId, declaredMessageId);
-            if (!matches(declaration, user, fileName, expectedSize, normalizeContent(decodeHeaderText(content)))
+            if (!matches(declaration, user, ChatMessageType.FILE, fileName, expectedSize, normalizeContent(decodeHeaderText(content)))
                     || !"PENDING".equals(declaration.transferStatus())
                     || !mapper.isCurrentAttempt(declaredMessageId, uploadId)) throw deliveryConflict();
         }
@@ -168,10 +168,14 @@ public class ChatFileService {
 
     @Transactional
     public ChatMessageResponse declare(UUID groupId, AuthenticatedUser user, UUID id, UUID attempt,
-                                       String encodedFileName, long byteSize, String content, UUID replyToMessageId) {
+                                       String encodedFileName, long byteSize, String content, UUID replyToMessageId, boolean image) {
         groupService.requireWritable(groupId, user);
         String fileName = decodeFileName(encodedFileName);
         String text = normalizeContent(content);
+        ChatMessageType type = image ? ChatMessageType.IMAGE : ChatMessageType.FILE;
+        if (image && (byteSize <= 0 || byteSize > ChatImageValidator.MAX_BYTES)) {
+            throw new GroupException(HttpStatus.BAD_REQUEST, ApiErrorCode.INVALID_REQUEST, "图片不能为空或超过 5 MB");
+        }
         if (mapper.lockGroupForMessageSend(groupId) == null) throw deliveryConflict();
         groupService.requireWritable(groupId, user);
         ChatMessageView existing = declaration(groupId, id);
@@ -179,11 +183,12 @@ public class ChatFileService {
             if (existing.deleted()) throw deliveryConflict();
             if (!Objects.equals(replyToMessageId, existing.replyToMessageId())) throw deliveryConflict();
             if (existing.transferStatus() == null && existing.senderUserId().equals(user.id())
-                    && existing.content().equals(text) && existing.type() == ChatMessageType.FILE) return replies.response(groupId, existing);
-            if (!matches(existing, user, fileName, byteSize, text)) throw deliveryConflict();
+                    && existing.content().equals(text) && existing.type() == type) return replies.response(groupId, existing);
+            if (!matches(existing, user, type, fileName, byteSize, text)) throw deliveryConflict();
         }
         settings.checkFileSize(byteSize);
-        if (!mapper.hasFileCapacity(byteSize, properties.getMaxStorageSize())) {
+        // 普通图片仍存入 chat_attachment，不占用磁盘文件配额。
+        if (!image && !mapper.hasFileCapacity(byteSize, properties.getMaxStorageSize())) {
             throw new GroupException(HttpStatus.INSUFFICIENT_STORAGE, ApiErrorCode.CHAT_FILE_STORAGE_FULL,
                     "服务器文件存储空间不足");
         }
@@ -191,7 +196,7 @@ public class ChatFileService {
             if (mapper.messageIdExists(id)) throw deliveryConflict();
             replies.requireTarget(groupId, replyToMessageId);
             long sequence = mapper.allocateMessageSequence(groupId);
-            mapper.insertMessage(new ChatMessage(id, groupId, user.id(), ChatMessageType.FILE,
+            mapper.insertMessage(new ChatMessage(id, groupId, user.id(), type,
                     text, Instant.now(systemClock), sequence, replyToMessageId));
             mapper.insertDelivery(id, attempt, fileName, byteSize);
         } else if (mapper.retryDelivery(id, attempt) != 1) {
@@ -215,8 +220,10 @@ public class ChatFileService {
         return mapper.findDeliveries(groupId, List.of(id)).stream().findFirst().orElse(null);
     }
 
-    private boolean matches(ChatMessageView message, AuthenticatedUser user, String name, long size, String content) {
-        return message != null && message.senderUserId().equals(user.id()) && name.equals(message.attachmentFileName())
+    private boolean matches(ChatMessageView message, AuthenticatedUser user, ChatMessageType type,
+                            String name, long size, String content) {
+        return message != null && message.type() == type && message.senderUserId().equals(user.id())
+                && name.equals(message.attachmentFileName())
                 && message.attachmentByteSize() == size && message.content().equals(content);
     }
 
