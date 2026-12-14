@@ -166,8 +166,61 @@ it('断连逐步退避，成功后恢复；重试等待由销毁负责清理', a
   f.waiting[1].reject(new Error('network')); await settle();
   await vi.advanceTimersByTimeAsync(1000); expect(f.find).toHaveBeenCalledTimes(4);
   f.waiting[2].reject(new Error('network')); await settle();
-  expect(vi.getTimerCount()).toBe(1);
+  expect(vi.getTimerCount()).toBe(2); // 重试与断连快照失效
   f.scope.stop(); expect(vi.getTimerCount()).toBe(0);
   await vi.advanceTimersByTimeAsync(16000);
   expect(f.find).toHaveBeenCalledTimes(4);
+});
+
+it('断连重试悬挂时准点撤下过期状态，网络恢复后旧响应不能覆盖新快照', async () => {
+  vi.useFakeTimers();
+  const f = setup();
+  f.selected.value = 'group'; await settle();
+  await vi.advanceTimersByTimeAsync(5000);
+  const stalled = deferred<GroupPresence[]>();
+  f.find.mockReturnValueOnce(stalled.promise);
+  f.waiting[0].reject(new Error('offline')); await settle();
+  await vi.advanceTimersByTimeAsync(14_999);
+  expect(f.app.groupPresences.value.self.status).toBe('ONLINE');
+  await vi.advanceTimersByTimeAsync(1);
+  expect(f.app.groupPresences.value).toEqual({});
+  expect(f.app.presenceConnectionLost.value).toBe(true);
+  f.find.mockResolvedValueOnce([{ ...presence('self'), status: 'OFFLINE' }]);
+  f.app.refreshGroupPresence(); await settle();
+  expect(f.find.mock.calls[1][1]!.aborted).toBe(true);
+  stalled.resolve([presence('self')]); await settle();
+  expect(f.app.groupPresences.value.self.status).toBe('OFFLINE');
+  expect(f.app.presenceConnectionLost.value).toBe(false);
+});
+
+it('离线前的无变化回执不能把已清空的快照标记为同步成功', async () => {
+  vi.useFakeTimers();
+  const f = setup();
+  f.selected.value = 'group'; await settle();
+  f.waiting[0].resolve(cursor()); await settle();
+  f.app.presenceConnectionLost.value = true;
+  await vi.advanceTimersByTimeAsync(20000);
+  expect(f.app.groupPresences.value).toEqual({});
+  const pending = deferred<GroupPresence[]>();
+  f.find.mockReturnValueOnce(pending.promise);
+  f.waiting[1].resolve(cursor()); await settle();
+  expect(f.app.presenceConnectionLost.value).toBe(true);
+  pending.resolve([presence('self')]); await settle();
+  expect(f.app.groupPresences.value.self.status).toBe('ONLINE');
+  expect(f.app.presenceConnectionLost.value).toBe(false);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('重试拿到快照或切群后，旧过期计时不会清除当前成员', async () => {
+  vi.useFakeTimers();
+  const f = setup();
+  f.selected.value = 'group'; await settle();
+  f.waiting[0].reject(new Error('offline')); await settle();
+  await vi.advanceTimersByTimeAsync(21000);
+  expect(f.app.groupPresences.value.self.status).toBe('ONLINE');
+  f.app.presenceConnectionLost.value = true;
+  f.find.mockResolvedValueOnce([presence('other')]);
+  f.selected.value = 'other'; await settle();
+  await vi.advanceTimersByTimeAsync(21000);
+  expect(Object.keys(f.app.groupPresences.value)).toEqual(['other']);
 });

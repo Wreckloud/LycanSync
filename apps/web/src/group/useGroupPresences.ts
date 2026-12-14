@@ -18,6 +18,23 @@ export function useGroupPresences(selectedGroupId: Ref<string | null>,
   const recent = new Map<string, PresenceSnapshot>();
   const presenceConnectionLost = ref(false);
 
+  // 断连时按最后一次确认的时间失效，不能等下一次重试返回才撤下旧状态。
+  watch(presenceConnectionLost, (lost, _previous, onCleanup) => {
+    const groupId = selectedGroupId.value;
+    if (!lost || !groupId) return;
+    const snapshot = recent.get(groupId);
+    if (!snapshot) return;
+    const remaining = PRESENCE_CACHE_MAX_AGE_MS - (Date.now() - snapshot.checkedAt);
+    const expire = () => {
+      if (selectedGroupId.value === groupId && recent.get(groupId) === snapshot) groupPresences.value = {};
+    };
+    if (remaining <= 0) expire();
+    else {
+      const timer = setTimeout(expire, remaining);
+      onCleanup(() => clearTimeout(timer));
+    }
+  }, { flush: 'sync' });
+
   function remember(groupId: string, cursor: PresenceCursor | null) {
     recent.delete(groupId);
     recent.set(groupId, { members: groupPresences.value, cursor, checkedAt: Date.now() });
@@ -87,11 +104,12 @@ export function useGroupPresences(selectedGroupId: Ref<string | null>,
           if (!cursor || restarted || cursor.detailVersion !== nextCursor.detailVersion) {
             void refreshDetail(groupId, true);
           }
-          refreshSnapshot = changed || restarted || (cursor !== null && cursor.version !== nextCursor.version);
+          // 离线前的长轮询可能迟到并报告“无变化”，恢复时仍须拿到完整快照。
+          refreshSnapshot = presenceConnectionLost.value || changed || restarted
+            || (cursor !== null && cursor.version !== nextCursor.version);
           cursor = nextCursor;
           // 收到变更后，只有新快照读取成功才能把新游标存入缓存。
           if (!refreshSnapshot) remember(groupId, cursor);
-          presenceConnectionLost.value = false;
           retryDelayMs = 1_000;
         } catch (error) {
           if (!isCurrent()) return;
@@ -102,8 +120,6 @@ export function useGroupPresences(selectedGroupId: Ref<string | null>,
           }
           presenceConnectionLost.value = true;
           refreshSnapshot = true;
-          const snapshot = recent.get(groupId);
-          if (snapshot && Date.now() - snapshot.checkedAt >= PRESENCE_CACHE_MAX_AGE_MS) groupPresences.value = {};
           await waitForPresenceRetry(retryDelayMs, signal);
           retryDelayMs = Math.min(retryDelayMs * 2, 15_000);
         }

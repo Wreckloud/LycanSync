@@ -620,9 +620,7 @@ function handlePresenceNetworkRestored() {
   void sendHeartbeat();
   roomSummaryRefreshVersion.value++;
   void refreshRoomOccupancies(true);
-  if (selectedGroupId.value && document.visibilityState !== 'hidden') {
-    refreshGroupPresence();
-  }
+  if (selectedGroupId.value) refreshGroupPresence();
 }
 function handlePresenceNetworkLost() {
   presenceConnectionLost.value = true;
