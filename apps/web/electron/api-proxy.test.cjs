@@ -206,6 +206,56 @@ test('原件下载阻塞期间，状态、消息和文件列表走普通会话�
   assert.equal((await serve(new Request(group + '/presences'))).status, 201);
 });
 
+test('图片读取、后台传输与普通消息各用自己的连接，保留原超时和认证', async () => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  const group = '/api/groups/' + id;
+  const reports = '/api/diagnostics/reports';
+  const calls = [];
+  const timeouts = [];
+  const channel = name => ({ fetch(url, options) {
+    calls.push({ name, options });
+    return Response.json({});
+  } });
+  const { serve } = proxyFixture({
+    net: channel('core'),
+    session: { fromPartition(name, config) {
+      assert.equal(config.cache, false);
+      return channel(name);
+    } },
+    AbortSignal: { any: AbortSignal.any.bind(AbortSignal), timeout(ms) {
+      timeouts.push(ms);
+      return AbortSignal.timeout(ms);
+    } },
+  });
+  const image = { 'X-Chat-Image': '1' };
+  for (const [method, path, expected, timeout, headers] of [
+    ['GET', group + '/attachments/' + id, 'chat-downloads', 15000],
+    ['GET', group + '/attachments/' + id + '/thumbnail', 'chat-downloads', 15000],
+    ['POST', group + '/messages/' + id + '/reedit/thumbnail', 'chat-downloads', 15000],
+    ['POST', group + '/messages', 'background-transfers', 15000, image],
+    ['POST', group + '/files', 'background-transfers', 1800000],
+    ['POST', reports, 'background-transfers', 1800000],
+    ['POST', reports + '/automatic', 'background-transfers', 1800000],
+    ['GET', reports + '/' + id, 'background-transfers', 1800000],
+    ['GET', reports, 'core', 15000],
+    ['POST', reports + '/request', 'core', 15000],
+    ['POST', group + '/messages', 'core', 15000],
+    ['POST', group + '/files/transfers/' + id, 'core', 15000],
+    ['POST', '/api/rtc/token', 'core', 15000, image],
+    ['GET', group + '/presences', 'core', 15000],
+    ['GET', group + '/messages?wait=true', 'core', 52000],
+  ]) {
+    const result = await serve(new Request('lycan://app' + path, { method, headers, body: method === 'POST' ? '{}' : undefined }));
+    assert.equal(result.status, 200, path);
+    const { name, options } = calls.at(-1);
+    assert.equal(name, expected, path);
+    assert.equal(timeouts.at(-1), timeout, path);
+    assert.equal(options.headers.Authorization, 'Bearer test-session');
+    assert.equal(options.credentials, 'omit');
+    assert.equal(new Headers(options.headers).has('X-Chat-Image'), false);
+  }
+});
+
 test('原生下载仅保存已授权群文件，系统取消不请求数据，成功写盘后才返回', async t => {
   const { mkdtemp, readFile, rm } = require('node:fs/promises');
   const directory = await mkdtemp(join(require('node:os').tmpdir(), 'lycan-chat-ipc-'));

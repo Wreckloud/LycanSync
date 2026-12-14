@@ -126,7 +126,7 @@ export async function sendMessage(groupId: string, content: string, image?: File
   if (messageId) body.append('messageId', messageId);
   if (replyToMessageId) body.append('replyToMessageId', replyToMessageId);
   const response = await authenticatedFetch(messagePath(groupId), {
-    method: 'POST', headers: { Accept: 'application/json' }, body,
+    method: 'POST', headers: { Accept: 'application/json', ...(image && window.lycanDesktop ? { 'X-Chat-Image': '1' } : {}) }, body,
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000),
   }, image && progress ? fraction => progress(Math.floor(fraction * image.size)) : undefined);
   if (!response.ok) throw await readApiError(response);

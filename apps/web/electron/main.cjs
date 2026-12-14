@@ -805,10 +805,19 @@ async function serveApplication(request) {
       failureMessage = '无法连接服务器，请检查网络和服务器状态。';
       if (tokenRequest) tokenRequest.sentAt = performance.now();
       const groupList = request.method === 'GET' && url.pathname === '/api/groups';
-      // 附件读取使用独立的内存会话，避免视频分段和原件下载耗尽群聊与状态同步的连接。
       const chatFileRead = ['GET', 'HEAD'].includes(request.method)
         && (groupFileDownloadPath.test(url.pathname) || groupFileMediaPath.test(url.pathname));
-      const transport = chatFileRead ? session.fromPartition('chat-downloads', { cache: false }) : net;
+      const chatImageRead = (request.method === 'GET' && groupAttachmentPath.test(url.pathname))
+        || (request.method === 'POST' && groupMessageReeditPath.test(url.pathname) && url.pathname.endsWith('/thumbnail'));
+      // 图片和文字共用消息接口。只在本机选通道，不转发标记，也不解析 multipart 正文。
+      const chatImageUpload = request.method === 'POST' && groupMessagePath.test(url.pathname)
+        && request.headers.get('X-Chat-Image') === '1';
+      // 大流量读写各用独立内存会话，给长轮询、文字和入房凭证保留普通连接。
+      let transport = net;
+      if (chatFileRead || chatImageRead) transport = session.fromPartition('chat-downloads', { cache: false });
+      else if (streamingUpload || chatImageUpload || routePolicy.reportTransfer) {
+        transport = session.fromPartition('background-transfers', { cache: false });
+      }
       const response = await transport.fetch(new URL(url.pathname + url.search, backend).href, {
         method: request.method,
         headers: { ...(body ? { 'Content-Type': request.headers.get('Content-Type') || 'application/json' } : {}),

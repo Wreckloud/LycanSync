@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { authenticatedFetch } from '../auth/authApi';
-import { desktopMediaUrl, videoPreviewStatus, fetchCompatibleVideo, downloadFile, fetchChatThumbnail, findMessages } from './chatApi';
+import { desktopMediaUrl, videoPreviewStatus, fetchCompatibleVideo, downloadFile, fetchChatThumbnail, findMessages, sendMessage } from './chatApi';
 
 vi.mock('../auth/authApi', () => ({ authenticatedFetch: vi.fn(), readApiError: vi.fn() }));
 
@@ -16,6 +16,18 @@ it('等待新消息沿用增量游标与固定路径，历史读取不进入长�
   expect(vi.mocked(authenticatedFetch).mock.calls[1][0]).toBe('/api/groups/group/messages?beforeMessageId=older');
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
+
+it('仅桌面端的图片消息标记为后台传输，文字和浏览器请求保持原样', async () => {
+  vi.stubGlobal('window', { lycanDesktop: {} });
+  vi.mocked(authenticatedFetch).mockImplementation(async () => Response.json({ id: 'sent' }));
+  const image = new File(['test'], 'test.png', { type: 'image/png' });
+  await sendMessage('group', '', image);
+  await sendMessage('group', '普通文字');
+  vi.stubGlobal('window', {});
+  await sendMessage('group', '', image);
+  expect(vi.mocked(authenticatedFetch).mock.calls.map(([, init]) =>
+    new Headers(init?.headers).get('X-Chat-Image'))).toEqual(['1', null, null]);
+});
 
 const attachment = { id: 'file', byteSize: 3, contentType: 'application/octet-stream', fileName: 'sample.bin' };
 
