@@ -109,6 +109,7 @@ interface NativeCaptureDiagnostics {
   microphoneDelivery?: {
     pipeReadPackets: number; lastPipeReadAgeMs: number | null; maxPipeReadGapMs: number | null;
     lastMainStallMs: number | null; lastMainStallAgeMs: number | null;
+    mainStallWindowMs: number | null; mainStallThreadCpuMs: number | null;
     hostDroppedChunks: number | null; hostDropSampleAgeMs: number | null;
     lastDropAgeMs: number | null; lastDropPipeGapMs: number | null; lastDropBatchChunks: number | null;
     lastDropAckWaitMs: number | null; acknowledgedChunks: number; maxAckMs: number | null;

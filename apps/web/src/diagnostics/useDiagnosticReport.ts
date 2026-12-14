@@ -401,6 +401,8 @@ export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, alias
         maxPipeReadGapMs: numeric(native.microphoneDelivery.maxPipeReadGapMs),
         lastMainStallMs: numeric(native.microphoneDelivery.lastMainStallMs),
         lastMainStallAgeMs: numeric(native.microphoneDelivery.lastMainStallAgeMs),
+        mainStallWindowMs: numeric(native.microphoneDelivery.mainStallWindowMs),
+        mainStallThreadCpuMs: numeric(native.microphoneDelivery.mainStallThreadCpuMs),
         hostDroppedChunks: numeric(native.microphoneDelivery.hostDroppedChunks),
         hostDropSampleAgeMs: numeric(native.microphoneDelivery.hostDropSampleAgeMs),
         lastDropAgeMs: numeric(native.microphoneDelivery.lastDropAgeMs),

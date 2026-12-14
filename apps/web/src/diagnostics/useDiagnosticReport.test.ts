@@ -1150,7 +1150,8 @@ it('OBS 摘要分开记录宿主、页面和编码帧率，纹理桥丢帧只取
   first.native.microphoneCapture = { sourceState: 1, sourceFrames: 48000, framesReceived: 47040, pushToTalk: true, transmissionAllowed: false };
   Object.assign(first.native.microphoneCapture, { device: 'private-device' });
   first.native.microphoneDelivery = { pipeReadPackets: 120, lastPipeReadAgeMs: 8, maxPipeReadGapMs: 1250,
-    lastMainStallMs: 1100, lastMainStallAgeMs: 35, hostDroppedChunks: 95, hostDropSampleAgeMs: 0,
+    lastMainStallMs: 1100, lastMainStallAgeMs: 35, mainStallWindowMs: 1350, mainStallThreadCpuMs: 0,
+    hostDroppedChunks: 95, hostDropSampleAgeMs: 0,
     lastDropAgeMs: 18, lastDropPipeGapMs: 9, lastDropBatchChunks: 1, lastDropAckWaitMs: 320,
     acknowledgedChunks: 100, maxAckMs: 330, mainDroppedChunks: 16, rendererDroppedChunks: 3, workletDroppedChunks: 1, queuedChunks: 2, recoveredAudioMs: 75 };
   Object.assign(first.native.microphoneDelivery, { device: 'private-device' });
@@ -1186,6 +1187,7 @@ it('OBS 摘要分开记录宿主、页面和编码帧率，纹理桥丢帧只取
   expect(result.samples[0].native).toMatchObject({ helperVersion: '32.2.2', captureBackend: 'obsLibobs' });
   expect(result.samples[0].native.microphoneCapture).toEqual({ sourceState: 1, sourceFrames: 48000, framesReceived: 47040, pushToTalk: true, transmissionAllowed: false, processingMetrics: null });
   expect(result.samples[0].native.microphoneDelivery).toMatchObject({ lastMainStallMs: 1100,
+    mainStallWindowMs: 1350, mainStallThreadCpuMs: 0,
     lastDropAgeMs: 18, lastDropPipeGapMs: 9, lastDropBatchChunks: 1, lastDropAckWaitMs: 320,
     acknowledgedChunks: 100, maxAckMs: 330, hostDroppedChunks: 95, mainDroppedChunks: 16, rendererDroppedChunks: 3, workletDroppedChunks: 1, recoveredAudioMs: 75 });
   expect(result.samples[0].native.microphoneDelivery).not.toHaveProperty('device');
