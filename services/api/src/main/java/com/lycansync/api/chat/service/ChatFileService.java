@@ -37,6 +37,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
@@ -54,6 +55,7 @@ import java.util.concurrent.locks.Lock;
 @Slf4j
 public class ChatFileService {
 
+    private static final long DELIVERY_RENEWAL_MS = Duration.ofMinutes(10).toMillis();
     private static final int COPY_BUFFER_SIZE = 64 * 1024;
     private final ChatMapper mapper;
     private final ChatFileQuotaService quotaService;
@@ -130,7 +132,7 @@ public class ChatFileService {
                 // 另一请求可能在等待额度行锁时完成；归还本次预留，不重复接收文件。
                 ChatMessageView completedUpload = mapper.findFileMessage(groupId, uploadId, user.id());
                 if (completedUpload != null) return replies.response(groupId, completedUpload);
-                writeTemporaryFile(input, temporaryFile, expectedSize);
+                writeTemporaryFile(input, temporaryFile, expectedSize, declaredMessageId, uploadId);
                 var attachment = storeUpload(temporaryFile, storedFile, attachmentId, fileName, expectedSize, optimizeVideo);
                 ChatMessageResponse response = transactions.execute(status -> persistMessageInTransaction(groupId,
                         user, attachmentId, uploadId, attachment.fileName(), content, attachment.byteSize(), declaredMessageId));
@@ -325,7 +327,9 @@ public class ChatFileService {
         return new ChatFileMetadata(attachmentId, attachmentName, attachmentBytes);
     }
 
-    private void writeTemporaryFile(InputStream input, Path path, long expectedSize) throws IOException {
+    private void writeTemporaryFile(InputStream input, Path path, long expectedSize, UUID messageId,
+                                    UUID uploadId) throws IOException {
+        long renewAt = systemClock.millis() + DELIVERY_RENEWAL_MS;
         Path directory = properties.getStorageDirectory().toAbsolutePath().normalize();
         Files.createDirectories(directory.resolve(".tmp"));
         long total = 0;
@@ -345,6 +349,11 @@ public class ChatFileService {
                 }
                 ByteBuffer bytes = ByteBuffer.wrap(buffer, 0, read);
                 while (bytes.hasRemaining()) output.write(bytes);
+                // 只为确实收到新内容的慢上传续期，不复活已经取消、过期或被重试替换的登记。
+                if (messageId != null && read > 0 && systemClock.millis() >= renewAt) {
+                    if (mapper.extendActiveDelivery(messageId, uploadId) != 1) throw deliveryConflict();
+                    renewAt = systemClock.millis() + DELIVERY_RENEWAL_MS;
+                }
             }
             if (total != expectedSize) throw new IncompleteUploadException();
             output.force(true);

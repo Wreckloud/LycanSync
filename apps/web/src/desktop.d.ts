@@ -249,6 +249,7 @@ interface Window {
     saveDiagnosticSnapshot(report: string): Promise<number | null>;
     downloadChatFile(id: string, path: string, name: string, size: number, onProgress: (loaded: number) => void): Promise<'saved' | 'cancelled' | 'expired' | { error: string }>;
     copyChatVideo?: (id: string, path: string, name: string, size: number) => Promise<'saved' | 'cancelled' | 'expired' | { error: string }>;
+    updateFileTraffic(state: import('../electron/chat-pacing.mjs').FileTrafficState): void;
     cancelChatDownload(id: string): void;
     getSavedDiagnosticReport(): Promise<{ kind?: 'screen-media' | 'previous-run'; startedAt: string; endedAt: string; clientVersion: string | null; savedAt: string; bytes: number } | null>;
     clearSavedDiagnosticReports(): Promise<void>;

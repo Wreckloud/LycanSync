@@ -478,6 +478,41 @@ describe('room media lifecycle', () => {
     } finally { scope.stop(); }
   });
 
+  it('通话保护只消费本机采样，重连优先保护，离房后旧反馈不能重新限速', async () => {
+    configureNativeMicrophoneDesktop();
+    vi.useFakeTimers();
+    const scope = effectScope();
+    const fileTraffic = vi.fn();
+    const rtc = scope.run(() => useRtcRoom({ inputGain: 1,
+      processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: false },
+      events: { fileTraffic } }))!;
+    try {
+      await rtc.join('voice');
+      expect(fileTraffic).toHaveBeenCalledWith('start');
+      const pending = deferred<Map<string, unknown>>();
+      const sample = (count: number, seconds: number) => new Map<string, unknown>([
+        ['transport', { id: 'transport', type: 'transport', selectedCandidatePairId: 'pair' }],
+        ['pair', { type: 'candidate-pair', id: 'pair', state: 'succeeded',
+          responsesReceived: count, currentRoundTripTime: seconds }],
+      ]);
+      const getStats = vi.fn().mockResolvedValueOnce(sample(1, 0.020)).mockResolvedValueOnce(sample(2, 0.100))
+        .mockReturnValue(pending.promise);
+      Object.assign(rtc.room.value!, { engine: { pcManager: { publisher: { getStats } } } });
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(fileTraffic.mock.calls.slice(-2)).toEqual([['good'], ['poor']]);
+      expect(getStats).toHaveBeenCalledTimes(2);
+      mockRoom().emit('trackSubscribed', { receiver: {} }, { source: Track.Source.ScreenShare, setEnabled: vi.fn() });
+      expect(fileTraffic).toHaveBeenLastCalledWith('start');
+      mockRoom().emit('connectionStateChanged', 'reconnecting');
+      expect(fileTraffic).toHaveBeenLastCalledWith('poor');
+      mockRoom().emit('connectionStateChanged', 'connected');
+      await rtc.leave();
+      pending.resolve(sample(3, 0.2));
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(fileTraffic).toHaveBeenLastCalledWith('off');
+    } finally { scope.stop(); }
+  });
+
   it('延迟同步阻塞时本机继续测量，发送不排队，失败后只发新值', async () => {
     configureNativeMicrophoneDesktop();
     vi.useFakeTimers();

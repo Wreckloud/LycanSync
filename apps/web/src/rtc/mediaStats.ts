@@ -140,7 +140,7 @@ export function readTransportFeedback(report: RTCStatsReport, transportId: strin
 export function createRoomLatencySampler(room: Room) {
   let previousTransport: NonNullable<Room['engine']['pcManager']>['subscriber'];
   let previousFeedback: ReturnType<typeof readTransportFeedback> | undefined;
-  return async () => {
+  return async (observe?: (report: RTCStatsReport, pairId: string | null, milliseconds: number | null) => void) => {
     const manager = room.engine?.pcManager;
     const transport = manager?.mode === 'subscriber-primary' ? manager.subscriber : manager?.publisher;
     if (transport !== previousTransport) {
@@ -153,6 +153,7 @@ export function createRoomLatencySampler(room: Room) {
     for (const stat of report.values()) {
       if (stat.type !== 'transport' || !stat.selectedCandidatePairId) continue;
       previousFeedback = readTransportFeedback(report, stat.id, previousFeedback);
+      observe?.(report, previousFeedback.candidatePairId, previousFeedback.milliseconds);
       return previousFeedback.milliseconds;
     }
     return null;

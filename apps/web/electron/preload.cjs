@@ -218,6 +218,7 @@ contextBridge.exposeInMainWorld('lycanDesktop', {
     try { return await ipcRenderer.invoke('chat:download', id, path, name, size); }
     finally { ipcRenderer.removeListener('chat:download-progress', listener); }
   },
+  updateFileTraffic: state => ipcRenderer.send('chat:file-traffic', state),
   cancelChatDownload: id => ipcRenderer.send('chat:cancel-download', id),
   exportDiagnosticReport: report => ipcRenderer.invoke('diagnostics:export', report),
   prepareDiagnosticUpload: report => ipcRenderer.invoke('diagnostics:prepare-upload', report),

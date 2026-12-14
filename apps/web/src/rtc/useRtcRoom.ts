@@ -22,6 +22,7 @@ import { SCREEN_ANNOTATIONS_TOPIC, useScreenAnnotations, type AnnotationOverlayP
 import { DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY, DEFAULT_SCREEN_SHARE_QUALITY, recommendedScreenShareQuality, validateCustomScreenShareQuality, canPublishScreenShareMiddleLayer, screenShareContentHint, screenShareDegradationPreference, screenShareLowerLayers, screenShareQuality, screenShareThumbnailPreset, screenShareVideoPreset, type CustomScreenShareQuality, type ScreenShareQualityId } from './screenShareQuality';
 import { syncScreenShareViewing } from './screenShareViewing';
 import { startRoomLatency } from './roomLatency';
+import type { FileTrafficState } from '../../electron/chat-pacing.mjs';
 import { startLowLatency } from './lowLatency';
 import { startScreenShareReceiveProtection } from './screenShareReceiveProtection';
 
@@ -34,6 +35,7 @@ const PROCESSING_UNSUPPORTED_NOTICE = '这项声音处理设置需要重新开�
 const MICROPHONE_STOP_NOTICE = '停止麦克风时发生问题，已禁止发送声音。请重启应用后再开麦。';
 
 interface RtcRoomEvents {
+  fileTraffic?(state: FileTrafficState): void;
   beforeMicrophoneChange?(): Promise<void>;
   participantJoined?(identity: string): void;
   participantLeft?(identity: string): void;
@@ -159,8 +161,13 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   const status = ref<RoomStatus>('idle');
   const joinStage = ref<'microphone' | 'credentials' | 'connecting' | null>(null);
   const participants = shallowRef<Participant[]>([]);
+  watch(status, state => {
+    if (state === 'joining') options?.events?.fileTraffic?.('start');
+    if (state === 'reconnecting') options?.events?.fileTraffic?.('poor');
+    if (state === 'idle') options?.events?.fileTraffic?.('off');
+  }, { flush: 'sync' });
   watch(() => status.value === 'connected' ? room.value : null, (current, _, onCleanup) => {
-    if (current) onCleanup(startRoomLatency(current));
+    if (current) onCleanup(startRoomLatency(current, options?.events?.fileTraffic));
   }, { flush: 'sync' });
   watch(() => status.value === 'connected' && (options?.lowLatency?.() ?? DEFAULT_AUDIO_PREFERENCES.lowLatency)
     ? room.value : null, (current, _, onCleanup) => {
@@ -453,6 +460,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   }
 
   onScopeDispose(() => {
+    options?.events?.fileTraffic?.('off');
     void stopApplicationAudio().catch(reportNativeAudioCleanupFailure);
     microphoneVersion++;
     microphoneIntent.value = false;
@@ -597,6 +605,8 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       currentRoom.on(RoomEvent.TrackUnsubscribed, () => queueMicrotask(refresh));
       currentRoom.on(RoomEvent.TrackSubscribed, (_track, publication, participant) => {
         if (activeRoom.value === currentRoom && publication.source === Track.Source.ScreenShare) {
+          // 新增画面时先让出文件带宽，避免等到下一轮延迟升高才减速。
+          if (status.value === 'connected') options?.events?.fileTraffic?.('start');
           syncScreenShareViewing(publication);
           if (participant) annotations.query(participant.identity, publication.trackSid);
         }
@@ -643,7 +653,10 @@ export function useRtcRoom(options?: RtcRoomOptions) {
           // 发布请求发送后、SID 分配前的暂停变化要在发布完成后重新同步。
           track.emit(track.isMuted ? TrackEvent.Muted : TrackEvent.Unmuted, track);
         }
-        if (publication.source === Track.Source.ScreenShare) options?.events?.screenShareStarted?.();
+        if (publication.source === Track.Source.ScreenShare) {
+          if (activeRoom.value === currentRoom && status.value === 'connected') options?.events?.fileTraffic?.('start');
+          options?.events?.screenShareStarted?.();
+        }
         refresh();
       });
       currentRoom.on(RoomEvent.TrackUnpublished, (publication, participant) => {

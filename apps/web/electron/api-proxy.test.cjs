@@ -235,7 +235,7 @@ test('图片读取、后台传输与普通消息各用自己的连接，保留�
     ['GET', group + '/attachments/' + id + '/thumbnail', 'chat-downloads', 15000],
     ['POST', group + '/messages/' + id + '/reedit/thumbnail', 'chat-downloads', 15000],
     ['POST', group + '/messages', 'background-transfers', 15000, image],
-    ['POST', group + '/files', 'background-transfers', 1800000],
+    ['POST', group + '/files', 'background-transfers', undefined],
     ['POST', reports, 'background-transfers', 1800000],
     ['POST', reports + '/automatic', 'background-transfers', 1800000],
     ['GET', reports + '/' + id, 'background-transfers', 1800000],
@@ -251,11 +251,40 @@ test('图片读取、后台传输与普通消息各用自己的连接，保留�
     assert.equal(result.status, 200, path);
     const { name, options } = calls.at(-1);
     assert.equal(name, expected, path);
-    assert.equal(timeouts.at(-1), timeout, path);
+    assert.equal(timeouts.pop(), timeout, path);
     assert.equal(options.headers.Authorization, 'Bearer test-session');
     assert.equal(options.credentials, 'omit');
     assert.equal(new Headers(options.headers).has('X-Chat-Image'), false);
   }
+});
+
+test('只有主窗口可调整文件流量，原件分段由保存入口指定，普通请求不能借用', async t => {
+  const main = readFileSync(join(__dirname, 'main.cjs'), 'utf8');
+  const { updateFileTraffic, fetchFileDownload } = require('./chat-pacing.mjs');
+  t.after(() => updateFileTraffic('off'));
+  let update;
+  runInNewContext(main.slice(main.indexOf("ipcMain.on('chat:file-traffic'"), main.indexOf("ipcMain.on('chat:cancel-download'")), {
+    ipcMain: { on(_channel, handler) { update = handler; } }, trustedSender: event => event.trusted, updateFileTraffic,
+  });
+  const id = '11111111-1111-4111-8111-111111111111';
+  const url = 'lycan://app/api/groups/' + id + '/files/' + id;
+  const ranges = [];
+  const { serve } = proxyFixture({ net: { fetch(_url, { headers }) {
+    ranges.push(headers.Range);
+    return new Response(new Uint8Array(65536));
+  } } });
+  const signal = new AbortController().signal;
+  const read = () => fetchFileDownload(65536, signal, range =>
+    serve(new Request(url, { signal, headers: range ? { Range: range } : {} }), true));
+  update({ trusted: false }, 'poor');
+  await read();
+  update({ trusted: true }, 'poor');
+  update({ trusted: true }, 'invalid');
+  await read();
+  await serve(new Request(url, { headers: { Range: 'bytes=0-9' } }));
+  update({ trusted: true }, 'off');
+  await read();
+  assert.deepEqual(ranges, [undefined, 'bytes=0-32767', undefined, undefined]);
 });
 
 test('原生下载仅保存已授权群文件，系统取消不请求数据，成功写盘后才返回', async t => {
@@ -283,6 +312,7 @@ test('原生下载仅保存已授权群文件，系统取消不请求数据，�
     trustedSender: event => event.trusted, closing: false, chatDownloads, mainWindow: {},
     AbortController, setTimeout, clearTimeout, APP_ORIGIN: 'lycan://app', serveApplication: serve, resolve, win32: require('node:path').win32,
     app: { getPath: () => directory }, dialog: { showSaveDialog: async () => ({ canceled, filePath }) },
+    fetchFileDownload: require('./chat-pacing.mjs').fetchFileDownload,
     saveChatDownload: require('./chat-download.cjs').saveChatDownload,
     clipboardVideoDownload: undefined, cleanChatClipboard: () => {}, commitClipboard: write => write(),
     chatVideoClipboard: { async copy(name, response, size) {

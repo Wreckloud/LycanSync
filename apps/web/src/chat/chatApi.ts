@@ -1,3 +1,4 @@
+import { fetchFileDownload, fileDownloads, fileUploads } from '../../electron/chat-pacing.mjs';
 import { authenticatedFetch, readApiError } from '../auth/authApi';
 import { nextPresenceWaitRequest } from '../group/groupApi';
 
@@ -184,22 +185,25 @@ export async function fileStates(groupId: string, ids: string[], signal: AbortSi
   return response.json();
 }
 
+function watchFileProgress(signal: AbortSignal, failure: string) {
+  const idle = new AbortController();
+  let timer: ReturnType<typeof setTimeout>;
+  function renew() {
+    clearTimeout(timer);
+    timer = setTimeout(() => idle.abort(new Error(failure)), 60_000);
+  }
+  renew();
+  return { signal: AbortSignal.any([signal, idle.signal]), renew, stop: () => clearTimeout(timer) };
+}
+
 export async function sendFile(groupId: string, file: Pick<File, 'name' | 'size' | 'stream'>, uploadId: string, signal: AbortSignal,
   onProgress: (loadedBytes: number) => void, messageId: string): Promise<ChatMessage> {
   // 桌面端由代理按实际分块发送计时，页面读完文件时网络可能还在上传。
-  const idle = window.lycanDesktop ? null : new AbortController();
-  const signals = [signal, AbortSignal.timeout(30 * 60_000)];
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  function renew() {
-    if (!idle) return;
-    clearTimeout(timer);
-    timer = setTimeout(() => idle.abort(new Error('文件上传长时间没有进展，请检查网络后重试。')), 60_000);
-  }
-  if (idle) signals.push(idle.signal);
+  const idle = window.lycanDesktop ? null : watchFileProgress(signal, '文件上传长时间没有进展，请检查网络后重试。');
   try {
-    renew();
-    const body = trackBytes(file.stream(), bytes => {
-      renew();
+    const source = file.stream();
+    const body = trackBytes(idle ? fileUploads.stream(source, idle.signal) : source, bytes => {
+      idle?.renew();
       onProgress(bytes);
     });
     const response = await authenticatedFetch('/api/groups/' + encodeURIComponent(groupId) + '/files', {
@@ -214,12 +218,12 @@ export async function sendFile(groupId: string, file: Pick<File, 'name' | 'size'
       },
       body,
       duplex: 'half',
-      signal: AbortSignal.any(signals),
+      signal: idle?.signal ?? signal,
     } as RequestInit & { duplex: 'half' });
     if (!response.ok) throw await readApiError(response);
     return await response.json() as ChatMessage;
   } finally {
-    clearTimeout(timer);
+    idle?.stop();
   }
 }
 
@@ -257,17 +261,16 @@ export async function downloadFile(groupId: string, attachment: ChatAttachment, 
   // 系统保存对话框不能强制关闭，但取消后的迟到选择不得创建写入或发起下载。
   signal.throwIfAborted();
   const writer = await handle.createWritable();
+  const idle = watchFileProgress(signal, '下载长时间没有进展，已停止。请重试。');
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
     signal.throwIfAborted();
-    const response = await authenticatedFetch(
-      path,
-      { headers: { Accept: 'application/octet-stream' },
-        signal: AbortSignal.any([signal, AbortSignal.timeout(30 * 60_000)]) },
-    );
+    const response = await fetchFileDownload(attachment.byteSize, idle.signal, range => authenticatedFetch(path, {
+      headers: { Accept: 'application/octet-stream', ...(range ? { Range: range } : {}) }, signal: idle.signal,
+    }));
     if (!response.ok) throw await readApiError(response);
     if (!response.body) throw new Error('服务器未返回文件内容');
-    reader = response.body.getReader();
+    reader = fileDownloads.stream(response.body, idle.signal).getReader();
     let loadedBytes = 0;
     while (true) {
       const { done, value } = await reader.read();
@@ -275,7 +278,8 @@ export async function downloadFile(groupId: string, attachment: ChatAttachment, 
       if (done) break;
       if (value.byteLength > attachment.byteSize - loadedBytes) throw new Error('文件未能完整下载，请重试。');
       await writer.write(value);
-      signal.throwIfAborted();
+      idle.signal.throwIfAborted();
+      if (value.byteLength) idle.renew();
       loadedBytes += value.byteLength;
       onProgress(loadedBytes);
     }
@@ -287,6 +291,7 @@ export async function downloadFile(groupId: string, attachment: ChatAttachment, 
     await writer.abort().catch(() => undefined);
     throw reason;
   } finally {
+    idle.stop();
     reader?.releaseLock();
   }
 }

@@ -29,6 +29,7 @@ import GroupMenu from './components/GroupMenu.vue';
 import ViewingConnectionStatus from './components/ViewingConnectionStatus.vue';
 import VoiceConnectionTower from './components/VoiceConnectionTower.vue';
 import GroupManagementDialog from './components/GroupManagementDialog.vue';
+import { updateFileTraffic } from '../electron/chat-pacing.mjs';
 import { CHAT_TRANSFERS, createChatTransfers } from './chat/useChatTransfers';
 import GroupChat from './components/GroupChat.vue';
 import { CHAT_REEDITS, createChatReedits } from './chat/chatReedits';
@@ -215,6 +216,10 @@ const rtc = reactive(useRtcRoom({
   inputGain: inputGain.value,
   processing: audioProcessing,
   events: {
+    fileTraffic: state => {
+      if (desktop?.updateFileTraffic) desktop.updateFileTraffic(state);
+      else updateFileTraffic(state);
+    },
     beforeMicrophoneChange: (): Promise<void> => microphoneTest.stop(),
     participantJoined: callSounds.participantJoined,
     participantLeft: callSounds.participantLeft,

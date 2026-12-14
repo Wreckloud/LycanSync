@@ -133,6 +133,33 @@ function setup() {
   return { writer, handle, picker, controller: new AbortController(), progress: vi.fn() };
 }
 
+it('浏览器文件持续有进度时可跨过原半小时限制，随后停滞仍撤销临时写入', async () => {
+  vi.useFakeTimers();
+  const { writer, controller, progress } = setup();
+  const cancel = vi.fn();
+  let source!: ReadableStreamDefaultController<Uint8Array<ArrayBuffer>>;
+  const body = new ReadableStream<Uint8Array<ArrayBuffer>>({ start(stream) { source = stream; }, cancel });
+  vi.mocked(authenticatedFetch).mockResolvedValue(new Response(body));
+  try {
+    const download = downloadFile('group', { ...attachment, byteSize: 50 }, controller.signal, progress);
+    for (let i = 0; i < 40; i++) {
+      await vi.advanceTimersByTimeAsync(50_000);
+      source.enqueue(new Uint8Array([1]));
+    }
+    await vi.advanceTimersByTimeAsync(59999);
+    expect(progress).toHaveBeenLastCalledWith(40);
+    expect(writer.abort).not.toHaveBeenCalled();
+    const failed = expect(download).rejects.toThrow('没有进展');
+    await vi.advanceTimersByTimeAsync(1);
+    await failed;
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(writer.abort).toHaveBeenCalledOnce();
+    expect(writer.close).not.toHaveBeenCalled();
+    expect(body.locked).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally { vi.useRealTimers(); }
+});
+
 it('正常下载逐块写入，完成后提交保存', async () => {
   const { writer, picker, controller, progress } = setup();
   await downloadFile('group', attachment, controller.signal, progress);

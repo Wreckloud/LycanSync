@@ -1,5 +1,7 @@
 const { Readable } = require('node:stream');
 
+const { fileUploads } = require('./chat-pacing.mjs');
+
 const UPLOAD_IDLE_MS = 60_000;
 
 // 分块发送让文件读取跟随网络写入，避免代理提前读完整份文件后把慢上传判作停滞。
@@ -9,7 +11,7 @@ function uploadChatFile(net, session, url, { method, headers, body, signal, redi
   return new Promise((resolve, reject) => {
     const request = net.request({ url, method, session, headers, redirect, credentials });
     request.chunkedEncoding = true;
-    const source = Readable.fromWeb(body);
+    const source = Readable.fromWeb(fileUploads.stream(body, signal));
     let reply;
     let finished = false;
     const timer = setTimeout(() => {
