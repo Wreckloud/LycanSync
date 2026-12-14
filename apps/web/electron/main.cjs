@@ -176,6 +176,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'lycan', privileges: {
 } }]);
 
 let mainWindow;
+let lastWindowChangeAt;
 const screenShareWindows = createScreenShareWindows(bounds => screen.getDisplayMatching(bounds).workArea);
 let closing = false;
 let canClose = false;
@@ -417,6 +418,7 @@ const obsAudioHost = new ObsAudioHostManager({
 
 const nativeMicrophone = createNativeMicrophone({ host: obsAudioHost, getWindow: () => mainWindow,
   createChannel: () => new MessageChannelMain(),
+  stallContext: () => ({ video: nativeVideo.current, lastWindowChangeAt }),
   forkDelivery: () => utilityProcess.fork(resolve(__dirname, 'microphone-delivery.cjs'), [], { serviceName: 'LycanSync Microphone' }),
   isClosing: () => closing, writeDiagnostic: writeMediaDiagnostic });
 
@@ -1033,6 +1035,9 @@ if (!app.requestSingleInstanceLock()) {
       finishClose();
     });
     mainWindow.once('ready-to-show', () => mainWindow.show());
+    for (const event of ['focus', 'blur', 'show', 'hide', 'minimize', 'restore', 'maximize', 'unmaximize']) {
+      mainWindow.on(event, () => { lastWindowChangeAt = performance.now(); });
+    }
     mainWindow.on('focus', desktopTray.dismissRemoteRequestNotice);
     for (const event of ['blur', 'minimize', 'hide']) {
       mainWindow.on(event, desktopTray.notifyPendingRemoteRequest);

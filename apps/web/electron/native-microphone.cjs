@@ -1,7 +1,8 @@
 const { randomUUID } = require('node:crypto');
 const { validNativeAudioSessionId } = require('./native-audio-session.cjs');
 
-const LOOP_SAMPLE_MS = 250;
+// 间隔超过 200 ms 的心跳才取现场，避免 250 ms 的停顿被旧采样周期掩盖。
+const LOOP_SAMPLE_MS = 100;
 const WORKLET_CONNECT_TIMEOUT_MS = 5000;
 const SNAPSHOT_TIMEOUT_MS = 500;
 
@@ -10,7 +11,20 @@ function mainStallSinceHeartbeat(audio, now) {
   const delayMs = windowMs - LOOP_SAMPLE_MS;
   if (delayMs < 100) return null;
   const cpu = audio.loopThreadCpu && process.threadCpuUsage(audio.loopThreadCpu);
-  return { at: now, delayMs, windowMs, threadCpuMs: cpu ? Math.round((cpu.user + cpu.system) / 1000) : null };
+  const { video, lastWindowChangeAt } = audio.stallContext();
+  const age = at => at == null ? null : Math.max(0, Math.round(now - at));
+  const sync = video?.lastSlowTextureSync;
+  const ack = video?.lastSlowTextureAck;
+  return {
+    at: now, delayMs, windowMs, threadCpuMs: cpu ? Math.round((cpu.user + cpu.system) / 1000) : null,
+    // 只留主窗口、当前采集及慢纹理操作相对心跳的时间，不持有窗口或旧共享对象。
+    context: {
+      windowChangeAgeMs: age(lastWindowChangeAt), captureStartAgeMs: age(video?.startedAt),
+      suspensionChangeAgeMs: age(video?.suspensionChangedAt), suspended: video?.suspended ?? null,
+      textureSyncStage: sync?.stage ?? null, textureSyncMs: sync?.durationMs ?? null, textureSyncAgeMs: age(sync?.at),
+      textureAckMs: ack?.durationMs ?? null, textureAckAgeMs: age(ack?.at),
+    },
+  };
 }
 
 function microphoneDelivery(audio, snapshot) {
@@ -22,6 +36,7 @@ function microphoneDelivery(audio, snapshot) {
     lastMainStallAgeMs: stall ? Math.round(now - stall.at) : null,
     mainStallWindowMs: stall?.windowMs ?? null,
     mainStallThreadCpuMs: stall?.threadCpuMs ?? null,
+    mainStallContext: stall?.context ?? null,
     hostDroppedChunks: audio.hostDroppedChunks,
     hostDropSampleAgeMs: audio.hostSampleAt === null ? null : Math.round(now - audio.hostSampleAt),
   };
@@ -45,7 +60,7 @@ function validMicrophoneSettings(settings) {
 
 // 主进程保留设备、权限和会话控制。每次开麦只转交一次端口，停止后不复用交付进程。
 function createNativeMicrophone({ host: obsAudioHost, getWindow, createChannel, forkDelivery, isClosing,
-  writeDiagnostic: writeMediaDiagnostic, platform = process.platform }) {
+  stallContext, writeDiagnostic: writeMediaDiagnostic, platform = process.platform }) {
   let nativeMicrophoneSession;
   let lastMicrophoneDroppedChunks = 0;
 
@@ -155,7 +170,7 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, createChannel, 
     lastMicrophoneDroppedChunks = 0;
     const pipeId = randomUUID();
     const audio = {
-      sessionId, pipeId, snapshotId: 0, stopping: false, failureNotified: false,
+      sessionId, pipeId, stallContext, snapshotId: 0, stopping: false, failureNotified: false,
       hostDroppedChunks: null, hostSampleAt: null, hostStarted: false, hostReady: false,
       loopTick: performance.now(), loopThreadCpu: process.threadCpuUsage?.(), lastStall: null,
     };

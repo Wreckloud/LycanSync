@@ -330,7 +330,7 @@ test('不合法配置及错误会话不能启动或更改设备', async context 
   await manager.stop('voice-session');
 });
 
-function microphoneBridge({ readyPort = true, host, writeDiagnostic = async () => {}, window, platform = 'win32', isClosing = () => false } = {}) {
+function microphoneBridge({ readyPort = true, stallContext = () => ({}), host, writeDiagnostic = async () => {}, window, platform = 'win32', isClosing = () => false } = {}) {
   const servers = [], requests = [], messages = [], ports = [], deliveries = [];
   function createChannel() {
     const port = new EventEmitter();
@@ -362,7 +362,7 @@ function microphoneBridge({ readyPort = true, host, writeDiagnostic = async () =
     },
     getDiagnostics: async () => ({ droppedChunks: 0 }),
   };
-  const capture = createNativeMicrophone({ host, createChannel, writeDiagnostic, getWindow: () => window, isClosing, platform,
+  const capture = createNativeMicrophone({ host, createChannel, stallContext, writeDiagnostic, getWindow: () => window, isClosing, platform,
     forkDelivery: () => {
       const child = createDeliveryFixture(() => {
         const server = new EventEmitter();
@@ -647,6 +647,32 @@ test('管道恢复与故障快照保留主循环停顿和清理前的队列', as
   } finally {
     const stopping = f.capture.stop('voice-session');
     f.stopped(); await stopping;
+  }
+});
+
+test('250 毫秒停顿保留当时的窗口与采集状态，后续恢复不改写旧现场', async context => {
+  let clock = 1000;
+  context.mock.method(performance, 'now', () => clock);
+  const video = { startedAt: 500, suspended: true, suspensionChangedAt: 1190, sourceId: 'private-window',
+    lastSlowTextureSync: { stage: 'import', at: 1230, durationMs: 150 },
+    lastSlowTextureAck: { stage: 'ack', at: 1001, durationMs: 60 } };
+  const f = microphoneBridge({ stallContext: () => ({ video, lastWindowChangeAt: 1100 }) });
+  await startMicrophoneBridge(f);
+  try {
+    clock = 1250;
+    await delay(120);
+    video.suspended = false;
+    video.lastSlowTextureSync.stage = 'release';
+    clock = 1300;
+    const delivery = (await f.capture.diagnostics()).microphoneDelivery;
+    assert.equal(delivery.lastMainStallMs, 150);
+    assert.equal(delivery.lastMainStallAgeMs, 50);
+    assert.deepEqual(delivery.mainStallContext, {
+      windowChangeAgeMs: 150, captureStartAgeMs: 750, suspensionChangeAgeMs: 60, suspended: true,
+      textureSyncStage: 'import', textureSyncMs: 150, textureSyncAgeMs: 20, textureAckMs: 60, textureAckAgeMs: 249,
+    });
+  } finally {
+    const stopping = f.capture.stop('voice-session'); f.stopped(); await stopping;
   }
 });
 

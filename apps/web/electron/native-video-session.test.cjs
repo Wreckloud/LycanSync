@@ -393,10 +393,15 @@ test('暂停事件只更新当前宿主会话，页面销毁不打断暂停状�
   sandbox.nativeVideo.suspend({ videoSessionId: sessionId }, { sessionId, suspended: true });
   sandbox.nativeVideo.suspend(state, { sessionId: 'old', suspended: true });
   assert.equal(video.suspended, undefined);
+  assert.equal(video.suspensionChangedAt, undefined);
   sandbox.mainWindow.webContents.isDestroyed = () => true;
   sandbox.mainWindow.webContents.send = () => { throw new Error('Object has been destroyed'); };
   sandbox.nativeVideo.suspend(state, { sessionId, suspended: true });
   assert.equal(video.suspended, true);
+  const changedAt = video.suspensionChangedAt;
+  assert.ok(Number.isFinite(changedAt));
+  sandbox.nativeVideo.suspend(state, { sessionId, suspended: true });
+  assert.equal(video.suspensionChangedAt, changedAt);
   await sandbox.nativeVideo.stop(sessionId);
   sandbox.nativeVideo.suspend(state, { sessionId, suspended: false });
   assert.equal(video.suspended, true);

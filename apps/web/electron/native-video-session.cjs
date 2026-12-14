@@ -41,6 +41,7 @@ function createNativeVideoSession({ host: obsCaptureHost, mediaHelper, getSource
         || (video.helperState && video.helperState !== state)
         || state.videoSessionId !== event.sessionId) return;
     video.helperState = state;
+    if (video.suspended !== event.suspended) video.suspensionChangedAt = performance.now();
     video.suspended = event.suspended;
     if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
       mainWindow.webContents.send('media:native-video-suspended', event);

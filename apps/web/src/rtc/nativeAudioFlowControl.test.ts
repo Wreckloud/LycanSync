@@ -132,7 +132,7 @@ async function mainAudio(channels: number, publishing = true) {
     getWindow: () => window, getVideo: () => video,
     getRecording: () => ({}), isClosing: () => false, platform: 'win32',
     capability: () => ({ available: true, reason: 'windowsApplicationLoopbackProcessTree' }),
-    forkDelivery: () => createDeliveryFixture(() => server),
+    stallContext: () => ({}), forkDelivery: () => createDeliveryFixture(() => server),
     createPipeServer: () => server, writeDiagnostic: async () => {},
   });
   const stop = () => capture.stop(channels === 1 ? 'session-b' : video.sessionId);
