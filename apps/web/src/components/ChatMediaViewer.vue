@@ -18,6 +18,7 @@ const title = computed(() => props.attachment.fileName || '图片');
 const source = ref('');
 const error = ref('');
 const previewFailed = ref(false);
+const videoInterrupted = computed(() => !props.localSource && !source.value && previewFailed.value && format.value?.kind === 'video');
 const loading = ref(false);
 const transfers = inject(CHAT_TRANSFERS)!;
 const cache = inject(ACCOUNT_CACHE, null);
@@ -282,7 +283,10 @@ function playbackFailed(code?: number | Event) {
     emit('ready');
     previewFailed.value = true;
     if (props.localSource) { error.value = '此文件暂时无法在应用中预览，仍可作为附件发送。'; return; }
-    if (code === 1 || code === 2) { error.value = '视频加载中断，请重试。'; return; }
+    if (code === 1 || code === 2) {
+      error.value = videoInterrupted.value ? '视频加载中断，自动重试未成功。' : '视频加载中断，请重试。';
+      return;
+    }
     if (format.value?.kind === 'video' && !compatible.value) { void convertVideo(false); return; }
     error.value = '这个文件暂时无法预览，可以下载后打开。';
   }
@@ -301,12 +305,13 @@ onScopeDispose(() => {
 
 <template>
   <div v-show="!inlineLoading" class="dialog-backdrop chat-media-backdrop" v-on="backdropEvents" @keydown.esc.stop="close">
-    <section ref="dialog" class="chat-media-viewer" :class="{ 'media-viewer-shell': format?.kind === 'image' || format?.kind === 'video' }" role="dialog" aria-modal="true" :aria-label="title" tabindex="-1" @keydown="keepDialogFocus">
+    <section ref="dialog" class="chat-media-viewer" :class="{ 'media-viewer-shell': !videoInterrupted && (format?.kind === 'image' || format?.kind === 'video'), 'video-interrupted': videoInterrupted }"
+      role="dialog" aria-modal="true" :aria-label="title" tabindex="-1" @keydown="keepDialogFocus">
       <header v-if="format?.kind === 'audio' || !source || (previewFailed && format?.kind === 'image')">
         <strong id="chat-media-title" :title="title">{{ title }}</strong>
         <button ref="closeButton" type="button" aria-label="关闭查看器" title="关闭查看器" @click="close"><X :size="18" /></button>
       </header>
-      <div class="chat-media-stage" :aria-busy="loading">
+      <div v-if="!videoInterrupted" class="chat-media-stage" :aria-busy="loading">
         <ChatImageSurface v-if="source && format?.kind === 'image' && !previewFailed" :source="source" :title="title" :downloadable="!localSource"
           :original-label="thumbnail ? '查看原图 · ' + formatAttachmentSize(attachment.byteSize) : undefined" :original="original"
           :percent="originalPercent" :original-error="originalError" @original-request="loadOriginal()" @close="close" @download="download" @error="playbackFailed" />
@@ -336,12 +341,14 @@ onScopeDispose(() => {
         </div>
         <span v-else-if="loadingHint" role="status">正在加载…</span>
       </div>
-      <div v-if="!localSource && (format?.kind === 'audio' || !source || (previewFailed && format?.kind === 'image'))" class="media-fallback-tools">
+      <div v-if="!localSource && !videoInterrupted && (format?.kind === 'audio' || !source || (previewFailed && format?.kind === 'image'))" class="media-fallback-tools">
         <button type="button" aria-label="下载文件" title="下载文件" :disabled="downloading || (imageMessage && !source)" @click="download"><Download :size="20" /></button>
       </div>
       <footer v-if="error || downloadTask?.error" class="chat-media-feedback">
         <span role="alert">{{ error || downloadTask?.error }}</span>
+        <span v-if="videoInterrupted && downloadTask?.error" role="alert">{{ downloadTask.error }}</span>
         <button v-if="error && !localSource && !converting" type="button" @click="load('manual')">{{ conversion === 'failed' ? '重试原片' : '重试' }}</button>
+        <button v-if="videoInterrupted" type="button" :disabled="downloading" @click="download">{{ downloading ? '正在下载…' : '下载原文件' }}</button>
       </footer>
     </section>
   </div>
@@ -367,4 +374,8 @@ onScopeDispose(() => {
 .media-viewer-tools .convert-action, .compatible-label { width: auto; padding: 0 14px; white-space: nowrap; }
 .compatible-label { display: grid; place-items: center; background: #171c22cc; color: var(--muted); font-size: 13px; }
 .chat-media-feedback button { flex-shrink: 0; }
+.chat-media-viewer.video-interrupted { width: min(360px, 100%); height: auto; }
+.video-interrupted .chat-media-feedback { border-top: 0; flex-wrap: wrap; justify-content: flex-end; }
+.video-interrupted span { width: 100%; overflow-wrap: anywhere; }
+.video-interrupted span:first-child { color: var(--text); }
 </style>

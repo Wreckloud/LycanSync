@@ -2152,23 +2152,72 @@ test('慢速录像先展示封面，同次配文独立发送并在两个客户�
   } finally { finish(); await peer.close(); }
 });
 
-test('旧视频缓存无法播放且兼容转换失败时，重试取回可播放的原片', async ({ page }) => {
+async function mockChatVideo(page: Page, clip: Buffer, respond: (route: Route, path: string) => Promise<void> | void) {
   await mockChatShell(page);
-  const clip = readFileSync(new URL('./fixtures/chat-clip.webm', import.meta.url));
   const message = fileMessage('clip-message', 'clip', '短片.webm');
   message.attachment!.byteSize = clip.length;
-  let downloads = 0, conversions = 0, finish = false;
   await page.route('**/api/groups**', route => {
     const url = new URL(route.request().url());
     if (url.pathname === '/api/groups') return route.fulfill({ json: [group] });
     if (url.pathname === '/api/groups/' + groupId) return route.fulfill({ json: group });
+    if (url.pathname.endsWith('/presences')) return route.fulfill({ json: [] });
+    if (url.pathname.endsWith('/presence-changes')) return new Promise<void>(() => {});
     if (url.pathname.endsWith('/messages')) return route.fulfill({ json: { messages: url.searchParams.has('afterMessageId') ? [] : [message], hasMore: false } });
     if (url.pathname.endsWith('/thumbnail')) return route.fulfill({ status: 204 });
-    if (url.pathname.endsWith('/preview')) {
+    return respond(route, url.pathname);
+  });
+}
+
+test('桌面视频启动停滞只重连一次，仍失败可下载原文件或重试播放', async ({ page }) => {
+  const clip = readFileSync(new URL('./fixtures/chat-clip.webm', import.meta.url));
+  let attempts = 0, conversions = 0;
+  await mockChatVideo(page, clip, (route, path) => {
+    if (path.endsWith('/preview')) conversions++;
+    if (path.endsWith('/files/clip/media')) {
+      // 前两次不返回响应头，只有用户手动重试时才恢复传输。
+      if (++attempts <= 2) return;
+      return route.fulfill({ contentType: 'video/webm', body: clip });
+    }
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('/');
+  const open = page.getByRole('button', { name: '预览 短片.webm' });
+  await expect(open).toBeVisible();
+  await page.evaluate(() => {
+    Object.assign(window, { lycanDesktop: {
+      downloadChatFile: async (_id: string, path: string, name: string) => {
+        document.body.dataset.downloaded = path + '|' + name;
+        return 'saved';
+      },
+    } });
+  });
+  await page.setViewportSize({ width: 960, height: 600 });
+  await open.click();
+  const viewer = page.getByRole('dialog', { name: '短片.webm' });
+  await expect.poll(() => attempts).toBe(2);
+  await expect(viewer).toBeHidden();
+  await expect(viewer.getByRole('alert')).toContainText('视频加载中断');
+  expect(attempts).toBe(2);
+  expect(conversions).toBe(0);
+  await viewer.screenshot({ path: test.info().outputPath('video-retry.png') });
+  await viewer.getByRole('button', { name: '下载原文件' }).click();
+  await expect(page.locator('body')).toHaveAttribute('data-downloaded', '/api/groups/' + groupId + '/files/clip|短片.webm');
+  await viewer.getByRole('button', { name: '重试', exact: true }).click();
+  await expect.poll(() => viewer.locator('video').evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThanOrEqual(3);
+  expect(attempts).toBe(3);
+  await page.keyboard.press('Escape');
+  await expect(viewer).toBeHidden();
+});
+
+test('旧视频缓存无法播放且兼容转换失败时，重试取回可播放的原片', async ({ page }) => {
+  const clip = readFileSync(new URL('./fixtures/chat-clip.webm', import.meta.url));
+  let downloads = 0, conversions = 0, finish = false;
+  await mockChatVideo(page, clip, (route, path) => {
+    if (path.endsWith('/preview')) {
       if (route.request().method() === 'POST') conversions++;
       return route.fulfill({ json: { status: conversions === 0 ? 'absent' : finish ? 'failed' : 'processing', message: finish ? '视频转换未能完成。' : null } });
     }
-    if (url.pathname.endsWith('/files/clip')) {
+    if (path.endsWith('/files/clip')) {
       downloads++;
       return route.fulfill({ contentType: 'video/webm', body: clip });
     }
