@@ -3798,7 +3798,7 @@ describe('room media lifecycle', () => {
     }
   });
 
-  it('reports a process-loopback window target failure without blaming the playback device', async () => {
+  async function withWindowAudioShare(check: (rtc: ReturnType<typeof useRtcRoom>) => Promise<void>) {
     configureNativeScreenDesktop();
     rtcMocks.nativeStarts.mockResolvedValue({ sessionId: 'native-session', changed: true });
     rtcMocks.nativeStops.mockResolvedValue({ changed: true });
@@ -3813,20 +3813,52 @@ describe('room media lifecycle', () => {
     }))!;
     try {
       await rtc.join('group-audio-target-error');
-      expect(rtc.microphoneEnabled.value).toBe(true);
       rtcMocks.published.mockClear();
-      await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
-      await waitForSharedAudio();
-      await rtcMocks.nativeAudioError('screenShareAudioTargetUnavailable');
-      expect(rtc.notice.value).toContain('共享声音的应用已关闭，或当前无法取得声音');
-      expect(rtc.notice.value).not.toContain('默认播放设备');
-      expect(rtcMocks.unpublishing).toHaveBeenCalledWith(rtcMocks.published.mock.calls[1][0], true);
-      expect(rtcMocks.unpublishing.mock.calls[0][0]).not.toBe(rtcMocks.published.mock.calls[0][0]);
-      expect(rtcMocks.nativeAudioStops).toHaveBeenCalledWith(rtcMocks.nativeAudioStarts.mock.calls.find(call => call[1] === 'native-session')?.[2]);
+      await check(rtc);
+      expect(rtcMocks.nativeAudioStops).toHaveBeenCalledWith(rtcMocks.nativeAudioStarts.mock.calls[0][2]);
     } finally {
       await rtc.leave();
       scope.stop();
     }
+  }
+
+  it.each(['声音', '画面'])('共享窗口关闭时，%s先结束也静默撤下两条轨道', async (first) => {
+    await withWindowAudioShare(async (rtc) => {
+      await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
+      await waitForSharedAudio();
+      if (first === '画面') rtcMocks.nativeError('captureTargetClosed');
+      await rtcMocks.nativeAudioError('screenShareAudioTargetUnavailable');
+      expect(rtc.notice.value).toBe('');
+      if (first === '声音') rtcMocks.nativeError('captureTargetClosed');
+      await vi.waitFor(() => expect(rtc.screenShareActive.value).toBe(false));
+      expect(rtc.notice.value).toBe('');
+      expect(rtcMocks.unpublishing).toHaveBeenCalledWith(rtcMocks.published.mock.calls[0][0], true);
+      expect(rtcMocks.unpublishing).toHaveBeenCalledWith(rtcMocks.published.mock.calls[1][0], true);
+    });
+  });
+
+  it('启动共享声音时关窗，忽略桌面端返回的窗口失效错误', async () => {
+    await withWindowAudioShare(async (rtc) => {
+      rtcMocks.nativeAudioStarts.mockRejectedValueOnce(new Error('Error: screenShareAudioTargetUnavailable'));
+      await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
+      await vi.waitFor(() => expect(rtcMocks.nativeAudioStops).toHaveBeenCalledOnce());
+      expect(rtc.notice.value).toBe('');
+      rtcMocks.nativeError('captureTargetClosed');
+      await vi.waitFor(() => expect(rtc.screenShareActive.value).toBe(false));
+      expect(rtc.notice.value).toBe('');
+    });
+  });
+
+  it('窗口声音采集故障只撤下声音，保留画面并提示', async () => {
+    await withWindowAudioShare(async (rtc) => {
+      await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
+      await waitForSharedAudio();
+      await rtcMocks.nativeAudioError('screenShareAudioFailed');
+      expect(rtc.notice.value).toContain('共享声音已停止，画面仍在共享（声音连接已中断）');
+      expect(rtc.screenShareActive.value).toBe(true);
+      expect(rtcMocks.unpublishing).toHaveBeenCalledOnce();
+      expect(rtcMocks.unpublishing).toHaveBeenCalledWith(rtcMocks.published.mock.calls[1][0], true);
+    });
   });
 
   it('浏览器调用 Chromium 共享来源并发布画面', async () => {

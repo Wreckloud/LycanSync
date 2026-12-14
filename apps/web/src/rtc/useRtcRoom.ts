@@ -888,22 +888,26 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     }
   }
 
+  function isShareWindowClosed(resource: ScreenShareResource, code: string) {
+    // 声音可能先发现同一个窗口消失。结束共享或跟随游戏切窗由画面会话统一处理。
+    return resource.kind === 'window' && /(?:^|: )screenShareAudioTargetUnavailable$/.test(code);
+  }
+
   function createScreenShareAudioSession(currentRoom: Room, resource: ScreenShareResource,
     desktop: NonNullable<Window['lycanDesktop']>) {
     const session = new NativeScreenAudioSession(desktop, {
       onError: (code) => {
         if (nativeScreenAudioSession !== session || activeRoom.value !== currentRoom) return;
         nativeScreenAudioSession = null;
-        let reason = '声音连接已中断';
-        if (code === 'screenShareAudioTargetUnavailable') {
-          reason = resource.audioMode === 'systemMix' ? '默认播放设备已断开或切换'
-            : resource.kind === 'window' ? '共享声音的应用已关闭，或当前无法取得声音' : '共享声音目标不可用';
-        } else if (code === 'screenShareAudioFormatUnsupported') {
-          reason = '当前系统音频格式暂不支持';
-        } else if (resource.audioMode === 'systemMix') {
-          reason = '默认播放设备已断开，或无法取得设备声音';
-        }
-        if (!(resource.captureSettings?.followGame === 'league' && code === 'screenShareAudioTargetUnavailable')) {
+        if (!isShareWindowClosed(resource, code)) {
+          let reason = '声音连接已中断';
+          if (code === 'screenShareAudioTargetUnavailable') {
+            reason = resource.audioMode === 'systemMix' ? '默认播放设备已断开或切换' : '共享声音目标不可用';
+          } else if (code === 'screenShareAudioFormatUnsupported') {
+            reason = '当前系统音频格式暂不支持';
+          } else if (resource.audioMode === 'systemMix') {
+            reason = '默认播放设备已断开，或无法取得设备声音';
+          }
           notice.value = `共享声音已停止，画面仍在共享（${reason}）。`;
         }
         const track = screenAudioPublication(currentRoom.localParticipant)?.track;
@@ -1927,14 +1931,14 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       if (publishStartedAt !== undefined) publishMs = audioStartupEndedAt - publishStartedAt;
       if (isCurrentTask()) {
         const code = error instanceof Error ? error.message : '';
+        if (enabled && (isShareWindowClosed(resource, code) || (session && nativeScreenAudioSession !== session))) return false;
         if (!enabled || code === 'nativeAudioStopNotConfirmed' || code.includes('screenShareAudioAlreadyRunning')) {
           notice.value = '共享声音尚未确认停止，请稍后重试。';
         } else {
           let reason = '共享声音未能开启，请检查声音来源后重试';
           if (code === 'screenShareAudioUnsupported') reason = '当前 Windows 版本不支持共享电脑声音';
           else if (code === 'screenShareAudioTargetUnavailable') {
-            reason = resource.kind === 'window' ? '无法取得所选应用的声音，请确认应用仍在运行'
-              : resource.audioMode === 'systemMix' ? '默认播放设备不可用或已切换' : '共享声音目标不可用';
+            reason = resource.audioMode === 'systemMix' ? '默认播放设备不可用或已切换' : '共享声音目标不可用';
           } else if (code === 'screenShareAudioFormatUnsupported') reason = '当前系统音频格式暂不支持';
           notice.value = `仅共享画面：${reason}。`;
         }
