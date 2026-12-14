@@ -1939,7 +1939,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
           if (code === 'screenShareAudioUnsupported') reason = '当前 Windows 版本不支持共享电脑声音';
           else if (code === 'screenShareAudioTargetUnavailable') {
             reason = resource.audioMode === 'systemMix' ? '默认播放设备不可用或已切换' : '共享声音目标不可用';
-          } else if (code === 'screenShareAudioFormatUnsupported') reason = '当前系统音频格式暂不支持';
+          } else if (/(?:^|: )screenShareAudioFormatUnsupported$/.test(code)) reason = '当前系统音频格式暂不支持';
           notice.value = `仅共享画面：${reason}。`;
         }
       }

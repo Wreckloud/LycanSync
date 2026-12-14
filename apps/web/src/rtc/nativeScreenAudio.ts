@@ -92,7 +92,7 @@ export class NativeScreenAudioSession {
       const format = await this.nativeStartCommand;
       if (format.channels !== 2 || format.bitsPerSample !== 32 || format.nominalChunkMs !== 10
           || !Number.isInteger(format.sampleRate) || format.sampleRate < 8000 || format.sampleRate > 192000) {
-        throw new Error('screenAudioFormatUnsupported');
+        throw new Error('screenShareAudioFormatUnsupported');
       }
       if (this.stopped) throw new Error('screenAudioSessionStopped');
       this.startupTiming = { pluginLoadMs: format.pluginLoadMs, captureReadyMs: format.captureReadyMs };

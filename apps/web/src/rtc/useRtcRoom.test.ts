@@ -3849,6 +3849,16 @@ describe('room media lifecycle', () => {
     });
   });
 
+  it.each(['screenShareAudioFormatUnsupported', 'Error: screenShareAudioFormatUnsupported'])(
+    '共享声音格式不受支持时保留画面并说明原因：%s', async (code) => {
+      await withWindowAudioShare(async (rtc) => {
+        rtcMocks.nativeAudioStarts.mockRejectedValueOnce(new Error(code));
+        await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
+        await vi.waitFor(() => expect(rtc.notice.value).toBe('仅共享画面：当前系统音频格式暂不支持。'));
+        expect(rtc.screenShareActive.value).toBe(true);
+      });
+    });
+
   it('窗口声音采集故障只撤下声音，保留画面并提示', async () => {
     await withWindowAudioShare(async (rtc) => {
       await rtc.setMediaEnabled(Track.Source.ScreenShare, true);

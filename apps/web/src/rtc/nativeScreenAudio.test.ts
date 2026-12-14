@@ -113,9 +113,9 @@ describe('NativeScreenAudioSession', () => {
   });
 });
 
-function cleanupHarness() {
+function cleanupHarness(sampleRate = 48000) {
   const fakes = createFakes();
-  const format = { sampleRate: 48000 as const, channels: 2 as const,
+  const format = { sampleRate, channels: 2 as const,
     bitsPerSample: 32 as const, nominalChunkMs: 10 as const, pluginLoadMs: 12, captureReadyMs: 340 };
   const started = vi.fn(async () => format);
   const stopped = vi.fn(async () => ({ changed: true }));
@@ -148,6 +148,13 @@ function deferred<T>() {
 }
 
 describe('NativeScreenAudioSession cleanup failures', () => {
+  it('采样率不受支持时报告共享声音格式错误并释放原生采集', async () => {
+    const harness = cleanupHarness(0);
+    await expect(harness.start()).rejects.toThrow('screenShareAudioFormatUnsupported');
+    expect(harness.stopped).toHaveBeenCalledOnce();
+    expect(harness.addModule).not.toHaveBeenCalled();
+  });
+
   it('separates native startup from graph preparation without creating another capture or timer', async () => {
     const harness = cleanupHarness();
     const moduleReady = deferred<void>();
