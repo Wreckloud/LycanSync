@@ -30,6 +30,7 @@ const input = ref<HTMLInputElement | null>(null);
 const filtered = computed(() => props.members.filter((member) =>
   (member.userId === props.user.id ? props.user.nickname : member.nickname).toLowerCase().includes(search.value.trim().toLowerCase())));
 const loadingHint = useLoadingHint(() => props.loading && !props.members.length && !props.failed);
+const unsyncedHint = useLoadingHint(() => filtered.value.some(member => props.status(member) === null), 1000, () => props.groupId);
 const profileAnchor = ref<HTMLElement | null>(null);
 const profileUserId = ref('');
 const profileMember = computed(() => props.members.find(member => member.userId === profileUserId.value));
@@ -159,9 +160,11 @@ async function toggleSearch() {
     <div class="members-list" :class="{ 'group-content-ready': members.length > 0 }">
       <p v-if="loadingHint" class="group-hint" role="status">正在读取成员…</p>
       <p v-if="search.trim() && !loading && !failed && !filtered.length" class="group-hint" role="status">没有找到匹配的成员</p>
-      <div v-for="member in filtered" :key="member.userId" class="group-member-row" :class="{ 'is-offline': status(member) === 'OFFLINE' }"
+      <p v-if="unsyncedHint" class="member-sync-hint" role="status">状态未同步</p>
+      <div v-for="member in filtered" :key="member.userId" class="group-member-row"
+        :class="{ 'is-offline': status(member) === 'OFFLINE', 'is-unsynced': status(member) === null }"
         tabindex="0" role="button" :aria-label="`查看 ${member.userId === user.id ? user.nickname : member.nickname} 的资料`" aria-haspopup="dialog"
-        :aria-expanded="profileAnchor !== null && profileUserId === member.userId"
+        :aria-description="statusLabel(member)" :aria-expanded="profileAnchor !== null && profileUserId === member.userId"
         @mouseenter="queueProfile(member, $event)" @mouseleave="leaveProfile"
         @focus="showProfile(member, $event.currentTarget as HTMLElement)"
         @click="showProfile(member, $event.currentTarget as HTMLElement)"
@@ -171,6 +174,7 @@ async function toggleSearch() {
           <img v-if="member.userId === user.id ? user.avatar : member.avatar" :src="member.userId === user.id ? user.avatar : member.avatar" alt="" />
           <span v-else class="group-member-initial">{{ member.nickname.slice(0, 1) }}</span>
           <span v-if="status(member) === 'ONLINE' || status(member) === 'AWAY'" class="status-dot" :class="status(member)" />
+          <span v-else-if="status(member) === null" class="member-status-unknown" aria-hidden="true">?</span>
         </span>
         <span class="group-member-info">
           <span class="group-member-name"><span>{{ member.userId === user.id ? user.nickname : member.nickname }}</span>

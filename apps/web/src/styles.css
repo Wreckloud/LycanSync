@@ -465,6 +465,14 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
   .member-activity.is-active .activity-content { display: inline; }
   .member-activity.is-scrolling .activity-viewport { text-overflow: ellipsis; }
 }
+.member-sync-hint { margin: 0 0 6px; color: var(--muted); font-size: 12px; line-height: 18px; }
+.group-member-row.is-unsynced { color: var(--muted); }
+.is-unsynced .group-member-avatar > :is(img, .group-member-initial) { filter: grayscale(1); opacity: .72; }
+.member-status-unknown {
+  position: absolute; right: -2px; bottom: -2px; display: grid; place-items: center;
+  width: 15px; height: 15px; border: 2px solid var(--panel-sidebar); border-radius: 50%;
+  background: var(--muted); color: var(--panel-sidebar); font-size: 10px; font-weight: 700; line-height: 1;
+}
 .group-member-row.is-offline { color: #6b727b; }
 .group-member-row.is-offline .group-member-avatar { filter: grayscale(1); opacity: .48; }
 .group-member-row.is-offline .group-member-role { color: #626a74; }

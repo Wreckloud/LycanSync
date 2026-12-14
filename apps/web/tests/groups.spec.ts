@@ -538,3 +538,52 @@ test('群成员状态长轮询变化后立即刷新完整快照', async ({ page 
     releasePoll();
   }
 });
+
+test('成员状态断连时区分未知和离线，重试成功后原地恢复', async ({ page }, testInfo) => {
+  const user = { id: userId, nickname: '山岚', avatar: '', administrator: true };
+  const offlineId = 'a093dddf-70a3-4bb1-a43b-b3ac5c437cc6';
+  const awayId = '4e602970-b857-431e-8b44-0aa92818c887';
+  const members = [[userId, user.nickname], [friendId, '六月'], [offlineId, '听松'], [awayId, '小川']].map(([id, nickname]) =>
+    ({ userId: id, nickname, avatar: '', role: id === userId ? 'OWNER' : 'MEMBER', joinedAt: '2026-09-12T00:00:00Z' }));
+  const group = { id: groupId, name: '周末开黑', description: '', avatar: '', role: 'OWNER', memberCount: members.length,
+    createdAt: '2026-09-12T00:00:00Z', updatedAt: '2026-09-12T00:00:00Z', members };
+  await page.route('**/api/auth/options', route => route.fulfill({ json: { mode: 'invite', qqAvailable: false } }));
+  await page.route('**/api/system/initialization', route => route.fulfill({ json: { initialized: true } }));
+  await page.route('**/api/auth/me', route => route.fulfill({ json: user }));
+  await page.route('**/api/auth/session', route => route.fulfill({ json: user }));
+  let connected = false;
+  await page.route('**/api/groups**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/groups') return route.fulfill({ json: [{ ...group, members: undefined }] });
+    if (path === '/api/groups/' + groupId) return route.fulfill({ json: group });
+    if (path.endsWith('/messages')) return route.fulfill({ json: { messages: [], hasMore: false } });
+    if (path.endsWith('/presence-changes')) return holdPresencePoll(route);
+    if (path.endsWith('/presences')) {
+      if (!connected) return route.fulfill({ status: 503, json: { detail: '状态服务暂不可用' } });
+      return route.fulfill({ json: members.map((member, i) => ({
+        userId: member.userId, status: ['ONLINE', 'ONLINE', 'OFFLINE', 'AWAY'][i], lastSeenAt: null,
+        activityType: null, activityName: null, activityStartedAt: null,
+      })) });
+    }
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('/');
+  const panel = page.getByLabel('群组成员', { exact: true });
+  const rows = panel.locator('.group-member-row');
+  await expect(panel.getByText('状态未同步', { exact: true })).toBeVisible();
+  await expect(panel.locator('.member-status-unknown')).toHaveCount(3);
+  await expect(panel.locator('.is-offline')).toHaveCount(0);
+  await expect(rows.filter({ hasText: '听松' }).locator('.status-dot')).toHaveCount(0);
+  await expect(rows.filter({ hasText: '听松' })).toHaveAttribute('aria-description', '状态未同步');
+  const bounds = (await panel.boundingBox())!;
+  const clip = { ...bounds, height: 240 };
+  await page.screenshot({ path: testInfo.outputPath('presence-unknown.png'), clip, animations: 'disabled' });
+  connected = true;
+  await expect(panel.locator('.member-status-unknown')).toHaveCount(0);
+  await expect(panel.locator('.member-sync-hint')).toHaveCount(0);
+  await expect(rows.filter({ hasText: '六月' }).locator('.status-dot.ONLINE')).toBeVisible();
+  await expect(rows.filter({ hasText: '小川' }).locator('.status-dot.AWAY')).toBeVisible();
+  await expect(rows.last()).toHaveClass(/is-offline/);
+  await expect(rows.last()).toContainText('听松');
+  await page.screenshot({ path: testInfo.outputPath('presence-restored.png'), clip, animations: 'disabled' });
+});
