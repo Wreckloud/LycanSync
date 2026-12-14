@@ -112,7 +112,7 @@ function trackBytes(stream: ReadableStream<Uint8Array<ArrayBuffer>>, progress: (
   return stream.pipeThrough(new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
     transform(chunk, controller) {
       loaded += chunk.byteLength;
-      progress(loaded);
+      if (chunk.byteLength) progress(loaded);
       controller.enqueue(chunk);
     },
   }));
@@ -184,23 +184,41 @@ export async function fileStates(groupId: string, ids: string[], signal: AbortSi
 
 export async function sendFile(groupId: string, file: Pick<File, 'name' | 'size' | 'stream'>, uploadId: string, signal: AbortSignal,
   onProgress: (loadedBytes: number) => void, messageId: string): Promise<ChatMessage> {
-  const body = trackBytes(file.stream(), onProgress);
-  const response = await authenticatedFetch('/api/groups/' + encodeURIComponent(groupId) + '/files', {
-    method: 'POST',
-    headers: {
-      Accept: 'application/json',
-      'Content-Type': 'application/octet-stream',
-      'X-File-Message': messageId,
-      'X-File-Name': headerText(file.name),
-      'X-File-Size': String(file.size),
-      'X-Upload-Id': uploadId,
-    },
-    body,
-    duplex: 'half',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(30 * 60_000)]),
-  } as RequestInit & { duplex: 'half' });
-  if (!response.ok) throw await readApiError(response);
-  return response.json() as Promise<ChatMessage>;
+  // 桌面端由代理按实际分块发送计时，页面读完文件时网络可能还在上传。
+  const idle = window.lycanDesktop ? null : new AbortController();
+  const signals = [signal, AbortSignal.timeout(30 * 60_000)];
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  function renew() {
+    if (!idle) return;
+    clearTimeout(timer);
+    timer = setTimeout(() => idle.abort(new Error('文件上传长时间没有进展，请检查网络后重试。')), 60_000);
+  }
+  if (idle) signals.push(idle.signal);
+  try {
+    renew();
+    const body = trackBytes(file.stream(), bytes => {
+      renew();
+      onProgress(bytes);
+    });
+    const response = await authenticatedFetch('/api/groups/' + encodeURIComponent(groupId) + '/files', {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/octet-stream',
+        'X-File-Message': messageId,
+        'X-File-Name': headerText(file.name),
+        'X-File-Size': String(file.size),
+        'X-Upload-Id': uploadId,
+      },
+      body,
+      duplex: 'half',
+      signal: AbortSignal.any(signals),
+    } as RequestInit & { duplex: 'half' });
+    if (!response.ok) throw await readApiError(response);
+    return await response.json() as ChatMessage;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 interface WritableFileHandle {

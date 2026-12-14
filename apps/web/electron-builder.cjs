@@ -24,6 +24,7 @@ module.exports = {
     'dist/**/*',
     'electron/main.cjs',
     'electron/chat-download.cjs',
+    'electron/chat-upload.cjs',
     'electron/chat-clipboard.cjs',
     'electron/audio-shortcuts.cjs',
     'electron/media-background.cjs',

@@ -43,6 +43,12 @@ async function mockFileDeclaration(route: Route) {
   return route.fulfill({ json: pending });
 }
 
+// 在各用例的群组通配路由之后注册，避免未模拟的状态读取返回 404 触发退群。
+async function mockTransferPresences(page: Page) {
+  await page.route('**/api/groups/*/presences', route => route.fulfill({ json: [{ userId: user.id, status: 'ONLINE' }] }));
+  await page.route('**/api/groups/*/presence-changes*', () => new Promise<void>(() => {}));
+}
+
 async function mockChatShell(page: Page) {
   await page.route('**/api/chat/upload-limits', route => route.fulfill({ json: { maxFileBytes: 512 * 1024 ** 2, maxStorageBytes: 10 * 1024 ** 3 } }));
   await page.route('**/api/auth/options', (route) => route.fulfill({ json: { mode: 'invite', qqAvailable: false } }));
@@ -1756,6 +1762,7 @@ test('多选文件按预览顺序登记，最后单独发送带引用的配文',
     return route.fulfill({ status: 404 });
   });
 
+  await mockTransferPresences(page);
   await page.goto('/');
   await expect(page.locator('.app-content')).not.toHaveAttribute('inert');
   await page.locator('[data-message-id="A01"]').hover();
@@ -1806,8 +1813,6 @@ test('三张图按预览顺序发送，图片和末尾配文可分别复制与�
   await mockChatShell(page);
   await page.setViewportSize({ width: 1160, height: 1000 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.route('**/api/groups/*/presences', route => route.fulfill({ json: [] }));
-  await page.route('**/api/groups/*/presence-changes*', route => route.fulfill({ json: { serverInstanceId: 'chat-copy', version: 0 } }));
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const caption = '路线见第一张，第二张和第三张是补充。';
   const video = fileMessage('A01', 'video-download', '演练.webm', '旧视频配文');
@@ -1853,6 +1858,7 @@ test('三张图按预览顺序发送，图片和末尾配文可分别复制与�
     return route.fulfill({ status: 404 });
   });
 
+  await mockTransferPresences(page);
   await page.goto('/');
   await expect(page.locator('[data-message-id="A01"]')).toBeVisible();
   await page.evaluate(() => {
@@ -1969,6 +1975,7 @@ test('批量文件失败后重试只再次发送失败项', async ({ page }) => 
     return route.fulfill({ status: 404 });
   });
 
+  await mockTransferPresences(page);
   await page.goto('/');
   await page.locator('input[type="file"]').setInputFiles([
     { name: 'first.bin', mimeType: 'application/octet-stream', buffer: Buffer.from([1]) },
@@ -1982,6 +1989,54 @@ test('批量文件失败后重试只再次发送失败项', async ({ page }) => 
   await expect(page.locator('.chat-file-card').filter({ hasText: 'second.bin' }).getByRole('button', { name: '下载文件' })).toBeVisible();
   expect(requests.get('first.bin')).toBe(1);
   expect(requests.get('second.bin')).toBe(2);
+});
+
+test('两份文件占满上传名额时，停滞的文件释放名额且只允许手动重试', async ({ page }, testInfo) => {
+  await mockChatShell(page);
+  let expire!: () => void;
+  let finish!: () => void;
+  const stalled = new Promise<void>(resolve => { expire = resolve; });
+  const slow = new Promise<void>(resolve => { finish = resolve; });
+  const uploads: string[] = [];
+  await page.route('**/api/groups**', async route => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (pathname === '/api/groups') return route.fulfill({ json: [group] });
+    if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
+    if (pathname.endsWith('/messages')) return route.fulfill({ json: { messages: [], hasMore: false } });
+    if (pathname.includes('/files/transfers')) return mockFileDeclaration(route);
+    if (!pathname.endsWith('/files') || request.method() !== 'POST') return route.fulfill({ status: 404 });
+    const headers = request.headers();
+    const name = Buffer.from(headers['x-file-name'], 'base64url').toString('utf8');
+    const first = !uploads.includes(name);
+    uploads.push(name);
+    if (name === 'stalled.bin' && first) {
+      await stalled;
+      return route.fulfill({ status: 504, json: { detail: '文件上传长时间没有进展，请检查网络后重试。' } });
+    }
+    if (name === 'slow.bin') await slow;
+    return route.fulfill({ status: 201, json: fileMessage(headers['x-file-message'], headers['x-upload-id'], name) });
+  });
+  await mockTransferPresences(page);
+  await page.goto('/');
+  const names = ['stalled.bin', 'slow.bin', 'next.bin'];
+  await page.locator('input[type=file]').setInputFiles(names.map(name =>
+    ({ name, mimeType: 'application/octet-stream', buffer: Buffer.from([1, 2, 3]) })));
+  await page.getByRole('button', { name: '发送消息' }).click();
+  try {
+    await expect.poll(() => uploads.length).toBe(2);
+    expect(uploads).toEqual(expect.arrayContaining(names.slice(0, 2)));
+    expire();
+    const failed = page.locator('.chat-message').filter({ hasText: 'stalled.bin' });
+    await expect(failed.getByRole('alert')).toContainText('没有进展');
+    await expect(page.locator('.chat-file-card').filter({ hasText: 'next.bin' }).getByRole('button', { name: '下载文件' })).toBeVisible();
+    expect(uploads).toHaveLength(3);
+    await failed.screenshot({ path: testInfo.outputPath('upload-stalled.png') });
+    await failed.getByRole('button', { name: '重试', exact: true }).click();
+    await expect(failed.getByRole('button', { name: '下载文件' })).toBeVisible();
+    expect(uploads.slice(2)).toEqual(['next.bin', 'stalled.bin']);
+  } finally { expire(); finish(); }
+  await expect(page.locator('.chat-file-card').getByRole('button', { name: '下载文件' })).toHaveCount(3);
 });
 
 test('慢速录像先展示封面，同次配文独立发送并在两个客户端排在录像之后', async ({ page, context }) => {
@@ -2344,6 +2399,7 @@ test('图片响应丢失后重试沿用消息 ID，界面只显示一条', async
     return route.fulfill({ status: 404 });
   });
 
+  await mockTransferPresences(page);
   await page.goto('/');
   await page.getByLabel('消息内容').fill('说明');
   await page.locator('.chat-panel').evaluate((panel, encodedPng) => {
@@ -2392,6 +2448,7 @@ test('取消文件发送后可重试且不会重复创建成功消息', async ({
     return route.fulfill({ status: 404 });
   });
 
+  await mockTransferPresences(page);
   await page.goto('/');
   await expect(page.getByText('还没有消息', { exact: true })).toBeVisible();
   await page.locator('input[type="file"]').setInputFiles({
@@ -2451,6 +2508,7 @@ test('文件下载分块写入保存目标，不创建整文件 Blob', async ({ 
     return route.fulfill({ status: 404 });
   });
 
+  await mockTransferPresences(page);
   await page.goto('/');
   const save = page.getByRole('button', { name: '下载文件' });
   await expect(save).toBeVisible();
@@ -2503,6 +2561,7 @@ test('切换群组后旧群上传继续，新群输入框可使用', async ({ pa
     return route.fulfill({ status: 404 });
   });
 
+  await mockTransferPresences(page);
   await page.goto('/');
   await page.locator('input[type="file"]').setInputFiles({
     name: 'old.bin', mimeType: 'application/octet-stream', buffer: Buffer.from([1, 2]),

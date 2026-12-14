@@ -20,6 +20,7 @@ const { createDiagnosticCopies } = require('./diagnostic-copies.cjs');
 const { createSaveDirectories } = require('./save-directories.cjs');
 const { createRecording } = require('./recording.cjs');
 const { saveChatDownload } = require('./chat-download.cjs');
+const { uploadChatFile } = require('./chat-upload.cjs');
 const { createChatVideoClipboard } = require('./chat-clipboard.cjs');
 const { serveRecordingMedia } = require('./recording-media.cjs');
 const { createAudioShortcuts } = require('./audio-shortcuts.cjs');
@@ -818,7 +819,8 @@ async function serveApplication(request) {
       else if (streamingUpload || chatImageUpload || routePolicy.reportTransfer) {
         transport = session.fromPartition('background-transfers', { cache: false });
       }
-      const response = await transport.fetch(new URL(url.pathname + url.search, backend).href, {
+      const target = new URL(url.pathname + url.search, backend).href;
+      const options = {
         method: request.method,
         headers: { ...(body ? { 'Content-Type': request.headers.get('Content-Type') || 'application/json' } : {}),
           ...(groupList && request.headers.has('If-None-Match') ? { 'If-None-Match': request.headers.get('If-None-Match') } : {}),
@@ -831,11 +833,13 @@ async function serveApplication(request) {
             ...(request.headers.has('X-Message-Content') ? { 'X-Message-Content': request.headers.get('X-Message-Content') } : {}),
           } : {}),
           ...(!routePolicy.public && token ? { Authorization: 'Bearer ' + token } : {}) },
-        body, ...(streamingUpload ? { duplex: 'half' } : {}), redirect: 'error', credentials: 'omit',
+        body, redirect: 'error', credentials: 'omit',
         signal: AbortSignal.any([request.signal,
           AbortSignal.timeout(streamingUpload || routePolicy.reportTransfer || chatFileRead ? 30 * 60_000
             : routePolicy.longPolling ? 52_000 : 15000)]),
-      });
+      };
+      const response = streamingUpload ? await uploadChatFile(net, transport, target, options)
+        : await transport.fetch(target, options);
       if (tokenRequest) {
         tokenRequest.headersAt = performance.now();
         tokenRequest.httpStatus = response.status;

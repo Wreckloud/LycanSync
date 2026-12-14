@@ -29,6 +29,7 @@ function proxyFixture(overrides = {}) {
       return Response.json({ id: 'test-group' }, { status: 201 });
     } },
     session: { fromPartition: () => context.net },
+    uploadChatFile: require('./chat-upload.cjs').uploadChatFile,
     ...overrides,
   };
   const serve = runInNewContext(`${main.slice(policyStart, policyEnd)}\n${main.slice(serveStart, serveEnd)}; serveApplication`, context);
@@ -218,6 +219,7 @@ test('图片读取、后台传输与普通消息各用自己的连接，保留�
   } });
   const { serve } = proxyFixture({
     net: channel('core'),
+    uploadChatFile: (_net, transport, url, options) => transport.fetch(url, options),
     session: { fromPartition(name, config) {
       assert.equal(config.cache, false);
       return channel(name);
@@ -590,15 +592,31 @@ test('群组创建允许 2 MiB 裁剪图的 Base64 和文本，转发保持认�
   assert.equal(forwarded[0].options.headers.Authorization, 'Bearer test-session');
 });
 
-test('文件上传按流构造真实请求，保留认证和元数据，不先读取全部内容', async () => {
+function uploadFixture(overrides = {}) {
+  const { Writable, Readable } = require('node:stream');
+  const chunks = [];
+  const client = new Writable({ write(chunk, _encoding, done) { chunks.push(chunk); done(); } });
+  let aborted = false;
+  client.abort = () => { aborted = true; client.destroy(); };
   let outgoing;
-  let forwardedBody;
-  const { serve } = proxyFixture({ net: { fetch: async (url, options) => {
-    forwardedBody = options.body;
-    // Electron fetchWithSession 同样先构造 Request；这里不运行 Electron 或访问网络。
-    outgoing = new Request(url, options);
-    return Response.json({ id: 'uploaded' }, { status: 201 });
-  } } });
+  const transport = {};
+  const { serve } = proxyFixture({
+    net: { request(options) { outgoing = options; return client; } },
+    session: { fromPartition: () => transport },
+    ...overrides,
+  });
+  function reply(statusCode, body) {
+    const response = Readable.from([Buffer.from(body)], { objectMode: false });
+    response.statusCode = statusCode;
+    response.headers = { 'content-type': 'application/json' };
+    client.emit('response', response);
+  }
+  return { serve, client, transport, reply, chunks, get outgoing() { return outgoing; }, get aborted() { return aborted; } };
+}
+
+test('文件上传分块写入独立会话，保留认证、元数据和响应，不转发额外请求头', async () => {
+  const f = uploadFixture();
+  f.client.once('finish', () => f.reply(201, '{"id":"uploaded"}'));
   const stream = new ReadableStream({ start(controller) { controller.enqueue(new Uint8Array([1, 2, 3])); controller.close(); } });
   const request = new Request('lycan://app/api/groups/11111111-1111-4111-8111-111111111111/files', {
     method: 'POST', body: stream, duplex: 'half', headers: {
@@ -607,39 +625,93 @@ test('文件上传按流构造真实请求，保留认证和元数据，不先�
       'X-File-Message': '33333333-3333-4333-8333-333333333333',
     },
   });
-  const response = await serve(request);
+  const response = await f.serve(request);
   assert.equal(response.status, 201);
-  assert.equal(forwardedBody, request.body);
-  assert.equal(request.bodyUsed, false);
-  assert.equal(outgoing.headers.get('Authorization'), 'Bearer test-session');
-  assert.equal(outgoing.headers.get('X-File-Size'), '3');
-  assert.equal(outgoing.headers.get('X-File-Message'), '33333333-3333-4333-8333-333333333333');
-  assert.equal(outgoing.headers.has('X-Optimize-Video'), false);
-  assert.equal(outgoing.headers.get('X-Upload-Id'), '22222222-2222-4222-8222-222222222222');
-  assert.equal(outgoing.headers.get('X-Message-Content'), 'aGk');
-  assert.deepEqual([...new Uint8Array(await outgoing.arrayBuffer())], [1, 2, 3]);
+  assert.equal(response.headers.get('content-type'), 'application/json');
+  assert.deepEqual(await response.json(), { id: 'uploaded' });
+  assert.equal(f.client.chunkedEncoding, true);
+  assert.equal(f.outgoing.session, f.transport);
+  assert.equal(f.outgoing.redirect, 'error');
+  assert.equal(f.outgoing.credentials, 'omit');
+  assert.equal(f.outgoing.method, 'POST');
+  assert.equal(f.outgoing.url, 'https://example.test' + new URL(request.url).pathname);
+  const headers = new Headers(f.outgoing.headers);
+  assert.equal(headers.get('Authorization'), 'Bearer test-session');
+  assert.equal(headers.get('X-File-Size'), '3');
+  assert.equal(headers.get('X-File-Message'), '33333333-3333-4333-8333-333333333333');
+  assert.equal(headers.has('X-Optimize-Video'), false);
+  assert.equal(headers.get('X-Upload-Id'), '22222222-2222-4222-8222-222222222222');
+  assert.equal(headers.get('X-Message-Content'), 'aGk');
+  assert.deepEqual([...Buffer.concat(f.chunks)], [1, 2, 3]);
+  assert.equal(f.aborted, false);
 });
 
-test('页面取消会传给正在等待的上传请求，不产生伪造成功', async () => {
+const uploadUrl = 'lycan://app/api/groups/11111111-1111-4111-8111-111111111111/files';
+
+test('页面取消会同时释放文件读取和上传连接，不产生伪造成功', async () => {
   const controller = new AbortController();
-  let started;
-  const ready = new Promise((resolve) => { started = resolve; });
-  let forwardedSignal;
-  const { serve } = proxyFixture({ net: { fetch: async (url, options) => {
-    assert.equal(new Request(url, options).headers.has('X-Message-Content'), false);
-    forwardedSignal = options.signal;
-    started();
-    return new Promise((_, reject) => { options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }); });
-  } } });
-  const request = new Request('lycan://app/api/groups/11111111-1111-4111-8111-111111111111/files', {
-    method: 'POST', body: new ReadableStream({}), duplex: 'half', signal: controller.signal,
-  });
-  const serving = serve(request);
-  await ready;
+  const f = uploadFixture();
+  let cancelled = false;
+  const body = new ReadableStream({ cancel() { cancelled = true; } });
+  const serving = f.serve(new Request(uploadUrl, { method: 'POST', body, duplex: 'half', signal: controller.signal }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(new Headers(f.outgoing.headers).has('X-Message-Content'), false);
   controller.abort();
-  const response = await serving;
-  assert.equal(forwardedSignal.aborted, true);
-  assert.equal(response.status, 502);
+  assert.equal((await serving).status, 502);
+  assert.equal(f.aborted, true);
+  assert.equal(cancelled, true);
+});
+
+test('文件上传仅有新字节才续期，停滞时关闭请求，正常响应后撤销定时器', async () => {
+  let expire;
+  let renewals = 0;
+  const module = { exports: {} };
+  runInNewContext(readFileSync(join(__dirname, 'chat-upload.cjs'), 'utf8'), {
+    module, require, Response,
+    setTimeout(callback, ms) {
+      assert.equal(ms, 60_000);
+      expire = callback;
+      return { refresh() { renewals++; } };
+    },
+    clearTimeout() { expire = undefined; },
+  });
+  const f = uploadFixture(module.exports);
+  let source;
+  let cancelled = false;
+  const body = new ReadableStream({ start(controller) { source = controller; }, cancel() { cancelled = true; } });
+  const serving = f.serve(new Request(uploadUrl, { method: 'POST', body, duplex: 'half' }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(renewals, 0);
+  source.enqueue(new Uint8Array([1]));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(renewals, 1);
+  assert.deepEqual([...Buffer.concat(f.chunks)], [1]);
+  expire();
+  const timeout = await serving;
+  assert.equal(timeout.status, 504);
+  assert.match((await timeout.json()).detail, /没有进展/);
+  assert.equal(f.aborted, true);
+  assert.equal(cancelled, true);
+  assert.equal(expire, undefined);
+
+  const next = uploadFixture(module.exports);
+  next.client.once('finish', () => next.reply(201, '{}'));
+  const response = await next.serve(new Request(uploadUrl, { method: 'POST', body: 'test' }));
+  assert.equal(response.status, 201);
+  await response.json();
+  assert.equal(expire, undefined);
+  assert.equal(next.aborted, false);
+});
+
+test('文件上传被拒绝时保留服务端状态和本次会话失效处理', async () => {
+  let cleared = 0;
+  const f = uploadFixture({ clearSession: async () => { cleared++; } });
+  f.client.once('finish', () => f.reply(401, '{"detail":"登录过期"}'));
+  const response = await f.serve(new Request(uploadUrl, { method: 'POST', body: 'test' }));
+  assert.equal(response.status, 401);
+  assert.equal(response.headers.get('X-Lycan-Session-Expired'), 'true');
+  assert.deepEqual(await response.json(), { detail: '登录过期' });
+  assert.equal(cleared, 1);
 });
 
 test('下载保持响应流与文件头，消费端取消会传给源流', async () => {

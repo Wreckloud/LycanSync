@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { authenticatedFetch } from '../auth/authApi';
-import { desktopMediaUrl, videoPreviewStatus, fetchCompatibleVideo, downloadFile, fetchChatThumbnail, findMessages, sendMessage } from './chatApi';
+import { desktopMediaUrl, videoPreviewStatus, fetchCompatibleVideo, downloadFile, fetchChatThumbnail, findMessages, sendMessage, sendFile } from './chatApi';
 
 vi.mock('../auth/authApi', () => ({ authenticatedFetch: vi.fn(), readApiError: vi.fn() }));
 
@@ -27,6 +27,35 @@ it('仅桌面端的图片消息标记为后台传输，文字和浏览器请求�
   await sendMessage('group', '', image);
   expect(vi.mocked(authenticatedFetch).mock.calls.map(([, init]) =>
     new Headers(init?.headers).get('X-Chat-Image'))).toEqual(['1', null, null]);
+});
+
+it('浏览器慢上传有进度就续期，停滞后只中断本次请求', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('window', {});
+  try {
+    let source!: ReadableStreamDefaultController<Uint8Array<ArrayBuffer>>;
+    const body = new ReadableStream<Uint8Array<ArrayBuffer>>({ start(controller) { source = controller; } });
+    const file = { name: 'slow.bin', size: 2, stream: () => body };
+    const progress = vi.fn();
+    const user = new AbortController();
+    vi.mocked(authenticatedFetch).mockImplementationOnce(async (_, init) => {
+      const reader = (init!.body as ReadableStream).getReader();
+      await reader.read();
+      return new Promise<Response>((_, reject) => {
+        init!.signal!.addEventListener('abort', () => { void reader.cancel(); reject(init!.signal!.reason); });
+      });
+    });
+    const sent = sendFile('group', file, 'upload', user.signal, progress, 'message');
+    await vi.advanceTimersByTimeAsync(55_000);
+    source.enqueue(new Uint8Array([1]));
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(progress).toHaveBeenCalledWith(1);
+    const failure = expect(sent).rejects.toThrow('没有进展');
+    await vi.advanceTimersByTimeAsync(1);
+    await failure;
+    expect(user.signal.aborted).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally { vi.useRealTimers(); }
 });
 
 const attachment = { id: 'file', byteSize: 3, contentType: 'application/octet-stream', fileName: 'sample.bin' };
