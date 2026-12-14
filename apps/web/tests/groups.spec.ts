@@ -579,7 +579,8 @@ test('成员状态断连时区分未知和离线，重试成功后原地恢复',
   const panel = page.getByLabel('群组成员', { exact: true });
   const rows = panel.locator('.group-member-row');
   await expect(panel.getByText('状态未同步', { exact: true })).toBeVisible();
-  await expect(panel.locator('.member-status-unknown')).toHaveCount(3);
+  await expect(panel.locator('.is-unsynced')).toHaveCount(3);
+  await expect(panel.locator('.group-member-avatar').getByText('?', { exact: true })).toHaveCount(0);
   await expect(panel.locator('.is-offline')).toHaveCount(0);
   await expect(rows.filter({ hasText: '听松' }).locator('.status-dot')).toHaveCount(0);
   await expect(rows.filter({ hasText: '听松' })).toHaveAttribute('aria-description', '状态未同步');
@@ -587,7 +588,7 @@ test('成员状态断连时区分未知和离线，重试成功后原地恢复',
   const clip = { ...bounds, height: 240 };
   await page.screenshot({ path: testInfo.outputPath('presence-unknown.png'), clip, animations: 'disabled' });
   connected = true;
-  await expect(panel.locator('.member-status-unknown')).toHaveCount(0);
+  await expect(panel.locator('.is-unsynced')).toHaveCount(0);
   await expect(panel.locator('.member-sync-hint')).toHaveCount(0);
   await expect(rows.filter({ hasText: '六月' }).locator('.status-dot.ONLINE')).toBeVisible();
   await expect(rows.filter({ hasText: '小川' }).locator('.status-dot.AWAY')).toBeVisible();

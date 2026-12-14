@@ -174,7 +174,6 @@ async function toggleSearch() {
           <img v-if="member.userId === user.id ? user.avatar : member.avatar" :src="member.userId === user.id ? user.avatar : member.avatar" alt="" />
           <span v-else class="group-member-initial">{{ member.nickname.slice(0, 1) }}</span>
           <span v-if="status(member) === 'ONLINE' || status(member) === 'AWAY'" class="status-dot" :class="status(member)" />
-          <span v-else-if="status(member) === null" class="member-status-unknown" aria-hidden="true">?</span>
         </span>
         <span class="group-member-info">
           <span class="group-member-name"><span>{{ member.userId === user.id ? user.nickname : member.nickname }}</span>
