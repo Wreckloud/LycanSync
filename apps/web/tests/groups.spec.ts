@@ -221,6 +221,7 @@ test('创建群组时可选择头像，群组栏显示裁剪后的图片', async
       return route.fulfill({ status: 201, json: { ...group, avatar: createdAvatar } });
     }
     if (path === '/api/groups') return route.fulfill({ json: createdAvatar ? [{ ...group, members: undefined }] : [] });
+    if (path === `/api/groups/${groupId}/presences`) return route.fulfill({ json: [{ userId, status: 'ONLINE' }] });
     if (path === `/api/groups/${groupId}`) return route.fulfill({ json: group });
     if (path === `/api/groups/${groupId}/messages`) return route.fulfill({ json: { messages: [], hasMore: false } });
     return route.fulfill({ status: 404 });
@@ -335,7 +336,14 @@ test('群组与成员独立滚动，固定入口不移动，成员搜索只影�
   await settingsPersonal.getByRole('button', { name: '返回应用' }).click();
   await page.setViewportSize({ width: 760, height: 720 });
   await expect(search).toBeVisible();
-  await expect(searchButton).not.toBeVisible();
+  // 搜索展开时原按钮留在标题栏维持布局，实际点击由上层搜索框接收。
+  await expect(searchButton).toHaveJSProperty('inert', true);
+  await expect.poll(() => searchButton.evaluate(button => {
+    const rect = button.getBoundingClientRect();
+    return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)?.closest('#group-member-search') != null;
+  })).toBe(true);
+  await page.getByRole('button', { name: '关闭成员搜索' }).click();
+  await expect(searchButton).toBeFocused();
 });
 
 test('启动、窗口激活和成员变化时自动更新群组，无需刷新按钮', async ({ page }) => {
