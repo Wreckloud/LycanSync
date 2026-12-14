@@ -139,8 +139,12 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, createChannel, 
     clearInterval(audio.loopTimer);
     audio.cancelConnect?.();
     audio.pendingSnapshot?.finish(null);
-    if (audio.child && !audio.exited) audio.child.kill();
+    const child = audio.child;
     audio.child = null;
+    if (!child || audio.exited) return;
+    // 快速取消时子进程可能还没有 PID，此时直接 kill 不生效。仅收尾原进程。
+    if (child.pid === undefined) child.once('spawn', () => child.kill());
+    else child.kill();
   }
 
   function notifyNativeMicrophoneError(audio, code, snapshot) {

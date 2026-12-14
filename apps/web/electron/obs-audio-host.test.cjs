@@ -749,6 +749,25 @@ test('按键发言只路由当前会话，停止后不再传递新的允许发�
   f.stopped(); await stopping;
 });
 
+test('创建进程后立即取消，迟到的启动事件只回收原进程', async () => {
+  const f = microphoneBridge();
+  const canceled = assert.rejects(f.capture.start('voice-session', settings), /microphoneCaptureSessionStopped/);
+  const old = f.deliveries[0];
+  old.pid = undefined;
+  let exits = 0;
+  old.on('exit', () => { exits++; });
+  await f.capture.stop('voice-session');
+  await canceled;
+  assert.equal(exits, 0);
+  await startMicrophoneBridge(f);
+  old.pid = 2;
+  old.emit('spawn');
+  assert.equal(exits, 1);
+  assert.equal(f.capture.sessionId, 'voice-session');
+  assert.equal(f.messages.length, 0);
+  const stopping = f.capture.stop('voice-session'); f.stopped(); await stopping;
+});
+
 test('主进程在管道尚未监听时撤销，迟到监听会自行关闭且不会创建音频宿主', async () => {
   const f = microphoneBridge();
   const starting = f.capture.start('voice-session', settings);
