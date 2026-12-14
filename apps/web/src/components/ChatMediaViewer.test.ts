@@ -14,7 +14,7 @@ const compiled = ts.transpile(parsed.statements.filter(statement => !ts.isImport
 function setup(imageMessage = false, desktop = false, previewBlob?: Blob, localSource?: string, cache: { read: ReturnType<typeof vi.fn>; write: ReturnType<typeof vi.fn>; revision: number } | null = null) {
   const scope = effectScope();
   const pending: Array<{ resolve(blob: Blob): void; signal: AbortSignal }> = [];
-  const fetchFilePreview = vi.fn((_group: string, _id: string, signal: AbortSignal) =>
+  const fetchFilePreview = vi.fn((_group: string, _id: string, signal: AbortSignal, _progress?: (bytes: number) => void) =>
     new Promise<Blob>(resolve => pending.push({ resolve, signal })));
   const fetchAttachment = vi.fn(fetchFilePreview);
   const createObjectURL = vi.fn((_blob: Blob) => 'blob:preview');
@@ -29,9 +29,9 @@ function setup(imageMessage = false, desktop = false, previewBlob?: Blob, localS
       attachment: { id: 'file', fileName: imageMessage ? 'test.png' : 'test.mp4', byteSize: 3, contentType: 'application/octet-stream' } }),
     desktopMediaUrl: (_group: string, _id: string, compatible: boolean) => desktop ? '/api/groups/group/files/file/' + (compatible ? 'preview/media' : 'media') : null, chatMediaFormat, useLoadingHint: () => ref(false), useBackdropDismiss: () => ({}),
     videoPreviewStatus, fetchCompatibleVideo, setTimeout, clearTimeout, Date,
-    fetchAttachment, fetchFilePreview, downloadFile: vi.fn(), AbortController, Error, DOMException,
+    fetchAttachment, fetchFilePreview, downloadFile: vi.fn(), AbortController, Error, DOMException, TypeError,
     URL: { createObjectURL, revokeObjectURL },
-  })) as { load(): Promise<void>; close(): void; convertVideo(start: boolean): Promise<void>; videoPlayable(): void; playbackFailed(code?: number): void; compatible: { value: boolean }; converting: { value: boolean }; source: { value: string }; error: { value: string }; player: { value: unknown } };
+  })) as { load(mode?: 'manual'): Promise<void>; close(): void; convertVideo(start: boolean): Promise<void>; videoPlayable(): void; playbackFailed(code?: number): void; compatible: { value: boolean }; converting: { value: boolean }; source: { value: string }; error: { value: string }; player: { value: unknown } };
   return { scope, viewer, pending, createObjectURL, revokeObjectURL, fetchAttachment, fetchFilePreview, videoPreviewStatus, fetchCompatibleVideo, emit };
 }
 
@@ -137,6 +137,52 @@ it('已加载的聊天原图直接复用 Blob，查看器独立释放自己的 U
     expect(f.revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:preview');
     expect(f.viewer.source.value).toBe('');
   } finally { f.scope.stop(); }
+});
+
+it('桌面视频启动断流仅自动重试一次，继续卡住时结束等待，手动重试后可正常播放', async () => {
+  vi.useFakeTimers();
+  const f = setup(false, true);
+  try {
+    await f.viewer.load('manual');
+    f.viewer.playbackFailed(2);
+    expect(f.viewer.source.value).toBe('');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.viewer.source.value).toBe('/api/groups/group/files/file/media');
+    expect(f.emit).toHaveBeenCalledExactlyOnceWith('progress', 0);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(f.emit.mock.calls).toEqual([['progress', 0], ['ready']]);
+    expect(f.viewer.source.value).toBe('');
+    expect(f.viewer.error.value).toContain('中断');
+    expect(f.videoPreviewStatus).not.toHaveBeenCalled();
+    await f.viewer.load('manual');
+    f.viewer.videoPlayable();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(f.viewer.error.value).toBe('');
+    expect(f.viewer.source.value).toBe('/api/groups/group/files/file/media');
+    expect(vi.getTimerCount()).toBe(0);
+  } finally { f.scope.stop(); vi.useRealTimers(); }
+});
+
+it('浏览器持续收包可超过超时时间，停滞才中止旧请求，取消后晚到的结果无效', async () => {
+  vi.useFakeTimers();
+  const f = setup();
+  try {
+    const first = f.viewer.load('manual');
+    await vi.advanceTimersByTimeAsync(9_000);
+    f.fetchFilePreview.mock.calls[0][3]!(1);
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(f.pending).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(f.pending[0].signal.aborted).toBe(true);
+    expect(f.pending).toHaveLength(2);
+    f.viewer.close();
+    expect(f.pending[1].signal.aborted).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    for (const request of f.pending) request.resolve(new Blob(['old']));
+    await first;
+    expect(f.createObjectURL).not.toHaveBeenCalled();
+    expect(f.emit).not.toHaveBeenCalledWith('ready');
+  } finally { f.scope.stop(); vi.useRealTimers(); }
 });
 
 it('桌面播放使用受认证的媒体地址，不下载整段 Blob，关闭不撤销普通 URL', async () => {

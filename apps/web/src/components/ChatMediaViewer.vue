@@ -40,6 +40,21 @@ const originalPercent = ref<number>();
 const originalError = ref('');
 let originalTask: Promise<void> | undefined;
 let originalRequest: AbortController | undefined;
+const VIDEO_IDLE_MS = 10_000;
+const videoStarting = ref(false);
+let startupTimer: ReturnType<typeof setTimeout> | undefined;
+let automaticRetry = false;
+
+function videoProgress() {
+  if (!videoStarting.value) return;
+  clearTimeout(startupTimer);
+  startupTimer = setTimeout(() => playbackFailed(2), VIDEO_IDLE_MS);
+}
+
+function stopStartupTimer() {
+  videoStarting.value = false;
+  clearTimeout(startupTimer);
+}
 
 async function readOriginal(signal: AbortSignal, cachedOnly: boolean) {
   const attachment = props.attachment;
@@ -87,6 +102,7 @@ function loadOriginal(cachedOnly = false) {
 }
 
 function release() {
+  stopStartupTimer();
   originalRequest?.abort();
   if (original.value) URL.revokeObjectURL(original.value.url);
   original.value = undefined;
@@ -106,7 +122,7 @@ function close() {
   emit('close');
 }
 
-async function load(refresh = false) {
+async function load(mode: 'open' | 'manual' | 'automatic' = 'open') {
   if (disposed) return;
   request?.abort();
   conversionRequest?.abort();
@@ -114,6 +130,8 @@ async function load(refresh = false) {
   const current = request = new AbortController();
   const retrying = previewFailed.value && Boolean(source.value);
   release();
+  const refresh = mode !== 'open';
+  automaticRetry = mode === 'automatic';
   error.value = '';
   previewFailed.value = false;
   loading.value = true;
@@ -123,18 +141,34 @@ async function load(refresh = false) {
     if (props.localSource) { source.value = props.localSource; return; }
     const streamUrl = format.value?.kind === 'video' || format.value?.kind === 'audio'
       ? desktopMediaUrl(props.groupId, props.attachment.id) : null;
-    if (streamUrl) { source.value = streamUrl; return; }
+    const watchVideo = format.value?.kind === 'video' && (props.inlineLoading || refresh);
+    if (streamUrl) {
+      videoStarting.value = Boolean(watchVideo);
+      videoProgress();
+      source.value = streamUrl;
+      return;
+    }
     const smallVideo = cache && format.value?.kind === 'video' && props.attachment.byteSize > 0
       && props.attachment.byteSize <= 8 * 1024 * 1024;
     const revision = cache?.revision;
     const cached = smallVideo && !refresh ? await cache.read<Blob>('video', props.groupId, props.attachment.id) : null;
     if (current.signal.aborted || disposed) return;
-    const blob = (smallVideo && refresh ? null : props.previewBlob) ?? cached ?? (props.imageMessage
+    const existing = (smallVideo && refresh ? null : props.previewBlob) ?? cached;
+    if (!existing && watchVideo) {
+      videoStarting.value = true;
+      videoProgress();
+    }
+    const blob = existing ?? (props.imageMessage
       ? await fetchAttachment(props.groupId, props.attachment.id, current.signal)
-      : await fetchFilePreview(props.groupId, props.attachment.id, current.signal, props.inlineLoading
-        ? bytes => { if (!current.signal.aborted) emit('progress', Math.min(99, Math.floor(bytes * 100 / (props.attachment.byteSize || 1)))); }
+      : await fetchFilePreview(props.groupId, props.attachment.id, current.signal, watchVideo
+        ? bytes => {
+          if (current.signal.aborted) return;
+          videoProgress();
+          emit('progress', Math.min(99, Math.floor(bytes * 100 / (props.attachment.byteSize || 1))));
+        }
         : undefined));
     if (disposed || current.signal.aborted || request !== current) return;
+    stopStartupTimer();
     if (smallVideo && revision !== undefined && cache.revision === revision && (cached || blob.size === props.attachment.byteSize)) {
       originalVideoCache = { revision, pending: cached ? undefined : blob };
     }
@@ -142,6 +176,11 @@ async function load(refresh = false) {
     if (props.thumbnail) void loadOriginal(true);
   } catch (reason) {
     if (!current.signal.aborted && !disposed) {
+      if (videoStarting.value && reason instanceof TypeError) {
+        playbackFailed(2);
+        return;
+      }
+      stopStartupTimer();
       error.value = reason instanceof Error ? reason.message : '无法加载文件，请重试。';
       emit('ready');
     }
@@ -152,6 +191,7 @@ async function load(refresh = false) {
 
 function videoPlayable() {
   if (disposed || previewFailed.value) return;
+  stopStartupTimer();
   const entry = originalVideoCache;
   if (entry?.pending && cache?.revision === entry.revision) {
     void cache.write('video', props.groupId, entry.pending, props.attachment.id);
@@ -222,6 +262,18 @@ async function download() {
 
 function playbackFailed(code?: number | Event) {
   if (!disposed) {
+    if (code === 2 && videoStarting.value) {
+      previewFailed.value = true;
+      if (!automaticRetry) {
+        emit('progress', 0);
+        void load('automatic');
+        return;
+      }
+      request?.abort();
+      release();
+      loading.value = false;
+    }
+    stopStartupTimer();
     const entry = originalVideoCache;
     originalVideoCache = undefined;
     if (entry && !entry.pending && cache?.revision === entry.revision && code !== 2) {
@@ -259,7 +311,8 @@ onScopeDispose(() => {
           :original-label="thumbnail ? '查看原图 · ' + formatAttachmentSize(attachment.byteSize) : undefined" :original="original"
           :percent="originalPercent" :original-error="originalError" @original-request="loadOriginal()" @close="close" @download="download" @error="playbackFailed" />
         <MediaVideoSurface v-else-if="source && format?.kind === 'video'" :key="source" :source="source" :downloadable="!localSource" :downloading="downloading"
-          :buffer-for-preview="inlineLoading" :autoplay="compatible" @buffered="percent => { if (!source.startsWith('blob:')) emit('progress', percent); }" @playable="videoPlayable" @close="close" @download="download" @error="playbackFailed">
+          :buffer-for-preview="inlineLoading || videoStarting" :autoplay="compatible" @progress="videoProgress" @metadata="videoProgress"
+          @buffered="percent => { if (!source.startsWith('blob:')) emit('progress', percent); }" @playable="videoPlayable" @close="close" @download="download" @error="playbackFailed">
           <template #unplayable>
             <div v-if="conversion !== 'idle' && !compatible" class="video-conversion" role="status">
               <Film :size="32" aria-hidden="true" />
@@ -288,7 +341,7 @@ onScopeDispose(() => {
       </div>
       <footer v-if="error || downloadTask?.error" class="chat-media-feedback">
         <span role="alert">{{ error || downloadTask?.error }}</span>
-        <button v-if="error && !localSource && !converting" type="button" @click="load(true)">{{ conversion === 'failed' ? '重试原片' : '重试' }}</button>
+        <button v-if="error && !localSource && !converting" type="button" @click="load('manual')">{{ conversion === 'failed' ? '重试原片' : '重试' }}</button>
       </footer>
     </section>
   </div>
