@@ -35,6 +35,7 @@ public interface ChatMapper {
     int insertDelivery(@Param("messageId") UUID messageId, @Param("attemptId") UUID attemptId,
                        @Param("fileName") String fileName, @Param("byteSize") long byteSize);
     int retryDelivery(@Param("messageId") UUID messageId, @Param("attemptId") UUID attemptId);
+    int extendActiveDelivery(@Param("messageId") UUID messageId, @Param("attemptId") UUID attemptId);
     int stopDelivery(@Param("groupId") UUID groupId, @Param("senderId") UUID senderId,
                      @Param("messageId") UUID messageId, @Param("attemptId") UUID attemptId);
     int finishDelivery(@Param("messageId") UUID messageId, @Param("attemptId") UUID attemptId);

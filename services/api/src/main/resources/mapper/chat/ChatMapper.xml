@@ -27,6 +27,10 @@
         UPDATE chat_file_delivery SET attempt_id = #{attemptId}, pending_until = now() + interval '35 minutes'
         WHERE message_id = #{messageId} AND (attempt_id = #{attemptId} OR pending_until &lt;= now())
     </update>
+    <update id="extendActiveDelivery">
+        UPDATE chat_file_delivery SET pending_until = now() + interval '35 minutes'
+        WHERE message_id = #{messageId} AND attempt_id = #{attemptId} AND pending_until > now()
+    </update>
     <update id="stopDelivery">
         UPDATE chat_file_delivery d SET pending_until = now() FROM chat_message m
         WHERE d.message_id = m.id AND m.group_id = #{groupId} AND m.sender_user_id = #{senderId}

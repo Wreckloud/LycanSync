@@ -47,6 +47,8 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -67,6 +69,7 @@ class ChatFileServiceTests {
     private final ChatFileProperties properties = new ChatFileProperties();
     private final ChatFileStorageCoordinator coordinator = new ChatFileStorageCoordinator();
     private final AudioProcessingProperties media = new AudioProcessingProperties();
+    private final Clock clock = spy(Clock.systemUTC());
     private ChatFileService service;
     private ChatService chat;
 
@@ -80,7 +83,7 @@ class ChatFileServiceTests {
         chat = new ChatService(mapper, groupService, Clock.systemUTC(), mock(ApplicationEventPublisher.class),
                 settings, mock(ChatFileMediaService.class), new ChatReplyService(mapper));
         service = new ChatFileService(mapper, quotaService, groupService, properties,
-                Clock.systemUTC(), transactions, coordinator, mock(ApplicationEventPublisher.class), settings, new ChatVideoEncoder(media),
+                clock, transactions, coordinator, mock(ApplicationEventPublisher.class), settings, new ChatVideoEncoder(media),
                 new ChatReplyService(mapper));
     }
 
@@ -192,6 +195,30 @@ class ChatFileServiceTests {
                 });
         verify(mapper, never()).allocateMessageSequence(any());
         verify(mapper, never()).insertMessage(any());
+    }
+
+    @Test
+    void shouldExtendOnlyActiveTransfersAsBytesArriveAndStopAfterCancellation() {
+        UUID id = UUID.randomUUID();
+        UUID attempt = UUID.randomUUID();
+        var pending = new ChatMessageView(id, USER.id(), USER.nickname(), ChatMessageType.FILE, "", Instant.now(),
+                id, "application/octet-stream", null, null, 5L, "report.bin", "", null, "PENDING", null, false);
+        when(mapper.findDeliveries(GROUP_ID, List.of(id))).thenReturn(List.of(pending));
+        when(mapper.isCurrentAttempt(id, attempt)).thenReturn(true);
+        when(mapper.extendActiveDelivery(id, attempt)).thenReturn(1, 0);
+        long minute = TimeUnit.MINUTES.toMillis(1);
+        when(clock.millis()).thenReturn(0L, 9 * minute, 18 * minute, 18 * minute, 19 * minute, 36 * minute);
+        var source = new ByteArrayInputStream(new byte[5]) {
+            @Override public int read(byte[] bytes, int off, int len) {
+                return super.read(bytes, off, Math.min(1, len));
+            }
+        };
+        assertThatThrownBy(() -> service.upload(GROUP_ID, USER, attempt, encodedName(), "", 5, source, id, false))
+                .isInstanceOfSatisfying(GroupException.class, failure -> assertThat(failure.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+        assertThat(source.available()).isEqualTo(1);
+        verify(mapper, times(2)).extendActiveDelivery(id, attempt);
+        verify(mapper, never()).finishDelivery(id, attempt);
+        verify(quotaService).release(attempt);
     }
 
     @Test
