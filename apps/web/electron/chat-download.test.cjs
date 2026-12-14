@@ -38,15 +38,19 @@ test('视频副本只在完整下载后可复制，清理过期副本保留其�
   const signal = new AbortController().signal;
   const bytes = Buffer.from([1, 2, 3]);
   const filename = '分享.webm';
+  let received = 0;
+  const progress = bytes => { received = bytes; };
   const commit = async () => {
     const [folder] = await readdir(directory);
     assert.deepEqual(await readFile(join(directory, folder, filename)), bytes);
   };
-  await assert.rejects(clipboard.copy(filename, new Response(bytes), bytes.length + 1, signal, commit), /完整下载/);
+  await assert.rejects(clipboard.copy(filename, new Response(bytes), bytes.length + 1, signal, commit, progress), /完整下载/);
   assert.deepEqual(await readdir(directory), []);
-  await assert.rejects(clipboard.copy(filename, new Response(bytes), bytes.length, signal, async () => { throw Error('clipboard busy'); }), /clipboard busy/);
+  await assert.rejects(clipboard.copy(filename, new Response(bytes), bytes.length, signal, async () => { throw Error('clipboard busy'); }, progress), /clipboard busy/);
   assert.deepEqual(await readdir(directory), []);
-  await clipboard.copy(filename, new Response(bytes), bytes.length, signal, commit);
+  received = 0;
+  await clipboard.copy(filename, new Response(bytes), bytes.length, signal, commit, progress);
+  assert.equal(received, bytes.length);
   const [recent] = await readdir(directory);
   const expired = 'video-' + (Date.now() - 25 * 60 * 60_000) + '-ABC123';
   await mkdir(join(directory, expired));

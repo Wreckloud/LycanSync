@@ -805,7 +805,11 @@ async function serveApplication(request) {
       failureMessage = '无法连接服务器，请检查网络和服务器状态。';
       if (tokenRequest) tokenRequest.sentAt = performance.now();
       const groupList = request.method === 'GET' && url.pathname === '/api/groups';
-      const response = await net.fetch(new URL(url.pathname + url.search, backend).href, {
+      // 附件读取使用独立的内存会话，避免视频分段和原件下载耗尽群聊与状态同步的连接。
+      const chatFileRead = ['GET', 'HEAD'].includes(request.method)
+        && (groupFileDownloadPath.test(url.pathname) || groupFileMediaPath.test(url.pathname));
+      const transport = chatFileRead ? session.fromPartition('chat-downloads', { cache: false }) : net;
+      const response = await transport.fetch(new URL(url.pathname + url.search, backend).href, {
         method: request.method,
         headers: { ...(body ? { 'Content-Type': request.headers.get('Content-Type') || 'application/json' } : {}),
           ...(groupList && request.headers.has('If-None-Match') ? { 'If-None-Match': request.headers.get('If-None-Match') } : {}),
@@ -820,7 +824,7 @@ async function serveApplication(request) {
           ...(!routePolicy.public && token ? { Authorization: 'Bearer ' + token } : {}) },
         body, ...(streamingUpload ? { duplex: 'half' } : {}), redirect: 'error', credentials: 'omit',
         signal: AbortSignal.any([request.signal,
-          AbortSignal.timeout(streamingUpload || routePolicy.reportTransfer || groupFileDownloadPath.test(url.pathname) || groupFileMediaPath.test(url.pathname) ? 30 * 60_000
+          AbortSignal.timeout(streamingUpload || routePolicy.reportTransfer || chatFileRead ? 30 * 60_000
             : routePolicy.longPolling ? 52_000 : 15000)]),
       });
       if (tokenRequest) {
@@ -866,7 +870,7 @@ async function serveApplication(request) {
       return new Response(response.body, { status: response.status, headers: {
         'Content-Type': response.headers.get('Content-Type') || 'application/json',
         ...(groupList && response.headers.has('ETag') ? { ETag: response.headers.get('ETag') } : {}),
-        // net.fetch 已解压响应体，压缩后的长度不能用于页面收到的内容。
+        // 网络层已解压响应体，压缩后的长度不能用于页面收到的内容。
         ...((!response.headers.has('Content-Encoding') || response.headers.get('Content-Encoding') === 'identity')
           && response.headers.has('Content-Length') ? { 'Content-Length': response.headers.get('Content-Length') } : {}),
         ...(response.headers.has('Content-Range') ? { 'Content-Range': response.headers.get('Content-Range') } : {}),
@@ -1207,6 +1211,8 @@ ipcMain.handle('chat:download', async (event, id, path, name, size, copyToClipbo
   const controller = new AbortController();
   const { signal } = controller;
   chatDownloads.set(id, controller);
+  let idleTimer;
+  let timedOut = false;
   if (copyToClipboard) {
     clipboardVideoDownload?.abort();
     clipboardVideoDownload = controller;
@@ -1216,16 +1222,25 @@ ipcMain.handle('chat:download', async (event, id, path, name, size, copyToClipbo
     const result = copyToClipboard ? undefined
       : await dialog.showSaveDialog(mainWindow, { title: '保存文件', defaultPath: resolve(app.getPath('downloads'), leaf || 'download') });
     if (result?.canceled || signal.aborted) return 'cancelled';
+    // 从确认保存位置开始计时。正常慢下载每次写入都会续期，复制视频共用同一规则。
+    idleTimer = setTimeout(() => {
+      if (signal.aborted) return;
+      timedOut = true;
+      controller.abort();
+    }, 60_000);
     const response = await serveApplication(new Request(APP_ORIGIN + path, { signal }));
+    signal.throwIfAborted();
     if (response.status === 401 && response.headers.get('X-Lycan-Session-Expired') === 'true') return 'expired';
     if (!response.ok) return { error: '文件下载失败，请检查连接和群聊访问权限后重试。' };
+    const progress = () => idleTimer.refresh();
     if (copyToClipboard) {
-      await chatVideoClipboard.copy(leaf || 'video', response, size, signal, commitClipboard);
+      await chatVideoClipboard.copy(leaf || 'video', response, size, signal, commitClipboard, progress);
       cleanChatClipboard();
       return 'saved';
     }
     let lastUpdate = 0;
     await saveChatDownload(result.filePath, response, size, signal, bytes => {
+      progress();
       const now = Date.now();
       if (!signal.aborted && (now - lastUpdate >= 100 || bytes === size)) {
         event.sender.send('chat:download-progress', id, bytes);
@@ -1234,12 +1249,14 @@ ipcMain.handle('chat:download', async (event, id, path, name, size, copyToClipbo
     });
     return 'saved';
   } catch (error) {
+    if (timedOut) return { error: '下载长时间没有进展，已停止。请重试。' };
     if (signal.aborted) return 'cancelled';
     if (error.code && /^(?:EACCES|EPERM|EBUSY|ENOSPC|ENOENT|EROFS)$/.test(error.code)) {
       return { error: '无法保存文件，请检查磁盘空间或选择其他位置。' };
     }
     return { error: copyToClipboard ? '视频未能复制，请重试或下载视频。' : '文件未能完整保存，请重试。' };
   } finally {
+    clearTimeout(idleTimer);
     controller.abort();
     chatDownloads.delete(id);
     if (copyToClipboard && clipboardVideoDownload === controller) clipboardVideoDownload = undefined;

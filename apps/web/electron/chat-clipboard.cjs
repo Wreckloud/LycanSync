@@ -35,13 +35,13 @@ function createChatVideoClipboard(directory) {
       .map(folder => rm(join(directory, folder.name), { recursive: true, force: true })));
   }
 
-  async function copy(leaf, response, size, signal, commit) {
+  async function copy(leaf, response, size, signal, commit, progress) {
     await mkdir(directory, { recursive: true });
     const folder = await mkdtemp(join(directory, folderPrefix + Date.now() + '-'));
     let copied = false;
     try {
       const path = join(folder, leaf);
-      await saveChatDownload(path, response, size, signal, () => {});
+      await saveChatDownload(path, response, size, signal, progress);
       await commit(() => {
         signal.throwIfAborted();
         return writeWindowsFileClipboard(path);

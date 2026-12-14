@@ -28,6 +28,7 @@ function proxyFixture(overrides = {}) {
       forwarded.push({ url, options });
       return Response.json({ id: 'test-group' }, { status: 201 });
     } },
+    session: { fromPartition: () => context.net },
     ...overrides,
   };
   const serve = runInNewContext(`${main.slice(policyStart, policyEnd)}\n${main.slice(serveStart, serveEnd)}; serveApplication`, context);
@@ -168,6 +169,43 @@ test('语音凭证分开记录本地准备、响应头往返和同一响应的�
   assert.deepEqual(entries[2], { stage: 'voiceTokenRequest', durationMs: 82, prepareMs: 12, upstreamHeadersMs: 70, outcome: 'networkError' });
 });
 
+test('原件下载阻塞期间，状态、消息和文件列表走普通会话，取消只影响对应下载', async () => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  const group = 'lycan://app/api/groups/' + id;
+  const file = group + '/files/' + id;
+  const requests = [];
+  const { serve, forwarded } = proxyFixture({ session: { fromPartition(name, config) {
+    assert.equal(name, 'chat-downloads');
+    assert.equal(config.cache, false);
+    return { fetch(url, options) {
+      requests.push({ url, options });
+      if (url.endsWith('/files/' + id)) return new Promise((_, reject) =>
+        options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }));
+      return new Response(null, { status: 200 });
+    } };
+  } } });
+  const controller = new AbortController();
+  const pending = serve(new Request(file, { signal: controller.signal }));
+  await new Promise(resolve => setImmediate(resolve));
+  try {
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].options.headers.Authorization, 'Bearer test-session');
+    assert.equal(requests[0].options.credentials, 'omit');
+    for (const suffix of ['/presences', '/presence-changes', '/messages', '/files', '/files/' + id + '/preview']) {
+      assert.equal((await serve(new Request(group + suffix))).status, 201);
+    }
+    for (const suffix of ['/media', '/preview/media', '/thumbnail']) {
+      assert.equal((await serve(new Request(file + suffix, { method: 'HEAD' }))).status, 200);
+    }
+    assert.equal(forwarded.length, 5);
+    assert.equal(requests.length, 4);
+  } finally { controller.abort(); }
+  assert.equal((await pending).status, 502);
+  assert.equal(requests[0].options.signal.aborted, true);
+  assert.ok(forwarded.every(request => !request.options.signal.aborted));
+  assert.equal((await serve(new Request(group + '/presences'))).status, 201);
+});
+
 test('原生下载仅保存已授权群文件，系统取消不请求数据，成功写盘后才返回', async t => {
   const { mkdtemp, readFile, rm } = require('node:fs/promises');
   const directory = await mkdtemp(join(require('node:os').tmpdir(), 'lycan-chat-ipc-'));
@@ -191,7 +229,7 @@ test('原生下载仅保存已授权群文件，系统取消不请求数据，�
   runInNewContext(main.slice(main.indexOf("ipcMain.on('chat:cancel-download'"), main.indexOf("ipcMain.handle('diagnostics:process-metrics'")), Object.assign(context, {
     ipcMain: { on(name, fn) { handlers[name] = fn; }, handle(name, fn) { handlers[name] = fn; } },
     trustedSender: event => event.trusted, closing: false, chatDownloads, mainWindow: {},
-    AbortController, APP_ORIGIN: 'lycan://app', serveApplication: serve, resolve, win32: require('node:path').win32,
+    AbortController, setTimeout, clearTimeout, APP_ORIGIN: 'lycan://app', serveApplication: serve, resolve, win32: require('node:path').win32,
     app: { getPath: () => directory }, dialog: { showSaveDialog: async () => ({ canceled, filePath }) },
     saveChatDownload: require('./chat-download.cjs').saveChatDownload,
     clipboardVideoDownload: undefined, cleanChatClipboard: () => {}, commitClipboard: write => write(),
@@ -221,6 +259,47 @@ test('原生下载仅保存已授权群文件，系统取消不请求数据，�
   assert.deepEqual(copiedFiles, [{ name: '测试.webm', bytes: body, size: body.length }]);
   assert.equal(requests, 2);
   assert.equal(chatDownloads.size, 0);
+
+  // 模拟卡在响应头和下载中途，确认超时、手动取消都能清理临时文件并原地重试。
+  canceled = false;
+  let expire;
+  let refreshed = 0;
+  context.setTimeout = (callback, ms) => {
+    assert.equal(ms, 60_000);
+    expire = callback;
+    return { refresh() { refreshed++; } };
+  };
+  context.clearTimeout = () => { expire = undefined; };
+  const originalFetch = context.net.fetch;
+  context.net.fetch = async (_url, options) => new Promise((_, reject) => {
+    options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+    queueMicrotask(expire);
+  });
+  assert.match((await save(event, path)).error, /没有进展/);
+  assert.equal(expire, undefined);
+  for (const manual of [true, false]) {
+    const written = Promise.withResolvers();
+    context.net.fetch = async (_url, options) => new Response(new ReadableStream({
+      start(stream) {
+        stream.enqueue(body.subarray(0, 2));
+        options.signal.addEventListener('abort', () => stream.error(options.signal.reason), { once: true });
+      },
+    }));
+    const pending = save({ trusted: true, sender: { send: () => written.resolve() } }, path);
+    await written.promise;
+    if (manual) handlers['chat:cancel-download'](event, id);
+    else expire();
+    const outcome = await pending;
+    if (manual) assert.equal(outcome, 'cancelled');
+    else assert.match(outcome.error, /没有进展/);
+    assert.equal(chatDownloads.size, 0);
+    assert.equal(expire, undefined);
+    assert.deepEqual(await readFile(filePath), body);
+    assert.deepEqual(await require('node:fs/promises').readdir(directory), ['saved.json']);
+  }
+  assert.equal(refreshed, 2);
+  context.net.fetch = originalFetch;
+  assert.equal(await save(event, path), 'saved');
 });
 
 function sessionFixture(readEncrypted, overrides = {}) {
