@@ -271,6 +271,28 @@ test('停止未确认保留阻挡，不能叠加录制或重设画布', async co
   await assert.rejects(f.recording.withVideoChange(async () => {}), /recordingBusy/);
 });
 
+test('声音和画面先后请求结束同一录像只写一次，收尾期间的磁盘错误仍反馈给页面', async context => {
+  for (const error of [null, 'recordingDiskFull']) {
+    const stopping = deferred();
+    let stops = 0;
+    const f = await fixture(context, { host: { stopRecording: async () => { stops++; return stopping.promise; } } });
+    const { recordingId } = await f.recording.start();
+    const audioStop = f.recording.stopAll();
+    const videoStop = f.recording.stopAll();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(stops, 1);
+    if (error) f.recording.hostEvent({}, { event: 'recordingStopped', recordingId, code: error });
+    stopping.resolve({ outputFrames: 12 });
+    await Promise.all([audioStop, videoStop]);
+    const state = f.events.at(-1);
+    assert.equal(state.phase, error ? 'failed' : 'saved');
+    assert.equal(state.error, error);
+    assert.equal(state.saved, !error);
+    assert.equal(state.holdingResources, false);
+    if (!error) assert.equal(await readFile(await f.recording.library.filePath(recordingId), 'utf8'), 'controlled-recorded-content');
+  }
+});
+
 test('输出失败保留文件，只反馈固定原因且释放录制音频', async context => {
   const f = await fixture(context); await f.recording.start();
   const id = f.recording.snapshot().recordingId;

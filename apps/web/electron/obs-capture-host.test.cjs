@@ -1155,6 +1155,25 @@ test('关闭共享来源时，渲染端停止声音不打断录制收尾，正�
   assert.equal(f.messages.some(message => message[0] === 'media:native-screen-audio-error'), false);
 });
 
+test('共享窗口消失时声音先结束只请求正常保存一次，真实声音故障仍标记录制失败', async () => {
+  for (const code of ['screenShareAudioTargetUnavailable', 'screenShareAudioFailed']) {
+    const f = mainScreenAudioFixture();
+    const video = f.sandbox.nativeVideoSession;
+    video.sourceId = 'window:7:0';
+    video.sourceKind = 'window';
+    await f.capture.start(video.sourceId, sessionId, sessionId);
+    const stops = [];
+    f.sandbox.recording.media = { id: 'recording-media', videoSessionId: sessionId, options: { applicationAudio: true } };
+    f.sandbox.recording.stopAll = async () => { stops.push('save'); };
+    f.sandbox.recording.failMedia = async (_id, error) => { stops.push(error); };
+    f.capture.notifyFailure(sessionId, code, f.pipeId());
+    f.capture.confirmStopped(sessionId, f.pipeId());
+    await flush();
+    assert.deepEqual(stops, [code === 'screenShareAudioTargetUnavailable' ? 'save' : 'recordingApplicationAudioUnavailable']);
+    assert.equal(f.capture.sessionId, undefined);
+  }
+});
+
 test('录制仍在运行时声音异常继续报告失败，其他共享的停止状态不能掩盖它', async () => {
   for (const video of [{ sessionId, stopping: false }, { sessionId: 'other', stopping: true }]) {
     const f = mainScreenAudioFixture();
