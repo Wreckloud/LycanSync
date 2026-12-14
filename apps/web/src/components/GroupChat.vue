@@ -378,7 +378,7 @@ let preparingThumbnail = Promise.resolve();
 function prepareThumbnail(item: PendingAttachment) {
   item.imageRequest?.abort();
   item.thumbnail = undefined;
-  if (item.recordingId !== undefined || (item.kind === 'IMAGE' && !item.sendOriginal)) return;
+  if (item.recordingId !== undefined || (item.kind === 'IMAGE' && !item.sendOriginal && !item.backgroundImage)) return;
   const format = chatMediaFormat(attachmentInfo(item));
   if (!format || !['image/jpeg', 'image/png', 'image/gif'].includes(format.contentType)) return;
   const file = item.file;
@@ -409,9 +409,10 @@ async function prepareAttachment(item: PendingAttachment) {
   pendingAttachments.value.push(item);
   try {
     limitsRequest ??= uploadLimits(selection.signal).finally(() => { limitsRequest = undefined; });
-    const { maxFileBytes } = await limitsRequest;
+    const { maxFileBytes, imageTransferSupported } = await limitsRequest;
     if (!pendingAttachments.value.includes(item)) return;
     item.originalLimit = maxFileBytes;
+    item.backgroundImage = item.kind === 'IMAGE' && imageTransferSupported === true;
     const original = item.originalFile;
     if (original) {
       // 大图逐张解码，后加入的普通文件可以先就绪。
@@ -593,7 +594,8 @@ async function submit(restoreFocus = false) {
     draft.imageRequest?.abort();
     const attachment: DraftAttachment = draft.recordingId !== undefined
       ? { id: draft.id, recordingId: draft.recordingId, kind: 'FILE', file: draft.file, previewUrl: draft.previewUrl }
-      : { id: draft.id, kind: draft.sendOriginal ? 'FILE' : draft.kind, file: draft.file, previewUrl: draft.previewUrl, thumbnail: draft.thumbnail };
+      : { id: draft.id, kind: draft.sendOriginal ? 'FILE' : draft.kind, file: draft.file, previewUrl: draft.previewUrl,
+          thumbnail: draft.thumbnail, backgroundImage: !draft.sendOriginal && draft.backgroundImage };
     transfers.enqueue(groupId, attachment, !hasContent && index === 0 ? replyTo : undefined);
   });
   if (hasContent) transfers.enqueue(groupId, content, replyTo);

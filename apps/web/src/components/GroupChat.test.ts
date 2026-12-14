@@ -7,7 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { useChatScroll } from '../chat/useChatScroll';
 import { useGroupMessages } from '../chat/useGroupMessages';
 import { createChatTransfers, CHAT_TRANSFERS } from '../chat/useChatTransfers';
-import { declareFile, isChatSystemNotice, sendFile as requestFile, sendMessage as requestMessage, findMessages as requestMessages, stopFile } from '../chat/chatApi';
+import { declareFile, fileStates, isChatSystemNotice, sendFile as requestFile, sendMessage as requestMessage, findMessages as requestMessages, stopFile } from '../chat/chatApi';
 import type { ChatMessage, ChatMessagePage } from '../chat/chatApi';
 import type { AccountCache } from '../cache/localCache';
 import { formatFullMessageTime, formatMessageDateDivider, formatMessageTime, localDateKey } from '../chat/messageTime';
@@ -18,7 +18,7 @@ import { chatMediaFormat, formatAttachmentSize, isEmptyChatImage } from '../chat
 import defaultAvatar from '../../../../services/api/src/main/resources/account/default.png';
 
 vi.mock('../chat/chatApi', async importOriginal => ({ ...await importOriginal<typeof import('../chat/chatApi')>(),
-  findMessages: vi.fn(), declareFile: vi.fn(), sendFile: vi.fn(), sendMessage: vi.fn(), stopFile: vi.fn() }));
+  findMessages: vi.fn(), fileStates: vi.fn(), declareFile: vi.fn(), sendFile: vi.fn(), sendMessage: vi.fn(), stopFile: vi.fn() }));
 
 const script = parse(readFileSync(new URL('./GroupChat.vue', import.meta.url), 'utf8')).descriptor.scriptSetup!.content;
 const sourceFile = ts.createSourceFile('GroupChat.ts', script, ts.ScriptTarget.Latest, true);
@@ -97,7 +97,7 @@ function setup(cache: AccountCache | null = null) {
     pendingPreview: { value: unknown };
     senderName(message: ChatMessage): string; senderAvatar(message: ChatMessage): string;
     messageInput: { value: unknown };
-    refresh: () => Promise<number | null>; submit: (restoreFocus?: boolean) => Promise<void>;
+    refresh: () => Promise<number | null>; pollMessages: () => Promise<void>; submit: (restoreFocus?: boolean) => Promise<void>;
     loadOlder: () => Promise<void>; handleVisibilityChange: () => void; list: { value: HTMLElement | null };
     historyError: { value: string };
     initialLoaded: { value: boolean }; initialLoadingHint: { value: boolean }; historyLoadingHint: { value: boolean };
@@ -139,6 +139,79 @@ it.each([false, true])('只随文件登记发送已经生成的封面，后发�
     expect(vi.mocked(declareFile).mock.invocationCallOrder[0]).toBeLessThan(f.sendMessage.mock.invocationCallOrder[0]);
     expect(f.chatUploadImageThumbnail.mock.calls[0][1].aborted).toBe(true);
   } finally { preview.resolve('jpeg'); f.scope.stop(); }
+});
+
+it('历史上传失败的慢速检查不拖延新图片显示', async () => {
+  vi.useFakeTimers();
+  const f = setup();
+  const previous: ChatMessage = { ...message('old'), type: 'FILE',
+    attachment: { id: 'old', byteSize: 1, contentType: '', transferStatus: 'FAILED' } };
+  const pending: ChatMessage = { ...message('image'), type: 'IMAGE',
+    attachment: { id: 'image', byteSize: 3, contentType: '', transferStatus: 'PENDING' } };
+  const ready: ChatMessage = { ...pending, attachment: { id: 'ready', byteSize: 3, contentType: 'image/png' } };
+  f.findMessages.mockResolvedValueOnce({ messages: [previous], hasMore: false })
+    .mockResolvedValueOnce({ messages: [pending], hasMore: false });
+  vi.mocked(fileStates).mockResolvedValueOnce([previous]).mockResolvedValue([previous, ready]);
+  try {
+    await f.chat.pollMessages();
+    await vi.advanceTimersByTimeAsync(2600);
+    expect(f.chat.messages.value.map(item => item.attachment?.id)).toEqual(['old', 'ready']);
+  } finally { f.scope.stop(); vi.useRealTimers(); }
+});
+
+it('两张图占满上传名额时第三张先登记，随后单独发送的文字不等图片', async () => {
+  const f = setup();
+  const paused = deferred<ChatMessage>();
+  const file = new File(['png'], '截图.png', { type: 'image/png' });
+  vi.mocked(declareFile).mockClear();
+  f.sendMessage.mockImplementation(async (_group, _text, image, _signal, id) => image ? paused.promise : message(id!));
+  try {
+    for (const id of ['one', 'two', 'three']) {
+      f.transfers.enqueue('first', { id, kind: 'IMAGE', file, previewUrl: '', backgroundImage: true });
+    }
+    f.transfers.enqueue('first', '随后文字');
+    await vi.waitFor(() => expect(f.sendMessage).toHaveBeenCalledTimes(3));
+    expect(vi.mocked(declareFile).mock.calls.map(call => call[1])).toEqual(['one', 'two', 'three']);
+    expect(f.sendMessage.mock.calls.map(call => call[1] || call[4])).toEqual(['one', 'two', '随后文字']);
+    expect(f.transfers.outgoing.get('three')?.state).toBe('queued');
+  } finally { f.transfers.dispose(); paused.resolve(message('done')); f.scope.stop(); }
+});
+
+it('图片取消后重试沿用消息和引用，更换上传凭据，迟到的登记快照不能覆盖成功回执', async () => {
+  const f = setup();
+  const read = deferred<ChatMessagePage>();
+  const upload = deferred<ChatMessage>();
+  const file = new File(['png'], '本地截图.png', { type: 'image/png' });
+  const pending: ChatMessage = { ...message('image'), type: 'IMAGE', content: '',
+    attachment: { id: 'image', fileName: '图片.png', byteSize: file.size, contentType: '', transferStatus: 'PENDING' } };
+  const sent: ChatMessage = { ...pending, attachment: { id: 'ready', byteSize: file.size, contentType: file.type, width: 1, height: 1 } };
+  vi.mocked(declareFile).mockClear().mockResolvedValue(pending);
+  vi.mocked(stopFile).mockClear().mockResolvedValue(undefined);
+  f.findMessages.mockReturnValueOnce(read.promise);
+  f.sendMessage.mockReturnValueOnce(upload.promise).mockResolvedValueOnce(sent);
+  try {
+    const refreshing = f.chat.refresh();
+    f.transfers.enqueue('first', { id: 'image', kind: 'IMAGE', file, previewUrl: '', backgroundImage: true },
+      { id: 'target', available: true, senderNickname: '自己', type: 'TEXT', preview: '之前的消息', fileName: null });
+    const job = f.transfers.outgoing.get('image')!;
+    const first = job.attemptId;
+    await vi.waitFor(() => expect(f.sendMessage).toHaveBeenCalledOnce());
+    job.controller.abort();
+    upload.reject(new Error('中止'));
+    await vi.waitFor(() => expect(job.state).toBe('failed'));
+    expect(stopFile).toHaveBeenCalledWith('first', 'image', first, expect.any(AbortSignal));
+    expect(job.error).toBe('已取消发送');
+    await f.transfers.retry(job);
+    await vi.waitFor(() => expect(f.transfers.outgoing.size).toBe(0));
+    expect(job.attemptId).not.toBe(first);
+    expect(vi.mocked(declareFile).mock.calls.map(call => [call[1], call[2], call[3].name, call[6], call[7]])).toEqual([
+      ['image', first, '图片.png', 'target', true], ['image', job.attemptId, '图片.png', 'target', true],
+    ]);
+    expect(f.sendMessage).toHaveBeenLastCalledWith('first', '', file, job.controller.signal, 'image', expect.any(Function), 'target', job.attemptId);
+    read.resolve({ messages: [pending, message('later')], hasMore: false });
+    await refreshing;
+    expect(f.chat.messages.value.map(item => item.attachment?.id ?? item.id)).toEqual(['ready', 'later']);
+  } finally { f.transfers.dispose(); f.scope.stop(); }
 });
 
 it('注销消息忽略旧头像与昵称缓存，显示注册使用的默认头像', () => {

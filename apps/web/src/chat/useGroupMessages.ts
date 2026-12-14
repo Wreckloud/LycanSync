@@ -11,6 +11,7 @@ type MessageCacheSnapshot = { messages: ChatMessage[]; hasMore: boolean; deletio
 
 const MESSAGE_PAGE_SIZE = 30;
 const MESSAGE_CACHE_LIMIT = 500;
+const ACTIVE_TRANSFER_CHECK_MS = 2500;
 
 function isGroupAccessLost(reason: unknown) {
   return reason instanceof ApiRequestError && ((reason.status === 404 && reason.code === 'GROUP_NOT_FOUND')
@@ -95,7 +96,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
     if (disposed || document.visibilityState === 'hidden' || stateRequest || Date.now() < nextStateCheck) return;
     const pending = messages.value.filter(message => message.attachment?.transferStatus);
     if (!pending.length) return;
-    nextStateCheck = Date.now() + (pending.some(message => message.attachment?.transferStatus === 'PENDING') ? 2500 : 30_000);
+    nextStateCheck = Date.now() + (pending.some(message => message.attachment?.transferStatus === 'PENDING') ? ACTIVE_TRANSFER_CHECK_MS : 30_000);
     const controller = stateRequest = new AbortController();
     try {
       for (let offset = 0; offset < pending.length; offset += 50) {
@@ -223,7 +224,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
       // 空长轮询只确认游标仍有效，不重建列表触发整段消息渲染。
       if (!initial && latestId && !snapshot.length) return page.deletedMessageIds?.length ?? 0;
       // 历史或轮询可能晚于本机发送返回；游标之后先按服务端顺序合并，再补上快照之后发出的消息。
-      const currentIds = new Set(messages.value.map((message) => message.id));
+      const currentById = new Map(messages.value.map(message => [message.id, message]));
       const snapshotIds = new Set(page.messages.map((message) => message.id));
       const prefixEnd = latestId ? messages.value.findIndex((message) => message.id === latestId) + 1 : 0;
       const prefix = messages.value.slice(0, prefixEnd);
@@ -233,8 +234,15 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
         if (known.has(message.id)) return false;
         known.add(message.id);
         return true;
+      }).map(message => {
+        // 上传回执可能比登记时的轮询快照先到，已就绪的附件不能退回上传中。
+        const current = currentById.get(message.id);
+        return message.attachment?.transferStatus && current?.attachment && !current.attachment.transferStatus ? current : message;
       });
-      const newMessages = orderedPage.filter((message) => !currentIds.has(message.id));
+      const newMessages = orderedPage.filter((message) => !currentById.has(message.id));
+      // 历史失败附件按低频检查，新上传不能沿用它的等待时间。
+      if (nextStateCheck > Date.now() + ACTIVE_TRANSFER_CHECK_MS
+          && newMessages.some(message => message.attachment?.transferStatus === 'PENDING')) nextStateCheck = 0;
       const added = newMessages.length;
       messages.value = [...prefix, ...orderedPage,
         ...messages.value.slice(prefixEnd).filter((message) => !snapshotIds.has(message.id))];

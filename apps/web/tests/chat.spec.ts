@@ -1809,6 +1809,124 @@ test('多选文件按预览顺序登记，最后单独发送带引用的配文',
   await expect(ordinaryFile.getByRole('button', { name: '下载文件' })).toBeVisible();
 });
 
+async function dropChatImages(page: Page, count: number) {
+  await page.locator('.chat-panel').evaluate((panel, count) => {
+    const transfer = new DataTransfer();
+    ['#204b69', '#346356', '#604b70'].slice(0, count).forEach((color, index) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 640; canvas.height = 180;
+      const context = canvas.getContext('2d')!;
+      context.fillStyle = color; context.fillRect(0, 0, 640, 180);
+      context.fillStyle = '#e3edf3'; context.font = '30px sans-serif';
+      context.fillText(['第一张 · 路线', '第二张 · 入口', '第三张 · 集合点'][index]!, 32, 106);
+      const bytes = Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1]!), byte => byte.charCodeAt(0));
+      transfer.items.add(new File([bytes], ['第一张 · 路线', '第二张 · 入口', '第三张 · 集合点'][index]! + '.png', { type: 'image/png' }));
+    });
+    panel.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: transfer }));
+  }, count);
+}
+
+test('图片后台上传时后图和文字先送达，双方仍按登记顺序就地更新', async ({ page, context }, testInfo) => {
+  const peer = await context.newPage();
+  const posts: ChatMessage[] = [];
+  const attempts = new Map<string, string>();
+  const originals = new Map<string, Buffer>();
+  let release!: () => void;
+  const blocked = new Promise<void>(resolve => { release = resolve; });
+  const caption = '第一张还在传，第二张是入口。';
+  await peer.route(url => url.pathname.startsWith('/api/'), route => route.fulfill({ status: 503 }));
+  await peer.route('**/api/presence/heartbeat', route => route.fulfill({ status: 204 }));
+  await peer.route('**/api/rtc/room-occupancies', route => route.fulfill({ json: [] }));
+  try {
+    for (const tab of [page, peer]) {
+      await mockChatShell(tab);
+      if (tab === peer) await tab.route('**/api/auth/me', route => route.fulfill({ json: { ...user, id: 'peer', nickname: '归芒' } }));
+      await tab.route('**/api/chat/upload-limits', route => route.fulfill({ json: {
+        maxFileBytes: 512 * 1024 ** 2, maxStorageBytes: 10 * 1024 ** 3, imageTransferSupported: true,
+      } }));
+      await tab.route('**/api/groups**', async route => {
+        const request = route.request();
+        const { pathname, searchParams } = new URL(request.url());
+        if (pathname === '/api/groups') return route.fulfill({ json: [group] });
+        if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
+        if (pathname.endsWith('/messages') && request.method() === 'GET') {
+          const cursor = posts.findIndex(post => post.id === searchParams.get('afterMessageId'));
+          return route.fulfill({ json: { messages: posts.slice(cursor + 1), hasMore: false, replySupported: true } });
+        }
+        if (pathname.endsWith('/files/transfers')) {
+          const ids = searchParams.get('ids')!.split(',');
+          return route.fulfill({ json: posts.filter(post => ids.includes(post.id)) });
+        }
+        if (pathname.includes('/files/transfers/') && request.method() === 'POST') {
+          const id = pathname.split('/').at(-1)!;
+          const body = request.postDataJSON();
+          expect(body.image).toBe(true);
+          const fileName = Buffer.from(body.encodedName, 'base64url').toString('utf8');
+          expect(fileName).toMatch(/^图片\.(png|jpg)$/);
+          attempts.set(id, body.attemptId);
+          const pending: ChatMessage = { ...imageMessage(posts.length + 1, id), id,
+            attachment: { id, fileName, contentType: 'application/octet-stream', byteSize: body.byteSize, transferStatus: 'PENDING' } };
+          posts.push(pending);
+          if (body.thumbnail) originals.set(id, Buffer.from(body.thumbnail, 'base64'));
+          return route.fulfill({ json: pending });
+        }
+        if (pathname.endsWith('/messages')) {
+          const form = await new Response(new Uint8Array(request.postDataBuffer()!), {
+            headers: { 'Content-Type': request.headers()['content-type']! },
+          }).formData();
+          const id = String(form.get('messageId'));
+          const file = form.get('image') as File | null;
+          if (!file) {
+            const text = { ...chatMessage(posts.length + 1), id, content: String(form.get('content')) };
+            posts.push(text);
+            return route.fulfill({ status: 201, json: text });
+          }
+          const index = posts.findIndex(post => post.id === id);
+          expect(form.get('attemptId')).toBe(attempts.get(id));
+          expect(posts[index]!.attachment!.byteSize).toBe(file.size);
+          if (index === 0) await blocked;
+          const attachmentId = 'original-' + index;
+          originals.set(attachmentId, Buffer.from(await file.arrayBuffer()));
+          posts[index] = { ...imageMessage(index + 1, attachmentId, 640, 180), id };
+          return route.fulfill({ status: 201, json: posts[index] });
+        }
+        const thumbnail = pathname.endsWith('/thumbnail');
+        const key = pathname.split('/').at(thumbnail ? -2 : -1)!;
+        const body = originals.get(key);
+        if (body) return route.fulfill({ body, contentType: attempts.has(key) ? 'image/jpeg' : 'image/png' });
+        return route.fulfill({ status: thumbnail ? 204 : 404 });
+      });
+      await mockTransferPresences(tab);
+      await tab.goto('/');
+      await expect(tab.getByLabel('消息内容')).toBeVisible();
+    }
+    await dropChatImages(page, 2);
+    await expect(page.locator('.composer-attachment-name')).toHaveCount(2);
+    await page.getByLabel('消息内容').fill(caption);
+    await page.getByRole('button', { name: '发送消息' }).click();
+    await expect.poll(() => posts.map(post => post.attachment?.transferStatus ?? post.content)).toEqual(['PENDING', '', caption]);
+    const order = posts.map(post => post.id);
+    for (const tab of [page, peer]) {
+      const rows = tab.locator('.chat-message');
+      await expect(rows).toHaveCount(3);
+      await expect(rows.nth(1).locator('.chat-image-frame')).toBeVisible();
+      await expect(rows.last().locator('.chat-message-content')).toHaveText(caption);
+      expect(await rows.evaluateAll(items => items.map(item => item.getAttribute('data-message-id')))).toEqual(order);
+    }
+    await expect(peer.getByText('图片上传中…')).toBeVisible();
+    const first = (await peer.locator('.chat-message').first().boundingBox())!;
+    const last = (await peer.locator('.chat-message').last().boundingBox())!;
+    await peer.screenshot({ path: testInfo.outputPath('image-background.png'), animations: 'disabled',
+      clip: { x: first.x, y: first.y, width: first.width, height: last.y + last.height - first.y } });
+    release();
+    for (const tab of [page, peer]) {
+      await expect(tab.locator('.chat-image-frame')).toHaveCount(2, { timeout: 8000 });
+      expect(await tab.locator('.chat-message').evaluateAll(items => items.map(item => item.getAttribute('data-message-id')))).toEqual(order);
+    }
+    expect(posts.map(post => post.id)).toEqual(order);
+  } finally { release(); await peer.close(); }
+});
+
 test('三张图按预览顺序发送，图片和末尾配文可分别复制与回复', async ({ page, context }, testInfo) => {
   await mockChatShell(page);
   await page.setViewportSize({ width: 1160, height: 1000 });
@@ -1872,20 +1990,7 @@ test('三张图按预览顺序发送，图片和末尾配文可分别复制与�
       cancelChatDownload: () => {},
     } });
   });
-  await page.locator('.chat-panel').evaluate(panel => {
-    const transfer = new DataTransfer();
-    ['#204b69', '#346356', '#604b70'].forEach((color, index) => {
-      const canvas = document.createElement('canvas');
-      canvas.width = 640; canvas.height = 180;
-      const context = canvas.getContext('2d')!;
-      context.fillStyle = color; context.fillRect(0, 0, 640, 180);
-      context.fillStyle = '#e3edf3'; context.font = '30px sans-serif';
-      context.fillText(['第一张 · 路线', '第二张 · 入口', '第三张 · 集合点'][index]!, 32, 106);
-      const bytes = Uint8Array.from(atob(canvas.toDataURL('image/png').split(',')[1]!), byte => byte.charCodeAt(0));
-      transfer.items.add(new File([bytes], ['第一张 · 路线', '第二张 · 入口', '第三张 · 集合点'][index]! + '.png', { type: 'image/png' }));
-    });
-    panel.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: transfer }));
-  });
+  await dropChatImages(page, 3);
   const previewNames = ['第一张 · 路线.png', '第二张 · 入口.png', '第三张 · 集合点.png'];
   await expect(page.locator('.composer-attachment-name')).toHaveText(previewNames);
   await expect(page.locator('.app-content')).not.toHaveAttribute('inert');

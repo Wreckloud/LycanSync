@@ -21,7 +21,10 @@ const awaitingConfirmation = computed(() => props.job?.state === 'sending' && pr
 const percent = computed(() => props.job?.state === 'sending' && props.job.item?.file.size && !awaitingConfirmation.value
   ? Math.floor(100 * props.job.progress / props.job.item.file.size) : undefined);
 const statusText = computed(() => {
-  if (!props.job) return props.message.attachment?.transferStatus === 'FAILED' ? '上传未完成' : '文件上传中…';
+  if (!props.job) {
+    if (props.message.attachment?.transferStatus === 'FAILED') return '上传未完成';
+    return props.message.type === 'IMAGE' ? '图片上传中…' : '文件上传中…';
+  }
   if (props.job?.error) return props.job.error;
   if (awaitingConfirmation.value) return '正在完成发送…';
   if (percent.value !== undefined) return visual.value && props.job.item

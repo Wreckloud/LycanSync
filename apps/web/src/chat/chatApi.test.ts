@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { authenticatedFetch } from '../auth/authApi';
-import { desktopMediaUrl, videoPreviewStatus, fetchCompatibleVideo, downloadFile, fetchChatThumbnail, findMessages, sendMessage, sendFile } from './chatApi';
+import { desktopMediaUrl, videoPreviewStatus, fetchCompatibleVideo, downloadFile, fetchChatThumbnail, findMessages, sendMessage, sendFile, declareFile } from './chatApi';
 
 vi.mock('../auth/authApi', () => ({ authenticatedFetch: vi.fn(), readApiError: vi.fn() }));
 
@@ -27,6 +27,24 @@ it('仅桌面端的图片消息标记为后台传输，文字和浏览器请求�
   await sendMessage('group', '', image);
   expect(vi.mocked(authenticatedFetch).mock.calls.map(([, init]) =>
     new Headers(init?.headers).get('X-Chat-Image'))).toEqual(['1', null, null]);
+});
+
+it('图片登记和上传使用同一消息、引用和尝试 ID，兼容直发图片', async () => {
+  vi.stubGlobal('window', { lycanDesktop: {} });
+  vi.mocked(authenticatedFetch).mockImplementation(async () => Response.json({ id: 'image' }));
+  const file = new File(['test'], '图片.png', { type: 'image/png' });
+  const signal = new AbortController().signal;
+  await declareFile('group', 'image', 'attempt', file, signal, undefined, 'target', true);
+  await sendMessage('group', '', file, signal, 'image', undefined, 'target', 'attempt');
+  await sendMessage('group', '', file, signal, 'old');
+  const [declaration, upload, direct] = vi.mocked(authenticatedFetch).mock.calls;
+  expect(declaration[0]).toBe('/api/groups/group/files/transfers/image');
+  expect(JSON.parse(declaration[1]!.body as string)).toMatchObject({
+    image: true, attemptId: 'attempt', byteSize: file.size, replyToMessageId: 'target',
+  });
+  const form = upload[1]!.body as FormData;
+  expect([form.get('messageId'), form.get('replyToMessageId'), form.get('attemptId')]).toEqual(['image', 'target', 'attempt']);
+  expect((direct[1]!.body as FormData).has('attemptId')).toBe(false);
 });
 
 it('浏览器慢上传有进度就续期，停滞后只中断本次请求', async () => {

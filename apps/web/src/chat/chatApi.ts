@@ -119,11 +119,12 @@ function trackBytes(stream: ReadableStream<Uint8Array<ArrayBuffer>>, progress: (
 }
 
 export async function sendMessage(groupId: string, content: string, image?: File, signal?: AbortSignal,
-  messageId?: string, progress?: (bytes: number) => void, replyToMessageId?: string): Promise<ChatMessage> {
+  messageId?: string, progress?: (bytes: number) => void, replyToMessageId?: string, attemptId?: string): Promise<ChatMessage> {
   const body = new FormData();
   if (content) body.append('content', content);
   if (image) body.append('image', image, image.name);
   if (messageId) body.append('messageId', messageId);
+  if (attemptId) body.append('attemptId', attemptId);
   if (replyToMessageId) body.append('replyToMessageId', replyToMessageId);
   const response = await authenticatedFetch(messagePath(groupId), {
     method: 'POST', headers: { Accept: 'application/json', ...(image && window.lycanDesktop ? { 'X-Chat-Image': '1' } : {}) }, body,
@@ -133,7 +134,7 @@ export async function sendMessage(groupId: string, content: string, image?: File
   return response.json() as Promise<ChatMessage>;
 }
 
-export interface UploadLimits { maxFileBytes: number; maxStorageBytes: number }
+export interface UploadLimits { maxFileBytes: number; maxStorageBytes: number; imageTransferSupported?: boolean }
 
 export async function uploadLimits(signal?: AbortSignal, limits?: UploadLimits): Promise<UploadLimits> {
   const response = await authenticatedFetch('/api/chat/upload-limits', {
@@ -160,10 +161,11 @@ function headerText(value: string) {
 }
 
 export async function declareFile(groupId: string, id: string, attemptId: string, file: Pick<File, 'name' | 'size'>,
-  signal: AbortSignal, thumbnail?: string, replyToMessageId?: string): Promise<ChatMessage> {
+  signal: AbortSignal, thumbnail?: string, replyToMessageId?: string, image = false): Promise<ChatMessage> {
   const response = await authenticatedFetch(transferPath(groupId) + '/' + id, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: timedRequest(signal),
-    body: JSON.stringify({ attemptId, encodedName: headerText(file.name), byteSize: file.size, thumbnail, replyToMessageId }),
+    body: JSON.stringify({ attemptId, encodedName: headerText(file.name), byteSize: file.size, thumbnail, replyToMessageId,
+      ...(image ? { image: true } : {}) }),
   });
   if (!response.ok) throw await readApiError(response);
   return response.json();
