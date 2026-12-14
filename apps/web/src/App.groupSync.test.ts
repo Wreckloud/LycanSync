@@ -30,14 +30,14 @@ function setup(selected = true) {
     selectedGroupDetail: ref<GroupDetail | null>(selected ? { ...detail } : null),
     groupLoading: ref(false), initialGroupsLoaded: ref(true), roomOccupancies: ref({}),
     joinedGroupId: ref(null), joinedGroupDetail: ref(null), joiningGroupId: ref(null), management: ref(null), editingGroup: ref(null),
-    presenceConnectionLost: ref(false), refreshGroupPresence: vi.fn(), detailRequests: new Map(),
+    presenceConnectionLost: ref(false), presenceSnapshotLoading: ref(false), refreshGroupPresence: vi.fn(), detailRequests: new Map(),
     accountCache: { revision: 0, allowGroups: vi.fn(), read: vi.fn(async () => null), write: vi.fn(), revokeGroup: vi.fn() },
     voicePreview: { forget: vi.fn() },
     findGroup: vi.fn(async (): Promise<GroupDetail> => ({ ...detail })),
     findGroups: vi.fn(async (): Promise<GroupSummary[]> => [{ ...detail }]),
     refreshRoomOccupancies: vi.fn(), roomOccupancyRequest: null,
   };
-  const app = runInNewContext(`let listRequest = null;\n${compiled}\n({ loadGroup, refreshGroups, retryGroupSync, retryGroupDetail, rejectGroupAccess, groupError })`,
+  const app = runInNewContext(`const listRequest = ref(null);\n${compiled}\n({ loadGroup, refreshGroups, retryGroupSync, retryGroupDetail, rejectGroupAccess, groupError })`,
     { ...state, selectedGroup: computed(() => state.groups.value.find(group => group.id === state.selectedGroupId.value)),
       AbortController, Error, readWithRetry, ApiRequestError, computed, ref, toRaw }) as {
       loadGroup(groupId: string): Promise<void>;

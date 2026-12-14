@@ -54,7 +54,7 @@ function setup() {
     refreshGroups: vi.fn(async () => {}), groupPresences: ref({}), presenceConnectionLost: ref(false),
     leaveVoice: vi.fn(), voicePreview: { forget: vi.fn() },
     joinAttempt: 0, selectCaptureSource: vi.fn(), removeCloseListener: null,
-    detailRequests: new Map<string, AbortController>(), listRequest: null, rtc: { leave: vi.fn(async () => {}) },
+    detailRequests: new Map<string, AbortController>(), listRequest: ref(null), rtc: { leave: vi.fn(async () => {}) },
   };
   // 执行 App 正式弹窗回调、切群监听及销毁清理；只替代 HTTP 和 RTC 边界。
   const app = scope.run(() => runInNewContext(`${compiled}\n({ ${functionNames.join(', ')}, groupError, groupDetailFailure })`, {

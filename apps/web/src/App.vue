@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { applicationAudioName, screenAudioPublication } from './rtc/applicationAudio';
-import { computed, nextTick, onMounted, onScopeDispose, provide, reactive, ref, toRaw, watch } from 'vue';
+import { computed, nextTick, onMounted, onScopeDispose, provide, reactive, ref, shallowReactive, shallowRef, toRaw, watch } from 'vue';
 import { useChatActivity } from './chat/useChatActivity';
 import { ACCOUNT_CACHE, clearOtherAccountContentCaches, createAccountCache } from './cache/localCache';
 import { useNotice } from './feedback/useNotice';
@@ -299,7 +299,7 @@ onScopeDispose(() => {
   removeCloseListener?.();
   closeGroupEditor(); management.value = null;
   for (const request of detailRequests.values()) request.abort();
-  listRequest?.abort(); void rtc.leave();
+  listRequest.value?.abort(); void rtc.leave();
 });
 watch(() => rtc.status, (status) => {
   if (status !== 'connected') cancelQuickShare();
@@ -348,12 +348,17 @@ const editorOpen = ref(false);
 const editingGroup = ref<GroupSummary | null>(null);
 const groupEntryInvitation = ref('');
 const management = ref<{ group: GroupSummary & Partial<Pick<GroupDetail, 'members'>>; mode: 'invite' | 'invitationSettings' | 'members' | 'transfer' | 'leave' | 'dissolve' } | null>(null);
-const detailRequests = new Map<string, AbortController>();
+const detailRequests = shallowReactive(new Map<string, AbortController>());
 const recentGroupDetails = new Map<string, { detail: GroupDetail; revision: number; needsRefresh: boolean }>();
-let listRequest: AbortController | null = null;
+const listRequest = shallowRef<AbortController | null>(null);
 let groupEditorGeneration = 0;
-const { groupPresences, presenceConnectionLost, refreshGroupPresence, forgetGroupPresence } = useGroupPresences(selectedGroupId,
+const { groupPresences, presenceConnectionLost, presenceSnapshotLoading, refreshGroupPresence, forgetGroupPresence } = useGroupPresences(selectedGroupId,
   () => selectedGroupDetail.value, (groupId, invalidatePending) => loadGroup(groupId, { invalidatePending }), rejectGroupAccess);
+const groupSyncRetrying = computed(() => {
+  if (groupDetailError.value && selectedGroupId.value) return detailRequests.has(selectedGroupId.value);
+  if (groupListError.value) return !!listRequest.value;
+  return presenceConnectionLost.value && presenceSnapshotLoading.value;
+});
 let roomOccupancyRequest: AbortController | null = null;
 let joinAttempt = 0;
 const { showActivity, showLastOnline, error: activityVisibilityError, setShowActivity, setShowLastOnline } = usePresenceVisibility(props.user.id);
@@ -533,14 +538,14 @@ function retryGroupDetail() {
 
 function retryGroupSync() {
   retryGroupDetail();
-  if (groupListError.value && !listRequest) void refreshGroups(false);
-  if (presenceConnectionLost.value) refreshGroupPresence();
+  if (groupListError.value && !listRequest.value) void refreshGroups(false);
+  if (presenceConnectionLost.value && !presenceSnapshotLoading.value) refreshGroupPresence();
 }
 
 async function refreshGroups(refreshDetail = true, refreshOccupancy = true, scope: 'all' | 'remaining' = 'all') {
-  listRequest?.abort();
+  listRequest.value?.abort();
   const request = new AbortController();
-  listRequest = request;
+  listRequest.value = request;
   try {
     const previous = toRaw(groups.value);
     const fetched = await findGroups(request.signal, previous);
@@ -579,7 +584,7 @@ async function refreshGroups(refreshDetail = true, refreshOccupancy = true, scop
     if (!request.signal.aborted) groupListError.value = error instanceof Error ? error.message : '无法读取群组列表';
   } finally {
     if (!request.signal.aborted) initialGroupsLoaded.value = true;
-    if (listRequest === request) listRequest = null;
+    if (listRequest.value === request) listRequest.value = null;
   }
 }
 let groupListRefreshTimer: ReturnType<typeof setInterval> | null = null;
@@ -591,7 +596,7 @@ function refreshOnActivation() {
   void updateOwnPresenceStatus();
   void sendHeartbeat();
   roomSummaryRefreshVersion.value++;
-  if (!listRequest) void refreshGroups(false);
+  if (!listRequest.value) void refreshGroups(false);
   if (selectedGroupId.value) refreshGroupPresence();
 }
 function handleVisibilityChange() {
@@ -1520,7 +1525,8 @@ function participantListening(participant: Participant) {
               :switching-group="!initialLoading"
               :recording-attachment="recordingShare.pending.value?.groupId === selectedGroup.id ? recordingShare.pending.value.entry : undefined"
               @recording-consumed="recordingShare.pending.value = null"
-              :sync-error="groupError || (presenceConnectionLost ? '暂时无法更新成员状态。' : '')" @retry-sync="retryGroupSync"
+              :sync-error="groupError || (presenceConnectionLost ? '暂时无法更新成员状态。' : '')"
+              :sync-retrying="groupSyncRetrying" @retry-sync="retryGroupSync"
               :members="selectedGroupDetail?.members ?? []" :user="user" @initial-load="initialChatGroupId = $event"
               @group-access-lost="rejectGroupAccess">
               <template #heading-action="{ preservePosition }">

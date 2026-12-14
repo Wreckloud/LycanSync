@@ -37,7 +37,7 @@ type PendingAttachment = DraftAttachment & {
   imageRequest?: AbortController;
   originalSizeError?: string;
 };
-const props = defineProps<{ group: GroupSummary; members: GroupMember[]; user: AuthUser; syncError?: string; recordingAttachment?: RecordingLibraryEntry; switchingGroup?: boolean }>();
+const props = defineProps<{ group: GroupSummary; members: GroupMember[]; user: AuthUser; syncError?: string; syncRetrying?: boolean; recordingAttachment?: RecordingLibraryEntry; switchingGroup?: boolean }>();
 const emit = defineEmits<{ initialLoad: [groupId: string]; groupAccessLost: [groupId: string]; retrySync: []; recordingConsumed: [] }>();
 const pendingPreview = ref<PendingAttachment | null>(null);
 const cache = inject(ACCOUNT_CACHE, null);
@@ -333,9 +333,11 @@ function leaveReedit(discard: boolean) {
 }
 // 首次消息读取失败仍在原读取区域展示，已有消息时与成员同步共用顶部反馈。
 const syncError = computed(() => initialLoaded.value || !pollError.value ? pollError.value || props.syncError : '');
+// 等待新消息时，成员状态仍可独立重试。
+const retrying = computed(() => pollError.value ? refreshing.value : !!props.syncRetrying);
 function retrySync() {
   if (props.syncError) emit('retrySync');
-  void retryRefresh();
+  if (pollError.value) void retryRefresh();
 }
 const initialLoadingHint = useLoadingHint(() => !initialLoaded.value && !messages.value.length && !pollError.value);
 const historyLoadingHint = useLoadingHint(() => loadingOlder.value);
@@ -838,8 +840,8 @@ onScopeDispose(() => {
   <section class="chat-panel" :aria-label="`${group.name}群聊`" @dragover.prevent @drop="handleDrop">
     <div class="chat-heading">
       <span class="chat-title"><MessageSquareText :size="15" /><span>群聊</span></span>
-      <div v-if="syncError" class="chat-sync-status" role="status" :aria-busy="refreshing">
-        <span>{{ syncError }}</span><button type="button" class="chat-retry" :disabled="refreshing" @click="retrySync">{{ refreshing ? '重试中…' : '重试' }}</button>
+      <div v-if="syncError" class="chat-sync-status" role="status" :aria-busy="retrying">
+        <span>{{ syncError }}</span><button type="button" class="chat-retry" :disabled="retrying" @click="retrySync">{{ retrying ? '重试中…' : '重试' }}</button>
       </div>
       <slot name="heading-action" :preserve-position="scroll.preserveSidebarPosition" />
     </div>

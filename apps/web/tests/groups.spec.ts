@@ -561,15 +561,23 @@ test('成员状态断连时区分未知和离线，重试成功后原地恢复',
   await page.route('**/api/auth/session', route => route.fulfill({ json: user }));
   let connected = false;
   let presenceRequests = 0;
-  await page.route('**/api/groups**', route => {
-    const path = new URL(route.request().url()).pathname;
+  let messageWaits = 0;
+  let releaseSnapshot!: () => void;
+  const snapshot = new Promise<void>(resolve => { releaseSnapshot = resolve; });
+  await page.route('**/api/groups**', async route => {
+    const { pathname: path, searchParams } = new URL(route.request().url());
     if (path === '/api/groups') return route.fulfill({ json: [{ ...group, members: undefined }] });
     if (path === '/api/groups/' + groupId) return route.fulfill({ json: group });
+    if (path.endsWith('/messages') && searchParams.get('wait') === 'true') {
+      messageWaits++;
+      return new Promise<void>(() => {});
+    }
     if (path.endsWith('/messages')) return route.fulfill({ json: { messages: [], hasMore: false } });
     if (path.endsWith('/presence-changes')) return holdPresencePoll(route);
     if (path.endsWith('/presences')) {
       presenceRequests++;
       if (!connected) return route.fulfill({ status: 503, json: { detail: '状态服务暂不可用' } });
+      await snapshot;
       return route.fulfill({ json: members.map((member, i) => ({
         userId: member.userId, status: ['ONLINE', 'ONLINE', 'OFFLINE', 'AWAY'][i], lastSeenAt: null,
         activityType: null, activityName: null, activityStartedAt: null,
@@ -585,6 +593,7 @@ test('成员状态断连时区分未知和离线，重试成功后原地恢复',
   await expect(sync).toContainText('暂时无法更新成员状态。');
   const retry = sync.getByRole('button', { name: '重试', exact: true });
   await expect(retry).toBeEnabled();
+  await expect.poll(() => messageWaits).toBe(1);
   const attempts = presenceRequests;
   await expect.poll(() => presenceRequests).toBeGreaterThan(attempts);
   await expect(panel.getByText('状态未同步', { exact: true })).toHaveCount(0);
@@ -597,10 +606,16 @@ test('成员状态断连时区分未知和离线，重试成功后原地恢复',
   const bounds = (await panel.boundingBox())!;
   const clip = { x: heading.x, y: heading.y, width: bounds.x + bounds.width - heading.x, height: 240 };
   await page.screenshot({ path: testInfo.outputPath('presence-unknown.png'), clip, animations: 'disabled' });
+  await expect(retry).toBeEnabled();
   connected = true;
   await retry.click();
+  await expect(sync.getByRole('button', { name: '重试中…' })).toBeDisabled();
+  await expect(sync).toHaveAttribute('aria-busy', 'true');
+  await page.screenshot({ path: testInfo.outputPath('presence-retrying.png'), clip, animations: 'disabled' });
+  releaseSnapshot();
   await expect(panel.locator('.is-unsynced')).toHaveCount(0);
   await expect(sync).toHaveCount(0);
+  expect(messageWaits).toBe(1);
   await expect(rows.filter({ hasText: '六月' }).locator('.status-dot.ONLINE')).toBeVisible();
   await expect(rows.filter({ hasText: '小川' }).locator('.status-dot.AWAY')).toBeVisible();
   await expect(rows.last()).toHaveClass(/is-offline/);

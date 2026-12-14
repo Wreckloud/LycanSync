@@ -40,7 +40,7 @@ function setup() {
     locallyLeftVoiceGroupId: ref<string | null>(null), roomSummaryRefreshVersion: ref(0),
     summaryError: ref<string | null>(null), ROOM_OCCUPANCY_MAX_AGE_MS: 30_000,
     roomOccupancies: ref<Record<string, { participantCount: number; observedAt: number }>>({ group: { participantCount: 2, observedAt: Date.now() } }),
-    roomOccupancyRequest: new AbortController(), joinAttempt: 0, lastActivationRefreshAt: 0, listRequest: null,
+    roomOccupancyRequest: new AbortController(), joinAttempt: 0, lastActivationRefreshAt: 0, listRequest: ref(null),
     departingGroupId: ref<string | null>(null), callbarLeaving: ref(false),
     pendingSwitchGroupId: ref<string | null>(null), viewerNotice: ref(''),
     rtc: { status: 'connected', participants: [{ identity: 'user-self' }, { identity: 'user-friend' }], leave: vi.fn(() => leaving.promise) },

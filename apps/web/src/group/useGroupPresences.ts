@@ -17,6 +17,7 @@ export function useGroupPresences(selectedGroupId: Ref<string | null>,
   let currentSync: AbortController | null = null;
   const recent = new Map<string, PresenceSnapshot>();
   const presenceConnectionLost = ref(false);
+  const presenceSnapshotLoading = ref(false);
 
   // 断连时按最后一次确认的时间失效，不能等下一次重试返回才撤下旧状态。
   watch(presenceConnectionLost, (lost, _previous, onCleanup) => {
@@ -58,6 +59,7 @@ export function useGroupPresences(selectedGroupId: Ref<string | null>,
     recent.delete(groupId);
     if (selectedGroupId.value !== groupId) return;
     currentSync?.abort();
+    presenceSnapshotLoading.value = false;
     groupPresences.value = {};
     presenceConnectionLost.value = false;
   }
@@ -65,6 +67,7 @@ export function useGroupPresences(selectedGroupId: Ref<string | null>,
   function refreshGroupPresence(force = true) {
     const groupId = selectedGroupId.value;
     currentSync?.abort();
+    presenceSnapshotLoading.value = false;
     const cached = groupId ? recent.get(groupId) : undefined;
     const fresh = cached && Date.now() - cached.checkedAt < PRESENCE_CACHE_MAX_AGE_MS;
     if (!force || !groupId) {
@@ -84,7 +87,10 @@ export function useGroupPresences(selectedGroupId: Ref<string | null>,
       while (isCurrent()) {
         try {
           if (refreshSnapshot) {
-            const members = await findGroupPresences(groupId, signal);
+            presenceSnapshotLoading.value = true;
+            const members = await findGroupPresences(groupId, signal).finally(() => {
+              if (isCurrent()) presenceSnapshotLoading.value = false;
+            });
             if (!isCurrent()) return;
             groupPresences.value = Object.fromEntries(members.map(presence => [presence.userId, presence]));
             remember(groupId, cursor);
@@ -129,5 +135,5 @@ export function useGroupPresences(selectedGroupId: Ref<string | null>,
 
   watch(selectedGroupId, () => refreshGroupPresence(false));
   onScopeDispose(() => currentSync?.abort());
-  return { groupPresences, presenceConnectionLost, refreshGroupPresence, forgetGroupPresence };
+  return { groupPresences, presenceConnectionLost, presenceSnapshotLoading, refreshGroupPresence, forgetGroupPresence };
 }
