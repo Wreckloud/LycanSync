@@ -51,6 +51,7 @@ module.exports = {
       'electron/capture-access.cjs',
     'electron/obs-audio-host.cjs',
     'electron/native-microphone.cjs',
+    'electron/microphone-delivery.cjs',
     'electron/native-screen-audio.cjs',
     'electron/application-audio-sources.cjs',
     'electron/native-video-textures.cjs',

@@ -411,7 +411,7 @@ export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, alias
         lastDropAckWaitMs: numeric(native.microphoneDelivery.lastDropAckWaitMs),
         acknowledgedChunks: numeric(native.microphoneDelivery.acknowledgedChunks),
         maxAckMs: numeric(native.microphoneDelivery.maxAckMs),
-        mainDroppedChunks: numeric(native.microphoneDelivery.mainDroppedChunks),
+        deliveryDroppedChunks: numeric(native.microphoneDelivery.deliveryDroppedChunks),
         rendererDroppedChunks: numeric(native.microphoneDelivery.rendererDroppedChunks),
         workletDroppedChunks: numeric(native.microphoneDelivery.workletDroppedChunks),
         queuedChunks: numeric(native.microphoneDelivery.queuedChunks),

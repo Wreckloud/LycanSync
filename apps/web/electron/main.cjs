@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeImage, net, Notification, powerMonitor, protocol, screen, session, safeStorage, shell, sharedTexture, Tray } = require('electron');
+const { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeImage, net, Notification, powerMonitor, protocol, screen, session, safeStorage, shell, sharedTexture, Tray, utilityProcess } = require('electron');
 const { release: osRelease } = require('node:os');
 const { existsSync } = require('node:fs');
 const { Module } = require('node:module');
@@ -417,6 +417,7 @@ const obsAudioHost = new ObsAudioHostManager({
 
 const nativeMicrophone = createNativeMicrophone({ host: obsAudioHost, getWindow: () => mainWindow,
   createChannel: () => new MessageChannelMain(),
+  forkDelivery: () => utilityProcess.fork(resolve(__dirname, 'microphone-delivery.cjs'), [], { serviceName: 'LycanSync Microphone' }),
   isClosing: () => closing, writeDiagnostic: writeMediaDiagnostic });
 
 const applicationSources = createApplicationAudioSources(

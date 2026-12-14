@@ -94,6 +94,7 @@ interface AudioCapture {
   droppedChunks: number;
 }
 const require = createRequire(import.meta.url);
+const { createDeliveryFixture } = require('../../electron/microphone-delivery-fixture.cjs');
 const { createNativeMicrophone } = require('../../electron/native-microphone.cjs') as {
   createNativeMicrophone(options: Record<string, unknown>): AudioCapture;
 };
@@ -131,6 +132,7 @@ async function mainAudio(channels: number, publishing = true) {
     getWindow: () => window, getVideo: () => video,
     getRecording: () => ({}), isClosing: () => false, platform: 'win32',
     capability: () => ({ available: true, reason: 'windowsApplicationLoopbackProcessTree' }),
+    forkDelivery: () => createDeliveryFixture(() => server),
     createPipeServer: () => server, writeDiagnostic: async () => {},
   });
   const stop = () => capture.stop(channels === 1 ? 'session-b' : video.sessionId);

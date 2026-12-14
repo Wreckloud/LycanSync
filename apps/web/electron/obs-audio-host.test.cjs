@@ -3,6 +3,7 @@ const { EventEmitter } = require('node:events');
 const { PassThrough, Writable } = require('node:stream');
 const { test } = require('node:test');
 const { ObsAudioHostManager } = require('./obs-audio-host.cjs');
+const { createDeliveryFixture } = require('./microphone-delivery-fixture.cjs');
 const { createNativeMicrophone, validMicrophoneSettings } = require('./native-microphone.cjs');
 
 const { validNativeAudioSessionId } = require('./native-audio-session.cjs');
@@ -330,7 +331,7 @@ test('不合法配置及错误会话不能启动或更改设备', async context 
 });
 
 function microphoneBridge({ readyPort = true, host, writeDiagnostic = async () => {}, window, platform = 'win32', isClosing = () => false } = {}) {
-  const servers = [], requests = [], messages = [], ports = [];
+  const servers = [], requests = [], messages = [], ports = [], deliveries = [];
   function createChannel() {
     const port = new EventEmitter();
     port.postMessage = packet => messages.push(['chunk', packet]);
@@ -362,14 +363,18 @@ function microphoneBridge({ readyPort = true, host, writeDiagnostic = async () =
     getDiagnostics: async () => ({ droppedChunks: 0 }),
   };
   const capture = createNativeMicrophone({ host, createChannel, writeDiagnostic, getWindow: () => window, isClosing, platform,
-    createPipeServer: () => {
-      const server = new EventEmitter();
-      server.listen = () => {};
-      server.close = () => { server.listening = false; server.closed = true; };
-      servers.push(server); return server;
+    forkDelivery: () => {
+      const child = createDeliveryFixture(() => {
+        const server = new EventEmitter();
+        server.listen = () => {};
+        server.close = () => { server.listening = false; server.closed = true; };
+        servers.push(server); return server;
+      });
+      deliveries.push(child);
+      return child;
     } });
   const listen = () => { servers.at(-1).listening = true; servers.at(-1).emit('listening'); };
-  return { capture, host, servers, requests, messages, ports, acknowledge, window, listen,
+  return { capture, host, deliveries, servers, requests, messages, ports, acknowledge, window, listen,
     ready: () => resolveStart({ sampleRate: 48000, channels: 1, bitsPerSample: 32, nominalChunkMs: 10 }),
     failStart: code => rejectStart(new Error(code)),
     stopped: () => resolveStop({ changed: true }) };
@@ -436,7 +441,7 @@ test('音频分包重组保留发言代次，有界队列丢弃最旧块，仅�
   const diagnostic = await f.capture.diagnostics();
   assert.equal(diagnostic.microphoneCaptureDroppedChunks, 10);
   const delivery = diagnostic.microphoneDelivery;
-  assert.deepEqual([delivery.hostDroppedChunks, delivery.mainDroppedChunks, delivery.rendererDroppedChunks,
+  assert.deepEqual([delivery.hostDroppedChunks, delivery.deliveryDroppedChunks, delivery.rendererDroppedChunks,
     delivery.workletDroppedChunks, delivery.pipeReadPackets], [3, 2, 1, 4, 15]);
   assert.equal(delivery.acknowledgedChunks, 2);
   assert.equal(delivery.recoveredAudioMs, 30);
@@ -484,6 +489,49 @@ test('音频端口意外关闭会停止采集，旧端口不能确认重开后�
   await f.capture.stop('voice-session');
 });
 
+test('交付进程在端口接通前退出不开设备，运行中退出只停止一次并允许重开', async () => {
+  const f = microphoneBridge();
+  const failed = assert.rejects(f.capture.start('voice-session', settings), /microphoneDeliveryExited/);
+  f.deliveries[0].kill();
+  await failed;
+  assert.equal(f.requests.length, 0);
+  await startMicrophoneBridge(f);
+  const child = f.deliveries[1];
+  child.kill();
+  assert.deepEqual(f.requests, [['start', 'voice-session'], ['stop', 'voice-session']]);
+  assert.equal(f.messages[0][1].code, 'microphoneDeliveryExited');
+  const stopping = f.capture.stop('voice-session');
+  f.stopped(); await stopping;
+  await startMicrophoneBridge(f);
+  child.emit('message', { type: 'failure', code: 'microphoneCapturePipeClosed' });
+  assert.equal(f.messages.length, 1);
+  assert.equal(f.capture.sessionId, 'voice-session');
+  await f.capture.stop('voice-session');
+});
+
+test('交付端统计迟到时保持未知值，断开的控制通道不阻止设备回收', async context => {
+  const f = microphoneBridge();
+  await startMicrophoneBridge(f);
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const child = f.deliveries[0];
+  const post = child.postMessage;
+  child.postMessage = () => {};
+  const missing = f.capture.diagnostics();
+  context.mock.timers.tick(500);
+  assert.equal((await missing).microphoneCaptureDroppedChunks, null);
+  const current = f.capture.diagnostics();
+  child.emit('message', { type: 'snapshot', id: 1, snapshot: { deliveryDroppedChunks: 999 } });
+  post({ type: 'snapshot', id: 2 });
+  assert.equal((await current).microphoneCaptureDroppedChunks, 0);
+  child.postMessage = message => {
+    if (message.type === 'drain') { child.postMessage = post; throw new Error('disconnected'); }
+  };
+  const stopping = f.capture.stop('voice-session');
+  f.stopped(); await stopping;
+  assert.equal(f.capture.sessionId, undefined);
+  assert.equal(f.ports[0].closed, true);
+});
+
 test('音频端口超时或提前关闭时回收本次启动，不留下占用', async context => {
   context.mock.timers.enable({ apis: ['setTimeout'] });
   for (const timeout of [false, true]) {
@@ -522,7 +570,7 @@ test('已有三块待确认时，麦克风总积压仍保留最新十三块以�
     assert.equal(f.messages.length, 3);
     const delivery = (await f.capture.diagnostics()).microphoneDelivery;
     assert.equal(delivery.queuedChunks, 10);
-    assert.equal(delivery.mainDroppedChunks, 2);
+    assert.equal(delivery.deliveryDroppedChunks, 2);
     assert.equal(delivery.acknowledgedChunks, 0);
     assert.equal(delivery.maxAckMs, null);
     assert.equal(delivery.lastDropBatchChunks, 12);
@@ -587,7 +635,7 @@ test('管道恢复与故障快照保留主循环停顿和清理前的队列', as
     // 只阻塞独立 Node 测试进程，覆盖心跳回调尚未执行就收到数据或故障的顺序。
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 620);
     socket.emit('data', microphonePacket());
-    f.capture.notifyFailure('voice-session', 'microphoneCapturePipeFailed');
+    socket.emit('error', new Error('pipe'));
     assert.deepEqual(events.map(event => event.stage), ['microphonePipeReadResumed', 'microphoneCaptureFailed']);
     assert.ok(events[0].lastPipeReadAgeMs >= 500);
     assert.ok(events[0].lastMainStallMs >= 300);
