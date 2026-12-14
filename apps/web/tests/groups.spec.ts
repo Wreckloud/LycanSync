@@ -560,6 +560,7 @@ test('成员状态断连时区分未知和离线，重试成功后原地恢复',
   await page.route('**/api/auth/me', route => route.fulfill({ json: user }));
   await page.route('**/api/auth/session', route => route.fulfill({ json: user }));
   let connected = false;
+  let presenceRequests = 0;
   await page.route('**/api/groups**', route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/groups') return route.fulfill({ json: [{ ...group, members: undefined }] });
@@ -567,6 +568,7 @@ test('成员状态断连时区分未知和离线，重试成功后原地恢复',
     if (path.endsWith('/messages')) return route.fulfill({ json: { messages: [], hasMore: false } });
     if (path.endsWith('/presence-changes')) return holdPresencePoll(route);
     if (path.endsWith('/presences')) {
+      presenceRequests++;
       if (!connected) return route.fulfill({ status: 503, json: { detail: '状态服务暂不可用' } });
       return route.fulfill({ json: members.map((member, i) => ({
         userId: member.userId, status: ['ONLINE', 'ONLINE', 'OFFLINE', 'AWAY'][i], lastSeenAt: null,
@@ -578,18 +580,27 @@ test('成员状态断连时区分未知和离线，重试成功后原地恢复',
   await page.goto('/');
   const panel = page.getByLabel('群组成员', { exact: true });
   const rows = panel.locator('.group-member-row');
-  await expect(panel.getByText('状态未同步', { exact: true })).toBeVisible();
+  const sync = page.locator('.chat-heading .chat-sync-status');
+  await expect(sync).toHaveCount(1);
+  await expect(sync).toContainText('暂时无法更新成员状态。');
+  const retry = sync.getByRole('button', { name: '重试', exact: true });
+  await expect(retry).toBeEnabled();
+  const attempts = presenceRequests;
+  await expect.poll(() => presenceRequests).toBeGreaterThan(attempts);
+  await expect(panel.getByText('状态未同步', { exact: true })).toHaveCount(0);
   await expect(panel.locator('.is-unsynced')).toHaveCount(3);
   await expect(panel.locator('.group-member-avatar').getByText('?', { exact: true })).toHaveCount(0);
   await expect(panel.locator('.is-offline')).toHaveCount(0);
   await expect(rows.filter({ hasText: '听松' }).locator('.status-dot')).toHaveCount(0);
   await expect(rows.filter({ hasText: '听松' })).toHaveAttribute('aria-description', '状态未同步');
+  const heading = (await page.locator('.chat-heading').boundingBox())!;
   const bounds = (await panel.boundingBox())!;
-  const clip = { ...bounds, height: 240 };
+  const clip = { x: heading.x, y: heading.y, width: bounds.x + bounds.width - heading.x, height: 240 };
   await page.screenshot({ path: testInfo.outputPath('presence-unknown.png'), clip, animations: 'disabled' });
   connected = true;
+  await retry.click();
   await expect(panel.locator('.is-unsynced')).toHaveCount(0);
-  await expect(panel.locator('.member-sync-hint')).toHaveCount(0);
+  await expect(sync).toHaveCount(0);
   await expect(rows.filter({ hasText: '六月' }).locator('.status-dot.ONLINE')).toBeVisible();
   await expect(rows.filter({ hasText: '小川' }).locator('.status-dot.AWAY')).toBeVisible();
   await expect(rows.last()).toHaveClass(/is-offline/);

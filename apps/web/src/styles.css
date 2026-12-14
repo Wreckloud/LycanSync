@@ -465,7 +465,6 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
   .member-activity.is-active .activity-content { display: inline; }
   .member-activity.is-scrolling .activity-viewport { text-overflow: ellipsis; }
 }
-.member-sync-hint { margin: 0 0 6px; color: var(--muted); font-size: 12px; line-height: 18px; }
 .group-member-row.is-unsynced { color: var(--muted); }
 .is-unsynced .group-member-avatar > :is(img, .group-member-initial) { filter: grayscale(1); opacity: .72; }
 .group-member-row.is-offline { color: #6b727b; }
