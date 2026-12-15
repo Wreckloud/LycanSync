@@ -1,5 +1,6 @@
 package com.lycansync.api.group.service;
 
+import com.lycansync.api.auth.event.SessionsRevokedEvent;
 import com.lycansync.api.auth.mapper.AccessLinkMapper;
 import com.lycansync.api.auth.mapper.AccountLifecycleMapper;
 import com.lycansync.api.auth.model.AuthenticatedUser;
@@ -117,6 +118,7 @@ public class ServerManagementService {
             rtc.removeParticipantFromRooms(roomKeys, id, Duration.ofSeconds(10));
             management.ban(id, Instant.now(clock));
             accounts.revokeSessions(id);
+            events.publishEvent(new SessionsRevokedEvent(id));
             accessLinks.revokeGroupInvitesByCreator(id, Instant.now(clock));
             var state = accounts.state();
             if (state != null && id.equals(state.transferTargetId())) accounts.clearTransfer();

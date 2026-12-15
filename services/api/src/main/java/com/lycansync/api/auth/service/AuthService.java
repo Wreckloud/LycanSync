@@ -1,11 +1,15 @@
 package com.lycansync.api.auth.service;
 
+import com.lycansync.api.auth.event.SessionsRevokedEvent;
 import com.lycansync.api.auth.exception.AuthException;
 import com.lycansync.api.auth.mapper.AuthMapper;
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.auth.model.AuthUser;
 import com.lycansync.api.common.error.ApiErrorCode;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -28,6 +32,10 @@ public class AuthService {
     private static final Duration RENEWAL_INTERVAL = Duration.ofHours(1);
     private final AuthMapper mapper;
     private final Clock systemClock;
+    private final ApplicationEventPublisher events;
+
+    @Value("${lycansync.multi-device.enabled:false}")
+    private boolean multiDevice;
 
     public AuthenticatedUser authenticate(String token) {
         if (token == null || !token.matches("[A-Za-z0-9_-]{43}")) {
@@ -49,19 +57,32 @@ public class AuthService {
         return new AuthenticatedUser(user.id(), user.nickname(), user.administrator(), hash);
     }
 
+    @Transactional
     public void logout(String token) {
-        mapper.deleteSession(AuthSecrets.hash(token));
+        String hash = AuthSecrets.hash(token);
+        var user = mapper.findSessionUser(hash, Instant.now(systemClock));
+        if (user != null && mapper.lockAccount(user.id()) != null && mapper.deleteSession(hash) > 0) {
+            events.publishEvent(new SessionsRevokedEvent(user.id()));
+        }
     }
 
-    String issueSession(AuthUser user, String token) {
-        if (user == null || user.deletedAt() != null) {
-            throw new AuthException(HttpStatus.FORBIDDEN, ApiErrorCode.ACCESS_DENIED, "账号已注销，无法恢复登录");
+    @Transactional
+    public String issueSession(AuthUser user, String token) {
+        return createSession(user, token, !multiDevice);
+    }
+
+    @Transactional
+    public String recoverSession(AuthUser user, String token) {
+        return createSession(user, token, true);
+    }
+
+    private String createSession(AuthUser user, String token, boolean replaceAll) {
+        if (user == null || user.deletedAt() != null || mapper.lockAccount(user.id()) == null) {
+            throw new AuthException(HttpStatus.FORBIDDEN, ApiErrorCode.ACCESS_DENIED, "账号已注销或被本服封禁");
         }
-        if (mapper.banned(user.id())) {
-            throw new AuthException(HttpStatus.FORBIDDEN, ApiErrorCode.ACCESS_DENIED, "该账号已被本服封禁");
-        }
-        // 重试兑换使用同一凭据，避免响应逆序到达后保存已经失效的会话。
-        mapper.replaceSession(AuthSecrets.hash(token), user.id(), Instant.now(systemClock).plus(SESSION_TTL));
+        boolean revoked = replaceAll && mapper.deleteUserSessions(user.id()) > 0;
+        mapper.insertSession(AuthSecrets.hash(token), user.id(), Instant.now(systemClock).plus(SESSION_TTL));
+        if (revoked) events.publishEvent(new SessionsRevokedEvent(user.id()));
         return token;
     }
 

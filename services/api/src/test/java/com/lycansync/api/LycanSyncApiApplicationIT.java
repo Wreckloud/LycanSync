@@ -85,7 +85,7 @@ class LycanSyncApiApplicationIT {
         AuthUser user = new AuthUser(userId, "测试", "", administrator, "", Instant.now());
         authMapper.insertUser(user, Instant.now());
         String token = AuthSecrets.generate();
-        authMapper.replaceSession(AuthSecrets.hash(token), user.id(), Instant.now().plusSeconds(600));
+        authMapper.insertSession(AuthSecrets.hash(token), user.id(), Instant.now().plusSeconds(600));
         return "Bearer " + token;
     }
 
@@ -133,6 +133,55 @@ class LycanSyncApiApplicationIT {
         mockMvc.perform(get(reports + "/{id}", reportId).header("Authorization", owner))
                 .andExpect(status().isOk()).andExpect(header().string("Content-Encoding", "gzip"))
                 .andExpect(content().bytes(compressed.toByteArray()));
+    }
+
+    @Test
+    void shouldUpgradeSingleDeviceSessionsAndKeepMessagesThroughForwardRecovery() throws Exception {
+        String schema = "device_upgrade";
+        String url = POSTGRESQL.getJdbcUrl();
+        String username = POSTGRESQL.getUsername();
+        String password = POSTGRESQL.getPassword();
+        Flyway.configure().dataSource(url, username, password).schemas(schema).defaultSchema(schema).target("35").load().migrate();
+        var db = JdbcClient.create(new DriverManagerDataSource(
+                url + (url.contains("?") ? "&" : "?") + "currentSchema=" + schema, username, password));
+        UUID member = UUID.randomUUID();
+        UUID group = UUID.randomUUID();
+        String hash = AuthSecrets.hash(AuthSecrets.generate());
+        db.sql("INSERT INTO app_user(id, nickname, avatar, created_at) VALUES (?, '原账号', '', now())").param(member).update();
+        db.sql("INSERT INTO auth_session(token_hash, user_id, expires_at) VALUES (?, ?, '2035-01-01T00:00:00Z')")
+                .param(hash).param(member).update();
+        db.sql("INSERT INTO chat_group(id, name, description, created_at, updated_at, owner_user_id, next_message_sequence) "
+                + "VALUES (?, '老群', '', now(), now(), ?, 2)").param(group).param(member).update();
+        db.sql("INSERT INTO group_member(group_id, user_id, joined_at) VALUES (?, ?, now())").param(group).param(member).update();
+        String message = "INSERT INTO chat_message(id, group_id, sender_user_id, type, content, created_at, sequence_number) "
+                + "VALUES (gen_random_uuid(), ?, ?, 'TEXT', ?, now(), ?)";
+        db.sql(message).param(group).param(member).param("历史消息").param(1).update();
+        // 在容器内还原到独立库，验证升级脚本不会依赖源库中未备份的对象。
+        String restored = "device_restore";
+        var backup = POSTGRESQL.execInContainer("pg_dump", "-U", username, "-Fc", "-n", schema,
+                "-f", "/tmp/device.dump", POSTGRESQL.getDatabaseName());
+        assertThat(backup.getExitCode()).as(backup.getStderr()).isZero();
+        var create = POSTGRESQL.execInContainer("createdb", "-U", username, restored);
+        assertThat(create.getExitCode()).as(create.getStderr()).isZero();
+        var restore = POSTGRESQL.execInContainer("pg_restore", "-U", username, "-e", "-d", restored, "/tmp/device.dump");
+        assertThat(restore.getExitCode()).as(restore.getStderr()).isZero();
+        url = url.replace("/" + POSTGRESQL.getDatabaseName(), "/" + restored);
+        db = JdbcClient.create(new DriverManagerDataSource(
+                url + (url.contains("?") ? "&" : "?") + "currentSchema=" + schema, username, password));
+        var upgrade = Flyway.configure().dataSource(url, username, password).schemas(schema).defaultSchema(schema).load();
+        upgrade.migrate();
+        assertThat(db.sql("SELECT id FROM auth_session WHERE token_hash = ? AND created_at IS NULL "
+                + "AND expires_at = '2035-01-01T00:00:00Z'").param(hash).query(UUID.class).single()).isNotNull();
+        assertThat(db.sql("SELECT invisible FROM user_presence").query(Boolean.class).single()).isTrue();
+        assertThat(db.sql("SELECT read_sequence FROM group_member").query(Long.class).single()).isOne();
+        db.sql("INSERT INTO auth_session(token_hash, user_id, expires_at) VALUES (?, ?, now() + interval '1 day')")
+                .param(AuthSecrets.hash(AuthSecrets.generate())).param(member).update();
+        db.sql(message).param(group).param(member).param("升级后的消息").param(2).update();
+        db.sql("UPDATE chat_group SET next_message_sequence = 3").update();
+        assertThat(upgrade.migrate().migrationsExecuted).isZero();
+        assertThat(db.sql("SELECT count(DISTINCT id) FROM auth_session").query(Long.class).single()).isEqualTo(2);
+        assertThat(db.sql("SELECT content FROM chat_message ORDER BY sequence_number").query(String.class).list())
+                .containsExactly("历史消息", "升级后的消息");
     }
 
     @Test

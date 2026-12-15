@@ -51,6 +51,7 @@ public class AuthConfiguration {
                 .requestCache(cache -> cache.disable())
                 .formLogin(form -> form.disable()).httpBasic(basic -> basic.disable())
                 .authorizeHttpRequests(requests -> requests
+                        .requestMatchers("/api/auth/devices/start", "/api/auth/devices/cancel", "/api/auth/devices/exchange").permitAll()
                         .requestMatchers("/api/auth/options", "/api/auth/access/preview", "/api/auth/access/redeem",
                                 "/join", "/join.js", "/api/system/initialization", "/actuator/health", "/actuator/info",
                                 "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/error",
@@ -95,10 +96,14 @@ public class AuthConfiguration {
                         }
                         boolean loginAttempt = "/api/auth/access/preview".equals(path)
                                 || "/api/auth/access/redeem".equals(path)
-                                || path.startsWith("/api/auth/qq/");
+                                || path.startsWith("/api/auth/qq/")
+                                || path.startsWith("/api/auth/devices/");
                         String source = trustProxy ? request.getHeader("X-Lycan-Client-IP") : null;
                         if (source == null || source.isBlank() || source.length() > 64) source = request.getRemoteAddr();
-                        if (loginAttempt && !allowAttempt("auth:" + source, 60)) {
+                        boolean pairing = path.equals("/api/auth/devices/start") || path.equals("/api/auth/devices/preview")
+                                || path.equals("/api/auth/devices/approve");
+                        String limitKey = pairing ? "pairing:" : "auth:";
+                        if (loginAttempt && !allowAttempt(limitKey + source, pairing ? 12 : 60)) {
                             writeProblem(
                                     json, response, 429, ApiErrorCode.AUTH_RATE_LIMITED, "登录请求过于频繁，请一分钟后重试");
                             return;

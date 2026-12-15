@@ -45,7 +45,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -240,7 +239,8 @@ class ChatFileServiceTests {
         when(mapper.findSubmittedMessage(GROUP_ID, id, USER.id())).thenReturn(original);
         var receipt = chat.sendMessage(GROUP_ID, USER, "截图", image, id, null, null);
         assertThat(receipt.attachment().id()).isEqualTo(original.attachmentId());
-        verify(groupService, times(2)).requireWritable(GROUP_ID, USER);
+        verify(groupService).requireWritable(GROUP_ID, USER);
+        verify(groupService).lockChatWriteAccess(GROUP_ID, USER);
         assertThatThrownBy(() -> chat.sendMessage(GROUP_ID, USER, "不同", image, id, null, null))
                 .isInstanceOf(GroupException.class).hasMessage("消息 ID 已被占用");
         assertThatThrownBy(() -> chat.sendMessage(GROUP_ID, USER, "截图", null, id, null, null))
@@ -264,7 +264,7 @@ class ChatFileServiceTests {
         when(mapper.lockGroupForMessageSend(GROUP_ID)).thenReturn(1L);
         when(mapper.findSubmittedMessage(GROUP_ID, id, USER.id())).thenReturn(sent);
         var revoked = new GroupException(HttpStatus.NOT_FOUND, ApiErrorCode.GROUP_NOT_FOUND, "群组不存在");
-        doNothing().doThrow(revoked).when(groupService).requireWritable(GROUP_ID, USER);
+        doThrow(revoked).when(groupService).lockChatWriteAccess(GROUP_ID, USER);
         assertThatThrownBy(() -> chat.sendMessage(GROUP_ID, USER, "", image, id, null, null)).isSameAs(revoked);
         verify(image, never()).getBytes();
         verify(mapper, never()).insertAttachment(any());

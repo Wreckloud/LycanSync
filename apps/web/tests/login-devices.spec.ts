@@ -1,0 +1,110 @@
+import { expect, test } from '@playwright/test';
+
+for (const owner of [false, true]) test(owner
+  ? '服主配对只显示指定申请和本机登录的终端命令，终端确认后可重试'
+  : '两个独立窗口核对配对码，取消移除保留登录，确认后只退出另一端', async ({ page, browser }, testInfo) => {
+  const context = await browser.newContext({ viewport: { width: 760, height: 780 } });
+  const second = await context.newPage();
+  const user = { id: '2d983469-4442-44f5-b5a8-f3819f16a611', nickname: '小狼', avatar: '', administrator: owner };
+  const proof = 'p'.repeat(43);
+  const session = 'c26dfd52-94a8-41d8-9ff6-fe21f94b30ac';
+  let invalidPreview = owner;
+  let terminalConfirmed = false;
+  const pairing = { id: 'f7da7bc8-1437-4a36-b342-d224b7a54002', deviceName: '客厅电脑', checkCode: '0327' };
+  let approved = false;
+  let paired = false;
+  try {
+    for (const client of [page, second]) {
+      await client.route(url => url.pathname.startsWith('/api/'), async route => {
+        const path = new URL(route.request().url()).pathname;
+        const json = (value: unknown) => route.fulfill({ json: value });
+        const done = () => route.fulfill({ status: 204 });
+        switch (path) {
+          case '/api/auth/options': return json({ mode: 'invite', multiDevice: true, initialized: true });
+          case '/api/auth/me': return client === page || paired ? json(user) : route.fulfill({ status: 401 });
+          case '/api/auth/session': return json(user);
+          case '/api/auth/account': return json({ administrator: owner, ownedGroups: [] });
+          case '/api/auth/qq/binding': return json({ bound: false });
+          case '/api/groups': case '/api/rtc/room-occupancies': return json([]);
+          case '/api/rtc/voice-time': return json({ seconds: 0 });
+          case '/api/presence/state': case '/api/presence/device':
+            return json({ runId: null, status: 'ONLINE', privacyVersion: 1, invisible: false, showActivity: false, showLastOnline: false });
+          case '/api/auth/devices/start':
+            expect(route.request().postDataJSON().deviceName).toBe(pairing.deviceName);
+            return json({ ...pairing, code: '01234567', serverName: '测试服', proof, expiresAt: new Date(Date.now() + 180000) });
+          case '/api/auth/devices/preview':
+            expect(route.request().postDataJSON()).toEqual({ code: '01234567' });
+            return json({ pairing: invalidPreview ? { ...pairing, id: pairing.id + '; invalid' } : pairing,
+              nickname: user.nickname, serverName: '测试服', owner });
+          case '/api/auth/devices/approve':
+            expect(route.request().postDataJSON()).toEqual({ id: pairing.id });
+            if (owner && !terminalConfirmed) return route.fulfill({ status: 409, json: { detail: '请先在服务器终端确认本次配对。已确认仍无法登录时，请在新设备重新申请。' } });
+            approved = true;
+            return done();
+          case '/api/auth/devices/exchange':
+            expect(route.request().postDataJSON()).toEqual({ proof });
+            expect(approved).toBe(true);
+            paired = true;
+            return json({ user, sessionToken: 'b'.repeat(43) });
+          case '/api/auth/devices':
+            return json([{ id: session, current: true, deviceName: '书房电脑', lastUsedAt: '2026-12-15T01:00:00Z' },
+              ...(paired ? [{ id: 'b', current: false, deviceName: pairing.deviceName, lastUsedAt: '2026-12-15T01:15:00Z' }] : [])]);
+          case '/api/auth/devices/remove':
+            expect(route.request().postDataJSON()).toEqual({ id: 'b' });
+            paired = false;
+            return done();
+          default: return route.fulfill({ status: 503 });
+        }
+      });
+    }
+    await second.goto('/');
+    await second.getByRole('button', { name: '用其他设备登录' }).click();
+    await second.getByLabel('设备名称').fill(pairing.deviceName);
+    await second.getByRole('button', { name: '获取配对码' }).click();
+    await expect(second.getByText('0123 4567')).toBeVisible();
+    await second.locator('.pairing-card').screenshot({ path: testInfo.outputPath('pair-code.png'), animations: 'disabled' });
+    await page.goto('/');
+    await page.getByRole('button', { name: '设置', exact: true }).click();
+    const open = page.getByRole('button', { name: '管理设备' });
+    await open.click();
+    const dialog = page.getByRole('dialog', { name: '登录设备' });
+    await dialog.getByPlaceholder('8 位配对码').fill('01234567');
+    await dialog.getByRole('button', { name: '核对设备' }).click();
+    if (owner) {
+      await expect(dialog).toContainText('配对申请或当前登录无效');
+      await expect(dialog.locator('code')).toHaveCount(0);
+      invalidPreview = false;
+      await dialog.getByRole('button', { name: '核对设备' }).click();
+    }
+    await expect(dialog).toContainText('核对码 0327');
+    await expect(dialog.locator('input[type=password]')).toHaveCount(0);
+    if (owner) {
+      await expect(dialog.locator('code')).toHaveText('sudo python3 install.py --confirm-device ' + pairing.id + ' ' + session);
+      await dialog.screenshot({ path: testInfo.outputPath('owner-confirm.png'), animations: 'disabled' });
+      await dialog.getByRole('button', { name: '允许登录' }).click();
+      await expect(dialog).toContainText('请先在服务器终端确认本次配对。');
+      terminalConfirmed = true;
+    } else {
+      await expect(dialog.locator('code')).toHaveCount(0);
+    }
+    expect(approved).toBe(false);
+    await dialog.screenshot({ path: testInfo.outputPath('confirm.png'), animations: 'disabled' });
+    await dialog.getByRole('button', { name: '允许登录' }).click();
+    await expect(dialog).toContainText('已确认。');
+    await second.getByRole('button', { name: '已确认，登录' }).click();
+    await expect(second.locator('.account-preview')).toContainText(user.nickname);
+    await dialog.getByRole('button', { name: '关闭' }).click();
+    await open.click();
+    await expect(dialog).toContainText(pairing.deviceName);
+    await dialog.screenshot({ path: testInfo.outputPath('list.png'), animations: 'disabled' });
+    await dialog.getByRole('button', { name: '退出', exact: true }).click();
+    await dialog.getByRole('button', { name: '取消' }).click();
+    expect(paired).toBe(true);
+    await dialog.getByRole('button', { name: '退出', exact: true }).click();
+    await dialog.getByRole('button', { name: '确认退出' }).click();
+    await expect(dialog).toContainText('已退出该设备');
+    await expect(dialog).not.toContainText(pairing.deviceName);
+    await expect(dialog).toContainText('书房电脑');
+    expect(paired).toBe(false);
+  } finally { await context.close(); }
+});

@@ -1,5 +1,6 @@
 package com.lycansync.api.auth.service;
 
+import com.lycansync.api.auth.event.SessionsRevokedEvent;
 import com.lycansync.api.auth.dto.LoginResponse;
 import com.lycansync.api.auth.exception.AuthException;
 import com.lycansync.api.auth.mapper.AccessLinkMapper;
@@ -88,7 +89,7 @@ public class AccountLifecycleService {
     // 终端链接已在初始化行锁内核实当前服主。取消交接与替换会话一起提交。
     LoginResponse finishOwnerRecovery(AuthUser owner, String token) {
         accounts.clearTransfer();
-        return new LoginResponse(sessions.issueSession(owner, token), owner);
+        return new LoginResponse(sessions.recoverSession(owner, token), owner);
     }
 
     public void cancelTransfer(AuthenticatedUser user) {
@@ -136,6 +137,7 @@ public class AccountLifecycleService {
                 if (accounts.closeAccount(user.id(), now()) != 1) throw invalid("账号状态已经变化");
                 qqIdentities.deleteByUserId(user.id());
                 accounts.revokeSessions(user.id());
+                events.publishEvent(new SessionsRevokedEvent(user.id()));
                 accounts.revokeLinks(user.id(), now());
                 if (user.id().equals(state().transferTargetId())) accounts.clearTransfer();
                 // 清除基础资料但保留消息及成员关系；当前成员资格统一排除已注销账号。

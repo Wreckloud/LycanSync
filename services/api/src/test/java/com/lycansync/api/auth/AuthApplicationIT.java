@@ -202,6 +202,30 @@ class AuthApplicationIT {
     }
 
     @Test
+    void legacySecondLoginInvalidatesOnlyTheFirstDevice() throws Exception {
+        String observer = registerAdmin();
+        String first = localAuth.register(new LocalRegistrationRequest("Reader", ADMIN_PASSWORD)).sessionToken();
+        var reader = service.authenticate(first);
+        for (String name : java.util.List.of("甲群", "乙群", "无权群")) {
+            var response = mvc.perform(post("/api/groups").header("Authorization", "Bearer " + observer)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"" + name + "\"}"))
+                    .andExpect(status().isCreated()).andReturn().getResponse();
+            String groupId = new ObjectMapper().readTree(response.getContentAsString()).path("id").asText();
+            if (!"无权群".equals(name)) {
+                mvc.perform(post("/api/groups/{id}/members", groupId).header("Authorization", "Bearer " + observer)
+                                .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":\"" + reader.id() + "\"}"))
+                        .andExpect(status().isOk());
+            }
+        }
+        String second = localAuth.login(new LocalLoginRequest("Reader", ADMIN_PASSWORD)).sessionToken();
+        mvc.perform(get("/api/auth/session").header("Authorization", "Bearer " + first)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/groups").header("Authorization", "Bearer " + second))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2));
+        mvc.perform(get("/api/groups").header("Authorization", "Bearer " + observer))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(3));
+    }
+
+    @Test
     void shouldRejectAnonymousBusinessRequests() throws Exception {
         mvc.perform(get("/api/auth/me")).andExpect(status().isUnauthorized());
         mvc.perform(post("/api/rtc/token").contentType(MediaType.APPLICATION_JSON)

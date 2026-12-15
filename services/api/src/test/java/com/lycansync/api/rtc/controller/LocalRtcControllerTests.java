@@ -13,6 +13,7 @@ import com.lycansync.api.rtc.exception.RtcServiceUnavailableException;
 import com.lycansync.api.rtc.service.LocalRtcRoomSummaryService;
 import com.lycansync.api.rtc.service.LocalRtcTokenService;
 import com.lycansync.api.rtc.service.SharedVoiceTimeService;
+import com.lycansync.api.rtc.service.VoiceSessionService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -73,6 +74,9 @@ class LocalRtcControllerTests {
 
     @MockitoBean
     private SharedVoiceTimeService sharedVoiceTimeService;
+
+    @MockitoBean
+    private VoiceSessionService voiceSessions;
 
     @Test
     void ownVoiceTimeUsesAuthenticatedIdentityAndDoesNotCache() throws Exception {

@@ -17,6 +17,7 @@ import com.lycansync.api.presence.mapper.PresenceMapper;
 import com.lycansync.api.presence.model.UserActivityType;
 import com.lycansync.api.presence.model.UserPresenceStatus;
 import com.lycansync.api.presence.service.PresenceService;
+import com.lycansync.api.rtc.mapper.VoiceSessionMapper;
 import com.lycansync.api.rtc.service.LocalRtcRoomSummaryService;
 import io.livekit.server.RoomServiceClient;
 import livekit.LivekitModels.Room;
@@ -332,7 +333,7 @@ class GroupApplicationIT {
                 Room.newBuilder().setName(roomNames.get(0)).setNumParticipants(3).build(),
                 Room.newBuilder().setName(roomNames.get(0)).setNumParticipants(2).build(),
                 Room.newBuilder().setName("lycan-sync-group-" + UUID.randomUUID()).setNumParticipants(99).build())));
-        var summaries = new LocalRtcRoomSummaryService(rooms, groupService);
+        var summaries = new LocalRtcRoomSummaryService(rooms, groupService, mock(VoiceSessionMapper.class));
         var user = new AuthenticatedUser(own, "语音查询测试", false);
 
         clearInvocations(groupMapper);

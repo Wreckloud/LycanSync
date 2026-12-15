@@ -36,9 +36,12 @@ public class GroupRtcAdmissionController {
             @Parameter(description = "原始 LiveKit 认证头")
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @Parameter(description = "网关从 access_token 查询参数提取，不采信客户端同名头")
-            @RequestHeader(value = "X-Lycan-Rtc-Token", required = false) String queryToken) {
-        admission.requireMember(authorization, queryToken);
-        return ResponseEntity.noContent().cacheControl(CacheControl.noStore()).build();
+            @RequestHeader(value = "X-Lycan-Rtc-Token", required = false) String queryToken,
+            @Parameter(description = "代理的信令认证协议")
+            @RequestHeader(value = "X-Lycan-Rtc-Gateway", required = false) String gateway) {
+        String token = admission.requireMember(authorization, queryToken, gateway);
+        return ResponseEntity.noContent().header("Authorization", "Bearer " + token)
+                .cacheControl(CacheControl.noStore()).build();
     }
 
     @PostMapping("/internal/rtc/events")

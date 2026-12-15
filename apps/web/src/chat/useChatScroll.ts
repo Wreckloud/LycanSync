@@ -1,10 +1,17 @@
 import { computed, nextTick, onScopeDispose, ref } from 'vue';
+import type { UnreadSnapshot } from './useChatActivity';
+import { useChatReadProgress } from './useChatReadProgress';
 
-export function useChatScroll(loadOlder: () => void) {
+export function useChatScroll(loadOlder: () => void, reading?: {
+  getSnapshot: () => UnreadSnapshot | undefined;
+  canRead: () => boolean;
+  locate: (id: string) => Promise<void>;
+}) {
   const atBottom = ref(true);
   const followingScroll = ref(false);
   const unreadMessageIds = ref<string[]>([]);
-  const unseenMessages = computed(() => unreadMessageIds.value.length);
+  const unseenMessages = computed(() => reading?.getSnapshot()?.unreadCount ?? unreadMessageIds.value.length);
+  const progress = reading && useChatReadProgress(reading.getSnapshot, reading.canRead);
   const returningToLatest = ref(false);
   const moreThanScreenAway = ref(false);
   const list = ref<HTMLElement | null>(null);
@@ -53,8 +60,20 @@ export function useChatScroll(loadOlder: () => void) {
 
   function updateReadMessages() {
     const element = list.value;
-    if (!element || followingScroll.value || jumpingToMessage || document.visibilityState === 'hidden'
-        || !unreadMessageIds.value.length) return;
+    if (!element || followingScroll.value || jumpingToMessage || document.visibilityState === 'hidden') return;
+    if (reading?.getSnapshot()) {
+      const bounds = visibleMessageBounds(element);
+      if (bounds.top >= bounds.bottom) return;
+      progress?.observe(id => {
+        const message = messageElement(element, id);
+        if (!message || message.hasAttribute('data-transfer-status') || message.classList.contains('chat-system-notice')) return false;
+        const rect = message.getBoundingClientRect();
+        const visibleHeight = Math.min(bounds.bottom, rect.bottom) - Math.max(bounds.top, rect.top);
+        return visibleHeight > 0 && visibleHeight >= Math.min(16, rect.height);
+      });
+      return;
+    }
+    if (!unreadMessageIds.value.length) return;
     if (isAtBottom()) { unreadMessageIds.value = []; return; }
     const bounds = visibleMessageBounds(element);
     const remaining = unreadMessageIds.value.filter(id => {
@@ -140,6 +159,12 @@ export function useChatScroll(loadOlder: () => void) {
   }
 
   async function jumpToMessages() {
+    const target = reading?.getSnapshot()?.unreadMessageIds[0];
+    if (target && reading) {
+      await reading.locate(target);
+      if (!disposed && target === reading.getSnapshot()?.unreadMessageIds[0]) await jumpToMessage(target, true);
+      return;
+    }
     const firstUnread = unreadMessageIds.value[0];
     if (!firstUnread) { await scrollToBottom('smooth', true); return; }
     await jumpToMessage(firstUnread);
@@ -187,7 +212,8 @@ export function useChatScroll(loadOlder: () => void) {
     // 同方向累计一小段距离再展示，忽略触控板细小回弹；未读入口不受此门槛影响。
     if (movingUp) downwardScrollDistance = 0;
     else if (scrollDelta > 0) downwardScrollDistance += scrollDelta;
-    returningToLatest.value = downwardScrollDistance >= RETURN_SCROLL_THRESHOLD;
+    // 即时定位后浏览器还会派发零位移滚动，保留这次定位的「回到最新」。
+    if (scrollDelta !== 0) returningToLatest.value = downwardScrollDistance >= RETURN_SCROLL_THRESHOLD;
     const bounds = visibleMessageBounds(element);
     moreThanScreenAway.value = element.scrollHeight - element.scrollTop - element.clientHeight > bounds.bottom - bounds.top;
     atBottom.value = Math.abs(layoutScrollRemainder) < 1 && isAtBottom();
@@ -275,7 +301,7 @@ export function useChatScroll(loadOlder: () => void) {
     scrollPreference.removeEventListener('change', stopAnimatedScroll);
   });
 
-  return { list, atBottom, followingScroll, unreadMessageIds, unseenMessages, showMessageJump, messageJumpLabel,
+  return { list, atBottom, followingScroll, unreadMessageIds, unseenMessages, showMessageJump, messageJumpLabel, progress,
     scrollToBottom, updateReadMessages, jumpToMessages, jumpToMessage, onScroll, onScrollEnd, onWheel, cancelScrollFollow,
     stopAnimatedScroll, preserveHistoryPosition, preserveSidebarPosition, finishHistoryLoad, resetReadingPosition, start };
 }

@@ -5,7 +5,9 @@ import {
   type LocalTrack, type Participant, type RemoteParticipant,
   type ParticipantTrackPermission,
 } from 'livekit-client';
-import { requestRtcToken, TokenRequestError } from './tokenApi';
+import { requestRtcToken, TokenRequestError, updateVoiceSession, type VoiceSession } from './tokenApi';
+import { activateVoice, disconnectNotice } from './voiceSession';
+import { accountIdentity } from './participantIdentity';
 import { DEFAULT_AUDIO_PREFERENCES, normalizeAudioVolume, unappliedCaptureProcessing,
   type AudioProcessingSettings } from './audioPreferences';
 import { ENTRANCE_SOUND_MAX_BYTES, ENTRANCE_SOUND_TOPIC, isSupportedEntranceSoundType } from './entranceSound';
@@ -154,6 +156,8 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   const speakerRevision = ref(0);
   const activeRoom = shallowRef<Room | null>(null);
   const pendingJoin = shallowRef<AbortController | null>(null);
+  let voiceOperation: string | undefined;
+  let voiceRevision = 0;
   const pendingMedia = shallowRef(new Set<MediaSource>());
   const unpublishedTracks = shallowRef(new Set<LocalTrack>());
   const room = shallowRef<Room | null>(null);
@@ -466,6 +470,8 @@ export function useRtcRoom(options?: RtcRoomOptions) {
 
   onScopeDispose(() => {
     options?.events?.fileTraffic?.('off');
+    voiceRevision++;
+    releaseVoice();
     void stopApplicationAudio().catch(reportNativeAudioCleanupFailure);
     microphoneVersion++;
     microphoneIntent.value = false;
@@ -503,24 +509,37 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     void currentRoom?.disconnect();
   });
 
-  async function join(groupId: string, onConnected?: () => void, startedAt = performance.now()): Promise<boolean> {
+  function releaseVoice() {
+    const operation = voiceOperation;
+    voiceOperation = undefined;
+    if (!operation) return;
+    const revision = voiceRevision;
+    void updateVoiceSession('leave', operation).catch(() => {
+      if (revision === voiceRevision) notice.value = '本机语音已停止，服务器暂未确认断开。';
+    });
+  }
+
+  async function join(groupId: string, onConnected?: () => void, startedAt = performance.now(),
+    previous?: VoiceSession, listenOnly = false): Promise<boolean> {
     if (pendingJoin.value || activeRoom.value) return false;
 
     // 1. 先申请临时凭证；取消入房时中止请求，过期请求不能建立新连接。
     const request = new AbortController();
+    const attempt = ++voiceRevision;
+    let takeover = false;
     pendingJoin.value = request;
     notice.value = '';
     status.value = 'joining';
     let joiningRoom: Room | null = null;
     let unassignedPlaybackContext: AudioContext | null = null;
     try {
-      // 凭证请求不使用设备，可以与本机试听收尾并行；连接房间仍等两者都完成。
-      const tokenStartedAt = performance.now();
-      const credentials = requestRtcToken(groupId, request.signal).then(credential => ({
-        credential, tokenMs: performance.now() - tokenStartedAt,
-      }));
-      // 试听收尾期间凭证可能已被拒绝，等清理确认后再交给统一报错入口。
-      void credentials.catch(() => {});
+      // 仅旧协议可并行预取。新协议签发会结束另一台设备的通话，先完成本机准备。
+      let tokenStartedAt = performance.now();
+      function received(credential: Awaited<ReturnType<typeof requestRtcToken>>) {
+        return { credential, tokenMs: performance.now() - tokenStartedAt };
+      }
+      let credentials = previous ? undefined : requestRtcToken(groupId, request.signal).then(received);
+      void credentials?.catch(() => {});
       if (options?.events?.beforeMicrophoneChange) {
         joinStage.value = 'microphone';
         try { await options.events.beforeMicrophoneChange(); }
@@ -534,13 +553,24 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       }
       if (request.signal.aborted) return false;
       joinStage.value = 'credentials';
-      const { credential, tokenMs } = await credentials;
+      let operation: string | undefined;
+      if (previous) {
+        unassignedPlaybackContext = new AudioContext();
+        operation = crypto.randomUUID();
+        voiceOperation = operation;
+        tokenStartedAt = performance.now();
+        credentials = requestRtcToken(groupId, request.signal, {
+          operationId: operation, version: previous.version,
+        }).then(received);
+      }
+      const { credential, tokenMs } = await credentials!;
+      takeover = !!previous && previous.state !== 'IDLE';
       if (request.signal.aborted) return false;
       joinStage.value = 'connecting';
 
       // 2. 建立独立的 RTC 会话；连接本身不采集麦克风、摄像头或屏幕。
       // TODO: 根据异地实测调整共享画质，并记录连接类型、RTT、丢包和码率以排查代理影响。
-      unassignedPlaybackContext = new AudioContext();
+      unassignedPlaybackContext ??= new AudioContext();
       joiningRoom = markRaw(new Room({
         // 小预览与独立观看按可见用途合并需求，不因观看路数自动限制主画面质量。
         adaptiveStream: false,
@@ -580,7 +610,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       });
       // 3. SDK 实例保持原样；事件更新数组与版本，驱动 Vue 重读成员和轨道状态。
       const applyRemoteAudioSubscription = (participant: RemoteParticipant) => {
-        const subscribed = remoteAudioSubscriptions.get(participant.identity);
+        const subscribed = remoteAudioSubscriptions.get(accountIdentity(participant.identity));
         const publication = participant.getTrackPublication(Track.Source.Microphone);
         if (subscribed !== undefined && publication && publication.isDesired !== subscribed) {
           publication.setSubscribed(subscribed);
@@ -727,12 +757,39 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         if (activeRoom.value === currentRoom) speakerRevision.value++;
       });
       let resumeInterruptedMicrophone = false;
-      currentRoom.on(RoomEvent.ConnectionStateChanged, (connectionState) => {
+      let activeSid: string | undefined;
+      let reconnectVersion = 0;
+      let stoppingCapture: Promise<PromiseSettledResult<void>[]> | undefined;
+      currentRoom.on(RoomEvent.ConnectionStateChanged, async (connectionState) => {
         if (activeRoom.value !== currentRoom) return;
         if (connectionState === ConnectionState.Connected) {
+          if (operation && !activeSid) return;
           const reconnected = status.value === 'reconnecting';
+          if (operation && reconnected && stoppingCapture) {
+            // 完整重连只复核原操作，绝不重新请求接管。旧连接的采集和远控不转移。
+            const version = ++reconnectVersion;
+            const current = () => version === reconnectVersion && activeRoom.value === currentRoom && !leaveTask;
+            try {
+              const stopped = await stoppingCapture;
+              if (!current()) return;
+              if (stopped.some(result => result.status === 'rejected')
+                || currentRoom.localParticipant.trackPublications.size) throw new Error('旧连接仍有采集任务');
+              await activateVoice(currentRoom, operation, request.signal);
+              if (!current()) return;
+              activeSid = currentRoom.localParticipant.sid;
+              stoppingCapture = undefined;
+              notice.value = '语音已恢复，麦克风和共享已关闭。';
+            } catch {
+              if (current()) {
+                void leave();
+                notice.value = '语音未能恢复，请重新加入。';
+              }
+              return;
+            }
+          }
           status.value = 'connected';
           if (reconnected) {
+            remoteEventsEnabled = true;
             if (resumeInterruptedMicrophone) {
               resumeInterruptedMicrophone = false;
               if (listening.value && microphoneIntent.value && !microphoneDeviceChanging) void synchronizeMicrophone();
@@ -754,17 +811,36 @@ export function useRtcRoom(options?: RtcRoomOptions) {
             microphoneVersion++;
           }
           status.value = 'reconnecting';
+          reconnectVersion++;
+          if (operation) remoteEventsEnabled = false;
           screenShareIntentVersion++;
           remoteControl.connectionReconnecting(currentRoom);
           annotations.reset();
+          if (operation && connectionState === ConnectionState.Reconnecting && !stoppingCapture) {
+            // 完整重连时 SDK 先尝试重新发布，再发出 Connected。提前撤轨，纯信令恢复则保留采集。
+            resumeInterruptedMicrophone = false;
+            // 让 SDK 在当前任务中拆除旧 PeerConnection，避免撤轨重新触发旧连接协商。
+            stoppingCapture = new Promise<void>(resolve => setTimeout(resolve, 0)).then(() => {
+              if (activeRoom.value !== currentRoom || leaveTask) return [];
+              return Promise.allSettled([stopApplicationAudio(), setMediaEnabled(Track.Source.Microphone, false),
+                setMediaEnabled(Track.Source.ScreenShare, false)]);
+            });
+          }
         }
         refresh();
       });
       currentRoom.on(RoomEvent.Disconnected, (reason) => {
         if (activeRoom.value !== currentRoom) return;
         options?.events?.disconnected?.(reason);
-        leave();
-        if (reason === DisconnectReason.DUPLICATE_IDENTITY) {
+        void leave();
+        if (operation) {
+          notice.value = takeover && !activeSid ? '原设备已断开，本机未连上语音。请重新加入。' : '语音连接已断开。';
+          if (!activeSid) return;
+          const message = noticeEvent.value;
+          void disconnectNotice().then(result => {
+            if (attempt === voiceRevision && noticeEvent.value === message) notice.value = result;
+          }).catch(() => console.warn('无法核实本次语音断开原因'));
+        } else if (reason === DisconnectReason.DUPLICATE_IDENTITY) {
           notice.value = '语音已在另一台设备连接。';
         } else if (reason === DisconnectReason.PARTICIPANT_REMOVED) {
           notice.value = '你已离开或被移出群聊，语音、共享和远控已结束。';
@@ -776,6 +852,10 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       // 4. 凭证只用于连接 LiveKit，不写入本地存储，也不通过日志输出。
       const connectStartedAt = performance.now();
       await currentRoom.connect(credential.serverUrl, credential.token);
+      if (operation && !request.signal.aborted && activeRoom.value === currentRoom) {
+        await activateVoice(currentRoom, operation, request.signal);
+        activeSid = currentRoom.localParticipant.sid;
+      }
       const connectMs = performance.now() - connectStartedAt;
       if (request.signal.aborted || activeRoom.value !== currentRoom) {
         await currentRoom.disconnect();
@@ -797,7 +877,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       listening.value = true;
       const mediaStartedAt = performance.now();
       const mediaReady = Promise.all([
-        setMediaEnabled(Track.Source.Microphone, true).then(() => performance.now() - mediaStartedAt),
+        (listenOnly ? Promise.resolve() : setMediaEnabled(Track.Source.Microphone, true)).then(() => performance.now() - mediaStartedAt),
         synchronizeListeningAttribute(currentRoom).then(() => performance.now() - mediaStartedAt),
       ]);
       // 先让界面进入已连接状态；麦克风仍由本次房间任务管理和计时。
@@ -814,7 +894,8 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       if (request.signal.aborted) return false;
       if (activeRoom.value === joiningRoom) leave();
       status.value = 'idle';
-      notice.value = error instanceof TokenRequestError ? error.message
+      notice.value = takeover ? '原设备已断开，本机未连上语音。请重新加入。'
+        : error instanceof TokenRequestError ? error.message
         : '无法连接语音。';
       return false;
     } finally {
@@ -828,7 +909,9 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     }
   }
 
-  function leave(): Promise<void> {
+  function leave(switching = false): Promise<void> {
+    if (switching) voiceOperation = undefined;
+    else releaseVoice();
     const currentRoom = activeRoom.value;
     if (!currentRoom) return leaveCurrentRoom();
     if (leaveTask?.room === currentRoom) return leaveTask.promise;
@@ -1788,7 +1871,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   }
 
   function setRemoteAudioSubscribed(identity: string, subscribed: boolean) {
-    remoteAudioSubscriptions.set(identity, subscribed);
+    remoteAudioSubscriptions.set(accountIdentity(identity), subscribed);
     const publication = activeRoom.value?.remoteParticipants.get(identity)
       ?.getTrackPublication(Track.Source.Microphone);
     if (publication && publication.isDesired !== subscribed) publication.setSubscribed(subscribed);

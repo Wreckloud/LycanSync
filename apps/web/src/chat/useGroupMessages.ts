@@ -1,5 +1,6 @@
 import { nextTick, onScopeDispose, ref } from 'vue';
 import { ApiRequestError } from '../auth/authApi';
+import { multiDeviceEnabled } from '../auth/multiDevice';
 import type { AccountCache } from '../cache/localCache';
 import { fileStates, findMessages, isChatSystemNotice, type ChatMessage } from './chatApi';
 import { messagePollDelay } from './messagePolling';
@@ -38,6 +39,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
   const pollError = ref('');
   const historyError = ref('');
   const initialLoaded = ref(false);
+  const synchronized = ref(false);
   const refreshing = ref(false);
   const loadingOlder = ref(false);
   const hasMore = ref(false);
@@ -51,7 +53,6 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
   let timer: ReturnType<typeof setTimeout> | null = null;
   let latestFetchedMessageId: string | undefined;
   let consecutiveEmptyPolls = 0;
-  let lastActivationRefreshAt = 0;
   let disposed = false;
 
   function isDeleted(id: string) { return deletedIds.has(id); }
@@ -117,7 +118,9 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
         }
       }
     } catch (reason) {
-      if (!controller.signal.aborted && !disposed) pollError.value = reason instanceof Error ? reason.message : '无法更新文件状态';
+      if (!controller.signal.aborted && !disposed) {
+        pollError.value = reason instanceof Error && reason.name !== 'TypeError' ? reason.message : '暂时无法更新文件状态。';
+      }
     } finally {
       stateRequest = undefined;
       clearTimeout(stateTimer);
@@ -196,8 +199,9 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
       let page = await findMessages(groupId, latestId ? { afterMessageId: latestId } : undefined, controller.signal, wait,
         latestId ? deletionCursor ?? 0 : undefined);
       if (controller.signal.aborted || disposed || pollRequest !== controller || getGroupId() !== groupId) return null;
-      if (restoringFromCache && latestId && page.messages.length >= MESSAGE_PAGE_SIZE) {
-        // 缓存落后较多时回到最近一页，避免启动后连续追赶大量旧消息，也不拼出缺口历史。
+      const catchingUp = restoringFromCache && page.messages.length >= MESSAGE_PAGE_SIZE;
+      if (catchingUp && latestId && (!multiDeviceEnabled() || messages.value.length + page.messages.length > MESSAGE_CACHE_LIMIT)) {
+        // 多端按页追赶至缓存上限，更早未读仍能从未读入口定位。旧端保持只恢复最近一页。
         page = await findMessages(groupId, undefined, controller.signal);
         if (controller.signal.aborted || disposed || pollRequest !== controller) return null;
         cancelHistoryLoad();
@@ -207,7 +211,8 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
         cachedHistory = null;
         latestId = undefined;
       }
-      restoringFromCache = false;
+      restoringFromCache = !!latestId && catchingUp;
+      synchronized.value = true;
       pollError.value = '';
       replySupported.value = page.replySupported === true;
       reeditSupported.value = page.reeditSupported === true;
@@ -248,7 +253,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
         ...messages.value.slice(prefixEnd).filter((message) => !snapshotIds.has(message.id))];
       latestFetchedMessageId = page.messages.at(-1)?.id ?? latestId;
       if ((added || initial) && cache?.revision === cacheRevision) saveMessageCache();
-      if (!initial) {
+      if (!initial && !multiDeviceEnabled()) {
         unreadMessageIds.value.push(...newMessages.filter(message => !message.deleted && !isChatSystemNotice(message) && message.senderUserId !== getUserId())
           .map(message => message.id));
       }
@@ -260,7 +265,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
       return added + (page.deletedMessageIds?.length ?? 0);
     } catch (reason) {
       if (controller.signal.aborted || disposed || pollRequest !== controller) return null;
-      pollError.value = reason instanceof Error ? reason.message : '无法读取群聊消息';
+      pollError.value = reason instanceof Error && reason.name !== 'TypeError' ? reason.message : '暂时无法同步群聊消息。';
       if (isGroupAccessLost(reason)) {
         revokeAccess(groupId);
         return null;
@@ -302,6 +307,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
     latestFetchedMessageId = undefined;
     restoringFromCache = false;
     initialLoaded.value = false;
+    synchronized.value = false;
   }
 
   function revokeAccess(groupId: string) {
@@ -373,7 +379,8 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
     const initial = !initialLoadNotified;
     const startedAt = Date.now();
     void refreshFileStates();
-    const added = await refresh(!initial);
+    // 断线后的第一次补查立即返回，空群也能及时结束错误提示。
+    const added = await refresh(!initial && !pollError.value);
     if (added === null || disposed || document.visibilityState === 'hidden') return;
     consecutiveEmptyPolls = pollError.value ? consecutiveEmptyPolls + 1 : 0;
     // 正常空响应已在服务器等待；异常提前返回时限速，避免代理或旧服务造成空转。
@@ -399,8 +406,6 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
   function refreshOnActivation() {
     if (document.visibilityState === 'hidden') return;
     if (pollRequest && !pollRequest.signal.aborted) return;
-    if (Date.now() - lastActivationRefreshAt < 500) return;
-    lastActivationRefreshAt = Date.now();
     consecutiveEmptyPolls = 0;
     void pollMessages();
   }
@@ -435,7 +440,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
     clearRefreshTimer();
   });
 
-  return { messages, pollError, historyError, initialLoaded, refreshing, loadingOlder, hasMore, replySupported,
+  return { messages, pollError, historyError, initialLoaded, synchronized, refreshing, loadingOlder, hasMore, replySupported,
     deletionSupported, reeditSupported, applyDeletions, isDeleted, redactDeleted, refresh, loadOlder, appendMessages, pollMessages,
     retryRefresh, refreshAfterSend, refreshOnActivation, refreshOnReconnect, handleVisibilityChange };
 }

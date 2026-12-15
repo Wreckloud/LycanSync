@@ -3,6 +3,7 @@ package com.lycansync.api.common.error;
 import com.lycansync.api.auth.exception.AuthException;
 import com.lycansync.api.audio.exception.AudioProcessingException;
 import com.lycansync.api.group.exception.GroupException;
+import com.lycansync.api.rtc.exception.RtcRevocationPendingException;
 import com.lycansync.api.rtc.exception.RtcServiceUnavailableException;
 import com.lycansync.api.system.exception.SystemStateNotFoundException;
 import jakarta.validation.ConstraintViolationException;
@@ -109,7 +110,7 @@ public class ApiExceptionHandler {
                 HttpStatus.SERVICE_UNAVAILABLE,
                 ApiErrorCode.RTC_SERVICE_UNAVAILABLE,
                 "语音状态暂时不可用",
-                "暂时无法获取语音房间状态"
+                exception instanceof RtcRevocationPendingException ? exception.getMessage() : "暂时无法获取语音房间状态"
         );
     }
 

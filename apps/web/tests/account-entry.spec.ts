@@ -34,7 +34,7 @@ for (const activation of [true, false]) test(activation ? '首次激活服主无
   let redemptions = 0;
   let status = 'PENDING';
   await page.route(url => url.pathname.startsWith('/api/'), route => route.fulfill({ status: 503 }));
-  await page.route('**/api/auth/options', route => route.fulfill({ json: { mode: 'invite', initialized: !activation, qqAvailable: !activation } }));
+  await page.route('**/api/auth/options', route => route.fulfill({ json: { mode: 'invite', initialized: !activation, qqAvailable: !activation, multiDevice: true } }));
   await page.route('**/api/auth/me', route => route.fulfill({ status: 401 }));
   await page.route('**/api/auth/access/preview', route => route.fulfill({ json: { kind: previewKind, status, serverName: '周末小队' } }));
   await page.route('**/api/auth/access/redeem', route => {
@@ -57,6 +57,7 @@ for (const activation of [true, false]) test(activation ? '首次激活服主无
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const entryButton = button(activation ? '首次激活服主' : '服主登录');
   await expect(entryButton).toBeVisible();
+  await expect(button('用其他设备登录')).toHaveCount(activation ? 0 : 1);
   if (!activation) {
     await expect(button('QQ 登录')).toBeVisible();
     await page.locator('.auth-card').screenshot({ path: testInfo.outputPath('owner-welcome.png'), animations: 'disabled' });
@@ -64,6 +65,7 @@ for (const activation of [true, false]) test(activation ? '首次激活服主无
   await entryButton.click();
   const instructions = page.locator('.owner-recovery-card');
   await expect(instructions).toContainText(activation ? 'admin-activation.txt' : 'install.py --owner-login');
+  if (!activation) await expect(instructions).toContainText('其他设备会退出');
   await instructions.screenshot({ path: testInfo.outputPath(kind + '-guide.png'), animations: 'disabled' });
   await button('复制命令').click();
   await expect(page.locator('body')).toHaveAttribute('data-command', await instructions.locator('code').innerText());

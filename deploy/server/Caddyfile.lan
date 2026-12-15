@@ -44,6 +44,8 @@ https://{$SERVER_DOMAIN}:8443 {
             forward_auth api:18080 {
                 uri /internal/rtc/access
                 header_up X-Lycan-Rtc-Token {query.access_token}
+                header_up X-Lycan-Rtc-Gateway 2
+                copy_headers Authorization
                 transport http {
                     response_header_timeout 10s
                 }

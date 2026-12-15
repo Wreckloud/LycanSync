@@ -17,6 +17,7 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -49,13 +50,16 @@ public class AccessLinkController {
     private final QqConfigurationService qq;
     private final AccountLifecycleService lifecycle;
 
-    public record LoginOptions(String mode, String serverName, boolean qqAvailable, boolean initialized) { }
+    @Value("${lycansync.multi-device.enabled:false}")
+    private boolean multiDevice;
+
+    public record LoginOptions(String mode, String serverName, boolean qqAvailable, boolean initialized, boolean multiDevice) { }
 
     @GetMapping("/options")
     @SecurityRequirements
     @Operation(summary = "获取服务器支持的登录方式")
     public ResponseEntity<LoginOptions> options() {
-        return noStore(new LoginOptions(settings.getMode(), settings.getServerName(), qq.isEnabled(), lifecycle.state().initialized()));
+        return noStore(new LoginOptions(settings.getMode(), settings.getServerName(), qq.isEnabled(), lifecycle.state().initialized(), multiDevice));
     }
 
     @PostMapping("/access/preview")

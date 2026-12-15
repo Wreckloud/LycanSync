@@ -67,6 +67,7 @@ const props = defineProps<{
   diagnosticReport: ReturnType<typeof useDiagnosticReport>;
   inputLevelPercent: number;
   activity: (UserActivity & Pick<DetectedActivity, 'selectedExecutable'>) | null;
+  publicActivity?: UserActivity | null;
   presenceStatus?: UserPresenceStatus;
   presenceMode?: PresenceMode;
   presenceReady?: boolean;
@@ -190,7 +191,7 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
         <div v-show="activeSection === 'account'" class="settings-account-page">
           <ProfileSettings ref="profileSettings" :user="user" :save-profile="saveProfile" />
           <ActivitySettings ref="activitySettings" :user="user" :status="presenceStatus" :desktop="desktop" :activity="activity" :show-activity="showActivity" :show-last-online="showLastOnline"
-            :presence-mode="presenceMode" :presence-ready="presenceReady" :presence-syncing="presenceSyncing" :presence-error="presenceError"
+            :public-activity="publicActivity" :presence-mode="presenceMode" :presence-ready="presenceReady" :presence-syncing="presenceSyncing" :presence-error="presenceError"
             @presence-mode="emit('presenceMode', $event)"
             :mappings="activityMappings" :active="activeSection === 'account'"
             :error="activityError" @visibility="emit('activityVisibility', $event)" @last-online-visibility="emit('lastOnlineVisibility', $event)" />

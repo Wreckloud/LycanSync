@@ -1,5 +1,6 @@
 package com.lycansync.api.chat.service;
 
+import com.lycansync.api.auth.event.SessionsRevokedEvent;
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.chat.dto.ChatMessagePageResponse;
 import com.lycansync.api.chat.event.ChatMessageCreatedEvent;
@@ -83,6 +84,13 @@ public class ChatMessageWaitService {
     @TransactionalEventListener(phase = AFTER_COMMIT)
     public void messageDeleted(ChatMessageDeletedEvent event) {
         wake(event.groupId());
+    }
+
+    @TransactionalEventListener(phase = AFTER_COMMIT)
+    public void sessionsRevoked(SessionsRevokedEvent event) {
+        waiters.forEach((key, waiter) -> {
+            if (key.userId().equals(event.userId())) complete(waiter, true);
+        });
     }
 
     @TransactionalEventListener(phase = AFTER_COMMIT)

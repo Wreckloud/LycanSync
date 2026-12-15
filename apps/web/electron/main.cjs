@@ -62,6 +62,7 @@ const apiRoutePolicies = new Map([
   ['GET /api/auth/account', {}],
   ['GET /api/chat/upload-limits', {}],
   ['POST /api/chat/activity', { longPolling: true, maxBodyBytes: 256 * 1024 }],
+  ['POST /api/chat/activity/read', { requiresSession: true }],
   ['GET /api/diagnostics/reports', {}],
   ['POST /api/diagnostics/reports/request', {}],
   ['POST /api/diagnostics/reports', { maxBodyBytes: 8 * 1024 * 1024, reportTransfer: true }],
@@ -70,6 +71,14 @@ const apiRoutePolicies = new Map([
   ['GET /api/auth/server-settings', {}],
   ['GET /api/auth/server-settings/qq', {}],
   ['PUT /api/auth/server-settings/qq', { maxBodyBytes: 4096 }],
+  ['GET /api/auth/devices', { requiresSession: true }],
+  ['POST /api/auth/devices/remove', { requiresSession: true }],
+  ['POST /api/auth/devices/remove-others', { requiresSession: true }],
+  ['POST /api/auth/devices/start', { public: true }],
+  ['POST /api/auth/devices/cancel', { public: true }],
+  ['POST /api/auth/devices/exchange', { public: true, savesSession: true }],
+  ['POST /api/auth/devices/preview', { requiresSession: true }],
+  ['POST /api/auth/devices/approve', { requiresSession: true }],
   ['DELETE /api/auth/account/transfer', {}],
   ['POST /api/auth/account/transfer/accept', {}],
   ['POST /api/auth/account/close', { clearsSession: true }],
@@ -95,10 +104,16 @@ const apiRoutePolicies = new Map([
   ['PUT /api/auth/me', { maxBodyBytes: 3 * 1024 * 1024 }],
   ['POST /api/auth/logout', { clearsSession: true }],
   ['POST /api/rtc/token', {}],
+  ['GET /api/rtc/voice-session', { requiresSession: true }],
+  ['POST /api/rtc/voice-session/activate', { requiresSession: true }],
+  ['POST /api/rtc/voice-session/leave', { requiresSession: true }],
   ['GET /api/rtc/room-summary', {}],
   ['GET /api/rtc/voice-time', {}],
   ['GET /api/rtc/room-occupancies', {}],
   ['POST /api/presence/heartbeat', {}],
+  ['GET /api/presence/state', { requiresSession: true }],
+  ['POST /api/presence/device', { requiresSession: true }],
+  ['POST /api/presence/privacy', { requiresSession: true }],
   ['POST /api/audio/entrance-sound/normalize', { maxBodyBytes: 512 * 1024 }],
   ['GET /api/groups', {}],
   // 后端接受最多 2 MiB 的裁剪图片，另留 Base64 膨胀、文本与 JSON 的空间。
@@ -797,6 +812,11 @@ async function serveApplication(request, managedDownload = false) {
       }
       failureMessage = '无法读取本机登录信息，请清除后重新登录。';
       const token = await loadSession();
+      if (routePolicy.requiresSession && !token) {
+        return Response.json({ code: 'AUTHENTICATION_REQUIRED', detail: '请先登录' }, {
+          status: 401, headers: { 'Cache-Control': 'no-store', 'X-Lycan-Session-Expired': 'false' },
+        });
+      }
       if (routePolicy.savesSession) {
         if (token) return Response.json({ detail: '请先清除当前设备的登录信息，再使用其他登录方式。' }, { status: 409 });
         if (sessionLoginInProgress || sessionClearTask) return Response.json({ detail: '当前登录或清理尚未完成，请稍后重试。' }, { status: 409 });

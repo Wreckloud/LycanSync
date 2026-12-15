@@ -9,7 +9,7 @@ import type { RtcRoomSummary } from './rtc/roomSummaryApi';
 const script = parse(readFileSync(new URL('./App.vue', import.meta.url), 'utf8')).descriptor.scriptSetup!.content;
 const sourceFile = ts.createSourceFile('App.ts', script, ts.ScriptTarget.Latest, true);
 const functionNames = ['refreshOnActivation', 'handlePresenceNetworkRestored', 'rememberLeavingMembers', 'leaveVoice', 'roomOccupancyCount'];
-const variableNames = ['voicePreview', 'roomSummary', 'groupHasVoiceActivity'];
+const variableNames = ['leavingIdentity', 'voicePreview', 'roomSummary', 'groupHasVoiceActivity'];
 const callbacks = sourceFile.statements.filter(statement => {
   if (ts.isFunctionDeclaration(statement)) return Boolean(statement.name && functionNames.includes(statement.name.text));
   if (ts.isVariableStatement(statement)) return statement.declarationList.declarations
@@ -34,6 +34,7 @@ function setup() {
     { participantIdentity: 'user-self', displayName: '自己' }, { participantIdentity: 'user-friend', displayName: '朋友' },
   ] });
   const state = {
+    localParticipant: ref({ identity: 'user-self' }),
     props: { user: { id: 'self' } }, ownPresence: { stopped: false },
     selectedGroupId: ref<string | null>('group'), joinedGroupId: ref<string | null>('group'),
     joiningGroupId: ref<string | null>(null), joinedGroupDetail: ref<unknown>(null),
@@ -62,6 +63,20 @@ function setup() {
   };
   return { scope, state: sandbox, app, rawSummary, leaving, stop: () => { state.ownPresence.stopped = true; scope.stop(); } };
 }
+
+it('只过滤离开的那次连接，另一台设备接入后仍显示在名单里', async () => {
+  const { state, app, rawSummary, leaving, stop } = setup();
+  try {
+    state.localParticipant.value.identity = 'user-self:old';
+    state.rtc.participants[0].identity = 'user-self:old';
+    app.leaveVoice();
+    rawSummary.value = { participantCount: 1, participants: [{ participantIdentity: 'user-self:new', displayName: '自己' }] };
+    await settle();
+    expect(app.roomSummary.value?.participants).toEqual(rawSummary.value.participants);
+    leaving.resolve();
+    await settle();
+  } finally { stop(); }
+});
 
 it('离房立即过滤自己并保留朋友；清理确认后再刷新，旧占用请求已取消', async () => {
   const { state, app, leaving, stop } = setup();
