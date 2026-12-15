@@ -98,7 +98,7 @@ public class SharedVoiceTimeTracker {
         for (ParticipantInfo participant : participants.body()) {
             UUID userId = GroupRtcRooms.userId(participant.getIdentity());
             if (participant.getState() != ParticipantInfo.State.ACTIVE || participant.getSid().isBlank()
-                    || participant.getPermission().getHidden() || userId == null) continue;
+                    || !SharedVoiceTimeService.mediaAllowed(participant) || userId == null) continue;
             if (groups.memberExists(UUID.fromString(groupId), userId)) {
                 connected.add(new SharedVoiceTimeService.ConnectedMember(participant.getSid(), userId));
             }

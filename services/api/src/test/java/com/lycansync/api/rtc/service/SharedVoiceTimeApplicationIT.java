@@ -3,6 +3,8 @@ package com.lycansync.api.rtc.service;
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.group.exception.GroupException;
 import com.lycansync.api.group.service.GroupService;
+import livekit.LivekitModels.ParticipantInfo;
+import livekit.LivekitModels.ParticipantPermission;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -77,6 +79,65 @@ class SharedVoiceTimeApplicationIT {
         return groups.findMemberProfile(group, peer, new AuthenticatedUser(own, "自己", false)).sharedVoiceSeconds();
     }
 
+    private ParticipantInfo activeParticipant() {
+        return ParticipantInfo.newBuilder().setSid("PA_own").setIdentity("user-" + own + ":" + UUID.randomUUID())
+                .setPermission(ParticipantPermission.newBuilder().setCanSubscribe(true))
+                .setState(ParticipantInfo.State.ACTIVE).build();
+    }
+
+    @Test
+    void shortCallBetweenTwoSamplesIncludesOnlyAuthorizedTime() {
+        time.joined("RM_test", "PA_peer", peer, START);
+        var participant = activeParticipant();
+        time.activated("RM_test", participant, own, START.plusSeconds(3));
+        time.left("RM_test", "PA_own", own, START.plusSeconds(10));
+        time.left("RM_test", "PA_peer", null, START.plusSeconds(11));
+        assertThat(time.findOwnSeconds(own)).isEqualTo(7);
+        assertThat(seconds()).isEqualTo(7);
+    }
+
+    @Test
+    void activationIncludesTimeBeforeFirstSampleWithoutBridgingOutages() {
+        time.activated("RM_test", activeParticipant(), own, START);
+        time.joined("RM_test", "PA_own", own, START.plusSeconds(5));
+        confirm(15);
+        confirm(30);
+        assertThat(time.findOwnSeconds(own)).isEqualTo(30);
+        confirm(90);
+        confirm(105);
+        assertThat(time.findOwnSeconds(own)).isEqualTo(45);
+    }
+
+    @Test
+    void earlyLeavePreventsLateActivationAndStaleSampleFromReopeningTime() {
+        time.left("RM_test", "PA_own", own, START.plusSeconds(5));
+        time.activated("RM_test", activeParticipant(), own, START.plusSeconds(6));
+        confirm(15);
+        confirm(30);
+        assertThat(time.findOwnSeconds(own)).isZero();
+    }
+
+    @Test
+    void authorizationBeforeConnectionWaitsForActualJoinAndIgnoresPreviousLeave() {
+        var participant = activeParticipant().toBuilder().setState(ParticipantInfo.State.JOINED).build();
+        time.activated("RM_test", participant, own, START);
+        time.joined("RM_test", "PA_own", own, START.plusSeconds(4));
+        time.left("RM_test", "PA_previous", own, START.plusSeconds(6));
+        time.left("RM_test", "PA_own", own, START.plusSeconds(10));
+        assertThat(time.findOwnSeconds(own)).isEqualTo(6);
+    }
+
+    @Test
+    void signalingAndHiddenParticipantsDoNotStartTime() {
+        var participant = activeParticipant();
+        time.activated("RM_test", participant.toBuilder().setState(ParticipantInfo.State.JOINED).build(), own, START);
+        time.activated("RM_test", participant.toBuilder().setPermission(
+                ParticipantPermission.newBuilder().setHidden(true).setCanSubscribe(true)).build(), own, START);
+        time.activated("RM_test", participant.toBuilder().clearPermission().build(), own, START);
+        time.left("RM_test", "PA_own", null, START.plusSeconds(5));
+        assertThat(jdbc.sql("SELECT count(*) FROM rtc_voice_time").query(Long.class).single()).isZero();
+    }
+
     @Test
     void ownTimeUnionsMultipleDevicesAndRoomsWithoutInventingHistory() {
         assertThat(time.findOwnSeconds(own)).isZero();
@@ -94,11 +155,11 @@ class SharedVoiceTimeApplicationIT {
         time.joined("RM_test", "PA_own", own, START);
         time.joined("RM_test", "PA_peer", peer, START.plusSeconds(5));
         confirm(20);
-        time.left("RM_test", "PA_own", START.plusSeconds(25));
+        time.left("RM_test", "PA_own", null, START.plusSeconds(25));
         confirm(30);
         assertThat(seconds()).isEqualTo(20);
         time.joined("RM_test", "PA_own", own, START);
-        time.left("RM_test", "PA_own", START.plusSeconds(25));
+        time.left("RM_test", "PA_own", null, START.plusSeconds(25));
         confirm(40);
         assertThat(seconds()).isEqualTo(20);
     }
@@ -136,7 +197,7 @@ class SharedVoiceTimeApplicationIT {
     void lateLeaveTrimsTheTailAndRoomFinishStopsBothParticipants() {
         confirm(0);
         confirm(30);
-        time.left("RM_test", "PA_own", START.plusSeconds(25));
+        time.left("RM_test", "PA_own", null, START.plusSeconds(25));
         assertThat(seconds()).isEqualTo(25);
         time.roomFinished("RM_test", START.plusSeconds(25));
         confirm(40);

@@ -3,6 +3,7 @@ package com.lycansync.api.rtc.service;
 import com.lycansync.api.group.mapper.GroupMapper;
 import io.livekit.server.RoomServiceClient;
 import livekit.LivekitModels.ParticipantInfo;
+import livekit.LivekitModels.ParticipantPermission;
 import livekit.LivekitModels.Room;
 import okhttp3.ResponseBody;
 import org.junit.jupiter.api.Test;
@@ -58,6 +59,11 @@ class SharedVoiceTimeTrackerTests {
         when(rooms.listParticipants(name)).thenReturn(memberCall);
         when(memberCall.execute()).thenReturn(Response.success(List.of(
                 ParticipantInfo.newBuilder().setSid("PA_valid").setIdentity("user-" + user).setState(ParticipantInfo.State.ACTIVE).build(),
+                ParticipantInfo.newBuilder().setSid("PA_pending").setIdentity("user-" + user + ":" + UUID.randomUUID())
+                        .setState(ParticipantInfo.State.ACTIVE).build(),
+                ParticipantInfo.newBuilder().setSid("PA_hidden").setIdentity("user-" + user + ":" + UUID.randomUUID())
+                        .setPermission(ParticipantPermission.newBuilder().setCanSubscribe(true).setHidden(true))
+                        .setState(ParticipantInfo.State.ACTIVE).build(),
                 ParticipantInfo.newBuilder().setSid("PA_invalid").setIdentity("test-agent").setState(ParticipantInfo.State.ACTIVE).build(),
                 ParticipantInfo.newBuilder().setSid("PA_joining").setIdentity("user-" + user).setState(ParticipantInfo.State.JOINING).build())));
         tracker.confirmConnectedMembers();

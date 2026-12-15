@@ -12,6 +12,7 @@ import com.lycansync.api.rtc.dto.VoiceSessionResponse;
 import com.lycansync.api.rtc.exception.RtcRevocationPendingException;
 import com.lycansync.api.rtc.mapper.VoiceSessionMapper;
 import com.lycansync.api.rtc.service.GroupRtcAccessService;
+import com.lycansync.api.rtc.service.SharedVoiceTimeService;
 import com.lycansync.api.rtc.service.VoiceSessionService;
 import io.livekit.server.RoomServiceClient;
 import org.junit.jupiter.api.BeforeEach;
@@ -19,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -35,6 +37,10 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -57,6 +63,8 @@ class VoiceSessionApplicationIT extends RtcApplicationFixture {
     private VoiceSessionMapper sessions;
     @Autowired
     private VoiceSessionService voice;
+    @MockitoSpyBean
+    private SharedVoiceTimeService time;
 
     private String second;
 
@@ -111,6 +119,8 @@ class VoiceSessionApplicationIT extends RtcApplicationFixture {
             summary(group, 0);
             activate(second, a, participant.getSid()).andExpect(status().isConflict());
             activate(sessionToken, a, participant.getSid()).andExpect(status().isNoContent());
+            verify(time).activated(eq(sessions.find(userId).roomSid()),
+                    argThat(grant -> grant.getSid().equals(participant.getSid())), eq(userId), any());
             summary(group, 1);
             var granted = rooms.getParticipant(initial.roomName(), initial.participantIdentity()).execute().body();
             assertThat(granted.getPermission().getCanSubscribe()).isTrue();

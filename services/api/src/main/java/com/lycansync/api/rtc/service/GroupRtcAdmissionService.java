@@ -65,19 +65,22 @@ public class GroupRtcAdmissionService {
         }
         if (!event.getRoom().getName().startsWith(GroupRtcRooms.ROOM_PREFIX)) return;
         String roomSid = event.getRoom().getSid();
-        String participantSid = event.getParticipant().getSid();
+        var participant = event.getParticipant();
+        String participantSid = participant.getSid();
+        String identity = participant.getIdentity();
         if (event.getCreatedAt() > 0 && !roomSid.isBlank()) {
             Instant at = Instant.ofEpochSecond(event.getCreatedAt());
             if ("room_finished".equals(event.getEvent())) { sharedTime.roomFinished(roomSid, at); return; }
             if ("participant_left".equals(event.getEvent()) && !participantSid.isBlank()) {
-                sharedTime.left(roomSid, participantSid, at);
+                UUID authorizedUser = identity.contains(":") && SharedVoiceTimeService.mediaAllowed(participant)
+                        ? GroupRtcRooms.userId(identity) : null;
+                sharedTime.left(roomSid, participantSid, authorizedUser, at);
                 sessions.left(roomSid, participantSid, at);
                 return;
             }
         }
         if (!"participant_joined".equals(event.getEvent())) return;
         UUID roomKey = identifier(event.getRoom().getName(), GroupRtcRooms.ROOM_PREFIX);
-        String identity = event.getParticipant().getIdentity();
         UUID userId = userId(identity);
         String groupId = groups.lockRtcGroup(roomKey);
         // 入房是外部异步操作：复核网关放行后、真正入房前发生的撤权，不轮询或重建房间。
@@ -85,7 +88,7 @@ public class GroupRtcAdmissionService {
                 || (sessions.enabled() && !sessions.authorized(userId, roomKey, identity))) {
             // 迟到事件只移除当时那次加入，不能按账号移除新的连接。
             rtcAccess.removeIdentity(roomKey, identity);
-        } else if (!event.getParticipant().getPermission().getHidden()
+        } else if (SharedVoiceTimeService.mediaAllowed(participant)
                 && !roomSid.isBlank() && !participantSid.isBlank() && event.getCreatedAt() > 0) {
             sharedTime.joined(roomSid, participantSid, userId, Instant.ofEpochSecond(event.getCreatedAt()));
         }

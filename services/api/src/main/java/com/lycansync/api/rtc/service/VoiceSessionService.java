@@ -63,6 +63,7 @@ public class VoiceSessionService {
     private final GroupRtcAccessService access;
     private final LocalRtcTokenService tokens;
     private final RoomServiceClient rooms;
+    private final SharedVoiceTimeService sharedTime;
     private final TransactionTemplate transactions;
     private final Clock clock;
     @Value("${lycansync.multi-device.enabled:false}")
@@ -209,6 +210,7 @@ public class VoiceSessionService {
             stop(granting);
             throw changed();
         }
+        sharedTime.activated(roomSid, granted, granting.userId(), now());
     }
 
     public void leave(AuthenticatedUser user, UUID operationId) {
