@@ -77,4 +77,11 @@ Windows 服主可从「服主管理 → 打开收到的日志」进入资源管�
 
 在仓库根目录运行 `node scripts/check.cjs`，执行前端类型检查、单测、Electron 与 Java 单测和前端构建。
 
+多设备联测需要 Docker、PostgreSQL 18.6 测试镜像、已安装的前端依赖和 Chrome。在仓库根目录的 PowerShell 执行以下命令。测试在临时数据库创建账号，不需要本机凭据。双窗口测试使用真实 API，语音名单和时长为空房间模拟，截图在 `output/multi-device-07`。
+
+```powershell
+$env:PLAYWRIGHT_CHANNEL = 'chrome'
+mvn -o -f services/api/pom.xml "-Dlycansync.test.browsers=true" "-Dtest=SessionDispatchTests" "-Dit.test=MultiDeviceBrowserIT,LycanSyncApiApplicationIT" verify
+```
+
 </details>
