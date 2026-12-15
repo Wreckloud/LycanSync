@@ -28,9 +28,14 @@ export function useCallSounds(outputVolume: Ref<number>, preferences: ReturnType
   function canPlay(event: CallSoundEvent | null) {
     return !disposed && (output?.available.value ?? true) && volume() > 0 && (event === null || preferences.enabled[event]);
   }
-  function track(source: AudioScheduledSourceNode, gain: GainNode, preview: boolean, ended?: () => void) {
+  function track(source: AudioScheduledSourceNode, gain: GainNode, preview: boolean) {
     activeSounds.set(source, { gain, preview });
-    source.onended = () => { source.disconnect(); gain.disconnect(); if (activeSounds.delete(source)) ended?.(); };
+    source.onended = () => {
+      if (!activeSounds.delete(source)) return;
+      source.disconnect();
+      gain.disconnect();
+      if (preview) previewing.value = null;
+    };
   }
   function stopPreview() {
     previewVersion++;
@@ -97,7 +102,7 @@ export function useCallSounds(outputVolume: Ref<number>, preferences: ReturnType
   }
 
   // 试听可以听已关闭的单项，实际通话始终检查该事件的开关。
-  async function playClip(file: string, event: CallSoundEvent | null, identity: string, ended?: () => void) {
+  async function playClip(file: string, event: CallSoundEvent | null, identity: string) {
     const key = event === null ? PREVIEW_REQUEST : `${channels[event]}:${identity}`;
     const request = Symbol();
     requests.set(key, request);
@@ -112,7 +117,7 @@ export function useCallSounds(outputVolume: Ref<number>, preferences: ReturnType
       source.buffer = prepared.buffer;
       gain.gain.value = prepared.gain * volume();
       source.connect(gain).connect(currentContext.destination);
-      track(source, gain, event === null, ended);
+      track(source, gain, event === null);
       source.start();
       return true;
     } catch (error) {
@@ -124,28 +129,17 @@ export function useCallSounds(outputVolume: Ref<number>, preferences: ReturnType
     }
   }
 
-  function preview(events: PreviewClip | CallSoundEvent[]) {
+  async function preview(clip: PreviewClip) {
     stopPreview();
     const version = previewVersion;
-    const queue: PreviewClip[] = Array.isArray(events) ? events.filter(event => preferences.enabled[event]) : [events];
-    if (!queue.length) {
-      previewError.value = '当前方案的提示音已全部关闭。';
-      return Promise.resolve(false);
+    previewing.value = clip;
+    const file = typeof clip === 'string' ? preferences.current.value.sounds[clip] : clip.file;
+    const started = await playClip(file, null, '');
+    if (!started && version === previewVersion) {
+      previewing.value = null;
+      previewError.value = '无法试听，请检查声音输出、音量和音频文件。';
     }
-    async function playNext(): Promise<boolean> {
-      if (version !== previewVersion) return false;
-      const event = queue.shift();
-      previewing.value = event ?? null;
-      if (!event) return true;
-      const file = typeof event === 'string' ? preferences.current.value.sounds[event] : event.file;
-      const started = await playClip(file, null, '', playNext);
-      if (!started && version === previewVersion) {
-        previewing.value = null;
-        previewError.value = '无法试听，请检查声音输出、音量和音频文件。';
-      }
-      return started;
-    }
-    return playNext();
+    return started;
   }
 
   async function playCustomEntrance(bytes: Uint8Array, key: string, request: symbol) {

@@ -5,7 +5,7 @@ import { importLocalSound, listLocalSounds, removeLocalSound } from '../../setti
 import type { useCallSoundPreferences } from '../../settings/useCallSoundPreferences';
 import InlineFeedback from '../InlineFeedback.vue';
 
-const props = defineProps<{ preferences: ReturnType<typeof useCallSoundPreferences>; active: boolean }>();
+const props = defineProps<{ preferences: ReturnType<typeof useCallSoundPreferences>; active: boolean; playing?: string }>();
 const clips = defineModel<string[]>({ required: true });
 const emit = defineEmits<{ preview: [file: string]; stop: [] }>();
 const input = ref<HTMLInputElement>();
@@ -61,13 +61,14 @@ async function remove(name: string) {
     </button>
     <template v-if="open">
       <div class="settings-action-row">
-        <small>仅自己可听，可在自建方案中选用。支持 MP3、OGG、WAV、WebM，最长 5 秒，最大 512 KB。</small>
+        <small>仅自己可听，可在自建配置中选用。支持 MP3、OGG、WAV、WebM，最长 5 秒，最大 512 KB。</small>
         <input ref="input" aria-label="选择本机提示音" type="file" hidden accept="audio/mpeg,audio/ogg,audio/wav,audio/webm" @change="add" />
         <button type="button" :disabled="busy" @click="input?.click()">导入提示音</button>
       </div>
       <div v-for="name in clips" :key="name" class="settings-action-row">
         <div>{{ name }}<small v-if="usedBy(name)">「{{ usedBy(name)?.name }}」正在使用</small></div>
-        <button type="button" :aria-label="'试听' + name" @click="emit('preview', 'local:' + name)">试听</button>
+        <button v-if="playing === 'local:' + name" type="button" :aria-label="'停止试听' + name" @click="emit('stop')">停止</button>
+        <button v-else type="button" :aria-label="'试听' + name" @click="emit('preview', 'local:' + name)">试听</button>
         <button type="button" :disabled="busy || !!usedBy(name) || !!preferences.error.value" :aria-label="'移除' + name" @click="remove(name)">移除</button>
       </div>
     </template>

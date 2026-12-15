@@ -20,7 +20,7 @@ it('复制方案后开关和音色独立，音量和成员入场偏好共用，�
   prefs.selectPreset('soft');
   prefs.setEnabled('left', false);
   prefs.setSound('joined', 'local:one.wav');
-  prefs.createPreset('柔和', true);
+  prefs.createPreset('UI SFX · Soft', true);
   expect(prefs.current.value.custom).toBe(false);
   prefs.createPreset('深夜', true);
   expect(prefs.enabled.left).toBe(false);
@@ -41,6 +41,16 @@ it('复制方案后开关和音色独立，音量和成员入场偏好共用，�
   expect(restored.current.value.id).toBe('default');
   expect(restored.customEntrances.value).toBe(false);
   expect(restored.volume.value).toBe(0.3);
+});
+
+it('内置配置改名后，原有同名自建配置仍按 ID 恢复', () => {
+  const enabled = Object.fromEntries(CALL_SOUND_EVENTS.map(event => [event.id, true]));
+  const custom = { id: 'custom-night', name: 'Google Material Design', sounds: defaultSounds, enabled };
+  const stored = { volume: 1, customEntrances: true, enabled, selected: custom.id, custom: [custom] };
+  const prefs = useCallSoundPreferences('self', { getItem: () => JSON.stringify(stored), setItem: vi.fn() });
+  expect(prefs.error.value).toBe('');
+  expect(prefs.current.value.id).toBe(custom.id);
+  expect(prefs.current.value.custom).toBe(true);
 });
 
 it('默认开启十种提示，只有一个音量，开关不修改其他事件', () => {

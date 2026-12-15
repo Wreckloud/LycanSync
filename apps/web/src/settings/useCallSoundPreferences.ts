@@ -47,7 +47,8 @@ export function useCallSoundPreferences(userId: string, storage: Pick<Storage, '
       if (parsed.switches?.[preset.id]) preset.enabled = readSwitches(parsed.switches[preset.id]);
     }
     for (const item of parsed.custom ?? []) {
-      if (typeof item.name !== 'string' || !item.name.trim() || nameTaken(item.name)
+      // 内置配置改名后，旧的同名自建配置仍按独立 ID 恢复。
+      if (typeof item.name !== 'string' || !item.name.trim() || presets.value.some(preset => preset.custom && preset.name === item.name)
           || typeof item.id !== 'string' || !item.id.startsWith('custom-') || presets.value.some(preset => preset.id === item.id))
         throw new Error('invalid sound preset');
       const sounds = mapEvents(({ id }) => {
@@ -67,7 +68,7 @@ export function useCallSoundPreferences(userId: string, storage: Pick<Storage, '
   try {
     const stored = storage.getItem(key);
     if (stored !== null) restore(stored);
-  } catch { error.value = '无法读取部分提示音设置，暂用默认方案。'; }
+  } catch { error.value = `无法读取部分提示音设置，暂用 ${presets.value[0].name}。`; }
 
   function save() {
     // 旧字段始终对应原来的默认方案，切换时不覆盖它的开关。

@@ -104,7 +104,7 @@ watch(() => props.output?.available.value ?? true, (available) => { if (!availab
     <section class="settings-block">
       <h2>自定义音效</h2>
       <div class="settings-toggle">
-        <span><strong>播放成员自定义入场音效</strong><small>关闭后使用当前方案的入场提示音。关闭「成员加入语音」后，两种音效都不播放。</small></span>
+        <span><strong>播放成员自定义入场音效</strong><small>关闭后使用当前配置的入场提示音。关闭「成员加入语音」后，两种音效都不播放。</small></span>
         <input type="checkbox" aria-label="播放成员自定义入场音效" :checked="preferences.customEntrances.value"
           @change="preferences.setCustomEntrances(($event.target as HTMLInputElement).checked)" />
       </div>

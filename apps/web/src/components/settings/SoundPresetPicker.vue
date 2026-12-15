@@ -12,6 +12,12 @@ const input = ref<HTMLInputElement>();
 const name = ref('');
 const duplicate = computed(() => props.preferences.nameTaken(name.value, action.value === '重命名' ? current.value : undefined));
 
+function select(event: Event) {
+  const id = (event.target as HTMLSelectElement).value;
+  if (id === 'new') action.value = '新建';
+  else props.preferences.selectPreset(id);
+}
+
 watch(action, async value => {
   if (!value) return;
   emit('edit');
@@ -33,30 +39,29 @@ function confirm() {
 
 <template>
   <div v-if="!action" class="settings-actions preset-picker">
-    <select aria-label="提示音方案" :value="current.id" @keydown.esc.stop @change="preferences.selectPreset(($event.target as HTMLSelectElement).value)">
-      <optgroup label="内置方案">
+    <select aria-label="提示音配置" :value="current.id" @keydown.esc.stop @change="select">
+      <optgroup label="内置配置">
         <option v-for="preset in presets.filter(item => !item.custom)" :key="preset.id" :value="preset.id">{{ preset.name }}</option>
       </optgroup>
-      <optgroup v-if="presets.some(item => item.custom)" label="我的方案">
+      <optgroup v-if="presets.some(item => item.custom)" label="我的配置">
         <option v-for="preset in presets.filter(item => item.custom)" :key="preset.id" :value="preset.id">{{ preset.name }}</option>
       </optgroup>
+      <option value="new">新建配置…</option>
     </select>
-    <slot />
-    <button type="button" @click="action = '新建'">新建</button>
     <button type="button" @click="action = '另存为'">另存为</button>
     <template v-if="current.custom">
-      <button type="button" aria-label="重命名方案" title="重命名方案" @click="action = '重命名'"><Pencil :size="14" /></button>
-      <button type="button" aria-label="删除方案" title="删除方案" @click="action = '删除'"><Trash2 :size="14" /></button>
+      <button type="button" aria-label="重命名配置" title="重命名配置" @click="action = '重命名'"><Pencil :size="14" /></button>
+      <button type="button" aria-label="删除配置" title="删除配置" @click="action = '删除'"><Trash2 :size="14" /></button>
     </template>
   </div>
   <form v-else class="settings-actions preset-picker" @submit.prevent="confirm" @keydown.esc.stop="action = null">
-    <span v-if="action === '删除'">删除「{{ current.name }}」并切回默认方案？本机文件会保留。</span>
-    <input v-else ref="input" v-model="name" type="text" aria-label="方案名称" maxlength="24"
-      :placeholder="action === '新建' ? '新方案名称（从默认方案开始）' : '方案名称'" />
+    <span v-if="action === '删除'">删除「{{ current.name }}」并切回 {{ presets[0].name }}？本机文件会保留。</span>
+    <input v-else ref="input" v-model="name" type="text" aria-label="配置名称" maxlength="24"
+      :placeholder="action === '新建' ? '配置名称（从 ' + presets[0].name + ' 开始）' : '配置名称'" />
     <button type="submit" :disabled="action !== '删除' && (!name.trim() || duplicate)">{{ action === '删除' ? '确认删除' : '保存' }}</button>
     <button type="button" @click="action = null">取消</button>
   </form>
-  <InlineFeedback v-if="action && action !== '删除' && duplicate" message="已有同名方案，请换一个名称。" />
+  <InlineFeedback v-if="action && action !== '删除' && duplicate" message="已有同名配置，请换一个名称。" />
 </template>
 
 <style scoped>

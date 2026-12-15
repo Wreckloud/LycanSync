@@ -50,12 +50,12 @@ it('通话与试听立即跟随方案，成员不播放自定义入场时使用�
   } finally { f.scope.stop(); }
 });
 
-it('整套试听跳过关闭项，切换方案撤销旧的试听与正在解码的通话提示', async () => {
+it('单项试听不受开关限制，切换配置撤销旧的试听与尚未播放的通话提示', async () => {
   const f = fixture();
   try {
     f.preferences.setEnabled('joined', false);
-    expect(await f.sounds.preview(['joined', 'left', 'microphoneOff'])).toBe(true);
-    expect(f.sounds.previewing.value).toBe('left');
+    expect(await f.sounds.preview('joined')).toBe(true);
+    expect(f.sounds.previewing.value).toBe('joined');
     let resume!: () => void;
     f.context.state = 'suspended';
     f.context.resume.mockImplementationOnce(() => new Promise<void>(resolve => { resume = resolve; }));

@@ -22,28 +22,28 @@ export function mapEvents<T>(value: (event: SoundEvent) => T) {
 export const channels = mapEvents(event => event.channel);
 export const defaultSounds = mapEvents(event => 'material/' + event.file);
 const packs = [
-  { id: 'minimal', name: '极简' },
-  { id: 'soft', name: '柔和' },
-  { id: 'arcade', name: '游戏' },
+  { id: 'minimal', name: 'Minimal' },
+  { id: 'soft', name: 'Soft' },
+  { id: 'arcade', name: 'Arcade' },
 ];
 function clip(pack: string, event: SoundEvent) {
   return 'uisfx/' + pack + '/' + event.cue + '.ogg';
 }
 
 export const builtInPresets = [
-  { id: 'default', name: '默认', sounds: defaultSounds },
-  { id: 'mix', name: '推荐搭配', sounds: mapEvents(event => clip(event.mix, event)) },
-  ...packs.map(pack => ({ ...pack, sounds: mapEvents(event => clip(pack.id, event)) })),
+  { id: 'default', name: 'Google Material Design', sounds: defaultSounds },
+  { id: 'mix', name: 'UI SFX · Mix', sounds: mapEvents(event => clip(event.mix, event)) },
+  ...packs.map(pack => ({ id: pack.id, name: 'UI SFX · ' + pack.name, sounds: mapEvents(event => clip(pack.id, event)) })),
 ];
 
-// 默认的自己和成员进出语音共用两段素材，选择列表中只展示一次。
+// Material 中自己和成员进出语音共用两段素材，选择列表中只展示一次。
 export const soundGroups = [
-  { name: 'Google Material Design', clips: CALL_SOUND_EVENTS.filter(event => event.channel !== 'participant')
-    .map(event => ({ file: defaultSounds[event.id], label: '默认 · ' + event.label.replace('自己', '') })) },
+  { name: builtInPresets[0].name, clips: CALL_SOUND_EVENTS.filter(event => event.channel !== 'participant')
+    .map(event => ({ file: defaultSounds[event.id], label: event.file })) },
   ...[...packs, { id: 'zen', name: 'Zen' }, { id: 'studio', name: 'Studio' }].map(pack => ({
     name: 'UI SFX · ' + pack.name,
     clips: CALL_SOUND_EVENTS.filter(event => packs.includes(pack) || event.mix === pack.id)
-      .map(event => ({ file: clip(pack.id, event), label: pack.name + ' · ' + event.label })),
+      .map(event => ({ file: clip(pack.id, event), label: pack.name + ' / ' + event.cue + '.ogg' })),
   })),
 ];
 
