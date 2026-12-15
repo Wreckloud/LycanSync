@@ -73,7 +73,9 @@ createApp({ setup() {
   await expect.poll(() => card.evaluate(element => Math.abs(element.getBoundingClientRect().height
     - Math.min(element.querySelector('.profile-popover-content')!.getBoundingClientRect().height + 2,
       element.parentElement!.clientHeight)))).toBeLessThan(1);
-  await expect.poll(() => card.evaluate(element => element.getAnimations().length)).toBe(0);
+  // 滚动条溢出监听常驻，只等待影响资料卡尺寸的过渡结束。
+  await expect.poll(() => card.evaluate(element => element.getAnimations().some(animation =>
+    animation instanceof CSSTransition && animation.transitionProperty === 'height'))).toBe(false);
   const before = (await card.boundingBox())!;
   const mappingsBefore = (await page.locator('.activity-mappings').boundingBox())!;
   const sampleFrames = () => card.evaluate(async element => {

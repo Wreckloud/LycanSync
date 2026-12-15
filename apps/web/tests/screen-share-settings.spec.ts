@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 declare global {
   interface Window {
-    shareSettingsTest: { active: boolean; sharedAudio: boolean; rejectChange: boolean; capability: string;
+    shareSettingsTest: { active: boolean; sharedAudio: boolean; rejectChange: boolean;
       rtc: { screenShareActive: boolean; currentScreenShareAudioMode: string; notice: string } };
   }
 }
@@ -21,15 +21,14 @@ import { readScreenShareQuality, saveScreenShareQuality } from '/src/rtc/screenS
 import '/src/styles.css';
 import '/src/settings/settings.css';
 createApp({ setup() {
-  const state = reactive({ active:true, sharedAudio:true, rejectChange:false, capability:'windowsApplicationLoopbackProcessTree',
+  const state = reactive({ active:true, sharedAudio:true, rejectChange:false, allowScreenAnnotations:true, showDesktopAnnotations:true,
     ...readScreenShareQuality(), rtc:{ screenShareActive:false, screenShareQualityBusy:false, screenShareSourceBusy:false,
-      busySources:[], currentScreenShareAudioMode:'process', screenShareAudioRestricted:false, notice:'' } });
+      busySources:[], currentScreenShareAudioMode:'process', screenShareAudioRestricted:false, screenShareNeedsFrameRateRecovery:false, notice:'' } });
   window.shareSettingsTest = state;
-  window.lycanDesktop = { getNativeMediaCapabilities: async () => {
-    if (state.capability === 'error') throw new Error('capabilitiesUnavailable');
-    return { screenShareAudioCapture:{ available:true, reason:state.capability } };
-  } };
   return () => h('main', { style:'padding:24px;max-width:868px;margin:auto' }, [h(ScreenShareSettings, {
+    desktop:true, allowScreenAnnotations:state.allowScreenAnnotations, showDesktopAnnotations:state.showDesktopAnnotations,
+    changeScreenAnnotations:enabled => { state.allowScreenAnnotations=enabled; },
+    changeDesktopAnnotations:visible => { state.showDesktopAnnotations=visible; },
     active:state.active, rtc:state.rtc, sharedAudio:state.sharedAudio, quality:state.quality, customQuality:state.customQuality,
     changeQuality:async (quality, custom) => {
       if (state.rejectChange) return false;
@@ -44,7 +43,7 @@ createApp({ setup() {
 
 test('共享默认画质、自定义参数与光标保存后恢复', async ({ page }, testInfo) => {
   const presets = page.getByRole('group', { name: '共享画质' });
-  await expect(presets.getByRole('button', { name: '标准', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(presets.getByRole('button', { name: '游戏', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await presets.getByRole('button', { name: '自定义', exact: true }).click();
   await page.getByLabel('分辨率上限').selectOption('1440');
   await page.getByLabel('目标帧率').selectOption('120');
@@ -66,12 +65,12 @@ test('共享默认画质、自定义参数与光标保存后恢复', async ({ pa
 
 test('共享中切换失败保持实际状态，重试可恢复，重复点击当前画质不报错', async ({ page }) => {
   await page.evaluate(() => { window.shareSettingsTest.rtc.screenShareActive = true; window.shareSettingsTest.rejectChange = true; });
-  const standard = page.getByRole('button', { name: '标准', exact: true });
+  const current = page.getByRole('button', { name: '游戏', exact: true });
   const economy = page.getByRole('button', { name: '稳定', exact: true });
-  await standard.click();
+  await current.click();
   await expect(page.getByRole('alert')).toHaveCount(0);
   await economy.click();
-  await expect(standard).toHaveAttribute('aria-pressed', 'true');
+  await expect(current).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('alert')).toContainText('保留原画质');
   const audio = page.getByRole('checkbox', { name: '共享声音', exact: true });
   await audio.click();
