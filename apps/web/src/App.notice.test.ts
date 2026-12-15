@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { parse } from '@vue/compiler-sfc';
 import ts from 'typescript';
-import { effectScope, nextTick, onScopeDispose, reactive, ref, watch } from 'vue';
+import { computed, effectScope, nextTick, onScopeDispose, reactive, ref, watch } from 'vue';
 import { expect, it, vi } from 'vitest';
 import { useNotice } from './feedback/useNotice';
 
@@ -42,7 +42,7 @@ it('关闭只移除展示，旧错误不挡成功，同文案的新操作重新�
   const emit = vi.fn();
   const useRecordingClipExport = vi.fn((_notify: (message: string, kind?: 'success') => void) => ({}));
   const state = scope.run(() => runInNewContext(`${source}\n({ appNotice, dismissAppNotice })`, {
-    ref, watch, rtc, viewerNoticeEvent, recording, audioOutput, audioPreferences, settingsOpen, settingsSection, props, emit, useRecordingClipExport,
+    computed, ref, watch, rtc, viewerNoticeEvent, recording, audioOutput, audioPreferences, settingsOpen, settingsSection, props, emit, useRecordingClipExport,
   })) as { appNotice: { value: { id: number; message: string; kind?: string } | null }; dismissAppNotice(): void };
   try {
     expect(state.appNotice.value?.message).toBe('连接失败');
@@ -101,6 +101,10 @@ it('关闭只移除展示，旧错误不挡成功，同文案的新操作重新�
     await nextTick();
     expect(state.appNotice.value?.message).toBe('声音设置已生效，但未能保存。');
     settingsOpen.value = true;
+    await nextTick();
+    expect(state.appNotice.value).toBeNull();
+    settingsSection.value = 'experimental';
+    audioPreferences.persistenceError.value = '低延迟设置未能保存。';
     await nextTick();
     expect(state.appNotice.value).toBeNull();
     settingsOpen.value = false;
