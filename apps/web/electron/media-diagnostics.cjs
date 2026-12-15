@@ -149,7 +149,7 @@ async function readDiagnosticEvents(path, startedAt, endedAt) {
           'microphoneModuleLoadFailed', 'microphoneCaptureStartFailed', 'microphoneProcessingFailed',
           'microphoneCapturePipeFailed', 'microphoneCaptureStartTimedOut', 'microphoneCaptureFailed',
           'microphoneDeviceUnavailable', 'invalidMicrophoneCommand', 'obsAudioProtocolInvalid',
-          'microphoneRequestTimedOut', 'microphoneCaptureStopFailed', 'microphoneCapturePipeClosed',
+          'microphoneDeliveryExited', 'microphoneRequestTimedOut', 'microphoneCaptureStopFailed', 'microphoneCapturePipeClosed',
           'microphoneCaptureInvalidPacket', 'microphoneCaptureBufferOverflow',
           'recordingShareUnavailable', 'recordingBusy', 'recordingPathInvalid', 'recordingHardwareEncoderUnavailable',
           'recordingEncoderStartFailed', 'recordingAudioEncoderUnavailable', 'recordingOutputUnavailable',
@@ -179,7 +179,7 @@ async function readDiagnosticEvents(path, startedAt, endedAt) {
           for (const key of ['pipeReadPackets', 'lastPipeReadAgeMs', 'maxPipeReadGapMs', 'lastMainStallMs', 'lastMainStallAgeMs',
             'mainStallWindowMs', 'mainStallThreadCpuMs',
             'lastDropAgeMs', 'lastDropPipeGapMs', 'lastDropBatchChunks', 'lastDropAckWaitMs', 'acknowledgedChunks', 'maxAckMs',
-            'hostDroppedChunks', 'hostDropSampleAgeMs', 'mainDroppedChunks', 'rendererDroppedChunks', 'workletDroppedChunks', 'queuedChunks']) {
+            'hostDroppedChunks', 'hostDropSampleAgeMs', 'mainDroppedChunks', 'deliveryDroppedChunks', 'rendererDroppedChunks', 'workletDroppedChunks', 'queuedChunks']) {
             if (Number.isSafeInteger(entry[key]) && entry[key] >= 0) details[key] = entry[key];
           }
         }

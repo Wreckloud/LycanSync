@@ -109,10 +109,17 @@ interface NativeCaptureDiagnostics {
   microphoneDelivery?: {
     pipeReadPackets: number; lastPipeReadAgeMs: number | null; maxPipeReadGapMs: number | null;
     lastMainStallMs: number | null; lastMainStallAgeMs: number | null;
+    mainStallWindowMs: number | null; mainStallThreadCpuMs: number | null;
+    mainStallContext: {
+      windowChangeAgeMs: number | null; captureStartAgeMs: number | null;
+      suspensionChangeAgeMs: number | null; suspended: boolean | null;
+      textureSyncStage: 'import' | 'submit' | 'release' | null; textureSyncMs: number | null; textureSyncAgeMs: number | null;
+      textureAckMs: number | null; textureAckAgeMs: number | null;
+    } | null;
     hostDroppedChunks: number | null; hostDropSampleAgeMs: number | null;
     lastDropAgeMs: number | null; lastDropPipeGapMs: number | null; lastDropBatchChunks: number | null;
     lastDropAckWaitMs: number | null; acknowledgedChunks: number; maxAckMs: number | null;
-    mainDroppedChunks: number; rendererDroppedChunks: number; workletDroppedChunks: number; queuedChunks: number;
+    deliveryDroppedChunks: number; rendererDroppedChunks: number; workletDroppedChunks: number; queuedChunks: number;
     recoveredAudioMs: number;
   };
   microphoneCapture?: { sourceState: number; sourceFrames: number; framesReceived: number;

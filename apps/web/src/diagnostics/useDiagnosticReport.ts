@@ -237,6 +237,7 @@ export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, alias
     return aliases.get(identity)!;
   };
   const native = snapshot.native;
+  const stall = native?.microphoneDelivery?.mainStallContext;
   const recordingPhase = native?.recording && ['idle', 'starting', 'recording', 'stopping', 'saved', 'failed'].includes(native.recording.phase)
     ? native.recording.phase : null;
   return {
@@ -401,6 +402,17 @@ export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, alias
         maxPipeReadGapMs: numeric(native.microphoneDelivery.maxPipeReadGapMs),
         lastMainStallMs: numeric(native.microphoneDelivery.lastMainStallMs),
         lastMainStallAgeMs: numeric(native.microphoneDelivery.lastMainStallAgeMs),
+        mainStallWindowMs: numeric(native.microphoneDelivery.mainStallWindowMs),
+        mainStallThreadCpuMs: numeric(native.microphoneDelivery.mainStallThreadCpuMs),
+        mainStallContext: stall ? {
+          windowChangeAgeMs: numeric(stall.windowChangeAgeMs), captureStartAgeMs: numeric(stall.captureStartAgeMs),
+          suspensionChangeAgeMs: numeric(stall.suspensionChangeAgeMs),
+          suspended: typeof stall.suspended === 'boolean' ? stall.suspended : null,
+          textureSyncStage: stall.textureSyncStage && ['import', 'submit', 'release'].includes(stall.textureSyncStage)
+            ? stall.textureSyncStage : null,
+          textureSyncMs: numeric(stall.textureSyncMs), textureSyncAgeMs: numeric(stall.textureSyncAgeMs),
+          textureAckMs: numeric(stall.textureAckMs), textureAckAgeMs: numeric(stall.textureAckAgeMs),
+        } : null,
         hostDroppedChunks: numeric(native.microphoneDelivery.hostDroppedChunks),
         hostDropSampleAgeMs: numeric(native.microphoneDelivery.hostDropSampleAgeMs),
         lastDropAgeMs: numeric(native.microphoneDelivery.lastDropAgeMs),
@@ -409,7 +421,7 @@ export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, alias
         lastDropAckWaitMs: numeric(native.microphoneDelivery.lastDropAckWaitMs),
         acknowledgedChunks: numeric(native.microphoneDelivery.acknowledgedChunks),
         maxAckMs: numeric(native.microphoneDelivery.maxAckMs),
-        mainDroppedChunks: numeric(native.microphoneDelivery.mainDroppedChunks),
+        deliveryDroppedChunks: numeric(native.microphoneDelivery.deliveryDroppedChunks),
         rendererDroppedChunks: numeric(native.microphoneDelivery.rendererDroppedChunks),
         workletDroppedChunks: numeric(native.microphoneDelivery.workletDroppedChunks),
         queuedChunks: numeric(native.microphoneDelivery.queuedChunks),

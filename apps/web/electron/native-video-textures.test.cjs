@@ -71,7 +71,7 @@ test('纹理交付、停止和迟到结果共用一次主进程引用释放', as
   }
 });
 
-function textureTransferFixture() {
+function textureTransferFixture(onStep = () => {}) {
   const events = [], failures = [], releases = [];
   let complete, reject, referencesReleased;
   let mainReleases = 0;
@@ -82,7 +82,7 @@ function textureTransferFixture() {
     imported: new Map(), pendingSlotReleases: new Set() };
   const state = { alive: true, closed: false, child: { pid: 1234 }, executablePath: 'C:\\obs\\host.exe',
     releaseSharedTextureSlot: async (id, slot) => releases.push([id, slot]) };
-  const imported = { release: () => { mainReleases++; referencesReleased(); } };
+  const imported = { release: () => { onStep('release'); mainReleases++; referencesReleased(); } };
   const sandbox = { recording: { active: undefined, withVideoChange: operation => operation() }, performance, nativeVideoSession: video,
     mainWindow: { isDestroyed: () => false, isMinimized: () => true, isVisible: () => false },
     nativeMediaBridge: { openSpawnedMediaHelper: (pid, path) => {
@@ -93,9 +93,10 @@ function textureTransferFixture() {
         withImportHandle: callback => callback('opaque'), release: () => {} }) };
     } },
     sharedTexture: {
-      importSharedTexture: options => { referencesReleased = options.allReferencesReleased; return imported; },
+      importSharedTexture: options => { onStep('import'); referencesReleased = options.allReferencesReleased; return imported; },
       sendSharedTexture: options => {
         assert.equal(options.frame, renderer.mainFrame);
+        onStep('submit');
         return new Promise((resolve, fail) => { complete = resolve; reject = fail; });
       },
     },
@@ -117,6 +118,22 @@ function textureTransferFixture() {
     complete: () => complete(), reject: error => reject(error),
     mainReleases: () => mainReleases };
 }
+
+test('慢回执单独计时，不能把异步等待归给同步导入、提交或释放', async context => {
+  let clock = 0;
+  context.mock.method(performance, 'now', () => clock);
+  for (const stage of ['import', 'submit', 'release', null]) {
+    const f = textureTransferFixture(step => { if (stage === step) clock += 120; });
+    clock += 240;
+    f.complete();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.video.lastSlowTextureAck.durationMs, 240);
+    if (stage) {
+      assert.equal(f.video.lastSlowTextureSync.stage, stage);
+      assert.equal(f.video.lastSlowTextureSync.durationMs, 120);
+    } else assert.equal(f.video.lastSlowTextureSync, undefined);
+  }
+});
 
 test('在途纹理不能提前释放或复用，交付完成后仅归还一次', async () => {
   const f = textureTransferFixture();

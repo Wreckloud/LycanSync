@@ -1,4 +1,17 @@
 // 负责 Electron 纹理引用和宿主句柄；会话停止必须等待接收方释放，不能提前复用槽位。
+const SLOW_TEXTURE_MS = 50;
+
+function recordTextureStep(video, stage, startedAt) {
+  const at = performance.now();
+  if (at - startedAt >= SLOW_TEXTURE_MS) {
+    const step = { stage, at, durationMs: Math.round(at - startedAt) };
+    // 回执等待包含渲染端和调度时间，不能算成主线程同步执行。
+    if (stage === 'ack') video.lastSlowTextureAck = step;
+    else video.lastSlowTextureSync = step;
+  }
+  return at;
+}
+
 function createNativeVideoTextures({ getVideo, getBridge, getWindow, sharedTexture,
   writeDiagnostic: writeMediaDiagnostic, recordFailure: recordVideoFailure, notifyFailure: notifyNativeVideoError }) {
   const helperProcessBridges = new WeakMap();
@@ -68,7 +81,9 @@ function createNativeVideoTextures({ getVideo, getBridge, getWindow, sharedTextu
       if (!imported || mainReferenceReleased || transferPending) return;
       // 正常交付和停止清理可能先后到达，同一主进程引用只能归还一次。
       mainReferenceReleased = true;
+      const startedAt = performance.now();
       imported.release();
+      recordTextureStep(video, 'release', startedAt);
     };
     const releaseSlot = () => {
       if (slotReleaseStarted) return;
@@ -115,6 +130,7 @@ function createNativeVideoTextures({ getVideo, getBridge, getWindow, sharedTextu
         allReferencesReleased: releaseSlot,
       }));
       owned.release();
+      const importedAt = recordTextureStep(video, 'import', transferStarted);
       if (releaseBeforeRegistration) {
         importRegistered = true;
         releaseSlot();
@@ -125,10 +141,13 @@ function createNativeVideoTextures({ getVideo, getBridge, getWindow, sharedTextu
       importRegistered = true;
       importStage = 'sendTexture';
       transferPending = true;
-      void sharedTexture.sendSharedTexture({
+      const sent = sharedTexture.sendSharedTexture({
         frame: video.renderer.mainFrame,
         importedSharedTexture: imported,
-      }, 'native-screen-frame', video.sessionId).then(() => {
+      }, 'native-screen-frame', video.sessionId);
+      const submittedAt = recordTextureStep(video, 'submit', importedAt);
+      void sent.then(() => {
+        recordTextureStep(video, 'ack', submittedAt);
         transferPending = false;
         releaseImport();
         if (video.stopping || getVideo() !== video) return;
