@@ -99,9 +99,9 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
     if (!pending.length) return;
     nextStateCheck = Date.now() + (pending.some(message => message.attachment?.transferStatus === 'PENDING') ? ACTIVE_TRANSFER_CHECK_MS : 30_000);
     const controller = stateRequest = new AbortController();
+    const groupId = getGroupId();
     try {
       for (let offset = 0; offset < pending.length; offset += 50) {
-        const groupId = getGroupId();
         const updates = await fileStates(groupId, pending.slice(offset, offset + 50).map(message => message.id), controller.signal);
         if (disposed || controller.signal.aborted || groupId !== getGroupId()) return;
         const byId = new Map(redactPage(updates).map(message => [message.id, message]));
@@ -118,7 +118,11 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
         }
       }
     } catch (reason) {
-      if (!controller.signal.aborted && !disposed) {
+      if (!controller.signal.aborted && !disposed && groupId === getGroupId()) {
+        if (reason instanceof ApiRequestError && reason.status === 404 && reason.code === 'GROUP_NOT_FOUND') {
+          revokeAccess(groupId);
+          return;
+        }
         pollError.value = reason instanceof Error && reason.name !== 'TypeError' ? reason.message : '暂时无法更新文件状态。';
       }
     } finally {
@@ -162,6 +166,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
   }
 
   async function refresh(wait = false) {
+    if (disposed) return null;
     const cacheRevision = cache?.revision;
     pollRequest?.abort();
     const controller = new AbortController();
@@ -311,6 +316,11 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
   }
 
   function revokeAccess(groupId: string) {
+    // 本实例只服务本次群成员关系，撤权后重连也不能恢复旧请求。
+    disposed = true;
+    clearRefreshTimer();
+    clearTimeout(stateTimer);
+    stateRequest?.abort();
     pollRequest?.abort();
     resetMessageHistory();
     onGroupAccessLost(groupId);

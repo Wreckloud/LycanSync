@@ -11,6 +11,26 @@ vi.mock('vue', async original => ({ ...await original<typeof import('vue')>(),
 vi.mock('../auth/authApi', () => ({ authenticatedFetch: vi.fn() }));
 afterEach(() => { setMultiDeviceEnabled(false); vi.unstubAllGlobals(); vi.resetAllMocks(); });
 
+it('首份未读快照返回前已撤群，迟到的响应不重新显示旧提醒', async () => {
+  vi.stubGlobal('window', new EventTarget());
+  setMultiDeviceEnabled(true);
+  const scope = effectScope();
+  const activity = scope.run(() => useChatActivity({ desktop: undefined, getReadingGroup: () => null,
+    getGroupName: () => undefined, openGroup: vi.fn() }))!;
+  let finish!: (response: Response) => void;
+  vi.mocked(authenticatedFetch).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+    .mockReturnValue(new Promise(() => {}));
+  try {
+    hooks.mount();
+    activity.forgetGroup('lost');
+    activity.forgetGroup('another');
+    finish(Response.json([{ groupId: 'lost', membershipId: 'gone', cursor: 1, unreadCount: 1, unreadMessageIds: ['old'] }]));
+    await vi.waitFor(() => expect(authenticatedFetch).toHaveBeenCalledTimes(2));
+    expect(activity.snapshots.has('lost')).toBe(false);
+    expect(activity.unread.has('lost')).toBe(false);
+  } finally { scope.stop(); }
+});
+
 it('按最新快照覆盖计数，另一端读过后清理提醒并忽略迟到响应', async () => {
   const windowEvents = new EventTarget();
   vi.stubGlobal('window', windowEvents);

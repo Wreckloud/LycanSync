@@ -126,6 +126,7 @@ export function useChatActivity({ desktop, getReadingGroup, getGroupName, openGr
   });
   onScopeDispose(() => {
     request?.abort();
+    request = undefined;
     window.removeEventListener('online', listen);
     clearTimeout(retry);
     removeOpenListener?.();
@@ -135,9 +136,13 @@ export function useChatActivity({ desktop, getReadingGroup, getGroupName, openGr
   function forgetGroup(groupId: string) {
     markRead(groupId);
     snapshots.delete(groupId);
-    if (!cursors || !Object.hasOwn(cursors, groupId)) return;
-    delete cursors[groupId];
-    void listen();
+    // 首份快照返回前还没有游标，它仍可能包含刚退出的群。
+    if (cursors) delete cursors[groupId];
+    const previous = request;
+    if (!previous || previous.signal.aborted) return;
+    previous.abort();
+    // 群列表可能同时移除多项，只用剩余游标发起一次新请求。
+    queueMicrotask(() => { if (request === previous) void listen(); });
   }
 
   return { unread, snapshots, forgetGroup };

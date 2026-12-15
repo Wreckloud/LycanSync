@@ -3,10 +3,11 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ApiRequestError } from '../auth/authApi';
 import { setMultiDeviceEnabled } from '../auth/multiDevice';
 import type { AccountCache } from '../cache/localCache';
-import { findMessages, type ChatMessage, type ChatMessagePage } from './chatApi';
+import { fileStates, findMessages, type ChatMessage, type ChatMessagePage } from './chatApi';
 import { useGroupMessages } from './useGroupMessages';
 
-vi.mock('./chatApi', async importOriginal => ({ ...await importOriginal<typeof import('./chatApi')>(), findMessages: vi.fn() }));
+vi.mock('./chatApi', async importOriginal => ({ ...await importOriginal<typeof import('./chatApi')>(),
+  findMessages: vi.fn(), fileStates: vi.fn() }));
 const scopes: ReturnType<typeof effectScope>[] = [];
 afterEach(() => {
   scopes.splice(0).forEach(scope => scope.stop());
@@ -111,6 +112,24 @@ it('翻历史确认失去群权限后，迟到的正常轮询不会恢复当前�
   expect(signal.aborted).toBe(true);
   finish({ messages: [message('late-poll')], hasMore: false });
   await poll;
+  expect(f.messages.messages.value).toEqual([]);
+});
+
+it('文件状态确认撤群后中止轮询，重连和迟到响应不再恢复原群消息', async () => {
+  const f = setup();
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: [{ ...message('pending'), type: 'FILE',
+    attachment: { id: 'file', byteSize: 5, contentType: '', transferStatus: 'PENDING' } }], hasMore: false });
+  await f.messages.refresh();
+  let finish!: (page: ChatMessagePage) => void;
+  vi.mocked(findMessages).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  vi.mocked(fileStates).mockRejectedValueOnce(new ApiRequestError(404, 'GROUP_NOT_FOUND', '已离群'));
+  const polling = f.messages.pollMessages();
+  await Promise.resolve();
+  finish({ messages: [message('late')], hasMore: false });
+  await polling;
+  expect(f.accessLost).toHaveBeenCalledExactlyOnceWith('group');
+  f.messages.refreshOnReconnect();
+  expect(findMessages).toHaveBeenCalledTimes(2);
   expect(f.messages.messages.value).toEqual([]);
 });
 

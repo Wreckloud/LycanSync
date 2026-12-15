@@ -3134,3 +3134,55 @@ test('切换群组后旧群上传继续，新群输入框可使用', async ({ pa
   await expect(page.locator('.composer-attachment')).toHaveCount(0);
   await expect(page.locator('[data-message-id="F-old"]')).toHaveCount(0);
 });
+
+test('发送时确认失去群权限，切到剩余群，迟到的上传及重连不能恢复旧群', async ({ page }) => {
+  await mockChatShell(page);
+  const other = { ...group, id: 'f45d69f7-ea7d-4a4f-b0bb-b17d91b78dc2', name: '第二群组' };
+  let revoked = false;
+  let uploads = 0;
+  let sends = 0;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/groups**', async route => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (pathname === '/api/groups') return route.fulfill({ json: revoked ? [other] : [group, other] });
+    if (pathname.endsWith(other.id)) return route.fulfill({ json: other });
+    if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
+    if (pathname.includes('/files/transfers')) return mockFileDeclaration(route);
+    if (pathname.endsWith('/files')) {
+      uploads++;
+      await gate;
+      return route.fulfill({ status: 201, json: fileMessage('F-old', 'attachment', 'old.bin') });
+    }
+    if (pathname.endsWith('/messages') && request.method() === 'POST') {
+      sends++;
+      revoked = true;
+      return route.fulfill({ status: 404, json: { code: 'GROUP_NOT_FOUND' } });
+    }
+    if (pathname.endsWith('/messages')) {
+      const messages = pathname.includes(other.id) ? [chatMessage(1, 'B')] : [];
+      return route.fulfill({ json: { messages, hasMore: false } });
+    }
+    return route.fulfill({ status: 404 });
+  });
+  await mockTransferPresences(page);
+  await page.goto('/');
+  const send = page.getByRole('button', { name: '发送消息' });
+  await page.locator('.composer input[type=file]').setInputFiles({
+    name: 'old.bin', mimeType: 'application/octet-stream', buffer: Buffer.from([1, 2]),
+  });
+  await send.click();
+  await expect.poll(() => uploads).toBe(1);
+  await page.getByLabel('消息内容').fill('原群文字');
+  await send.click();
+  await expect(page.locator('[data-message-id="B01"]')).toBeVisible();
+  release();
+  const refreshed = page.waitForResponse(response => response.url().includes(other.id + '/messages'));
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await refreshed;
+  await expect(page.getByRole('button', { name: /周末开黑，单击预览/ })).toHaveCount(0);
+  await expect(page.getByLabel('消息内容')).toBeEnabled();
+  await expect(page.locator('[data-message-id="F-old"]')).toHaveCount(0);
+  expect([sends, uploads]).toEqual([1, 1]);
+});

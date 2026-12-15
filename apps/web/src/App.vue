@@ -317,7 +317,7 @@ watch(() => rtc.status, (status) => {
 });
 const groups = ref<GroupSummary[]>([]);
 const recentGroups = useRecentGroups(groups, accountCache, props.user.id);
-const transfers = createChatTransfers(props.user, recentGroups.mark);
+const transfers = createChatTransfers(props.user, recentGroups.mark, rejectGroupAccess);
 provide(CHAT_TRANSFERS, transfers);
 onScopeDispose(transfers.dispose);
 const reedits = createChatReedits();
