@@ -56,7 +56,7 @@ onMounted(() => void operate('read'));
       <button type="button" class="settings-button directory-open" :disabled="busy" @click="operate('open')">打开文件夹</button>
     </div>
     <button v-else-if="error" type="button" class="settings-button" @click="operate('read')">重新读取</button>
-    <InlineFeedback v-if="!confirming" :message="error" :pending="busy && !location ? '正在读取保存位置…' : ''"
+    <InlineFeedback v-if="!confirming" :message="error"
       :status="location?.restored ? '原保存位置配置已损坏，已恢复默认位置。' : ''" />
     <DialogTransition :focus-fallback="picker">
       <div v-if="confirming && location" class="dialog-backdrop" @keydown.esc.stop="!busy && (confirming = false)">
@@ -76,7 +76,7 @@ onMounted(() => void operate('read'));
 </template>
 
 <style scoped>
-.save-directory { display: grid; min-width: 0; gap: 6px; }
+.save-directory { display: grid; grid-template-rows: auto minmax(38px, auto); min-width: 0; gap: 6px; }
 .save-directory > header, .directory-controls { display: flex; align-items: center; gap: 8px; }
 .save-directory > header { justify-content: space-between; min-height: 24px; }
 .save-directory strong { font-size: 14px; font-weight: 500; }

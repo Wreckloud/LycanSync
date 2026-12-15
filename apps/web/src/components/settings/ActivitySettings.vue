@@ -116,8 +116,7 @@ defineExpose({ editingName });
           <button type="button" :disabled="!executable || mappings.busy.value || !mappings.ready.value" @click="openEditor">修改名称</button>
         </div>
       </div>
-      <div class="activity-mapping-feedback"><InlineFeedback id="activity-mapping-feedback" :message="(!editingName && mappings.error.value) || mappings.windowError.value"
-        :pending="active && mappings.loading.value && !mappings.windowsReady.value ? '正在读取窗口…' : ''" />
+      <div class="activity-mapping-feedback"><InlineFeedback id="activity-mapping-feedback" :message="(!editingName && mappings.error.value) || mappings.windowError.value" />
         <button v-if="!mappings.ready.value && !mappings.busy.value" type="button" @click="mappings.initialize">重试</button></div>
       <small>所选程序会优先展示，关闭后恢复自动识别。</small>
     </div>

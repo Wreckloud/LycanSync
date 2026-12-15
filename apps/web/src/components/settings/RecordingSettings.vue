@@ -63,7 +63,6 @@ async function changeVideo(key: 'videoHeight' | 'videoFps', event: Event) {
         </div>
       </div>
       <p v-else-if="!desktop">录制需要使用 Windows 桌面客户端。</p>
-      <InlineFeedback :pending="desktop && !recording.settings.value && !recording.notice.value ? '正在读取录制设置…' : ''" />
       <InlineFeedback :message="recording.noticeTarget.value === 'content' ? recording.notice.value : ''" />
       <small v-if="desktop">只想录游戏，请共享游戏窗口。</small>
       <InlineFeedback :message="recording.noticeTarget.value === 'recording' ? recording.notice.value : ''" />
