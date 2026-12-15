@@ -136,52 +136,89 @@ class LycanSyncApiApplicationIT {
     }
 
     @Test
-    void shouldUpgradeSingleDeviceSessionsAndKeepMessagesThroughForwardRecovery() throws Exception {
+    void shouldUpgradeFromRelease098AndRestoreItsBackupForRollback() throws Exception {
         String schema = "device_upgrade";
         String url = POSTGRESQL.getJdbcUrl();
         String username = POSTGRESQL.getUsername();
         String password = POSTGRESQL.getPassword();
+        // v0.9.8 的最后一条迁移是 V35。旧字段只在升级前和回退库中使用。
         Flyway.configure().dataSource(url, username, password).schemas(schema).defaultSchema(schema).target("35").load().migrate();
-        var db = JdbcClient.create(new DriverManagerDataSource(
-                url + (url.contains("?") ? "&" : "?") + "currentSchema=" + schema, username, password));
-        UUID member = UUID.randomUUID();
+        var db = deviceDatabase(url, schema);
+        UUID owner = UUID.randomUUID();
         UUID group = UUID.randomUUID();
         String hash = AuthSecrets.hash(AuthSecrets.generate());
-        db.sql("INSERT INTO app_user(id, nickname, avatar, created_at) VALUES (?, '原账号', '', now())").param(member).update();
+        String oldRecoveryHash = AuthSecrets.hash(AuthSecrets.generate());
+        db.sql("INSERT INTO app_user(id, nickname, avatar, administrator, created_at) VALUES (?, '原账号', '', true, now())")
+                .param(owner).update();
+        db.sql("UPDATE system_state SET initialized_at = now(), owner_recovery_user_id = ?, owner_recovery_hash = ? WHERE id = 1")
+                .param(owner).param(oldRecoveryHash).update();
         db.sql("INSERT INTO auth_session(token_hash, user_id, expires_at) VALUES (?, ?, '2035-01-01T00:00:00Z')")
-                .param(hash).param(member).update();
+                .param(hash).param(owner).update();
         db.sql("INSERT INTO chat_group(id, name, description, created_at, updated_at, owner_user_id, next_message_sequence) "
-                + "VALUES (?, '老群', '', now(), now(), ?, 2)").param(group).param(member).update();
-        db.sql("INSERT INTO group_member(group_id, user_id, joined_at) VALUES (?, ?, now())").param(group).param(member).update();
+                + "VALUES (?, '老群', '', now(), now(), ?, 2)").param(group).param(owner).update();
+        db.sql("INSERT INTO group_member(group_id, user_id, joined_at) VALUES (?, ?, now())").param(group).param(owner).update();
         String message = "INSERT INTO chat_message(id, group_id, sender_user_id, type, content, created_at, sequence_number) "
                 + "VALUES (gen_random_uuid(), ?, ?, 'TEXT', ?, now(), ?)";
-        db.sql(message).param(group).param(member).param("历史消息").param(1).update();
-        // 在容器内还原到独立库，验证升级脚本不会依赖源库中未备份的对象。
-        String restored = "device_restore";
+        db.sql(message).param(group).param(owner).param("历史消息").param(1).update();
         var backup = POSTGRESQL.execInContainer("pg_dump", "-U", username, "-Fc", "-n", schema,
                 "-f", "/tmp/device.dump", POSTGRESQL.getDatabaseName());
         assertThat(backup.getExitCode()).as(backup.getStderr()).isZero();
-        var create = POSTGRESQL.execInContainer("createdb", "-U", username, restored);
-        assertThat(create.getExitCode()).as(create.getStderr()).isZero();
-        var restore = POSTGRESQL.execInContainer("pg_restore", "-U", username, "-e", "-d", restored, "/tmp/device.dump");
-        assertThat(restore.getExitCode()).as(restore.getStderr()).isZero();
-        url = url.replace("/" + POSTGRESQL.getDatabaseName(), "/" + restored);
-        db = JdbcClient.create(new DriverManagerDataSource(
-                url + (url.contains("?") ? "&" : "?") + "currentSchema=" + schema, username, password));
-        var upgrade = Flyway.configure().dataSource(url, username, password).schemas(schema).defaultSchema(schema).load();
-        upgrade.migrate();
+
+        String restored = restoreDeviceBackup("device_restore");
+        db = deviceDatabase(restored, schema);
+        var upgrade = Flyway.configure().dataSource(restored, username, password).schemas(schema).defaultSchema(schema);
+        assertThat(upgrade.target("37").load().migrate().migrationsExecuted).isOne();
+        assertThat(db.sql("SELECT count(*) FROM information_schema.columns WHERE table_schema = current_schema() "
+                + "AND table_name = 'system_state' AND column_name IN ('owner_recovery_user_id', 'owner_recovery_hash')")
+                .query(Long.class).single()).isZero();
+        assertThat(db.sql("SELECT id FROM app_user WHERE administrator").query(UUID.class).single()).isEqualTo(owner);
+        assertThat(db.sql("SELECT user_id FROM auth_session WHERE token_hash = ?").param(hash)
+                .query(UUID.class).single()).isEqualTo(owner);
+
+        var multiDevice = upgrade.target("43").load();
+        assertThat(multiDevice.migrate().migrationsExecuted).isEqualTo(6);
         assertThat(db.sql("SELECT id FROM auth_session WHERE token_hash = ? AND created_at IS NULL "
-                + "AND expires_at = '2035-01-01T00:00:00Z'").param(hash).query(UUID.class).single()).isNotNull();
+                + "AND user_id = ? AND expires_at = '2035-01-01T00:00:00Z'").param(hash).param(owner)
+                .query(UUID.class).single()).isNotNull();
         assertThat(db.sql("SELECT invisible FROM user_presence").query(Boolean.class).single()).isTrue();
         assertThat(db.sql("SELECT read_sequence FROM group_member").query(Long.class).single()).isOne();
         db.sql("INSERT INTO auth_session(token_hash, user_id, expires_at) VALUES (?, ?, now() + interval '1 day')")
-                .param(AuthSecrets.hash(AuthSecrets.generate())).param(member).update();
-        db.sql(message).param(group).param(member).param("升级后的消息").param(2).update();
+                .param(AuthSecrets.hash(AuthSecrets.generate())).param(owner).update();
+        db.sql(message).param(group).param(owner).param("升级后的消息").param(2).update();
         db.sql("UPDATE chat_group SET next_message_sequence = 3").update();
-        assertThat(upgrade.migrate().migrationsExecuted).isZero();
+        assertThat(multiDevice.migrate().migrationsExecuted).isZero();
         assertThat(db.sql("SELECT count(DISTINCT id) FROM auth_session").query(Long.class).single()).isEqualTo(2);
         assertThat(db.sql("SELECT content FROM chat_message ORDER BY sequence_number").query(String.class).list())
                 .containsExactly("历史消息", "升级后的消息");
+
+        // 只在独立空库演练旧 API 回退，不能用旧备份覆盖升级后新增的消息和会话。
+        var rollback = deviceDatabase(restoreDeviceBackup("device_rollback"), schema);
+        assertThat(rollback.sql("SELECT owner_recovery_hash FROM system_state WHERE owner_recovery_user_id = ?")
+                .param(owner).query(String.class).single()).isEqualTo(oldRecoveryHash);
+        assertThat(rollback.sql("SELECT content FROM chat_message").query(String.class).single()).isEqualTo("历史消息");
+        assertThat(rollback.sql("SELECT token_hash FROM auth_session").query(String.class).single()).isEqualTo(hash);
+        String replacement = AuthSecrets.hash(AuthSecrets.generate());
+        rollback.sql("INSERT INTO auth_session(token_hash, user_id, expires_at) VALUES (?, ?, now() + interval '1 day') "
+                + "ON CONFLICT (user_id) DO UPDATE SET token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at")
+                .param(replacement).param(owner).update();
+        assertThat(rollback.sql("SELECT token_hash FROM auth_session").query(String.class).single()).isEqualTo(replacement);
+        assertThat(db.sql("SELECT count(*) FROM auth_session").query(Long.class).single()).isEqualTo(2);
+        assertThat(db.sql("SELECT content FROM chat_message WHERE sequence_number = 2").query(String.class).single())
+                .isEqualTo("升级后的消息");
+    }
+
+    private JdbcClient deviceDatabase(String url, String schema) {
+        return JdbcClient.create(new DriverManagerDataSource(url + (url.contains("?") ? "&" : "?") + "currentSchema=" + schema,
+                POSTGRESQL.getUsername(), POSTGRESQL.getPassword()));
+    }
+
+    private String restoreDeviceBackup(String database) throws Exception {
+        String username = POSTGRESQL.getUsername();
+        var create = POSTGRESQL.execInContainer("createdb", "-U", username, database);
+        assertThat(create.getExitCode()).as(create.getStderr()).isZero();
+        var restore = POSTGRESQL.execInContainer("pg_restore", "-U", username, "-e", "-d", database, "/tmp/device.dump");
+        assertThat(restore.getExitCode()).as(restore.getStderr()).isZero();
+        return POSTGRESQL.getJdbcUrl().replace("/" + POSTGRESQL.getDatabaseName(), "/" + database);
     }
 
     @Test
