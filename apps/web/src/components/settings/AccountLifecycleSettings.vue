@@ -218,19 +218,25 @@ onScopeDispose(() => { document.removeEventListener('visibilitychange', closureV
   <DialogTransition>
     <div v-if="expanded === 'accept' && active && status?.incomingTransfer" class="dialog-backdrop" v-on="backdropEvents" @keydown.esc.stop="toggle(null)">
       <form ref="acceptDialog" class="account-lifecycle-dialog" role="dialog" aria-modal="true" aria-label="接任服主" tabindex="-1" @keydown="keepDialogFocus" @submit.prevent="submit('accept')">
-        <h2>接任服主</h2>
+        <header class="lifecycle-heading">
+          <h2>接任服主</h2>
+          <button type="button" class="dialog-close" :disabled="busy" @click="toggle(null)"><X :size="16" aria-hidden="true" /><span>关闭</span></button>
+        </header>
         <p>{{ status.incomingTransfer.ownerNickname }} 邀请你接任服主，管理这个服务器。</p>
         <p>请在 {{ new Date(status.incomingTransfer.expiresAt).toLocaleString() }} 前接受。确认后立即交接权限，原服主将成为普通成员。</p>
         <p>请确认已接管服务器并收回原服主的终端权限。能操作终端的人可以登录你的服主账号。</p>
-        <InlineFeedback :message="error" :pending="busy ? '正在处理…' : ''" />
-        <div class="card-actions"><button type="button" :disabled="busy" @click="toggle(null)">关闭</button><button type="button" :disabled="busy || leaving" @click="submit('cancel')">拒绝</button><button class="confirm-button card-actions-end" :disabled="busy || leaving">确认接任</button></div>
+        <div class="card-actions">
+          <button type="button" class="settings-button is-danger" :disabled="busy || leaving" @click="submit('cancel')">拒绝</button>
+          <InlineFeedback class="card-feedback" :message="error" :pending="busy ? '正在处理…' : ''" />
+          <button class="confirm-button card-actions-end" :disabled="busy || leaving">确认接任</button>
+        </div>
       </form>
     </div>
   </DialogTransition>
   <DialogTransition>
     <div v-if="expanded === 'close' && active && !resolvingGroups" class="dialog-backdrop" v-on="backdropEvents" @keydown.esc.stop="toggle(null)">
       <section ref="closeDialog" class="account-lifecycle-dialog" role="dialog" aria-modal="true" aria-label="注销账号" tabindex="-1" @keydown="keepDialogFocus">
-        <header class="closure-heading"><h2>注销账号</h2><button v-if="!canClose" type="button" class="dialog-close" :disabled="busy" @click="toggle(null)"><X :size="16" aria-hidden="true" /><span>关闭</span></button></header>
+        <header class="lifecycle-heading"><h2>注销账号</h2><button v-if="!canClose" type="button" class="dialog-close" :disabled="busy" @click="toggle(null)"><X :size="16" aria-hidden="true" /><span>关闭</span></button></header>
         <p>{{ canClose ? '注销后无法再次登录，此操作不能撤回。' : '完成下面的事项后，即可继续注销。' }}</p>
         <p v-if="canClose">注销后会解除已绑定的 QQ，历史消息和共同语音记录会保留。</p>
           <div v-if="status?.administrator" class="settings-action-row">
@@ -273,6 +279,6 @@ onScopeDispose(() => { document.removeEventListener('visibilitychange', closureV
 .account-lifecycle-dialog { display: grid; gap: 12px; width: min(420px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto; box-sizing: border-box; padding: 24px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); font-size: 14px; line-height: 22px; }
 .account-lifecycle-dialog p { margin: 0; color: var(--muted); }
 .account-lifecycle-dialog h2 { margin: 0 0 4px; font-size: 22px; line-height: 32px; }
-.closure-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lifecycle-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 @media (max-width: 420px) { .account-lifecycle-dialog { padding: 20px; } }
 </style>
