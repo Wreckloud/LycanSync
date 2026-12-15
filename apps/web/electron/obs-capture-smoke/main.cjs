@@ -418,17 +418,16 @@ app.whenReady().then(async () => {
       ]);
       const layer = await until(() => BrowserWindow.getAllWindows().find(candidate => candidate !== window && candidate.isVisible()));
       await until(() => layer.webContents.executeJavaScript(`document.querySelectorAll(${annotationStrokeSelector}).length === 2`));
-      // 正对同一个合成色块。先验证生产的首次显示路径，再取消排除作为坐标命中的对照。
-      testPhase = 'annotation-protected';
+      testPhase = 'annotation-recordable';
+      assert(!layer.isContentProtected(), 'annotationContentProtection');
+      await until(() => markerMatches(([r, g, b]) => r > 170 && g > 140 && b < 205), 2100)
+        .catch(() => { throw new Error(`annotationRecordedPixel:${sampledPixel}`); });
+      overlay.update(capture.sessionId, []);
       await renderer('markerCyan()');
       await until(() => markerMatches(([r, g, b]) => r < 80 && g > 130 && b > 130), 2100)
-        .catch(() => { throw new Error(`annotationProtectedPixel:${sampledPixel}`); });
-      testPhase = 'annotation-unprotected';
-      layer.setContentProtection(false);
-      await until(() => markerMatches(([r, g, b]) => r > 170 && g > 140 && b < 205), 2100)
-        .catch(() => { throw new Error(`annotationUnprotectedPixel:${sampledPixel}`); });
+        .catch(() => { throw new Error(`annotationClearedPixel:${sampledPixel}`); });
       assert(!overlayError, overlayError);
-      cases.push({ mode: 'annotation-exclusion', pixelsChecked: true });
+      cases.push({ mode: 'annotation-recordable', pixelsChecked: true });
     } finally { overlay.stop(capture.sessionId); }
     await finish({ ok: true });
     return;

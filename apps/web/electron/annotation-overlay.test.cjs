@@ -10,6 +10,8 @@ const physical = { x: -1920, y: 0, width: 1920, height: 1080 };
 function fixture(readWindowPlacement) {
   const windows = [];
   const failures = [];
+  const diagnostics = [];
+  const visibility = [];
   const capture = { sessionId: 'share', sourceKind: 'monitor', monitorBounds: physical };
   class Window extends EventEmitter {
     constructor(options) {
@@ -23,14 +25,13 @@ function fixture(readWindowPlacement) {
     setBounds(bounds) { this.bounds = bounds; }
     getContentBounds() { return this.bounds; }
     setIgnoreMouseEvents(value) { this.ignoresMouse = value; }
-    setContentProtection(value) { this.protected = value; }
+    setContentProtection() { assert.fail('画笔浮层不得设置系统录制保护'); }
     setAlwaysOnTop(value, level) { this.topmost = value; this.windowLevel = level; }
     getNativeWindowHandle() { return Buffer.from([42, 0, 0, 0, 0, 0, 0, 0]); }
     async loadURL(url) { this.webContents.mainFrame = { url }; }
     isDestroyed() { return this.destroyed === true; }
     isVisible() { return this.visible === true; }
     showInactive() {
-      assert.equal(this.protected, true);
       this.visible = true;
     }
     hide() { this.visible = false; }
@@ -42,11 +43,13 @@ function fixture(readWindowPlacement) {
     session: { fromPartition: name => name }, screen: { getAllDisplays: () => displays,
       dipToScreenRect: (_window, rect) => rect.x < 0 ? scaleRect(rect, 1.5) : rect,
       screenToDipRect: (_window, rect) => rect.x < 0 ? scaleRect(rect, 1 / 1.5) : rect },
-    onFailure: reason => failures.push(reason) });
+    onFailure: reason => failures.push(reason),
+    onMonitorVisibility: (id, visible) => visibility.push([id, visible]),
+    onDiagnostic: entry => diagnostics.push(entry) });
   function ready(window) {
     manager.ready({ sender: window.webContents, senderFrame: window.webContents.mainFrame });
   }
-  return { manager, capture, windows, ready, displays, failures };
+  return { manager, capture, windows, ready, displays, failures, diagnostics, visibility };
 }
 
 test('绑定采集中的实际副屏边界，透明、穿透、置顶，收到笔迹才显示', context => {
@@ -93,7 +96,7 @@ test('保留笔迹不受旧空闲时限影响，按时清理淡出笔迹和临�
   f.manager.update('share', [retained, fading, active]);
   const [window] = f.windows;
   f.ready(window);
-  assert.deepEqual(window.message.paths, [retained, fading, { ...active, avatar: undefined }]);
+  assert.deepEqual(window.message.paths, [retained, fading, { ...paths[0], id: 'tip', width: 12, active: true }]);
   context.mock.timers.tick(1_600);
   assert.equal(window.isVisible(), true);
   assert.deepEqual(window.message.paths, [retained.id, active.id]);
@@ -300,4 +303,43 @@ test('显示器失配或变更时隐藏旧会话，后续会话须重新确认�
   f.capture.sourceKind = 'window';
   f.manager.update('window', paths);
   assert.equal(f.windows.length, 1);
+});
+
+test('生命周期诊断只记录创建、首次显示、隐藏和销毁，不逐笔记录或携带内容', () => {
+  const f = fixture();
+  assert.deepEqual(f.diagnostics, []);
+  f.manager.update('share', paths);
+  const [window] = f.windows;
+  const lifecycle = stage => ({ stage, sourceKind: 'monitor', captureExcluded: false });
+  assert.deepEqual(f.diagnostics, [lifecycle('annotationOverlayCreated')]);
+  f.ready(window);
+  assert.deepEqual(f.diagnostics, [lifecycle('annotationOverlayCreated'), lifecycle('annotationOverlayShown')]);
+  for (let point = 0; point < 5; point++) {
+    f.manager.update('share', [{ ...paths[0], points: [[point, point], [500, 500]] }]);
+  }
+  f.ready(window);
+  assert.deepEqual(f.diagnostics, [lifecycle('annotationOverlayCreated'), lifecycle('annotationOverlayShown')]);
+  f.manager.update('share', []);
+  f.manager.update('share', []);
+  assert.deepEqual(f.diagnostics.at(-1), lifecycle('annotationOverlayHidden'));
+  assert.equal(f.diagnostics.length, 3);
+  f.manager.stop('share');
+  f.manager.stop('share');
+  assert.deepEqual(f.diagnostics, [lifecycle('annotationOverlayCreated'), lifecycle('annotationOverlayShown'),
+    lifecycle('annotationOverlayHidden'), lifecycle('annotationOverlayDestroyed')]);
+  assert.deepEqual(f.visibility, [['share', true], ['share', false]]);
+  assert.doesNotMatch(JSON.stringify(f.diagnostics), /77bcff|points|first/);
+});
+
+test('整屏重新显示后若渲染进程退出，通知观看端恢复同步笔迹', () => {
+  const f = fixture();
+  f.manager.update('share', paths);
+  const [window] = f.windows;
+  f.ready(window);
+  f.manager.update('share', []);
+  f.manager.update('share', paths);
+  window.webContents.emit('render-process-gone');
+  assert.deepEqual(f.visibility, [['share', true], ['share', false], ['share', true], ['share', false]]);
+  assert.deepEqual(f.failures, ['rendererUnavailable']);
+  assert.equal(window.isDestroyed(), true);
 });

@@ -11,6 +11,8 @@ export const ANNOTATION_POINT_LIMIT = 64;
 export const ANNOTATION_PART_LIMIT = 512;
 export const ANNOTATION_COORDINATE_MAX = 1_000;
 const activeLifetimeMs = 6_000;
+// 留出画笔上行和桌面合成时间，视频下行延迟由观看端按帧时间另计。
+const inkCaptureLeadMs = 80;
 const strokeLimit = 128;
 const undoLimit = 20;
 const targetBatchSize = 8;
@@ -19,19 +21,20 @@ const removalLifetimeMs = 15_000;
 export type AnnotationPoint = [x: number, y: number];
 export type AnnotationOverlayPath = {
   id: string; points: AnnotationPoint[]; color: string; width?: AnnotationWidth; fadeAt?: number;
-  active?: boolean; author?: string; name?: string; avatar?: string;
+  active?: boolean;
 };
 export type AnnotationDelivery = 'local' | 'preview' | 'segment' | 'complete';
 export type AnnotationStrokeDetails = { part: number; width: AnnotationWidth; mode: AnnotationMode; holdMs?: number; key?: string; operationId?: string };
 export type AnnotationTarget = { author: string; id: string };
 type Permit = { sid: string; key: string };
+type DisplayPermit = Permit & { inkInVideo?: boolean };
 type AnnotationShare = { sid: string; onlyViewer?: string };
 type Phase = Exclude<AnnotationDelivery, 'local'>;
 type StrokePacket = { id: string; points: AnnotationPoint[]; color?: string; phase?: Phase } & Partial<Omit<AnnotationStrokeDetails, 'key'>>;
 type RelayPacket = StrokePacket & { author: string; remainingHoldMs?: number };
 type ModeChange = { mode: AnnotationMode; ids: string[] };
 type Message = { type: 'query'; sid: string; sync?: true }
-  | { type: 'permit'; sid: string; key: string | null; reset?: true }
+  | { type: 'permit'; sid: string; key: string | null; reset?: true; inkInVideo?: boolean }
   | (Permit & ({ type: 'stroke' } & StrokePacket
     | { type: 'ink' } & RelayPacket
     | { type: 'setMode' } & ModeChange
@@ -42,6 +45,7 @@ type Message = { type: 'query'; sid: string; sync?: true }
     | { type: 'undo' }));
 
 export interface AnnotationStroke extends AnnotationTarget {
+  previewUntil?: number;
   owner: string; sid: string; part: number; active: boolean; width: AnnotationWidth; mode: AnnotationMode;
   points: AnnotationPoint[]; color: string; phase: Phase; fadeAt?: number; captionUntil?: number; expires: number;
 }
@@ -105,8 +109,8 @@ function decodeMessage(payload: Uint8Array): Message | null {
 
 export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: AnnotationOptions) {
   const brush = useAnnotationBrush(avatar);
-  const ownPermit = shallowRef<(Permit & AnnotationShare & { owner: string }) | null>(null);
-  const permits = shallowRef(new Map<string, Permit & { canUndo?: boolean }>());
+  const ownPermit = shallowRef<(DisplayPermit & AnnotationShare & { owner: string }) | null>(null);
+  const permits = shallowRef(new Map<string, DisplayPermit & { canUndo?: boolean }>());
   const strokes = shallowRef<AnnotationStroke[]>([]);
   const received = new Map<string, { started: number; previews: number; operations: number }>();
   const removed = new Map<string, number>();
@@ -163,7 +167,7 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
     scheduleExpiration();
   }
 
-  function putStroke(owner: string, author: string, message: Permit & StrokePacket, remainingHoldMs?: number) {
+  function putStroke(owner: string, author: string, message: Permit & StrokePacket, remainingHoldMs?: number, previewUntil?: number) {
     const now = Date.now();
     const part = message.part ?? 0;
     const phase = message.phase ?? 'complete';
@@ -186,7 +190,7 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
     // Only a live peer gesture has a caption to keep after completion. Retained history has no active part.
     const captionUntil = phase === 'complete' && part === latestPart && author !== localAuthor() && parts.some(stroke => stroke.active)
       ? now + ANNOTATION_CAPTION_HOLD_MS : older?.captionUntil;
-    const stroke: AnnotationStroke = { owner, author, sid: message.sid, id: message.id, part, phase, active: !finished && part === latestPart,
+    const stroke: AnnotationStroke = { owner, author, previewUntil, sid: message.sid, id: message.id, part, phase, active: !finished && part === latestPart,
       points: message.points, color: parts[0]?.color ?? normalizeAnnotationColor(message.color) ?? DEFAULT_ANNOTATION_COLOR,
       width: parts[0]?.width ?? message.width ?? 3, mode, fadeAt, captionUntil, expires };
     let next = strokes.value.map(entry => entry === older ? stroke : sameStroke(entry)
@@ -234,6 +238,20 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
     send(currentRoom, viewers(currentRoom, share), { type: 'permit', sid: share.sid, key });
   }
 
+  function setMonitorInkVisible(visible: boolean) {
+    const permit = ownPermit.value;
+    const currentRoom = room();
+    if (!permit || !currentRoom || Boolean(permit.inkInVideo) === visible) return;
+    ownPermit.value = { ...permit, inkInVideo: visible };
+    // 同一授权只切换显示方式，保留正在绘制的笔迹和撤销历史。
+    send(currentRoom, viewers(currentRoom, permit), { type: 'permit', sid: permit.sid, key: permit.key, inkInVideo: visible });
+  }
+
+  function inkInVideo(owner: string, sid: string) {
+    const permit = owner === localAuthor() ? ownPermit.value : permits.value.get(owner);
+    return permit?.sid === sid && permit.inkInVideo === true;
+  }
+
   function disclose(identity: string, requestedSid: string, sync: boolean) {
     const currentRoom = room();
     const share = localShare();
@@ -241,7 +259,7 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
         || (share.onlyViewer && identity !== share.onlyViewer) || !currentRoom.remoteParticipants.has(identity)) return;
     const permit = ownPermit.value;
     const key = permit?.sid === share.sid && permit.onlyViewer === share.onlyViewer ? permit.key : null;
-    send(currentRoom, [identity], { type: 'permit', sid: share.sid, key, ...(sync && { reset: true }) });
+    send(currentRoom, [identity], { type: 'permit', sid: share.sid, key, ...(permit?.inkInVideo && { inkInVideo: true }), ...(sync && { reset: true }) });
     if (!sync || !key) return;
     sendUndoState(identity, histories.has(identity));
     const now = Date.now();
@@ -291,7 +309,9 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
       part: details?.part, width: details?.width, mode: details?.mode, holdMs: details?.holdMs, operationId: details?.operationId,
       phase: delivery === 'local' ? 'preview' as const : delivery };
     const author = currentRoom.localParticipant.identity;
-    putStroke(identity, author, message);
+    // 本地落笔立即显示。分段提交后只短暂补齐视频尚未送达的末端，历史快照不重播预览。
+    const previewUntil = message.phase === 'preview' ? Infinity : performance.now() + inkCaptureLeadMs;
+    putStroke(identity, author, message, undefined, previewUntil);
     if (delivery !== 'local') send(currentRoom, [identity], message, delivery === 'preview' ? author : undefined);
   }
 
@@ -519,11 +539,16 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
       if (sender.getTrackPublication(Track.Source.ScreenShare)?.trackSid !== message.sid) return;
       const previous = permits.value.get(identity);
       if (previous?.sid === message.sid && previous.key === message.key) {
+        if (Boolean(previous.inkInVideo) !== (message.inkInVideo === true)) {
+          permits.value = new Map(permits.value).set(identity, { ...previous, inkInVideo: message.inkInVideo === true });
+        }
         if (message.reset === true) clearStrokes(identity, message.sid);
         return;
       }
       if (previous) forgetPeer(identity, previous.sid);
-      if (message.key) permits.value = new Map(permits.value).set(identity, { sid: message.sid, key: message.key });
+      if (message.key) {
+        permits.value = new Map(permits.value).set(identity, { sid: message.sid, key: message.key, inkInVideo: message.inkInVideo === true });
+      }
       return;
     }
     if (message.type === 'undoState') {
@@ -586,7 +611,7 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
     pendingPreviews.clear();
   }
 
-  return { brush, strokes, updateLocalShare, canDraw, drawingKey, draw, setMode, canErase, canClear, canUndo, erase, clear, undo, authorFor, localAuthor,
+  return { brush, strokes, setMonitorInkVisible, inkInVideo, updateLocalShare, canDraw, drawingKey, draw, setMode, canErase, canClear, canUndo, erase, clear, undo, authorFor, localAuthor,
     query, receive, forgetPeer, ownTrackEnded, reset };
 }
 

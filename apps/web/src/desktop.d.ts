@@ -191,6 +191,7 @@ interface Window {
     onPaths(callback: (paths: (import('./rtc/screenAnnotations').AnnotationOverlayPath | string)[]) => void): void;
   };
   lycanDesktop?: {
+    onMonitorAnnotationVisibility(callback: (sessionId: string, visible: boolean) => void): () => void;
     updateScreenAnnotationOverlay(sessionId: string, paths: import('./rtc/screenAnnotations').AnnotationOverlayPath[]): void;
     copyText(text: string): Promise<void>;
     copyChatImage(png: ArrayBuffer): Promise<void>;

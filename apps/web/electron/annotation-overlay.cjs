@@ -15,8 +15,8 @@ function sameBounds(left, right) {
 
 function samePath(previous, path) {
   return previous && previous.color === path.color && previous.width === path.width
-    && previous.fadeAt === path.fadeAt && previous.active === path.active && previous.author === path.author
-    && previous.name === path.name && previous.avatar === path.avatar && previous.points.length === path.points.length
+    && previous.fadeAt === path.fadeAt && previous.active === path.active
+    && previous.points.length === path.points.length
     && path.points.every(([x, y], index) => previous.points[index][0] === x && previous.points[index][1] === y);
 }
 
@@ -27,15 +27,8 @@ function validPaths(paths) {
     && (path.width === undefined || BRUSH_WIDTHS.includes(path.width))
     && (path.fadeAt === undefined || (Number.isSafeInteger(path.fadeAt) && path.fadeAt > 0))
     && (path.active === undefined || typeof path.active === 'boolean')
-    && (path.author === undefined || (typeof path.author === 'string' && path.author.length <= 256))
-    && (path.name === undefined || (typeof path.name === 'string' && path.name.length <= 256))
     && Array.isArray(path.points) && path.points.length >= 1 && path.points.length <= 64 && path.points.every(point =>
       Array.isArray(point) && point.length === 2 && point.every(value => Number.isInteger(value) && value >= 0 && value <= 1000)));
-}
-
-function safeAvatar(avatar) {
-  return typeof avatar === 'string' && avatar.length <= 512 * 1024
-    && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(avatar) ? avatar : undefined;
 }
 
 function displayBounds(screen, captureBounds) {
@@ -60,9 +53,13 @@ function windowBounds(screen, physical) {
     ? bounds : undefined;
 }
 
-function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, readWindowPlacement, onFailure }) {
+function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, readWindowPlacement, onFailure, onDiagnostic, onMonitorVisibility }) {
   let current;
   let unavailableSessionId;
+
+  function reportLifecycle(overlay, stage) {
+    onDiagnostic?.({ stage, sourceKind: overlay.mode, captureExcluded: false });
+  }
 
   function stop(sessionId) {
     if (!current || current.sessionId !== sessionId) return;
@@ -72,6 +69,8 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
     clearTimeout(previous.readyTimer);
     clearTimeout(previous.refresh);
     clearTimeout(previous.lease);
+    if (previous.mode === 'monitor' && previous.sentPaths) onMonitorVisibility?.(sessionId, false);
+    if (previous.window) reportLifecycle(previous, 'annotationOverlayDestroyed');
     if (previous.window && !previous.window.isDestroyed()) previous.window.destroy();
   }
 
@@ -83,7 +82,11 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
 
   function conceal(overlay) {
     if (!overlay.window) return;
-    overlay.window.hide();
+    if (overlay.window.isVisible()) {
+      overlay.window.hide();
+      if (overlay.mode === 'monitor') onMonitorVisibility?.(overlay.sessionId, false);
+      reportLifecycle(overlay, 'annotationOverlayHidden');
+    }
     overlay.sentPaths = undefined;
     if (overlay.ready) overlay.window.webContents.send('annotation-overlay:paths', []);
   }
@@ -147,7 +150,11 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
     const entries = paths.map(path => samePath(overlay.sentPaths?.get(path.id), path) ? path.id : path);
     overlay.window.webContents.send('annotation-overlay:paths', entries);
     overlay.sentPaths = new Map(paths.map(path => [path.id, path]));
-    if (!overlay.window.isVisible()) overlay.window.showInactive();
+    if (!overlay.window.isVisible()) {
+      overlay.window.showInactive();
+      if (overlay.mode === 'monitor') onMonitorVisibility?.(overlay.sessionId, true);
+      reportLifecycle(overlay, 'annotationOverlayShown');
+    }
   }
 
   function place(overlay, bounds) {
@@ -159,7 +166,6 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
           contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false },
       });
       window.setMenu(null);
-      window.setContentProtection(true);
       window.setIgnoreMouseEvents(true);
       // 非激活窗口也须盖住宿主。窗口共享仍由前台和遮挡检查决定何时显示。
       window.setAlwaysOnTop(true, overlay.mode === 'monitor' ? 'screen-saver' : 'floating');
@@ -173,6 +179,7 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
         if (current === overlay && !overlay.ready) fail(overlay.sessionId, 'rendererTimeout');
       }, RENDERER_READY_MS);
       void window.loadURL(ANNOTATION_URL).catch(rendererFailed);
+      reportLifecycle(overlay, 'annotationOverlayCreated');
     }
     // Windows 创建窗体时可能按工作区夹紧。
     if (creating || !sameBounds(overlay.window.getContentBounds(), bounds)) overlay.window.setBounds(bounds);
@@ -255,11 +262,10 @@ function createAnnotationOverlay({ BrowserWindow, screen, session, getVideo, rea
         place(overlay, bounds);
       }
       overlay.activeUntil = Date.now() + ACTIVE_STROKE_IDLE_MS;
-      overlay.paths = paths.map(({ id, points, color, width, fadeAt, active, author, name, avatar }) => {
-        const portrait = name ? safeAvatar(avatar) : undefined;
-        return { id, points, color, ...(width !== undefined && { width }), ...(fadeAt !== undefined && { fadeAt }),
-          ...(active && { active }), ...((active || name) && { author, name, avatar: portrait }) };
-      });
+      // 桌面笔迹会进入录屏，只向浮层传绘制所需字段。
+      overlay.paths = paths.map(({ id, points, color, width, fadeAt, active }) => ({
+        id, points, color, ...(width !== undefined && { width }), ...(fadeAt !== undefined && { fadeAt }), ...(active && { active }),
+      }));
       pruneTransientPaths(overlay);
       if (!overlay.paths.length) return;
       if (window) void refreshWindow(overlay);

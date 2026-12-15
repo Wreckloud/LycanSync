@@ -100,6 +100,21 @@ const speaking = computed(() => {
 const annotationStrokes = computed(() => annotations
   ? annotations.strokes.value.filter(stroke => stroke.owner === props.participant.identity && stroke.sid === media.value.publication?.trackSid)
   : []);
+const inkInVideo = computed(() => {
+  const sid = media.value.publication?.trackSid;
+  return Boolean(sid && annotations?.inkInVideo(props.participant.identity, sid));
+});
+const previewFrame = ref(0);
+const estimatedVideoDelayMs = 100;
+const nextHandoff = computed(() => {
+  let next = Infinity;
+  if (inkInVideo.value) {
+    for (const { previewUntil } of annotationStrokes.value) {
+      if (previewUntil && previewUntil > previewFrame.value) next = Math.min(next, previewUntil);
+    }
+  }
+  return next;
+});
 const annotationKey = computed(() => {
   const sid = media.value.publication?.trackSid;
   if (sid) return annotations?.drawingKey(props.participant.identity, sid);
@@ -153,9 +168,19 @@ watch([videoElement, () => media.value.track, () => media.value.publication, () 
   let lastPresentedMediaTime: number | undefined;
   let frameRequest: number | undefined;
   const timing = isLocal ? undefined : observeFrameTiming(element);
-  const onVideoFrame: VideoFrameRequestCallback = (_, metadata) => {
+  const onVideoFrame: VideoFrameRequestCallback = (now, metadata) => {
     const { mediaTime } = metadata;
-    if (mediaTime !== lastPresentedMediaTime && !media.value.muted) timing?.record(metadata);
+    if (mediaTime !== lastPresentedMediaTime && !media.value.muted) {
+      timing?.record(metadata);
+      // 等播放器实际呈现新帧后交接，卡帧期间不按定时器撤掉本地笔迹。
+      if (nextHandoff.value !== Infinity) {
+        // 独立观看窗和主窗口的时间原点可能不同，只用帧回调自身的时差估算视频延迟。
+        const delay = metadata.captureTime !== undefined && Number.isFinite(metadata.captureTime) && metadata.captureTime <= now
+          ? now - metadata.captureTime : estimatedVideoDelayMs;
+        const captured = performance.now() - delay;
+        if (captured >= nextHandoff.value) previewFrame.value = captured;
+      }
+    }
     // LiveKit 重新绑定视频后，浏览器可能先重绘上一次的帧，时间戳相同。
     if (waitingForResumedFrame.value && !media.value.muted && mediaTime !== lastPresentedMediaTime) {
       waitingForResumedFrame.value = false;
@@ -343,6 +368,7 @@ onBeforeUnmount(() => {
         <template v-else-if="previewMounted">
           <video ref="videoElement" :class="{ 'is-video-ready': videoReady && !sharePaused && !networkPreviewPaused }" autoplay muted playsinline :aria-label="media.name + '的共享画面'" />
           <ScreenAnnotationLayer v-if="videoElement && videoReady && !sharePaused && !networkPreviewPaused && (annotationMode || annotationStrokes.length)"
+            :ink-in-video="inkInVideo" :preview-frame="previewFrame"
             :video="videoElement" :drawing="Boolean(annotationMode)" :strokes="annotationStrokes"
             :brush-color="annotations?.brush.current.value" :brush-width="annotations?.brush.width.value"
             :brush-mode="annotations?.brush.mode.value" :brush-tool="annotations?.brush.tool.value"

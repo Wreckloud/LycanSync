@@ -673,3 +673,30 @@ test('管道故障导出固定阶段与系统错误，不将原始正文或非�
   assert.equal(events[4].mainDroppedChunks, 4); assert.equal(events[4].workletDroppedChunks, undefined);
   assert.doesNotMatch(JSON.stringify(events), /private-/);
 });
+
+test('覆盖层诊断导出保留来源、排除捕获与启用布尔值，不导出笔迹或附加内容', async context => {
+  const directory = await mkdtemp(join(tmpdir(), 'lycan-overlay-diagnostics-'));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'events.jsonl'), time = new Date().toISOString();
+  await writeFile(path, [
+    { stage: 'annotationOverlayCreated', sourceKind: 'monitor', captureExcluded: false, paths: 'private-paths', sessionId: 'private-session' },
+    { stage: 'annotationOverlayShown', sourceKind: 'window', captureExcluded: false, title: 'private-title' },
+    { stage: 'annotationOverlayHidden', sourceKind: 'monitor', captureExcluded: false },
+    { stage: 'annotationOverlayDestroyed', sourceKind: 'window', captureExcluded: false },
+    { stage: 'annotationOverlayShown', sourceKind: 'private-kind', captureExcluded: 'false' },
+    { stage: 'voiceOverlayCreated', editing: false, captureExcluded: true, enabled: true, members: 'private-members' },
+    { stage: 'voiceOverlayConfigured', enabled: false, captureExcluded: false, mode: 'all', scale: 100, name: 'private-name' },
+  ].map(entry => JSON.stringify({ time, ...entry })).join('\n'));
+  const events = await readDiagnosticEvents(path, 0, Date.parse(time));
+  const fields = events.map(({ time: _time, hresults, ...event }) => event);
+  assert.deepEqual(fields, [
+    { stage: 'annotationOverlayCreated', sourceKind: 'monitor', captureExcluded: false },
+    { stage: 'annotationOverlayShown', sourceKind: 'window', captureExcluded: false },
+    { stage: 'annotationOverlayHidden', sourceKind: 'monitor', captureExcluded: false },
+    { stage: 'annotationOverlayDestroyed', sourceKind: 'window', captureExcluded: false },
+    { stage: 'annotationOverlayShown' },
+    { stage: 'voiceOverlayCreated', captureExcluded: true, enabled: true },
+    { stage: 'voiceOverlayConfigured', captureExcluded: false, enabled: false },
+  ]);
+  assert.doesNotMatch(JSON.stringify(events), /private/);
+});

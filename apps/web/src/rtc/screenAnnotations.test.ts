@@ -30,6 +30,37 @@ function fixture(onlyViewer?: string) {
 }
 
 describe('共享画面标记', () => {
+  it('桌面笔迹状态跟随当前授权，仅同步给允许的观看者，切换来源后重置', () => {
+    const f = fixture('viewer');
+    f.setEnabled(true);
+    const grant = f.lastPacket().message;
+    f.annotations.setMonitorInkVisible(true);
+    expect(f.lastPacket().options.destinationIdentities).toEqual(['viewer']);
+    expect(f.lastPacket().message).toEqual({ ...grant, inkInVideo: true });
+    f.receive('viewer', { type: 'query', sid: grant.sid });
+    expect(f.lastPacket().message.inkInVideo).toBe(true);
+    f.switchSource('next');
+    expect(f.annotations.inkInVideo('owner', 'next')).toBe(false);
+    f.annotations.reset();
+  });
+
+  it('旧版共享端继续绘制数据笔迹，显示方式切换不清空历史或授予新权限', () => {
+    const f = fixture();
+    const sid = 'viewer-video';
+    const permit = { type: 'permit', sid, key: 'viewer-permit' };
+    f.receive('viewer', permit);
+    expect(f.annotations.inkInVideo('viewer', sid)).toBe(false);
+    f.annotations.draw('viewer', sid, 'mark', [[40, 50]], 'complete');
+    f.receive('viewer', { ...permit, inkInVideo: true });
+    expect(f.annotations.inkInVideo('viewer', sid)).toBe(true);
+    expect(f.annotations.strokes.value).toHaveLength(1);
+    expect(f.annotations.drawingKey('viewer', sid)).toBe(permit.key);
+    f.receive('viewer', { ...permit, key: null });
+    expect(f.annotations.inkInVideo('viewer', sid)).toBe(false);
+    expect(f.annotations.strokes.value).toHaveLength(0);
+    f.annotations.reset();
+  });
+
   it('共享者将相同的分段笔迹同步给队友，迟到观看者收到留痕，擦除覆盖整个笔画', () => {
     vi.useFakeTimers();
     const peers = new Map<string, { room: Room; annotations: ReturnType<typeof useScreenAnnotations> }>();

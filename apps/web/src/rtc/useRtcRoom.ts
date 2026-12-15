@@ -271,6 +271,13 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     avatar: options?.annotationAvatar,
     avatarFor: options?.annotationAvatarFor,
   }));
+  const stopMonitorVisibility = window.lycanDesktop?.onMonitorAnnotationVisibility?.((sessionId, visible) => {
+    const capture = screenShareResource;
+    if (capture?.kind === 'monitor' && capture.captureSessionId === sessionId && !capture.stopping) {
+      annotations.setMonitorInkVisible(visible);
+    }
+  });
+  onScopeDispose(() => stopMonitorVisibility?.());
   watch(annotationShare, annotations.updateLocalShare, { flush: 'sync' });
   let annotatedCaptureSession: string | undefined;
   watch([annotations.strokes, () => options?.showDesktopAnnotations?.() ?? true], ([strokes, visible]) => {
@@ -283,8 +290,6 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     const paths = localStrokes.map((stroke): AnnotationOverlayPath => ({
       id: `${stroke.author}:${stroke.id}:${stroke.part}`, points: stroke.points, color: stroke.color,
       width: stroke.width, fadeAt: stroke.fadeAt, active: stroke.active,
-      ...((stroke.active || stroke.captionUntil !== undefined) && stroke.author !== localIdentity
-        && { author: stroke.author, ...annotations.authorFor(stroke.author) }),
     }));
     const sessionId = paths.length ? capture?.captureSessionId ?? undefined : undefined;
     if (annotatedCaptureSession && annotatedCaptureSession !== sessionId) {

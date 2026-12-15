@@ -441,6 +441,10 @@ const nativeScreenAudio = createNativeScreenAudio({ host: obsCaptureHost, getVid
   capability: screenShareAudioCapability, writeDiagnostic: writeMediaDiagnostic });
 
 const annotationOverlay = createAnnotationOverlay({ BrowserWindow, screen, session, getVideo: () => nativeVideo.current,
+  onDiagnostic: entry => { void writeMediaDiagnostic(entry); },
+  onMonitorVisibility: (sessionId, visible) => {
+    if (!closing && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('annotation-overlay:visibility', sessionId, visible);
+  },
   readWindowPlacement: (sessionId, overlayWindowId) => mediaHelper.readAnnotationWindow(sessionId, overlayWindowId),
   onFailure: reason => { void writeMediaDiagnostic({ stage: 'annotationOverlayUnavailable', reason }); } });
 function confirmTemporaryCaptureAccess(signal) {

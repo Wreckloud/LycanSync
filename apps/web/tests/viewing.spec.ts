@@ -222,6 +222,9 @@ export function useRtcRoom(options) {
       annotationOwners.set(identity, { room: ownerRoom, annotations: owner });
       owner.updateLocalShare();
     },
+    showMonitorInk(identity, visible) {
+      annotationOwners.get(identity).annotations.setMonitorInkVisible(visible);
+    },
     permitAnnotation(identity, allowed) {
       annotations.receive(room.value, identity, new TextEncoder().encode(JSON.stringify({
         type: 'permit', sid: 'share-' + identity, key: allowed ? 'permit-for-test' : null,
@@ -2813,11 +2816,11 @@ test('收到远控请求后误点遮罩保留请求，明确拒绝才关闭', as
   await expect(dialog).toHaveCount(0);
 });
 
-test('远控确认只选择显示器与观看范围，画笔设置有单独入口', async ({ page }, testInfo) => {
+test('远控确认只选择显示器与观看范围，画笔设置有单独入口', { tag: '@desktop-annotations' }, async ({ page }, testInfo) => {
   await page.evaluate(() => {
-    Object.assign(window, { lycanDesktop: {
+    Object.assign(window.lycanDesktop!, {
       async listNativeVideoSources() { return { sources: [{ sourceId: 'monitor:primary', kind: 'monitor', primary: true }] }; },
-    } });
+    });
   });
   type Approval = { sourceId: string; publicVideo: boolean };
   type RequestHarness = { __viewingTest: { requestControl(id: string): void; controlApprovals(): Approval[] } };
@@ -3088,6 +3091,52 @@ test('画布按下即收起共享菜单，第一笔绘制和右键擦除都生�
   await page.mouse.up({ button: 'right' });
   await expect(ink).toHaveCount(0);
   await expect(canvas).toBeVisible();
+});
+
+test('整屏笔迹保留本地预览直到新帧到达，交接后可擦除，关闭桌面笔迹恢复绘制', async ({ page }) => {
+  await sharing(page, ['A']);
+  const monitor = (visible: boolean, paint = false) => page.evaluate(({ visible, paint }) => {
+    const rtc = (window as unknown as { __viewingTest: {
+      showMonitorInk(id: string, visible: boolean): void;
+      paintShare(id: string, width: number, height: number, color: string): void;
+    } }).__viewingTest;
+    rtc.showMonitorInk('A', visible);
+    if (paint) rtc.paintShare('A', 320, 180, '#355261');
+  }, { visible, paint });
+  await page.evaluate(() => {
+    const rtc = (window as unknown as { __viewingTest: {
+      authorizeAnnotationOwner(id: string): void; paintShare(id: string, width: number, height: number, color: string): void;
+    } }).__viewingTest;
+    rtc.authorizeAnnotationOwner('A');
+    rtc.paintShare('A', 320, 180, '#304554');
+  });
+  await page.getByRole('button', { name: '观看成员A的共享画面', exact: true }).click();
+  const tile = page.locator('.viewing-tile:not([inert])');
+  await tile.hover();
+  await tile.getByRole('button', { name: '开启画笔', exact: true }).click();
+  await tile.getByRole('button', { name: '保留', exact: true }).click();
+  const canvas = tile.locator('.screen-annotation-interaction');
+  const ink = tile.locator('.screen-annotation-ink');
+  await canvas.hover();
+  await page.mouse.down();
+  await monitor(true);
+  await expect(ink).toHaveCount(1);
+  await page.mouse.up();
+  // 停在同一帧，即使超过预览时间也不能让刚画的线消失。
+  await page.waitForTimeout(250);
+  await expect(ink).toHaveCount(1);
+  await monitor(true, true);
+  await expect(ink).toHaveCount(0);
+  await expect(tile.locator('.screen-annotation-hit')).toHaveCount(1);
+  await page.evaluate(() => {
+    const rtc = (window as unknown as { __viewingTest: { relayFirstAnnotation(owner: string, author: string, phase: string): void } }).__viewingTest;
+    rtc.relayFirstAnnotation('A', 'C', 'complete');
+  });
+  await expect(ink).toHaveCount(0);
+  await monitor(false);
+  await expect(ink).toHaveCount(2);
+  await page.keyboard.press('Control+z');
+  await expect(ink).toHaveCount(1);
 });
 
 test('共享画笔切换不撑高底栏，Ctrl+Z 恢复上一次笔迹操作', async ({ page }, testInfo) => {

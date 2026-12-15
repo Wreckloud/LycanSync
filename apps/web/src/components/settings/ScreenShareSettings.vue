@@ -154,7 +154,7 @@ watch(() => [props.active, props.rtc.screenShareActive], ([active]) => {
           <input type="checkbox" aria-label="允许观看者绘制" :checked="allowScreenAnnotations" @change="toggleScreenAnnotations" />
         </label>
         <label v-if="desktop" class="settings-toggle">
-          <span><strong>在本机桌面显示笔迹</strong><small>关闭后，LycanSync 内仍会显示笔迹。单独共享窗口时，桌面笔迹需要能准确定位到窗口。</small></span>
+          <span><strong>在本机桌面显示笔迹</strong><small>桌面笔迹可能出现在录屏和即时回放里。关闭后，LycanSync 内仍会显示笔迹。单独共享窗口时，需要能准确定位到窗口。</small></span>
           <input type="checkbox" aria-label="在本机桌面显示笔迹" :checked="showDesktopAnnotations" @change="toggleDesktopAnnotations" />
         </label>
         <div v-if="desktop" class="settings-toggle">

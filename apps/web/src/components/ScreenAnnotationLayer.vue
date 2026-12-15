@@ -19,6 +19,8 @@ type DrawPress = Press & { kind: 'draw'; id: string; key?: string; part: number;
 const props = withDefaults(defineProps<{
   video: HTMLVideoElement;
   drawingKey?: string;
+  inkInVideo: boolean;
+  previewFrame: number;
   drawing: boolean;
   brushColor?: string;
   brushWidth?: AnnotationWidth;
@@ -342,7 +344,8 @@ watch([() => props.brushColor, () => props.brushWidth], () => {
       <rect v-if="drawing" class="screen-annotation-interaction" :width="ANNOTATION_COORDINATE_MAX" :height="ANNOTATION_COORDINATE_MAX" fill="transparent" />
       <g v-for="{ stroke, path, preview } in paths" :key="`${targetKey(stroke)}:${stroke.part}`"
         v-annotation-fade="stroke.fadeAt" :class="{ 'is-fading': stroke.fadeAt !== undefined, 'is-erase-target': eraseHover?.has(targetKey(stroke)) }">
-        <path class="screen-annotation-ink" v-annotation-ink="{ path, preview }" :stroke="stroke.color" :stroke-width="stroke.width * canvas.inkScale" />
+        <path v-if="!inkInVideo || (stroke.previewUntil ?? 0) > previewFrame || eraseHover?.has(targetKey(stroke))"
+          class="screen-annotation-ink" v-annotation-ink="{ path, preview }" :stroke="stroke.color" :stroke-width="stroke.width * canvas.inkScale" />
         <path v-if="drawing && !stroke.active && canErase?.(stroke.author)" class="screen-annotation-hit"
           :d="path" :data-annotation-author="stroke.author" :data-annotation-id="stroke.id" />
       </g>

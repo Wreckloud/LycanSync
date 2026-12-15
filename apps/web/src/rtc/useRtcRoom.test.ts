@@ -2562,7 +2562,10 @@ describe('room media lifecycle', () => {
   it.each(['monitor:1:0', 'window:test:0'])('普通共享 %s 同步笔迹到桌面与队友，撤权及结束时清空', async (sourceId) => {
     configureNativeScreenDesktop();
     const updateOverlay = vi.fn();
-    Object.assign(window.lycanDesktop!, { updateScreenAnnotationOverlay: updateOverlay });
+    let visibility: (id: string, visible: boolean) => void;
+    const unsubscribe = vi.fn();
+    Object.assign(window.lycanDesktop!, { updateScreenAnnotationOverlay: updateOverlay,
+      onMonitorAnnotationVisibility(callback: typeof visibility) { visibility = callback; return unsubscribe; } });
     const viewer = addRemoteParticipant('viewer-a');
     addRemoteParticipant('viewer-b');
     const scope = effectScope();
@@ -2597,6 +2600,17 @@ describe('room media lifecycle', () => {
       expect(JSON.parse(new TextDecoder().decode(relayed.payload))).toMatchObject({
         type: 'ink', author: 'viewer-a', id: 'mark', points, color, width: 8, mode: 'keep',
       });
+      const beforeVisibility = drawingPackets().length;
+      visibility!('old-capture', true);
+      expect(drawingPackets()).toHaveLength(beforeVisibility);
+      visibility!(captureId, true);
+      if (sourceId.startsWith('monitor:')) {
+        expect(JSON.parse(new TextDecoder().decode(drawingPackets().at(-1)!.payload))).toEqual({ ...permit, inkInVideo: true });
+        visibility!(captureId, false);
+        expect(JSON.parse(new TextDecoder().decode(drawingPackets().at(-1)!.payload))).toEqual({ ...permit, inkInVideo: false });
+      } else {
+        expect(drawingPackets()).toHaveLength(beforeVisibility);
+      }
       const relayCount = drawingPackets().length;
       showOnDesktop.value = false;
       expect(updateOverlay).toHaveBeenLastCalledWith(captureId, []);
@@ -2630,6 +2644,7 @@ describe('room media lifecycle', () => {
       mockRoom().emit('dataReceived', stroke, viewer, 'reliable', SCREEN_ANNOTATIONS_TOPIC);
       expect(rtc.annotations.strokes.value).toHaveLength(0);
     } finally { await rtc.leave(); scope.stop(); }
+    expect(unsubscribe).toHaveBeenCalledOnce();
   });
 
   it.each([true, false])('未共享时接受后自动开屏，公开=%s，临时共享结束即回收且不影响语音', async (publicVideo) => {

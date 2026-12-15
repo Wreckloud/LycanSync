@@ -34,12 +34,11 @@ test('整屏画笔独立于主窗口、按显示器坐标绘制，撤权和停�
     '--user-data-dir=' + test.info().outputPath('profile')], env });
   try {
     await expect.poll(() => app.evaluate(() => Boolean(global.voiceOverlayTest))).toBe(true);
-    const portrait = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aUlQAAAAASUVORK5CYII=';
     const retained: AnnotationOverlayPath = { id: 'blue', color: '#77bcff', width: 8,
       points: [[470, 500], [460, 427], [432, 366], [391, 324], [340, 310], [289, 324], [248, 366], [220, 427],
         [210, 500], [220, 573], [248, 634], [289, 676], [340, 690], [391, 676], [432, 634], [460, 573], [470, 500]] };
     const live: AnnotationOverlayPath = { id: 'red', points: [[520, 500], [700, 500], [665, 459], [700, 500], [665, 541]], color: '#ff737e', width: 5,
-      active: true, author: 'viewer', name: '测试队友', avatar: portrait };
+      active: true };
     const pushPaths = (paths: AnnotationOverlayPath[]) => app.evaluate((_electron, paths) => {
       global.voiceOverlayTest.annotation.update(global.voiceOverlayTest.capture.sessionId, paths);
     }, paths);
@@ -60,35 +59,21 @@ test('整屏画笔独立于主窗口、按显示器坐标绘制，撤权和停�
     await expect(keptPath).toHaveCSS('filter', 'none');
     expect(await keptPath.evaluate(el => Number(el.getAttribute('stroke-width')) * 1920 / Math.max(innerWidth, innerHeight))).toBeCloseTo(8);
     await expect(livePath).toHaveAttribute('stroke', '#ff737e');
-    await expect(page.locator('.annotation-name')).toHaveText('测试队友');
-    await expect(page.locator('.annotation-avatar img')).toHaveAttribute('src', portrait);
+    await expect(page.locator('img, .annotation-caption')).toHaveCount(0);
     const displayBounds = await app.evaluate(({ screen }) => screen.getPrimaryDisplay().bounds);
     await expect.poll(() => app.evaluate(({ BrowserWindow }) => {
       const main = BrowserWindow.fromId(global.voiceOverlayTest.mainId)!;
       const overlay = BrowserWindow.getAllWindows().find(window => window !== main)!;
-      return { minimized: main.isMinimized(), visible: overlay.isVisible(), topmost: overlay.isAlwaysOnTop(),
+      return { protected: overlay.isContentProtected(), minimized: main.isMinimized(), visible: overlay.isVisible(), topmost: overlay.isAlwaysOnTop(),
         display: overlay.getContentBounds(),
         inactive: !overlay.isFocusable(), isolated: overlay.webContents.session !== main.webContents.session };
-    })).toEqual({ minimized: true, visible: true, topmost: true, display: displayBounds, inactive: true, isolated: true });
+    })).toEqual({ protected: false, minimized: true, visible: true, topmost: true, display: displayBounds, inactive: true, isolated: true });
     expect(await page.evaluate(() => typeof window.lycanDesktop)).toBe('undefined');
-    const firstTag = page.locator('.annotation-caption').filter({ hasText: '测试队友' });
-    const second: AnnotationOverlayPath = { ...retained, active: true, author: 'second', name: '第二位队友' };
-    const secondTag = page.locator('.annotation-caption').filter({ hasText: '第二位队友' });
+    const second = { ...retained, active: true };
     await pushPaths([second, { ...live, points: [[975, 10]] }]);
-    await expect(firstTag).toHaveClass(/is-left/);
-    await expect(firstTag).toHaveClass(/is-below/);
-    await expect(secondTag).not.toHaveClass(/is-left|is-below/);
-    await pushPaths([second, live]);
-    await expect(firstTag).toHaveClass(/is-left/);
-    await expect(firstTag).toHaveClass(/is-below/);
-    await expect(page.locator('.annotation-tip:visible')).toHaveCount(0);
+    await expect(livePath).toHaveAttribute('d', /975,10/);
     await page.screenshot({ path: test.info().outputPath('desktop-annotations.png'), omitBackground: true });
-    await pushPaths([second, { ...live, active: false }]);
-    await expect(firstTag).toBeVisible();
-    await expect(secondTag).toBeVisible();
-    await pushPaths([second, { ...live, active: false, name: undefined, avatar: undefined, fadeAt: Date.now() + 300 }]);
-    await expect(firstTag).toHaveCount(0);
-    await expect(secondTag).toBeVisible();
+    await pushPaths([second, { ...live, active: false, fadeAt: Date.now() + 300 }]);
     await expect.poll(() => livePath.evaluate(path => Number(getComputedStyle(path).opacity))).toBeLessThan(0.95);
     await expect(livePath).toHaveCount(0);
     await expect(keptPath).toHaveCount(1);

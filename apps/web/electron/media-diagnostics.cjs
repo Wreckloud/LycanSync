@@ -198,6 +198,14 @@ async function readDiagnosticEvents(path, startedAt, endedAt) {
         if ((stage === 'microphoneHostExited' || stage === 'obsHostExited') && Number.isInteger(entry.exitCode)
             && entry.exitCode >= -2147483648 && entry.exitCode <= 4294967295) details.exitCode = entry.exitCode;
         if (['window', 'monitor'].includes(entry.sourceKind)) details.sourceKind = entry.sourceKind;
+        if (['annotationOverlayCreated', 'annotationOverlayShown', 'annotationOverlayHidden', 'annotationOverlayDestroyed'].includes(stage)) {
+          if (typeof entry.captureExcluded === 'boolean') details.captureExcluded = entry.captureExcluded;
+        }
+        if (['voiceOverlayCreated', 'voiceOverlayConfigured'].includes(stage)) {
+          for (const key of ['captureExcluded', 'enabled']) {
+            if (typeof entry[key] === 'boolean') details[key] = entry[key];
+          }
+        }
         if (typeof entry.hostReused === 'boolean') details.hostReused = entry.hostReused;
         for (const key of ['repeatCount', 'importedCount', 'pendingReleaseCount', 'width', 'height', 'maxFps',
           'adapterIndex', 'sourceWidth', 'sourceHeight']) {
