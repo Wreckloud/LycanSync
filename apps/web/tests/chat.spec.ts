@@ -1623,11 +1623,13 @@ test('切群时等待贴纸预览不闪加载原图按钮', async ({ page }, tes
   const requested = page.waitForRequest(request => request.url().endsWith('/attachments/sticker/thumbnail'));
   await page.goto('/');
   await requested;
+  await expect(page.locator('.app-loading')).toBeHidden();
   const frame = page.locator('.chat-image-frame');
   await expect(frame.locator('.chat-media-placeholder')).toBeVisible();
-  await expect(frame.getByRole('button')).toHaveCount(0);
+  await expect(frame.locator('button')).toHaveCount(0);
   const article = page.locator('[data-message-id="A01"]');
-  await article.screenshot({ path: testInfo.outputPath('waiting.png') });
+  await expect(frame).toBeInViewport({ ratio: 1 });
+  await article.screenshot({ path: testInfo.outputPath('waiting.png'), animations: 'disabled' });
   release();
   const preview = frame.getByRole('img');
   await expect(preview).toHaveJSProperty('naturalWidth', 96);
@@ -1645,7 +1647,7 @@ test('切群时等待贴纸预览不闪加载原图按钮', async ({ page }, tes
   }
   expect(await page.locator('body').getAttribute('data-arrow-flashed')).toBeNull();
   expect(originals).toBe(0);
-  await article.screenshot({ path: testInfo.outputPath('ready.png') });
+  await article.screenshot({ path: testInfo.outputPath('ready.png'), animations: 'disabled' });
 });
 
 test('历史图片先加载缩略图，点击原图后保留比例且来回滚动不重复请求', async ({ page }) => {
