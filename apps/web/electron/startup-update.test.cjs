@@ -609,6 +609,84 @@ test('真实主进程安装前加密保留邀请并允许直接退出，不传�
   assert.equal(context.allowQuitAfterMediaHelper, true);
 });
 
+function shutdownFixture(updatePreparing) {
+  const main = readFileSync(join(__dirname, 'main.cjs'), 'utf8');
+  const start = main.indexOf('function shutdownMediaResources()');
+  const end = main.indexOf("app.on('before-quit'", start);
+  const order = [];
+  const recording = deferred(), report = deferred(), log = deferred();
+  const context = {
+    mediaHelperShutdownPromise: undefined, updatePreparing, diagnosticClearPending: undefined, diagnosticExportWrite: undefined,
+    audioShortcuts: { clear() {} }, voiceOverlay: { clear() {} }, stopActivityHelper() {},
+    recordingEditor: { cancel() { order.push('editor'); } },
+    recording: { stopAll() { order.push('recording'); return recording.promise; } },
+    nativeScreenAudio: {}, nativeMicrophone: {}, nativeVideo: {}, applicationAudio: {},
+    applicationHost: { dispose() {} }, obsCaptureHost: { dispose() {} }, obsAudioHost: { dispose() {} },
+    mediaHelper: { shutdown() { order.push('helper'); } },
+    savedDiagnosticReports: { flush() { order.push('report'); return report.promise; } },
+    writeMediaDiagnostic: { flush() { order.push('log'); return log.promise; } },
+    setTimeout(callback, ms) { context.timeout = callback; context.delay = ms; return 1; },
+    clearTimeout() { context.timeout = undefined; },
+    console: { warn() { order.push('timeout'); }, error() { order.push('error'); } },
+  };
+  runInNewContext(main.slice(start, end), context);
+  return { context, order, recording, report, log };
+}
+
+test('手动更新先等录像、设备和用户文件操作，两个后台诊断共享五秒上限', async () => {
+  const { context, order, recording } = shutdownFixture(true);
+  const clear = deferred(), exporting = deferred();
+  context.diagnosticClearPending = clear.promise;
+  context.diagnosticExportWrite = exporting.promise;
+  const done = context.shutdownMediaResources();
+  assert.equal(context.shutdownMediaResources(), done);
+  await flush();
+  assert.deepEqual(order, ['editor', 'recording']);
+  assert.equal(context.timeout, undefined);
+  recording.resolve();
+  await flush();
+  assert.deepEqual(order, ['editor', 'recording', 'helper']);
+  assert.equal(context.timeout, undefined);
+  clear.resolve();
+  await flush();
+  assert.equal(context.timeout, undefined);
+  exporting.resolve();
+  await flush();
+  assert.deepEqual(order.slice(-2), ['report', 'log']);
+  assert.equal(context.delay, 5000);
+  context.timeout();
+  await done;
+  assert.equal(order.at(-1), 'timeout');
+  assert.equal(context.timeout, undefined);
+});
+
+test('剪辑取消失败时仍收尾录像并释放设备', async () => {
+  const { context, order, recording, report, log } = shutdownFixture(true);
+  context.recordingEditor.cancel = async () => { throw new Error('cancel failed'); };
+  recording.resolve();
+  report.resolve();
+  log.resolve();
+  await context.shutdownMediaResources();
+  assert.deepEqual(order, ['error', 'recording', 'helper', 'report', 'log']);
+});
+
+test('诊断完成即清除更新计时器，普通退出不设更新上限', async () => {
+  for (const updating of [true, false]) {
+    const { context, order, recording, report, log } = shutdownFixture(updating);
+    recording.resolve();
+    report.resolve();
+    let finished = false;
+    const done = context.shutdownMediaResources().then(() => { finished = true; });
+    await flush();
+    assert.equal(finished, false);
+    assert.equal(Boolean(context.timeout), updating);
+    log.resolve();
+    await done;
+    assert.equal(context.timeout, undefined);
+    assert.equal(order.includes('timeout'), false);
+  }
+});
+
 test('真实手动更新先通知页面并等待媒体收尾，保留窗口直到安装器启动', async () => {
   const main = readFileSync(join(__dirname, 'main.cjs'), 'utf8');
   const start = main.indexOf('const startupUpdate = createStartupUpdate(');

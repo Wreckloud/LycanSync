@@ -246,6 +246,8 @@ const savedDiagnosticReports = createDiagnosticReportStore(resolve(app.getPath('
 const diagnosticCopies = createDiagnosticCopies(app.getPath('userData'));
 let diagnosticFileTask;
 let diagnosticReportsGeneration = 0;
+let diagnosticClearPending;
+let diagnosticExportWrite;
 const diagnosticStartedAt = Date.now();
 // 保留阶段计时；另记 Node 初始化后的运行时间，补齐更早的模块加载，不代替外部启动计时。
 const diagnosticStartedMonotonicAt = performance.now();
@@ -1327,10 +1329,13 @@ ipcMain.handle('diagnostics:saved', (event) => {
   if (!trustedSender(event) || closing) throw new Error('当前不能读取已保存报告。');
   return savedDiagnosticReports.info();
 });
-ipcMain.handle('diagnostics:clear-saved', (event) => {
+ipcMain.handle('diagnostics:clear-saved', async (event) => {
   if (!trustedSender(event) || closing) throw new Error('当前不能清除已保存报告。');
   diagnosticReportsGeneration++;
-  return savedDiagnosticReports.clear();
+  const clearing = savedDiagnosticReports.clear();
+  diagnosticClearPending = clearing;
+  try { return await clearing; }
+  finally { if (diagnosticClearPending === clearing) diagnosticClearPending = undefined; }
 });
 async function prepareDiagnosticReport(event, text, upload) {
   if (!trustedSender(event) || closing || diagnosticExportPending) throw new Error('当前不能导出诊断。');
@@ -1381,7 +1386,9 @@ async function prepareDiagnosticReport(event, text, upload) {
         filePath = resolve(directory, `LycanSync-diagnostics-${Date.now()}.json`);
         await mkdir(directory, { recursive: true });
         if (!trustedSender(event) || closing) return { saved: false };
-        await writeFile(filePath, json, { encoding: 'utf8', flag: 'wx' });
+        diagnosticExportWrite = writeFile(filePath, json, { encoding: 'utf8', flag: 'wx' });
+        try { await diagnosticExportWrite; }
+        finally { diagnosticExportWrite = undefined; }
       }
     } catch (error) {
       if (!upload) throw error;
@@ -1887,42 +1894,51 @@ ipcMain.handle('external:open', async (event, value) => {
   await shell.openExternal(url);
 });
 function shutdownMediaResources() {
-  if (mediaHelperShutdownPromise) return mediaHelperShutdownPromise;
+  mediaHelperShutdownPromise ??= releaseMediaResources();
+  return mediaHelperShutdownPromise;
+}
+
+async function releaseMediaResources() {
+  async function stop(name, operation) {
+    try { await operation(); }
+    catch (error) { console.error(`${name} shutdown failed`, error?.code ?? error?.name ?? 'Error'); }
+  }
+
   try { audioShortcuts.clear(); } catch { console.error('audio shortcut cleanup failed'); }
   voiceOverlay.clear();
   stopActivityHelper();
-  mediaHelperShutdownPromise = recordingEditor.cancel().then(() => recording.stopAll()).catch(error => {
-    console.error(`recording shutdown failed: ${error.message}`);
-  }).then(() => (nativeScreenAudio.sessionId
-    ? nativeScreenAudio.stop(nativeScreenAudio.sessionId).catch((error) => {
-      console.error(`native screen audio shutdown failed: ${error.message}`);
-    })
-    : Promise.resolve()))
-    .then(() => nativeMicrophone.sessionId
-      ? nativeMicrophone.stop(nativeMicrophone.sessionId).catch((error) => {
-        console.error(`native microphone shutdown failed: ${error.message}`);
-      })
-      : Promise.resolve())
-    .then(() => nativeVideo.current
-    ? nativeVideo.stop(nativeVideo.current.sessionId).catch((error) => {
-      console.error(`native video shutdown failed: ${error.message}`);
-    })
-    : Promise.resolve())
-    .then(async () => {
-      try { if (applicationAudio.sessionId) await applicationAudio.stop(applicationAudio.sessionId, true); }
-      finally { await applicationHost.dispose(); }
-    }).catch(error => console.error('application audio shutdown failed', error))
-    .then(() => obsCaptureHost.dispose().catch(error => {
-      console.error(`OBS host shutdown failed: ${error.message}`);
-    }))
-    .then(() => obsAudioHost.dispose().catch(error => {
-      console.error(`OBS audio shutdown failed: ${error.message}`);
-    }))
-    .then(() => mediaHelper.shutdown())
-    .catch((error) => console.error(`media-helper shutdown failed: ${error.message}`))
-    .then(() => savedDiagnosticReports.flush())
-    .then(() => writeMediaDiagnostic.flush());
-  return mediaHelperShutdownPromise;
+  await stop('recording editor', () => recordingEditor.cancel());
+  await stop('recording', () => recording.stopAll());
+  if (nativeScreenAudio.sessionId) await stop('native screen audio', () => nativeScreenAudio.stop(nativeScreenAudio.sessionId));
+  if (nativeMicrophone.sessionId) await stop('native microphone', () => nativeMicrophone.stop(nativeMicrophone.sessionId));
+  if (nativeVideo.current) await stop('native video', () => nativeVideo.stop(nativeVideo.current.sessionId));
+  if (applicationAudio.sessionId) await stop('application audio', () => applicationAudio.stop(applicationAudio.sessionId, true));
+  await stop('application host', () => applicationHost.dispose());
+  await stop('OBS host', () => obsCaptureHost.dispose());
+  await stop('OBS audio', () => obsAudioHost.dispose());
+  await stop('media-helper', () => mediaHelper.shutdown());
+
+  // 手动操作的成功或失败由原 IPC 返回给调用方。
+  await Promise.allSettled([diagnosticClearPending, diagnosticExportWrite]);
+  await flushShutdownDiagnostics();
+}
+
+async function flushShutdownDiagnostics() {
+  // 手动更新只限制后台诊断的等待，其他退出流程仍等写入完成。
+  const diagnostics = Promise.all([savedDiagnosticReports.flush(), writeMediaDiagnostic.flush()]);
+  if (!updatePreparing) {
+    await diagnostics;
+    return;
+  }
+  let timer;
+  try {
+    await Promise.race([diagnostics, new Promise(resolve => {
+      timer = setTimeout(() => {
+        console.warn('安装更新前等待后台诊断超时');
+        resolve();
+      }, 5_000);
+    })]);
+  } finally { clearTimeout(timer); }
 }
 app.on('before-quit', (event) => {
   closing = true;
