@@ -71,19 +71,13 @@ class AuthControllerTests {
     private com.lycansync.api.auth.service.AccountLifecycleService lifecycle;
 
     @Test
-    void shouldRequireSessionAndValidBodyBeforeVerifyingTransferPassword() throws Exception {
-        mvc.perform(post("/api/auth/account/transfer/verify").contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"password\":\"test12\"}"))
-                .andExpect(status().isUnauthorized());
-        when(authService.authenticate(SESSION_TOKEN)).thenReturn(AUTHENTICATED_USER);
-        mvc.perform(post("/api/auth/account/transfer/verify").header(HttpHeaders.AUTHORIZATION, "Bearer " + SESSION_TOKEN)
-                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
-                .andExpect(status().isBadRequest());
+    void shouldRequireSessionAndAcceptTransferWithoutPassword() throws Exception {
+        mvc.perform(post("/api/auth/account/transfer/accept")).andExpect(status().isUnauthorized());
         verifyNoInteractions(lifecycle);
-        mvc.perform(post("/api/auth/account/transfer/verify").header(HttpHeaders.AUTHORIZATION, "Bearer " + SESSION_TOKEN)
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"password\":\"test12\"}"))
-                .andExpect(status().isNoContent());
-        verify(lifecycle).verifyTransferPassword(AUTHENTICATED_USER, "test12");
+        when(authService.authenticate(SESSION_TOKEN)).thenReturn(AUTHENTICATED_USER);
+        mvc.perform(post("/api/auth/account/transfer/accept").header(HttpHeaders.AUTHORIZATION, "Bearer " + SESSION_TOKEN))
+                .andExpect(status().isOk());
+        verify(lifecycle).acceptTransfer(AUTHENTICATED_USER);
     }
 
     @Test

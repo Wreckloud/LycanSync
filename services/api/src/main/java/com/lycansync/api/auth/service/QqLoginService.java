@@ -41,7 +41,6 @@ public class QqLoginService {
     private final AuthMapper users;
     private final AccessLinkMapper access;
     private final AuthService sessions;
-    private final AccountLifecycleService accounts;
     private final TransactionTemplate transactions;
     private final Clock systemClock;
     private final AccessLinkService invitations;
@@ -266,14 +265,11 @@ public class QqLoginService {
     public Binding unlinkBinding(AuthenticatedUser user, UUID expectedBinding) {
         return transactions.execute(status -> {
             requireInitialized();
-            var current = requireCurrentSession(user);
+            requireCurrentSession(user);
             var binding = identities.findBinding(user.id());
             if (binding == null) return new Binding(false, "", null);
             if (!binding.id().equals(expectedBinding.toString())) {
                 throw new AuthException(HttpStatus.CONFLICT, ApiErrorCode.INVALID_REQUEST, "QQ 绑定已变化，请重新确认");
-            }
-            if (current.administrator() && !accounts.hasOwnerRecovery(current.id())) {
-                throw invalid("请先在服主管理设置恢复密码，再解除 QQ 绑定");
             }
             if (identities.deleteByUserId(user.id()) != 1) throw new IllegalStateException("QQ 绑定未删除");
             // 与绑定开始、确认共用事务锁，已取到旧任务的确认请求也会在锁内再次核对。
@@ -284,10 +280,9 @@ public class QqLoginService {
         });
     }
 
-    private AuthMapper.SessionUser requireCurrentSession(AuthenticatedUser user) {
+    private void requireCurrentSession(AuthenticatedUser user) {
         var current = users.findSessionUser(user.sessionHash(), now());
         if (current == null || !current.id().equals(user.id())) throw invalid("原账号会话已失效，请重新登录");
-        return current;
     }
 
     public String cookieName(String request) {

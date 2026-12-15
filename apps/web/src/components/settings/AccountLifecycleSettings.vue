@@ -3,8 +3,8 @@ import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { X } from '@lucide/vue';
 import { authRequest, setBrowserSession } from '../../auth/authApi';
 import InlineFeedback from '../InlineFeedback.vue';
-import PasswordField from '../PasswordField.vue';
-import RecoveryPasswordDialog from '../RecoveryPasswordDialog.vue';
+import OwnerCommand from '../OwnerCommand.vue';
+import { OWNER_LOGIN_COMMAND } from '../../auth/accountAccess';
 import DialogTransition from '../DialogTransition.vue';
 import { useBackdropDismiss } from '../useBackdropDismiss';
 import { keepDialogFocus } from '../dialogFocus';
@@ -16,19 +16,14 @@ const props = defineProps<{ active: boolean; leaving: boolean; administrator?: b
 const emit = defineEmits<{ groupUpdated: [group: GroupDetail]; groupRemoved: [id: string]; notice: [message: string] }>();
 interface LifecycleStatus {
   administrator: boolean;
-  recoveryConfigured: boolean;
   ownedGroups: { id: string; name: string }[];
   incomingTransfer: { ownerNickname: string; expiresAt: string } | null;
   transferTargetId: string | null;
   outgoingTransfer: PendingOwnerTransfer | null;
 }
 const status = ref<LifecycleStatus | null>(null);
-const expanded = ref<'password' | 'transfer' | 'close' | 'accept' | null>(null);
+const expanded = ref<'transfer' | 'close' | 'accept' | null>(null);
 const closingAccount = ref(false);
-const transferAfterPassword = ref(false);
-const password = ref('');
-const confirmation = ref('');
-const previousPassword = ref('');
 const closeConfirmation = ref('');
 const closeNameMatches = computed(() => !!props.nickname && closeConfirmation.value === props.nickname);
 const busy = ref(false);
@@ -53,7 +48,6 @@ function scheduleClosureCheck() {
     closeTimer = setTimeout(() => { if (busy.value || loading.value) scheduleClosureCheck(); else void refresh(); }, 5_000);
   }
 }
-function clearSecrets() { password.value = ''; confirmation.value = ''; previousPassword.value = ''; closeConfirmation.value = ''; }
 async function refresh() {
   request?.abort();
   request = new AbortController();
@@ -79,21 +73,13 @@ async function beginClose() {
   closingAccount.value = expanded.value === 'close';
   if (!closingAccount.value) return;
   await refresh();
-  if (props.active && expanded.value === 'close' && status.value?.administrator && !status.value.recoveryConfigured) openTransfer();
 }
 async function beginTransfer() {
   if (busy.value || props.leaving) return;
   const origin = expanded.value;
   await refresh();
   if (disposed || !props.active || expanded.value !== origin || !status.value?.administrator) return;
-  openTransfer();
-}
-function openTransfer() {
-  if (!status.value?.administrator) return;
-  const needsPassword = !status.value.recoveryConfigured;
-  toggle(needsPassword ? 'password' : 'transfer');
-  transferAfterPassword.value = needsPassword;
-  if (needsPassword) error.value = '请先设置恢复密码，再转让服主。';
+  toggle('transfer');
 }
 async function manageGroup(id: string, mode: 'transfer' | 'dissolve' | 'resolve') {
   if (busy.value || props.leaving || !props.userId) return;
@@ -135,31 +121,24 @@ function toggle(section: typeof expanded.value) {
   if (busy.value) return;
   groupRequest?.abort();
   management.value = null; resolvingGroups.value = false;
-  const returning = section === null && closingAccount.value && expanded.value !== 'close' && expanded.value !== 'password';
+  const returning = section === null && closingAccount.value && expanded.value !== 'close';
   expanded.value = returning ? 'close' : expanded.value === section ? null : section;
   if (!expanded.value) closingAccount.value = false;
-  transferAfterPassword.value = false;
-  clearSecrets(); error.value = '';
+  closeConfirmation.value = ''; error.value = '';
   if (returning) void refresh();
 }
-async function submit(operation: 'password' | 'accept' | 'cancel' | 'close') {
+async function submit(operation: 'accept' | 'cancel' | 'close') {
   if (busy.value || props.leaving || !status.value) return;
   if (operation === 'close' && (!canClose.value || !closeNameMatches.value)) return;
-  if ((operation === 'password' || operation === 'accept') && password.value !== confirmation.value) {
-    error.value = '两次输入的恢复密码不一致。'; return;
-  }
   busy.value = true; error.value = '';
   const current = revision;
   try {
-    if (operation === 'password') await authRequest('account/recovery-password', 'PUT', { previousPassword: previousPassword.value, password: password.value });
-    if (operation === 'accept') await authRequest('account/transfer/accept', 'POST', { password: password.value });
+    if (operation === 'accept') await authRequest('account/transfer/accept', 'POST');
     if (operation === 'cancel') await authRequest('account/transfer', 'DELETE');
     if (operation === 'close') await authRequest('account/close', 'POST', { confirmation: closeConfirmation.value });
     if (disposed || current !== revision) return;
-    if (operation === 'password') emit('notice', '恢复密码已保存。');
-    const next = operation === 'password' && transferAfterPassword.value ? 'transfer' : closingAccount.value ? 'close' : null;
-    transferAfterPassword.value = false;
-    clearSecrets(); expanded.value = next;
+    closeConfirmation.value = '';
+    expanded.value = null;
     if (operation === 'close') {
       setBrowserSession(null);
       window.dispatchEvent(new Event('lycan:unauthorized'));
@@ -185,8 +164,8 @@ watch(() => [expanded.value, props.active] as const, async ([section, active]) =
   else if (section === 'accept') acceptDialog.value?.focus();
 });
 watch(() => [props.active, props.administrator, props.section] as const, ([active]) => {
-  clearSecrets();
-  expanded.value = null; closingAccount.value = false; transferAfterPassword.value = false; resolvingGroups.value = false;
+  closeConfirmation.value = '';
+  expanded.value = null; closingAccount.value = false; resolvingGroups.value = false;
   if (active) { error.value = ''; void refresh(); }
   else { revision++; request?.abort(); groupRequest?.abort(); management.value = null; loading.value = false; }
 }, { immediate: true });
@@ -195,7 +174,7 @@ function closureVisibilityChanged() {
   else clearTimeout(closeTimer);
 }
 onMounted(() => document.addEventListener('visibilitychange', closureVisibilityChanged));
-onScopeDispose(() => { document.removeEventListener('visibilitychange', closureVisibilityChanged); clearTimeout(closeTimer); disposed = true; revision++; request?.abort(); groupRequest?.abort(); clearSecrets(); });
+onScopeDispose(() => { document.removeEventListener('visibilitychange', closureVisibilityChanged); clearTimeout(closeTimer); disposed = true; revision++; request?.abort(); groupRequest?.abort(); closeConfirmation.value = ''; });
 </script>
 
 <template>
@@ -204,19 +183,19 @@ onScopeDispose(() => { document.removeEventListener('visibilitychange', closureV
       <h2>服主账号</h2>
       <div class="settings-toggle-group owner-account-actions">
         <div class="settings-action-row">
-          <div><strong>恢复密码 · {{ status.recoveryConfigured ? '已设置' : '未设置' }}</strong>
-            <small>换设备时，可在服务器终端生成登录链接。恢复密码可作为备用登录方式。</small>
+          <div><strong>服主登录</strong>
+            <small>换设备时，在服务器部署目录运行以下命令，生成一次性登录链接。</small>
+            <OwnerCommand :command="OWNER_LOGIN_COMMAND" />
           </div>
-          <button type="button" :disabled="busy || leaving" @click="toggle('password')">{{ status.recoveryConfigured ? '修改恢复密码' : '设置恢复密码' }}</button>
         </div>
         <div class="settings-action-row">
-          <div><strong>转让服主</strong><small>{{ status.recoveryConfigured ? '将服务器交给另一位成员管理。' : '设置恢复密码后，可将服务器交给另一位成员管理。' }}</small></div>
+          <div><strong>转让服主</strong><small>选择接任人后，在服务器终端确认发起转让。</small></div>
           <button type="button" :disabled="busy || loading || leaving" @click="beginTransfer">转让服主</button>
         </div>
       </div>
     </template>
     <template v-if="section === 'account' && status?.incomingTransfer">
-      <h2>接任服主</h2><p>{{ status.incomingTransfer.ownerNickname }} 希望将服主转让给你。确认前请设置自己的恢复密码。</p>
+      <h2>接任服主</h2><p>{{ status.incomingTransfer.ownerNickname }} 希望将服主转让给你。请先确认已接管服务器。</p>
       <button type="button" class="settings-button settings-control" :disabled="busy || leaving" @click="toggle('accept')">查看转让</button>
     </template>
     <template v-if="section === 'account'">
@@ -238,14 +217,11 @@ onScopeDispose(() => { document.removeEventListener('visibilitychange', closureV
   </DialogTransition>
   <DialogTransition>
     <div v-if="expanded === 'accept' && active && status?.incomingTransfer" class="dialog-backdrop" v-on="backdropEvents" @keydown.esc.stop="toggle(null)">
-      <form ref="acceptDialog" class="recovery-password-dialog" role="dialog" aria-modal="true" aria-label="接任服主" tabindex="-1" @keydown="keepDialogFocus" @submit.prevent="submit('accept')">
+      <form ref="acceptDialog" class="account-lifecycle-dialog" role="dialog" aria-modal="true" aria-label="接任服主" tabindex="-1" @keydown="keepDialogFocus" @submit.prevent="submit('accept')">
         <h2>接任服主</h2>
         <p>{{ status.incomingTransfer.ownerNickname }} 邀请你接任服主，管理这个服务器。</p>
         <p>请在 {{ new Date(status.incomingTransfer.expiresAt).toLocaleString() }} 前接受。确认后立即交接权限，原服主将成为普通成员。</p>
-        <p>接任成功后，原服主的恢复密码随即失效。请同步接管服务器管理权限，能操作服务器终端的人可以登录你的服主账号。</p>
-        <input v-if="nickname" type="text" name="username" autocomplete="username" :value="nickname" hidden readonly />
-        <PasswordField id="accept-owner-password" v-model="password" label="恢复密码（至少 6 位）" :disabled="busy || leaving" new-password required />
-        <PasswordField id="accept-owner-confirm" v-model="confirmation" label="确认恢复密码" :disabled="busy || leaving" new-password required />
+        <p>请确认已接管服务器并收回原服主的终端权限。能操作终端的人可以登录你的服主账号。</p>
         <InlineFeedback :message="error" :pending="busy ? '正在处理…' : ''" />
         <div class="card-actions"><button type="button" :disabled="busy" @click="toggle(null)">关闭</button><button type="button" :disabled="busy || leaving" @click="submit('cancel')">拒绝</button><button class="confirm-button card-actions-end" :disabled="busy || leaving">确认接任</button></div>
       </form>
@@ -253,7 +229,7 @@ onScopeDispose(() => { document.removeEventListener('visibilitychange', closureV
   </DialogTransition>
   <DialogTransition>
     <div v-if="expanded === 'close' && active && !resolvingGroups" class="dialog-backdrop" v-on="backdropEvents" @keydown.esc.stop="toggle(null)">
-      <section ref="closeDialog" class="recovery-password-dialog" role="dialog" aria-modal="true" aria-label="注销账号" tabindex="-1" @keydown="keepDialogFocus">
+      <section ref="closeDialog" class="account-lifecycle-dialog" role="dialog" aria-modal="true" aria-label="注销账号" tabindex="-1" @keydown="keepDialogFocus">
         <header class="closure-heading"><h2>注销账号</h2><button v-if="!canClose" type="button" class="dialog-close" :disabled="busy" @click="toggle(null)"><X :size="16" aria-hidden="true" /><span>关闭</span></button></header>
         <p>{{ canClose ? '注销后无法再次登录，此操作不能撤回。' : '完成下面的事项后，即可继续注销。' }}</p>
         <p v-if="canClose">注销后会解除已绑定的 QQ，历史消息和共同语音记录会保留。</p>
@@ -277,12 +253,6 @@ onScopeDispose(() => { document.removeEventListener('visibilitychange', closureV
     </div>
   </DialogTransition>
   <DialogTransition>
-    <RecoveryPasswordDialog v-if="expanded === 'password' && active && status?.administrator"
-      v-model:password="password" v-model:confirmation="confirmation" v-model:previous-password="previousPassword"
-      :configured="status.recoveryConfigured" :busy="busy" :disabled="leaving" :error="error"
-      @cancel="toggle(null)" @save="submit('password')" />
-  </DialogTransition>
-  <DialogTransition>
     <GroupManagementDialog v-if="management && userId" :key="management.group.id" :group="management.group" :mode="management.mode" :user-id="userId"
       :remaining="status?.ownedGroups.length" :pending="groupProcessing" @notice="emit('notice', $event)" @updated="groupUpdated" @removed="groupRemoved" @close="closeManagement" />
   </DialogTransition>
@@ -290,6 +260,7 @@ onScopeDispose(() => { document.removeEventListener('visibilitychange', closureV
 
 <style scoped>
 .lifecycle-settings { display: grid; gap: 12px; }
+.owner-account-actions .owner-command { margin-top: 6px; }
 .owner-account-actions { grid-template-columns: minmax(0, 1fr) max-content; }
 .owner-account-actions > .settings-action-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
 .lifecycle-settings p { margin: 0; color: var(--muted); line-height: 1.6; }
@@ -299,9 +270,9 @@ onScopeDispose(() => { document.removeEventListener('visibilitychange', closureV
 .closure-requirements > span { display: block; }
 .closure-groups { display: grid; gap: 8px; min-width: 0; }
 .closure-group-names { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.recovery-password-dialog { display: grid; gap: 12px; width: min(420px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto; box-sizing: border-box; padding: 24px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); font-size: 14px; line-height: 22px; }
-.recovery-password-dialog p { margin: 0; color: var(--muted); }
-.recovery-password-dialog h2 { margin: 0 0 4px; font-size: 22px; line-height: 32px; }
+.account-lifecycle-dialog { display: grid; gap: 12px; width: min(420px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto; box-sizing: border-box; padding: 24px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); font-size: 14px; line-height: 22px; }
+.account-lifecycle-dialog p { margin: 0; color: var(--muted); }
+.account-lifecycle-dialog h2 { margin: 0 0 4px; font-size: 22px; line-height: 32px; }
 .closure-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-@media (max-width: 420px) { .recovery-password-dialog { padding: 20px; } }
+@media (max-width: 420px) { .account-lifecycle-dialog { padding: 20px; } }
 </style>

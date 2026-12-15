@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from uuid import UUID
 
 
 CONFIG_MARKER = "# LycanSync install.py\n"
@@ -173,17 +174,75 @@ $login$;
     print(f"{origin}/join#token={token}")
 
 
+def transfer_owner(compose, member_id):
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        sys.exit("请在自己的交互终端核对接任成员。")
+    try:
+        target = UUID(member_id)
+    except ValueError:
+        sys.exit("接任成员 ID 无效，请在「服主管理 → 转让服主」重新选择成员。")
+
+    psql = compose + ["exec", "-T", "postgres", "psql", "-XqAt", "-v", "ON_ERROR_STOP=1",
+                      "-U", "lycansync", "-d", "lycansync"]
+    # 确认期间不占用行锁。只把解析过的 UUID 和摘要写进 SQL，昵称仅供终端核对。
+    candidates = f"""
+        FROM app_user o, app_user u
+        WHERE o.administrator AND o.deleted_at IS NULL AND o.banned_at IS NULL
+          AND u.id = '{target}' AND NOT u.administrator AND u.deleted_at IS NULL AND u.banned_at IS NULL
+    """
+    preview = f"SELECT json_build_object('owner', o.id, 'nickname', u.nickname) {candidates};"
+    result = subprocess.check_output(psql, input=preview.encode()).strip()
+    if not result:
+        sys.exit("没有可交接的服主或接任成员，请检查账号状态。")
+    member = json.loads(result)
+    owner = UUID(member["owner"])
+    nickname = member["nickname"]
+    print(f"接任成员：{nickname!r}  账号 ID：{target}")
+    print("对方接受后，你将成为普通成员。请同步移交服务器权限，能操作终端的人可以登录新服主账号。")
+    if input("确认发起转让？输入 yes 继续，其他输入取消：").strip() != "yes":
+        print("已取消，未发起转让。")
+        return
+
+    digest = hashlib.sha256(nickname.encode()).hexdigest()
+    sql = f"""
+DO $transfer$
+BEGIN
+    PERFORM 1 FROM system_state WHERE id = 1 AND initialized_at IS NOT NULL FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION '请先激活服务器。';
+    END IF;
+    PERFORM 1 {candidates}
+        AND o.id = '{owner}' AND sha256(convert_to(u.nickname, 'UTF8')) = decode('{digest}', 'hex')
+        FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION '服主或接任成员已变化，请重新核对。';
+    END IF;
+    UPDATE system_state SET transfer_target_user_id = '{target}', transfer_expires_at = now() + interval '24 hours'
+        WHERE id = 1 AND (transfer_expires_at IS NULL OR transfer_expires_at <= now());
+    IF NOT FOUND THEN
+        RAISE EXCEPTION '已有待确认的转让，请在服主管理中查看或撤回。';
+    END IF;
+END
+$transfer$;
+"""
+    subprocess.run(psql, input=sql.encode(), check=True)
+    print("已发起转让。请对方在 24 小时内打开「设置 → 账号设置 → 查看转让」确认接任。")
+
+
 def main():
     os.chdir(Path(__file__).resolve().parent)
     compose = ["docker", "compose"]
     if sys.argv[1:] == ["--owner-login"]:
         owner_login(compose)
         return
+    if len(sys.argv) == 3 and sys.argv[1] == "--transfer-owner":
+        transfer_owner(compose, sys.argv[2])
+        return
     if sys.argv[1:] == ["--prepare-downloads"]:
         prepare_downloads(Path("downloads"))
         return
     if sys.argv[1:]:
-        sys.exit("用法：python3 install.py [--prepare-downloads | --owner-login]")
+        sys.exit("用法：python3 install.py [--prepare-downloads | --owner-login | --transfer-owner 成员ID]")
     for name in ("api.jar", "livekit/livekit-server", "downloads/latest.yml"):
         if not Path(name).is_file():
             sys.exit(f"缺少 {name}，请解压完整服务端发布包后重试。")
@@ -210,5 +269,5 @@ if __name__ == "__main__":
     try:
         main()
     except (OSError, ValueError, EOFError, subprocess.CalledProcessError) as error:
-        action = "生成服主登录链接" if sys.argv[1:] == ["--owner-login"] else "安装"
+        action = {"--owner-login": "生成服主登录链接", "--transfer-owner": "发起服主转让"}.get(sys.argv[1] if len(sys.argv) > 1 else "", "安装")
         sys.exit(f"{action}未完成：{error}")

@@ -12,7 +12,7 @@ import AccountLifecycleSettings from './AccountLifecycleSettings.vue';
 import type { GroupDetail } from '../../group/groupApi';
 
 const props = defineProps<{ active: boolean; leaving: boolean; administrator?: boolean; userId: string; nickname: string }>();
-const emit = defineEmits<{ logout: []; notice: [message: string]; manageRecovery: []; groupUpdated: [group: GroupDetail]; groupRemoved: [id: string] }>();
+const emit = defineEmits<{ logout: []; notice: [message: string]; groupUpdated: [group: GroupDetail]; groupRemoved: [id: string] }>();
 interface QqBinding { bound: boolean; nickname: string; revision?: string | null }
 const qqAvailable = ref(false);
 const { value: binding, error: qqError, loading, refresh, clear } = useSettingsRead(async signal => {
@@ -32,9 +32,6 @@ const unlinkDialog = ref<HTMLElement>();
 const bindButton = ref<HTMLButtonElement>();
 const unlinkError = ref('');
 const unlinkBusy = ref(false);
-const checkingRecovery = ref(false);
-const recoveryCheckFailed = ref(false);
-const needsRecovery = ref(false);
 const bindingChangedDuringUnlink = ref(false);
 let unlinkRequest: AbortController | undefined;
 const backdropEvents = useBackdropDismiss(cancelUnlink);
@@ -49,51 +46,22 @@ async function openUnlink() {
   const current = binding.value;
   if (!current?.bound || !current.revision || props.leaving || qq.busy.value || unlinkTarget.value) return;
   unlinkTarget.value = { revision: current.revision, nickname: current.nickname };
-  needsRecovery.value = false;
-  recoveryCheckFailed.value = false;
   bindingChangedDuringUnlink.value = false;
   unlinkError.value = '';
-  if (props.administrator) void checkRecovery();
   await nextTick();
   unlinkDialog.value?.focus();
-}
-
-async function checkRecovery() {
-  if (checkingRecovery.value || !unlinkTarget.value) return;
-  const request = unlinkRequest = new AbortController();
-  checkingRecovery.value = true;
-  recoveryCheckFailed.value = false;
-  unlinkError.value = '';
-  try {
-    const status = await authRequest<{ administrator: boolean; recoveryConfigured: boolean }>('account', 'GET', undefined, request.signal);
-    if (!request.signal.aborted) needsRecovery.value = status.administrator && !status.recoveryConfigured;
-  } catch (reason) {
-    if (!request.signal.aborted) {
-      recoveryCheckFailed.value = true;
-      unlinkError.value = reason instanceof Error ? reason.message : '无法确认恢复密码设置。';
-    }
-  } finally {
-    if (unlinkRequest === request) { checkingRecovery.value = false; unlinkRequest = undefined; }
-  }
 }
 
 function cancelUnlink() {
   if (unlinkBusy.value) return;
   unlinkRequest?.abort();
   unlinkRequest = undefined;
-  checkingRecovery.value = false;
   unlinkTarget.value = null;
-}
-
-function manageRecovery() {
-  cancelUnlink();
-  emit('manageRecovery');
 }
 
 async function confirmUnlink() {
   const target = unlinkTarget.value;
-  if (!target || unlinkBusy.value || checkingRecovery.value || recoveryCheckFailed.value
-    || needsRecovery.value || bindingChangedDuringUnlink.value || props.leaving) return;
+  if (!target || unlinkBusy.value || bindingChangedDuringUnlink.value || props.leaving) return;
   const request = unlinkRequest = new AbortController();
   unlinkBusy.value = true;
   unlinkError.value = '';
@@ -156,19 +124,15 @@ onScopeDispose(() => unlinkRequest?.abort());
           <header><h2 id="qq-unlink-title">解除 QQ 绑定？</h2>
             <p id="qq-unlink-description">解除「{{ unlinkTarget.nickname }}」的绑定后，当前登录会保留。以后无法用这个 QQ 登录原账号。</p>
           </header>
-          <p v-if="needsRecovery">请先在「服主管理」设置恢复密码，以便下次登录。</p>
-          <p v-else>{{ administrator
-            ? '需要找回账号时，可使用服主恢复密码。'
+          <p>{{ administrator
+            ? '下次登录前，请确认你能操作服务器终端。登录页的「服主登录」里有生成链接的命令。'
             : '换绑请在当前登录中完成。若之后无法登录，请联系服主获取恢复链接。' }}</p>
           <footer class="card-actions">
             <button type="button" :disabled="unlinkBusy" @click="cancelUnlink">取消</button>
             <InlineFeedback class="card-feedback" :message="unlinkError"
-              :pending="checkingRecovery ? '正在检查恢复方式…' : unlinkBusy ? '正在解除绑定…' : ''" />
-            <button v-if="needsRecovery" type="button" class="confirm-button card-actions-end" @click="manageRecovery">前往服主管理</button>
-            <button v-else-if="recoveryCheckFailed"
-              type="button" class="confirm-button card-actions-end" @click="checkRecovery">重试检查</button>
-            <button v-else type="button" class="confirm-button card-actions-end"
-              :disabled="checkingRecovery || unlinkBusy || bindingChangedDuringUnlink || leaving" @click="confirmUnlink">解除绑定</button>
+              :pending="unlinkBusy ? '正在解除绑定…' : ''" />
+            <button type="button" class="confirm-button card-actions-end"
+              :disabled="unlinkBusy || bindingChangedDuringUnlink || leaving" @click="confirmUnlink">解除绑定</button>
           </footer>
         </section>
       </div>

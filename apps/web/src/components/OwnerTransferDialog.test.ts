@@ -12,7 +12,7 @@ const source = ts.createSourceFile('OwnerTransferDialog.ts', descriptor.scriptSe
 const compiled = ts.transpile(source.statements.filter(statement => !ts.isImportDeclaration(statement) && !ts.isInterfaceDeclaration(statement)
   && !/^(watch\(|onMounted\()/.test(statement.getText(source))).map(statement => statement.getText(source)).join('\n'), { target: ts.ScriptTarget.ES2022 });
 const scopes: ReturnType<typeof effectScope>[] = [];
-const offer: PendingOwnerTransfer = { userId: 'friend', nickname: '朋友', avatar: '', expiresAt: '2099-01-01T00:00:00Z' };
+const offer: PendingOwnerTransfer = { userId: '9b58caf0-e33a-4c46-b9bb-9a1c194fbec3', nickname: '朋友', avatar: '', expiresAt: '2099-01-01T00:00:00Z' };
 type Status = { administrator: boolean; outgoingTransfer: PendingOwnerTransfer | null };
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -61,6 +61,15 @@ it('五秒后台刷新期间按钮保持可用，刷新不会重复发出通知'
   expect(f.emit).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(5_000);
   expect(f.authRequest).toHaveBeenCalledTimes(2);
+});
+
+it('非 UUID 成员 ID 不能进入终端命令', () => {
+  const f = setup();
+  f.restart();
+  f.select({ ...offer, userId: 'invalid' });
+  expect(f.step.value).toBe('members');
+  expect(f.selected.value).toBeNull();
+  expect(f.error.value).toContain('成员 ID 无效');
 });
 
 it('确认接任人后返回，保留搜索、滚动位置和选中的成员', () => {

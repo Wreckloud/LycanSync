@@ -685,7 +685,8 @@ test('账号设置退出也需确认，Esc 取消保留当前页面且不注销'
 });
 
 test('清除凭据有独立确认，取消保留账号，确认后才撤销', async ({ page }) => {
-  await page.route('**/api/auth/account', route => route.fulfill({ json: { administrator: true, recoveryConfigured: true } }));
+  await page.route('**/api/auth/account', route => route.fulfill({ json: { administrator: true } }));
+  await page.route('**/api/auth/qq/binding', route => route.fulfill({ json: { bound: false } }));
   let logoutRequests = 0;
   await page.route('**/api/auth/logout', route => { logoutRequests++; return route.fulfill({ status: 204 }); });
   await page.goto('/');
@@ -704,6 +705,7 @@ test('清除凭据有独立确认，取消保留账号，确认后才撤销', as
   await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible();
   await clear.click();
   await confirmation.getByRole('button', { name: '清除登录信息', exact: true }).click();
+  await confirmation.getByRole('button', { name: '我能登录服务器，继续清除' }).click();
   await expect(confirmation).toHaveCount(0);
   expect(logoutRequests).toBe(1);
   await expect(page.getByRole('button', { name: '登录', exact: true })).toHaveCount(0);

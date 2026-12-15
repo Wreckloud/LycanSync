@@ -355,10 +355,10 @@ async function confirmClearSession() {
   removing.value = true; error.value = '';
   try {
     if (account?.administrator && !serverLoginRequired.value) {
-      const status = await authRequest<{ administrator: boolean; recoveryConfigured: boolean }>('account', 'GET', undefined, request.signal);
+      const status = await authRequest<{ administrator: boolean }>('account', 'GET', undefined, request.signal);
       if (disposed || request.signal.aborted || entryUser.value?.id !== account.id) return;
       entryUser.value = { ...account, administrator: status.administrator };
-      if (status.administrator && !status.recoveryConfigured) {
+      if (status.administrator) {
         const [binding, options] = await Promise.all([
           authRequest<{ bound: boolean }>('qq/binding', 'GET', undefined, request.signal),
           authRequest<{ qqAvailable: boolean }>('options', 'GET', undefined, request.signal),
@@ -471,8 +471,7 @@ onMounted(async () => {
       <AccountAccessPrompt v-if="accessOffer && ready" :offer="accessOffer" :current-user="user ?? entryUser" :current-server="serverAddress || pageOrigin"
         :owner-only="recoveryOpen" :qq-available="qqAvailable && !!desktop" :qq-busy="qq.busy.value" :qq-finishing="qq.finishing.value" :qq-error="qq.error.value"
         @qq-login="qq.start(false, $event)" @cancel="qq.cancel(); accessOffer = null" @joined="completeAccess" />
-      <OwnerRecoveryCard v-else-if="recoveryOpen && !entryUser" :activation="initialized === false" :checking="checkingLink" @cancel="recoveryOpen = false"
-        @recovered="completeAccess($event, 'RECOVERY')">
+      <OwnerRecoveryCard v-else-if="recoveryOpen && !entryUser" :activation="initialized === false" :checking="checkingLink" @cancel="recoveryOpen = false">
         <ManualAccessLink v-if="desktop" v-model:checking="checkingLink" :label="initialized === false ? '服主激活链接' : '服主登录链接'"
           owner-only @offer="receiveEntryOffer" />
       </OwnerRecoveryCard>

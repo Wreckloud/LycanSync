@@ -18,7 +18,6 @@ import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.QueryTimeoutException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.datasource.ConnectionHolder;
-import org.springframework.security.crypto.password.Pbkdf2PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.TransactionTimedOutException;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -27,12 +26,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Base64;
-import java.util.HexFormat;
 import java.util.List;
-import java.util.Objects;
 import java.util.UUID;
-import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
 
@@ -57,15 +52,11 @@ public class AccountLifecycleService {
     private final TransactionTemplate transactions;
     private final Clock systemClock;
     private final DataSource dataSource;
-    private final Semaphore recovering = new Semaphore(2);
-    private final Pbkdf2PasswordEncoder passwords = new Pbkdf2PasswordEncoder("", 16, 600_000,
-            Pbkdf2PasswordEncoder.SecretKeyFactoryAlgorithm.PBKDF2WithHmacSHA256);
 
     public record OwnedGroup(UUID id, String name) { }
     public record TransferOffer(String ownerNickname, Instant expiresAt) { }
     public record OutgoingTransfer(UUID userId, String nickname, String avatar, Instant expiresAt) { }
-    public record Status(boolean administrator, boolean recoveryConfigured, List<OwnedGroup> ownedGroups,
-                         List<AccountLifecycleMapper.Candidate> candidates, TransferOffer incomingTransfer,
+    public record Status(boolean administrator, List<OwnedGroup> ownedGroups, TransferOffer incomingTransfer,
                          UUID transferTargetId, OutgoingTransfer outgoingTransfer) { }
 
     public AccountLifecycleMapper.State state() {
@@ -74,11 +65,6 @@ public class AccountLifecycleService {
             throw new IllegalStateException("服务器服主与初始化状态不一致");
         }
         return state;
-    }
-
-    public boolean hasOwnerRecovery(UUID userId) {
-        var current = state();
-        return userId.equals(current.ownerId()) && configured(current);
     }
 
     public Status status(AuthenticatedUser user) {
@@ -95,78 +81,14 @@ public class AccountLifecycleService {
             if (recipient == null) throw new IllegalStateException("服主转让的接任成员不存在");
             outgoing = new OutgoingTransfer(recipient.id(), recipient.nickname(), recipient.avatar(), state.transferExpiresAt());
         }
-        return new Status(current.administrator(), configured(state), owned,
-                current.administrator() ? accounts.candidates() : List.of(), incoming,
+        return new Status(current.administrator(), owned, incoming,
                 current.administrator() && pending ? state.transferTargetId() : null, outgoing);
     }
 
-    public void initializeRecovery(UUID userId, String password) {
-        // 调用方已持有初始化行锁，与首次服主创建和激活链接消耗一起提交。
-        accounts.saveRecovery(userId, encode(password));
-    }
-
-    public void saveRecovery(AuthenticatedUser user, String previousPassword, String password) {
-        var snapshot = requireOwner(user);
-        String hash = encode(password);
-        if (configured(snapshot) && !matches(previousPassword, snapshot.recoveryHash())) throw invalid("原恢复密码不正确");
-        transactions.executeWithoutResult(transaction -> {
-            lockState();
-            requireSameRecovery(snapshot, requireOwner(user), "原恢复密码不正确");
-            accounts.saveRecovery(user.id(), hash);
-            accounts.clearTransfer();
-        });
-    }
-
-    public LoginResponse recover(String password, String recoveryKey) {
-        if (!recovering.tryAcquire()) throw new AuthException(HttpStatus.TOO_MANY_REQUESTS,
-                ApiErrorCode.AUTH_RATE_LIMITED, "恢复请求较多，请稍后再试");
-        try {
-            var snapshot = state();
-            if (!configured(snapshot) || !matches(password, snapshot.recoveryHash())) {
-                throw new AuthException(HttpStatus.UNAUTHORIZED, ApiErrorCode.INVALID_SESSION, "恢复密码不正确或尚未设置");
-            }
-            if (recoveryKey == null || !recoveryKey.matches("[A-Za-z0-9_-]{43}")) throw invalid("恢复请求无效，请重新打开恢复界面");
-            return transactions.execute(transaction -> {
-                lockState();
-                var current = state();
-                requireSameRecovery(snapshot, current, "服主身份或恢复密码已变化，请重新恢复");
-                AuthUser owner = users.findUserProfile(current.ownerId());
-                String token = Base64.getUrlEncoder().withoutPadding().encodeToString(HexFormat.of().parseHex(
-                        AuthSecrets.hash(current.ownerId() + ":" + current.recoveryHash() + ":" + recoveryKey)));
-                return finishOwnerRecovery(owner, token);
-            });
-        } finally {
-            recovering.release();
-        }
-    }
-
-    // 密码与终端链接均已在初始化行锁内核实当前服主。取消交接与替换会话一起提交。
+    // 终端链接已在初始化行锁内核实当前服主。取消交接与替换会话一起提交。
     LoginResponse finishOwnerRecovery(AuthUser owner, String token) {
         accounts.clearTransfer();
         return new LoginResponse(sessions.issueSession(owner, token), owner);
-    }
-
-    public void verifyTransferPassword(AuthenticatedUser user, String password) {
-        verifiedTransferState(user, password);
-    }
-
-    private AccountLifecycleMapper.State verifiedTransferState(AuthenticatedUser user, String password) {
-        var current = requireOwner(user);
-        if (!configured(current) || !matches(password, current.recoveryHash())) throw invalid("请先设置并输入正确的服主恢复密码");
-        return current;
-    }
-
-    public void offerTransfer(AuthenticatedUser user, UUID targetId, String password) {
-        var snapshot = verifiedTransferState(user, password);
-        transactions.executeWithoutResult(transaction -> {
-            lockState();
-            requireSameRecovery(snapshot, requireOwner(user), "请先设置并输入正确的服主恢复密码");
-            AuthUser target = users.findUserProfile(targetId);
-            if (target == null || target.deletedAt() != null || target.administrator() || target.id().equals(user.id()) || users.banned(targetId)) {
-                throw invalid("请选择本服务器仍有效的普通成员");
-            }
-            accounts.offerTransfer(targetId, now().plus(Duration.ofHours(24)));
-        });
     }
 
     public void cancelTransfer(AuthenticatedUser user) {
@@ -179,12 +101,7 @@ public class AccountLifecycleService {
         });
     }
 
-    public AuthUser acceptTransfer(AuthenticatedUser user, String password) {
-        active(user);
-        var pending = state();
-        if (!user.id().equals(pending.transferTargetId()) || pending.transferExpiresAt() == null
-                || !pending.transferExpiresAt().isAfter(now())) throw invalid("服主转让已取消或过期");
-        String hash = encode(password);
+    public AuthUser acceptTransfer(AuthenticatedUser user) {
         return transactions.execute(transaction -> {
             lockState();
             active(user);
@@ -194,7 +111,6 @@ public class AccountLifecycleService {
             if (accounts.demoteOwner(state.ownerId()) != 1 || accounts.promoteOwner(user.id()) != 1) {
                 throw invalid("服主身份发生变化，请重新发起转让");
             }
-            accounts.saveRecovery(user.id(), hash);
             accounts.clearTransfer();
             accounts.revokePendingLinks(now());
             return users.findUserProfile(user.id());
@@ -266,31 +182,6 @@ public class AccountLifecycleService {
         AuthUser current = user == null ? null : users.findUserProfile(user.id());
         if (current == null || current.deletedAt() != null || users.banned(current.id())) throw denied();
         return current;
-    }
-    private AccountLifecycleMapper.State requireOwner(AuthenticatedUser user) {
-        if (!active(user).administrator()) throw denied();
-        var current = state();
-        if (!user.id().equals(current.ownerId())) throw denied();
-        return current;
-    }
-    // 耗时的密码校验在事务外完成，持锁后只接受仍属于同一服主的同一份凭据。
-    private void requireSameRecovery(AccountLifecycleMapper.State snapshot, AccountLifecycleMapper.State current, String message) {
-        if (!Objects.equals(snapshot.ownerId(), current.ownerId())
-                || !Objects.equals(snapshot.recoveryUserId(), current.recoveryUserId())
-                || !Objects.equals(snapshot.recoveryHash(), current.recoveryHash())) throw invalid(message);
-    }
-    private boolean configured(AccountLifecycleMapper.State state) {
-        return state.ownerId() != null && state.ownerId().equals(state.recoveryUserId()) && state.recoveryHash() != null;
-    }
-    private String encode(String password) {
-        if (password == null || password.length() < 6 || password.isBlank()) {
-            throw invalid("恢复密码至少需要 6 位，且不能全为空白");
-        }
-        if (password.length() > 128) throw invalid("恢复密码过长，请缩短后重试");
-        return passwords.encode(password);
-    }
-    private boolean matches(String password, String hash) {
-        return password != null && password.length() <= 128 && passwords.matches(password, hash);
     }
     private Instant now() { return Instant.now(systemClock); }
     private AuthException invalid(String message) { return new AuthException(HttpStatus.CONFLICT, ApiErrorCode.INVALID_REQUEST, message); }

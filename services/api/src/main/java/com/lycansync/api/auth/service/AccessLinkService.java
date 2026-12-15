@@ -289,16 +289,12 @@ public class AccessLinkService {
     }
 
     public LoginResponse redeem(String token, String redemptionKey, AuthenticatedUser current) {
-        return redeem(token, redemptionKey, current, null);
-    }
-
-    public LoginResponse redeem(String token, String redemptionKey, AuthenticatedUser current, String recoveryPassword) {
         String hash = tokenHash(token);
         String keyHash = tokenHash(redemptionKey);
         try {
             String sessionToken = Base64.getUrlEncoder().withoutPadding().encodeToString(
                     HexFormat.of().parseHex(AuthSecrets.hash(token + ":" + redemptionKey)));
-            return transactions.execute(status -> redeemInTransaction(hash, keyHash, sessionToken, current, recoveryPassword));
+            return transactions.execute(status -> redeemInTransaction(hash, keyHash, sessionToken, current));
         } catch (AuthException | DataAccessException exception) {
             // 业务失败在回滚后记录，不把部分账号或会话提交为成功。
             try {
@@ -311,7 +307,7 @@ public class AccessLinkService {
         }
     }
 
-    private LoginResponse redeemInTransaction(String hash, String keyHash, String sessionToken, AuthenticatedUser current, String recoveryPassword) {
+    private LoginResponse redeemInTransaction(String hash, String keyHash, String sessionToken, AuthenticatedUser current) {
         // 所有链接变更先锁同一初始化行，固定顺序避免激活、恢复与撤销交错死锁。
         boolean initialized = initializedForUpdate();
         AccessLink link = links.lockByHash(hash);
@@ -349,7 +345,6 @@ public class AccessLinkService {
             if (administrator && users.markInitialized(now) != 1) throw invalid("服务器已经激活");
             user = new AuthUser(UUID.randomUUID(), "行者" + links.nextGuestNumber(), DefaultAvatar.value(), administrator, "", now);
             users.insertUser(user, now);
-            if (administrator && recoveryPassword != null) lifecycle.initializeRecovery(user.id(), recoveryPassword);
         }
         completeInvitation(link, user, keyHash, now);
         if (link.ownerLogin()) return lifecycle.finishOwnerRecovery(user, sessionToken);

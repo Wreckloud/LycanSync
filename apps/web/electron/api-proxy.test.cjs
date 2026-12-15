@@ -494,41 +494,13 @@ test('清除已确认后，旧读取的迟到错误不覆盖当前未登录状�
   assert.equal(await f.loadSession(), undefined);
 });
 
-test('转让前验证恢复密码经桌面代理转发并保留会话，不触发转让或更换登录', async () => {
-  let forwardedRequest;
-  let saved = 0;
-  let cleared = 0;
-  const { serve } = proxyFixture({
-    saveSession: async () => { saved++; },
-    clearSession: async () => { cleared++; },
-    net: { fetch: async (url, options) => {
-      forwardedRequest = { url, options };
-      return new Response(null, { status: 204 });
-    } },
-  });
-  const path = '/api/auth/account/transfer/verify';
-  const body = JSON.stringify({ password: 'test12' });
-  const response = await serve(new Request('lycan://app' + path, { method: 'POST', body }));
-  assert.equal(response.status, 204);
-  assert.equal(forwardedRequest.url, 'https://example.test' + path);
-  assert.equal(forwardedRequest.options.method, 'POST');
-  assert.equal(forwardedRequest.options.headers.Authorization, 'Bearer test-session');
-  assert.equal(Buffer.from(forwardedRequest.options.body).toString(), body);
-  assert.equal(saved, 0);
-  assert.equal(cleared, 0);
-  for (const method of ['GET', 'PUT', 'DELETE']) {
-    assert.equal((await serve(new Request('lycan://app' + path, { method }))).status, 404);
+test('桌面代理不再转发密码登录、设置和客户端发起转让', async () => {
+  const { serve, forwarded } = proxyFixture();
+  for (const [method, path] of [['POST', 'recover'], ['PUT', 'recovery-password'], ['POST', 'transfer/verify'], ['POST', 'transfer']]) {
+    const response = await serve(new Request('lycan://app/api/auth/account/' + path, { method, body: '{}' }));
+    assert.equal(response.status, 404);
   }
-  assert.equal((await serve(new Request('lycan://app' + path + '/extra', { method: 'POST', body }))).status, 404);
-});
-
-test('恢复密码验证失败返回服务器的明确错误，不当作验证成功', async () => {
-  const { serve } = proxyFixture({ net: { fetch: async () => Response.json({
-    code: 'INVALID_REQUEST', detail: '请先设置并输入正确的服主恢复密码',
-  }, { status: 400 }) } });
-  const response = await serve(new Request('lycan://app/api/auth/account/transfer/verify', { method: 'POST', body: '{}' }));
-  assert.equal(response.status, 400);
-  assert.equal((await response.json()).detail, '请先设置并输入正确的服主恢复密码');
+  assert.equal(forwarded.length, 0);
 });
 
 test('服主配置状态仅转发固定 GET 路径并附带会话，权限由后端复核', async () => {
@@ -835,7 +807,7 @@ test('无效兑换响应不写入凭据，也不伪报网络失败', async () =>
 });
 
 test('已登录时拒绝兑换，不转发也不保存新凭据', async () => {
-  for (const path of ['access/redeem', 'account/recover', 'qq/exchange']) {
+  for (const path of ['access/redeem', 'qq/exchange']) {
     let saved = false;
     const { serve, forwarded } = proxyFixture({ saveSession: async () => { saved = true; } });
     const response = await serve(new Request('lycan://app/api/auth/' + path, { method: 'POST', body: '{}' }));
@@ -1113,10 +1085,10 @@ test('服主恢复失败保留凭据，成功只在主进程保存并移除响�
     net: { fetch: async (url, options) => {
       forwarded.push({ url, options });
       return success ? Response.json({ sessionToken: token, user: { id: 'owner', nickname: '服主', avatar: '', administrator: true } })
-        : Response.json({ detail: '密码错误' }, { status: 401 });
+        : Response.json({ detail: '链接无效' }, { status: 401 });
     } },
   });
-  const request = () => new Request('lycan://app/api/auth/account/recover', { method: 'POST', body: '{}' });
+  const request = () => new Request('lycan://app/api/auth/access/redeem', { method: 'POST', body: '{}' });
   assert.equal((await serve(request())).status, 401);
   assert.equal(cleared, false);
   assert.equal(saved.length, 0);
@@ -1130,7 +1102,7 @@ test('服主恢复失败保留凭据，成功只在主进程保存并移除响�
 test('注销成功清除当前会话，服主恢复不能覆盖已有登录', async () => {
   let cleared = false;
   const f = proxyFixture({ clearSession: async () => { cleared = true; } });
-  assert.equal((await f.serve(new Request('lycan://app/api/auth/account/recover', { method: 'POST', body: '{}' }))).status, 409);
+  assert.equal((await f.serve(new Request('lycan://app/api/auth/access/redeem', { method: 'POST', body: '{}' }))).status, 409);
   assert.equal(f.forwarded.length, 0);
   await f.serve(new Request('lycan://app/api/auth/account/close', { method: 'POST', body: '{}' }));
   assert.equal(cleared, true);

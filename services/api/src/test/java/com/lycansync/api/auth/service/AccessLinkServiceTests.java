@@ -264,15 +264,6 @@ class AccessLinkServiceTests {
     }
 
     @Test
-    void shouldHonorActivationPasswordProvidedByOlderClients() {
-        when(links.lockInitialization()).thenReturn(false);
-        when(users.markInitialized(NOW)).thenReturn(1);
-        when(links.lockByHash(anyString())).thenReturn(link("ACTIVATE", null, NOW.plusSeconds(60)));
-        var legacy = service.redeem(TOKEN, KEY, null, "test12");
-        verify(lifecycle).initializeRecovery(legacy.user().id(), "test12");
-    }
-
-    @Test
     void shouldNotTreatMemberRecoveryAsOwnerLoginAfterPromotion() {
         when(links.lockByHash(anyString())).thenReturn(link("RECOVERY", null, NOW.plusSeconds(60)));
         when(users.findUserProfile(member.id())).thenReturn(new AuthUser(member.id(), "新服主", "", true, "", NOW));

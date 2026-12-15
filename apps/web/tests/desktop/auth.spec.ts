@@ -48,7 +48,8 @@ async function createAccountServer(administrator = true, attachment?: { path: st
       return reply(401, { detail: '旧会话已失效' });
     }
     if (request.url === '/api/auth/me' || request.url === '/api/auth/session') return reply(authenticated ? 200 : 401, authenticated ? user : { detail: '会话已失效' });
-    if (request.url === '/api/auth/account') return reply(200, { administrator, recoveryConfigured: true });
+    if (request.url === '/api/auth/qq/binding') return reply(200, { bound: false });
+    if (request.url === '/api/auth/account') return reply(200, { administrator });
     if (request.url === '/api/presence/heartbeat') return reply(204);
     if (request.url === '/api/groups' || request.url?.startsWith('/api/rtc/room-occupancies')) return reply(200, []);
     return reply(404);
@@ -253,6 +254,7 @@ for (const administrator of [true, false]) {
       await entry.getByText('更多', { exact: true }).click();
       await entry.getByRole('button', { name: '清除本机登录凭据', exact: true }).click();
       await entry.getByRole('dialog', { name: '从此设备移除账号？' }).getByRole('button', { name: '清除登录信息', exact: true }).click();
+      if (administrator) await entry.getByRole('button', { name: '我能登录服务器，继续清除' }).click();
       await expect(entry.getByText('使用服主分享的邀请链接即可加入。', { exact: false })).toBeVisible();
       await expect.poll(() => api.logoutCount).toBe(1);
       await expect.poll(() => existsSync(sessionFile)).toBe(false);

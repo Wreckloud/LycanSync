@@ -52,14 +52,13 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
- * 恢复凭据、双方交接和注销保留历史的业务边界。
+ * 终端登录、双方交接和注销保留历史的业务边界。
  *
  * @author Wreckloud
  * @since 2026-11-03
  */
 class AccountLifecycleServiceTests {
     private static final Instant NOW = Instant.parse("2026-11-03T00:00:00Z");
-    private static final String PASSWORD = "owner-recovery-test-password";
     private final AccountLifecycleMapper accounts = mock(AccountLifecycleMapper.class);
     private final AccessLinkMapper links = mock(AccessLinkMapper.class);
     private final AuthMapper users = mock(AuthMapper.class);
@@ -81,13 +80,7 @@ class AccountLifecycleServiceTests {
         when(users.findUserProfile(owner.id())).thenReturn(owner);
         when(users.findUserProfile(member.id())).thenReturn(member);
         when(accounts.state()).thenAnswer(invocation -> state.get());
-        state.set(new AccountLifecycleMapper.State(true, owner.id(), null, null, null, null));
-        doAnswer(invocation -> {
-            var previous = state.get();
-            state.set(new AccountLifecycleMapper.State(true, previous.ownerId(), invocation.getArgument(0),
-                    invocation.getArgument(1), previous.transferTargetId(), previous.transferExpiresAt()));
-            return null;
-        }).when(accounts).saveRecovery(any(), anyString());
+        state.set(new AccountLifecycleMapper.State(true, owner.id(), null, null));
         doAnswer(invocation -> { ((Consumer<TransactionStatus>) invocation.getArgument(0))
                 .accept(new SimpleTransactionStatus()); return null; }).when(transactions).executeWithoutResult(any());
         when(transactions.execute(any())).thenAnswer(invocation ->
@@ -104,95 +97,22 @@ class AccountLifecycleServiceTests {
     }
 
     @Test
-    void shouldAcceptSixCharacterRecoveryPasswordAndRejectInvalidLengths() {
-        for (String invalid : List.of("short", " ".repeat(6), "a".repeat(129))) {
-            assertThatThrownBy(() -> service.initializeRecovery(owner.id(), invalid)).isInstanceOf(AuthException.class);
-        }
-        service.initializeRecovery(owner.id(), "test12");
-        assertThat(service.recover("test12", "a".repeat(43)).user().id()).isEqualTo(owner.id());
-    }
-
-    @Test
-    void shouldRecoverSameOwnerWithStableRetryAndRejectWrongPassword() {
-        service.initializeRecovery(owner.id(), PASSWORD);
-        assertThat(state.get().recoveryHash()).doesNotContain(PASSWORD);
-        assertThatThrownBy(() -> service.recover("wrong", "a".repeat(43))).isInstanceOf(AuthException.class);
-        verifyNoInteractions(sessions);
-        var recovered = service.recover(PASSWORD, "a".repeat(43));
-        assertThat(recovered.user()).isEqualTo(owner);
-        assertThat(service.recover(PASSWORD, "a".repeat(43)).sessionToken()).isEqualTo(recovered.sessionToken());
-        assertThat(service.recover(PASSWORD, "b".repeat(43)).sessionToken()).isNotEqualTo(recovered.sessionToken());
-    }
-
-    @Test
-    void shouldRequireExistingPasswordBeforeReplacingRecoverySecret() {
-        service.initializeRecovery(owner.id(), PASSWORD);
-        var original = state.get().recoveryHash();
-        assertThatThrownBy(() -> service.saveRecovery(principal(owner), "wrong", "replacement-password"))
-                .isInstanceOf(AuthException.class);
-        assertThat(state.get().recoveryHash()).isEqualTo(original);
-        service.saveRecovery(principal(owner), PASSWORD, "replacement-password");
-        assertThatThrownBy(() -> service.recover(PASSWORD, "a".repeat(43))).isInstanceOf(AuthException.class);
-        assertThat(service.recover("replacement-password", "a".repeat(43)).user().id()).isEqualTo(owner.id());
-    }
-
-    @Test
-    void shouldRejectInvalidCredentialsBeforeLockingServerState() {
-        service.initializeRecovery(owner.id(), PASSWORD);
-        assertThatThrownBy(() -> service.offerTransfer(principal(owner), member.id(), "wrong"))
-                .isInstanceOf(AuthException.class);
-        assertThatThrownBy(() -> service.saveRecovery(principal(owner), "wrong", "new-password"))
-                .isInstanceOf(AuthException.class);
-        verify(links, never()).lockInitialization();
-    }
-
-    @Test
-    void shouldRejectTransferAndPasswordChangeWhenCredentialsChangedWhileWaitingForLock() {
-        service.initializeRecovery(owner.id(), PASSWORD);
-        var original = state.get();
-        service.initializeRecovery(owner.id(), "changed-elsewhere");
-        var changed = state.get();
-        when(links.lockInitialization()).thenAnswer(invocation -> {
-            state.set(changed);
-            return true;
-        });
-
-        state.set(original);
-        assertThatThrownBy(() -> service.offerTransfer(principal(owner), member.id(), PASSWORD))
-                .isInstanceOf(AuthException.class);
-        verify(accounts, never()).offerTransfer(any(), any());
-        state.set(original);
-        assertThatThrownBy(() -> service.saveRecovery(principal(owner), PASSWORD, "new-password"))
-                .isInstanceOf(AuthException.class);
-        assertThat(state.get()).isEqualTo(changed);
-        verify(accounts, never()).clearTransfer();
-    }
-
-    @Test
-    void shouldVerifyPasswordWithoutChangingAccountOrTransfer() {
-        assertThatThrownBy(() -> service.verifyTransferPassword(principal(owner), PASSWORD)).isInstanceOf(AuthException.class);
-        service.initializeRecovery(owner.id(), PASSWORD);
-        assertThatThrownBy(() -> service.verifyTransferPassword(principal(member), PASSWORD)).isInstanceOf(AuthException.class);
-        assertThatThrownBy(() -> service.verifyTransferPassword(principal(owner), "wrong")).isInstanceOf(AuthException.class);
-        var before = state.get();
-        service.verifyTransferPassword(principal(owner), PASSWORD);
-        assertThat(state.get()).isEqualTo(before);
-        verify(accounts, never()).offerTransfer(any(), any());
-        verify(accounts, never()).clearTransfer();
-        verifyNoInteractions(sessions);
-        service.saveRecovery(principal(owner), PASSWORD, "new-password");
-        assertThatThrownBy(() -> service.offerTransfer(principal(owner), member.id(), PASSWORD)).isInstanceOf(AuthException.class);
-        verify(accounts, never()).offerTransfer(any(), any());
+    void shouldCancelTransferAndIssueSessionOnOwnerLogin() {
+        var result = service.finishOwnerRecovery(owner, "session");
+        assertThat(result.user()).isEqualTo(owner);
+        assertThat(result.sessionToken()).isEqualTo("session");
+        verify(accounts).clearTransfer();
+        verify(sessions).issueSession(owner, "session");
     }
 
     @Test
     void shouldShowOutgoingIdentityAndExpiryOnlyToOwner() {
-        state.set(new AccountLifecycleMapper.State(true, owner.id(), null, null, member.id(), NOW.plusSeconds(3600)));
+        state.set(new AccountLifecycleMapper.State(true, owner.id(), member.id(), NOW.plusSeconds(3600)));
         var pending = service.status(principal(owner));
         assertThat(pending.transferTargetId()).isEqualTo(member.id());
         assertThat(pending.outgoingTransfer()).isEqualTo(new AccountLifecycleService.OutgoingTransfer(member.id(), member.nickname(), member.avatar(), NOW.plusSeconds(3600)));
         assertThat(service.status(principal(member)).outgoingTransfer()).isNull();
-        state.set(new AccountLifecycleMapper.State(true, owner.id(), null, null, member.id(), NOW.minusSeconds(1)));
+        state.set(new AccountLifecycleMapper.State(true, owner.id(), member.id(), NOW.minusSeconds(1)));
         var expired = service.status(principal(owner));
         assertThat(expired.transferTargetId()).isNull();
         assertThat(expired.outgoingTransfer().expiresAt()).isEqualTo(NOW.minusSeconds(1));
@@ -200,38 +120,28 @@ class AccountLifecycleServiceTests {
     }
 
     @Test
-    void shouldOnlyTransferAfterTargetAcceptsAndReplaceOldCredentials() {
-        service.initializeRecovery(owner.id(), PASSWORD);
-        service.offerTransfer(principal(owner), member.id(), PASSWORD);
-        verify(accounts).offerTransfer(member.id(), NOW.plusSeconds(86400));
+    void shouldOnlyTransferAfterTargetAcceptsAndRevokePendingLinks() {
+        state.set(new AccountLifecycleMapper.State(true, owner.id(), member.id(), NOW.plusSeconds(86400)));
+        assertThatThrownBy(() -> service.acceptTransfer(principal(owner))).isInstanceOf(AuthException.class);
         verify(accounts, never()).demoteOwner(any());
-        var previous = state.get();
-        state.set(new AccountLifecycleMapper.State(true, owner.id(), owner.id(), previous.recoveryHash(), member.id(), NOW.plusSeconds(86400)));
-        assertThatThrownBy(() -> service.acceptTransfer(principal(owner), "replacement-password"))
-                .isInstanceOf(AuthException.class);
         when(accounts.demoteOwner(owner.id())).thenReturn(1);
-        when(accounts.promoteOwner(member.id())).thenAnswer(invocation -> {
-            var current = state.get();
-            state.set(new AccountLifecycleMapper.State(true, member.id(), owner.id(), current.recoveryHash(), member.id(), current.transferExpiresAt()));
-            return 1;
-        });
+        when(accounts.promoteOwner(member.id())).thenReturn(1);
         when(users.findUserProfile(member.id())).thenReturn(new AuthUser(member.id(), member.nickname(), member.avatar(), true, member.signature(), NOW));
-        assertThat(service.acceptTransfer(principal(member), "replacement-password").administrator()).isTrue();
+        assertThat(service.acceptTransfer(principal(member)).administrator()).isTrue();
         var order = inOrder(accounts);
         order.verify(accounts).demoteOwner(owner.id());
         order.verify(accounts).promoteOwner(member.id());
-        order.verify(accounts).saveRecovery(eq(member.id()), anyString());
         order.verify(accounts).clearTransfer();
         order.verify(accounts).revokePendingLinks(NOW);
-        assertThatThrownBy(() -> service.recover(PASSWORD, "a".repeat(43))).isInstanceOf(AuthException.class);
-        assertThat(service.recover("replacement-password", "a".repeat(43)).user().id()).isEqualTo(member.id());
     }
 
     @Test
     void shouldRejectExpiredOrDeletedTransferTarget() {
-        state.set(new AccountLifecycleMapper.State(true, owner.id(), null, null, member.id(), NOW));
-        assertThatThrownBy(() -> service.acceptTransfer(principal(member), PASSWORD)).isInstanceOf(AuthException.class);
+        state.set(new AccountLifecycleMapper.State(true, owner.id(), member.id(), NOW));
+        assertThatThrownBy(() -> service.acceptTransfer(principal(member))).isInstanceOf(AuthException.class);
         when(users.findUserProfile(member.id())).thenReturn(new AuthUser(member.id(), "朋友", "", false, "", NOW, NOW));
+        state.set(new AccountLifecycleMapper.State(true, owner.id(), member.id(), NOW.plusSeconds(60)));
+        assertThatThrownBy(() -> service.acceptTransfer(principal(member))).isInstanceOf(AuthException.class);
         assertThatThrownBy(() -> service.status(principal(member))).isInstanceOf(AuthException.class);
         verify(accounts, never()).promoteOwner(any());
     }

@@ -90,7 +90,7 @@ class QqLoginApplicationIT {
     void setup() {
         assertThat(jdbc.sql("SELECT current_database()").query(String.class).single()).isEqualTo("lycansync_qq_test");
         var activation = links.activation();
-        ownerToken = links.redeem(activation.url().substring(activation.url().indexOf("#token=") + 7), AuthSecrets.generate(), null, "owner-recovery-test-password").sessionToken();
+        ownerToken = links.redeem(activation.url().substring(activation.url().indexOf("#token=") + 7), AuthSecrets.generate(), null).sessionToken();
         when(client.exchange(org.mockito.ArgumentMatchers.eq("test-code"), org.mockito.ArgumentMatchers.any())).thenReturn(new QqIdentityClient.Identity(OPEN_ID, "QQ 昵称", DefaultAvatar.value()));
     }
 
@@ -182,7 +182,7 @@ class QqLoginApplicationIT {
     }
 
     @Test
-    void migrationsReleaseClosedAccountsAndVersionTheRemainingQqBinding() {
+    void migrationsReleaseClosedAccountsAndKeepOwnerSessionAndQqBinding() {
         String schema = "qq_migration_" + UUID.randomUUID().toString().replace("-", "");
         String jdbcUrl = POSTGRES.getJdbcUrl();
         var configuration = Flyway.configure().dataSource(jdbcUrl, POSTGRES.getUsername(), POSTGRES.getPassword())
@@ -209,6 +209,19 @@ class QqLoginApplicationIT {
             assertThat(migrationJdbc.sql("SELECT user_id FROM auth_qq_identity WHERE binding_id IS NOT NULL")
                     .query(UUID.class).list()).containsExactly(active);
             assertThat(migrationJdbc.sql("SELECT nickname FROM auth_qq_identity").query(String.class).single()).isEqualTo("正常 QQ");
+
+            configuration.target("35").load().migrate();
+            migrationJdbc.sql("UPDATE app_user SET administrator = true WHERE id = :id").param("id", active).update();
+            migrationJdbc.sql("UPDATE system_state SET initialized_at = now(), owner_recovery_user_id = :id, owner_recovery_hash = 'legacy'")
+                    .param("id", active).update();
+            migrationJdbc.sql("INSERT INTO auth_session(token_hash, user_id, expires_at) VALUES (repeat('a', 64), :id, now() + interval '1 day')")
+                    .param("id", active).update();
+            configuration.target("37").load().migrate();
+            assertThat(migrationJdbc.sql("SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'system_state'")
+                    .query(String.class).list()).contains("initialized_at").doesNotContain("owner_recovery_hash", "owner_recovery_user_id");
+            assertThat(migrationJdbc.sql("SELECT u.id FROM app_user u JOIN auth_session s ON s.user_id = u.id "
+                            + "JOIN auth_qq_identity q ON q.user_id = u.id WHERE u.administrator AND q.binding_id IS NOT NULL")
+                    .query(UUID.class).single()).isEqualTo(active);
         } finally {
             migrationJdbc.sql("DROP SCHEMA " + schema + " CASCADE").update();
         }
@@ -260,15 +273,10 @@ class QqLoginApplicationIT {
     }
 
     @Test
-    void ownerNeedsRecoveryButCanUnlinkWhenQqLoginIsDisabled() {
+    void ownerCanUnlinkWhenQqLoginIsDisabled() {
         var owner = sessions.authenticate(ownerToken);
         var binding = login.confirmBinding(ready(true).request(), VERIFIER, owner);
         var revision = UUID.fromString(binding.revision());
-        jdbc.sql("UPDATE system_state SET owner_recovery_user_id = NULL, owner_recovery_hash = NULL").update();
-        assertThatThrownBy(() -> login.unlinkBinding(owner, revision))
-                .isInstanceOf(AuthException.class).hasMessageContaining("设置恢复密码");
-        assertThat(login.binding(owner)).isEqualTo(binding);
-        accounts.saveRecovery(owner, null, "owner-recovery-test-password");
         settings.saveQqSettings(owner, new QqConfigurationRequest(false, "1234567", "", "https://example.com/api/auth/qq/callback"));
         assertThat(login.unlinkBinding(owner, revision).bound()).isFalse();
         assertThat(sessions.authenticate(ownerToken).administrator()).isTrue();

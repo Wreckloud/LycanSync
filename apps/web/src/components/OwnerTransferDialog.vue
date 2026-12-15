@@ -3,9 +3,9 @@ import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { X } from '@lucide/vue';
 import { authRequest } from '../auth/authApi';
 import { loadServerMembers } from '../settings/loadServerMembers';
-import PasswordField from './PasswordField.vue';
 import InlineFeedback from './InlineFeedback.vue';
 import MemberPicker, { type MemberOption } from './MemberPicker.vue';
+import OwnerCommand from './OwnerCommand.vue';
 import MemberIdentity from './MemberIdentity.vue';
 import { keepDialogFocus } from './dialogFocus';
 import { useBackdropDismiss } from './useBackdropDismiss';
@@ -15,8 +15,7 @@ export interface PendingOwnerTransfer extends MemberOption { expiresAt: string }
 const props = defineProps<{ initialOffer: PendingOwnerTransfer | null; disabled?: boolean; returning?: boolean }>();
 const emit = defineEmits<{ close: []; changed: []; notice: [message: string] }>();
 const offer = ref(props.initialOffer);
-const step = ref<'password' | 'members' | 'confirm' | 'status'>(offer.value ? 'status' : 'password');
-const password = ref('');
+const step = ref<'members' | 'confirm' | 'status'>(offer.value ? 'status' : 'members');
 const selected = ref<MemberOption | null>(null);
 const search = ref('');
 const memberScroll = ref(0);
@@ -30,9 +29,9 @@ const dialog = ref<HTMLElement | null>(null);
 const stage = ref<HTMLElement | null>(null);
 const locked = computed(() => busy.value || !!props.disabled);
 const expired = computed(() => !!offer.value && Date.parse(offer.value.expiresAt) <= now.value);
-const title = computed(() => ({ password: '验证服主恢复密码', members: '选择接任成员', confirm: '确认转让服主', status: '服主转让' })[step.value]);
+const title = computed(() => ({ members: '选择接任成员', confirm: '在服务器确认转让', status: '服主转让' })[step.value]);
 const closeInHeader = computed(() => step.value === 'members' || step.value === 'status' && !offer.value && !administrator.value);
-const closeLabel = computed(() => step.value === 'members' || props.returning ? '返回' : '关闭');
+const closeLabel = computed(() => props.returning ? '返回' : '关闭');
 const controller = new AbortController();
 const backdropEvents = useBackdropDismiss(close);
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -41,34 +40,24 @@ let animation: Animation | undefined;
 let motion = 0;
 function close() {
   if (locked.value) return;
-  if (step.value === 'confirm') { step.value = 'members'; error.value = ''; }
-  else if (step.value === 'members') { step.value = 'password'; error.value = ''; }
+  if (step.value === 'confirm') { stopStatusRead(); step.value = 'members'; error.value = ''; }
   else emit('close');
 }
 function current() { return !controller.signal.aborted; }
 function signal() { return AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]); }
-async function verifyPassword() {
-  if (locked.value) return;
-  busy.value = true; error.value = '';
-  try {
-    await authRequest('account/transfer/verify', 'POST', { password: password.value }, signal());
-    if (current()) { memberScroll.value = 0; step.value = 'members'; }
-  } catch (reason) { if (current()) error.value = reason instanceof Error ? reason.message : '无法验证恢复密码，请重试。'; }
-  finally { if (current()) busy.value = false; }
+function select(member: MemberOption) {
+  // 命令只拼接标准 UUID，不允许昵称或任意服务器返回值进入终端。
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(member.userId)) {
+    error.value = '成员 ID 无效，请重新选择。';
+    return;
+  }
+  selected.value = member;
+  step.value = 'confirm';
+  error.value = '';
 }
-function select(member: MemberOption) { selected.value = member; step.value = 'confirm'; error.value = ''; }
-function restart() { stopStatusRead(); password.value = ''; selected.value = null; error.value = ''; ended.value = ''; step.value = 'password'; }
-async function submit() {
-  if (locked.value || !selected.value) return;
-  busy.value = true; error.value = '';
-  try {
-    await authRequest('account/transfer', 'POST', { targetId: selected.value.userId, password: password.value }, signal());
-    if (!current()) return;
-    password.value = ''; offer.value = null; step.value = 'status';
-    emit('notice', '转让已发起，等待对方接受。'); emit('changed');
-    await refreshStatus();
-  } catch (reason) { if (current()) error.value = reason instanceof Error ? reason.message : '无法发起转让，请重试。'; }
-  finally { if (current()) busy.value = false; }
+function restart() {
+  stopStatusRead();
+  offer.value = null; selected.value = null; error.value = ''; ended.value = ''; step.value = 'members';
 }
 async function cancelTransfer() {
   if (locked.value) return;
@@ -90,12 +79,12 @@ function stopStatusRead() {
 }
 function schedule() {
   clearTimeout(timer);
-  if (current() && step.value === 'status' && !ended.value && !expired.value && document.visibilityState === 'visible') {
+  if (current() && (step.value === 'status' || step.value === 'confirm') && !ended.value && !expired.value && document.visibilityState === 'visible') {
     timer = setTimeout(() => { if (locked.value) schedule(); else void refreshStatus(); }, 5_000);
   }
 }
 async function refreshStatus() {
-  if (!current() || reading.value || step.value !== 'status') return;
+  if (!current() || reading.value || (step.value !== 'status' && step.value !== 'confirm')) return;
   const request = new AbortController();
   statusRequest = request;
   reading.value = true;
@@ -106,6 +95,11 @@ async function refreshStatus() {
     now.value = Date.now();
     error.value = '';
     administrator.value = status.administrator;
+    if (step.value === 'confirm') {
+      if (status.administrator && (!status.outgoingTransfer || Date.parse(status.outgoingTransfer.expiresAt) <= now.value)) return;
+      step.value = 'status';
+      if (status.administrator) emit('changed');
+    }
     if (!status.administrator) {
       ended.value = '权限已交接，你已成为普通成员。'; offer.value = null;
       emit('notice', ended.value); emit('changed'); window.dispatchEvent(new Event('lycan:account-updated'));
@@ -116,7 +110,7 @@ async function refreshStatus() {
   } catch (reason) { if (current() && statusRequest === request) error.value = reason instanceof Error ? reason.message : '无法读取转让状态，请重试。'; }
   finally { if (current() && statusRequest === request) { statusRequest = undefined; reading.value = false; schedule(); } }
 }
-function visibilityChanged() { if (document.visibilityState === 'visible' && step.value === 'status' && !locked.value) void refreshStatus(); else clearTimeout(timer); }
+function visibilityChanged() { if (document.visibilityState === 'visible' && !locked.value) void refreshStatus(); else clearTimeout(timer); }
 function retire(element: Element) { (element as HTMLElement).inert = true; element.setAttribute('aria-hidden', 'true'); }
 function activate(element: Element) { (element as HTMLElement).inert = false; element.removeAttribute('aria-hidden'); }
 watch(step, async () => {
@@ -144,7 +138,7 @@ watch(step, async () => {
   schedule();
 });
 onMounted(() => { dialog.value?.focus(); schedule(); document.addEventListener('visibilitychange', visibilityChanged); });
-onScopeDispose(() => { controller.abort(); stopStatusRead(); animation?.cancel(); password.value = ''; document.removeEventListener('visibilitychange', visibilityChanged); });
+onScopeDispose(() => { controller.abort(); stopStatusRead(); animation?.cancel(); document.removeEventListener('visibilitychange', visibilityChanged); });
 </script>
 
 <template>
@@ -154,29 +148,22 @@ onScopeDispose(() => { controller.abort(); stopStatusRead(); animation?.cancel()
       <div ref="stage" class="owner-transfer-stage">
         <Transition name="entry-page" @before-enter="activate" @before-leave="retire">
           <div v-if="step === 'members' || step === 'confirm'" v-show="step === 'members'" class="owner-transfer-page" :data-active="step === 'members'">
-            <p>选择一位成员接任服主，下一步核对交接信息。</p>
+            <p>选择一位成员接任服主，下一步在服务器终端确认。</p>
+            <InlineFeedback :message="error" />
             <MemberPicker v-model:search="search" v-model:scroll-position="memberScroll" :load="loadServerMembers" :selected="selected?.userId" :disabled="locked" label="搜索服务器成员" @select="select" />
           </div>
         </Transition>
         <Transition name="entry-page" @before-leave="retire">
           <div v-if="step !== 'members'" :key="step" class="owner-transfer-page" data-active="true">
-            <form v-if="step === 'password'" @submit.prevent="verifyPassword">
-              <p>请输入当前服主恢复密码，再选择接任成员。</p>
-              <PasswordField id="owner-transfer-password" v-model="password" label="服主恢复密码" :disabled="locked" required />
-              <InlineFeedback :message="error" :pending="busy ? '正在验证…' : ''" />
-              <div class="card-actions"><button type="button" :disabled="locked" @click="close">{{ returning ? '返回' : '关闭' }}</button><button class="confirm-button card-actions-end" :disabled="locked">下一步</button></div>
-            </form>
-            <form v-else-if="step === 'confirm'" @submit.prevent="submit">
-              <p>确认将服务器的管理权限转让给这位成员？</p>
-              <MemberIdentity v-if="selected" :member="selected" description="接受转让后成为服主" />
-              <p>对方需在 24 小时内接受并设置自己的恢复密码，也可以拒绝。超时后转让自动失效。</p>
-              <p>对方接受前，你仍是服主，可随时在“服主管理 → 转让服主”查看或撤回。</p>
-              <p>请同时移交服务器管理权限。能操作服务器终端的人可以登录接任者的服主账号。</p>
-              <p>对方接受后，权限交接即完成，你将成为普通成员，无法撤回。原服主恢复密码及未使用的账号邀请、恢复链接将失效。</p>
-              <InlineFeedback :message="error" :pending="busy ? '正在发起转让…' : ''" />
-              <button v-if="error" type="button" :disabled="locked" @click="step = 'password'; password = ''; error = ''">重新验证密码</button>
-              <div class="card-actions"><button type="button" :disabled="locked" @click="close">返回</button><button class="confirm-button card-actions-end" :disabled="locked">发起转让</button></div>
-            </form>
+            <template v-if="step === 'confirm'">
+              <MemberIdentity v-if="selected" :member="selected" :description="'账号 ID ' + selected.userId" />
+              <p>在服务器部署目录运行以下命令。核对终端显示的昵称和账号 ID，确认无误后输入 yes 发起转让。</p>
+              <OwnerCommand v-if="selected" :command="'sudo python3 install.py --transfer-owner ' + selected.userId" />
+              <p>对方需在 24 小时内打开「设置 → 账号设置 → 查看转让」确认。接受前你仍是服主，可在「服主管理 → 转让服主」撤回。</p>
+              <p>接任后你将成为普通成员，未使用的账号链接会失效。请同步移交服务器权限，能操作终端的人可以登录新服主账号。</p>
+              <InlineFeedback :message="error" />
+              <div class="card-actions"><button type="button" :disabled="locked" @click="close">重新选择</button><button type="button" class="settings-button card-actions-end" :disabled="locked" @click="emit('close')">{{ returning ? '返回注销' : '关闭' }}</button></div>
+            </template>
             <template v-else>
               <p>{{ ended || (expired ? '转让已过期，你仍是服主。' : '正在等待对方接受，完成前你仍是服主。') }}</p>
               <MemberIdentity v-if="offer" :member="offer" :description="expired ? '未在有效期内接受' : '等待接受转让'" />
@@ -198,7 +185,8 @@ onScopeDispose(() => { controller.abort(); stopStatusRead(); animation?.cancel()
 h2 { margin: 0; font-size: 22px; line-height: 32px; }
 p { margin: 0; font-size: 13px; line-height: 20px; color: var(--muted); }
 .owner-transfer-stage { position: relative; overflow: hidden; }
-.owner-transfer-page, .owner-transfer-page form { display: grid; gap: 12px; min-width: 0; }
+.owner-transfer-page { display: grid; gap: 12px; min-width: 0; }
+.owner-transfer-page :deep(.member-identity small) { overflow-wrap: anywhere; user-select: text; }
 .owner-transfer-page.entry-page-leave-active { position: absolute; inset: 0; }
 @media (max-width: 420px) { .owner-transfer-dialog { padding: 20px; } }
 </style>

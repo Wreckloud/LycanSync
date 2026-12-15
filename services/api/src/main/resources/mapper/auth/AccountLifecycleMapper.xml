@@ -4,17 +4,9 @@
     <select id="state" resultType="com.lycansync.api.auth.mapper.AccountLifecycleMapper$State" useCache="false">
         SELECT initialized_at IS NOT NULL AS initialized,
             (SELECT id FROM app_user WHERE administrator = TRUE AND deleted_at IS NULL) AS owner_id,
-            owner_recovery_user_id AS recovery_user_id, owner_recovery_hash AS recovery_hash,
             transfer_target_user_id AS transfer_target_id, transfer_expires_at
         FROM system_state WHERE id = 1
     </select>
-    <update id="saveRecovery">
-        UPDATE system_state SET owner_recovery_user_id = #{userId}, owner_recovery_hash = #{hash}
-        WHERE id = 1
-    </update>
-    <update id="offerTransfer">
-        UPDATE system_state SET transfer_target_user_id = #{targetId}, transfer_expires_at = #{expires} WHERE id = 1
-    </update>
     <update id="clearTransfer">
         UPDATE system_state SET transfer_target_user_id = NULL, transfer_expires_at = NULL WHERE id = 1
     </update>
@@ -24,9 +16,6 @@
     <update id="promoteOwner">
         UPDATE app_user SET administrator = TRUE WHERE id = #{userId} AND administrator = FALSE AND deleted_at IS NULL
     </update>
-    <select id="candidates" resultType="com.lycansync.api.auth.mapper.AccountLifecycleMapper$Candidate">
-        SELECT id, nickname FROM app_user WHERE administrator = FALSE AND deleted_at IS NULL ORDER BY created_at, id
-    </select>
     <update id="closeAccount">
         UPDATE app_user SET deleted_at = #{now}, nickname = '账号已注销', avatar = '', signature = ''
         WHERE id = #{userId} AND administrator = FALSE AND deleted_at IS NULL

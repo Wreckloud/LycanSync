@@ -166,7 +166,7 @@ export async function startDesktopApi(nickname = '测试小狼', chatActivity?: 
       }
       if (path === '/api/auth/account') {
         response.setHeader('Content-Type', 'application/json');
-        response.end(JSON.stringify({ administrator: user.administrator, recoveryConfigured: true }));
+        response.end(JSON.stringify({ administrator: user.administrator }));
         return;
       }
       if (path === '/api/presence/heartbeat') {

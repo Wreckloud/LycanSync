@@ -26,7 +26,6 @@ import GroupMenu from '../components/GroupMenu.vue';
 import CallControls from '../components/CallControls.vue';
 import ScreenShareCustomQuality from '../components/ScreenShareCustomQuality.vue';
 import UpdateRestartDialog from '../components/UpdateRestartDialog.vue';
-import RecoveryPasswordDialog from '../components/RecoveryPasswordDialog.vue';
 import LogoutConfirmDialog from '../components/LogoutConfirmDialog.vue';
 import ProjectAttribution from '../components/ProjectAttribution.vue';
 import { useLoadingHint } from '../components/useLoadingHint';
@@ -42,7 +41,6 @@ const tabs = [{ id: 'accompaniment', label: '伴奏分享' }, { id: 'volume', la
 const text = ref('和朋友一起玩游戏');
 const signature = ref('这是一段较长的签名，用来检查换行、字数与输入区域。');
 const password = ref('preview-only');
-const confirmation = ref('');
 const volume = ref(100);
 const checked = ref(true);
 const mode = ref<VoiceMode>('voice');
@@ -63,7 +61,7 @@ const processingEnabled = ref(false);
 const sharing = ref(false);
 const shareAudio = ref(false);
 const voiceBalance = ref(true);
-const dialog = ref<'update' | 'password' | 'logout' | null>(null);
+const dialog = ref<'update' | 'logout' | null>(null);
 const dialogError = ref('');
 const notice = ref<{ message: string; kind?: 'success' } | null>(null);
 const interaction = ref('点击控件可以检查交互；所有数据仅保留在此页面。');
@@ -87,7 +85,7 @@ function showNotice(success: boolean) {
   notice.value = { message: success ? '预览：片段已保存。' : '预览：连接暂时中断，请重试。', kind: success ? 'success' : undefined };
 }
 function openDialog(kind: NonNullable<typeof dialog.value>) { dialogError.value = ''; dialog.value = kind; }
-function inspectDialog() { dialogError.value = '这是预览反馈，没有更新、退出账号或保存密码。'; }
+function inspectDialog() { dialogError.value = '这是预览反馈，没有更新或退出账号。'; }
 function chooseFile(event: Event) { fileName.value = (event.target as HTMLInputElement).files?.[0]?.name ?? '未选择文件'; }
 onScopeDispose(() => clearTimeout(finishTimer));
 
@@ -95,7 +93,7 @@ onScopeDispose(() => clearTimeout(finishTimer));
 const componentPaths = Object.keys(import.meta.glob(['../components/**/*.vue', '../App.vue', '../AuthRoot.vue', '../overlay/*.vue']));
 const directNames = new Set(['Avatar', 'IconButton', 'SegmentedControl', 'RangeValue', 'PasswordField', 'ExpandSection', 'InlineFeedback',
   'AppNotice', 'DialogTransition', 'HorizontalScroll', 'VoiceLevelMic', 'MemberIdentity', 'ActivityStatus', 'VoiceModeSwitch',
-  'PresenceModeSwitch', 'GroupMenu', 'CallControls', 'ScreenShareCustomQuality', 'UpdateRestartDialog', 'RecoveryPasswordDialog',
+  'PresenceModeSwitch', 'GroupMenu', 'CallControls', 'ScreenShareCustomQuality', 'UpdateRestartDialog',
   'LogoutConfirmDialog', 'ProjectAttribution']);
 const compositeNames = new Set(['GroupChat', 'GroupMembersPanel', 'ParticipantCard', 'PersonalStatusCard', 'ProfilePopover', 'ChatFileCard',
   'ChatImage', 'ScreenSharePicker', 'StartupUpdate', 'SettingsView', 'AudioSettings', 'ProfileSettings', 'ScreenShareSettings']);
@@ -179,7 +177,7 @@ async function showComponent(name: string) {
 
       <article class="preview-comparison" id="compare-dialog">
         <header><span class="preview-label preview-label-neutral">内部整理 · 保留现状</span><h3>弹窗统一的是外壳责任，不是所有弹窗都长一样</h3><p>普通确认弹窗重复维护边框、标题、滚动和操作区。已有 DialogTransition 负责背景隔离与过渡，这部分继续复用。</p></header>
-        <div class="preview-actions"><button type="button" @click="openDialog('update')">打开真实更新确认框</button><button type="button" @click="openDialog('password')">打开真实密码表单</button><button type="button" @click="openDialog('logout')">打开真实退出确认框</button></div>
+        <div class="preview-actions"><button type="button" @click="openDialog('update')">打开真实更新确认框</button><button type="button" @click="openDialog('logout')">打开真实退出确认框</button></div>
         <footer>这些都直接使用当前组件。已收敛四处普通外壳样式，没有增加壳组件；裁剪、观看和多步选择器不强行合并。</footer>
       </article>
     </section>
@@ -197,7 +195,7 @@ async function showComponent(name: string) {
         <article class="preview-sample" data-preview-components="InlineFeedback AppNotice"><header><h3>局部反馈与全局通知</h3><span>InlineFeedback / AppNotice</span></header><InlineFeedback message="示例失败：无法保存，请重试。" /><InlineFeedback status="这是持续状态说明。" /><div class="preview-actions"><button type="button" @click="showNotice(true)">显示成功通知</button><button type="button" @click="showNotice(false)">显示异常通知</button></div><p>顶部通知直接复用正式组件，4 秒后自动关闭。</p></article>
         <article class="preview-sample" data-preview-components="ExpandSection"><header><h3>展开区域与短过渡</h3><span>ExpandSection</span></header><button type="button" class="settings-button" :aria-expanded="expanded" aria-controls="preview-expanded" @click="expanded = !expanded">{{ expanded ? '收起详细选项' : '展开详细选项' }}<ChevronDown :size="15" /></button><ExpandSection :open="expanded" id="preview-expanded"><div class="preview-expand-content"><label class="settings-field">示例选项<select><option>系统默认</option><option>手动选择</option></select></label><InlineFeedback status="展开只影响本页内容，不加载设备。" /></div></ExpandSection><p>连续点击，观察反向衔接。也可在系统开启减少动态效果后重试。</p></article>
         <article class="preview-sample" data-preview-components="Avatar MemberIdentity ActivityStatus PersonalStatusCard ProfilePopover ProfileSettings"><header><h3>身份、头像与活动长文本</h3><span>MemberIdentity / ActivityStatus；群头像为布局示例</span></header><MemberIdentity :member="{ nickname: '朋友的昵称', avatar: '' }" description="正在游戏" /><div class="preview-actions"><span class="preview-group-avatar"><Avatar :icon-size="24" /></span><span>群头像保留圆角方形。</span></div><div class="preview-activity" @mouseenter="activityHovered = true" @mouseleave="activityHovered = false"><ActivityStatus type="GAME" text="正在玩 一款名字很长很长的游戏，用来检查溢出内容是否在悬停时滚动" :active="activityHovered" /></div><p>鼠标移入长文本，检查溢出往返与移出复位。</p></article>
-        <article class="preview-sample" data-preview-components="GroupMenu DialogTransition UpdateRestartDialog RecoveryPasswordDialog LogoutConfirmDialog"><header><h3>群菜单与弹窗</h3><span>真实组件，事件不连接业务</span></header><div class="preview-group-heading"><GroupMenu :group="group" @select="interaction = `选择了群菜单 ${$event}，未执行真实操作。`" /></div><div class="preview-actions"><button type="button" @click="openDialog('update')">更新确认</button><button type="button" @click="openDialog('password')">密码表单</button><button type="button" @click="openDialog('logout')">退出确认</button></div><p>检查外部点击、Esc、Tab 循环及关闭后的焦点。</p></article>
+        <article class="preview-sample" data-preview-components="GroupMenu DialogTransition UpdateRestartDialog LogoutConfirmDialog"><header><h3>群菜单与弹窗</h3><span>真实组件，事件不连接业务</span></header><div class="preview-group-heading"><GroupMenu :group="group" @select="interaction = `选择了群菜单 ${$event}，未执行真实操作。`" /></div><div class="preview-actions"><button type="button" @click="openDialog('update')">更新确认</button><button type="button" @click="openDialog('logout')">退出确认</button></div><p>检查外部点击、Esc、Tab 循环及关闭后的焦点。</p></article>
         <article class="preview-sample preview-sample-wide"><header><h3>成员卡片与底部语音栏</h3><span>交互设计预览</span></header>
           <iframe title="成员卡片与底部语音栏交互预览" sandbox="allow-scripts" :srcdoc="voiceRoomPreview" style="width:100%;height:510px;border:0" />
         </article>
@@ -222,6 +220,5 @@ async function showComponent(name: string) {
   </main>
   <AppNotice v-if="notice" :key="notice.message" :message="notice.message" :kind="notice.kind" @dismiss="notice = null" />
   <DialogTransition><UpdateRestartDialog v-if="dialog === 'update'" version="0.5.5" :busy="false" :error="dialogError" @cancel="dialog = null" @confirm="inspectDialog" /></DialogTransition>
-  <DialogTransition><RecoveryPasswordDialog v-if="dialog === 'password'" v-model:password="password" v-model:confirmation="confirmation" :configured="false" :busy="false" :error="dialogError" @cancel="dialog = null" @save="inspectDialog" /></DialogTransition>
   <DialogTransition><LogoutConfirmDialog v-if="dialog === 'logout'" :administrator="false" :busy="false" :error="dialogError" @cancel="dialog = null" @confirm="inspectDialog" /></DialogTransition>
 </template>

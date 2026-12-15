@@ -104,7 +104,7 @@ public class QqLoginController {
     }
 
     @DeleteMapping("/binding")
-    @Operation(summary = "解除当前账号的 QQ 绑定", description = "保留原账号和现有会话，服主须已经设置恢复密码")
+    @Operation(summary = "解除当前账号的 QQ 绑定", description = "保留原账号和现有会话，仅解除本次确认的绑定")
     public ResponseEntity<QqLoginService.Binding> unlink(@Valid @RequestBody UnlinkRequest request,
                                                         @AuthenticationPrincipal AuthenticatedUser user) {
         return noStore(login.unlinkBinding(user, request.revision()));

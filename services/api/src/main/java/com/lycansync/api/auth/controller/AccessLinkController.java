@@ -70,7 +70,7 @@ public class AccessLinkController {
     @Operation(summary = "确认加入、激活或恢复", description = "成功后原子消耗链接并签发当前设备会话。服主登录替换旧会话并取消待确认转让")
     public ResponseEntity<LoginResponse> redeem(@Valid @RequestBody AccessRedeemRequest request,
                                               @AuthenticationPrincipal AuthenticatedUser user) {
-        return noStore(links.redeem(request.token(), request.redemptionKey(), user, request.recoveryPassword()));
+        return noStore(links.redeem(request.token(), request.redemptionKey(), user));
     }
 
     @GetMapping("/access/links")

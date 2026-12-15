@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from install import owner_login, prepare_downloads, wait_for_api
+from install import owner_login, prepare_downloads, transfer_owner, wait_for_api
 
 
 class OwnerLoginTest(unittest.TestCase):
@@ -47,6 +47,41 @@ class OwnerLoginTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "HTTPS"):
             owner_login(["docker", "compose"])
         run.assert_not_called()
+
+
+@patch("install.sys.stdin.isatty", return_value=True)
+@patch("install.sys.stdout.isatty", return_value=True)
+@patch("install.subprocess.check_output")
+@patch("install.subprocess.run")
+class TransferOwnerTest(unittest.TestCase):
+    target = "9b58caf0-e33a-4c46-b9bb-9a1c194fbec3"
+
+    def test_invalid_target_or_missing_member_never_writes(self, run, read, *_):
+        with self.assertRaisesRegex(SystemExit, "ID 无效"):
+            transfer_owner([], "invalid")
+        read.assert_not_called()
+        read.return_value = b""
+        with self.assertRaisesRegex(SystemExit, "接任成员"):
+            transfer_owner([], self.target)
+        run.assert_not_called()
+
+    @patch("builtins.print")
+    @patch("builtins.input", side_effect=["", "yes"])
+    def test_only_confirmed_transfer_writes_for_the_reviewed_member(self, prompt, output, run, read, *_):
+        owner = "d2419549-dd55-4b37-8181-b12b61cb6baa"
+        read.return_value = '{"owner":"%s","nickname":"小狼\\n朋友"}' % owner
+        transfer_owner([], self.target)
+        run.assert_not_called()
+        output.assert_any_call(f"接任成员：'小狼\\n朋友'  账号 ID：{self.target}")
+        transfer_owner([], self.target)
+        run.assert_called_once()
+        sql = run.call_args.kwargs["input"].decode()
+        self.assertIn(owner, sql)
+        self.assertIn(self.target, sql)
+        self.assertNotIn("小狼", sql)
+        self.assertIn("FOR UPDATE", sql)
+        self.assertIn("transfer_expires_at <= now()", sql)
+        self.assertTrue(run.call_args.kwargs["check"])
 
 
 class ApiReadinessTest(unittest.TestCase):

@@ -1,3 +1,5 @@
+export const OWNER_LOGIN_COMMAND = 'sudo python3 install.py --owner-login';
+
 export interface AccessLinkRecord {
   id: string;
   kind: 'INVITE' | 'RECOVERY' | 'ACTIVATE';

@@ -32,7 +32,6 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -70,7 +69,7 @@ class QqLoginServiceTests {
         doAnswer(invocation -> { ((Consumer<org.springframework.transaction.TransactionStatus>) invocation.getArgument(0))
                 .accept(new SimpleTransactionStatus()); return null; }).when(transactions).executeWithoutResult(any());
         service = new QqLoginService(new QqConfigurationService(settings, configurations), client, identities, users, access, sessions,
-                mock(AccountLifecycleService.class), transactions, Clock.fixed(NOW, ZoneOffset.UTC), invitations, ownerSettings);
+                transactions, Clock.fixed(NOW, ZoneOffset.UTC), invitations, ownerSettings);
     }
 
     @Test

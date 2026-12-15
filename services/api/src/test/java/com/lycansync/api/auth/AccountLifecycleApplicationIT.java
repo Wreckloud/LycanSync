@@ -57,15 +57,11 @@ class AccountLifecycleApplicationIT {
     @Autowired private ChatService chat;
 
     @Test
-    void shouldRecoverTransferAndCloseWhileClearingProfileAndPreservingMessages() {
+    void shouldTransferAndCloseWhileClearingProfileAndPreservingMessages() {
         assertThat(jdbc.sql("SELECT current_database()").query(String.class).single()).isEqualTo("lycansync_lifecycle_test");
         var activation = links.activation();
-        String password = "owner-recovery-test-password";
-        var first = links.redeem(token(activation), AuthSecrets.generate(), null, password);
-        var recovered = accounts.recover(password, AuthSecrets.generate());
-        assertThat(recovered.user().id()).isEqualTo(first.user().id());
-        assertThatThrownBy(() -> sessions.authenticate(first.sessionToken())).isInstanceOf(AuthException.class);
-        var owner = sessions.authenticate(recovered.sessionToken());
+        var first = links.redeem(token(activation), AuthSecrets.generate(), null);
+        var owner = sessions.authenticate(first.sessionToken());
         var invitation = links.create(owner, new AccessLinkRequest("INVITE", null, "测试"));
         var joined = links.redeem(token(invitation), AuthSecrets.generate(), null);
         var member = sessions.authenticate(joined.sessionToken());
@@ -73,15 +69,15 @@ class AccountLifecycleApplicationIT {
         groups.addMember(group.id(), owner, member.id());
         var message = chat.sendMessage(group.id(), owner, "保留这条消息", null, null, null, null);
         groups.transferOwner(group.id(), owner, member.id());
-        accounts.offerTransfer(owner, member.id(), password);
-        accounts.acceptTransfer(member, "new-owner-recovery-password");
-        assertThat(sessions.authenticate(recovered.sessionToken()).administrator()).isFalse();
+        jdbc.sql("UPDATE system_state SET transfer_target_user_id = :id, transfer_expires_at = now() + interval '24 hours' WHERE id = 1")
+                .param("id", member.id()).update();
+        accounts.acceptTransfer(member);
+        assertThat(sessions.authenticate(first.sessionToken()).administrator()).isFalse();
         assertThat(sessions.authenticate(joined.sessionToken()).administrator()).isTrue();
-        assertThatThrownBy(() -> accounts.recover(password, AuthSecrets.generate())).isInstanceOf(AuthException.class);
         jdbc.sql("UPDATE app_user SET avatar = 'old-avatar', signature = 'old-signature' WHERE id = :userId")
                 .param("userId", owner.id()).update();
         accounts.closeAccount(owner, first.user().nickname());
-        assertThatThrownBy(() -> sessions.authenticate(recovered.sessionToken())).isInstanceOf(AuthException.class);
+        assertThatThrownBy(() -> sessions.authenticate(first.sessionToken())).isInstanceOf(AuthException.class);
         assertThat(groups.findGroup(group.id(), member).members()).hasSize(1);
         var historical = chat.findMessages(group.id(), member, null, null).messages().stream()
                 .filter(item -> message.id().equals(item.id())).findFirst().orElseThrow();
