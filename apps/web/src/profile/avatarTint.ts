@@ -29,7 +29,12 @@ export function readAvatarTint(image: HTMLImageElement, use: 'panel' | 'brush' =
   const source = image.getAttribute('src');
   if (!source || !image.naturalWidth || !image.naturalHeight) return undefined;
   const cached = tints.get(source);
-  if (cached) return cached[use];
+  if (cached) {
+    // 资料卡和标注笔共用取色结果，优先保留最近使用的头像。
+    tints.delete(source);
+    tints.set(source, cached);
+    return cached[use];
+  }
   const canvas = image.ownerDocument.createElement('canvas');
   canvas.width = canvas.height = 24;
   try {

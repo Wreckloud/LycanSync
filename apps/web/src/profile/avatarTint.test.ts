@@ -24,6 +24,23 @@ it('复用同一头像的取色结果，释放临时画布；更换头像重新�
   expect(drawImage).toHaveBeenCalledTimes(2);
 });
 
+it('第九个头像淘汰最久未用的一项，保留刚用作笔色的头像', () => {
+  const drawImage = vi.fn();
+  const canvas = { getContext: () => ({ drawImage,
+    getImageData: () => ({ data: new Uint8ClampedArray([0, 255, 0, 255]) }) }) };
+  const read = (id: number, use: 'panel' | 'brush' = 'panel') => readAvatarTint({
+    getAttribute: () => `cache:${id}`, naturalWidth: 24, naturalHeight: 24,
+    ownerDocument: { createElement: () => canvas },
+  } as unknown as HTMLImageElement, use);
+  for (let id = 1; id <= 8; id++) read(id);
+  read(1, 'brush');
+  read(9);
+  read(1);
+  expect(drawImage).toHaveBeenCalledTimes(9);
+  read(2);
+  expect(drawImage).toHaveBeenCalledTimes(10);
+});
+
 it('图片读取失败只撤掉装饰，不影响卡片展示', () => {
   const canvas = { width: 0, height: 0, getContext: () => { throw new Error('unreadable'); } };
   const image = { getAttribute: () => 'avatar:unreadable', naturalWidth: 256, naturalHeight: 256,
