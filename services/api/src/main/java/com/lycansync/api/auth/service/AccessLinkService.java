@@ -324,7 +324,7 @@ public class AccessLinkService {
             // 原响应丢失时，只有原客户端的独立重试凭据能取回同一账号。
             AuthUser previous = users.findUserProfile(link.resultUserId());
             if (previous == null) throw notFound();
-            AuthenticatedUser session = users.findSessionUser(AuthSecrets.hash(sessionToken), now);
+            var session = users.findSessionUser(AuthSecrets.hash(sessionToken), now);
             if (session == null || !session.id().equals(previous.id())) throw invalid("原会话已结束，请联系服主恢复登录");
             return new LoginResponse(sessionToken, previous);
         }

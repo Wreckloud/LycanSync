@@ -1,7 +1,6 @@
 package com.lycansync.api.auth.model;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
-import org.apache.ibatis.annotations.AutomapConstructor;
 
 import java.util.UUID;
 
@@ -14,7 +13,6 @@ import java.util.UUID;
 public record AuthenticatedUser(UUID id, String nickname, boolean administrator,
                                 @JsonIgnore String sessionHash) {
 
-    @AutomapConstructor
     public AuthenticatedUser(UUID id, String nickname, boolean administrator) {
         this(id, nickname, administrator, null);
     }

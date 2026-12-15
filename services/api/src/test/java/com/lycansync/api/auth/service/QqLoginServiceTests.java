@@ -128,7 +128,7 @@ class QqLoginServiceTests {
         assertThat(response.newAccount()).isFalse();
         assertThatThrownBy(() -> service.exchange(start.request(), VERIFIER)).isInstanceOf(AuthException.class);
         when(users.findSessionUser(AuthSecrets.hash(response.sessionToken()), NOW))
-                .thenReturn(new AuthenticatedUser(user.id(), user.nickname(), true));
+                .thenReturn(new AuthMapper.SessionUser(user.id(), user.nickname(), true, NOW.plusSeconds(60)));
         assertThat(service.exchange(start.request(), VERIFIER)).isEqualTo(response);
         verify(sessions, times(1)).issueSession(any(), anyString());
         verify(users, never()).insertUser(any(), any());
@@ -151,7 +151,8 @@ class QqLoginServiceTests {
     @Test
     void bindingRequiresSameOriginalAccountAndSessionAndNeverOverwritesAnotherIdentity() {
         var owner = new AuthenticatedUser(UUID.randomUUID(), "服主", true, "original-hash");
-        when(users.findSessionUser(owner.sessionHash(), NOW)).thenReturn(owner);
+        when(users.findSessionUser(owner.sessionHash(), NOW))
+                .thenReturn(new AuthMapper.SessionUser(owner.id(), owner.nickname(), owner.administrator(), NOW.plusSeconds(60)));
         var start = start(true, owner); ready(start);
         assertThatThrownBy(() -> service.exchange(start.request(), VERIFIER)).isInstanceOf(AuthException.class);
         assertThatThrownBy(() -> service.confirmBinding(start.request(), VERIFIER,

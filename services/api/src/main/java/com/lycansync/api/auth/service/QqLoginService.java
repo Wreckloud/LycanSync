@@ -171,7 +171,7 @@ public class QqLoginService {
             String token = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
                     java.util.HexFormat.of().parseHex(AuthSecrets.hash(request + ":" + verifier)));
             if (flow.completed != null) {
-                AuthenticatedUser active = users.findSessionUser(AuthSecrets.hash(token), now());
+                var active = users.findSessionUser(AuthSecrets.hash(token), now());
                 if (flow.completed.plusSeconds(120).isBefore(now()) || active == null || !active.id().equals(flow.resultUser)) {
                     throw invalid("此次登录已经结束，请重新授权");
                 }
@@ -269,7 +269,7 @@ public class QqLoginService {
         });
     }
 
-    private AuthenticatedUser requireCurrentSession(AuthenticatedUser user) {
+    private AuthMapper.SessionUser requireCurrentSession(AuthenticatedUser user) {
         var current = users.findSessionUser(user.sessionHash(), now());
         if (current == null || !current.id().equals(user.id())) throw invalid("原账号会话已失效，请重新登录");
         return current;

@@ -18,8 +18,8 @@
         INSERT INTO auth_session (token_hash, user_id, expires_at) VALUES (#{hash}, #{userId}, #{expires})
         ON CONFLICT (user_id) DO UPDATE SET token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at
     </insert>
-    <select id="findSessionUser" resultType="com.lycansync.api.auth.model.AuthenticatedUser">
-        SELECT u.id, u.nickname, u.administrator FROM app_user u
+    <select id="findSessionUser" resultType="com.lycansync.api.auth.mapper.AuthMapper$SessionUser">
+        SELECT u.id, u.nickname, u.administrator, s.expires_at AS expiresAt FROM app_user u
         JOIN auth_session s ON s.user_id = u.id WHERE s.token_hash = #{hash} AND s.expires_at &gt; #{now}
             AND u.deleted_at IS NULL AND u.banned_at IS NULL
     </select>
@@ -38,7 +38,7 @@
     <update id="extendSession">
         UPDATE auth_session SET expires_at = #{expires}
         WHERE token_hash = #{hash} AND expires_at &gt; #{now}
-        AND expires_at &lt; CAST(#{expires} AS TIMESTAMPTZ) - INTERVAL '1 hour'
+        AND expires_at &lt; #{renewBefore}
     </update>
     <delete id="deleteSession">DELETE FROM auth_session WHERE token_hash = #{hash}</delete>
     <delete id="deleteExpiredSessions">DELETE FROM auth_session WHERE expires_at &lt; #{now}</delete>

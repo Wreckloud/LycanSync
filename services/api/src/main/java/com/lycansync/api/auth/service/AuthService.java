@@ -25,6 +25,7 @@ import java.time.Instant;
 public class AuthService {
 
     private static final Duration SESSION_TTL = Duration.ofDays(30);
+    private static final Duration RENEWAL_INTERVAL = Duration.ofHours(1);
     private final AuthMapper mapper;
     private final Clock systemClock;
 
@@ -34,12 +35,17 @@ public class AuthService {
         }
         String hash = AuthSecrets.hash(token);
         Instant now = Instant.now(systemClock);
-        AuthenticatedUser user = mapper.findSessionUser(hash, now);
+        var user = mapper.findSessionUser(hash, now);
         if (user == null) {
             throw new AuthException(
                     HttpStatus.UNAUTHORIZED, ApiErrorCode.INVALID_SESSION, "登录已过期，请重新登录");
         }
-        mapper.extendSession(hash, now, now.plus(SESSION_TTL));
+        Instant expires = now.plus(SESSION_TTL);
+        Instant renewBefore = expires.minus(RENEWAL_INTERVAL);
+        // 长轮询返回时仍重新认证。只有超过续期间隔才请求更新，SQL 再排除并发续期。
+        if (user.expiresAt().isBefore(renewBefore)) {
+            mapper.extendSession(hash, now, renewBefore, expires);
+        }
         return new AuthenticatedUser(user.id(), user.nickname(), user.administrator(), hash);
     }
 

@@ -1,7 +1,6 @@
 package com.lycansync.api.auth.mapper;
 
 import com.lycansync.api.auth.model.AuthUser;
-import com.lycansync.api.auth.model.AuthenticatedUser;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -25,6 +24,13 @@ public interface AuthMapper {
      */
     record UserNickname(UUID id, String nickname) { }
 
+    /**
+     * 有效会话的身份和续期判断所需的到期时间。
+     * @author Wreckloud
+     * @since 2026-12-15
+     */
+    record SessionUser(UUID id, String nickname, boolean administrator, Instant expiresAt) { }
+
     long countLocalCredentials();
 
     int markInitialized(@Param("now") Instant now);
@@ -36,13 +42,14 @@ public interface AuthMapper {
 
     void replaceSession(@Param("hash") String hash, @Param("userId") UUID userId, @Param("expires") Instant expires);
 
-    AuthenticatedUser findSessionUser(@Param("hash") String hash, @Param("now") Instant now);
+    SessionUser findSessionUser(@Param("hash") String hash, @Param("now") Instant now);
 
     AuthUser findUserProfile(@Param("id") UUID id);
     List<UserNickname> findUserNicknames(@Param("ids") List<UUID> ids);
     boolean banned(@Param("id") UUID id);
 
-    int extendSession(@Param("hash") String hash, @Param("now") Instant now, @Param("expires") Instant expires);
+    int extendSession(@Param("hash") String hash, @Param("now") Instant now,
+                      @Param("renewBefore") Instant renewBefore, @Param("expires") Instant expires);
 
     int deleteSession(@Param("hash") String hash);
 
