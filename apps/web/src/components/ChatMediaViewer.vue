@@ -38,24 +38,34 @@ let disposed = false;
 const original = ref<{ url: string; width: number; height: number }>();
 const originalPercent = ref<number>();
 const originalError = ref('');
-let originalTask: Promise<void> | undefined;
-let originalRequest: AbortController | undefined;
+interface OriginalRequest {
+  controller: AbortController;
+  cachedOnly: boolean;
+  task?: Promise<void>;
+}
+let originalRequest: OriginalRequest | undefined;
 
-async function readOriginal(signal: AbortSignal, cachedOnly: boolean) {
+async function readOriginal(request: OriginalRequest) {
+  const { signal } = request.controller;
   const attachment = props.attachment;
   const key = props.imageMessage ? attachment.id : 'file:' + attachment.id;
   const revision = cache?.revision;
   let url = '';
+  const releaseUrl = () => {
+    if (url) URL.revokeObjectURL(url);
+    url = '';
+  };
   let cached: Blob | null = null;
   try {
     cached = await cache?.read<Blob>('image', props.groupId, key) ?? null;
-    if (signal.aborted || (!cached && cachedOnly)) return;
+    if (signal.aborted || (!cached && request.cachedOnly)) return;
     const progress = (bytes: number) => {
       if (!signal.aborted && attachment.byteSize > 0) originalPercent.value = Math.min(99, Math.floor(bytes * 100 / attachment.byteSize));
     };
     const blob = cached ?? await (props.imageMessage ? fetchAttachment : fetchFilePreview)(props.groupId, attachment.id, signal, progress);
     if (signal.aborted) return;
     url = URL.createObjectURL(blob.slice(0, blob.size, format.value?.contentType || blob.type));
+    signal.addEventListener('abort', releaseUrl, { once: true });
     const image = new Image();
     image.src = url;
     await image.decode();
@@ -66,28 +76,39 @@ async function readOriginal(signal: AbortSignal, cachedOnly: boolean) {
   } catch {
     if (signal.aborted) return;
     if (cached) await cache?.discard('image', props.groupId, key);
-    if (!cachedOnly) originalError.value = '原图加载失败，点击 HD 重试';
+    if (!signal.aborted && !request.cachedOnly) originalError.value = '原图加载失败，点击 HD 重试';
   } finally {
-    if (url) URL.revokeObjectURL(url);
+    signal.removeEventListener('abort', releaseUrl);
+    releaseUrl();
+    if (originalRequest === request) {
+      originalPercent.value = undefined;
+      originalRequest = undefined;
+    }
   }
 }
 
 function loadOriginal(cachedOnly = false) {
   if (disposed || original.value) return;
-  if (!cachedOnly && originalTask) return originalTask;
-  originalRequest?.abort();
-  const controller = originalRequest = new AbortController();
+  if (originalRequest) {
+    // HD 和下载接续预读，只有用户主动请求后才允许缓存未命中时联网。
+    if (!cachedOnly && originalRequest.cachedOnly) {
+      originalRequest.cachedOnly = false;
+      originalPercent.value = 0;
+    }
+    return originalRequest.task;
+  }
   originalError.value = '';
   if (!cachedOnly) originalPercent.value = 0;
-  const task = readOriginal(controller.signal, cachedOnly).finally(() => {
-    if (originalRequest === controller) { originalPercent.value = undefined; originalTask = undefined; }
-  });
-  if (!cachedOnly) originalTask = task;
-  return task;
+  const request: OriginalRequest = { controller: new AbortController(), cachedOnly };
+  originalRequest = request;
+  request.task = readOriginal(request);
+  return request.task;
 }
 
 function release() {
-  originalRequest?.abort();
+  originalRequest?.controller.abort();
+  originalRequest = undefined;
+  originalPercent.value = undefined;
   if (original.value) URL.revokeObjectURL(original.value.url);
   original.value = undefined;
   originalVideoCache = undefined;

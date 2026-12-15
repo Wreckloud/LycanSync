@@ -23,17 +23,72 @@ function setup(imageMessage = false, desktop = false, previewBlob?: Blob, localS
   const videoPreviewStatus = vi.fn().mockResolvedValue({ status: 'ready', message: null });
   const fetchCompatibleVideo = vi.fn().mockResolvedValue(new Blob(['converted'], { type: 'video/mp4' }));
   const accountCache = Symbol();
-  const viewer = scope.run(() => runInNewContext(`${compiled}\n({load,close,source,error,player,convertVideo,videoPlayable,playbackFailed,compatible,converting})`, {
+  const decode = vi.fn().mockResolvedValue(undefined);
+  const viewer = scope.run(() => runInNewContext(`${compiled}\n({load,loadOriginal,close,source,error,player,convertVideo,videoPlayable,playbackFailed,compatible,converting})`, {
+    Image: class { decode = decode; }, CHAT_IMAGE_CACHE_LIMIT: 1024,
     ref, computed, watch, nextTick: async () => {}, ACCOUNT_CACHE: accountCache, CHAT_TRANSFERS: Symbol(), inject: (key: symbol) => key === accountCache ? cache : ({ downloads: new Map() }), onScopeDispose, onMounted: () => {}, defineEmits: () => emit,
-    defineProps: () => ({ groupId: 'group', imageMessage, previewBlob, localSource,
+    defineProps: () => ({ groupId: 'group', imageMessage, previewBlob, localSource, thumbnail: imageMessage && Boolean(cache),
       attachment: { id: 'file', fileName: imageMessage ? 'test.png' : 'test.mp4', byteSize: 3, contentType: 'application/octet-stream' } }),
     desktopMediaUrl: (_group: string, _id: string, compatible: boolean) => desktop ? '/api/groups/group/files/file/' + (compatible ? 'preview/media' : 'media') : null, chatMediaFormat, useLoadingHint: () => ref(false), useBackdropDismiss: () => ({}),
     videoPreviewStatus, fetchCompatibleVideo, setTimeout, clearTimeout, Date,
     fetchAttachment, fetchFilePreview, downloadFile: vi.fn(), AbortController, Error, DOMException,
     URL: { createObjectURL, revokeObjectURL },
-  })) as { load(): Promise<void>; close(): void; convertVideo(start: boolean): Promise<void>; videoPlayable(): void; playbackFailed(code?: number): void; compatible: { value: boolean }; converting: { value: boolean }; source: { value: string }; error: { value: string }; player: { value: unknown } };
-  return { scope, viewer, pending, createObjectURL, revokeObjectURL, fetchAttachment, fetchFilePreview, videoPreviewStatus, fetchCompatibleVideo, emit };
+  })) as { load(): Promise<void>; loadOriginal(): Promise<void>; close(): void; convertVideo(start: boolean): Promise<void>; videoPlayable(): void; playbackFailed(code?: number): void; compatible: { value: boolean }; converting: { value: boolean }; source: { value: string }; error: { value: string }; player: { value: unknown } };
+  return { scope, viewer, pending, decode, createObjectURL, revokeObjectURL, fetchAttachment, fetchFilePreview, videoPreviewStatus, fetchCompatibleVideo, emit };
 }
+
+it('仅打开缩略图时原图未命中不联网，随后点击 HD 仍可加载', async () => {
+  const cache = { revision: 0, read: vi.fn().mockResolvedValue(null), write: vi.fn() };
+  const f = setup(true, false, new Blob(['thumb']), undefined, cache);
+  try {
+    await f.viewer.load();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(f.fetchAttachment).not.toHaveBeenCalled();
+    const loading = f.viewer.loadOriginal();
+    await vi.waitFor(() => expect(f.pending).toHaveLength(1));
+    f.pending[0].resolve(new Blob(['image']));
+    await loading;
+    expect(cache.write).toHaveBeenCalledOnce();
+  } finally { f.scope.stop(); }
+});
+
+it.each([true, false])('点 HD 接续未完成的原图缓存读取，命中 %s', async hit => {
+  let finish!: (value: Blob | null) => void;
+  const read = vi.fn(() => new Promise<Blob | null>(resolve => { finish = resolve; }));
+  const f = setup(true, false, new Blob(['thumb']), undefined, { read, write: vi.fn(), revision: 0 });
+  try {
+    await f.viewer.load();
+    const loading = f.viewer.loadOriginal();
+    expect(read).toHaveBeenCalledTimes(1);
+    finish(hit ? new Blob(['image']) : null);
+    if (!hit) {
+      await vi.waitFor(() => expect(f.pending).toHaveLength(1));
+      f.pending[0].resolve(new Blob(['image']));
+    }
+    await loading;
+    expect(f.fetchAttachment).toHaveBeenCalledTimes(hit ? 0 : 1);
+    expect(f.decode).toHaveBeenCalledTimes(1);
+  } finally { f.scope.stop(); }
+});
+
+it('关闭时立即释放解码中的原图，迟到的解码不再重复释放', async () => {
+  const cache = { revision: 0, read: vi.fn().mockResolvedValue(new Blob(['image'])), write: vi.fn() };
+  const f = setup(true, false, new Blob(['thumb']), undefined, cache);
+  let finish!: () => void;
+  f.decode.mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
+  f.createObjectURL.mockReturnValueOnce('blob:thumb').mockReturnValueOnce('blob:original');
+  try {
+    await f.viewer.load();
+    await vi.waitFor(() => expect(f.decode).toHaveBeenCalledOnce());
+    f.viewer.close();
+    expect(f.revokeObjectURL).toHaveBeenCalledWith('blob:original');
+  } finally {
+    finish?.();
+    await Promise.resolve();
+    f.scope.stop();
+  }
+  expect(f.revokeObjectURL).toHaveBeenCalledTimes(2);
+});
 
 it('浏览器二次打开短视频复用完整文件，桌面仍按范围读取', async () => {
   let saved: Blob | null = null;
