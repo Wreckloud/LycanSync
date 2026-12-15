@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { mkdir, mkdtemp, readFile, rename, rm, writeFile } = require('node:fs/promises');
 const { join, resolve } = require('node:path');
 const { test } = require('node:test');
-const { compactSavedSamples, createDiagnosticReportStore, parseDiagnosticReport, prepareCheckpoint, validateReportText,
+const { diagnosticScope, withoutMemberDetails, compactSavedSamples, createDiagnosticReportStore, parseDiagnosticReport, prepareCheckpoint, validateReportText,
   hasScreenActivity, receivedReportPath } = require('./diagnostic-reports.cjs');
 const { createDiagnosticCopies } = require('./diagnostic-copies.cjs');
 const { readFileSync } = require('node:fs');
@@ -198,6 +198,7 @@ function ipcFixture() {
     diagnosticReportsGeneration: 0, diagnosticStartedAt: Date.parse('2026-10-26T00:00:00Z'),
     saveDirectories: { exportDirectory: async () => resolve('/private', 'exports') },
     gzipReport: require('node:util').promisify(require('node:zlib').gzip),
+    backend: { origin: 'https://one.test' }, diagnosticScope, withoutMemberDetails,
     trustedSender: event => event.trusted, parseDiagnosticReport, validateReportText, compactSavedSamples, hasScreenActivity,
     writeMediaDiagnostic: Object.assign(async entry => failures.push(entry), { flush: async () => {} }),
     Date, JSON, Error, resolve, mainWindow: {}, sessionRevision: 1, AbortController, diagnosticFileTask: undefined,
@@ -222,7 +223,34 @@ function ipcFixture() {
   return { state, handlers, saved, writes, exportDirectories, dialogOptions, failures, cleared: () => cleared };
 }
 
-test('主动上传只发送一份最新报告并保存相同内容，无需选择位置', async () => {
+test('手动上传才附带成员，历史快照按服务器和账号隔离，本机副本和合并导出均移除身份', async () => {
+  const f = ipcFixture();
+  const recordedBy = '11111111-1111-1111-1111-111111111111';
+  const userId = '22222222-2222-2222-2222-222222222222';
+  const members = { 'member-1': { userId, nickname: '测试队友' } };
+  const idle = { ...savedReport('now'), schemaVersion: 15, recordedBy, samples: [] };
+  const active = { ...idle, members, samples: [{ audio: [{ member: 'member-1' }] }] };
+  const run = (name, input) => f.handlers.get('diagnostics:' + name)({ trusted: true }, JSON.stringify(input));
+  const upload = async input => JSON.parse(require('node:zlib').gunzipSync((await run('prepare-upload', input)).gzip));
+  await run('checkpoint', active);
+  assert.deepEqual(f.saved[0].members, members);
+  assert.equal(f.saved[0].recordedBy, undefined);
+  f.state.savedDiagnosticReports.all = async () => ({ reports: { previous: f.saved[0] }, unavailable: [] });
+  for (const input of [active, idle]) {
+    const body = await upload(input);
+    assert.deepEqual(body.members, members);
+    assert.equal(body.memberScope, undefined);
+    assert.equal(body.recordedBy, undefined);
+  }
+  assert.deepEqual((await upload({ ...idle, recordedBy: userId })).samples, []);
+  f.state.backend.origin = 'https://two.test';
+  assert.deepEqual((await upload(idle)).samples, []);
+  await run('export', active);
+  assert.equal(f.writes.at(-1).report.savedReports.previous.samples.length, 1);
+  assert.doesNotMatch(JSON.stringify(f.writes), /测试队友|22222222|11111111|memberScope|recordedBy|"members"/);
+});
+
+test('没有身份信息时主动上传与本机副本内容相同，无需选择位置', async () => {
   const f = ipcFixture();
   const result = await f.handlers.get('diagnostics:prepare-upload')({ trusted: true }, report('new-version', 15));
   const body = JSON.parse(require('node:zlib').gunzipSync(result.gzip));

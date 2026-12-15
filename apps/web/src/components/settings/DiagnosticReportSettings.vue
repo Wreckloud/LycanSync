@@ -46,12 +46,12 @@ function updateAutomaticUpload(event: Event) {
     <h2>应用日志</h2>
     <div class="settings-action-row">
       <div><strong>诊断报告</strong>
-        <small>将最近一份诊断报告发给服主，并{{ desktop ? '在本机保存副本' : '下载一份副本' }}。</small>
+        <small>手动上传时，服主会收到最近一份报告，包括通话成员的昵称和账号 ID。{{ desktop ? '本机保存' : '浏览器下载' }}的副本会移除这些信息。</small>
       </div>
       <button type="button" class="settings-button settings-control" :disabled="deliveryDisabled" @click="report.upload(notes)">上传最新日志</button>
     </div>
     <label v-if="automaticUpload?.available.value" class="settings-toggle">
-      <span><strong>自动发送诊断摘要</strong><small>应用会在离开语音、电脑空闲、正常退出或下次启动时尝试将摘要发给服主，每 24 小时最多一份。</small></span>
+      <span><strong>自动发送诊断摘要</strong><small>应用会在离开语音、电脑空闲、正常退出或下次启动时尝试将摘要发给服主，每 24 小时最多一份。摘要不含其他成员的昵称和账号 ID。</small></span>
       <input type="checkbox" :checked="automaticUpload.enabled.value" @change="updateAutomaticUpload" />
     </label>
     <InlineFeedback :message="automaticUpload?.error.value" />
@@ -62,7 +62,7 @@ function updateAutomaticUpload(event: Event) {
           <textarea v-model="notes" maxlength="2000" rows="3" :readonly="saving" placeholder="例如：刚才共享游戏时，队友能听到声音，但画面停住了。" />
         </label>
         <div class="settings-action-row">
-          <div><strong>本地导出</strong><small>{{ desktop ? '将本机保存的诊断记录合并导出为一个文件。' : '将当前页面的诊断记录下载为一个文件。' }}</small></div>
+          <div><strong>本地导出</strong><small>{{ desktop ? '合并本机保存的记录' : '下载当前页面的记录' }}，自动移除成员昵称和账号 ID。问题说明会原样保留，分享前请检查。</small></div>
           <button type="button" class="settings-button settings-control" :disabled="deliveryDisabled" @click="report.save(notes)">导出全部报告</button>
         </div>
         <SaveDirectorySetting v-if="desktop && active && moreOpen" kind="diagnostics" label="手动导出位置" :disabled="saving" />
@@ -79,7 +79,7 @@ function updateAutomaticUpload(event: Event) {
           </span>
         </div>
         <div class="settings-toggle">
-          <span><strong>自动记录诊断</strong><small>在本机记录版本、设备和通话质量信息，方便遇到问题时排查。</small></span>
+          <span><strong>自动记录诊断</strong><small>在本机记录版本、设备、通话质量及成员昵称和账号 ID，不录制语音或画面。</small></span>
           <input type="checkbox" aria-label="自动记录诊断" :checked="automaticEnabled" :disabled="saving" @change="updateAutomatic" />
         </div>
         <div v-if="!automaticEnabled" class="settings-action-row">

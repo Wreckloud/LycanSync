@@ -7,7 +7,7 @@ const { join } = require('node:path');
 const { test } = require('node:test');
 const { createMediaDiagnostics, readDiagnosticEvents, createProcessMetricsReader, observeVoiceSignalFailures } = require('./media-diagnostics.cjs');
 const { EventEmitter } = require('node:events');
-const { compactSavedSamples, parseDiagnosticReport } = require('./diagnostic-reports.cjs');
+const { diagnosticScope, withoutMemberDetails, compactSavedSamples, parseDiagnosticReport } = require('./diagnostic-reports.cjs');
 
 test('缩略图诊断保留覆盖率与失败，不导出窗口身份或画面', async context => {
   const directory = await mkdtemp(join(tmpdir(), 'lycan-thumbnail-diagnostics-'));
@@ -579,6 +579,7 @@ function exportFixture() {
   let exportReport;
   const calls = { read: 0, dialog: 0, writes: [], ranges: [], flushed: 0, exportDirectory: null, dialogOptions: null };
   const state = { closing: false, sessionRevision: 0, diagnosticExportPending: false, trustedSender: () => true, compactSavedSamples, parseDiagnosticReport,
+    backend: { origin: 'https://one.test' }, diagnosticScope, withoutMemberDetails,
     saveDirectories: { exportDirectory: async () => join('/private', 'exports') },
     diagnosticStartedAt: Date.parse('2026-10-14T00:00:00Z'), writeMediaDiagnostic: { flush: async () => { calls.flushed++; } },
     savedDiagnosticReports: { all: async () => ({ reports: {}, unavailable: [] }) },

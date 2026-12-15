@@ -1,5 +1,5 @@
 import { effectScope, shallowRef } from 'vue';
-import { DisconnectReason, type Room } from 'livekit-client';
+import { DisconnectReason, type Participant, type Room } from 'livekit-client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { MediaDiagnosticsSnapshot } from './mediaDiagnostics';
 import { diagnosticReportSample, useDiagnosticReport } from './useDiagnosticReport';
@@ -32,7 +32,7 @@ function snapshot(): MediaDiagnosticsSnapshot {
         receiveLossPercent: null, jitterBufferMs: null }] }],
     audio: [], process: null, native: null, failures: [] };
 }
-function setup(automaticDefault = false) {
+function setup(automaticDefault = false, participants: Participant[] = []) {
   const scope = effectScope(); scopes.push(scope);
   const room = shallowRef<Room | null>({} as Room);
   const settings = { quality: 'standard', customQuality: { resolution: 1080, fps: 60 } as CustomScreenShareQuality,
@@ -42,7 +42,7 @@ function setup(automaticDefault = false) {
     viewerCount: 1 };
   const exportDiagnosticReport = vi.fn(async (_text: string) => ({ saved: true }));
   vi.stubGlobal('window', { lycanDesktop: { exportDiagnosticReport } });
-  const report = scope.run(() => useDiagnosticReport({ room: () => room.value, participants: () => [],
+  const report = scope.run(() => useDiagnosticReport({ room: () => room.value, participants: () => participants,
     automaticDefault, settings: () => ({ ...settings }) }))!;
   return { scope, room, settings, report, exportDiagnosticReport };
 }
@@ -204,6 +204,53 @@ it('补存启动后记下的新标记在退出时继续保存，清除等待最�
   expect(bridge.clearSavedDiagnosticReports).toHaveBeenCalledAfter(saves);
   expect(report.problemMarkers.value).toHaveLength(0);
   expect(report.persistenceError.value).toBe('');
+});
+
+it.each(['desktop', 'browser'])('%s 手动上传关联采样成员，导出与浏览器副本保留别名和问题说明', async platform => {
+  const userId = '11111111-1111-1111-1111-111111111111';
+  const identity = 'user-' + userId + ':22222222-2222-2222-2222-222222222222';
+  const sample = snapshot();
+  sample.streams[0].identity = identity;
+  const speakerId = '33333333-3333-3333-3333-333333333333';
+  sample.audio.push({ identity: 'user-' + speakerId, source: 'microphone', direction: '接收',
+    sampleRate: 48000, channels: 1, packetsLost: 1, jitterMs: 5 });
+  collect.mockResolvedValue(sample);
+  const { report, exportDiagnosticReport } = setup(true, [
+    { identity, name: '测试队友' }, { identity: 'user-' + speakerId, name: '语音成员' },
+    { identity: 'user-44444444-4444-4444-4444-444444444444', name: '未采样成员' },
+  ] as Participant[]);
+  const bridge = persistenceBridge();
+  const prepare = vi.fn(async (_text: string) => ({ gzip: new Uint8Array([1]), filePath: '/report.json' }));
+  bridge.prepareDiagnosticUpload = prepare;
+  const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+  vi.stubGlobal('fetch', fetch);
+  const downloads: Blob[] = [];
+  if (platform === 'browser') {
+    vi.stubGlobal('window', {});
+    vi.stubGlobal('document', { hidden: false, createElement: () => ({ click: vi.fn() }) });
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL(blob: Blob) { downloads.push(blob); return 'blob:test'; }
+      static revokeObjectURL() {}
+    });
+  }
+  await vi.advanceTimersByTimeAsync(0);
+  await report.upload('说明');
+  expect(report.error.value).toBe('');
+  const text = platform === 'desktop' ? prepare.mock.calls[0][0]
+    : await new Response(fetch.mock.calls[0][1].body.stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  const body = JSON.parse(text);
+  expect(body.members).toEqual({
+    [body.samples[0].streams[0].member]: { userId, nickname: '测试队友' },
+    [body.samples[0].audio[0].member]: { userId: speakerId, nickname: '语音成员' },
+  });
+  expect(text).not.toContain('22222222');
+  await report.save('说明');
+  const copies = platform === 'desktop' ? [exportDiagnosticReport.mock.calls[0][0]] : await Promise.all(downloads.map(blob => blob.text()));
+  expect(copies).toHaveLength(platform === 'desktop' ? 1 : 2);
+  for (const copy of copies) {
+    expect(copy).not.toMatch(/测试队友|语音成员|11111111|22222222|33333333|"members"/);
+    expect(JSON.parse(copy)).toMatchObject({ notes: '说明', samples: body.samples });
+  }
 });
 
 it('只在用户点击时上传诊断，失败后保留本机报告并允许重试', async () => {

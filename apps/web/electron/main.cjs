@@ -31,7 +31,7 @@ const { createLoginPreferences } = require('./login-preferences.cjs');
 const { createRecordingEditor } = require('./recording-editor.cjs');
 const { createRecordingVoice } = require('./recording-voice.cjs');
 const { createMediaDiagnostics, readDiagnosticEvents, createProcessMetricsReader, observeVoiceSignalFailures } = require('./media-diagnostics.cjs');
-const { validateReportText, compactSavedSamples, createDiagnosticReportStore, parseDiagnosticReport,
+const { diagnosticScope, withoutMemberDetails, validateReportText, compactSavedSamples, createDiagnosticReportStore, parseDiagnosticReport,
   hasScreenActivity, reportIdPattern } = require('./diagnostic-reports.cjs');
 const { loadServerSettings, saveServerSettings } = require('./server-settings.cjs');
 const { createSourceThumbnailLoader } = require('./native-window-thumbnails.cjs');
@@ -1334,7 +1334,7 @@ ipcMain.handle('diagnostics:checkpoint', async (event, text) => {
   const endedAt = Date.now();
   if (generation !== diagnosticReportsGeneration) return null;
   try {
-    const bytes = await savedDiagnosticReports.checkpoint(text, { startedAt: diagnosticStartedAt, endedAt,
+    const bytes = await savedDiagnosticReports.checkpoint(text, { server: backend.origin, startedAt: diagnosticStartedAt, endedAt,
       logPath: resolve(app.getPath('userData'), 'screen-share-error.log'),
       environment: { appVersion: app.getVersion(), electronVersion: process.versions.electron,
         platform: process.platform, arch: process.arch, osVersion: osRelease(), gpuFeatures: app.getGPUFeatureStatus(), gpuUtilization: null },
@@ -1378,7 +1378,9 @@ async function prepareDiagnosticReport(event, text, upload) {
     current.events = events;
     current.eventWindow = { startedAt: new Date(eventStartedAt).toISOString(), endedAt: new Date(eventEndedAt).toISOString() };
     current.eventLimit = '最多读取当前及上一份日志各256KiB，保留本次启动至导出最近200项；不含异常正文';
-    let report = current;
+    const scope = diagnosticScope(backend.origin, current.recordedBy);
+    let report = withoutMemberDetails(current);
+    let members = scope ? current.members : undefined;
     let unavailableCount = 0;
     const hasMediaOrMarker = entry => entry.problemMarkers?.length
       || entry.samples.some(sample => sample?.audio?.length || hasScreenActivity(sample));
@@ -1386,9 +1388,13 @@ async function prepareDiagnosticReport(event, text, upload) {
       const retained = await savedDiagnosticReports.all();
       if (!trustedSender(event) || closing || revision !== sessionRevision) return { saved: false };
       if (upload) {
-        const latest = Object.values(retained.reports).filter(hasMediaOrMarker)
+        const latest = Object.values(retained.reports)
+          .filter(entry => (!entry.memberScope || entry.memberScope === scope) && hasMediaOrMarker(entry))
           .sort((a, b) => Date.parse(b.endedAt) - Date.parse(a.endedAt))[0];
-        if (latest) report = { ...latest, notes: current.notes };
+        if (latest) {
+          report = { ...withoutMemberDetails(latest), notes: current.notes };
+          members = scope && latest.memberScope === scope ? latest.members : undefined;
+        }
       } else {
         report.savedReports = await compactSavedSamples(report, retained.reports);
         report.savedSampleReferences = '历史 samples 中的 $ref 是本文件内的 JSON Pointer，指向完整采样。';
@@ -1418,7 +1424,7 @@ async function prepareDiagnosticReport(event, text, upload) {
       filePath = null;
     }
     if (upload) {
-      const gzip = await gzipReport(json);
+      const gzip = await gzipReport(members ? JSON.stringify({ ...report, members }) : json);
       if (closing || !trustedSender(event) || revision !== sessionRevision) return { saved: false };
       return { gzip, filePath };
     }

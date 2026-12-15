@@ -6,6 +6,7 @@ import { SCREEN_SHARE_QUALITIES, screenShareQuality, type CustomScreenShareQuali
 import { serializeDiagnosticReport } from './serializeDiagnosticReport';
 import { authenticatedFetch, readApiError } from '../auth/authApi';
 import { useAutomaticDiagnosticUpload } from './useAutomaticDiagnosticUpload';
+import { accountIdentity } from '../rtc/participantIdentity';
 
 const SAMPLE_INTERVAL_MS = 2_000;
 const CHECKPOINT_INTERVAL_MS = 15_000;
@@ -532,6 +533,28 @@ export function useDiagnosticReport(options: {
   const streamSegments = new Map<string, { sessionKey: string | null; quality: string; dimensions: string; renderConfiguration: number | null;
     viewingRevision: number | null; segmentId: string; lastSampleIndex: number }>();
   const aliases = new Map<string, string>();
+  const membersByAlias = new Map<string, { userId: string; nickname: string | null }>();
+
+  // 采样仍只用别名。只关联有音视频记录的账号，不保留多设备连接代次或整个房间名单。
+  function rememberMembers(participants: Participant[]) {
+    for (const participant of participants) {
+      const alias = aliases.get(participant.identity);
+      if (!alias) continue;
+      const account = accountIdentity(participant.identity);
+      if (!/^user-[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(account)) continue;
+      const nickname = participant.name?.trim();
+      const previous = membersByAlias.get(alias);
+      const name = nickname && nickname !== participant.identity ? nickname : previous?.nickname ?? null;
+      if (previous?.nickname !== name) membersByAlias.set(alias, { userId: account.slice(5), nickname: name });
+    }
+  }
+
+  function memberDetails() {
+    return {
+      ...(options.backgroundUpload && { recordedBy: options.backgroundUpload.userId }),
+      ...(membersByAlias.size && { members: Object.fromEntries(membersByAlias) }),
+    };
+  }
 
   function readSettings(): ReportSettings {
     const { customQuality, ...settings } = options.settings();
@@ -564,7 +587,11 @@ export function useDiagnosticReport(options: {
       }
       for (const audio of sample.audio) members.add(audio.member);
     }
-    for (const [identity, member] of aliases) if (!members.has(member)) aliases.delete(identity);
+    for (const [identity, member] of aliases) {
+      if (members.has(member)) continue;
+      aliases.delete(identity);
+      membersByAlias.delete(member);
+    }
     for (const key of streamSegments.keys()) if (!streamKeys.has(key)) streamSegments.delete(key);
   }
   function stop(stopReason = 'user') {
@@ -587,7 +614,8 @@ export function useDiagnosticReport(options: {
     const attempt = generation;
     const requestedSettings = readSettings();
     try {
-      const snapshot = await sampler.collect(room, room ? options.participants() : []);
+      const participants = room ? options.participants() : [];
+      const snapshot = await sampler.collect(room, participants);
       if (disposed || attempt !== generation || room !== options.room()) return;
       latest.value = snapshot;
       if (recording.value) {
@@ -679,6 +707,7 @@ export function useDiagnosticReport(options: {
         if (!automaticRecording && sampleBytes + size > MAX_SAMPLE_BYTES) { stop('limit'); return; }
         sampleBytes += size;
         samples.push(sample); sampleSizes.push(size);
+        rememberMembers(participants);
         if (automaticRecording) trimAutomaticSamples(sample.elapsedMs);
         sampleCount.value = samples.length;
         if (!automaticRecording && samples.length >= MAX_SAMPLES) stop('limit');
@@ -702,7 +731,7 @@ export function useDiagnosticReport(options: {
     if (!automatic || !startedAt) {
       lastRoomDisconnect = null;
       problemMarkers.value = [];
-      aliases.clear(); samples = []; sampleCount.value = 0; nextSegmentNumber = 1;
+      aliases.clear(); membersByAlias.clear(); samples = []; sampleCount.value = 0; nextSegmentNumber = 1;
       sampleBytes = 0; sampleSizes = []; sampleSequence = 0; discardedSamples.value = 0;
       savedSizeBytes.value = null;
       startSettings = readSettings(); startedAt = new Date().toISOString(); startedMonotonicAt = performance.now();
@@ -874,7 +903,7 @@ export function useDiagnosticReport(options: {
   async function writeCheckpoint(bridge: NonNullable<typeof window.lycanDesktop>, force: boolean) {
     lastCheckpointAt = performance.now();
     try {
-      const bytes = await bridge.saveDiagnosticSnapshot(await serializeDiagnosticReport(createReport('')));
+      const bytes = await bridge.saveDiagnosticSnapshot(await serializeDiagnosticReport({ ...createReport(''), ...memberDetails() }));
       if (disposed || bytes === null) return;
       savedSizeBytes.value = bytes;
       persistenceError.value = '';
@@ -930,7 +959,7 @@ export function useDiagnosticReport(options: {
       if (disposed) return;
       await bridge.clearSavedDiagnosticReports();
       if (disposed) return;
-      aliases.clear(); streamSegments.clear(); samples = []; sampleSizes = []; sampleBytes = 0;
+      aliases.clear(); membersByAlias.clear(); streamSegments.clear(); samples = []; sampleSizes = []; sampleBytes = 0;
       lastRoomDisconnect = null;
       problemMarkers.value = [];
       sampleSequence = 0; nextSegmentNumber = 1; sampleCount.value = 0; discardedSamples.value = 0;
@@ -958,7 +987,9 @@ export function useDiagnosticReport(options: {
     saving.value = true; error.value = '';
     exportStatus.value = '';
     try {
-      const text = await serializeDiagnosticReport(createReport(notes));
+      const report = createReport(notes);
+      const ownerReport = destination === 'owner' ? { ...report, ...memberDetails() } : report;
+      const text = await serializeDiagnosticReport(window.lycanDesktop ? ownerReport : report);
       if (disposed) return;
       if (!window.lycanDesktop) {
         const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
@@ -976,7 +1007,8 @@ export function useDiagnosticReport(options: {
           body = new Blob([result.gzip], { type: 'application/gzip' });
           exportStatus.value = result.filePath ? `本机副本：${result.filePath}` : '本机副本未能保存，请检查日志目录和磁盘空间。';
         } else {
-          body = await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+          const upload = await serializeDiagnosticReport(ownerReport);
+          body = await new Response(new Blob([upload]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
         }
         if (disposed) return;
         await sendCompressedReport(body, uploadLifetime.signal);

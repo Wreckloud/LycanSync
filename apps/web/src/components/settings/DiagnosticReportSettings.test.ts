@@ -21,7 +21,9 @@ it.each([true, false])('自动记录为 %s 时开关、导出和手动操作保�
   expect(exportButton).toBeDefined();
   expect(exportButton!.includes('disabled')).toBe(false);
   expect(html.includes('结束记录</button>')).toBe(!automatic);
-  expect(html).toContain('将最近一份诊断报告发给服主，并在本机保存副本。');
+  expect(html).toContain('包括通话成员的昵称和账号 ID。本机保存的副本会移除这些信息。');
+  expect(html).toContain('摘要不含其他成员的昵称和账号 ID。');
+  expect(html).toContain('问题说明会原样保留，分享前请检查。');
   expect(html).toContain('每 24 小时最多一份');
   expect(html).not.toContain('测试版默认开启');
   expect(html).not.toContain('导出时选择');

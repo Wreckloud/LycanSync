@@ -1,3 +1,4 @@
+const { createHash } = require('node:crypto');
 const { mkdir, open, rename, unlink, writeFile } = require('node:fs/promises');
 const { join } = require('node:path');
 const { setImmediate: yieldToMainLoop } = require('node:timers/promises');
@@ -47,8 +48,23 @@ function serializeDiagnosticReport(report) {
   return text;
 }
 
-async function prepareCheckpoint(text, { startedAt, endedAt, logPath, environment, persistence }) {
+// 重启后只允许同一服务器的同一账号补传带身份的历史报告。
+function diagnosticScope(server, userId) {
+  if (!server || typeof userId !== 'string' || !reportIdPattern.test(userId)) return null;
+  return createHash('sha256').update(JSON.stringify([server, userId])).digest('hex');
+}
+
+function withoutMemberDetails({ members, recordedBy, memberScope, savedReports, ...report }) {
+  return report;
+}
+
+async function prepareCheckpoint(text, { startedAt, endedAt, logPath, environment, persistence, server }) {
   const report = parseDiagnosticReport(text);
+  const scope = diagnosticScope(server, report.recordedBy);
+  delete report.recordedBy;
+  delete report.memberScope;
+  if (scope) report.memberScope = scope;
+  else delete report.members;
   const start = Math.min(startedAt, Date.parse(report.startedAt));
   report.notes = '';
   report.events = await readDiagnosticEvents(logPath, start, endedAt);
@@ -82,7 +98,7 @@ async function compactSavedSamples(report, savedReports) {
         remember(sample, '#/savedReports/' + source + '/samples/' + index);
       }
     }
-    compacted[source] = { ...saved, samples };
+    compacted[source] = { ...withoutMemberDetails(saved), samples };
   }
   return compacted;
 }
@@ -239,5 +255,5 @@ function createDiagnosticReportStore(directory, state = { savedThisRun: false, r
   };
 }
 
-module.exports = { prepareCheckpoint, validateReportText, compactSavedSamples, createDiagnosticReportStore, parseDiagnosticReport,
+module.exports = { diagnosticScope, withoutMemberDetails, prepareCheckpoint, validateReportText, compactSavedSamples, createDiagnosticReportStore, parseDiagnosticReport,
   hasScreenActivity, receivedReportPath, reportIdPattern };

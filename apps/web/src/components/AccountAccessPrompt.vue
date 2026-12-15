@@ -124,6 +124,7 @@ async function switchServer() {
         <p v-else-if="preview.kind === 'RECOVERY'">即将确认并恢复账号资料，旧设备将退出登录。</p>
         <p v-else-if="preview.groupName">注册后会直接加入 {{ preview.serverName }} 的「{{ preview.groupName }}」。</p>
         <p v-else>这是你的专属邀请，使用并加入 LycanSync 吧！</p>
+        <p v-if="canRedeem && preview.kind === 'INVITE'">同一通话中的成员手动上传诊断报告时，服主可能看到你的昵称和账号 ID。</p>
         <button v-if="!wrongLink && qqAvailable && preview.kind === 'INVITE' && preview.status === 'PENDING'" type="button" class="settings-button invitation-qq"
           :disabled="busy || qqBusy" @click="emit('qq-login', offer.token)">用 QQ 注册</button>
       </template>
