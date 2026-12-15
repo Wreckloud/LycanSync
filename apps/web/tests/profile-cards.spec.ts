@@ -1018,13 +1018,12 @@ test('从原录像封面跟踪、取消和完成剪辑，关闭列表或浏览�
   await expect(manager.locator('[data-recording-id]')).toHaveCount(57);
   const row = manager.locator('[data-recording-id="53"]');
   const preview = page.getByRole('dialog', { name: '录像预览' });
-  const confirm = page.getByRole('dialog', { name: '导出选中片段？' });
+  const confirm = page.getByRole('dialog', { name: '放弃未保存的选区？' });
   async function edit() {
     await row.getByRole('button', { name: /^播放/ }).click();
     await preview.getByRole('button', { name: '剪辑', exact: true }).click();
   }
-  const save = preview.getByRole('button', { name: '保存片段' });
-  const start = confirm.getByRole('button', { name: '开始导出' });
+  const save = preview.getByRole('button', { name: '导出片段' });
   const progress = (percent: number) => page.evaluate(percent => {
     window.dispatchEvent(new CustomEvent('test-clip-progress', { detail: { requestId: sessionStorage.getItem('requestId'), percent } }));
   }, percent);
@@ -1034,19 +1033,19 @@ test('从原录像封面跟踪、取消和完成剪辑，关闭列表或浏览�
   const before = await scrollTop();
   expect(before).toBeGreaterThan(0);
   await edit();
+  await preview.locator('[data-marker="end"]').press('ArrowLeft');
   const selection = await preview.locator('.selection').innerText();
-  const size = await preview.locator('video').boundingBox();
-  for (const dismiss of ['escape', 'button']) {
-    await save.click();
-    await expect(confirm).toContainText(/将导出所选的 .+，共 .+ 秒/);
-    if (dismiss === 'escape') await page.keyboard.press('Escape');
-    else await confirm.getByRole('button', { name: '继续编辑' }).click();
-    await expect(confirm).toHaveCount(0);
-    expect(await preview.locator('.selection').innerText()).toBe(selection);
-    expect(await preview.locator('video').boundingBox()).toEqual(size);
-  }
-  await save.click();
-  await start.evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
+  await preview.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(confirm.getByRole('button', { name: '放弃并退出剪辑' })).toBeVisible();
+  await expect(confirm.getByRole('button', { name: '继续编辑' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(confirm).toHaveCount(0);
+  await preview.getByRole('button', { name: '返回录像列表' }).click();
+  await expect(confirm.getByRole('button', { name: '放弃并返回' })).toBeVisible();
+  await confirm.getByRole('button', { name: '继续编辑' }).click();
+  expect(await preview.locator('.selection').innerText()).toBe(selection);
+  await expect(preview).toContainText('另存为新文件，原片不变');
+  await save.evaluate(button => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
   await expect(preview).toHaveCount(0);
   expect(await page.evaluate(() => sessionStorage.getItem('exports'))).toBe('1');
   expect(await scrollTop()).toBe(before);
@@ -1063,7 +1062,7 @@ test('从原录像封面跟踪、取消和完成剪辑，关闭列表或浏览�
   await expect(row.getByRole('button', { name: '删除录像' })).toBeEnabled();
   await expect(page.locator('.app-notice')).toHaveCount(0);
 
-  await edit(); await save.click(); await start.click();
+  await edit(); await save.click();
   await progress(100);
   await expect(row.getByText('导出中 100%')).toBeVisible();
   await expect(page.getByText('剪辑片段已保存')).toHaveCount(0);
@@ -1071,7 +1070,7 @@ test('从原录像封面跟踪、取消和完成剪辑，关闭列表或浏览�
   await expect(page.getByRole('alert')).toHaveText('录像列表未能保存，请检查录像目录后重试。');
   await page.getByRole('button', { name: '关闭提示' }).click();
   await expect(manager.locator('[data-recording-id="saved-clip"]')).toHaveCount(0);
-  await edit(); await save.click(); await start.click();
+  await edit(); await save.click();
   await manager.locator('[data-recording-id="54"] .library-preview').click();
   await preview.getByRole('button', { name: '剪辑', exact: true }).click();
   await expect(save).toBeDisabled();

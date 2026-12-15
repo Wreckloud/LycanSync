@@ -201,11 +201,11 @@ onScopeDispose(() => window.removeEventListener('focus', refreshOnReturn));
     </section>
     <DialogTransition>
       <div v-if="deletion" class="dialog-backdrop" v-on="deleteBackdropEvents" @keydown.esc.stop="dismissDeletion">
-        <section class="dialog-panel" role="dialog" aria-modal="true" aria-labelledby="recording-delete-title"
+        <section class="dialog-panel dialog-confirm" role="dialog" aria-modal="true" aria-labelledby="recording-delete-title"
           aria-describedby="recording-delete-description" tabindex="-1" @keydown="keepDialogFocus">
-          <header><h2 id="recording-delete-title">{{ deletion.action === 'delete' ? '删除这段录像？' : '移除这条记录？' }}</h2><p>{{ title(deletion.entry) }}</p></header>
-          <p id="recording-delete-description" class="delete-description">{{ deletion.action === 'delete'
-            ? '这段录像将从本机永久删除。群聊中已发送的录像仍可查看。' : '这条记录将从录像列表移除，电脑上现有的文件会保留。' }}</p>
+          <header><h2 id="recording-delete-title">{{ deletion.action === 'delete' ? '删除这段录像？' : '移除这条记录？' }}</h2></header>
+          <p id="recording-delete-description">「{{ title(deletion.entry) }}」{{ deletion.action === 'delete'
+            ? '将从本机永久删除。群聊中已发送的录像仍可查看。' : '将从录像列表移除，电脑上现有的文件会保留。' }}</p>
           <footer class="card-actions">
             <button ref="cancelDelete" type="button" @click="dismissDeletion">取消</button>
             <button type="button" class="confirm-button is-danger card-actions-end" :disabled="!!pendingId || exporting?.sourceId === deletion.entry.id" @click="confirmDeletion">{{ deletion.action === 'delete' ? '删除录像' : '移除记录' }}</button>
@@ -225,7 +225,6 @@ onScopeDispose(() => window.removeEventListener('focus', refreshOnReturn));
 .recording-library-dialog { display: flex; flex-direction: column; gap: 16px; width: min(760px, calc(100vw - 32px)); height: min(700px, calc(100vh - 48px)); box-sizing: border-box; padding: 24px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
 h2 { margin: 0; font-size: 22px; line-height: 32px; }
 .library-intro { margin: 0; color: var(--muted); font-size: 13px; }
-.delete-description { margin: 16px 0; color: var(--muted); }
 .recording-library-content { flex: 1; min-height: 0; overflow-y: auto; padding-right: 8px; }
 .library-empty { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .library-heading { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 12px; }

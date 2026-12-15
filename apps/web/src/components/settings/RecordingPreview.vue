@@ -25,7 +25,8 @@ const cursor = ref(0);
 const start = ref(0);
 const end = ref(0);
 const rate = ref(0);
-const confirmationKind = ref<'discard' | 'export'>('discard');
+const discardTarget = ref<'preview' | 'library'>('library');
+const editBaseline = ref({ start: 0, end: 0 });
 const error = ref('');
 const title = computed(() => (props.entry.applicationName || '未命名') + ' · ' + ({ recording: '录制', replay: '回放', clip: '剪辑' }[props.entry.kind ?? 'recording']));
 const lastTime = computed(() => Math.min(duration.value, cursor.value + (rate.value ? 1 / rate.value : 0)));
@@ -34,6 +35,7 @@ const startMs = computed(() => Math.round(start.value * 1000));
 const endMs = computed(() => Math.round(end.value * 1000));
 const selectionMs = computed(() => endMs.value - startMs.value);
 const validRange = computed(() => selectionMs.value >= 100);
+const selectionChanged = computed(() => editing.value && (start.value !== editBaseline.value.start || end.value !== editBaseline.value.end));
 let disposed = false;
 let animation = 0;
 let seekTimer: ReturnType<typeof setTimeout> | undefined;
@@ -95,6 +97,7 @@ function edit() {
   stopAtCursor();
   start.value = Math.max(0, snap(Math.min(cursor.value, duration.value - minLength), 'before'));
   end.value = Math.min(duration.value, snap(start.value + 12));
+  editBaseline.value = { start: start.value, end: end.value };
   editing.value = true;
   seek(start.value, true);
   workspace.value?.focus();
@@ -146,16 +149,18 @@ function playbackChanged() {
   playing.value = !!player.value && !player.value.paused;
   if (playing.value) animate();
 }
-function cancelEdit() {
-  stopAtCursor(); cancelSeek(); editing.value = false; start.value = 0; end.value = duration.value; error.value = '';
-  workspace.value?.focus();
-}
-function leave() {
+function leave(target: 'preview' | 'library' = 'library') {
   stopAtCursor();
-  if (editing.value && (start.value > 0 || end.value < duration.value)) {
-    confirmationKind.value = 'discard';
-    confirmation.value?.showModal();
-  } else emit('back');
+  discardTarget.value = target;
+  if (selectionChanged.value) confirmation.value?.showModal();
+  else finishLeaving();
+}
+function finishLeaving() {
+  confirmation.value?.close();
+  if (discardTarget.value === 'library') { emit('back'); return; }
+  cancelSeek();
+  editing.value = false; start.value = 0; end.value = duration.value; error.value = '';
+  workspace.value?.focus();
 }
 function keys(event: KeyboardEvent) {
   if (confirmation.value?.open || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
@@ -167,19 +172,10 @@ function keys(event: KeyboardEvent) {
   }
 }
 function shareRecording() { stopAtCursor(); cancelSeek(); share?.select(props.entry); }
-function confirmExport() {
+function exportSelection() {
   if (props.exportBusy || !validRange.value) return;
   stopAtCursor(); cancelSeek();
-  confirmationKind.value = 'export';
-  confirmation.value?.showModal();
-}
-function exportSelection() {
-  if (!confirmation.value?.open || props.exportBusy || !validRange.value) return;
-  confirmation.value.close();
   emit('exportClip', startMs.value, endMs.value);
-}
-function selectionTime(seconds: number) {
-  return recordingTime(seconds, true).replace(/^(\d):/, '0$1:').replace(/\.00$/, '');
 }
 function playbackFailed() { failed.value = true; player.value?.pause(); }
 onMounted(async () => {
@@ -212,6 +208,7 @@ onScopeDispose(() => {
         <span class="clock">{{ recordingTime(cursor, editing) }} / {{ recordingTime(duration) }}</span></div>
       <RecordingTimeline ref="timeline" :source="source" :duration="duration" :cursor="cursor" :start="start" :end="end"
         :editing="editing" :playing="playing" :disabled="failed" @position="position" @step="step" />
+      <p v-if="editing" class="export-note">另存为新文件，原片不变。</p>
       <div class="tools">
         <div class="center">
           <RecordingTool v-if="editing" label="从选区开头播放" class="restart" @click="play(true)"><SkipBack :size="17" /></RecordingTool>
@@ -221,18 +218,17 @@ onScopeDispose(() => {
           <RecordingTool v-if="editing" label="设为终点" :disabled="lastTime - start < minLength" @click="mark('end')"><ArrowRightToLine :size="18" /></RecordingTool>
           <RecordingTool v-else label="分享到群聊" @click="shareRecording"><Forward :size="19" /></RecordingTool>
         </div>
-        <div v-if="editing" class="actions"><button @click="cancelEdit">取消</button>
-          <button class="confirm-button" :disabled="exportBusy || !validRange" :title="exportBusy ? '已有片段正在导出' : undefined" @click="confirmExport">保存片段</button></div>
+        <div v-if="editing" class="actions">
+          <button type="button" @click="leave('preview')">取消</button>
+          <button type="button" class="confirm-button" :disabled="exportBusy || !validRange" :title="exportBusy ? '已有片段正在导出' : undefined" @click="exportSelection">导出片段</button></div>
       </div>
     </div>
-    <dialog ref="confirmation" class="confirmation" aria-labelledby="recording-confirm-title" @keydown.stop>
-      <h3 id="recording-confirm-title">{{ confirmationKind === 'export' ? '导出选中片段？' : '选区尚未保存' }}</h3>
-      <p v-if="confirmationKind === 'export'">将导出所选的 {{ selectionTime(start) }}–{{ selectionTime(end) }}，共 {{ selectionMs / 1000 }} 秒。导出可能需要一些时间，你可以返回录像列表查看进度。</p>
-      <p v-else>放弃这次选区并返回录像列表？</p>
-      <footer>
-        <button autofocus @click="confirmation?.close()">继续编辑</button>
-        <button v-if="confirmationKind === 'export'" :disabled="exportBusy" @click="exportSelection">开始导出</button>
-        <button v-else @click="emit('back')">放弃并返回</button>
+    <dialog ref="confirmation" class="dialog-panel dialog-confirm" aria-labelledby="recording-confirm-title" aria-describedby="recording-confirm-description" @keydown.stop>
+      <header><h2 id="recording-confirm-title">放弃未保存的选区？</h2></header>
+      <p id="recording-confirm-description">{{ discardTarget === 'preview' ? '退出剪辑' : '返回录像列表' }}后，这次选区会丢失，原片不受影响。</p>
+      <footer class="card-actions">
+        <button type="button" autofocus @click="confirmation?.close()">继续编辑</button>
+        <button type="button" class="confirm-button is-danger card-actions-end" @click="finishLeaving">{{ discardTarget === 'preview' ? '放弃并退出剪辑' : '放弃并返回' }}</button>
       </footer>
     </dialog>
   </section>
@@ -251,9 +247,10 @@ video { display: block; width: min(100cqw, calc(100cqh * var(--ratio))); height:
 .tools { display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); align-items: center; }
 .center,.actions { display: flex; align-items: center; }.center { grid-column: 2; position: relative; border-radius: 6px; background: #171c22; }
 .restart { position: absolute; right: calc(100% + 5px); background: #171c22; }
-.actions { justify-self: end; gap: 6px; }.actions button { padding: 5px 10px; }
-.actions .confirm-button:enabled { background: var(--accent); color: white; border-color: var(--accent); }
-.confirmation { max-width: min(400px, calc(100vw - 48px)); padding: 20px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); }.confirmation::backdrop { background: #080a0cc9; }.confirmation h3 { margin: 0; }.confirmation footer { display: flex; justify-content: flex-end; gap: 8px; }
+.actions { justify-self: end; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }.actions button { padding: 5px 10px; }
+.export-note { margin: 4px 0 0; text-align: right; font-size: 12px; color: var(--muted); }
+.actions .confirm-button:enabled { background: var(--dialog-primary); border-color: var(--dialog-primary); }
+dialog::backdrop { background: #030507b8; }
 @media(max-width:600px) { .recording-workspace { padding: 52px 14px 26px; }.info { flex-wrap: wrap; gap: 4px 10px; }.selection { order: 1; flex-basis: 100%; }.info strong { flex: 1; }.tools { display: flex; justify-content: center; }.tools:has(.actions) { justify-content: space-between; padding-left: 44px; } }
 @media(max-width:350px) { .tools:has(.actions) { flex-wrap: wrap; gap: 6px; }.actions { margin-left: auto; } }
 </style>
