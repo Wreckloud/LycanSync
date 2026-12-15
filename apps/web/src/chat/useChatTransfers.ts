@@ -19,7 +19,7 @@ export interface Outgoing {
   state: 'queued' | 'sending' | 'failed';
 }
 
-function needsDeclaration(item?: DraftAttachment) {
+function needsDeclaration(item?: DraftAttachment): item is DraftAttachment & ({ kind: 'FILE' } | { backgroundImage: true }) {
   return item?.kind === 'FILE' || item?.backgroundImage === true;
 }
 
@@ -83,8 +83,7 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
     job.state = 'failed';
   }
 
-  function declare(job: Outgoing, thumbnail?: string) {
-    const item = job.item!;
+  function declare(job: Outgoing, item: DraftAttachment, thumbnail?: string) {
     // 普通图片不公开本机文件名，内容仍由图片接口校验并保存。
     const file = item.kind === 'IMAGE'
       ? { name: item.file.type === 'image/png' ? '图片.png' : '图片.jpg', size: item.file.size }
@@ -93,16 +92,15 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
       thumbnail, job.message.replyTo?.id, item.kind === 'IMAGE');
   }
 
-  async function transfer(job: Outgoing, registeredAt: number) {
-    const item = job.item!;
+  async function transfer(job: Outgoing, item: DraftAttachment, registeredAt: number) {
     const controller = job.controller;
     try {
-      job.controller.signal.throwIfAborted();
+      controller.signal.throwIfAborted();
       // 排队时间计入登记租期，长队列开始读取原文件前重新核验。
       if (Date.now() - registeredAt > 4 * 60_000) {
-        const registered = await declare(job);
+        const registered = await declare(job, item);
         if (!registered.attachment?.transferStatus) { complete(job, registered); return; }
-        job.controller.signal.throwIfAborted();
+        controller.signal.throwIfAborted();
       }
       job.state = 'sending';
       const progress = (bytes: number) => { job.progress = bytes; };
@@ -121,40 +119,45 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
     }
   }
 
+  function queueUpload(job: Outgoing, item: DraftAttachment) {
+    const registeredAt = Date.now();
+    const { signal } = job.controller;
+    function cancelQueued() {
+      const index = waiting.indexOf(start);
+      if (index >= 0) waiting.splice(index, 1);
+      void failed(job, signal.reason);
+    }
+    function start() {
+      signal.removeEventListener('abort', cancelQueued);
+      uploading++;
+      void transfer(job, item, registeredAt);
+    }
+    if (uploading < 2) start();
+    else {
+      waiting.push(start);
+      signal.addEventListener('abort', cancelQueued, { once: true });
+    }
+  }
+
   function schedule(job: Outgoing) {
     const { groupId, message, item } = job;
     // 只串行确定消息顺序。旧服务器没有图片登记能力，仍需等图片发送完成。
     const registration = (declarations.get(groupId) ?? Promise.resolve()).then(async () => {
       try {
         job.controller.signal.throwIfAborted();
-        if (!item || (item.kind === 'IMAGE' && !item.backgroundImage)) {
+        if (!needsDeclaration(item)) {
           job.state = 'sending';
           complete(job, await sendMessage(groupId, message.content, item?.file, job.controller.signal, message.id,
             bytes => { job.progress = bytes; }, message.replyTo?.id));
           return;
         }
         const thumbnail = item.thumbnail ?? cachedRecordingJpeg(item.previewUrl);
-        const registered = await declare(job, thumbnail);
+        const registered = await declare(job, item, thumbnail);
         if (!registered.attachment?.transferStatus) { complete(job, registered); return; }
         if (session.signal.aborted) return;
         notify(groupId, registered);
         job.controller.signal.throwIfAborted();
-        const registeredAt = Date.now();
-        const cancelQueued = () => {
-          const index = waiting.indexOf(start);
-          if (index >= 0) waiting.splice(index, 1);
-          void failed(job, job.controller.signal.reason);
-        };
-        const start = () => {
-          job.controller.signal.removeEventListener('abort', cancelQueued);
-          uploading++;
-          void transfer(job, registeredAt);
-        };
-        if (uploading < 2) start();
-        else {
-          waiting.push(start);
-          job.controller.signal.addEventListener('abort', cancelQueued, { once: true });
-        }
+        queueUpload(job, item);
       } catch (reason) { await failed(job, reason); }
     });
     declarations.set(groupId, registration);

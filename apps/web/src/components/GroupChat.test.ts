@@ -177,6 +177,30 @@ it('两张图占满上传名额时第三张先登记，随后单独发送的文�
   } finally { f.transfers.dispose(); paused.resolve(message('done')); f.scope.stop(); }
 });
 
+it('取消排队中的图片后，空出的名额交给下一张，已取消的图片不再上传', async () => {
+  const f = setup();
+  const paused = deferred<ChatMessage>();
+  const file = new File(['png'], '截图.png', { type: 'image/png' });
+  vi.mocked(declareFile).mockClear();
+  f.sendMessage.mockImplementation(async (_group, _text, _image, _signal, id) => {
+    await paused.promise;
+    return message(id!);
+  });
+  try {
+    for (const id of ['one', 'two', 'three', 'four']) {
+      f.transfers.enqueue('first', { id, kind: 'IMAGE', file, previewUrl: '', backgroundImage: true });
+    }
+    await vi.waitFor(() => expect(declareFile).toHaveBeenCalledTimes(4));
+    const third = f.transfers.outgoing.get('three')!;
+    third.controller.abort();
+    await vi.waitFor(() => expect(third.state).toBe('failed'));
+    paused.resolve(message('done'));
+    await vi.waitFor(() => expect(f.transfers.outgoing.size).toBe(1));
+    expect(f.sendMessage.mock.calls.map(call => call[4])).toEqual(['one', 'two', 'four']);
+    expect(third.error).toBe('已取消发送');
+  } finally { f.transfers.dispose(); paused.resolve(message('done')); f.scope.stop(); }
+});
+
 it('图片取消后重试沿用消息和引用，更换上传凭据，迟到的登记快照不能覆盖成功回执', async () => {
   const f = setup();
   const read = deferred<ChatMessagePage>();
