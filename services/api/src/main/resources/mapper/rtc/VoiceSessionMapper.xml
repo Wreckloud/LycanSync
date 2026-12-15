@@ -92,6 +92,7 @@
             (s.id IS NULL OR s.expires_at &lt;= #{now}
              OR (v.state = 'GRANTING' AND v.cancelled)
              OR (v.state != 'ACTIVE' AND v.changed_at &lt; #{before}))
-        ORDER BY changed_at LIMIT 50
+        <if test="after != null">AND v.user_id &gt; #{after}</if>
+        ORDER BY v.user_id LIMIT #{limit}
     </select>
 </mapper>

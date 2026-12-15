@@ -52,6 +52,9 @@ import static com.lycansync.api.rtc.model.VoiceSession.State.WAITING;
 @RequiredArgsConstructor
 @Slf4j
 public class VoiceSessionService {
+    private static final int CLEANUP_BATCH = 50;
+    private static final Duration CLEANUP_SLICE = Duration.ofSeconds(5);
+    private static final Duration WARNING_INTERVAL = Duration.ofMinutes(5);
     private static final Duration JOIN_TIMEOUT = Duration.ofSeconds(45);
     private static final ParticipantPermission MEDIA = ParticipantPermission.newBuilder()
             .setCanPublish(true).setCanSubscribe(true).setCanPublishData(true).setCanUpdateMetadata(true)
@@ -68,6 +71,8 @@ public class VoiceSessionService {
     private final Clock clock;
     @Value("${lycansync.multi-device.enabled:false}")
     private boolean enabled;
+    private UUID cleanupCursor;
+    private Instant nextCleanupWarning = Instant.MIN;
 
     public boolean enabled() {
         return enabled;
@@ -278,35 +283,57 @@ public class VoiceSessionService {
     }
 
     @Scheduled(fixedDelay = 15000, initialDelay = 15000, scheduler = "sharedVoiceScheduler")
-    public void expire() {
+    public synchronized void expire() {
         if (!enabled) return;
-        for (var call : sessions.expired(now(), now().minus(JOIN_TIMEOUT))) cleanup(call);
+        Instant at = now();
+        long start = System.nanoTime();
+        // 只用游标分摊扫描工作。进程重启从头复查，授权和撤权仍以数据库为准。
+        var page = sessions.expired(at, at.minus(JOIN_TIMEOUT), cleanupCursor, CLEANUP_BATCH);
+        int checked = 0;
+        int unknown = 0;
+        int failed = 0;
+        String failureType = "无";
+        for (var call : page) {
+            try {
+                if (call.state() == GRANTING) {
+                    if (!cleanupGrant(call)) unknown++;
+                } else {
+                    stop(call);
+                }
+            } catch (DataAccessException | RtcServiceUnavailableException exception) {
+                failed++;
+                failureType = exception.getClass().getSimpleName();
+            }
+            cleanupCursor = call.userId();
+            checked++;
+            // 与计时共用调度器。单次外部请求有独立超时，超出本轮预算不再开始下一条。
+            if (System.nanoTime() - start >= CLEANUP_SLICE.toNanos()) break;
+        }
+        if (checked == page.size() && checked < CLEANUP_BATCH) cleanupCursor = null;
+        if (unknown + failed > 0 && !at.isBefore(nextCleanupWarning)) {
+            log.warn("本轮语音清理仍有待核对记录，保留互斥并重试：授权未知={}，清理失败={}，最后异常={}",
+                    unknown, failed, failureType);
+            nextCleanupWarning = at.plus(WARNING_INTERVAL);
+        }
     }
 
-    private void cleanup(VoiceSession call) {
-        try {
-            if (call.state() == GRANTING) {
-                if (sessions.cancelGrant(call) != 1) return;
-                // 唯一准入已经由授权前实查的 SID 消耗。先封住再断开并核对离房，
-                // 即使授权请求迟到，也没有第二个同身份的在途连接可获得权限。
-                if (call.admissions() == 1 && call.participantSid() != null) {
-                    stop(call);
-                    return;
-                }
-                var granted = participant(call);
-                if (granted != null && granted.getSid().equals(call.participantSid())
-                        && granted.getPermission().getCanSubscribe()) stop(call);
-                else {
-                    // 迟到的另一条连接可能已拿到媒体权限，撤销它但不能当作原请求的回执。
-                    if (granted != null && !granted.getPermission().getHidden()) access.disconnect(call);
-                    log.warn("无法核实在途语音授权，保留互斥状态：generation={}", call.generation());
-                }
-            } else {
-                stop(call);
-            }
-        } catch (DataAccessException | RtcServiceUnavailableException exception) {
-            log.warn("语音清理未完成，将重新核对：generation={}, type={}", call.generation(), exception.getClass().getSimpleName());
+    private boolean cleanupGrant(VoiceSession call) {
+        if (!call.cancelled() && sessions.cancelGrant(call) != 1) return true;
+        // 唯一准入已经由授权前实查的 SID 消耗。先封住再断开并核对离房，
+        // 即使授权请求迟到，也没有第二个同身份的在途连接可获得权限。
+        if (call.admissions() == 1 && call.participantSid() != null) {
+            stop(call);
+            return true;
         }
+        var granted = participant(call);
+        if (granted != null && granted.getSid().equals(call.participantSid())
+                && granted.getPermission().getCanSubscribe()) {
+            stop(call);
+            return true;
+        }
+        // 迟到的另一条连接可能已拿到媒体权限，撤销它但不能当作原请求的回执。
+        if (granted != null && !granted.getPermission().getHidden()) access.disconnect(call);
+        return false;
     }
 
     private UUID sessionId(AuthenticatedUser user) {

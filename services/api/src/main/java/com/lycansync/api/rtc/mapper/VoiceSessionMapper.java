@@ -36,5 +36,6 @@ public interface VoiceSessionMapper {
     void missingRooms(@Param("rooms") List<String> rooms, @Param("at") Instant at);
     void missingMembers(@Param("roomSid") String roomSid, @Param("members") List<String> members, @Param("at") Instant at);
     void left(@Param("roomSid") String roomSid, @Param("participantSid") String participantSid, @Param("at") Instant at);
-    List<VoiceSession> expired(@Param("now") Instant now, @Param("before") Instant before);
+    List<VoiceSession> expired(@Param("now") Instant now, @Param("before") Instant before,
+                               @Param("after") UUID after, @Param("limit") int limit);
 }

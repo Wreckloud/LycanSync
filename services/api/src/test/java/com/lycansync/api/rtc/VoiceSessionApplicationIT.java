@@ -22,6 +22,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.net.URI;
@@ -375,6 +376,26 @@ class VoiceSessionApplicationIT extends RtcApplicationFixture {
             listener.leftRoom.get(10, TimeUnit.SECONDS);
             assertThat(state(second).state()).isEqualTo("IDLE");
         } finally { connection.abort(); }
+    }
+
+    @Test
+    @Transactional
+    void cleanupReachesLaterCallsEvenWhenFiftyOlderGrantsRemainUnknown() {
+        UUID room = UUID.randomUUID();
+        jdbc.sql("""
+                INSERT INTO rtc_voice_session(user_id, room_key, generation, state, changed_at, participant_sid, admissions)
+                SELECT lpad(i::text, 32, '0')::uuid, ?, gen_random_uuid(),
+                       CASE WHEN i <= 50 THEN 'GRANTING' ELSE 'WAITING' END,
+                       now() - interval '1 day' + i * interval '1 second', 'PA_' || i, 2
+                FROM generate_series(1, 51) i
+                """).param(room).update();
+        var last = UUID.fromString("00000000-0000-0000-0000-000000000051");
+        voice.expire();
+        assertThat(sessions.find(last).state().name()).isEqualTo("WAITING");
+        voice.expire();
+        assertThat(sessions.find(last).state().name()).isEqualTo("IDLE");
+        assertThat(jdbc.sql("SELECT count(*) FROM rtc_voice_session WHERE room_key = ? AND state = 'GRANTING' AND cancelled")
+                .param(room).query(Integer.class).single()).isEqualTo(50);
     }
 
     private UUID createGroup() throws Exception {
