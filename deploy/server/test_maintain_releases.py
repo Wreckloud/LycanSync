@@ -59,9 +59,12 @@ class ReleaseMaintenanceTest(unittest.TestCase):
             os.utime(file, (time.time() - 4 * 86400, time.time() - 4 * 86400))
         preview, plan = maintenance.maintain(self.root)
         self.assertFalse(preview['applied'])
+        self.assertEqual(preview['moves'], [{'from': self.stage.name, 'to': 'incoming/legacy/' + self.stage.name}])
         self.assertTrue((self.stage / 'LycanSync-0.3.8-obs-source.tar.gz').exists())
         self.assertTrue(plan)
         result, _ = maintenance.maintain(self.root, True)
+        self.assertTrue(result['applied'])
+        self.assertEqual(result['moves'], preview['moves'])
         self.assertEqual(result['keepInstallers'], ['0.3.10'])
         self.assertFalse((self.downloads / 'LycanSync-0.3.8-windows-x64-setup.exe').exists())
         for version in ['0.3.8', '0.3.9']:
@@ -78,6 +81,61 @@ class ReleaseMaintenanceTest(unittest.TestCase):
         self.assertTrue((self.root / 'incoming/legacy' / self.stage.name).is_dir())
         second, _ = maintenance.maintain(self.root, True)
         self.assertEqual(second['removeFiles'], 0)
+
+    def test_conflicting_staging_names_stop_preview_and_apply_before_deletion(self):
+        other = self.downloads / self.stage.name
+        other.mkdir()
+        for apply in [False, True]:
+            with self.subTest(apply=apply):
+                with self.assertRaisesRegex(ValueError, '冲突'):
+                    maintenance.maintain(self.root, apply)
+                self.assertTrue((self.downloads / 'LycanSync-0.3.8-windows-x64-setup.exe').exists())
+                self.assertTrue(self.stage.is_dir())
+                self.assertTrue(other.is_dir())
+                self.assertFalse((self.root / 'maintenance').exists())
+
+    def test_existing_legacy_target_stops_before_deletion(self):
+        (self.root / 'incoming/legacy' / self.stage.name).mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, '冲突'):
+            maintenance.maintain(self.root, True)
+        self.assertTrue((self.stage / 'LycanSync-0.3.8-obs-source.tar.gz').is_file())
+
+    def test_two_uploads_for_one_release_stop_before_deletion(self):
+        incoming = self.root / 'incoming'
+        incoming.mkdir()
+        (incoming / 'client-0.3.9-abc').mkdir()
+        (incoming / '0.3.9').mkdir()
+        with self.assertRaisesRegex(ValueError, '冲突'):
+            maintenance.maintain(self.root, True)
+        self.assertTrue((self.downloads / 'LycanSync-0.3.9-windows-x64-setup.exe').is_file())
+
+    def test_preview_covers_release_and_backup_moves_without_replacing_existing_versions(self):
+        incoming = self.root / 'incoming'
+        incoming.mkdir()
+        (incoming / 'client-0.3.9-abc').mkdir()
+        (incoming / '0.3.8').mkdir()
+        (self.root / 'releases/0.3.8').mkdir(parents=True)
+        (self.root / 'download-backups').mkdir()
+        jar = 'api-before-entry-ui-20261011.jar'
+        (self.root / jar).write_bytes(b'old')
+        preview, _ = maintenance.maintain(self.root)
+        self.assertEqual({row['to'] for row in preview['moves']}, {
+            'incoming/legacy/' + self.stage.name, 'releases/0.3.9', 'backups/client-legacy', 'backups/' + jar})
+        result, _ = maintenance.maintain(self.root, True)
+        self.assertEqual(preview['moves'], result['moves'])
+        self.assertTrue((incoming / '0.3.8').is_dir())
+        for row in preview['moves']:
+            self.assertFalse((self.root / row['from']).exists())
+            self.assertTrue((self.root / row['to']).exists())
+
+    def test_failed_move_never_reports_completed_cleanup(self):
+        with patch.object(Path, 'rename', side_effect=PermissionError('busy')):
+            with self.assertRaises(PermissionError):
+                maintenance.maintain(self.root, True)
+        report, = (self.root / 'maintenance').glob('release-cleanup-*.json')
+        summary = json.loads(report.read_text())['summary']
+        self.assertFalse(summary['applied'])
+        self.assertEqual(summary['status'], 'incomplete')
 
     def test_mismatched_staging_copy_is_preserved(self):
         file = self.stage / 'LycanSync-0.3.8-obs-source.tar.gz'

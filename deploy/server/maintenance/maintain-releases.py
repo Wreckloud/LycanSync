@@ -14,9 +14,39 @@ INSTALLER = re.compile(r'LycanSync-' + VERSION + r'-windows-x64-setup\.exe$')
 ARTIFACT = re.compile(r'LycanSync-' + VERSION + r'-(?:windows-x64-setup\.exe(?:\.blockmap)?|obs-source\.tar\.gz|THIRD-PARTY-NOTICES\.txt|release\.json)$')
 
 
+def archive_moves(root, staging):
+    incoming = root / 'incoming'
+    backups = root / 'backups'
+    moves = []
+    targets = set()
+
+    def schedule(source, target):
+        if source.is_symlink() or target.is_symlink() or target.exists() or target in targets:
+            raise ValueError(f'归档路径存在链接或命名冲突：{target.relative_to(root)}')
+        targets.add(target)
+        moves.append((source, target))
+
+    for source in staging:
+        schedule(source, incoming / 'legacy' / source.name)
+    # 已归档的版本和备份继续保留原位，多个新来源不能争用同一目标。
+    if incoming.is_dir():
+        for source in sorted(incoming.iterdir()):
+            match = re.fullmatch(r'(?:client-)?' + VERSION + r'(?:-[0-9a-f]+)?', source.name)
+            if match and source.is_dir() and not source.is_symlink():
+                target = root / 'releases' / match[1]
+                if not target.exists():
+                    schedule(source, target)
+    if (root / 'download-backups').is_dir() and not (backups / 'client-legacy').exists():
+        schedule(root / 'download-backups', backups / 'client-legacy')
+    old_api = root / 'api-before-entry-ui-20261011.jar'
+    if old_api.is_file() and not old_api.is_symlink() and not (backups / old_api.name).exists():
+        schedule(old_api, backups / old_api.name)
+    return moves
+
+
 def maintain(root, apply=False):
     root = root.resolve(strict=True)
-    for name in ['downloads', 'incoming', 'releases', 'backups', 'maintenance']:
+    for name in ['downloads', 'incoming', 'incoming/legacy', 'releases', 'backups', 'maintenance']:
         directory = root / name
         if directory.is_symlink() or directory.exists() and not directory.is_dir():
             raise ValueError('发布目录不能是符号链接或普通文件')
@@ -68,9 +98,10 @@ def maintain(root, apply=False):
     known_installers = {}
     for file in installers.values():
         known_installers.setdefault(file.stat().st_size, []).append(file)
-    roots = [root / 'releases', root / 'incoming', root / 'download-backups']
-    roots += [p for p in root.iterdir() if p.is_dir() and p.name.startswith('incoming-')]
-    roots += [p for p in downloads.iterdir() if p.is_dir() and p.name.startswith('incoming-')]
+    staging = sorted(p for base in (root, downloads) for p in base.iterdir()
+                     if p.name.startswith('incoming-') and p.is_dir())
+    moves = archive_moves(root, staging)
+    roots = [root / 'releases', root / 'incoming', root / 'download-backups', *staging]
     for directory in roots:
         if not directory.exists() or directory.is_symlink():
             continue
@@ -107,7 +138,10 @@ def maintain(root, apply=False):
     plan = [{'path': str(p.relative_to(root)), 'reason': reason, 'bytes': p.stat().st_size,
              'inode': p.stat().st_ino, 'modifiedNs': p.stat().st_mtime_ns} for p, reason in sorted(actions.items())]
     result = {'current': current, 'keepInstallers': [current], 'removeFiles': len(plan),
-              'logicalBytes': sum(row['bytes'] for row in plan), 'applied': apply}
+              'logicalBytes': sum(row['bytes'] for row in plan), 'applied': False,
+              'status': 'incomplete' if apply else 'preview',
+              'moves': [{'from': source.relative_to(root).as_posix(), 'to': target.relative_to(root).as_posix()}
+                        for source, target in moves]}
     if not apply:
         return result, plan
     if (downloads / 'latest.yml').read_bytes() != manifest:
@@ -121,40 +155,25 @@ def maintain(root, apply=False):
         stream.write(json.dumps({'summary': result, 'files': plan}, indent=2) + '\n')
     report.chmod(0o600)
     free_before = shutil.disk_usage(root).free
+    for name in ['incoming', 'incoming/legacy', 'releases', 'backups']:
+        (root / name).mkdir(mode=0o700, exist_ok=True)
+    (root / 'incoming').chmod(0o700)
     for row in plan:
         file = root / row['path']
         stat = file.stat()
         if stat.st_ino != row['inode'] or stat.st_size != row['bytes'] or stat.st_mtime_ns != row['modifiedNs']:
             raise ValueError(f'待清理文件发生变化：{row["path"]}')
         file.unlink()
-    # 只归并已盘点的上传目录；运行配置与 Docker 挂载路径保持原位。
-    incoming = root / 'incoming'
-    incoming.mkdir(mode=0o700, exist_ok=True)
-    incoming.chmod(0o700)
-    legacy = incoming / 'legacy'
-    legacy.mkdir(mode=0o700, exist_ok=True)
-    moves = [p for p in root.iterdir() if p.is_dir() and p.name.startswith('incoming-')]
-    moves += [p for p in downloads.iterdir() if p.is_dir() and p.name.startswith('incoming-')]
-    for source in moves:
-        if source.is_symlink() or (legacy / source.name).exists():
-            raise ValueError('旧上传目录存在链接或命名冲突')
-        source.rename(legacy / source.name)
-    releases = root / 'releases'
-    releases.mkdir(mode=0o700, exist_ok=True)
-    for source in list(incoming.iterdir()):
-        match = re.fullmatch(r'(?:client-)?' + VERSION + r'(?:-[0-9a-f]+)?', source.name)
-        if source.is_dir() and not source.is_symlink() and match and not (releases / match[1]).exists():
-            source.rename(releases / match[1])
-    backups = root / 'backups'
-    backups.mkdir(mode=0o700, exist_ok=True)
-    if (root / 'download-backups').is_dir() and not (backups / 'client-legacy').exists():
-        (root / 'download-backups').rename(backups / 'client-legacy')
-    old_api = root / 'api-before-entry-ui-20261011.jar'
-    if old_api.is_file() and not old_api.is_symlink() and not (backups / old_api.name).exists():
-        old_api.rename(backups / old_api.name)
+    # 仅执行预检时列出的移动，不把清理期间新出现的上传目录带走。
+    for source, target in moves:
+        if source.is_symlink() or target.parent.is_symlink() or target.is_symlink() or target.exists():
+            raise ValueError(f'归档路径发生变化：{target.relative_to(root)}')
+        source.rename(target)
     result['freeBytesAfter'] = shutil.disk_usage(root).free
     result['freedBytes'] = result['freeBytesAfter'] - free_before
     result['report'] = str(report.relative_to(root))
+    result['applied'] = True
+    result['status'] = 'completed'
     report.write_text(json.dumps({'summary': result, 'files': plan}, indent=2) + '\n')
     return result, plan
 
