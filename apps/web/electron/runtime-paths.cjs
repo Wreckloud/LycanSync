@@ -1,3 +1,4 @@
+const { randomUUID } = require('node:crypto');
 const { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } = require('node:fs');
 const { dirname, isAbsolute, join, relative, resolve, sep } = require('node:path');
 
@@ -39,17 +40,17 @@ function runtimeLayout({ packaged, execPath, projectDirectory, explicitUserDataD
 }
 
 function ensureWritableDirectory(directory, io = defaultIo) {
-  const probe = join(directory, '.write-probe');
+  const probe = join(directory, `.write-probe-${randomUUID()}`);
   try {
     io.mkdirSync(directory, { recursive: true });
-    try {
-      io.writeFileSync(probe, '');
-    } finally {
-      try { io.unlinkSync(probe); } catch { /* 探针未留下时无需清理。 */ }
-    }
+    // 只回收本次独占创建的探针，创建失败时同名文件不属于我们。
+    io.writeFileSync(probe, '', { flag: 'wx' });
   } catch (error) {
-    if (String(error.message).startsWith('无法在此目录保存数据')) throw error;
     throw new Error(`无法在此目录保存数据：${directory}（${error.code ?? '写入失败'}）。`, { cause: error });
+  }
+  try { io.unlinkSync(probe); }
+  catch (error) {
+    if (error.code !== 'ENOENT') console.warn('无法清理目录写入探针', error.code);
   }
 }
 

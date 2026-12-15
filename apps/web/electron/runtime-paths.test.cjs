@@ -184,6 +184,22 @@ test('目录复制失败不标记迁移完成，重试可继续且凭据与密�
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test('写入探针遇到同名文件时不覆盖也不删除', () => {
+  const root = mkdtempSync(join(tmpdir(), 'lycansync-probe-'));
+  try {
+    let existing;
+    const io = { ...filesystem, writeFileSync(path, content, options) {
+      existing = path;
+      writeFileSync(path, 'keep');
+      writeFileSync(path, content, options);
+    } };
+    assert.throws(() => applyRuntimePaths({
+      app: { getName: () => 'LycanSync' }, explicitUserDataDir: root, packaged: false, io,
+    }), /EEXIST/);
+    assert.equal(readFileSync(existing, 'utf8'), 'keep');
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test('启动时创建运行目录并切换 Electron 路径，目录不可写时不改路径', () => {
   const root = mkdtempSync(join(tmpdir(), 'lycansync-apply-'));
   const legacyRoot = join(root, 'Roaming');
@@ -202,13 +218,20 @@ test('启动时创建运行目录并切换 Electron 路径，目录不可写时�
   try {
     mkdirSync(join(legacyRoot, 'LycanSync'), { recursive: true });
     writeFileSync(join(legacyRoot, 'LycanSync', 'server-config.json'), '{"apiUrl":"https://kept.example"}');
+    const temp = join(install, 'data', 'tmp');
+    mkdirSync(temp, { recursive: true });
+    writeFileSync(join(temp, '.write-probe'), 'keep');
     const layout = applyRuntimePaths({
       app, packaged: true, execPath: join(install, 'LycanSync.exe'), projectDirectory: join(root, 'repo'),
       environment,
     });
     assert.equal(layout.userData, join(install, 'data'));
     assert.equal(readFileSync(join(layout.userData, 'server-config.json'), 'utf8'), '{"apiUrl":"https://kept.example"}');
-    assert.equal(existsSync(join(layout.userData, '.write-probe')), false);
+    assert.deepEqual(filesystem.readdirSync(temp), ['.write-probe']);
+    assert.equal(readFileSync(join(temp, '.write-probe'), 'utf8'), 'keep');
+    for (const directory of [layout.userData, layout.logs, layout.crashDumps, layout.updaterCachePath]) {
+      assert.equal(filesystem.readdirSync(directory).some(name => name.startsWith('.write-probe')), false);
+    }
     assert.deepEqual(calls, [
       ['setPath', 'userData', layout.userData],
       ['setPath', 'sessionData', layout.userData],
