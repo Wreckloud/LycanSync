@@ -13,6 +13,12 @@
     <select id="lockRoom" resultType="com.lycansync.api.rtc.model.VoiceSession" flushCache="true" useCache="false">
         SELECT * FROM rtc_voice_session WHERE room_key = #{roomKey} AND state != 'IDLE' ORDER BY user_id FOR UPDATE
     </select>
+    <select id="countActive" resultType="com.lycansync.api.rtc.dto.RtcRoomOccupancyResponse" useCache="false">
+        SELECT group_id, count(*)::int AS participant_count
+        FROM rtc_voice_session WHERE state = 'ACTIVE' AND room_sid IN
+        <foreach collection="roomSids" item="sid" open="(" separator="," close=")">#{sid}</foreach>
+        GROUP BY group_id
+    </select>
     <select id="sessionId" resultType="string" useCache="false">
         SELECT id::text FROM auth_session WHERE user_id = #{userId} AND token_hash = #{hash}
             AND expires_at &gt; #{now} FOR SHARE

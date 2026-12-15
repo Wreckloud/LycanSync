@@ -270,6 +270,8 @@ python3 maintenance/maintain-releases.py /opt/lycansync-invite --apply
 
 默认维持单端。仅在隔离环境启用 `lycansync.multi-device.enabled=true`，先完成 V41 迁移并更新 API、Caddy 和所有入房客户端。切换协议或回退前，停止新入房并等待全部旧通话结束。旧客户端无法识别新的连接身份和激活流程。旧 API 也不能写入新的会话表。
 
+固定版 LiveKit 在隐藏参与者获准后不会同步更新房间总人数。多设备模式按服务端仍存在的房间 SID 批量统计已激活的通话。异常断开后需等离房事件或下一轮校对，人数可能短时滞后。
+
 8443 的两个网关模板都必须覆盖 `X-Lycan-Rtc-Gateway` 并使用 `copy_headers Authorization`。每次初连、重连和刷新后的信令都由 API 重新签发隐藏、禁止媒体和数据发送的入房凭证。仅当当前登录、群资格、入房代次和真实参与者 SID 一致时，`/api/rtc/voice-session/activate` 才向 LiveKit 开放媒体。切勿放开 LiveKit 直连或在代理日志中记录认证头与查询参数。
 
 确认离房失败时，客户端可手动重试。等待加入或重连超过 45 秒后，服务端拒绝该操作再次准入。若授权发出后 API 重启或媒体请求结果未知，`rtc_voice_session` 会保留 `GRANTING`，防止旧授权迟到。先核对媒体连接和告警。若无法确认，须在维护窗口停止网关、API 和媒体进程，确认所有旧请求与连接均已结束，再备份并仅将受影响行改为 `IDLE`、递增 `version`，随后恢复服务。运行中不能强制清空或跳过确认。

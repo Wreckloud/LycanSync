@@ -7,10 +7,12 @@ import com.lycansync.api.rtc.dto.RtcParticipantSummaryResponse;
 import com.lycansync.api.rtc.dto.RtcRoomOccupancyResponse;
 import com.lycansync.api.rtc.dto.RtcRoomSummaryResponse;
 import com.lycansync.api.rtc.exception.RtcServiceUnavailableException;
+import com.lycansync.api.rtc.mapper.VoiceSessionMapper;
 import io.livekit.server.RoomServiceClient;
 import livekit.LivekitModels.ParticipantInfo;
 import livekit.LivekitModels.Room;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import retrofit2.Response;
@@ -35,6 +37,9 @@ public class LocalRtcRoomSummaryService {
 
     private final RoomServiceClient roomServiceClient;
     private final GroupService groupService;
+    private final VoiceSessionMapper sessions;
+    @Value("${lycansync.multi-device.enabled:false}")
+    private boolean multiDevice;
 
     public RtcRoomSummaryResponse getSummary(UUID groupId, AuthenticatedUser user) {
         UUID roomKey = groupService.memberRoomKey(groupId, user);
@@ -79,10 +84,15 @@ public class LocalRtcRoomSummaryService {
                 throw new RtcServiceUnavailableException(
                         "LiveKit 房间占用查询失败，HTTP " + response.code());
             }
-            Map<UUID, Integer> participantCounts = response.body().stream()
+            List<Room> rooms = response.body().stream()
                     .filter(room -> groupIdsByRoomName.containsKey(room.getName()))
-                    .collect(Collectors.toMap(room -> groupIdsByRoomName.get(room.getName()),
-                            Room::getNumParticipants, Math::max));
+                    .toList();
+            // LiveKit 1.13.11 不会在隐藏成员获准后更新房间人数。只批量统计仍存在的房间实例。
+            Map<UUID, Integer> participantCounts = multiDevice && !rooms.isEmpty()
+                    ? sessions.countActive(rooms.stream().map(Room::getSid).toList()).stream()
+                        .collect(Collectors.toMap(RtcRoomOccupancyResponse::groupId, RtcRoomOccupancyResponse::participantCount))
+                    : rooms.stream().collect(Collectors.toMap(room -> groupIdsByRoomName.get(room.getName()),
+                        Room::getNumParticipants, Math::max));
             return groups.stream()
                     .map(group -> new RtcRoomOccupancyResponse(
                             group.id(), participantCounts.getOrDefault(group.id(), 0)))

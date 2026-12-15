@@ -1,5 +1,6 @@
 package com.lycansync.api.rtc.mapper;
 
+import com.lycansync.api.rtc.dto.RtcRoomOccupancyResponse;
 import com.lycansync.api.rtc.model.VoiceSession;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -20,6 +21,7 @@ public interface VoiceSessionMapper {
     VoiceSession lock(@Param("userId") UUID userId);
     VoiceSession find(@Param("userId") UUID userId);
     List<VoiceSession> lockRoom(@Param("roomKey") UUID roomKey);
+    List<RtcRoomOccupancyResponse> countActive(@Param("roomSids") List<String> roomSids);
     String sessionId(@Param("userId") UUID userId, @Param("hash") String hash, @Param("now") Instant now);
     boolean valid(@Param("call") VoiceSession call, @Param("now") Instant now);
     String deviceName(@Param("sessionId") UUID sessionId);

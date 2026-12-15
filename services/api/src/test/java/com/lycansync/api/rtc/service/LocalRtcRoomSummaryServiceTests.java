@@ -7,6 +7,7 @@ import com.lycansync.api.group.exception.GroupException;
 import com.lycansync.api.group.service.GroupService;
 import com.lycansync.api.rtc.dto.RtcRoomSummaryResponse;
 import com.lycansync.api.rtc.exception.RtcServiceUnavailableException;
+import com.lycansync.api.rtc.mapper.VoiceSessionMapper;
 import io.livekit.server.RoomServiceClient;
 import livekit.LivekitModels.ParticipantInfo;
 import livekit.LivekitModels.Room;
@@ -54,7 +55,7 @@ class LocalRtcRoomSummaryServiceTests {
         when(groupService.memberRoomKey(GROUP_ID, USER)).thenReturn(GROUP_ID);
         participantCall = mock(Call.class);
         roomCall = mock(Call.class);
-        roomSummaryService = new LocalRtcRoomSummaryService(roomServiceClient, groupService);
+        roomSummaryService = new LocalRtcRoomSummaryService(roomServiceClient, groupService, mock(VoiceSessionMapper.class));
         when(roomServiceClient.listParticipants("lycan-sync-group-" + GROUP_ID)).thenReturn(participantCall);
         when(roomServiceClient.listRooms(List.of("lycan-sync-group-" + GROUP_ID))).thenReturn(roomCall);
     }

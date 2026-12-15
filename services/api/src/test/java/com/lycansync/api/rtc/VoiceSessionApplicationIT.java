@@ -4,6 +4,7 @@ import com.auth0.jwt.JWT;
 import com.auth0.jwt.algorithms.Algorithm;
 import com.lycansync.api.auth.service.AuthSecrets;
 import com.lycansync.api.rtc.dto.LocalRtcTokenRequest;
+import com.lycansync.api.rtc.dto.RtcRoomOccupancyResponse;
 import com.lycansync.api.rtc.dto.RtcTokenResponse;
 import com.lycansync.api.rtc.dto.VoiceSessionRequest;
 import com.lycansync.api.rtc.dto.VoiceSessionResponse;
@@ -241,6 +242,10 @@ class VoiceSessionApplicationIT extends RtcApplicationFixture {
         mockMvc.perform(get("/api/rtc/room-summary").queryParam("groupId", group.toString())
                         .header("Authorization", "Bearer " + second))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.participantCount").value(count));
+        var result = mockMvc.perform(get("/api/rtc/room-occupancies").header("Authorization", "Bearer " + second))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        assertThat(objectMapper.readValue(result.getContentAsString(), RtcRoomOccupancyResponse[].class))
+                .contains(new RtcRoomOccupancyResponse(group, count));
     }
 
     private VoiceSessionResponse state(String device) throws Exception {
