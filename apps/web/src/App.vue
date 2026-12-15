@@ -366,8 +366,11 @@ const groupSyncRetrying = computed(() => {
 });
 let roomOccupancyRequest: AbortController | null = null;
 let joinAttempt = 0;
-const { showActivity, showLastOnline, error: activityVisibilityError, setShowActivity, setShowLastOnline } = usePresenceVisibility(props.user.id);
-const ownPresence = useOwnPresence(props.user.id, { showActivity, showLastOnline }, desktop);
+const visibility = usePresenceVisibility(props.user.id);
+const { showActivity, showLastOnline } = visibility;
+const ownPresence = useOwnPresence(props.user.id, visibility, desktop);
+const { setShowActivity, setShowLastOnline } = ownPresence.device ?? visibility;
+const activityVisibilityError = ownPresence.device ? '' : visibility.error;
 const { currentActivity, sharedActivity, publicPresenceStatus, personalPresenceLabel,
   presenceMode, presenceReady, presencePreferenceError, presenceSyncing, presenceSyncError,
   sendHeartbeat, changePresenceMode, startPresenceHeartbeat, updateOwnPresenceStatus, prepareLogout, reportOfflineBeforeClose } = ownPresence;
@@ -1659,7 +1662,7 @@ function participantListening(participant: Participant) {
       :allow-screen-annotations="allowScreenAnnotations" :change-screen-annotations="setAllowScreenAnnotations"
       :show-desktop-annotations="showDesktopAnnotations" :change-desktop-annotations="setShowDesktopAnnotations"
       :recording="recording" :preferences="audioPreferences" :audio-output="audioOutput" :rtc="rtc" :microphone-test="microphoneTest" :microphone-devices="microphoneDevices" :diagnostic-report="diagnosticReport" :input-level-percent="localInputLevelPercent"
-      :activity="currentActivity" :presence-status="publicPresenceStatus" :show-activity="showActivity" :show-last-online="showLastOnline" :activity-error="activityVisibilityError || presenceSyncError"
+      :activity="currentActivity" :public-activity="sharedActivity" :presence-status="publicPresenceStatus" :show-activity="showActivity" :show-last-online="showLastOnline" :activity-error="activityVisibilityError || presenceSyncError"
       :presence-mode="presenceMode" :presence-ready="presenceReady" :presence-syncing="presenceSyncing"
       :presence-error="presencePreferenceError" @presence-mode="changePresenceMode"
       :activity-mappings="activityMappings"

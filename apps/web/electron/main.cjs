@@ -111,6 +111,9 @@ const apiRoutePolicies = new Map([
   ['GET /api/rtc/voice-time', {}],
   ['GET /api/rtc/room-occupancies', {}],
   ['POST /api/presence/heartbeat', {}],
+  ['GET /api/presence/state', {}],
+  ['POST /api/presence/device', {}],
+  ['POST /api/presence/privacy', {}],
   ['POST /api/audio/entrance-sound/normalize', { maxBodyBytes: 512 * 1024 }],
   ['GET /api/groups', {}],
   // 后端接受最多 2 MiB 的裁剪图片，另留 Base64 膨胀、文本与 JSON 的空间。

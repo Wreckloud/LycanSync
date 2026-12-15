@@ -37,7 +37,8 @@ function setup() {
     onActivityChange: vi.fn((listener: typeof activityListener) => { activityListener = listener; return removeActivityListener; }) };
   const visibility = { showActivity: ref(true), showLastOnline: ref(true) };
   const mode = ref<PresenceMode>('online');
-  const preference = { mode, ready: ref(true), error: ref(''), loaded: Promise.resolve(), setMode: (next: PresenceMode) => { mode.value = next; } };
+  const preference = { mode, ready: ref(true), error: ref(''), loaded: Promise.resolve(), hasSavedMode: true,
+    setMode: (next: PresenceMode) => { mode.value = next; } };
   vi.mocked(usePresencePreference).mockReturnValue(preference);
   vi.mocked(sendPresenceHeartbeat).mockReset().mockResolvedValue(undefined);
   const app = scope.run(() => useOwnPresence('self', visibility, desktop))!;

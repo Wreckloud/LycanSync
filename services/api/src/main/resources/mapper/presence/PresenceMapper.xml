@@ -9,26 +9,74 @@
         activity_started_at AS activityStartedAt, updated_at AS updatedAt,
         show_activity AS showActivity, show_last_online AS showLastOnline, last_online_at AS lastOnlineAt,
         recent_game_name AS recentGameName, recent_game_ended_at AS recentGameEndedAt,
-        recent_game_played_seconds AS recentGamePlayedSeconds
+        recent_game_played_seconds AS recentGamePlayedSeconds, privacy_version AS privacyVersion, invisible,
+        activity_session_id AS activitySessionId, activity_seen_at AS activitySeenAt
     </sql>
+
+    <select id="lockAccount" resultType="string" useCache="false" flushCache="true">
+        SELECT id FROM app_user WHERE id = #{userId} FOR UPDATE
+    </select>
+
+    <select id="findSession" resultType="com.lycansync.api.presence.mapper.PresenceMapper$SessionRun">
+        SELECT id, presence_run_id AS runId, presence_sequence AS sequence, created_at IS NULL AS migrated
+        FROM auth_session WHERE token_hash = #{hash} AND user_id = #{userId} AND expires_at &gt; #{now} FOR UPDATE
+    </select>
+
+    <update id="recordHeartbeat">
+        UPDATE auth_session
+        SET presence_run_id = #{runId}, presence_sequence = #{sequence},
+            presence_status = #{device.status}, presence_seen_at = #{device.seenAt},
+            activity_type = #{device.activityType}, activity_name = #{device.activityName}
+        WHERE id = #{device.id}
+    </update>
+
+    <update id="clearActivities">
+        UPDATE auth_session SET activity_type = NULL, activity_name = NULL
+        WHERE user_id = #{userId} AND activity_type IS NOT NULL
+    </update>
+
+    <select id="activeDevices" resultType="com.lycansync.api.presence.mapper.PresenceMapper$ActiveDevice">
+        SELECT id, presence_status AS status, presence_seen_at AS seenAt, activity_type AS activityType,
+            activity_name AS activityName
+        FROM auth_session
+        WHERE user_id = #{userId} AND presence_status IN ('ONLINE', 'AWAY')
+          AND presence_seen_at &gt; #{cutoff} AND expires_at &gt; #{now}
+        ORDER BY presence_seen_at DESC, id
+    </select>
+
+    <sql id="expiredDevice">
+        presence_status IN ('ONLINE', 'AWAY') AND (presence_seen_at &lt;= #{cutoff} OR expires_at &lt;= #{now})
+    </sql>
+
+    <select id="findExpiredUsers" resultType="string">
+        SELECT user_id FROM auth_session WHERE <include refid="expiredDevice" />
+        UNION
+        SELECT user_id FROM user_presence WHERE status &lt;&gt; 'OFFLINE' AND last_seen_at &lt;= #{cutoff}
+        ORDER BY user_id
+    </select>
+
+    <update id="expireDevices">
+        UPDATE auth_session SET presence_status = NULL, activity_type = NULL, activity_name = NULL
+        WHERE user_id = #{userId} AND <include refid="expiredDevice" />
+    </update>
 
     <select id="findByUserForUpdate" resultType="com.lycansync.api.presence.model.UserPresence">
         SELECT <include refid="presenceColumns" /> FROM user_presence WHERE user_id = #{userId} FOR UPDATE
     </select>
 
-    <insert id="upsert">
+    <sql id="insertPresence">
         INSERT INTO user_presence (user_id, status, last_seen_at, activity_type, activity_name,
             activity_started_at, updated_at, show_activity, show_last_online, last_online_at,
-            recent_game_name, recent_game_ended_at, recent_game_played_seconds)
+            recent_game_name, recent_game_ended_at, recent_game_played_seconds,
+            privacy_version, invisible, activity_session_id, activity_seen_at)
         SELECT #{presence.userId}, #{presence.status}, #{presence.lastSeenAt}, #{presence.activityType},
             #{presence.activityName}, #{presence.activityStartedAt}, #{presence.updatedAt},
             #{presence.showActivity}, #{presence.showLastOnline}, #{presence.lastOnlineAt},
-            #{presence.recentGameName}, #{presence.recentGameEndedAt}, #{presence.recentGamePlayedSeconds}
-        WHERE EXISTS (
-            SELECT 1 FROM auth_session
-            WHERE user_id = #{presence.userId} AND token_hash = #{sessionHash} AND expires_at &gt; #{presence.lastSeenAt}
-            FOR UPDATE
-        )
+            #{presence.recentGameName}, #{presence.recentGameEndedAt}, #{presence.recentGamePlayedSeconds},
+            #{presence.privacyVersion}, #{presence.invisible}, #{presence.activitySessionId}, #{presence.activitySeenAt}
+    </sql>
+
+    <sql id="updatePresence">
         ON CONFLICT (user_id) DO UPDATE
         SET status = EXCLUDED.status, last_seen_at = EXCLUDED.last_seen_at,
             activity_type = EXCLUDED.activity_type, activity_name = EXCLUDED.activity_name,
@@ -36,14 +84,31 @@
             show_activity = EXCLUDED.show_activity, show_last_online = EXCLUDED.show_last_online,
             last_online_at = EXCLUDED.last_online_at, recent_game_name = EXCLUDED.recent_game_name,
             recent_game_ended_at = EXCLUDED.recent_game_ended_at,
-            recent_game_played_seconds = EXCLUDED.recent_game_played_seconds
+            recent_game_played_seconds = EXCLUDED.recent_game_played_seconds,
+            privacy_version = EXCLUDED.privacy_version, invisible = EXCLUDED.invisible,
+            activity_session_id = EXCLUDED.activity_session_id, activity_seen_at = EXCLUDED.activity_seen_at
+    </sql>
+
+    <insert id="saveAggregate">
+        <include refid="insertPresence" />
+        <include refid="updatePresence" />
+    </insert>
+
+    <insert id="upsert">
+        <include refid="insertPresence" />
+        WHERE EXISTS (
+            SELECT 1 FROM auth_session
+            WHERE user_id = #{presence.userId} AND token_hash = #{sessionHash} AND expires_at &gt; #{presence.lastSeenAt}
+            FOR UPDATE
+        )
+        <include refid="updatePresence" />
         WHERE (user_presence.last_seen_at &lt; EXCLUDED.last_seen_at
                OR (user_presence.last_seen_at = EXCLUDED.last_seen_at
                    AND ((EXCLUDED.status = 'OFFLINE' AND user_presence.status &lt;&gt; 'OFFLINE')
                        OR (EXCLUDED.status = user_presence.status
                            AND (user_presence.show_activity &lt;&gt; EXCLUDED.show_activity
                                OR user_presence.show_last_online &lt;&gt; EXCLUDED.show_last_online)))))
-          AND EXISTS (
+          AND user_presence.privacy_version = 0 AND EXISTS (
               SELECT 1 FROM auth_session
               WHERE user_id = #{presence.userId} AND token_hash = #{sessionHash} AND expires_at &gt; #{presence.lastSeenAt}
               FOR UPDATE

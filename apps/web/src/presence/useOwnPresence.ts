@@ -1,5 +1,8 @@
 import { computed, onScopeDispose, ref, watch, type Ref } from 'vue';
+import { ApiRequestError } from '../auth/authApi';
+import { multiDeviceEnabled } from '../auth/multiDevice';
 import { PRESENCE_STATUS_LABELS, sendPresenceHeartbeat, type UserPresenceStatus } from './presenceApi';
+import { useDevicePresence } from './useDevicePresence';
 import { usePresencePreference, type PresenceMode } from './usePresencePreference';
 
 type PresenceDesktop = Pick<NonNullable<Window['lycanDesktop']>, 'getSystemIdleState' | 'getCurrentActivity' | 'onActivityChange' | 'getServerSettings'>;
@@ -19,20 +22,25 @@ export function useOwnPresence(userId: string, visibility: { showActivity: Ref<b
   let presenceStopped = false;
   const currentPresenceStatus = ref<UserPresenceStatus>('ONLINE');
   const presencePreference = usePresencePreference(userId, desktop);
-  const { mode: presenceMode, ready: presenceReady, error: presencePreferenceError } = presencePreference;
-  const publicPresenceStatus = computed<UserPresenceStatus>(() => presenceMode.value === 'invisible' ? 'OFFLINE' : currentPresenceStatus.value);
+  const device = multiDeviceEnabled() ? useDevicePresence(presencePreference, visibility, sendHeartbeat) : null;
+  const presenceMode = presencePreference.mode;
+  const presenceReady = device?.ready ?? presencePreference.ready;
+  const presencePreferenceError = device?.error ?? presencePreference.error;
+  const publicPresenceStatus = device?.status ?? computed<UserPresenceStatus>(() =>
+    presenceMode.value === 'invisible' ? 'OFFLINE' : currentPresenceStatus.value);
   const personalPresenceLabel = computed(() => !presenceReady.value ? '正在读取状态…'
-    : presenceMode.value === 'invisible' ? '隐身' : PRESENCE_STATUS_LABELS[currentPresenceStatus.value]);
+    : presenceMode.value === 'invisible' ? '隐身' : PRESENCE_STATUS_LABELS[publicPresenceStatus.value]);
   const presenceSyncing = ref(false);
   const presenceSyncError = ref('');
   let presenceSending: Promise<void> | null = null;
   let presenceHeartbeatPending = false;
   let presenceModeChange = 0;
   const currentActivity = ref<DetectedActivity | null>(null);
-  const sharedActivity = computed(() => showActivity.value && presenceMode.value === 'online' ? currentActivity.value : null);
+  const sharedActivity = device?.sharedActivity ?? computed(() =>
+    showActivity.value && presenceMode.value === 'online' ? currentActivity.value : null);
   let activityRevision = 0;
   const activitySnapshotRevision = activityRevision;
-  watch([showActivity, showLastOnline], () => { void sendHeartbeat(); });
+  if (!device) watch([showActivity, showLastOnline], () => { void sendHeartbeat(); });
 
   function applyDetectedActivity(activity: DetectedActivity | null) {
     if (presenceStopped) return;
@@ -61,16 +69,20 @@ export function useOwnPresence(userId: string, visibility: { showActivity: Ref<b
         presenceHeartbeatPending = false;
         const controller = new AbortController();
         presenceAbort = controller;
-        const status = publicPresenceStatus.value;
-        const activity = sharedActivity.value ? { type: sharedActivity.value.type, name: sharedActivity.value.name } : null;
         presenceSyncing.value = true;
         try {
-          await sendPresenceHeartbeat(status, activity, controller.signal, {
-            showActivity: showActivity.value, showLastOnline: showLastOnline.value,
-          });
-          if (!presenceStopped && !controller.signal.aborted && status === publicPresenceStatus.value) presenceSyncError.value = '';
-        } catch {
-          if (!presenceStopped && !controller.signal.aborted) presenceSyncError.value = '状态设置尚未同步，将自动重试。';
+          if (device) {
+            await device.heartbeat(currentPresenceStatus.value, currentActivity, controller.signal);
+          } else {
+            const activity = sharedActivity.value ? { type: sharedActivity.value.type, name: sharedActivity.value.name } : null;
+            await sendPresenceHeartbeat(publicPresenceStatus.value, activity, controller.signal, {
+              showActivity: showActivity.value, showLastOnline: showLastOnline.value,
+            });
+          }
+          if (!presenceStopped && !controller.signal.aborted) presenceSyncError.value = '';
+        } catch (failure) {
+          if (!presenceStopped && !controller.signal.aborted) presenceSyncError.value = failure instanceof ApiRequestError
+            ? failure.message : '状态设置尚未同步，将自动重试。';
         } finally {
           if (presenceAbort === controller) presenceAbort = null;
         }
@@ -86,6 +98,7 @@ export function useOwnPresence(userId: string, visibility: { showActivity: Ref<b
     const change = ++presenceModeChange;
     if (mode === 'online') await updateOwnPresenceStatus();
     if (presenceStopped || change !== presenceModeChange) return;
+    if (device) return device.change({ invisible: mode === 'invisible' });
     presencePreference.setMode(mode);
     await sendHeartbeat();
   }
@@ -116,6 +129,7 @@ export function useOwnPresence(userId: string, visibility: { showActivity: Ref<b
 
   function prepareLogout() {
     stopPresenceHeartbeat();
+    if (device) return device.stop();
     return { showActivity: showActivity.value, showLastOnline: showLastOnline.value };
   }
 
@@ -162,8 +176,8 @@ export function useOwnPresence(userId: string, visibility: { showActivity: Ref<b
     void sendHeartbeat();
   }
 
-  onScopeDispose(() => { stopPresenceHeartbeat(); removeActivityListener?.(); });
-  return { currentActivity, sharedActivity, currentPresenceStatus, publicPresenceStatus, personalPresenceLabel,
+  onScopeDispose(() => { stopPresenceHeartbeat(); device?.stop(); removeActivityListener?.(); });
+  return { currentActivity, sharedActivity, currentPresenceStatus, publicPresenceStatus, personalPresenceLabel, device,
     presenceMode, presenceReady, presencePreferenceError, presenceSyncing, presenceSyncError,
     sendHeartbeat, changePresenceMode, startPresenceHeartbeat, updateOwnPresenceStatus, prepareLogout, reportOfflineBeforeClose,
     get stopped() { return presenceStopped; } };
