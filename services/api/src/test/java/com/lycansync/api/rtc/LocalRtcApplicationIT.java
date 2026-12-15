@@ -411,6 +411,50 @@ class LocalRtcApplicationIT {
         } finally { connection.abort(); }
     }
 
+    @Test
+    void legacyGatewayAllowsSameAccountInTwoRoomsAndReplacesOnlyWithinOneRoom() throws Exception {
+        var a = createRoom("甲群");
+        var b = createRoom("乙群");
+        String gatewayUrl = "ws://" + gatewayAddress();
+        RoomServiceClient rooms = RoomServiceClient.createClient("http://" + liveKitAddress(), API_KEY, API_SECRET);
+        var first = new JoinResponseListener();
+        WebSocket initial = connect(gatewayUrl, a, first);
+        try {
+            var original = first.joinResponse.get(10, TimeUnit.SECONDS);
+            var other = new JoinResponseListener();
+            WebSocket second = connect(gatewayUrl, b, other);
+            try {
+                var parallel = other.joinResponse.get(10, TimeUnit.SECONDS);
+                assertThat(parallel.getParticipant().getIdentity()).isEqualTo(original.getParticipant().getIdentity());
+                assertThat(parallel.getParticipant().getSid()).isNotBlank().isNotEqualTo(original.getParticipant().getSid());
+                assertThat(rooms.listParticipants(a.roomName()).execute().body()).hasSize(1);
+                assertThat(rooms.listParticipants(b.roomName()).execute().body()).hasSize(1);
+                var retry = new JoinResponseListener();
+                WebSocket replacement = connect(gatewayUrl, a, retry);
+                try {
+                    var rejoined = retry.joinResponse.get(10, TimeUnit.SECONDS);
+                    first.leftRoom.get(10, TimeUnit.SECONDS);
+                    assertThat(rejoined.getParticipant().getSid()).isNotEqualTo(original.getParticipant().getSid());
+                    assertThat(other.leftRoom).isNotDone();
+                } finally { replacement.abort(); }
+            } finally { second.abort(); }
+        } finally { initial.abort(); }
+    }
+
+    private RtcTokenResponse createRoom(String name) throws Exception {
+        var response = mockMvc.perform(post("/api/groups").header("Authorization", "Bearer " + sessionToken)
+                        .contentType("application/json").content("{\"name\":\"" + name + "\"}"))
+                .andExpect(status().isCreated()).andReturn().getResponse();
+        return roomCredential(objectMapper.readTree(response.getContentAsString()).path("id").asText());
+    }
+
+    private WebSocket connect(String server, RtcTokenResponse credential, JoinResponseListener listener) throws Exception {
+        return HttpClient.newHttpClient().newWebSocketBuilder()
+                .header("Authorization", "Bearer " + credential.token())
+                .buildAsync(URI.create(server + "/rtc?protocol=15&auto_subscribe=0"), listener)
+                .get(10, TimeUnit.SECONDS);
+    }
+
     private RtcTokenResponse roomCredential(String groupId) throws Exception {
         String body = mockMvc.perform(post("/api/rtc/token").header("Authorization", "Bearer " + sessionToken)
                         .contentType("application/json").content("{\"groupId\":\"" + groupId + "\"}"))
