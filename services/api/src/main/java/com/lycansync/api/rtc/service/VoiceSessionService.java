@@ -105,7 +105,7 @@ public class VoiceSessionService {
             return sessions.lock(user.id());
         });
         if (pending.state() == STOPPING) {
-            disconnect(pending);
+            access.disconnect(pending);
             pending = transactions.execute(status -> {
                 UUID roomKey = groups.lockMemberRoomKey(request.groupId(), user);
                 UUID sessionId = sessionId(user);
@@ -233,29 +233,9 @@ public class VoiceSessionService {
     }
 
     private void finishStop(VoiceSession call) {
-        disconnect(call);
+        access.disconnect(call);
         var stopped = sessions.find(call.userId());
         if (stopped.version() == call.version() + 1) sessions.close(stopped, now());
-    }
-
-    private void disconnect(VoiceSession call) {
-        access.removeIdentity(call.roomKey(), call.identity());
-        String room = GroupRtcRooms.roomName(call.roomKey());
-        try {
-            var members = rooms.listParticipants(room).execute();
-            if (members.code() == 404) {
-                // 同时核对房间不存在，不能把管理路由失效返回的 404 当成已离房。
-                var existing = rooms.listRooms(List.of(room)).execute();
-                if (existing.isSuccessful() && existing.body() != null && existing.body().isEmpty()) return;
-                throw unavailable();
-            }
-            if (!members.isSuccessful() || members.body() == null
-                    || members.body().stream().anyMatch(member -> member.getIdentity().equals(call.identity()))) {
-                throw unavailable();
-            }
-        } catch (IOException exception) {
-            throw new RtcServiceUnavailableException("暂时无法确认原通话已断开", exception);
-        }
     }
 
     private ParticipantInfo participant(VoiceSession call) {
@@ -273,10 +253,10 @@ public class VoiceSessionService {
     public void revoked(SessionsRevokedEvent event) {
         if (!enabled) return;
         var call = sessions.find(event.userId());
-        if (call != null && call.state() != IDLE && call.state() != GRANTING && !sessions.valid(call, now())) {
+        if (call != null && call.state() != IDLE && !sessions.valid(call, now())) {
             // 提交回调只结束外部连接，持久化收尾由定时核对负责。
             try {
-                disconnect(call);
+                access.disconnect(call);
             } catch (RtcServiceUnavailableException exception) {
                 log.warn("撤销登录时语音未能断开，将重新核对：generation={}", call.generation());
             }
@@ -314,7 +294,11 @@ public class VoiceSessionService {
                 var granted = participant(call);
                 if (granted != null && granted.getSid().equals(call.participantSid())
                         && granted.getPermission().getCanSubscribe()) stop(call);
-                else log.warn("无法核实在途语音授权，保留互斥状态：generation={}", call.generation());
+                else {
+                    // 迟到的另一条连接可能已拿到媒体权限，撤销它但不能当作原请求的回执。
+                    if (granted != null && !granted.getPermission().getHidden()) access.disconnect(call);
+                    log.warn("无法核实在途语音授权，保留互斥状态：generation={}", call.generation());
+                }
             } else {
                 stop(call);
             }

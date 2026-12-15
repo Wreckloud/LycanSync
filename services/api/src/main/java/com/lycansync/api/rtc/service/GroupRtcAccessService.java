@@ -1,6 +1,7 @@
 package com.lycansync.api.rtc.service;
 
 import com.lycansync.api.group.mapper.GroupMapper;
+import com.lycansync.api.rtc.exception.RtcRevocationPendingException;
 import com.lycansync.api.rtc.exception.RtcServiceUnavailableException;
 import com.lycansync.api.rtc.mapper.VoiceSessionMapper;
 import com.lycansync.api.rtc.model.VoiceSession;
@@ -10,6 +11,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.io.IOException;
 import java.time.Duration;
@@ -77,7 +80,17 @@ public class GroupRtcAccessService {
             VoiceSession call = voiceSessions.lock(userId);
             if (call != null && call.state() != VoiceSession.State.IDLE && roomKeys.contains(call.roomKey())) {
                 revoke(call);
-                removeIdentity(call.roomKey(), call.identity(), deadline);
+                // 提交后按代次断开，媒体故障不能回滚封禁、退群或注销。
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        try {
+                            disconnect(call, deadline);
+                        } catch (RtcServiceUnavailableException exception) {
+                            throw new RtcRevocationPendingException(exception);
+                        }
+                    }
+                });
             }
             return;
         }
@@ -86,9 +99,11 @@ public class GroupRtcAccessService {
 
     private void revoke(VoiceSession call) {
         if (call.state() == VoiceSession.State.GRANTING) {
-            throw new RtcServiceUnavailableException("语音正在确认连接，请稍后重试");
+            // 在途写入仍可能生效。禁止回写 ACTIVE，保留代次供回执或后台核对。
+            voiceSessions.cancelGrant(call);
+        } else {
+            voiceSessions.stop(call, Instant.now());
         }
-        voiceSessions.stop(call, Instant.now());
     }
 
     void removeIdentity(UUID roomKey, String identity) {
@@ -109,11 +124,56 @@ public class GroupRtcAccessService {
         }
     }
 
+    void disconnect(VoiceSession call) {
+        disconnect(call, System.nanoTime() + REVOCATION_TIMEOUT.toNanos());
+    }
+
+    private void disconnect(VoiceSession call, long deadline) {
+        removeIdentity(call.roomKey(), call.identity(), deadline);
+        var rooms = clients.getObject();
+        String room = GroupRtcRooms.roomName(call.roomKey());
+        try {
+            var participants = rooms.listParticipants(room);
+            participants.timeout().deadlineNanoTime(deadline);
+            var members = participants.execute();
+            if (members.code() == 404) {
+                // 同时核对房间不存在，不能把管理路由失效返回的 404 当成已离房。
+                var lookup = rooms.listRooms(List.of(room));
+                lookup.timeout().deadlineNanoTime(deadline);
+                var existing = lookup.execute();
+                if (existing.isSuccessful() && existing.body() != null && existing.body().isEmpty()) return;
+                throw new RtcServiceUnavailableException("暂时无法确认原通话已断开");
+            }
+            if (!members.isSuccessful() || members.body() == null
+                    || members.body().stream().anyMatch(member -> member.getIdentity().equals(call.identity()))) {
+                throw new RtcServiceUnavailableException("暂时无法确认原通话已断开");
+            }
+        } catch (IOException exception) {
+            throw new RtcServiceUnavailableException("暂时无法确认原通话已断开", exception);
+        }
+    }
+
     public void closeRoom(UUID roomKey) {
         RoomServiceClient client = clients.getIfAvailable();
         // 未启用 RTC 的后端没有外部房间资源。
         if (client == null) return;
-        if (multiDevice) voiceSessions.lockRoom(roomKey).forEach(this::revoke);
+        var calls = multiDevice ? voiceSessions.lockRoom(roomKey) : List.<VoiceSession>of();
+        calls.forEach(this::revoke);
+        try {
+            deleteRoom(client, roomKey);
+        } catch (RtcServiceUnavailableException exception) {
+            if (calls.isEmpty() || !TransactionSynchronizationManager.isSynchronizationActive()) throw exception;
+            // 整房删除须在群锁内执行，以免误删解封后新建的房间。失败后只重试旧代次。
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    throw new RtcRevocationPendingException(exception);
+                }
+            });
+        }
+    }
+
+    private void deleteRoom(RoomServiceClient client, UUID roomKey) {
         try {
             var response = client.deleteRoom(GroupRtcRooms.roomName(roomKey)).execute();
             if (!response.isSuccessful() && response.code() != 404) {

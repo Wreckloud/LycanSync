@@ -2,13 +2,16 @@ package com.lycansync.api.rtc;
 
 import com.auth0.jwt.JWT;
 import com.auth0.jwt.algorithms.Algorithm;
+import com.lycansync.api.auth.model.AuthUser;
 import com.lycansync.api.auth.service.AuthSecrets;
 import com.lycansync.api.rtc.dto.LocalRtcTokenRequest;
 import com.lycansync.api.rtc.dto.RtcRoomOccupancyResponse;
 import com.lycansync.api.rtc.dto.RtcTokenResponse;
 import com.lycansync.api.rtc.dto.VoiceSessionRequest;
 import com.lycansync.api.rtc.dto.VoiceSessionResponse;
+import com.lycansync.api.rtc.exception.RtcRevocationPendingException;
 import com.lycansync.api.rtc.mapper.VoiceSessionMapper;
+import com.lycansync.api.rtc.service.GroupRtcAccessService;
 import com.lycansync.api.rtc.service.VoiceSessionService;
 import io.livekit.server.RoomServiceClient;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,10 +20,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.WebSocketHandshakeException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +35,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -283,6 +289,78 @@ class VoiceSessionApplicationIT extends RtcApplicationFixture {
             assertThat(rooms.updateParticipant(original.roomName(), original.participantIdentity(), null, null,
                     livekit.LivekitModels.ParticipantPermission.newBuilder().setCanSubscribe(true).build()).execute()
                     .isSuccessful()).isTrue();
+            voice.expire();
+            listener.leftRoom.get(10, TimeUnit.SECONDS);
+            assertThat(state(second).state()).isEqualTo("IDLE");
+        } finally { connection.abort(); }
+    }
+
+    @Test
+    void removingMemberDuringGrantBlocksLateActivationWithoutDisconnectingOwner() throws Exception {
+        UUID group = createGroup();
+        var member = new AuthUser(UUID.randomUUID(), "待移出成员", "", false, "", Instant.now());
+        authMapper.insertUser(member, Instant.now());
+        String memberToken = AuthSecrets.generate();
+        authMapper.insertSession(AuthSecrets.hash(memberToken), member.id(), Instant.now().plusSeconds(600));
+        mockMvc.perform(post("/api/groups/{id}/members", group).header("Authorization", "Bearer " + sessionToken)
+                        .contentType("application/json").content(objectMapper.writeValueAsBytes(Map.of("userId", member.id()))))
+                .andExpect(status().isOk());
+        String gateway = "ws://" + gatewayAddress();
+        var request = new LocalRtcTokenRequest(group, UUID.randomUUID(), 0L);
+        var ownerListener = new JoinResponseListener();
+        var owner = connect(gateway, join(sessionToken, request), ownerListener);
+        try {
+            var ownerSid = ownerListener.joinResponse.get(10, TimeUnit.SECONDS).getParticipant().getSid();
+            activate(sessionToken, request, ownerSid).andExpect(status().isNoContent());
+            var credential = join(memberToken, new LocalRtcTokenRequest(group, UUID.randomUUID(), 0L));
+            var listener = new JoinResponseListener();
+            var connection = connect(gateway, credential, listener);
+            try {
+                var joined = listener.joinResponse.get(10, TimeUnit.SECONDS);
+                sessions.grant(sessions.find(member.id()), joined.getParticipant().getSid(), Instant.now());
+                var pending = sessions.find(member.id());
+                mockMvc.perform(delete("/api/groups/{id}/members/{userId}", group, member.id())
+                                .header("Authorization", "Bearer " + sessionToken)).andExpect(status().isNoContent());
+                listener.leftRoom.get(10, TimeUnit.SECONDS);
+                assertThat(sessions.find(member.id()).cancelled()).isTrue();
+                assertThat(sessions.activate(pending, joined.getRoom().getSid(), Instant.now())).isZero();
+                assertThatThrownBy(() -> connect(gateway, credential, new JoinResponseListener()))
+                        .hasCauseInstanceOf(WebSocketHandshakeException.class);
+                voice.expire();
+                assertThat(state(memberToken).state()).isEqualTo("IDLE");
+                assertThat(ownerListener.leftRoom).isNotDone();
+                summary(group, 1);
+            } finally { connection.abort(); }
+        } finally { owner.abort(); }
+    }
+
+    @Test
+    void dissolvingGroupCanCancelAnUnconfirmedGrant() throws Exception {
+        UUID group = createGroup();
+        join(sessionToken, new LocalRtcTokenRequest(group, UUID.randomUUID(), 0L));
+        sessions.grant(sessions.find(userId), "PA_unconfirmed", Instant.now());
+        mockMvc.perform(delete("/api/groups/{id}", group).header("Authorization", "Bearer " + sessionToken))
+                .andExpect(status().isNoContent());
+        assertThat(sessions.find(userId).cancelled()).isTrue();
+        token(second, new LocalRtcTokenRequest(group, UUID.randomUUID(), state(second).version()))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void expiredRemovalBudgetReportsPendingAfterCommitAndCleanupRetries(
+            @Autowired GroupRtcAccessService access,
+            @Autowired TransactionTemplate transactions) throws Exception {
+        var credential = join(sessionToken, new LocalRtcTokenRequest(createGroup(), UUID.randomUUID(), 0L));
+        var listener = new JoinResponseListener();
+        var connection = connect("ws://" + gatewayAddress(), credential, listener);
+        try {
+            String sid = listener.joinResponse.get(10, TimeUnit.SECONDS).getParticipant().getSid();
+            sessions.grant(sessions.find(userId), sid, Instant.now());
+            UUID room = sessions.find(userId).roomKey();
+            assertThatThrownBy(() -> transactions.executeWithoutResult(status ->
+                    access.removeParticipantFromRooms(List.of(room), userId, Duration.ZERO)))
+                    .isInstanceOf(RtcRevocationPendingException.class);
+            assertThat(sessions.find(userId).cancelled()).isTrue();
             voice.expire();
             listener.leftRoom.get(10, TimeUnit.SECONDS);
             assertThat(state(second).state()).isEqualTo("IDLE");

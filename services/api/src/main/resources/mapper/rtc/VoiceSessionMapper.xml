@@ -90,6 +90,7 @@
         SELECT v.* FROM rtc_voice_session v LEFT JOIN auth_session s ON v.session_id = s.id
         WHERE v.state IN ('ACTIVE', 'WAITING', 'STOPPING', 'GRANTING') AND
             (s.id IS NULL OR s.expires_at &lt;= #{now}
+             OR (v.state = 'GRANTING' AND v.cancelled)
              OR (v.state != 'ACTIVE' AND v.changed_at &lt; #{before}))
         ORDER BY changed_at LIMIT 50
     </select>
