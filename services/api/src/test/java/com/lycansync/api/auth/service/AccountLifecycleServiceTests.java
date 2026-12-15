@@ -137,6 +137,38 @@ class AccountLifecycleServiceTests {
     }
 
     @Test
+    void shouldRejectInvalidCredentialsBeforeLockingServerState() {
+        service.initializeRecovery(owner.id(), PASSWORD);
+        assertThatThrownBy(() -> service.offerTransfer(principal(owner), member.id(), "wrong"))
+                .isInstanceOf(AuthException.class);
+        assertThatThrownBy(() -> service.saveRecovery(principal(owner), "wrong", "new-password"))
+                .isInstanceOf(AuthException.class);
+        verify(links, never()).lockInitialization();
+    }
+
+    @Test
+    void shouldRejectTransferAndPasswordChangeWhenCredentialsChangedWhileWaitingForLock() {
+        service.initializeRecovery(owner.id(), PASSWORD);
+        var original = state.get();
+        service.initializeRecovery(owner.id(), "changed-elsewhere");
+        var changed = state.get();
+        when(links.lockInitialization()).thenAnswer(invocation -> {
+            state.set(changed);
+            return true;
+        });
+
+        state.set(original);
+        assertThatThrownBy(() -> service.offerTransfer(principal(owner), member.id(), PASSWORD))
+                .isInstanceOf(AuthException.class);
+        verify(accounts, never()).offerTransfer(any(), any());
+        state.set(original);
+        assertThatThrownBy(() -> service.saveRecovery(principal(owner), PASSWORD, "new-password"))
+                .isInstanceOf(AuthException.class);
+        assertThat(state.get()).isEqualTo(changed);
+        verify(accounts, never()).clearTransfer();
+    }
+
+    @Test
     void shouldVerifyPasswordWithoutChangingAccountOrTransfer() {
         assertThatThrownBy(() -> service.verifyTransferPassword(principal(owner), PASSWORD)).isInstanceOf(AuthException.class);
         service.initializeRecovery(owner.id(), PASSWORD);

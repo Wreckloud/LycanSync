@@ -106,13 +106,12 @@ public class AccountLifecycleService {
     }
 
     public void saveRecovery(AuthenticatedUser user, String previousPassword, String password) {
-        requireOwner(user);
+        var snapshot = requireOwner(user);
         String hash = encode(password);
+        if (configured(snapshot) && !matches(previousPassword, snapshot.recoveryHash())) throw invalid("原恢复密码不正确");
         transactions.executeWithoutResult(transaction -> {
             lockState();
-            requireOwner(user);
-            var state = state();
-            if (configured(state) && !matches(previousPassword, state.recoveryHash())) throw invalid("原恢复密码不正确");
+            requireSameRecovery(snapshot, requireOwner(user), "原恢复密码不正确");
             accounts.saveRecovery(user.id(), hash);
             accounts.clearTransfer();
         });
@@ -130,8 +129,7 @@ public class AccountLifecycleService {
             return transactions.execute(transaction -> {
                 lockState();
                 var current = state();
-                if (!Objects.equals(snapshot.ownerId(), current.ownerId())
-                        || !Objects.equals(snapshot.recoveryHash(), current.recoveryHash())) throw invalid("服主身份或恢复密码已变化，请重新恢复");
+                requireSameRecovery(snapshot, current, "服主身份或恢复密码已变化，请重新恢复");
                 AuthUser owner = users.findUserProfile(current.ownerId());
                 String token = Base64.getUrlEncoder().withoutPadding().encodeToString(HexFormat.of().parseHex(
                         AuthSecrets.hash(current.ownerId() + ":" + current.recoveryHash() + ":" + recoveryKey)));
@@ -144,15 +142,20 @@ public class AccountLifecycleService {
     }
 
     public void verifyTransferPassword(AuthenticatedUser user, String password) {
-        requireOwner(user);
-        var current = state();
+        verifiedTransferState(user, password);
+    }
+
+    private AccountLifecycleMapper.State verifiedTransferState(AuthenticatedUser user, String password) {
+        var current = requireOwner(user);
         if (!configured(current) || !matches(password, current.recoveryHash())) throw invalid("请先设置并输入正确的服主恢复密码");
+        return current;
     }
 
     public void offerTransfer(AuthenticatedUser user, UUID targetId, String password) {
+        var snapshot = verifiedTransferState(user, password);
         transactions.executeWithoutResult(transaction -> {
             lockState();
-            verifyTransferPassword(user, password);
+            requireSameRecovery(snapshot, requireOwner(user), "请先设置并输入正确的服主恢复密码");
             AuthUser target = users.findUserProfile(targetId);
             if (target == null || target.deletedAt() != null || target.administrator() || target.id().equals(user.id()) || users.banned(targetId)) {
                 throw invalid("请选择本服务器仍有效的普通成员");
@@ -259,8 +262,17 @@ public class AccountLifecycleService {
         if (current == null || current.deletedAt() != null || users.banned(current.id())) throw denied();
         return current;
     }
-    private void requireOwner(AuthenticatedUser user) {
-        if (!active(user).administrator() || !user.id().equals(state().ownerId())) throw denied();
+    private AccountLifecycleMapper.State requireOwner(AuthenticatedUser user) {
+        if (!active(user).administrator()) throw denied();
+        var current = state();
+        if (!user.id().equals(current.ownerId())) throw denied();
+        return current;
+    }
+    // 耗时的密码校验在事务外完成，持锁后只接受仍属于同一服主的同一份凭据。
+    private void requireSameRecovery(AccountLifecycleMapper.State snapshot, AccountLifecycleMapper.State current, String message) {
+        if (!Objects.equals(snapshot.ownerId(), current.ownerId())
+                || !Objects.equals(snapshot.recoveryUserId(), current.recoveryUserId())
+                || !Objects.equals(snapshot.recoveryHash(), current.recoveryHash())) throw invalid(message);
     }
     private boolean configured(AccountLifecycleMapper.State state) {
         return state.ownerId() != null && state.ownerId().equals(state.recoveryUserId()) && state.recoveryHash() != null;
