@@ -47,7 +47,7 @@ const status = computed(() => {
   if (!current.enabled) return { label: '未开启', tone: '', detail: '已保存应用配置，成员暂不能用 QQ 登录。' };
   // 旧服务端只返回开关状态，不能推断它是否已有真实授权。
   if (current.lastAuthorization === undefined) return { label: '已开启', tone: '', detail: '服务器未提供最近授权结果。' };
-  if (!current.lastAuthorization) return { label: '等待首次授权', tone: 'waiting', detail: '已开启。成员登录或绑定 QQ 后，这里会显示最近一次授权结果。' };
+  if (!current.lastAuthorization) return { label: '等待首次授权', tone: '', detail: '已开启。成员登录或绑定 QQ 后，这里会显示最近一次授权结果。' };
   const { successful, at } = current.lastAuthorization;
   const time = new Date(at).toLocaleString('zh-CN', { hour12: false });
   return successful
@@ -225,11 +225,9 @@ onScopeDispose(() => { request?.abort(); clearTimeout(copyTimer); draft.appKey =
 
 <style scoped>
 .qq-login-settings { display: grid; gap: 8px; }
-.qq-status { margin-left: 10px; color: var(--muted); font-size: 13px; }
-.qq-status::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 5px 2px 0; border-radius: 50%; background: currentColor; }
-.qq-status.success { color: var(--good); }
-.qq-status.waiting { color: var(--warning); }
+.qq-status { margin-left: 8px; color: var(--muted); font-size: 12px; font-weight: 400; }
 .qq-status.error { color: var(--danger); }
+.qq-status.error::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 5px 2px 0; border-radius: 50%; background: currentColor; }
 .qq-configuration-form { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); width: min(520px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; padding: 24px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); font-size: 14px; }
 .qq-configuration-form h2 { margin: 0; font-size: 22px; line-height: 32px; }
 .qq-configuration-form small, .qq-help { color: var(--muted); font-size: 12px; line-height: 1.6; }
