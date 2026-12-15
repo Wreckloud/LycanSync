@@ -69,11 +69,23 @@ async function setInvitations(event: Event) {
   } finally { invitationSaving.value = false; }
 }
 
+// 各项权限独立刷新，新的读取结果只替换本项上一次保存的反馈。
+async function refreshCreation() {
+  if (saving.value) return;
+  await policy.refresh();
+  saveError.value = '';
+}
+
+async function refreshInvitations() {
+  if (invitationSaving.value) return;
+  await invitations.refresh();
+  invitationError.value = '';
+}
+
 watch(() => props.active, active => {
   if (!active) { mode.value = undefined; return; }
-  // 保存结果会带回最新权限，切回时不要用并行查询覆盖它。
-  if (!saving.value) void policy.refresh();
-  if (!invitationSaving.value) void invitations.refresh();
+  void refreshCreation();
+  void refreshInvitations();
 }, { immediate: true });
 onScopeDispose(() => lifetime.abort());
 </script>
@@ -89,8 +101,8 @@ onScopeDispose(() => lifetime.abort());
       <span><strong>允许普通成员创建群聊</strong><small>关闭后由服主开通群组，成员仍可加入已有群组。</small></span>
       <input v-if="value" type="checkbox" aria-label="允许普通成员创建群聊" :checked="value.membersCanCreateGroups" :disabled="loading || saving" @change="setCreation" />
     </label>
-    <InlineFeedback :message="error || saveError" :pending="saving ? '正在保存…' : ''" />
-    <button v-if="error" type="button" class="settings-button" :disabled="loading || saving" @click="policy.refresh()">重新读取建群权限</button>
+    <InlineFeedback :message="saving ? '' : saveError || error" :pending="saving ? '正在保存…' : ''" />
+    <button v-if="error" type="button" class="settings-button" :disabled="loading || saving" @click="refreshCreation">重新读取建群权限</button>
     <label class="settings-field invitation-policy">
       <span>谁可以邀请新人加入服务器<small>群主发出的链接只能用于加入自己的群。</small></span>
       <select :aria-hidden="!invitationPolicy" aria-label="谁可以邀请新人加入服务器" :value="!invitationPolicy ? '' : invitationPolicy.groupOwnersCanInviteNewAccounts ? 'group-owners' : 'owner'"
@@ -98,8 +110,8 @@ onScopeDispose(() => lifetime.abort());
         <option value="owner">仅服主</option><option value="group-owners">服主和群主</option>
       </select>
     </label>
-    <InlineFeedback :message="invitationError || invitations.error.value" :pending="invitationSaving ? '正在保存…' : ''" />
-    <button v-if="invitations.error.value" type="button" class="settings-button" :disabled="readingInvitations || invitationSaving" @click="invitations.refresh()">重新读取新人邀请权限</button>
+    <InlineFeedback :message="invitationSaving ? '' : invitationError || invitations.error.value" :pending="invitationSaving ? '正在保存…' : ''" />
+    <button v-if="invitations.error.value" type="button" class="settings-button" :disabled="readingInvitations || invitationSaving" @click="refreshInvitations">重新读取新人邀请权限</button>
   </section>
   <DialogTransition :focus-fallback="trigger">
     <ServerManagementDialog v-if="mode" :key="mode" :mode="mode" @close="mode = undefined" @denied="emit('denied', $event)" />

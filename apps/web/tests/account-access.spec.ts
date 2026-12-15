@@ -534,6 +534,10 @@ test('服主权限首次留位，切回保留确认值，合并慢查询并在�
   let reads = 0;
   let status = 200;
   await page.route('**/api/auth/server-management/*', async route => {
+    if (route.request().method() === 'PUT') {
+      const detail = route.request().url().endsWith('/creation') ? '建群权限保存失败' : '邀请权限保存失败';
+      return route.fulfill({ status: 409, json: { detail } });
+    }
     reads++;
     await gate;
     const key = route.request().url().endsWith('/creation') ? 'membersCanCreateGroups' : 'groupOwnersCanInviteNewAccounts';
@@ -575,8 +579,24 @@ test('服主权限首次留位，切回保留确认值，合并慢查询并在�
   await expect(creation).toBeChecked();
   await expect(invitations).toHaveValue('group-owners');
   expect(reads).toBe(4);
-  status = 403;
+  await creation.click();
+  await invitations.selectOption('owner');
+  await expect(page.getByText('建群权限保存失败')).toBeVisible();
+  await expect(page.getByText('邀请权限保存失败')).toBeVisible();
+  await expect(page.getByText('权限读取失败（当前显示上次结果）')).toHaveCount(0);
+  await expect(creation).toBeChecked();
+  await expect(invitations).toHaveValue('group-owners');
+  status = 200;
   await tab('重新读取建群权限');
+  await expect(page.getByText('建群权限保存失败')).toHaveCount(0);
+  await expect(page.getByText('邀请权限保存失败')).toBeVisible();
+  await tab('快捷键');
+  await tab('服主管理');
+  await expect(invitations).toBeEnabled();
+  await expect(page.getByText('邀请权限保存失败')).toHaveCount(0);
+  status = 403;
+  await tab('快捷键');
+  await tab('服主管理');
   await expect(page.getByText('权限读取失败', { exact: true })).toBeVisible();
   await expect(creation).toHaveCount(0);
   await expect(invitations).toHaveCount(0);
