@@ -91,8 +91,8 @@ function inspectDialog() { dialogError.value = '这是预览反馈，没有更�
 function chooseFile(event: Event) { fileName.value = (event.target as HTMLInputElement).files?.[0]?.name ?? '未选择文件'; }
 onScopeDispose(() => clearTimeout(finishTimer));
 
-// 只列出组件路径，不执行业务组件的 loader；避免挂载账号、请求、采集与真实设备。
-const componentPaths = import.meta.glob(['../components/**/*.vue', '../App.vue', '../AuthRoot.vue', '../overlay/*.vue']);
+// 直接取键，让 Vite 只生成目录，避免为未展示的业务组件打包。
+const componentPaths = Object.keys(import.meta.glob(['../components/**/*.vue', '../App.vue', '../AuthRoot.vue', '../overlay/*.vue']));
 const directNames = new Set(['Avatar', 'IconButton', 'SegmentedControl', 'RangeValue', 'PasswordField', 'ExpandSection', 'InlineFeedback',
   'AppNotice', 'DialogTransition', 'HorizontalScroll', 'VoiceLevelMic', 'MemberIdentity', 'ActivityStatus', 'VoiceModeSwitch',
   'PresenceModeSwitch', 'GroupMenu', 'CallControls', 'ScreenShareCustomQuality', 'UpdateRestartDialog', 'RecoveryPasswordDialog',
@@ -100,7 +100,7 @@ const directNames = new Set(['Avatar', 'IconButton', 'SegmentedControl', 'RangeV
 const compositeNames = new Set(['GroupChat', 'GroupMembersPanel', 'ParticipantCard', 'PersonalStatusCard', 'ProfilePopover', 'ChatFileCard',
   'ChatImage', 'ScreenSharePicker', 'StartupUpdate', 'SettingsView', 'AudioSettings', 'ProfileSettings', 'ScreenShareSettings']);
 const query = ref('');
-const catalog = Object.keys(componentPaths).map(path => {
+const catalog = componentPaths.map(path => {
   const name = path.split('/').at(-1)!.replace('.vue', '');
   const direct = directNames.has(name);
   const composite = compositeNames.has(name);
@@ -129,7 +129,7 @@ async function showComponent(name: string) {
     <header class="preview-header">
       <div class="preview-wordmark"><span class="preview-mark"><Check :size="19" /></span> LycanSync <span>界面收尾检查</span></div>
       <div v-if="tab !== 'volume' && tab !== 'accompaniment' && tab !== 'chat-reply' && tab !== 'annotation'" class="preview-intro"><div><p class="preview-eyebrow">保留现在的风格，把差异看清楚</p><h1>控件预览与调整对照</h1>
-        <p>先看哪里真的有问题，再决定要不要改。封装只是整理代码时，外观可以保持完全一致。</p></div><span class="preview-local">本地预览 · 不连接账号或设备</span></div>
+        <p>先看哪里真的有问题，再决定要不要改。封装只是整理代码时，外观可以保持完全一致。</p></div><span class="preview-local">本地预览 · 不连接账号</span></div>
       <nav class="preview-tabs" aria-label="检查页面">
         <button v-for="item in tabs" :key="item.id" type="button" :aria-current="tab === item.id ? 'page' : undefined" @click="tab = item.id">{{ item.label }}</button>
       </nav>
@@ -213,7 +213,10 @@ async function showComponent(name: string) {
       <div class="preview-coverage-summary"><span>{{ directNames.size }} 个真实组件</span><span>{{ compositeNames.size }} 个基础外观示例</span><span>{{ catalog.length - directNames.size - compositeNames.size }} 个需要业务上下文</span></div>
       <label class="settings-field preview-search">查找组件<input v-model="query" placeholder="组件名、路径或覆盖状态" /></label>
       <div class="preview-table-wrap"><table><thead><tr><th>组件</th><th>当前覆盖</th><th>边界与待验收内容</th></tr></thead><tbody><tr v-for="item in filteredCatalog" :key="item.path"><td><strong>{{ item.name }}</strong><small>{{ item.path }}</small></td><td><button v-if="item.target" type="button" class="preview-text-action" @click="showComponent(item.name)">{{ item.status }} <ArrowRight :size="13" /></button><span v-else>{{ item.status }}</span></td><td>{{ item.reason }}</td></tr></tbody></table></div>
-      <button type="button" class="settings-button" :aria-expanded="sourceExpanded" @click="sourceExpanded = !sourceExpanded">查看本页的验证边界</button><ExpandSection :open="sourceExpanded"><p class="preview-boundary">本页不导入 AuthRoot，不执行清单中的业务组件 loader，不访问 API、不读取账号、不采集或发布媒体。建议样式以 preview 前缀限制在本页。此页面不加入正式构建入口。它覆盖控件检查，不代替完整账号、通话、权限、媒体与性能验收。</p></ExpandSection>
+      <button type="button" class="settings-button" :aria-expanded="sourceExpanded" @click="sourceExpanded = !sourceExpanded">查看本页的验证边界</button>
+      <ExpandSection :open="sourceExpanded">
+        <p class="preview-boundary">本页不连接账号或业务服务。只有在伴奏试听中主动选择文件或授权共享后，才会读取媒体。声音仅在本页分析，不会上传。此页不随正式版发布，控件预览不能代替通话、权限和性能验收。</p>
+      </ExpandSection>
     </section>
     <footer v-if="tab !== 'volume' && tab !== 'accompaniment' && tab !== 'annotation'" class="preview-footer"><Monitor :size="15" /> 已确认的圆角、键盘焦点、等待时机与内部整理已应用。开关标题保留原行为，其余新想法仍需单独确认。</footer>
   </main>

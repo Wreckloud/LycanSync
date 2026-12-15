@@ -93,7 +93,8 @@ async function listenToFile(event: Event) {
   <section class="listening-preview" aria-label="本地伴奏频谱试听">
     <h2>本地伴奏频谱试听</h2>
     <p>试听正式成员卡的灵敏频谱。暂停音乐时，峰值留在底部。停止试听后收起。</p>
-    <p>可直接选择本地音频文件，或读取正在播放的标签页并勾选「共享音频」。声音只在本页分析。</p>
+    <p>可选择本地音频文件。要试听标签页的声音，请在浏览器中选择标签页并勾选「共享音频」。</p>
+    <p>授权共享后，浏览器也会提供画面（每秒最多 1 帧）。本页只分析声音，不上传音视频。停止试听或切换预览页会结束共享。</p>
     <div class="settings-actions">
       <button type="button" :disabled="choosing" @click="listenToSystem">读取正在播放的声音</button>
       <button type="button" @click="fileInput?.click()">选择音频文件</button>

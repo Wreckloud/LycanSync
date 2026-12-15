@@ -1,5 +1,34 @@
 import { expect, test } from '@playwright/test';
 
+test('试听前说明共享范围，切到组件清单后释放声音和画面', async ({ page }) => {
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getDisplayMedia = async options => {
+      const stream = document.createElement('canvas').captureStream(1);
+      const audio = new AudioContext().createMediaStreamDestination();
+      stream.addTrack(audio.stream.getAudioTracks()[0]);
+      Object.assign(window, { previewCapture: { stream, options } });
+      return stream;
+    };
+  });
+  await page.goto('/controls-preview.html#accompaniment');
+  const section = page.getByRole('region', { name: '本地伴奏频谱试听' });
+  await expect(section.getByText(/每秒最多 1 帧/)).toBeVisible();
+  expect(await page.evaluate(() => 'previewCapture' in window)).toBe(false);
+  await section.getByRole('button', { name: '读取正在播放的声音' }).click();
+  await expect(section.getByRole('button', { name: '停止试听' })).toBeEnabled();
+  await page.getByRole('button', { name: '全部组件 · 覆盖范围' }).click();
+  const catalog = page.getByRole('region', { name: '组件覆盖清单' });
+  await expect(catalog.getByText('AuthRoot', { exact: true })).toBeVisible();
+  const capture = await page.evaluate(() => {
+    const { stream, options } = (window as unknown as {
+      previewCapture: { stream: MediaStream; options: DisplayMediaStreamOptions };
+    }).previewCapture;
+    return { options, states: stream.getTracks().map(track => track.readyState) };
+  });
+  expect(capture.options).toMatchObject({ audio: true, video: { frameRate: { max: 1 } } });
+  expect(capture.states).toEqual(['ended', 'ended']);
+});
+
 test('伴奏持续有声时，弱谐波能贴底且主音和中等频段仍清晰', async ({ page }) => {
   await page.addInitScript(() => {
     navigator.mediaDevices.getDisplayMedia = async () => {
