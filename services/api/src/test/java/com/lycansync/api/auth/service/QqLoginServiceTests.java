@@ -8,8 +8,10 @@ import com.lycansync.api.auth.mapper.AuthMapper;
 import com.lycansync.api.auth.mapper.QqIdentityMapper;
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.auth.model.AuthUser;
+import com.lycansync.api.common.error.ApiErrorCode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -26,7 +28,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -52,7 +53,7 @@ class QqLoginServiceTests {
     private final AccessLinkMapper access = mock(AccessLinkMapper.class);
     private final AuthService sessions = mock(AuthService.class);
     private final TransactionTemplate transactions = mock(TransactionTemplate.class);
-    private final OwnerSettingsService ownerSettings = mock(OwnerSettingsService.class);
+    private final QqConfigurationService qq = new QqConfigurationService(settings, configurations);
     private final AccessLinkService invitations = mock(AccessLinkService.class);
     private QqLoginService service;
 
@@ -68,37 +69,39 @@ class QqLoginServiceTests {
                 ((TransactionCallback<?>) invocation.getArgument(0)).doInTransaction(new SimpleTransactionStatus()));
         doAnswer(invocation -> { ((Consumer<org.springframework.transaction.TransactionStatus>) invocation.getArgument(0))
                 .accept(new SimpleTransactionStatus()); return null; }).when(transactions).executeWithoutResult(any());
-        service = new QqLoginService(new QqConfigurationService(settings, configurations), client, identities, users, access, sessions,
-                transactions, Clock.fixed(NOW, ZoneOffset.UTC), invitations, ownerSettings);
+        service = new QqLoginService(qq, client, identities, users, access, sessions,
+                transactions, Clock.fixed(NOW, ZoneOffset.UTC), invitations);
     }
 
     @Test
-    void unauthorizedTestStopsBeforeReadingCredentials() {
-        var member = new AuthenticatedUser(UUID.randomUUID(), "成员", false);
-        doThrow(AuthException.class).when(ownerSettings).requireOwner(member);
-        assertThatThrownBy(() -> service.startTest(member)).isInstanceOf(AuthException.class);
-        verifyNoInteractions(configurations, client);
-    }
-
-    @Test
-    void ownerTestWhileDisabledCannotBecomeLoginBindingOrInvitation() {
-        var owner = new AuthenticatedUser(UUID.randomUUID(), "服主", true);
-        settings.setEnabled(false);
-        assertThatThrownBy(() -> start(false, null)).hasMessageContaining("尚未开启");
-        var test = service.startTest(owner);
-        verify(ownerSettings).requireOwner(owner);
-        var proof = service.authorize(test.request(), null).browserProof();
-        service.callback(test.request(), proof, "test-code", null);
-        assertThatThrownBy(() -> service.result(test.request(), null)).isInstanceOf(AuthException.class);
-        var result = service.result(test.request(), proof);
-        assertThat(result.ready()).isTrue();
-        assertThat(result.purpose()).isEqualTo("TEST");
-        assertThat(result.nickname()).isEqualTo("来自 QQ 的昵称");
-        assertThatThrownBy(() -> service.exchange(test.request(), VERIFIER)).hasMessageContaining("测试授权");
-        assertThatThrownBy(() -> service.confirmBinding(test.request(), VERIFIER, owner)).hasMessageContaining("测试授权");
-        settings.setAppKey("changed");
-        assertThatThrownBy(() -> service.result(test.request(), proof)).hasMessageContaining("配置已更新");
+    void onlyCompletedIdentityExchangeUpdatesTheLastAuthorization() {
+        assertThat(qq.lastAuthorization()).isNull();
+        ready(start(false, null));
+        assertThat(qq.lastAuthorization()).isEqualTo(new QqConfigurationService.Authorization(true, NOW));
+        var canceled = start(false, null);
+        var proof = service.authorize(canceled.request(), null).browserProof();
+        service.callback(canceled.request(), proof, null, "access_denied");
+        assertThat(qq.lastAuthorization().successful()).isTrue();
+        when(client.exchange(eq("test-code"), any()))
+                .thenThrow(new AuthException(HttpStatus.TOO_MANY_REQUESTS, ApiErrorCode.AUTH_RATE_LIMITED, "服务繁忙"))
+                .thenThrow(new AuthException(HttpStatus.BAD_GATEWAY, ApiErrorCode.AUTH_SERVICE_UNAVAILABLE, "身份验证失败"));
+        ready(start(false, null));
+        assertThat(qq.lastAuthorization().successful()).isTrue();
+        ready(start(false, null));
+        assertThat(qq.lastAuthorization()).isEqualTo(new QqConfigurationService.Authorization(false, NOW));
         verifyNoInteractions(users, sessions, identities, invitations, transactions);
+    }
+
+    @Test
+    void oldCallbackCannotReplaceAuthorizationOfNewConfiguration() {
+        var old = start(false, null);
+        when(client.exchange(eq("test-code"), any())).thenAnswer(call -> {
+            qq.resetAuthorization();
+            qq.recordAuthorization(qq.revision(), false, NOW);
+            return new QqIdentityClient.Identity(OPEN_ID, "来自 QQ 的昵称", DefaultAvatar.value());
+        });
+        ready(old);
+        assertThat(qq.lastAuthorization().successful()).isFalse();
     }
 
     private QqLoginService.Start start(boolean binding, AuthenticatedUser user) {

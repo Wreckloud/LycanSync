@@ -98,7 +98,7 @@ watch(() => props.active, active => {
       </button>
       <ExpandSection :open="advancedOpen" :id="advancedId">
         <div class="advanced-settings">
-          <QqLoginSettings :active="active && advancedOpen" :leaving="leaving" @saved="emit('qqSettingsSaved')" />
+          <QqLoginSettings :active="active && advancedOpen" :leaving="leaving" @saved="emit('qqSettingsSaved')" @denied="revokeAccess" />
           <UploadSettings :active="active && advancedOpen" :leaving="leaving" @notice="emit('notice', $event)" />
         </div>
       </ExpandSection>

@@ -44,7 +44,6 @@ public class QqLoginService {
     private final TransactionTemplate transactions;
     private final Clock systemClock;
     private final AccessLinkService invitations;
-    private final OwnerSettingsService ownerSettings;
     private final Map<String, Pending> pending = new LinkedHashMap<>();
 
     public record Start(String request, String authorizationUrl) { }
@@ -52,11 +51,9 @@ public class QqLoginService {
     public record Result(boolean ready, boolean desktop, String purpose, String nickname, String avatar, String error) { }
     public record Binding(boolean bound, String nickname, String revision) { }
 
-    private enum Purpose { LOGIN, BIND, TEST }
-
     private static final class Pending {
         final QqConfiguration configuration;
-        final Purpose purpose;
+        final long revision;
         final String challenge;
         final boolean desktop;
         final AuthenticatedUser bindingUser;
@@ -70,9 +67,10 @@ public class QqLoginService {
         boolean newAccount;
         Instant completed;
 
-        Pending(QqConfiguration configuration, Purpose purpose, String challenge, boolean desktop, AuthenticatedUser bindingUser, Instant expires, String invitationHash) {
+        Pending(QqConfiguration configuration, long revision, String challenge, boolean desktop, AuthenticatedUser bindingUser,
+                Instant expires, String invitationHash) {
             this.configuration = configuration;
-            this.purpose = purpose;
+            this.revision = revision;
             this.challenge = challenge;
             this.desktop = desktop;
             this.bindingUser = bindingUser;
@@ -86,32 +84,24 @@ public class QqLoginService {
     }
 
     public Start start(String challenge, boolean desktop, boolean binding, AuthenticatedUser user, String inviteToken) {
+        long revision = settings.revision();
         QqConfiguration configuration = requireEnabled();
         if (challenge == null || !challenge.matches("[a-f0-9]{64}")) throw invalid("登录请求无效");
         if (binding && (user == null || user.sessionHash() == null)) throw invalid("请先登录原账号再绑定 QQ");
         if (!binding && user != null) throw invalid("请先退出当前账号，再登录其他账号");
         if (binding && inviteToken != null) throw invalid("绑定 QQ 不使用邀请链接");
-        if (!binding) return startPending(configuration, Purpose.LOGIN, challenge, desktop, null,
+        if (!binding) return startPending(configuration, revision, challenge, desktop, null,
                 inviteToken == null ? null : invitations.registrationInviteHash(inviteToken));
         return transactions.execute(status -> {
             requireInitialized();
             requireCurrentSession(user);
             if (identities.findBinding(user.id()) != null) throw invalid("请先解除现有 QQ 绑定");
-            return startPending(configuration, Purpose.BIND, challenge, desktop, user, null);
+            return startPending(configuration, revision, challenge, desktop, user, null);
         });
     }
 
-    public Start startTest(AuthenticatedUser user) {
-        ownerSettings.requireOwner(user);
-        QqConfiguration configuration = settings.current();
-        String error = configuration.validationError();
-        if (!error.isEmpty()) throw invalid(error);
-        // 允许在向成员开放前验证已保存的凭证。测试只在浏览器展示结果，不签发兑换凭据。
-        return startPending(configuration, Purpose.TEST, null, false, null, null);
-    }
-
-    private synchronized Start startPending(QqConfiguration configuration, Purpose purpose, String challenge,
-                                            boolean desktop, AuthenticatedUser user, String invitationHash) {
+    private synchronized Start startPending(QqConfiguration configuration, long revision, String challenge, boolean desktop,
+                                            AuthenticatedUser user, String invitationHash) {
         Instant current = now();
         pending.values().removeIf(flow -> !flow.expires.isAfter(current));
         // 浏览器仍需读取取消原因。只有满员时才让最早的失败记录腾出位置。
@@ -127,7 +117,8 @@ public class QqLoginService {
         if (pending.size() >= MAX_PENDING) throw new AuthException(HttpStatus.TOO_MANY_REQUESTS,
                 ApiErrorCode.AUTH_RATE_LIMITED, "登录请求较多，请稍后再试");
         String request = AuthSecrets.generate();
-        pending.put(AuthSecrets.hash(request), new Pending(configuration, purpose, challenge, desktop, user, current.plus(Duration.ofMinutes(10)), invitationHash));
+        pending.put(AuthSecrets.hash(request), new Pending(configuration, revision, challenge, desktop, user,
+                current.plus(Duration.ofMinutes(10)), invitationHash));
         return new Start(request, configuration.publicUrl() + "/api/auth/qq/authorize?request=" + request);
     }
 
@@ -153,17 +144,24 @@ public class QqLoginService {
             if (!"PENDING".equals(flow.status)) throw invalid("此次授权已处理，请重新发起登录");
             if (error != null || code == null || !code.matches("[A-Za-z0-9_-]{4,1024}")) {
                 flow.status = "FAILED";
-                flow.error = flow.purpose == Purpose.TEST ? "测试已取消或授权未完成，配置未改变" : "QQ 授权已取消或未完成，请重新登录";
+                flow.error = "QQ 授权已取消或未完成，请重新登录";
                 return;
             }
             flow.status = "EXCHANGING";
         }
+        // 仅记录真实的身份交换。取消、后续邀请和绑定结果与 QQ 接入状态无关。
         try {
             QqIdentityClient.Identity identity = client.exchange(code, flow.configuration);
+            settings.recordAuthorization(flow.revision, true, now());
             synchronized (flow) { flow.identity = identity; flow.status = "READY"; }
         } catch (AuthException exception) {
+            // 本机没有空闲验证名额时尚未向 QQ 发起请求。
+            if (exception.getCode() != ApiErrorCode.AUTH_RATE_LIMITED) {
+                settings.recordAuthorization(flow.revision, false, now());
+            }
             synchronized (flow) { flow.status = "FAILED"; flow.error = exception.getMessage(); }
         } catch (RuntimeException exception) {
+            settings.recordAuthorization(flow.revision, false, now());
             log.error("QQ 身份验证异常，类型 {}", exception.getClass().getSimpleName());
             synchronized (flow) { flow.status = "FAILED"; flow.error = "无法完成 QQ 身份验证，请重新授权"; }
         }
@@ -173,7 +171,7 @@ public class QqLoginService {
         Pending flow = find(request);
         synchronized (flow) {
             requireBrowser(flow, proof);
-            return new Result("READY".equals(flow.status), flow.desktop, flow.purpose.name(),
+            return new Result("READY".equals(flow.status), flow.desktop, flow.bindingUser == null ? "LOGIN" : "BIND",
                     flow.identity == null ? "" : flow.identity.nickname(), flow.identity == null ? "" : flow.identity.avatar(), flow.error);
         }
     }
@@ -308,7 +306,6 @@ public class QqLoginService {
 
     private Pending verified(String request, String verifier) {
         Pending flow = find(request);
-        if (flow.purpose == Purpose.TEST) throw invalid("测试授权不能用于登录或绑定");
         if (!matches(verifier, flow.challenge)) throw invalid("请在原来发起登录的应用中确认");
         return flow;
     }
@@ -340,8 +337,7 @@ public class QqLoginService {
     }
 
     private void requireCurrentConfiguration(Pending flow) {
-        QqConfiguration current = flow.purpose == Purpose.TEST ? settings.current() : requireEnabled();
-        if (!flow.configuration.equals(current)) throw invalid("QQ 登录配置已更新，请重新发起授权");
+        if (!flow.configuration.equals(requireEnabled())) throw invalid("QQ 登录配置已更新，请重新发起授权");
     }
 
     private Instant now() { return Instant.now(systemClock); }

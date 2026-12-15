@@ -18,6 +18,8 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * 服主可见的服务器配置管理，不探测设备或返回密钥。
@@ -48,11 +50,13 @@ public class OwnerSettingsService {
     public record QqSettings(boolean enabled, String appId, String callbackUrl, boolean appKeyConfigured,
                              @Schema(description = "根据部署的对外地址生成，仅供服主选用") String suggestedCallbackUrl,
                              @Schema(description = "无法生成建议地址的原因") String suggestionError,
-                             @Schema(description = "启用配置的本地校验错误；空字符串不代表腾讯实际授权已验证") String configurationError) { }
+                             @Schema(description = "本地格式检查结果，空字符串不代表授权成功") String configurationError,
+                             @Schema(description = "当前凭证自服务启动后最近一次 QQ 身份验证结果，尚无结果时为空")
+                             QqConfigurationService.Authorization lastAuthorization) { }
 
     public QqSettings qqSettings(AuthenticatedUser user) {
         requireOwner(user);
-        return summary(qq.current());
+        return summary(qq.current(), qq.lastAuthorization());
     }
 
     @Transactional
@@ -66,21 +70,32 @@ public class OwnerSettingsService {
         if (identities.hasOtherApplication(appId)) throw invalid("已有成员绑定 QQ，不能更换 App ID。请继续使用原来的 QQ 应用");
         String appKey = request.appKey().isEmpty() && appId.equals(previous.appId()) ? previous.appKey() : request.appKey();
         QqConfiguration next = new QqConfiguration(request.enabled(), appId, appKey, request.callbackUrl().strip());
-        if (next.enabled() || !appId.isEmpty() || !appKey.isEmpty() || !next.callbackUrl().isEmpty()) {
+        if (!next.isEmpty()) {
             String error = next.validationError();
             if (!error.isEmpty()) throw invalid(error);
         }
         if (configurations.save(next) != 1) throw new IllegalStateException("QQ 登录配置未保存");
-        return summary(next);
+        if (!previous.appId().equals(appId) || !previous.appKey().equals(appKey)
+                || !previous.callbackUrl().equals(next.callbackUrl())) {
+            // 提交前其他登录仍会读到旧凭证。回滚时也要保留旧结果。
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    qq.resetAuthorization();
+                }
+            });
+            return summary(next, null);
+        }
+        return summary(next, qq.lastAuthorization());
     }
 
-    private QqSettings summary(QqConfiguration configuration) {
+    private QqSettings summary(QqConfiguration configuration, QqConfigurationService.Authorization authorization) {
         // 只从部署配置推导，不信任反向代理转发的请求头，也不覆盖已有回调。
         String suggested = account.getPublicUrl() + QqConfiguration.CALLBACK_PATH;
         String error = QqConfiguration.callbackError(suggested);
         return new QqSettings(configuration.enabled(), configuration.appId(), configuration.callbackUrl(), !configuration.appKey().isEmpty(),
                 error.isEmpty() ? suggested : "", error,
-                configuration.enabled() ? configuration.validationError() : "");
+                configuration.isEmpty() ? "" : configuration.validationError(), authorization);
     }
 
     public void requireOwner(AuthenticatedUser user) {

@@ -10,13 +10,17 @@ export function useSettingsRead<T>(read: (signal: AbortSignal) => Promise<T>, fa
   let controller: AbortController | undefined;
   let task: Promise<void> | undefined;
 
-  function clear() {
+  function cancel() {
     controller?.abort();
     controller = undefined;
     task = undefined;
+    loading.value = false;
+  }
+
+  function clear() {
+    cancel();
     value.value = null;
     error.value = '';
-    loading.value = false;
   }
 
   function refresh() {
@@ -44,5 +48,5 @@ export function useSettingsRead<T>(read: (signal: AbortSignal) => Promise<T>, fa
   }
 
   onScopeDispose(clear);
-  return { value, loading, error, refresh, clear };
+  return { value, loading, error, refresh, cancel, clear };
 }

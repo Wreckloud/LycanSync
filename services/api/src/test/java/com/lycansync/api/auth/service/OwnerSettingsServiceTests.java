@@ -12,9 +12,12 @@ import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.auth.model.AuthUser;
 import com.lycansync.api.auth.model.QqConfiguration;
 import com.lycansync.api.rtc.config.LiveKitProperties;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -48,9 +51,15 @@ class OwnerSettingsServiceTests {
 
     @BeforeEach
     void setup() {
+        TransactionSynchronizationManager.initSynchronization();
         when(users.findUserProfile(owner.id())).thenReturn(new AuthUser(owner.id(), "服主", "", true, "", Instant.now()));
         when(access.lockInitialization()).thenReturn(true);
         when(configurations.save(any())).thenReturn(1);
+    }
+
+    @AfterEach
+    void clearTransaction() {
+        TransactionSynchronizationManager.clearSynchronization();
     }
 
     @Test
@@ -99,6 +108,43 @@ class OwnerSettingsServiceTests {
         verify(configurations).save(new QqConfiguration(true, "1234567", "private-key", CALLBACK));
         assertThat(result.appKeyConfigured()).isTrue();
         assertThat(result.toString()).doesNotContain("private-key");
+    }
+
+    @Test
+    void authorizationSurvivesOnlyUnchangedCredentialsAndTheCurrentProcess() {
+        when(configurations.find()).thenReturn(new QqConfiguration(true, "1234567", "private-key", CALLBACK));
+        var at = Instant.parse("2026-12-15T01:00:00Z");
+        qq.recordAuthorization(qq.revision(), true, at);
+        assertThat(service.qqSettings(owner).lastAuthorization().at()).isEqualTo(at);
+        var disabled = service.saveQqSettings(owner, new QqConfigurationRequest(false, "1234567", "", CALLBACK));
+        assertThat(disabled.lastAuthorization().successful()).isTrue();
+        assertThat(new QqConfigurationService(defaults, configurations).lastAuthorization()).isNull();
+        for (var change : new QqConfigurationRequest[]{
+                new QqConfigurationRequest(true, "1234567", "changed", CALLBACK),
+                new QqConfigurationRequest(true, "1234567", "", "https://other.example.com/api/auth/qq/callback"),
+                new QqConfigurationRequest(true, "7654321", "private-key", CALLBACK)}) {
+            qq.recordAuthorization(qq.revision(), true, at);
+            assertThat(service.saveQqSettings(owner, change).lastAuthorization()).isNull();
+            long pendingRevision = qq.revision();
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+            qq.recordAuthorization(pendingRevision, true, at);
+            assertThat(qq.lastAuthorization()).isNull();
+            TransactionSynchronizationManager.clearSynchronization();
+            TransactionSynchronizationManager.initSynchronization();
+        }
+    }
+
+    @Test
+    void rollbackPreservesAuthorizationForUnchangedApplication() {
+        when(configurations.find()).thenReturn(new QqConfiguration(true, "1234567", "private-key", CALLBACK));
+        var at = Instant.parse("2026-12-15T01:00:00Z");
+        long revision = qq.revision();
+        qq.recordAuthorization(revision, true, at);
+        service.saveQqSettings(owner, new QqConfigurationRequest(true, "1234567", "changed", CALLBACK));
+        TransactionSynchronizationManager.getSynchronizations().forEach(
+                hook -> hook.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK));
+        assertThat(qq.revision()).isEqualTo(revision);
+        assertThat(qq.lastAuthorization()).isEqualTo(new QqConfigurationService.Authorization(true, at));
     }
 
     @Test

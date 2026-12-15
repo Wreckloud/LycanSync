@@ -12,6 +12,10 @@ import java.util.Locale;
 public record QqConfiguration(boolean enabled, String appId, String appKey, String callbackUrl) {
     public static final String CALLBACK_PATH = "/api/auth/qq/callback";
 
+    public boolean isEmpty() {
+        return !enabled && appId.isEmpty() && appKey.isEmpty() && callbackUrl.isEmpty();
+    }
+
     public String publicUrl() {
         String error = validationError();
         if (!error.isEmpty()) throw new IllegalArgumentException(error);

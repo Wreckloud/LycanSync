@@ -3,7 +3,6 @@ package com.lycansync.api.auth.controller;
 import com.lycansync.api.auth.config.AccountAccessProperties;
 import com.lycansync.api.auth.config.AuthConfiguration;
 import com.lycansync.api.auth.service.QqConfigurationService;
-import com.lycansync.api.auth.service.QqLoginService;
 import com.lycansync.api.auth.mapper.AccessLinkMapper;
 import com.lycansync.api.auth.mapper.QqConfigurationMapper;
 import com.lycansync.api.auth.mapper.QqIdentityMapper;
@@ -28,7 +27,6 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -47,7 +45,6 @@ class OwnerSettingsControllerTests {
     @MockitoBean private AuthService sessions;
     @MockitoBean private AuthMapper users;
     @MockitoBean private QqConfigurationService qq;
-    @MockitoBean private QqLoginService login;
     @MockitoBean private QqConfigurationMapper configurations;
     @MockitoBean private QqIdentityMapper identities;
     @MockitoBean private AccessLinkMapper access;
@@ -104,21 +101,8 @@ class OwnerSettingsControllerTests {
         when(qq.current()).thenReturn(new QqConfiguration(true, "1234567", "private-key", "https://example.com/api/auth/qq/callback"));
         mvc.perform(get("/api/auth/server-settings/qq").header("Authorization", "Bearer owner-token"))
                 .andExpect(status().isOk()).andExpect(header().string("Cache-Control", containsString("no-store")))
-                .andExpect(jsonPath("$.*", hasSize(7))).andExpect(jsonPath("$.appKey").doesNotExist())
+                .andExpect(jsonPath("$.*", hasSize(8))).andExpect(jsonPath("$.appKey").doesNotExist())
                 .andExpect(jsonPath("$.configurationError").value(""))
                 .andExpect(jsonPath("$.appKeyConfigured").value(true));
-    }
-
-    @Test
-    void testRequiresAuthenticationAndReturnsUncachedAuthorization() throws Exception {
-        String path = "/api/auth/server-settings/qq/test";
-        mvc.perform(post(path)).andExpect(status().isUnauthorized());
-        verifyNoInteractions(login);
-        var owner = new AuthenticatedUser(UUID.randomUUID(), "服主", true);
-        when(sessions.authenticate("owner-token")).thenReturn(owner);
-        when(login.startTest(owner)).thenReturn(new QqLoginService.Start("request", "https://example.com/api/auth/qq/authorize?request=request"));
-        mvc.perform(post(path).header("Authorization", "Bearer owner-token"))
-                .andExpect(status().isOk()).andExpect(header().string("Cache-Control", containsString("no-store")))
-                .andExpect(jsonPath("$.request").value("request"));
     }
 }

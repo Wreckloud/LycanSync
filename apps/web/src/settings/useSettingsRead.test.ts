@@ -20,10 +20,19 @@ it('设置会话合并并发读取，使清除或离开前发出的请求无法�
   await first;
   expect(read.value.value).toBe('新结果');
 
-  const last = read.refresh();
-  scope.stop();
+  const collapsed = read.refresh();
+  read.cancel();
   expect(pending[2].signal.aborted).toBe(true);
-  pending[2].finish('已离开的账号');
+  expect(read.loading.value).toBe(false);
+  expect(read.value.value).toBe('新结果');
+  const last = read.refresh();
+  pending[2].finish('收起前的请求');
+  await collapsed;
+  expect(read.loading.value).toBe(true);
+  expect(read.value.value).toBe('新结果');
+  scope.stop();
+  expect(pending[3].signal.aborted).toBe(true);
+  pending[3].finish('已离开的账号');
   await last;
   expect(read.value.value).toBeNull();
 });

@@ -66,15 +66,6 @@ async function resultPage() {
   if (!/^[A-Za-z0-9_-]{43}$/.test(request || '')) throw new Error('授权信息已过期，请从首页重新登录');
   const result = await api('auth/qq/result?request=' + encodeURIComponent(request));
   byId('qq-login').hidden = true;
-  if (result.purpose === 'TEST') {
-    byId('account-title').textContent = 'QQ 登录测试';
-    byId('account-description').textContent = '仅验证 QQ 授权，不会登录、注册或绑定账号。';
-    if (result.error) throw new Error(result.error);
-    if (!result.ready) throw new Error('授权未完成，请返回服主管理重新测试。');
-    identity(result.nickname, result.avatar);
-    feedback('已成功获取 QQ 资料。请在 QQ 互联确认审核状态后再向成员开放。可以关闭此页。');
-    return;
-  }
   if (result.error) throw new Error(result.error);
   if (!result.ready) throw new Error('QQ 授权尚未完成，请返回首页重新登录');
   identity(result.nickname, result.avatar);
