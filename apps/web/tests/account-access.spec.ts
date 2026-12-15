@@ -521,6 +521,67 @@ test('服主确认解绑 QQ 保留当前登录并提醒终端登录', async ({ p
   expect(deletes).toBe(1);
 });
 
+test('服主权限首次留位，切回保留确认值，合并慢查询并在撤权后清空', async ({ page }) => {
+  const owner = { id: 'owner', nickname: '服主', avatar: '', administrator: true };
+  await page.route('**/api/auth/me', route => route.fulfill({ json: owner }));
+  await page.route('**/api/auth/session', route => route.fulfill({ json: owner }));
+  await page.route('**/api/auth/options', route => route.fulfill({ json: { initialized: true, mode: 'invite' } }));
+  await page.route('**/api/groups', route => route.fulfill({ json: [] }));
+  await page.route('**/api/auth/server-settings', route => route.fulfill({ json: { serverName: '测试服' } }));
+  let release!: () => void;
+  let gate = new Promise<void>(resolve => { release = resolve; });
+  let reads = 0;
+  let status = 200;
+  await page.route('**/api/auth/server-management/*', async route => {
+    reads++;
+    await gate;
+    const key = route.request().url().endsWith('/creation') ? 'membersCanCreateGroups' : 'groupOwnersCanInviteNewAccounts';
+    await route.fulfill({ status, json: status === 200 ? { [key]: true } : { detail: '权限读取失败' } });
+  });
+  const tab = (name: string) => page.getByRole('button', { name, exact: true }).click();
+  const creation = page.getByRole('checkbox', { name: '允许普通成员创建群聊' });
+  const invitations = page.getByRole('combobox', { name: '谁可以邀请新人加入服务器' });
+  await page.goto('/');
+  await tab('设置');
+  expect(reads).toBe(0);
+  await tab('服主管理');
+  const placeholder = page.getByRole('status', { name: '建群权限尚未确认' });
+  await expect(placeholder).toBeVisible();
+  const position = await placeholder.boundingBox();
+  await expect(creation).toHaveCount(0);
+  await expect(invitations).toHaveValue('');
+  await expect(invitations).toBeDisabled();
+  await expect.poll(() => reads).toBe(2);
+  await expect(placeholder).toHaveText('读取中');
+  await expect(invitations.locator('option:checked')).toHaveText('读取中');
+  expect(await placeholder.boundingBox()).toEqual(position);
+  release();
+  await expect(creation).toBeChecked();
+  expect(await creation.boundingBox()).toEqual(position);
+  await expect(invitations).toHaveValue('group-owners');
+  gate = new Promise(resolve => { release = resolve; });
+  for (let i = 0; i < 2; i++) {
+    await tab('快捷键');
+    await tab('服主管理');
+    await expect(creation).toBeDisabled();
+    await expect(creation).toBeChecked();
+    await expect(invitations).toBeDisabled();
+    await expect(invitations).toHaveValue('group-owners');
+  }
+  await expect.poll(() => reads).toBe(4);
+  status = 503;
+  release();
+  await expect(page.getByText('权限读取失败（当前显示上次结果）')).toHaveCount(2);
+  await expect(creation).toBeChecked();
+  await expect(invitations).toHaveValue('group-owners');
+  expect(reads).toBe(4);
+  status = 403;
+  await tab('重新读取建群权限');
+  await expect(page.getByText('权限读取失败', { exact: true })).toBeVisible();
+  await expect(creation).toHaveCount(0);
+  await expect(invitations).toHaveCount(0);
+});
+
 test('服主摘要与日志跨栏目复用，重开、错误及撤权后仅展示有效数据', async ({ page }, testInfo) => {
   await page.clock.install();
   const owner = { id: 'preview-owner', nickname: '服主', avatar: '', administrator: true };

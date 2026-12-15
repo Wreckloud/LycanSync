@@ -66,12 +66,12 @@ watch(() => props.active, active => {
 </script>
 
 <template>
-  <section v-if="active && accessError" class="settings-section">
+  <section v-if="accessError" class="settings-section">
     <InlineFeedback :message="error || accessError" />
     <button type="button" class="settings-button" :disabled="loading" @click="refreshOwner">重试</button>
   </section>
-  <section v-else-if="active" class="settings-section owner-settings">
-    <OwnerServerManagement @denied="revokeAccess" />
+  <section v-else class="settings-section owner-settings">
+    <OwnerServerManagement :active="active" @denied="revokeAccess" />
     <MemberAccessSettings :active="active" @notice="emit('notice', $event)" />
     <section class="settings-block">
       <h2>成员日志</h2>
@@ -96,14 +96,14 @@ watch(() => props.active, active => {
       <button type="button" class="disclosure-trigger" :aria-expanded="advancedOpen" :aria-controls="advancedId" @click="advancedOpen = !advancedOpen">
         <ChevronRight :size="12" class="disclosure-arrow" :class="{ 'is-open': advancedOpen }" aria-hidden="true" />高级配置
       </button>
-      <ExpandSection :open="advancedOpen" :id="advancedId">
+      <ExpandSection v-if="active" :open="advancedOpen" :id="advancedId">
         <div class="advanced-settings">
           <QqLoginSettings :active="active && advancedOpen" :leaving="leaving" @saved="emit('qqSettingsSaved')" @denied="revokeAccess" />
           <UploadSettings :active="active && advancedOpen" :leaving="leaving" @notice="emit('notice', $event)" />
         </div>
       </ExpandSection>
     </section>
-    <AccountLifecycleSettings :active="active" :leaving="leaving" :administrator="true" section="owner" @notice="emit('notice', $event)" />
+    <AccountLifecycleSettings v-if="active" :active="active" :leaving="leaving" :administrator="true" section="owner" @notice="emit('notice', $event)" />
   </section>
 </template>
 
