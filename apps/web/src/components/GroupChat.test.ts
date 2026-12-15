@@ -55,7 +55,7 @@ function messageLookup(findTop: (id: string) => number | undefined) {
 
 function setup(cache: AccountCache | null = null) {
   const scope = effectScope();
-  const props = reactive({ group: { id: 'first', name: '群聊' }, members: [], user: { id: 'self', nickname: '自己' }, syncError: '', recordingAttachment: undefined as RecordingLibraryEntry | undefined });
+  const props = reactive({ stickersEnabled: false, group: { id: 'first', name: '群聊' }, members: [], user: { id: 'self', nickname: '自己' }, syncError: '', recordingAttachment: undefined as RecordingLibraryEntry | undefined });
   const findMessages = vi.fn(async (_groupId: string, _cursor?: unknown, _signal?: AbortSignal): Promise<ChatMessagePage> =>
     ({ messages: [], hasMore: false }));
   vi.mocked(requestMessages).mockImplementation(findMessages);
@@ -73,14 +73,14 @@ function setup(cache: AccountCache | null = null) {
   vi.stubGlobal('document', document);
   vi.stubGlobal('window', window);
   const emit = vi.fn();
-  const fetchRecording = vi.fn(async (_source: string, _options: RequestInit) => new Response(new Uint8Array([1, 2, 3])));
-  vi.stubGlobal('fetch', fetchRecording);
+  const fetchMedia = vi.fn(async (_source: string, _options: RequestInit) => new Response(new Uint8Array([1, 2, 3])));
+  vi.stubGlobal('fetch', fetchMedia);
   const transfers = createChatTransfers({ ...props.user, avatar: '', administrator: false }, id => emit('messageSent', id));
   const uploadLimits = vi.fn(async () => ({ maxFileBytes: 512 * 1024 ** 2 }));
   const compressChatImage = vi.fn(async (file: File, _signal: AbortSignal) => file);
   const chatUploadImageThumbnail = vi.fn<(_file: File, _signal: AbortSignal) => Promise<string | undefined>>().mockResolvedValue(undefined);
   // 真实组件的任务、监听和销毁；只替换网络、DOM 与图片边界，不启动浏览器或传输文件。
-  const chat = scope.run(() => runInNewContext(`${compiled}\n({ ...synchronization, ...scroll, handleVisibilityChange, submit, enqueueFiles, attachmentKind, pendingPreview,
+  const chat = scope.run(() => runInNewContext(`${compiled}\n({ ...synchronization, ...scroll, handleVisibilityChange, submit, addSticker, enqueueFiles, attachmentKind, pendingPreview,
     text, attachmentErrors, syncError, retrySync, pendingAttachments, removePendingAttachment, canSend, initialLoadingHint, historyLoadingHint, refreshCalendar, calendarNow, senderName, senderAvatar, messageInput,
     setScrollPreference: value => { Object.assign(scrollPreference, value); } })`, {
     computed, reactive, ref, watch, nextTick, onScopeDispose, useLoadingHint, useComposerHeight: () => () => {}, onMounted: () => {}, defineProps: () => props, defineEmits: () => emit,
@@ -88,11 +88,12 @@ function setup(cache: AccountCache | null = null) {
     CHAT_TRANSFERS, CHAT_REEDITS, ACCOUNT_CACHE: Symbol(), uploadLimits,
     sendMessage, sendFile, File, compressChatImage, chatUploadImageThumbnail, defaultAvatar,
     formatFullMessageTime, formatMessageDateDivider, formatMessageTime, localDateKey,
-    AbortController, ReadableStream, crypto, fetch: fetchRecording, setTimeout, clearTimeout, Error, Date, chatMediaFormat, formatAttachmentSize, isEmptyChatImage,
+    AbortController, ReadableStream, crypto, fetch: fetchMedia, setTimeout, clearTimeout, Error, Date, chatMediaFormat, formatAttachmentSize, isEmptyChatImage,
     document, window, scrollPreference, useChatScroll, useGroupMessages, useBackdropDismiss, isChatSystemNotice,
     URL: { revokeObjectURL: vi.fn(), createObjectURL: vi.fn(() => 'blob:preview') },
   })) as {
     enqueueFiles(files: File[], compress: boolean): Promise<void>;
+    addSticker(source: string, name: string): Promise<void>;
     attachmentKind(item: unknown): string | undefined;
     pendingPreview: { value: unknown };
     senderName(message: ChatMessage): string; senderAvatar(message: ChatMessage): string;
@@ -116,7 +117,7 @@ function setup(cache: AccountCache | null = null) {
     pendingAttachments: { value: Array<{ id: string; kind: 'FILE'; file: File; previewUrl: string;
       preparing: boolean }> };
   };
-  return { scope, props, chat, findMessages, sendMessage, sendFile, fetchRecording, document, emit, transfers, uploadLimits, compressChatImage, chatUploadImageThumbnail };
+  return { scope, props, chat, findMessages, sendMessage, sendFile, fetchMedia, document, emit, transfers, uploadLimits, compressChatImage, chatUploadImageThumbnail };
 }
 
 it.each([false, true])('只随文件登记发送已经生成的封面，后发文字保持顺序（就绪 %s）', async ready => {
@@ -785,6 +786,47 @@ it('午夜更新日历基准，后台取消日历任务，销毁后不残留计�
   } finally { scope.stop(); vi.useRealTimers(); }
 });
 
+it('贴纸读取慢时保留添加顺序，等待所有附件就绪后才能发送', async () => {
+  const f = setup();
+  f.props.stickersEnabled = true;
+  const first = deferred<Response>();
+  const png = () => new Response(readFileSync(new URL('../../public/stickers/ok.png', import.meta.url)), { headers: { 'Content-Type': 'image/png' } });
+  f.fetchMedia.mockReturnValueOnce(first.promise).mockResolvedValueOnce(png());
+  try {
+    const loading = f.chat.addSticker('/stickers/ok.png', '收到');
+    await f.chat.enqueueFiles([new File(['1'], '路线.txt')], false);
+    await f.chat.addSticker('/stickers/ok.png', '收到');
+    expect(f.chat.canSend.value).toBe(false);
+    await f.chat.submit();
+    expect(f.transfers.outgoing.size).toBe(0);
+    first.resolve(png());
+    await loading;
+    expect(f.chat.canSend.value).toBe(true);
+    const items = f.chat.pendingAttachments.value;
+    expect(items.map(item => item.file.name)).toEqual(['收到.png', '路线.txt', '收到.png']);
+    expect(items[0].id).not.toBe(items[2].id);
+    expect(f.compressChatImage).not.toHaveBeenCalled();
+  } finally { f.scope.stop(); }
+});
+
+it.each(['移除', '切群'])('贴纸读取期间%s，迟到的结果不会恢复附件或提示失败', async action => {
+  const f = setup();
+  f.props.stickersEnabled = true;
+  const response = deferred<Response>();
+  f.fetchMedia.mockReturnValueOnce(response.promise);
+  try {
+    const loading = f.chat.addSticker('/stickers/ok.png', '收到');
+    if (action === '移除') f.chat.removePendingAttachment(f.chat.pendingAttachments.value[0].id);
+    else f.scope.stop();
+    expect(f.fetchMedia.mock.calls[0]![1].signal!.aborted).toBe(true);
+    response.resolve(new Response(null, { status: 404 }));
+    await loading;
+    expect(f.chat.pendingAttachments.value).toHaveLength(0);
+    expect(f.chat.attachmentErrors.value).toEqual([]);
+    expect(f.uploadLimits).not.toHaveBeenCalled();
+  } finally { f.scope.stop(); }
+});
+
 it('超限文件在读取文件流前提示 MiB，其他合法附件仍可添加', async () => {
   const f = setup();
   try {
@@ -1022,7 +1064,7 @@ it('群聊接收录像只加入附件并保留文字，点击发送才读取上�
     expect(f.chat.pendingAttachments.value[0]!.file.name).toBe('饥荒联机版.mkv');
     expect(f.chat.text.value).toBe('原有草稿');
     expect(f.sendFile).not.toHaveBeenCalled();
-    expect(f.fetchRecording).not.toHaveBeenCalled();
+    expect(f.fetchMedia).not.toHaveBeenCalled();
     expect(f.emit).toHaveBeenCalledWith('recordingConsumed');
     f.sendFile.mockImplementationOnce(async (_group, file, id) => {
       const reader = file.stream().getReader();
@@ -1033,8 +1075,8 @@ it('群聊接收录像只加入附件并保留文字，点击发送才读取上�
     await f.chat.submit();
     await vi.waitFor(() => expect(f.sendFile).toHaveBeenCalledOnce());
     expect(f.sendFile.mock.calls[0]![0]).toBe('first');
-    expect(f.fetchRecording.mock.calls[0]![0]).toBe('lycan://app/recordings/recording-id');
-    await vi.waitFor(() => expect(f.fetchRecording.mock.calls[0]![1].signal!.aborted).toBe(true));
+    expect(f.fetchMedia.mock.calls[0]![0]).toBe('lycan://app/recordings/recording-id');
+    await vi.waitFor(() => expect(f.fetchMedia.mock.calls[0]![1].signal!.aborted).toBe(true));
   } finally { f.scope.stop(); }
 });
 

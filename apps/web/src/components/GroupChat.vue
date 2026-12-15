@@ -34,10 +34,15 @@ import MarkdownText from './MarkdownText.vue';
 
 type PendingAttachment = DraftAttachment & {
   preparing: boolean;
+  stickerName?: string;
   originalFile?: File; optimizedImage?: File; sendOriginal?: boolean; originalLimit?: number;
   imageRequest?: AbortController;
   originalSizeError?: string;
 };
+type LoadingSticker = {
+  id: string; stickerName: string; previewUrl: string; imageRequest: AbortController; preparing: true; file?: never;
+};
+type ComposerAttachment = PendingAttachment | LoadingSticker;
 const props = defineProps<{ group: GroupSummary; members: GroupMember[]; user: AuthUser; actionsOnRight: boolean; stickersEnabled: boolean;
   syncError?: string; syncRetrying?: boolean; recordingAttachment?: RecordingLibraryEntry; switchingGroup?: boolean }>();
 const emit = defineEmits<{ initialLoad: [groupId: string]; groupAccessLost: [groupId: string]; retrySync: []; recordingConsumed: [] }>();
@@ -84,7 +89,7 @@ const text = ref('');
 const replying = ref<ChatReply>();
 const replyNotice = ref('');
 const findingReply = ref(false);
-const pendingAttachments = ref<PendingAttachment[]>([]);
+const pendingAttachments = ref<ComposerAttachment[]>([]);
 const transfers = inject(CHAT_TRANSFERS)!;
 const reedits = inject(CHAT_REEDITS, null);
 const reeditChoice = ref<string>();
@@ -95,10 +100,9 @@ let reeditThumbnailRequest: AbortController | undefined;
 const reeditChoiceCancel = ref<HTMLButtonElement | null>(null);
 const reeditChoiceBackdrop = useBackdropDismiss(() => { reeditChoice.value = undefined; });
 const editingDeleted = ref<{ id: string; key: string; resendId: string; expiresAt: number; attachment: ChatAttachment | null; fileLabel: string }>();
-let parkedDraft: { content: string; reply: ChatReply | undefined; attachments: PendingAttachment[] } | undefined;
+let parkedDraft: { content: string; reply: ChatReply | undefined; attachments: ComposerAttachment[] } | undefined;
 const selection = new AbortController();
-const preparingSticker = ref(false);
-const preparing = computed(() => preparingSticker.value || pendingAttachments.value.some(item => item.preparing));
+const preparing = computed(() => pendingAttachments.value.some(item => item.preparing));
 const messageActionError = ref('');
 let attachmentCopy: AbortController | undefined;
 let copyingMessageId: string | undefined;
@@ -368,13 +372,13 @@ function scheduleAttachmentErrorDismissal() {
   }
 }
 
-function rejectAttachment(item: PendingAttachment, message: string) {
+function rejectAttachment(item: ComposerAttachment, message: string) {
   removePendingAttachment(item.id);
   attachmentErrors.value.push(message);
   scheduleAttachmentErrorDismissal();
 }
 
-function revokePreview(item: PendingAttachment) {
+function revokePreview(item: ComposerAttachment) {
   item.imageRequest?.abort();
   if (pendingPreview.value?.id === item.id) pendingPreview.value = null;
   if (item.previewUrl.startsWith('blob:')) URL.revokeObjectURL(item.previewUrl);
@@ -412,40 +416,42 @@ function removePendingAttachment(id: string) {
 let limitsRequest: ReturnType<typeof uploadLimits> | undefined;
 let imagePreparation = Promise.resolve();
 
-function attachmentLimits() {
-  return limitsRequest ??= uploadLimits(selection.signal).finally(() => { limitsRequest = undefined; });
-}
-
-async function sendSticker(source: string) {
-  if (!props.stickersEnabled || preparingSticker.value || props.group.suspendedAt || reeditBusy.value) return;
-  preparingSticker.value = true;
-  messageActionError.value = '';
+async function addSticker(source: string, name: string) {
+  if (!props.stickersEnabled || props.group.suspendedAt || reeditBusy.value) return;
+  clearAttachmentErrors();
   messageInput.value?.focus({ preventScroll: true });
+  // 先按点选顺序占位，读取期间仍可移除或继续添加其他附件。
+  const loading = reactive<LoadingSticker>({ id: crypto.randomUUID(), stickerName: name, previewUrl: source,
+    imageRequest: new AbortController(), preparing: true });
+  pendingAttachments.value.push(loading);
+  let image: Blob | undefined;
   try {
-    const [response, limits] = await Promise.all([fetch(source, { signal: selection.signal }), attachmentLimits()]);
-    if (!response.ok) throw new Error('贴纸加载失败，请重试。');
-    const image = await response.blob();
-    if (!image.size || image.type !== 'image/png') throw new Error('贴纸图片无效，无法发送。');
-    const file = new File([image], '贴纸.png', { type: image.type });
-    const tooLarge = sizeError(file, limits.maxFileBytes);
-    if (tooLarge) throw new Error(tooLarge);
-    if (disposed || props.group.suspendedAt || !props.stickersEnabled) return;
-    transfers.enqueue(props.group.id, { id: crypto.randomUUID(), kind: 'IMAGE', file,
-      previewUrl: source, backgroundImage: limits.imageTransferSupported, previewSize: { width: 96, height: 96 } });
-    await nextTick();
-    if (!disposed) void scroll.scrollToBottom('smooth', true);
-  } catch (error) {
-    if (!disposed) messageActionError.value = error instanceof Error && !(error instanceof TypeError || error instanceof DOMException)
-      ? error.message : '贴纸发送失败，请重试。';
-  } finally {
-    preparingSticker.value = false;
+    const response = await fetch(source, { signal: loading.imageRequest.signal });
+    if (response.ok) image = await response.blob();
+  } catch {
+    if (loading.imageRequest.signal.aborted) return;
   }
+  const index = pendingAttachments.value.indexOf(loading);
+  if (index < 0) return;
+  if (!image) {
+    rejectAttachment(loading, '贴纸加载失败，请重试。');
+    return;
+  }
+  if (!image.size || image.type !== 'image/png') {
+    rejectAttachment(loading, '贴纸图片无效，无法添加。');
+    return;
+  }
+  const item = reactive<PendingAttachment>({ id: loading.id, kind: 'IMAGE', stickerName: name,
+    file: new File([image], name + '.png', { type: image.type }), previewUrl: source, preparing: true,
+    previewSize: { width: 96, height: 96 } });
+  await prepareAttachment(item, index);
 }
 
-async function prepareAttachment(item: PendingAttachment) {
-  pendingAttachments.value.push(item);
+async function prepareAttachment(item: PendingAttachment, index = pendingAttachments.value.length) {
+  pendingAttachments.value[index] = item;
   try {
-    const { maxFileBytes, imageTransferSupported } = await attachmentLimits();
+    limitsRequest ??= uploadLimits(selection.signal).finally(() => { limitsRequest = undefined; });
+    const { maxFileBytes, imageTransferSupported } = await limitsRequest;
     if (!pendingAttachments.value.includes(item)) return;
     item.originalLimit = maxFileBytes;
     item.backgroundImage = item.kind === 'IMAGE' && imageTransferSupported === true;
@@ -578,6 +584,7 @@ async function submit(restoreFocus = false) {
     return;
   }
   const queued = pendingAttachments.value;
+  if (!queued.every(item => item.file !== undefined)) return;
   const content = text.value;
   const hasContent = content.trim().length > 0;
   const groupId = props.group.id;
@@ -631,7 +638,7 @@ async function submit(restoreFocus = false) {
     const attachment: DraftAttachment = draft.recordingId !== undefined
       ? { id: draft.id, recordingId: draft.recordingId, kind: 'FILE', file: draft.file, previewUrl: draft.previewUrl }
       : { id: draft.id, kind: draft.sendOriginal ? 'FILE' : draft.kind, file: draft.file, previewUrl: draft.previewUrl,
-          thumbnail: draft.thumbnail, backgroundImage: !draft.sendOriginal && draft.backgroundImage };
+          previewSize: draft.previewSize, thumbnail: draft.thumbnail, backgroundImage: !draft.sendOriginal && draft.backgroundImage };
     transfers.enqueue(groupId, attachment, !hasContent && index === 0 ? replyTo : undefined);
   });
   if (hasContent) transfers.enqueue(groupId, content, replyTo);
@@ -992,18 +999,25 @@ onScopeDispose(() => {
                 <small>{{ formatAttachmentSize(editingDeleted.attachment.byteSize) }}</small>
                 <button type="button" :aria-label="`移除 ${editingDeleted.fileLabel}`" :disabled="reeditBusy" @click="removeReeditAttachment"><X :size="13" /></button>
               </div>
-              <div v-for="item in pendingAttachments" :key="item.id" class="composer-attachment">
-                <button type="button" class="composer-attachment-preview" :aria-label="`预览 ${item.file.name}`" :disabled="!attachmentKind(item) || !item.previewUrl" @click="pendingPreview = item">
-                  <RecordingThumbnail v-if="attachmentKind(item) === 'video'" class="composer-video-cover" :source="item.previewUrl" :disabled="!item.previewUrl" hide-unavailable />
-                  <img v-else-if="attachmentKind(item) === 'image' && item.previewUrl" :key="item.previewUrl" :src="item.previewUrl" alt="" @error="($event.target as HTMLImageElement).hidden = true" />
-                  <span class="composer-attachment-name">{{ item.file.name }}</span>
+              <div v-for="item in pendingAttachments" :key="item.id" class="composer-attachment" :class="{ 'composer-sticker': item.stickerName }">
+                <button v-if="item.stickerName" type="button" class="composer-attachment-preview" :aria-label="'预览贴纸：' + item.stickerName"
+                  :disabled="item.preparing" @click="item.file && (pendingPreview = item)">
+                  <img :src="item.previewUrl" :alt="item.stickerName" draggable="false" />
                 </button>
-                <small>{{ formatAttachmentSize(item.file.size) }}</small>
-                <label v-if="item.optimizedImage" class="composer-original">
-                  <input type="checkbox" :checked="item.sendOriginal" @change="selectOriginal(item, $event)" />发送原文件
-                </label>
-                <button type="button" :aria-label="`移除 ${item.file.name}`" :disabled="reeditBusy" @click="clearAttachmentErrors(); removePendingAttachment(item.id)"><X :size="13" /></button>
-                <span v-if="item.originalSizeError" class="composer-attachment-error" role="alert">{{ item.originalSizeError }}</span>
+                <template v-else-if="item.file">
+                  <button type="button" class="composer-attachment-preview" :aria-label="`预览 ${item.file.name}`" :disabled="!attachmentKind(item) || !item.previewUrl" @click="pendingPreview = item">
+                    <RecordingThumbnail v-if="attachmentKind(item) === 'video'" class="composer-video-cover" :source="item.previewUrl" :disabled="!item.previewUrl" hide-unavailable />
+                    <img v-else-if="attachmentKind(item) === 'image' && item.previewUrl" :key="item.previewUrl" :src="item.previewUrl" alt="" @error="($event.target as HTMLImageElement).hidden = true" />
+                    <span class="composer-attachment-name">{{ item.file.name }}</span>
+                  </button>
+                  <small>{{ formatAttachmentSize(item.file.size) }}</small>
+                  <label v-if="item.optimizedImage" class="composer-original">
+                    <input type="checkbox" :checked="item.sendOriginal" @change="selectOriginal(item, $event)" />发送原文件
+                  </label>
+                </template>
+                <button type="button" :aria-label="item.stickerName ? '移除贴纸：' + item.stickerName : '移除 ' + item.file?.name"
+                  :disabled="reeditBusy" @click="clearAttachmentErrors(); removePendingAttachment(item.id)"><X :size="13" /></button>
+                <span v-if="item.file && item.originalSizeError" class="composer-attachment-error" role="alert">{{ item.originalSizeError }}</span>
               </div>
             </div>
             <div v-if="attachmentErrors.length" class="composer-attachment composer-add-error">
@@ -1015,7 +1029,7 @@ onScopeDispose(() => {
             <textarea ref="messageInput" v-model="text" aria-label="消息内容" maxlength="2000" rows="1" spellcheck="false" autocorrect="off" placeholder="发送消息" :readonly="reeditBusy" @input="resizeMessageInput" @keydown="handleKeydown" @paste="handlePaste" />
           </div>
         </div>
-        <ChatStickerPicker v-if="stickersEnabled" :disabled="preparingSticker || reeditBusy" @select="sendSticker" />
+        <ChatStickerPicker v-if="stickersEnabled" :disabled="reeditBusy" @select="addSticker" />
         <button type="submit" aria-label="发送消息" :disabled="!canSend" :aria-busy="preparing || reeditBusy" :title="attachmentPreparingHint ? '正在准备附件…' : undefined">
           <LoaderCircle v-if="attachmentPreparingHint || reeditBusy" class="chat-pending-icon" :size="15" aria-hidden="true" />
           <Send v-else :size="15" />

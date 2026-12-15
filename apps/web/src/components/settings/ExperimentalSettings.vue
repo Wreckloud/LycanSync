@@ -31,7 +31,7 @@ const supportsLowLatency = typeof RTCRtpReceiver !== 'undefined' && 'jitterBuffe
     </div>
     <div class="settings-block">
       <div class="settings-toggle"><span><strong>聊天贴纸</strong>
-        <small>在输入框旁显示贴纸按钮。点选贴纸会立即发出一张图片，保留当前草稿。</small></span>
+        <small>在输入框旁显示贴纸按钮。选中的贴纸会加入待发送区，点击发送后每张贴纸会单独显示为图片。</small></span>
         <input type="checkbox" aria-label="聊天贴纸" :checked="chatLayout.stickersEnabled.value"
           @change="chatLayout.setStickersEnabled(($event.target as HTMLInputElement).checked)" /></div>
       <InlineFeedback :message="chatLayout.stickerError.value" />
