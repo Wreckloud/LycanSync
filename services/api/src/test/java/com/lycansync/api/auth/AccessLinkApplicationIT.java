@@ -8,6 +8,10 @@ import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.auth.service.AccessLinkService;
 import com.lycansync.api.auth.service.AuthSecrets;
 import com.lycansync.api.auth.service.AuthService;
+import com.lycansync.api.auth.service.AccountLifecycleService;
+import com.lycansync.api.auth.service.LocalAuthService;
+import com.lycansync.api.auth.dto.LocalLoginRequest;
+import com.lycansync.api.auth.dto.LocalRegistrationRequest;
 import java.time.Instant;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -32,7 +36,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * @since 2026-10-10
  */
 @Testcontainers
-@SpringBootTest(properties = "lycansync.account.public-url=https://example.com")
+@SpringBootTest(properties = {"lycansync.account.public-url=https://example.com", "lycansync.multi-device.enabled=true"})
 // 数据库容器按测试类关闭，避免缓存上下文的定时任务继续访问已销毁的数据库。
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class AccessLinkApplicationIT {
@@ -49,6 +53,8 @@ class AccessLinkApplicationIT {
     }
     @Autowired private AccessLinkService links;
     @Autowired private AuthService sessions;
+    @Autowired private LocalAuthService local;
+    @Autowired private AccountLifecycleService lifecycle;
     @Autowired private AccountLifecycleMapper accounts;
     @Autowired private JdbcClient jdbc;
     private AuthenticatedUser owner;
@@ -61,6 +67,43 @@ class AccessLinkApplicationIT {
         var result = links.redeem(token(activation), AuthSecrets.generate(), null, "owner-recovery-test-password");
         owner = sessions.authenticate(result.sessionToken());
         assertThat(owner.administrator()).isTrue();
+    }
+
+    @Test
+    void independentLoginsSurviveRenewalAndOnlyRecoveryRevokesEveryDevice() {
+        String password = "reader-password";
+        var a = local.register(new LocalRegistrationRequest("Reader", password));
+        var b = local.login(new LocalLoginRequest("Reader", password));
+        jdbc.sql("UPDATE auth_session SET expires_at = now() + interval '1 hour' WHERE token_hash = ?")
+                .param(AuthSecrets.hash(a.sessionToken())).update();
+        assertThat(sessions.authenticate(a.sessionToken()).id()).isEqualTo(sessions.authenticate(b.sessionToken()).id());
+        assertThat(jdbc.sql("SELECT count(DISTINCT id) FROM auth_session WHERE user_id = ? AND expires_at > now() + interval '29 days'")
+                .param(a.user().id()).query(Long.class).single()).isEqualTo(2);
+        sessions.logout(b.sessionToken());
+        assertThatThrownBy(() -> sessions.authenticate(b.sessionToken())).isInstanceOf(AuthException.class);
+        assertThat(sessions.authenticate(a.sessionToken()).id()).isEqualTo(a.user().id());
+        var c = local.login(new LocalLoginRequest("Reader", password));
+        var recovery = links.create(owner, new AccessLinkRequest("RECOVERY", a.user().id(), "找回"));
+        String key = AuthSecrets.generate();
+        var restored = links.redeem(token(recovery), key, null);
+        assertThatThrownBy(() -> sessions.authenticate(a.sessionToken())).isInstanceOf(AuthException.class);
+        assertThatThrownBy(() -> sessions.authenticate(c.sessionToken())).isInstanceOf(AuthException.class);
+        var later = local.login(new LocalLoginRequest("Reader", password));
+        assertThat(links.redeem(token(recovery), key, null).sessionToken()).isEqualTo(restored.sessionToken());
+        assertThat(sessions.authenticate(later.sessionToken()).id()).isEqualTo(a.user().id());
+    }
+
+    @Test
+    void retryingOwnerRecoveryCannotResurrectLoggedOutDeviceOrRevokeLaterLogin() {
+        String password = "owner-recovery-test-password";
+        String key = AuthSecrets.generate();
+        var first = lifecycle.recover(password, key);
+        assertThat(lifecycle.recover(password, key).sessionToken()).isEqualTo(first.sessionToken());
+        var later = lifecycle.recover(password, AuthSecrets.generate());
+        assertThatThrownBy(() -> lifecycle.recover(password, key)).isInstanceOf(AuthException.class);
+        assertThat(sessions.authenticate(later.sessionToken()).id()).isEqualTo(owner.id());
+        sessions.logout(later.sessionToken());
+        assertThatThrownBy(() -> sessions.authenticate(first.sessionToken())).isInstanceOf(AuthException.class);
     }
 
     @Test

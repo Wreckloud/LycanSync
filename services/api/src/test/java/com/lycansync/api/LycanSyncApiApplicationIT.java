@@ -85,7 +85,7 @@ class LycanSyncApiApplicationIT {
         AuthUser user = new AuthUser(userId, "测试", "", administrator, "", Instant.now());
         authMapper.insertUser(user, Instant.now());
         String token = AuthSecrets.generate();
-        authMapper.replaceSession(AuthSecrets.hash(token), user.id(), Instant.now().plusSeconds(600));
+        authMapper.insertSession(AuthSecrets.hash(token), user.id(), Instant.now().plusSeconds(600));
         return "Bearer " + token;
     }
 

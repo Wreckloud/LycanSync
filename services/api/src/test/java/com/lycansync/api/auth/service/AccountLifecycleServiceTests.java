@@ -8,6 +8,7 @@ import com.lycansync.api.auth.mapper.QqIdentityMapper;
 import com.lycansync.api.auth.model.AuthUser;
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.common.error.ApiErrorCode;
+import com.lycansync.api.group.event.GroupChangedEvent;
 import com.lycansync.api.group.mapper.GroupMapper;
 import com.lycansync.api.group.model.GroupRole;
 import com.lycansync.api.group.model.GroupView;
@@ -92,7 +93,7 @@ class AccountLifecycleServiceTests {
                 .accept(new SimpleTransactionStatus()); return null; }).when(transactions).executeWithoutResult(any());
         when(transactions.execute(any())).thenAnswer(invocation ->
                 ((TransactionCallback<?>) invocation.getArgument(0)).doInTransaction(new SimpleTransactionStatus()));
-        when(sessions.issueSession(any(), anyString())).thenAnswer(invocation -> invocation.getArgument(1));
+        when(sessions.recoverSession(any(), anyString())).thenAnswer(invocation -> invocation.getArgument(1));
         service = new AccountLifecycleService(accounts, links, users, qqIdentities, sessions, groups, rtc, events,
                 transactions, Clock.fixed(NOW, ZoneOffset.UTC), dataSource);
         TransactionSynchronizationManager.bindResource(dataSource, new ConnectionHolder(mock(Connection.class)));
@@ -292,7 +293,7 @@ class AccountLifecycleServiceTests {
         order.verify(accounts).revokeLinks(member.id(), NOW);
         verify(groups, never()).removeMember(any(), any());
         verify(users, never()).updateProfile(any(), anyString(), anyString(), anyString());
-        verify(events).publishEvent(any(Object.class));
+        verify(events).publishEvent(any(GroupChangedEvent.class));
     }
 
     @Test

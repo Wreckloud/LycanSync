@@ -140,7 +140,7 @@ class LocalRtcApplicationIT {
         AuthUser user = new AuthUser(UUID.randomUUID(), "小狼", "", false, "", Instant.now());
         authMapper.insertUser(user, Instant.now());
         sessionToken = AuthSecrets.generate();
-        authMapper.replaceSession(AuthSecrets.hash(sessionToken), user.id(), Instant.now().plusSeconds(600));
+        authMapper.insertSession(AuthSecrets.hash(sessionToken), user.id(), Instant.now().plusSeconds(600));
     }
 
     @DynamicPropertySource
@@ -214,7 +214,7 @@ class LocalRtcApplicationIT {
         AuthUser friend = new AuthUser(UUID.randomUUID(), "新朋友", "", false, "", Instant.now());
         authMapper.insertUser(friend, Instant.now());
         String friendToken = AuthSecrets.generate();
-        authMapper.replaceSession(AuthSecrets.hash(friendToken), friend.id(), Instant.now().plusSeconds(600));
+        authMapper.insertSession(AuthSecrets.hash(friendToken), friend.id(), Instant.now().plusSeconds(600));
 
         mockMvc.perform(post("/api/rtc/token").header("Authorization", "Bearer " + friendToken)
                         .contentType("application/json").content("{\"groupId\":\"" + groupId + "\"}"))
@@ -281,7 +281,7 @@ class LocalRtcApplicationIT {
         AuthUser member = new AuthUser(UUID.randomUUID(), "待移出成员", "", false, "", Instant.now());
         authMapper.insertUser(member, Instant.now());
         String memberToken = AuthSecrets.generate();
-        authMapper.replaceSession(AuthSecrets.hash(memberToken), member.id(), Instant.now().plusSeconds(600));
+        authMapper.insertSession(AuthSecrets.hash(memberToken), member.id(), Instant.now().plusSeconds(600));
         mockMvc.perform(post("/api/groups/{id}/members", groupId).header("Authorization", "Bearer " + sessionToken)
                         .contentType("application/json").content("{\"userId\":\"" + member.id() + "\"}"))
                 .andExpect(status().isOk());
@@ -388,7 +388,7 @@ class LocalRtcApplicationIT {
         AuthUser member = new AuthUser(UUID.randomUUID(), "退出成员", "", false, "", Instant.now());
         authMapper.insertUser(member, Instant.now());
         String memberToken = AuthSecrets.generate();
-        authMapper.replaceSession(AuthSecrets.hash(memberToken), member.id(), Instant.now().plusSeconds(600));
+        authMapper.insertSession(AuthSecrets.hash(memberToken), member.id(), Instant.now().plusSeconds(600));
         mockMvc.perform(post("/api/groups/{id}/members", groupId).header("Authorization", "Bearer " + sessionToken)
                         .contentType("application/json").content("{\"userId\":\"" + member.id() + "\"}"))
                 .andExpect(status().isOk());

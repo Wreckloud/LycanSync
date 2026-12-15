@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { setMultiDeviceEnabled } from './auth/multiDevice';
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { ChevronDown, Minus, Square, UserRound, X } from '@lucide/vue';
 import App from './App.vue';
@@ -143,9 +144,11 @@ async function initialize(automatic = false) {
   initializationRequest = request;
   error.value = '';
   try {
-    const options = await authRequest<{ mode: 'invite'; qqAvailable?: boolean; initialized?: boolean }>('options', 'GET', undefined, request.signal);
+    setMultiDeviceEnabled(false);
+    const options = await authRequest<{ multiDevice?: boolean; mode: 'invite'; qqAvailable?: boolean; initialized?: boolean }>('options', 'GET', undefined, request.signal);
     if (request.signal.aborted) return;
     if (options.mode !== 'invite') throw new Error('服务器尚未启用邀请登录，请联系服主。');
+    setMultiDeviceEnabled(options.multiDevice === true);
     qqAvailable.value = Boolean(options.qqAvailable);
     initialized.value = typeof options.initialized === 'boolean' ? options.initialized : null;
     // 没有 Cookie 或页面持久化凭据；桌面主进程会自动附加已保存会话。

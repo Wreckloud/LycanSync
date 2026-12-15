@@ -14,9 +14,18 @@
                             signature = COALESCE(#{signature}, signature)
         WHERE id = #{id} AND deleted_at IS NULL
     </update>
-    <insert id="replaceSession">
+    <select id="lockAccount" resultType="string" useCache="false" flushCache="true">
+        SELECT id FROM app_user WHERE id = #{userId} AND deleted_at IS NULL AND banned_at IS NULL FOR UPDATE
+    </select>
+    <delete id="deleteUserSessions">DELETE FROM auth_session WHERE user_id = #{userId}</delete>
+    <select id="recoveryUsed" resultType="boolean">
+        SELECT EXISTS(SELECT 1 FROM auth_owner_recovery_receipt WHERE token_hash = #{hash})
+    </select>
+    <insert id="recordRecovery">
+        INSERT INTO auth_owner_recovery_receipt(token_hash, created_at) VALUES (#{hash}, #{now})
+    </insert>
+    <insert id="insertSession">
         INSERT INTO auth_session (token_hash, user_id, expires_at) VALUES (#{hash}, #{userId}, #{expires})
-        ON CONFLICT (user_id) DO UPDATE SET token_hash = EXCLUDED.token_hash, expires_at = EXCLUDED.expires_at
     </insert>
     <select id="findSessionUser" resultType="com.lycansync.api.auth.mapper.AuthMapper$SessionUser">
         SELECT u.id, u.nickname, u.administrator, s.expires_at AS expiresAt FROM app_user u
@@ -36,7 +45,7 @@
         SELECT EXISTS(SELECT 1 FROM app_user WHERE id = #{id} AND banned_at IS NOT NULL)
     </select>
     <update id="extendSession">
-        UPDATE auth_session SET expires_at = #{expires}
+        UPDATE auth_session SET expires_at = #{expires}, last_used_at = #{now}
         WHERE token_hash = #{hash} AND expires_at &gt; #{now}
         AND expires_at &lt; #{renewBefore}
     </update>

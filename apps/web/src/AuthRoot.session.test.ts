@@ -29,7 +29,7 @@ function setup() {
   const pending = new Promise<AuthSessionStatus>((done) => { resolve = done; });
   const user = ref<AuthUser | null>({ id: 'member', nickname: '旧昵称', avatar: '', administrator: false });
   const authRequest = vi.fn((path: string): Promise<unknown> => path === 'session' ? pending : Promise.resolve({ mode: 'invite' }));
-  const context = { user, authRequest, disposed: false, sessionHeartbeatInFlight: false, sessionRevision: 0, cleanedSessionRevision: -1,
+  const context = { user, authRequest, setMultiDeviceEnabled: vi.fn(), disposed: false, sessionHeartbeatInFlight: false, sessionRevision: 0, cleanedSessionRevision: -1,
     qq: { cancel: vi.fn(), finishing: ref(false) },
     clearLocalContentCache: vi.fn(async () => {}),
     application: ref({ prepareLogout: vi.fn(() => ({ showActivity: false, showLastOnline: true })), releaseSession: vi.fn(async () => {}) }),
@@ -50,6 +50,15 @@ function setup() {
   };
   return { context, verify: functions.verifyCurrentSession, ...functions, resolve };
 }
+
+it('按当前服务器选项启用多设备，切换到没有声明能力的旧服时关闭', async () => {
+  const f = setup();
+  f.context.authRequest.mockResolvedValueOnce({ mode: 'invite', multiDevice: true });
+  await f.initialize();
+  expect(f.context.setMultiDeviceEnabled).toHaveBeenLastCalledWith(true);
+  await f.initialize();
+  expect(f.context.setMultiDeviceEnabled).toHaveBeenLastCalledWith(false);
+});
 
 it('注销已完成时返回入口并显示本机凭据清理提示', () => {
   const f = setup();

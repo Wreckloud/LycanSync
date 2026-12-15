@@ -343,7 +343,9 @@ public class AccessLinkService {
             if (administrator) lifecycle.initializeRecovery(user.id(), recoveryPassword);
         }
         completeInvitation(link, user, keyHash, now);
-        return new LoginResponse(sessions.issueSession(user, sessionToken), user);
+        String issued = "RECOVERY".equals(link.kind()) ? sessions.recoverSession(user, sessionToken)
+                : sessions.issueSession(user, sessionToken);
+        return new LoginResponse(issued, user);
     }
 
     public GeneratedLink activation() {

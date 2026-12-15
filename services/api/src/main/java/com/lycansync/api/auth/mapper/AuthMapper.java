@@ -40,7 +40,15 @@ public interface AuthMapper {
     int updateProfile(@Param("id") UUID id, @Param("nickname") String nickname, @Param("avatar") String avatar,
                       @Param("signature") String signature);
 
-    void replaceSession(@Param("hash") String hash, @Param("userId") UUID userId, @Param("expires") Instant expires);
+    String lockAccount(@Param("userId") UUID userId);
+
+    int deleteUserSessions(@Param("userId") UUID userId);
+
+    boolean recoveryUsed(@Param("hash") String hash);
+
+    void recordRecovery(@Param("hash") String hash, @Param("now") Instant now);
+
+    void insertSession(@Param("hash") String hash, @Param("userId") UUID userId, @Param("expires") Instant expires);
 
     SessionUser findSessionUser(@Param("hash") String hash, @Param("now") Instant now);
 
