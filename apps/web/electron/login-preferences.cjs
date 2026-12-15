@@ -1,5 +1,5 @@
-const { readFile, mkdir, writeFile, rename, unlink } = require('node:fs/promises');
-const { dirname } = require('node:path');
+const { readFile, unlink } = require('node:fs/promises');
+const { writeSettings } = require('./write-settings.cjs');
 
 function createLoginPreferences(file, server) {
   let pending = Promise.resolve();
@@ -33,14 +33,13 @@ function createLoginPreferences(file, server) {
       validateAccount(accountId);
       if (typeof autoLogin !== 'boolean' || typeof manualEntryRequired !== 'boolean') throw new Error('自动登录设置无效。');
       return enqueue(async () => {
-        await mkdir(dirname(file), { recursive: true });
-        await writeFile(`${file}.tmp`, `${JSON.stringify({ server, accountId, autoLogin, manualEntryRequired })}\n`, 'utf8');
-        await rename(`${file}.tmp`, file);
+        await writeSettings(file, `${JSON.stringify({ server, accountId, autoLogin, manualEntryRequired })}\n`);
         return autoLogin;
       });
     },
     clear() {
       return enqueue(async () => {
+        // 旧版保存失败时可能留下含账号标识的固定临时文件。
         for (const path of [file, `${file}.tmp`]) {
           try { await unlink(path); }
           catch (error) { if (error.code !== 'ENOENT') throw error; }

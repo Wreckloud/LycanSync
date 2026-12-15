@@ -1,7 +1,8 @@
 const { createHash } = require('node:crypto');
 const { createReadStream, readFileSync } = require('node:fs');
-const { lstat, mkdir, readFile, realpath, rename, unlink, writeFile } = require('node:fs/promises');
-const { basename, dirname, join, relative } = require('node:path');
+const { lstat, readFile, realpath, unlink } = require('node:fs/promises');
+const { basename, join, relative } = require('node:path');
+const { writeSettings } = require('./write-settings.cjs');
 
 async function installerSha512(file) {
   const hash = createHash('sha512');
@@ -205,9 +206,7 @@ function createStartupUpdate({ enabled, version, createUpdater, onChange, before
       if (!enabled || !settingsPath || typeof value !== 'boolean') throw new Error('自动更新设置无效');
       if (preferenceWrite) throw new Error('正在保存自动更新设置');
       preferenceWrite = (async () => {
-        await mkdir(dirname(settingsPath), { recursive: true });
-        await writeFile(`${settingsPath}.tmp`, `${JSON.stringify({ autoUpdate: value })}\n`, 'utf8');
-        await rename(`${settingsPath}.tmp`, settingsPath);
+        await writeSettings(settingsPath, `${JSON.stringify({ autoUpdate: value })}\n`);
         publish({ autoUpdate: value });
         return { ...state };
       })();

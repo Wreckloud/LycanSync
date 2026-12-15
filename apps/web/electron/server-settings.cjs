@@ -1,6 +1,6 @@
 const { existsSync, readFileSync } = require('node:fs');
-const { mkdir, writeFile, rename } = require('node:fs/promises');
 const { resolve } = require('node:path');
+const { writeSettings } = require('./write-settings.cjs');
 
 function serverUrl(value) {
   if (typeof value !== 'string' || !value.trim() || value.length > 2048) throw new Error('请填写有效的 HTTPS 服务器地址。');
@@ -28,10 +28,8 @@ function loadServerSettings({ packaged, userDirectory, resourcesDirectory, devel
 
 async function saveServerSettings(userDirectory, value) {
   const apiUrl = serverUrl(value);
-  await mkdir(userDirectory, { recursive: true });
   const file = resolve(userDirectory, 'server-config.json');
-  await writeFile(`${file}.tmp`, `${JSON.stringify({ apiUrl }, null, 2)}\n`, 'utf8');
-  await rename(`${file}.tmp`, file);
+  await writeSettings(file, `${JSON.stringify({ apiUrl }, null, 2)}\n`);
   return apiUrl;
 }
 

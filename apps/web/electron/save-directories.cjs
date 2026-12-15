@@ -1,5 +1,6 @@
-const { mkdir, readFile, rename, rm, writeFile } = require('node:fs/promises');
+const { mkdir, readFile, rm } = require('node:fs/promises');
 const { isAbsolute, join, relative } = require('node:path');
+const { writeSettings } = require('./write-settings.cjs');
 
 function createSaveDirectories(dataDirectory, recording) {
   const defaultExport = join(dataDirectory, 'exports');
@@ -46,11 +47,7 @@ function createSaveDirectories(dataDirectory, recording) {
       if (relative(current.path, path) === '') return current;
       if (kind === 'recording') await recording.configure({ directory: path });
       else if (relative(path, defaultExport) === '') await rm(config, { force: true });
-      else {
-        await mkdir(dataDirectory, { recursive: true });
-        await writeFile(config + '.pending', JSON.stringify({ directory: path }), 'utf8');
-        await rename(config + '.pending', config);
-      }
+      else await writeSettings(config, JSON.stringify({ directory: path }));
       return { path, defaultPath: current.defaultPath, isDefault: relative(path, current.defaultPath) === '' };
     } finally { changing = false; }
   }

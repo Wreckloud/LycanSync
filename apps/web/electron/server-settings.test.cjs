@@ -1,11 +1,22 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { mkdtempSync, readFileSync, writeFileSync, rmSync } = require('node:fs');
+const { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const { runInNewContext } = require('node:vm');
 const { serverUrl, loadServerSettings, saveServerSettings } = require('./server-settings.cjs');
 const { parseAccessLink, parseManualAccessLink, accessLinkFromArguments, formatAccessLink } = require('./access-links.cjs');
+
+test('设置无法替换时仅清理本次写入，保留同名旧临时文件', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'lycan-settings-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const old = join(directory, 'server-config.json.tmp');
+  writeFileSync(old, 'keep');
+  mkdirSync(join(directory, 'server-config.json'));
+  await assert.rejects(saveServerSettings(directory, 'https://example.com'));
+  assert.equal(readFileSync(old, 'utf8'), 'keep');
+  assert.deepEqual(readdirSync(directory).sort(), ['server-config.json', 'server-config.json.tmp']);
+});
 
 test('私有开发默认地址不会进入安装版，并且不覆盖用户已选地址', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'lycan-private-server-'));

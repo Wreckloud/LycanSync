@@ -40,6 +40,7 @@ module.exports = {
     'electron/league-capture.cjs',
     'electron/startup-update.cjs',
     'electron/server-settings.cjs',
+    'electron/write-settings.cjs',
     'electron/runtime-paths.cjs',
     'electron/access-links.cjs',
     'electron/qq-login.cjs',

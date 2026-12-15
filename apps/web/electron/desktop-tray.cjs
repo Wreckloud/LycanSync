@@ -1,6 +1,5 @@
 const { readFileSync } = require('node:fs');
-const { mkdir, writeFile, rename } = require('node:fs/promises');
-const { dirname } = require('node:path');
+const { writeSettings } = require('./write-settings.cjs');
 
 // 托盘提供后台入口；退出与远控停止由各自的资源持有者收尾。
 function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, getWindow, onQuit, onStopRemoteControl,
@@ -23,9 +22,7 @@ function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, g
   }
 
   async function saveSettings(enabled) {
-    await mkdir(dirname(settingsPath), { recursive: true });
-    await writeFile(`${settingsPath}.tmp`, `${JSON.stringify({ closeToTray: enabled }, null, 2)}\n`, 'utf8');
-    await rename(`${settingsPath}.tmp`, settingsPath);
+    await writeSettings(settingsPath, `${JSON.stringify({ closeToTray: enabled }, null, 2)}\n`);
     closeToTray = enabled;
     error = '';
   }
