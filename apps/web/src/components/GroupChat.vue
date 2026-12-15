@@ -191,7 +191,9 @@ function receiveSent(groupId: string, message: ChatMessage) {
   if (isDeleted(message.id) && !message.deleted) return;
   if (message.deleted) applyDeletions([message.id]);
   message = redactDeleted(message);
-  const item = transfers.outgoing.get(message.id)?.item;
+  const job = transfers.outgoing.get(message.id);
+  // 登记或重试可能只返回之前的回执，本地文件不一定是服务器保存的原图。
+  const item = job?.state === 'sending' && !job.retried ? job.item : undefined;
   if (item && 'type' in item.file && message.attachment && !message.attachment.transferStatus
       && (message.type === 'IMAGE' || chatMediaFormat(message.attachment)?.kind === 'image') && item.file.size <= 8 * 1024 * 1024) {
     const key = message.type === 'IMAGE' ? message.attachment.id : 'file:' + message.attachment.id;
@@ -206,7 +208,9 @@ watch(confirmed, snapshot => {
   if (!transfers.outgoing.size) return;
   for (const message of snapshot) {
     const job = transfers.outgoing.get(message.id);
-    if (job && !message.attachment?.transferStatus && message.senderUserId === props.user.id) transfers.acknowledge(job);
+    if (job?.groupId === props.group.id && !message.attachment?.transferStatus && message.senderUserId === props.user.id) {
+      transfers.acknowledge(job);
+    }
   }
 });
 

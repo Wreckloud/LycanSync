@@ -16,6 +16,7 @@ export interface Outgoing {
   error: string;
   controller: AbortController;
   attemptId: string;
+  retried?: boolean;
   state: 'queued' | 'sending' | 'failed';
 }
 
@@ -65,6 +66,8 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
     if (outgoing.get(job.message.id) !== job) return;
     onSent(job.groupId);
     forget(job);
+    // 同步可能先于登记回执确认消息，取消尚未开始的重复上传。
+    if (job.state === 'queued') job.controller.abort();
   }
 
   function complete(job: Outgoing, message: ChatMessage) {
@@ -74,7 +77,7 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
   }
 
   async function failed(job: Outgoing, reason: unknown) {
-    if (session.signal.aborted) return;
+    if (session.signal.aborted || outgoing.get(job.message.id) !== job) return;
     job.error = job.controller.signal.aborted ? '已取消发送' : reason instanceof Error ? reason.message : '发送失败';
     if (needsDeclaration(job.item)) {
       try { await stopFile(job.groupId, job.message.id, job.attemptId, session.signal); }
@@ -154,7 +157,7 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
         const thumbnail = item.thumbnail ?? cachedRecordingJpeg(item.previewUrl);
         const registered = await declare(job, item, thumbnail);
         if (!registered.attachment?.transferStatus) { complete(job, registered); return; }
-        if (session.signal.aborted) return;
+        job.controller.signal.throwIfAborted();
         notify(groupId, registered);
         job.controller.signal.throwIfAborted();
         queueUpload(job, item);
@@ -196,6 +199,7 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
     }
     if (outgoing.get(job.message.id) !== job) return;
     job.attemptId = crypto.randomUUID();
+    job.retried = true;
     schedule(job);
   }
 

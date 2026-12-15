@@ -201,6 +201,56 @@ it('取消排队中的图片后，空出的名额交给下一张，已取消的�
   } finally { f.transfers.dispose(); paused.resolve(message('done')); f.scope.stop(); }
 });
 
+it.each(['首次发送', '登记返回已完成', '重试登记', '旧版重试'])('原图缓存只能采用首次实际上传的文件：%s', async scenario => {
+  const cache = { read: vi.fn(), write: vi.fn(), revokeGroup: vi.fn(), allowGroups: vi.fn(),
+    revision: 0, dispose: vi.fn(), discard: vi.fn() } as AccountCache;
+  const f = setup(cache);
+  const file = new File(['png'], '截图.png', { type: 'image/png' });
+  const sent: ChatMessage = { ...message('pic'), type: 'IMAGE', content: '',
+    attachment: { id: 'original', byteSize: file.size, contentType: file.type, width: 1, height: 1 } };
+  const retry = scenario === '重试登记' || scenario === '旧版重试';
+  const register = vi.mocked(declareFile).mockClear();
+  vi.mocked(stopFile).mockResolvedValue(undefined);
+  if (scenario === '登记返回已完成') register.mockResolvedValueOnce(sent);
+  if (retry) f.sendMessage.mockRejectedValueOnce(new Error('回执丢失'));
+  f.sendMessage.mockResolvedValue(sent);
+  try {
+    f.transfers.enqueue('first', { id: 'pic', kind: 'IMAGE', file, previewUrl: '', backgroundImage: scenario !== '旧版重试' });
+    if (retry) {
+      const job = f.transfers.outgoing.get('pic')!;
+      await vi.waitFor(() => expect(job.state).toBe('failed'));
+      if (scenario === '重试登记') register.mockResolvedValueOnce(sent);
+      await f.transfers.retry(job);
+    }
+    await vi.waitFor(() => expect(f.transfers.outgoing.size).toBe(0));
+    expect(f.chat.messages.value[0].attachment?.id).toBe('original');
+    expect(f.sendMessage).toHaveBeenCalledTimes(scenario === '登记返回已完成' ? 0 : scenario === '旧版重试' ? 2 : 1);
+    const writes = vi.mocked(cache.write).mock.calls.filter(call => call[0] === 'image');
+    expect(writes).toEqual(scenario === '首次发送' ? [['image', 'first', file, 'original']] : []);
+  } finally { f.transfers.dispose(); f.scope.stop(); }
+});
+
+it('消息同步先确认图片时，迟到的登记不会再上传图片或覆盖回执', async () => {
+  const f = setup();
+  const registration = deferred<ChatMessage>();
+  const file = new File(['png'], '截图.png', { type: 'image/png' });
+  vi.mocked(declareFile).mockClear().mockReturnValueOnce(registration.promise);
+  const sent: ChatMessage = { ...message('pic'), type: 'IMAGE', content: '',
+    attachment: { id: 'original', byteSize: file.size, contentType: file.type, width: 1, height: 1 } };
+  f.findMessages.mockResolvedValueOnce({ messages: [sent], hasMore: false });
+  try {
+    f.transfers.enqueue('first', { id: 'pic', kind: 'IMAGE', file, previewUrl: '', backgroundImage: true });
+    await vi.waitFor(() => expect(declareFile).toHaveBeenCalledOnce());
+    await f.chat.refresh();
+    await vi.waitFor(() => expect(f.transfers.outgoing.size).toBe(0));
+    registration.resolve({ ...sent, attachment: { ...sent.attachment!, id: 'pic', transferStatus: 'PENDING' } });
+    f.transfers.enqueue('first', '接着发文字');
+    await vi.waitFor(() => expect(f.sendMessage).toHaveBeenCalled());
+    expect(f.sendMessage.mock.calls.map(call => call[1])).toEqual(['接着发文字']);
+    expect(f.chat.messages.value[0].attachment?.id).toBe('original');
+  } finally { f.transfers.dispose(); f.scope.stop(); }
+});
+
 it('图片取消后重试沿用消息和引用，更换上传凭据，迟到的登记快照不能覆盖成功回执', async () => {
   const f = setup();
   const read = deferred<ChatMessagePage>();
