@@ -84,7 +84,8 @@ const settingsContent = ref<HTMLElement | null>(null);
 const aboutEntry = ref<HTMLButtonElement | null>(null);
 const readingDocument = computed(() => aboutEntry.value !== null);
 const aboutCoveredSettings = ref(false);
-let settingsScrollTop = 0;
+const sectionScrollTops = new Map<SettingsSectionId, number>();
+let aboutScrollTop = 0;
 const profileSettings = ref<InstanceType<typeof ProfileSettings> | null>(null);
 const accountSettings = ref<InstanceType<typeof AccountSettings> | null>(null);
 const activitySettings = ref<InstanceType<typeof ActivitySettings> | null>(null);
@@ -99,10 +100,13 @@ const interactionBlocked = computed(() => Boolean(props.blocked || profileSettin
   || activitySettings.value?.editingName || clientSettings.value?.confirmingUpdate || clientSettings.value?.confirmingCache));
 
 watch(() => props.section, (section) => { activeSection.value = section; });
-watch(activeSection, async () => {
+watch(activeSection, async (section, previous) => {
+  if (settingsContent.value) sectionScrollTops.set(previous, settingsContent.value.scrollTop);
   aboutEntry.value = null;
   await nextTick();
-  heading.value?.focus();
+  if (activeSection.value !== section) return;
+  if (settingsContent.value) settingsContent.value.scrollTop = sectionScrollTops.get(section) ?? 0;
+  heading.value?.focus({ preventScroll: true });
 });
 
 onMounted(() => heading.value?.focus());
@@ -122,7 +126,7 @@ function closeSettings() {
 
 function openAbout(button: HTMLButtonElement) {
   if (interactionBlocked.value || leaving.value || activeSection.value !== 'client') return;
-  settingsScrollTop = settingsContent.value?.scrollTop ?? 0;
+  aboutScrollTop = settingsContent.value?.scrollTop ?? 0;
   aboutEntry.value = button;
 }
 
@@ -131,7 +135,7 @@ async function closeAbout() {
   aboutEntry.value = null;
   await nextTick();
   if (aboutEntry.value || activeSection.value !== 'client' || !button?.isConnected) return;
-  if (settingsContent.value) settingsContent.value.scrollTop = settingsScrollTop;
+  if (settingsContent.value) settingsContent.value.scrollTop = aboutScrollTop;
   button.focus({ preventScroll: true });
 }
 

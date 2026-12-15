@@ -126,7 +126,7 @@ test('设置切栏淡入，右栏和个人状态卡常驻对齐', async ({ page 
         opacity: (animation.effect as KeyframeEffect).getKeyframes().map(frame => frame.opacity) }));
   }, { name, selector });
   for (const [name, selector] of [['语音与音频', '.audio-settings'], ['客户端', '.client-settings'], ['语音与音频', '.audio-settings']]) {
-    expect(await sampleFade(name, selector)).toEqual([{ duration: 160, opacity: ['0.72', '1'] }]);
+    expect(await sampleFade(name, selector)).toEqual([{ duration: 120, opacity: ['0.82', '1'] }]);
   }
   await page.emulateMedia({ reducedMotion: 'reduce' });
   expect(await sampleFade('客户端', '.client-settings')).toEqual([]);
@@ -138,6 +138,32 @@ test('设置切栏淡入，右栏和个人状态卡常驻对齐', async ({ page 
     await expect(footer.getByRole('button', { name: '返回应用' })).toBeEnabled();
     await page.screenshot({ path: testInfo.outputPath(`settings-${width}.png`), animations: 'disabled' });
   }
+});
+
+test('设置各栏目首次从顶部开始，切回恢复位置，关闭后重新开始', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 600 });
+  await page.goto('/');
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).click();
+  const content = page.locator('.settings-content');
+  const top = () => content.evaluate(element => element.scrollTop);
+  await click('设置');
+  await content.evaluate(element => { element.scrollTop = 150; });
+  expect(await top()).toBe(150);
+  await click('语音与音频');
+  await expect.poll(top).toBe(0);
+  await content.evaluate(element => { element.scrollTop = 80; });
+  await click('快捷键');
+  await expect.poll(top).toBe(0);
+  await click('账号设置');
+  await expect.poll(top).toBe(150);
+  await click('语音与音频');
+  await expect.poll(top).toBe(80);
+  await click('返回应用');
+  await expect(content).toHaveCount(0);
+  await click('设置');
+  await expect.poll(top).toBe(0);
+  await click('语音与音频');
+  await expect.poll(top).toBe(0);
 });
 
 test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, testInfo) => {
