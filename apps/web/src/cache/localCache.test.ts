@@ -129,6 +129,33 @@ it('登录实例取消后不再执行迟到的其他账号清理', async () => {
   expect(await current.read('messages', 'group')).toEqual(['keep']);
 });
 
+it('同一快照等大或缩小时只查过期目录，仍会回收其他过期项', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+  const account = cache();
+  await account.write('image', 'group', new Blob(['old']), 'old');
+  now.mockReturnValue(1_000 + 20 * 86_400_000);
+  await account.write('messages', 'group', ['a']);
+  now.mockReturnValue(1_000 + 31 * 86_400_000);
+  const scans = vi.spyOn(IDBIndex.prototype, 'getAll');
+  await account.write('messages', 'group', ['b']);
+  await account.write('messages', 'group', []);
+  expect(scans.mock.calls.filter(([range]) => !range)).toHaveLength(0);
+  expect(await getLocalContentCacheUsage()).toEqual({ entries: 1, bytes: 2 });
+  expect(await account.read('messages', 'group')).toEqual([]);
+});
+
+it('同键内容增长时仍按新大小淘汰旧项', async () => {
+  const account = cache();
+  const large = new Blob(['large']);
+  vi.spyOn(large, 'size', 'get').mockReturnValue(100 * 1024 * 1024 - 4);
+  await account.write('image', 'group', large, 'old');
+  await account.write('messages', 'group', []);
+  expect(await getLocalContentCacheUsage()).toMatchObject({ entries: 2 });
+  await account.write('messages', 'group', ['large']);
+  expect(await account.read('image', 'group', 'old')).toBeNull();
+  expect(await account.read('messages', 'group')).toEqual(['large']);
+});
+
 it('总预算跨账号共享，按最近使用淘汰；不会读取全部图片来统计大小', async () => {
   const first = cache();
   const second = cache('bob');

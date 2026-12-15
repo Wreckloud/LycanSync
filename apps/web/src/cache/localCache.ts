@@ -184,11 +184,13 @@ export function createAccountCache(userId: string): AccountCache {
         const entries = tx.objectStore('entries');
         const contents = tx.objectStore('contents');
         const entryKey = key(owner, kind, groupId, id);
-        // 只遍历小型元数据，不把全部图片读入内存；预算在同一写事务内维护。
-        const metadata = await entries.index('touchedAt').getAll();
+        // 附件通常在未命中后才写，不再查一次。快照同键覆盖且不增大时只需回收过期项。
+        const previous = kind === 'image' || kind === 'video' ? undefined : await entries.get(entryKey);
+        const cutoff = Date.now() - CACHE_MAX_AGE_MS;
+        const range = previous && bytes <= previous.bytes ? IDBKeyRange.upperBound(cutoff, true) : undefined;
+        const metadata = await entries.index('touchedAt').getAll(range);
         let used = metadata.reduce((sum, entry) => sum + (entry.key === entryKey ? 0 : entry.bytes), 0);
         let count = metadata.filter(entry => entry.key !== entryKey).length;
-        const cutoff = Date.now() - CACHE_MAX_AGE_MS;
         for (const entry of metadata) {
           if (entry.key === entryKey) continue;
           if (entry.touchedAt >= cutoff && used + bytes <= CACHE_BUDGET_BYTES && count < CACHE_MAX_ENTRIES) continue;
