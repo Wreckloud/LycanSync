@@ -85,6 +85,9 @@ function videoRows(sample, previous, source, at) {
       const metrics = [sending ? `编码 ${progress('frameCount')}`
         : `收齐 ${progress('framesReceived')}，解码 ${progress('frameCount')}`];
       if (span) metrics.push(`${count(layer.fps)} fps，${count(layer.bitrateKbps)} kbps`);
+      if (span && [layer.keyFrames, layer.pliCount, layer.nackCount].some(number)) {
+        metrics.push(`关键帧 ${progress('keyFrames')}，请求刷新（PLI）${progress('pliCount', '次')}，重传请求（NACK）${progress('nackCount', '次')}`);
+      }
       if (span && sending) {
         metrics.push(`平均编码 ${count(layer.averageEncodeMs)} ms，平均发包等待 ${count(layer.packetSendDelayMs)} ms`);
       } else if (span) {

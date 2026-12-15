@@ -110,6 +110,18 @@ test('可选视频按脱敏共享引用对照两端，分段和差分留在各�
   assert.doesNotMatch(render(audio), /视频/);
 });
 
+test('恢复收包后区分等待完整帧和解出关键帧，不将反馈当作画面恢复', () => {
+  const samples = [0, 1, 2].map(i => ({
+    time: new Date(Date.parse(first) + i * 2000).toISOString(),
+    streams: [{ direction: '接收', shareReference, segmentReason: i ? 'continuation' : 'initial', segmentId: 'segment-1',
+      layers: [{ layer: 1, intervalMs: 2000, bitrateKbps: 200, framesReceived: i < 2 ? 150 : 151,
+        frameCount: i < 2 ? 150 : 151, keyFrames: i < 2 ? 1 : 2, pliCount: i ? 3 : 2, nackCount: i ? 14 : 10 }] }],
+  }));
+  const rows = buildTimeline({ ...timeline, reports: [{ label: '观看端', report: { samples } }] });
+  assert.match(rows[3].detail, /收齐 0 帧，解码 0 帧.*200 kbps.*关键帧 0 帧.*PLI）1 次.*NACK）4 次/);
+  assert.match(rows[5].detail, /收齐 1 帧，解码 1 帧.*关键帧 1 帧.*PLI）0 次.*NACK）0 次/);
+});
+
 test('保留窗口起点不补区间，分开呈现刷新请求、帧时序和新增冻结，计数回退不能算零', () => {
   const samples = ['retained-window', 'continuation', 'continuation'].map((segmentReason, index) => ({
     time: new Date(Date.parse(first) + index * 2000).toISOString(),
