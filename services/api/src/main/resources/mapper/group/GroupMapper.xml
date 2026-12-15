@@ -48,6 +48,12 @@
     <select id="findGroupIdsByMember" resultType="string">
         SELECT group_id::text FROM group_member WHERE user_id = #{userId}
     </select>
+    <select id="findDistinctGroupIdsByMembers" resultType="string">
+        SELECT DISTINCT group_id::text FROM group_member WHERE user_id IN
+        <foreach collection="userIds" item="userId" open="(" separator="," close=")">
+            CAST(#{userId, typeHandler=org.apache.ibatis.type.ObjectTypeHandler} AS UUID)
+        </foreach>
+    </select>
     <select id="findMemberRtcRooms" resultType="com.lycansync.api.group.model.GroupRtcRoom">
         SELECT g.id, g.rtc_room_key AS room_key FROM chat_group g
         JOIN group_member membership ON membership.group_id = g.id AND membership.user_id = #{userId}

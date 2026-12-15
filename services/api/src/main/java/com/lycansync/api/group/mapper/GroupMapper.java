@@ -40,6 +40,8 @@ public interface GroupMapper {
 
     List<String> findGroupIdsByMember(@Param("userId") UUID userId);
 
+    List<String> findDistinctGroupIdsByMembers(@Param("userIds") List<UUID> userIds);
+
     GroupView findGroup(@Param("groupId") UUID groupId, @Param("userId") UUID userId);
 
     List<GroupMember> findMembers(@Param("groupId") UUID groupId);

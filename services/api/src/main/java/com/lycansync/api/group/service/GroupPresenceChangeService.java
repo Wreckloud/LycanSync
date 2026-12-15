@@ -30,6 +30,7 @@ import static org.springframework.transaction.event.TransactionPhase.AFTER_COMMI
 public class GroupPresenceChangeService {
 
     private static final Duration WAIT_TIMEOUT = Duration.ofSeconds(45);
+    private static final int MEMBER_BATCH_SIZE = 500;
 
     private final UUID serverInstanceId = UUID.randomUUID();
     private final ConcurrentMap<UUID, GroupState> groups = new ConcurrentHashMap<>();
@@ -68,8 +69,16 @@ public class GroupPresenceChangeService {
     @TransactionalEventListener(phase = AFTER_COMMIT)
     public void presenceChanged(PresenceChangedEvent event) {
         Set<UUID> affected = new HashSet<>();
-        for (UUID userId : event.userIds()) {
-            mapper.findGroupIdsByMember(userId).stream().map(UUID::fromString).forEach(affected::add);
+        List<UUID> members = List.copyOf(event.userIds());
+        if (members.size() == 1) {
+            mapper.findGroupIdsByMember(members.get(0)).stream().map(UUID::fromString).forEach(affected::add);
+        } else {
+            // 同一批过期心跳可能覆盖大量成员，限制单次查询参数，跨批仍只通知每个群一次。
+            for (int start = 0; start < members.size(); start += MEMBER_BATCH_SIZE) {
+                int end = Math.min(start + MEMBER_BATCH_SIZE, members.size());
+                mapper.findDistinctGroupIdsByMembers(members.subList(start, end)).stream()
+                        .map(UUID::fromString).forEach(affected::add);
+            }
         }
         for (UUID groupId : affected) {
             GroupState state = groups.get(groupId);
