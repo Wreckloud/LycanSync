@@ -5,7 +5,19 @@ const { cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } = 
 const { tmpdir } = require('node:os');
 const { dirname, join } = require('node:path');
 const test = require('node:test');
-const { prepareSourceBundle } = require('./package-source.cjs');
+const { fileRecord, prepareSourceBundle } = require('./package-source.cjs');
+
+test('发布清单按实际读取字节计算摘要，末块和空文件不混入上一个文件的数据', context => {
+  const root = mkdtempSync(join(tmpdir(), 'lycansync-record-'));
+  context.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const bytes of [2 * 1024 * 1024 + 17, 1024 * 1024, 0]) {
+    const contents = Buffer.alloc(bytes, 42);
+    writeFileSync(join(root, 'source.tar.gz'), contents);
+    assert.deepEqual(fileRecord(root, 'source.tar.gz'), {
+      path: 'source.tar.gz', bytes, sha256: createHash('sha256').update(contents).digest('hex'),
+    });
+  }
+});
 
 function fixture(context) {
   const root = mkdtempSync(join(tmpdir(), 'lycansync-source-package-'));

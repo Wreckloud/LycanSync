@@ -1,6 +1,6 @@
 const { createHash } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
-const { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
+const { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync,
   renameSync, rmSync, writeFileSync } = require('node:fs');
 const { basename, dirname, join, relative, resolve } = require('node:path');
 
@@ -8,9 +8,23 @@ function sha256(contents) {
   return createHash('sha256').update(contents).digest('hex');
 }
 
+// 构建脚本逐个同步核对文件，复用同一块缓冲区，避免整份源码包常驻内存。
+const hashBuffer = Buffer.allocUnsafe(1024 * 1024);
 function fileRecord(directory, file) {
-  const contents = readFileSync(join(directory, file));
-  return { path: file.replaceAll('\\', '/'), bytes: contents.length, sha256: sha256(contents) };
+  const digest = createHash('sha256');
+  const fd = openSync(join(directory, file), 'r');
+  let bytes = 0;
+  try {
+    for (;;) {
+      const length = readSync(fd, hashBuffer, 0, hashBuffer.length, null);
+      if (!length) break;
+      digest.update(hashBuffer.subarray(0, length));
+      bytes += length;
+    }
+  } finally {
+    closeSync(fd);
+  }
+  return { path: file.replaceAll('\\', '/'), bytes, sha256: digest.digest('hex') };
 }
 
 function verifyFile(directory, expected) {
@@ -193,4 +207,4 @@ if (require.main === module) {
   else prepareSourceBundle(projectRoot);
 }
 
-module.exports = { prepareSourceBundle };
+module.exports = { fileRecord, prepareSourceBundle };

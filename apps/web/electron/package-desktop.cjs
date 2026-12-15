@@ -6,6 +6,7 @@ const { writeDesktopLicenses } = require('./package-licenses.cjs');
 const { serverUrl } = require('./server-settings.cjs');
 const { updateFeedUrl } = require('./startup-update.cjs');
 const { prepareVisualCppRuntime } = require('./visual-cpp-runtime.cjs');
+const { fileRecord } = require('../../../native/obs-capture-host/package-source.cjs');
 
 const appDirectory = resolve(__dirname, '..');
 const projectRoot = resolve(appDirectory, '../..');
@@ -28,8 +29,8 @@ if (obsManifest.obsVersion !== '32.2.2' || obsManifest.architecture !== 'x64'
   throw new Error('OBS 正式发布材料尚未核验：需补齐对应源码、构建材料与第三方许可，不能直接发布开发运行包。');
 }
 for (const file of obsManifest.files) {
-  const contents = readFileSync(join(obsDirectory, file.path));
-  if (contents.length !== file.bytes || createHash('sha256').update(contents).digest('hex') !== file.sha256) {
+  const actual = fileRecord(obsDirectory, file.path);
+  if (actual.bytes !== file.bytes || actual.sha256 !== file.sha256) {
     throw new Error(`OBS 文件与构建清单不一致：${file.path}`);
   }
 }
@@ -39,9 +40,8 @@ if (!obsSource || obsSource.version !== version
     || obsSource.runtimeSha256 !== createHash('sha256').update(JSON.stringify(obsManifest.files)).digest('hex')) {
   throw new Error('OBS 对应源码包缺失或与本次版本、运行文件不一致。');
 }
-const sourceContents = readFileSync(join(outputDirectory, obsSource.path));
-if (sourceContents.length !== obsSource.bytes
-    || createHash('sha256').update(sourceContents).digest('hex') !== obsSource.sha256) {
+const sourceRecord = fileRecord(outputDirectory, obsSource.path);
+if (sourceRecord.bytes !== obsSource.bytes || sourceRecord.sha256 !== obsSource.sha256) {
   throw new Error('OBS 对应源码包校验失败，拒绝发布安装包。');
 }
 const runtimeInstaller = process.env.LYCANSYNC_VC_REDIST_PATH || join(
@@ -100,8 +100,8 @@ for (const [file, label] of [['app-windows.ico', '应用'], ['tray.ico', '托盘
   }
 }
 for (const file of obsManifest.files) {
-  const contents = readFileSync(join(outputDirectory, 'win-unpacked/resources/obs-capture', file.path));
-  if (createHash('sha256').update(contents).digest('hex') !== file.sha256) {
+  const actual = fileRecord(join(outputDirectory, 'win-unpacked/resources/obs-capture'), file.path);
+  if (actual.bytes !== file.bytes || actual.sha256 !== file.sha256) {
     throw new Error(`安装包内 OBS 文件校验失败：${file.path}`);
   }
 }
@@ -123,7 +123,8 @@ const releaseFiles = [`LycanSync-${version}-windows-x64-setup.exe`,
   `LycanSync-${version}-windows-x64-setup.exe.blockmap`, obsSource.path, noticesName, 'latest.yml'];
 const releaseRecord = { schemaVersion: 1, version, obsVersion: obsManifest.obsVersion, livekit,
   runtimeSha256: obsSource.runtimeSha256, files: releaseFiles.map(name => {
-    const contents = readFileSync(join(outputDirectory, name));
-    return { name, bytes: contents.length, sha256: createHash('sha256').update(contents).digest('hex') };
+    const { bytes, sha256 } = fileRecord(outputDirectory, name);
+    if (name === obsSource.path && sha256 !== sourceRecord.sha256) throw new Error('打包期间 OBS 对应源码包发生变化。');
+    return { name, bytes, sha256 };
   }) };
 writeFileSync(join(outputDirectory, `LycanSync-${version}-release.json`), `${JSON.stringify(releaseRecord, null, 2)}\n`, 'utf8');
