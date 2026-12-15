@@ -13,7 +13,6 @@ const error = ref('');
 const dialog = ref<HTMLElement | null>(null);
 let disposed = false;
 
-
 async function loadMonitors() {
   loading.value = true;
   error.value = '';
@@ -31,7 +30,10 @@ async function loadMonitors() {
   finally { if (!disposed) loading.value = false; }
 }
 
-onMounted(() => { dialog.value?.focus(); void loadMonitors(); });
+onMounted(() => {
+  dialog.value?.querySelector<HTMLButtonElement>('.card-actions button')?.focus();
+  void loadMonitors();
+});
 onScopeDispose(() => {
   disposed = true;
 });
@@ -49,7 +51,7 @@ onScopeDispose(() => {
       </select>
       <label class="remote-request-option"><input v-model="publicVideo" type="checkbox" :disabled="busy">
         向语音频道其他成员公开画面</label>
-      <p class="remote-scope-note">{{ publicVideo ? '频道成员都能观看，只有申请者能控制；语音通话不受影响。' : '只有申请者能观看和控制，其他成员只能看到控制状态；语音通话不受影响。' }}</p>
+      <p class="remote-scope-note">{{ publicVideo ? '频道成员都能观看，只有申请者能控制。语音通话不受影响。' : '只有申请者能观看和控制，其他成员只能看到控制状态。语音通话不受影响。' }}</p>
       <div v-if="error" class="remote-read-error">
         <InlineFeedback :message="error" />
         <button type="button" :disabled="busy || loading" @click="loadMonitors">重试</button>
@@ -67,7 +69,7 @@ onScopeDispose(() => {
 <style scoped>
 .remote-request-card > label { display: flex; align-items: center; gap: 8px; margin: 16px 0 6px; }
 .remote-request-card select { width: 100%; min-height: 36px; }
-.remote-scope-note { margin: 0; color: var(--muted); font-size: 13px; line-height: 20px; }
+.remote-request-card > p.remote-scope-note { margin: 0; color: var(--muted); font-size: 13px; line-height: 20px; }
 .remote-read-error { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 .remote-read-error button { flex: none; }
 .remote-request-card .confirm-button { min-width: min(154px, 100%); overflow-wrap: anywhere; }

@@ -745,6 +745,8 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
 .dialog-panel:is(.dialog-confirm, .dialog-complex, .dialog-compact) {
   color: var(--text); overflow-wrap: anywhere; max-width: 100%; max-height: calc(100dvh - 36px);
 }
+/* 矮窗口中顶部通知可能盖住确认对象，先让当前选择完整可见。 */
+body:has(> .dialog-backdrop .dialog-panel:is(.dialog-confirm, .dialog-complex, .dialog-compact)) .app-notice { z-index: 99; }
 .dialog-panel.dialog-compact { padding: 16px; }
 .dialog-panel.dialog-compact > header h2 { font-size: 16px; line-height: 24px; }
 .dialog-panel:is(.dialog-confirm, .dialog-complex, .dialog-compact) > p,

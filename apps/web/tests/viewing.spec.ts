@@ -2833,8 +2833,11 @@ test('远控确认只选择显示器与观看范围，画笔设置有单独入�
   await expect(dialog.getByRole('checkbox')).toHaveCount(1);
   await expect(publicVideo).toBeChecked();
   await expect(accept).toHaveText('接受并向频道共享');
+  await expect(dialog.getByRole('button', { name: '拒绝', exact: true })).toBeFocused();
+  await expect(dialog).toHaveCSS('width', '480px');
   await publicVideo.uncheck();
   await expect(accept).toHaveText(/^接受并仅向.+共享$/);
+  await dialog.screenshot({ path: testInfo.outputPath('control-private.png'), animations: 'disabled' });
   await accept.click();
   await expect(dialog).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 520 });
@@ -2843,6 +2846,10 @@ test('远控确认只选择显示器与观看范围，画笔设置有单独入�
   await expect(publicVideo).toBeChecked();
   await expect(accept).toBeInViewport();
   await dialog.screenshot({ path: testInfo.outputPath('control-permissions.png'), animations: 'disabled' });
+  expect(await dialog.evaluate(panel => {
+    const rect = panel.getBoundingClientRect();
+    return panel.contains(document.elementFromPoint(rect.left + 16, rect.top + 12));
+  })).toBe(true);
   await accept.click();
   const approvals = await page.evaluate(() => (window as unknown as RequestHarness).__viewingTest.controlApprovals());
   expect(approvals).toEqual([

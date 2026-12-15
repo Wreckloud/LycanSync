@@ -1030,6 +1030,7 @@ test('从原录像封面跟踪、取消和完成剪辑，关闭列表或浏览�
   await preview.getByRole('button', { name: '取消', exact: true }).click();
   await expect(confirm.getByRole('button', { name: '放弃并退出剪辑' })).toBeVisible();
   await expect(confirm.getByRole('button', { name: '继续编辑' })).toBeFocused();
+  await confirm.screenshot({ path: test.info().outputPath('discard-selection.png'), animations: 'disabled' });
   await page.keyboard.press('Escape');
   await expect(confirm).toHaveCount(0);
   await preview.getByRole('button', { name: '返回录像列表' }).click();
