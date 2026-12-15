@@ -39,6 +39,9 @@ import { observeWindowLayoutRestore } from './viewing/windowLayoutRestore';
 import { createGroup, updateGroup, findGroup, findGroups,
   type GroupDetail, type GroupMember, type GroupSummary } from './group/groupApi';
 import { useRtcRoom } from './rtc/useRtcRoom';
+import { accountIdentity } from './rtc/participantIdentity';
+import { currentVoiceSession, type VoiceSession } from './rtc/tokenApi';
+import { multiDeviceEnabled } from './auth/multiDevice';
 import { screenAnnotationsKey } from './rtc/screenAnnotations';
 import { readDesktopAnnotationPreference, readScreenAnnotationPreference, saveDesktopAnnotationPreference, saveScreenAnnotationPreference } from './settings/screenSharePreferences';
 import { useMicrophoneTest } from './rtc/useMicrophoneTest';
@@ -750,9 +753,11 @@ async function openGroupAction(action: 'edit' | NonNullable<typeof management.va
 
 const joinedGroupId = ref<string | null>(null);
 const locallyLeftVoiceGroupId = ref<string | null>(null);
+let leavingIdentity = '';
 const roomSummaryRefreshVersion = ref(0);
 const joiningGroupId = ref<string | null>(null);
 const pendingSwitchGroupId = ref<string | null>(null);
+const previousVoice = ref<VoiceSession>();
 const listening = computed(() => rtc.listening);
 const settingsOpen = ref(false);
 const settingsPresented = ref(false);
@@ -1001,7 +1006,7 @@ const showingJoinedGroup = computed(() => joinedGroupId.value !== null && select
 const voicePreview = useRoomSummary(selectedGroupId, computed(() => !showingJoinedGroup.value),
   (message) => { summaryError.value = message; }, roomSummaryRefreshVersion, (groupId, summary) => {
     if (locallyLeftVoiceGroupId.value === groupId
-      && !summary.participants.some(participant => participant.participantIdentity === `user-${props.user.id}`)) {
+      && !summary.participants.some(participant => participant.participantIdentity === leavingIdentity)) {
       locallyLeftVoiceGroupId.value = null;
     }
   });
@@ -1009,7 +1014,7 @@ const roomSummary = computed(() => {
   const summary = voicePreview.summary.value;
   if (!summary || locallyLeftVoiceGroupId.value !== selectedGroupId.value) return summary;
   // 离房清理和服务端成员移除可能尚未完成，本机不能用旧快照重新显示自己在语音中。
-  const participants = summary.participants.filter((participant) => participant.participantIdentity !== `user-${props.user.id}`);
+  const participants = summary.participants.filter((participant) => participant.participantIdentity !== leavingIdentity);
   return { participantCount: participants.length, participants };
 });
 function roomOccupancyCount(groupId: string) {
@@ -1054,12 +1059,12 @@ const memberStatusLabel = (member: GroupMember) => {
   const label = status ? PRESENCE_STATUS_LABELS[status] : '状态未同步';
   return activity ? `${label} · ${activity.text}` : label;
 };
-const participantAvatar = (identity: string) => identity === `user-${props.user.id}` ? props.user.avatar
-  : currentMembers.value.find((member) => `user-${member.userId}` === identity)?.avatar ?? '';
+const participantAvatar = (identity: string) => accountIdentity(identity) === `user-${props.user.id}` ? props.user.avatar
+  : currentMembers.value.find((member) => `user-${member.userId}` === accountIdentity(identity))?.avatar ?? '';
 const previewParticipantName = (identity: string, displayName: string) =>
-  selectedGroupDetail.value?.members.find((member) => `user-${member.userId}` === identity)?.nickname ?? displayName;
+  selectedGroupDetail.value?.members.find((member) => `user-${member.userId}` === accountIdentity(identity))?.nickname ?? displayName;
 const previewParticipantAvatar = (identity: string) =>
-  selectedGroupDetail.value?.members.find((member) => `user-${member.userId}` === identity)?.avatar ?? '';
+  selectedGroupDetail.value?.members.find((member) => `user-${member.userId}` === accountIdentity(identity))?.avatar ?? '';
 const groupParticipants = computed(() => showingJoinedGroup.value ? rtc.participants : []);
 const activeScreenShareCount = computed(() => {
   void rtc.revision;
@@ -1116,7 +1121,7 @@ const mediaTrackVolumes = computed(() => {
 watch([listening, remoteAudioTracks], ([enabled, tracks]) => {
   if (!enabled) tracks.forEach((item) => setRemotePlaybackVolume(item.track, 0, { immediate: true }));
 }, { flush: 'sync' });
-async function joinGroup(groupId: string) {
+async function joinGroup(groupId: string, previous?: VoiceSession, listenOnly = false) {
   if (groups.value.some(group => group.id === groupId && group.suspendedAt)) {
     showAppNotice('群组已停用，暂时无法加入语音。', 'rtc');
     return;
@@ -1135,7 +1140,7 @@ async function joinGroup(groupId: string) {
   if (joinedGroupId.value !== null) {
     void callSounds.left();
     rememberLeavingMembers(joinedGroupId.value);
-    try { await rtc.leave(); }
+    try { await rtc.leave(Boolean(previous)); }
     catch {
       if (attempt !== joinAttempt) return;
       joiningGroupId.value = null;
@@ -1165,7 +1170,7 @@ async function joinGroup(groupId: string) {
       catch { viewerNotice.value = '本机保存的入场音效已损坏，请在“音效”设置中重新选择。'; }
     }
     void refreshGroups(false);
-  }, startedAt);
+  }, startedAt, previous, listenOnly);
   if (attempt === joinAttempt) joiningGroupId.value = null;
 }
 
@@ -1183,6 +1188,27 @@ function requestJoin(groupId: string) {
     pendingSwitchGroupId.value = null;
     return;
   }
+  if (multiDeviceEnabled()) {
+    pendingSwitchGroupId.value = null;
+    previousVoice.value = undefined;
+    const attempt = ++joinAttempt;
+    void currentVoiceSession().then(current => {
+      if (attempt !== joinAttempt || selectedGroupId.value !== groupId || appDisposed) return;
+      if (current.state === 'GRANTING') {
+        showAppNotice('语音正在确认连接，请稍后再加入。', 'rtc');
+      } else if (current.state === 'IDLE' && !joinedGroupId.value) {
+        void joinGroup(groupId, current);
+      } else {
+        previousVoice.value = current;
+        pendingSwitchGroupId.value = groupId;
+      }
+    }).catch(() => {
+      if (attempt === joinAttempt && selectedGroupId.value === groupId && !appDisposed) {
+        showAppNotice('暂时无法确认其他设备的语音状态，请稍后重试。', 'rtc');
+      }
+    });
+    return;
+  }
   if (joinedGroupId.value !== null) {
     pendingSwitchGroupId.value = groupId;
     return;
@@ -1191,7 +1217,8 @@ function requestJoin(groupId: string) {
 }
 
 function rememberLeavingMembers(groupId: string) {
-  const participants = rtc.participants.filter(participant => participant.identity !== `user-${props.user.id}`)
+  leavingIdentity = localParticipant.value?.identity || `user-${props.user.id}`;
+  const participants = rtc.participants.filter(participant => participant.identity !== leavingIdentity)
     .map(participant => ({ participantIdentity: participant.identity, displayName: participant.name || participant.identity }));
   voicePreview.remember(groupId, { participantCount: participants.length, participants });
   roomOccupancies.value[groupId] = { participantCount: participants.length, observedAt: Date.now() };
@@ -1284,7 +1311,7 @@ const voiceOverlay = useVoiceOverlay({
 });
 
 function participantVolume(identity: string) {
-  return audioPreferences.participantVolume(identity);
+  return audioPreferences.participantVolume(accountIdentity(identity));
 }
 
 function synchronizeParticipantSubscription(identity: string, change: AudioVolumeChange | null) {
@@ -1294,11 +1321,11 @@ function synchronizeParticipantSubscription(identity: string, change: AudioVolum
 }
 
 function updateParticipantVolume(identity: string, volume: number) {
-  synchronizeParticipantSubscription(identity, audioPreferences.setParticipantVolume(identity, volume));
+  synchronizeParticipantSubscription(identity, audioPreferences.setParticipantVolume(accountIdentity(identity), volume));
 }
 
 function toggleParticipantAudio(identity: string) {
-  synchronizeParticipantSubscription(identity, audioPreferences.toggleParticipantVolume(identity));
+  synchronizeParticipantSubscription(identity, audioPreferences.toggleParticipantVolume(accountIdentity(identity)));
 }
 
 function updateInputGain(volume: number) {
@@ -1329,10 +1356,10 @@ function remotePlaybackVolume(identity: string) {
   return Math.min(AUDIO_VOLUME_MAX, participantVolume(identity) * outputVolume.value);
 }
 function shareVolume(identity: string) {
-  return audioPreferences.participantShareVolume(identity);
+  return audioPreferences.participantShareVolume(accountIdentity(identity));
 }
 function updateSharedVolume(identity: string, value: number) {
-  audioPreferences.setParticipantShareVolume(identity, value);
+  audioPreferences.setParticipantShareVolume(accountIdentity(identity), value);
 }
 
 function requestParticipantControl(identity: string) {
@@ -1340,7 +1367,7 @@ function requestParticipantControl(identity: string) {
 }
 
 function toggleSharedAudio(identity: string) {
-  audioPreferences.toggleParticipantShareVolume(identity);
+  audioPreferences.toggleParticipantShareVolume(accountIdentity(identity));
 }
 
 async function openChatFromNotice(groupId: string) {
@@ -1502,12 +1529,14 @@ function participantListening(participant: Participant) {
           </div>
         </div>
         <Transition name="layout-reveal" @before-leave="($event as HTMLElement).inert = true">
-          <div v-if="(pendingSwitchGroup && joinedGroup) || summaryError" class="layout-reveal">
+          <div v-if="(pendingSwitchGroup && (joinedGroup || previousVoice)) || summaryError" class="layout-reveal">
             <div class="layout-reveal-inner">
-              <div v-if="pendingSwitchGroup && joinedGroup" class="group-feedback-bar switch-confirm" role="alert">
-                <span>切换到“{{ pendingSwitchGroup.name }}”？当前共享将停止。</span>
+              <div v-if="pendingSwitchGroup && (joinedGroup || previousVoice)" class="group-feedback-bar switch-confirm" role="alert">
+                <span v-if="previousVoice">切换到本机的“{{ pendingSwitchGroup.name }}”语音？{{ previousVoice.currentDevice ? '本机' : previousVoice.deviceName || '其他设备' }}的原通话、共享、远控和关联录像将结束。</span>
+                <span v-else>切换到“{{ pendingSwitchGroup.name }}”？当前共享将停止。</span>
                 <button type="button" @click="pendingSwitchGroupId = null">取消</button>
-                <button type="button" class="confirm-button" @click="joinGroup(pendingSwitchGroup.id)">切换</button>
+                <button v-if="previousVoice" type="button" @click="joinGroup(pendingSwitchGroup.id, previousVoice, true)">仅收听</button>
+                <button type="button" class="confirm-button" @click="joinGroup(pendingSwitchGroup.id, previousVoice)">切换</button>
               </div>
               <div v-else class="group-feedback-bar" role="status">{{ summaryError }}</div>
             </div>
