@@ -329,6 +329,31 @@ test('仅允许固定观看页和对应匿名窗口名，覆盖安全配置并�
   f.manager.closeAll();
 });
 
+test('相同显隐状态逐窗只推一次，新页面重新同步，释放按键不合并', (t) => {
+  const f = fixture(), viewer = f.create();
+  t.after(() => f.manager.closeAll());
+  viewer.ready();
+  f.main.visible = false;
+  f.main.emit('hide');
+  f.main.emit('minimize');
+  const visibility = () => f.main.messages.filter(item => item.channel === 'window:visibility');
+  assert.deepEqual(visibility().map(item => item.payload), [false]);
+  f.main.webContents.emit('did-finish-load');
+  assert.deepEqual(visibility().map(item => item.payload), [false, false]);
+
+  const child = viewer.child;
+  child.messages.length = 0;
+  child.visible = false;
+  child.focused = false;
+  for (const event of ['hide', 'minimize', 'blur']) child.emit(event);
+  assert.deepEqual(child.messages.map(item => item.channel),
+    ['viewer:state', 'viewer:disarm', 'viewer:disarm', 'viewer:disarm']);
+  assert.deepEqual(viewer.ready(), { visible: false, focused: false, pinned: false });
+  child.focused = true;
+  child.emit('focus');
+  assert.equal(child.messages.at(-1).payload.focused, true);
+});
+
 test('原生显隐逐窗同步，失焦、移动和缩放只发释放信号，不自动重新激活输入', () => {
   const f = fixture(), first = f.create(), second = f.create(secondId);
   first.ready(); second.ready();

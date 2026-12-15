@@ -41,8 +41,14 @@ function createScreenShareWindows(workAreaFor) {
     return current;
   }
 
-  function publishState(entry) {
-    if (entry.ready && !entry.window.isDestroyed()) entry.window.webContents.send('viewer:state', state(entry));
+  function publishState(entry, snapshot) {
+    if (!entry.ready || entry.window.isDestroyed()) return;
+    const current = snapshot ?? state(entry);
+    const previous = entry.lastState;
+    if (previous && previous.visible === current.visible && previous.focused === current.focused
+        && previous.pinned === current.pinned && previous.maximized === current.maximized) return;
+    entry.window.webContents.send('viewer:state', current);
+    entry.lastState = current;
   }
 
   function applyPin(entry, enabled, enhanced) {
@@ -151,7 +157,17 @@ function createScreenShareWindows(workAreaFor) {
     detachMain?.();
     mainWindow = window;
     const contents = window.webContents;
-    const visibility = () => sendMain('window:visibility', windowVisible(window));
+    let lastVisible;
+    const visibility = () => {
+      const visible = windowVisible(window);
+      if (lastVisible === visible) return;
+      sendMain('window:visibility', visible);
+      lastVisible = visible;
+    };
+    const onLoaded = () => {
+      lastVisible = undefined;
+      visibility();
+    };
     const onClosed = () => { closeAll(); detachMain?.(); mainWindow = undefined; };
     const onCreated = (child, details) => {
       const id = viewerId(details.url, details.frameName);
@@ -200,12 +216,12 @@ function createScreenShareWindows(workAreaFor) {
       } };
     });
     contents.on('did-create-window', onCreated);
-    contents.on('did-finish-load', visibility);
+    contents.on('did-finish-load', onLoaded);
     for (const name of ['show', 'hide', 'minimize', 'restore']) window.on(name, visibility);
     window.once('closed', onClosed);
     detachMain = () => {
       contents.removeListener('did-create-window', onCreated);
-      contents.removeListener('did-finish-load', visibility);
+      contents.removeListener('did-finish-load', onLoaded);
       for (const name of ['show', 'hide', 'minimize', 'restore']) window.removeListener(name, visibility);
       window.removeListener('closed', onClosed);
       detachMain = undefined;
@@ -241,6 +257,7 @@ function createScreenShareWindows(workAreaFor) {
       entry.pinRequested = enabled;
       const current = applyPin(entry, enabled, entry.enhancedPin);
       if (current.pinned !== enabled) throw new Error('系统未能确认窗口置顶。');
+      publishState(entry, current);
       return current;
     },
     enhancePin(event, enabled) {
