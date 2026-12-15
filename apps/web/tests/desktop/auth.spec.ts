@@ -239,7 +239,7 @@ for (const administrator of [true, false]) {
       await restored.getByRole('button', { name: '设置', exact: true }).click();
       await restored.getByRole('button', { name: '账号设置', exact: true }).click();
       await restored.getByRole('button', { name: '退出登录', exact: true }).click();
-      await restored.getByRole('dialog', { name: '退出当前账号？' }).getByRole('button', { name: '退出登录', exact: true }).click();
+
       await expect(restored.getByRole('button', { name: '登录', exact: true })).toBeVisible();
       expect(existsSync(sessionFile)).toBe(true);
       expect(api.logoutCount).toBe(0);
@@ -253,8 +253,9 @@ for (const administrator of [true, false]) {
       await expect(entry.locator('.app-content')).toHaveCount(0);
       await entry.getByText('更多', { exact: true }).click();
       await entry.getByRole('button', { name: '清除本机登录凭据', exact: true }).click();
-      await entry.getByRole('dialog', { name: '从此设备移除账号？' }).getByRole('button', { name: '清除登录信息', exact: true }).click();
-      if (administrator) await entry.getByRole('button', { name: '我能登录服务器，继续清除' }).click();
+      await entry.getByRole('dialog', { name: '清除本机登录凭据？' }).getByRole('button', {
+        name: administrator ? '我能操作服务器，继续清除' : '清除登录凭据', exact: true,
+      }).click();
       await expect(entry.getByText('使用服主分享的邀请链接即可加入。', { exact: false })).toBeVisible();
       await expect.poll(() => api.logoutCount).toBe(1);
       await expect.poll(() => existsSync(sessionFile)).toBe(false);
@@ -276,7 +277,7 @@ test('旧桌面会话的延迟 401 不退出新会话，当前会话 401 仍会�
     await page.getByRole('button', { name: '设置', exact: true }).click();
     await page.getByRole('button', { name: '账号设置', exact: true }).click();
     await page.getByRole('button', { name: '退出登录', exact: true }).click();
-    await page.getByRole('dialog', { name: '退出当前账号？' }).getByRole('button', { name: '退出登录', exact: true }).click();
+
     await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible();
     await page.getByText('更多', { exact: true }).click();
     await page.getByRole('button', { name: '清除本机登录凭据', exact: true }).click();
@@ -285,7 +286,7 @@ test('旧桌面会话的延迟 401 不退出新会话，当前会话 401 仍会�
     const delayed = page.waitForResponse((response) => response.url().endsWith('/api/auth/session'));
     await page.evaluate(() => { void fetch('/api/auth/session'); });
     await api.started;
-    await page.getByRole('dialog', { name: '从此设备移除账号？' }).getByRole('button', { name: '清除登录信息', exact: true }).click();
+    await page.getByRole('dialog', { name: '清除本机登录凭据？' }).getByRole('button', { name: '清除登录凭据', exact: true }).click();
     await redeem(application, api.origin, true);
     api.release();
     const oldResponse = await delayed;

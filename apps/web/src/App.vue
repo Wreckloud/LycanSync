@@ -373,7 +373,7 @@ const ownPresence = useOwnPresence(props.user.id, { showActivity, showLastOnline
 const { currentActivity, sharedActivity, publicPresenceStatus, personalPresenceLabel,
   presenceMode, presenceReady, presencePreferenceError, presenceSyncing, presenceSyncError,
   sendHeartbeat, changePresenceMode, startPresenceHeartbeat, updateOwnPresenceStatus, prepareLogout, reportOfflineBeforeClose } = ownPresence;
-defineExpose({ prepareLogout, releaseSession });
+defineExpose({ prepareLogout, releaseSession, logoutImpact });
 const currentGame = computed(() => desktop && currentActivity.value?.type === 'GAME' ? currentActivity.value : null);
 const gameShareBusy = computed(() => !connected.value || !!captureRequest.value || screenShareLimitReached.value
   || rtc.busySources.includes(Track.Source.ScreenShare) || rtc.screenShareQualityBusy || rtc.screenShareSourceBusy);
@@ -1374,14 +1374,37 @@ function previewGroup(groupId: string) {
   pendingSwitchGroupId.value = null;
   viewerNotice.value = '';
 }
+function transferringFiles() {
+  return [...transfers.outgoing.values()].some(transfer => transfer.item && transfer.state !== 'failed')
+    || [...transfers.downloads.values()].some(transfer => transfer.controller);
+}
+
+function logoutImpact() {
+  const ending: string[] = [];
+  if (rtc.status !== 'idle' || rtc.room || joinedGroupId.value || joiningGroupId.value) ending.push('语音通话');
+  if (rtc.screenShareActive || captureRequest.value || captureAccessRequestId.value) ending.push('屏幕共享');
+  if (rtc.remoteControlActive || rtc.remoteControlOwner || rtc.remoteControlPending || rtc.remoteControlRequest
+    || rtc.remoteControlGranting || rtc.remoteControlCleanupPending || rtc.remoteControlRestoring) ending.push('远程控制');
+  const effects: string[] = [];
+  if (ending.length) effects.push(`退出将结束${ending.join('、')}。`);
+  if (recording.active.value || recording.pending.value) effects.push('正在录制的录像会停止并保存。');
+  else if (desktop && !recording.statusKnown.value) effects.push('暂时无法确认录制状态，退出会停止录制。');
+  // 后台自动诊断随会话保存，不需要用户每次退出都确认。
+  if (diagnosticReport.saving.value || (diagnosticReport.recording.value && !diagnosticReport.automaticEnabled.value)) {
+    effects.push('退出时会保存诊断记录。');
+  }
+  if (clipExport.task.value) effects.push('片段导出可能中断。');
+  if (transferringFiles()) effects.push('文件传输可能中断。');
+  return effects.join('');
+}
+
 const diagnosticReport = useDiagnosticReport({
   room: () => rtc.room, participants: () => rtc.participants,
   backgroundUpload: desktop && { userId: props.user.id, ready: () => !initialLoading.value,
     busy: () => rtc.status !== 'idle' || Boolean(joiningGroupId.value)
       || Boolean(captureRequest.value || rtc.remoteControlActive || rtc.remoteControlGranting || rtc.remoteControlCleanupPending)
       || recording.state.value.phase !== 'idle' || Boolean(clipExport.task.value)
-      || [...transfers.outgoing.values()].some(transfer => transfer.item && transfer.state !== 'failed')
-      || [...transfers.downloads.values()].some(transfer => transfer.controller),
+      || transferringFiles(),
   },
   settings: () => ({ quality: rtc.currentScreenShareQuality, customQuality: rtc.currentCustomScreenShareQuality,
     lowLatency: audioPreferences.lowLatency.value,

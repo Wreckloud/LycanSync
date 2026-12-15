@@ -663,23 +663,14 @@ test('迟到的语音时长使个人面板平滑向上伸展，右边与底边�
   expect(errors).toEqual([]);
 });
 
-test('个人菜单退出登录复用认证流程', async ({ page }) => {
+test('个人菜单空闲时直接退出，保留登录凭据', async ({ page }) => {
   let logoutRequests = 0;
   await page.route('**/api/auth/logout', route => { logoutRequests++; return route.fulfill({ status: 204 }); });
   await page.goto('/');
   await page.getByRole('button', { name: '个人菜单', exact: true }).click();
   await page.getByRole('dialog', { name: '个人菜单', exact: true }).getByRole('button', { name: '退出登录', exact: true }).click();
   const confirmation = page.getByRole('dialog', { name: '退出当前账号？', exact: true });
-  await expect(confirmation).toBeVisible();
-  expect(logoutRequests).toBe(0);
-  await expect(confirmation).toContainText('保留本机凭据');
-  await confirmation.getByRole('button', { name: '取消', exact: true }).click();
   await expect(confirmation).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '个人菜单', exact: true })).toBeFocused();
-  expect(logoutRequests).toBe(0);
-  await page.getByRole('button', { name: '个人菜单', exact: true }).click();
-  await page.getByRole('dialog', { name: '个人菜单', exact: true }).getByRole('button', { name: '退出登录', exact: true }).click();
-  await confirmation.getByRole('button', { name: '退出登录', exact: true }).click();
   await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible();
   expect(logoutRequests).toBe(0);
   await expect(page.getByRole('checkbox', { name: '记住账号', exact: true })).toBeChecked();
@@ -692,9 +683,10 @@ test('个人菜单退出登录复用认证流程', async ({ page }) => {
   await expect(page.getByRole('button', { name: '个人菜单', exact: true })).toBeVisible();
 });
 
-test('账号设置退出也需确认，Esc 取消保留当前页面且不注销', async ({ page }) => {
+test('录制时从账号设置退出需确认，Esc 取消保留当前页面且不注销', async ({ page }) => {
   let logoutRequests = 0;
   await page.route('**/api/auth/logout', route => { logoutRequests++; return route.fulfill({ status: 204 }); });
+  await installRecordingDesktop(page, true);
   await page.goto('/');
   await page.getByRole('button', { name: '设置', exact: true }).click();
   const exit = page.locator('.account-settings').getByRole('button', { name: '退出登录', exact: true });
@@ -702,7 +694,9 @@ test('账号设置退出也需确认，Esc 取消保留当前页面且不注销'
   const confirmation = page.getByRole('dialog', { name: '退出当前账号？', exact: true });
   await expect(page.locator('.dialog-backdrop')).toHaveCSS('opacity', '1');
   expect(logoutRequests).toBe(0);
-  await page.screenshot({ path: test.info().outputPath('logout-confirmation.png') });
+  await expect(confirmation).toContainText('录像会停止并保存');
+  await expect(confirmation).not.toContainText('诊断');
+  await confirmation.screenshot({ path: test.info().outputPath('logout-confirmation.png') });
   await page.keyboard.press('Escape');
   await expect(confirmation).toHaveCount(0);
   await expect(page.getByRole('heading', { name: '账号设置', exact: true })).toBeVisible();
@@ -718,20 +712,18 @@ test('清除凭据有独立确认，取消保留账号，确认后才撤销', as
   await page.goto('/');
   await page.getByRole('button', { name: '个人菜单', exact: true }).click();
   await page.getByRole('dialog', { name: '个人菜单', exact: true }).getByRole('button', { name: '退出登录', exact: true }).click();
-  await page.getByRole('dialog', { name: '退出当前账号？', exact: true }).getByRole('button', { name: '退出登录', exact: true }).click();
   await page.getByText('更多', { exact: true }).click();
   const clear = page.getByRole('button', { name: '清除本机登录凭据', exact: true });
   await clear.click();
-  const confirmation = page.getByRole('dialog', { name: '从此设备移除账号？', exact: true });
-  await expect(confirmation).toContainText('可在服务器终端生成登录链接');
+  const confirmation = page.getByRole('dialog', { name: '清除本机登录凭据？', exact: true });
+  await expect(confirmation).toContainText('清除后需要在服务器终端生成登录链接');
   expect(logoutRequests).toBe(0);
   await page.keyboard.press('Escape');
   await expect(confirmation).toHaveCount(0);
   await expect(clear).toBeFocused();
   await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible();
   await clear.click();
-  await confirmation.getByRole('button', { name: '清除登录信息', exact: true }).click();
-  await confirmation.getByRole('button', { name: '我能登录服务器，继续清除' }).click();
+  await confirmation.getByRole('button', { name: '我能操作服务器，继续清除' }).click();
   await expect(confirmation).toHaveCount(0);
   expect(logoutRequests).toBe(1);
   await expect(page.getByRole('button', { name: '登录', exact: true })).toHaveCount(0);
@@ -915,8 +907,8 @@ test('快捷键录入松开后保存，冲突保持原设置，取消不会丢�
   await page.getByRole('group', { name: '发言模式', exact: true }).getByRole('button', { name: '自由发言', exact: true }).click();
 });
 
-async function installRecordingDesktop(page: Page) {
-  await page.addInitScript(() => {
+async function installRecordingDesktop(page: Page, active = false) {
+  await page.addInitScript(recording => {
     Object.defineProperty(window, 'lycanDesktop', { value: {
       getAutoLogin: async () => ({ enabled: true, manualEntryRequired: false }),
       getServerSettings: async () => ({ apiUrl: window.location.origin, editable: true }),
@@ -937,7 +929,7 @@ async function installRecordingDesktop(page: Page) {
       getRecordingSettings: async () => ({ directory: 'test-recordings', autoRecord: false, applicationAudio: true, microphone: false, friends: false,
         videoHeight: 1080, videoFps: 60 }),
       configureRecording: async (settings: Omit<RecordingSettings, 'directory'>) => ({ directory: 'test-recordings', ...settings }),
-      getRecordingStatus: async () => ({ holdingResources: false, phase: 'idle', recordingId: null, startedAt: null,
+      getRecordingStatus: async () => ({ holdingResources: recording, phase: recording ? 'recording' : 'idle', recordingId: null, startedAt: null,
         bytes: 0, error: null, saved: false, continuing: false, applicationAudio: true }),
       getRecordingLibrary: async () => {
         const reads = Number(localStorage.getItem('test.libraryReads') ?? 0) + 1;
@@ -952,7 +944,7 @@ async function installRecordingDesktop(page: Page) {
       },
       onRecordingState: () => () => {},
     } });
-  });
+  }, active);
 }
 
 test('桌面设置的各栏目显示图标，窄栏保持图文对齐', async ({ page }, testInfo) => {
@@ -1441,8 +1433,6 @@ test('关闭动态的心跳尚未返回就退出时，离线请求仍带上最�
     await page.getByRole('checkbox', { name: '显示动态', exact: true }).uncheck();
     await expect.poll(() => heartbeats.at(-1)).toMatchObject({ status: 'ONLINE', showActivity: false });
     await page.getByRole('button', { name: '退出登录', exact: true }).click();
-    await page.getByRole('dialog', { name: '退出当前账号？', exact: true })
-      .getByRole('button', { name: '退出登录', exact: true }).click();
     await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible();
     await expect.poll(() => heartbeats.at(-1)).toMatchObject({ status: 'OFFLINE', showActivity: false, showLastOnline: true });
   } finally { release!(); }

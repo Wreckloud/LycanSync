@@ -110,7 +110,7 @@ for (const activation of [true, false]) test(activation ? '首次激活服主无
 async function confirmClear(page: Page) {
   await page.getByRole('button', { name: '更多', exact: true }).click();
   await page.getByRole('button', { name: '清除本机登录凭据', exact: true }).click();
-  return page.getByRole('dialog', { name: '从此设备移除账号？', exact: true });
+  return page.getByRole('dialog', { name: '清除本机登录凭据？', exact: true });
 }
 
 test('登录操作集中底部，清除按钮位于更多末尾并占满一行', async ({ page }, testInfo) => {
@@ -140,7 +140,6 @@ test('登录操作集中底部，清除按钮位于更多末尾并占满一行',
 test('没有其他登录方式时，服主确认能操作服务器后才可清除，取消不影响原账号', async ({ page }, testInfo) => {
   const calls = await entry(page);
   const confirmation = await confirmClear(page);
-  await confirmation.getByRole('button', { name: '清除登录信息', exact: true }).click();
   await expect(confirmation).toContainText('清除后需要在服务器终端生成登录链接');
   await confirmation.screenshot({ path: testInfo.outputPath('owner-clear.png'), animations: 'disabled' });
   await page.keyboard.press('Escape');
@@ -148,8 +147,7 @@ test('没有其他登录方式时，服主确认能操作服务器后才可清�
   expect(calls).toEqual([]);
   expect(await page.evaluate(() => sessionStorage.getItem('test-cleared'))).toBeNull();
   await page.getByRole('button', { name: '清除本机登录凭据', exact: true }).click();
-  await confirmation.getByRole('button', { name: '清除登录信息', exact: true }).click();
-  await confirmation.getByRole('button', { name: '我能登录服务器，继续清除' }).click();
+  await confirmation.getByRole('button', { name: '我能操作服务器，继续清除' }).click();
   await expect(confirmation).toHaveCount(0);
   expect(calls).toEqual(['logout']);
   expect(await page.evaluate(() => sessionStorage.getItem('test-cleared'))).toBe('true');
@@ -163,11 +161,11 @@ for (const scenario of [
   const calls = await entry(page, scenario.administrator, scenario.bound, scenario.available);
   const confirmation = await confirmClear(page);
   if (!scenario.administrator) await expect(confirmation).toContainText('服主提供的恢复链接或已绑定的登录方式');
-  await confirmation.getByRole('button', { name: '清除登录信息', exact: true }).click();
   if (scenario.needsServer) {
     await expect(confirmation).toContainText('清除后需要在服务器终端生成登录链接');
     expect(calls).toEqual([]);
   } else {
+    await confirmation.getByRole('button', { name: '清除登录凭据', exact: true }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(calls).toEqual(['logout']);
   }
@@ -177,13 +175,23 @@ test('恢复方式检查失败可重试，不提前撤销会话或清除本机�
   const calls = await entry(page, true, true, true);
   await page.route('**/api/auth/account', route => route.fulfill({ status: 503, json: { detail: '账号状态暂时无法读取' } }));
   const confirmation = await confirmClear(page);
-  await confirmation.getByRole('button', { name: '清除登录信息', exact: true }).click();
-  await expect(confirmation).toContainText('账号状态暂时无法读取');
+  await expect(page.getByRole('alert')).toContainText('账号状态暂时无法读取');
+  await expect(confirmation).toHaveCount(0);
   expect(calls).toEqual([]);
   expect(await page.evaluate(() => sessionStorage.getItem('test-cleared'))).toBeNull();
   await page.unroute('**/api/auth/account');
   await page.route('**/api/auth/account', route => route.fulfill({ json: { administrator: true } }));
-  await confirmation.getByRole('button', { name: '清除登录信息', exact: true }).click();
+  await page.getByRole('button', { name: '清除本机登录凭据', exact: true }).click();
+  await confirmation.getByRole('button', { name: '清除登录凭据', exact: true }).click();
   await expect(confirmation).toHaveCount(0);
   expect(calls).toEqual(['logout']);
+});
+
+test('账号卡片还是普通成员时也核对最新服主身份', async ({ page }) => {
+  const calls = await entry(page, false);
+  await page.route('**/api/auth/account', route => route.fulfill({ json: { administrator: true } }));
+  const confirmation = await confirmClear(page);
+  await expect(confirmation.getByRole('button', { name: '我能操作服务器，继续清除' })).toBeVisible();
+  await expect(confirmation.getByRole('button', { name: '取消' })).toBeFocused();
+  expect(calls).toEqual([]);
 });

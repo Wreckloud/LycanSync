@@ -28,14 +28,14 @@ function setup() {
   let resolve!: (status: AuthSessionStatus) => void;
   const pending = new Promise<AuthSessionStatus>((done) => { resolve = done; });
   const user = ref<AuthUser | null>({ id: 'member', nickname: '旧昵称', avatar: '', administrator: false });
-  const authRequest = vi.fn((path: string): Promise<unknown> => path === 'session' ? pending : Promise.resolve({ mode: 'invite' }));
+  const authRequest = vi.fn((path: string): Promise<unknown> => path === 'session' ? pending : Promise.resolve(path === 'account' ? { administrator: false } : { mode: 'invite' }));
   const context = { user, authRequest, disposed: false, sessionHeartbeatInFlight: false, sessionRevision: 0, cleanedSessionRevision: -1,
     qq: { cancel: vi.fn(), finishing: ref(false) },
     clearLocalContentCache: vi.fn(async () => {}),
-    application: ref({ prepareLogout: vi.fn(() => ({ showActivity: false, showLastOnline: true })), releaseSession: vi.fn(async () => {}) }),
+    application: ref({ logoutImpact: vi.fn(() => '退出将结束语音通话。'), prepareLogout: vi.fn(() => ({ showActivity: false, showLastOnline: true })), releaseSession: vi.fn(async () => {}) }),
     entryUser: ref<AuthUser | null>(null), qqAvailable: ref(false), initialized: ref<boolean | null>(null), accountUpdated: vi.fn(), autoLogin: ref(true), manualEntryRequired: ref(false), preferenceSaving: ref(false),
-    clearRequest: null, serverLoginRequired: ref(false), removeConfirm: ref(false), removing: ref(false), submitting: ref(false), ready: ref(true), accessOffer: ref(null),
-    recoveryOpen: ref(false), onboarding: ref(false), error: ref(''), logoutTarget: ref<AuthUser | null>(null), logoutBusy: ref(false),
+    clearRequest: null, checkingLink: ref(false), serverLoginRequired: ref(false), removeConfirm: ref(false), removing: ref(false), submitting: ref(false), ready: ref(true), accessOffer: ref(null),
+    recoveryOpen: ref(false), onboarding: ref(false), error: ref(''), logoutTarget: ref<{ id: string; impact: string } | null>(null), logoutBusy: ref(false),
     logoutInProgress: false, initializationRequest: null, ApiRequestError, Error, CustomEvent, AbortSignal, AbortController,
     desktop: { returnToAccountEntry: vi.fn(async () => {}), clearSession: vi.fn<() => Promise<{ cleanupFailed: boolean } | void>>(async () => {}),
       getAutoLogin: vi.fn(async () => ({ enabled: true, manualEntryRequired: false })), setAutoLogin: vi.fn(async (_id: string, enabled: boolean) => enabled) },
@@ -43,7 +43,7 @@ function setup() {
     sendPresenceHeartbeat: vi.fn(async (): Promise<void> => undefined), setBrowserSession: vi.fn() };
   const functions = runInNewContext(`${compiled}\n({ ${callbackNames.join(', ')} })`, context) as {
     verifyCurrentSession: () => Promise<void>; logout: () => Promise<void>; requestLogout: () => void; confirmLogout: () => Promise<void>;
-    requestClearSession: () => void; confirmClearSession: () => Promise<void>; clearLocalSession: () => Promise<void>; initialize: (automatic?: boolean) => Promise<void>;
+    requestClearSession: () => Promise<void>; confirmClearSession: () => Promise<void>; clearLocalSession: () => Promise<void>; initialize: (automatic?: boolean) => Promise<void>;
     completeAccess: (result: { user: AuthUser }, kind: string) => Promise<void>; enterAccount: () => Promise<void>;
     changeAutoLogin: (event: unknown) => Promise<void>;
     expired: (event?: Event) => void; saveProfile: (profile: ProfileUpdate) => Promise<AuthUser>;
@@ -60,7 +60,7 @@ it('注销已完成时返回入口并显示本机凭据清理提示', () => {
   expect(f.context.error.value).toBe(detail);
 });
 
-it('普通退出先确认，取消不动凭据；确认后只停止媒体并返回账号页', async () => {
+it('通话时退出先确认，取消不动凭据；确认后只停止媒体并返回账号页', async () => {
   const f = setup();
   f.requestLogout();
   expect(f.context.logoutTarget.value?.id).toBe('member');
@@ -87,7 +87,7 @@ it('移除登录信息不清理内容缓存，也不受缓存存储失败影响'
   f.context.user.value = null;
   f.context.entryUser.value = { id: 'member', nickname: '成员', avatar: '', administrator: false };
   f.context.clearLocalContentCache.mockRejectedValueOnce(new Error('storage unavailable'));
-  f.requestClearSession();
+  await f.requestClearSession();
   await f.confirmClearSession();
   expect(f.context.desktop.clearSession).toHaveBeenCalledOnce();
   expect(f.context.entryUser.value).toBeNull();
@@ -176,36 +176,48 @@ it('清除必须单独确认，取消不发送撤销请求或删除文件；双�
   await f.logout();
   await f.confirmClearSession();
   expect(f.context.authRequest).not.toHaveBeenCalled();
-  f.requestClearSession();
+  await f.requestClearSession();
   f.context.removeConfirm.value = false;
   await f.confirmClearSession();
   expect(f.context.desktop.clearSession).not.toHaveBeenCalled();
-  f.requestClearSession();
+  await f.requestClearSession();
   const pending = f.confirmClearSession();
   await f.confirmClearSession();
   await pending;
-  expect(f.context.authRequest).toHaveBeenCalledExactlyOnceWith('logout', 'POST');
+  expect(f.context.authRequest.mock.calls.map(([path]) => path)).toEqual(['account', 'account', 'logout']);
+  expect(f.context.authRequest).toHaveBeenLastCalledWith('logout', 'POST');
   expect(f.context.desktop.clearSession).toHaveBeenCalledOnce();
   expect(f.context.entryUser.value).toBeNull();
   expect(f.context.removeConfirm.value).toBe(false);
 });
 
-it('离线仍能移除本机凭据，但不声称已撤销服务器会话', async () => {
+it('检查身份时离线不显示清除确认，保留已有凭据', async () => {
   const f = setup();
   await f.logout();
   f.context.authRequest.mockRejectedValueOnce(new Error('offline'));
-  f.requestClearSession();
+  await f.requestClearSession();
+  await f.confirmClearSession();
+  expect(f.context.removeConfirm.value).toBe(false);
+  expect(f.context.entryUser.value?.id).toBe('member');
+  expect(f.context.desktop.clearSession).not.toHaveBeenCalled();
+});
+
+it('没有可用账号卡片时离线仍能移除本机凭据，但不声称已撤销服务器会话', async () => {
+  const f = setup();
+  f.context.user.value = null;
+  f.context.authRequest.mockRejectedValueOnce(new Error('offline'));
+  await f.requestClearSession();
   await f.confirmClearSession();
   expect(f.context.entryUser.value).toBeNull();
   expect(f.context.error.value).toContain('未能完成服务器端退出');
 });
 
-it('离线删除凭据成功但媒体回收失败，关闭移除框并报告两项结果', async () => {
+it('检查成功后离线删除凭据但媒体回收失败，关闭移除框并报告两项结果', async () => {
   const f = setup();
   await f.logout();
+  await f.requestClearSession();
   f.context.authRequest.mockRejectedValueOnce(new Error('offline'));
   f.context.desktop.clearSession.mockResolvedValueOnce({ cleanupFailed: true });
-  f.requestClearSession();
   await f.confirmClearSession();
   expect(f.context.entryUser.value).toBeNull();
   expect(f.context.removeConfirm.value).toBe(false);
@@ -218,7 +230,7 @@ it('文件删除失败保持确认框并允许重试', async () => {
   const f = setup();
   await f.logout();
   f.context.desktop.clearSession.mockRejectedValueOnce(new Error('permission denied'));
-  f.requestClearSession();
+  await f.requestClearSession();
   await f.confirmClearSession();
   expect(f.context.removeConfirm.value).toBe(true);
   expect(f.context.error.value).toContain('读写权限');
@@ -480,13 +492,13 @@ it.each(['other-entry', 'own-qq'] as const)('QQ 并发资格 %s：新接入终�
   } finally { scope.stop(); vi.unstubAllGlobals(); vi.mocked(qqAuthRequest).mockReset(); }
 });
 
-it('QQ 确认期间不开始清除，结束后仍可显式确认清除', () => {
+it('QQ 确认期间不开始清除，结束后仍可显式确认清除', async () => {
   const f = setup();
   f.context.user.value = null;
   f.context.qq.finishing.value = true;
-  f.requestClearSession();
+  await f.requestClearSession();
   expect(f.context.removeConfirm.value).toBe(false);
   f.context.qq.finishing.value = false;
-  f.requestClearSession();
+  await f.requestClearSession();
   expect(f.context.removeConfirm.value).toBe(true);
 });

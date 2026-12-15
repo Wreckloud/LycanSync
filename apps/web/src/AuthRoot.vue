@@ -39,7 +39,7 @@ const removeConfirm = ref(false);
 const removing = ref(false);
 const serverLoginRequired = ref(false);
 let clearRequest: AbortController | null = null;
-const logoutTarget = ref<AuthUser | null>(null);
+const logoutTarget = ref<{ id: string; impact: string } | null>(null);
 const logoutBusy = ref(false);
 const ready = ref(false);
 const qqAvailable = ref(false);
@@ -286,13 +286,14 @@ watch(() => user.value?.id ?? null, (currentUserId) => {
 });
 
 function requestLogout() {
-  if (!user.value || logoutInProgress || logoutBusy.value) return;
+  if (!user.value || logoutInProgress || logoutBusy.value || logoutTarget.value) return;
   error.value = '';
-  logoutTarget.value = user.value;
+  const impact = application.value?.logoutImpact() ?? '当前活动状态未知，退出会结束通话和共享。';
+  if (impact) logoutTarget.value = { id: user.value.id, impact };
+  else void confirmLogout(user.value);
 }
 
-async function confirmLogout() {
-  const target = logoutTarget.value;
+async function confirmLogout(target: { id: string } | null = logoutTarget.value) {
   if (!target || logoutBusy.value || user.value?.id !== target.id) return;
   logoutBusy.value = true;
   try {
@@ -330,10 +331,36 @@ async function logout() {
   }
 }
 
-function requestClearSession() {
-  if (!ready.value || user.value || submitting.value || logoutBusy.value || removing.value || preferenceSaving.value || qq.finishing.value) return;
+async function requestClearSession() {
+  if (!ready.value || user.value || submitting.value || logoutBusy.value || removing.value || removeConfirm.value
+    || preferenceSaving.value || qq.finishing.value || checkingLink.value) return;
   error.value = '';
-  removeConfirm.value = true;
+  serverLoginRequired.value = false;
+  const account = entryUser.value;
+  // 无可用账号卡片时仍允许移除离线或损坏的本机凭据。
+  if (!account) { removeConfirm.value = true; return; }
+  const request = new AbortController();
+  clearRequest = request;
+  removing.value = true;
+  const stale = () => disposed || request.signal.aborted || !!user.value || entryUser.value?.id !== account.id;
+  try {
+    const status = await authRequest<{ administrator: boolean }>('account', 'GET', undefined, request.signal);
+    if (stale()) return;
+    if (typeof status.administrator !== 'boolean') throw new Error('无法检查账号身份，请重试。');
+    entryUser.value = { ...account, administrator: status.administrator };
+    if (status.administrator) {
+      const [binding, options] = await Promise.all([
+        authRequest<{ bound: boolean }>('qq/binding', 'GET', undefined, request.signal),
+        authRequest<{ qqAvailable: boolean }>('options', 'GET', undefined, request.signal),
+      ]);
+      if (stale()) return;
+      if (typeof binding.bound !== 'boolean' || typeof options.qqAvailable !== 'boolean') throw new Error('无法检查 QQ 登录方式，请重试。');
+      serverLoginRequired.value = !binding.bound || !options.qqAvailable;
+    }
+    removeConfirm.value = true;
+  } catch (reason) {
+    if (!stale()) error.value = reason instanceof Error ? reason.message : '无法检查登录方式，请重试。';
+  } finally { removing.value = false; if (clearRequest === request) clearRequest = null; }
 }
 
 function cancelClearSession() {
@@ -349,31 +376,10 @@ watch(() => entryUser.value?.id, () => {
 });
 async function confirmClearSession() {
   if (user.value || !removeConfirm.value || removing.value) return;
-  const account = entryUser.value;
-  const request = new AbortController();
-  clearRequest = request;
-  removing.value = true; error.value = '';
-  try {
-    if (account?.administrator && !serverLoginRequired.value) {
-      const status = await authRequest<{ administrator: boolean }>('account', 'GET', undefined, request.signal);
-      if (disposed || request.signal.aborted || entryUser.value?.id !== account.id) return;
-      entryUser.value = { ...account, administrator: status.administrator };
-      if (status.administrator) {
-        const [binding, options] = await Promise.all([
-          authRequest<{ bound: boolean }>('qq/binding', 'GET', undefined, request.signal),
-          authRequest<{ qqAvailable: boolean }>('options', 'GET', undefined, request.signal),
-        ]);
-        if (disposed || request.signal.aborted || entryUser.value?.id !== account.id) return;
-        if (!binding.bound || !options.qqAvailable) {
-          serverLoginRequired.value = true;
-          return;
-        }
-      }
-    }
-    await clearLocalSession();
-  } catch (reason) {
-    if (!disposed && !request.signal.aborted) error.value = reason instanceof Error ? reason.message : '无法检查登录方式，请重试。';
-  } finally { removing.value = false; if (clearRequest === request) clearRequest = null; }
+  removing.value = true;
+  error.value = '';
+  try { await clearLocalSession(); }
+  finally { removing.value = false; }
 }
 async function clearLocalSession() {
   if (user.value || !removeConfirm.value || !removing.value) return;
@@ -435,7 +441,7 @@ onMounted(async () => {
 
 <template>
   <App v-if="user && !onboarding" v-show="!accessOffer" ref="application" :user="user" :window-maximized="windowMaximized" :save-profile="saveProfile"
-    :interaction-blocked="Boolean(accessOffer || logoutTarget || manualUpdateActive)"
+    :interaction-blocked="Boolean(accessOffer || logoutTarget || logoutBusy || manualUpdateActive)"
     :server-origin="desktop ? serverAddress : pageOrigin" :group-invitation="applicationReady ? groupInvitation : ''"
     @group-invitation-opened="groupInvitation = ''"
     :startup-update-warning="updateWarning" @dismiss-update-warning="updateWarning = ''" @logout="requestLogout" @ready="applicationReady = true" />
@@ -445,7 +451,7 @@ onMounted(async () => {
     </div>
   </DialogTransition>
   <DialogTransition>
-    <LogoutConfirmDialog v-if="logoutTarget" :administrator="logoutTarget.administrator" :busy="logoutBusy" :error="error"
+    <LogoutConfirmDialog v-if="logoutTarget" :impact="logoutTarget.impact" :busy="logoutBusy" :error="error"
       @cancel="logoutTarget = null" @confirm="confirmLogout" />
   </DialogTransition>
   <DialogTransition>
@@ -524,7 +530,7 @@ onMounted(async () => {
           <ExpandSection :open="moreOpen" id="account-more-options">
           <div class="auth-more-content">
           <ManualAccessLink v-if="desktop" v-model:checking="checkingLink" label="邀请或恢复登录链接"
-            :disabled="serverSaving || qq.busy.value || submitting" :saved-account="!!entryUser" @offer="receiveEntryOffer" />
+            :disabled="serverSaving || qq.busy.value || submitting || removing" :saved-account="!!entryUser" @offer="receiveEntryOffer" />
           <form v-if="serverEditable" @submit.prevent="saveServerAddress">
             <label for="auth-server-address">服务器地址</label>
             <div class="auth-input-row">
@@ -537,8 +543,9 @@ onMounted(async () => {
           </form>
           <InlineFeedback v-if="entryUser && (desktop || serverEditable)" id="account-switch-feedback" class="account-switch-feedback"
             status="本机已保存当前账号。要使用邀请或恢复链接、修改服务器地址，请先清除本机登录凭据。" />
-          <button v-if="desktop || entryUser" type="button" class="settings-button account-clear-session" :disabled="!ready || checkingLink || submitting || logoutBusy || removing || preferenceSaving || qq.finishing.value"
-            @click="requestClearSession">清除本机登录凭据</button>
+          <button v-if="desktop || entryUser" type="button" class="settings-button account-clear-session" :disabled="!ready || checkingLink || submitting || logoutBusy || preferenceSaving || qq.finishing.value"
+            :aria-disabled="removing" @click="requestClearSession">清除本机登录凭据</button>
+          <InlineFeedback :pending="removing && !removeConfirm ? '正在检查登录方式…' : ''" />
           </div>
           </ExpandSection>
         </section>

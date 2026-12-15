@@ -220,5 +220,5 @@ async function showComponent(name: string) {
   </main>
   <AppNotice v-if="notice" :key="notice.message" :message="notice.message" :kind="notice.kind" @dismiss="notice = null" />
   <DialogTransition><UpdateRestartDialog v-if="dialog === 'update'" version="0.5.5" :busy="false" :error="dialogError" @cancel="dialog = null" @confirm="inspectDialog" /></DialogTransition>
-  <DialogTransition><LogoutConfirmDialog v-if="dialog === 'logout'" :administrator="false" :busy="false" :error="dialogError" @cancel="dialog = null" @confirm="inspectDialog" /></DialogTransition>
+  <DialogTransition><LogoutConfirmDialog v-if="dialog === 'logout'" impact="退出将结束语音通话。" :busy="false" :error="dialogError" @cancel="dialog = null" @confirm="inspectDialog" /></DialogTransition>
 </template>

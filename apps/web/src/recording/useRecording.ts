@@ -32,6 +32,7 @@ export function useRecording(options: { track: () => MediaStreamTrack | undefine
   }
   const pending = ref(false);
   const statusLoaded = ref(false);
+  const statusKnown = ref(false);
   const successNotice = shallowRef<{ message: string; saved: boolean } | null>(null);
   const changingSource = ref(false);
   let sourceChangeVersion = 0;
@@ -73,6 +74,7 @@ export function useRecording(options: { track: () => MediaStreamTrack | undefine
       reportNotice(messages[recordingError] ?? '本地录制未完成，请检查录像目录和诊断记录。', 'recording');
     }
     statusLoaded.value = true;
+    statusKnown.value = true;
     state.value = next;
   };
   const removeListener = desktop?.onRecordingState(setState);
@@ -81,7 +83,12 @@ export function useRecording(options: { track: () => MediaStreamTrack | undefine
     refreshing = true;
     const version = stateRevision;
     try { const next = await desktop.getRecordingStatus(); if (version === stateRevision) setState(next); }
-    catch { if (!disposed && notice.value !== '暂时无法读取录制状态。') reportNotice('暂时无法读取录制状态。', 'settings'); }
+    catch {
+      if (!disposed && version === stateRevision) {
+        statusKnown.value = false;
+        if (notice.value !== '暂时无法读取录制状态。') reportNotice('暂时无法读取录制状态。', 'settings');
+      }
+    }
     finally { refreshing = false; }
   }
   async function load() {
@@ -201,6 +208,6 @@ export function useRecording(options: { track: () => MediaStreamTrack | undefine
       finally { if (track) void setNativeScreenRecordingDemand(track, false); }
     })();
   });
-  return { settings, state, notice, noticeEvent, noticeTarget, active, successNotice, busy, elapsed, load, configure,
+  return { settings, state, pending, statusKnown, notice, noticeEvent, noticeTarget, active, successNotice, busy, elapsed, load, configure,
     start: () => startCurrent(), stop, withSourceChange };
 }
