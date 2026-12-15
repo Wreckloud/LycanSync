@@ -190,7 +190,7 @@ function watchFileProgress(signal: AbortSignal, failure: string) {
   let timer: ReturnType<typeof setTimeout>;
   function renew() {
     clearTimeout(timer);
-    timer = setTimeout(() => idle.abort(new Error(failure)), 60_000);
+    timer = setTimeout(() => idle.abort(new DOMException(failure, 'TimeoutError')), 60_000);
   }
   renew();
   return { signal: AbortSignal.any([signal, idle.signal]), renew, stop: () => clearTimeout(timer) };

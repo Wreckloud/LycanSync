@@ -14,6 +14,7 @@ export interface Outgoing {
   item?: DraftAttachment;
   progress: number;
   error: string;
+  unconfirmed?: boolean;
   controller: AbortController;
   attemptId: string;
   retried?: boolean;
@@ -22,6 +23,16 @@ export interface Outgoing {
 
 function needsDeclaration(item?: DraftAttachment): item is DraftAttachment & ({ kind: 'FILE' } | { backgroundImage: true }) {
   return item?.kind === 'FILE' || item?.backgroundImage === true;
+}
+
+function missingReceipt(job: Outgoing, reason: unknown) {
+  if (job.state !== 'sending' || job.controller.signal.aborted) return false;
+  // 文件还没读完就停滞时保留具体错误，读完也不代表服务器已保存。
+  if (job.item?.kind === 'FILE' && job.progress < job.item.file.size) return false;
+  if (reason instanceof ApiRequestError) return reason.status === 502 || reason.status === 504;
+  // fetch 断线抛出 TypeError，图片上传和超时则使用 DOMException。
+  return reason instanceof TypeError
+    || (reason instanceof DOMException && (reason.name === 'NetworkError' || reason.name === 'TimeoutError'));
 }
 
 function recordingFile(item: DraftAttachment, signal: AbortSignal): Pick<File, 'name' | 'size' | 'stream'> {
@@ -78,13 +89,12 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
 
   async function failed(job: Outgoing, reason: unknown) {
     if (session.signal.aborted || outgoing.get(job.message.id) !== job) return;
-    // 上传时断线可能只丢了回执，保留原消息编号等同步确认，不自动重传。
-    const uncertain = job.item?.kind === 'IMAGE' && job.state === 'sending'
-      && ((reason instanceof DOMException && (reason.name === 'NetworkError' || reason.name === 'TimeoutError'))
-        || (reason instanceof ApiRequestError && (reason.status === 502 || reason.status === 504)));
+    job.unconfirmed = missingReceipt(job, reason);
     if (job.controller.signal.aborted) job.error = '已取消发送';
-    else if (uncertain) job.error = '未收到图片发送确认，恢复连接后会自动同步。';
-    else job.error = reason instanceof Error ? reason.message : '发送失败';
+    else if (job.unconfirmed) {
+      const kind = job.item?.kind === 'IMAGE' ? '图片' : job.item ? '文件' : '消息';
+      job.error = `未收到${kind}发送确认，恢复连接后会自动同步。`;
+    } else job.error = reason instanceof Error ? reason.message : '发送失败';
     if (needsDeclaration(job.item)) {
       try { await stopFile(job.groupId, job.message.id, job.attemptId, session.signal); }
       catch { /* 断线时服务端会让本次登记过期，重试前再确认。 */ }
@@ -191,6 +201,7 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
     if (job.state !== 'failed' || outgoing.get(job.message.id) !== job) return;
     const controller = job.controller = new AbortController();
     job.state = 'queued';
+    job.unconfirmed = false;
     job.error = '';
     job.progress = 0;
     try {

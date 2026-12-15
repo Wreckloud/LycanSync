@@ -2485,6 +2485,75 @@ test('混合拖入按原顺序逐项压缩图片并原样发送其他文件', as
   await expect(page.locator('.chat-message').last().locator('.chat-message-content')).toHaveText('说明');
 });
 
+test('文件和文字丢失回执后，联网只同步原消息，不再上传或发送', async ({ page }, testInfo) => {
+  await mockChatShell(page);
+  // 路由拦截不会消费上传流，先读完再模拟服务器已收到文件但回执丢失。
+  await page.addInitScript(() => {
+    const request = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      if (init?.body instanceof ReadableStream && String(input).endsWith('/files')) {
+        return request(input, { ...init, body: await new Response(init.body).arrayBuffer() });
+      }
+      return request(input, init);
+    };
+  });
+  let restored = false;
+  const posts: ChatMessage[] = [];
+  await page.route('**/api/groups**', async route => {
+    const request = route.request();
+    const { pathname, searchParams } = new URL(request.url());
+    if (pathname === '/api/groups') return route.fulfill({ json: [group] });
+    if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
+    if (pathname.endsWith('/files/transfers')) {
+      return route.fulfill({ json: restored ? posts.filter(post => post.type === 'FILE') : [] });
+    }
+    if (pathname.includes('/files/transfers/')) return mockFileDeclaration(route);
+    if (pathname.endsWith('/files')) {
+      expect(request.postDataBuffer()).toEqual(Buffer.from([1, 2, 3]));
+      const id = request.headers()['x-file-message'];
+      posts.push(fileMessage(id, 'attachment', 'notes.bin'));
+      return route.fulfill({ status: 502, json: { detail: '连接中断' } });
+    }
+    if (pathname.endsWith('/messages') && request.method() === 'POST') {
+      const id = request.postData()?.match(/name="messageId"\r?\n\r?\n([^\r\n]+)/u)?.[1];
+      if (!id) throw new Error('文字请求缺少 messageId');
+      posts.push({ ...chatMessage(2), id, content: '集合点见附件' });
+      return route.abort('connectionreset');
+    }
+    if (pathname.endsWith('/messages')) {
+      if (!restored && searchParams.has('wait')) return;
+      const cursor = posts.findIndex(post => post.id === searchParams.get('afterMessageId'));
+      return route.fulfill({ json: { messages: restored ? posts.slice(cursor + 1) : [], hasMore: false } });
+    }
+    return route.fulfill({ status: 404 });
+  });
+  await mockTransferPresences(page);
+  await page.goto('/');
+  await page.locator('input[type=file]').setInputFiles({
+    name: 'notes.bin', mimeType: 'application/octet-stream', buffer: Buffer.from([1, 2, 3]),
+  });
+  await expect(page.locator('.composer-attachment')).toHaveCount(1);
+  await page.getByRole('button', { name: '发送消息' }).click();
+  await expect(page.locator('.chat-file-card')).toBeVisible();
+  await page.getByLabel('消息内容').fill('集合点见附件');
+  await page.getByRole('button', { name: '发送消息' }).click();
+  const rows = page.locator('.chat-message');
+  await expect(rows.getByRole('alert')).toHaveText([
+    '未收到文件发送确认，恢复连接后会自动同步。',
+    '未收到消息发送确认，恢复连接后会自动同步。',
+  ], { timeout: 4000 });
+  await page.locator('.chat-panel').screenshot({ path: testInfo.outputPath('unconfirmed.png') });
+  restored = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(rows.getByRole('alert')).toHaveCount(0, { timeout: 3000 });
+  await expect(rows.getByRole('button', { name: '下载文件' })).toBeVisible();
+  await expect(rows).toHaveCount(2);
+  expect(posts).toHaveLength(2);
+  expect(await rows.evaluateAll(items => items.map(row => row.getAttribute('data-message-id')).sort()))
+    .toEqual(posts.map(post => post.id).sort());
+  await page.locator('.chat-panel').screenshot({ path: testInfo.outputPath('confirmed.png') });
+});
+
 test('图片回执丢失后联网自动同步，不用点击重试或重新上传', async ({ page }, testInfo) => {
   await mockChatShell(page);
   let restored = false;

@@ -14,6 +14,7 @@ const props = defineProps<{ groupId: string; message: ChatMessage; job?: Outgoin
 defineEmits<{ retry: [job: Outgoing]; dismiss: [job: Outgoing] }>();
 const kind = computed(() => props.message.type === 'IMAGE' ? 'image' : props.message.attachment && chatMediaFormat(props.message.attachment)?.kind);
 const visual = computed(() => kind.value === 'video' || kind.value === 'image');
+const uploadFailed = computed(() => props.message.attachment?.transferStatus === 'FAILED');
 const sendingText = useLoadingHint(() => !props.message.attachment && Boolean(props.job && props.job.state !== 'failed'));
 // 文件流读完时，桌面代理可能仍在上传；只有服务端响应才能确认发送完成。
 const awaitingConfirmation = computed(() => props.job?.state === 'sending' && props.job.item
@@ -22,10 +23,11 @@ const percent = computed(() => props.job?.state === 'sending' && props.job.item?
   ? Math.floor(100 * props.job.progress / props.job.item.file.size) : undefined);
 const statusText = computed(() => {
   if (!props.job) {
-    if (props.message.attachment?.transferStatus === 'FAILED') return '上传未完成';
+    if (uploadFailed.value) return '上传未完成';
     return props.message.type === 'IMAGE' ? '图片上传中…' : '文件上传中…';
   }
-  if (props.job?.error) return props.job.error;
+  if (props.job.unconfirmed && uploadFailed.value) return '上传未完成，请重试。';
+  if (props.job.error) return props.job.error;
   if (awaitingConfirmation.value) return '正在完成发送…';
   if (percent.value !== undefined) return visual.value && props.job.item
     ? `${formatAttachmentSize(props.job.progress)} / ${formatAttachmentSize(props.job.item.file.size)}`
@@ -37,7 +39,8 @@ const statusText = computed(() => {
 <template>
   <ChatFileCard v-if="message.attachment && !visual" :group-id="groupId" :attachment="message.attachment" pending>
     <template #status>
-      <small :class="{ 'chat-file-error': job?.error }" :role="job?.error ? 'alert' : 'status'">{{ statusText }}</small>
+      <small :class="{ 'chat-file-error': job?.error && (!job.unconfirmed || uploadFailed) }"
+        :role="job?.error ? 'alert' : 'status'">{{ statusText }}</small>
     </template>
     <template #actions>
       <template v-if="job?.state === 'failed'">

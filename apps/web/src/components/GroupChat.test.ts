@@ -160,6 +160,21 @@ it('历史上传失败的慢速检查不拖延新图片显示', async () => {
   } finally { f.scope.stop(); vi.useRealTimers(); }
 });
 
+it('文字发送超时后重试沿用编号，明确拒绝时保留原因', async () => {
+  const f = setup();
+  f.sendMessage.mockRejectedValueOnce(new DOMException('超时', 'TimeoutError'))
+    .mockRejectedValueOnce(new Error('禁止发送'));
+  try {
+    f.transfers.enqueue('first', '消息');
+    const [job] = f.transfers.outgoing.values();
+    await vi.waitFor(() => expect(job.unconfirmed).toBe(true));
+    await f.transfers.retry(job);
+    await vi.waitFor(() => expect(job.error).toBe('禁止发送'));
+    expect(job.unconfirmed).toBe(false);
+    expect(f.sendMessage.mock.calls.map(call => call[4])).toEqual([job.message.id, job.message.id]);
+  } finally { f.transfers.dispose(); f.scope.stop(); }
+});
+
 it('图片登记已过消息游标，重新联网立即核对附件状态，成功后移除重试且不重传', async () => {
   const f = setup();
   const file = new File(['png'], '截图.png', { type: 'image/png' });
