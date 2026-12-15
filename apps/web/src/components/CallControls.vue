@@ -341,9 +341,9 @@ onScopeDispose(() => {
 .call-member-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .call-control-range > span, .call-input-level > span { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .call-control-range input { width: 100%; margin: 0; accent-color: var(--accent); }
-.call-input-level b { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
+.call-input-level b { min-width: 5ch; text-align: right; color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
 .call-input-level > div { display: grid; grid-template-columns: repeat(16, 1fr); gap: 3px; height: 10px; }
-.call-input-level i { border-radius: 2px; background: var(--panel-soft); }
+.call-input-level i { border-radius: 2px; background: var(--panel-soft); transition: background-color var(--motion-feedback-duration) linear; }
 .call-input-level i.is-active { background: var(--accent); }
 .call-shortcut-hint { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 4px 0; border: 0; background: transparent; color: var(--danger); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .call-shortcut-hint svg { flex-shrink: 0; }
