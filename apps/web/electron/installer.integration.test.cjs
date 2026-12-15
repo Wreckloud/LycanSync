@@ -191,9 +191,9 @@ SectionEnd
   function compile(mode) {
     const executable = join(directory, `${mode}.exe`);
     let replacement = join(__dirname, 'installer-upgrade.nsh');
-    if (mode === 'repair' || mode === 'repair-quit') {
+    if (mode === 'repair') {
       const source = readFileSync(replacement, 'utf8');
-      const prompt = /^  MessageBox MB_YESNO\|MB_ICONQUESTION\|MB_DEFBUTTON2 .* \/SD IDNO IDYES \+2\r?$/m;
+      const prompt = /^ +MessageBox MB_YESNO\|MB_ICONQUESTION\|MB_DEFBUTTON2 .* \/SD IDNO IDYES \+2\r?$/m;
       assert.match(source, prompt);
       replacement = join(directory, 'confirmed-repair.nsh');
       writeFileSync(replacement, source.replace(prompt, '  Goto +2'));
@@ -240,7 +240,7 @@ ${mode === 'uninstall' ? '  !insertmacro customRemoveFiles' : `  !insertmacro un
   FileWrite $0 "new-package"
   FileClose $0
 ${mode === 'running' ? `  File /oname=${fixtureExe} "${updatedApp}"` : ''}
-${mode === 'abort' ? '  Abort' : ['quit', 'repair-quit'].includes(mode) ? '  SetErrorLevel 2\n  Quit' : '  Call FinishApplicationReplacement'}
+${mode === 'abort' ? '  Abort' : mode === 'quit' ? '  SetErrorLevel 2\n  Quit' : '  Call FinishApplicationReplacement'}
 ${mode === 'running' ? `  ExecWait '"$INSTDIR\\${fixtureExe}" --updated' $0
   SetErrorLevel $0` : ''}`}
 SectionEnd
@@ -333,17 +333,15 @@ SectionEnd
   assert.notEqual(run(join(terminated, 'data/updater/pending/installer.exe'), [`/D=${terminated}`]).status, 0);
   assert.deepEqual(dataHashes(terminated), terminatedData);
 
-  const repair = compile('repair'); const repairQuit = compile('repair-quit');
+  const repair = compile('repair');
   const unknown = fixture('repair-unknown', upgrade); const unknownData = dataHashes(unknown);
   const unknownBackup = join(unknown, '.lycan-update-backup');
   mkdirSync(unknownBackup);
   writeFileSync(join(unknownBackup, 'old-file'), 'untouched');
-  assert.notEqual(run(upgrade, [`/D=${unknown}`]).status, 0);
-  assert.equal(readFileSync(join(unknownBackup, 'old-file'), 'utf8'), 'untouched');
-  assert.notEqual(run(repairQuit, [`/D=${unknown}`]).status, 0);
+  assert.notEqual(run(quit, [`/D=${unknown}`]).status, 0);
   assert.equal(readFileSync(join(unknown, '.lycan-repair-backup', 'old-file'), 'utf8'), 'untouched');
   assert.equal(readFileSync(join(unknownBackup, 'state'), 'utf8'), 'staged');
-  assert.equal(run(repair, [`/D=${unknown}`]).status, 0);
+  assert.equal(run(upgrade, [`/D=${unknown}`]).status, 0);
   if (existsSync(unknownBackup)) assert.deepEqual(readdirSync(unknownBackup), []);
   assert.equal(readFileSync(join(unknown, 'LycanSync.exe'), 'utf8'), 'new-application');
   assert.equal(readFileSync(join(unknown, '.lycan-repair-backup', 'old-file'), 'utf8'), 'untouched');
@@ -354,6 +352,26 @@ SectionEnd
   assert.equal(readFileSync(join(unknown, '.lycan-repair-backup', 'old-file'), 'utf8'), 'untouched');
   assert.equal(readFileSync(join(unknown, 'LycanSync.exe'), 'utf8'), 'new-application');
   assert.deepEqual(dataHashes(unknown), unknownData);
+
+  // 旧备份里有未知文件时，静默更新和拒绝替换都不能动两份备份。
+  const saved = join(unknown, '.lycan-repair-backup');
+  mkdirSync(unknownBackup, { recursive: true });
+  writeFileSync(join(unknownBackup, 'ffmpeg.dll'), 'recent');
+  assert.notEqual(run(upgrade, [`/D=${unknown}`]).status, 0);
+  assert.equal(readFileSync(join(saved, 'old-file'), 'utf8'), 'untouched');
+  assert.equal(readFileSync(join(unknownBackup, 'ffmpeg.dll'), 'utf8'), 'recent');
+  assert.equal(run(repair, [`/D=${unknown}`]).status, 0);
+  assert.deepEqual(readdirSync(saved), ['ffmpeg.dll']);
+  assert.equal(readFileSync(join(saved, 'ffmpeg.dll'), 'utf8'), 'recent');
+  // 旧备份只含程序文件时，连续修复无需用户操作，始终只留最近一份。
+  for (const version of ['second', 'third']) {
+    mkdirSync(unknownBackup, { recursive: true });
+    writeFileSync(join(unknownBackup, 'ffmpeg.dll'), version);
+    assert.equal(run(upgrade, [`/D=${unknown}`]).status, 0);
+    assert.equal(readFileSync(join(saved, 'ffmpeg.dll'), 'utf8'), version);
+    assert.deepEqual(readdirSync(unknown).filter(name => name.startsWith('.lycan-')), ['.lycan-repair-backup']);
+    assert.deepEqual(dataHashes(unknown), unknownData);
+  }
 
   const partial = fixture('partial-restore', quit); const partialData = dataHashes(partial);
   assert.notEqual(run(join(partial, 'data/updater/pending/installer.exe'), [`/D=${partial}`]).status, 0);
@@ -382,6 +400,33 @@ SectionEnd
     '回退状态无法更新时，必须保留所有备份文件供下次恢复');
   assert.equal(run(upgrade, [`/D=${cleanupBlocked}`]).status, 0);
   assert.deepEqual(dataHashes(cleanupBlocked), cleanupBlockedData);
+
+  // 复现旧版清理时 DLL 被占用、state 却先被删除，下一轮误触发第二次修复的问题。
+  const committed = fixture('committed-cleanup', upgrade);
+  const committedData = dataHashes(committed);
+  const stale = join(committed, '.lycan-update-backup');
+  const preserved = join(committed, '.lycan-repair-backup');
+  mkdirSync(stale);
+  mkdirSync(preserved);
+  writeFileSync(join(preserved, 'old-file'), 'untouched');
+  writeFileSync(join(stale, 'state'), 'committed');
+  writeFileSync(join(stale, 'ffmpeg.dll'), 'obsolete');
+  assert.notEqual(runWhileLocked(join(stale, 'ffmpeg.dll'), upgrade, committed).status, 0);
+  assert.equal(readFileSync(join(stale, 'state'), 'utf8'), 'committed');
+  assert.equal(readFileSync(join(committed, 'LycanSync.exe'), 'utf8'), 'old-application');
+  assert.equal(run(upgrade, [`/D=${committed}`]).status, 0);
+  assert.ok(!existsSync(stale));
+  assert.equal(readFileSync(join(preserved, 'old-file'), 'utf8'), 'untouched');
+  assert.deepEqual(dataHashes(committed), committedData);
+
+  const nested = join(preserved, 'resources');
+  mkdirSync(nested);
+  symlinkSync(join(committed, 'data'), join(nested, 'linked-data'), 'junction');
+  mkdirSync(stale);
+  writeFileSync(join(stale, 'new-file'), 'untouched');
+  assert.notEqual(run(repair, [`/D=${committed}`]).status, 0);
+  assert.deepEqual(dataHashes(committed), committedData);
+  assert.equal(readFileSync(join(stale, 'new-file'), 'utf8'), 'untouched');
 
   const locked = fixture('locked', upgrade); const lockedData = dataHashes(locked);
   assert.notEqual(runWhileLocked(join(locked, 'ffmpeg.dll'), join(locked, 'data/updater/pending/installer.exe'), locked).status, 0);

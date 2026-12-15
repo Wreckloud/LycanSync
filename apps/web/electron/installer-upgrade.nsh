@@ -85,6 +85,65 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+; 当前 NSIS 的 RMDir /r 会跟随目录链接。逐层检查 $0，遇到链接或占用就留下目录。
+Function RemoveBackupDirectory
+  System::Call 'kernel32::GetFileAttributesW(w r0) i .r3'
+  IntOp $3 $3 & 0x410
+  ${If} $3 != 16
+    Return
+  ${EndIf}
+  FindFirst $1 $2 "$0\*"
+  ${DoWhile} $2 != ""
+    ${If} $2 != "."
+    ${AndIf} $2 != ".."
+      ; 截断后的路径可能指向同名的其他文件，或再次指向父目录。
+      StrLen $3 "$0\$2"
+      IntOp $3 $3 + 1
+      ${If} $3 >= ${NSIS_MAX_STRLEN}
+        ${Break}
+      ${EndIf}
+      System::Call 'kernel32::GetFileAttributesW(w "$0\$2") i .r3'
+      IntOp $3 $3 & 0x410
+      ${If} $3 == 16
+        Push $0
+        Push $1
+        StrCpy $0 "$0\$2"
+        Call RemoveBackupDirectory
+        Pop $1
+        Pop $0
+      ${ElseIf} $3 == 0
+        Delete "$0\$2"
+      ${EndIf}
+    ${EndIf}
+    FindNext $1 $2
+  ${Loop}
+  FindClose $1
+  RMDir "$0"
+FunctionEnd
+
+!macro LycanCleanBackupEntry NAME KIND
+  StrCpy $0 "$lycanBackupRoot\${NAME}"
+  ${If} ${FileExists} "$0"
+    !if "${KIND}" == "directory"
+      Call RemoveBackupDirectory
+    !else
+      Delete "$0"
+    !endif
+    ${If} ${FileExists} "$0"
+      Return
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+Function CleanCommittedBackup
+  SetOutPath "$INSTDIR"
+  ClearErrors
+  ; 只清理程序清单。文件仍被占用时保留 committed，下次只需继续清理。
+  !insertmacro LycanApplicationEntries LycanCleanBackupEntry
+  Delete "$lycanBackupRoot\state"
+  RMDir "$lycanBackupRoot"
+FunctionEnd
+
 Function RestoreApplicationReplacement
   ${If} $lycanReplacementPending != "1"
     Return
@@ -97,25 +156,63 @@ Function RestoreApplicationReplacement
     ; 回退已完成，清理失败后也只能重试清理，不能再用部分备份回退。
     StrCpy $0 "committed"
     Call WriteReplacementState
-    RMDir /r "$lycanBackupRoot"
+    Call CleanCommittedBackup
   ${Else}
     MessageBox MB_OK|MB_ICONSTOP "无法恢复程序文件：$lycanReplacementFailure。请完全退出 LycanSync 后重试。请保留 data 和升级备份。" /SD IDOK
   ${EndIf}
 FunctionEnd
 
+!macro LycanMatchProgramFile NAME KIND
+  !if "${KIND}" == "file"
+    ${If} $2 == "${NAME}"
+      StrCpy $3 "known"
+    ${EndIf}
+  !endif
+!macroend
+
+!macro LycanRemoveRepairFile NAME KIND
+  !if "${KIND}" == "file"
+    Delete "$INSTDIR\.lycan-repair-backup\${NAME}"
+  !endif
+!macroend
+
+Function RemovePreviousRepairBackup
+  ; 只有清单内的普通程序文件可以直接替换。旧备份里的目录可能混有用户文件。
+  FindFirst $1 $2 "$INSTDIR\.lycan-repair-backup\*"
+  ${DoWhile} $2 != ""
+    ${If} $2 != "."
+    ${AndIf} $2 != ".."
+      System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR\.lycan-repair-backup\$2") i .r3'
+      IntOp $3 $3 & 0x410
+      ${If} $3 == 0
+        !insertmacro LycanApplicationEntries LycanMatchProgramFile
+      ${EndIf}
+      ${If} $3 != "known"
+        FindClose $1
+        MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "继续更新会删除旧备份里的所有文件。账号、设置和录像会保留。是否继续？" /SD IDNO IDYES +2
+        Abort
+        StrCpy $0 "$INSTDIR\.lycan-repair-backup"
+        Call RemoveBackupDirectory
+        Return
+      ${EndIf}
+    ${EndIf}
+    FindNext $1 $2
+  ${Loop}
+  FindClose $1
+  ; 未经确认只删清单文件，即使枚举中断或目录内容发生变化也不递归删除。
+  !insertmacro LycanApplicationEntries LycanRemoveRepairFile
+  RMDir "$INSTDIR\.lycan-repair-backup"
+FunctionEnd
+
 Function PreserveUnknownReplacementBackup
-  ; 无法识别的备份不参与回退或自动删除，只在用户确认后移开。
   !insertmacro LycanCheckEntry ".lycan-repair-backup" directory
   ${If} ${FileExists} "$INSTDIR\.lycan-repair-backup"
-    MessageBox MB_OK|MB_ICONSTOP "此目录已有一份保留的修复备份。请先把 .lycan-repair-backup 移到安全位置，再重试。请保留 data。" /SD IDOK
-    Abort
+    Call RemovePreviousRepairBackup
   ${EndIf}
-  MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "上次升级未完成。是否修复安装？修复会重新安装程序，保留账号设置、录像和旧备份。" /SD IDNO IDYES +2
-  Abort
   ClearErrors
   Rename "$lycanBackupRoot" "$INSTDIR\.lycan-repair-backup"
   ${If} ${Errors}
-    MessageBox MB_OK|MB_ICONSTOP "无法移开旧升级备份。请关闭打开该目录的程序，确认目录可写后重试。" /SD IDOK
+    MessageBox MB_OK|MB_ICONSTOP "更新已停止，无法保留上次更新的文件。请完全退出 LycanSync 后重试。" /SD IDOK
     Abort
   ${EndIf}
 FunctionEnd
@@ -163,15 +260,19 @@ Function PrepareApplicationReplacement
   !insertmacro LycanCheckEntry ".lycan-update-backup" directory
   ${If} ${FileExists} "$lycanBackupRoot"
     ClearErrors
-    FileOpen $1 "$lycanBackupRoot\state" r
-    FileRead $1 $0
-    FileClose $1
-    ${If} ${Errors}
-      StrCpy $0 ""
+    StrCpy $0 ""
+    ${If} ${FileExists} "$lycanBackupRoot\state"
+      !insertmacro LycanCheckEntry ".lycan-update-backup\state" file
+      FileOpen $1 "$lycanBackupRoot\state" r
+      ${If} ${Errors}
+        MessageBox MB_OK|MB_ICONSTOP "无法读取上次更新的记录，更新已停止。请完全退出 LycanSync 后重试。" /SD IDOK
+        Abort
+      ${EndIf}
+      FileRead $1 $0
+      FileClose $1
     ${EndIf}
     ${If} $0 == "committed"
-      SetOutPath "$INSTDIR"
-      RMDir /r "$lycanBackupRoot"
+      Call CleanCommittedBackup
     ${ElseIf} $0 == "preparing"
     ${OrIf} $0 == "staged"
       StrCpy $lycanReplacementPending "1"
@@ -189,7 +290,7 @@ Function PrepareApplicationReplacement
       ${EndIf}
     ${EndIf}
     ${If} ${FileExists} "$lycanBackupRoot"
-      MessageBox MB_OK|MB_ICONSTOP "上次升级的备份仍无法处理。请关闭 LycanSync 并确认安装目录可写后重试。请保留 data 和升级备份。" /SD IDOK
+      MessageBox MB_OK|MB_ICONSTOP "更新已停止，无法清理上次更新的文件。请完全退出 LycanSync 后重试。" /SD IDOK
       Abort
     ${EndIf}
   ${EndIf}
@@ -227,11 +328,9 @@ Function FinishApplicationReplacement
   ${If} $lycanReplacementPrepared == "1"
     SetDetailsPrint textonly
     DetailPrint "正在清理旧程序暂存…"
-    SetOutPath "$INSTDIR"
-    RMDir /r "$lycanBackupRoot"
-    ${If} ${FileExists} "$lycanBackupRoot"
-      MessageBox MB_OK|MB_ICONEXCLAMATION "新版已安装，但旧版备份未能清理。请保留 data 文件夹，并在下次升级前处理 .lycan-update-backup。" /SD IDOK
-    ${EndIf}
+    Call CleanCommittedBackup
+    ; 新版已可用，残留暂存留到下次安装时自动重试。
+    ClearErrors
     SetDetailsPrint lastused
   ${EndIf}
 FunctionEnd
