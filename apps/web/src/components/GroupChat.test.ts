@@ -56,7 +56,7 @@ function messageLookup(findTop: (id: string) => number | undefined) {
 
 function setup(cache: AccountCache | null = null) {
   const scope = effectScope();
-  const props = reactive({ stickersEnabled: false, group: { id: 'first', name: '群聊' }, members: [], user: { id: 'self', nickname: '自己' }, syncError: '', recordingAttachment: undefined as RecordingLibraryEntry | undefined });
+  const props = reactive({ group: { id: 'first', name: '群聊' }, members: [], user: { id: 'self', nickname: '自己' }, syncError: '', recordingAttachment: undefined as RecordingLibraryEntry | undefined });
   const findMessages = vi.fn(async (_groupId: string, _cursor?: unknown, _signal?: AbortSignal): Promise<ChatMessagePage> =>
     ({ messages: [], hasMore: false }));
   vi.mocked(requestMessages).mockImplementation(findMessages);
@@ -803,7 +803,6 @@ it('午夜更新日历基准，后台取消日历任务，销毁后不残留计�
 
 it('贴纸读取慢时保留添加顺序，等待所有附件就绪后才能发送', async () => {
   const f = setup();
-  f.props.stickersEnabled = true;
   const first = deferred<Response>();
   const png = () => new Response(readFileSync(new URL('../../public/stickers/ok.png', import.meta.url)), { headers: { 'Content-Type': 'image/png' } });
   f.fetchMedia.mockReturnValueOnce(first.promise).mockResolvedValueOnce(png());
@@ -826,7 +825,6 @@ it('贴纸读取慢时保留添加顺序，等待所有附件就绪后才能发�
 
 it.each(['移除', '切群'])('贴纸读取期间%s，迟到的结果不会恢复附件或提示失败', async action => {
   const f = setup();
-  f.props.stickersEnabled = true;
   const response = deferred<Response>();
   f.fetchMedia.mockReturnValueOnce(response.promise);
   try {

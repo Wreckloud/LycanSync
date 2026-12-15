@@ -45,7 +45,7 @@ type LoadingSticker = {
   id: string; stickerName: string; previewUrl: string; imageRequest: AbortController; preparing: true; file?: never;
 };
 type ComposerAttachment = PendingAttachment | LoadingSticker;
-const props = defineProps<{ group: GroupSummary; members: GroupMember[]; user: AuthUser; actionsOnRight: boolean; stickersEnabled: boolean;
+const props = defineProps<{ group: GroupSummary; members: GroupMember[]; user: AuthUser;
   syncError?: string; syncRetrying?: boolean; recordingAttachment?: RecordingLibraryEntry; switchingGroup?: boolean;
   readState?: UnreadSnapshot; reading?: boolean }>();
 const emit = defineEmits<{ initialLoad: [groupId: string]; groupAccessLost: [groupId: string]; retrySync: []; recordingConsumed: [] }>();
@@ -446,7 +446,7 @@ let limitsRequest: ReturnType<typeof uploadLimits> | undefined;
 let imagePreparation = Promise.resolve();
 
 async function addSticker(source: string, name: string) {
-  if (!props.stickersEnabled || props.group.suspendedAt || reeditBusy.value) return;
+  if (props.group.suspendedAt || reeditBusy.value) return;
   clearAttachmentErrors();
   messageInput.value?.focus({ preventScroll: true });
   // 先按点选顺序占位，读取期间仍可移除或继续添加其他附件。
@@ -1020,9 +1020,8 @@ onScopeDispose(() => {
     </div>
     <div class="composer-shell">
       <p v-if="group.suspendedAt" class="chat-suspended" role="status">{{ group.suspensionReason === 'SERVICE_ENDED' ? '群组服务已到期' : '群组已由服主停用' }}，目前仅可查看历史消息。</p>
-      <form v-else class="composer" :class="{ 'actions-on-right': actionsOnRight }" @submit.prevent="submit()">
+      <form v-else class="composer" @submit.prevent="submit()">
         <input ref="fileInput" type="file" hidden multiple @change="chooseFiles" />
-        <button type="button" aria-label="添加文件" :disabled="reeditBusy" @click="fileInput?.click()"><Plus :size="16" /></button>
         <div ref="composerViewport" class="composer-content">
           <div ref="composerContent">
             <div v-if="editingDeleted" class="chat-reply-quote chat-reply-draft chat-reedit-draft">
@@ -1075,7 +1074,8 @@ onScopeDispose(() => {
             <textarea ref="messageInput" v-model="text" aria-label="消息内容" maxlength="2000" rows="1" spellcheck="false" autocorrect="off" placeholder="发送消息" :readonly="reeditBusy" @input="resizeMessageInput" @keydown="handleKeydown" @paste="handlePaste" />
           </div>
         </div>
-        <ChatStickerPicker v-if="stickersEnabled" :disabled="reeditBusy" @select="addSticker" />
+        <ChatStickerPicker :disabled="reeditBusy" @select="addSticker" />
+        <button type="button" aria-label="添加文件" :disabled="reeditBusy" @click="fileInput?.click()"><Plus :size="16" /></button>
         <button type="submit" aria-label="发送消息" :disabled="!canSend" :aria-busy="preparing || reeditBusy" :title="attachmentPreparingHint ? '正在准备附件…' : undefined">
           <LoaderCircle v-if="attachmentPreparingHint || reeditBusy" class="chat-pending-icon" :size="15" aria-hidden="true" />
           <Send v-else :size="15" />

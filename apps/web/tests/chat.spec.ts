@@ -487,10 +487,6 @@ async function openComposer(page: Page) {
 }
 
 test('聊天图标悬浮渐亮，贴纸菜单展开收起时保留焦点与减少动态效果偏好', async ({ page }, testInfo) => {
-  await page.addInitScript(id => {
-    localStorage.setItem('lycansync.chat-stickers.v1.' + id, 'true');
-    localStorage.setItem('lycansync.chat-actions-right.v1.' + id, 'true');
-  }, user.id);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await openComposer(page);
   const button = (name: string) => page.getByRole('button', { name, exact: true });
@@ -620,16 +616,7 @@ test('贴纸先加入草稿，和文件按顺序发送，引用跟随正文或�
     await button('回复群主的消息').first().click();
   };
   await expect(input).toBeVisible();
-  await expect(button('贴纸')).toHaveCount(0);
-  await button('设置').click();
-  await button('实验性功能').click();
-  const toggle = page.getByRole('checkbox', { name: '聊天贴纸' });
-  await expect(toggle).not.toBeChecked();
-  await toggle.check();
-  await page.locator('.settings-view').screenshot({ path: testInfo.outputPath('stickers-settings.png'), animations: 'disabled' });
-  await button('返回应用').click();
   await expect(button('贴纸')).toBeVisible();
-  await page.reload();
   await page.setViewportSize({ width: 680, height: 560 });
   await button('贴纸').click();
   await expect(menu.getByRole('button')).toHaveCount(12);
@@ -680,10 +667,6 @@ test('贴纸先加入草稿，和文件按顺序发送，引用跟随正文或�
   await page.route('**/api/chat/upload-limits', route => route.fulfill({ json: {
     maxFileBytes: 1024 ** 2, maxStorageBytes: 1024 ** 3, imageTransferSupported: true,
   } }));
-  await button('设置').click();
-  await button('实验性功能').click();
-  await page.getByRole('checkbox', { name: '聊天操作靠右' }).check();
-  await button('返回应用').click();
   await button('贴纸').click();
   const centers = await Promise.all(['贴纸', '添加文件', '发送消息'].map(name => button(name).evaluate(element => {
     const box = element.getBoundingClientRect();
@@ -715,7 +698,8 @@ test('贴纸先加入草稿，和文件按顺序发送，引用跟随正文或�
   await peer.goto('/');
   await expect(peer.locator('.chat-image')).toHaveCount(3);
   await expect(peer.locator('.chat-image').last()).toHaveCSS('width', '96px');
-  await expect(peer.getByRole('button', { name: '贴纸', exact: true })).toHaveCount(0);
+  await expect(peer.getByRole('button', { name: '贴纸', exact: true })).toBeVisible();
+  await page.bringToFront();
   await page.setViewportSize({ width: 680, height: 560 });
   const strip = page.getByRole('region', { name: '待发送贴纸' });
   await addSticker('收到');
@@ -761,16 +745,10 @@ test('贴纸先加入草稿，和文件按顺序发送，引用跟随正文或�
   await expect(button('预览贴纸：欢呼')).toBeEnabled();
   await page.setViewportSize({ width: 1080, height: 700 });
   await expect(strip).not.toHaveClass(/can-scroll/);
-  await button('设置').click();
-  await button('实验性功能').click();
-  await toggle.uncheck();
-  await button('返回应用').click();
-  await expect(button('贴纸')).toHaveCount(0);
-  await expect(page.locator('.composer')).toHaveClass(/actions-on-right/);
   await peer.close();
 });
 
-test('实验性功能独立记住低延迟和聊天操作位置，切换布局保留草稿和附件', async ({ page }, testInfo) => {
+test('聊天操作固定靠右，调整实验性低延迟模式保留草稿和附件', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1024, height: 640 });
   await openComposer(page);
   const button = (name: string) => page.getByRole('button', { name, exact: true });
@@ -779,7 +757,7 @@ test('实验性功能独立记住低延迟和聊天操作位置，切换布局�
   const add = button('添加文件');
   const send = button('发送消息');
   const lowLatency = page.getByRole('checkbox', { name: '低延迟模式' });
-  const right = page.getByRole('checkbox', { name: '聊天操作靠右' });
+  const sticker = button('贴纸');
   const openExperiments = async () => {
     await button('设置').click();
     await button('实验性功能').click();
@@ -787,15 +765,13 @@ test('实验性功能独立记住低延迟和聊天操作位置，切换布局�
 
   await expect(send).toBeDisabled();
   await input.fill('周末一起玩吗？');
-  expect((await add.boundingBox())!.x).toBeLessThan((await input.boundingBox())!.x);
+  expect((await sticker.boundingBox())!.x).toBeGreaterThan((await input.boundingBox())!.x);
   const iconColor = await add.evaluate(button => getComputedStyle(button).color);
   await composer.screenshot({ path: testInfo.outputPath('default.png'), animations: 'disabled' });
   await openExperiments();
   await expect(lowLatency).toBeChecked();
-  await expect(right).not.toBeChecked();
+  await expect(page.getByRole('checkbox', { name: /聊天操作靠右|聊天贴纸/ })).toHaveCount(0);
   await page.locator('.settings-view').screenshot({ path: testInfo.outputPath('experiments.png'), animations: 'disabled' });
-  await right.check();
-  await expect(lowLatency).toBeChecked();
   await lowLatency.uncheck();
   await expect.poll(() => page.evaluate(id => JSON.parse(localStorage.getItem(
     'lycansync.audio-preferences.v1.' + id) ?? '{}').lowLatency, user.id)).toBe(false);
@@ -815,12 +791,14 @@ test('实验性功能独立记住低延迟和聊天操作位置，切换布局�
   await composer.screenshot({ path: testInfo.outputPath('right.png'), animations: 'disabled' });
   await input.focus();
   await page.keyboard.press('Tab');
+  await expect(sticker).toBeFocused();
+  await page.keyboard.press('Tab');
   await expect(add).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(send).toBeFocused();
 
   await page.reload();
-  await expect(composer).toHaveClass(/actions-on-right/);
+  await expect(sticker).toBeVisible();
   await expect(send).toBeDisabled();
   const chooser = page.waitForEvent('filechooser');
   await add.click();
@@ -832,11 +810,9 @@ test('实验性功能独立记住低延迟和聊天操作位置，切换布局�
   await composer.screenshot({ path: testInfo.outputPath('multiline.png'), animations: 'disabled' });
   await openExperiments();
   await expect(lowLatency).not.toBeChecked();
-  await expect(right).toBeChecked();
   await lowLatency.check();
-  await right.uncheck();
   await button('返回应用').click();
-  await expect(composer).not.toHaveClass(/actions-on-right/);
+  await expect(sticker).toBeVisible();
   await expect(input).toHaveValue('这是路线\n周六见');
   await expect(composer.locator('.composer-attachment-name')).toHaveText('路线.txt');
 });
@@ -2297,7 +2273,6 @@ test('极窄、极扁和微小图片保留操作空间，上传完成后边界�
 test('图片后台上传时后图和文字先送达，双方仍按登记顺序就地更新', async ({ page, context }, testInfo) => {
   const peer = await context.newPage();
   await page.setViewportSize({ width: 900, height: 900 });
-  await page.addInitScript(id => localStorage.setItem('lycansync.chat-stickers.v1.' + id, 'true'), user.id);
   const posts: ChatMessage[] = [];
   const attempts = new Map<string, string>();
   const originals = new Map<string, Buffer>();

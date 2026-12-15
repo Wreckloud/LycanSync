@@ -73,7 +73,6 @@ import { readWithRetry } from './auth/readWithRetry';
 import { ApiRequestError, type AuthUser, type ProfileUpdate } from './auth/authApi';
 import type { SettingsSectionId } from './settings/settingsSections';
 import { usePresenceVisibility } from './settings/usePresenceVisibility';
-import { useChatLayout } from './settings/useChatLayout';
 import { useActivityMappings } from './settings/useActivityMappings';
 import { useAudioShortcuts, type VoiceMode } from './settings/useAudioShortcuts';
 import { useCallSoundPreferences } from './settings/useCallSoundPreferences';
@@ -112,7 +111,6 @@ const ROOM_OCCUPANCY_REFRESH_INTERVAL_MS = 5_000;
 const ROOM_OCCUPANCY_MAX_AGE_MS = 30_000;
 const RECENT_GROUP_DETAILS = 2;
 const audioPreferences = useAudioPreferences(props.user.id);
-const chatLayout = useChatLayout(props.user.id);
 const { inputGain, outputVolume, backgroundMediaVolume, focusedShareVolume, focusedMediaBackground, voiceVolumeBalance } = audioPreferences;
 const audioProcessing = audioPreferences.processing;
 const callSoundPreferences = useCallSoundPreferences(props.user.id);
@@ -1592,7 +1590,6 @@ function participantListening(participant: Participant) {
         <div class="group-conversation" :class="{ 'member-sidebar-collapsed': hideMemberSidebar }">
           <div class="conversation-main">
             <GroupChat v-if="selectedGroup" :key="selectedGroup.id" :group="selectedGroup"
-              :actions-on-right="chatLayout.actionsOnRight.value" :stickers-enabled="chatLayout.stickersEnabled.value"
               :read-state="chatSnapshots.get(selectedGroup.id)" :reading="readingGroup === selectedGroup.id && !profileCardsBlocked"
               :switching-group="!initialLoading"
               :recording-attachment="recordingShare.pending.value?.groupId === selectedGroup.id ? recordingShare.pending.value.entry : undefined"
@@ -1723,7 +1720,7 @@ function participantListening(participant: Participant) {
       :share-quality="rtc.screenShareActive ? rtc.currentScreenShareQuality : captureQuality"
       :custom-share-quality="rtc.screenShareActive ? rtc.currentCustomScreenShareQuality : captureCustomQuality"
       :change-share-quality="changeScreenShareQuality" :change-share-audio="changeScreenShareAudio" :shared-audio="sharingAudio"
-      :chat-layout="chatLayout" :allow-screen-annotations="allowScreenAnnotations" :change-screen-annotations="setAllowScreenAnnotations"
+      :allow-screen-annotations="allowScreenAnnotations" :change-screen-annotations="setAllowScreenAnnotations"
       :show-desktop-annotations="showDesktopAnnotations" :change-desktop-annotations="setShowDesktopAnnotations"
       :recording="recording" :preferences="audioPreferences" :audio-output="audioOutput" :rtc="rtc" :microphone-test="microphoneTest" :microphone-devices="microphoneDevices" :diagnostic-report="diagnosticReport" :input-level-percent="localInputLevelPercent"
       :activity="currentActivity" :public-activity="sharedActivity" :presence-status="publicPresenceStatus" :show-activity="showActivity" :show-last-online="showLastOnline" :activity-error="activityVisibilityError || presenceSyncError"
