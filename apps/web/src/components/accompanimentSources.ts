@@ -1,17 +1,17 @@
-import qqmusic from '../preview/assets/qq-music.png';
-import netease from '../preview/assets/netease.png';
-import kugou from '../preview/assets/kugou.png';
-import kuwo from '../preview/assets/kuwo.png';
-import soda from '../preview/assets/soda.png';
-import spotify from '../preview/assets/spotify.png';
-import chrome from '../preview/assets/chrome.png';
-import edge from '../preview/assets/edge.png';
-import firefox from '../preview/assets/firefox.png';
-import vlc from '../preview/assets/vlc.png';
-import potplayer from '../preview/assets/potplayer.png';
-import mediaplayer from '../preview/assets/media-player.png';
-import legacyplayer from '../preview/assets/legacy-player.png';
-import moviestv from '../preview/assets/movies-tv.png';
+import qqmusic from '../assets/accompaniment/qq-music.png';
+import netease from '../assets/accompaniment/netease.png';
+import kugou from '../assets/accompaniment/kugou.png';
+import kuwo from '../assets/accompaniment/kuwo.png';
+import soda from '../assets/accompaniment/soda.png';
+import spotify from '../assets/accompaniment/spotify.png';
+import chrome from '../assets/accompaniment/chrome.png';
+import edge from '../assets/accompaniment/edge.png';
+import firefox from '../assets/accompaniment/firefox.png';
+import vlc from '../assets/accompaniment/vlc.png';
+import potplayer from '../assets/accompaniment/potplayer.png';
+import mediaplayer from '../assets/accompaniment/media-player.png';
+import legacyplayer from '../assets/accompaniment/legacy-player.png';
+import moviestv from '../assets/accompaniment/movies-tv.png';
 
 export const accompanimentIcons: Record<string, string> = { qqmusic, netease, kugou, kuwo, soda, spotify, chrome, edge, firefox, vlc,
   potplayer, mediaplayer, legacyplayer, moviestv };
