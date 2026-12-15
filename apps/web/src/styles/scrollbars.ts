@@ -15,8 +15,15 @@ function fadeScrollbar(element: HTMLElement, visible: boolean) {
   });
   fades.set(element, fade);
   if (visible) fade.onfinish = () => {
+    if (fades.get(element) !== fade) return;
+    // 切换页面时节点可能先于淡入结束被移除，此时已无法读取动画样式。
+    if (!element.isConnected) {
+      fade.cancel();
+      fades.delete(element);
+      return;
+    }
     // 首次溢出或键盘聚焦时鼠标可能一直在外面，不会产生离开事件。
-    if (fades.get(element) === fade && !element.matches(':hover')) fadeScrollbar(element, false);
+    if (!element.matches(':hover')) fadeScrollbar(element, false);
   };
 }
 
