@@ -2,6 +2,7 @@
 import '../chat/chat.css';
 import { computed, inject, nextTick, onMounted, onScopeDispose, reactive, ref, watch } from 'vue';
 import { useChatScroll } from '../chat/useChatScroll';
+import type { UnreadSnapshot } from '../chat/useChatActivity';
 import { useComposerHeight } from '../chat/useComposerHeight';
 import { useGroupMessages } from '../chat/useGroupMessages';
 import { ACCOUNT_CACHE } from '../cache/localCache';
@@ -37,7 +38,8 @@ type PendingAttachment = DraftAttachment & {
   imageRequest?: AbortController;
   originalSizeError?: string;
 };
-const props = defineProps<{ group: GroupSummary; members: GroupMember[]; user: AuthUser; syncError?: string; syncRetrying?: boolean; recordingAttachment?: RecordingLibraryEntry; switchingGroup?: boolean }>();
+const props = defineProps<{ group: GroupSummary; members: GroupMember[]; user: AuthUser; syncError?: string; syncRetrying?: boolean;
+  recordingAttachment?: RecordingLibraryEntry; switchingGroup?: boolean; readState?: UnreadSnapshot; reading?: boolean }>();
 const emit = defineEmits<{ initialLoad: [groupId: string]; groupAccessLost: [groupId: string]; retrySync: []; recordingConsumed: [] }>();
 const pendingPreview = ref<PendingAttachment | null>(null);
 const cache = inject(ACCOUNT_CACHE, null);
@@ -174,12 +176,33 @@ let calendarTimer: ReturnType<typeof setTimeout> | null = null;
 let disposed = false;
 
 const members = computed(() => new Map(props.members.map((member) => [member.userId, member])));
-const scroll = useChatScroll(() => { void loadOlder(); });
+const scroll = useChatScroll(() => { void loadOlder(); }, {
+  getSnapshot: () => props.readState,
+  canRead: (): boolean => !!props.reading && synchronized.value && document.hasFocus()
+    && document.visibilityState === 'visible' && !viewedMedia.value && !deleteTarget.value && !pendingPreview.value,
+  locate: locateUnread,
+});
 const { showMessageJump, messageJumpLabel, jumpToMessages, onScroll, onScrollEnd, onWheel, cancelScrollFollow } = scroll;
 const synchronization = useGroupMessages({ getGroupId: () => props.group.id, getUserId: () => props.user.id, cache, scroll,
   onInitialLoad: groupId => emit('initialLoad', groupId), onGroupAccessLost: groupId => emit('groupAccessLost', groupId) });
-const { messages: confirmed, initialLoaded, pollError, historyError, refreshing, loadingOlder, hasMore, replySupported,
+const { messages: confirmed, initialLoaded, synchronized, pollError, historyError, refreshing, loadingOlder, hasMore, replySupported,
   deletionSupported, reeditSupported, applyDeletions, isDeleted, redactDeleted, appendMessages, loadOlder, retryRefresh } = synchronization;
+watch([() => props.readState, () => props.reading, synchronized, confirmed, viewedMedia, deleteTarget, pendingPreview], () => {
+  if (props.readState) scroll.updateReadMessages();
+}, { flush: 'post' });
+
+async function locateUnread(id: string) {
+  replyNotice.value = '';
+  // 每次最多翻三页，避免多年未上线的账号一次渲染全部历史。
+  for (let page = 0; page < 3 && !disposed && hasMore.value && !loadingOlder.value; page++) {
+    if (props.readState?.unreadMessageIds[0] !== id || confirmed.value.some(message => message.id === id)) return;
+    await loadOlder();
+    if (historyError.value) { replyNotice.value = historyError.value; return; }
+  }
+  if (!disposed && hasMore.value && !confirmed.value.some(message => message.id === id)) {
+    replyNotice.value = '首条未读还在更早的记录中，再点一次继续查找。';
+  }
+}
 const messages = computed(() => {
   if (!transfers.outgoing.size) return confirmed.value;
   const ids = new Set(confirmed.value.map(message => message.id));
@@ -336,12 +359,14 @@ function leaveReedit(discard: boolean) {
   void nextTick(resizeMessageInput);
 }
 // 首次消息读取失败仍在原读取区域展示，已有消息时与成员同步共用顶部反馈。
-const syncError = computed(() => initialLoaded.value || !pollError.value ? pollError.value || props.syncError : '');
+const syncError = computed(() => initialLoaded.value || !pollError.value
+  ? pollError.value || props.syncError || scroll.progress?.error.value : '');
 // 等待新消息时，成员状态仍可独立重试。
 const retrying = computed(() => pollError.value ? refreshing.value : !!props.syncRetrying);
 function retrySync() {
   if (props.syncError) emit('retrySync');
   if (pollError.value) void retryRefresh();
+  if (scroll.progress?.error.value) void scroll.progress.retry();
 }
 const initialLoadingHint = useLoadingHint(() => !initialLoaded.value && !messages.value.length && !pollError.value);
 const historyLoadingHint = useLoadingHint(() => loadingOlder.value);
@@ -881,7 +906,8 @@ onScopeDispose(() => {
             <button v-if="message.deleted && message.senderUserId === user.id && !group.suspendedAt && reedits?.entries.has(message.id)"
               type="button" class="chat-reedit-link" :disabled="reeditBusy || !!editingDeleted" @click="requestReedit(message.id)">重新编辑</button>
           </article>
-          <article v-else class="chat-message" :id="`chat-message-${message.id}`" :data-message-id="message.id" tabindex="-1" :class="{ 'is-own': message.senderUserId === user.id, 'is-text': message.type === 'TEXT', 'is-grouped': !startsNewMessageGroup(message, index) }">
+          <article v-else class="chat-message" :id="`chat-message-${message.id}`" :data-message-id="message.id"
+            :data-transfer-status="message.attachment?.transferStatus" tabindex="-1" :class="{ 'is-own': message.senderUserId === user.id, 'is-text': message.type === 'TEXT', 'is-grouped': !startsNewMessageGroup(message, index) }">
             <template v-if="startsNewMessageGroup(message, index)">
               <img v-if="senderAvatar(message)" class="chat-message-avatar" :src="senderAvatar(message)" alt="" />
               <span v-else class="chat-message-avatar chat-message-initial">{{ senderName(message).slice(0, 1) }}</span>
@@ -933,7 +959,8 @@ onScopeDispose(() => {
         </div>
         <Transition name="surface-panel">
           <button v-if="showMessageJump && messages.length" type="button" class="chat-jump" :aria-label="messageJumpLabel" @click="jumpToMessages">
-            <ArrowDown :size="13" /><span>{{ messageJumpLabel }}</span>
+            <MessageSquareText v-if="readState?.unreadCount" :size="13" /><ArrowDown v-else :size="13" />
+            <span>{{ messageJumpLabel }}</span>
           </button>
         </Transition>
       </div>

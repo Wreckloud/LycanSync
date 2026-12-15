@@ -431,6 +431,8 @@ function rememberGroupDetail(detail: GroupDetail) {
 }
 
 function revokeGroupCache(groupId: string) {
+  transfers.revokeGroup(groupId);
+  forgetChatActivity(groupId);
   detailRequests.get(groupId)?.abort();
   detailRequests.delete(groupId);
   recentGroupDetails.delete(groupId);
@@ -767,9 +769,10 @@ onScopeDispose(() => {
   window.removeEventListener('blur', syncChatWindowFocus);
   document.removeEventListener('visibilitychange', syncChatWindowFocus);
 });
-const { unread: unreadGroups } = useChatActivity({ desktop,
-  getReadingGroup: () => chatWindowFocused.value && mainWindowVisible.value && !settingsOpen.value && !initialLoading.value
-    ? selectedGroupId.value : null,
+const readingGroup = computed(() => chatWindowFocused.value && mainWindowVisible.value && !initialLoading.value
+  && !settingsOpen.value && !settingsPresented.value && !props.interactionBlocked ? selectedGroupId.value : null);
+const { unread: unreadGroups, snapshots: chatSnapshots, forgetGroup: forgetChatActivity } = useChatActivity({ desktop,
+  getReadingGroup: () => readingGroup.value,
   getGroupName: groupId => groups.value.find(group => group.id === groupId)?.name,
   openGroup: groupId => { void openChatFromNotice(groupId); },
 });
@@ -1530,6 +1533,7 @@ function participantListening(participant: Participant) {
         <div class="group-conversation" :class="{ 'member-sidebar-collapsed': hideMemberSidebar }">
           <div class="conversation-main">
             <GroupChat v-if="selectedGroup" :key="selectedGroup.id" :group="selectedGroup"
+              :read-state="chatSnapshots.get(selectedGroup.id)" :reading="readingGroup === selectedGroup.id && !profileCardsBlocked"
               :switching-group="!initialLoading"
               :recording-attachment="recordingShare.pending.value?.groupId === selectedGroup.id ? recordingShare.pending.value.entry : undefined"
               @recording-consumed="recordingShare.pending.value = null"

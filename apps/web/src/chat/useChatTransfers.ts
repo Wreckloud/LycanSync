@@ -57,7 +57,7 @@ export const CHAT_TRANSFERS: InjectionKey<ReturnType<typeof createChatTransfers>
 
 export function createChatTransfers(user: AuthUser, onSent: (groupId: string) => void) {
   const outgoing = shallowReactive(new Map<string, Outgoing>());
-  const downloads = shallowReactive(new Map<string, { controller?: AbortController; loaded: number; error: string }>());
+  const downloads = shallowReactive(new Map<string, { groupId: string; controller?: AbortController; loaded: number; error: string }>());
   const listeners = new Set<(groupId: string, message: ChatMessage) => void>();
   const declarations = new Map<string, Promise<void>>();
   const session = new AbortController();
@@ -223,7 +223,7 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
   async function download(groupId: string, attachment: ChatAttachment) {
     if (downloads.get(attachment.id)?.controller) return;
     const controller = new AbortController();
-    const job = shallowReactive({ controller: controller as AbortController | undefined, loaded: 0, error: '' });
+    const job = shallowReactive({ groupId, controller: controller as AbortController | undefined, loaded: 0, error: '' });
     downloads.set(attachment.id, job);
     try {
       await downloadFile(groupId, attachment, controller.signal, loaded => { job.loaded = loaded; });
@@ -233,7 +233,20 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
       }
     } finally {
       job.controller = undefined;
-      if (!job.error) downloads.delete(attachment.id);
+      if (!job.error && downloads.get(attachment.id) === job) downloads.delete(attachment.id);
+    }
+  }
+
+  function revokeGroup(groupId: string) {
+    for (const job of outgoing.values()) {
+      if (job.groupId !== groupId) continue;
+      forget(job);
+      job.controller.abort();
+    }
+    for (const [id, job] of downloads) {
+      if (job.groupId !== groupId) continue;
+      downloads.delete(id);
+      job.controller?.abort();
     }
   }
 
@@ -246,5 +259,5 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
     listeners.clear();
   }
 
-  return { outgoing, downloads, enqueue, retry, forget, acknowledge, download, listeners, dispose };
+  return { outgoing, downloads, enqueue, retry, forget, acknowledge, download, listeners, revokeGroup, dispose };
 }

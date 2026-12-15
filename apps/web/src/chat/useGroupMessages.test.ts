@@ -1,13 +1,19 @@
 import { effectScope, ref, watch } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiRequestError } from '../auth/authApi';
+import { setMultiDeviceEnabled } from '../auth/multiDevice';
 import type { AccountCache } from '../cache/localCache';
 import { findMessages, type ChatMessage, type ChatMessagePage } from './chatApi';
 import { useGroupMessages } from './useGroupMessages';
 
 vi.mock('./chatApi', async importOriginal => ({ ...await importOriginal<typeof import('./chatApi')>(), findMessages: vi.fn() }));
 const scopes: ReturnType<typeof effectScope>[] = [];
-afterEach(() => { scopes.splice(0).forEach(scope => scope.stop()); vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(() => {
+  scopes.splice(0).forEach(scope => scope.stop());
+  setMultiDeviceEnabled(false);
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
 
 function message(id: string): ChatMessage {
   return { id, senderUserId: 'friend', senderNickname: '朋友', type: 'TEXT', content: id,
@@ -190,6 +196,33 @@ it('过期缓存换到最近页时取消旧历史，保留本机发送回执', a
   expect(historySignal.aborted).toBe(true);
   expect(f.messages.messages.value).toEqual([...recent, sent]);
   expect(f.messages.hasMore.value).toBe(true);
+});
+
+it('多端从缓存逐页补齐 65 条，读过的内容仍下载，另行补回删除记录', async () => {
+  setMultiDeviceEnabled(true);
+  const f = setup();
+  vi.mocked(f.cache.read).mockResolvedValueOnce({ messages: [message('base')], hasMore: false, deletionCursor: 2 });
+  const offline = Array.from({ length: 65 }, (_, i) => message(String(i + 1)));
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: offline.slice(0, 31), hasMore: false, deletionCursor: 2 })
+    .mockResolvedValueOnce({ messages: offline.slice(31, 62), hasMore: false, deletionCursor: 50, deletedMessageIds: ['17'] })
+    .mockResolvedValueOnce({ messages: offline.slice(62), hasMore: false, deletionCursor: 50 });
+  for (let i = 0; i < 3; i++) await f.messages.refresh();
+  expect(vi.mocked(findMessages).mock.calls.map(call => call[1]?.afterMessageId)).toEqual(['base', '31', '62']);
+  expect(f.messages.messages.value.map(item => item.id)).toEqual(['base', ...offline.map(item => item.id)]);
+  expect(f.messages.messages.value[17]).toMatchObject({ deleted: true, content: '' });
+  expect(f.scroll.unreadMessageIds.value).toEqual([]);
+});
+
+it('快速隐藏再显示后重新挂起详情等待，不被上次激活节流挡住', () => {
+  const f = setup();
+  vi.mocked(f.cache.peekMessages!).mockReturnValue({ messages: [message('base')], hasMore: false });
+  vi.mocked(findMessages).mockReturnValueOnce(new Promise(() => {})).mockReturnValueOnce(new Promise(() => {}));
+  f.messages.refreshOnActivation();
+  vi.stubGlobal('document', { visibilityState: 'hidden' });
+  f.messages.handleVisibilityChange();
+  vi.stubGlobal('document', { visibilityState: 'visible' });
+  f.messages.handleVisibilityChange();
+  expect(vi.mocked(findMessages).mock.calls.map(call => call[2]?.aborted)).toEqual([true, false]);
 });
 
 it('已有游标的空响应不更新消息列表，保留本机回执且不推进查询游标', async () => {

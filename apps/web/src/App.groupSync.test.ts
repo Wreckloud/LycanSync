@@ -25,6 +25,7 @@ const detail: GroupDetail = { id: 'one', name: '现有群', role: 'MEMBER', desc
 function setup(selected = true) {
   const state = {
     recentGroupDetails: new Map(), RECENT_GROUP_DETAILS: 2, forgetGroupPresence: vi.fn(),
+    transfers: { revokeGroup: vi.fn() }, forgetChatActivity: vi.fn(),
     selectedGroupId: ref<string | null>(selected ? detail.id : null),
     groups: ref<GroupSummary[]>(selected ? [{ ...detail }] : []),
     selectedGroupDetail: ref<GroupDetail | null>(selected ? { ...detail } : null),
@@ -86,6 +87,8 @@ it('群权限失效会取消旧群列表，迟到的旧列表不会恢复群权�
   f.rejectGroupAccess(detail.id);
   expect(f.groups.value).toEqual([]);
   expect(f.accountCache.revokeGroup).toHaveBeenCalledExactlyOnceWith(detail.id);
+  expect(f.transfers.revokeGroup).toHaveBeenCalledExactlyOnceWith(detail.id);
+  expect(f.forgetChatActivity).toHaveBeenCalledExactlyOnceWith(detail.id);
   expect(f.forgetGroupPresence).toHaveBeenCalledExactlyOnceWith(detail.id);
   expect(f.voicePreview.forget).toHaveBeenCalledExactlyOnceWith(detail.id);
   finish([detail]);
