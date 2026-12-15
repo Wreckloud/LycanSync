@@ -492,6 +492,7 @@ test('贴纸独立发送图片，两种布局保留输入内容，未开启贴�
   await peer.route(url => url.pathname.startsWith('/api/'), route => route.fulfill({ status: 503 }));
   await peer.route('**/api/presence/heartbeat', route => route.fulfill({ status: 204 }));
   await peer.route('**/api/rtc/room-occupancies', route => route.fulfill({ json: [] }));
+  await page.bringToFront();
   const posts: ChatMessage[] = [chatMessage(1)];
   const images = new Map<string, Buffer>();
   let attempt: string | undefined;
