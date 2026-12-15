@@ -1,0 +1,164 @@
+/**
+ * 仅本机隔离验收，需要 Docker 固定镜像、Chrome、Node 和 apps/web 依赖。
+ * 在仓库根目录执行
+ * mvn -o -f services/api/pom.xml "-Dlycansync.test.voice-browser=true" "-Dlycansync.test.livekit-image=lycansync-livekit:1.13.11-0d762b4-share-recovery-r2" "-Dtest=LocalRtcRoomSummaryServiceTests" "-Dit.test=VoiceSessionBrowserIT" verify
+ * 仅使用回环 TCP 49271、UDP 49272 和随机 Web 端口。禁止用真实会话运行。
+ */
+import { chromium } from '@playwright/test';
+import vue from '@vitejs/plugin-vue';
+import { createServer } from 'vite';
+import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+
+const { LYCANSYNC_API_URL: api, RTC_GATEWAY: gateway, RTC_FIRST, RTC_SECOND, RTC_OBSERVER } = process.env;
+assert.match(api, /^http:\/\/127\.0\.0\.1:\d+$/);
+assert.match(gateway, /^(?:localhost|127\.0\.0\.1):\d+$/);
+const devices = new Map([['first', RTC_FIRST], ['second', RTC_SECOND], ['observer', RTC_OBSERVER]]);
+const output = '../../output/voice-05';
+await mkdir(output, { recursive: true });
+
+// 只在本次内存模块暴露 Room，记录 SDK 完整重连时实际准备重发的轨道数。
+const probe = {
+  name: 'voice-session-test',
+  enforce: 'pre',
+  transform(code, id) {
+    if (!id.endsWith('/rtc/useRtcRoom.ts')) return;
+    const marker = 'activeRoom.value = currentRoom;';
+    assert.ok(code.includes(marker));
+    return code.replace(marker, `${marker}
+      window.testRoom = currentRoom;
+      const local = currentRoom.localParticipant;
+      const republish = local.republishAllTracks.bind(local);
+      window.republished = [];
+      local.republishAllTracks = (...args) => {
+        window.republished.push(local.trackPublications.size);
+        return republish(...args);
+      };
+    `);
+  },
+};
+const server = await createServer({
+  configFile: false, envFile: false, cacheDir: '../../services/api/target/voice-vite',
+  plugins: [vue(), probe], logLevel: 'silent',
+  server: {
+    host: '127.0.0.1', port: 0, strictPort: true,
+    proxy: { '/api': { target: api, configure(proxy) {
+      proxy.on('proxyReq', (request, incoming) => {
+        const token = devices.get(incoming.headers['x-test-device']);
+        if (token) request.setHeader('Authorization', 'Bearer ' + token);
+      });
+    } } },
+  },
+});
+
+let browser;
+try {
+  await server.listen();
+  const address = 'http://127.0.0.1:' + server.httpServer.address().port;
+  browser = await chromium.launch({ channel: 'chrome', headless: true,
+    args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
+  const pages = [];
+  for (const [device, token] of devices) {
+    assert.ok(token);
+    const page = await browser.newPage({ permissions: ['microphone'], extraHTTPHeaders: { 'x-test-device': device },
+      viewport: { width: 1220, height: 840 } });
+    page.setDefaultTimeout(20000);
+    // Spring 对容器内部签发的地址改走临时 Caddy。入房令牌、准入与授权响应保持原样。
+    await page.route(address + '/api/rtc/token', async route => {
+      const response = await route.fetch({ maxRedirects: 0 });
+      if (!response.ok()) return route.fulfill({ response });
+      const credential = await response.json();
+      await route.fulfill({ json: { ...credential, serverUrl: 'ws://' + gateway } });
+    });
+    await page.goto(address);
+    await page.getByRole('button', { name: /^同行，/ }).click();
+    await page.getByRole('heading', { name: '同行', exact: true }).waitFor();
+    pages.push(page);
+  }
+
+  const [first, second, observer] = pages;
+  const join = async (page, switching = false) => {
+    await page.getByRole('button', { name: '加入当前群组语音' }).click();
+    if (switching) await page.locator('.switch-confirm .confirm-button').click();
+    await page.getByText('语音已连接', { exact: true }).waitFor();
+    await page.waitForFunction(() => window.testRoom.localParticipant.isMicrophoneEnabled);
+  };
+  const verifyAudio = async page => {
+    const identity = await page.evaluate(() => window.testRoom.localParticipant.identity);
+    await observer.waitForFunction(async target => {
+      const member = window.testRoom.remoteParticipants.get(target);
+      const receiver = member?.getTrackPublication('microphone')?.track?.receiver;
+      if (!receiver) return false;
+      const stats = await receiver.getStats();
+      return [...stats.values()].some(row => row.type === 'inbound-rtp' && row.packetsReceived > 0);
+    }, identity);
+    await observer.locator('.member-card').nth(1).waitFor();
+    return identity;
+  };
+
+  await join(observer);
+  await observer.evaluate(() => {
+    window.maxRemoteMembers = 0;
+    window.testRoom.on('participantConnected', () => {
+      window.maxRemoteMembers = Math.max(window.maxRemoteMembers, window.testRoom.remoteParticipants.size);
+    });
+  });
+  await join(first);
+  const initial = await verifyAudio(first);
+  const sid = await first.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 320;
+    canvas.height = 180;
+    const context = canvas.getContext('2d');
+    const timer = setInterval(() => context.fillRect(0, 0, 320, 180), 125);
+    const [track] = canvas.captureStream(8).getVideoTracks();
+    window.syntheticShare = { track, timer };
+    await window.testRoom.localParticipant.publishTrack(track, { source: 'screen_share' });
+    return window.testRoom.localParticipant.sid;
+  });
+  assert.equal(await first.evaluate(() => window.testRoom.localParticipant.trackPublications.size), 2);
+  await first.evaluate(() => window.testRoom.simulateScenario('full-reconnect'));
+  await first.waitForFunction(previous => window.testRoom.localParticipant.sid !== previous
+    && window.testRoom.localParticipant.permissions.canPublish, sid);
+  await first.getByText('语音已连接', { exact: true }).waitFor();
+  await first.getByText('语音已恢复，麦克风和共享已关闭。', { exact: true }).waitFor();
+  assert.deepEqual(await first.evaluate(() => {
+    clearInterval(window.syntheticShare.timer);
+    return [window.republished, window.testRoom.localParticipant.trackPublications.size, window.syntheticShare.track.readyState];
+  }), [[0], 0, 'ended']);
+
+  // 恢复后由本人重新开麦，再验证另一设备接管时旧麦克风也真正停止。
+  await first.getByRole('button', { name: '开启麦克风', exact: true }).click();
+  await first.waitForFunction(() => window.testRoom.localParticipant.isMicrophoneEnabled);
+  await first.evaluate(() => {
+    window.previousMic = window.testRoom.localParticipant.getTrackPublication('microphone').track.mediaStreamTrack;
+  });
+  assert.equal(await verifyAudio(first), initial);
+  await join(second, true);
+  assert.notEqual(await verifyAudio(second), initial);
+  await first.getByText('语音已切换到手机。', { exact: true }).waitFor();
+  await first.getByRole('button', { name: '加入当前群组语音' }).waitFor();
+  assert.equal(await first.evaluate(() => window.testRoom.state), 'disconnected');
+  assert.equal(await first.evaluate(() => window.previousMic.readyState), 'ended');
+  assert.equal(await observer.evaluate(() => window.testRoom.remoteParticipants.size), 1);
+  assert.equal(await observer.evaluate(() => window.maxRemoteMembers), 1);
+  for (const [index, device] of [...devices.keys()].entries()) {
+    await pages[index].screenshot({ path: output + '/' + device + '.png', animations: 'disabled' });
+  }
+  await first.locator('.voice-preview-member strong').filter({ hasText: '小狼' }).waitFor();
+  await first.screenshot({ path: output + '/first-preview.png', animations: 'disabled' });
+
+  // 只预览另一群时，第二台仍可通话。第一台明确加入该群后，原群只剩旁观者。
+  await first.getByRole('button', { name: /^远足，/ }).click();
+  await first.getByRole('heading', { name: '远足', exact: true }).waitFor();
+  await verifyAudio(second);
+  await join(first, true);
+  await second.getByText('语音已切换到电脑。', { exact: true }).waitFor();
+  assert.equal(await second.evaluate(() => window.testRoom.state), 'disconnected');
+  await observer.waitForFunction(() => window.testRoom.remoteParticipants.size === 0);
+  assert.notEqual(await first.evaluate(() => window.testRoom.localParticipant.identity), initial);
+  await first.screenshot({ path: output + '/cross-group.png', animations: 'disabled' });
+} finally {
+  await browser?.close();
+  await server.close();
+}

@@ -1,6 +1,9 @@
 package com.lycansync.api.rtc;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.github.dockerjava.api.command.CreateContainerCmd;
+import com.github.dockerjava.api.model.ExposedPort;
+import com.github.dockerjava.api.model.Ports;
 import com.google.protobuf.InvalidProtocolBufferException;
 import com.lycansync.api.auth.mapper.AuthMapper;
 import com.lycansync.api.auth.model.AuthUser;
@@ -53,10 +56,22 @@ abstract class RtcApplicationFixture {
 
     static final String API_KEY = "local-test-key";
     static final String API_SECRET = "local-test-secret-at-least-32-characters";
+    private static final int MEDIA_TCP = 49271;
+    private static final int MEDIA_UDP = 49272;
+    private static final boolean VOICE_BROWSER = Boolean.getBoolean("lycansync.test.voice-browser");
+
+    private static void bindBrowserFixture(CreateContainerCmd cmd) {
+        if (!VOICE_BROWSER) return;
+        // 浏览器验收使用临时会话，不向局域网暴露测试数据库、信令和网关。
+        var host = cmd.getHostConfig().withPublishAllPorts(false);
+        host.getPortBindings().getBindings().replaceAll((port, bindings) ->
+                new Ports.Binding[]{Ports.Binding.bindIp("127.0.0.1")});
+    }
 
     @Container
     static final PostgreSQLContainer<?> POSTGRESQL =
             new PostgreSQLContainer<>("postgres:18.6-bookworm")
+                    .withCreateContainerCmdModifier(RtcApplicationFixture::bindBrowserFixture)
                     .withDatabaseName("lycansync")
                     .withUsername("lycansync_test")
                     .withPassword("lycansync_test");
@@ -66,17 +81,25 @@ abstract class RtcApplicationFixture {
             // 隔离验收可显式复用已构建的部署镜像，不把不同版本重打成同一标签。
             new GenericContainer<>(System.getProperty("lycansync.test.livekit-image", "livekit/livekit-server:v1.13.6"))
                     .withExposedPorts(7880)
+                    .withCreateContainerCmdModifier(cmd -> {
+                        // 纯信令测试不发布媒体端口。合成浏览器的 ICE 端口须与容器端一致。
+                        if (!VOICE_BROWSER) return;
+                        bindBrowserFixture(cmd);
+                        var ports = cmd.getHostConfig().getPortBindings();
+                        ports.bind(ExposedPort.tcp(MEDIA_TCP), Ports.Binding.bindIpAndPort("127.0.0.1", MEDIA_TCP));
+                        ports.bind(ExposedPort.udp(MEDIA_UDP), Ports.Binding.bindIpAndPort("127.0.0.1", MEDIA_UDP));
+                    })
                     .withEnv("LIVEKIT_CONFIG", """
                             port: 7880
                             bind_addresses: ["0.0.0.0"]
                             rtc:
-                              tcp_port: 7881
-                              udp_port: 7882
+                              tcp_port: %d
+                              udp_port: %d
                               use_external_ip: false
                               node_ip: 127.0.0.1
                             keys:
                               %s: %s
-                            """.formatted(API_KEY, API_SECRET))
+                            """.formatted(MEDIA_TCP, MEDIA_UDP, API_KEY, API_SECRET))
                     .waitingFor(Wait.forHttp("/").forStatusCode(200));
 
     @Autowired
@@ -113,6 +136,7 @@ abstract class RtcApplicationFixture {
                     .replace("api:18080", "host.testcontainers.internal:" + apiPort)
                     .replace("livekit:7990", "host.testcontainers.internal:" + LIVEKIT.getMappedPort(7880));
             gateway = new GenericContainer<>("caddy:2.10.2-alpine").withExposedPorts(80, 8443)
+                    .withCreateContainerCmdModifier(RtcApplicationFixture::bindBrowserFixture)
                     .withEnv("SERVER_DOMAIN", "localhost")
                     .withCopyToContainer(Transferable.of(config), "/etc/caddy/Caddyfile")
                     .waitingFor(Wait.forListeningPorts(80, 8443));
