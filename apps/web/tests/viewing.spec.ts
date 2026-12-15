@@ -735,6 +735,47 @@ test('成员卡片保留底部麦克风，闭麦时可预调并在画面右下�
   await expect(reopened).toHaveAttribute('aria-description', /105%/);
 });
 
+test('经过成员音量按钮不抢滚轮，窗口失焦后停留仍有展开动画', async ({ page }) => {
+  await sharing(page, ['B']);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const card = page.getByTestId('participant-card').filter({ hasText: '成员B' });
+  const button = card.getByRole('button', { name: /点击取消收听/ });
+  const rail = card.locator('.volume-rail');
+  const initial = await button.getAttribute('aria-description');
+  await button.hover();
+  const passed = await button.evaluate(element => element.dispatchEvent(new WheelEvent('wheel',
+    { deltaY: 100, bubbles: false, cancelable: true })));
+  expect(passed).toBe(true);
+  expect(await rail.count()).toBe(0);
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(320);
+  await expect(rail).toHaveCount(0);
+  await expect(button).toHaveAttribute('aria-description', initial!);
+  await card.evaluate(element => {
+    element.addEventListener('transitionrun', event => {
+      if ((event.target as HTMLElement).matches('.volume-rail-surface') && (event as TransitionEvent).propertyName === 'clip-path') {
+        element.setAttribute('data-rail-animated', 'true');
+      }
+    });
+    window.dispatchEvent(new Event('blur'));
+  });
+  await expect(page.locator('html')).toHaveClass(/is-restoring-layout/);
+  await button.hover();
+  await expect(rail).toBeVisible();
+  await expect(card).toHaveAttribute('data-rail-animated', 'true');
+  await expect(rail).toHaveCSS('opacity', '1');
+  await page.mouse.wheel(0, 100);
+  await expect(button).not.toHaveAttribute('aria-description', initial!);
+  await button.press('Escape');
+  await expect(rail).toHaveCount(0);
+  await page.mouse.move(0, 0);
+  await button.hover();
+  await button.press('ArrowUp');
+  await button.press('Escape');
+  await page.waitForTimeout(350);
+  await expect(rail).toHaveCount(0);
+});
+
 test('成员卡片的两路音量向上展开，同距离拖动保持相同比例', async ({ page }, testInfo) => {
   await sharing(page, ['B']);
   await page.evaluate(() => (window as unknown as { __viewingTest: { addShareAudio(ids: string[]): void } }).__viewingTest.addShareAudio(['B']));
@@ -1280,6 +1321,7 @@ test('成员卡片短按静音、拖动调节后与底部收听面板同步', as
   await expect(control).toHaveCount(0);
   await expect(voice).toHaveAttribute('aria-pressed', 'false');
   await voice.hover();
+  await expect(control).toHaveCSS('opacity', '1');
   const strip = remote.locator('xpath=ancestor::*[contains(@class,"horizontal-viewport")][1]');
   const beforeWheel = await strip.evaluate(element => element.scrollLeft);
   await page.mouse.wheel(0, -100);

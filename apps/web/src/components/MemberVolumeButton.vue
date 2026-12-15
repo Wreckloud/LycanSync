@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue';
+import { createVolumeWheel } from './volumeWheel';
 import { AUDIO_VOLUME_MAX, AUDIO_VOLUME_STEP, normalizeAudioVolume } from '../rtc/audioPreferences';
 
-const props = withDefaults(defineProps<{ volume: number; label: string; max?: number; step?: number }>(),
-  { max: AUDIO_VOLUME_MAX, step: AUDIO_VOLUME_STEP });
-const emit = defineEmits<{ toggle: []; change: [volume: number]; activate: [] }>();
+const props = withDefaults(defineProps<{ volume: number; label: string; max?: number; step?: number; wheelEnabled?: boolean }>(),
+  { max: AUDIO_VOLUME_MAX, step: AUDIO_VOLUME_STEP, wheelEnabled: true });
+const emit = defineEmits<{ toggle: []; change: [volume: number]; activate: []; hover: [] }>();
 const dragging = ref(false);
 let gesture: { id: number; x: number; y: number; initial: number } | undefined;
 let suppressClick = false;
-let wheelPixels = 0;
+const scroll = createVolumeWheel();
 let touchHold: ReturnType<typeof setTimeout> | undefined;
 let held = false;
 onBeforeUnmount(() => clearTimeout(touchHold));
@@ -19,22 +20,19 @@ function change(value: number) {
 }
 
 function wheel(event: WheelEvent) {
-  if (event.ctrlKey || event.shiftKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
-  event.preventDefault();
-  event.stopPropagation();
-  emit('activate');
   if (gesture) return;
-  const delta = event.deltaMode === 0 ? event.deltaY : Math.sign(event.deltaY) * 24;
-  if (Math.sign(delta) !== Math.sign(wheelPixels)) wheelPixels = 0;
-  wheelPixels += delta;
-  if (Math.abs(wheelPixels) >= 24) {
-    change(props.volume - Math.sign(wheelPixels) * props.step);
-    wheelPixels = 0;
+  if (!props.wheelEnabled) {
+    // 列表滚动途中经过按钮时，让滚轮继续交给列表。
+    if ((event.currentTarget as HTMLElement).matches(':hover')) emit('hover');
+    return;
   }
+  const direction = scroll.step(event);
+  if (direction) change(props.volume + direction * props.step);
 }
 
 function begin(event: PointerEvent) {
   if (!event.isPrimary || event.button !== 0 || gesture) return;
+  if (event.pointerType !== 'touch') emit('activate');
   suppressClick = false;
   held = false;
   gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, initial: props.volume };
@@ -45,7 +43,7 @@ function begin(event: PointerEvent) {
 function move(event: PointerEvent) {
   if (!gesture || event.pointerId !== gesture.id) return;
   const upward = gesture.y - event.clientY;
-  if (!dragging.value && Math.hypot(event.clientX - gesture.x, upward) < 3) return;
+  if (!dragging.value && Math.hypot(event.clientX - gesture.x, upward) < 5) return;
   clearTimeout(touchHold);
   emit('activate');
   dragging.value = true;
@@ -81,10 +79,10 @@ function stepVolume(direction: 1 | -1) {
   <button type="button" class="participant-state participant-state-button volume-button"
     :class="{ 'is-off': volume === 0, 'is-dragging': dragging }" :aria-label="label"
     :aria-pressed="volume === 0" :aria-description="`当前音量 ${Math.round(volume * 100)}%`"
-    @pointerenter="$event.pointerType !== 'touch' && emit('activate')"
+    @pointerenter="$event.pointerType !== 'touch' && emit('hover')"
     @focus="($event.currentTarget as HTMLElement).matches(':focus-visible') && emit('activate')"
     @pointerdown="begin" @pointermove="move" @pointerup="finish" @pointercancel="finish" @lostpointercapture="finish"
-    @pointerleave="wheelPixels = 0" @click.stop="click" @contextmenu.prevent @wheel="wheel"
+    @pointerleave="scroll.reset" @click.stop="click" @contextmenu.prevent @wheel="wheel"
     @keydown.up.prevent="stepVolume(1)" @keydown.down.prevent="stepVolume(-1)">
     <slot />
   </button>

@@ -5,6 +5,7 @@ import { AUDIO_VOLUME_MAX, AUDIO_VOLUME_STEP, PARTICIPANT_SHARE_VOLUME_STEP, SHA
 import MemberVolumeButton from './MemberVolumeButton.vue';
 import VoiceLevelMic from './VoiceLevelMic.vue';
 import { useOutsidePress } from './useOutsidePress';
+import { createVolumeWheel } from './volumeWheel';
 
 type Channel = 'media' | 'voice';
 const props = defineProps<{ name: string; shareAudio: boolean; shareVolume: number; voice?: { volume: number; label: string; speaking: boolean } }>();
@@ -22,17 +23,35 @@ const active = ref<Channel>();
 const animatedVolume = ref<Channel>();
 const controls = ref<HTMLElement | null>(null);
 let closeTimer: ReturnType<typeof setTimeout> | undefined;
+let hoverTimer: ReturnType<typeof setTimeout> | undefined;
 let sliderPointer: number | undefined;
 let restoringFocus = false;
+const sliderWheel = createVolumeWheel();
+
+function cancelHover() { clearTimeout(hoverTimer); }
+
+function queueHover(channel: Channel) {
+  cancelHover();
+  if (active.value !== channel && sliderPointer === undefined) {
+    hoverTimer = setTimeout(() => {
+      if (channels.value.some(item => item.channel === channel)) open(channel);
+    }, 250);
+  }
+}
 
 function open(channel: Channel) {
+  cancelHover();
   clearTimeout(closeTimer);
   if (sliderPointer !== undefined || restoringFocus) return;
-  if (active.value !== channel) animatedVolume.value = undefined;
+  if (active.value !== channel) {
+    sliderWheel.reset();
+    animatedVolume.value = undefined;
+  }
   active.value = channel;
 }
 
 function close() {
+  cancelHover();
   clearTimeout(closeTimer);
   sliderPointer = undefined;
   active.value = undefined;
@@ -43,7 +62,7 @@ function closeSoon() {
   clearTimeout(closeTimer);
   closeTimer = setTimeout(() => {
     if (sliderPointer === undefined && !controls.value?.matches(':hover, :has(:focus-visible)')) close();
-  }, 100);
+  }, 150);
 }
 
 function keepOpen() { clearTimeout(closeTimer); }
@@ -62,6 +81,7 @@ function finishSlider(event: PointerEvent) {
 }
 
 function closeWithKeyboard(event: KeyboardEvent) {
+  cancelHover();
   if (!active.value) return;
   event.stopPropagation();
   restoringFocus = true;
@@ -83,15 +103,14 @@ function toggleVolume(channel: Channel) {
 }
 
 function wheel(channel: Channel, volume: number, event: WheelEvent) {
-  if (sliderPointer !== undefined || event.ctrlKey || event.shiftKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
-  event.preventDefault();
-  event.stopPropagation();
-  setVolume(channel, volume - Math.sign(event.deltaY) * ranges[channel].step);
+  if (sliderPointer !== undefined) return;
+  const direction = sliderWheel.step(event);
+  if (direction) setVolume(channel, volume + direction * ranges[channel].step);
 }
 
 watch(channels, available => { if (active.value && !available.some(item => item.channel === active.value)) close(); });
 useOutsidePress(() => active.value ? controls.value : null, close);
-onBeforeUnmount(() => clearTimeout(closeTimer));
+onBeforeUnmount(() => { cancelHover(); clearTimeout(closeTimer); });
 </script>
 
 <template>
@@ -99,7 +118,8 @@ onBeforeUnmount(() => clearTimeout(closeTimer));
     @focusout="closeSoon" @keydown.esc="closeWithKeyboard">
     <span v-for="{ channel, volume, label } in channels" :key="channel" class="member-volume-anchor" :class="{ 'is-volume-anchor': active === channel }">
       <MemberVolumeButton class="member-volume-trigger" :max="ranges[channel].max" :step="ranges[channel].step" :volume="volume"
-        :label="label"
+        :label="label" :wheel-enabled="active === channel"
+        @hover="queueHover(channel)" @pointerleave="cancelHover"
         @activate="open(channel)" @toggle="toggleVolume(channel)" @change="setVolume(channel, $event)">
         <span class="member-volume-icon" :class="{ 'is-muted': volume === 0 }" aria-hidden="true">
           <span class="member-volume-icon-on">
@@ -111,17 +131,18 @@ onBeforeUnmount(() => clearTimeout(closeTimer));
         </span>
       </MemberVolumeButton>
       <Transition name="volume-rail">
-        <span v-if="active === channel" class="volume-rail" @click.stop>
-          <span class="volume-rail-surface">
+        <span v-if="active === channel" class="volume-rail keep-hover-motion" @click.stop>
+          <span class="volume-rail-surface keep-hover-motion">
             <span class="volume-rail-slider">
               <span class="volume-rail-track" aria-hidden="true" />
-              <span class="volume-rail-thumb" :class="{ 'is-animated': animatedVolume === channel }" aria-hidden="true"
+              <span class="volume-rail-thumb keep-hover-motion" :class="{ 'is-animated': animatedVolume === channel }" aria-hidden="true"
                 :style="{ '--level': volume / ranges[channel].max }" />
               <input class="volume-track volume-rail-input" type="range" min="0"
                 :max="ranges[channel].max" :step="ranges[channel].step" :value="volume"
                 :aria-label="name + '的' + ranges[channel].name + '音量'" aria-orientation="vertical"
                 :aria-valuetext="Math.round(volume * 100) + '%'"
                 @pointerdown="beginSlider" @lostpointercapture="finishSlider" @wheel="wheel(channel, volume, $event)"
+                @pointerleave="sliderWheel.reset"
                 @input="setVolume(channel, ($event.target as HTMLInputElement).valueAsNumber)" />
             </span>
           </span>

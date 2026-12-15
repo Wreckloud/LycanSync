@@ -4,6 +4,7 @@ import { parse } from '@vue/compiler-sfc';
 import ts from 'typescript';
 import { computed, ref } from 'vue';
 import { expect, it, vi } from 'vitest';
+import { createVolumeWheel } from './volumeWheel';
 import { AUDIO_VOLUME_MAX, AUDIO_VOLUME_STEP, PARTICIPANT_SHARE_VOLUME_STEP, SHARE_VOLUME_MAX, normalizeAudioVolume } from '../rtc/audioPreferences';
 
 function mountHandlers(file: string, props: object, handlers: string, emit: ReturnType<typeof vi.fn>) {
@@ -12,7 +13,7 @@ function mountHandlers(file: string, props: object, handlers: string, emit: Retu
   const compiled = ts.transpile(source.statements.filter(statement => !ts.isImportDeclaration(statement))
     .map(statement => statement.getText(source)).join('\n'), { target: ts.ScriptTarget.ES2022 });
   return runInNewContext(`${compiled}\n(${handlers})`, {
-    computed, ref, watch: vi.fn(), useOutsidePress: vi.fn(), onBeforeUnmount: vi.fn(), defineProps: () => props, defineEmits: () => emit,
+    computed, ref, createVolumeWheel, watch: vi.fn(), useOutsidePress: vi.fn(), onBeforeUnmount: vi.fn(), defineProps: () => props, defineEmits: () => emit,
     withDefaults: (settings: object, defaults: object) => ({ ...defaults, ...settings }),
     AUDIO_VOLUME_MAX, AUDIO_VOLUME_STEP, PARTICIPANT_SHARE_VOLUME_STEP, SHARE_VOLUME_MAX, normalizeAudioVolume,
   });
@@ -37,7 +38,9 @@ it('媒体按钮的滚轮、方向键和滑块沿用该路的 2.5 个百分点�
 it('展开的滑块按各路步长响应滚轮，语音仍以 5 个百分点调整', () => {
   const emit = vi.fn();
   const control = mountHandlers('./MemberAudioControls.vue', {}, '{ wheel }', emit);
-  control.wheel('media', 0.5, wheelEvent());
+  control.wheel('media', 0.5, { ...wheelEvent(), deltaY: 1 });
+  expect(emit).not.toHaveBeenCalled();
+  control.wheel('media', 0.5, { ...wheelEvent(), deltaY: 23 });
   expect(emit).toHaveBeenLastCalledWith('changeMedia', 0.475);
   control.wheel('voice', 1, wheelEvent());
   expect(emit).toHaveBeenLastCalledWith('changeVoice', 0.95);
