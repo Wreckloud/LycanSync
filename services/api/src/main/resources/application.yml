@@ -62,6 +62,10 @@ lycansync:
       max-storage-size: ${CHAT_FILE_STORAGE_MAX_BYTES:34359738368}
 
 management:
+  health:
+    # 首次激活链接在启动任务中生成，完成之前不能向安装程序报告就绪。
+    readinessstate:
+      enabled: true
   endpoints:
     web:
       exposure:

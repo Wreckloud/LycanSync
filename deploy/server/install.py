@@ -92,6 +92,47 @@ def prepare_downloads(directory):
             link.replace(alias)
 
 
+def wait_for_api(compose):
+    deadline = time.monotonic() + 120
+
+    def probe(*args):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("检查已超时")
+        return subprocess.run(compose + ["exec", "-T", *args], capture_output=True, timeout=min(5, remaining))
+
+    def read_status(path, key):
+        result = probe("caddy", "wget", "-qO-", "-T", "3", "http://api:18080" + path)
+        if result.returncode != 0:
+            raise ValueError(f"无法读取 {path}")
+        try:
+            body = json.loads(result.stdout)
+        except ValueError as error:
+            raise ValueError(f"{path} 响应格式异常") from error
+        if not isinstance(body, dict) or key not in body:
+            raise ValueError(f"{path} 缺少 {key}")
+        return body[key]
+
+    reason = "无法读取健康状态"
+    while time.monotonic() < deadline:
+        try:
+            if read_status("/actuator/health", "status") != "UP":
+                raise ValueError("健康检查尚未通过")
+            # API 开始响应时，首次激活链接可能仍在生成。已激活的服务器不会保留该文件。
+            initialized = read_status("/api/system/initialization", "initialized")
+            if not isinstance(initialized, bool):
+                raise ValueError("服主激活状态无效")
+            if initialized or probe("api", "test", "-s", "/var/bootstrap/admin-activation.txt").returncode == 0:
+                return initialized
+            reason = "服主激活链接尚未生成"
+        except ValueError as error:
+            reason = str(error)
+        except (subprocess.TimeoutExpired, TimeoutError):
+            reason = "检查命令超时"
+        time.sleep(max(0, min(2, deadline - time.monotonic())))
+    sys.exit(f"本机 API 未就绪，{reason}。请检查 docker compose ps 和 docker compose logs --tail=80 api。")
+
+
 def main():
     os.chdir(Path(__file__).resolve().parent)
     if sys.argv[1:] == ["--prepare-downloads"]:
@@ -108,15 +149,9 @@ def main():
     subprocess.run(compose + ["config", "--quiet"], check=True)
     prepare_downloads(Path("downloads"))
     subprocess.run(compose + ["up", "-d", "--no-recreate"], check=True)
-    deadline = time.monotonic() + 120
-    while time.monotonic() < deadline:
-        probe = subprocess.run(compose + ["exec", "-T", "caddy", "wget", "-qO-", "-T", "3",
-                                          "http://api:18080/actuator/health"], capture_output=True)
-        if probe.returncode == 0 and json.loads(probe.stdout).get("status") == "UP":
-            break
-        time.sleep(2)
-    else:
-        sys.exit("本机 API 未就绪，请检查 docker compose ps 和 docker compose logs --tail=80 api。")
+    if wait_for_api(compose):
+        print("本机 API 已就绪。服主已激活，无需重复激活。")
+        return
 
     print("本机 API 已就绪。下一步请按 QUICKSTART.md 激活服主，再邀请朋友。", flush=True)
     if sys.stdout.isatty():

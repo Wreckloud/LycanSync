@@ -2,11 +2,52 @@
 
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from install import prepare_downloads
+from install import prepare_downloads, wait_for_api
+
+
+class ApiReadinessTest(unittest.TestCase):
+    healthy = subprocess.CompletedProcess([], 0, b'{"status":"UP"}')
+    uninitialized = subprocess.CompletedProcess([], 0, b'{"initialized":false}')
+
+    @patch("install.time.sleep")
+    @patch("install.subprocess.run")
+    def test_new_server_waits_for_activation_file(self, run, sleep):
+        run.side_effect = [
+            self.healthy, self.uninitialized, subprocess.CompletedProcess([], 1),
+            self.healthy, self.uninitialized, subprocess.CompletedProcess([], 0),
+        ]
+        self.assertIs(wait_for_api(["docker", "compose"]), False)
+        sleep.assert_called_once_with(2)
+        self.assertEqual(run.call_args.args[0][-4:], ["api", "test", "-s", "/var/bootstrap/admin-activation.txt"])
+
+    @patch("install.time.sleep")
+    @patch("install.subprocess.run")
+    def test_retry_bad_responses_then_skip_file_for_existing_owner(self, run, sleep):
+        run.side_effect = [
+            subprocess.TimeoutExpired("docker", 5),
+            subprocess.CompletedProcess([], 0, b"not JSON"),
+            subprocess.CompletedProcess([], 0, b"[]"),
+            self.healthy, subprocess.CompletedProcess([], 0, b'{"initialized":"false"}'),
+            self.healthy, subprocess.CompletedProcess([], 0, b'{"initialized":true}'),
+        ]
+        self.assertIs(wait_for_api(["docker", "compose"]), True)
+        self.assertEqual(sleep.call_count, 4)
+        self.assertTrue(run.call_args.args[0][-1].endswith("/api/system/initialization"))
+
+    @patch("install.time.sleep")
+    @patch("install.time.monotonic", side_effect=[0, 119, 119, 120, 120])
+    @patch("install.subprocess.run")
+    def test_last_check_uses_remaining_time_and_reports_reason(self, run, clock, sleep):
+        run.side_effect = subprocess.TimeoutExpired("docker", 1)
+        with self.assertRaisesRegex(SystemExit, "检查命令超时"):
+            wait_for_api(["docker", "compose"])
+        self.assertEqual(run.call_args.kwargs["timeout"], 1)
+        sleep.assert_called_once_with(0)
 
 
 class DownloadLinksTest(unittest.TestCase):
