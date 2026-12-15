@@ -6,9 +6,11 @@ import com.lycansync.api.auth.mapper.AccountLifecycleMapper;
 import com.lycansync.api.auth.model.AccessLink.RevocationReason;
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.auth.service.AccessLinkService;
+import com.lycansync.api.auth.service.AccountLifecycleService;
 import com.lycansync.api.auth.service.AuthSecrets;
 import com.lycansync.api.auth.service.AuthService;
 import java.time.Instant;
+import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
@@ -50,6 +52,7 @@ class AccessLinkApplicationIT {
     @Autowired private AccessLinkService links;
     @Autowired private AuthService sessions;
     @Autowired private AccountLifecycleMapper accounts;
+    @Autowired private AccountLifecycleService lifecycle;
     @Autowired private JdbcClient jdbc;
     private AuthenticatedUser owner;
 
@@ -61,6 +64,79 @@ class AccessLinkApplicationIT {
         var result = links.redeem(token(activation), AuthSecrets.generate(), null, "owner-recovery-test-password");
         owner = sessions.authenticate(result.sessionToken());
         assertThat(owner.administrator()).isTrue();
+    }
+
+    @Test
+    void shouldRecoverOnlyCurrentOwnerAndCancelTransferOnSuccessfulRedemption() {
+        var member = links.redeem(token(links.invitation(owner)), AuthSecrets.generate(), null).user();
+        lifecycle.offerTransfer(owner, member.id(), "owner-recovery-test-password");
+        var before = accounts.state();
+        String login = AuthSecrets.generate();
+        UUID id = insertOwnerLogin(login);
+        assertThat(links.preview(login).kind()).isEqualTo("OWNER_LOGIN");
+        assertThat(links.list(owner, 0, "PENDING", "")).isEmpty();
+        assertThatThrownBy(() -> links.read(owner, id)).isInstanceOf(AuthException.class);
+        assertThatThrownBy(() -> links.renew(owner, id)).isInstanceOf(AuthException.class);
+        assertThatThrownBy(() -> links.revoke(owner, id)).isInstanceOf(AuthException.class);
+        assertThatThrownBy(() -> links.details(owner, id)).isInstanceOf(AuthException.class);
+        assertThatThrownBy(() -> links.redeem(login, AuthSecrets.generate(), owner)).isInstanceOf(AuthException.class);
+        assertThat(accounts.state()).isEqualTo(before);
+        assertThat(jdbc.sql("SELECT token_hash FROM auth_session WHERE user_id = :id")
+                .param("id", owner.id()).query(String.class).single()).isEqualTo(owner.sessionHash());
+
+        String key = AuthSecrets.generate();
+        var restored = links.redeem(login, key, null);
+        assertThat(restored.user().id()).isEqualTo(owner.id());
+        assertThat(sessions.authenticate(restored.sessionToken()).administrator()).isTrue();
+        assertThat(accounts.state().transferTargetId()).isNull();
+        assertThat(accounts.state().recoveryHash()).isEqualTo(before.recoveryHash());
+        assertThat(links.redeem(login, key, null).sessionToken()).isEqualTo(restored.sessionToken());
+        assertThatThrownBy(() -> links.redeem(login, AuthSecrets.generate(), null)).isInstanceOf(AuthException.class);
+        assertThat(jdbc.sql("SELECT count(*) FROM auth_session WHERE token_hash = :hash")
+                .param("hash", owner.sessionHash()).query(Long.class).single()).isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM app_user").query(Long.class).single()).isEqualTo(2);
+    }
+
+    @Test
+    void shouldKeepTransferSessionAndLinkWhenOwnerSessionReplacementFails() {
+        var member = links.redeem(token(links.invitation(owner)), AuthSecrets.generate(), null).user();
+        lifecycle.offerTransfer(owner, member.id(), "owner-recovery-test-password");
+        String login = AuthSecrets.generate();
+        insertOwnerLogin(login);
+        jdbc.sql("ALTER TABLE auth_session ADD CONSTRAINT reject_owner_login CHECK (user_id != '"
+                + owner.id() + "') NOT VALID").update();
+        try {
+            assertThatThrownBy(() -> links.redeem(login, AuthSecrets.generate(), null))
+                    .isInstanceOf(org.springframework.dao.DataAccessException.class);
+            assertThat(links.preview(login).status()).isEqualTo("PENDING");
+            assertThat(accounts.state().transferTargetId()).isEqualTo(member.id());
+            assertThat(jdbc.sql("SELECT token_hash FROM auth_session WHERE user_id = :id")
+                    .param("id", owner.id()).query(String.class).single()).isEqualTo(owner.sessionHash());
+        } finally {
+            jdbc.sql("ALTER TABLE auth_session DROP CONSTRAINT reject_owner_login").update();
+        }
+    }
+
+    @Test
+    void shouldInvalidateTerminalLinkOnOwnerTransfer() {
+        var joined = links.redeem(token(links.invitation(owner)), AuthSecrets.generate(), null);
+        var member = sessions.authenticate(joined.sessionToken());
+        String login = AuthSecrets.generate();
+        insertOwnerLogin(login);
+        lifecycle.offerTransfer(owner, member.id(), "owner-recovery-test-password");
+        lifecycle.acceptTransfer(member, "new-owner-password");
+        assertThat(links.preview(login).status()).isEqualTo("REVOKED");
+        assertThatThrownBy(() -> links.redeem(login, AuthSecrets.generate(), null)).isInstanceOf(AuthException.class);
+        assertThat(sessions.authenticate(joined.sessionToken()).administrator()).isTrue();
+    }
+
+    private UUID insertOwnerLogin(String login) {
+        UUID id = UUID.randomUUID();
+        jdbc.sql("""
+                INSERT INTO auth_access_link(id, token_hash, kind, target_id, created_at, expires_at)
+                VALUES (:id, :hash, 'RECOVERY', :owner, now(), now() + interval '10 minutes')
+                """).param("id", id).param("hash", AuthSecrets.hash(login)).param("owner", owner.id()).update();
+        return id;
     }
 
     @Test

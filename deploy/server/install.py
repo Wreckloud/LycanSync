@@ -1,5 +1,6 @@
 """在新的 Ubuntu 虚拟机中初始化单机部署包。"""
 
+import hashlib
 import ipaddress
 import json
 import os
@@ -133,24 +134,66 @@ def wait_for_api(compose):
     sys.exit(f"本机 API 未就绪，{reason}。请检查 docker compose ps 和 docker compose logs --tail=80 api。")
 
 
+def owner_login(compose):
+    if not sys.stdout.isatty():
+        sys.exit("请在自己的交互终端运行，避免服主登录链接写入日志。")
+
+    # 只使用当前 API 容器的地址，不接受命令行指定账号或链接域名。
+    origin = subprocess.check_output(compose + ["exec", "-T", "api", "printenv", "ACCOUNT_PUBLIC_URL"],
+                                     text=True).strip().removesuffix("/")
+    if not re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::[0-9]+)?", origin):
+        sys.exit("请检查 API 的 ACCOUNT_PUBLIC_URL，必须是 HTTPS 服务器地址。")
+
+    token = secrets.token_urlsafe(32)
+    digest = hashlib.sha256(token.encode("ascii")).hexdigest()
+    # 与兑换和转让按相同顺序锁定初始化行。终端恢复没有应用内创建人，数据库只保存摘要。
+    sql = f"""
+DO $login$
+DECLARE
+    owner_id uuid;
+BEGIN
+    PERFORM 1 FROM system_state WHERE id = 1 AND initialized_at IS NOT NULL FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION '请先用首次激活链接激活服务器。';
+    END IF;
+    SELECT id INTO STRICT owner_id FROM app_user
+        WHERE administrator AND deleted_at IS NULL AND banned_at IS NULL;
+    UPDATE auth_access_link SET revoked_at = now(), revocation_reason = 'REPLACED'
+        WHERE kind = 'RECOVERY' AND creator_id IS NULL AND target_id = owner_id
+            AND consumed_at IS NULL AND revoked_at IS NULL;
+    INSERT INTO auth_access_link(id, token_hash, kind, target_id, created_at, expires_at)
+        VALUES (gen_random_uuid(), '{digest}', 'RECOVERY', owner_id, now(), now() + interval '10 minutes');
+END
+$login$;
+"""
+    subprocess.run(compose + ["exec", "-T", "postgres", "psql", "-Xq", "-v", "ON_ERROR_STOP=1",
+                              "-U", "lycansync", "-d", "lycansync"], input=sql.encode("utf-8"), check=True)
+    print("仅供当前服主本人登录，10 分钟内有效，请勿转发。上次生成的未用登录链接已失效。")
+    print("确认登录后旧设备将退出，待确认的服主转让将自动取消。")
+    print(f"{origin}/join#token={token}")
+
+
 def main():
     os.chdir(Path(__file__).resolve().parent)
+    compose = ["docker", "compose"]
+    if sys.argv[1:] == ["--owner-login"]:
+        owner_login(compose)
+        return
     if sys.argv[1:] == ["--prepare-downloads"]:
         prepare_downloads(Path("downloads"))
         return
     if sys.argv[1:]:
-        sys.exit("用法：python3 install.py [--prepare-downloads]")
+        sys.exit("用法：python3 install.py [--prepare-downloads | --owner-login]")
     for name in ("api.jar", "livekit/livekit-server", "downloads/latest.yml"):
         if not Path(name).is_file():
             sys.exit(f"缺少 {name}，请解压完整服务端发布包后重试。")
-    compose = ["docker", "compose"]
     subprocess.run(compose + ["version"], check=True)
     initialize_config()
     subprocess.run(compose + ["config", "--quiet"], check=True)
     prepare_downloads(Path("downloads"))
     subprocess.run(compose + ["up", "-d", "--no-recreate"], check=True)
     if wait_for_api(compose):
-        print("本机 API 已就绪。服主已激活，无需重复激活。")
+        print("本机 API 已就绪。服主已激活，无需重复激活。换设备时可运行 python3 install.py --owner-login。")
         return
 
     print("本机 API 已就绪。下一步请按 QUICKSTART.md 激活服主，再邀请朋友。", flush=True)
@@ -167,4 +210,5 @@ if __name__ == "__main__":
     try:
         main()
     except (OSError, ValueError, EOFError, subprocess.CalledProcessError) as error:
-        sys.exit(f"安装未完成：{error}")
+        action = "生成服主登录链接" if sys.argv[1:] == ["--owner-login"] else "安装"
+        sys.exit(f"{action}未完成：{error}")

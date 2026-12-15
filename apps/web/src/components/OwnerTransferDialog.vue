@@ -171,6 +171,7 @@ onScopeDispose(() => { controller.abort(); stopStatusRead(); animation?.cancel()
               <MemberIdentity v-if="selected" :member="selected" description="接受转让后成为服主" />
               <p>对方需在 24 小时内接受并设置自己的恢复密码，也可以拒绝。超时后转让自动失效。</p>
               <p>对方接受前，你仍是服主，可随时在“服主管理 → 转让服主”查看或撤回。</p>
+              <p>请同时移交服务器管理权限。能操作服务器终端的人可以登录接任者的服主账号。</p>
               <p>对方接受后，权限交接即完成，你将成为普通成员，无法撤回。原服主恢复密码及未使用的账号邀请、恢复链接将失效。</p>
               <InlineFeedback :message="error" :pending="busy ? '正在发起转让…' : ''" />
               <button v-if="error" type="button" :disabled="locked" @click="step = 'password'; password = ''; error = ''">重新验证密码</button>

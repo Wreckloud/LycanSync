@@ -14,6 +14,7 @@ const headings = ['title', 'kind', 'subtitle'].map(id => {
 });
 const kinds = {
   ACTIVATE: { label: '激活服务器', subtitle: '开启你的朋友小天地' },
+  OWNER_LOGIN: { label: '服主登录', subtitle: '仅供服主本人使用，请勿转发' },
   INVITE: { label: '邀请加入', subtitle: '和朋友一起开黑，一起看' },
   RECOVERY: { label: '恢复登录', subtitle: '回到你的朋友身边' },
 };
@@ -83,7 +84,8 @@ async function checkLink() {
     document.getElementById('subtitle').textContent = result.kind === 'INVITE' && typeof result.groupName === 'string' && result.groupName
       ? `注册后直接加入「${result.groupName}」` : kinds[result.kind].subtitle;
     document.title = `LycanSync · ${kinds[result.kind].label}`;
-    status.textContent = labels[result.status];
+    status.textContent = result.kind === 'OWNER_LOGIN' && result.status !== 'PENDING'
+      ? '登录链接已失效，请在服务器终端重新生成。' : labels[result.status];
     open.disabled = result.status !== 'PENDING';
     retry.hidden = true;
   } catch (exception) {

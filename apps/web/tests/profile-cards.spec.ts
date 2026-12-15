@@ -696,7 +696,7 @@ test('清除凭据有独立确认，取消保留账号，确认后才撤销', as
   const clear = page.getByRole('button', { name: '清除本机登录凭据', exact: true });
   await clear.click();
   const confirmation = page.getByRole('dialog', { name: '从此设备移除账号？', exact: true });
-  await expect(confirmation).toContainText('再次登录需要已设置的恢复密码或已绑定的登录方式');
+  await expect(confirmation).toContainText('可在服务器终端生成登录链接');
   expect(logoutRequests).toBe(0);
   await page.keyboard.press('Escape');
   await expect(confirmation).toHaveCount(0);

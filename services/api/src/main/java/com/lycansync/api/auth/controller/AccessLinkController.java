@@ -42,7 +42,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/auth")
 @RequiredArgsConstructor
-@Tag(name = "账号准入", description = "激活、邀请与恢复成员登录")
+@Tag(name = "账号准入", description = "激活、邀请、恢复成员登录与服主登录")
 public class AccessLinkController {
     private final AccessLinkService links;
     private final AccountAccessProperties settings;
@@ -60,14 +60,14 @@ public class AccessLinkController {
 
     @PostMapping("/access/preview")
     @SecurityRequirements
-    @Operation(summary = "检查链接用途与有效状态", description = "仅检查，不消耗链接，不返回成员身份信息")
+    @Operation(summary = "检查链接用途与有效状态", description = "仅检查，不消耗链接，不返回成员身份信息。OWNER_LOGIN 表示服务器终端签发的服主登录链接")
     public ResponseEntity<AccessLinkService.LinkPreview> preview(@Valid @RequestBody AccessRedeemRequest request) {
         return noStore(links.preview(request.token()));
     }
 
     @PostMapping("/access/redeem")
     @SecurityRequirements
-    @Operation(summary = "确认加入、激活或恢复", description = "成功后原子消耗链接并签发当前设备会话")
+    @Operation(summary = "确认加入、激活或恢复", description = "成功后原子消耗链接并签发当前设备会话。服主登录替换旧会话并取消待确认转让")
     public ResponseEntity<LoginResponse> redeem(@Valid @RequestBody AccessRedeemRequest request,
                                               @AuthenticationPrincipal AuthenticatedUser user) {
         return noStore(links.redeem(request.token(), request.redemptionKey(), user, request.recoveryPassword()));

@@ -664,8 +664,6 @@ test('仅服主显示邀请面板且生成链接只在成功后展示', async ({
     return route.fulfill({ json: uploadedLimits });
   });
   let recoveryConfigured = false;
-  let qqBound = false;
-  let bindingFailed = false;
   const user = { id: 'admin', nickname: '服主', avatar: '', signature: '', administrator: true };
   await page.route('**/api/auth/server-settings/qq', route => route.fulfill({ json: {
     enabled: true, appId: '', callbackUrl: '', appKeyConfigured: false, configurationError: '请检查 App ID、App Key 和回调地址',
@@ -683,9 +681,7 @@ test('仅服主显示邀请面板且生成链接只在成功后展示', async ({
   await page.route('**/api/auth/account', (route) => route.fulfill({ json: {
     administrator: true, recoveryConfigured, ownedGroups: [], candidates: [], incomingTransfer: null, transferTargetId: null,
   } }));
-  await page.route('**/api/auth/qq/binding', route => route.fulfill(bindingFailed
-    ? { status: 503, json: { detail: '无法读取 QQ 绑定状态' } }
-    : { json: { bound: qqBound, nickname: qqBound ? '测试 QQ' : '' } }));
+  await page.route('**/api/auth/qq/binding', route => route.fulfill({ json: { bound: false, nickname: '' } }));
   const invitation = { id: 'new-link', kind: 'INVITE', note: '', createdAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 86400000).toISOString(), consumedAt: null, revokedAt: null };
   await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => {} } }));
   await page.route('**/api/auth/access/links**', route => route.fulfill({ json: route.request().url().endsWith('/status')
@@ -757,13 +753,8 @@ test('仅服主显示邀请面板且生成链接只在成功后展示', async ({
   await expect(page.getByRole('button', { name: '设置恢复密码', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '注销账号', exact: true })).toHaveCount(0);
   await expect(page.getByLabel('新恢复密码（至少 6 位）', { exact: true })).toHaveCount(0);
-  const recommendation = page.locator('.recovery-warning');
-  await expect(recommendation).toContainText('设置恢复密码，方便在登录信息丢失时找回服主账号。');
-  expect(await recommendation.evaluate(element => getComputedStyle(element).color)).toBe(
-    await recommendation.evaluate(element => {
-      const probe = document.createElement('span'); probe.style.color = 'var(--danger)'; element.append(probe);
-      const color = getComputedStyle(probe).color; probe.remove(); return color;
-    }));
+  await expect(page.getByText(/换设备时，可在服务器终端生成登录链接/)).toBeVisible();
+  await page.locator('.owner-account-actions').screenshot({ path: testInfo.outputPath('owner-settings.png'), animations: 'disabled' });
   let passwordRequests = 0;
   let rejectPassword = true;
   await page.route('**/api/auth/account/recovery-password', async route => {
@@ -816,25 +807,6 @@ test('仅服主显示邀请面板且生成链接只在成功后展示', async ({
   await expect(page.getByRole('dialog').getByLabel('生成的链接')).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click();
   await expect(page.getByRole('button', { name: '恢复成员登录', exact: true })).toBeEnabled();
-  for (const [password, bound] of [[false, true], [true, false], [true, true], [false, false]]) {
-    recoveryConfigured = password;
-    qqBound = bound;
-    await page.getByRole('button', { name: '账号设置', exact: true }).click();
-    const accountResponse = page.waitForResponse('**/api/auth/account');
-    const bindingResponse = password ? null : page.waitForResponse('**/api/auth/qq/binding');
-    await page.getByRole('button', { name: '服主管理', exact: true }).click();
-    await accountResponse;
-    if (bindingResponse) await bindingResponse;
-    await expect(recommendation).toHaveCount(password || bound ? 0 : 1);
-  }
-  bindingFailed = true;
-  await page.getByRole('button', { name: '账号设置', exact: true }).click();
-  await page.getByRole('button', { name: '服主管理', exact: true }).click();
-  await expect(page.getByText('无法读取 QQ 绑定状态', { exact: true })).toBeVisible();
-  await expect(recommendation).toHaveCount(0);
-  bindingFailed = false;
-  await page.getByRole('button', { name: '重新读取', exact: true }).click();
-  await expect(recommendation).toHaveCount(1);
 });
 
 test('成员访问弹窗独立处理备注、全服搜索、复制与链接管理', async ({ page }, testInfo) => {

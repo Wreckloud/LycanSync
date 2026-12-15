@@ -45,6 +45,17 @@ describe('浏览器账号入口', () => {
     expect(state.elements.open.disabled).toBe(true);
   });
 
+  test('服主登录链接仅预览，失效后提示回服务器终端且不能打开应用', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(preview('OWNER_LOGIN')).mockResolvedValue(preview('OWNER_LOGIN', 'REVOKED'));
+    const state = entry(fetchMock);
+    await vi.waitFor(() => expect(state.elements.kind.textContent).toContain('服主登录'));
+    expect(state.elements.open.disabled).toBe(false);
+    await state.changeHash(`#token=${'b'.repeat(43)}`);
+    expect(state.elements.open.disabled).toBe(true);
+    expect(state.elements.status.textContent).toContain('服务器终端重新生成');
+    expect(fetchMock.mock.calls.map(call => call[0])).toEqual(['/api/auth/access/preview', '/api/auth/access/preview']);
+  });
+
   test('普通成员的链接可以打开入群确认，浏览器不调用注册接口', () => {
     const fetchMock = vi.fn();
     const group = 'Room-Only-Code01';

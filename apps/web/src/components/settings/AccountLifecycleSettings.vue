@@ -23,7 +23,6 @@ interface LifecycleStatus {
   outgoingTransfer: PendingOwnerTransfer | null;
 }
 const status = ref<LifecycleStatus | null>(null);
-const qqBound = ref<boolean | null>(null);
 const expanded = ref<'password' | 'transfer' | 'close' | 'accept' | null>(null);
 const closingAccount = ref(false);
 const transferAfterPassword = ref(false);
@@ -60,16 +59,11 @@ async function refresh() {
   request = new AbortController();
   const current = ++revision;
   loading.value = true;
-  qqBound.value = null;
   error.value = '';
   try {
     const result = await authRequest<LifecycleStatus>('account', 'GET', undefined, request.signal);
     if (disposed || current !== revision) return;
     status.value = result;
-    if (props.section === 'owner' && result.administrator && !result.recoveryConfigured) {
-      const binding = await authRequest<{ bound: boolean }>('qq/binding', 'GET', undefined, request.signal);
-      if (!disposed && current === revision) qqBound.value = binding.bound;
-    }
   } catch (reason) {
     if (!disposed && current === revision && !request.signal.aborted) {
       status.value = null;
@@ -211,8 +205,7 @@ onScopeDispose(() => { document.removeEventListener('visibilitychange', closureV
       <div class="settings-toggle-group owner-account-actions">
         <div class="settings-action-row">
           <div><strong>恢复密码 · {{ status.recoveryConfigured ? '已设置' : '未设置' }}</strong>
-            <small>无法登录时，可通过“群组恢复”找回账号。</small>
-            <small v-if="!status.recoveryConfigured && qqBound === false" class="recovery-warning" role="status">设置恢复密码，方便在登录信息丢失时找回服主账号。</small>
+            <small>换设备时，可在服务器终端生成登录链接。恢复密码可作为备用登录方式。</small>
           </div>
           <button type="button" :disabled="busy || leaving" @click="toggle('password')">{{ status.recoveryConfigured ? '修改恢复密码' : '设置恢复密码' }}</button>
         </div>
@@ -237,7 +230,7 @@ onScopeDispose(() => { document.removeEventListener('visibilitychange', closureV
       </p>
     </template>
     <InlineFeedback v-if="!expanded" :message="error" :pending="busy ? '正在处理…' : ''" />
-    <button v-if="!expanded && error && (!status || section === 'owner' && qqBound === null && status.administrator && !status.recoveryConfigured)" type="button" :disabled="busy" @click="refresh">重新读取</button>
+    <button v-if="!expanded && error && !status" type="button" :disabled="busy" @click="refresh">重新读取</button>
   </section>
   <DialogTransition>
     <OwnerTransferDialog v-if="expanded === 'transfer' && active && status?.administrator" :initial-offer="status.outgoingTransfer" :disabled="busy || leaving" :returning="closingAccount"
@@ -249,7 +242,7 @@ onScopeDispose(() => { document.removeEventListener('visibilitychange', closureV
         <h2>接任服主</h2>
         <p>{{ status.incomingTransfer.ownerNickname }} 邀请你接任服主，管理这个服务器。</p>
         <p>请在 {{ new Date(status.incomingTransfer.expiresAt).toLocaleString() }} 前接受。确认后立即交接权限，原服主将成为普通成员。</p>
-        <p>接任成功后，原服主的恢复密码随即失效。请保存你自己的新恢复密码。</p>
+        <p>接任成功后，原服主的恢复密码随即失效。请同步接管服务器管理权限，能操作服务器终端的人可以登录你的服主账号。</p>
         <input v-if="nickname" type="text" name="username" autocomplete="username" :value="nickname" hidden readonly />
         <PasswordField id="accept-owner-password" v-model="password" label="恢复密码（至少 6 位）" :disabled="busy || leaving" new-password required />
         <PasswordField id="accept-owner-confirm" v-model="confirmation" label="确认恢复密码" :disabled="busy || leaving" new-password required />
@@ -300,7 +293,6 @@ onScopeDispose(() => { document.removeEventListener('visibilitychange', closureV
 .owner-account-actions { grid-template-columns: minmax(0, 1fr) max-content; }
 .owner-account-actions > .settings-action-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
 .lifecycle-settings p { margin: 0; color: var(--muted); line-height: 1.6; }
-.lifecycle-settings .recovery-warning { color: var(--danger); }
 .lifecycle-settings > button { justify-self: start; }
 .lifecycle-form { display: grid; gap: 12px; padding-top: 12px; max-width: 480px; }
 .account-danger { color: var(--danger); }

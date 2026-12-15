@@ -52,7 +52,7 @@ Windows 服主可从「服主管理 → 打开收到的日志」进入资源管�
 
 ## 自己开服
 
-准备一台 Ubuntu x64 主机或虚拟机，并确保朋友能访问它。服主安装服务端、激活账号后，就可以创建群组和发邀请。 [服主首次安装手册](deploy/server/QUICKSTART.md) · [网络与部署说明](deploy/server/DEPLOY.md)
+准备一台 Ubuntu x64 主机或虚拟机，并确保朋友能访问它。服主通过部署终端的激活链接创建账号后，就可以创建群组和发邀请。换设备时在部署目录运行 `sudo python3 install.py --owner-login`，用一次性链接登录原服主账号，无需密码或 QQ。 [服主首次安装手册](deploy/server/QUICKSTART.md) · [网络与部署说明](deploy/server/DEPLOY.md)
 
 <details>
 <summary>开发与构建</summary>

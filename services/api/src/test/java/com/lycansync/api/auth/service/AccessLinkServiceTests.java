@@ -50,6 +50,7 @@ class AccessLinkServiceTests {
     private final AuthService sessions = mock(AuthService.class);
     private final TransactionTemplate transactions = mock(TransactionTemplate.class);
     private final AccountAccessProperties settings = new AccountAccessProperties();
+    private final AccountLifecycleService lifecycle = mock(AccountLifecycleService.class);
     private final GroupMapper groups = mock(GroupMapper.class);
     private final AuthUser member = new AuthUser(UUID.randomUUID(), "朋友", "", false, "签名", NOW);
     private final AuthenticatedUser owner = new AuthenticatedUser(UUID.randomUUID(), "服主", true);
@@ -66,7 +67,7 @@ class AccessLinkServiceTests {
         when(links.consume(any(), any(), anyString(), any())).thenReturn(1);
         when(sessions.issueSession(any(), anyString())).thenAnswer(invocation -> invocation.getArgument(1));
         service = new AccessLinkService(links, users, sessions, settings, transactions, Clock.fixed(NOW, ZoneOffset.UTC),
-                mock(AccountLifecycleService.class), groups, mock(ChatSystemNoticeService.class),
+                lifecycle, groups, mock(ChatSystemNoticeService.class),
                 mock(ApplicationEventPublisher.class));
     }
 
@@ -246,6 +247,38 @@ class AccessLinkServiceTests {
         assertThatThrownBy(() -> service.create(owner, new AccessLinkRequest("RECOVERY", owner.id(), "")))
                 .isInstanceOf(AuthException.class);
         verify(links, never()).insert(any(), anyString(), any());
+    }
+
+    @Test
+    void shouldActivateWithoutPasswordOnlyBeforeInitialization() {
+        when(links.lockInitialization()).thenReturn(false, true);
+        when(users.markInitialized(NOW)).thenReturn(1);
+        when(links.lockByHash(anyString())).thenReturn(link("ACTIVATE", null, NOW.plusSeconds(60)));
+        var first = service.redeem(TOKEN, KEY, null);
+        assertThat(first.user().administrator()).isTrue();
+        verifyNoInteractions(lifecycle);
+        verify(links).consume(any(), eq(first.user().id()), eq(AuthSecrets.hash(KEY)), eq(NOW));
+
+        assertThatThrownBy(() -> service.redeem(TOKEN, KEY, null)).isInstanceOf(AuthException.class);
+        verify(users).insertUser(any(), eq(NOW));
+    }
+
+    @Test
+    void shouldHonorActivationPasswordProvidedByOlderClients() {
+        when(links.lockInitialization()).thenReturn(false);
+        when(users.markInitialized(NOW)).thenReturn(1);
+        when(links.lockByHash(anyString())).thenReturn(link("ACTIVATE", null, NOW.plusSeconds(60)));
+        var legacy = service.redeem(TOKEN, KEY, null, "test12");
+        verify(lifecycle).initializeRecovery(legacy.user().id(), "test12");
+    }
+
+    @Test
+    void shouldNotTreatMemberRecoveryAsOwnerLoginAfterPromotion() {
+        when(links.lockByHash(anyString())).thenReturn(link("RECOVERY", null, NOW.plusSeconds(60)));
+        when(users.findUserProfile(member.id())).thenReturn(new AuthUser(member.id(), "新服主", "", true, "", NOW));
+        assertThatThrownBy(() -> service.redeem(TOKEN, KEY, null)).isInstanceOf(AuthException.class);
+        verifyNoInteractions(sessions, lifecycle);
+        verify(links, never()).consume(any(), any(), anyString(), any());
     }
 
     @Test

@@ -133,12 +133,17 @@ public class AccountLifecycleService {
                 AuthUser owner = users.findUserProfile(current.ownerId());
                 String token = Base64.getUrlEncoder().withoutPadding().encodeToString(HexFormat.of().parseHex(
                         AuthSecrets.hash(current.ownerId() + ":" + current.recoveryHash() + ":" + recoveryKey)));
-                accounts.clearTransfer();
-                return new LoginResponse(sessions.issueSession(owner, token), owner);
+                return finishOwnerRecovery(owner, token);
             });
         } finally {
             recovering.release();
         }
+    }
+
+    // 密码与终端链接均已在初始化行锁内核实当前服主。取消交接与替换会话一起提交。
+    LoginResponse finishOwnerRecovery(AuthUser owner, String token) {
+        accounts.clearTransfer();
+        return new LoginResponse(sessions.issueSession(owner, token), owner);
     }
 
     public void verifyTransferPassword(AuthenticatedUser user, String password) {

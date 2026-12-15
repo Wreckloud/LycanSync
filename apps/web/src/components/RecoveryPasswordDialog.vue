@@ -5,7 +5,7 @@ import InlineFeedback from './InlineFeedback.vue';
 import { useBackdropDismiss } from './useBackdropDismiss';
 import { keepDialogFocus } from './dialogFocus';
 
-const props = defineProps<{ configured: boolean; busy: boolean; disabled?: boolean; error: string; confirmLabel?: string }>();
+const props = defineProps<{ configured: boolean; busy: boolean; disabled?: boolean; error: string }>();
 const password = defineModel<string>('password', { required: true });
 const confirmation = defineModel<string>('confirmation', { required: true });
 const previousPassword = defineModel<string>('previousPassword', { default: '' });
@@ -28,7 +28,7 @@ onMounted(() => dialog.value?.querySelector('input')?.focus());
       <InlineFeedback :message="error" :pending="busy ? '正在保存…' : ''" />
       <footer class="card-actions">
         <button type="button" :disabled="busy" @click="cancel">取消</button>
-        <button class="confirm-button card-actions-end" :disabled="busy || disabled">{{ confirmLabel || '保存' }}</button>
+        <button class="confirm-button card-actions-end" :disabled="busy || disabled">保存</button>
       </footer>
     </form>
   </div>

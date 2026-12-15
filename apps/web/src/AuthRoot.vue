@@ -8,9 +8,9 @@ import StartupUpdate from './components/StartupUpdate.vue';
 import AppNotice from './components/AppNotice.vue';
 import InlineFeedback from './components/InlineFeedback.vue';
 import LogoutConfirmDialog from './components/LogoutConfirmDialog.vue';
-import RecoveryPasswordDialog from './components/RecoveryPasswordDialog.vue';
 import DialogTransition from './components/DialogTransition.vue';
 import ExpandSection from './components/ExpandSection.vue';
+import ManualAccessLink from './components/ManualAccessLink.vue';
 import OwnerRecoveryCard from './components/OwnerRecoveryCard.vue';
 import type { AccessOffer, EntryOffer } from './auth/accountAccess';
 import { groupInvitationUrl } from './group/groupInvitation';
@@ -37,9 +37,7 @@ const manualEntryRequired = ref(false);
 const preferenceSaving = ref(false);
 const removeConfirm = ref(false);
 const removing = ref(false);
-const clearPasswordOpen = ref(false);
-const clearPassword = ref('');
-const clearPasswordConfirmation = ref('');
+const serverLoginRequired = ref(false);
 let clearRequest: AbortController | null = null;
 const logoutTarget = ref<AuthUser | null>(null);
 const logoutBusy = ref(false);
@@ -52,13 +50,12 @@ const groupInvitation = ref('');
 const onboarding = ref(false);
 const error = ref('');
 const submitting = ref(false);
+const checkingLink = ref(false);
 const windowMaximized = ref(false);
 const serverAddress = ref('');
 const serverEditable = ref(false);
 const serverSaving = ref(false);
 const serverError = ref('');
-const manualAccessLink = ref('');
-const manualAccessError = ref('');
 const startupChecking = ref(Boolean(desktop));
 const updateState = ref<StartupUpdateState | null>(null);
 const manualUpdateActive = computed(() => Boolean(user.value && updateState.value?.intent === 'manual'
@@ -196,7 +193,9 @@ function acceptSession(result: { sessionToken?: string; user: AuthUser }) {
 async function completeAccess(result: { sessionToken?: string; user: AuthUser }, kind: string) {
   acceptSession(result);
   accessOffer.value = null;
-  onboarding.value = kind !== 'RECOVERY';
+  recoveryOpen.value = false;
+  initialized.value = true;
+  onboarding.value = kind === 'ACTIVATE' || kind === 'INVITE';
   autoLogin.value = true;
   manualEntryRequired.value = true;
   if (desktop) {
@@ -337,20 +336,16 @@ function requestClearSession() {
   removeConfirm.value = true;
 }
 
-function cancelClearPassword() {
-  if (removing.value) return;
-  clearPasswordOpen.value = false;
-  clearPassword.value = ''; clearPasswordConfirmation.value = ''; error.value = '';
-}
 function cancelClearSession() {
   if (removing.value) return;
-  cancelClearPassword();
+  serverLoginRequired.value = false;
   removeConfirm.value = false;
+  error.value = '';
 }
 watch(() => entryUser.value?.id, () => {
   clearRequest?.abort();
-  removeConfirm.value = false; clearPasswordOpen.value = false;
-  clearPassword.value = ''; clearPasswordConfirmation.value = '';
+  removeConfirm.value = false;
+  serverLoginRequired.value = false;
 });
 async function confirmClearSession() {
   if (user.value || !removeConfirm.value || removing.value) return;
@@ -359,7 +354,7 @@ async function confirmClearSession() {
   clearRequest = request;
   removing.value = true; error.value = '';
   try {
-    if (account?.administrator) {
+    if (account?.administrator && !serverLoginRequired.value) {
       const status = await authRequest<{ administrator: boolean; recoveryConfigured: boolean }>('account', 'GET', undefined, request.signal);
       if (disposed || request.signal.aborted || entryUser.value?.id !== account.id) return;
       entryUser.value = { ...account, administrator: status.administrator };
@@ -370,8 +365,7 @@ async function confirmClearSession() {
         ]);
         if (disposed || request.signal.aborted || entryUser.value?.id !== account.id) return;
         if (!binding.bound || !options.qqAvailable) {
-          clearPasswordOpen.value = true;
-          error.value = '请先设置恢复密码，以便清除后重新登录。';
+          serverLoginRequired.value = true;
           return;
         }
       }
@@ -379,23 +373,6 @@ async function confirmClearSession() {
     await clearLocalSession();
   } catch (reason) {
     if (!disposed && !request.signal.aborted) error.value = reason instanceof Error ? reason.message : '无法检查登录方式，请重试。';
-  } finally { removing.value = false; if (clearRequest === request) clearRequest = null; }
-}
-async function saveRecoveryAndClear() {
-  if (user.value || !removeConfirm.value || !clearPasswordOpen.value || removing.value || !entryUser.value) return;
-  if (clearPassword.value !== clearPasswordConfirmation.value) { error.value = '两次输入的恢复密码不一致。'; return; }
-  const accountId = entryUser.value.id;
-  const request = new AbortController();
-  clearRequest = request;
-  removing.value = true; error.value = '';
-  try {
-    await authRequest('account/recovery-password', 'PUT', { password: clearPassword.value }, request.signal);
-    if (disposed || request.signal.aborted || entryUser.value?.id !== accountId) return;
-    clearPassword.value = ''; clearPasswordConfirmation.value = '';
-    await clearLocalSession();
-    if (!disposed) clearPasswordOpen.value = false;
-  } catch (reason) {
-    if (!disposed && !request.signal.aborted) error.value = reason instanceof Error ? reason.message : '无法保存恢复密码，请重试。';
   } finally { removing.value = false; if (clearRequest === request) clearRequest = null; }
 }
 async function clearLocalSession() {
@@ -424,7 +401,7 @@ async function clearLocalSession() {
   }
 }
 async function saveServerAddress() {
-  if (!desktop || submitting.value || serverSaving.value || entryUser.value || removing.value || logoutBusy.value) return;
+  if (!desktop || checkingLink.value || submitting.value || serverSaving.value || entryUser.value || removing.value || logoutBusy.value) return;
   serverSaving.value = true;
   serverError.value = '';
   try { await desktop.setServerAddress(serverAddress.value); }
@@ -432,23 +409,6 @@ async function saveServerAddress() {
     serverError.value = exception instanceof Error ? exception.message : '服务器地址保存失败';
     serverSaving.value = false;
   }
-}
-async function openManualAccessLink() {
-  if (!desktop || submitting.value || serverSaving.value || user.value || entryUser.value || accessOffer.value) return;
-  submitting.value = true;
-  manualAccessError.value = '';
-  try {
-    const offer = await desktop.parseAccessLink(manualAccessLink.value);
-    if (disposed || user.value || entryUser.value || accessOffer.value) return;
-    manualAccessLink.value = '';
-    receiveEntryOffer(offer);
-  } catch (exception) {
-    if (!disposed && !user.value && !accessOffer.value) {
-      manualAccessError.value = exception instanceof Error
-        ? exception.message.replace(/^Error invoking remote method 'auth:access:parse': Error: /, '')
-        : '无法读取链接，请重新粘贴。';
-    }
-  } finally { submitting.value = false; }
 }
 onMounted(async () => {
   if (desktop) {
@@ -489,14 +449,8 @@ onMounted(async () => {
       @cancel="logoutTarget = null" @confirm="confirmLogout" />
   </DialogTransition>
   <DialogTransition>
-    <LogoutConfirmDialog v-if="removeConfirm && !clearPasswordOpen" mode="remove" :administrator="entryUser?.administrator ?? false"
+    <LogoutConfirmDialog v-if="removeConfirm" mode="remove" :server-login-required="serverLoginRequired" :administrator="entryUser?.administrator ?? false"
       :busy="removing" :error="error" @cancel="cancelClearSession" @confirm="confirmClearSession" />
-  </DialogTransition>
-  <DialogTransition>
-    <RecoveryPasswordDialog v-if="removeConfirm && clearPasswordOpen"
-      v-model:password="clearPassword" v-model:confirmation="clearPasswordConfirmation"
-      :configured="false" :busy="removing" :error="error" confirm-label="保存并清除登录信息"
-      @cancel="cancelClearPassword" @save="saveRecoveryAndClear" />
   </DialogTransition>
   <Transition name="entry-shell" @before-enter="($event as HTMLElement).inert = false" @before-leave="($event as HTMLElement).inert = true">
   <div v-if="!user || onboarding || accessOffer" class="app-shell entry-shell">
@@ -515,10 +469,13 @@ onMounted(async () => {
     <WelcomeProfile v-else-if="entryUser && onboarding" key="profile" :user="entryUser" :save-profile="saveProfile" @finish="onboarding = false" />
     <main v-else :key="accessOffer ? 'invitation' : recoveryOpen ? 'recovery' : 'account'" class="auth-screen">
       <AccountAccessPrompt v-if="accessOffer && ready" :offer="accessOffer" :current-user="user ?? entryUser" :current-server="serverAddress || pageOrigin"
-        :qq-available="qqAvailable && !!desktop" :qq-busy="qq.busy.value" :qq-finishing="qq.finishing.value" :qq-error="qq.error.value"
+        :owner-only="recoveryOpen" :qq-available="qqAvailable && !!desktop" :qq-busy="qq.busy.value" :qq-finishing="qq.finishing.value" :qq-error="qq.error.value"
         @qq-login="qq.start(false, $event)" @cancel="qq.cancel(); accessOffer = null" @joined="completeAccess" />
-      <OwnerRecoveryCard v-else-if="recoveryOpen && !entryUser" @cancel="recoveryOpen = false"
-        @recovered="recoveryOpen = false; completeAccess($event, 'RECOVERY')" />
+      <OwnerRecoveryCard v-else-if="recoveryOpen && !entryUser" :activation="initialized === false" :checking="checkingLink" @cancel="recoveryOpen = false"
+        @recovered="completeAccess($event, 'RECOVERY')">
+        <ManualAccessLink v-if="desktop" v-model:checking="checkingLink" :label="initialized === false ? '服主激活链接' : '服主登录链接'"
+          owner-only @offer="receiveEntryOffer" />
+      </OwnerRecoveryCard>
       <section v-else class="auth-card">
         <h1>一起开黑，一起看</h1>
         <p>登录 LycanSync，继续和朋友一起玩。</p>
@@ -536,7 +493,6 @@ onMounted(async () => {
               <p v-else-if="initialized === true && qqAvailable">已绑定 QQ 的账号可直接登录。首次注册请先打开邀请链接。</p>
               <p v-else-if="initialized === true">使用服主分享的邀请链接即可加入。更换设备或需要重新登录时，请向服主获取新的恢复链接。</p>
               <p v-else>暂时无法确认服务器是否已激活，请重新连接。</p>
-              <p>推荐设置备用登录方式，以便在服主账号无法登录时恢复权限。</p>
             </div>
           </template>
           <div v-if="error && !removeConfirm" class="button-actions">
@@ -548,11 +504,12 @@ onMounted(async () => {
           <template v-if="!entryUser">
             <div v-if="qqAvailable" class="auth-qq-login">
               <button type="button" class="settings-button qq-login-button"
-                :disabled="qq.busy.value || submitting || removing" @click="qq.start()">QQ 登录</button>
+                :disabled="qq.busy.value || checkingLink || submitting || removing" @click="qq.start()">QQ 登录</button>
               <button v-if="qq.busy.value" type="button" :disabled="qq.finishing.value" @click="qq.cancel">{{ qq.finishing.value ? '正在确认账号…' : '取消授权等待' }}</button>
               <InlineFeedback :message="qq.error.value" :status="qq.busy.value ? '请在系统浏览器确认 QQ 授权' : ''" />
             </div>
-            <p class="auth-guest-note">如果你是服主且无法登录，请尝试 <button type="button" class="auth-recovery-link" @click="recoveryOpen = true">群组恢复</button>。</p>
+            <p class="auth-guest-note"><button type="button" class="auth-recovery-link" :disabled="qq.busy.value || checkingLink || submitting || serverSaving"
+              @click="recoveryOpen = true">{{ initialized === false ? '首次激活服主' : '服主登录' }}</button></p>
           </template>
           <div class="account-entry-actions">
             <button v-if="desktop || serverEditable || entryUser" type="button" class="auth-more-toggle" :aria-expanded="moreOpen" aria-controls="account-more-options" @click="moreOpen = !moreOpen">
@@ -567,30 +524,21 @@ onMounted(async () => {
           </div>
           <ExpandSection :open="moreOpen" id="account-more-options">
           <div class="auth-more-content">
-          <form v-if="desktop" @submit.prevent="openManualAccessLink">
-            <label for="manual-access-link">邀请或恢复登录链接</label>
-            <div class="auth-input-row">
-              <input v-model="manualAccessLink" type="text" required maxlength="2048" autocomplete="off" spellcheck="false"
-                id="manual-access-link" :aria-describedby="entryUser ? 'account-switch-feedback' : 'manual-access-feedback'"
-                placeholder="粘贴服主发来的完整链接" :disabled="submitting || serverSaving || !!entryUser" />
-              <button type="submit" class="confirm-button" :disabled="submitting || serverSaving || !!entryUser">检查链接</button>
-            </div>
-            <InlineFeedback id="manual-access-feedback" :message="manualAccessError"
-              :status="entryUser ? '' : submitting ? '正在检查…' : '检查链接不会自动加入，你可以在下一步确认或取消。'" />
-          </form>
+          <ManualAccessLink v-if="desktop" v-model:checking="checkingLink" label="邀请或恢复登录链接"
+            :disabled="serverSaving || qq.busy.value || submitting" :saved-account="!!entryUser" @offer="receiveEntryOffer" />
           <form v-if="serverEditable" @submit.prevent="saveServerAddress">
             <label for="auth-server-address">服务器地址</label>
             <div class="auth-input-row">
               <input v-model="serverAddress" id="auth-server-address" type="url" required autocomplete="off"
-                :aria-describedby="entryUser ? 'account-switch-feedback' : 'server-address-feedback'" :disabled="submitting || serverSaving || !!entryUser" />
-              <button type="submit" class="confirm-button" :disabled="submitting || serverSaving || !!entryUser">{{ serverSaving ? '正在重启…' : '保存并重启' }}</button>
+                :aria-describedby="entryUser ? 'account-switch-feedback' : 'server-address-feedback'" :disabled="checkingLink || submitting || serverSaving || !!entryUser" />
+              <button type="submit" class="confirm-button" :disabled="checkingLink || submitting || serverSaving || !!entryUser">{{ serverSaving ? '正在重启…' : '保存并重启' }}</button>
             </div>
             <InlineFeedback id="server-address-feedback" :message="serverError"
               :status="entryUser ? '' : serverSaving ? '正在重启…' : '保存后重启应用，使用该服务器的账号登录。'" />
           </form>
           <InlineFeedback v-if="entryUser && (desktop || serverEditable)" id="account-switch-feedback" class="account-switch-feedback"
             status="本机已保存当前账号。要使用邀请或恢复链接、修改服务器地址，请先清除本机登录凭据。" />
-          <button v-if="desktop || entryUser" type="button" class="settings-button account-clear-session" :disabled="!ready || submitting || logoutBusy || removing || preferenceSaving || qq.finishing.value"
+          <button v-if="desktop || entryUser" type="button" class="settings-button account-clear-session" :disabled="!ready || checkingLink || submitting || logoutBusy || removing || preferenceSaving || qq.finishing.value"
             @click="requestClearSession">清除本机登录凭据</button>
           </div>
           </ExpandSection>

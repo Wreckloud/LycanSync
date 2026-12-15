@@ -105,7 +105,7 @@ test('浏览器旧会话的延迟 401 不退出新会话，当前会话 401 仍�
     await expect(page.getByRole('button', { name: '设置', exact: true })).toBeVisible();
     revoked = true;
     await page.clock.fastForward(20_100);
-    await expect(page.getByRole('button', { name: '群组恢复', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '服主登录', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: '设置', exact: true })).toHaveCount(0);
     expect(redemptions).toBe(2);
   } finally { releaseSession(); }
@@ -129,7 +129,7 @@ test('新设备替换会话后旧客户端通过心跳静默退出', async ({ pa
   await page.goto('/');
   await expect(page.getByRole('button', { name: '设置', exact: true })).toBeVisible();
   await page.clock.fastForward(20_100);
-  await expect(page.getByRole('button', { name: '群组恢复', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '服主登录', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '设置', exact: true })).toHaveCount(0);
   expect(sessionRequests).toBeGreaterThanOrEqual(1);
 });

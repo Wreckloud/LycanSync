@@ -34,8 +34,8 @@ function setup() {
     clearLocalContentCache: vi.fn(async () => {}),
     application: ref({ prepareLogout: vi.fn(() => ({ showActivity: false, showLastOnline: true })), releaseSession: vi.fn(async () => {}) }),
     entryUser: ref<AuthUser | null>(null), qqAvailable: ref(false), initialized: ref<boolean | null>(null), accountUpdated: vi.fn(), autoLogin: ref(true), manualEntryRequired: ref(false), preferenceSaving: ref(false),
-    clearRequest: null, clearPasswordOpen: ref(false), removeConfirm: ref(false), removing: ref(false), submitting: ref(false), ready: ref(true), accessOffer: ref(null),
-    onboarding: ref(false), error: ref(''), logoutTarget: ref<AuthUser | null>(null), logoutBusy: ref(false),
+    clearRequest: null, serverLoginRequired: ref(false), removeConfirm: ref(false), removing: ref(false), submitting: ref(false), ready: ref(true), accessOffer: ref(null),
+    recoveryOpen: ref(false), onboarding: ref(false), error: ref(''), logoutTarget: ref<AuthUser | null>(null), logoutBusy: ref(false),
     logoutInProgress: false, initializationRequest: null, ApiRequestError, Error, CustomEvent, AbortSignal, AbortController,
     desktop: { returnToAccountEntry: vi.fn(async () => {}), clearSession: vi.fn<() => Promise<{ cleanupFailed: boolean } | void>>(async () => {}),
       getAutoLogin: vi.fn(async () => ({ enabled: true, manualEntryRequired: false })), setAutoLogin: vi.fn(async (_id: string, enabled: boolean) => enabled) },
@@ -237,13 +237,13 @@ it.each([true, false])('启动时遵循自动登录 %s，重连绝不自动进�
   expect(f.context.entryUser.value?.id).toBe('member');
 });
 
-it.each(['INVITE', 'ACTIVATE', 'RECOVERY'])('首次%s完成只确认账号，不能直接进入', async kind => {
+it.each(['INVITE', 'ACTIVATE', 'RECOVERY', 'OWNER_LOGIN'])('首次%s完成只确认账号，不能直接进入', async kind => {
   const f = setup();
   const account = f.context.user.value!;
   await f.completeAccess({ user: account }, kind);
   expect(f.context.user.value).toBeNull();
   expect(f.context.entryUser.value).toEqual(account);
-  expect(f.context.onboarding.value).toBe(kind !== 'RECOVERY');
+  expect(f.context.onboarding.value).toBe(kind === 'INVITE' || kind === 'ACTIVATE');
   expect(f.context.autoLogin.value).toBe(true);
   expect(f.context.desktop.setAutoLogin).toHaveBeenCalledWith('member', true, true);
 });

@@ -14,7 +14,7 @@ async function renderDialog(administrator: boolean, busy = false, error = '', mo
 it('清除确认只说明重新登录方式，区分服主和成员', async () => {
   const owner = await renderDialog(true, false, '', 'remove');
   expect(owner).toContain('aria-modal="true"');
-  expect(owner).toContain('清除后，再次登录需要已设置的恢复密码或已绑定的登录方式');
+  expect(owner).toContain('清除后，可在服务器终端生成登录链接');
   expect(owner).not.toContain('结束通话');
   expect(owner).not.toContain('你是服主');
   expect(owner.indexOf('>取消</button>')).toBeLessThan(owner.indexOf('>清除登录信息</button>'));

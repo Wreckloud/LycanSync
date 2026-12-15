@@ -76,8 +76,7 @@ async function redeem(application: ElectronApplication, origin: string, recovery
   const confirmation = page.getByRole('button', { name: /^(确认激活|确认加入|恢复登录)$/ });
   await expect(confirmation).toBeVisible();
   if (await confirmation.textContent() === '确认激活') {
-    await page.getByLabel('恢复密码（至少 6 位）', { exact: true }).fill('synthetic-recovery-password');
-    await page.getByLabel('确认恢复密码', { exact: true }).fill('synthetic-recovery-password');
+    await expect(page.locator('input[type=password]')).toHaveCount(0);
   }
   await confirmation.click();
   if (!recovery) await page.getByRole('button', { name: '跳过', exact: true }).click();

@@ -107,7 +107,7 @@ public class AccessLinkService {
             requireInitialized();
             requireAdministrator(administrator);
             AccessLink previous = links.lockById(id);
-            if (previous == null || "ACTIVATE".equals(previous.kind())) throw notFound();
+            if (previous == null || previous.creatorId() == null) throw notFound();
             if (previous.consumedAt() != null) throw invalid("已使用邀请不能重新生成；请为该成员创建恢复链接");
             if (previous.inviteGroupId() != null) {
                 requireGroupInvitationScope(previous);
@@ -175,7 +175,7 @@ public class AccessLinkService {
             requireInitialized();
             requireAdministrator(administrator);
             AccessLink link = links.lockById(id);
-            if (link == null || "ACTIVATE".equals(link.kind())) throw notFound();
+            if (link == null || link.creatorId() == null) throw notFound();
             if (link.consumedAt() != null) throw invalid("已使用链接不能撤销成员账号");
             links.revoke(id, now(), administrator.id(), AccessLink.RevocationReason.MANUAL);
         });
@@ -259,7 +259,7 @@ public class AccessLinkService {
 
     private AccessLink requirePending(UUID id) {
         AccessLink link = links.lockById(id);
-        if (link == null || "ACTIVATE".equals(link.kind())) throw notFound();
+        if (link == null || link.creatorId() == null) throw notFound();
         if (!"PENDING".equals(linkStatus(link, now()))) throw invalid("链接已使用、过期或撤销，请重新查看记录。");
         return link;
     }
@@ -284,7 +284,7 @@ public class AccessLinkService {
             var group = link.inviteGroupId() == null ? null : groups.invitationGroup(link.inviteGroupId());
             String state = linkStatus(link, now());
             if ("PENDING".equals(state) && link.inviteGroupId() != null && !validGroupInvitation(link, group)) state = "REVOKED";
-            return new LinkPreview(link.kind(), state, settings.getServerName(), group == null ? null : group.name());
+            return new LinkPreview(link.ownerLogin() ? "OWNER_LOGIN" : link.kind(), state, settings.getServerName(), group == null ? null : group.name());
         });
     }
 
@@ -318,6 +318,9 @@ public class AccessLinkService {
         if (link == null) throw notFound();
         Instant now = now();
         if (current != null) throw invalid("已经登录，请先退出当前账号；对应原账号可以直接进入应用");
+        if (link.ownerLogin() && (!initialized || !link.targetId().equals(lifecycle.state().ownerId()))) {
+            throw invalid("服主已变更，请在服务器终端重新生成登录链接。");
+        }
         if (link.consumedAt() != null && link.expiresAt().isAfter(now)
                 && link.consumedAt().plus(Duration.ofMinutes(2)).isAfter(now)
                 && keyHash.equals(links.redemptionKeyHash(link.id()))) {
@@ -325,24 +328,31 @@ public class AccessLinkService {
             AuthUser previous = users.findUserProfile(link.resultUserId());
             if (previous == null) throw notFound();
             var session = users.findSessionUser(AuthSecrets.hash(sessionToken), now);
-            if (session == null || !session.id().equals(previous.id())) throw invalid("原会话已结束，请联系服主恢复登录");
+            if (session == null || !session.id().equals(previous.id())) {
+                if (link.ownerLogin()) throw invalid("原会话已结束，请在服务器终端重新生成登录链接。");
+                throw invalid("原会话已结束，请联系服主恢复登录");
+            }
             return new LoginResponse(sessionToken, previous);
         }
-        if (!"PENDING".equals(linkStatus(link, now))) throw invalid("链接已使用、过期或撤销，请联系服主");
+        if (!"PENDING".equals(linkStatus(link, now))) {
+            if (link.ownerLogin()) throw invalid("登录链接已失效，请在服务器终端重新生成。");
+            throw invalid("链接已使用、过期或撤销，请联系服主");
+        }
         requireGroupInvitationScope(link);
         AuthUser user;
         if ("RECOVERY".equals(link.kind())) {
             user = users.findUserProfile(link.targetId());
-            if (user == null || user.deletedAt() != null || user.administrator()) throw notFound();
+            if (user == null || user.deletedAt() != null || user.administrator() != link.ownerLogin()) throw notFound();
         } else {
             boolean administrator = "ACTIVATE".equals(link.kind());
             if (administrator ? initialized : !initialized) throw invalid("服务器初始化状态不允许此次操作");
             if (administrator && users.markInitialized(now) != 1) throw invalid("服务器已经激活");
             user = new AuthUser(UUID.randomUUID(), "行者" + links.nextGuestNumber(), DefaultAvatar.value(), administrator, "", now);
             users.insertUser(user, now);
-            if (administrator) lifecycle.initializeRecovery(user.id(), recoveryPassword);
+            if (administrator && recoveryPassword != null) lifecycle.initializeRecovery(user.id(), recoveryPassword);
         }
         completeInvitation(link, user, keyHash, now);
+        if (link.ownerLogin()) return lifecycle.finishOwnerRecovery(user, sessionToken);
         return new LoginResponse(sessions.issueSession(user, sessionToken), user);
     }
 

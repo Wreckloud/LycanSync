@@ -1,5 +1,6 @@
 """用临时发布目录验证下载入口，不启动 Docker。"""
 
+import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -7,7 +8,45 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from install import prepare_downloads, wait_for_api
+from install import owner_login, prepare_downloads, wait_for_api
+
+
+class OwnerLoginTest(unittest.TestCase):
+    @patch("install.sys.stdout.isatty", return_value=False)
+    @patch("install.subprocess.check_output")
+    def test_no_link_in_redirected_output(self, read, tty):
+        with self.assertRaisesRegex(SystemExit, "交互终端"):
+            owner_login(["docker", "compose"])
+        read.assert_not_called()
+
+    @patch("install.sys.stdout.isatty", return_value=True)
+    @patch("install.subprocess.check_output", return_value="https://voice.example.com/\n")
+    @patch("install.subprocess.run")
+    @patch("builtins.print")
+    def test_only_digest_reaches_database_and_only_after_success_print_link(self, output, run, read, tty):
+        compose = ["docker", "compose"]
+        run.side_effect = subprocess.CalledProcessError(1, "psql")
+        with self.assertRaises(subprocess.CalledProcessError):
+            owner_login(compose)
+        output.assert_not_called()
+        run.side_effect = None
+        owner_login(compose)
+        self.assertEqual(read.call_args.args[0], compose + ["exec", "-T", "api", "printenv", "ACCOUNT_PUBLIC_URL"])
+        link = output.call_args.args[0]
+        self.assertRegex(link, r"^https://voice\.example\.com/join#token=[a-zA-Z0-9_-]{43}$")
+        token = link.split("#token=")[1]
+        self.assertNotIn(token, str(run.call_args))
+        self.assertIn(hashlib.sha256(token.encode()).hexdigest(), run.call_args.kwargs["input"].decode())
+        self.assertTrue(run.call_args.kwargs["check"])
+        self.assertIn("ON_ERROR_STOP=1", run.call_args.args[0])
+
+    @patch("install.sys.stdout.isatty", return_value=True)
+    @patch("install.subprocess.check_output", return_value="http://example.com")
+    @patch("install.subprocess.run")
+    def test_invalid_origin_does_not_replace_existing_link(self, run, read, tty):
+        with self.assertRaisesRegex(SystemExit, "HTTPS"):
+            owner_login(["docker", "compose"])
+        run.assert_not_called()
 
 
 class ApiReadinessTest(unittest.TestCase):

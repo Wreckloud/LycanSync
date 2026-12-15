@@ -26,6 +26,85 @@ async function entry(page: Page, administrator = true, recoveryConfigured = fals
   return calls;
 }
 
+for (const activation of [true, false]) test(activation ? '首次激活服主无需密码' : '服主登录只在确认后兑换，保留原资料', async ({ page }, testInfo) => {
+  const kind = activation ? 'ACTIVATE' : 'OWNER_LOGIN';
+  let previewKind = kind;
+  const user = { id: 'owner', nickname: '原服主', avatar: '', administrator: true };
+  const token = 'a'.repeat(43);
+  let redemptions = 0;
+  let status = 'PENDING';
+  await page.route(url => url.pathname.startsWith('/api/'), route => route.fulfill({ status: 503 }));
+  await page.route('**/api/auth/options', route => route.fulfill({ json: { mode: 'invite', initialized: !activation, qqAvailable: !activation } }));
+  await page.route('**/api/auth/me', route => route.fulfill({ status: 401 }));
+  await page.route('**/api/auth/access/preview', route => route.fulfill({ json: { kind: previewKind, status, serverName: '周末小队' } }));
+  await page.route('**/api/auth/access/redeem', route => {
+    redemptions++;
+    expect(route.request().postDataJSON()).toEqual({ token, redemptionKey: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) });
+    return route.fulfill({ json: { user } });
+  });
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'lycanDesktop', { value: {
+      setAutoLogin: async () => {}, getAccessLink: async () => null, onAccessLink: () => () => {},
+      getUpdateState: async () => ({ phase: 'ready' }), runStartupUpdate: async () => ({ phase: 'ready' }),
+      onUpdateState: () => () => {}, onClose: () => () => {}, onMaximizedChange: () => () => {},
+      isMaximized: async () => false,
+      getServerSettings: async () => ({ apiUrl: 'https://voice.example.com', editable: true }),
+      parseAccessLink: async (link: string) => ({ server: new URL(link).origin, token: new URL(link).hash.slice(7) }),
+    } });
+  });
+  await page.goto('/');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const entryButton = button(activation ? '首次激活服主' : '服主登录');
+  await expect(entryButton).toBeVisible();
+  if (!activation) {
+    await expect(button('QQ 登录')).toBeVisible();
+    await page.locator('.auth-card').screenshot({ path: testInfo.outputPath('owner-welcome.png'), animations: 'disabled' });
+  }
+  await entryButton.click();
+  const instructions = page.locator('.owner-recovery-card');
+  await expect(instructions).toContainText(activation ? 'admin-activation.txt' : 'install.py --owner-login');
+  await instructions.screenshot({ path: testInfo.outputPath(kind + '-guide.png'), animations: 'disabled' });
+  const check = async () => {
+    await instructions.getByRole('textbox').fill('https://voice.example.com/join#token=' + token);
+    await button('检查链接').click();
+  };
+  if (!activation) {
+    await button('使用恢复密码').click();
+    await expect(page.locator('#owner-recovery-password')).toBeVisible();
+    await button('返回').click();
+    previewKind = 'INVITE';
+    await check();
+    await expect(page.locator('.access-prompt')).toContainText('请返回并粘贴服务器终端生成的服主链接');
+    await expect(button('用 QQ 注册')).toHaveCount(0);
+    await expect(button('确认加入')).toHaveCount(0);
+    await button('取消').click();
+    previewKind = kind;
+    status = 'EXPIRED';
+    await check();
+    await expect(page.locator('.access-prompt')).toContainText('登录链接已失效');
+    await expect(button('确认登录')).toHaveCount(0);
+    await button('取消').click();
+    status = 'PENDING';
+  }
+  await check();
+  const confirm = button(activation ? '确认激活' : '确认登录');
+  await expect(confirm).toBeVisible();
+  await expect(page.locator('input[type=password]')).toHaveCount(0);
+  if (!activation) await expect(page.locator('.access-prompt')).toContainText('待确认的服主转让将自动取消');
+  await page.locator('.access-prompt').screenshot({ path: testInfo.outputPath(kind + '-confirm.png'), animations: 'disabled' });
+  await button('取消').click();
+  await expect(instructions.getByRole('textbox')).toHaveValue('');
+  expect(redemptions).toBe(0);
+  await page.setViewportSize({ width: 360, height: 740 });
+  expect(await instructions.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await check();
+  await confirm.click();
+  if (activation) await button('跳过').click();
+  await expect(button('登录')).toBeVisible();
+  await expect(page.locator('.account-preview')).toContainText('原服主');
+  expect(redemptions).toBe(1);
+});
+
 async function confirmClear(page: Page) {
   await page.getByRole('button', { name: '更多', exact: true }).click();
   await page.getByRole('button', { name: '清除本机登录凭据', exact: true }).click();
@@ -56,52 +135,36 @@ test('登录操作集中底部，清除按钮位于更多末尾并占满一行',
   await card.screenshot({ path: testInfo.outputPath('entry-narrow.png') });
 });
 
-test('服主补齐密码后继续清除，取消与保存失败都保留原账号', async ({ page }, testInfo) => {
+test('没有其他登录方式时，服主确认能操作服务器后才可清除，取消不影响原账号', async ({ page }, testInfo) => {
   const calls = await entry(page);
-  let reject = true;
-  await page.route('**/api/auth/account/recovery-password', route => {
-    calls.push('password');
-    expect(route.request().postDataJSON()).toEqual({ password: 'test12' });
-    return reject ? route.fulfill({ status: 503, json: { detail: '暂时无法保存恢复密码' } }) : route.fulfill({ status: 204 });
-  });
   const confirmation = await confirmClear(page);
-  await expect(confirmation).not.toContainText('结束通话');
   await confirmation.getByRole('button', { name: '清除登录信息', exact: true }).click();
-  const password = page.getByRole('dialog', { name: '设置恢复密码', exact: true });
-  await expect(password).toContainText('请先设置恢复密码，以便清除后重新登录。');
-  await password.getByLabel('新恢复密码（至少 6 位）', { exact: true }).fill('cancelled');
+  await expect(confirmation).toContainText('清除后需要在服务器终端生成登录链接');
+  await confirmation.screenshot({ path: testInfo.outputPath('owner-clear.png'), animations: 'disabled' });
   await page.keyboard.press('Escape');
-  await expect(password).toHaveCount(0);
+  await expect(confirmation).toHaveCount(0);
   expect(calls).toEqual([]);
-  await confirmation.getByRole('button', { name: '清除登录信息', exact: true }).click();
-  await expect(password.getByLabel('新恢复密码（至少 6 位）', { exact: true })).toHaveValue('');
-  await password.getByLabel('新恢复密码（至少 6 位）', { exact: true }).fill('test12');
-  await password.getByLabel('确认恢复密码', { exact: true }).fill('test12');
-  await password.getByRole('button', { name: '保存并清除登录信息', exact: true }).click();
-  await expect(password).toContainText('暂时无法保存恢复密码');
-  expect(calls).toEqual(['password']);
   expect(await page.evaluate(() => sessionStorage.getItem('test-cleared'))).toBeNull();
-  await password.screenshot({ path: testInfo.outputPath('entry-recovery-password.png') });
-  reject = false;
-  await password.getByRole('button', { name: '保存并清除登录信息', exact: true }).click();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  expect(calls).toEqual(['password', 'password', 'logout']);
+  await page.getByRole('button', { name: '清除本机登录凭据', exact: true }).click();
+  await confirmation.getByRole('button', { name: '清除登录信息', exact: true }).click();
+  await confirmation.getByRole('button', { name: '我能登录服务器，继续清除' }).click();
+  await expect(confirmation).toHaveCount(0);
+  expect(calls).toEqual(['logout']);
   expect(await page.evaluate(() => sessionStorage.getItem('test-cleared'))).toBe('true');
-  await expect(page.getByRole('button', { name: '登录', exact: true })).toHaveCount(0);
 });
 
 for (const scenario of [
-  { name: '服主已有恢复密码', administrator: true, recovery: true, bound: false, available: false, needsPassword: false },
-  { name: '服主已绑定可用 QQ', administrator: true, recovery: false, bound: true, available: true, needsPassword: false },
-  { name: '绑定 QQ 但服务器已关闭登录', administrator: true, recovery: false, bound: true, available: false, needsPassword: true },
-  { name: '普通成员使用恢复链接', administrator: false, recovery: false, bound: false, available: false, needsPassword: false },
+  { name: '服主已有恢复密码', administrator: true, recovery: true, bound: false, available: false, needsServer: false },
+  { name: '服主已绑定可用 QQ', administrator: true, recovery: false, bound: true, available: true, needsServer: false },
+  { name: '绑定 QQ 但服务器已关闭登录', administrator: true, recovery: false, bound: true, available: false, needsServer: true },
+  { name: '普通成员使用恢复链接', administrator: false, recovery: false, bound: false, available: false, needsServer: false },
 ]) test(scenario.name, async ({ page }) => {
   const calls = await entry(page, scenario.administrator, scenario.recovery, scenario.bound, scenario.available);
   const confirmation = await confirmClear(page);
   if (!scenario.administrator) await expect(confirmation).toContainText('服主提供的恢复链接或已绑定的登录方式');
   await confirmation.getByRole('button', { name: '清除登录信息', exact: true }).click();
-  if (scenario.needsPassword) {
-    await expect(page.getByRole('dialog', { name: '设置恢复密码', exact: true })).toBeVisible();
+  if (scenario.needsServer) {
+    await expect(confirmation).toContainText('清除后需要在服务器终端生成登录链接');
     expect(calls).toEqual([]);
   } else {
     await expect(page.getByRole('dialog')).toHaveCount(0);
