@@ -1,13 +1,13 @@
-import { _electron as electron, expect, test, type ElectronApplication } from '@playwright/test';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { startEncodingBenchmarkServer } from './fixtures/encodingBenchmarkServer';
+import { expect, test, type ElectronApplication } from '@playwright/test';
+import { writeFileSync } from 'node:fs';
+import { launchBenchmarkClient, startEncodingBenchmarkServer } from './fixtures/encodingBenchmarkServer';
 
 interface ScenarioWindow {
   livekit: typeof import('livekit-client');
   viewing: {
     sample(): Promise<{ encodings: RTCRtpEncodingParameters[]; width: number; height: number; decoded: number; enabled: boolean }>;
-    high(): void; hide(): void; show(): void;
+    high(): void; hide(): void;
+    show(): Promise<{ firstMs: number; frames3s: number; frames10s: number; maxGapMs: number }>;
     configure(): Promise<void>; stop(): Promise<void>;
   };
 }
@@ -15,27 +15,15 @@ interface ScenarioWindow {
 test.skip(process.env.LYCANSYNC_RUN_ENCODING_BENCHMARK !== '1', '需明确启用隔离 LiveKit 合成测试');
 
 test('双层真实订阅切换、无人观看暂停、恢复及运行中画质更新', async ({}, testInfo) => {
-  test.setTimeout(90_000);
+  test.setTimeout(120_000);
   const server = await startEncodingBenchmarkServer();
   let application: ElectronApplication | undefined;
   try {
     const directory = testInfo.outputPath('viewing-client');
-    mkdirSync(directory, { recursive: true });
-    const entry = resolve(directory, 'entry.cjs');
-    writeFileSync(entry, `const { app, BrowserWindow } = require('electron');
-app.whenReady().then(() => {
-  const window = new BrowserWindow({ show: false, webPreferences: {
-    backgroundThrottling: false, contextIsolation: true, nodeIntegration: false, sandbox: true
-  } });
-  window.loadURL(${JSON.stringify(server.url)});
-});
-`);
-    const env = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
-    delete env.ELECTRON_RUN_AS_NODE;
-    application = await electron.launch({ args: [entry, '--user-data-dir=' + resolve(directory, 'profile')], env });
+    application = await launchBenchmarkClient(directory, server, true);
     const page = await application.firstWindow();
     await page.waitForFunction(() => Boolean((window as unknown as ScenarioWindow).livekit));
-    await page.evaluate(async ({ url, publisherToken, receiverToken }) => {
+    await page.evaluate(async ({ url, publisherToken, receiverToken, options }) => {
       const sdk = (window as unknown as ScenarioWindow).livekit;
       const { observeScreenShareView } = await import('/screenShareViewing.js' as string) as typeof import('../../src/rtc/screenShareViewing');
       const { applyScreenShareEncoding, readScreenShareEncoding, screenShareEncodingLimits } = await import('/screenShareEncoding.js' as string) as typeof import('../../src/rtc/screenShareEncoding');
@@ -58,9 +46,12 @@ app.whenReady().then(() => {
         view = observeScreenShareView(publication, video, sdk.VideoQuality.LOW);
       });
       let frame = 0;
+      let resumed = false;
+      let callback: number | undefined;
       const interval = setInterval(() => {
         context.fillStyle = '#151b21'; context.fillRect(0, 0, canvas.width, canvas.height);
         context.fillStyle = '#74ccae'; context.fillRect(frame++ * 9 % canvas.width, 100, 200, 200);
+        if (resumed) { context.fillStyle = 'white'; context.fillRect(0, 0, 100, 100); }
         source.requestFrame();
       }, 1000 / 120);
       (window as unknown as ScenarioWindow).viewing = {
@@ -77,7 +68,37 @@ app.whenReady().then(() => {
         },
         high: () => view!.setQuality(sdk.VideoQuality.HIGH),
         hide: () => { video.style.display = 'none'; },
-        show: () => { video.style.display = ''; },
+        async show() {
+          const track = remoteTrack;
+          const pixel = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+          const start = performance.now();
+          const times: number[] = [];
+          let last: number | undefined;
+          const observe: VideoFrameRequestCallback = (now, metadata) => {
+            if (track !== remoteTrack) return;
+            // 恢复后才画白块。旧帧重新进入合成器时，不能当作新画面。
+            if (!times.length) pixel.drawImage(video, 0, 0, 10, 10, 0, 0, 1, 1);
+            if ((times.length || pixel.getImageData(0, 0, 1, 1).data[0] > 200) && metadata.mediaTime !== last) {
+              times.push(now);
+              last = metadata.mediaTime;
+            }
+            callback = video.requestVideoFrameCallback(observe);
+          };
+          resumed = true;
+          video.style.display = '';
+          callback = video.requestVideoFrameCallback(observe);
+          while (!times.length || performance.now() < times[0] + 10_000) {
+            if (!times.length && performance.now() - start > 30_000) throw new Error('恢复观看后未显示新标记');
+            await new Promise(resolve => setTimeout(resolve, 50));
+          }
+          video.cancelVideoFrameCallback(callback);
+          callback = undefined;
+          const end = times[0] + 10_000;
+          const frames = times.filter(time => time <= end);
+          const gaps = frames.map((time, i) => (frames[i + 1] ?? end) - time);
+          return { firstMs: times[0] - start, frames3s: frames.filter(time => time <= times[0] + 3000).length,
+            frames10s: frames.length, maxGapMs: Math.max(...gaps) };
+        },
         async configure() {
           const sender = localTrack.sender!;
           const limits = readScreenShareEncoding(sender);
@@ -87,20 +108,21 @@ app.whenReady().then(() => {
           localTrack.publishOptions!.screenShareEncoding = { maxBitrate: quality.bitrate, maxFramerate: quality.fps };
         },
         async stop() {
+          if (callback !== undefined) video.cancelVideoFrameCallback(callback);
           clearInterval(interval); view?.stop(); remoteTrack?.detach(video); video.remove();
           await Promise.all([publisher.disconnect(), receiver.disconnect()]);
           stream.getTracks().forEach((track) => track.stop());
         },
       };
-      await receiver.connect(url, receiverToken);
-      await publisher.connect(url, publisherToken);
+      await receiver.connect(url, receiverToken, options);
+      await publisher.connect(url, publisherToken, options);
       const quality = screenShareQuality('highFrameRate');
       await publisher.localParticipant.publishTrack(localTrack, {
         source: sdk.Track.Source.ScreenShare, videoCodec: 'h264', simulcast: true,
         screenShareEncoding: { maxBitrate: quality.bitrate, maxFramerate: quality.fps, priority: 'high' },
         screenShareSimulcastLayers: [screenShareThumbnailPreset()], degradationPreference: 'maintain-framerate',
       });
-    }, { url: server.livekitUrl, publisherToken: server.publisherToken, receiverToken: server.receiverToken });
+    }, { url: server.livekitUrl, options: server.connectOptions, publisherToken: server.publisherToken, receiverToken: server.receiverToken });
     const sample = () => page.evaluate(() => (window as unknown as ScenarioWindow).viewing.sample());
     const active = async () => (await sample()).encodings.map((encoding) => encoding.active);
     await expect.poll(sample, { timeout: 30_000 }).toMatchObject({ width: 640, height: 360 });
@@ -115,7 +137,7 @@ app.whenReady().then(() => {
     await expect.poll(async () => (await sample()).enabled).toBe(false);
     await expect.poll(active, { timeout: 30_000 }).toEqual([false, false]);
     const hidden = await sample();
-    await page.evaluate(() => (window as unknown as ScenarioWindow).viewing.show());
+    const progress = await page.evaluate(() => (window as unknown as ScenarioWindow).viewing.show());
     await expect.poll(async () => (await sample()).encodings[1]?.active).toBe(true);
     await expect.poll(async () => (await sample()).decoded).toBeGreaterThan(hidden.decoded);
     // 主层重新启用不等于远端已经恢复主层画面。
@@ -127,8 +149,10 @@ app.whenReady().then(() => {
       { maxFramerate: 30, maxBitrate: 1_000_000 }, { maxFramerate: 30, maxBitrate: 8_000_000 },
     ]);
     const reportPath = testInfo.outputPath('viewing-flow.json');
-    writeFileSync(reportPath, JSON.stringify({ room: server.room, low, high, hidden, resumed, changed }, null, 2));
+    writeFileSync(reportPath, JSON.stringify({ room: server.room, low, high, hidden, resumed, progress, changed }, null, 2));
     await testInfo.attach('viewing-flow.json', { path: reportPath, contentType: 'application/json' });
+    // 连续运动的回环实验以 500 ms 空档为回归警戒线，包含最后一帧至窗口结束的空档。
+    expect(progress.maxGapMs).toBeLessThanOrEqual(500);
   } finally {
     try {
       const page = application?.windows()[0];

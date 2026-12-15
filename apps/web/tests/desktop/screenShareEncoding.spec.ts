@@ -1,8 +1,7 @@
-import { _electron as electron, expect, test, type ElectronApplication } from '@playwright/test';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { expect, test, type ElectronApplication } from '@playwright/test';
+import { writeFileSync } from 'node:fs';
 import { hasExpectedEncodingDimensions, hasValidEncodingCostStats } from './fixtures/encodingCost';
-import { startEncodingBenchmarkServer } from './fixtures/encodingBenchmarkServer';
+import { launchBenchmarkClient, startEncodingBenchmarkServer } from './fixtures/encodingBenchmarkServer';
 
 // 编码测量会占用 CPU/GPU，只由明确的定向命令运行，不混入普通桌面回归。
 test.skip(process.env.LYCANSYNC_RUN_ENCODING_BENCHMARK !== '1', '需明确启用合成编码测量');
@@ -14,22 +13,7 @@ for (const layerCount of [1, 2, 3]) {
     let application: ElectronApplication | undefined;
     try {
       const directory = testInfo.outputPath('encoding-client');
-      mkdirSync(directory, { recursive: true });
-      const entry = resolve(directory, 'entry.cjs');
-      writeFileSync(entry, `const { app, BrowserWindow } = require('electron');
-app.whenReady().then(() => {
-  const window = new BrowserWindow({ show: false, webPreferences: {
-    backgroundThrottling: false, contextIsolation: true, nodeIntegration: false, sandbox: true
-  } });
-  window.loadURL(${JSON.stringify(server.url)});
-});
-`);
-      const env: Record<string, string> = {};
-      for (const [key, value] of Object.entries(process.env)) {
-        if (value !== undefined) env[key] = value;
-      }
-      delete env.ELECTRON_RUN_AS_NODE;
-      application = await electron.launch({ args: [entry, '--user-data-dir=' + resolve(directory, 'profile')], env });
+      application = await launchBenchmarkClient(directory, server, false);
       const page = await application.firstWindow();
       await page.waitForLoadState();
       await page.waitForFunction(() => Boolean((window as unknown as { livekit: unknown }).livekit));
@@ -38,7 +22,7 @@ app.whenReady().then(() => {
         versions: process.versions,
         gpuFeatures: app.getGPUFeatureStatus(),
       }));
-      await page.evaluate(async ({ count, url, publisherToken, receiverToken }) => {
+      await page.evaluate(async ({ count, url, publisherToken, receiverToken, options }) => {
         const sdk = (window as unknown as { livekit: typeof import('livekit-client') }).livekit;
         // 本次要比较所有发送层的成本，关闭层暂停；正式应用继续使用自己的 dynacast 策略。
         const publisher = new sdk.Room({ adaptiveStream: false, dynacast: false });
@@ -87,8 +71,8 @@ app.whenReady().then(() => {
           drawnFrames++;
           track.requestFrame();
         }, 1000 / 120);
-        await receiver.connect(url, receiverToken);
-        await publisher.connect(url, publisherToken);
+        await receiver.connect(url, receiverToken, options);
+        await publisher.connect(url, publisherToken, options);
         const layers = [];
         if (count >= 2) layers.push(new sdk.VideoPreset(640, 360, 1_000_000, 30));
         if (count === 3) layers.push(new sdk.VideoPreset(1280, 720, 8_000_000, 120));
@@ -97,7 +81,7 @@ app.whenReady().then(() => {
           screenShareEncoding: { maxBitrate: 20_000_000, maxFramerate: 120, priority: 'high' },
           screenShareSimulcastLayers: layers, degradationPreference: 'maintain-framerate',
         });
-      }, { count: layerCount, url: server.livekitUrl, publisherToken: server.publisherToken, receiverToken: server.receiverToken });
+      }, { count: layerCount, url: server.livekitUrl, options: server.connectOptions, publisherToken: server.publisherToken, receiverToken: server.receiverToken });
 
       async function sample() {
         return page.evaluate(async () => {
