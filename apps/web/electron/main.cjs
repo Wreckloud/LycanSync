@@ -1742,7 +1742,7 @@ ipcMain.handle('recording:file', async (event, id, action) => {
     const result = await dialog.showMessageBox(mainWindow, { type: 'question', title: '整理录像记录',
       message: action === 'relink' ? '将原位置的文件重新关联到这条录像记录？' : '移除原片已被替换的记录？',
       detail: action === 'relink' ? '旧版录制可能误判文件已被替换。确认后可重新预览，请核对录像内容。' : '只清理列表记录，不删除任何录像文件。',
-      buttons: ['取消', '确认'], defaultId: 0, cancelId: 0, noLink: true });
+      buttons: ['取消', action === 'relink' ? '重新关联' : '清理记录'], defaultId: 0, cancelId: 0, noLink: true });
     if (result.response !== 1 || closing) return false;
     if (action === 'relink') await recording.library.relink(id); else await recording.library.clearUnavailable();
     return true;
