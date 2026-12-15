@@ -25,6 +25,7 @@ test('桌面音频模块在正式安全策略下加载且不依赖 Blob 脚本',
         const context = new AudioContext({ sampleRate: 48000 });
         let blobUrl: string | undefined;
         let node: AudioWorkletNode | undefined;
+        const microphone = processor === 'lycan-native-microphone' ? new MessageChannel() : undefined;
         try {
           const source = await (await fetch(url)).text();
           blobUrl = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
@@ -37,18 +38,30 @@ test('桌面音频模块在正式安全策略下加载且不依赖 Blob 脚本',
           });
           node.connect(context.createMediaStreamDestination());
           await context.resume();
+          // 麦克风由采集端通过独立端口交付音频，共享声音仍使用节点端口。
+          const input = microphone?.port1 ?? node.port;
+          const pcm = new Float32Array(480 * channels).fill(0.25);
+          const chunk = { type: 'chunk', sequence: 7, pcm: pcm.buffer };
           const accepted = new Promise<number>((resolveAccepted, reject) => {
-            const timer = setTimeout(() => reject(new Error('Worklet did not accept PCM')), 3000);
-            node!.port.onmessage = ({ data }) => {
+            const timer = setTimeout(() => reject(new Error(`${processor} did not accept PCM`)), 3000);
+            input.onmessage = ({ data }) => {
+              if (microphone && data?.type === 'ready' && data.sessionId === 'test') {
+                input.postMessage({ ...chunk, transmissionEpoch: 0 }, [pcm.buffer]);
+              }
               if (data?.type !== 'accepted') return;
               clearTimeout(timer);
+              if (data.droppedChunks !== 0 || (microphone && (data.sessionId !== 'test' || data.rejectedChunks !== 0))) {
+                reject(new Error(`${processor} rejected or dropped PCM`));
+                return;
+              }
               resolveAccepted(data.sequence);
             };
           });
-          const pcm = new Float32Array(480 * channels).fill(0.25);
-          node.port.postMessage({ type: 'chunk', sequence: 7, pcm: pcm.buffer }, [pcm.buffer]);
+          if (microphone) node.port.postMessage({ type: 'connect', sessionId: 'test' }, [microphone.port2]);
+          else input.postMessage(chunk, [pcm.buffer]);
           return { blobBlocked, sequence: await accepted };
         } finally {
+          microphone?.port1.close();
           node?.port.close();
           node?.disconnect();
           if (blobUrl) URL.revokeObjectURL(blobUrl);
