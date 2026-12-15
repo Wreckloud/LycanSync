@@ -505,6 +505,7 @@ test('实验性功能独立记住低延迟和聊天操作位置，切换布局�
   await expect(send).toBeDisabled();
   await input.fill('周末一起玩吗？');
   expect((await add.boundingBox())!.x).toBeLessThan((await input.boundingBox())!.x);
+  const iconColor = await add.evaluate(button => getComputedStyle(button).color);
   await composer.screenshot({ path: testInfo.outputPath('default.png'), animations: 'disabled' });
   await openExperiments();
   await expect(lowLatency).toBeChecked();
@@ -517,11 +518,17 @@ test('实验性功能独立记住低延迟和聊天操作位置，切换布局�
     'lycansync.audio-preferences.v1.' + id) ?? '{}').lowLatency, user.id)).toBe(false);
   await button('返回应用').click();
   await expect(input).toHaveValue('周末一起玩吗？');
-  await expect(send).toHaveCSS('color', 'rgb(237, 243, 248)');
+  await expect(add).toHaveCSS('color', iconColor);
+  await expect(send).toHaveCSS('color', iconColor);
   await expect(composer).toHaveCSS('height', '44px');
   const bounds = (await input.boundingBox())!;
-  expect((await add.boundingBox())!.x).toBeGreaterThanOrEqual(bounds.x + bounds.width);
-  expect((await send.boundingBox())!.x - (await add.boundingBox())!.x).toBe(42);
+  const addBounds = (await add.boundingBox())!;
+  const sendBounds = (await send.boundingBox())!;
+  expect(addBounds.x).toBeGreaterThanOrEqual(bounds.x + bounds.width);
+  expect(sendBounds.x + sendBounds.width / 2 - (addBounds.x + addBounds.width / 2)).toBe(34);
+  await send.hover();
+  await expect(send).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(send).toHaveCSS('color', iconColor);
   await composer.screenshot({ path: testInfo.outputPath('right.png'), animations: 'disabled' });
   await input.focus();
   await page.keyboard.press('Tab');
