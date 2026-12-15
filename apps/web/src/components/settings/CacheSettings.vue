@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onScopeDispose, ref, watch } from 'vue';
+import { nextTick, onScopeDispose, ref, watch } from 'vue';
 import { clearLocalContentCache, getLocalContentCacheUsage } from '../../cache/localCache';
 import InlineFeedback from '../InlineFeedback.vue';
 import DialogTransition from '../DialogTransition.vue';
@@ -17,7 +17,6 @@ const confirming = ref(false);
 const backdropEvents = useBackdropDismiss(cancel);
 let revision = 0;
 let disposed = false;
-const totalSize = computed(() => usage.value !== null ? size(usage.value) : '—');
 defineExpose({ confirming });
 
 function size(bytes: number) {
@@ -72,9 +71,9 @@ onScopeDispose(() => { disposed = true; revision++; });
   <section class="settings-block cache-settings">
     <h2>本地缓存</h2>
     <p>在本机保存常用聊天内容、成员资料和图片，加快再次打开的速度。</p>
-    <div class="cache-size"><span>本机缓存约 {{ totalSize }}</span>
+    <div class="cache-size"><span>{{ usage === null ? '' : `本机缓存约 ${size(usage)}` }}</span>
       <button type="button" class="settings-button settings-control" :disabled="clearing" @click="askToClear">清理缓存</button></div>
-    <InlineFeedback :message="confirming ? '' : error" :status="status" :pending="active && loading && usage === null ? '正在读取缓存大小…' : ''" />
+    <InlineFeedback :message="confirming ? '' : error" :status="status" />
     <DialogTransition>
       <div v-if="confirming" class="dialog-backdrop" v-on="backdropEvents" @keydown.esc.stop="cancel">
         <section ref="confirmation" class="cache-confirm" role="dialog" aria-modal="true" tabindex="-1"

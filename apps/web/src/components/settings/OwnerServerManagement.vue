@@ -88,15 +88,13 @@ onScopeDispose(() => lifetime.abort());
     <label class="settings-toggle">
       <span><strong>允许普通成员创建群聊</strong><small>关闭后由服主开通群组，成员仍可加入已有群组。</small></span>
       <input v-if="value" type="checkbox" aria-label="允许普通成员创建群聊" :checked="value.membersCanCreateGroups" :disabled="loading || saving" @change="setCreation" />
-      <span v-else class="settings-toggle-placeholder" role="status" aria-label="建群权限尚未确认">—</span>
     </label>
     <InlineFeedback :message="error || saveError" :pending="saving ? '正在保存…' : ''" />
     <button v-if="error" type="button" class="settings-button" :disabled="loading || saving" @click="policy.refresh()">重新读取建群权限</button>
     <label class="settings-field invitation-policy">
       <span>谁可以邀请新人加入服务器<small>群主发出的链接只能用于加入自己的群。</small></span>
-      <select aria-label="谁可以邀请新人加入服务器" :value="!invitationPolicy ? '' : invitationPolicy.groupOwnersCanInviteNewAccounts ? 'group-owners' : 'owner'"
+      <select :aria-hidden="!invitationPolicy" aria-label="谁可以邀请新人加入服务器" :value="!invitationPolicy ? '' : invitationPolicy.groupOwnersCanInviteNewAccounts ? 'group-owners' : 'owner'"
         :disabled="!invitationPolicy || readingInvitations || invitationSaving" @change="setInvitations">
-        <option v-if="!invitationPolicy" value="" disabled>—</option>
         <option value="owner">仅服主</option><option value="group-owners">服主和群主</option>
       </select>
     </label>

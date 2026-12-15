@@ -171,7 +171,6 @@ watch(() => [props.active, props.rtc.screenShareActive], ([active]) => {
           <input v-if="captureAccessAvailable !== undefined" type="checkbox" aria-label="管理员游戏兼容" :checked="captureAccess"
             :aria-busy="captureAccessBusy"
             :disabled="!captureAccessAvailable || captureAccessBusy || shareBusy || rtc.screenShareActive" @change="toggleCaptureAccess" />
-          <span v-else class="settings-toggle-placeholder" role="status" aria-label="游戏兼容授权尚未确认">—</span>
         </div>
         <InlineFeedback :message="captureAccessError" :pending="captureAccessBusy ? '正在更新游戏兼容设置…' : ''" />
       </div>

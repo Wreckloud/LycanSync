@@ -76,10 +76,11 @@ createApp({ setup() {
   });
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 2 })).toHaveText(['应用信息', '系统设置', '应用日志', '本地缓存']);
-  await expect(page.locator('.settings-toggle-placeholder')).toHaveCount(3);
-  await expect(page.getByRole('checkbox', { name: /^(自动更新|开机自动启动|关闭时收起到托盘)$/ })).toHaveCount(0);
+  const preferences = page.getByRole('checkbox', { name: /^(自动更新|开机自动启动|关闭时收起到托盘)$/ });
+  await expect(preferences).toHaveCount(0);
+  await expect(page.locator('.client-settings')).not.toContainText('—');
   await page.getByRole('button', { name: '完成系统设置读取' }).click();
-  await expect(page.locator('.settings-toggle-placeholder')).toHaveCount(0);
+  await expect(preferences).toHaveCount(3);
   await expect(page.locator('.app-details strong')).toHaveText('LycanSync · 0.4.19');
   const authorLink = page.getByRole('link', { name: 'Wreckloud', exact: true });
   await expect(authorLink).toHaveAttribute('href', 'https://space.bilibili.com/177822535');

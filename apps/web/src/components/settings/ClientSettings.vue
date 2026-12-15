@@ -36,7 +36,6 @@ const { state: updateState, error: updateError, busy: updateBusy, confirmationVe
   () => props.active && props.desktop);
 const confirmingUpdate = computed(() => Boolean(confirmationVersion.value));
 const updateLoadingHint = useLoadingHint(() => props.active && (updateBusy.value || updateState.value?.phase === 'checking'));
-const autoStartLoadingHint = useLoadingHint(() => props.active && autoStartSupported.value === undefined && !autoStartError.value);
 const traySavingHint = useLoadingHint(() => props.active && trayBusy.value);
 const updateDescription = computed(() => {
   if (updateState.value && ['downloading', 'preparing', 'installing'].includes(updateState.value.phase)) return updateState.value.message;
@@ -45,7 +44,7 @@ const updateDescription = computed(() => {
   return '查看并安装新版本。';
 });
 const autoStartDescription = computed(() => {
-  if (autoStartSupported.value === undefined) return autoStartError.value ? '尚未确认开机自启支持情况。' : autoStartLoadingHint.value ? '正在读取开机自启设置…' : '登录 Windows 后自动启动。';
+  if (autoStartSupported.value === undefined) return autoStartError.value ? '尚未确认开机自启支持情况。' : '登录 Windows 后自动启动。';
   return autoStartSupported.value
     ? '登录 Windows 后自动启动。'
     : '开机启动仅支持 Windows 安装版。';
@@ -163,11 +162,10 @@ async function updateAutoStart(event: Event) {
       </div>
       <InlineFeedback :message="confirmationVersion ? '' : updateError || (updateState?.error ? updateState.message : '')" />
       <template v-if="desktop">
-        <div class="settings-toggle" :class="{ 'is-disabled': !updateState?.supported || autoUpdateBusy }">
+        <div class="settings-toggle" :class="{ 'is-disabled': updateState?.supported === false || autoUpdateBusy }">
           <span><strong>自动更新</strong><small>每次打开应用时检查更新，发现新版会自动下载并安装。</small></span>
           <input v-if="updateState" type="checkbox" :checked="updateState.autoUpdate" :disabled="!updateState.supported || autoUpdateBusy"
             aria-label="自动更新" @change="updateAutoUpdate" />
-          <span v-else class="settings-toggle-placeholder" role="status" aria-label="自动更新尚未确认">—</span>
         </div>
         <InlineFeedback :message="autoUpdateError" />
       </template>
@@ -180,18 +178,16 @@ async function updateAutoStart(event: Event) {
       <h2>系统设置</h2>
       <p v-if="!desktop">托盘和开机自启仅在 Windows 桌面版提供。</p>
       <div v-else class="settings-toggle-group">
-        <div class="settings-toggle" :class="{ 'is-disabled': !autoStartSupported || autoStartBusy }">
+        <div class="settings-toggle" :class="{ 'is-disabled': autoStartSupported === false || autoStartBusy }">
           <span><strong>开机自动启动</strong><small v-if="autoStartDescription">{{ autoStartDescription }}</small></span>
           <input v-if="autoStartSupported !== undefined" type="checkbox" :checked="autoStartEnabled" :disabled="!autoStartSupported || autoStartBusy"
             aria-label="开机自动启动" @change="updateAutoStart" />
-          <span v-else class="settings-toggle-placeholder" role="status" aria-label="开机自动启动尚未确认">—</span>
         </div>
         <InlineFeedback :message="autoStartError" />
-        <div class="settings-toggle" :class="{ 'is-disabled': !traySupported || trayBusy }">
+        <div class="settings-toggle" :class="{ 'is-disabled': traySupported === false || trayBusy }">
           <span><strong>关闭时收起到托盘</strong><small role="status">{{ traySavingHint ? '正在保存托盘设置，请稍后再关闭窗口。' : '关闭窗口后继续通话、共享和录制；从托盘菜单退出应用。' }}</small></span>
           <input v-if="traySupported !== undefined" type="checkbox" :checked="closeToTray" :disabled="!traySupported || trayBusy"
             aria-label="关闭时收起到托盘" @change="updateCloseToTray" />
-          <span v-else class="settings-toggle-placeholder" role="status" aria-label="托盘设置尚未确认">—</span>
         </div>
         <InlineFeedback :message="trayError" />
         <div class="settings-toggle">

@@ -7,7 +7,6 @@ import InlineFeedback from '../InlineFeedback.vue';
 import DialogTransition from '../DialogTransition.vue';
 import { keepDialogFocus } from '../dialogFocus';
 import { useBackdropDismiss } from '../useBackdropDismiss';
-import { useLoadingHint } from '../useLoadingHint';
 import AccountLifecycleSettings from './AccountLifecycleSettings.vue';
 import type { GroupDetail } from '../../group/groupApi';
 
@@ -35,10 +34,8 @@ const unlinkBusy = ref(false);
 const bindingChangedDuringUnlink = ref(false);
 let unlinkRequest: AbortController | undefined;
 const backdropEvents = useBackdropDismiss(cancelUnlink);
-const readingBinding = useLoadingHint(() => props.active && qqAvailable.value && loading.value && !binding.value);
 const bindingDescription = computed(() => {
-  if (readingBinding.value) return '正在读取绑定状态…';
-  if (!binding.value) return loading.value ? '—' : '尚未确认绑定状态。';
+  if (!binding.value) return loading.value ? '' : '尚未确认绑定状态。';
   return binding.value.bound ? `已绑定 QQ · ${binding.value.nickname}` : '绑定 QQ，方便下次登录当前账号。';
 });
 
@@ -142,6 +139,7 @@ onScopeDispose(() => unlinkRequest?.abort());
 
 <style scoped>
 .account-settings { max-width: 820px; }
+.qq-binding-row + p { min-height: 1lh; }
 .qq-binding-row { min-height: var(--button-height); }
 @media (max-width: 520px) { .account-operation .settings-action-row { align-items: flex-start; } }
 </style>

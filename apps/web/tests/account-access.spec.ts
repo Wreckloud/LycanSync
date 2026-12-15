@@ -546,21 +546,19 @@ test('服主权限首次留位，切回保留确认值，合并慢查询并在�
   await tab('设置');
   expect(reads).toBe(0);
   await tab('服主管理');
-  const placeholder = page.getByRole('status', { name: '建群权限尚未确认' });
-  await expect(placeholder).toBeVisible();
-  const position = await placeholder.boundingBox();
+  const policyRow = page.locator('.owner-settings .invitation-policy');
+  await expect(policyRow).toBeVisible();
+  const position = await policyRow.boundingBox();
   await expect(creation).toHaveCount(0);
-  await expect(invitations).toHaveValue('');
-  await expect(invitations).toBeDisabled();
+  await expect(invitations).toBeHidden();
   await expect.poll(() => reads).toBe(2);
   await page.clock.fastForward(1200);
-  await expect(placeholder).toHaveText('—');
-  await expect(invitations.locator('option:checked')).toHaveText('—');
-  expect(await placeholder.boundingBox()).toEqual(position);
+  await expect(page.locator('.owner-settings')).not.toContainText(/读取中|正在读取|—/);
+  expect(await policyRow.boundingBox()).toEqual(position);
   release();
   await expect(creation).toBeChecked();
-  expect(await creation.boundingBox()).toEqual(position);
   await expect(invitations).toHaveValue('group-owners');
+  expect(await policyRow.boundingBox()).toEqual(position);
   gate = new Promise(resolve => { release = resolve; });
   for (let i = 0; i < 2; i++) {
     await tab('快捷键');
@@ -618,7 +616,7 @@ test('服主摘要与日志跨栏目复用，重开、错误及撤权后仅展�
   await tab('服主管理').click();
   await expect.poll(() => summaryReads).toBe(1);
   await page.clock.fastForward(1200);
-  await expect(values).toHaveText(['—', '—', '—']);
+  await expect(values).toHaveText(['', '', '']);
   await expect(page.getByText('还没有成员上传日志。')).toHaveCount(0);
   release();
   await expect(values.first()).toHaveText(name);
@@ -665,7 +663,7 @@ test('服主摘要与日志跨栏目复用，重开、错误及撤权后仅展�
   await tab('重试').click(); await expect(values.first()).toHaveText(name);
   await tab('返回应用').click(); gate = new Promise(resolve => { release = resolve; });
   await tab('设置').click(); await tab('服主管理').click();
-  await expect(values).toHaveText(['—', '—', '—']);
+  await expect(values).toHaveText(['', '', '']);
   release(); await expect(values.first()).toHaveText(name);
 });
 

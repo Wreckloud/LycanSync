@@ -25,14 +25,12 @@ async function changeVideo(key: 'videoHeight' | 'videoFps', event: Event) {
       <h2>文件与画质</h2>
       <p>以下设置用于本地录像。</p>
       <div class="recording-file-controls">
-        <label>分辨率上限<select aria-label="本地录制分辨率上限" :value="recording.settings.value?.videoHeight ?? ''"
+        <label>分辨率上限<select :aria-hidden="!recording.settings.value" aria-label="本地录制分辨率上限" :value="recording.settings.value?.videoHeight ?? ''"
           :disabled="!recording.settings.value || recording.active.value || recording.busy.value" @change="changeVideo('videoHeight', $event)">
-          <option v-if="!recording.settings.value" value="" disabled>—</option>
           <option :value="720">720p</option><option :value="1080">1080p</option><option :value="1440">1440p</option>
         </select></label>
-        <label>帧率上限<select aria-label="本地录制帧率上限" :value="recording.settings.value?.videoFps ?? ''"
+        <label>帧率上限<select :aria-hidden="!recording.settings.value" aria-label="本地录制帧率上限" :value="recording.settings.value?.videoFps ?? ''"
           :disabled="!recording.settings.value || recording.active.value || recording.busy.value" @change="changeVideo('videoFps', $event)">
-          <option v-if="!recording.settings.value" value="" disabled>—</option>
           <option :value="30">30 FPS</option><option :value="60">60 FPS</option><option :value="120">120 FPS</option>
         </select></label>
       </div>
@@ -52,7 +50,6 @@ async function changeVideo(key: 'videoHeight' | 'videoFps', event: Event) {
         <span><strong>自动录制</strong><small>每次开始共享自己的画面时，自动开始本地录制。</small></span>
         <input v-if="recording.settings.value" type="checkbox" aria-label="自动录制" :checked="recording.settings.value.autoRecord"
           :disabled="recording.active.value || recording.busy.value" @change="toggle('autoRecord', $event)" />
-        <span v-else class="settings-toggle-placeholder" role="status" aria-label="自动录制尚未确认">—</span>
       </label>
       <h3>录制内容</h3>
       <div v-if="desktop" class="settings-toggle-group">
@@ -63,7 +60,6 @@ async function changeVideo(key: 'videoHeight' | 'videoFps', event: Event) {
           <span><strong>{{ item.title }}</strong><small>{{ item.detail }}</small></span>
           <input v-if="recording.settings.value" type="checkbox" :aria-label="item.title" :checked="recording.settings.value[item.key]" :disabled="recording.active.value || recording.busy.value"
             @change="toggle(item.key, $event)" />
-          <span v-else class="settings-toggle-placeholder" role="status" :aria-label="item.title + '尚未确认'">—</span>
         </div>
       </div>
       <p v-else-if="!desktop">录制需要使用 Windows 桌面客户端。</p>
