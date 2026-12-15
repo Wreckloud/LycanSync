@@ -19,6 +19,7 @@ function setup(stored: string | null = JSON.stringify({ ...DEFAULT_OVERLAY_SETTI
   const room = shallowRef<Room | null>(roomFixture());
   const status = ref('connected');
   const revision = ref(0);
+  const avatar = vi.fn(() => 'data:image/png;base64,AA==');
   const microphone = ref(true);
   const listening = ref(true);
   const localSpeaking = ref(true);
@@ -38,8 +39,8 @@ function setup(stored: string | null = JSON.stringify({ ...DEFAULT_OVERLAY_SETTI
   } satisfies VoiceOverlayBridge;
   const model = scope.run(() => useVoiceOverlay({ legacyUserId: 'one', room: () => room.value, revision: () => revision.value,
     status: () => status.value, microphone: () => microphone.value, listening: () => listening.value, localSpeaking: () => localSpeaking.value,
-    avatar: () => 'data:image/png;base64,AA==', storage, bridge }))!;
-  return { scope, room, status, revision, microphone, listening, localSpeaking, bridge, storage, snapshots, model, errors, placement };
+    avatar, storage, bridge }))!;
+  return { scope, room, status, revision, avatar, microphone, listening, localSpeaking, bridge, storage, snapshots, model, errors, placement };
 }
 
 it('默认关闭不发送成员快照；开启后才投影当前房间，按本机记忆设置', async () => {
@@ -84,7 +85,9 @@ it('直接响应说话事件，重复事件不发送，后续说话快照不重�
     expect(f.snapshots.at(-1)?.portraits).toBeUndefined();
     const count = f.snapshots.length;
     room.emit(RoomEvent.ActiveSpeakersChanged, []);
+    f.avatar.mockClear();
     f.revision.value++;
+    expect(f.avatar).toHaveBeenCalledTimes(2);
     expect(f.snapshots).toHaveLength(count);
   } finally { f.scope.stop(); }
 });

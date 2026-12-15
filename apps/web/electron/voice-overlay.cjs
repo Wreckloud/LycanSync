@@ -253,7 +253,7 @@ function createVoiceOverlay({ BrowserWindow, screen, session, net, rendererRoot,
     nextView.settings = settings;
     if (ready) {
       // 头像仅随资料变化发送，说话事件只携带轻量成员状态。
-      const roster = `${portraitRevision}:${JSON.stringify(nextView.members.map(({ identity, name }) => ({ identity, name })))}`;
+      const roster = `${portraitRevision}:${JSON.stringify(nextView.members.map(member => member.identity))}`;
       const message = { ...nextView, members: nextView.members.map(({ avatar, ...member }) => member) };
       if (lastView !== roster) message.portraits = nextView.members.map(({ identity, avatar }) => ({ identity, avatar }));
       lastView = roster;

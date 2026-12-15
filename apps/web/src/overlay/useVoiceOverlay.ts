@@ -51,14 +51,20 @@ export function useVoiceOverlay(options: {
     catch { error.value = '本次屏幕覆盖设置已生效，但未能保存。'; }
   }
 
-  function publish() {
-    if (!bridge || !owner || disposed || !settings.value.enabled) return;
+  function readRoom() {
     const rtcStatus = options.status();
-    const status = rtcStatus === 'connected' || rtcStatus === 'reconnecting' ? rtcStatus : 'hidden';
+    const status: VoiceOverlaySnapshot['status'] = rtcStatus === 'connected' || rtcStatus === 'reconnecting' ? rtcStatus : 'hidden';
     // 入房过程中 SDK 已创建本地成员，但尚未分配身份。
     const room = status === 'hidden' ? null : options.room();
-    const connected = status === 'connected';
     const members: Participant[] = room ? [room.localParticipant, ...room.remoteParticipants.values()] : [];
+    const portraits = members.map(({ identity }) => ({ identity, avatar: options.avatar(identity) }));
+    return { room, status, members, portraits };
+  }
+
+  function publish(source?: ReturnType<typeof readRoom>) {
+    if (!bridge || !owner || disposed || !settings.value.enabled) return;
+    const { room, status, members, portraits: nextPortraits } = source ?? readRoom();
+    const connected = status === 'connected';
     const snapshot: VoiceOverlaySnapshot = {
       sequence: sequence + 1, roomId: room ? String(roomGeneration) : null, status: room ? status : 'hidden',
       members: members.map((member) => {
@@ -69,7 +75,6 @@ export function useVoiceOverlay(options: {
           microphone, listening, speaking: connected && microphone && (local ? options.localSpeaking() : member.isSpeaking) };
       }),
     };
-    const nextPortraits = members.map((member) => ({ identity: member.identity, avatar: options.avatar(member.identity) }));
     const portraitsChanged = lastPortraits.size !== nextPortraits.length
       || nextPortraits.some((portrait) => lastPortraits.get(portrait.identity) !== portrait.avatar);
     const signature = JSON.stringify({ ...snapshot, sequence: 0 });
@@ -100,14 +105,12 @@ export function useVoiceOverlay(options: {
     publish();
   }, { immediate: true, flush: 'sync' });
   watch(() => {
-    if (!bridge || !settings.value.enabled) return null;
+    if (!bridge || !settings.value.enabled) return;
     void options.revision();
-    void options.status();
     void options.microphone();
     void options.listening();
     void options.localSpeaking();
-    const room = options.room();
-    return room ? [room.localParticipant, ...room.remoteParticipants.values()].map((member) => options.avatar(member.identity)) : [];
+    return readRoom();
   }, publish, { flush: 'sync' });
 
   const removeErrorListener = bridge?.onError((message) => { error.value = message; editing.value = false; });

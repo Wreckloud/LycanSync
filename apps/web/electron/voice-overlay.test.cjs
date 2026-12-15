@@ -94,6 +94,21 @@ test('加入语音后才显示已开启的覆盖，默认允许捕获并靠左�
   f.manager.clear();
 });
 
+test('更名只发送成员状态，换头像仍发送新图片', (t) => {
+  const f = fixture();
+  t.after(() => f.manager.clear());
+  f.configure({});
+  f.update(1, { portraits: [portrait] });
+  const window = f.ready();
+  const members = [{ ...member, name: '新名字' }];
+  f.update(2, { members });
+  assert.equal(window.message.payload.members[0].name, '新名字');
+  assert.equal(window.message.payload.portraits, undefined);
+  const portraits = [{ ...portrait, avatar: 'data:image/png;base64,AQ==' }];
+  f.update(3, { members, portraits });
+  assert.deepEqual(window.message.payload.portraits, portraits);
+});
+
 test('默认显示器在入房或开始编辑时读取，同屏拖动只改变位置', (context) => {
   const f = fixture();
   context.after(() => f.manager.clear());
