@@ -46,7 +46,8 @@ public class ChatReplyService {
                 .stream().collect(Collectors.toMap(ChatReplyResponse::id, Function.identity()));
         return messages.stream().map(message -> {
             UUID id = message.replyToMessageId();
-            ChatReplyResponse target = id == null ? null : targets.getOrDefault(id, new ChatReplyResponse(id, false, null, null, null, null));
+            ChatReplyResponse target = id == null ? null : targets.get(id);
+            if (id != null && target == null) target = new ChatReplyResponse(id, false, null, null, null, null);
             return ChatMessageResponse.from(message, target);
         }).toList();
     }

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lycansync.api.audio.config.AudioProcessingProperties;
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.chat.config.ChatFileProperties;
+import com.lycansync.api.chat.dto.ChatReplyResponse;
 import com.lycansync.api.chat.dto.ChatUploadLimits;
 import com.lycansync.api.auth.mapper.AccessLinkMapper;
 import com.lycansync.api.auth.service.OwnerSettingsService;
@@ -138,6 +139,30 @@ class ChatFileServiceTests {
         assertThatThrownBy(() -> service.declare(GROUP_ID, USER, UUID.randomUUID(), UUID.randomUUID(), name,
                 ChatImageValidator.MAX_BYTES + 1L, "", null, true)).isInstanceOf(GroupException.class);
         verify(mapper, never()).allocateMessageSequence(GROUP_ID);
+    }
+
+    @Test
+    void shouldReadReplyOnceForNewDeliveryAndRefreshItOnRetry() {
+        UUID id = UUID.randomUUID();
+        UUID targetId = UUID.randomUUID();
+        String name = Base64.getUrlEncoder().encodeToString("image.png".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        var target = new ChatReplyResponse(targetId, true, "队友", ChatMessageType.TEXT, "原文", null);
+        var pending = new ChatMessageView(id, USER.id(), USER.nickname(), ChatMessageType.IMAGE, "", Instant.now(),
+                id, "application/octet-stream", null, null, 100L, "image.png", "", null, "PENDING", targetId, false);
+        when(mapper.lockGroupForMessageSend(GROUP_ID)).thenReturn(1L);
+        when(mapper.allocateMessageSequence(GROUP_ID)).thenReturn(5L);
+        when(mapper.findDeliveries(GROUP_ID, List.of(id))).thenReturn(List.of()).thenReturn(List.of(pending));
+        when(mapper.findReplyTargets(GROUP_ID, List.of(targetId))).thenReturn(List.of(target)).thenReturn(List.of());
+
+        var created = service.declare(GROUP_ID, USER, id, UUID.randomUUID(), name, 100, "", targetId, true);
+        assertThat(created.replyTo()).isEqualTo(target);
+        verify(mapper).findReplyTargets(GROUP_ID, List.of(targetId));
+
+        UUID retry = UUID.randomUUID();
+        when(mapper.retryDelivery(id, retry)).thenReturn(1);
+        var retried = service.declare(GROUP_ID, USER, id, retry, name, 100, "", targetId, true);
+        assertThat(retried.replyTo().available()).isFalse();
+        verify(mapper, times(2)).findReplyTargets(GROUP_ID, List.of(targetId));
     }
 
     @Test

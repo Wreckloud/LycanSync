@@ -4,6 +4,7 @@ import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.chat.config.ChatFileProperties;
 import com.lycansync.api.chat.dto.ChatAttachmentResponse;
 import com.lycansync.api.chat.dto.ChatMessageResponse;
+import com.lycansync.api.chat.dto.ChatReplyResponse;
 import com.lycansync.api.chat.event.ChatMessageCreatedEvent;
 import com.lycansync.api.chat.mapper.ChatMapper;
 import com.lycansync.api.chat.model.ChatFileAttachment;
@@ -194,9 +195,10 @@ public class ChatFileService {
             throw new GroupException(HttpStatus.INSUFFICIENT_STORAGE, ApiErrorCode.CHAT_FILE_STORAGE_FULL,
                     "服务器文件存储空间不足");
         }
+        ChatReplyResponse replyTo = null;
         if (existing == null) {
             if (mapper.messageIdExists(id)) throw deliveryConflict();
-            replies.requireTarget(groupId, replyToMessageId);
+            replyTo = replies.requireTarget(groupId, replyToMessageId);
             long sequence = mapper.allocateMessageSequence(groupId);
             mapper.insertMessage(new ChatMessage(id, groupId, user.id(), type,
                     text, Instant.now(systemClock), sequence, replyToMessageId));
@@ -205,7 +207,9 @@ public class ChatFileService {
             throw deliveryConflict();
         }
         events.publishEvent(new ChatMessageCreatedEvent(groupId));
-        return replies.response(groupId, declaration(groupId, id));
+        ChatMessageView delivery = declaration(groupId, id);
+        // 重试期间原消息可能已删除，只有首次登记能直接使用刚校验过的摘要。
+        return existing == null ? ChatMessageResponse.from(delivery, replyTo) : replies.response(groupId, delivery);
     }
 
     public List<ChatMessageResponse> deliveries(UUID groupId, AuthenticatedUser user, List<UUID> ids) {
