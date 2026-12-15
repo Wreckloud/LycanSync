@@ -5,7 +5,6 @@ import { managementRequest, type GroupCreationPolicy } from '../../settings/serv
 import { useSettingsRead } from '../../settings/useSettingsRead';
 import DialogTransition from '../DialogTransition.vue';
 import InlineFeedback from '../InlineFeedback.vue';
-import { useLoadingHint } from '../useLoadingHint';
 import ServerManagementDialog from './ServerManagementDialog.vue';
 
 const props = defineProps<{ active: boolean }>();
@@ -23,8 +22,6 @@ const { value, error, loading } = policy;
 const invitations = useSettingsRead(signal => managementRequest<{ groupOwnersCanInviteNewAccounts: boolean }>('invitations', 'GET', undefined, signal),
   '无法读取新人邀请权限', message => emit('denied', message));
 const { value: invitationPolicy, loading: readingInvitations } = invitations;
-const creationHint = useLoadingHint(() => props.active && loading.value && !value.value);
-const invitationHint = useLoadingHint(() => props.active && readingInvitations.value && !invitationPolicy.value);
 const invitationSaving = ref(false);
 const invitationError = ref('');
 
@@ -91,7 +88,7 @@ onScopeDispose(() => lifetime.abort());
     <label class="settings-toggle">
       <span><strong>允许普通成员创建群聊</strong><small>关闭后由服主开通群组，成员仍可加入已有群组。</small></span>
       <input v-if="value" type="checkbox" aria-label="允许普通成员创建群聊" :checked="value.membersCanCreateGroups" :disabled="loading || saving" @change="setCreation" />
-      <span v-else class="settings-toggle-placeholder" role="status" aria-label="建群权限尚未确认">{{ creationHint ? '读取中' : '—' }}</span>
+      <span v-else class="settings-toggle-placeholder" role="status" aria-label="建群权限尚未确认">—</span>
     </label>
     <InlineFeedback :message="error || saveError" :pending="saving ? '正在保存…' : ''" />
     <button v-if="error" type="button" class="settings-button" :disabled="loading || saving" @click="policy.refresh()">重新读取建群权限</button>
@@ -99,7 +96,7 @@ onScopeDispose(() => lifetime.abort());
       <span>谁可以邀请新人加入服务器<small>群主发出的链接只能用于加入自己的群。</small></span>
       <select aria-label="谁可以邀请新人加入服务器" :value="!invitationPolicy ? '' : invitationPolicy.groupOwnersCanInviteNewAccounts ? 'group-owners' : 'owner'"
         :disabled="!invitationPolicy || readingInvitations || invitationSaving" @change="setInvitations">
-        <option v-if="!invitationPolicy" value="" disabled>{{ invitationHint ? '读取中' : '—' }}</option>
+        <option v-if="!invitationPolicy" value="" disabled>—</option>
         <option value="owner">仅服主</option><option value="group-owners">服主和群主</option>
       </select>
     </label>

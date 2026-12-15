@@ -5,7 +5,6 @@ import ExpandSection from '../ExpandSection.vue';
 import { authRequest } from '../../auth/authApi';
 import { useSettingsRead } from '../../settings/useSettingsRead';
 import InlineFeedback from '../InlineFeedback.vue';
-import { useLoadingHint } from '../useLoadingHint';
 import AccountLifecycleSettings from './AccountLifecycleSettings.vue';
 import MemberAccessSettings from './MemberAccessSettings.vue';
 import UploadSettings from './UploadSettings.vue';
@@ -27,7 +26,6 @@ const accessError = ref('');
 const summary = useSettingsRead(signal => authRequest<ServerSettingsStatus>('server-settings', 'GET', undefined, signal),
   '无法读取服务器配置状态', revokeAccess);
 const { value: status, error, loading } = summary;
-const readingSummary = useLoadingHint(() => props.active && loading.value && !status.value);
 const inboxOpen = ref(false);
 const inboxButton = ref<HTMLButtonElement>();
 const desktop = window.lycanDesktop;
@@ -87,7 +85,7 @@ watch(() => props.active, active => {
     <section class="settings-block">
       <h2>服务器配置</h2>
       <dl class="owner-status" :aria-busy="loading && !status">
-        <dt>服务器名称</dt><dd>{{ status?.serverName ?? (readingSummary ? '正在读取…' : '—') }}</dd>
+        <dt>服务器名称</dt><dd>{{ status?.serverName ?? '—' }}</dd>
         <dt>邀请入口地址</dt><dd>{{ status ? (status.publicUrlConfigured ? '已配置' : '未配置') : '—' }}</dd>
         <dt>媒体服务</dt><dd>{{ status ? (status.mediaConfigured ? '已配置' : '未配置') : '—' }}</dd>
       </dl>

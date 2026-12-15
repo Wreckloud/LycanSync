@@ -522,6 +522,7 @@ test('服主确认解绑 QQ 保留当前登录并提醒终端登录', async ({ p
 });
 
 test('服主权限首次留位，切回保留确认值，合并慢查询并在撤权后清空', async ({ page }) => {
+  await page.clock.install();
   const owner = { id: 'owner', nickname: '服主', avatar: '', administrator: true };
   await page.route('**/api/auth/me', route => route.fulfill({ json: owner }));
   await page.route('**/api/auth/session', route => route.fulfill({ json: owner }));
@@ -552,8 +553,9 @@ test('服主权限首次留位，切回保留确认值，合并慢查询并在�
   await expect(invitations).toHaveValue('');
   await expect(invitations).toBeDisabled();
   await expect.poll(() => reads).toBe(2);
-  await expect(placeholder).toHaveText('读取中');
-  await expect(invitations.locator('option:checked')).toHaveText('读取中');
+  await page.clock.fastForward(1200);
+  await expect(placeholder).toHaveText('—');
+  await expect(invitations.locator('option:checked')).toHaveText('—');
   expect(await placeholder.boundingBox()).toEqual(position);
   release();
   await expect(creation).toBeChecked();
@@ -614,6 +616,8 @@ test('服主摘要与日志跨栏目复用，重开、错误及撤权后仅展�
   await tab('设置').click();
   expect(summaryReads).toBe(0);
   await tab('服主管理').click();
+  await expect.poll(() => summaryReads).toBe(1);
+  await page.clock.fastForward(1200);
   await expect(values).toHaveText(['—', '—', '—']);
   await expect(page.getByText('还没有成员上传日志。')).toHaveCount(0);
   release();
