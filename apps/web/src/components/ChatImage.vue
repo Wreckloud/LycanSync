@@ -27,7 +27,8 @@ let nearby = true;
 let disposed = false;
 let cachedSource = false;
 const originalAction = computed(() => props.byteSize > CHAT_IMAGE_CACHE_LIMIT ? '临时查看原图' : '加载原图');
-let previewState: 'ready' | 'retryOnEntry' | 'unavailable' = 'ready';
+const previewState = ref<'ready' | 'retryOnEntry' | 'unavailable'>('ready');
+const canLoadOriginal = computed(() => previewState.value !== 'ready' && loaded.value === null && !error.value);
 let transientFailures = 0;
 let openedOriginal = false;
 
@@ -65,7 +66,7 @@ async function load(skipCache = false, previewOnly = false) {
     if (isThumbnail) {
       if (!(blob instanceof Blob)) {
         blob = await fetchChatThumbnail(groupId, attachmentId, currentController.signal, fileType ? 'file' : 'image');
-        if (current() && !blob) previewState = 'unavailable';
+        if (current() && !blob) previewState.value = 'unavailable';
         if (current() && blob && cache?.revision === cacheRevision) void cache?.write('image', groupId, blob, `thumb:${originalKey}`);
       }
     } else if (!(blob instanceof Blob)) {
@@ -78,7 +79,7 @@ async function load(skipCache = false, previewOnly = false) {
       }
     }
     if (!current() || !(blob instanceof Blob)) return;
-    previewState = 'ready';
+    previewState.value = 'ready';
     transientFailures = 0;
     clearSource();
     cachedSource = cached instanceof Blob;
@@ -91,7 +92,7 @@ async function load(skipCache = false, previewOnly = false) {
     if (previewOnly) {
       const transient = !(reason instanceof ApiRequestError) || reason.status === 408 || reason.status === 429 || reason.status >= 500;
       transientFailures++;
-      previewState = transient && transientFailures === 1 ? 'retryOnEntry' : 'unavailable';
+      previewState.value = transient && transientFailures === 1 ? 'retryOnEntry' : 'unavailable';
     } else {
       error.value = reason instanceof Error ? reason.message : '图片加载失败';
     }
@@ -108,8 +109,9 @@ function openImage() {
 async function imageFailed(failedSource?: string) {
   if (failedSource && failedSource !== activeUrl) return;
   const wasThumbnail = thumbnail.value;
-  if (wasThumbnail) previewState = 'unavailable';
   const retry = cachedSource;
+  // 坏缓存会自动补取缩略图，补取期间仍然只显示占位。
+  if (wasThumbnail && !retry) previewState.value = 'unavailable';
   cachedSource = false;
   clearSource();
   if (!wasThumbnail && (openedOriginal || !retry)) error.value = '图片加载失败';
@@ -120,7 +122,6 @@ async function imageFailed(failedSource?: string) {
   if (wasThumbnail) {
     // 服务端返回的缩略图也无法解码时，保留手动加载原图的入口。
     if (!retry) return;
-    previewState = 'ready';
     if (nearby && prefetchVisible) await load(true, true);
     return;
   }
@@ -138,7 +139,7 @@ function observeFrame() {
     // disconnect 不撤回已排队的回调；旧观察器不能重开请求或断开新的观察器。
     if (disposed || observer !== currentObserver) return;
     const visible = entries.at(-1)?.isIntersecting === true;
-    if (visible && !prefetchVisible && previewState === 'retryOnEntry') previewState = 'ready';
+    if (visible && !prefetchVisible && previewState.value === 'retryOnEntry') previewState.value = 'ready';
     prefetchVisible = visible;
     loadIfNeeded();
   }, { root: frame.value.closest('.message-list'), rootMargin: '180px 0px' });
@@ -159,7 +160,7 @@ function observeFrame() {
 }
 
 function loadIfNeeded() {
-  if (nearby && prefetchVisible && !source.value && !controller && !error.value && previewState === 'ready') void load(false, true);
+  if (nearby && prefetchVisible && !source.value && !controller && !error.value && previewState.value === 'ready') void load(false, true);
 }
 
 watch(() => [props.groupId, props.attachmentId, props.fileContentType], () => {
@@ -169,7 +170,7 @@ watch(() => [props.groupId, props.attachmentId, props.fileContentType], () => {
   retentionObserver = null;
   controller?.abort();
   controller = null;
-  previewState = 'ready';
+  previewState.value = 'ready';
   transientFailures = 0;
   openedOriginal = false;
   clearSource();
@@ -192,10 +193,10 @@ onScopeDispose(() => {
 <template>
   <div ref="frame" class="chat-image-frame" :style="frameStyle">
     <span v-if="!source" class="chat-media-placeholder" aria-hidden="true" />
-    <button type="button" class="chat-image-open" :aria-label="source ? '查看图片' : originalAction"
+    <button v-if="source || canLoadOriginal" type="button" class="chat-image-open" :aria-label="source ? '查看图片' : originalAction"
       :disabled="loaded !== null || !!error" @click="openImage">
       <img v-if="source" :key="source" class="chat-image" :src="source" :alt="alt" @error="imageFailed(($event.currentTarget as HTMLImageElement).src)" />
-      <span v-if="!source && loaded === null && !error" class="chat-media-play chat-image-download"
+      <span v-else class="chat-media-play chat-image-download"
         :class="{ 'chat-image-temporary': byteSize > CHAT_IMAGE_CACHE_LIMIT }"><template v-if="byteSize > CHAT_IMAGE_CACHE_LIMIT">{{ originalAction }}</template><Download v-else :size="20" /></span>
     </button>
     <ChatMediaProgress v-if="loaded !== null" :percent="byteSize ? Math.min(99, Math.floor(100 * loaded / byteSize)) : undefined" label="原图加载进度"><Download :size="20" /></ChatMediaProgress>

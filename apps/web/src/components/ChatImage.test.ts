@@ -40,13 +40,13 @@ function setup(cache: AccountCache | null = null, byteSize = 20) {
   const revokeObjectURL = vi.fn();
   // 回调可以在断开观察之后人工送达，验证正式监听/销毁边界，不读取图片或运行浏览器。
   const emit = vi.fn();
-  const image = scope.run(() => runInNewContext(`${compiled}\n({ frame, source, thumbnail, error, originalAction, observeFrame, load, imageFailed, openImage })`, {
+  const image = scope.run(() => runInNewContext(`${compiled}\n({ frame, source, thumbnail, error, originalAction, canLoadOriginal, observeFrame, load, imageFailed, openImage })`, {
     computed, ref, watch, onScopeDispose, onMounted: () => {}, defineProps: () => props, defineEmits: () => emit,
     chatMediaFrameStyle, CHAT_IMAGE_CACHE_LIMIT, inject: () => cache, ACCOUNT_CACHE: Symbol(), Blob, ApiRequestError,
     fetchAttachment, fetchChatThumbnail, fetchFilePreview: fetchAttachment, AbortController, Error, IntersectionObserver: FakeObserver,
     URL: { createObjectURL, revokeObjectURL },
   })) as { frame: { value: HTMLElement | null }; source: { value: string }; error: { value: string };
-    thumbnail: { value: boolean }; originalAction: { value: string }; observeFrame: () => void; load: () => Promise<void>; imageFailed: () => Promise<void>; openImage: () => void };
+    thumbnail: { value: boolean }; originalAction: { value: string }; canLoadOriginal: { value: boolean }; observeFrame: () => void; load: () => Promise<void>; imageFailed: () => Promise<void>; openImage: () => void };
   image.frame.value = { closest: () => null } as unknown as HTMLElement;
   image.observeFrame();
   return { scope, props, image, observers, pending, fetchAttachment, fetchChatThumbnail, createObjectURL, revokeObjectURL, emit };
@@ -103,12 +103,16 @@ it.each([204, 403, 429, 503])('缩略图响应 %i 时只对临时故障补查一
   try {
     if (status !== 204) f.fetchChatThumbnail.mockRejectedValue(new ApiRequestError(status, '', '读取失败'));
     for (let entry = 0; entry < 3; entry++) {
-      f.observers[0].intersect(); await settleRequests();
+      f.observers[0].intersect();
+      if (entry === 0 || (entry === 1 && (status === 429 || status === 503))) expect(f.image.canLoadOriginal.value).toBe(false);
+      await settleRequests();
+      expect(f.image.canLoadOriginal.value).toBe(true);
       f.observers[0].intersect(); await settleRequests();
       f.observers[0].leave();
     }
     expect(f.fetchChatThumbnail).toHaveBeenCalledTimes(status === 429 || status === 503 ? 2 : 1);
     f.image.openImage();
+    expect(f.image.canLoadOriginal.value).toBe(false);
     expect(f.fetchAttachment).toHaveBeenCalledOnce();
     f.pending[0].resolve(new Blob(['original'])); await settleRequests();
     expect(f.image.source.value).not.toBe('');
@@ -143,11 +147,14 @@ it('坏缩略图缓存只补取一次缩略图，服务端图片仍损坏时不�
     f.observers[0].intersect();
     await vi.waitFor(() => expect(f.image.thumbnail.value).toBe(true));
     expect(f.fetchChatThumbnail).not.toHaveBeenCalled();
-    await f.image.imageFailed();
+    const retry = f.image.imageFailed();
+    expect(f.image.canLoadOriginal.value).toBe(false);
+    await retry;
     expect(cache.discard).toHaveBeenCalledWith('image', 'first', 'thumb:image');
     expect(f.fetchChatThumbnail).toHaveBeenCalledOnce();
     expect(f.image.thumbnail.value).toBe(true);
     await f.image.imageFailed();
+    expect(f.image.canLoadOriginal.value).toBe(true);
     f.observers[0].leave();
     f.observers[0].intersect();
     await settleRequests();

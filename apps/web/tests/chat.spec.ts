@@ -1594,6 +1594,60 @@ test('空频道恢复后更新历史分页状态，带游标轮询不清除它',
   expect(beforeCursors).toEqual(['A31']);
 });
 
+test('切群时等待贴纸预览不闪加载原图按钮', async ({ page }, testInfo) => {
+  await mockChatShell(page);
+  const other = { ...group, id: 'f45d69f7-ea7d-4a4f-b0bb-b17d91b78dc2', name: '第二群组' };
+  const sticker = imageMessage(1, 'sticker', 96, 96);
+  const png = readFileSync('public/stickers/facepalm.png');
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  let originals = 0;
+  await page.route('**/api/groups**', async route => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    if (pathname === '/api/groups') return route.fulfill({ json: [group, other] });
+    if (pathname.endsWith('/attachments/sticker/thumbnail')) {
+      await pending;
+      return route.fulfill({ contentType: 'image/png', body: png });
+    }
+    if (pathname.endsWith('/attachments/sticker')) originals++;
+    for (const current of [group, other]) {
+      if (pathname === `/api/groups/${current.id}`) return route.fulfill({ json: current });
+      if (pathname === `/api/groups/${current.id}/messages`) {
+        const messages = current === group ? [sticker] : [chatMessage(1, 'B')];
+        return route.fulfill({ json: { messages: searchParams.has('afterMessageId') ? [] : messages, hasMore: false } });
+      }
+    }
+    return route.fulfill({ status: 404 });
+  });
+  await mockTransferPresences(page);
+  const requested = page.waitForRequest(request => request.url().endsWith('/attachments/sticker/thumbnail'));
+  await page.goto('/');
+  await requested;
+  const frame = page.locator('.chat-image-frame');
+  await expect(frame.locator('.chat-media-placeholder')).toBeVisible();
+  await expect(frame.getByRole('button')).toHaveCount(0);
+  const article = page.locator('[data-message-id="A01"]');
+  await article.screenshot({ path: testInfo.outputPath('waiting.png') });
+  release();
+  const preview = frame.getByRole('img');
+  await expect(preview).toHaveJSProperty('naturalWidth', 96);
+  // 快速命中缓存时也要捕获两次断言之间短暂出现过的按钮。
+  await page.evaluate(() => {
+    new MutationObserver(() => {
+      if (document.querySelector('.chat-image-download')) document.body.dataset.arrowFlashed = 'true';
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  for (let i = 0; i < 2; i++) {
+    await page.getByRole('button', { name: /第二群组，单击预览/ }).click();
+    await expect(page.locator('[data-message-id="B01"]')).toBeVisible();
+    await page.getByRole('button', { name: /周末开黑，单击预览/ }).click();
+    await expect(preview).toHaveJSProperty('naturalWidth', 96);
+  }
+  expect(await page.locator('body').getAttribute('data-arrow-flashed')).toBeNull();
+  expect(originals).toBe(0);
+  await article.screenshot({ path: testInfo.outputPath('ready.png') });
+});
+
 test('历史图片先加载缩略图，点击原图后保留比例且来回滚动不重复请求', async ({ page }) => {
   await mockChatShell(page);
   await page.setViewportSize({ width: 360, height: 760 });
@@ -1748,6 +1802,7 @@ test('图片加载失败只在用户重试时再次请求', async ({ page }) => 
     if (url.pathname === `/api/groups/${groupId}/messages`) {
       return route.fulfill({ json: { messages: url.searchParams.has('afterMessageId') ? [] : [image], hasMore: false } });
     }
+    if (url.pathname.endsWith('/attachments/retry-image/thumbnail')) return route.fulfill({ status: 204 });
     if (url.pathname === `/api/groups/${groupId}/attachments/retry-image`) {
       imageRequests++;
       return imageRequests === 1 ? route.fulfill({ status: 503 })
@@ -1758,6 +1813,8 @@ test('图片加载失败只在用户重试时再次请求', async ({ page }) => 
 
   await mockTransferPresences(page);
   await page.goto('/');
+  await expect(page.locator('.chat-image-download')).toBeVisible();
+  expect(imageRequests).toBe(0);
   await page.getByRole('button', { name: '加载原图' }).click();
   const retry = page.getByRole('button', { name: '图片加载失败，点击重试' });
   await expect(retry).toBeVisible();
