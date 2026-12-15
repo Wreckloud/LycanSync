@@ -48,13 +48,20 @@ test.beforeEach(async ({ page }, testInfo) => {
       if (new URL(route.request().url()).searchParams.has('serverInstanceId')) return new Promise<void>(() => {});
       return route.fulfill({ json: { serverInstanceId: 'viewing-test', version: 0, changed: true } });
     }
-    if (path.endsWith('/presences') || path === '/api/rtc/room-occupancies') return route.fulfill({ json: [] });
+    if (path.endsWith('/presences')) return route.fulfill({ json: [] });
+    if (path === '/api/rtc/room-occupancies') return route.fulfill({
+      json: groups.map(group => ({ groupId: group.id, participantCount: 0 })),
+    });
     if (path.startsWith('/api/rtc/room-summary')) return route.fulfill({ json: { participantCount: 0, participants: [] } });
     const group = groups.find((entry) => path === '/api/groups/' + entry.id);
     return group ? route.fulfill({ json: group }) : route.fulfill({ status: 404, json: { detail: '未提供的测试接口' } });
   });
   await page.route('**/src/rtc/useCallSounds.ts*', (route) => route.fulfill({
-    contentType: 'text/javascript', body: 'export function useCallSounds() { return new Proxy({}, { get: () => async () => {} }); }',
+    contentType: 'text/javascript', body: `export function useCallSounds() {
+      return new Proxy({ previewing: null, previewError: '' }, {
+        get: (state, key) => key in state ? state[key] : async () => {},
+      });
+    }`,
   }));
   await page.route('**/src/rtc/useRtcRoom.ts*', async (route) => {
     const original = await (await route.fetch()).text();
@@ -498,7 +505,9 @@ test('语音预览遮住聊天右栏按钮，切回普通群聊后恢复操作',
     await expect.poll(() => preview.evaluate((element, { x, y }) => element.contains(document.elementFromPoint(x, y)), point)).toBe(true);
     await page.mouse.click(point.x, point.y);
     await expect(toggle).toHaveAttribute('aria-expanded', String(expanded));
-    await preview.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
+    // 滚动条监听跟随滚动进度，不会随面板过渡一起结束。
+    await expect.poll(() => preview.evaluate(element => element.getAnimations().some(animation =>
+      animation.timeline === document.timeline && animation.playState === 'running'))).toBe(false);
     await page.screenshot({ path: testInfo.outputPath(expanded ? 'voice-preview.png' : 'voice-preview-sidebar-closed.png'),
       clip: { x: 0, y: 0, width: page.viewportSize()!.width, height: 340 } });
     await first.click();
@@ -2753,7 +2762,8 @@ test('统一卡片尺寸，点击切换与成员折叠记忆，横向拖动不�
   const strip = page.getByRole('region', { name: '语音成员', exact: true });
   await expect(card).toHaveCSS('width', '220px');
   await expect.poll(() => strip.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
-  await expect.poll(() => page.evaluate(() => document.getAnimations().filter(animation => animation.playState === 'running').length)).toBe(0);
+  await expect.poll(() => page.evaluate(() => document.getAnimations().some(animation =>
+    animation.timeline === document.timeline && animation.playState === 'running'))).toBe(false);
   const bounds = await strip.boundingBox();
   await page.mouse.move(bounds!.x + bounds!.width / 2, bounds!.y + 30);
   await page.mouse.down();
