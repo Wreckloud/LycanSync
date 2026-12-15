@@ -261,8 +261,7 @@ button.chat-file-summary { cursor: pointer; }
 .chat-media-transfer-footer button svg { filter: drop-shadow(0 1px 2px #000); }
 
 .composer-attachment-preview img, .composer-attachment .composer-video-cover.recording-thumbnail { flex: 0 0 32px; width: 32px; height: 24px; border-radius: 4px; object-fit: cover; }
-.composer-sticker .composer-attachment-preview { flex: 0 0 40px; height: 40px; justify-content: center; }
-.composer-sticker .composer-attachment-preview img { flex-basis: 40px; width: 40px; height: 40px; object-fit: contain; }
+.composer-sticker .composer-attachment-preview img { flex-basis: 24px; width: 24px; object-fit: contain; }
 
 .chat-file-media { width: min(420px, 100%); }
 .chat-inline-media { position: relative; width: 100%; margin-top: 6px; overflow: hidden; border-radius: 8px; background: var(--panel-soft); }

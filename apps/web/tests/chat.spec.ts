@@ -610,8 +610,12 @@ test('贴纸先加入草稿，和文件按顺序发送，引用跟随正文或�
   await expect(input).toHaveValue('稍等，我还没写完');
   await expect(page.locator('.composer-sticker')).toHaveCount(2);
   const preview = button('预览贴纸：收到');
-  await expect(preview.locator('img')).toHaveCSS('width', '40px');
-  await preview.click();
+  await expect(preview).toHaveCSS('height', '28px');
+  await expect(preview.locator('img')).toHaveCSS('width', '24px');
+  await expect(preview.locator('img')).toHaveCSS('height', '24px');
+  await preview.getByText('收到').hover();
+  await expect(preview.getByText('收到')).toHaveCSS('text-decoration-line', 'underline');
+  await preview.getByText('收到').click();
   await expect(page.locator('.chat-photo-viewer')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.locator('.chat-photo-viewer')).toHaveCount(0);
@@ -649,9 +653,9 @@ test('贴纸先加入草稿，和文件按顺序发送，引用跟随正文或�
   await page.locator('.composer input[type=file]').setInputFiles({ name: '路线.txt', mimeType: 'text/plain', buffer: Buffer.from('路线') });
   await expect(send).toBeEnabled();
   await expect(button('取消回复')).toBeVisible();
-  await expect(page.locator('.composer-attachment-name')).toHaveText('路线.txt');
+  await expect(page.locator('.composer-attachment-name')).toHaveText(['探头', '比心', '路线.txt']);
   await expect(input).toHaveValue('稍等，我还没写完');
-  await expect(page.locator('.composer-sticker :is(small, label, .composer-attachment-name)')).toHaveCount(0);
+  await expect(page.locator('.composer-sticker :is(small, label)')).toHaveCount(0);
   await page.locator('.chat-panel').screenshot({ path: testInfo.outputPath('stickers-draft.png'), animations: 'disabled' });
   expect(order).toHaveLength(1);
   await send.click();
@@ -668,8 +672,10 @@ test('贴纸先加入草稿，和文件按顺序发送，引用跟随正文或�
   for (const name of ['收到', '比心', '探头', '大笑', '欢呼']) await addSticker(name);
   await expect(send).toBeEnabled();
   const rows = await page.locator('.composer-sticker').evaluateAll(items => items.map(item => item.getBoundingClientRect().top));
-  expect(rows[4]).toBeGreaterThan(rows[0]);
   await page.locator('.composer').screenshot({ path: testInfo.outputPath('stickers-wrap.png'), animations: 'disabled' });
+  expect(new Set(rows).size).toBe(2);
+  expect(await page.locator('.composer-sticker .composer-attachment-name').evaluateAll(names =>
+    names.every(name => name.scrollWidth <= name.clientWidth))).toBe(true);
   await button('移除贴纸：大笑').click();
   await expect(page.locator('.composer-sticker img')).toHaveCount(4);
   await expect(button('预览贴纸：大笑')).toHaveCount(0);

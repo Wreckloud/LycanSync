@@ -531,7 +531,9 @@ function attachmentInfo(item: PendingAttachment) {
   return { id: item.id, fileName: item.file.name, byteSize: item.file.size,
     contentType: 'type' in item.file ? item.file.type : 'video/x-matroska' };
 }
-function attachmentKind(item: PendingAttachment) { return chatMediaFormat(attachmentInfo(item))?.kind; }
+function attachmentKind(item: ComposerAttachment) {
+  return item.file ? chatMediaFormat(attachmentInfo(item))?.kind : 'image';
+}
 watch(() => props.recordingAttachment, async entry => {
   if (!entry) return;
   clearAttachmentErrors();
@@ -1000,16 +1002,16 @@ onScopeDispose(() => {
                 <button type="button" :aria-label="`移除 ${editingDeleted.fileLabel}`" :disabled="reeditBusy" @click="removeReeditAttachment"><X :size="13" /></button>
               </div>
               <div v-for="item in pendingAttachments" :key="item.id" class="composer-attachment" :class="{ 'composer-sticker': item.stickerName }">
-                <button v-if="item.stickerName" type="button" class="composer-attachment-preview" :aria-label="'预览贴纸：' + item.stickerName"
-                  :disabled="item.preparing" @click="item.file && (pendingPreview = item)">
-                  <img :src="item.previewUrl" :alt="item.stickerName" draggable="false" />
+                <button type="button" class="composer-attachment-preview"
+                  :aria-label="item.stickerName ? '预览贴纸：' + item.stickerName : '预览 ' + item.file?.name"
+                  :disabled="item.stickerName ? item.preparing : !attachmentKind(item) || !item.previewUrl"
+                  @click="item.file && (pendingPreview = item)">
+                  <RecordingThumbnail v-if="attachmentKind(item) === 'video'" class="composer-video-cover" :source="item.previewUrl" :disabled="!item.previewUrl" hide-unavailable />
+                  <img v-else-if="attachmentKind(item) === 'image' && item.previewUrl" :key="item.previewUrl" :src="item.previewUrl" alt=""
+                    :draggable="item.stickerName ? false : undefined" @error="($event.target as HTMLImageElement).hidden = true" />
+                  <span class="composer-attachment-name">{{ item.stickerName ?? item.file?.name }}</span>
                 </button>
-                <template v-else-if="item.file">
-                  <button type="button" class="composer-attachment-preview" :aria-label="`预览 ${item.file.name}`" :disabled="!attachmentKind(item) || !item.previewUrl" @click="pendingPreview = item">
-                    <RecordingThumbnail v-if="attachmentKind(item) === 'video'" class="composer-video-cover" :source="item.previewUrl" :disabled="!item.previewUrl" hide-unavailable />
-                    <img v-else-if="attachmentKind(item) === 'image' && item.previewUrl" :key="item.previewUrl" :src="item.previewUrl" alt="" @error="($event.target as HTMLImageElement).hidden = true" />
-                    <span class="composer-attachment-name">{{ item.file.name }}</span>
-                  </button>
+                <template v-if="item.file && !item.stickerName">
                   <small>{{ formatAttachmentSize(item.file.size) }}</small>
                   <label v-if="item.optimizedImage" class="composer-original">
                     <input type="checkbox" :checked="item.sendOriginal" @change="selectOriginal(item, $event)" />发送原文件
