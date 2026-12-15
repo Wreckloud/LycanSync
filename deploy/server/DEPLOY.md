@@ -266,6 +266,16 @@ python3 maintenance/maintain-releases.py /opt/lycansync-invite --apply
 
 同版本 `compose.yaml` 配置 LiveKit 签名 webhook 到 `http://api:18080/internal/rtc/events`，用于复核迟到入房，不轮询房间。升级已有部署时需要加载这项 LiveKit 配置；先确认无人通话，再更新后端及 LiveKit，最后验证并重新加载 Caddy。不要对外开放回调路径，不关闭签名和正文 SHA-256 校验。此异步复核不等于零帧暴露保证。
 
+### 多设备语音试验
+
+默认维持单端。仅在隔离环境启用 `lycansync.multi-device.enabled=true`，先完成 V39 迁移并更新 API、Caddy 和所有入房客户端。切换协议或回退前，停止新入房并等待全部旧通话结束。旧客户端无法识别新的连接身份和激活流程。旧 API 也不能写入新的会话表。
+
+8443 的两个网关模板都必须覆盖 `X-Lycan-Rtc-Gateway` 并使用 `copy_headers Authorization`。每次初连、重连和刷新后的信令都由 API 重新签发隐藏、禁止媒体和数据发送的入房凭证。仅当当前登录、群资格、入房代次和真实参与者 SID 一致时，`/api/rtc/voice-session/activate` 才向 LiveKit 开放媒体。切勿放开 LiveKit 直连或在代理日志中记录认证头与查询参数。
+
+确认离房失败时，客户端可手动重试。等待加入或重连超过 45 秒后，服务端拒绝该操作再次准入。若授权发出后 API 重启或媒体请求结果未知，`rtc_voice_session` 会保留 `GRANTING`，防止旧授权迟到。先核对媒体连接和告警。若无法确认，须在维护窗口停止网关、API 和媒体进程，确认所有旧请求与连接均已结束，再备份并仅将受影响行改为 `IDLE`、递增 `version`，随后恢复服务。运行中不能强制清空或跳过确认。
+
+隔离信令回归使用 `LocalRtcApplicationIT` 和 `VoiceSessionApplicationIT`，指定 `-Dlycansync.test.livekit-image=lycansync-livekit:1.13.11-0d762b4-share-recovery-r2`。放行前仍需在同群和跨群核对第三端实际收发、断网恢复、采集停止、远控释放和关联录像可播放。
+
 ## 3. 仅内网 VMware 测试
 
 没有公网域名或端口映射时，使用独立的内网覆盖文件，保留 HTTPS 校验。在 `.env` 中将 `SERVER_DOMAIN` 和 `MEDIA_ADVERTISE_IP` 都填写为 Linux VM 的固定 IPv4，例如 `192.168.1.50`。不要继续使用示例公网域名。

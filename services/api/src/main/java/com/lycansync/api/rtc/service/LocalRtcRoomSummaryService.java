@@ -55,6 +55,7 @@ public class LocalRtcRoomSummaryService {
             }
 
             List<RtcParticipantSummaryResponse> participants = response.body().stream()
+                    .filter(participant -> !participant.getPermission().getHidden())
                     .sorted(Comparator.comparingLong(ParticipantInfo::getJoinedAtMs))
                     .map(participant -> new RtcParticipantSummaryResponse(participant.getIdentity(),
                             participant.getName().isBlank() ? participant.getIdentity() : participant.getName().strip()))

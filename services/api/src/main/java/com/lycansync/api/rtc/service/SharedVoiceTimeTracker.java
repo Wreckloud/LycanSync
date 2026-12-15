@@ -37,6 +37,7 @@ public class SharedVoiceTimeTracker {
     private final GroupMapper groups;
     private final SharedVoiceTimeService time;
     private final Clock systemClock;
+    private final VoiceSessionService sessions;
     private final Set<String> unavailableRoomSids = new HashSet<>();
     private boolean unavailable;
 
@@ -64,6 +65,7 @@ public class SharedVoiceTimeTracker {
         var activeRooms = response.body().stream().filter(room -> validNames.contains(room.getName())).toList();
         var activeRoomSids = activeRooms.stream().map(Room::getSid).toList();
         time.confirmRooms(activeRoomSids, observedAt);
+        sessions.observedRooms(activeRoomSids, observedAt);
         unavailableRoomSids.retainAll(activeRoomSids);
         for (var room : activeRooms) {
             try {
@@ -86,6 +88,7 @@ public class SharedVoiceTimeTracker {
         var participants = rooms.listParticipants(room.getName()).execute();
         if (participants.code() == 404) {
             time.confirmRoom(room.getSid(), List.of(), checkedAt);
+            sessions.observedMembers(room.getSid(), List.of(), checkedAt);
             return;
         }
         if (!participants.isSuccessful() || participants.body() == null) {
@@ -93,13 +96,14 @@ public class SharedVoiceTimeTracker {
         }
         var connected = new ArrayList<SharedVoiceTimeService.ConnectedMember>();
         for (ParticipantInfo participant : participants.body()) {
+            UUID userId = GroupRtcRooms.userId(participant.getIdentity());
             if (participant.getState() != ParticipantInfo.State.ACTIVE || participant.getSid().isBlank()
-                    || !participant.getIdentity().matches("user-[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}")) continue;
-            UUID userId = UUID.fromString(participant.getIdentity().substring(5));
+                    || participant.getPermission().getHidden() || userId == null) continue;
             if (groups.memberExists(UUID.fromString(groupId), userId)) {
                 connected.add(new SharedVoiceTimeService.ConnectedMember(participant.getSid(), userId));
             }
         }
         time.confirmRoom(room.getSid(), connected, checkedAt);
+        sessions.observedMembers(room.getSid(), participants.body(), checkedAt);
     }
 }

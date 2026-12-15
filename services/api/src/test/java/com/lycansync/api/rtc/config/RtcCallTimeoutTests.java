@@ -2,6 +2,7 @@ package com.lycansync.api.rtc.config;
 
 import com.lycansync.api.group.mapper.GroupMapper;
 import com.lycansync.api.rtc.exception.RtcServiceUnavailableException;
+import com.lycansync.api.rtc.mapper.VoiceSessionMapper;
 import com.lycansync.api.rtc.service.GroupRtcAccessService;
 import com.sun.net.httpserver.HttpServer;
 import io.livekit.server.RoomServiceClient;
@@ -73,7 +74,8 @@ class RtcCallTimeoutTests {
                         assertThat(context).hasNotFailed();
                         var beans = new StaticListableBeanFactory();
                         beans.addBean("rooms", context.getBean(RoomServiceClient.class));
-                        var access = new GroupRtcAccessService(beans.getBeanProvider(RoomServiceClient.class), mock(GroupMapper.class));
+                        var access = new GroupRtcAccessService(beans.getBeanProvider(RoomServiceClient.class),
+                                mock(GroupMapper.class), mock(VoiceSessionMapper.class), false);
                         long started = System.nanoTime();
                         var result = callWorker.submit(() -> access.removeParticipantFromRooms(
                                 List.of(UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID()), UUID.randomUUID(), Duration.ofSeconds(10)));
@@ -141,7 +143,8 @@ class RtcCallTimeoutTests {
                         assertThat(context).hasNotFailed().hasSingleBean(RoomServiceClient.class);
                         var beans = new StaticListableBeanFactory();
                         beans.addBean("rooms", context.getBean(RoomServiceClient.class));
-                        var access = new GroupRtcAccessService(beans.getBeanProvider(RoomServiceClient.class), mock(GroupMapper.class));
+                        var access = new GroupRtcAccessService(beans.getBeanProvider(RoomServiceClient.class),
+                                mock(GroupMapper.class), mock(VoiceSessionMapper.class), false);
                         var result = callWorker.submit(() -> access.removeParticipant(UUID.randomUUID(), UUID.randomUUID()));
                         try {
                             assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();

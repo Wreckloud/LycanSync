@@ -38,7 +38,8 @@ class SharedVoiceTimeTrackerTests {
     private final GroupMapper groups = mock(GroupMapper.class);
     private final SharedVoiceTimeService time = mock(SharedVoiceTimeService.class);
     private final Instant now = Instant.parse("2026-11-02T00:00:30Z");
-    private final SharedVoiceTimeTracker tracker = new SharedVoiceTimeTracker(rooms, groups, time, Clock.fixed(now, ZoneOffset.UTC));
+    private final SharedVoiceTimeTracker tracker = new SharedVoiceTimeTracker(rooms, groups, time,
+            Clock.fixed(now, ZoneOffset.UTC), mock(VoiceSessionService.class));
 
     @Test
     @SuppressWarnings("unchecked")
