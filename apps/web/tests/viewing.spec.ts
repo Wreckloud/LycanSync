@@ -789,6 +789,10 @@ test('成员卡片的两路音量向上展开，同距离拖动保持相同比�
   await sharing(page, ['B']);
   await page.evaluate(() => (window as unknown as { __viewingTest: { addShareAudio(ids: string[]): void } }).__viewingTest.addShareAudio(['B']));
   const card = page.getByTestId('participant-card').filter({ hasText: '成员B' });
+  // 入房时卡片和语音面板都在移动，先固定调音前的位置基准。
+  await expect.poll(() => card.evaluate(element => document.getAnimations().some(animation =>
+    animation.timeline === document.timeline && animation.playState === 'running'
+    && (animation.effect as KeyframeEffect)?.target?.contains(element)))).toBe(false);
   const cardBounds = await card.boundingBox();
   const channels = [
     { button: '静音这路共享声音', muted: '恢复这路共享声音', slider: '成员B的媒体音量', file: 'shared-volume-up.png', max: 1, dragged: '0.725' },
