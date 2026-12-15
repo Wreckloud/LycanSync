@@ -177,7 +177,7 @@ public class ChatFileService {
         String text = normalizeContent(content);
         ChatMessageType type = image ? ChatMessageType.IMAGE : ChatMessageType.FILE;
         if (mapper.lockGroupForMessageSend(groupId) == null) throw deliveryConflict();
-        groupService.requireWritable(groupId, user);
+        groupService.lockChatWriteAccess(groupId, user);
         ChatMessageView existing = declaration(groupId, id);
         if (existing != null) {
             if (existing.deleted()) throw deliveryConflict();
@@ -217,8 +217,10 @@ public class ChatFileService {
         return replies.responses(groupId, mapper.findDeliveries(groupId, ids));
     }
 
+    @Transactional
     public void stop(UUID groupId, AuthenticatedUser user, UUID id, UUID attempt) {
-        groupService.requireMember(groupId, user);
+        // 已停用的群仍可取消在途传输。
+        groupService.lockChatSessionAndCheckSuspension(groupId, user);
         mapper.stopDelivery(groupId, user.id(), id, attempt);
     }
 
@@ -275,7 +277,7 @@ public class ChatFileService {
         String normalizedContent = normalizeContent(decodeHeaderText(content));
         if (declaredMessageId != null) {
             if (mapper.lockGroupForMessageSend(groupId) == null) throw deliveryConflict();
-            groupService.requireWritable(groupId, user);
+            groupService.lockChatWriteAccess(groupId, user);
             if (mapper.finishDelivery(declaredMessageId, uploadId) != 1) throw deliveryConflict();
             messageId = declaredMessageId;
         } else {
@@ -283,7 +285,7 @@ public class ChatFileService {
             if (sequenceNumber == null) {
                 throw new GroupException(HttpStatus.NOT_FOUND, ApiErrorCode.GROUP_NOT_FOUND, "群组不存在");
             }
-            groupService.requireWritable(groupId, user);
+            groupService.lockChatWriteAccess(groupId, user);
             // 旧客户端的文件请求可在传输期间遇到另一端删除，提交前再次核验。
             rejectDeletedUpload(groupId, user, uploadId);
             messageId = UUID.randomUUID();

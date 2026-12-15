@@ -12,10 +12,12 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.request.async.DeferredResult;
 
@@ -40,11 +42,28 @@ public class ChatActivityController {
     @Operation(summary = "等待群聊活动", description = "首次返回当前游标，后续无变动时最多等待 25 秒")
     public DeferredResult<List<ChatGroupActivityResponse>> waitForActivity(@Valid @RequestBody ActivityRequest request,
                                                                           @AuthenticationPrincipal AuthenticatedUser user) {
-        return chatActivityService.await(user.id(), request.clientId(), request.requestId(), request.cursors());
+        return chatActivityService.await(user.id(), request.clientId(), request.requestId(), request.cursors(), request.snapshot());
+    }
+
+    @PostMapping("/read")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "确认本账号阅读进度", description = "仅确认当次入群后实际读到的连续消息，旧进度不回退")
+    public void confirmRead(@Valid @RequestBody ReadRequest request, @AuthenticationPrincipal AuthenticatedUser user) {
+        chatActivityService.confirmRead(user, request.groupId(), request.membershipId(), request.messageId());
     }
 
     @Schema(description = "当前客户端确认的各群消息游标，首次请求时省略游标")
     public record ActivityRequest(@NotNull UUID clientId, @Positive long requestId,
-                                  @Size(max = 4096) Map<UUID, @NotNull @PositiveOrZero Long> cursors) {
+                                  @Size(max = 4096) Map<UUID, @NotNull @PositiveOrZero Long> cursors,
+                                  @Schema(description = "多端使用未读快照，省略时沿用旧版增量") boolean snapshot) {
+    }
+
+    /**
+     * 本次阅读确认的群成员关系与消息。
+     * @author Wreckloud
+     * @since 2026-12-15
+     */
+    @Schema(description = "群、当次入群标识和实际看到的末条未读消息 ID")
+    public record ReadRequest(@NotNull UUID groupId, @NotNull UUID membershipId, @NotNull UUID messageId) {
     }
 }

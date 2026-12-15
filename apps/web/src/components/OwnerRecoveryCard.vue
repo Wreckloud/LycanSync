@@ -14,6 +14,7 @@ const emit = defineEmits<{ cancel: [] }>();
     <OwnerCommand :command="activation ? 'sudo docker compose exec -T api cat /var/bootstrap/admin-activation.txt' : OWNER_LOGIN_COMMAND" />
     <p>{{ desktop ? '将生成的链接粘贴到下方，检查后再确认。' : '将生成的链接复制到这台电脑，在浏览器打开后点「打开应用」。' }}</p>
     <p>{{ activation ? '激活链接 12 小时内有效。' : '登录链接 10 分钟内有效。' }}仅限本人使用一次，请勿转发。</p>
+    <p v-if="!activation">确认登录后，其他设备会退出，待确认的服主转让将取消。</p>
     <slot />
     <footer class="card-actions">
       <button type="button" class="settings-button" :disabled="checking" @click="emit('cancel')">返回</button>

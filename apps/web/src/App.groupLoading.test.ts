@@ -83,7 +83,8 @@ function deferred<T>() {
 
 function setup(withDetails = true) {
   const request = deferred<GroupDetail>();
-  const state = { recentGroupDetails: new Map(), RECENT_GROUP_DETAILS: 2, forgetGroupPresence: vi.fn(), roomOccupancies: ref({}), groups: ref([detail('one'), detail('two')]),
+  const state = { recentGroupDetails: new Map(), RECENT_GROUP_DETAILS: 2, forgetGroupPresence: vi.fn(),
+    transfers: { revokeGroup: vi.fn() }, forgetChatActivity: vi.fn(), roomOccupancies: ref({}), groups: ref([detail('one'), detail('two')]),
     selectedGroupId: ref<string | null>('one'), selectedGroupDetail: ref<GroupDetail | null>(withDetails ? detail('one') : null),
     selectedGroup: ref<GroupDetail | null>(detail('one')),
     accountCache: { revision: 0, read: vi.fn(async (): Promise<GroupDetail | null> => null), write: vi.fn(), revokeGroup: vi.fn() },

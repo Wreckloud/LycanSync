@@ -503,6 +503,82 @@ test('桌面代理不再转发密码登录、设置和客户端发起转让', as
   assert.equal(forwarded.length, 0);
 });
 
+test('多设备管理、已读、在线和通话接口仅向本服转发主进程会话', async () => {
+  const routes = [
+    ['GET', '/api/auth/devices'], ['POST', '/api/auth/devices/remove'], ['POST', '/api/auth/devices/remove-others'],
+    ['POST', '/api/auth/devices/preview'], ['POST', '/api/auth/devices/approve'],
+    ['POST', '/api/chat/activity/read'], ['GET', '/api/presence/state'], ['POST', '/api/presence/device'],
+    ['POST', '/api/presence/privacy'], ['GET', '/api/rtc/voice-session'],
+    ['POST', '/api/rtc/voice-session/activate'], ['POST', '/api/rtc/voice-session/leave'],
+  ];
+  const anonymous = proxyFixture({ loadSession: async () => undefined });
+  let cleared = false;
+  const current = proxyFixture({ clearSession: async () => { cleared = true; } });
+  for (const [method, path] of routes) {
+    const url = 'lycan://app' + path;
+    const headers = { Authorization: 'Bearer supplied-by-page' };
+    const denied = await anonymous.serve(new Request(url, { method, headers }));
+    assert.equal(denied.status, 401, path);
+    assert.equal(denied.headers.get('X-Lycan-Session-Expired'), 'false');
+    const result = await current.serve(new Request(url, { method, headers }));
+    assert.equal(result.status, 201, path);
+    const request = current.forwarded.at(-1);
+    assert.equal(request.url, 'https://example.test' + path);
+    assert.equal(request.options.method, method);
+    assert.equal(request.options.headers.Authorization, 'Bearer test-session');
+    assert.equal((await current.serve(new Request(url, { method: 'DELETE' }))).status, 404);
+    assert.equal((await current.serve(new Request(url + '/extra', { method }))).status, 404);
+  }
+  assert.equal(anonymous.forwarded.length, 0);
+  assert.equal(current.forwarded.length, routes.length);
+  assert.equal(cleared, false);
+});
+
+test('申请和取消配对不携带本机或页面凭据，只有成功兑换能保存本次登录', async () => {
+  const saved = [];
+  const device = proxyFixture({ loadSession: async () => undefined, saveSession: async (...args) => { saved.push(args); } });
+  const base = 'lycan://app/api/auth/devices/';
+  const headers = { Authorization: 'Bearer supplied-by-page' };
+  for (const path of ['start', 'cancel', 'exchange']) {
+    assert.equal((await device.serve(new Request(base + path))).status, 404);
+    assert.equal((await device.serve(new Request(base + path + '/extra', { method: 'POST' }))).status, 404);
+  }
+  const current = proxyFixture();
+  for (const client of [device, current]) {
+    for (const path of ['start', 'cancel']) {
+      const result = await client.serve(new Request(base + path, { method: 'POST', headers }));
+      assert.equal(result.status, 201);
+      assert.equal(client.forwarded.at(-1).options.headers.Authorization, undefined);
+    }
+  }
+  let confirmed = false;
+  const token = 'd'.repeat(43);
+  device.context.net.fetch = async (url, options) => {
+    assert.equal(url, 'https://example.test/api/auth/devices/exchange');
+    assert.equal(options.headers.Authorization, undefined);
+    return confirmed ? loginResult(token) : new Response(null, { status: 409 });
+  };
+  assert.equal((await device.serve(loginRequest('devices/exchange'))).status, 409);
+  assert.equal(saved.length, 0);
+  confirmed = true;
+  const result = await device.serve(loginRequest('devices/exchange'));
+  assert.equal(result.status, 200);
+  assert.equal((await result.json()).sessionToken, undefined);
+  assert.deepEqual(saved, [[token, 'member']]);
+});
+
+test('保留 QQ 匿名登录、已登录绑定与终端发起后的转让操作', async () => {
+  const anonymous = proxyFixture({ loadSession: async () => undefined });
+  assert.equal((await anonymous.serve(loginRequest('qq/start'))).status, 201);
+  assert.equal(anonymous.forwarded[0].options.headers.Authorization, undefined);
+  const current = proxyFixture();
+  for (const [method, path] of [['POST', 'qq/start'], ['POST', 'account/transfer/accept'], ['DELETE', 'account/transfer']]) {
+    const response = await current.serve(new Request('lycan://app/api/auth/' + path, { method }));
+    assert.equal(response.status, 201);
+    assert.equal(current.forwarded.at(-1).options.headers.Authorization, 'Bearer test-session');
+  }
+});
+
 test('服主配置状态仅转发固定 GET 路径并附带会话，权限由后端复核', async () => {
   const { serve, forwarded } = proxyFixture();
   const path = '/api/auth/server-settings';
@@ -803,7 +879,7 @@ test('无效兑换响应不写入凭据，也不伪报网络失败', async () =>
 });
 
 test('已登录时拒绝兑换，不转发也不保存新凭据', async () => {
-  for (const path of ['access/redeem', 'qq/exchange']) {
+  for (const path of ['access/redeem', 'qq/exchange', 'devices/exchange']) {
     let saved = false;
     const { serve, forwarded } = proxyFixture({ saveSession: async () => { saved = true; } });
     const response = await serve(new Request('lycan://app/api/auth/' + path, { method: 'POST', body: '{}' }));

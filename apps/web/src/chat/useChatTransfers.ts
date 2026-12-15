@@ -22,6 +22,7 @@ export interface Outgoing {
   error: string;
   unconfirmed?: boolean;
   controller: AbortController;
+  registration?: AbortController;
   attemptId: string;
   retried?: boolean;
   state: 'queued' | 'sending' | 'failed';
@@ -61,17 +62,31 @@ function recordingFile(item: DraftAttachment, signal: AbortSignal): Pick<File, '
 }
 export const CHAT_TRANSFERS: InjectionKey<ReturnType<typeof createChatTransfers>> = Symbol('chat transfers');
 
-export function createChatTransfers(user: AuthUser, onSent: (groupId: string) => void) {
+export function createChatTransfers(user: AuthUser, onSent: (groupId: string) => void,
+  onGroupAccessLost?: (groupId: string) => void) {
   const outgoing = shallowReactive(new Map<string, Outgoing>());
-  const downloads = shallowReactive(new Map<string, { controller?: AbortController; loaded: number; error: string }>());
+  const downloads = shallowReactive(new Map<string, { groupId: string; controller?: AbortController; loaded: number; error: string }>());
   const listeners = new Set<(groupId: string, message: ChatMessage) => void>();
   const declarations = new Map<string, Promise<void>>();
-  const session = new AbortController();
   const waiting: Array<() => void> = [];
   let uploading = 0;
 
+  function registrationSignal(job: Outgoing) {
+    // 用户取消时仍需等登记结束再要求服务器停止。撤群或退出账号时则一并中止。
+    return (job.registration ??= new AbortController()).signal;
+  }
+
+  function reportLostGroup(groupId: string, reason: unknown) {
+    if (!onGroupAccessLost || !(reason instanceof ApiRequestError)
+        || reason.status !== 404 || reason.code !== 'GROUP_NOT_FOUND') return false;
+    onGroupAccessLost(groupId);
+    return true;
+  }
+
   function forget(job: Outgoing) {
+    if (outgoing.get(job.message.id) !== job) return;
     outgoing.delete(job.message.id);
+    job.registration?.abort();
     if (job.item?.previewUrl.startsWith('blob:')) URL.revokeObjectURL(job.item.previewUrl);
   }
 
@@ -88,13 +103,13 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
   }
 
   function complete(job: Outgoing, message: ChatMessage) {
-    if (session.signal.aborted || !outgoing.has(job.message.id)) return;
+    if (outgoing.get(job.message.id) !== job) return;
     notify(job.groupId, message);
     acknowledge(job);
   }
 
   async function failed(job: Outgoing, reason: unknown) {
-    if (session.signal.aborted || outgoing.get(job.message.id) !== job) return;
+    if (outgoing.get(job.message.id) !== job || reportLostGroup(job.groupId, reason)) return;
     job.unconfirmed = missingReceipt(job, reason);
     if (job.controller.signal.aborted) job.error = '已取消发送';
     else if (job.unconfirmed) {
@@ -102,8 +117,11 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
       job.error = `未收到${kind}发送确认，恢复连接后会自动同步。`;
     } else job.error = reason instanceof Error ? reason.message : '发送失败';
     if (needsDeclaration(job.item)) {
-      try { await stopFile(job.groupId, job.message.id, job.attemptId, session.signal); }
-      catch { /* 断线时服务端会让本次登记过期，重试前再确认。 */ }
+      try { await stopFile(job.groupId, job.message.id, job.attemptId, registrationSignal(job)); }
+      catch (error) {
+        // 断线时服务端会让本次登记过期，重试前再确认。
+        if (outgoing.get(job.message.id) !== job || reportLostGroup(job.groupId, error)) return;
+      }
     }
     job.state = 'failed';
   }
@@ -113,7 +131,7 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
     const file = item.kind === 'IMAGE'
       ? { name: item.file.type === 'image/png' ? '图片.png' : '图片.jpg', size: item.file.size }
       : item.file;
-    return declareFile(job.groupId, job.message.id, job.attemptId, file, session.signal,
+    return declareFile(job.groupId, job.message.id, job.attemptId, file, registrationSignal(job),
       thumbnail, job.message.replyTo?.id, item.kind === 'IMAGE');
   }
 
@@ -212,10 +230,10 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
     job.progress = 0;
     try {
       // 先确认旧登记已停止，期间取消只放弃这次重试。
-      if (needsDeclaration(job.item)) await stopFile(job.groupId, job.message.id, job.attemptId, session.signal);
+      if (needsDeclaration(job.item)) await stopFile(job.groupId, job.message.id, job.attemptId, registrationSignal(job));
       controller.signal.throwIfAborted();
     } catch (reason) {
-      if (outgoing.get(job.message.id) !== job) return;
+      if (outgoing.get(job.message.id) !== job || reportLostGroup(job.groupId, reason)) return;
       job.state = 'failed';
       job.error = controller.signal.aborted ? '已取消发送' : reason instanceof Error ? reason.message : '无法重试';
       return;
@@ -229,28 +247,43 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
   async function download(groupId: string, attachment: ChatAttachment) {
     if (downloads.get(attachment.id)?.controller) return;
     const controller = new AbortController();
-    const job = shallowReactive({ controller: controller as AbortController | undefined, loaded: 0, error: '' });
+    const job = shallowReactive({ groupId, controller: controller as AbortController | undefined, loaded: 0, error: '' });
     downloads.set(attachment.id, job);
     try {
       await downloadFile(groupId, attachment, controller.signal, loaded => { job.loaded = loaded; });
     } catch (reason) {
-      if (!controller.signal.aborted && !(reason instanceof DOMException && reason.name === 'AbortError')) {
+      if (!controller.signal.aborted && !(reason instanceof DOMException && reason.name === 'AbortError')
+          && !reportLostGroup(groupId, reason)) {
         job.error = reason instanceof Error ? reason.message : '文件下载失败';
       }
     } finally {
       job.controller = undefined;
-      if (!job.error) downloads.delete(attachment.id);
+      if (!job.error && downloads.get(attachment.id) === job) downloads.delete(attachment.id);
+    }
+  }
+
+  function revokeGroup(groupId: string) {
+    declarations.delete(groupId);
+    for (const job of outgoing.values()) {
+      if (job.groupId !== groupId) continue;
+      forget(job);
+      job.controller.abort();
+    }
+    for (const [id, job] of downloads) {
+      if (job.groupId !== groupId) continue;
+      downloads.delete(id);
+      job.controller?.abort();
     }
   }
 
   function dispose() {
-    session.abort();
+    declarations.clear();
     waiting.length = 0;
-    for (const job of outgoing.values()) { job.controller.abort(); forget(job); }
+    for (const job of outgoing.values()) { forget(job); job.controller.abort(); }
     for (const job of downloads.values()) job.controller?.abort();
     downloads.clear();
     listeners.clear();
   }
 
-  return { outgoing, downloads, enqueue, retry, forget, acknowledge, download, listeners, dispose };
+  return { outgoing, downloads, enqueue, retry, forget, acknowledge, download, listeners, revokeGroup, dispose };
 }

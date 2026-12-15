@@ -9,6 +9,9 @@ import com.lycansync.api.rtc.service.LocalRtcRoomSummaryService;
 import com.lycansync.api.rtc.service.LocalRtcTokenService;
 import com.lycansync.api.rtc.service.SharedVoiceTimeService;
 import com.lycansync.api.rtc.dto.VoiceTimeResponse;
+import com.lycansync.api.rtc.dto.VoiceSessionRequest;
+import com.lycansync.api.rtc.dto.VoiceSessionResponse;
+import com.lycansync.api.rtc.service.VoiceSessionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.headers.Header;
@@ -55,6 +58,29 @@ public class LocalRtcController {
     private final LocalRtcTokenService localRtcTokenService;
     private final LocalRtcRoomSummaryService localRtcRoomSummaryService;
     private final SharedVoiceTimeService sharedVoiceTimeService;
+    private final VoiceSessionService voiceSessions;
+
+    @GetMapping("/voice-session")
+    @Operation(summary = "查看本账号的语音归属，不申请入房")
+    public ResponseEntity<VoiceSessionResponse> voiceSession(@AuthenticationPrincipal AuthenticatedUser user) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(voiceSessions.current(user));
+    }
+
+    @PostMapping("/voice-session/activate")
+    @Operation(summary = "核实本次连接，允许该连接使用媒体")
+    public ResponseEntity<Void> activate(@Valid @RequestBody VoiceSessionRequest request,
+                                         @AuthenticationPrincipal AuthenticatedUser user) {
+        voiceSessions.activate(user, request);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/voice-session/leave")
+    @Operation(summary = "离开或取消本次语音，保留登录与聊天")
+    public ResponseEntity<Void> leave(@Valid @RequestBody VoiceSessionRequest request,
+                                      @AuthenticationPrincipal AuthenticatedUser user) {
+        voiceSessions.leave(user, request.operationId());
+        return ResponseEntity.noContent().build();
+    }
 
     @GetMapping("/voice-time")
     @Operation(summary = "查询自己的累计语音时长", description = "仅统计服务器确认过的连接区间，多设备重叠时间不重复计算")
@@ -82,7 +108,8 @@ public class LocalRtcController {
         try {
             return ResponseEntity.ok()
                     .cacheControl(CacheControl.noStore())
-                    .body(localRtcTokenService.issueToken(request.groupId(), user));
+                    .body(voiceSessions.enabled() ? voiceSessions.join(user, request)
+                            : localRtcTokenService.issueToken(request.groupId(), user));
         } finally {
             response.addHeader("Server-Timing", "rtc;dur=" + (System.nanoTime() - startedAt) / 1_000_000);
         }

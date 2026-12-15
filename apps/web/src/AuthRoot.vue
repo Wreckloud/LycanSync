@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { multiDeviceEnabled, setMultiDeviceEnabled } from './auth/multiDevice';
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { ChevronDown, Minus, Square, UserRound, X } from '@lucide/vue';
 import App from './App.vue';
@@ -12,6 +13,7 @@ import DialogTransition from './components/DialogTransition.vue';
 import ExpandSection from './components/ExpandSection.vue';
 import ManualAccessLink from './components/ManualAccessLink.vue';
 import OwnerRecoveryCard from './components/OwnerRecoveryCard.vue';
+import DeviceLoginCard from './components/DeviceLoginCard.vue';
 import type { AccessOffer, EntryOffer } from './auth/accountAccess';
 import { groupInvitationUrl } from './group/groupInvitation';
 import {
@@ -45,6 +47,7 @@ const ready = ref(false);
 const qqAvailable = ref(false);
 const initialized = ref<boolean | null>(null);
 const recoveryOpen = ref(false);
+const pairingOpen = ref(false);
 const accessOffer = ref<AccessOffer | null>(null);
 const groupInvitation = ref('');
 const onboarding = ref(false);
@@ -105,7 +108,7 @@ function receiveEntryOffer(offer: EntryOffer) {
     return;
   }
   // 当前确认未结束前不切换链接，避免两次兑换的响应互相覆盖。
-  if (!user.value && !entryUser.value && !logoutInProgress && !removing.value && !accessOffer.value && !qq.busy.value) accessOffer.value = offer;
+  if (!user.value && !entryUser.value && !logoutInProgress && !removing.value && !accessOffer.value && !pairingOpen.value && !qq.busy.value) accessOffer.value = offer;
 }
 const removeAccessLink = desktop?.onAccessLink((offer) => {
   if (!('groupCode' in offer)) { receiveEntryOffer(offer); return; }
@@ -140,9 +143,11 @@ async function initialize(automatic = false) {
   initializationRequest = request;
   error.value = '';
   try {
-    const options = await authRequest<{ mode: 'invite'; qqAvailable?: boolean; initialized?: boolean }>('options', 'GET', undefined, request.signal);
+    setMultiDeviceEnabled(false);
+    const options = await authRequest<{ multiDevice?: boolean; mode: 'invite'; qqAvailable?: boolean; initialized?: boolean }>('options', 'GET', undefined, request.signal);
     if (request.signal.aborted) return;
     if (options.mode !== 'invite') throw new Error('服务器尚未启用邀请登录，请联系服主。');
+    setMultiDeviceEnabled(options.multiDevice === true);
     qqAvailable.value = Boolean(options.qqAvailable);
     initialized.value = typeof options.initialized === 'boolean' ? options.initialized : null;
     // 没有 Cookie 或页面持久化凭据；桌面主进程会自动附加已保存会话。
@@ -280,7 +285,7 @@ watch(() => user.value?.id ?? null, (currentUserId) => {
   if (currentUserId) accessOffer.value = null;
   if (sessionHeartbeat !== null) window.clearInterval(sessionHeartbeat);
   sessionHeartbeat = currentUserId ? window.setInterval(() => {
-    // 同账号在新设备登录后，旧客户端即使正在语音中也会及时收到 401 并退出。
+    // 原登录被撤销或过期时，即使正在语音中也会及时收到 401 并退出。
     void verifyCurrentSession();
   }, SESSION_HEARTBEAT_INTERVAL_MS) : null;
 });
@@ -477,6 +482,8 @@ onMounted(async () => {
       <AccountAccessPrompt v-if="accessOffer && ready" :offer="accessOffer" :current-user="user ?? entryUser" :current-server="serverAddress || pageOrigin"
         :owner-only="recoveryOpen" :qq-available="qqAvailable && !!desktop" :qq-busy="qq.busy.value" :qq-finishing="qq.finishing.value" :qq-error="qq.error.value"
         @qq-login="qq.start(false, $event)" @cancel="qq.cancel(); accessOffer = null" @joined="completeAccess" />
+      <DeviceLoginCard v-else-if="pairingOpen && !entryUser && multiDeviceEnabled()" @cancel="pairingOpen = false"
+        @paired="pairingOpen = false; completeAccess($event, 'PAIRING')" />
       <OwnerRecoveryCard v-else-if="recoveryOpen && !entryUser" :activation="initialized === false" :checking="checkingLink" @cancel="recoveryOpen = false">
         <ManualAccessLink v-if="desktop" v-model:checking="checkingLink" :label="initialized === false ? '服主激活链接' : '服主登录链接'"
           owner-only @offer="receiveEntryOffer" />
@@ -495,6 +502,7 @@ onMounted(async () => {
           <template v-if="!entryUser">
             <div class="auth-guest">
               <p v-if="initialized === false">服务器尚未激活，请等待服主完成激活。</p>
+              <p v-else-if="initialized === true && multiDeviceEnabled()">已有账号可用已登录的设备确认登录。首次加入请使用邀请链接。</p>
               <p v-else-if="initialized === true && qqAvailable">已绑定 QQ 的账号可直接登录。首次注册请先打开邀请链接。</p>
               <p v-else-if="initialized === true">使用服主分享的邀请链接即可加入。更换设备或需要重新登录时，请向服主获取新的恢复链接。</p>
               <p v-else>暂时无法确认服务器是否已激活，请重新连接。</p>
@@ -507,6 +515,8 @@ onMounted(async () => {
         <p v-if="error && !removeConfirm && !logoutTarget" role="alert" class="auth-error">{{ error }}</p>
         <section v-if="ready" class="auth-server-settings">
           <template v-if="!entryUser">
+            <button v-if="initialized && multiDeviceEnabled()" class="confirm-button" type="button"
+              :disabled="qq.busy.value || checkingLink || serverSaving || submitting || removing" @click="pairingOpen = true">用其他设备登录</button>
             <div v-if="qqAvailable" class="auth-qq-login">
               <button type="button" class="settings-button qq-login-button"
                 :disabled="qq.busy.value || checkingLink || submitting || removing" @click="qq.start()">QQ 登录</button>

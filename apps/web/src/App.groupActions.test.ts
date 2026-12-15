@@ -42,7 +42,8 @@ function setup() {
   scopes.push(scope);
   const props = reactive({ groupInvitation: '', interactionBlocked: false });
   const emit = vi.fn(() => { props.groupInvitation = ''; });
-  const state = { recentGroupDetails: new Map(), RECENT_GROUP_DETAILS: 2, forgetGroupPresence: vi.fn(), roomOccupancies: ref({}), selectedGroupId: ref<string | null>('one'), selectedGroupDetail: ref<GroupDetail | null>(detail('one')),
+  const state = { recentGroupDetails: new Map(), RECENT_GROUP_DETAILS: 2, forgetGroupPresence: vi.fn(),
+    transfers: { revokeGroup: vi.fn() }, forgetChatActivity: vi.fn(), roomOccupancies: ref({}), selectedGroupId: ref<string | null>('one'), selectedGroupDetail: ref<GroupDetail | null>(detail('one')),
     joiningGroupId: ref<string | null>(null), joinedGroupId: ref<string | null>(null), joinedGroupDetail: ref<GroupDetail | null>(null), groups: ref([detail('one')]),
     editorOpen: ref(false), editingGroup: ref<GroupDetail | null>(null), groupEntryInvitation: ref(''),
     management: ref<{ group: GroupDetail; mode: string } | null>(null), groupLoading: ref(false),

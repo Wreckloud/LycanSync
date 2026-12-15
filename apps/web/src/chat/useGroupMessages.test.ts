@@ -1,13 +1,20 @@
 import { effectScope, ref, watch } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiRequestError } from '../auth/authApi';
+import { setMultiDeviceEnabled } from '../auth/multiDevice';
 import type { AccountCache } from '../cache/localCache';
-import { findMessages, type ChatMessage, type ChatMessagePage } from './chatApi';
+import { fileStates, findMessages, type ChatMessage, type ChatMessagePage } from './chatApi';
 import { useGroupMessages } from './useGroupMessages';
 
-vi.mock('./chatApi', async importOriginal => ({ ...await importOriginal<typeof import('./chatApi')>(), findMessages: vi.fn() }));
+vi.mock('./chatApi', async importOriginal => ({ ...await importOriginal<typeof import('./chatApi')>(),
+  findMessages: vi.fn(), fileStates: vi.fn() }));
 const scopes: ReturnType<typeof effectScope>[] = [];
-afterEach(() => { scopes.splice(0).forEach(scope => scope.stop()); vi.unstubAllGlobals(); vi.clearAllMocks(); });
+afterEach(() => {
+  scopes.splice(0).forEach(scope => scope.stop());
+  setMultiDeviceEnabled(false);
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
 
 function message(id: string): ChatMessage {
   return { id, senderUserId: 'friend', senderNickname: '朋友', type: 'TEXT', content: id,
@@ -78,6 +85,19 @@ it.each([new Error('连接中断'), new ApiRequestError(404, 'UNKNOWN_ERROR', '�
   expect(f.accessLost).not.toHaveBeenCalled();
 });
 
+it('断网提示可读，重连后即使没有新消息也立即核对并清除提示', async () => {
+  const { messages } = setup();
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: [message('base')], hasMore: false })
+    .mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValueOnce({ messages: [], hasMore: false });
+  await messages.refresh();
+  await messages.refresh(true);
+  expect(messages.pollError.value).toBe('暂时无法同步群聊消息。');
+  await messages.retryRefresh();
+  expect(vi.mocked(findMessages).mock.calls.at(-1)?.[3]).toBe(false);
+  expect(messages.pollError.value).toBe('');
+  expect(messages.messages.value.map(item => item.id)).toEqual(['base']);
+});
+
 it('翻历史确认失去群权限后，迟到的正常轮询不会恢复当前消息', async () => {
   const f = setup();
   vi.mocked(findMessages).mockResolvedValueOnce({ messages: [message('base')], hasMore: true });
@@ -92,6 +112,24 @@ it('翻历史确认失去群权限后，迟到的正常轮询不会恢复当前�
   expect(signal.aborted).toBe(true);
   finish({ messages: [message('late-poll')], hasMore: false });
   await poll;
+  expect(f.messages.messages.value).toEqual([]);
+});
+
+it('文件状态确认撤群后中止轮询，重连和迟到响应不再恢复原群消息', async () => {
+  const f = setup();
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: [{ ...message('pending'), type: 'FILE',
+    attachment: { id: 'file', byteSize: 5, contentType: '', transferStatus: 'PENDING' } }], hasMore: false });
+  await f.messages.refresh();
+  let finish!: (page: ChatMessagePage) => void;
+  vi.mocked(findMessages).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  vi.mocked(fileStates).mockRejectedValueOnce(new ApiRequestError(404, 'GROUP_NOT_FOUND', '已离群'));
+  const polling = f.messages.pollMessages();
+  await Promise.resolve();
+  finish({ messages: [message('late')], hasMore: false });
+  await polling;
+  expect(f.accessLost).toHaveBeenCalledExactlyOnceWith('group');
+  f.messages.refreshOnReconnect();
+  expect(findMessages).toHaveBeenCalledTimes(2);
   expect(f.messages.messages.value).toEqual([]);
 });
 
@@ -190,6 +228,33 @@ it('过期缓存换到最近页时取消旧历史，保留本机发送回执', a
   expect(historySignal.aborted).toBe(true);
   expect(f.messages.messages.value).toEqual([...recent, sent]);
   expect(f.messages.hasMore.value).toBe(true);
+});
+
+it('多端从缓存逐页补齐 65 条，读过的内容仍下载，另行补回删除记录', async () => {
+  setMultiDeviceEnabled(true);
+  const f = setup();
+  vi.mocked(f.cache.read).mockResolvedValueOnce({ messages: [message('base')], hasMore: false, deletionCursor: 2 });
+  const offline = Array.from({ length: 65 }, (_, i) => message(String(i + 1)));
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: offline.slice(0, 31), hasMore: false, deletionCursor: 2 })
+    .mockResolvedValueOnce({ messages: offline.slice(31, 62), hasMore: false, deletionCursor: 50, deletedMessageIds: ['17'] })
+    .mockResolvedValueOnce({ messages: offline.slice(62), hasMore: false, deletionCursor: 50 });
+  for (let i = 0; i < 3; i++) await f.messages.refresh();
+  expect(vi.mocked(findMessages).mock.calls.map(call => call[1]?.afterMessageId)).toEqual(['base', '31', '62']);
+  expect(f.messages.messages.value.map(item => item.id)).toEqual(['base', ...offline.map(item => item.id)]);
+  expect(f.messages.messages.value[17]).toMatchObject({ deleted: true, content: '' });
+  expect(f.scroll.unreadMessageIds.value).toEqual([]);
+});
+
+it('快速隐藏再显示后重新挂起详情等待，不被上次激活节流挡住', () => {
+  const f = setup();
+  vi.mocked(f.cache.peekMessages!).mockReturnValue({ messages: [message('base')], hasMore: false });
+  vi.mocked(findMessages).mockReturnValueOnce(new Promise(() => {})).mockReturnValueOnce(new Promise(() => {}));
+  f.messages.refreshOnActivation();
+  vi.stubGlobal('document', { visibilityState: 'hidden' });
+  f.messages.handleVisibilityChange();
+  vi.stubGlobal('document', { visibilityState: 'visible' });
+  f.messages.handleVisibilityChange();
+  expect(vi.mocked(findMessages).mock.calls.map(call => call[2]?.aborted)).toEqual([true, false]);
 });
 
 it('已有游标的空响应不更新消息列表，保留本机回执且不推进查询游标', async () => {

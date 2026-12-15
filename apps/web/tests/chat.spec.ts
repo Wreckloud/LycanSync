@@ -490,6 +490,7 @@ test('贴纸先加入草稿，和文件按顺序发送，引用跟随正文或�
   await peer.route(url => url.pathname.startsWith('/api/'), route => route.fulfill({ status: 503 }));
   await peer.route('**/api/presence/heartbeat', route => route.fulfill({ status: 204 }));
   await peer.route('**/api/rtc/room-occupancies', route => route.fulfill({ json: [] }));
+  await page.bringToFront();
   const posts: ChatMessage[] = [chatMessage(1)];
   const images = new Map<string, Buffer>();
   const attempts = new Map<string, string>();
@@ -1059,6 +1060,74 @@ test('向下返回历史才显示回到最新；新消息定位未读且不丢�
   expect(await original!.evaluate(element => element.isConnected)).toBe(true);
 });
 
+test('多端未读定位到第一条，看到才提交，另一端读完不改变本机位置', async ({ page }, testInfo) => {
+  await mockChatShell(page);
+  await page.setViewportSize({ width: 820, height: 600 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.route('**/api/auth/options', route => route.fulfill({ json: {
+    mode: 'invite', initialized: true, multiDevice: true, qqAvailable: false,
+  } }));
+  await page.route('**/api/presence/{state,device}', route => route.fulfill({ json: {
+    runId: null, privacyVersion: 1, canMigrate: false, showActivity: false, showLastOnline: false, invisible: false,
+    status: 'ONLINE', activityType: null, activityName: null, activityStartedAt: null,
+  } }));
+  const messages = Array.from({ length: 65 }, (_, i) => ({
+    ...chatMessage(i + 1), senderUserId: 'peer', senderNickname: '归芒', content: '第 ' + (i + 1) + ' 条消息',
+  }));
+  const membershipId = '971bb045-4405-4c8a-86c8-a97cf9f4576b';
+  let fromOtherDevice!: () => void;
+  const otherDevice = new Promise<void>(resolve => { fromOtherDevice = resolve; });
+  const read: string[] = [];
+  await page.route('**/api/chat/activity', async route => {
+    const body = route.request().postDataJSON();
+    if (!body.snapshot) return route.fulfill({ json: [] });
+    if (!body.cursors) return route.fulfill({ json: [{ groupId, membershipId, cursor: 65, unreadCount: 65,
+      lastUnreadSequence: 65, unreadMessageIds: messages.slice(0, 30).map(message => message.id) }] });
+    if (body.cursors[groupId] === 65) {
+      await otherDevice;
+      return route.fulfill({ json: [{ groupId, membershipId, cursor: 130, unreadCount: 0, unreadMessageIds: [] }] });
+    }
+    return new Promise<void>(() => {});
+  });
+  await page.route('**/api/chat/activity/read', route => {
+    const body = route.request().postDataJSON();
+    expect(body).toMatchObject({ groupId, membershipId });
+    read.push(body.messageId);
+    return route.fulfill({ status: 204 });
+  });
+  await page.route('**/api/groups**', route => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    if (pathname === '/api/groups') return route.fulfill({ json: [group] });
+    if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
+    if (pathname.endsWith('/presences')) return route.fulfill({ json: [] });
+    if (pathname.endsWith('/presence-changes') || searchParams.has('afterMessageId')) return new Promise<void>(() => {});
+    if (pathname.endsWith('/messages')) {
+      const before = searchParams.get('beforeMessageId');
+      const end = before ? messages.findIndex(message => message.id === before) : messages.length;
+      return route.fulfill({ json: { messages: messages.slice(Math.max(0, end - 30), end), hasMore: end > 30 } });
+    }
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('/');
+  const badge = page.locator('.group-unread-badge');
+  const list = page.locator('.message-list');
+  await expect(badge).toHaveText('65');
+  await expect(page.getByText('第 65 条消息', { exact: true })).toBeInViewport();
+  await expect(list.locator('[data-message-id]')).toHaveCount(30);
+  expect(read).toEqual([]);
+  await page.screenshot({ path: testInfo.outputPath('unread-jump.png'), animations: 'disabled' });
+  await page.getByRole('button', { name: '65 条新消息', exact: true }).click();
+  await expect(page.getByText('第 1 条消息', { exact: true })).toBeInViewport();
+  await expect.poll(() => read.length).toBe(1);
+  expect(messages.slice(0, 30).map(message => message.id)).toContain(read[0]);
+  const position = await list.evaluate(element => element.scrollTop);
+  fromOtherDevice();
+  await expect(badge).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '回到最新' })).toBeVisible();
+  expect(await list.evaluate(element => element.scrollTop)).toBe(position);
+  await page.screenshot({ path: testInfo.outputPath('read-on-another-device.png'), animations: 'disabled' });
+});
+
 test('群头像右上角显示未读数，超过 99 显示 99+，打开群后清除', async ({ page }, testInfo) => {
   await mockChatShell(page);
   const otherGroup = { ...group, id: '38eaf34f-17a2-4cbc-86f9-e1b4788bb1ee', name: '画画小队' };
@@ -1345,6 +1414,7 @@ test('空缓存进入十万序号群聊只取最近一页，连续上翻十页�
     }
     return route.fulfill({ status: 404 });
   });
+  await mockTransferPresences(page);
   await page.goto('/');
   const list = page.locator('.message-list');
   const rows = list.locator('[data-message-id]');
@@ -1819,6 +1889,7 @@ test('切群无缓存时显示读取状态，切回时首帧已有消息', async
     if (pathname.endsWith('/presences')) return route.fulfill({ json: [] });
     return route.fulfill({ status: 404 });
   });
+  await mockTransferPresences(page);
   await page.goto('/');
   await expect(page.getByText('A消息 1', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: /^第二群组，/ }).click();
@@ -3160,4 +3231,56 @@ test('切换群组后旧群上传继续，新群输入框可使用', async ({ pa
   expect(uploadAborted).toBe(false);
   await expect(page.locator('.composer-attachment')).toHaveCount(0);
   await expect(page.locator('[data-message-id="F-old"]')).toHaveCount(0);
+});
+
+test('发送时确认失去群权限，切到剩余群，迟到的上传及重连不能恢复旧群', async ({ page }) => {
+  await mockChatShell(page);
+  const other = { ...group, id: 'f45d69f7-ea7d-4a4f-b0bb-b17d91b78dc2', name: '第二群组' };
+  let revoked = false;
+  let uploads = 0;
+  let sends = 0;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/groups**', async route => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (pathname === '/api/groups') return route.fulfill({ json: revoked ? [other] : [group, other] });
+    if (pathname.endsWith(other.id)) return route.fulfill({ json: other });
+    if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
+    if (pathname.includes('/files/transfers')) return mockFileDeclaration(route);
+    if (pathname.endsWith('/files')) {
+      uploads++;
+      await gate;
+      return route.fulfill({ status: 201, json: fileMessage('F-old', 'attachment', 'old.bin') });
+    }
+    if (pathname.endsWith('/messages') && request.method() === 'POST') {
+      sends++;
+      revoked = true;
+      return route.fulfill({ status: 404, json: { code: 'GROUP_NOT_FOUND' } });
+    }
+    if (pathname.endsWith('/messages')) {
+      const messages = pathname.includes(other.id) ? [chatMessage(1, 'B')] : [];
+      return route.fulfill({ json: { messages, hasMore: false } });
+    }
+    return route.fulfill({ status: 404 });
+  });
+  await mockTransferPresences(page);
+  await page.goto('/');
+  const send = page.getByRole('button', { name: '发送消息' });
+  await page.locator('.composer input[type=file]').setInputFiles({
+    name: 'old.bin', mimeType: 'application/octet-stream', buffer: Buffer.from([1, 2]),
+  });
+  await send.click();
+  await expect.poll(() => uploads).toBe(1);
+  await page.getByLabel('消息内容').fill('原群文字');
+  await send.click();
+  await expect(page.locator('[data-message-id="B01"]')).toBeVisible();
+  release();
+  const refreshed = page.waitForResponse(response => response.url().includes(other.id + '/messages'));
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await refreshed;
+  await expect(page.getByRole('button', { name: /周末开黑，单击预览/ })).toHaveCount(0);
+  await expect(page.getByLabel('消息内容')).toBeEnabled();
+  await expect(page.locator('[data-message-id="F-old"]')).toHaveCount(0);
+  expect([sends, uploads]).toEqual([1, 1]);
 });

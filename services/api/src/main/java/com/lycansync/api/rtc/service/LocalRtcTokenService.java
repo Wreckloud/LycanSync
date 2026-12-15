@@ -10,6 +10,7 @@ import io.livekit.server.CanPublishData;
 import io.livekit.server.CanPublishSources;
 import io.livekit.server.CanSubscribe;
 import io.livekit.server.CanUpdateOwnMetadata;
+import io.livekit.server.Hidden;
 import io.livekit.server.RoomJoin;
 import io.livekit.server.RoomName;
 import lombok.RequiredArgsConstructor;
@@ -45,11 +46,15 @@ public class LocalRtcTokenService {
     @Transactional
     public RtcTokenResponse issueToken(UUID groupId, AuthenticatedUser user) {
         UUID roomKey = groupService.lockMemberRoomKey(groupId, user);
-        // 1. 固定使用可信账号 ID；同房间第二台设备连接时由 LiveKit 替换旧连接。
-        String participantIdentity = "user-" + user.id();
+        return sign(roomKey, "user-" + user.id(), user.nickname(), Instant.now(systemClock), false);
+    }
 
-        // 2. 确定首次入房的有效期：统一为秒精度，不作为通话时长限制。
-        Instant issuedAt = Instant.now(systemClock).truncatedTo(ChronoUnit.SECONDS);
+    RtcTokenResponse handshake(UUID roomKey, String identity, String name, Instant issuedAt) {
+        return sign(roomKey, identity, name, issuedAt, true);
+    }
+
+    private RtcTokenResponse sign(UUID roomKey, String participantIdentity, String name, Instant at, boolean pending) {
+        Instant issuedAt = at.truncatedTo(ChronoUnit.SECONDS);
         Instant expiresAt = issuedAt.plus(TOKEN_TTL);
 
         // 独立房间键隔离迁移前的公开测试房间；成员变更不再重建正在通话的房间。
@@ -57,22 +62,16 @@ public class LocalRtcTokenService {
         AccessToken accessToken = new AccessToken(
                 liveKitProperties.getApiKey(), liveKitProperties.getApiSecret());
         accessToken.setIdentity(participantIdentity);
-        accessToken.setName(user.nickname());
+        accessToken.setName(name);
         accessToken.setNotBefore(Date.from(issuedAt));
         accessToken.setExpiration(Date.from(expiresAt));
-        // 允许更新自己的收听状态，并用房间数据通道发送受客户端限流的短入场音；仍不授予摄像头和房间管理权限。
-        // TODO: 正式权限设计中限制可写属性；客户端自报信息不能作为身份或权限依据。
-        accessToken.addGrants(
-                new RoomJoin(true),
-                new RoomName(roomName),
-                new CanPublish(true),
-                new CanSubscribe(true),
-                new CanPublishSources(List.of("microphone", "screen_share", "screen_share_audio")),
-                new CanPublishData(true),
-                new CanUpdateOwnMetadata(true)
-        );
+        accessToken.addGrants(new RoomJoin(true), new RoomName(roomName),
+                new CanPublish(!pending), new CanSubscribe(!pending),
+                new CanPublishData(!pending), new CanUpdateOwnMetadata(!pending));
+        // 信令预检和实际连接之间可以发生接管。多端必须等服务端确认 SID 后再开放媒体。
+        if (pending) accessToken.addGrants(new Hidden(true));
+        else accessToken.addGrants(new CanPublishSources(List.of("microphone", "screen_share", "screen_share_audio")));
 
-        // 4. 生成签名凭证并返回连接信息；实际入房由客户端发起。
         return new RtcTokenResponse(
                 liveKitProperties.getServerUrl(), roomName, participantIdentity,
                 accessToken.toJwt(), expiresAt);

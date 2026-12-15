@@ -9,6 +9,7 @@ export function usePresencePreference(userId: string,
   const mode = ref<PresenceMode>('invisible');
   const ready = ref(false);
   const error = ref('');
+  let hasSavedMode = false;
   let key: string | undefined;
   const loaded = (async () => {
     try {
@@ -16,6 +17,7 @@ export function usePresencePreference(userId: string,
       key = `lycansync.presence-mode.v1.${JSON.stringify([new URL(server).origin, userId])}`;
       const stored = (storage ?? localStorage).getItem(key);
       if (stored !== null && stored !== 'online' && stored !== 'invisible') throw new Error('invalid presence preference');
+      hasSavedMode = stored !== null;
       mode.value = stored === 'invisible' ? 'invisible' : 'online';
     } catch {
       error.value = '无法读取上次的在线状态，暂时保持隐身；你可以手动切换。';
@@ -36,5 +38,5 @@ export function usePresencePreference(userId: string,
     }
   }
 
-  return { mode, ready, error, loaded, setMode };
+  return { mode, ready, error, loaded, setMode, get hasSavedMode() { return hasSavedMode; } };
 }

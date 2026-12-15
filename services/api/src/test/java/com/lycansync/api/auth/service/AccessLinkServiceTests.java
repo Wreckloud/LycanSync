@@ -65,6 +65,7 @@ class AccessLinkServiceTests {
         doCallRealMethod().when(transactions).executeWithoutResult(any());
         when(links.lockInitialization()).thenReturn(true);
         when(links.consume(any(), any(), anyString(), any())).thenReturn(1);
+        when(sessions.recoverSession(any(), anyString())).thenAnswer(invocation -> invocation.getArgument(1));
         when(sessions.issueSession(any(), anyString())).thenAnswer(invocation -> invocation.getArgument(1));
         service = new AccessLinkService(links, users, sessions, settings, transactions, Clock.fixed(NOW, ZoneOffset.UTC),
                 lifecycle, groups, mock(ChatSystemNoticeService.class),
@@ -280,7 +281,7 @@ class AccessLinkServiceTests {
         var result = service.redeem(TOKEN, KEY, null);
         assertThat(result.user()).isSameAs(member);
         verify(users, never()).insertUser(any(), any());
-        verify(sessions).issueSession(eq(member), eq(result.sessionToken()));
+        verify(sessions).recoverSession(eq(member), eq(result.sessionToken()));
     }
 
     @Test
@@ -305,7 +306,7 @@ class AccessLinkServiceTests {
         assertThat(retry.sessionToken()).isEqualTo(first.sessionToken());
         assertThatThrownBy(() -> service.redeem(TOKEN, "c".repeat(43), null)).isInstanceOf(AuthException.class);
         verify(links, times(1)).consume(any(), any(), anyString(), any());
-        verify(sessions, times(1)).issueSession(any(), anyString());
+        verify(sessions, times(1)).recoverSession(any(), anyString());
     }
 
     @Test

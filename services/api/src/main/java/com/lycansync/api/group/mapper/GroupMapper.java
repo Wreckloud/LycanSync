@@ -26,6 +26,8 @@ public interface GroupMapper {
     boolean serverOwner(@Param("userId") UUID userId);
     Boolean membersCanCreateGroups();
     boolean suspended(@Param("groupId") UUID groupId);
+    Boolean lockChatSession(@Param("groupId") UUID groupId, @Param("userId") UUID userId,
+                            @Param("sessionHash") String sessionHash);
     record InvitationGroup(String name, UUID ownerId, boolean suspended) { }
     InvitationGroup invitationGroup(@Param("groupId") UUID groupId);
     boolean membersCanInvite(@Param("groupId") UUID groupId);

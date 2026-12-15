@@ -10,9 +10,11 @@ import type { AuthUser } from '../../auth/authApi';
 import { PRESENCE_STATUS_LABELS, type UserActivity, type UserPresenceStatus } from '../../presence/presenceApi';
 import type { useActivityMappings } from '../../settings/useActivityMappings';
 import type { PresenceMode } from '../../presence/usePresencePreference';
+import { multiDeviceEnabled } from '../../auth/multiDevice';
 
 const props = defineProps<{ user: AuthUser; desktop: boolean; active: boolean; activity: (UserActivity & Pick<DetectedActivity, 'selectedExecutable'>) | null;
   status?: UserPresenceStatus;
+  publicActivity?: UserActivity | null;
   presenceMode?: PresenceMode; presenceReady?: boolean; presenceSyncing?: boolean; presenceError?: string;
   showActivity: boolean; showLastOnline: boolean; error: string; mappings: ReturnType<typeof useActivityMappings> }>();
 const emit = defineEmits<{ visibility: [enabled: boolean]; lastOnlineVisibility: [enabled: boolean]; presenceMode: [mode: PresenceMode] }>();
@@ -26,7 +28,9 @@ const offlineEntries = computed(() => !props.mappings.windowsReady.value ? [] : 
 const editingAlias = computed(() => props.mappings.entries.value.find(entry => entry.executable === editingExecutable.value)?.name);
 const initialName = computed(() => editingAlias.value ?? (editingExecutable.value === selected.value ? props.activity?.name : '') ?? '');
 const voiceTime = useOwnVoiceTime(() => props.active);
+const preview = computed(() => props.publicActivity === undefined ? props.activity : props.publicActivity);
 const presenceDescription = computed(() => {
+  if (multiDeviceEnabled()) return '展示设置对本账号所有设备生效。隐身时，朋友仍能在语音名单中看到你。';
   if (props.presenceMode === 'invisible') return '向朋友显示离线，仍可正常聊天、通话和共享画面。';
   if (props.status === 'AWAY') return '当前显示为闲置，回来后自动恢复在线。';
   return '离开电脑后自动显示闲置，回来后恢复在线。';
@@ -77,17 +81,17 @@ defineExpose({ editingName });
       <ProfilePopover inline :anchor="null" placement="left" label="资料卡预览" :nickname="user.nickname" :avatar="user.avatar"
         :signature="user.signature" :status="status ?? 'ONLINE'" :status-label="PRESENCE_STATUS_LABELS[status ?? 'ONLINE']" :voice-seconds="voiceTime.seconds.value"
         :voice-error="voiceTime.error.value" own-voice
-        :activity="showActivity && status !== 'OFFLINE' && activity ? `${activity.type === 'MUSIC' ? '正在听' : '正在玩'} ${activity.name}` : undefined" />
+        :activity="showActivity && status !== 'OFFLINE' && preview ? `${preview.type === 'MUSIC' ? '正在听' : '正在玩'} ${preview.name}` : undefined" />
     </aside>
     <div class="activity-settings-controls">
     <div class="settings-toggle">
       <span><strong>显示动态</strong><small>向朋友展示正在玩的游戏、正在听的音乐和最近游玩记录。</small></span>
-      <input type="checkbox" :checked="showActivity" aria-label="显示动态"
+      <input type="checkbox" :checked="showActivity" :disabled="presenceReady === false" aria-label="显示动态"
         @change="emit('visibility', ($event.target as HTMLInputElement).checked)" />
     </div>
     <div class="settings-toggle">
       <span><strong>显示上次在线时间</strong><small>让朋友看到你最后一次在线的时间。</small></span>
-      <input type="checkbox" :checked="showLastOnline" aria-label="显示上次在线时间"
+      <input type="checkbox" :checked="showLastOnline" :disabled="presenceReady === false" aria-label="显示上次在线时间"
         @change="emit('lastOnlineVisibility', ($event.target as HTMLInputElement).checked)" />
     </div>
     <div class="settings-toggle activity-presence">

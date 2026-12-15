@@ -1,5 +1,6 @@
 package com.lycansync.api.group.service;
 
+import com.lycansync.api.auth.exception.AuthException;
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.auth.service.AuthSecrets;
 import com.lycansync.api.chat.service.ChatSystemNoticeService;
@@ -153,6 +154,20 @@ public class GroupService {
     public void requireWritable(UUID groupId, AuthenticatedUser user) {
         requireMember(groupId, user);
         requireOpen(groupId);
+    }
+
+    public void lockChatWriteAccess(UUID groupId, AuthenticatedUser user) {
+        requireOpen(lockChatSessionAndCheckSuspension(groupId, user));
+    }
+
+    public boolean lockChatSessionAndCheckSuspension(UUID groupId, AuthenticatedUser user) {
+        requireMember(groupId, user);
+        // 文件传输和图片解码期间允许撤销设备。仅在最终写入事务内锁住本次会话，防止检查后被删除。
+        Boolean suspended = mapper.lockChatSession(groupId, user.id(), user.sessionHash());
+        if (suspended == null) {
+            throw new AuthException(HttpStatus.UNAUTHORIZED, ApiErrorCode.INVALID_SESSION, "登录已过期，请重新登录");
+        }
+        return suspended;
     }
 
     public boolean membersCanCreateGroups() {

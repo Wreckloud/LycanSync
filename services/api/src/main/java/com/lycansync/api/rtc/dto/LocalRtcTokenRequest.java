@@ -15,6 +15,10 @@ import java.util.UUID;
 public record LocalRtcTokenRequest(
         @NotNull
         @Schema(description = "已加入群组的 UUID", example = "01b08c29-d1e5-4bca-987f-64946541e93b")
-        UUID groupId
+        UUID groupId,
+        @Schema(description = "明确加入时生成的操作 ID，重试沿用原值")
+        UUID operationId,
+        @Schema(description = "操作前看到的本人语音版本，启用多设备时必填")
+        Long version
 ) {
 }

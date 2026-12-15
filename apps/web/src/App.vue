@@ -39,6 +39,9 @@ import { observeWindowLayoutRestore } from './viewing/windowLayoutRestore';
 import { createGroup, updateGroup, findGroup, findGroups,
   type GroupDetail, type GroupMember, type GroupSummary } from './group/groupApi';
 import { useRtcRoom } from './rtc/useRtcRoom';
+import { accountIdentity } from './rtc/participantIdentity';
+import { currentVoiceSession, type VoiceSession } from './rtc/tokenApi';
+import { multiDeviceEnabled } from './auth/multiDevice';
 import { screenAnnotationsKey } from './rtc/screenAnnotations';
 import { readDesktopAnnotationPreference, readScreenAnnotationPreference, saveDesktopAnnotationPreference, saveScreenAnnotationPreference } from './settings/screenSharePreferences';
 import { useMicrophoneTest } from './rtc/useMicrophoneTest';
@@ -314,7 +317,7 @@ watch(() => rtc.status, (status) => {
 });
 const groups = ref<GroupSummary[]>([]);
 const recentGroups = useRecentGroups(groups, accountCache, props.user.id);
-const transfers = createChatTransfers(props.user, recentGroups.mark);
+const transfers = createChatTransfers(props.user, recentGroups.mark, rejectGroupAccess);
 provide(CHAT_TRANSFERS, transfers);
 onScopeDispose(transfers.dispose);
 const reedits = createChatReedits();
@@ -368,8 +371,11 @@ const groupSyncRetrying = computed(() => {
 });
 let roomOccupancyRequest: AbortController | null = null;
 let joinAttempt = 0;
-const { showActivity, showLastOnline, error: activityVisibilityError, setShowActivity, setShowLastOnline } = usePresenceVisibility(props.user.id);
-const ownPresence = useOwnPresence(props.user.id, { showActivity, showLastOnline }, desktop);
+const visibility = usePresenceVisibility(props.user.id);
+const { showActivity, showLastOnline } = visibility;
+const ownPresence = useOwnPresence(props.user.id, visibility, desktop);
+const { setShowActivity, setShowLastOnline } = ownPresence.device ?? visibility;
+const activityVisibilityError = ownPresence.device ? '' : visibility.error;
 const { currentActivity, sharedActivity, publicPresenceStatus, personalPresenceLabel,
   presenceMode, presenceReady, presencePreferenceError, presenceSyncing, presenceSyncError,
   sendHeartbeat, changePresenceMode, startPresenceHeartbeat, updateOwnPresenceStatus, prepareLogout, reportOfflineBeforeClose } = ownPresence;
@@ -430,6 +436,8 @@ function rememberGroupDetail(detail: GroupDetail) {
 }
 
 function revokeGroupCache(groupId: string) {
+  transfers.revokeGroup(groupId);
+  forgetChatActivity(groupId);
   detailRequests.get(groupId)?.abort();
   detailRequests.delete(groupId);
   recentGroupDetails.delete(groupId);
@@ -525,7 +533,7 @@ async function loadGroup(groupId: string, { preferCache = false, invalidatePendi
       if (selectedGroupId.value === groupId) {
         groupDetailFailure.value = memberRemoved
           ? { groupId, memberRemoved, message: '成员已移出，名单更新失败。' }
-          : { groupId, message: error instanceof Error ? error.message : '无法读取群组资料' };
+          : { groupId, message: error instanceof Error && error.name !== 'TypeError' ? error.message : '无法读取群组资料' };
       }
       // 旧预览不覆盖当前提示；若它仍是通话群，失去成员资格仍须正常离房。
       if (error instanceof ApiRequestError && (error.status === 404 || error.status === 403)) {
@@ -588,7 +596,9 @@ async function refreshGroups(refreshDetail = true, refreshOccupancy = true, scop
       }
     } else selectedGroupDetail.value = null;
   } catch (error) {
-    if (!request.signal.aborted) groupListError.value = error instanceof Error ? error.message : '无法读取群组列表';
+    if (!request.signal.aborted) {
+      groupListError.value = error instanceof Error && error.name !== 'TypeError' ? error.message : '无法读取群组列表';
+    }
   } finally {
     if (!request.signal.aborted) initialGroupsLoaded.value = true;
     if (listRequest.value === request) listRequest.value = null;
@@ -747,9 +757,11 @@ async function openGroupAction(action: 'edit' | NonNullable<typeof management.va
 
 const joinedGroupId = ref<string | null>(null);
 const locallyLeftVoiceGroupId = ref<string | null>(null);
+let leavingIdentity = '';
 const roomSummaryRefreshVersion = ref(0);
 const joiningGroupId = ref<string | null>(null);
 const pendingSwitchGroupId = ref<string | null>(null);
+const previousVoice = ref<VoiceSession>();
 const listening = computed(() => rtc.listening);
 const settingsOpen = ref(false);
 const settingsPresented = ref(false);
@@ -766,9 +778,10 @@ onScopeDispose(() => {
   window.removeEventListener('blur', syncChatWindowFocus);
   document.removeEventListener('visibilitychange', syncChatWindowFocus);
 });
-const { unread: unreadGroups } = useChatActivity({ desktop,
-  getReadingGroup: () => chatWindowFocused.value && mainWindowVisible.value && !settingsOpen.value && !initialLoading.value
-    ? selectedGroupId.value : null,
+const readingGroup = computed(() => chatWindowFocused.value && mainWindowVisible.value && !initialLoading.value
+  && !settingsOpen.value && !settingsPresented.value && !props.interactionBlocked ? selectedGroupId.value : null);
+const { unread: unreadGroups, snapshots: chatSnapshots, forgetGroup: forgetChatActivity } = useChatActivity({ desktop,
+  getReadingGroup: () => readingGroup.value,
   getGroupName: groupId => groups.value.find(group => group.id === groupId)?.name,
   openGroup: groupId => { void openChatFromNotice(groupId); },
 });
@@ -1000,7 +1013,7 @@ const showingJoinedGroup = computed(() => joinedGroupId.value !== null && select
 const voicePreview = useRoomSummary(selectedGroupId, computed(() => !showingJoinedGroup.value),
   (message) => { summaryError.value = message; }, roomSummaryRefreshVersion, (groupId, summary) => {
     if (locallyLeftVoiceGroupId.value === groupId
-      && !summary.participants.some(participant => participant.participantIdentity === `user-${props.user.id}`)) {
+      && !summary.participants.some(participant => participant.participantIdentity === leavingIdentity)) {
       locallyLeftVoiceGroupId.value = null;
     }
   });
@@ -1008,7 +1021,7 @@ const roomSummary = computed(() => {
   const summary = voicePreview.summary.value;
   if (!summary || locallyLeftVoiceGroupId.value !== selectedGroupId.value) return summary;
   // 离房清理和服务端成员移除可能尚未完成，本机不能用旧快照重新显示自己在语音中。
-  const participants = summary.participants.filter((participant) => participant.participantIdentity !== `user-${props.user.id}`);
+  const participants = summary.participants.filter((participant) => participant.participantIdentity !== leavingIdentity);
   return { participantCount: participants.length, participants };
 });
 function roomOccupancyCount(groupId: string) {
@@ -1053,12 +1066,12 @@ const memberStatusLabel = (member: GroupMember) => {
   const label = status ? PRESENCE_STATUS_LABELS[status] : '状态未同步';
   return activity ? `${label} · ${activity.text}` : label;
 };
-const participantAvatar = (identity: string) => identity === `user-${props.user.id}` ? props.user.avatar
-  : currentMembers.value.find((member) => `user-${member.userId}` === identity)?.avatar ?? '';
+const participantAvatar = (identity: string) => accountIdentity(identity) === `user-${props.user.id}` ? props.user.avatar
+  : currentMembers.value.find((member) => `user-${member.userId}` === accountIdentity(identity))?.avatar ?? '';
 const previewParticipantName = (identity: string, displayName: string) =>
-  selectedGroupDetail.value?.members.find((member) => `user-${member.userId}` === identity)?.nickname ?? displayName;
+  selectedGroupDetail.value?.members.find((member) => `user-${member.userId}` === accountIdentity(identity))?.nickname ?? displayName;
 const previewParticipantAvatar = (identity: string) =>
-  selectedGroupDetail.value?.members.find((member) => `user-${member.userId}` === identity)?.avatar ?? '';
+  selectedGroupDetail.value?.members.find((member) => `user-${member.userId}` === accountIdentity(identity))?.avatar ?? '';
 const groupParticipants = computed(() => showingJoinedGroup.value ? rtc.participants : []);
 const activeScreenShareCount = computed(() => {
   void rtc.revision;
@@ -1115,7 +1128,7 @@ const mediaTrackVolumes = computed(() => {
 watch([listening, remoteAudioTracks], ([enabled, tracks]) => {
   if (!enabled) tracks.forEach((item) => setRemotePlaybackVolume(item.track, 0, { immediate: true }));
 }, { flush: 'sync' });
-async function joinGroup(groupId: string) {
+async function joinGroup(groupId: string, previous?: VoiceSession, listenOnly = false) {
   if (groups.value.some(group => group.id === groupId && group.suspendedAt)) {
     showAppNotice('群组已停用，暂时无法加入语音。', 'rtc');
     return;
@@ -1134,7 +1147,7 @@ async function joinGroup(groupId: string) {
   if (joinedGroupId.value !== null) {
     void callSounds.left();
     rememberLeavingMembers(joinedGroupId.value);
-    try { await rtc.leave(); }
+    try { await rtc.leave(Boolean(previous)); }
     catch {
       if (attempt !== joinAttempt) return;
       joiningGroupId.value = null;
@@ -1164,7 +1177,7 @@ async function joinGroup(groupId: string) {
       catch { viewerNotice.value = '本机保存的入场音效已损坏，请在“音效”设置中重新选择。'; }
     }
     void refreshGroups(false);
-  }, startedAt);
+  }, startedAt, previous, listenOnly);
   if (attempt === joinAttempt) joiningGroupId.value = null;
 }
 
@@ -1182,6 +1195,27 @@ function requestJoin(groupId: string) {
     pendingSwitchGroupId.value = null;
     return;
   }
+  if (multiDeviceEnabled()) {
+    pendingSwitchGroupId.value = null;
+    previousVoice.value = undefined;
+    const attempt = ++joinAttempt;
+    void currentVoiceSession().then(current => {
+      if (attempt !== joinAttempt || selectedGroupId.value !== groupId || appDisposed) return;
+      if (current.state === 'GRANTING') {
+        showAppNotice('语音正在确认连接，请稍后再加入。', 'rtc');
+      } else if (current.state === 'IDLE' && !joinedGroupId.value) {
+        void joinGroup(groupId, current);
+      } else {
+        previousVoice.value = current;
+        pendingSwitchGroupId.value = groupId;
+      }
+    }).catch(() => {
+      if (attempt === joinAttempt && selectedGroupId.value === groupId && !appDisposed) {
+        showAppNotice('暂时无法确认其他设备的语音状态，请稍后重试。', 'rtc');
+      }
+    });
+    return;
+  }
   if (joinedGroupId.value !== null) {
     pendingSwitchGroupId.value = groupId;
     return;
@@ -1190,7 +1224,8 @@ function requestJoin(groupId: string) {
 }
 
 function rememberLeavingMembers(groupId: string) {
-  const participants = rtc.participants.filter(participant => participant.identity !== `user-${props.user.id}`)
+  leavingIdentity = localParticipant.value?.identity || `user-${props.user.id}`;
+  const participants = rtc.participants.filter(participant => participant.identity !== leavingIdentity)
     .map(participant => ({ participantIdentity: participant.identity, displayName: participant.name || participant.identity }));
   voicePreview.remember(groupId, { participantCount: participants.length, participants });
   roomOccupancies.value[groupId] = { participantCount: participants.length, observedAt: Date.now() };
@@ -1283,7 +1318,7 @@ const voiceOverlay = useVoiceOverlay({
 });
 
 function participantVolume(identity: string) {
-  return audioPreferences.participantVolume(identity);
+  return audioPreferences.participantVolume(accountIdentity(identity));
 }
 
 function synchronizeParticipantSubscription(identity: string, change: AudioVolumeChange | null) {
@@ -1293,11 +1328,11 @@ function synchronizeParticipantSubscription(identity: string, change: AudioVolum
 }
 
 function updateParticipantVolume(identity: string, volume: number) {
-  synchronizeParticipantSubscription(identity, audioPreferences.setParticipantVolume(identity, volume));
+  synchronizeParticipantSubscription(identity, audioPreferences.setParticipantVolume(accountIdentity(identity), volume));
 }
 
 function toggleParticipantAudio(identity: string) {
-  synchronizeParticipantSubscription(identity, audioPreferences.toggleParticipantVolume(identity));
+  synchronizeParticipantSubscription(identity, audioPreferences.toggleParticipantVolume(accountIdentity(identity)));
 }
 
 function updateInputGain(volume: number) {
@@ -1328,10 +1363,10 @@ function remotePlaybackVolume(identity: string) {
   return Math.min(AUDIO_VOLUME_MAX, participantVolume(identity) * outputVolume.value);
 }
 function shareVolume(identity: string) {
-  return audioPreferences.participantShareVolume(identity);
+  return audioPreferences.participantShareVolume(accountIdentity(identity));
 }
 function updateSharedVolume(identity: string, value: number) {
-  audioPreferences.setParticipantShareVolume(identity, value);
+  audioPreferences.setParticipantShareVolume(accountIdentity(identity), value);
 }
 
 function requestParticipantControl(identity: string) {
@@ -1339,7 +1374,7 @@ function requestParticipantControl(identity: string) {
 }
 
 function toggleSharedAudio(identity: string) {
-  audioPreferences.toggleParticipantShareVolume(identity);
+  audioPreferences.toggleParticipantShareVolume(accountIdentity(identity));
 }
 
 async function openChatFromNotice(groupId: string) {
@@ -1524,12 +1559,14 @@ function participantListening(participant: Participant) {
           </div>
         </div>
         <Transition name="layout-reveal" @before-leave="($event as HTMLElement).inert = true">
-          <div v-if="(pendingSwitchGroup && joinedGroup) || summaryError" class="layout-reveal">
+          <div v-if="(pendingSwitchGroup && (joinedGroup || previousVoice)) || summaryError" class="layout-reveal">
             <div class="layout-reveal-inner">
-              <div v-if="pendingSwitchGroup && joinedGroup" class="group-feedback-bar switch-confirm" role="alert">
-                <span>切换到“{{ pendingSwitchGroup.name }}”？当前共享将停止。</span>
+              <div v-if="pendingSwitchGroup && (joinedGroup || previousVoice)" class="group-feedback-bar switch-confirm" role="alert">
+                <span v-if="previousVoice">切换到本机的“{{ pendingSwitchGroup.name }}”语音？{{ previousVoice.currentDevice ? '本机' : previousVoice.deviceName || '其他设备' }}的原通话、共享、远控和关联录像将结束。</span>
+                <span v-else>切换到“{{ pendingSwitchGroup.name }}”？当前共享将停止。</span>
                 <button type="button" @click="pendingSwitchGroupId = null">取消</button>
-                <button type="button" class="confirm-button" @click="joinGroup(pendingSwitchGroup.id)">切换</button>
+                <button v-if="previousVoice" type="button" @click="joinGroup(pendingSwitchGroup.id, previousVoice, true)">仅收听</button>
+                <button type="button" class="confirm-button" @click="joinGroup(pendingSwitchGroup.id, previousVoice)">切换</button>
               </div>
               <div v-else class="group-feedback-bar" role="status">{{ summaryError }}</div>
             </div>
@@ -1556,6 +1593,7 @@ function participantListening(participant: Participant) {
           <div class="conversation-main">
             <GroupChat v-if="selectedGroup" :key="selectedGroup.id" :group="selectedGroup"
               :actions-on-right="chatLayout.actionsOnRight.value" :stickers-enabled="chatLayout.stickersEnabled.value"
+              :read-state="chatSnapshots.get(selectedGroup.id)" :reading="readingGroup === selectedGroup.id && !profileCardsBlocked"
               :switching-group="!initialLoading"
               :recording-attachment="recordingShare.pending.value?.groupId === selectedGroup.id ? recordingShare.pending.value.entry : undefined"
               @recording-consumed="recordingShare.pending.value = null"
@@ -1688,7 +1726,7 @@ function participantListening(participant: Participant) {
       :chat-layout="chatLayout" :allow-screen-annotations="allowScreenAnnotations" :change-screen-annotations="setAllowScreenAnnotations"
       :show-desktop-annotations="showDesktopAnnotations" :change-desktop-annotations="setShowDesktopAnnotations"
       :recording="recording" :preferences="audioPreferences" :audio-output="audioOutput" :rtc="rtc" :microphone-test="microphoneTest" :microphone-devices="microphoneDevices" :diagnostic-report="diagnosticReport" :input-level-percent="localInputLevelPercent"
-      :activity="currentActivity" :presence-status="publicPresenceStatus" :show-activity="showActivity" :show-last-online="showLastOnline" :activity-error="activityVisibilityError || presenceSyncError"
+      :activity="currentActivity" :public-activity="sharedActivity" :presence-status="publicPresenceStatus" :show-activity="showActivity" :show-last-online="showLastOnline" :activity-error="activityVisibilityError || presenceSyncError"
       :presence-mode="presenceMode" :presence-ready="presenceReady" :presence-syncing="presenceSyncing"
       :presence-error="presencePreferenceError" @presence-mode="changePresenceMode"
       :activity-mappings="activityMappings"

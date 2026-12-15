@@ -10,6 +10,8 @@ import { SCREEN_ANNOTATIONS_TOPIC } from './screenAnnotations';
 
 const rtcMocks = vi.hoisted(() => ({
   token: vi.fn(),
+  updateVoice: vi.fn(),
+  currentVoice: vi.fn(),
   attributesSet: vi.fn(),
   published: vi.fn(),
   unpublishing: vi.fn(),
@@ -42,6 +44,8 @@ const rtcMocks = vi.hoisted(() => ({
 
 vi.mock('./tokenApi', () => ({
   requestRtcToken: rtcMocks.token,
+  updateVoiceSession: rtcMocks.updateVoice,
+  currentVoiceSession: rtcMocks.currentVoice,
   TokenRequestError: class TokenRequestError extends Error {},
 }));
 
@@ -203,6 +207,8 @@ vi.mock('livekit-client', () => {
     attributes: Array<Record<string, string>> = [];
     localParticipant = {
       identity: 'local',
+      sid: 'PA_initial',
+      permissions: { canPublish: true, canSubscribe: true, canPublishData: true },
       trackPublications: this.publications,
       audioTrackPublications: this.publications,
       getTrackPublication: (trackSource: string) => [...this.publications.values()].find(publication => publication.source === trackSource),
@@ -432,6 +438,92 @@ function configureNativeScreenDesktop(options: {
 
 describe('room media lifecycle', () => {
   const musicSource = { id: 'isolated-player', application: 'vlc', name: 'VLC' };
+  const otherDevice = { version: 3, state: 'ACTIVE' as const, currentDevice: false, groupId: 'old', deviceName: '手机' };
+
+  it('接管前先确认本机已就绪，取消不签发凭据，确认仅收听后不采集麦克风', async () => {
+    configureNativeMicrophoneDesktop();
+    const ready = deferred<void>();
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom({ inputGain: 1,
+      processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: false },
+      events: { beforeMicrophoneChange: () => ready.promise },
+    }))!;
+    rtcMocks.updateVoice.mockResolvedValue(undefined);
+    try {
+      const pending = rtc.join('next', undefined, 0, otherDevice);
+      expect(rtcMocks.token).not.toHaveBeenCalled();
+      await rtc.leave();
+      ready.resolve();
+      expect(await pending).toBe(false);
+      expect(rtcMocks.token).not.toHaveBeenCalled();
+      expect(await rtc.join('next', undefined, 0, otherDevice, true)).toBe(true);
+      const operation = rtcMocks.token.mock.calls[0]![2];
+      expect(operation).toEqual({ version: 3, operationId: expect.any(String) });
+      expect(rtcMocks.updateVoice).toHaveBeenCalledWith('activate', operation.operationId, 'PA_initial');
+      expect(rtcMocks.microphoneStarted).not.toHaveBeenCalled();
+      mockRoom().emit('connectionStateChanged', 'reconnecting');
+      Object.assign(mockRoom().localParticipant, { sid: 'PA_new' });
+      mockRoom().emit('connectionStateChanged', 'connected');
+      await vi.waitFor(() => expect(rtc.status.value).toBe('connected'));
+      expect(rtcMocks.updateVoice).toHaveBeenCalledWith('activate', operation.operationId, 'PA_new');
+      expect(rtcMocks.token).toHaveBeenCalledOnce();
+      expect(rtcMocks.microphoneStarted).not.toHaveBeenCalled();
+      await rtc.leave();
+      expect(rtcMocks.updateVoice).toHaveBeenCalledWith('leave', operation.operationId);
+    } finally { await rtc.leave(); scope.stop(); }
+  });
+
+  it('多设备完整重连时预先撤下话筒和共享，重新授权后保持关闭，纯信令恢复不打断采集', async () => {
+    configureNativeScreenDesktop({ screenAudio: true });
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom({ inputGain: 1,
+      processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: false },
+      events: { selectNativeScreenSource: rtcMocks.selectedSources },
+    }))!;
+    rtcMocks.updateVoice.mockResolvedValue(undefined);
+    try {
+      expect(await rtc.join('next', undefined, 0, otherDevice)).toBe(true);
+      await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
+      const room = mockRoom();
+      room.emit('connectionStateChanged', 'signalReconnecting');
+      room.emit('connectionStateChanged', 'connected');
+      expect(rtcMocks.microphoneStopped).not.toHaveBeenCalled();
+      expect(rtcMocks.nativeStops).not.toHaveBeenCalled();
+      room.emit('connectionStateChanged', 'reconnecting');
+      await vi.waitFor(() => expect(room.localParticipant.audioTrackPublications.size).toBe(0));
+      expect(rtcMocks.microphoneStopped).toHaveBeenCalledOnce();
+      expect(rtcMocks.nativeStops).toHaveBeenCalledOnce();
+      expect(rtcMocks.nativeAudioStops).toHaveBeenCalledOnce();
+      Object.assign(room.localParticipant, { sid: 'PA_new' });
+      room.emit('connectionStateChanged', 'connected');
+      await vi.waitFor(() => expect(rtc.status.value).toBe('connected'));
+      expect(rtcMocks.updateVoice).toHaveBeenLastCalledWith('activate', rtcMocks.token.mock.calls[0]![2].operationId, 'PA_new');
+      expect(rtcMocks.token).toHaveBeenCalledOnce();
+      expect(room.localParticipant.audioTrackPublications.size).toBe(0);
+    } finally { await rtc.leave(); scope.stop(); }
+  });
+
+  it('接管确认后旧端停止话筒和同源共享，不误报移出群也不重新签发凭据', async () => {
+    configureNativeScreenDesktop({ screenAudio: true });
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom({ inputGain: 1,
+      processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: false },
+      events: { selectNativeScreenSource: rtcMocks.selectedSources },
+    }))!;
+    rtcMocks.updateVoice.mockResolvedValue(undefined);
+    rtcMocks.currentVoice.mockResolvedValue(otherDevice);
+    try {
+      expect(await rtc.join('next', undefined, 0, otherDevice)).toBe(true);
+      await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
+      mockRoom().emit('disconnected', 'participantRemoved');
+      await vi.waitFor(() => expect(rtc.notice.value).toBe('语音已切换到手机。'));
+      expect(rtc.status.value).toBe('idle');
+      expect(rtcMocks.microphoneStopped).toHaveBeenCalledOnce();
+      expect(rtcMocks.nativeStops).toHaveBeenCalledOnce();
+      expect(rtcMocks.nativeAudioStops).toHaveBeenCalledOnce();
+      expect(rtcMocks.token).toHaveBeenCalledOnce();
+    } finally { await rtc.leave(); scope.stop(); }
+  });
 
   it('低延迟跟随当前房间和订阅，关闭或离房恢复原目标，不改变伴奏和发送设置', async () => {
     configureNativeMicrophoneDesktop();

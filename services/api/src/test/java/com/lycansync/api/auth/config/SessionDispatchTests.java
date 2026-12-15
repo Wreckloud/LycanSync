@@ -119,7 +119,7 @@ class SessionDispatchTests {
     static class WebFixture {
         @Bean AuthMapper authMapper() { return mock(AuthMapper.class); }
         @Bean AuthService authService(AuthMapper mapper) {
-            return new AuthService(mapper, Clock.fixed(NOW, ZoneOffset.UTC));
+            return new AuthService(mapper, Clock.fixed(NOW, ZoneOffset.UTC), event -> { });
         }
         @Bean ObjectMapper objectMapper() { return new ObjectMapper(); }
         @Bean WaitFixture waitFixture() { return new WaitFixture(); }
