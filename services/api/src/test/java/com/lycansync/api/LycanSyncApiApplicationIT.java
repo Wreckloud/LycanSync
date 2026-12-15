@@ -136,6 +136,43 @@ class LycanSyncApiApplicationIT {
     }
 
     @Test
+    void shouldUpgradeSingleDeviceSessionsAndKeepMessagesThroughForwardRecovery() {
+        String schema = "device_upgrade";
+        String url = POSTGRESQL.getJdbcUrl();
+        String username = POSTGRESQL.getUsername();
+        String password = POSTGRESQL.getPassword();
+        Flyway.configure().dataSource(url, username, password).schemas(schema).defaultSchema(schema).target("35").load().migrate();
+        var db = JdbcClient.create(new DriverManagerDataSource(
+                url + (url.contains("?") ? "&" : "?") + "currentSchema=" + schema, username, password));
+        UUID member = UUID.randomUUID();
+        UUID group = UUID.randomUUID();
+        String hash = AuthSecrets.hash(AuthSecrets.generate());
+        db.sql("INSERT INTO app_user(id, nickname, avatar, created_at) VALUES (?, '原账号', '', now())").param(member).update();
+        db.sql("INSERT INTO auth_session(token_hash, user_id, expires_at) VALUES (?, ?, '2035-01-01T00:00:00Z')")
+                .param(hash).param(member).update();
+        db.sql("INSERT INTO chat_group(id, name, description, created_at, updated_at, owner_user_id, next_message_sequence) "
+                + "VALUES (?, '老群', '', now(), now(), ?, 2)").param(group).param(member).update();
+        db.sql("INSERT INTO group_member(group_id, user_id, joined_at) VALUES (?, ?, now())").param(group).param(member).update();
+        String message = "INSERT INTO chat_message(id, group_id, sender_user_id, type, content, created_at, sequence_number) "
+                + "VALUES (gen_random_uuid(), ?, ?, 'TEXT', ?, now(), ?)";
+        db.sql(message).param(group).param(member).param("历史消息").param(1).update();
+        var upgrade = Flyway.configure().dataSource(url, username, password).schemas(schema).defaultSchema(schema).load();
+        upgrade.migrate();
+        assertThat(db.sql("SELECT id FROM auth_session WHERE token_hash = ? AND created_at IS NULL "
+                + "AND expires_at = '2035-01-01T00:00:00Z'").param(hash).query(UUID.class).single()).isNotNull();
+        assertThat(db.sql("SELECT invisible FROM user_presence").query(Boolean.class).single()).isTrue();
+        assertThat(db.sql("SELECT read_sequence FROM group_member").query(Long.class).single()).isOne();
+        db.sql("INSERT INTO auth_session(token_hash, user_id, expires_at) VALUES (?, ?, now() + interval '1 day')")
+                .param(AuthSecrets.hash(AuthSecrets.generate())).param(member).update();
+        db.sql(message).param(group).param(member).param("升级后的消息").param(2).update();
+        db.sql("UPDATE chat_group SET next_message_sequence = 3").update();
+        assertThat(upgrade.migrate().migrationsExecuted).isZero();
+        assertThat(db.sql("SELECT count(DISTINCT id) FROM auth_session").query(Long.class).single()).isEqualTo(2);
+        assertThat(db.sql("SELECT content FROM chat_message ORDER BY sequence_number").query(String.class).list())
+                .containsExactly("历史消息", "升级后的消息");
+    }
+
+    @Test
     void shouldUpgradeV26DiagnosticReportsWithoutDeletingHistory() {
         String schema = "diagnostic_upgrade";
         Flyway.configure().dataSource(POSTGRESQL.getJdbcUrl(), POSTGRESQL.getUsername(), POSTGRESQL.getPassword())
