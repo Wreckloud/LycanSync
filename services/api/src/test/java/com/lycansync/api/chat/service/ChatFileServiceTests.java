@@ -45,6 +45,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -135,9 +136,11 @@ class ChatFileServiceTests {
 
     @Test
     void shouldRejectOversizedImageBeforeReservingOrder() {
+        when(mapper.lockGroupForMessageSend(GROUP_ID)).thenReturn(1L);
         String name = Base64.getUrlEncoder().encodeToString("image.png".getBytes(java.nio.charset.StandardCharsets.UTF_8));
         assertThatThrownBy(() -> service.declare(GROUP_ID, USER, UUID.randomUUID(), UUID.randomUUID(), name,
-                ChatImageValidator.MAX_BYTES + 1L, "", null, true)).isInstanceOf(GroupException.class);
+                ChatImageValidator.MAX_BYTES + 1L, "", null, true)).isInstanceOf(GroupException.class)
+                .hasMessage("图片不能为空或超过 5 MB");
         verify(mapper, never()).allocateMessageSequence(GROUP_ID);
     }
 
@@ -166,7 +169,7 @@ class ChatFileServiceTests {
     }
 
     @Test
-    void shouldReserveImageOrderAndConsumeOnlyTheCurrentAttempt() {
+    void shouldReserveImageOrderAndConsumeOnlyTheCurrentAttempt() throws IOException {
         byte[] png = Base64.getDecoder().decode(
                 "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
         var image = new MockMultipartFile("image", "image.png", "image/png", png);
@@ -200,10 +203,87 @@ class ChatFileServiceTests {
         var completed = chat.sendMessage(GROUP_ID, USER, "", image, id, null, attempt);
         assertThat(completed.attachment().id()).isEqualTo(sent.attachmentId());
         assertThat(completed.createdAt()).isEqualTo(pending.createdAt());
-        assertThat(chat.sendMessage(GROUP_ID, USER, "", image, id, null, attempt)).isEqualTo(completed);
+        when(mapper.isCurrentAttempt(id, attempt)).thenReturn(false);
+        when(mapper.findDeliveries(GROUP_ID, List.of(id))).thenReturn(List.of(sent));
+        assertThat(service.declare(GROUP_ID, USER, id, UUID.randomUUID(), name, 0, "", null, true)).isEqualTo(completed);
+        var damaged = spy(new MockMultipartFile("image", "broken.png", "image/png", new byte[]{0}));
+        assertThat(chat.sendMessage(GROUP_ID, USER, "", damaged, id, null, attempt)).isEqualTo(completed);
+        verify(damaged, never()).getBytes();
         verify(mapper).allocateMessageSequence(GROUP_ID);
         verify(mapper).insertAttachment(any());
         verify(mapper).finishDelivery(id, attempt);
+    }
+
+    @Test
+    void shouldRejectImageBeforeReadingBytesWhenOwnerLimitIsLower() throws IOException {
+        var image = spy(new MockMultipartFile("image", "large.png", "image/png", new byte[101]));
+        when(mapper.findUploadLimits(properties.getMaxFileSize(), properties.getMaxStorageSize()))
+                .thenReturn(new ChatUploadLimits(100L, properties.getMaxStorageSize()));
+        assertThatThrownBy(() -> chat.sendMessage(GROUP_ID, USER, "", image, UUID.randomUUID(), null, null))
+                .isInstanceOfSatisfying(GroupException.class, error ->
+                        assertThat(error.getStatus()).isEqualTo(HttpStatus.PAYLOAD_TOO_LARGE));
+        verify(image, never()).getBytes();
+        verify(mapper, never()).lockGroupForMessageSend(any());
+        verify(mapper, never()).insertAttachment(any());
+    }
+
+    @Test
+    void shouldCheckRetryIdentityAndPermissionsWithoutReadingOrRestoringAnImage() throws IOException {
+        UUID id = UUID.randomUUID();
+        var original = new ChatMessageView(id, USER.id(), USER.nickname(), ChatMessageType.IMAGE, "截图", Instant.now(),
+                UUID.randomUUID(), "image/png", 1, 1, 100L, null);
+        var deleted = new ChatMessageView(id, USER.id(), USER.nickname(), ChatMessageType.IMAGE, "", original.createdAt(),
+                null, null, null, null, null, null, "", null, null, null, true);
+        var image = spy(new MockMultipartFile("image", "broken.png", "image/png", new byte[]{0}));
+        when(mapper.messageExists(GROUP_ID, id)).thenReturn(true);
+        when(mapper.lockGroupForMessageSend(GROUP_ID)).thenReturn(1L);
+        when(mapper.findSubmittedMessage(GROUP_ID, id, USER.id())).thenReturn(original);
+        var receipt = chat.sendMessage(GROUP_ID, USER, "截图", image, id, null, null);
+        assertThat(receipt.attachment().id()).isEqualTo(original.attachmentId());
+        verify(groupService, times(2)).requireWritable(GROUP_ID, USER);
+        assertThatThrownBy(() -> chat.sendMessage(GROUP_ID, USER, "不同", image, id, null, null))
+                .isInstanceOf(GroupException.class).hasMessage("消息 ID 已被占用");
+        assertThatThrownBy(() -> chat.sendMessage(GROUP_ID, USER, "截图", null, id, null, null))
+                .isInstanceOf(GroupException.class).hasMessage("消息 ID 已被占用");
+        assertThatThrownBy(() -> chat.sendMessage(GROUP_ID, USER, "截图", image, id, UUID.randomUUID(), null))
+                .isInstanceOf(GroupException.class).hasMessage("消息 ID 已被占用");
+        when(mapper.findSubmittedMessage(GROUP_ID, id, USER.id())).thenReturn(deleted);
+        assertThat(chat.sendMessage(GROUP_ID, USER, "截图", image, id, null, null).deleted()).isTrue();
+        verify(image, never()).getBytes();
+        verify(mapper, never()).insertMessage(any());
+        verify(mapper, never()).insertAttachment(any());
+    }
+
+    @Test
+    void shouldRejectConfirmedImageWhenMembershipIsLostBeforeLock() throws IOException {
+        UUID id = UUID.randomUUID();
+        var sent = new ChatMessageView(id, USER.id(), USER.nickname(), ChatMessageType.IMAGE, "", Instant.now(),
+                UUID.randomUUID(), "image/png", 1, 1, 100L, null);
+        var image = spy(new MockMultipartFile("image", "retry.png", "image/png", new byte[]{0}));
+        when(mapper.messageExists(GROUP_ID, id)).thenReturn(true);
+        when(mapper.lockGroupForMessageSend(GROUP_ID)).thenReturn(1L);
+        when(mapper.findSubmittedMessage(GROUP_ID, id, USER.id())).thenReturn(sent);
+        var revoked = new GroupException(HttpStatus.NOT_FOUND, ApiErrorCode.GROUP_NOT_FOUND, "群组不存在");
+        doNothing().doThrow(revoked).when(groupService).requireWritable(GROUP_ID, USER);
+        assertThatThrownBy(() -> chat.sendMessage(GROUP_ID, USER, "", image, id, null, null)).isSameAs(revoked);
+        verify(image, never()).getBytes();
+        verify(mapper, never()).insertAttachment(any());
+    }
+
+    @Test
+    void shouldRecheckLimitAfterDecodingBeforeInsertingImage() {
+        byte[] png = Base64.getDecoder().decode(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
+        var image = new MockMultipartFile("image", "image.png", "image/png", png);
+        when(mapper.lockGroupForMessageSend(GROUP_ID)).thenReturn(1L);
+        when(mapper.findUploadLimits(properties.getMaxFileSize(), properties.getMaxStorageSize()))
+                .thenReturn(new ChatUploadLimits(png.length, properties.getMaxStorageSize()))
+                .thenReturn(new ChatUploadLimits(png.length - 1, properties.getMaxStorageSize()));
+        assertThatThrownBy(() -> chat.sendMessage(GROUP_ID, USER, "", image, UUID.randomUUID(), null, null))
+                .isInstanceOfSatisfying(GroupException.class, error ->
+                        assertThat(error.getStatus()).isEqualTo(HttpStatus.PAYLOAD_TOO_LARGE));
+        verify(mapper, never()).allocateMessageSequence(any());
+        verify(mapper, never()).insertAttachment(any());
     }
 
     @Test

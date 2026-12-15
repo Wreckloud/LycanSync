@@ -205,14 +205,12 @@ public class ChatService {
 
     private ChatMessageResponse completeImage(UUID groupId, AuthenticatedUser user, ChatMessageView existing,
                                               ChatImageValidator.ValidatedImage image, UUID attemptId) {
-        if (image == null || attemptId == null || existing.attachmentByteSize() != image.data().length) {
-            throw invalid("图片与登记信息不一致");
-        }
+        if (attemptId == null) throw invalid("图片与登记信息不一致");
+        if (image == null) throw imageDeliveryChanged();
+        if (existing.attachmentByteSize() != image.data().length) throw invalid("图片与登记信息不一致");
         settings.checkFileSize(image.data().length);
         // 校验并消耗本次登记，和图片写入同一事务。迟到的旧请求不能覆盖取消或重试。
-        if (mapper.finishDelivery(existing.id(), attemptId) != 1) {
-            throw new GroupException(HttpStatus.CONFLICT, ApiErrorCode.INVALID_REQUEST, "图片发送状态已改变，请重试。");
-        }
+        if (mapper.finishDelivery(existing.id(), attemptId) != 1) throw imageDeliveryChanged();
         saveImage(existing.id(), image);
         events.publishEvent(new ChatMessageCreatedEvent(groupId));
         return replies.response(groupId, mapper.findSubmittedMessage(groupId, existing.id(), user.id()));
@@ -231,16 +229,11 @@ public class ChatService {
                                            UUID requestedId, UUID replyToMessageId, UUID attemptId) {
         groupService.requireWritable(groupId, user);
         String text = normalizeContent(content);
-        ChatImageValidator.ValidatedImage validatedImage = null;
-        if (image != null) {
-            try {
-                validatedImage = ChatImageValidator.validate(image);
-            } catch (ChatImageValidator.InvalidImageException exception) {
-                throw invalid(exception.getMessage());
-            }
-        }
-        if (text.isEmpty() && validatedImage == null) throw invalid("请输入消息内容或选择一张图片");
-        if (attemptId != null && (requestedId == null || validatedImage == null)) throw invalid("图片上传缺少消息 ID 或图片");
+        if (text.isEmpty() && image == null) throw invalid("请输入消息内容或选择一张图片");
+        if (attemptId != null && (requestedId == null || image == null)) throw invalid("图片上传缺少消息 ID 或图片");
+        ChatMessageType type = image == null ? ChatMessageType.TEXT : ChatMessageType.IMAGE;
+        ChatImageValidator.ValidatedImage validatedImage = image == null ? null
+                : prepareImage(groupId, requestedId, attemptId, image);
 
         if (requestedId != null) {
             if (mapper.lockGroupForMessageSend(groupId) == null) {
@@ -251,7 +244,7 @@ public class ChatService {
                 // 重试虽不写入新消息，也不能绕过锁后的成员资格检查。
                 groupService.requireWritable(groupId, user);
                 if (existing.deleted()) return replies.response(groupId, existing);
-                if ((image == null) != (existing.type() == ChatMessageType.TEXT) || !text.equals(existing.content())
+                if (existing.type() != type || !text.equals(existing.content())
                         || !Objects.equals(replyToMessageId, existing.replyToMessageId())) {
                     throw invalid("消息 ID 已被占用");
                 }
@@ -261,7 +254,7 @@ public class ChatService {
                 return replies.response(groupId, existing);
             }
             if (attemptId != null) throw invalid("未找到对应的图片登记");
-            if (mapper.messageIdExists(requestedId)) throw invalid("消息 ID 已被占用");
+            if ((image != null && validatedImage == null) || mapper.messageIdExists(requestedId)) throw invalid("消息 ID 已被占用");
         }
 
         if (validatedImage != null) settings.checkFileSize(validatedImage.data().length);
@@ -272,13 +265,32 @@ public class ChatService {
         Instant now = Instant.now(systemClock);
         UUID messageId = requestedId == null ? UUID.randomUUID() : requestedId;
         ChatReplyResponse replyTo = replies.requireTarget(groupId, replyToMessageId);
-        mapper.insertMessage(new ChatMessage(messageId, groupId, user.id(),
-                validatedImage == null ? ChatMessageType.TEXT : ChatMessageType.IMAGE, text, now, sequenceNumber, replyToMessageId));
+        mapper.insertMessage(new ChatMessage(messageId, groupId, user.id(), type, text, now, sequenceNumber, replyToMessageId));
 
         ChatAttachmentResponse attachment = validatedImage == null ? null : saveImage(messageId, validatedImage);
         events.publishEvent(new ChatMessageCreatedEvent(groupId));
-        return new ChatMessageResponse(messageId, user.id(), user.nickname(),
-                validatedImage == null ? ChatMessageType.TEXT : ChatMessageType.IMAGE, text, now, attachment, "", null, replyTo);
+        return new ChatMessageResponse(messageId, user.id(), user.nickname(), type, text, now, attachment, "", null, replyTo);
+    }
+
+    private GroupException imageDeliveryChanged() {
+        return new GroupException(HttpStatus.CONFLICT, ApiErrorCode.INVALID_REQUEST, "图片发送状态已改变，请重试。");
+    }
+
+    private ChatImageValidator.ValidatedImage prepareImage(UUID groupId, UUID messageId, UUID attemptId, MultipartFile image) {
+        long size = image.getSize();
+        // 锁外只判断是否还需解码，最终回执、权限及本次登记均以群锁内的检查为准。
+        if (attemptId != null) {
+            if (!mapper.isCurrentAttempt(messageId, attemptId)) return null;
+        } else if (messageId != null && mapper.messageExists(groupId, messageId)) {
+            return null;
+        }
+        // 读取前拦截超限图片，写入前仍按实际字节和最新配置复核。
+        if (size <= ChatImageValidator.MAX_BYTES) settings.checkFileSize(size);
+        try {
+            return ChatImageValidator.validate(image);
+        } catch (ChatImageValidator.InvalidImageException exception) {
+            throw invalid(exception.getMessage());
+        }
     }
 
     public ChatAttachmentContent findAttachment(UUID groupId, UUID attachmentId, AuthenticatedUser user) {

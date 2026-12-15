@@ -176,9 +176,6 @@ public class ChatFileService {
         String fileName = decodeFileName(encodedFileName);
         String text = normalizeContent(content);
         ChatMessageType type = image ? ChatMessageType.IMAGE : ChatMessageType.FILE;
-        if (image && (byteSize <= 0 || byteSize > ChatImageValidator.MAX_BYTES)) {
-            throw new GroupException(HttpStatus.BAD_REQUEST, ApiErrorCode.INVALID_REQUEST, "图片不能为空或超过 5 MB");
-        }
         if (mapper.lockGroupForMessageSend(groupId) == null) throw deliveryConflict();
         groupService.requireWritable(groupId, user);
         ChatMessageView existing = declaration(groupId, id);
@@ -188,6 +185,9 @@ public class ChatFileService {
             if (existing.transferStatus() == null && existing.senderUserId().equals(user.id())
                     && existing.content().equals(text) && existing.type() == type) return replies.response(groupId, existing);
             if (!matches(existing, user, type, fileName, byteSize, text)) throw deliveryConflict();
+        }
+        if (image && (byteSize <= 0 || byteSize > ChatImageValidator.MAX_BYTES)) {
+            throw new GroupException(HttpStatus.BAD_REQUEST, ApiErrorCode.INVALID_REQUEST, "图片不能为空或超过 5 MB");
         }
         settings.checkFileSize(byteSize);
         // 普通图片仍存入 chat_attachment，不占用磁盘文件配额。

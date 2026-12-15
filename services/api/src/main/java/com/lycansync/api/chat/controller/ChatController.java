@@ -152,10 +152,11 @@ public class ChatController {
     }
 
     @PostMapping(value = "/messages", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @Operation(summary = "发送群聊消息", description = "一条消息可包含文本和一张 PNG/JPEG 图片")
+    @Operation(summary = "发送群聊消息", description = "一条消息可包含文本和一张 PNG/JPEG 图片。同一发送者重试已完成的消息时，核对类型、文字和引用后返回原回执，不替换图片。")
     @ApiResponses({
             @ApiResponse(responseCode = "201", description = "发送成功"),
             @ApiResponse(responseCode = "409", description = "图片上传已取消、过期或已重试"),
+            @ApiResponse(responseCode = "413", description = "图片超过服务器单文件限额"),
             @ApiResponse(responseCode = "400", description = "消息或图片不符合要求",
                     content = @Content(mediaType = "application/problem+json", schema = @Schema(implementation = ProblemDetail.class)))
     })

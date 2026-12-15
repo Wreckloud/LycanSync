@@ -540,7 +540,7 @@ class ChatApplicationIT {
     }
 
     @Test
-    void shouldRejectAnImageRetryWhenMembershipWasRevokedDuringImageRead() throws Exception {
+    void shouldRejectAnImageRetryWhenMembershipWasRevokedBeforeLock() throws Exception {
         String ownerToken = localAuth.register(new LocalRegistrationRequest("RetryOwner", PASSWORD)).sessionToken();
         var sender = localAuth.register(new LocalRegistrationRequest("RetrySender", PASSWORD));
         String groupId = createGroup(ownerToken);
@@ -554,14 +554,19 @@ class ChatApplicationIT {
         CountDownLatch finishReading = new CountDownLatch(1);
         MockMultipartFile delayedImage = new MockMultipartFile("image", "screen.png", "image/png", PNG) {
             @Override
-            public byte[] getBytes() throws IOException {
+            public long getSize() {
                 readingImage.countDown();
                 try { await(finishReading); }
                 catch (InterruptedException exception) {
                     Thread.currentThread().interrupt();
-                    throw new IOException("Interrupted synthetic image read", exception);
+                    throw new IllegalStateException("Interrupted synthetic image size check", exception);
                 }
-                return super.getBytes();
+                return super.getSize();
+            }
+
+            @Override
+            public byte[] getBytes() {
+                throw new AssertionError("已发送的图片不应再读取正文");
             }
         };
         ExecutorService executor = Executors.newSingleThreadExecutor();
