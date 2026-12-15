@@ -136,7 +136,7 @@ class LycanSyncApiApplicationIT {
     }
 
     @Test
-    void shouldUpgradeSingleDeviceSessionsAndKeepMessagesThroughForwardRecovery() {
+    void shouldUpgradeSingleDeviceSessionsAndKeepMessagesThroughForwardRecovery() throws Exception {
         String schema = "device_upgrade";
         String url = POSTGRESQL.getJdbcUrl();
         String username = POSTGRESQL.getUsername();
@@ -156,6 +156,18 @@ class LycanSyncApiApplicationIT {
         String message = "INSERT INTO chat_message(id, group_id, sender_user_id, type, content, created_at, sequence_number) "
                 + "VALUES (gen_random_uuid(), ?, ?, 'TEXT', ?, now(), ?)";
         db.sql(message).param(group).param(member).param("历史消息").param(1).update();
+        // 在容器内还原到独立库，验证升级脚本不会依赖源库中未备份的对象。
+        String restored = "device_restore";
+        var backup = POSTGRESQL.execInContainer("pg_dump", "-U", username, "-Fc", "-n", schema,
+                "-f", "/tmp/device.dump", POSTGRESQL.getDatabaseName());
+        assertThat(backup.getExitCode()).as(backup.getStderr()).isZero();
+        var create = POSTGRESQL.execInContainer("createdb", "-U", username, restored);
+        assertThat(create.getExitCode()).as(create.getStderr()).isZero();
+        var restore = POSTGRESQL.execInContainer("pg_restore", "-U", username, "-e", "-d", restored, "/tmp/device.dump");
+        assertThat(restore.getExitCode()).as(restore.getStderr()).isZero();
+        url = url.replace("/" + POSTGRESQL.getDatabaseName(), "/" + restored);
+        db = JdbcClient.create(new DriverManagerDataSource(
+                url + (url.contains("?") ? "&" : "?") + "currentSchema=" + schema, username, password));
         var upgrade = Flyway.configure().dataSource(url, username, password).schemas(schema).defaultSchema(schema).load();
         upgrade.migrate();
         assertThat(db.sql("SELECT id FROM auth_session WHERE token_hash = ? AND created_at IS NULL "
