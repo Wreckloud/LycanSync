@@ -84,7 +84,7 @@ function uploadForm(path: string, form: FormData, headers: Headers, signal: Abor
       'Content-Type': xhr.getResponseHeader('Content-Type') ?? '',
       'X-Lycan-Session-Expired': xhr.getResponseHeader('X-Lycan-Session-Expired') ?? '',
     } }));
-    xhr.onerror = () => reject(new Error('图片上传失败，请检查连接后重试。'));
+    xhr.onerror = () => reject(new DOMException('图片上传连接中断。', 'NetworkError'));
     xhr.onabort = () => reject(signal?.reason ?? new DOMException('已取消', 'AbortError'));
     xhr.onloadend = () => signal?.removeEventListener('abort', abort);
     signal?.addEventListener('abort', abort, { once: true });

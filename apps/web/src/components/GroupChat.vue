@@ -819,6 +819,7 @@ onMounted(() => {
   refreshCalendar();
   void synchronization.pollMessages();
   window.addEventListener('focus', refreshOnActivation);
+  window.addEventListener('online', synchronization.refreshOnReconnect);
   document.addEventListener('copy', copyChatSelection);
   document.addEventListener('visibilitychange', handleVisibilityChange);
 });
@@ -832,6 +833,7 @@ onScopeDispose(() => {
   closeHistoricalProfile();
   if (calendarTimer) clearTimeout(calendarTimer);
   window.removeEventListener('focus', refreshOnActivation);
+  window.removeEventListener('online', synchronization.refreshOnReconnect);
   document.removeEventListener('copy', copyChatSelection);
   document.removeEventListener('visibilitychange', handleVisibilityChange);
   chatSelectionDrag?.abort();

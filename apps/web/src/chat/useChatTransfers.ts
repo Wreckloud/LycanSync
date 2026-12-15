@@ -1,7 +1,7 @@
 import { shallowReactive, type InjectionKey } from 'vue';
 import { declareFile, downloadFile, sendFile, sendMessage, stopFile, type ChatAttachment, type ChatMessage, type ChatReply } from './chatApi';
 import { cachedRecordingJpeg } from '../recording/recordingThumbnails';
-import type { AuthUser } from '../auth/authApi';
+import { ApiRequestError, type AuthUser } from '../auth/authApi';
 
 export type DraftAttachment = { id: string; previewUrl: string; thumbnail?: string; backgroundImage?: boolean } & (
   | { kind: 'IMAGE' | 'FILE'; file: File; recordingId?: never }
@@ -78,7 +78,13 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
 
   async function failed(job: Outgoing, reason: unknown) {
     if (session.signal.aborted || outgoing.get(job.message.id) !== job) return;
-    job.error = job.controller.signal.aborted ? '已取消发送' : reason instanceof Error ? reason.message : '发送失败';
+    // 上传时断线可能只丢了回执，保留原消息编号等同步确认，不自动重传。
+    const uncertain = job.item?.kind === 'IMAGE' && job.state === 'sending'
+      && ((reason instanceof DOMException && (reason.name === 'NetworkError' || reason.name === 'TimeoutError'))
+        || (reason instanceof ApiRequestError && (reason.status === 502 || reason.status === 504)));
+    if (job.controller.signal.aborted) job.error = '已取消发送';
+    else if (uncertain) job.error = '未收到图片发送确认，恢复连接后会自动同步。';
+    else job.error = reason instanceof Error ? reason.message : '发送失败';
     if (needsDeclaration(job.item)) {
       try { await stopFile(job.groupId, job.message.id, job.attemptId, session.signal); }
       catch { /* 断线时服务端会让本次登记过期，重试前再确认。 */ }

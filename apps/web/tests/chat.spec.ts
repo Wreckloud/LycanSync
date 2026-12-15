@@ -2485,6 +2485,52 @@ test('混合拖入按原顺序逐项压缩图片并原样发送其他文件', as
   await expect(page.locator('.chat-message').last().locator('.chat-message-content')).toHaveText('说明');
 });
 
+test('图片回执丢失后联网自动同步，不用点击重试或重新上传', async ({ page }, testInfo) => {
+  await mockChatShell(page);
+  let restored = false;
+  let uploads = 0;
+  let sent: ChatMessage | undefined;
+  let original: Buffer | undefined;
+  await page.route('**/api/groups**', async route => {
+    const request = route.request();
+    const { pathname, searchParams } = new URL(request.url());
+    if (pathname === '/api/groups') return route.fulfill({ json: [group] });
+    if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
+    if (pathname.endsWith('/messages') && request.method() === 'GET') {
+      // 原连接的长轮询尚未超时，只有恢复网络后的新请求能拿到回执。
+      if (searchParams.has('wait') && !restored) return;
+      const messages = restored && sent && !searchParams.has('afterMessageId') ? [sent] : [];
+      return route.fulfill({ json: { messages, hasMore: false } });
+    }
+    if (pathname.endsWith('/messages') && request.method() === 'POST') {
+      uploads++;
+      const form = await new Response(new Uint8Array(request.postDataBuffer()!), {
+        headers: { 'Content-Type': request.headers()['content-type']! },
+      }).formData();
+      original = Buffer.from(await (form.get('image') as File).arrayBuffer());
+      sent = { ...imageMessage(1, 'original', 640, 180), id: String(form.get('messageId')) };
+      return route.abort('connectionreset');
+    }
+    if (original && pathname.includes('/attachments/original')) return route.fulfill({ body: original, contentType: 'image/png' });
+    return route.fulfill({ status: 404 });
+  });
+  await mockTransferPresences(page);
+  await page.goto('/');
+  await dropChatImages(page, 1);
+  await page.getByRole('button', { name: '发送消息' }).click();
+  const row = page.locator('.chat-message');
+  await expect(row.getByRole('alert')).toHaveText('未收到图片发送确认，恢复连接后会自动同步。', { timeout: 4000 });
+  await row.screenshot({ path: testInfo.outputPath('image-unconfirmed.png') });
+  restored = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(row.getByRole('button', { name: '重试上传' })).toHaveCount(0, { timeout: 3000 });
+  await expect(row).toHaveCount(1);
+  await expect(row).toHaveAttribute('data-message-id', sent!.id);
+  await expect(row.getByRole('button', { name: '查看图片' })).toBeVisible();
+  await row.screenshot({ path: testInfo.outputPath('image-confirmed.png') });
+  expect(uploads).toBe(1);
+});
+
 test('图片响应丢失后重试沿用消息 ID，界面只显示一条', async ({ page }) => {
   await mockChatShell(page);
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');

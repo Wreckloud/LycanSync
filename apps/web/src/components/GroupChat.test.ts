@@ -97,7 +97,8 @@ function setup(cache: AccountCache | null = null) {
     pendingPreview: { value: unknown };
     senderName(message: ChatMessage): string; senderAvatar(message: ChatMessage): string;
     messageInput: { value: unknown };
-    refresh: () => Promise<number | null>; pollMessages: () => Promise<void>; submit: (restoreFocus?: boolean) => Promise<void>;
+    refresh: () => Promise<number | null>; pollMessages: () => Promise<void>; refreshOnReconnect(): void;
+    submit: (restoreFocus?: boolean) => Promise<void>;
     loadOlder: () => Promise<void>; handleVisibilityChange: () => void; list: { value: HTMLElement | null };
     historyError: { value: string };
     initialLoaded: { value: boolean }; initialLoadingHint: { value: boolean }; historyLoadingHint: { value: boolean };
@@ -157,6 +158,30 @@ it('历史上传失败的慢速检查不拖延新图片显示', async () => {
     await vi.advanceTimersByTimeAsync(2600);
     expect(f.chat.messages.value.map(item => item.attachment?.id)).toEqual(['old', 'ready']);
   } finally { f.scope.stop(); vi.useRealTimers(); }
+});
+
+it('图片登记已过消息游标，重新联网立即核对附件状态，成功后移除重试且不重传', async () => {
+  const f = setup();
+  const file = new File(['png'], '截图.png', { type: 'image/png' });
+  const pending: ChatMessage = { ...message('pic'), type: 'IMAGE', content: '',
+    attachment: { id: 'pic', byteSize: file.size, contentType: '', transferStatus: 'PENDING' } };
+  const sent: ChatMessage = { ...pending, attachment: { id: 'original', byteSize: file.size, contentType: 'image/png' } };
+  vi.mocked(declareFile).mockResolvedValueOnce(pending);
+  vi.mocked(stopFile).mockRejectedValueOnce(new TypeError('断线'));
+  f.sendMessage.mockRejectedValueOnce(new DOMException('连接中断', 'NetworkError'));
+  f.findMessages.mockResolvedValueOnce({ messages: [pending], hasMore: false });
+  vi.mocked(fileStates).mockClear().mockResolvedValueOnce([pending]).mockResolvedValueOnce([sent]);
+  try {
+    f.transfers.enqueue('first', { id: 'pic', kind: 'IMAGE', file, previewUrl: '', backgroundImage: true });
+    await vi.waitFor(() => expect(f.transfers.outgoing.get('pic')?.error).toContain('未收到图片发送确认'));
+    await f.chat.pollMessages();
+    expect(fileStates).toHaveBeenCalledTimes(1);
+    f.chat.refreshOnReconnect();
+    await vi.waitFor(() => expect(f.transfers.outgoing.size).toBe(0));
+    expect(f.findMessages.mock.calls.at(-1)?.[1]).toEqual({ afterMessageId: 'pic' });
+    expect(f.chat.messages.value).toEqual([sent]);
+    expect(f.sendMessage).toHaveBeenCalledOnce();
+  } finally { f.transfers.dispose(); f.scope.stop(); }
 });
 
 it('两张图占满上传名额时第三张先登记，随后单独发送的文字不等图片', async () => {

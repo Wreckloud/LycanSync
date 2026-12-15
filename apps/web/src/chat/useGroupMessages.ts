@@ -387,6 +387,15 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
     return pollMessages();
   }
 
+  function refreshOnReconnect() {
+    if (disposed) return;
+    // 登记过的图片可能已经在消息游标之前，重连时也要核对附件状态。
+    nextStateCheck = 0;
+    if (document.visibilityState === 'hidden') return;
+    consecutiveEmptyPolls = 0;
+    void pollMessages();
+  }
+
   function refreshOnActivation() {
     if (document.visibilityState === 'hidden') return;
     if (pollRequest && !pollRequest.signal.aborted) return;
@@ -427,5 +436,6 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
   });
 
   return { messages, pollError, historyError, initialLoaded, refreshing, loadingOlder, hasMore, replySupported,
-    deletionSupported, reeditSupported, applyDeletions, isDeleted, redactDeleted, refresh, loadOlder, appendMessages, pollMessages, retryRefresh, refreshAfterSend, refreshOnActivation, handleVisibilityChange };
+    deletionSupported, reeditSupported, applyDeletions, isDeleted, redactDeleted, refresh, loadOlder, appendMessages, pollMessages,
+    retryRefresh, refreshAfterSend, refreshOnActivation, refreshOnReconnect, handleVisibilityChange };
 }
