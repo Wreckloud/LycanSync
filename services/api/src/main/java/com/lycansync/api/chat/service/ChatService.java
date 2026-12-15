@@ -104,7 +104,7 @@ public class ChatService {
         if (mapper.lockGroupForMessageSend(groupId) == null) {
             throw new GroupException(HttpStatus.NOT_FOUND, ApiErrorCode.GROUP_NOT_FOUND, "群组不存在");
         }
-        groupService.requireWritable(groupId, user);
+        groupService.lockChatWriteAccess(groupId, user);
         Instant now = Instant.now(systemClock);
         String keyHash = reeditKey == null ? null : reeditKeyHash(reeditKey, user);
         if (mapper.isOwnDeletedMessage(groupId, messageId, user.id())) {
@@ -131,7 +131,7 @@ public class ChatService {
 
     @Transactional
     public ChatReeditDraft claimReedit(UUID groupId, UUID sourceId, UUID key, UUID replyId, AuthenticatedUser user) {
-        groupService.requireWritable(groupId, user);
+        groupService.lockChatWriteAccess(groupId, user);
         Instant now = Instant.now(systemClock);
         ChatMessageReedit reedit = requireReedit(groupId, sourceId, key, user, now);
         if (reedit.sentMessageId() != null) throw reeditUnavailable();
@@ -167,7 +167,7 @@ public class ChatService {
                                            boolean attachReply, AuthenticatedUser user) {
         groupService.requireWritable(groupId, user);
         if (mapper.lockGroupForMessageSend(groupId) == null) throw reeditUnavailable();
-        groupService.requireWritable(groupId, user);
+        groupService.lockChatWriteAccess(groupId, user);
         Instant now = Instant.now(systemClock);
         ChatMessageReedit reedit = requireReedit(groupId, sourceId, key, user, now);
         if (messageId.equals(reedit.sentMessageId())) return replies.response(groupId, mapper.findMessage(groupId, messageId));
@@ -242,7 +242,7 @@ public class ChatService {
             ChatMessageView existing = mapper.findSubmittedMessage(groupId, requestedId, user.id());
             if (existing != null) {
                 // 重试虽不写入新消息，也不能绕过锁后的成员资格检查。
-                groupService.requireWritable(groupId, user);
+                groupService.lockChatWriteAccess(groupId, user);
                 if (existing.deleted()) return replies.response(groupId, existing);
                 if (existing.type() != type || !text.equals(existing.content())
                         || !Objects.equals(replyToMessageId, existing.replyToMessageId())) {
@@ -261,7 +261,7 @@ public class ChatService {
         Long sequenceNumber = mapper.allocateMessageSequence(groupId);
         if (sequenceNumber == null) throw new GroupException(HttpStatus.NOT_FOUND, ApiErrorCode.GROUP_NOT_FOUND, "群组不存在");
         // 分配序号已锁定群组行，重新确认资格，避免退群与发送交错后仍写入。
-        groupService.requireWritable(groupId, user);
+        groupService.lockChatWriteAccess(groupId, user);
         Instant now = Instant.now(systemClock);
         UUID messageId = requestedId == null ? UUID.randomUUID() : requestedId;
         ChatReplyResponse replyTo = replies.requireTarget(groupId, replyToMessageId);

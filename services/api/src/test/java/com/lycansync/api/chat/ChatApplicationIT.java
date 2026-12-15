@@ -1,11 +1,15 @@
 package com.lycansync.api.chat;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lycansync.api.auth.dto.LocalLoginRequest;
 import com.lycansync.api.auth.dto.LocalRegistrationRequest;
+import com.lycansync.api.auth.exception.AuthException;
 import com.lycansync.api.auth.service.AuthService;
 import com.lycansync.api.auth.service.AuthSecrets;
 import com.lycansync.api.auth.service.LocalAuthService;
 import com.lycansync.api.chat.service.ChatFileQuotaService;
+import com.lycansync.api.chat.service.ChatFileService;
 import com.lycansync.api.chat.service.ChatFileStorageCleanup;
 import com.lycansync.api.chat.service.ChatFileStorageCoordinator;
 import org.flywaydb.core.Flyway;
@@ -25,10 +29,13 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -73,7 +80,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * @since 2026-09-14
  */
 @Testcontainers
-@SpringBootTest
+@SpringBootTest(properties = "lycansync.multi-device.enabled=true")
 @AutoConfigureMockMvc
 // 数据库容器按测试类关闭，避免缓存上下文的定时任务继续访问已销毁的数据库。
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
@@ -125,6 +132,9 @@ class ChatApplicationIT {
 
     @Autowired
     private ChatFileStorageCoordinator fileStorageCoordinator;
+
+    @Autowired
+    private ChatFileService fileService;
 
     @BeforeEach
     void resetDatabase() throws IOException {
@@ -352,6 +362,12 @@ class ChatApplicationIT {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.attachment.transferStatus").value("PENDING"));
         mvc.perform(multipart("/api/groups/{group}/messages", group).header(HttpHeaders.AUTHORIZATION, "Bearer " + sender)
                 .param("content", "稍后发言")).andExpect(status().isCreated());
+        var before = unreadActivity(member);
+        assertThat(before.path("unreadCount").asLong()).isOne();
+        confirmRead(member, before, before.path("unreadMessageIds").get(0).asText()).andExpect(status().isNoContent());
+        var read = unreadActivity(member);
+        assertThat(read.path("unreadCount").asLong()).isZero();
+        var waiting = waitForActivity(member, read);
         mvc.perform(get("/api/groups/{group}/messages", group).header(HttpHeaders.AUTHORIZATION, "Bearer " + member))
                 .andExpect(jsonPath("$.messages[1].id").value(id.toString()))
                 .andExpect(jsonPath("$.messages[2].content").value("稍后发言"));
@@ -359,6 +375,9 @@ class ChatApplicationIT {
                 .header("X-File-Message", id).header("X-Upload-Id", attempt).header("X-File-Name", name)
                 .header("X-File-Size", 3).contentType(MediaType.APPLICATION_OCTET_STREAM).content(new byte[] { 1, 2, 3 }))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(id.toString()));
+        mvc.perform(asyncDispatch(waiting)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].unreadCount").value(1))
+                .andExpect(jsonPath("$[0].unreadMessageIds[0]").value(id.toString()));
         mvc.perform(get(transfers).param("ids", id.toString()).header(HttpHeaders.AUTHORIZATION, "Bearer " + member))
                 .andExpect(jsonPath("$[0].attachment.transferStatus").doesNotExist())
                 .andExpect(jsonPath("$[0].attachment.fileName").value("sample.bin"));
@@ -1135,6 +1154,8 @@ class ChatApplicationIT {
             assertThat(org.assertj.core.api.Assertions.catchThrowable(() -> migrationJdbc.update(
                     "UPDATE chat_message SET sequence_number = NULL WHERE id = ?", first)))
                     .isInstanceOf(DataIntegrityViolationException.class);
+            assertThat(migrationJdbc.queryForObject("SELECT read_sequence FROM group_member WHERE group_id = ?",
+                    Long.class, firstGroupId)).isEqualTo(3);
             assertThat(org.assertj.core.api.Assertions.catchThrowable(() -> migrationJdbc.update(
                     "INSERT INTO chat_message (id, group_id, sender_user_id, type, content, created_at, sequence_number) "
                             + "SELECT ?, group_id, sender_user_id, type, content, created_at, sequence_number "
@@ -1330,6 +1351,111 @@ class ChatApplicationIT {
                         "cursors", Map.of(groupId, cursor, privateGroupId, 0))))).andReturn();
         mvc.perform(asyncDispatch(caughtUp)).andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].groupId").value(groupId)).andExpect(jsonPath("$[0].newMessages").value(0));
+    }
+
+    @Test
+    void sessionRevokedWhileUploadingCannotPublishOrRetainStorage() throws Exception {
+        String device = localAuth.register(new LocalRegistrationRequest("Uploader", PASSWORD)).sessionToken();
+        String group = createGroup(device);
+        var sender = authService.authenticate(device);
+        var stream = new ByteArrayInputStream(new byte[]{1, 2, 3}) {
+            @Override
+            public int read(byte[] target) throws IOException {
+                int count = super.read(target);
+                if (count == -1) authService.logout(device);
+                return count;
+            }
+        };
+        assertThatThrownBy(() -> fileService.upload(UUID.fromString(group), sender, UUID.randomUUID(),
+                encodeFileName("photo.bin"), "", 3, stream)).isInstanceOf(AuthException.class);
+        assertThat(jdbc.sql("SELECT count(*) FROM chat_message").query(Long.class).single()).isZero();
+        assertThat(jdbc.sql("SELECT reserved_bytes + used_bytes FROM chat_file_storage_quota WHERE id = 1")
+                .query(Long.class).single()).isZero();
+        try (var files = Files.walk(FILE_STORAGE)) {
+            assertThat(files.filter(Files::isRegularFile)).isEmpty();
+        }
+    }
+
+    @Test
+    void twoSessionsShareReadProgressAndStaleMembershipCannotConfirmAfterRejoining() throws Exception {
+        String sender = localAuth.register(new LocalRegistrationRequest("Sender", PASSWORD)).sessionToken();
+        String desktop = localAuth.register(new LocalRegistrationRequest("Reader", PASSWORD)).sessionToken();
+        String mobile = localAuth.login(new LocalLoginRequest("Reader", PASSWORD)).sessionToken();
+        String group = createGroup(sender);
+        String messages = "/api/groups/" + group + "/messages";
+        mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + sender)
+                .param("content", "入群前的记录")).andExpect(status().isCreated());
+        addFriend(group, sender, desktop);
+        List<String> ids = new ArrayList<>();
+        for (int i = 0; i < 65; i++) {
+            String id = UUID.randomUUID().toString();
+            ids.add(id);
+            mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + sender)
+                    .param("messageId", id).param("content", "消息 " + i)).andExpect(status().isCreated());
+        }
+        var initial = unreadActivity(mobile);
+        assertThat(initial.has("newMessages")).isFalse();
+        assertThat(initial.path("unreadCount").asLong()).isEqualTo(65);
+        assertThat(initial.path("unreadMessageIds").size()).isEqualTo(30);
+        assertThat(initial.path("unreadMessageIds").get(0).asText()).isEqualTo(ids.get(0));
+        var deleted = waitForActivity(mobile, initial);
+        mvc.perform(delete(messages + "/" + ids.get(3)).header(HttpHeaders.AUTHORIZATION, "Bearer " + sender))
+                .andExpect(status().isNoContent());
+        mvc.perform(asyncDispatch(deleted)).andExpect(status().isOk()).andExpect(jsonPath("$[0].unreadCount").value(64));
+
+        var waiting = waitForActivity(mobile, unreadActivity(mobile));
+        confirmRead(desktop, initial, ids.get(29)).andExpect(status().isNoContent());
+        mvc.perform(asyncDispatch(waiting)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].unreadCount").value(35))
+                .andExpect(jsonPath("$[0].unreadMessageIds[0]").value(ids.get(30)));
+        confirmRead(mobile, initial, ids.get(5)).andExpect(status().isNoContent());
+        confirmRead(mobile, initial, ids.get(3)).andExpect(status().isConflict());
+        confirmRead(sender, initial, ids.get(64)).andExpect(status().isConflict());
+        var ownId = UUID.randomUUID().toString();
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + mobile)
+                    .param("messageId", ownId).param("content", "丢失回执后重试")).andExpect(status().isCreated());
+        }
+        assertThat(unreadActivity(desktop).path("unreadCount").asLong()).isEqualTo(35);
+        assertThat(unreadActivity(sender).path("unreadCount").asLong()).isOne();
+
+        mvc.perform(delete("/api/groups/{group}/members/{user}", group, authService.authenticate(mobile).id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + sender)).andExpect(status().isNoContent());
+        addFriend(group, sender, mobile);
+        confirmRead(mobile, initial, ids.get(64)).andExpect(status().isConflict());
+        var rejoined = unreadActivity(desktop);
+        assertThat(rejoined.path("membershipId")).isNotEqualTo(initial.path("membershipId"));
+        assertThat(rejoined.path("unreadCount").asLong()).isZero();
+        var revoked = waitForActivity(mobile, rejoined);
+        var page = objectMapper.readTree(mvc.perform(get(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + mobile))
+                .andReturn().getResponse().getContentAsString()).path("messages");
+        var detail = mvc.perform(get(messages).param("wait", "true")
+                .param("clientId", UUID.randomUUID().toString()).param("requestId", "1")
+                .param("afterMessageId", page.get(page.size() - 1).path("id").asText())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + mobile)).andReturn();
+        authService.logout(mobile);
+        mvc.perform(asyncDispatch(revoked)).andExpect(status().isUnauthorized());
+        mvc.perform(asyncDispatch(detail)).andExpect(status().isUnauthorized());
+        assertThat(unreadActivity(desktop).path("unreadCount").asLong()).isZero();
+    }
+
+    private MvcResult waitForActivity(String token, JsonNode previous) throws Exception {
+        Map<String, Object> request = new java.util.HashMap<>(Map.of("clientId", UUID.randomUUID(), "requestId", 1, "snapshot", true));
+        if (previous != null) request.put("cursors", Map.of(previous.path("groupId").asText(), previous.path("cursor").asLong()));
+        return mvc.perform(post("/api/chat/activity").contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token).content(objectMapper.writeValueAsString(request))).andReturn();
+    }
+
+    private JsonNode unreadActivity(String token) throws Exception {
+        return objectMapper.readTree(mvc.perform(asyncDispatch(waitForActivity(token, null))).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()).get(0);
+    }
+
+    private ResultActions confirmRead(String token, JsonNode snapshot, String messageId) throws Exception {
+        return mvc.perform(post("/api/chat/activity/read").contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .content(objectMapper.writeValueAsString(Map.of("groupId", snapshot.path("groupId").asText(),
+                        "membershipId", snapshot.path("membershipId").asText(), "messageId", messageId))));
     }
 
     private void addFriend(String groupId, String ownerToken, String friendToken) throws Exception {

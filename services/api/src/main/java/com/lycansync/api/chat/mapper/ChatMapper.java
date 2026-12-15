@@ -76,6 +76,21 @@ public interface ChatMapper {
     List<ChatMessageView> findMessages(@Param("groupId") UUID groupId, @Param("beforeMessageId") UUID beforeMessageId,
                                        @Param("afterMessageId") UUID afterMessageId, @Param("limit") int limit);
     List<ChatGroupActivityResponse> findGroupActivity(@Param("userId") UUID userId, @Param("cursors") Map<UUID, Long> cursors);
+    List<ChatGroupActivityResponse> findUnreadActivity(@Param("userId") UUID userId, @Param("cursors") Map<UUID, Long> cursors);
+    ReadPosition lockReadPosition(@Param("userId") UUID userId, @Param("sessionHash") String sessionHash,
+                                  @Param("groupId") UUID groupId, @Param("membershipId") UUID membershipId,
+                                  @Param("messageId") UUID messageId);
+    int advanceReadPosition(@Param("groupId") UUID groupId, @Param("userId") UUID userId,
+                            @Param("sequence") long sequence);
+
+    /**
+     * 锁定当前成员关系后比较的阅读位置与实际交付序号。
+     * @author Wreckloud
+     * @since 2026-12-15
+     */
+    record ReadPosition(long currentSequence, long messageSequence) {
+    }
+
     ChatAttachmentContent findAttachment(@Param("groupId") UUID groupId, @Param("attachmentId") UUID attachmentId);
     boolean imageAttachmentExists(@Param("groupId") UUID groupId, @Param("attachmentId") UUID attachmentId);
 

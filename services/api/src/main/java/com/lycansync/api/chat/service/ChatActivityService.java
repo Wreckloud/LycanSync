@@ -1,11 +1,19 @@
 package com.lycansync.api.chat.service;
 
+import com.lycansync.api.auth.event.SessionsRevokedEvent;
+import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.chat.dto.ChatGroupActivityResponse;
 import com.lycansync.api.chat.event.ChatMessageCreatedEvent;
+import com.lycansync.api.chat.event.ChatMessageDeletedEvent;
 import com.lycansync.api.chat.mapper.ChatMapper;
+import com.lycansync.api.common.error.ApiErrorCode;
 import com.lycansync.api.group.event.GroupChangedEvent;
-import lombok.RequiredArgsConstructor;
+import com.lycansync.api.group.exception.GroupException;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.web.context.request.async.DeferredResult;
 
@@ -24,22 +32,51 @@ import static org.springframework.transaction.event.TransactionPhase.AFTER_COMMI
  * @since 2026-12-06
  */
 @Service
-@RequiredArgsConstructor
 public class ChatActivityService {
     private final ChatMapper mapper;
+    private final ApplicationEventPublisher events;
+    private final boolean multiDevice;
     private final ConcurrentMap<WaiterKey, Waiter> waiters = new ConcurrentHashMap<>();
 
+    public ChatActivityService(ChatMapper mapper, ApplicationEventPublisher events,
+                               @Value("${lycansync.multi-device.enabled:false}") boolean multiDevice) {
+        this.mapper = mapper;
+        this.events = events;
+        this.multiDevice = multiDevice;
+    }
+
+    @Transactional
+    public void confirmRead(AuthenticatedUser user, UUID groupId, UUID membershipId, UUID messageId) {
+        requireMultiDevice();
+        var position = mapper.lockReadPosition(user.id(), user.sessionHash(), groupId, membershipId, messageId);
+        if (position == null) {
+            throw new GroupException(HttpStatus.CONFLICT, ApiErrorCode.INVALID_REQUEST, "消息或群成员资格已变化，无法确认阅读进度。");
+        }
+        if (position.messageSequence() <= position.currentSequence()) return;
+        if (mapper.advanceReadPosition(groupId, user.id(), position.messageSequence()) != 1) {
+            throw new IllegalStateException("群成员阅读进度未能更新");
+        }
+        events.publishEvent(new ReadChanged(user.id()));
+    }
+
+    private void requireMultiDevice() {
+        if (!multiDevice) {
+            throw new GroupException(HttpStatus.FORBIDDEN, ApiErrorCode.ACCESS_DENIED, "服务器未开启多设备阅读同步。");
+        }
+    }
+
     public DeferredResult<List<ChatGroupActivityResponse>> await(UUID userId, UUID clientId, long requestId,
-                                                                Map<UUID, Long> cursors) {
+                                                                Map<UUID, Long> cursors, boolean snapshot) {
+        if (snapshot) requireMultiDevice();
         var result = new DeferredResult<List<ChatGroupActivityResponse>>(25_000L);
-        var activity = mapper.findGroupActivity(userId, cursors);
+        var waiter = new Waiter(requestId, cursors, snapshot, result);
+        var activity = query(userId, waiter);
         if (cursors == null || changed(cursors, activity)) {
             result.setResult(activity);
             return result;
         }
 
         var key = new WaiterKey(userId, clientId);
-        var waiter = new Waiter(requestId, cursors, result);
         result.onTimeout(() -> complete(key, waiter, true));
         result.onError(error -> waiters.remove(key, waiter));
         result.onCompletion(() -> waiters.remove(key, waiter));
@@ -50,7 +87,8 @@ public class ChatActivityService {
                 return result;
             }
             if (previous == null ? waiters.putIfAbsent(key, waiter) != null : !waiters.replace(key, previous, waiter)) continue;
-            if (previous != null) previous.result().setResult(activity);
+            // 被替换的请求也使用它自己的游标和协议，不能混发增量与快照。
+            if (previous != null) complete(key, previous, true);
             break;
         }
         // 覆盖首次查询与注册之间提交的消息。
@@ -60,8 +98,31 @@ public class ChatActivityService {
 
     @TransactionalEventListener(phase = AFTER_COMMIT)
     public void messageCreated(ChatMessageCreatedEvent event) {
+        wakeGroup(event.groupId());
+    }
+
+    @TransactionalEventListener(phase = AFTER_COMMIT)
+    public void messageDeleted(ChatMessageDeletedEvent event) {
+        wakeGroup(event.groupId());
+    }
+
+    private void wakeGroup(UUID groupId) {
         waiters.forEach((key, waiter) -> {
-            if (waiter.cursors().containsKey(event.groupId())) complete(key, waiter, false);
+            if (waiter.cursors().containsKey(groupId)) complete(key, waiter, false);
+        });
+    }
+
+    @TransactionalEventListener(phase = AFTER_COMMIT)
+    public void readChanged(ReadChanged event) {
+        waiters.forEach((key, waiter) -> {
+            if (waiter.snapshot() && key.userId().equals(event.userId())) complete(key, waiter, false);
+        });
+    }
+
+    @TransactionalEventListener(phase = AFTER_COMMIT)
+    public void sessionsRevoked(SessionsRevokedEvent event) {
+        waiters.forEach((key, waiter) -> {
+            if (key.userId().equals(event.userId())) complete(key, waiter, true);
         });
     }
 
@@ -71,15 +132,20 @@ public class ChatActivityService {
     }
 
     private void complete(WaiterKey key, Waiter waiter, boolean timeout) {
-        if (waiters.get(key) != waiter || waiter.result().isSetOrExpired()) return;
+        if (waiter.result().isSetOrExpired()) return;
         try {
-            var activity = mapper.findGroupActivity(key.userId(), waiter.cursors());
+            var activity = query(key.userId(), waiter);
             if (timeout || changed(waiter.cursors(), activity)) waiter.result().setResult(activity);
         } catch (RuntimeException exception) {
             waiter.result().setErrorResult(exception);
         } finally {
             if (waiter.result().isSetOrExpired()) waiters.remove(key, waiter);
         }
+    }
+
+    private List<ChatGroupActivityResponse> query(UUID userId, Waiter waiter) {
+        return waiter.snapshot() ? mapper.findUnreadActivity(userId, waiter.cursors())
+                : mapper.findGroupActivity(userId, waiter.cursors());
     }
 
     private boolean changed(Map<UUID, Long> cursors, List<ChatGroupActivityResponse> activity) {
@@ -90,7 +156,15 @@ public class ChatActivityService {
     private record WaiterKey(UUID userId, UUID clientId) {
     }
 
-    private record Waiter(long requestId, Map<UUID, Long> cursors,
+    /**
+     * 只唤醒本人的活动等待，其他群友不接收已读回执。
+     * @author Wreckloud
+     * @since 2026-12-15
+     */
+    record ReadChanged(UUID userId) {
+    }
+
+    private record Waiter(long requestId, Map<UUID, Long> cursors, boolean snapshot,
                           DeferredResult<List<ChatGroupActivityResponse>> result) {
     }
 }

@@ -36,10 +36,18 @@
         WHERE d.message_id = m.id AND m.group_id = #{groupId} AND m.sender_user_id = #{senderId}
           AND m.id = #{messageId} AND d.attempt_id = #{attemptId}
     </update>
-    <delete id="finishDelivery">
-        DELETE FROM chat_file_delivery WHERE message_id = #{messageId} AND attempt_id = #{attemptId}
-          AND pending_until > now()
-    </delete>
+    <update id="finishDelivery">
+        WITH delivered AS (
+            DELETE FROM chat_file_delivery WHERE message_id = #{messageId} AND attempt_id = #{attemptId}
+                AND pending_until > now() RETURNING message_id
+        ), allocated AS (
+            UPDATE chat_group g SET next_message_sequence = g.next_message_sequence + 1
+            FROM delivered d JOIN chat_message m ON m.id = d.message_id
+            WHERE g.id = m.group_id RETURNING g.next_message_sequence - 1 AS sequence
+        )
+        UPDATE chat_message SET delivery_sequence = allocated.sequence
+        FROM allocated WHERE id = #{messageId}
+    </update>
     <select id="lockGroupForMessageSend" resultType="long" useCache="false" flushCache="true">
         SELECT 1 FROM chat_group WHERE id = #{groupId} FOR UPDATE
     </select>
@@ -219,6 +227,18 @@
             </foreach>
         ) page ORDER BY page.sequence_number
     </select>
+    <sql id="activityGroups">
+        FROM chat_group g
+        JOIN group_member membership ON membership.group_id = g.id AND membership.user_id = #{userId}
+        JOIN app_user u ON u.id = membership.user_id AND u.deleted_at IS NULL AND u.banned_at IS NULL
+        <if test="cursors != null and !cursors.isEmpty()">
+            LEFT JOIN (VALUES
+                <foreach collection="cursors" index="groupId" item="sequence" separator=",">
+                    (CAST(#{groupId, typeHandler=org.apache.ibatis.type.ObjectTypeHandler} AS UUID), CAST(#{sequence} AS BIGINT))
+                </foreach>
+            ) baseline(group_id, sequence) ON baseline.group_id = g.id
+        </if>
+    </sql>
     <select id="findGroupActivity" resultType="com.lycansync.api.chat.dto.ChatGroupActivityResponse" useCache="false">
         SELECT g.id AS group_id, g.next_message_sequence - 1 AS cursor,
         <choose>
@@ -231,19 +251,59 @@
                 ) ELSE 0 END
             </when>
             <otherwise>CAST(0 AS BIGINT)</otherwise>
-        </choose> AS new_messages
-        FROM chat_group g
-        JOIN group_member membership ON membership.group_id = g.id AND membership.user_id = #{userId}
-        JOIN app_user u ON u.id = membership.user_id AND u.deleted_at IS NULL AND u.banned_at IS NULL
-        <if test="cursors != null and !cursors.isEmpty()">
-            LEFT JOIN (VALUES
-                <foreach collection="cursors" index="groupId" item="sequence" separator=",">
-                    (CAST(#{groupId, typeHandler=org.apache.ibatis.type.ObjectTypeHandler} AS UUID), CAST(#{sequence} AS BIGINT))
-                </foreach>
-            ) baseline(group_id, sequence) ON baseline.group_id = g.id
-        </if>
+        </choose> AS new_messages, NULL AS membership_id, NULL AS unread_count, NULL AS last_unread_sequence, NULL AS unread_ids
+        <include refid="activityGroups"/>
         WHERE g.suspended_at IS NULL
     </select>
+    <sql id="readablePeerMessage">
+        m.sender_user_id != membership.user_id AND m.deletion_sequence IS NULL
+        AND m.type IN ('TEXT', 'IMAGE', 'FILE')
+        AND NOT EXISTS (SELECT 1 FROM chat_file_delivery d WHERE d.message_id = m.id)
+    </sql>
+    <sql id="activityChanged">
+        <choose>
+            <when test="cursors != null and !cursors.isEmpty()">
+                baseline.sequence IS DISTINCT FROM g.next_message_sequence - 1 + membership.read_sequence
+            </when>
+            <otherwise>TRUE</otherwise>
+        </choose>
+    </sql>
+    <select id="findUnreadActivity" resultType="com.lycansync.api.chat.dto.ChatGroupActivityResponse" useCache="false">
+        -- 群序号和本人阅读位置都只向前，任一变化都会唤醒等待。未变化的群不重新计数。
+        SELECT g.id AS group_id, g.next_message_sequence - 1 + membership.read_sequence AS cursor,
+               NULL AS new_messages, membership.membership_id, unread.total AS unread_count,
+               unread.latest AS last_unread_sequence, unread.ids AS unread_ids
+        <include refid="activityGroups"/>
+        LEFT JOIN LATERAL (
+            SELECT COALESCE(MAX(page.total), 0) AS total, MAX(page.latest) AS latest,
+                   string_agg(page.id::text, ',' ORDER BY page.position) AS ids
+            FROM (
+                SELECT m.id, COALESCE(m.delivery_sequence, m.sequence_number) AS position,
+                       COUNT(*) OVER () AS total, MAX(COALESCE(m.delivery_sequence, m.sequence_number)) OVER () AS latest
+                FROM chat_message m
+                WHERE <include refid="activityChanged"/>
+                  AND m.group_id = g.id AND COALESCE(m.delivery_sequence, m.sequence_number) > membership.read_sequence
+                  AND <include refid="readablePeerMessage"/>
+                ORDER BY position LIMIT 30
+            ) page
+        ) unread ON <include refid="activityChanged"/>
+        WHERE g.suspended_at IS NULL
+    </select>
+    <select id="lockReadPosition" resultType="com.lycansync.api.chat.mapper.ChatMapper$ReadPosition" useCache="false" flushCache="true">
+        SELECT membership.read_sequence, COALESCE(m.delivery_sequence, m.sequence_number) AS message_sequence
+        FROM group_member membership
+        JOIN chat_group g ON g.id = membership.group_id AND g.suspended_at IS NULL
+        JOIN app_user u ON u.id = membership.user_id AND u.deleted_at IS NULL AND u.banned_at IS NULL
+        JOIN auth_session s ON s.user_id = u.id AND s.token_hash = #{sessionHash} AND s.expires_at > clock_timestamp()
+        JOIN chat_message m ON m.group_id = membership.group_id AND m.id = #{messageId}
+        WHERE membership.user_id = #{userId} AND membership.group_id = #{groupId}
+          AND membership.membership_id = #{membershipId} AND <include refid="readablePeerMessage"/>
+        FOR UPDATE OF membership FOR KEY SHARE OF s
+    </select>
+    <update id="advanceReadPosition">
+        UPDATE group_member SET read_sequence = #{sequence}
+        WHERE group_id = #{groupId} AND user_id = #{userId} AND read_sequence &lt; #{sequence}
+    </update>
     <select id="findMessages" resultType="com.lycansync.api.chat.model.ChatMessageView">
         SELECT page.id, page.sender_user_id, page.sender_nickname, page.type, page.content, page.created_at,
                page.attachment_id, page.attachment_content_type, page.attachment_width,
