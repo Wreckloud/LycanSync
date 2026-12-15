@@ -358,6 +358,28 @@ class VoiceSessionApplicationIT extends RtcApplicationFixture {
     }
 
     @Test
+    void multiplePreflightsReportUncertainGrantEvenWhenGroupDeletionSucceeded() throws Exception {
+        UUID group = createGroup();
+        var credential = join(sessionToken, new LocalRtcTokenRequest(group, UUID.randomUUID(), 0L));
+        for (int i = 0; i < 2; i++) {
+            mockMvc.perform(get("/internal/rtc/access").header("X-Lycan-Rtc-Gateway", "2")
+                    .header("Authorization", "Bearer " + credential.token())).andExpect(status().isNoContent());
+        }
+        sessions.grant(sessions.find(userId), "PA_pending", Instant.now());
+        var pending = sessions.find(userId);
+        mockMvc.perform(delete("/api/groups/{id}", group).header("Authorization", "Bearer " + sessionToken))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("RTC_SERVICE_UNAVAILABLE"))
+                .andExpect(jsonPath("$.detail").value("权限变更已生效，语音断开尚未确认，服务器将继续重试。"));
+        assertThat(sessions.find(userId).cancelled()).isTrue();
+        assertThat(sessions.activate(pending, "RM_old", Instant.now())).isZero();
+        token(second, new LocalRtcTokenRequest(group, UUID.randomUUID(), state(second).version()))
+                .andExpect(status().isNotFound());
+        voice.expire();
+        assertThat(state(second).state()).isEqualTo("GRANTING");
+    }
+
+    @Test
     void expiredRemovalBudgetReportsPendingAfterCommitAndCleanupRetries(
             @Autowired GroupRtcAccessService access,
             @Autowired TransactionTemplate transactions) throws Exception {
