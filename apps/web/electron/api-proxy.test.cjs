@@ -831,7 +831,7 @@ test('无效兑换响应不写入凭据，也不伪报网络失败', async () =>
 });
 
 test('已登录时拒绝兑换，不转发也不保存新凭据', async () => {
-  for (const path of ['access/redeem', 'account/recover', 'qq/exchange']) {
+  for (const path of ['access/redeem', 'account/recover', 'qq/exchange', 'devices/exchange']) {
     let saved = false;
     const { serve, forwarded } = proxyFixture({ saveSession: async () => { saved = true; } });
     const response = await serve(new Request('lycan://app/api/auth/' + path, { method: 'POST', body: '{}' }));

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
+import { multiDeviceEnabled } from '../../auth/multiDevice';
+import LoginDevices from './LoginDevices.vue';
 import { X } from '@lucide/vue';
 import { authRequest, setBrowserSession } from '../../auth/authApi';
 import InlineFeedback from '../InlineFeedback.vue';
@@ -222,6 +224,7 @@ onScopeDispose(() => { document.removeEventListener('visibilitychange', closureV
         </div>
       </div>
     </template>
+    <LoginDevices v-if="section === 'account' && active && multiDeviceEnabled()" :disabled="leaving || busy" />
     <template v-if="section === 'account' && status?.incomingTransfer">
       <h2>接任服主</h2><p>{{ status.incomingTransfer.ownerNickname }} 希望将服主转让给你。确认前请设置自己的恢复密码。</p>
       <button type="button" class="settings-button settings-control" :disabled="busy || leaving" @click="toggle('accept')">查看转让</button>

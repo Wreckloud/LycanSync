@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { setMultiDeviceEnabled } from './auth/multiDevice';
+import { multiDeviceEnabled, setMultiDeviceEnabled } from './auth/multiDevice';
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { ChevronDown, Minus, Square, UserRound, X } from '@lucide/vue';
 import App from './App.vue';
@@ -13,6 +13,7 @@ import RecoveryPasswordDialog from './components/RecoveryPasswordDialog.vue';
 import DialogTransition from './components/DialogTransition.vue';
 import ExpandSection from './components/ExpandSection.vue';
 import OwnerRecoveryCard from './components/OwnerRecoveryCard.vue';
+import DeviceLoginCard from './components/DeviceLoginCard.vue';
 import type { AccessOffer, EntryOffer } from './auth/accountAccess';
 import { groupInvitationUrl } from './group/groupInvitation';
 import {
@@ -48,6 +49,7 @@ const ready = ref(false);
 const qqAvailable = ref(false);
 const initialized = ref<boolean | null>(null);
 const recoveryOpen = ref(false);
+const pairingOpen = ref(false);
 const accessOffer = ref<AccessOffer | null>(null);
 const groupInvitation = ref('');
 const onboarding = ref(false);
@@ -199,7 +201,7 @@ function acceptSession(result: { sessionToken?: string; user: AuthUser }) {
 async function completeAccess(result: { sessionToken?: string; user: AuthUser }, kind: string) {
   acceptSession(result);
   accessOffer.value = null;
-  onboarding.value = kind !== 'RECOVERY';
+  onboarding.value = kind !== 'RECOVERY' && kind !== 'PAIRING';
   autoLogin.value = true;
   manualEntryRequired.value = true;
   if (desktop) {
@@ -520,6 +522,8 @@ onMounted(async () => {
       <AccountAccessPrompt v-if="accessOffer && ready" :offer="accessOffer" :current-user="user ?? entryUser" :current-server="serverAddress || pageOrigin"
         :qq-available="qqAvailable && !!desktop" :qq-busy="qq.busy.value" :qq-finishing="qq.finishing.value" :qq-error="qq.error.value"
         @qq-login="qq.start(false, $event)" @cancel="qq.cancel(); accessOffer = null" @joined="completeAccess" />
+      <DeviceLoginCard v-else-if="pairingOpen && !entryUser && multiDeviceEnabled()" @cancel="pairingOpen = false"
+        @paired="pairingOpen = false; completeAccess($event, 'PAIRING')" />
       <OwnerRecoveryCard v-else-if="recoveryOpen && !entryUser" @cancel="recoveryOpen = false"
         @recovered="recoveryOpen = false; completeAccess($event, 'RECOVERY')" />
       <section v-else class="auth-card">
@@ -536,6 +540,7 @@ onMounted(async () => {
           <template v-if="!entryUser">
             <div class="auth-guest">
               <p v-if="initialized === false">服务器尚未激活，请等待服主完成激活。</p>
+              <p v-else-if="initialized === true && multiDeviceEnabled()">已有账号可用已登录的设备确认登录。首次加入请使用邀请链接。</p>
               <p v-else-if="initialized === true && qqAvailable">已绑定 QQ 的账号可直接登录。首次注册请先打开邀请链接。</p>
               <p v-else-if="initialized === true">使用服主分享的邀请链接即可加入。更换设备或需要重新登录时，请向服主获取新的恢复链接。</p>
               <p v-else>暂时无法确认服务器是否已激活，请重新连接。</p>
@@ -549,6 +554,8 @@ onMounted(async () => {
         <p v-if="error && !removeConfirm && !logoutTarget" role="alert" class="auth-error">{{ error }}</p>
         <section v-if="ready" class="auth-server-settings">
           <template v-if="!entryUser">
+            <button v-if="initialized && multiDeviceEnabled()" class="confirm-button" type="button"
+              :disabled="qq.busy.value || submitting || removing" @click="pairingOpen = true">用其他设备登录</button>
             <div v-if="qqAvailable" class="auth-qq-login">
               <button type="button" class="settings-button qq-login-button"
                 :disabled="qq.busy.value || submitting || removing" @click="qq.start()">QQ 登录</button>

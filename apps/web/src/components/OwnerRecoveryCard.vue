@@ -28,7 +28,7 @@ async function recover() {
 <template>
   <section class="auth-card owner-recovery-card">
     <h1>群组恢复</h1>
-    <p>使用恢复密码，重新恢复服主权限。</p>
+    <p>恢复后，其他设备会退出此账号。</p>
     <form @submit.prevent="recover">
       <PasswordField id="owner-recovery-password" v-model="password" label="恢复密码" :disabled="busy" required />
       <footer class="card-actions">
