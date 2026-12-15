@@ -8,6 +8,7 @@ import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.auth.service.AccessLinkService;
 import com.lycansync.api.auth.service.AuthSecrets;
 import com.lycansync.api.auth.service.AuthService;
+import com.lycansync.api.auth.service.DeviceService;
 import com.lycansync.api.auth.service.AccountLifecycleService;
 import com.lycansync.api.auth.service.LocalAuthService;
 import com.lycansync.api.auth.dto.LocalLoginRequest;
@@ -53,6 +54,7 @@ class AccessLinkApplicationIT {
     }
     @Autowired private AccessLinkService links;
     @Autowired private AuthService sessions;
+    @Autowired private DeviceService devices;
     @Autowired private LocalAuthService local;
     @Autowired private AccountLifecycleService lifecycle;
     @Autowired private AccountLifecycleMapper accounts;
@@ -67,6 +69,59 @@ class AccessLinkApplicationIT {
         var result = links.redeem(token(activation), AuthSecrets.generate(), null, "owner-recovery-test-password");
         owner = sessions.authenticate(result.sessionToken());
         assertThat(owner.administrator()).isTrue();
+    }
+
+    @Test
+    void pairingRequiresOriginalProofAndLiveApprovalAndNeverDisclosesOtherAccounts() {
+        var reader = local.register(new LocalRegistrationRequest("Reader", "reader-password"));
+        var a = sessions.authenticate(reader.sessionToken());
+        var request = devices.start("我的电脑");
+        var preview = devices.preview(a, request.code());
+        assertThat(preview.pairing().checkCode()).isEqualTo(request.checkCode());
+        assertThatThrownBy(() -> devices.exchange(request.proof())).isInstanceOf(AuthException.class);
+        devices.approve(a, preview.pairing().id(), null);
+        assertThatThrownBy(() -> devices.approve(a, preview.pairing().id(), null)).isInstanceOf(AuthException.class);
+        assertThatThrownBy(() -> devices.exchange(AuthSecrets.generate())).isInstanceOf(AuthException.class);
+        var b = devices.exchange(request.proof());
+        assertThat(b.user().id()).isEqualTo(a.id());
+        assertThat(devices.exchange(request.proof()).sessionToken()).isEqualTo(b.sessionToken());
+        var list = devices.list(a);
+        assertThat(list).hasSize(2);
+        assertThat(list.get(0).current()).isTrue();
+        assertThat(list.get(1).deviceName()).isEqualTo("我的电脑");
+        assertThat(devices.list(owner)).hasSize(1);
+        assertThatThrownBy(() -> devices.revoke(owner, list.get(1).id())).isInstanceOf(AuthException.class);
+        assertThatThrownBy(() -> devices.revoke(a, list.get(0).id())).isInstanceOf(AuthException.class);
+        devices.revoke(a, list.get(1).id());
+        assertThatThrownBy(() -> sessions.authenticate(b.sessionToken())).isInstanceOf(AuthException.class);
+        assertThatThrownBy(() -> devices.exchange(request.proof())).isInstanceOf(AuthException.class);
+        assertThat(devices.list(a)).hasSize(1);
+    }
+
+    @Test
+    void pairingRejectsCancelledExpiredAndRevokedApprovalsAndRequiresOwnerPassword() {
+        var cancelled = devices.start("新设备");
+        var preview = devices.preview(owner, cancelled.code());
+        devices.cancel(cancelled.proof());
+        assertThatThrownBy(() -> devices.approve(owner, preview.pairing().id(), "owner-recovery-test-password"))
+                .isInstanceOf(AuthException.class);
+        var request = devices.start("新设备");
+        var id = devices.preview(owner, request.code()).pairing().id();
+        assertThatThrownBy(() -> devices.approve(owner, id, null)).isInstanceOf(AuthException.class);
+        devices.approve(owner, id, "owner-recovery-test-password");
+        var b = sessions.authenticate(devices.exchange(request.proof()).sessionToken());
+        var another = devices.start("另一台电脑");
+        devices.approve(b, devices.preview(b, another.code()).pairing().id(), "owner-recovery-test-password");
+        var pending = devices.start("尚未领取");
+        devices.approve(owner, devices.preview(owner, pending.code()).pairing().id(), "owner-recovery-test-password");
+        devices.revoke(owner, null);
+        assertThatThrownBy(() -> devices.exchange(pending.proof())).isInstanceOf(AuthException.class);
+        assertThatThrownBy(() -> devices.exchange(another.proof())).isInstanceOf(AuthException.class);
+        assertThatThrownBy(() -> devices.revoke(b, null)).isInstanceOf(AuthException.class);
+        var expired = devices.start("新设备");
+        jdbc.sql("UPDATE auth_device_pairing SET expires_at = now() WHERE code = ?").param(expired.code()).update();
+        assertThatThrownBy(() -> devices.preview(owner, expired.code())).isInstanceOf(AuthException.class);
+        assertThat(devices.list(owner)).hasSize(1);
     }
 
     @Test

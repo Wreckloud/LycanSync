@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lycansync.api.auth.mapper.DeviceMapper">
+    <select id="devices" resultType="com.lycansync.api.auth.mapper.DeviceMapper$Device">
+        SELECT id, device_name, created_at, last_used_at, token_hash = #{hash} AS current
+        FROM auth_session WHERE user_id = #{userId} AND expires_at &gt; #{now}
+        ORDER BY (token_hash = #{hash}) DESC, last_used_at DESC NULLS LAST, id
+    </select>
+    <delete id="revoke">
+        DELETE FROM auth_session WHERE user_id = #{userId} AND token_hash != #{hash}
+        <if test="id != null">AND id = #{id}</if>
+    </delete>
+    <insert id="insert">
+        INSERT INTO auth_device_pairing(id, code, check_code, proof_hash, device_name, expires_at)
+        VALUES (#{pair.id}, #{code}, #{pair.checkCode}, #{proof}, #{pair.deviceName}, #{pair.expiresAt})
+        ON CONFLICT (code) DO NOTHING
+    </insert>
+    <select id="preview" resultType="com.lycansync.api.auth.mapper.DeviceMapper$Pairing">
+        SELECT id, device_name, check_code, expires_at FROM auth_device_pairing
+        WHERE code = #{code} AND expires_at &gt; #{now} AND approved_session_id IS NULL
+    </select>
+    <update id="approve">
+        UPDATE auth_device_pairing p SET approved_session_id = s.id, approved_as_owner = #{owner}
+        FROM auth_session s WHERE s.token_hash = #{hash} AND s.expires_at &gt; #{now}
+        AND p.id = #{id} AND p.expires_at &gt; #{now} AND p.approved_session_id IS NULL
+    </update>
+    <select id="approvalAccount" resultType="string">
+        SELECT s.user_id FROM auth_device_pairing p JOIN auth_session s ON s.id = p.approved_session_id
+        WHERE p.proof_hash = #{proof}
+    </select>
+    <select id="lockApproval" resultType="com.lycansync.api.auth.mapper.DeviceMapper$Approval">
+        SELECT s.user_id, p.approved_as_owner AS owner, p.device_name, p.consumed
+        FROM auth_device_pairing p JOIN auth_session s ON s.id = p.approved_session_id
+        WHERE p.proof_hash = #{proof} AND p.expires_at &gt; #{now} AND s.expires_at &gt; #{now}
+        FOR UPDATE OF p
+    </select>
+    <update id="consume">UPDATE auth_device_pairing SET consumed = TRUE WHERE proof_hash = #{proof}</update>
+    <update id="nameDevice">UPDATE auth_session SET device_name = #{deviceName} WHERE token_hash = #{hash}</update>
+    <delete id="cancelApprovals">
+        DELETE FROM auth_device_pairing p USING auth_session s
+        WHERE s.id = p.approved_session_id AND s.user_id = #{userId} AND NOT p.consumed
+    </delete>
+    <delete id="cancel">DELETE FROM auth_device_pairing WHERE proof_hash = #{proof} AND NOT consumed</delete>
+    <delete id="deleteExpired">DELETE FROM auth_device_pairing WHERE expires_at &lt;= #{now}</delete>
+</mapper>
