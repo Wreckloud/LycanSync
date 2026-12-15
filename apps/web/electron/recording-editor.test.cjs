@@ -257,7 +257,7 @@ test('进度到 100 后登记成品失败，重开列表仍只有原片且无残
   assert.deepEqual(progress, [100, 'registering']);
   const reopened = createRecordingLibrary({ dataDirectory: f.root, isActive: () => false });
   assert.deepEqual((await reopened.list()).items.map(entry => entry.id), [f.id]);
-  assert.deepEqual((await fs.readdir(f.root)).filter(name => name.endsWith('.partial') || name.endsWith('.mp4')), []);
+  assert.deepEqual((await fs.readdir(f.root)).sort(), [basename(f.path), 'recording-library.json'].sort());
   assert.equal(await fs.readFile(f.path, 'utf8'), 'source');
 });
 test('磁盘空间不足时报告写入原因并清理临时片段', async context => {

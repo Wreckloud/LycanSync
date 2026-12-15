@@ -1,5 +1,6 @@
 const fs = require('node:fs/promises');
 const { basename, dirname, isAbsolute, join } = require('node:path');
+const { writeSettings } = require('./write-settings.cjs');
 
 const ID = /^[a-f0-9-]{36}$/i;
 const EXACT_FILE_ID_PREFIX = 'v2:';
@@ -53,9 +54,7 @@ function createRecordingLibrary({ dataDirectory, isActive, io = fs }) {
     return result;
   }
   async function save(next) {
-    await io.mkdir(dataDirectory, { recursive: true });
-    await io.writeFile(indexPath + '.pending', JSON.stringify({ schemaVersion: 1, entries: next }));
-    await io.rename(indexPath + '.pending', indexPath);
+    await writeSettings(indexPath, JSON.stringify({ schemaVersion: 1, entries: next }), io);
     entries = next;
   }
   function change(update) {

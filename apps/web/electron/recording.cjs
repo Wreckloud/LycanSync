@@ -1,7 +1,8 @@
-const { mkdir, readFile, writeFile, rename, open, stat, statfs } = require('node:fs/promises');
+const fs = require('node:fs/promises');
 const { join, isAbsolute } = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { createRecordingLibrary, recordingFileName } = require('./recording-library.cjs');
+const { writeSettings } = require('./write-settings.cjs');
 
 const RECORDING_CODES = new Set(['recordingShareUnavailable', 'recordingBusy', 'recordingPathInvalid',
   'recordingHardwareEncoderUnavailable', 'recordingEncoderStartFailed', 'recordingAudioEncoderUnavailable',
@@ -15,7 +16,7 @@ function recordingError(error) {
 
 // 主进程唯一持有录像路径、文件段和输出状态；页面只能修改偏好及请求开始／停止。
 function createRecording({ dataDirectory, host, getVideo, getApplicationName = () => '窗口', ensureAudio, releaseAudio, ensureVoice, releaseVoice, onChange, onDiagnostic,
-  io = { mkdir, readFile, writeFile, rename, open, stat, statfs }, createId = randomUUID }) {
+  io = fs, createId = randomUUID }) {
   const settingsPath = join(dataDirectory, 'recording-settings.json');
   const defaultDirectory = join(dataDirectory, 'recordings');
   let settings = { directory: defaultDirectory, autoRecord: false, applicationAudio: true, microphone: true, friends: true,
@@ -65,9 +66,7 @@ function createRecording({ dataDirectory, host, getVideo, getApplicationName = (
       if (typeof next.directory !== 'string' || !isAbsolute(next.directory) || next.directory.includes('\0')
           || !['autoRecord', 'applicationAudio', 'microphone', 'friends'].every(key => typeof next[key] === 'boolean')
           || ![720, 1080, 1440].includes(next.videoHeight) || ![30, 60, 120].includes(next.videoFps)) throw new Error('recordingPathInvalid');
-      await io.mkdir(dataDirectory, { recursive: true });
-      await io.writeFile(settingsPath + '.pending', JSON.stringify(next));
-      await io.rename(settingsPath + '.pending', settingsPath);
+      await writeSettings(settingsPath, JSON.stringify(next), io);
       settings = next;
       return { ...settings };
     });

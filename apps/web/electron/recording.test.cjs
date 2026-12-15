@@ -30,6 +30,24 @@ async function fixture(context, overrides = {}) {
   return { recording, root, calls, events, diagnostics, setVideo: value => { video = value; } };
 }
 
+test('录像设置保存失败保留原值并清理本次临时文件，之后仍能重试', async context => {
+  const fs = require('node:fs/promises');
+  let blocked = false;
+  const f = await fixture(context, { io: { ...fs, async rename(from, to) {
+    if (blocked) throw new Error('settings busy');
+    return fs.rename(from, to);
+  } } });
+  const original = await f.recording.configure({ microphone: true });
+  const file = join(f.root, 'recording-settings.json');
+  blocked = true;
+  await assert.rejects(f.recording.configure({ microphone: false }), /settings busy/);
+  assert.deepEqual(await fs.readdir(f.root), ['recording-settings.json']);
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), original);
+  assert.deepEqual(await f.recording.load(), original);
+  blocked = false;
+  assert.equal((await f.recording.configure({ microphone: false })).microphone, false);
+});
+
 test('默认录入应用声音、麦克风和朋友语音，主进程生成独占文件，停止保存不停止共享', async context => {
   const f = await fixture(context);
   const settings = await f.recording.load();
