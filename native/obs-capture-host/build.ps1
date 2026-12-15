@@ -27,20 +27,28 @@ foreach ($tool in @($dumpbin, $librarian, $cmake)) {
 
 function Get-VerifiedArchive([string]$Name, [string]$Sha256, [string]$Url = '') {
     $archive = Join-Path $downloadDirectory $Name
-    if (-not (Test-Path -LiteralPath $archive)) {
-        if ($Offline) { throw "离线缓存缺少 $Name。" }
-        $partialArchive = "$archive.download"
-        Write-Host "下载固定版本官方文件：$Name"
-        if (-not $Url) { $Url = "https://github.com/obsproject/obs-studio/releases/download/32.2.2/$Name" }
-        & curl.exe --fail --location --silent --show-error --connect-timeout 20 --max-time 900 --retry 2 --continue-at - --output $partialArchive $Url
-        if ($LASTEXITCODE -ne 0) { throw "下载失败：$Name；未完成文件仅留在构建缓存。" }
-        if ((Get-FileHash -LiteralPath $partialArchive -Algorithm SHA256).Hash -ine $Sha256) {
-            throw "官方文件 SHA-256 不匹配：$Name；拒绝解压或使用。"
-        }
-        Move-Item -LiteralPath $partialArchive -Destination $archive
+    $cached = Test-Path -LiteralPath $archive -PathType Leaf
+    if ($cached) {
+        if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ieq $Sha256) { return $archive }
+        if ($Offline) { throw "离线缓存 SHA-256 不匹配：$archive。请联网运行构建脚本以重新下载。" }
+    } elseif ($Offline) {
+        throw "离线缓存缺少 $archive。"
     }
-    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine $Sha256) {
-        throw "缓存 SHA-256 不匹配：$Name；请移走损坏文件后重试。"
+
+    $partialArchive = "$archive.download"
+    Write-Host "下载固定版本官方文件：$Name"
+    if (-not $Url) { $Url = "https://github.com/obsproject/obs-studio/releases/download/32.2.2/$Name" }
+    & curl.exe --fail --location --silent --show-error --connect-timeout 20 --max-time 900 --retry 2 --continue-at - --output $partialArchive $Url
+    if ($LASTEXITCODE -ne 0) { throw "下载失败：$Name；未完成文件仅留在构建缓存。" }
+    if ((Get-FileHash -LiteralPath $partialArchive -Algorithm SHA256).Hash -ine $Sha256) {
+        # 校验已失败的完整下载不能作为下次断点续传的起点。
+        Remove-Item -LiteralPath $partialArchive
+        throw "官方文件 SHA-256 不匹配：$Name；拒绝解压或使用。"
+    }
+    if ($cached) {
+        [IO.File]::Replace($partialArchive, $archive, [NullString]::Value)
+    } else {
+        Move-Item -LiteralPath $partialArchive -Destination $archive
     }
     return $archive
 }
