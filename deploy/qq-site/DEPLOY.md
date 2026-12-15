@@ -1,6 +1,8 @@
 # QQ 官网与账号入口
 
-此部署只提供官网、QQ 授权、账号及资料接口，不启动媒体服务器，也不迁移局域网测试库。适用于现有 Nginx 公网服务器，独立使用 `voice.example.com` 和本机 `127.0.0.1:18081`，不替换主域名网站。
+此部署用于官网、QQ 授权、账号及资料，运行共用的 API，不启动媒体服务器，也不迁移局域网测试库。适用于现有 Nginx 公网服务器，独立使用 `voice.example.com` 和本机 `127.0.0.1:18081`，不替换主域名网站。
+
+**已有部署先完成下方的[升级前检查](#升级前检查)，再重建容器。** 首次部署直接按以下步骤操作。
 
 1. 在私有部署目录放置本目录文件及编译后的 `api.jar`。从 `.env.example` 复制私有 `.env`，填写 `SERVER_DOMAIN`、`POSTGRES_PASSWORD`、`QQ_APP_ID`、`QQ_APP_KEY`；备案号和维护者联系地址分别通过 `SITE_ICP_NUMBER`、`SITE_CONTACT_URL` 设置，权限设为 `600`；不要提交或显示它的内容。
 2. `docker compose up -d --build`。数据库不对外开放；首次启动自动执行 Flyway 迁移，包括 V18 QQ 关联、V19 账号生命周期字段及 V20 QQ 登录配置。已有部署升级前先备份数据库。确认 `curl --fail http://127.0.0.1:18081/actuator/health` 成功。
@@ -12,4 +14,20 @@
 
 网页会话仅保存在当前页面内存；QQ access token 不落库、不发给浏览器或桌面。授权请求与发起端随机校验值绑定；桌面通过系统浏览器授权并返回原客户端。原账号需先登录，再主动绑定 QQ，不能按昵称合并。
 
-升级前备份独立 PostgreSQL 卷；不要将这套账号库当成已迁移的测试服务器。`Dockerfile` 不包含媒体或音效处理工具，不能作为完整语音服务器发布包使用。
+## 升级前检查
+
+旧模板挂载了 `chat-files` 卷，但 API 默认将附件写在容器内的 `/app/var/chat-files`。重建容器会丢失该目录里的文件。新模板通过 `CHAT_FILE_STORAGE_DIR` 使用已有卷 `/var/chat-files`，不会自动搬移旧文件。
+
+1. 在原部署目录确认 Compose 项目名和卷名不变，暂停外部写入。用 `docker compose exec api sh -c 'echo "${CHAT_FILE_STORAGE_DIR:-/app/var/chat-files}"'` 核实旧存储路径。若有自定义挂载或路径，先按实际位置核对。确认旧目录是否存在、是否有内容，并检查卷中已有文件。检查失败时保留旧容器，禁止把读取失败当成空目录。
+2. 停止 API（`docker compose stop api`），保留容器。备份独立 PostgreSQL 数据库、附件卷、旧版配置及程序到受限目录。确认备份可读且可恢复，保护其中的账号凭据和用户文件。检查和备份完成前不要执行 `down` 或重建。
+3. 旧目录不存在或为空时无需迁移。有文件时，把 `BACKUP_DIR` 设为本次私有备份的绝对路径，在其中建立空的 `legacy` 目录。以下命令先从已停止的旧容器备份文件，再用临时容器只读挂载这份备份。每步成功后再继续。
+
+   ```sh
+   docker compose cp api:/app/var/chat-files/. "${BACKUP_DIR:?}/legacy/"
+   docker compose run --rm --no-deps -v "${BACKUP_DIR:?}/legacy:/legacy:ro" --entrypoint sh api
+   ```
+
+   在临时容器内核对 `/legacy` 和 `/var/chat-files`。同名文件先比对 SHA-256，内容不同则停止并核对数据库记录，禁止覆盖。确认无冲突后用服务用户（UID/GID 10001）执行 `cp -Rn /legacy/. /var/chat-files/`，按原相对路径补入缺失文件。核对每个旧文件的路径、摘要及服务用户读写权限，退出临时容器后再重建。
+4. 重建后确认健康检查、账号登录和原有附件读取正常，再恢复外部写入。若验证失败，保持停写，回退到匹配的程序、配置和数据备份。回退版本也应显式指定已核对的存储目录。不要删除旧备份或使用 `down -v`。
+
+不要将这套账号库当成已迁移的测试服务器。`Dockerfile` 不包含媒体或音效处理工具，不能作为完整语音服务器发布包使用。

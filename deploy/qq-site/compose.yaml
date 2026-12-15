@@ -31,6 +31,7 @@ services:
       ACCOUNT_PUBLIC_URL: https://${SERVER_DOMAIN:?请填写私有 .env 中的 SERVER_DOMAIN}
       ACCOUNT_SERVER_NAME: LycanSync
       ACCOUNT_BOOTSTRAP_FILE: /var/bootstrap/admin-activation.txt
+      CHAT_FILE_STORAGE_DIR: /var/chat-files
       LYCANSYNC_ACCOUNT_TRUST_PROXY: "true"
       QQ_ENABLED: "true"
       QQ_APP_ID: ${QQ_APP_ID:?请填写私有 .env}
