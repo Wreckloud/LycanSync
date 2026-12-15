@@ -94,8 +94,6 @@ try {
             throw "暂存文件与构建记录不符，可能正在重新构建：$($entry.name)"
         }
     }
-    Copy-Item -LiteralPath (Join-Path $downloadDirectory $installerName) -Destination (Join-Path $downloadDirectory 'LycanSync-setup.exe')
-    Copy-Item -LiteralPath (Join-Path $downloadDirectory "$installerName.blockmap") -Destination (Join-Path $downloadDirectory 'LycanSync-setup.exe.blockmap')
     foreach ($bundleFile in $bundleFiles) {
         $destination = Join-Path $bundleDirectory $bundleFile
         New-Item -ItemType Directory -Force -Path (Split-Path $destination -Parent) | Out-Null
@@ -108,7 +106,7 @@ try {
         throw 'LiveKit 暂存文件与校验记录不一致。'
     }
     # 只压入明确材料；新包完整生成前不覆盖原部署包，也不读取旧输出目录。
-    $downloadEntries = @($downloadFiles + $recordName + 'LycanSync-setup.exe' + 'LycanSync-setup.exe.blockmap') `
+    $downloadEntries = @($downloadFiles + $recordName) `
         | ForEach-Object { "downloads/$_" }
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
     $archive = [IO.Compression.ZipFile]::Open($temporaryArchive, [IO.Compression.ZipArchiveMode]::Create)

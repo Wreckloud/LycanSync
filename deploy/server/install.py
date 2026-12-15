@@ -60,15 +60,53 @@ def initialize_config():
         os.unlink(tmp.name)
 
 
+def prepare_downloads(directory):
+    manifest = (directory / "latest.yml").read_text(encoding="utf-8")
+    versions = re.findall(r"^version: (.*)$", manifest, re.M)
+    paths = re.findall(r"^path: (.*)$", manifest, re.M)
+    if len(versions) != 1 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?", versions[0]):
+        raise ValueError("latest.yml 中的版本无效。")
+    installer = f"LycanSync-{versions[0]}-windows-x64-setup.exe"
+    if paths != [installer]:
+        raise ValueError("latest.yml 中的安装包名称与版本不符。")
+
+    # 两个链接都能建立后再替换旧入口，避免缺少块表时只切换了安装包。
+    with tempfile.TemporaryDirectory(dir=directory) as staging:
+        pending = []
+        for suffix in ("", ".blockmap"):
+            source = directory / (installer + suffix)
+            alias = directory / ("LycanSync-setup.exe" + suffix)
+            if source.is_symlink() or not source.is_file() or not source.stat().st_size:
+                raise ValueError(f"缺少有效的 {source}，请检查发布包是否完整。")
+            if alias.is_dir():
+                raise ValueError(f"下载入口被目录占用：{alias}")
+            if not alias.is_symlink() and alias.is_file() and source.samefile(alias):
+                continue
+            link = Path(staging) / alias.name
+            try:
+                os.link(source, link)
+            except OSError as error:
+                raise OSError(f"无法创建下载入口 {alias}，请检查目录写入权限和硬链接支持。") from error
+            pending.append((link, alias))
+        for link, alias in pending:
+            link.replace(alias)
+
+
 def main():
     os.chdir(Path(__file__).resolve().parent)
-    for name in ("api.jar", "livekit/livekit-server", "downloads/LycanSync-setup.exe", "downloads/latest.yml"):
+    if sys.argv[1:] == ["--prepare-downloads"]:
+        prepare_downloads(Path("downloads"))
+        return
+    if sys.argv[1:]:
+        sys.exit("用法：python3 install.py [--prepare-downloads]")
+    for name in ("api.jar", "livekit/livekit-server", "downloads/latest.yml"):
         if not Path(name).is_file():
             sys.exit(f"缺少 {name}，请解压完整服务端发布包后重试。")
     compose = ["docker", "compose"]
     subprocess.run(compose + ["version"], check=True)
     initialize_config()
     subprocess.run(compose + ["config", "--quiet"], check=True)
+    prepare_downloads(Path("downloads"))
     subprocess.run(compose + ["up", "-d", "--no-recreate"], check=True)
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:

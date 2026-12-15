@@ -71,7 +71,8 @@ try {
     if ('install.py' -cnotin $names) { throw '部署 ZIP 缺少首次安装入口' }
     if ('QUICKSTART.md' -cnotin $names) { throw '部署 ZIP 缺少服主首次安装手册' }
     if ($zip.Entries | Where-Object { $_.FullName.Contains('\') }) { throw 'ZIP 含非 Linux 目录分隔符' }
-    foreach ($name in @($files + $recordName + 'LycanSync-setup.exe' + 'LycanSync-setup.exe.blockmap')) {
+    if ($names -match '^downloads/LycanSync-setup\.exe(\.blockmap)?$') { throw 'ZIP 不应重复打包下载别名' }
+    foreach ($name in @($files + $recordName)) {
         $entry = $zip.Entries | Where-Object { $_.FullName.Replace('\', '/') -ceq "downloads/$name" }
         if (-not $entry) { throw "部署 ZIP 缺少 $name" }
         if ($name -ceq $sourceName -and $entry.CompressedLength -lt $entry.Length) {

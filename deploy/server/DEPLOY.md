@@ -1,6 +1,6 @@
 # LycanSync 单机部署包
 
-本包用于当前测试阶段，面向 Linux x86_64，需预先安装 Docker Engine 和 Docker Compose v2。不需要在服务器安装 Java、Node 或 Rust。首次启动仍需要联网拉取镜像并构建 API 镜像；本包不是离线镜像包。
+本包用于当前测试阶段，面向 Linux x86_64，需预先安装 Docker Engine、Docker Compose v2 和 Python 3，下载目录所在文件系统需支持硬链接。不需要在服务器安装 Java、Node 或 Rust。首次启动仍需要联网拉取镜像并构建 API 镜像。
 
 Ubuntu 24.04 或 CentOS Stream 9/10 可按各自的 [Docker 官方安装说明](https://docs.docker.com/engine/install/) 准备环境；旧 CentOS 的版本和已有 Docker 需先核实，不保证可运行当前镜像。Caddy 文件挂载使用 `ro,Z` 以适配 SELinux，不要求关闭 SELinux。
 
@@ -50,7 +50,7 @@ nano .env
 ```bash
 chmod 600 .env
 docker compose config --quiet
-docker compose up -d --build
+python3 install.py --prepare-downloads && docker compose up -d --build
 docker compose ps
 docker compose logs --tail=100 api livekit caddy
 curl https://你的域名/actuator/health
@@ -142,7 +142,9 @@ git ls-remote origin refs/heads/main
 
 **3. 上传到私有暂存目录。** 用既有 SSH 身份连接发布机，先核对主机指纹与 `hostname`，然后检查现行 `downloads/latest.yml`、磁盘余量和写权限。新建仅发布账号可读写的版本目录。用 SCP 上传 `$record.files` 对应的五个文件及 `$receipt`，发行目录以外的文件无需上传。朋友正在语音时可以用 `scp -l 12000` 将本次上传限速到约 12 Mbit/s。将远端发行记录的 `sha256sum` 与上一步留存的散列比较，再逐项核对暂存文件的字节数与 SHA-256。升级入口与回退步骤见下方。
 
-完整客户端构建会生成分发校验记录与 `LycanSync-版本-THIRD-PARTY-NOTICES.txt`。部署 ZIP 自动收集同版本安装包、`.blockmap`、OBS 源码归档、版本化许可、分发记录及 `latest.yml`，并包含 `LycanSync-setup.exe` 和 `.blockmap` 别名；不再需要人工补齐。脚本从独立暂存目录生成新 ZIP，失败保留旧包并清理本次暂存，不收集旧输出目录、数据库、运行时密钥或本机用户文件。
+部署 ZIP 只收集同版本安装包、`.blockmap`、OBS 源码归档、版本化许可、分发记录及 `latest.yml` 各一份。首次安装时 `install.py` 按清单自动创建安装包和块表的硬链接。手动部署的启动命令包含同一步骤。入口缺失时，可在部署目录运行 `python3 install.py --prepare-downloads`，只修复当前清单的下载入口，不启动容器。别名和原件共享内容，不能直接写入别名。升级和回退按下文切换链接，最后再换清单。
+
+打包脚本从独立暂存目录生成新 ZIP，失败保留旧包并清理本次暂存，不收集旧输出目录、数据库、运行时密钥或本机用户文件。
 
 将同批构建产物一起保留，不手工修改分发记录来跳过校验；旧产物没有记录时请重新执行完整客户端打包。记录用于验证一致性，不替代发布者签名。Windows PowerShell 5.1 和 PowerShell 7 均有合成打包回归，真实 Linux 启动／迁移仍按集中验收执行。
 
