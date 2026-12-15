@@ -11,12 +11,18 @@ function fixture(count, overrides = {}, isActive = () => false) {
       createdAt: index + 1, durationMs: null, width: 1920, height: 1080, state: 'saved' };
   });
   const files = new Set(entries.map(entry => entry.path));
-  const writes = [], reads = [];
+  const writes = [], reads = [], temporaryFiles = [];
   const io = {
     readFile: async () => JSON.stringify({ schemaVersion: 1, entries }),
     mkdir: async () => {},
     opendir: async () => ({ close: async () => {} }),
-    writeFile: async (_, value) => writes.push(JSON.parse(value).entries),
+    open: async (path, flags) => {
+      assert.match(path, /\.settings-[\da-f-]+\.tmp$/);
+      assert.equal(flags, 'wx');
+      temporaryFiles.push(path);
+      return { writeFile: async value => writes.push(JSON.parse(value).entries), close: async () => {} };
+    },
+    unlink: async path => { assert.ok(temporaryFiles.includes(path)); },
     rename: async () => {},
     lstat: async path => {
       reads.push(path);
@@ -26,7 +32,7 @@ function fixture(count, overrides = {}, isActive = () => false) {
     ...overrides,
   };
   const library = createRecordingLibrary({ dataDirectory, io, isActive });
-  return { library, entries, files, writes, reads };
+  return { library, entries, files, writes, reads, temporaryFiles };
 }
 
 test('并发补齐 30 条时长只写一次，重复补录保留首次时长且不写盘', async () => {
@@ -86,9 +92,10 @@ test('空库、正在录制、空文件、文件身份变化都不显示录像�
 
 for (const persistent of [false, true]) {
   test(`原片只删除一次，索引失败只补存一次，持续失败=${persistent}`, async () => {
-    let deletes = 0, attempts = 0;
-    const { library, entries: [a] } = fixture(1, {
-      unlink: async () => { deletes++; },
+    const deleted = [];
+    let attempts = 0;
+    const { library, entries: [a], temporaryFiles } = fixture(1, {
+      unlink: async path => { deleted.push(path); },
       rename: async () => {
         if (++attempts === 1 || persistent) throw new Error('access denied');
       },
@@ -96,7 +103,7 @@ for (const persistent of [false, true]) {
     const result = library.remove(a.id);
     if (persistent) await assert.rejects(result, /recordingDeletedIndexUnavailable/);
     else await result;
-    assert.equal(deletes, 1);
+    assert.deepEqual(deleted, [a.path, ...temporaryFiles.slice(0, persistent ? 2 : 1)]);
     assert.equal(attempts, 2);
     assert.deepEqual((await library.list()).items, []);
   });
