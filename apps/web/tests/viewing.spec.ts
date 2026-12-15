@@ -3026,6 +3026,14 @@ test('远控授权和画面匹配后才打开专用控制窗，普通观看关�
   })).toBeLessThan(0.5);
   await viewer.locator('.viewing-actions').screenshot({ path: testInfo.outputPath('toolbar.png') });
   await request.click();
+  const cancel = page.getByRole('button', { name: '取消申请', exact: true });
+  await expect(cancel).toBeVisible();
+  await expect(cancel).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await cancel.click();
+  await expect(cancel).toHaveCount(0);
+  await viewer.locator('.viewing-surface').hover();
+  await request.click();
+  await expect(cancel).toBeVisible();
   expect(context.pages()).toHaveLength(2);
   const popup = page.waitForEvent('popup');
   await page.evaluate(() => (window as unknown as { __viewingTest: { grant(id: string): void } }).__viewingTest.grant('A'));

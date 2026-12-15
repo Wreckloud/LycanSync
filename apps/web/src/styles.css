@@ -117,8 +117,10 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
   border-radius: 8px; background: var(--panel); box-shadow: 0 8px 28px #0005;
 }
 .remote-control-status { color: var(--muted); font-size: 12px; }
-.remote-control-owner-status button { border: 1px solid var(--border); border-radius: 5px; padding: 6px 10px; color: var(--text); background: var(--surface); cursor: pointer; }
-.remote-control-owner-status button { color: var(--danger); }
+.remote-control-owner-status button {
+  border: 1px solid var(--border); border-radius: 5px; padding: 6px 10px;
+  color: var(--danger); background: transparent; cursor: pointer;
+}
 .remote-control-owner-status > span { color: var(--muted); font-size: 12px; }
 
 .workspace {
