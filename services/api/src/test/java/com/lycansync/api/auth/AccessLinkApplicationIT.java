@@ -192,8 +192,24 @@ class AccessLinkApplicationIT {
     void retryingOwnerRecoveryCannotResurrectLoggedOutDeviceOrRevokeLaterLogin() {
         String password = "owner-recovery-test-password";
         String key = AuthSecrets.generate();
+        var request = devices.start("原来的第二台设备");
+        UUID id = devices.preview(owner, request.code()).pairing().id();
+        confirmInTerminal(owner, id);
+        devices.approve(owner, id);
+        var old = devices.exchange(request.proof());
+        assertThat(devices.list(owner)).hasSize(2);
         var first = lifecycle.recover(password, key);
+        assertThatThrownBy(() -> sessions.authenticate(old.sessionToken())).isInstanceOf(AuthException.class);
+        assertThatThrownBy(() -> devices.list(owner)).isInstanceOf(AuthException.class);
+        var recovered = sessions.authenticate(first.sessionToken());
+        assertThat(devices.list(recovered)).hasSize(1);
+        var next = devices.start("找回后添加的设备");
+        UUID nextId = devices.preview(recovered, next.code()).pairing().id();
+        confirmInTerminal(recovered, nextId);
+        devices.approve(recovered, nextId);
+        var added = devices.exchange(next.proof());
         assertThat(lifecycle.recover(password, key).sessionToken()).isEqualTo(first.sessionToken());
+        assertThat(sessions.authenticate(added.sessionToken()).id()).isEqualTo(owner.id());
         var later = lifecycle.recover(password, AuthSecrets.generate());
         assertThatThrownBy(() -> lifecycle.recover(password, key)).isInstanceOf(AuthException.class);
         assertThat(sessions.authenticate(later.sessionToken()).id()).isEqualTo(owner.id());

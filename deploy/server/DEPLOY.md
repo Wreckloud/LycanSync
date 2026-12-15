@@ -362,7 +362,7 @@ node scripts/rtc-timeline.cjs --report '发送端=sender.json' --report '听众�
 
 ### 多设备迁移准备
 
-先停旧 API、备份数据库和聊天文件，在副本验证后用新 API 执行 V38–V43。已有登录保留原摘要和有效期，未知的创建时间留空。旧 API 按用户唯一约束写会话，不能与迁移后数据库混用。默认仍按单设备签发。仅隔离测试启用 `lycansync.multi-device.enabled=true`，客户端读取登录选项中的 `multiDevice`。恢复链接和服主找回会退出其他设备，普通登录仅在多设备模式下保留原设备。
+先停旧 API、备份数据库和聊天文件，在副本验证后用新 API 执行 V38–V43。已有登录保留原摘要和有效期，未知的创建时间留空。旧 API 按用户唯一约束写会话，不能与迁移后数据库混用。默认仍按单设备签发。仅隔离测试启用 `lycansync.multi-device.enabled=true`，客户端读取登录选项中的 `multiDevice`。恢复链接和服主找回会退出其他设备，普通登录仅在多设备模式下保留原设备。整合服主终端登录时，首次兑换须通过 `finishOwnerRecovery` 取消转让并调用 `recoverSession`。重试只取回仍有效的同次登录，不可再次撤销之后添加的设备。
 
 放行前在独立空库恢复备份，核对旧会话有效期、群成员、消息、附件和隐私起点，再跑迁移。仓库的 `LycanSyncApiApplicationIT` 会对合成 V35 数据执行 `pg_dump` 和 `pg_restore`，在还原库迁移并检查新增会话、消息和重复执行。该用例不覆盖实际文件存储或生产数据量。
 

@@ -105,6 +105,16 @@ class AccountLifecycleServiceTests {
     }
 
     @Test
+    void shouldCancelTransferAndReplaceSessionsOnOwnerRecovery() {
+        var result = service.finishOwnerRecovery(owner, "session");
+        assertThat(result.user()).isEqualTo(owner);
+        assertThat(result.sessionToken()).isEqualTo("session");
+        verify(accounts).clearTransfer();
+        verify(sessions).recoverSession(owner, "session");
+        verify(sessions, never()).issueSession(any(), anyString());
+    }
+
+    @Test
     void shouldAcceptSixCharacterRecoveryPasswordAndRejectInvalidLengths() {
         for (String invalid : List.of("short", " ".repeat(6), "a".repeat(129))) {
             assertThatThrownBy(() -> service.initializeRecovery(owner.id(), invalid)).isInstanceOf(AuthException.class);

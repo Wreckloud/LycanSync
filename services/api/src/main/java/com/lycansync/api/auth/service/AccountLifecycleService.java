@@ -142,12 +142,17 @@ public class AccountLifecycleService {
                     return new LoginResponse(token, owner);
                 }
                 users.recordRecovery(hash, now());
-                accounts.clearTransfer();
-                return new LoginResponse(sessions.recoverSession(owner, token), owner);
+                return finishOwnerRecovery(owner, token);
             });
         } finally {
             recovering.release();
         }
+    }
+
+    // 调用方已在初始化行锁内核实服主。找回必须一起取消交接并撤销全部旧登录。
+    LoginResponse finishOwnerRecovery(AuthUser owner, String token) {
+        accounts.clearTransfer();
+        return new LoginResponse(sessions.recoverSession(owner, token), owner);
     }
 
     public void verifyTransferPassword(AuthenticatedUser user, String password) {
