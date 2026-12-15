@@ -926,7 +926,7 @@ onScopeDispose(() => {
       <div v-if="syncError" class="chat-sync-status" role="status" :aria-busy="retrying">
         <span>{{ syncError }}</span><button type="button" class="chat-retry" :disabled="retrying" @click="retrySync">{{ retrying ? '重试中…' : '重试' }}</button>
       </div>
-      <slot name="heading-action" :preserve-position="scroll.preserveSidebarPosition" />
+      <slot name="heading-action" :preserve-position="scroll.preserveReadingPosition" />
     </div>
     <div class="chat-timeline">
       <div :ref="scroll.list" class="message-list"

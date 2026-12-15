@@ -23,7 +23,10 @@ export function useInlineViewingMotion(target: Ref<HTMLElement | null>, expanded
     const bounds = measuredBounds ?? activeElement.getBoundingClientRect();
     if (bounds.height > 0 || activeElement.childElementCount > 0) lastBounds = bounds;
     if (!conversation) return;
-    const offset = Math.max(0, bounds.bottom - conversation.getBoundingClientRect().top);
+    // 滚动位置按设备像素取整，覆盖占位也按同一刻度变化，避免消息随小数余量上下跳。
+    const scale = activeElement.ownerDocument.defaultView!.devicePixelRatio;
+    const covered = Math.max(0, bounds.bottom - conversation.getBoundingClientRect().top);
+    const offset = Math.round(covered * scale) / scale;
     if (offset === directoryOffset) return;
     conversation.style.setProperty('--voice-overlay-height', `${offset}px`);
     directoryOffset = offset;

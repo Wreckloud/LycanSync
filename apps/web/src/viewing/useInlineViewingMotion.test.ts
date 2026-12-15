@@ -24,6 +24,7 @@ function fixture(duration = '210ms', trackFrames = false) {
     childElementCount: 0, classList: { add: vi.fn(), remove: vi.fn() },
     closest: () => ({ querySelector: () => conversation }),
     ownerDocument: { defaultView: {
+      devicePixelRatio: 1,
       ResizeObserver: class {
         disconnect = vi.fn();
         constructor(update: () => void) { observers.push({ update, disconnect: this.disconnect }); }
@@ -82,6 +83,22 @@ it('退场时同帧只读写一次占位，相同高度不重写，只改变位�
     f.nextFrame();
     expect(f.conversation.style.setProperty).toHaveBeenCalledTimes(2);
     expect(f.conversation.style.setProperty).toHaveBeenLastCalledWith('--voice-overlay-height', '78px');
+  } finally { f.scope.stop(); }
+});
+
+it('缩放 125% 时占位以设备像素为单位，同一像素内不反复调整聊天', () => {
+  const f = fixture('210ms', true);
+  try {
+    f.element.ownerDocument.defaultView.devicePixelRatio = 1.25;
+    f.motion.leave(f.element as unknown as Element, vi.fn());
+    f.conversation.style.setProperty.mockClear();
+    for (const height of [100.32, 100.15, 100.04, 99.61, 99.52]) {
+      f.setHeight(height);
+      f.nextFrame();
+    }
+    expect(f.conversation.style.setProperty.mock.calls).toEqual([
+      ['--voice-overlay-height', '100px'], ['--voice-overlay-height', '99.2px'],
+    ]);
   } finally { f.scope.stop(); }
 });
 

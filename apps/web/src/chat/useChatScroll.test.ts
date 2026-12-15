@@ -10,11 +10,14 @@ function setup() {
   const preference = { matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() };
   let resize!: () => void;
   const disconnect = vi.fn();
-  const metrics = { height: 600, width: 700, padding: 0, overlayBottom: 100 };
+  const metrics = { height: 600, width: 700, padding: 0, overlayBottom: 100, roundingError: 0 };
   const owner = { matchMedia: () => preference, getComputedStyle: () => ({ paddingTop: String(metrics.padding) }),
     ResizeObserver: class { constructor(callback: () => void) { resize = callback; } observe() {} disconnect = disconnect; } };
   vi.stubGlobal('window', owner); vi.stubGlobal('document', { visibilityState: 'visible' });
-  const list = { scrollTop: 100, scrollHeight: 3000, get clientHeight() { return metrics.height; }, get clientWidth() { return metrics.width; },
+  let scrollTop = 100;
+  const list = { get scrollTop() { return scrollTop; },
+    set scrollTop(value: number) { scrollTop = Math.min(value, this.scrollHeight - metrics.height - metrics.roundingError); },
+    scrollHeight: 3000, get clientHeight() { return metrics.height; }, get clientWidth() { return metrics.width; },
     getBoundingClientRect: () => ({ top: 100, bottom: 100 + metrics.height, width: metrics.width }),
     closest: () => ({ getBoundingClientRect: () => ({ top: 100 }) }),
     parentElement: { closest: () => ({ querySelector: () => ({ getBoundingClientRect: () => ({ bottom: metrics.overlayBottom }) }) }) },
@@ -69,6 +72,47 @@ it('观看区缩小时触顶，拖回原高度恢复阅读位置', () => {
   f.resize();
   expect(f.list.scrollTop).toBe(25);
   expect(f.loadOlder).not.toHaveBeenCalled();
+});
+
+it('翻历史停下后窗口变宽，前面消息换行仍保留同一条消息到输入框的距离', () => {
+  const f = setup();
+  let contentTop = 160;
+  const message = { getBoundingClientRect() {
+    const top = 100 + contentTop - f.list.scrollTop;
+    return { top, bottom: top + 40, height: 40 };
+  } };
+  f.list.querySelectorAll = vi.fn(() => [message]);
+  Object.assign(f.list, { contains: (node: unknown) => node === message });
+  f.scroll.start();
+  f.scroll.onScrollEnd();
+  f.metrics.width += 240;
+  f.metrics.height += 20;
+  contentTop -= 40;
+  f.resize();
+  expect(f.list.scrollTop).toBe(40);
+  f.scroll.onScrollEnd();
+  f.metrics.width -= 240;
+  f.metrics.height -= 20;
+  contentTop += 40;
+  f.resize();
+  expect(f.list.scrollTop).toBe(100);
+  expect(f.list.querySelectorAll).toHaveBeenCalledOnce();
+  expect(f.list.style.setProperty).toHaveBeenCalledOnce();
+});
+
+it('实际滚动上限比取整差值少一像素时，继续贴底跟随下一次换行', () => {
+  const f = setup();
+  f.metrics.roundingError = 1;
+  f.list.scrollTop = 2399;
+  f.scroll.atBottom.value = true;
+  f.scroll.start();
+  f.metrics.width += 240;
+  f.resize();
+  expect(f.scroll.atBottom.value).toBe(true);
+  f.metrics.width -= 240;
+  f.list.scrollHeight += 600;
+  f.resize();
+  expect(f.list.scrollTop).toBe(2999);
 });
 
 it('触顶后主动滚动，后续观看区调整以新位置为准', () => {

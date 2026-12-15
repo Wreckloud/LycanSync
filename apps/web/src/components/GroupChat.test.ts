@@ -42,6 +42,7 @@ function message(id: string): ChatMessage {
 function messageLookup(findTop: (id: string) => number | undefined) {
   return {
     contains: () => true,
+    querySelectorAll: () => [],
     ownerDocument: { getElementById(key: string) {
       const id = key.slice('chat-message-'.length);
       if (findTop(id) === undefined) return null;
