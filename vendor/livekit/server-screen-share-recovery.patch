@@ -140,10 +140,18 @@ index a094aa50..726565ad 100644
  
  func (t *Track) GetNextHigherTransition(allowOvershoot bool) (sfu.VideoTransition, bool) {
 diff --git a/pkg/sfu/downtrack.go b/pkg/sfu/downtrack.go
-index f4156700..0e8667e6 100644
+index f4156700..170ef5f3 100644
 --- a/pkg/sfu/downtrack.go
 +++ b/pkg/sfu/downtrack.go
-@@ -1785,9 +1785,9 @@ func (d *DownTrack) ProvisionalAllocateCommit() VideoAllocation {
+@@ -354,6 +354,7 @@ type DownTrack struct {
+ 	retransmitChClosed bool
+ 	pendingNACKsMu     sync.Mutex
+ 	pendingNACKs       []uint16
++	lastPreviewPLI     time.Time // owned by retransmitWorker
+ 
+ 	createdAt     int64
+ 	lastUnmutedAt atomic.Time
+@@ -1785,9 +1786,9 @@ func (d *DownTrack) ProvisionalAllocateCommit() VideoAllocation {
  	return allocation
  }
  
@@ -155,8 +163,56 @@ index f4156700..0e8667e6 100644
  	d.postKeyFrameRequestEvent()
  	d.maybeAddTransition(allocation.BandwidthNeeded, allocation.DistanceToDesired, allocation.PauseReason)
  	return allocation, available
+@@ -2451,6 +2452,33 @@ func (d *DownTrack) retransmitWorker() {
+ 	}
+ }
+ 
++const previewGapPackets = 64
++
++// Require a continuous run of first requests spanning at least one second on
++// the 90 kHz video clock. A single large frame or scattered losses do not qualify.
++func (d *DownTrack) needsPreviewKeyFrame(packets []extPacketMeta) bool {
++	if len(packets) < previewGapPackets || d.params.Source != livekit.TrackSource_SCREEN_SHARE ||
++		time.Since(d.lastPreviewPLI) < 5*time.Second || d.IsClosed() || !d.forwarder.isScreenSharePreview() {
++		return false
++	}
++
++	start := 0
++	for i := range packets {
++		p := &packets[i]
++		if p.layer != 0 || p.nacked != 1 {
++			start = i + 1
++			continue
++		}
++		if i > start && p.extSequenceNumber != packets[i-1].extSequenceNumber+1 {
++			start = i
++		}
++		if i-start+1 >= previewGapPackets && p.extTimestamp >= packets[start].extTimestamp+90000 {
++			return true
++		}
++	}
++	return false
++}
++
+ func (d *DownTrack) retransmitPackets(nacks []uint16) {
+ 	if d.sequencer == nil {
+ 		return
+@@ -2475,6 +2503,13 @@ func (d *DownTrack) retransmitPackets(nacks []uint16) {
+ 	numRepeatedNACKs := uint32(0)
+ 	var capped []extPacketMeta
+ 	epms := d.sequencer.getExtPacketMetas(filtered)
++	// Low-rate simulcast can lose seconds of video without overflowing the
++	// subscriber's NACK window. Ask only that layer for a fresh decode point.
++	// Keep normal RTX in case the upstream PLI is throttled or lost.
++	if d.needsPreviewKeyFrame(epms) {
++		d.lastPreviewPLI = time.Now()
++		receiver.SendPLI(0, false)
++	}
+ 	if d.rtxBudget != nil {
+ 		// newest first: when the budget runs short, the oldest packets are the least likely
+ 		// to still arrive in time for the receiver's jitter buffer. A batch can hold several
 diff --git a/pkg/sfu/forwarder.go b/pkg/sfu/forwarder.go
-index 8c294d74..eacf16de 100644
+index 8c294d74..78dc145f 100644
 --- a/pkg/sfu/forwarder.go
 +++ b/pkg/sfu/forwarder.go
 @@ -1506,7 +1506,7 @@ func (f *Forwarder) ProvisionalAllocateCommit() VideoAllocation {
@@ -231,6 +287,101 @@ index 8c294d74..eacf16de 100644
  	done := false
  	var allocation VideoAllocation
  	boosted := false
+@@ -1800,6 +1825,15 @@ func (f *Forwarder) resyncLocked() {
+ 	}
+ }
+ 
++func (f *Forwarder) isScreenSharePreview() bool {
++	f.lock.RLock()
++	defer f.lock.RUnlock()
++
++	return !f.muted && !f.pubMuted && f.mime == mime.MimeTypeH264 &&
++		f.vls.GetMaxSeen().Spatial > 0 && f.vls.GetMax().Spatial == 0 &&
++		f.vls.GetCurrent().Spatial == 0 && f.vls.GetTarget().Spatial == 0
++}
++
+ func (f *Forwarder) CheckSync() (bool, int32) {
+ 	f.lock.RLock()
+ 	defer f.lock.RUnlock()
+diff --git a/pkg/sfu/screen_share_preview_test.go b/pkg/sfu/screen_share_preview_test.go
+new file mode 100644
+index 00000000..062e3d0b
+--- /dev/null
++++ b/pkg/sfu/screen_share_preview_test.go
+@@ -0,0 +1,73 @@
++package sfu
++
++import (
++	"testing"
++	"time"
++
++	"github.com/pion/webrtc/v4"
++	"github.com/stretchr/testify/require"
++
++	"github.com/livekit/protocol/codecs/mime"
++	"github.com/livekit/protocol/livekit"
++
++	"github.com/livekit/livekit-server/pkg/sfu/buffer"
++)
++
++func TestScreenSharePreviewGap(t *testing.T) {
++	low := buffer.VideoLayer{Spatial: 0, Temporal: 0}
++	high := buffer.VideoLayer{Spatial: 1, Temporal: 0}
++	newPreview := func() *DownTrack {
++		f := newForwarder(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeH264, ClockRate: 90000}, webrtc.RTPCodecTypeVideo)
++		f.SetMaxSpatialLayer(0)
++		f.SetMaxTemporalLayer(0)
++		f.SetMaxPublishedLayer(1)
++		f.vls.SetCurrent(low)
++		f.vls.SetTarget(low)
++		return &DownTrack{params: DownTrackParams{Source: livekit.TrackSource_SCREEN_SHARE}, forwarder: f}
++	}
++
++	// Extended counters cross both the 16-bit sequence and 32-bit timestamp wrap.
++	gap := make([]extPacketMeta, previewGapPackets)
++	for i := range gap {
++		gap[i].nacked = 1
++		gap[i].extSequenceNumber = 65520 + uint64(i)
++		gap[i].extTimestamp = 0xfffff000 + 90000*uint64(i)/(previewGapPackets-1)
++	}
++	d := newPreview()
++	require.True(t, d.needsPreviewKeyFrame(gap))
++	require.False(t, d.needsPreviewKeyFrame(gap[1:]))
++	for _, change := range []func([]extPacketMeta){
++		func(p []extPacketMeta) { p[len(p)-1].extTimestamp-- },
++		func(p []extPacketMeta) { p[30].layer = 1 },
++		func(p []extPacketMeta) { p[30].nacked = 2 },
++		func(p []extPacketMeta) { p[30].extSequenceNumber++ },
++		func(p []extPacketMeta) {
++			for i := range p {
++				p[i].extTimestamp = 100
++			}
++		},
++	} {
++		p := append([]extPacketMeta(nil), gap...)
++		change(p)
++		require.False(t, d.needsPreviewKeyFrame(p))
++	}
++
++	for name, change := range map[string]func(*DownTrack){
++		"camera":                   func(d *DownTrack) { d.params.Source = livekit.TrackSource_CAMERA },
++		"other codec":              func(d *DownTrack) { d.forwarder.mime = mime.MimeTypeVP8 },
++		"subscriber muted":         func(d *DownTrack) { d.forwarder.muted = true },
++		"publisher muted":          func(d *DownTrack) { d.forwarder.pubMuted = true },
++		"closed":                   func(d *DownTrack) { d.isClosed.Store(true) },
++		"cooldown":                 func(d *DownTrack) { d.lastPreviewPLI = time.Now() },
++		"primary awaiting upgrade": func(d *DownTrack) { d.forwarder.SetMaxSpatialLayer(1) },
++		"single layer":             func(d *DownTrack) { d.forwarder.vls.SetMaxSeen(low) },
++		"switching down":           func(d *DownTrack) { d.forwarder.vls.SetCurrent(high) },
++		"switching up":             func(d *DownTrack) { d.forwarder.vls.SetTarget(high) },
++	} {
++		t.Run(name, func(t *testing.T) {
++			track := newPreview()
++			change(track)
++			require.False(t, track.needsPreviewKeyFrame(gap))
++		})
++	}
++}
 diff --git a/pkg/sfu/forwarder_test.go b/pkg/sfu/forwarder_test.go
 index a23a68b7..acf027d0 100644
 --- a/pkg/sfu/forwarder_test.go

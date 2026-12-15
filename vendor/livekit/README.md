@@ -9,6 +9,8 @@
 
 服务端应用 `server-screen-share-recovery.patch`。对于 H.264 屏幕共享，拥塞解除约 6 秒后检查一次，必要的后续检查安排在约第 9 和第 12 秒。重新拥塞会取消后续检查。连接稳定、请求的更高层正在发送且切换符合现有带宽预算时，已降至中间层的画面可以恢复到更高清晰度。此改动沿用协议 19。
 
+在 r3 中，低码率预览中断数秒后仍可能只请求重传旧包。转发服务在已有重传队列里检查同批首次请求。只有 H.264 屏幕共享曾有更高层，订阅上限、当前层和目标层都在最低层，且连续至少 64 个包跨越至少一秒的媒体时间，才向该层请求关键帧。保留原重传行为和上游限频，同一订阅五秒内最多补一次。短缺口、同一大帧、重复请求、切层、暂停和已关闭的订阅不触发。服务端按实际订阅层识别，主动请求最低层的主画面也可能符合条件。同层其他观众会收到这张关键帧。
+
 `provenance.json` 固定源码归档、服务端补丁、SDK 安装包、SDK ESM 和 Linux amd64 服务端的 SHA-256。SDK 安装包纳入 Git，npm lock 同时锁定其完整性。服务端二进制放在忽略的 `release/livekit/livekit-server`，部署打包时验证补丁和二进制，ZIP 收入二进制及来源记录。
 
 ## 重建
@@ -22,9 +24,9 @@ SDK 使用 Node 22.22.3、pnpm 10.34.7 和上游冻结锁文件。Windows 上应
 ```sh
 export GOTOOLCHAIN=local GOMAXPROCS=1 GOMEMLIMIT=850MiB
 test "$(go env GOVERSION)" = go1.27.3
-git apply --whitespace=error-all --check "$rtc_patch"
-git apply --whitespace=error-all "$rtc_patch"
-go test -mod=readonly ./pkg/sfu ./pkg/sfu/streamallocator -run '^(TestForwarder|TestCheaperScreenShareRecheck)'
+git -c core.autocrlf=false apply --whitespace=error-all --check "$rtc_patch"
+git -c core.autocrlf=false apply --whitespace=error-all "$rtc_patch"
+go test -mod=readonly ./pkg/sfu ./pkg/sfu/streamallocator -run '^(TestForwarder|TestCheaperScreenShareRecheck|TestScreenSharePreview)'
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -p=1 -trimpath -buildvcs=false -o livekit-server ./cmd/server
 sha256sum livekit-server
 ```
