@@ -3,7 +3,7 @@ import { onMounted, onScopeDispose, ref } from 'vue';
 import { Download, X } from '@lucide/vue';
 
 defineProps<{ source: string; downloadable?: boolean; downloading?: boolean; bufferForPreview?: boolean; autoplay?: boolean }>();
-const emit = defineEmits<{ close: []; download: []; error: [code?: number]; metadata: [duration: number]; time: [seconds: number]; buffered: [percent: number]; playable: [] }>();
+const emit = defineEmits<{ close: []; download: []; error: [code?: number]; metadata: [duration: number]; time: [seconds: number]; progress: []; buffered: [percent: number]; playable: [] }>();
 const player = ref<HTMLVideoElement | null>(null);
 const aspectRatio = ref(16 / 9);
 const failed = ref(false);
@@ -24,6 +24,8 @@ function measureVideo() {
   emit('metadata', video.duration);
 }
 function reportBuffer() {
+  // 索引在文件尾部时，浏览器已收到数据，但还算不出缓冲百分比。
+  emit('progress');
   const video = player.value;
   if (video?.buffered.length && Number.isFinite(video.duration) && video.duration > 0) {
     let seconds = 0;

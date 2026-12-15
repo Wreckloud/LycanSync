@@ -18,6 +18,7 @@ const title = computed(() => props.attachment.fileName || '图片');
 const source = ref('');
 const error = ref('');
 const previewFailed = ref(false);
+const videoInterrupted = computed(() => !props.localSource && !source.value && previewFailed.value && format.value?.kind === 'video');
 const loading = ref(false);
 const transfers = inject(CHAT_TRANSFERS)!;
 const cache = inject(ACCOUNT_CACHE, null);
@@ -44,6 +45,21 @@ interface OriginalRequest {
   task?: Promise<void>;
 }
 let originalRequest: OriginalRequest | undefined;
+const VIDEO_IDLE_MS = 10_000;
+const videoStarting = ref(false);
+let startupTimer: ReturnType<typeof setTimeout> | undefined;
+let automaticRetry = false;
+
+function videoProgress() {
+  if (!videoStarting.value) return;
+  clearTimeout(startupTimer);
+  startupTimer = setTimeout(() => playbackFailed(2), VIDEO_IDLE_MS);
+}
+
+function stopStartupTimer() {
+  videoStarting.value = false;
+  clearTimeout(startupTimer);
+}
 
 async function readOriginal(request: OriginalRequest) {
   const { signal } = request.controller;
@@ -106,6 +122,7 @@ function loadOriginal(cachedOnly = false) {
 }
 
 function release() {
+  stopStartupTimer();
   originalRequest?.controller.abort();
   originalRequest = undefined;
   originalPercent.value = undefined;
@@ -127,7 +144,7 @@ function close() {
   emit('close');
 }
 
-async function load(refresh = false) {
+async function load(mode: 'open' | 'manual' | 'automatic' = 'open') {
   if (disposed) return;
   request?.abort();
   conversionRequest?.abort();
@@ -135,6 +152,8 @@ async function load(refresh = false) {
   const current = request = new AbortController();
   const retrying = previewFailed.value && Boolean(source.value);
   release();
+  const refresh = mode !== 'open';
+  automaticRetry = mode === 'automatic';
   error.value = '';
   previewFailed.value = false;
   loading.value = true;
@@ -144,18 +163,34 @@ async function load(refresh = false) {
     if (props.localSource) { source.value = props.localSource; return; }
     const streamUrl = format.value?.kind === 'video' || format.value?.kind === 'audio'
       ? desktopMediaUrl(props.groupId, props.attachment.id) : null;
-    if (streamUrl) { source.value = streamUrl; return; }
+    const watchVideo = format.value?.kind === 'video' && (props.inlineLoading || refresh);
+    if (streamUrl) {
+      videoStarting.value = Boolean(watchVideo);
+      videoProgress();
+      source.value = streamUrl;
+      return;
+    }
     const smallVideo = cache && format.value?.kind === 'video' && props.attachment.byteSize > 0
       && props.attachment.byteSize <= 8 * 1024 * 1024;
     const revision = cache?.revision;
     const cached = smallVideo && !refresh ? await cache.read<Blob>('video', props.groupId, props.attachment.id) : null;
     if (current.signal.aborted || disposed) return;
-    const blob = (smallVideo && refresh ? null : props.previewBlob) ?? cached ?? (props.imageMessage
+    const existing = (smallVideo && refresh ? null : props.previewBlob) ?? cached;
+    if (!existing && watchVideo) {
+      videoStarting.value = true;
+      videoProgress();
+    }
+    const blob = existing ?? (props.imageMessage
       ? await fetchAttachment(props.groupId, props.attachment.id, current.signal)
-      : await fetchFilePreview(props.groupId, props.attachment.id, current.signal, props.inlineLoading
-        ? bytes => { if (!current.signal.aborted) emit('progress', Math.min(99, Math.floor(bytes * 100 / (props.attachment.byteSize || 1)))); }
+      : await fetchFilePreview(props.groupId, props.attachment.id, current.signal, watchVideo
+        ? bytes => {
+          if (current.signal.aborted) return;
+          videoProgress();
+          emit('progress', Math.min(99, Math.floor(bytes * 100 / (props.attachment.byteSize || 1))));
+        }
         : undefined));
     if (disposed || current.signal.aborted || request !== current) return;
+    stopStartupTimer();
     if (smallVideo && revision !== undefined && cache.revision === revision && (cached || blob.size === props.attachment.byteSize)) {
       originalVideoCache = { revision, pending: cached ? undefined : blob };
     }
@@ -163,6 +198,11 @@ async function load(refresh = false) {
     if (props.thumbnail) void loadOriginal(true);
   } catch (reason) {
     if (!current.signal.aborted && !disposed) {
+      if (videoStarting.value && reason instanceof TypeError) {
+        playbackFailed(2);
+        return;
+      }
+      stopStartupTimer();
       error.value = reason instanceof Error ? reason.message : '无法加载文件，请重试。';
       emit('ready');
     }
@@ -173,6 +213,7 @@ async function load(refresh = false) {
 
 function videoPlayable() {
   if (disposed || previewFailed.value) return;
+  stopStartupTimer();
   const entry = originalVideoCache;
   if (entry?.pending && cache?.revision === entry.revision) {
     void cache.write('video', props.groupId, entry.pending, props.attachment.id);
@@ -243,6 +284,18 @@ async function download() {
 
 function playbackFailed(code?: number | Event) {
   if (!disposed) {
+    if (code === 2 && videoStarting.value) {
+      previewFailed.value = true;
+      if (!automaticRetry) {
+        emit('progress', 0);
+        void load('automatic');
+        return;
+      }
+      request?.abort();
+      release();
+      loading.value = false;
+    }
+    stopStartupTimer();
     const entry = originalVideoCache;
     originalVideoCache = undefined;
     if (entry && !entry.pending && cache?.revision === entry.revision && code !== 2) {
@@ -251,7 +304,10 @@ function playbackFailed(code?: number | Event) {
     emit('ready');
     previewFailed.value = true;
     if (props.localSource) { error.value = '此文件暂时无法在应用中预览，仍可作为附件发送。'; return; }
-    if (code === 1 || code === 2) { error.value = '视频加载中断，请重试。'; return; }
+    if (code === 1 || code === 2) {
+      error.value = videoInterrupted.value ? '视频加载中断，自动重试未成功。' : '视频加载中断，请重试。';
+      return;
+    }
     if (format.value?.kind === 'video' && !compatible.value) { void convertVideo(false); return; }
     error.value = '这个文件暂时无法预览，可以下载后打开。';
   }
@@ -270,17 +326,19 @@ onScopeDispose(() => {
 
 <template>
   <div v-show="!inlineLoading" class="dialog-backdrop chat-media-backdrop" v-on="backdropEvents" @keydown.esc.stop="close">
-    <section ref="dialog" class="chat-media-viewer" :class="{ 'media-viewer-shell': format?.kind === 'image' || format?.kind === 'video' }" role="dialog" aria-modal="true" :aria-label="title" tabindex="-1" @keydown="keepDialogFocus">
+    <section ref="dialog" class="chat-media-viewer" :class="{ 'media-viewer-shell': !videoInterrupted && (format?.kind === 'image' || format?.kind === 'video'), 'video-interrupted': videoInterrupted }"
+      role="dialog" aria-modal="true" :aria-label="title" tabindex="-1" @keydown="keepDialogFocus">
       <header v-if="format?.kind === 'audio' || !source || (previewFailed && format?.kind === 'image')">
         <strong id="chat-media-title" :title="title">{{ title }}</strong>
         <button ref="closeButton" type="button" aria-label="关闭查看器" title="关闭查看器" @click="close"><X :size="18" /></button>
       </header>
-      <div class="chat-media-stage" :aria-busy="loading">
+      <div v-if="!videoInterrupted" class="chat-media-stage" :aria-busy="loading">
         <ChatImageSurface v-if="source && format?.kind === 'image' && !previewFailed" :source="source" :title="title" :downloadable="!localSource"
           :original-label="thumbnail ? '查看原图 · ' + formatAttachmentSize(attachment.byteSize) : undefined" :original="original"
           :percent="originalPercent" :original-error="originalError" @original-request="loadOriginal()" @close="close" @download="download" @error="playbackFailed" />
         <MediaVideoSurface v-else-if="source && format?.kind === 'video'" :key="source" :source="source" :downloadable="!localSource" :downloading="downloading"
-          :buffer-for-preview="inlineLoading" :autoplay="compatible" @buffered="percent => { if (!source.startsWith('blob:')) emit('progress', percent); }" @playable="videoPlayable" @close="close" @download="download" @error="playbackFailed">
+          :buffer-for-preview="inlineLoading || videoStarting" :autoplay="compatible" @progress="videoProgress" @metadata="videoProgress"
+          @buffered="percent => { if (!source.startsWith('blob:')) emit('progress', percent); }" @playable="videoPlayable" @close="close" @download="download" @error="playbackFailed">
           <template #unplayable>
             <div v-if="conversion !== 'idle' && !compatible" class="video-conversion" role="status">
               <Film :size="32" aria-hidden="true" />
@@ -304,12 +362,14 @@ onScopeDispose(() => {
         </div>
         <span v-else-if="loadingHint" role="status">正在加载…</span>
       </div>
-      <div v-if="!localSource && (format?.kind === 'audio' || !source || (previewFailed && format?.kind === 'image'))" class="media-fallback-tools">
+      <div v-if="!localSource && !videoInterrupted && (format?.kind === 'audio' || !source || (previewFailed && format?.kind === 'image'))" class="media-fallback-tools">
         <button type="button" aria-label="下载文件" title="下载文件" :disabled="downloading || (imageMessage && !source)" @click="download"><Download :size="20" /></button>
       </div>
       <footer v-if="error || downloadTask?.error" class="chat-media-feedback">
         <span role="alert">{{ error || downloadTask?.error }}</span>
-        <button v-if="error && !localSource && !converting" type="button" @click="load(true)">{{ conversion === 'failed' ? '重试原片' : '重试' }}</button>
+        <span v-if="videoInterrupted && downloadTask?.error" role="alert">{{ downloadTask.error }}</span>
+        <button v-if="error && !localSource && !converting" type="button" @click="load('manual')">{{ conversion === 'failed' ? '重试原片' : '重试' }}</button>
+        <button v-if="videoInterrupted" type="button" :disabled="downloading" @click="download">{{ downloading ? '正在下载…' : '下载原文件' }}</button>
       </footer>
     </section>
   </div>
@@ -335,4 +395,8 @@ onScopeDispose(() => {
 .media-viewer-tools .convert-action, .compatible-label { width: auto; padding: 0 14px; white-space: nowrap; }
 .compatible-label { display: grid; place-items: center; background: #171c22cc; color: var(--muted); font-size: 13px; }
 .chat-media-feedback button { flex-shrink: 0; }
+.chat-media-viewer.video-interrupted { width: min(360px, 100%); height: auto; }
+.video-interrupted .chat-media-feedback { border-top: 0; flex-wrap: wrap; justify-content: flex-end; }
+.video-interrupted span { width: 100%; overflow-wrap: anywhere; }
+.video-interrupted span:first-child { color: var(--text); }
 </style>
