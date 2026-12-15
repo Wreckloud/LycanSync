@@ -228,7 +228,9 @@ interface Window {
     prepareCapture(graphics?: boolean): Promise<void>;
     getRecordingSettings(): Promise<RecordingSettings>;
     configureRecording(settings: Omit<RecordingSettings, 'directory'>): Promise<RecordingSettings>;
-    saveDirectory(kind: 'recording' | 'diagnostics', action: 'read' | 'choose' | 'reset' | 'open'): Promise<{ path: string; defaultPath: string; isDefault: boolean }>;
+    saveDirectory(kind: 'recording' | 'diagnostics', action: 'read' | 'choose' | 'reset' | 'open'): Promise<{
+      path: string; defaultPath: string; isDefault: boolean; restored?: boolean;
+    }>;
     failRecordingVoice(id: string): Promise<DesktopRecordingStatus>;
     sendRecordingVoice(id: string, position: number, pcm: Uint8Array): Promise<boolean>;
     startRecording(previousId?: string): Promise<DesktopRecordingStatus>;

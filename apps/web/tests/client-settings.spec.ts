@@ -26,7 +26,7 @@ window.lycanDesktop = {
     if (action === 'choose' && ++chooseAttempts > 1) logPath = customPath;
     if (action === 'reset') logPath = defaultPath;
     if (action === 'open') calls.value.push('open:'+logPath);
-    return { path:logPath, defaultPath, isDefault:logPath === defaultPath };
+    return { path:logPath, defaultPath, isDefault:logPath === defaultPath, restored:action === 'read' };
   },
   getAutoStart: async () => ({ supported:true, enabled:false }),
   getTraySettings: async () => ({ supported:true, enabled:true, error:'' }),
@@ -133,10 +133,13 @@ createApp({ setup() {
   const choose = location.getByRole('button', { name: /^更改手动导出位置/ });
   const reset = location.getByRole('button', { name: '恢复默认' });
   await expect(choose).toContainText('exports');
+  await expect(location.getByRole('status')).toHaveText('原保存位置配置已损坏，已恢复默认位置。');
+  await location.screenshot({ path: testInfo.outputPath('logs-restored.png'), animations: 'disabled' });
   await choose.click();
   await expect(reset).toBeHidden();
   await choose.click();
   await expect(choose).toContainText('语音日志');
+  await expect(location.getByRole('status')).toHaveCount(0);
   await location.getByRole('button', { name: '打开文件夹' }).click();
   await expect(page.getByTestId('calls')).toContainText('open:E:');
   await location.screenshot({ path: testInfo.outputPath('logs-directory.png') });
