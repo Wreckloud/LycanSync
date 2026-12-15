@@ -1782,7 +1782,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       });
       return activeRoom.value === currentRoom;
     } catch {
-      if (activeRoom.value === currentRoom) notice.value = '自定义入场音未能发送，其他成员仍会听到默认提示音。';
+      if (activeRoom.value === currentRoom) notice.value = '自定义入场音未能发送，其他成员将按各自的提示音设置播放。';
       return false;
     }
   }

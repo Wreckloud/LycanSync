@@ -1185,7 +1185,7 @@ test('共享与录制入口合并设置，默认画质与共享偏好重开后�
   expect(cacheErrors).toEqual([]);
 });
 
-test('本机提示音只提供统一音量和逐项开关，重开后恢复，保留入场音效操作', async ({ page }) => {
+test('本机提示音保留统一音量、逐项开关和入场音效操作，重开后恢复', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '音效', exact: true }).click();

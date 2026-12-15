@@ -25,7 +25,7 @@ function setup(bindElement?: () => AudioOutputBinding) {
   }
   const scope = effectScope();
   const output = bindElement && { available: { value: true }, bindElement };
-  const props = reactive({ active: true, userId: 'member', output });
+  const props = reactive({ active: true, userId: 'member', output, sounds: { stopPreview: vi.fn() } });
   const createEntranceSound = vi.fn(async () => clip);
   const saveEntranceSound = vi.fn(() => true);
   // 挂载真实监听和清理到 Vue scope；播放器仅记录调用，不产生声音或访问设备。

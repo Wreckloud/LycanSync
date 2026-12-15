@@ -1,5 +1,47 @@
 import { expect, it, vi } from 'vitest';
 import { CALL_SOUND_EVENTS, useCallSoundPreferences } from './useCallSoundPreferences';
+import { builtInPresets, bundledSounds, defaultSounds } from './callSoundCatalog';
+
+it('内置方案覆盖十个动作，默认保留八段原声，新素材全部可以逐项选择', () => {
+  expect(new Set(Object.values(defaultSounds)).size).toBe(8);
+  expect(bundledSounds.size).toBe(42);
+  for (const preset of builtInPresets) {
+    for (const event of CALL_SOUND_EVENTS) expect(bundledSounds.has(preset.sounds[event.id])).toBe(true);
+  }
+});
+
+it('复制方案后开关和音色独立，音量和成员入场偏好共用，重开恢复原选择', () => {
+  let stored: string | null = null;
+  const storage = { getItem: () => stored, setItem: (_key: string, value: string) => { stored = value; } };
+  const prefs = useCallSoundPreferences('self', storage);
+  prefs.setEnabled('joined', false);
+  prefs.setVolume(0.3);
+  prefs.setCustomEntrances(false);
+  prefs.selectPreset('soft');
+  prefs.setEnabled('left', false);
+  prefs.setSound('joined', 'local:one.wav');
+  prefs.createPreset('柔和', true);
+  expect(prefs.current.value.custom).toBe(false);
+  prefs.createPreset('深夜', true);
+  expect(prefs.enabled.left).toBe(false);
+  prefs.setEnabled('left', true);
+  prefs.setSound('joined', 'local:one.wav');
+  prefs.renamePreset('夜间');
+  const restored = useCallSoundPreferences('self', storage);
+  expect(restored.current.value.name).toBe('夜间');
+  expect(restored.current.value.sounds.joined).toBe('local:one.wav');
+  expect(restored.enabled.left).toBe(true);
+  restored.selectPreset('soft');
+  expect(restored.current.value.sounds.joined).toBe('uisfx/soft/connect.ogg');
+  expect(restored.enabled.left).toBe(false);
+  expect(restored.enabled.joined).toBe(true);
+  restored.createPreset('从默认开始', false);
+  expect(restored.enabled.joined).toBe(false);
+  restored.deletePreset();
+  expect(restored.current.value.id).toBe('default');
+  expect(restored.customEntrances.value).toBe(false);
+  expect(restored.volume.value).toBe(0.3);
+});
 
 it('默认开启十种提示，只有一个音量，开关不修改其他事件', () => {
   const storage = { getItem: () => null, setItem: vi.fn() };

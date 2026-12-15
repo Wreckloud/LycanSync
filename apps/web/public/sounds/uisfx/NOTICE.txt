@@ -1,0 +1,11 @@
+UI SFX 0.4.0 — Romain Simon
+https://uisfx.com/
+https://github.com/romainsimon/uisfx
+
+Audio only, distributed under CC0 1.0 Universal (LICENSE-AUDIO).
+https://creativecommons.org/publicdomain/zero/1.0/
+Unmodified Ogg files from the Minimal, Soft, Arcade, Zen and Studio packs.
+LycanSync adjusts playback volume at runtime.
+
+Source: https://registry.npmjs.org/uisfx/-/uisfx-0.4.0.tgz
+Integrity: sha512-W891N75C09cvpaNeChP+7BiP0Yp5VSbrIcRgZvzpFUT3o/2DxZqROmUcX50oxeyMnY4Hqxu4jEfjndVUpmheEQ==

@@ -1,23 +1,14 @@
-import { onScopeDispose, watch, type Ref } from 'vue';
+import { onScopeDispose, ref, watch, type Ref } from 'vue';
 import type { AudioOutputBinding, AudioOutputRouting } from './useAudioOutput';
 import { ENTRANCE_SOUND_MAX_DURATION_SECONDS } from './entranceSound';
 import { normalizeAudioVolume } from './audioPreferences';
-import type { CallSoundEvent, useCallSoundPreferences } from '../settings/useCallSoundPreferences';
+import type { useCallSoundPreferences } from '../settings/useCallSoundPreferences';
+import { bundledSounds, channels, type CallSoundEvent } from '../settings/callSoundCatalog';
+import { localSoundBytes } from '../settings/localCallSounds';
 
 const DEFAULT_ENTRANCE_DELAY_MS = 700;
 const PREVIEW_REQUEST = Symbol('preview');
-const EVENT_SOUNDS: Record<CallSoundEvent, { file: string; channel: string }> = {
-  joined: { file: 'navigation_forward-selection.ogg', channel: 'connection' },
-  left: { file: 'navigation_backward-selection.ogg', channel: 'connection' },
-  participantJoined: { file: 'navigation_forward-selection.ogg', channel: 'participant' },
-  participantLeft: { file: 'navigation_backward-selection.ogg', channel: 'participant' },
-  microphoneOn: { file: 'navigation_forward-selection-minimal.ogg', channel: 'voice' },
-  microphoneOff: { file: 'navigation_backward-selection-minimal.ogg', channel: 'voice' },
-  screenShareStarted: { file: 'navigation_selection-complete-celebration.ogg', channel: 'sharing' },
-  screenShareStopped: { file: 'navigation-cancel.ogg', channel: 'sharing' },
-  listeningOn: { file: 'navigation_forward-selection-minimal-short.wav', channel: 'voice' },
-  listeningOff: { file: 'navigation_hover-tap.ogg', channel: 'voice' },
-};
+type PreviewClip = CallSoundEvent | { file: string };
 
 /** 提示音随应用离线交付，按需解码并在当前会话复用，沿用所选的本机输出设备。 */
 export function useCallSounds(outputVolume: Ref<number>, preferences: ReturnType<typeof useCallSoundPreferences>, output?: AudioOutputRouting) {
@@ -26,19 +17,25 @@ export function useCallSounds(outputVolume: Ref<number>, preferences: ReturnType
   const buffers = new Map<string, Promise<{ buffer: AudioBuffer; gain: number }>>();
   const requests = new Map<string | typeof PREVIEW_REQUEST, symbol>();
   const loading = new AbortController();
+  const previewing = ref<PreviewClip | null>(null);
+  const previewError = ref('');
+  let previewVersion = 0;
   let context: AudioContext | null = null;
   let outputBinding: AudioOutputBinding | undefined;
   let disposed = false;
 
   function volume() { return normalizeAudioVolume(outputVolume.value) * preferences.volume.value; }
-  function canPlay(event: CallSoundEvent, preview = false) {
-    return !disposed && (output?.available.value ?? true) && volume() > 0 && (preview || preferences.enabled[event]);
+  function canPlay(event: CallSoundEvent | null) {
+    return !disposed && (output?.available.value ?? true) && volume() > 0 && (event === null || preferences.enabled[event]);
   }
-  function track(source: AudioScheduledSourceNode, gain: GainNode, preview: boolean) {
+  function track(source: AudioScheduledSourceNode, gain: GainNode, preview: boolean, ended?: () => void) {
     activeSounds.set(source, { gain, preview });
-    source.onended = () => { source.disconnect(); gain.disconnect(); activeSounds.delete(source); };
+    source.onended = () => { source.disconnect(); gain.disconnect(); if (activeSounds.delete(source)) ended?.(); };
   }
   function stopPreview() {
+    previewVersion++;
+    previewing.value = null;
+    previewError.value = '';
     requests.delete(PREVIEW_REQUEST);
     for (const [source, sound] of activeSounds) {
       if (!sound.preview) continue;
@@ -58,13 +55,19 @@ export function useCallSounds(outputVolume: Ref<number>, preferences: ReturnType
     return current;
   }
 
+  async function soundBytes(file: string) {
+    if (file.startsWith('local:')) return localSoundBytes(preferences.userId, file.slice(6));
+    if (!bundledSounds.has(file)) throw new Error('unknownSound');
+    const response = await fetch(`${import.meta.env.BASE_URL}sounds/${file}`, { signal: loading.signal });
+    if (!response.ok) throw new Error(`soundAssetUnavailable:${response.status}`);
+    return response.arrayBuffer();
+  }
+
   function soundBuffer(file: string, currentContext: AudioContext) {
     const cached = buffers.get(file);
     if (cached) return cached;
     const decoded = (async () => {
-      const response = await fetch(`${import.meta.env.BASE_URL}sounds/material/${file}`, { signal: loading.signal });
-      if (!response.ok) throw new Error(`soundAssetUnavailable:${response.status}`);
-      const bytes = await response.arrayBuffer();
+      const bytes = await soundBytes(file);
       if (disposed) throw new Error('soundPlaybackDisposed');
       const buffer = await currentContext.decodeAudioData(bytes);
       let peak = 0;
@@ -84,27 +87,32 @@ export function useCallSounds(outputVolume: Ref<number>, preferences: ReturnType
       const gain = Math.min(4, 10 ** (-24 / 20) / Math.sqrt(energy / samples), 0.5 / peak);
       return { buffer, gain };
     })().catch(error => { buffers.delete(file); throw error; });
-    buffers.set(file, decoded);
+    // 本机文件可能被删除后同名重导，只有随包素材跨次复用。
+    if (bundledSounds.has(file)) buffers.set(file, decoded);
     return decoded;
   }
 
-  async function playEvent(event: CallSoundEvent, preview = false, identity = '') {
-    const clip = EVENT_SOUNDS[event];
-    const key = preview ? PREVIEW_REQUEST : `${clip.channel}:${identity}`;
+  function playEvent(event: CallSoundEvent, identity = '') {
+    return playClip(preferences.current.value.sounds[event], event, identity);
+  }
+
+  // 试听可以听已关闭的单项，实际通话始终检查该事件的开关。
+  async function playClip(file: string, event: CallSoundEvent | null, identity: string, ended?: () => void) {
+    const key = event === null ? PREVIEW_REQUEST : `${channels[event]}:${identity}`;
     const request = Symbol();
     requests.set(key, request);
     try {
-      if (!canPlay(event, preview)) return false;
+      if (!canPlay(event)) return false;
       const currentContext = await audioContext();
-      if (!canPlay(event, preview) || requests.get(key) !== request) return false;
-      const prepared = await soundBuffer(clip.file, currentContext);
-      if (!canPlay(event, preview) || requests.get(key) !== request) return false;
+      if (!canPlay(event) || requests.get(key) !== request) return false;
+      const prepared = await soundBuffer(file, currentContext);
+      if (!canPlay(event) || requests.get(key) !== request) return false;
       const source = currentContext.createBufferSource();
       const gain = currentContext.createGain();
       source.buffer = prepared.buffer;
       gain.gain.value = prepared.gain * volume();
       source.connect(gain).connect(currentContext.destination);
-      track(source, gain, preview);
+      track(source, gain, event === null, ended);
       source.start();
       return true;
     } catch (error) {
@@ -114,6 +122,30 @@ export function useCallSounds(outputVolume: Ref<number>, preferences: ReturnType
     } finally {
       if (requests.get(key) === request) requests.delete(key);
     }
+  }
+
+  function preview(events: PreviewClip | CallSoundEvent[]) {
+    stopPreview();
+    const version = previewVersion;
+    const queue: PreviewClip[] = Array.isArray(events) ? events.filter(event => preferences.enabled[event]) : [events];
+    if (!queue.length) {
+      previewError.value = '当前方案的提示音已全部关闭。';
+      return Promise.resolve(false);
+    }
+    async function playNext(): Promise<boolean> {
+      if (version !== previewVersion) return false;
+      const event = queue.shift();
+      previewing.value = event ?? null;
+      if (!event) return true;
+      const file = typeof event === 'string' ? preferences.current.value.sounds[event] : event.file;
+      const started = await playClip(file, null, '', playNext);
+      if (!started && version === previewVersion) {
+        previewing.value = null;
+        previewError.value = '无法试听，请检查声音输出、音量和音频文件。';
+      }
+      return started;
+    }
+    return playNext();
   }
 
   async function playCustomEntrance(bytes: Uint8Array, key: string, request: symbol) {
@@ -147,7 +179,7 @@ export function useCallSounds(outputVolume: Ref<number>, preferences: ReturnType
     clearPendingEntrance(identity);
     pendingEntrances.set(identity, setTimeout(() => {
       pendingEntrances.delete(identity);
-      void playEvent('participantJoined', false, identity);
+      void playEvent('participantJoined', identity);
     }, DEFAULT_ENTRANCE_DELAY_MS));
   }
 
@@ -161,7 +193,7 @@ export function useCallSounds(outputVolume: Ref<number>, preferences: ReturnType
 
   function participantLeft(identity: string) {
     clearPendingEntrance(identity);
-    void playEvent('participantLeft', false, identity);
+    void playEvent('participantLeft', identity);
   }
 
   async function participantEntranceSound(identity: string, bytes: Uint8Array) {
@@ -171,7 +203,7 @@ export function useCallSounds(outputVolume: Ref<number>, preferences: ReturnType
     requests.set(key, request);
     try {
       if (!await playCustomEntrance(bytes, key, request) && requests.get(key) === request) {
-        await playEvent('participantJoined', false, identity);
+        await playEvent('participantJoined', identity);
       }
     } finally { if (requests.get(key) === request) requests.delete(key); }
   }
@@ -184,8 +216,15 @@ export function useCallSounds(outputVolume: Ref<number>, preferences: ReturnType
     return playEvent('left');
   }
 
-  watch(() => output?.available.value ?? true, (available) => {
+  watch(() => preferences.current.value.sounds, () => {
+    stopPreview();
+    requests.clear();
+  }, { deep: true, flush: 'sync' });
+  watch(() => preferences.current.value.enabled, stopPreview, { deep: true, flush: 'sync' });
+
+  watch(() => (output?.available.value ?? true) && volume() > 0, (available) => {
     if (available) return;
+    stopPreview();
     requests.clear();
     for (const [source, sound] of activeSounds) { source.stop(); source.disconnect(); sound.gain.disconnect(); }
     activeSounds.clear();
@@ -193,6 +232,7 @@ export function useCallSounds(outputVolume: Ref<number>, preferences: ReturnType
 
   onScopeDispose(() => {
     disposed = true;
+    stopPreview();
     loading.abort(); buffers.clear(); requests.clear();
     pendingEntrances.forEach(clearTimeout);
     pendingEntrances.clear();
@@ -210,7 +250,7 @@ export function useCallSounds(outputVolume: Ref<number>, preferences: ReturnType
     screenShareStopped: () => playEvent('screenShareStopped'),
     microphoneChanged: (enabled: boolean) => playEvent(enabled ? 'microphoneOn' : 'microphoneOff'),
     listeningChanged: (enabled: boolean) => playEvent(enabled ? 'listeningOn' : 'listeningOff'),
-    preview: (event: CallSoundEvent) => { stopPreview(); return playEvent(event, true); },
+    preview, previewing, previewError,
     stopPreview,
     participantJoined,
     participantLeft,

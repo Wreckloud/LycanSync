@@ -30,6 +30,45 @@ function fixture() {
   return { scope, output, preferences, sounds, context, nodes, constructor, fetchAudio };
 }
 
+it('通话与试听立即跟随方案，成员不播放自定义入场时使用当前搭配', async () => {
+  const f = fixture();
+  try {
+    f.preferences.selectPreset('mix');
+    f.preferences.setCustomEntrances(false);
+    await f.sounds.participantEntranceSound('friend', new Uint8Array([1]));
+    await f.sounds.microphoneChanged(false);
+    await f.sounds.preview('microphoneOff');
+    f.preferences.createPreset('自选', true);
+    f.preferences.setSound('microphoneOff', 'uisfx/arcade/close.ogg');
+    await f.sounds.microphoneChanged(false);
+    f.preferences.selectPreset('default');
+    await f.sounds.microphoneChanged(false);
+    expect(f.fetchAudio.mock.calls.map(([url]) => url)).toEqual([
+      '/sounds/uisfx/soft/open.ogg', '/sounds/uisfx/minimal/toggle-off.ogg',
+      '/sounds/uisfx/arcade/close.ogg', '/sounds/material/navigation_backward-selection-minimal.ogg',
+    ]);
+  } finally { f.scope.stop(); }
+});
+
+it('整套试听跳过关闭项，切换方案撤销旧的试听与正在解码的通话提示', async () => {
+  const f = fixture();
+  try {
+    f.preferences.setEnabled('joined', false);
+    expect(await f.sounds.preview(['joined', 'left', 'microphoneOff'])).toBe(true);
+    expect(f.sounds.previewing.value).toBe('left');
+    let resume!: () => void;
+    f.context.state = 'suspended';
+    f.context.resume.mockImplementationOnce(() => new Promise<void>(resolve => { resume = resolve; }));
+    const pending = f.sounds.screenShareStarted();
+    f.preferences.selectPreset('arcade');
+    resume();
+    expect(await pending).toBe(false);
+    expect(f.nodes[0].stop).toHaveBeenCalledOnce();
+    expect(f.sounds.previewing.value).toBeNull();
+    expect(f.nodes).toHaveLength(1);
+  } finally { f.scope.stop(); }
+});
+
 it('关闭事件和总提示音静音时不创建播放器，不改变总输出音量', async () => {
   const f = fixture();
   f.preferences.setEnabled('microphoneOff', false);
