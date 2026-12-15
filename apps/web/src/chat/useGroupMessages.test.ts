@@ -84,6 +84,19 @@ it.each([new Error('连接中断'), new ApiRequestError(404, 'UNKNOWN_ERROR', '�
   expect(f.accessLost).not.toHaveBeenCalled();
 });
 
+it('断网提示可读，重连后即使没有新消息也立即核对并清除提示', async () => {
+  const { messages } = setup();
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: [message('base')], hasMore: false })
+    .mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValueOnce({ messages: [], hasMore: false });
+  await messages.refresh();
+  await messages.refresh(true);
+  expect(messages.pollError.value).toBe('暂时无法同步群聊消息。');
+  await messages.retryRefresh();
+  expect(vi.mocked(findMessages).mock.calls.at(-1)?.[3]).toBe(false);
+  expect(messages.pollError.value).toBe('');
+  expect(messages.messages.value.map(item => item.id)).toEqual(['base']);
+});
+
 it('翻历史确认失去群权限后，迟到的正常轮询不会恢复当前消息', async () => {
   const f = setup();
   vi.mocked(findMessages).mockResolvedValueOnce({ messages: [message('base')], hasMore: true });

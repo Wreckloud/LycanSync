@@ -104,6 +104,7 @@ test('真实 API 下两端独立配对、收发、离线补齐与撤销', async 
     expect(clientIds.get(second)).toBeTruthy();
     expect(clientIds.get(page)).not.toEqual(clientIds.get(second));
     expect(calls).not.toContain('/api/rtc/token');
+    await expect(second.locator('.chat-sync-status')).toHaveCount(0);
     await second.screenshot({ path: testInfo.outputPath('paired-chat.png') });
     const devices = await (await request.get('/api/auth/devices', { headers: reader })).json();
     expect(devices).toHaveLength(2);

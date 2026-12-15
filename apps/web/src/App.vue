@@ -531,7 +531,7 @@ async function loadGroup(groupId: string, { preferCache = false, invalidatePendi
       if (selectedGroupId.value === groupId) {
         groupDetailFailure.value = memberRemoved
           ? { groupId, memberRemoved, message: '成员已移出，名单更新失败。' }
-          : { groupId, message: error instanceof Error ? error.message : '无法读取群组资料' };
+          : { groupId, message: error instanceof Error && error.name !== 'TypeError' ? error.message : '无法读取群组资料' };
       }
       // 旧预览不覆盖当前提示；若它仍是通话群，失去成员资格仍须正常离房。
       if (error instanceof ApiRequestError && (error.status === 404 || error.status === 403)) {
@@ -594,7 +594,9 @@ async function refreshGroups(refreshDetail = true, refreshOccupancy = true, scop
       }
     } else selectedGroupDetail.value = null;
   } catch (error) {
-    if (!request.signal.aborted) groupListError.value = error instanceof Error ? error.message : '无法读取群组列表';
+    if (!request.signal.aborted) {
+      groupListError.value = error instanceof Error && error.name !== 'TypeError' ? error.message : '无法读取群组列表';
+    }
   } finally {
     if (!request.signal.aborted) initialGroupsLoaded.value = true;
     if (listRequest.value === request) listRequest.value = null;

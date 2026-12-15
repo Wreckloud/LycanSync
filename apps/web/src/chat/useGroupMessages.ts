@@ -118,7 +118,9 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
         }
       }
     } catch (reason) {
-      if (!controller.signal.aborted && !disposed) pollError.value = reason instanceof Error ? reason.message : '无法更新文件状态';
+      if (!controller.signal.aborted && !disposed) {
+        pollError.value = reason instanceof Error && reason.name !== 'TypeError' ? reason.message : '暂时无法更新文件状态。';
+      }
     } finally {
       stateRequest = undefined;
       clearTimeout(stateTimer);
@@ -263,7 +265,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
       return added + (page.deletedMessageIds?.length ?? 0);
     } catch (reason) {
       if (controller.signal.aborted || disposed || pollRequest !== controller) return null;
-      pollError.value = reason instanceof Error ? reason.message : '无法读取群聊消息';
+      pollError.value = reason instanceof Error && reason.name !== 'TypeError' ? reason.message : '暂时无法同步群聊消息。';
       if (isGroupAccessLost(reason)) {
         revokeAccess(groupId);
         return null;
@@ -377,7 +379,8 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
     const initial = !initialLoadNotified;
     const startedAt = Date.now();
     void refreshFileStates();
-    const added = await refresh(!initial);
+    // 断线后的第一次补查立即返回，空群也能及时结束错误提示。
+    const added = await refresh(!initial && !pollError.value);
     if (added === null || disposed || document.visibilityState === 'hidden') return;
     consecutiveEmptyPolls = pollError.value ? consecutiveEmptyPolls + 1 : 0;
     // 正常空响应已在服务器等待；异常提前返回时限速，避免代理或旧服务造成空转。

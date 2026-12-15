@@ -121,6 +121,17 @@ it.each([true, false])('群列表失败时重试群列表（已有选中群=%s�
   expect(f.findGroup).toHaveBeenCalledTimes(selected ? 0 : 1);
 });
 
+it('断网时群列表和详情均给出中文重试提示', async () => {
+  const f = setup();
+  f.findGroup.mockRejectedValue(new TypeError('Failed to fetch'));
+  f.findGroups.mockRejectedValue(new TypeError('Failed to fetch'));
+  await Promise.all([f.loadGroup(detail.id), f.refreshGroups(false, false)]);
+  expect(f.groupError.value).toBe('无法读取群组资料');
+  f.findGroup.mockResolvedValue(detail);
+  await f.loadGroup(detail.id);
+  expect(f.groupError.value).toBe('无法读取群组列表');
+});
+
 it('列表和详情同时失败时独立恢复，列表恢复不会重复发出在途详情重试', async () => {
   const f = setup();
   f.findGroup.mockRejectedValueOnce(new Error('群详情暂时不可用'));
