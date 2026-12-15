@@ -258,6 +258,7 @@ test('跨消息复制完整记录和附件说明，单段文字仍按选区复�
       messages: url.searchParams.has('afterMessageId') ? [] : records, hasMore: false } });
     return route.fulfill({ status: 404 });
   });
+  await mockTransferPresences(page);
   await page.goto('/');
   await expect(page.locator('article[data-message-id]')).toHaveCount(records.length);
   await expect(page.locator('.chat-reply-action')).toHaveCount(0);
@@ -1548,6 +1549,7 @@ test('空频道恢复后更新历史分页状态，带游标轮询不清除它',
     return route.fulfill({ status: 404 });
   });
 
+  await mockTransferPresences(page);
   await page.goto('/');
   // The next scheduled poll proves the initial empty response has been handled by the component.
   await expect.poll(() => emptyCursorRequests).toBe(2);
@@ -1730,6 +1732,7 @@ test('图片加载失败只在用户重试时再次请求', async ({ page }) => 
     return route.fulfill({ status: 404 });
   });
 
+  await mockTransferPresences(page);
   await page.goto('/');
   await page.getByRole('button', { name: '加载原图' }).click();
   const retry = page.getByRole('button', { name: '图片加载失败，点击重试' });
@@ -1856,6 +1859,7 @@ test('历史请求失败可重试，到底后不再请求更早消息', async ({
     return route.fulfill({ status: 404 });
   });
 
+  await mockTransferPresences(page);
   await page.goto('/');
   const list = page.locator('.message-list');
   await expect(page.locator('[data-message-id="A60"]')).toHaveCount(1);
@@ -1954,6 +1958,7 @@ test('切换群组时取消旧群组的历史与轮询请求，迟到响应不�
     return route.fulfill({ status: 404 });
   });
 
+  await mockTransferPresences(page);
   await page.goto('/');
   await expect(page.locator('[data-message-id="A60"]')).toHaveCount(1);
   const list = page.locator('.message-list');
@@ -1989,6 +1994,7 @@ test('服主修改单文件上限后，选中文件立即按新限额提示', as
     if (url.pathname.includes('/files')) uploads++;
     return route.fulfill({ status: 404 });
   });
+  await mockTransferPresences(page);
   await page.goto('/');
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '服主管理', exact: true }).click();
