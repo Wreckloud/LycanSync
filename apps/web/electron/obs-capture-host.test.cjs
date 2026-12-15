@@ -1712,7 +1712,7 @@ test('资源对照单独记录 Rust 身份 helper，不把它漏算或并成物�
     { cpus: () => [0, 1, 2, 3], assert: (condition, message) => { if (!condition) throw new Error(message); } });
   const before = { at: 1000, helper: { cpuSeconds: 1, workingSetMiB: 100, privateMiB: 70 },
     identityHelper: { cpuSeconds: 2, workingSetMiB: 40, privateMiB: 30 },
-    electron: [{ pid: 1, cpu: { cumulativeCPUUsage: 1 }, memory: { workingSetSize: 1024 } }] };
+    electron: [1, 2].map(pid => ({ pid, creationTime: 100, cpu: { cumulativeCPUUsage: 1 }, memory: { workingSetSize: 1024 } })) };
   const after = { ...before, at: 2000, identityHelper: { cpuSeconds: 3, workingSetMiB: 42, privateMiB: 31 } };
   const result = summary(before, after);
   assert.equal(result.identityHelper.cpuPercentOfMachine, 25);
@@ -1720,6 +1720,12 @@ test('资源对照单独记录 Rust 身份 helper，不把它漏算或并成物�
   assert.equal(result.helperPrivateMiB[1], 70);
   assert.equal(summary({ ...before, identityHelper: null }, { ...after, identityHelper: null }).identityHelper, null);
   assert.throws(() => summary(before, { ...after, identityHelper: null }), /identityHelperChangedDuringSample/);
+  const electron = before.electron.map(entry => ({ ...entry, cpu: { cumulativeCPUUsage: 1.1 } }));
+  assert.equal(summary(before, { ...after, electron: [...electron].reverse() }).cpuPercentOfMachine.electron, 5);
+  for (const sample of [electron.slice(1), [...electron, { ...electron[0], pid: 3 }],
+    [electron[0], electron[0]], [electron[0], { ...electron[1], creationTime: 200 }]]) {
+    assert.throws(() => summary(before, { ...after, electron: sample }), /resourceProcessChanged/);
+  }
 });
 
 test('没有新增成功帧时仍主动读取真实槽位丢帧；并发诊断共用一次请求', async (context) => {

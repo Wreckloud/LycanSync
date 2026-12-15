@@ -83,10 +83,14 @@ function resourceSummary(before, after) {
   } : null;
   if (identityHelper) assert(Number.isFinite(identityHelper.cpuPercentOfMachine)
     && identityHelper.cpuPercentOfMachine >= 0, 'invalidIdentityResourceInterval');
-  const previous = new Map(before.electron.map((entry) => [entry.pid, entry.cpu.cumulativeCPUUsage]));
+  const previous = new Map(before.electron.map(entry => [entry.pid, entry]));
+  assert(previous.size === before.electron.length && previous.size === after.electron.length, 'resourceProcessChanged');
   let electronCpuSeconds = 0;
   for (const entry of after.electron) {
-    const start = previous.get(entry.pid), end = entry.cpu.cumulativeCPUUsage;
+    const initial = previous.get(entry.pid);
+    assert(initial && initial.creationTime === entry.creationTime, 'resourceProcessChanged');
+    previous.delete(entry.pid);
+    const start = initial.cpu.cumulativeCPUUsage, end = entry.cpu.cumulativeCPUUsage;
     assert(Number.isFinite(start) && Number.isFinite(end) && end >= start, 'resourceProcessChanged');
     electronCpuSeconds += end - start;
   }
