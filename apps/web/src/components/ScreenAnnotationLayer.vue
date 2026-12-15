@@ -4,7 +4,7 @@ import defaultAvatar from '../../../../services/api/src/main/resources/account/d
 import { ANNOTATION_MIN_HOLD_MS, ANNOTATION_WIDTHS, DEFAULT_ANNOTATION_COLOR, type AnnotationMode, type AnnotationWidth } from '../rtc/annotationBrush';
 import { ANNOTATION_CAPTION_GAP, annotationCaptionPlacement, annotationCaptionScale, annotationPath, annotationScale,
   type AnnotationCaptionPlacement } from '../rtc/annotationGeometry';
-import { ANNOTATION_PREVIEW_MS, nextAnnotationPreview, vAnnotationFade, vAnnotationInk } from '../rtc/annotationMotion';
+import { nextAnnotationPreview, vAnnotationFade, vAnnotationInk } from '../rtc/annotationMotion';
 import { mapRemotePointerToScreen } from '../rtc/remoteControl';
 import { ANNOTATION_COORDINATE_MAX, ANNOTATION_PART_LIMIT, ANNOTATION_POINT_LIMIT, type AnnotationDelivery, type AnnotationPoint,
   type AnnotationStroke, type AnnotationStrokeDetails, type AnnotationTarget } from '../rtc/screenAnnotations';
@@ -206,10 +206,10 @@ function startPress(event: PointerEvent) {
   press = stroke;
   showHover(point, stroke);
   publish(stroke, 'preview');
-  // 按住不动时也刷新现有预览，避免接收端把尚未松手的笔迹当成断线残留。
+  // 接收端六秒未更新就会清除预览。每两秒补发一次，只跳过刚发过预览的采样帧。
   heldStrokeRefresh = setInterval(() => {
     const now = performance.now();
-    if (now - stroke.nextPreviewAt < heldStrokeRefreshMs - ANNOTATION_PREVIEW_MS) return;
+    if (now < stroke.nextPreviewAt) return;
     stroke.nextPreviewAt = nextAnnotationPreview(now);
     publish(stroke, 'preview');
   }, heldStrokeRefreshMs);

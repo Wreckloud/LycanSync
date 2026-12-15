@@ -3250,9 +3250,20 @@ test('共享画笔切换不撑高底栏，Ctrl+Z 恢复上一次笔迹操作', a
     await page.mouse.move(x, row);
     await page.mouse.down();
     if (pause) {
+      // 先移动再停笔。六秒过期前应有两次刷新机会，允许其中一次预览丢包。
+      await page.waitForTimeout(100);
       await page.mouse.move(x + step, row, { steps: 5 });
       const path = await ink.first().getAttribute('d');
-      await page.waitForTimeout(6_400);
+      const previewCount = () => page.evaluate(() => {
+        const rtc = (window as unknown as { __viewingTest: {
+          annotationPackets(): Array<{ message: { type: string; phase: string } }>;
+        } }).__viewingTest;
+        return rtc.annotationPackets().filter(({ message }) => message.type === 'stroke' && message.phase === 'preview').length;
+      });
+      const before = await previewCount();
+      await page.waitForTimeout(5_000);
+      expect(await previewCount() - before).toBeGreaterThanOrEqual(2);
+      await page.waitForTimeout(1_400);
       await expect(ink).toHaveCount(1);
       await expect(ink.first()).toHaveAttribute('d', path!);
     }
