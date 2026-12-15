@@ -134,6 +134,29 @@ it('磁盘图片命中不重新下载，远离后仍释放解码引用，再返�
   } finally { f.scope.stop(); }
 });
 
+it('坏缩略图缓存只补取一次缩略图，服务端图片仍损坏时不循环或下载原图', async () => {
+  const cache = { revision: 0, write: vi.fn(), discard: vi.fn(), dispose: vi.fn(),
+    revokeGroup: vi.fn(), allowGroups: vi.fn(), read: vi.fn().mockResolvedValueOnce(null).mockResolvedValue(new Blob(['bad'])) };
+  const f = setup(cache);
+  f.fetchChatThumbnail.mockResolvedValue(new Blob(['replacement']));
+  try {
+    f.observers[0].intersect();
+    await vi.waitFor(() => expect(f.image.thumbnail.value).toBe(true));
+    expect(f.fetchChatThumbnail).not.toHaveBeenCalled();
+    await f.image.imageFailed();
+    expect(cache.discard).toHaveBeenCalledWith('image', 'first', 'thumb:image');
+    expect(f.fetchChatThumbnail).toHaveBeenCalledOnce();
+    expect(f.image.thumbnail.value).toBe(true);
+    await f.image.imageFailed();
+    f.observers[0].leave();
+    f.observers[0].intersect();
+    await settleRequests();
+    expect(f.fetchChatThumbnail).toHaveBeenCalledOnce();
+    expect(f.fetchAttachment).not.toHaveBeenCalled();
+    expect(f.image.source.value).toBe('');
+  } finally { f.scope.stop(); }
+});
+
 it('损坏的缓存图片只重试下载一次，下载图仍损坏则保留明确错误', async () => {
   const cache = { read: vi.fn().mockResolvedValue(new Blob(['bad image'])), write: vi.fn(), discard: vi.fn(),
     revokeGroup: vi.fn(), allowGroups: vi.fn(), revision: 0, dispose: vi.fn() } as AccountCache;

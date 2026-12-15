@@ -1215,6 +1215,7 @@ test('历史图片先加载缩略图，点击原图后保留比例且来回滚�
     return route.fulfill({ status: 404 });
   });
 
+  await mockTransferPresences(page);
   await page.goto('/');
   const list = page.locator('.message-list');
   const article = page.locator('[data-message-id="A31"]');
@@ -1387,6 +1388,7 @@ test('反复放大已加载图片复用原始内容，关闭后仅保留列表�
     }
     return route.fulfill({ status: 404 });
   });
+  await mockTransferPresences(page);
   await page.goto('/');
   await page.getByRole('button', { name: '加载原图' }).click();
   await expect(page.getByAltText('群主 发送的图片')).toHaveJSProperty('naturalWidth', 1);

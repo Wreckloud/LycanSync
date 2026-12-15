@@ -54,13 +54,15 @@ async function load(skipCache = false, previewOnly = false) {
     const attachmentId = props.attachmentId;
     const fileType = props.fileContentType;
     const originalKey = cacheId.value;
-    const cached = cache && !skipCache ? await cache.read<Blob>('image', groupId, originalKey) : null;
+    let cached = cache && !skipCache ? await cache.read<Blob>('image', groupId, originalKey) : null;
     if (!current()) return;
-    let blob = cached;
     const isThumbnail = !(cached instanceof Blob) && previewOnly;
-    if (isThumbnail) {
-      blob = cache ? await cache.read<Blob>('image', groupId, `thumb:${originalKey}`) : null;
+    if (isThumbnail && cache && !skipCache) {
+      cached = await cache.read<Blob>('image', groupId, `thumb:${originalKey}`);
       if (!current()) return;
+    }
+    let blob = cached;
+    if (isThumbnail) {
       if (!(blob instanceof Blob)) {
         blob = await fetchChatThumbnail(groupId, attachmentId, currentController.signal, fileType ? 'file' : 'image');
         if (current() && !blob) previewState = 'unavailable';
@@ -114,7 +116,14 @@ async function imageFailed(failedSource?: string) {
   const groupId = props.groupId;
   const key = cacheId.value;
   await cache?.discard('image', groupId, wasThumbnail ? `thumb:${key}` : key);
-  if (disposed || controller || source.value || groupId !== props.groupId || key !== cacheId.value || wasThumbnail) return;
+  if (disposed || controller || source.value || groupId !== props.groupId || key !== cacheId.value) return;
+  if (wasThumbnail) {
+    // 服务端返回的缩略图也无法解码时，保留手动加载原图的入口。
+    if (!retry) return;
+    previewState = 'ready';
+    if (nearby && prefetchVisible) await load(true, true);
+    return;
+  }
   if (retry && (openedOriginal || nearby)) await load(true, !openedOriginal);
   else if (props.fileContentType) emit('unpreviewable');
 }
