@@ -1532,7 +1532,7 @@ function participantListening(participant: Participant) {
         <div class="group-conversation" :class="{ 'member-sidebar-collapsed': hideMemberSidebar }">
           <div class="conversation-main">
             <GroupChat v-if="selectedGroup" :key="selectedGroup.id" :group="selectedGroup"
-              :actions-on-right="chatLayout.actionsOnRight.value"
+              :actions-on-right="chatLayout.actionsOnRight.value" :stickers-enabled="chatLayout.stickersEnabled.value"
               :switching-group="!initialLoading"
               :recording-attachment="recordingShare.pending.value?.groupId === selectedGroup.id ? recordingShare.pending.value.entry : undefined"
               @recording-consumed="recordingShare.pending.value = null"

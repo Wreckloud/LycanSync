@@ -17,6 +17,7 @@ import { formatFullMessageTime, formatMessageDateDivider, formatMessageTime, loc
 import type { GroupMember, GroupSummary } from '../group/groupApi';
 import ChatTransferStatus from './ChatTransferStatus.vue';
 import ChatImage from './ChatImage.vue';
+import ChatStickerPicker from './ChatStickerPicker.vue';
 import ChatCopyButton from './ChatCopyButton.vue';
 import ChatReplyIcon from './ChatReplyIcon.vue';
 import ProfilePopover from './ProfilePopover.vue';
@@ -37,7 +38,7 @@ type PendingAttachment = DraftAttachment & {
   imageRequest?: AbortController;
   originalSizeError?: string;
 };
-const props = defineProps<{ group: GroupSummary; members: GroupMember[]; user: AuthUser; actionsOnRight: boolean;
+const props = defineProps<{ group: GroupSummary; members: GroupMember[]; user: AuthUser; actionsOnRight: boolean; stickersEnabled: boolean;
   syncError?: string; syncRetrying?: boolean; recordingAttachment?: RecordingLibraryEntry; switchingGroup?: boolean }>();
 const emit = defineEmits<{ initialLoad: [groupId: string]; groupAccessLost: [groupId: string]; retrySync: []; recordingConsumed: [] }>();
 const pendingPreview = ref<PendingAttachment | null>(null);
@@ -96,7 +97,8 @@ const reeditChoiceBackdrop = useBackdropDismiss(() => { reeditChoice.value = und
 const editingDeleted = ref<{ id: string; key: string; resendId: string; expiresAt: number; attachment: ChatAttachment | null; fileLabel: string }>();
 let parkedDraft: { content: string; reply: ChatReply | undefined; attachments: PendingAttachment[] } | undefined;
 const selection = new AbortController();
-const preparing = computed(() => pendingAttachments.value.some(item => item.preparing));
+const preparingSticker = ref(false);
+const preparing = computed(() => preparingSticker.value || pendingAttachments.value.some(item => item.preparing));
 const messageActionError = ref('');
 let attachmentCopy: AbortController | undefined;
 let copyingMessageId: string | undefined;
@@ -410,11 +412,40 @@ function removePendingAttachment(id: string) {
 let limitsRequest: ReturnType<typeof uploadLimits> | undefined;
 let imagePreparation = Promise.resolve();
 
+function attachmentLimits() {
+  return limitsRequest ??= uploadLimits(selection.signal).finally(() => { limitsRequest = undefined; });
+}
+
+async function sendSticker(source: string) {
+  if (!props.stickersEnabled || preparingSticker.value || props.group.suspendedAt || reeditBusy.value) return;
+  preparingSticker.value = true;
+  messageActionError.value = '';
+  messageInput.value?.focus({ preventScroll: true });
+  try {
+    const [response, limits] = await Promise.all([fetch(source, { signal: selection.signal }), attachmentLimits()]);
+    if (!response.ok) throw new Error('贴纸加载失败，请重试。');
+    const image = await response.blob();
+    if (!image.size || image.type !== 'image/png') throw new Error('贴纸图片无效，无法发送。');
+    const file = new File([image], '贴纸.png', { type: image.type });
+    const tooLarge = sizeError(file, limits.maxFileBytes);
+    if (tooLarge) throw new Error(tooLarge);
+    if (disposed || props.group.suspendedAt || !props.stickersEnabled) return;
+    transfers.enqueue(props.group.id, { id: crypto.randomUUID(), kind: 'IMAGE', file,
+      previewUrl: source, backgroundImage: limits.imageTransferSupported, previewSize: { width: 96, height: 96 } });
+    await nextTick();
+    if (!disposed) void scroll.scrollToBottom('smooth', true);
+  } catch (error) {
+    if (!disposed) messageActionError.value = error instanceof Error && !(error instanceof TypeError || error instanceof DOMException)
+      ? error.message : '贴纸发送失败，请重试。';
+  } finally {
+    preparingSticker.value = false;
+  }
+}
+
 async function prepareAttachment(item: PendingAttachment) {
   pendingAttachments.value.push(item);
   try {
-    limitsRequest ??= uploadLimits(selection.signal).finally(() => { limitsRequest = undefined; });
-    const { maxFileBytes, imageTransferSupported } = await limitsRequest;
+    const { maxFileBytes, imageTransferSupported } = await attachmentLimits();
     if (!pendingAttachments.value.includes(item)) return;
     item.originalLimit = maxFileBytes;
     item.backgroundImage = item.kind === 'IMAGE' && imageTransferSupported === true;
@@ -984,6 +1015,7 @@ onScopeDispose(() => {
             <textarea ref="messageInput" v-model="text" aria-label="消息内容" maxlength="2000" rows="1" spellcheck="false" autocorrect="off" placeholder="发送消息" :readonly="reeditBusy" @input="resizeMessageInput" @keydown="handleKeydown" @paste="handlePaste" />
           </div>
         </div>
+        <ChatStickerPicker v-if="stickersEnabled" :disabled="preparingSticker || reeditBusy" @select="sendSticker" />
         <button type="submit" aria-label="发送消息" :disabled="!canSend" :aria-busy="preparing || reeditBusy" :title="attachmentPreparingHint ? '正在准备附件…' : undefined">
           <LoaderCircle v-if="attachmentPreparingHint || reeditBusy" class="chat-pending-icon" :size="15" aria-hidden="true" />
           <Send v-else :size="15" />

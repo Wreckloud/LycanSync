@@ -3,7 +3,13 @@ import { declareFile, downloadFile, sendFile, sendMessage, stopFile, type ChatAt
 import { cachedRecordingJpeg } from '../recording/recordingThumbnails';
 import { ApiRequestError, type AuthUser } from '../auth/authApi';
 
-export type DraftAttachment = { id: string; previewUrl: string; thumbnail?: string; backgroundImage?: boolean } & (
+export type DraftAttachment = {
+  id: string;
+  previewUrl: string;
+  previewSize?: { width: number; height: number };
+  thumbnail?: string;
+  backgroundImage?: boolean;
+} & (
   | { kind: 'IMAGE' | 'FILE'; file: File; recordingId?: never }
   | { kind: 'FILE'; file: Pick<File, 'name' | 'size'>; recordingId: string }
 );

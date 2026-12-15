@@ -11,7 +11,8 @@ import { ACCOUNT_CACHE } from '../cache/localCache';
 import ChatFileCard from './ChatFileCard.vue';
 import ChatImage from './ChatImage.vue';
 
-const props = defineProps<{ groupId: string; attachment: ChatAttachment; pending?: boolean; localPreview?: string; videoLoading?: boolean; videoPercent?: number }>();
+const props = defineProps<{ groupId: string; attachment: ChatAttachment; pending?: boolean; localPreview?: string;
+  previewSize?: { width: number; height: number }; videoLoading?: boolean; videoPercent?: number }>();
 const emit = defineEmits<{ preview: [blob?: Blob, thumbnail?: boolean] }>();
 const cache = inject(ACCOUNT_CACHE, null);
 const format = computed(() => chatMediaFormat(props.attachment));
@@ -19,7 +20,8 @@ const canLoadCover = computed(() => format.value?.kind === 'video'
   || (props.pending && !props.localPreview && format.value?.kind === 'image'));
 const frame = ref<HTMLElement | null>(null);
 const source = ref('');
-const frameStyle = computed(() => chatMediaFrameStyle(props.attachment.width ?? 420, props.attachment.height ?? 236.25));
+const frameStyle = computed(() => chatMediaFrameStyle(props.previewSize?.width ?? props.attachment.width ?? 420,
+  props.previewSize?.height ?? props.attachment.height ?? 236.25));
 const coverState = ref<'ready' | 'retry' | 'unavailable'>('ready');
 const cacheId = computed(() => `cover:${props.attachment.id}`);
 let controller: AbortController | undefined;
