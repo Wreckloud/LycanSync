@@ -308,6 +308,30 @@ test('本地副本无法写入时仍能上传，并明确返回保存结果', as
   assert.equal(JSON.parse(require('node:zlib').gunzipSync(result.gzip)).kind, 'lycansync-diagnostics');
 });
 
+test('空收件箱不创建回执目录，最后一份远端报告过期后只移除对应回执', async t => {
+  const { directory } = await fixture(t);
+  const { readdir } = require('node:fs/promises');
+  const copies = createDiagnosticCopies(directory);
+  const receipts = join(directory, 'diagnostics', 'receipts');
+  let folder;
+  const receive = entries => copies.receive({
+    server: 'https://example.test', userId: '217e00df-f909-4cde-a9a8-dcd2a44ab151', entries,
+    openFolder: path => { folder = path; }, ensureCurrent() {}, signal: new AbortController().signal,
+    download: async () => new Response('{}'),
+  });
+  await receive([]);
+  assert.deepEqual(await readdir(folder), []);
+  await assert.rejects(readdir(receipts), { code: 'ENOENT' });
+  const entry = { id: '30122072-cabb-4be1-89ab-a49351c83457', userId: '640d8632-a8af-44dc-ad96-15418a6b2f51',
+    uploadedAt: new Date().toISOString(), byteSize: 2 };
+  assert.equal((await receive([entry])).receivedCount, 1);
+  assert.equal((await readdir(receipts)).length, 1);
+  await writeFile(join(receipts, 'other.json'), 'keep');
+  await receive([]);
+  assert.deepEqual(await readdir(receipts), ['other.json']);
+  assert.equal((await readdir(folder)).length, 1);
+});
+
 test('收件按账号隔离，校验权限，删除后不重新下载，并可重试半截文件', async t => {
   const { directory } = await fixture(t);
   const f = ipcFixture();
@@ -332,6 +356,7 @@ test('收件按账号隔离，校验权限，删除后不重新下载，并可�
   const { readdir, unlink } = require('node:fs/promises');
   await assert.rejects(open(), /完整下载/);
   assert.deepEqual(await readdir(folder), []);
+  await assert.rejects(readdir(join(directory, 'diagnostics', 'receipts')), { code: 'ENOENT' });
   short = false;
   assert.equal((await open()).receivedCount, 1);
   const [reportFile] = await readdir(folder);

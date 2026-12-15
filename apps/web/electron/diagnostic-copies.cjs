@@ -134,6 +134,7 @@ function createDiagnosticCopies(base) {
     const seen = new Set();
     let total, retained, files, scannedRevision;
     async function remember() {
+      await directory(receipts, true);
       const part = join(receipts, '.lycansync-' + randomUUID() + '.part');
       try {
         await writeFile(part, JSON.stringify([...seen]), { flag: 'wx' });
@@ -152,14 +153,18 @@ function createDiagnosticCopies(base) {
     }
     await run(async () => {
       ensureCurrent();
-      await directory(receipts, true);
+      if (!await directory(receipts)) return;
       const stat = await info(receiptFile);
-      if (stat && (!stat.isFile() || stat.size > 16 * 1024)) throw new Error('日志收件记录无效。');
-      const previous = stat ? JSON.parse(await readFile(receiptFile, 'utf8')) : [];
+      if (!stat) return;
+      if (!stat.isFile() || stat.size > 16 * 1024) throw new Error('日志收件记录无效。');
+      const previous = JSON.parse(await readFile(receiptFile, 'utf8'));
       if (!Array.isArray(previous) || previous.some(id => !reportIdPattern.test(id))) throw new Error('日志收件记录无效。');
       const available = new Set(entries.map(entry => entry.id));
       for (const id of previous) if (available.has(id)) seen.add(id);
-      if (previous.length !== seen.size) await remember();
+      // 远端列表已无对应报告，回执不再承担防止重复补收的作用。
+      ensureCurrent();
+      if (!seen.size) await discard(receiptFile, stat);
+      else if (previous.length !== seen.size) await remember();
     });
     function planEviction(size, time) {
       const eviction = [];
