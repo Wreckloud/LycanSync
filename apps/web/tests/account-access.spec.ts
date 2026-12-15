@@ -665,8 +665,9 @@ test('仅服主显示邀请面板且生成链接只在成功后展示', async ({
   });
   let recoveryConfigured = false;
   const user = { id: 'admin', nickname: '服主', avatar: '', signature: '', administrator: true };
+  const suggestedCallbackUrl = 'https://voice.example.com/api/auth/qq/callback';
   await page.route('**/api/auth/server-settings/qq', route => route.fulfill({ json: {
-    enabled: true, appId: '', callbackUrl: '', appKeyConfigured: false, configurationError: '请检查 App ID、App Key 和回调地址',
+    enabled: true, appId: '', callbackUrl: '', suggestedCallbackUrl, appKeyConfigured: false, configurationError: '请检查 App ID',
   } }));
   await page.route('**/api/auth/options', (route) => route.fulfill({ json: { mode: 'invite', qqAvailable: false } }));
   await page.route('**/api/system/initialization', (route) => route.fulfill({ json: { initialized: true } }));
@@ -712,7 +713,7 @@ test('仅服主显示邀请面板且生成链接只在成功后展示', async ({
   await expect.poll(() => uploadedLimits).toEqual({ maxFileBytes: 1024 ** 3, maxStorageBytes: 20 * 1024 ** 3 });
   await page.locator('.owner-settings').screenshot({ path: testInfo.outputPath('owner-advanced.png') });
   await expect(page.getByText('QQ 登录 · 配置未完成', { exact: true })).toBeVisible();
-  await expect(page.getByText('请检查 App ID、App Key 和回调地址', { exact: true })).toBeVisible();
+  await expect(page.getByText('请检查 App ID', { exact: true })).toBeVisible();
   let qqConfiguration = { enabled: false, appId: '', callbackUrl: '', appKeyConfigured: false };
   const qqWrites: unknown[] = [];
   let rejectQqSave = true;
@@ -723,13 +724,34 @@ test('仅服主显示邀请面板且生成链接只在成功后展示', async ({
       if (rejectQqSave) return route.fulfill({ status: 503, json: { detail: '配置暂时无法保存' } });
       qqConfiguration = { enabled: body.enabled, appId: body.appId, callbackUrl: body.callbackUrl, appKeyConfigured: true };
     }
-    return route.fulfill({ json: qqConfiguration });
+    return route.fulfill({ json: { ...qqConfiguration, suggestedCallbackUrl, configurationError: '' } });
   });
   await page.getByRole('button', { name: '配置 QQ 登录', exact: true }).click();
+  const qqDialog = page.getByRole('dialog', { name: '配置 QQ 登录' });
+  await expect(qqDialog.getByRole('link', { name: /前往申请/ })).toHaveAttribute('href', 'https://connect.qq.com/manage.html#/');
+  await expect(qqDialog.getByText(suggestedCallbackUrl, { exact: true })).toBeVisible();
+  await page.getByLabel('允许 QQ 登录', { exact: true }).uncheck();
+  await qqDialog.screenshot({ path: testInfo.outputPath('qq-setup.png'), animations: 'disabled' });
+  await page.setViewportSize({ width: 400, height: 600 });
+  expect(await qqDialog.evaluate(form => form.scrollWidth <= form.clientWidth)).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async value => { document.body.dataset.copied = value; };
+  });
+  await qqDialog.getByRole('button', { name: '复制网站地址' }).click();
+  await expect(page.locator('body')).toHaveAttribute('data-copied', 'https://voice.example.com/');
+  await qqDialog.getByRole('button', { name: '复制回调地址' }).click();
+  await expect(page.locator('body')).toHaveAttribute('data-copied', suggestedCallbackUrl);
+  await qqDialog.getByRole('button', { name: '手动填写回调地址' }).click();
+  await page.getByLabel('回调地址', { exact: true }).fill('https://example.com/api/auth/qq/callback');
+  await expect(qqDialog.getByText(/与部署地址不同/)).toBeVisible();
+  await qqDialog.getByRole('button', { name: '使用默认地址' }).click();
   await page.getByLabel('允许 QQ 登录', { exact: true }).check();
   await page.getByLabel('App ID', { exact: true }).fill('1234567');
+  await qqDialog.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(qqDialog.getByRole('alert')).toHaveText('请填写此应用的 App Key。');
+  expect(qqWrites).toHaveLength(0);
   await page.getByLabel('App Key', { exact: true }).fill('test-private-key');
-  await page.getByLabel('回调地址', { exact: true }).fill('https://example.com/api/auth/qq/callback');
   await page.getByRole('dialog', { name: '配置 QQ 登录', exact: true }).screenshot({ path: testInfo.outputPath('qq-settings.png') });
   await page.getByRole('dialog', { name: '配置 QQ 登录', exact: true }).getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.getByText('配置暂时无法保存', { exact: true })).toBeVisible();
@@ -737,6 +759,7 @@ test('仅服主显示邀请面板且生成链接只在成功后展示', async ({
   await page.getByRole('dialog', { name: '配置 QQ 登录', exact: true }).getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.getByText('QQ 登录 · 已开启', { exact: true })).toBeVisible();
   expect(qqWrites).toHaveLength(2);
+  expect(qqWrites[1]).toMatchObject({ callbackUrl: suggestedCallbackUrl });
   await page.getByRole('button', { name: '配置 QQ 登录', exact: true }).click();
   await expect(page.getByLabel('App Key', { exact: true })).toHaveValue('');
   await expect(page.getByLabel('App Key', { exact: true })).toHaveAttribute('placeholder', '已设置，留空保留原密钥');
@@ -744,6 +767,19 @@ test('仅服主显示邀请面板且生成链接只在成功后展示', async ({
   await page.getByRole('dialog', { name: '配置 QQ 登录', exact: true }).getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.getByText('QQ 登录 · 未开启', { exact: true })).toBeVisible();
   expect(qqWrites[2]).toMatchObject({ enabled: false, appKey: '' });
+  await page.route('**/api/auth/server-settings/qq/test', route => route.fulfill({ json: {
+    authorizationUrl: 'https://voice.example.com/api/auth/qq/authorize?request=' + 'a'.repeat(43),
+  } }));
+  await page.evaluate(() => {
+    Object.defineProperty(window, 'lycanDesktop', { configurable: true, value: {
+      openQqLogin: async (url: string) => { document.body.dataset.testUrl = url; },
+    } });
+  });
+  await page.getByRole('button', { name: '测试登录', exact: true }).click();
+  await expect(page.locator('body')).toHaveAttribute('data-test-url', /^https:\/\/voice\.example\.com\/api\/auth\/qq\/authorize/);
+  await page.evaluate(() => Reflect.deleteProperty(window, 'lycanDesktop'));
+  await page.locator('.qq-login-settings').screenshot({ path: testInfo.outputPath('qq-saved.png'), animations: 'disabled' });
+  expect(qqWrites).toHaveLength(3);
   await page.getByRole('button', { name: '配置 QQ 登录', exact: true }).click();
   await page.getByLabel('App Key', { exact: true }).fill('discard-this-secret');
   await page.getByRole('dialog', { name: '配置 QQ 登录', exact: true }).getByRole('button', { name: '取消', exact: true }).click();

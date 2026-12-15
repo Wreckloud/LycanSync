@@ -26,10 +26,12 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -51,6 +53,8 @@ class QqLoginServiceTests {
     private final AccessLinkMapper access = mock(AccessLinkMapper.class);
     private final AuthService sessions = mock(AuthService.class);
     private final TransactionTemplate transactions = mock(TransactionTemplate.class);
+    private final OwnerSettingsService ownerSettings = mock(OwnerSettingsService.class);
+    private final AccessLinkService invitations = mock(AccessLinkService.class);
     private QqLoginService service;
 
     @BeforeEach
@@ -66,7 +70,36 @@ class QqLoginServiceTests {
         doAnswer(invocation -> { ((Consumer<org.springframework.transaction.TransactionStatus>) invocation.getArgument(0))
                 .accept(new SimpleTransactionStatus()); return null; }).when(transactions).executeWithoutResult(any());
         service = new QqLoginService(new QqConfigurationService(settings, configurations), client, identities, users, access, sessions,
-                mock(AccountLifecycleService.class), transactions, Clock.fixed(NOW, ZoneOffset.UTC), mock(AccessLinkService.class));
+                mock(AccountLifecycleService.class), transactions, Clock.fixed(NOW, ZoneOffset.UTC), invitations, ownerSettings);
+    }
+
+    @Test
+    void unauthorizedTestStopsBeforeReadingCredentials() {
+        var member = new AuthenticatedUser(UUID.randomUUID(), "成员", false);
+        doThrow(AuthException.class).when(ownerSettings).requireOwner(member);
+        assertThatThrownBy(() -> service.startTest(member)).isInstanceOf(AuthException.class);
+        verifyNoInteractions(configurations, client);
+    }
+
+    @Test
+    void ownerTestWhileDisabledCannotBecomeLoginBindingOrInvitation() {
+        var owner = new AuthenticatedUser(UUID.randomUUID(), "服主", true);
+        settings.setEnabled(false);
+        assertThatThrownBy(() -> start(false, null)).hasMessageContaining("尚未开启");
+        var test = service.startTest(owner);
+        verify(ownerSettings).requireOwner(owner);
+        var proof = service.authorize(test.request(), null).browserProof();
+        service.callback(test.request(), proof, "test-code", null);
+        assertThatThrownBy(() -> service.result(test.request(), null)).isInstanceOf(AuthException.class);
+        var result = service.result(test.request(), proof);
+        assertThat(result.ready()).isTrue();
+        assertThat(result.purpose()).isEqualTo("TEST");
+        assertThat(result.nickname()).isEqualTo("来自 QQ 的昵称");
+        assertThatThrownBy(() -> service.exchange(test.request(), VERIFIER)).hasMessageContaining("测试授权");
+        assertThatThrownBy(() -> service.confirmBinding(test.request(), VERIFIER, owner)).hasMessageContaining("测试授权");
+        settings.setAppKey("changed");
+        assertThatThrownBy(() -> service.result(test.request(), proof)).hasMessageContaining("配置已更新");
+        verifyNoInteractions(users, sessions, identities, invitations, transactions);
     }
 
     private QqLoginService.Start start(boolean binding, AuthenticatedUser user) {

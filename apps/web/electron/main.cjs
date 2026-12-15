@@ -69,6 +69,7 @@ const apiRoutePolicies = new Map([
   ['PUT /api/chat/upload-limits', {}],
   ['GET /api/auth/server-settings', {}],
   ['GET /api/auth/server-settings/qq', {}],
+  ['POST /api/auth/server-settings/qq/test', {}],
   ['PUT /api/auth/server-settings/qq', { maxBodyBytes: 4096 }],
   ['POST /api/auth/account/recover', { public: true, savesSession: true }],
   ['PUT /api/auth/account/recovery-password', {}],

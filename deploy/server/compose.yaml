@@ -75,6 +75,8 @@ services:
       QQ_APP_ID: ${QQ_APP_ID:-}
       QQ_APP_KEY: ${QQ_APP_KEY:-}
       QQ_CALLBACK_URL: ${QQ_CALLBACK_URL:-}
+      SITE_ICP_NUMBER: ${SITE_ICP_NUMBER:-}
+      SITE_CONTACT_URL: ${SITE_CONTACT_URL:-}
       ACCOUNT_BOOTSTRAP_FILE: /var/bootstrap/admin-activation.txt
       LYCANSYNC_ACCOUNT_TRUST_PROXY: "true"
       DB_URL: jdbc:postgresql://postgres:5432/lycansync

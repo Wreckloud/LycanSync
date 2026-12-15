@@ -15,7 +15,7 @@ public record QqConfigurationRequest(
         @Schema(description = "QQ 互联应用 App ID") @NotNull @Size(max = 20) String appId,
         @Schema(description = "App Key；留空保留同一应用的已有密钥", accessMode = Schema.AccessMode.WRITE_ONLY)
         @NotNull @Size(max = 128) String appKey,
-        @Schema(description = "HTTPS 回调地址，路径必须为 /api/auth/qq/callback")
+        @Schema(description = "公网 HTTPS 域名下的 /api/auth/qq/callback，不含端口、参数或片段")
         @NotNull @Size(max = 2048) String callbackUrl) {
     @Override
     public String toString() { return "QqConfigurationRequest[enabled=" + enabled + "]"; }

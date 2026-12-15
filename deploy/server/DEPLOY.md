@@ -86,9 +86,17 @@ sudo python3 install.py --owner-login
 
 升级时先同步更新 API 和部署目录的 `install.py`，再更新客户端。无需修改数据库结构或新增配置。旧客户端首次激活时提交的密码仍会保存。已设置密码的服主仍可通过「服主登录 → 使用恢复密码」登录。转让、接任和服主解绑 QQ 仍沿用原有密码要求。
 
-在服主设置“服主管理”中生成每人一条的 3 天邀请，或为原成员生成 12 小时恢复链接。成功恢复后旧会话失效，原资料和权限保留。本机和虚拟机同样使用邀请登录，运行环境不支持 `ACCOUNT_MODE=test`。QQ 登录默认关闭；服主可在“服主管理 → 服务器配置 → 配置 QQ 登录”填写 App ID、App Key 与回调地址并启用，保存后立即生效。回调使用连接服务器时同一 HTTPS 域名下的 /api/auth/qq/callback，并与 QQ 互联平台一致。首次保存前仍兼容 QQ_ENABLED、QQ_APP_ID、QQ_APP_KEY、QQ_CALLBACK_URL 部署变量；保存后以数据库 auth_qq_configuration 为准（含密钥），数据库与备份应按凭据保护，密钥不回传客户端。修改配置会使未完成的授权需要重新发起；已有 QQ 绑定时不能更换 App ID，关闭登录保留绑定。QQ 首次登录创建普通账号且不自动入群；老账号在设置中主动绑定后保留原资料和权限。独立官网部署见 ../qq-site/DEPLOY.md，平台未审核不代表所有 QQ 都能测试登录。
+在服主设置“服主管理”中生成每人一条的 3 天邀请，或为原成员生成 12 小时恢复链接。成功恢复后旧会话失效，原资料和权限保留。本机和虚拟机同样使用邀请登录，运行环境不支持 `ACCOUNT_MODE=test`。
 
 `downloads/LycanSync-setup.exe` 是网页使用的安装程序别名；版本化的安装包、同名 `.blockmap` 和 `latest.yml` 供自动更新使用，由 Caddy 提供，API、PostgreSQL 仍不直接暴露。`package-server.ps1` 检查清单版本、名称及 SHA-512 与安装包一致，再按同批 `LycanSync-版本-release.json` 核对全部分发文件的大小与 SHA-256；复制后复核，拒绝缺失、损坏或版本不符的材料。首次接入自动更新需手动安装 0.0.4 或以后版本。
+
+### 可选的 QQ 登录
+
+默认关闭。服主激活后可按[首次配置流程](QUICKSTART.md#可选的-qq-登录)申请、保存和测试。标准部署已提供官网，可在私有 `.env` 中设置公开展示的备案号 `SITE_ICP_NUMBER` 和联系页面 `SITE_CONTACT_URL`，留空则不展示。联系页面必须使用不含账号密码的 HTTPS 地址，填错会阻止 API 启动。修改后按部署步骤重建 API 容器。
+
+设置页从 `ACCOUNT_PUBLIC_URL`（标准部署使用 `SERVER_DOMAIN`）生成建议回调，不覆盖已保存的地址。多域名部署请选定一个公网 HTTPS 域名供成员连接，将官网、`/api/auth/qq/` 和 `/qq/result` 转发到同一个 API 实例。回调不能使用 IP、localhost 或显式端口。改域名后需同时修改 QQ 互联和客户端设置。
+
+首次保存前沿用 `QQ_ENABLED`、`QQ_APP_ID`、`QQ_APP_KEY`、`QQ_CALLBACK_URL`。保存后立即以数据库 `auth_qq_configuration` 为准，数据库与备份含密钥，需按凭据保护。已存密钥不会回传，同一应用留空可保留密钥。修改配置后需重新发起授权。已有绑定时不能更换 App ID，关闭登录保留绑定。新账号首次使用 QQ 注册仍需有效邀请，已有账号需主动绑定。独立官网见[部署说明](../qq-site/DEPLOY.md)。
 
 ### 将已有 Windows 客户端更新到新版本
 

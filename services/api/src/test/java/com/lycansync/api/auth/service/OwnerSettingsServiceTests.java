@@ -40,7 +40,8 @@ class OwnerSettingsServiceTests {
     private final AccessLinkMapper access = mock(AccessLinkMapper.class);
     private final QqLoginProperties defaults = new QqLoginProperties();
     private final QqConfigurationService qq = new QqConfigurationService(defaults, configurations);
-    private final OwnerSettingsService service = new OwnerSettingsService(users, new AccountAccessProperties(), qq,
+    private final AccountAccessProperties account = new AccountAccessProperties();
+    private final OwnerSettingsService service = new OwnerSettingsService(users, account, qq,
             configurations, identities, access, new DefaultListableBeanFactory().getBeanProvider(LiveKitProperties.class));
     private final AuthenticatedUser owner = new AuthenticatedUser(UUID.randomUUID(), "服主", true);
     private static final String CALLBACK = "https://example.com/api/auth/qq/callback";
@@ -50,6 +51,23 @@ class OwnerSettingsServiceTests {
         when(users.findUserProfile(owner.id())).thenReturn(new AuthUser(owner.id(), "服主", "", true, "", Instant.now()));
         when(access.lockInitialization()).thenReturn(true);
         when(configurations.save(any())).thenReturn(1);
+    }
+
+    @Test
+    void suggestionUsesOnlyTheDeploymentAddressAndPreservesCustomCallback() {
+        account.setPublicUrl("https://voice.example.com");
+        assertThat(service.qqSettings(owner).callbackUrl()).isEmpty();
+        assertThat(service.qqSettings(owner).suggestedCallbackUrl()).isEqualTo("https://voice.example.com/api/auth/qq/callback");
+        defaults.setCallbackUrl(CALLBACK);
+        assertThat(service.qqSettings(owner).callbackUrl()).isEqualTo(CALLBACK);
+        for (String origin : new String[]{"https://localhost", "https://127.0.0.1", "https://[::1]", "https://example.com:8443"}) {
+            account.setPublicUrl(origin);
+            assertThat(service.qqSettings(owner).suggestedCallbackUrl()).isEmpty();
+            assertThat(service.qqSettings(owner).suggestionError()).isNotBlank();
+            assertThatThrownBy(() -> service.saveQqSettings(owner, new QqConfigurationRequest(true, "1234567", "key",
+                    origin + QqConfiguration.CALLBACK_PATH))).isInstanceOf(AuthException.class);
+        }
+        verify(configurations, never()).save(any());
     }
 
     @Test

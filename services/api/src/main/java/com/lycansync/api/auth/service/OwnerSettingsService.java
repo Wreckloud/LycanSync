@@ -46,6 +46,8 @@ public class OwnerSettingsService {
 
     @Schema(description = "QQ 应用配置，密钥只返回是否已设置")
     public record QqSettings(boolean enabled, String appId, String callbackUrl, boolean appKeyConfigured,
+                             @Schema(description = "根据部署的对外地址生成，仅供服主选用") String suggestedCallbackUrl,
+                             @Schema(description = "无法生成建议地址的原因") String suggestionError,
                              @Schema(description = "启用配置的本地校验错误；空字符串不代表腾讯实际授权已验证") String configurationError) { }
 
     public QqSettings qqSettings(AuthenticatedUser user) {
@@ -73,7 +75,11 @@ public class OwnerSettingsService {
     }
 
     private QqSettings summary(QqConfiguration configuration) {
+        // 只从部署配置推导，不信任反向代理转发的请求头，也不覆盖已有回调。
+        String suggested = account.getPublicUrl() + QqConfiguration.CALLBACK_PATH;
+        String error = QqConfiguration.callbackError(suggested);
         return new QqSettings(configuration.enabled(), configuration.appId(), configuration.callbackUrl(), !configuration.appKey().isEmpty(),
+                error.isEmpty() ? suggested : "", error,
                 configuration.enabled() ? configuration.validationError() : "");
     }
 
