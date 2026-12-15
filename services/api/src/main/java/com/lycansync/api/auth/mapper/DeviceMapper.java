@@ -26,7 +26,7 @@ public interface DeviceMapper {
 
     int insert(@Param("pair") Pairing pair, @Param("code") String code, @Param("proof") String proof);
 
-    Pairing preview(@Param("code") String code, @Param("now") Instant now);
+    Pairing preview(@Param("code") String code, @Param("hash") String hash, @Param("now") Instant now);
 
     int approve(@Param("id") UUID id, @Param("hash") String hash, @Param("owner") boolean owner,
                 @Param("now") Instant now);

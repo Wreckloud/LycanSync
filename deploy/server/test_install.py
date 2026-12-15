@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from install import prepare_downloads, wait_for_api
+from install import confirm_device, prepare_downloads, wait_for_api
 
 
 class ApiReadinessTest(unittest.TestCase):
@@ -48,6 +48,54 @@ class ApiReadinessTest(unittest.TestCase):
             wait_for_api(["docker", "compose"])
         self.assertEqual(run.call_args.kwargs["timeout"], 1)
         sleep.assert_called_once_with(0)
+
+
+class ConfirmDeviceTest(unittest.TestCase):
+    pairing = "8c9cd143-fb34-4165-923d-436ca44201dd"
+    session = "52c9eab4-d803-48fe-b495-64496bcec69d"
+    preview = b'{"owner":"Owner","current":"Desk","device":"Phone","check":"0123"}'
+
+    @patch("install.sys.stdin.isatty", return_value=False)
+    @patch("install.subprocess.check_output")
+    def test_non_interactive_terminal_cannot_confirm(self, query, tty):
+        with self.assertRaisesRegex(SystemExit, "交互终端"):
+            confirm_device([], self.pairing, self.session)
+        query.assert_not_called()
+
+    @patch("install.sys.stdout.isatty", return_value=True)
+    @patch("install.sys.stdin.isatty", return_value=True)
+    @patch("install.subprocess.check_output")
+    @patch("builtins.input", return_value="yes")
+    @patch("builtins.print")
+    def test_confirm_only_after_checking_ids_and_live_application(self, output, answer, query, stdin, stdout):
+        with self.assertRaisesRegex(SystemExit, "ID 无效"):
+            confirm_device([], self.pairing, self.session + ";")
+        query.assert_not_called()
+        query.return_value = b""
+        with self.assertRaisesRegex(SystemExit, "未找到"):
+            confirm_device([], self.pairing, self.session)
+        answer.assert_not_called()
+        query.side_effect = [self.preview, b"", self.preview, b"1"]
+        with self.assertRaisesRegex(SystemExit, "已失效"):
+            confirm_device([], self.pairing, self.session)
+        confirm_device([], self.pairing, self.session)
+        sql = query.call_args.kwargs["input"].decode()
+        self.assertIn(self.pairing, sql)
+        self.assertIn(self.session, sql)
+        self.assertIn("approved_session_id IS NULL", sql)
+        self.assertNotIn("token_hash", sql)
+        output.assert_any_call("新设备：'Phone'  核对码：0123")
+        output.assert_called_with("终端已确认。请回到原设备点击「允许登录」。")
+
+    @patch("install.sys.stdout.isatty", return_value=True)
+    @patch("install.sys.stdin.isatty", return_value=True)
+    @patch("install.subprocess.check_output", return_value=preview)
+    @patch("builtins.input", return_value="no")
+    @patch("builtins.print")
+    def test_cancel_performs_no_update(self, output, answer, query, stdin, stdout):
+        confirm_device([], self.pairing, self.session)
+        query.assert_called_once()
+        output.assert_called_with("已取消，未确认配对。")
 
 
 class DownloadLinksTest(unittest.TestCase):

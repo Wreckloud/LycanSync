@@ -5,7 +5,7 @@ import { ApiRequestError, authRequest } from '../../auth/authApi';
 import { keepDialogFocus } from '../dialogFocus';
 import { useBackdropDismiss } from '../useBackdropDismiss';
 import InlineFeedback from '../InlineFeedback.vue';
-import PasswordField from '../PasswordField.vue';
+import OwnerCommand from '../OwnerCommand.vue';
 
 interface Device {
   id: string;
@@ -29,7 +29,7 @@ const devices = ref<Device[]>([]);
 const target = ref<Device | 'others' | null>(null);
 const preview = ref<Preview | null>(null);
 const code = ref('');
-const password = ref('');
+const command = ref('');
 const busy = ref(false);
 const loading = ref(false);
 const error = ref('');
@@ -45,7 +45,7 @@ function reset() {
   error.value = '';
   status.value = '';
   code.value = '';
-  password.value = '';
+  command.value = '';
   preview.value = null;
   target.value = null;
 }
@@ -95,18 +95,28 @@ async function submit() {
       reset();
       status.value = id ? '已退出该设备。' : '已退出其他设备。';
     } else if (preview.value) {
-      const { pairing, owner } = preview.value;
-      await authRequest('devices/approve', 'POST', { id: pairing.id, password: owner ? password.value : undefined }, signal);
+      await authRequest('devices/approve', 'POST', { id: preview.value.pairing.id }, signal);
       reset();
       status.value = '已确认。请在新设备上点击「已确认，登录」。';
     } else {
-      preview.value = await authRequest<Preview>('devices/preview', 'POST', { code: code.value }, signal);
+      const result = await authRequest<Preview>('devices/preview', 'POST', { code: code.value }, signal);
+      if (result.owner) {
+        // 命令会在服务器终端执行，只允许两个标准 UUID 作为参数。
+        const session = devices.value.find(device => device.current)?.id;
+        const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+        if (typeof session !== 'string' || !uuid.test(session)
+            || typeof result.pairing.id !== 'string' || !uuid.test(result.pairing.id)) {
+          throw new Error('配对申请或当前登录无效，请重新打开设备管理。');
+        }
+        command.value = 'sudo python3 install.py --confirm-device ' + result.pairing.id + ' ' + session;
+      }
+      preview.value = result;
     }
     await nextTick();
     dialog.value?.focus();
   } catch (reason) {
     if (!signal.aborted) error.value = reason instanceof Error ? reason.message : '操作未完成，请重试。';
-  } finally { password.value = ''; busy.value = false; }
+  } finally { busy.value = false; }
 }
 
 onScopeDispose(() => { request?.abort(); reset(); });
@@ -133,7 +143,10 @@ onScopeDispose(() => { request?.abort(); reset(); });
         <p>允许「{{ preview.pairing.deviceName }}」登录 {{ preview.serverName }} 的账号「{{ preview.nickname }}」？</p>
         <strong class="check-code">核对码 {{ preview.pairing.checkCode }}</strong>
         <p>请确认两台设备上的核对码一致。新设备能查看聊天记录并以你的身份发送消息。</p>
-        <PasswordField v-if="preview.owner" id="device-password" v-model="password" label="服主恢复密码" :disabled="busy" required />
+        <template v-if="preview.owner">
+          <p>新设备将以服主身份登录。请在服务器部署目录运行以下命令，核对服主和两台设备。确认无误后在终端输入 yes，再回到这里点击「允许登录」。</p>
+          <OwnerCommand :command="command" />
+        </template>
       </template>
       <template v-else-if="devices.length">
         <div class="device-list">
@@ -174,6 +187,7 @@ label { font-weight: 600; border-top: 1px solid var(--border); padding-top: 14px
 .login-devices button.confirm-button:not(:disabled) { background: var(--accent); border-color: var(--accent); }
 .device-row input { flex: 1; min-width: 0; }
 .device-row button { flex-shrink: 0; }
+.owner-command :deep(code) { flex-basis: 100%; text-wrap: balance; }
 .others { justify-self: start; color: var(--danger); }
 .check-code { font-size: 22px; letter-spacing: 2px; }
 </style>

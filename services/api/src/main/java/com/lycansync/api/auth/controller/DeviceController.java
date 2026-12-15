@@ -42,8 +42,7 @@ public class DeviceController {
     public record DeviceId(@Schema(description = "要退出的其他设备会话") @NotNull UUID id) { }
     public record Start(@Schema(description = "用于核对的设备名称") @NotBlank @Size(max = 40) String deviceName) { }
     public record Code(@Schema(description = "新设备显示的 8 位配对码") @NotNull @Pattern(regexp = "[0-9]{8}") String code) { }
-    public record Approval(@Schema(description = "核对时返回的申请 ID") @NotNull UUID id,
-                           @Schema(description = "服主确认时必须提供恢复密码") @Size(max = 128) String password) { }
+    public record Approval(@Schema(description = "核对时返回的申请 ID") @NotNull UUID id) { }
     public record Proof(@Schema(description = "申请端私有的一次性凭据")
                         @NotNull @Pattern(regexp = "[A-Za-z0-9_-]{43}") String proof) { }
 
@@ -81,9 +80,9 @@ public class DeviceController {
     }
 
     @PostMapping("/approve")
-    @Operation(summary = "确认允许新设备登录，服主必须同时验证恢复密码")
+    @Operation(summary = "确认允许新设备登录，服主需要先在服务器终端确认本次申请和当前登录")
     public ResponseEntity<Void> approve(@AuthenticationPrincipal AuthenticatedUser user, @Valid @RequestBody Approval request) {
-        devices.approve(user, request.id(), request.password());
+        devices.approve(user, request.id());
         return ResponseEntity.noContent().build();
     }
 

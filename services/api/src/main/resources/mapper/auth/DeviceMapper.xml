@@ -17,21 +17,28 @@
     </insert>
     <select id="preview" resultType="com.lycansync.api.auth.mapper.DeviceMapper$Pairing">
         SELECT id, device_name, check_code, expires_at FROM auth_device_pairing
-        WHERE code = #{code} AND expires_at &gt; #{now} AND approved_session_id IS NULL
+        WHERE code = #{code} AND expires_at &gt; #{now} AND approved_as_owner IS NULL
+          AND (approved_session_id IS NULL OR approved_session_id =
+              (SELECT id FROM auth_session WHERE token_hash = #{hash} AND expires_at &gt; #{now}))
     </select>
     <update id="approve">
         UPDATE auth_device_pairing p SET approved_session_id = s.id, approved_as_owner = #{owner}
         FROM auth_session s WHERE s.token_hash = #{hash} AND s.expires_at &gt; #{now}
-        AND p.id = #{id} AND p.expires_at &gt; #{now} AND p.approved_session_id IS NULL
+          AND p.id = #{id} AND p.expires_at &gt; #{now} AND p.approved_as_owner IS NULL
+        <!-- 终端只绑定服主本次登录，只有原设备再次确认并写入角色后才能领取。 -->
+        <choose>
+            <when test="owner">AND p.approved_session_id = s.id</when>
+            <otherwise>AND p.approved_session_id IS NULL</otherwise>
+        </choose>
     </update>
     <select id="approvalAccount" resultType="string">
         SELECT s.user_id FROM auth_device_pairing p JOIN auth_session s ON s.id = p.approved_session_id
-        WHERE p.proof_hash = #{proof}
+        WHERE p.proof_hash = #{proof} AND p.approved_as_owner IS NOT NULL
     </select>
     <select id="lockApproval" resultType="com.lycansync.api.auth.mapper.DeviceMapper$Approval">
         SELECT s.user_id, p.approved_as_owner AS owner, p.device_name, p.consumed
         FROM auth_device_pairing p JOIN auth_session s ON s.id = p.approved_session_id
-        WHERE p.proof_hash = #{proof} AND p.expires_at &gt; #{now} AND s.expires_at &gt; #{now}
+        WHERE p.proof_hash = #{proof} AND p.approved_as_owner IS NOT NULL AND p.expires_at &gt; #{now} AND s.expires_at &gt; #{now}
         FOR UPDATE OF p
     </select>
     <update id="consume">UPDATE auth_device_pairing SET consumed = TRUE WHERE proof_hash = #{proof}</update>

@@ -40,7 +40,6 @@ public class DeviceService {
     private final AuthMapper users;
     private final AuthService sessions;
     private final AccessLinkMapper links;
-    private final AccountLifecycleService accounts;
     private final AccountAccessProperties settings;
     private final ApplicationEventPublisher events;
     private final Clock clock;
@@ -82,20 +81,22 @@ public class DeviceService {
 
     public Preview preview(AuthenticatedUser user, String code) {
         requireEnabled();
-        var pair = devices.preview(code, clock.instant());
+        var pair = devices.preview(code, user.sessionHash(), clock.instant());
         if (pair == null) throw invalid("配对码无效、已使用或已过期，请在新设备重新申请。");
         return new Preview(settings.getServerName(), user.nickname(), user.administrator(), pair);
     }
 
     @Transactional
-    public void approve(AuthenticatedUser user, UUID id, String password) {
+    public void approve(AuthenticatedUser user, UUID id) {
         requireEnabled();
         // 与转让、找回使用相同的锁顺序，防止核对期间账号升级为服主。
         if (!Boolean.TRUE.equals(links.lockInitialization())) throw invalid("服务器尚未激活。");
         var current = requireCurrent(user);
         if (current.administrator() != user.administrator()) throw invalid("账号身份已变化，请重新核对。");
-        if (current.administrator()) accounts.verifyTransferPassword(user, password);
         if (devices.approve(id, user.sessionHash(), current.administrator(), clock.instant()) != 1) {
+            if (current.administrator()) {
+                throw invalid("请先在服务器终端确认本次配对。已确认仍无法登录时，请在新设备重新申请。");
+            }
             throw invalid("申请已取消、已确认或已过期，请在新设备重新申请。");
         }
     }
