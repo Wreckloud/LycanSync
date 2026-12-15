@@ -196,7 +196,11 @@ button.chat-file-summary { cursor: pointer; }
   border: 0;
   background: transparent;
   color: var(--subtle);
+  opacity: .5;
+  transition: opacity var(--motion-feedback-duration) ease, color var(--motion-feedback-duration) ease;
 }
+.composer > button:enabled:is(:hover, :focus-visible), .chat-stickers > button:enabled:is(:hover, :focus-visible) { opacity: 1; }
+.composer > button:enabled:focus-visible, .chat-stickers > button:enabled:focus-visible { color: var(--text); }
 
 .composer:has(.chat-stickers) {
   grid-template-columns: 36px minmax(0, 1fr) 32px 36px;
@@ -212,7 +216,6 @@ button.chat-file-summary { cursor: pointer; }
 .composer.actions-on-right .chat-stickers { order: -1; margin-bottom: 1px; }
 .composer.actions-on-right > button { margin-bottom: 1px; }
 .composer.actions-on-right > button, .chat-stickers > button { width: 100%; padding: 0; }
-.composer.actions-on-right > button:enabled:focus-visible, .chat-stickers > button:enabled:focus-visible { color: var(--text); }
 
 .composer-content { min-width: 0; overflow: hidden; container-type: inline-size; transition: height var(--motion-layout-duration) var(--motion-ease); }
 .composer .chat-pending-icon { color: var(--text); }

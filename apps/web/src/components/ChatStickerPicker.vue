@@ -36,12 +36,14 @@ useOutsidePress(() => open.value ? root.value : null, close);
   <div ref="root" class="chat-stickers" @keydown.esc="escape" @focusout="dismissAfterFocus">
     <button ref="trigger" type="button" aria-label="贴纸" :aria-expanded="open" :disabled="disabled"
       @click="open = !open"><Sticker :size="16" /></button>
-    <div v-if="open" class="sticker-menu" role="group" aria-label="选择贴纸">
-      <button v-for="{ source, name } in stickers" :key="source" type="button" class="sticker-item" :aria-label="'添加贴纸：' + name"
-        :disabled="disabled" @click="close(); emit('select', source, name)">
-        <img :src="source" :alt="name" width="56" height="56" draggable="false" />
-      </button>
-    </div>
+    <Transition name="surface-panel" @before-leave="($event as HTMLElement).inert = true">
+      <div v-if="open" class="sticker-menu" role="group" aria-label="选择贴纸">
+        <button v-for="{ source, name } in stickers" :key="source" type="button" class="sticker-item" :aria-label="'添加贴纸：' + name"
+          :disabled="disabled" @click="close(); emit('select', source, name)">
+          <img :src="source" :alt="name" width="56" height="56" draggable="false" />
+        </button>
+      </div>
+    </Transition>
   </div>
 </template>
 

@@ -486,6 +486,54 @@ async function openComposer(page: Page) {
   await expect(page.locator('.chat-message-content')).toBeVisible();
 }
 
+test('聊天图标悬浮渐亮，贴纸菜单展开收起时保留焦点与减少动态效果偏好', async ({ page }, testInfo) => {
+  await page.addInitScript(id => {
+    localStorage.setItem('lycansync.chat-stickers.v1.' + id, 'true');
+    localStorage.setItem('lycansync.chat-actions-right.v1.' + id, 'true');
+  }, user.id);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await openComposer(page);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const trigger = button('贴纸');
+  const send = button('发送消息');
+  const menu = page.locator('.sticker-menu');
+  const composer = page.locator('.composer');
+  const bounds = (await composer.boundingBox())!;
+  const clip = { x: bounds.x + bounds.width - 286, y: bounds.y - 222, width: 295, height: 274 };
+  await send.hover();
+  await expect(send).toBeDisabled();
+  for (const icon of [trigger, button('添加文件'), send]) await expect(icon).toHaveCSS('opacity', '0.5');
+  await page.screenshot({ path: testInfo.outputPath('rest.png'), clip: { ...clip, y: bounds.y - 8, height: 60 } });
+  await composer.evaluate(element => {
+    element.addEventListener('transitionrun', event => {
+      const target = event.target as HTMLElement;
+      if (target.matches('.sticker-menu') && (event as TransitionEvent).propertyName === 'transform') {
+        element.setAttribute(target.inert ? 'data-closing' : 'data-opening', 'true');
+      }
+    });
+  });
+  await page.getByLabel('消息内容').fill('收到');
+  for (const icon of [send, button('添加文件'), trigger]) {
+    await icon.hover();
+    await expect(icon).toHaveCSS('opacity', '1');
+    await expect(icon).toHaveCSS('transition-property', /opacity/);
+  }
+  await trigger.click();
+  await expect(composer).toHaveAttribute('data-opening', 'true');
+  await expect(menu).toHaveCSS('opacity', '1');
+  await page.screenshot({ path: testInfo.outputPath('open.png'), clip, animations: 'disabled' });
+  await page.keyboard.press('Escape');
+  await expect(composer).toHaveAttribute('data-closing', 'true');
+  await expect(menu).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await trigger.click();
+  await expect(menu).toHaveCSS('transition-duration', '0s');
+  await expect(trigger).toHaveCSS('transition-duration', '0s');
+  await page.getByLabel('消息内容').click();
+  await expect(menu).toHaveCount(0);
+});
+
 test('贴纸先加入草稿，和文件按顺序发送，引用跟随正文或首件附件', async ({ page, context }, testInfo) => {
   const peer = await context.newPage();
   await peer.route(url => url.pathname.startsWith('/api/'), route => route.fulfill({ status: 503 }));
