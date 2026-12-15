@@ -238,9 +238,9 @@ button.chat-file-summary { cursor: pointer; }
 }
 
 .composer textarea::placeholder { color: var(--subtle); }
-.composer-attachments { display: flex; flex-wrap: wrap; gap: 4px 12px; max-height: 180px; overflow-y: auto; padding-top: 6px; }
-.composer-attachments .composer-attachment { flex-basis: 100%; }
-.composer-attachments .composer-sticker { flex-basis: auto; gap: 0; }
+.composer-attachments { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; max-height: 180px; overflow-y: auto; padding-top: 6px; }
+.composer-attachments .horizontal-viewport { display: flex; gap: 12px; scroll-padding-inline: 28px; user-select: none; }
+.composer-attachments .composer-sticker { flex: none; max-width: 100%; gap: 0; }
 .composer-attachment { display: flex; min-width: 0; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; }
 .composer-attachment:has(.composer-attachment-error) { flex-wrap: wrap; row-gap: 0; }
 .composer-attachment-error { flex-basis: 100%; min-width: 0; overflow-wrap: anywhere; color: var(--danger); }

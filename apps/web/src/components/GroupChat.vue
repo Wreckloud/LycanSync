@@ -18,6 +18,7 @@ import type { GroupMember, GroupSummary } from '../group/groupApi';
 import ChatTransferStatus from './ChatTransferStatus.vue';
 import ChatImage from './ChatImage.vue';
 import ChatStickerPicker from './ChatStickerPicker.vue';
+import HorizontalScroll from './HorizontalScroll.vue';
 import ChatCopyButton from './ChatCopyButton.vue';
 import ChatReplyIcon from './ChatReplyIcon.vue';
 import ProfilePopover from './ProfilePopover.vue';
@@ -90,6 +91,20 @@ const replying = ref<ChatReply>();
 const replyNotice = ref('');
 const findingReply = ref(false);
 const pendingAttachments = ref<ComposerAttachment[]>([]);
+// 只把预览合为一行，发送顺序和回复目标仍由原附件列表决定。
+const attachmentRows = computed(() => {
+  const rows: { key: string; items: ComposerAttachment[] }[] = [];
+  const stickers: ComposerAttachment[] = [];
+  for (const item of pendingAttachments.value) {
+    if (item.stickerName) {
+      if (!stickers.length) rows.push({ key: 'stickers', items: stickers });
+      stickers.push(item);
+    } else {
+      rows.push({ key: item.id, items: [item] });
+    }
+  }
+  return rows;
+});
 const transfers = inject(CHAT_TRANSFERS)!;
 const reedits = inject(CHAT_REEDITS, null);
 const reeditChoice = ref<string>();
@@ -1001,26 +1016,30 @@ onScopeDispose(() => {
                 <small>{{ formatAttachmentSize(editingDeleted.attachment.byteSize) }}</small>
                 <button type="button" :aria-label="`移除 ${editingDeleted.fileLabel}`" :disabled="reeditBusy" @click="removeReeditAttachment"><X :size="13" /></button>
               </div>
-              <div v-for="item in pendingAttachments" :key="item.id" class="composer-attachment" :class="{ 'composer-sticker': item.stickerName }">
-                <button type="button" class="composer-attachment-preview"
-                  :aria-label="item.stickerName ? '预览贴纸：' + item.stickerName : '预览 ' + item.file?.name"
-                  :disabled="item.stickerName ? item.preparing : !attachmentKind(item) || !item.previewUrl"
-                  @click="item.file && (pendingPreview = item)">
-                  <RecordingThumbnail v-if="attachmentKind(item) === 'video'" class="composer-video-cover" :source="item.previewUrl" :disabled="!item.previewUrl" hide-unavailable />
-                  <img v-else-if="attachmentKind(item) === 'image' && item.previewUrl" :key="item.previewUrl" :src="item.previewUrl" alt=""
-                    :draggable="item.stickerName ? false : undefined" @error="($event.target as HTMLImageElement).hidden = true" />
-                  <span class="composer-attachment-name">{{ item.stickerName ?? item.file?.name }}</span>
-                </button>
-                <template v-if="item.file && !item.stickerName">
-                  <small>{{ formatAttachmentSize(item.file.size) }}</small>
-                  <label v-if="item.optimizedImage" class="composer-original">
-                    <input type="checkbox" :checked="item.sendOriginal" @change="selectOriginal(item, $event)" />发送原文件
-                  </label>
-                </template>
-                <button type="button" :aria-label="item.stickerName ? '移除贴纸：' + item.stickerName : '移除 ' + item.file?.name"
-                  :disabled="reeditBusy" @click="clearAttachmentErrors(); removePendingAttachment(item.id)"><X :size="13" /></button>
-                <span v-if="item.file && item.originalSizeError" class="composer-attachment-error" role="alert">{{ item.originalSizeError }}</span>
-              </div>
+              <component v-for="row in attachmentRows" :key="row.key" :is="row.key === 'stickers' ? HorizontalScroll : 'div'"
+                v-bind="row.key === 'stickers' ? { label: '待发送贴纸', centerKey: row.items.at(-1)?.id } : {}">
+                <div v-for="item in row.items" :key="item.id" class="composer-attachment" :class="{ 'composer-sticker': item.stickerName }"
+                  :data-scroll-key="item.stickerName ? item.id : undefined">
+                  <button type="button" class="composer-attachment-preview"
+                    :aria-label="item.stickerName ? '预览贴纸：' + item.stickerName : '预览 ' + item.file?.name"
+                    :disabled="item.stickerName ? item.preparing : !attachmentKind(item) || !item.previewUrl"
+                    @click="item.file && (pendingPreview = item)">
+                    <RecordingThumbnail v-if="attachmentKind(item) === 'video'" class="composer-video-cover" :source="item.previewUrl" :disabled="!item.previewUrl" hide-unavailable />
+                    <img v-else-if="attachmentKind(item) === 'image' && item.previewUrl" :key="item.previewUrl" :src="item.previewUrl" alt=""
+                      :draggable="item.stickerName ? false : undefined" @error="($event.target as HTMLImageElement).hidden = true" />
+                    <span class="composer-attachment-name">{{ item.stickerName ?? item.file?.name }}</span>
+                  </button>
+                  <template v-if="item.file && !item.stickerName">
+                    <small>{{ formatAttachmentSize(item.file.size) }}</small>
+                    <label v-if="item.optimizedImage" class="composer-original">
+                      <input type="checkbox" :checked="item.sendOriginal" @change="selectOriginal(item, $event)" />发送原文件
+                    </label>
+                  </template>
+                  <button type="button" :aria-label="item.stickerName ? '移除贴纸：' + item.stickerName : '移除 ' + item.file?.name"
+                    :disabled="reeditBusy" @click="clearAttachmentErrors(); removePendingAttachment(item.id)"><X :size="13" /></button>
+                  <span v-if="item.file && item.originalSizeError" class="composer-attachment-error" role="alert">{{ item.originalSizeError }}</span>
+                </div>
+              </component>
             </div>
             <div v-if="attachmentErrors.length" class="composer-attachment composer-add-error">
               <div role="alert">
