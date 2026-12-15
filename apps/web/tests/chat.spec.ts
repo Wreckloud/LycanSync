@@ -1309,6 +1309,7 @@ test('切换群组会取消未完成的图片请求并释放已创建的 Blob UR
     return route.fulfill({ status: 404 });
   });
 
+  await mockTransferPresences(page);
   await page.goto('/');
   const frames = page.locator('.chat-image-frame');
   await expect(frames).toHaveCount(2);
@@ -1904,7 +1905,9 @@ test('图片后台上传时后图和文字先送达，双方仍按登记顺序�
     }
     await dropChatImages(page, 2);
     await expect(page.locator('.composer-attachment-name')).toHaveCount(2);
+  await expect(page.locator('.app-content')).not.toHaveAttribute('inert');
     await page.getByLabel('消息内容').fill(caption);
+  await expect(page.getByLabel('消息内容')).toHaveValue(caption);
     await page.getByRole('button', { name: '发送消息' }).click();
     await expect.poll(() => posts.map(post => post.attachment?.transferStatus ?? post.content)).toEqual(['PENDING', '', caption]);
     const order = posts.map(post => post.id);
@@ -2336,6 +2339,7 @@ test('旧视频缓存无法播放且兼容转换失败时，重试取回可播�
     }
     return route.fulfill({ status: 404 });
   });
+  await mockTransferPresences(page);
   await page.goto('/');
   const open = page.getByRole('button', { name: '预览 短片.webm' });
   await expect(open).toBeVisible();
