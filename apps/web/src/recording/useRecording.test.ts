@@ -50,6 +50,29 @@ it('开始录制不弹提示，保存成功提示且周期快照不重复提示'
   } finally { f.scope.stop(); }
 });
 
+it.each([null, 'recordingDiskFull'])('共享窗口消失后等待录制收尾，按最终结果提示：%s', async (error) => {
+  const f = await fixture({ applicationAudio: true });
+  try {
+    await f.recording.start();
+    f.track.value = undefined;
+    await nextTick();
+    f.publish({ ...f.recording.state.value, phase: 'stopping' });
+    expect(f.desktop.stopRecording).not.toHaveBeenCalled();
+    expect(f.recording.notice.value).toBe('');
+    expect(f.recording.successNotice.value).toBeNull();
+
+    f.publish({ ...f.recording.state.value, phase: error ? 'failed' : 'saved',
+      holdingResources: false, bytes: 365097, saved: !error, error });
+    if (error) {
+      expect(f.recording.notice.value).toBe('录像目录可用空间不足，请腾出空间或更换目录。');
+      expect(f.recording.successNotice.value).toBeNull();
+    } else {
+      expect(f.recording.notice.value).toBe('');
+      expect(f.recording.successNotice.value?.message).toBe('录像已保存到本地录像');
+    }
+  } finally { f.scope.stop(); }
+});
+
 it('周期快照保留故障状态但不重复弹通知，新的故障才重新提示', async () => {
   const f = await fixture();
   try {
