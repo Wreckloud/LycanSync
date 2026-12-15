@@ -86,7 +86,7 @@ function createActivityHelper({ enabled, executablePath, onActivity, spawnProces
     return promise;
   }
 
-  function start() {
+  function start({ restoreMappings = true } = {}) {
     if (!enabled || child) return;
     // 主动请求提前重启后，旧计时器不能越过后续 stop 再启动进程。
     cancel(restarting);
@@ -140,7 +140,7 @@ function createActivityHelper({ enabled, executablePath, onActivity, spawnProces
     target.stdin.on('error', finish);
     target.once('error', finish);
     target.once('exit', finish);
-    void request('configure', { mappings }).catch(() => {});
+    if (restoreMappings) void request('configure', { mappings }).catch(() => {});
   }
 
   function stop() {
@@ -163,7 +163,8 @@ function createActivityHelper({ enabled, executablePath, onActivity, spawnProces
     const next = normalizeMappings(value);
     if (selectedExecutable != null && !validExecutable(selectedExecutable)) throw new Error('所选程序无效。');
     if (!enabled) throw new Error('动态检测仅支持 Windows 桌面版。');
-    start();
+    // 初次配置直接使用账号映射。崩溃后若已有确认过的映射，仍先恢复，避免新选择失败时丢失。
+    start({ restoreMappings: mappings.length > 0 });
     const configuring = request('configure', { mappings: next, ...(selectedExecutable === undefined ? {}
       : { selection: { executable: selectedExecutable } }) });
     const revision = configurationId;

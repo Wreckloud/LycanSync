@@ -56,7 +56,6 @@ test('更新准备完成不提前枚举活动，进入账号后的真实配置�
     activityMonitor: f.monitor,
     nativeVideo: { prepare: async () => {} },
     ipcMain: { handle: (name, callback) => handlers.set(name, callback) } };
-  state.startActivityHelper = () => { if (!state.closing) f.monitor.start(); };
   for (const [from, to] of [["ipcMain.handle('update:startup'", "ipcMain.handle('update:state:get'"],
     ["ipcMain.handle('activity:current'", "ipcMain.handle('media:capabilities'"]]) {
     const start = main.indexOf(from), end = main.indexOf(to, start);
@@ -71,7 +70,8 @@ test('更新准备完成不提前枚举活动，进入账号后的真实配置�
     assert.equal(f.children.length, 0);
     const configuration = handlers.get('activity:configure')({ trusted: true }, []);
     assert.equal(f.children.length, 1);
-    for (const command of f.children[0].commands) f.reply(0, command);
+    assert.equal(f.children[0].commands.length, 1);
+    f.reply(0, f.children[0].commands[0]);
     await configuration;
     const updated = handlers.get('activity:configure')({ trusted: true }, [{ executable: 'c:\\test.exe', name: '合成程序' }]);
     f.reply(0, f.children[0].commands.at(-1));
@@ -104,7 +104,8 @@ test('返回账号页停止待确认配置，旧进程迟到与失败不能影�
     assert.equal(f.activities.at(-1), null);
     const next = f.monitor.configure([{ executable: 'c:\\new.exe', name: '账号 B' }]);
     assert.equal(f.children.length, 2);
-    assert.deepEqual(f.children[1].commands[0].mappings, []);
+    assert.equal(f.children[1].commands.length, 1);
+    assert.equal(f.children[1].commands[0].mappings[0].name, '账号 B');
     f.reply(0, oldCommand, { error: '旧账号迟到失败' });
     f.activity(0, '账号 A', 'GAME', oldCommand.requestId);
     f.children[0].emit('exit');
