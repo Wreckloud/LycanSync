@@ -1,10 +1,10 @@
 package com.lycansync.api.chat.service;
 
+import com.lycansync.api.common.image.ByteArrayImageInputStream;
 import org.springframework.web.multipart.MultipartFile;
 
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.Iterator;
 
@@ -39,7 +39,7 @@ final class ChatImageValidator {
     }
 
     static ValidatedImage validate(byte[] data, String contentType, long maxPixels) {
-        try (var input = ImageIO.createImageInputStream(new ByteArrayInputStream(data))) {
+        try (var input = new ByteArrayImageInputStream(data)) {
             Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
             if (!readers.hasNext()) throw new InvalidImageException("图片文件无效");
             ImageReader reader = readers.next();

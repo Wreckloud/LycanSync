@@ -2,11 +2,11 @@ package com.lycansync.api.common.image;
 
 import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
+import javax.imageio.stream.MemoryCacheImageOutputStream;
 import java.awt.AlphaComposite;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -56,7 +56,7 @@ public final class AvatarImageProcessor {
     }
 
     private static BufferedImage readImage(byte[] bytes, String prefix) {
-        try (var input = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
+        try (var input = new ByteArrayImageInputStream(bytes)) {
             Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
             if (!readers.hasNext()) throw new InvalidAvatarException("头像文件无效");
             ImageReader reader = readers.next();
@@ -98,14 +98,15 @@ public final class AvatarImageProcessor {
             graphics.dispose();
         }
         // 从新像素图编码，不保留原文件元数据；PNG 无损压缩不按字节预算降低头像清晰度。
-        try (var output = new ByteArrayOutputStream()) {
+        var encoded = new ByteArrayOutputStream();
+        try (var output = new MemoryCacheImageOutputStream(encoded)) {
             if (!ImageIO.write(outputImage, "png", output)) {
                 throw new IllegalStateException("服务器暂时无法处理头像图片。");
             }
-            return PNG_PREFIX + Base64.getEncoder().encodeToString(output.toByteArray());
         } catch (IOException exception) {
             throw new UncheckedIOException("头像处理失败。", exception);
         }
+        return PNG_PREFIX + Base64.getEncoder().encodeToString(encoded.toByteArray());
     }
 
     public static final class InvalidAvatarException extends RuntimeException {

@@ -5,6 +5,7 @@ import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.chat.dto.ChatMessageResponse;
 import com.lycansync.api.chat.model.ChatFileMetadata;
 import com.lycansync.api.common.error.ApiErrorCode;
+import com.lycansync.api.common.image.ByteArrayImageInputStream;
 import com.lycansync.api.group.exception.GroupException;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -13,12 +14,10 @@ import org.springframework.stereotype.Service;
 import javax.imageio.ImageIO;
 import javax.imageio.stream.FileImageInputStream;
 import javax.imageio.stream.ImageInputStream;
-import javax.imageio.stream.MemoryCacheImageInputStream;
 import javax.imageio.stream.MemoryCacheImageOutputStream;
 import java.awt.Color;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -123,7 +122,7 @@ public class ChatFileMediaService {
     byte[] attachmentThumbnail(UUID groupId, UUID attachmentId, Supplier<byte[]> attachment) {
         // 群成员资格由调用方验证，缓存键保留群组归属，命中时无需读取原图字段。
         return imageThumbnail(groupId + ":" + attachmentId, () ->
-                new MemoryCacheImageInputStream(new ByteArrayInputStream(attachment.get())));
+                new ByteArrayImageInputStream(attachment.get()));
     }
 
     private byte[] imageThumbnail(String key, ImageInput opener) {
