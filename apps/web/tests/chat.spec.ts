@@ -472,7 +472,7 @@ test('群聊回复保留原文和目标，失败重试后仍可跳到原消息',
   expect(historyLoads).toBe(1);
 });
 
-test('输入框预留滚动条位置，首次溢出提示，移出三秒后隐藏，移入恢复', async ({ page }) => {
+async function openComposer(page: Page) {
   await mockChatShell(page);
   await page.route('**/api/groups**', route => {
     const path = new URL(route.request().url()).pathname;
@@ -485,6 +485,74 @@ test('输入框预留滚动条位置，首次溢出提示，移出三秒后隐�
   });
   await page.goto('/');
   await expect(page.locator('.chat-message-content')).toBeVisible();
+}
+
+test('实验性功能独立记住低延迟和聊天操作位置，切换布局保留草稿和附件', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await openComposer(page);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const composer = page.locator('.composer');
+  const input = page.getByRole('textbox', { name: '消息内容' });
+  const add = button('添加文件');
+  const send = button('发送消息');
+  const lowLatency = page.getByRole('checkbox', { name: '低延迟模式' });
+  const right = page.getByRole('checkbox', { name: '聊天操作靠右' });
+  const openExperiments = async () => {
+    await button('设置').click();
+    await button('实验性功能').click();
+  };
+
+  await expect(send).toBeDisabled();
+  await input.fill('周末一起玩吗？');
+  expect((await add.boundingBox())!.x).toBeLessThan((await input.boundingBox())!.x);
+  await composer.screenshot({ path: testInfo.outputPath('default.png'), animations: 'disabled' });
+  await openExperiments();
+  await expect(lowLatency).toBeChecked();
+  await expect(right).not.toBeChecked();
+  await page.locator('.settings-view').screenshot({ path: testInfo.outputPath('experiments.png'), animations: 'disabled' });
+  await right.check();
+  await expect(lowLatency).toBeChecked();
+  await lowLatency.uncheck();
+  await expect.poll(() => page.evaluate(id => JSON.parse(localStorage.getItem(
+    'lycansync.audio-preferences.v1.' + id) ?? '{}').lowLatency, user.id)).toBe(false);
+  await button('返回应用').click();
+  await expect(input).toHaveValue('周末一起玩吗？');
+  await expect(send).toHaveCSS('color', 'rgb(237, 243, 248)');
+  await expect(composer).toHaveCSS('height', '44px');
+  const bounds = (await input.boundingBox())!;
+  expect((await add.boundingBox())!.x).toBeGreaterThanOrEqual(bounds.x + bounds.width);
+  expect((await send.boundingBox())!.x - (await add.boundingBox())!.x).toBe(42);
+  await composer.screenshot({ path: testInfo.outputPath('right.png'), animations: 'disabled' });
+  await input.focus();
+  await page.keyboard.press('Tab');
+  await expect(add).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(send).toBeFocused();
+
+  await page.reload();
+  await expect(composer).toHaveClass(/actions-on-right/);
+  await expect(send).toBeDisabled();
+  const chooser = page.waitForEvent('filechooser');
+  await add.click();
+  await (await chooser).setFiles({ name: '路线.txt', mimeType: 'text/plain', buffer: Buffer.from('周末') });
+  await expect(send).toBeEnabled();
+  await input.fill('这是路线\n周六见');
+  await expect(composer.locator('.composer-attachment-name')).toHaveText('路线.txt');
+  await page.mouse.move(10, 10);
+  await composer.screenshot({ path: testInfo.outputPath('multiline.png'), animations: 'disabled' });
+  await openExperiments();
+  await expect(lowLatency).not.toBeChecked();
+  await expect(right).toBeChecked();
+  await lowLatency.check();
+  await right.uncheck();
+  await button('返回应用').click();
+  await expect(composer).not.toHaveClass(/actions-on-right/);
+  await expect(input).toHaveValue('这是路线\n周六见');
+  await expect(composer.locator('.composer-attachment-name')).toHaveText('路线.txt');
+});
+
+test('输入框预留滚动条位置，首次溢出提示，移出三秒后隐藏，移入恢复', async ({ page }) => {
+  await openComposer(page);
   await page.mouse.move(10, 10);
   const input = page.getByRole('textbox', { name: '消息内容', exact: true });
   const metrics = () => input.evaluate((el: HTMLTextAreaElement) => ({
@@ -577,6 +645,7 @@ test('同一用户的连续文字紧凑排列，窄窗发送提示不遮字或�
     }
     return route.fulfill({ status: 404 });
   });
+  await mockTransferPresences(page);
   await page.goto('/');
   const input = page.getByRole('textbox', { name: '消息内容' });
   const content = page.locator('.chat-message-content');

@@ -198,6 +198,17 @@ button.chat-file-summary { cursor: pointer; }
   color: var(--subtle);
 }
 
+.composer.actions-on-right {
+  grid-template-columns: minmax(0, 1fr) 42px 36px;
+  reading-flow: grid-rows;
+  align-items: end;
+  padding-left: 12px;
+}
+.composer.actions-on-right .composer-content { order: -1; }
+.composer.actions-on-right > button { margin-bottom: 1px; padding: 0; }
+.composer.actions-on-right > button[type='submit']:enabled { color: var(--text); }
+.composer.actions-on-right > button:enabled:is(:hover, :focus-visible) { background: var(--panel-raised); color: var(--text); }
+
 .composer-content { min-width: 0; overflow: hidden; container-type: inline-size; transition: height var(--motion-layout-duration) var(--motion-ease); }
 .composer .chat-pending-icon { color: var(--text); }
 .composer textarea {

@@ -48,12 +48,8 @@ createApp({ setup() {
     await expect(toggle).toHaveAttribute('aria-checked', 'mixed');
     await expect(page.getByTestId('applied-processing')).toHaveText('[]');
     await expect(page.getByText('当前沿用之前的单项设置。开启后应用完整的声音处理。')).toBeVisible();
-    await expect(page.getByRole('checkbox')).toHaveCount(3);
-    const lowLatency = page.getByRole('checkbox', { name: '低延迟模式' });
-    await expect(lowLatency).toBeChecked();
-    await page.locator('.settings-block').filter({ has: lowLatency }).screenshot({ path: testInfo.outputPath('low-latency.png') });
-    await lowLatency.uncheck();
-    await expect(lowLatency).not.toBeChecked();
+    await expect(page.getByRole('checkbox')).toHaveCount(2);
+    await expect(page.getByRole('checkbox', { name: '低延迟模式' })).toHaveCount(0);
     await expect(page.getByText('桌面版暂不支持回声消除，建议使用耳机通话。')).toHaveCount(0);
     if (!desktop) await expect(page.getByText('声音处理由浏览器提供。')).toBeVisible();
 
@@ -79,9 +75,6 @@ createApp({ setup() {
       ...disabled, inputGain: 1.4, outputVolume: 0.8, backgroundMediaVolume: 0.17, focusedShareVolume: 0.34,
     });
     await page.reload();
-    await expect(lowLatency).not.toBeChecked();
-    await lowLatency.check();
-    await expect(lowLatency).toBeChecked();
     await expect(toggle).not.toBeChecked();
     await expect(toggle).toHaveJSProperty('indeterminate', false);
     await expect(page.getByTestId('applied-processing')).toHaveText('[]');

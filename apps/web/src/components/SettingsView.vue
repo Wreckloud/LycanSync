@@ -16,6 +16,7 @@ import OwnerSettings from './settings/OwnerSettings.vue';
 import ActivitySettings from './settings/ActivitySettings.vue';
 import AudioSettings from './settings/AudioSettings.vue';
 import ClientSettings from './settings/ClientSettings.vue';
+import ExperimentalSettings from './settings/ExperimentalSettings.vue';
 import DocumentReader from './DocumentReader.vue';
 import packageInfo from '../../package.json';
 import aboutMarkdown from './settings/about.md?raw';
@@ -25,6 +26,7 @@ import SoundSettings from './settings/SoundSettings.vue';
 import ShortcutSettings from './settings/ShortcutSettings.vue';
 import type { useAudioShortcuts } from '../settings/useAudioShortcuts';
 import type { useCallSoundPreferences } from '../settings/useCallSoundPreferences';
+import type { useChatLayout } from '../settings/useChatLayout';
 import type { useCallSounds } from '../rtc/useCallSounds';
 import RecordingSettings from './settings/RecordingSettings.vue';
 import ScreenShareSettings from './settings/ScreenShareSettings.vue';
@@ -44,6 +46,7 @@ const props = defineProps<{
   desktop: boolean;
   audioShortcuts: UnwrapNestedRefs<ReturnType<typeof useAudioShortcuts>>;
   callSoundPreferences: ReturnType<typeof useCallSoundPreferences>;
+  chatLayout: ReturnType<typeof useChatLayout>;
   callSounds: ReturnType<typeof useCallSounds>;
   recording?: ReturnType<typeof useRecording>;
   shareQuality: ScreenShareQualityId;
@@ -207,6 +210,7 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
         <ClientSettings ref="clientSettings" v-show="activeSection === 'client'" :desktop="desktop" :active="activeSection === 'client'" :user-id="user.id"
           :diagnostic-viewing-suspended="readingDocument"
           :room="rtc.room" :report="diagnosticReport" @open-about="openAbout" />
+        <ExperimentalSettings v-if="activeSection === 'experimental'" :preferences="preferences" :chat-layout="chatLayout" />
       </div>
     </section>
     <Transition name="settings-page" @after-enter="aboutCoveredSettings = readingDocument"

@@ -37,7 +37,8 @@ type PendingAttachment = DraftAttachment & {
   imageRequest?: AbortController;
   originalSizeError?: string;
 };
-const props = defineProps<{ group: GroupSummary; members: GroupMember[]; user: AuthUser; syncError?: string; syncRetrying?: boolean; recordingAttachment?: RecordingLibraryEntry; switchingGroup?: boolean }>();
+const props = defineProps<{ group: GroupSummary; members: GroupMember[]; user: AuthUser; actionsOnRight: boolean;
+  syncError?: string; syncRetrying?: boolean; recordingAttachment?: RecordingLibraryEntry; switchingGroup?: boolean }>();
 const emit = defineEmits<{ initialLoad: [groupId: string]; groupAccessLost: [groupId: string]; retrySync: []; recordingConsumed: [] }>();
 const pendingPreview = ref<PendingAttachment | null>(null);
 const cache = inject(ACCOUNT_CACHE, null);
@@ -940,7 +941,7 @@ onScopeDispose(() => {
     </div>
     <div class="composer-shell">
       <p v-if="group.suspendedAt" class="chat-suspended" role="status">{{ group.suspensionReason === 'SERVICE_ENDED' ? '群组服务已到期' : '群组已由服主停用' }}，目前仅可查看历史消息。</p>
-      <form v-else class="composer" @submit.prevent="submit()">
+      <form v-else class="composer" :class="{ 'actions-on-right': actionsOnRight }" @submit.prevent="submit()">
         <input ref="fileInput" type="file" hidden multiple @change="chooseFiles" />
         <button type="button" aria-label="添加文件" :disabled="reeditBusy" @click="fileInput?.click()"><Plus :size="16" /></button>
         <div ref="composerViewport" class="composer-content">
