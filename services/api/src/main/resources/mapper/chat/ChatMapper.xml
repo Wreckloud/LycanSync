@@ -20,11 +20,12 @@
         WHERE id = 1 AND used_bytes + reserved_bytes &lt;= #{maxStorageBytes}
     </update>
     <insert id="insertDelivery">
-        INSERT INTO chat_file_delivery (message_id, attempt_id, file_name, byte_size, pending_until)
-        VALUES (#{messageId}, #{attemptId}, #{fileName}, #{byteSize}, now() + interval '35 minutes')
+        INSERT INTO chat_file_delivery (message_id, attempt_id, file_name, byte_size, image_width, image_height, pending_until)
+        VALUES (#{messageId}, #{attemptId}, #{fileName}, #{byteSize}, #{imageSize.width}, #{imageSize.height}, now() + interval '35 minutes')
     </insert>
     <update id="retryDelivery">
-        UPDATE chat_file_delivery SET attempt_id = #{attemptId}, pending_until = now() + interval '35 minutes'
+        UPDATE chat_file_delivery SET attempt_id = #{attemptId}, pending_until = now() + interval '35 minutes',
+            image_width = #{imageSize.width}, image_height = #{imageSize.height}
         WHERE message_id = #{messageId} AND (attempt_id = #{attemptId} OR pending_until &lt;= now())
     </update>
     <update id="extendActiveDelivery">
@@ -203,7 +204,8 @@
                    m.type, m.content, m.created_at,
                    COALESCE(attachment.id, file_attachment.id, delivery.message_id) AS attachment_id,
                    COALESCE(attachment.content_type, 'application/octet-stream') AS attachment_content_type,
-                   attachment.width AS attachment_width, attachment.height AS attachment_height,
+                   COALESCE(attachment.width, delivery.image_width) AS attachment_width,
+                   COALESCE(attachment.height, delivery.image_height) AS attachment_height,
                    COALESCE(attachment.byte_size, file_attachment.byte_size, delivery.byte_size) AS attachment_byte_size,
                    COALESCE(file_attachment.file_name, delivery.file_name) AS attachment_file_name, users.avatar AS sender_avatar, users.deleted_at AS sender_deleted_at,
                    CASE WHEN delivery.pending_until > now() THEN 'PENDING'

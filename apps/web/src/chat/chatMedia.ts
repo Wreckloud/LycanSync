@@ -53,6 +53,7 @@ export function chatMediaFormat(attachment: ChatAttachment) {
 export function chatMediaFrameStyle(width: number, height: number) {
   return {
     width: `min(100%, 420px, ${Math.min(width, 340 * width / height)}px)`,
+    maxHeight: `${Math.min(height, 340)}px`,
     aspectRatio: `${width} / ${height}`,
   };
 }

@@ -2215,8 +2215,41 @@ async function dropChatImages(page: Page, count: number) {
   }, count);
 }
 
+test('极窄、极扁和微小图片保留操作空间，上传完成后边界不变', async ({ page }) => {
+  await mockChatShell(page);
+  const sizes = [[1, 1], [1, 8], [1, 2400], [2400, 1], [900, 1800]];
+  const messages = sizes.flatMap(([width, height], index) => {
+    const pending = imageMessage(index * 2 + 1, 'pending-' + index, width, height);
+    pending.attachment!.transferStatus = 'PENDING';
+    pending.attachment!.fileName = '图片.png';
+    return [pending, imageMessage(index * 2 + 2, 'ready-' + index, width, height)];
+  });
+  await page.route('**/api/groups**', route => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    if (pathname === '/api/groups') return route.fulfill({ json: [group] });
+    if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
+    if (pathname.endsWith('/messages')) return route.fulfill({ json: {
+      messages: searchParams.has('afterMessageId') ? [] : messages, hasMore: false, replySupported: true, deletionCursor: 0,
+    } });
+    if (pathname.endsWith('/files/transfers')) return route.fulfill({ json: [] });
+    return route.fulfill({ status: 204 });
+  });
+  await mockTransferPresences(page);
+  await page.goto('/');
+  const pending = page.locator('.chat-inline-media');
+  const ready = page.locator('.chat-image-frame');
+  await expect(ready).toHaveCount(sizes.length);
+  const dimensions = (node: Element) => [node.clientWidth, node.clientHeight];
+  for (const [index, expected] of [[48, 48], [48, 48], [48, 340], [420, 48], [170, 340]].entries()) {
+    expect(await pending.nth(index).evaluate(dimensions)).toEqual(expected);
+    expect(await ready.nth(index).evaluate(dimensions)).toEqual(expected);
+  }
+});
+
 test('图片后台上传时后图和文字先送达，双方仍按登记顺序就地更新', async ({ page, context }, testInfo) => {
   const peer = await context.newPage();
+  await page.setViewportSize({ width: 900, height: 900 });
+  await page.addInitScript(id => localStorage.setItem('lycansync.chat-stickers.v1.' + id, 'true'), user.id);
   const posts: ChatMessage[] = [];
   const attempts = new Map<string, string>();
   const originals = new Map<string, Buffer>();
@@ -2240,7 +2273,7 @@ test('图片后台上传时后图和文字先送达，双方仍按登记顺序�
         if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
         if (pathname.endsWith('/messages') && request.method() === 'GET') {
           const cursor = posts.findIndex(post => post.id === searchParams.get('afterMessageId'));
-          return route.fulfill({ json: { messages: posts.slice(cursor + 1), hasMore: false, replySupported: true } });
+          return route.fulfill({ json: { messages: posts.slice(cursor + 1), hasMore: false, replySupported: true, deletionCursor: 0 } });
         }
         if (pathname.endsWith('/files/transfers')) {
           const ids = searchParams.get('ids')!.split(',');
@@ -2250,11 +2283,12 @@ test('图片后台上传时后图和文字先送达，双方仍按登记顺序�
           const id = pathname.split('/').at(-1)!;
           const body = request.postDataJSON();
           expect(body.image).toBe(true);
+          expect(body.imageSize).toEqual(posts.length === 2 ? { width: 96, height: 96 } : { width: 640, height: 180 });
           const fileName = Buffer.from(body.encodedName, 'base64url').toString('utf8');
           expect(fileName).toMatch(/^图片\.(png|jpg)$/);
           attempts.set(id, body.attemptId);
           const pending: ChatMessage = { ...imageMessage(posts.length + 1, id), id,
-            attachment: { id, fileName, contentType: 'application/octet-stream', byteSize: body.byteSize, transferStatus: 'PENDING' } };
+            attachment: { id, fileName, ...body.imageSize, contentType: 'application/octet-stream', byteSize: body.byteSize, transferStatus: 'PENDING' } };
           posts.push(pending);
           if (body.thumbnail) originals.set(id, Buffer.from(body.thumbnail, 'base64'));
           return route.fulfill({ json: pending });
@@ -2273,10 +2307,11 @@ test('图片后台上传时后图和文字先送达，双方仍按登记顺序�
           const index = posts.findIndex(post => post.id === id);
           expect(form.get('attemptId')).toBe(attempts.get(id));
           expect(posts[index]!.attachment!.byteSize).toBe(file.size);
-          if (index === 0) await blocked;
+          if (index !== 1) await blocked;
           const attachmentId = 'original-' + index;
           originals.set(attachmentId, Buffer.from(await file.arrayBuffer()));
-          posts[index] = { ...imageMessage(index + 1, attachmentId, 640, 180), id };
+          const png = originals.get(attachmentId)!;
+          posts[index] = { ...imageMessage(index + 1, attachmentId, png.readUInt32BE(16), png.readUInt32BE(20)), id };
           return route.fulfill({ status: 201, json: posts[index] });
         }
         const thumbnail = pathname.endsWith('/thumbnail');
@@ -2289,31 +2324,49 @@ test('图片后台上传时后图和文字先送达，双方仍按登记顺序�
       await tab.goto('/');
       await expect(tab.getByLabel('消息内容')).toBeVisible();
     }
+    await page.bringToFront();
     await dropChatImages(page, 2);
     await expect(page.locator('.composer-attachment-name')).toHaveCount(2);
-  await expect(page.locator('.app-content')).not.toHaveAttribute('inert');
+    await expect(page.locator('.app-content')).not.toHaveAttribute('inert');
+    await page.getByRole('button', { name: '贴纸', exact: true }).click();
+    await page.getByRole('button', { name: '添加贴纸：捂脸' }).click();
+    await expect(page.getByRole('button', { name: '预览贴纸：捂脸' })).toBeEnabled();
     await page.getByLabel('消息内容').fill(caption);
-  await expect(page.getByLabel('消息内容')).toHaveValue(caption);
+    await expect(page.getByLabel('消息内容')).toHaveValue(caption);
     await page.getByRole('button', { name: '发送消息' }).click();
-    await expect.poll(() => posts.map(post => post.attachment?.transferStatus ?? post.content)).toEqual(['PENDING', '', caption]);
+    await expect.poll(() => posts.map(post => post.attachment?.transferStatus ?? post.content)).toEqual(['PENDING', '', 'PENDING', caption]);
     const order = posts.map(post => post.id);
+    const frames = (tab: Page) => tab.locator('.chat-inline-media, .chat-image-frame').evaluateAll(nodes =>
+      nodes.map(node => [node.getBoundingClientRect().width, node.getBoundingClientRect().height]));
+    const pendingFrames = new Map<Page, number[][]>();
     for (const tab of [page, peer]) {
       const rows = tab.locator('.chat-message');
-      await expect(rows).toHaveCount(3);
+      await expect(rows).toHaveCount(4);
       await expect(rows.nth(1).locator('.chat-image-frame')).toBeVisible();
       await expect(rows.last().locator('.chat-message-content')).toHaveText(caption);
       expect(await rows.evaluateAll(items => items.map(item => item.getAttribute('data-message-id')))).toEqual(order);
+      await expect(rows.nth(2).locator('.chat-media-progress')).toBeVisible();
+      const bounds = await frames(tab);
+      expect(bounds[0]).toEqual(bounds[1]);
+      expect(bounds[2]).toEqual([96, 96]);
+      pendingFrames.set(tab, bounds);
     }
-    await expect(peer.getByText('图片上传中…')).toBeVisible();
+    await expect(peer.locator('.chat-message').first().getByText('图片上传中…')).toBeVisible();
+    await expect(peer.locator('.chat-message').nth(2).locator('img[src^="blob:"]')).toBeVisible();
+    await expect(page.locator('.chat-message').nth(2).getByRole('button', { name: '取消发送' })).toBeVisible();
     const first = (await peer.locator('.chat-message').first().boundingBox())!;
     const last = (await peer.locator('.chat-message').last().boundingBox())!;
     await peer.screenshot({ path: testInfo.outputPath('image-background.png'), animations: 'disabled',
       clip: { x: first.x, y: first.y, width: first.width, height: last.y + last.height - first.y } });
     release();
     for (const tab of [page, peer]) {
-      await expect(tab.locator('.chat-image-frame')).toHaveCount(2, { timeout: 8000 });
+      await expect(tab.locator('.chat-image-frame')).toHaveCount(3, { timeout: 8000 });
+      expect(await frames(tab)).toEqual(pendingFrames.get(tab));
+      await expect(tab.locator('.chat-image').last()).toBeVisible();
       expect(await tab.locator('.chat-message').evaluateAll(items => items.map(item => item.getAttribute('data-message-id')))).toEqual(order);
     }
+    await peer.screenshot({ path: testInfo.outputPath('image-ready.png'), animations: 'disabled',
+      clip: { x: first.x, y: first.y, width: first.width, height: last.y + last.height - first.y } });
     expect(posts.map(post => post.id)).toEqual(order);
   } finally { release(); await peer.close(); }
 });

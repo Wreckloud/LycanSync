@@ -2,6 +2,7 @@ package com.lycansync.api.chat.service;
 
 import com.lycansync.api.audio.config.AudioProcessingProperties;
 import com.lycansync.api.auth.model.AuthenticatedUser;
+import com.lycansync.api.chat.dto.ChatImageSize;
 import com.lycansync.api.chat.dto.ChatMessageResponse;
 import com.lycansync.api.chat.model.ChatFileMetadata;
 import com.lycansync.api.common.error.ApiErrorCode;
@@ -59,7 +60,8 @@ public class ChatFileMediaService {
     }
 
     public ChatMessageResponse declare(UUID groupId, AuthenticatedUser user, UUID messageId, UUID attemptId,
-                                       String encodedName, long size, String content, byte[] cover, UUID replyToMessageId, boolean image) {
+                                       String encodedName, long size, String content, byte[] cover, UUID replyToMessageId,
+                                       boolean image, ChatImageSize imageSize) {
         if (cover != null) {
             try {
                 ChatImageValidator.validate(cover, "image/jpeg", 240L * 136);
@@ -67,7 +69,8 @@ public class ChatFileMediaService {
                 throw new GroupException(HttpStatus.BAD_REQUEST, ApiErrorCode.INVALID_REQUEST, exception.getMessage());
             }
         }
-        ChatMessageResponse message = files.declare(groupId, user, messageId, attemptId, encodedName, size, content, replyToMessageId, image);
+        ChatMessageResponse message = files.declare(groupId, user, messageId, attemptId, encodedName, size, content,
+                replyToMessageId, image, imageSize);
         if (cover != null && message.attachment().transferStatus() != null
                 && (imageFileName(message.attachment().fileName()) || videoFormat(message.attachment().fileName()) != null)) {
             remember("pending:" + messageId, cover);

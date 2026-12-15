@@ -162,11 +162,12 @@ function headerText(value: string) {
 }
 
 export async function declareFile(groupId: string, id: string, attemptId: string, file: Pick<File, 'name' | 'size'>,
-  signal: AbortSignal, thumbnail?: string, replyToMessageId?: string, image = false): Promise<ChatMessage> {
+  signal: AbortSignal, thumbnail?: string, replyToMessageId?: string, image = false,
+  imageSize?: { width: number; height: number }): Promise<ChatMessage> {
   const response = await authenticatedFetch(transferPath(groupId) + '/' + id, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: timedRequest(signal),
     body: JSON.stringify({ attemptId, encodedName: headerText(file.name), byteSize: file.size, thumbnail, replyToMessageId,
-      ...(image ? { image: true } : {}) }),
+      ...(image ? { image: true, imageSize } : {}) }),
   });
   if (!response.ok) throw await readApiError(response);
   return response.json();

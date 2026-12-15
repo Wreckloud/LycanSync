@@ -17,7 +17,7 @@ import java.util.Iterator;
 final class ChatImageValidator {
 
     static final int MAX_BYTES = 5 * 1024 * 1024;
-    private static final long MAX_PIXELS = 8_294_400L;
+    static final long MAX_PIXELS = 8_294_400L;
 
     private ChatImageValidator() {
     }

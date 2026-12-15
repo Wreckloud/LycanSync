@@ -798,6 +798,38 @@ class ChatApplicationIT {
     }
 
     @Test
+    void shouldShowDeclaredImageSizeUntilVerifiedImageArrives() throws Exception {
+        String token = localAuth.register(new LocalRegistrationRequest("Owner", PASSWORD)).sessionToken();
+        String groupId = createGroup(token);
+        String authorization = "Bearer " + token;
+        UUID id = UUID.randomUUID();
+        UUID attempt = UUID.randomUUID();
+        String transfers = "/api/groups/" + groupId + "/files/transfers";
+        String messages = "/api/groups/" + groupId + "/messages";
+        for (int width : new int[]{0, Integer.MAX_VALUE, 96}) {
+            mvc.perform(post(transfers + "/" + id).header(HttpHeaders.AUTHORIZATION, authorization)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(objectMapper.writeValueAsBytes(java.util.Map.of("attemptId", attempt, "image", true,
+                            "encodedName", encodeFileName("图片.png"), "byteSize", PNG.length,
+                            "imageSize", java.util.Map.of("width", width, "height", 96)))))
+                    .andExpect(width == 96 ? status().isOk() : status().isBadRequest());
+        }
+        mvc.perform(get(messages).header(HttpHeaders.AUTHORIZATION, authorization))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.messages[0].attachment.width").value(96))
+                .andExpect(jsonPath("$.messages[0].attachment.height").value(96));
+        mvc.perform(get(transfers).header(HttpHeaders.AUTHORIZATION, authorization).param("ids", id.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].attachment.transferStatus").value("PENDING"))
+                .andExpect(jsonPath("$[0].attachment.width").value(96));
+        // 登记宽高只用于占位，最终以实际上传的 1×1 PNG 为准。
+        mvc.perform(multipart(messages).file(new MockMultipartFile("image", "image.png", "image/png", PNG))
+                .header(HttpHeaders.AUTHORIZATION, authorization).param("messageId", id.toString()).param("attemptId", attempt.toString()))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.attachment.width").value(1));
+        mvc.perform(get(transfers).header(HttpHeaders.AUTHORIZATION, authorization).param("ids", id.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].attachment.transferStatus").doesNotExist())
+                .andExpect(jsonPath("$[0].attachment.width").value(1)).andExpect(jsonPath("$[0].attachment.height").value(1));
+    }
+
+    @Test
     void shouldUploadDeclaredFileAndResolveDeliveryByMessageId() throws Exception {
         String token = localAuth.register(new LocalRegistrationRequest("Owner", PASSWORD)).sessionToken();
         String groupId = createGroup(token);

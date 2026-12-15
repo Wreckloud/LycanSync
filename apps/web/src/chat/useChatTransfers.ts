@@ -132,7 +132,7 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
       ? { name: item.file.type === 'image/png' ? '图片.png' : '图片.jpg', size: item.file.size }
       : item.file;
     return declareFile(job.groupId, job.message.id, job.attemptId, file, registrationSignal(job),
-      thumbnail, job.message.replyTo?.id, item.kind === 'IMAGE');
+      thumbnail, job.message.replyTo?.id, item.kind === 'IMAGE', item.previewSize);
   }
 
   async function transfer(job: Outgoing, item: DraftAttachment, registeredAt: number) {

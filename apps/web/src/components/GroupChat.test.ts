@@ -78,7 +78,7 @@ function setup(cache: AccountCache | null = null) {
   vi.stubGlobal('fetch', fetchMedia);
   const transfers = createChatTransfers({ ...props.user, avatar: '', administrator: false }, id => emit('messageSent', id));
   const uploadLimits = vi.fn(async () => ({ maxFileBytes: 512 * 1024 ** 2 }));
-  const compressChatImage = vi.fn(async (file: File, _signal: AbortSignal) => file);
+  const compressChatImage = vi.fn(async (file: File, _signal: AbortSignal) => ({ blob: file, width: 640, height: 180 }));
   const chatUploadImageThumbnail = vi.fn<(_file: File, _signal: AbortSignal) => Promise<string | undefined>>().mockResolvedValue(undefined);
   // 真实组件的任务、监听和销毁；只替换网络、DOM 与图片边界，不启动浏览器或传输文件。
   const chat = scope.run(() => runInNewContext(`${compiled}\n({ ...synchronization, ...scroll, handleVisibilityChange, submit, addSticker, enqueueFiles, attachmentKind, pendingPreview,
@@ -142,6 +142,19 @@ it.each([false, true])('只随文件登记发送已经生成的封面，后发�
     expect(vi.mocked(declareFile).mock.invocationCallOrder[0]).toBeLessThan(f.sendMessage.mock.invocationCallOrder[0]);
     expect(f.chatUploadImageThumbnail.mock.calls[0][1].aborted).toBe(true);
   } finally { preview.resolve('jpeg'); f.scope.stop(); }
+});
+
+it('登记状态未变时也补上待发图片尺寸', async () => {
+  const f = setup();
+  const pending: ChatMessage = { ...message('image'), type: 'IMAGE',
+    attachment: { id: 'image', byteSize: 3, contentType: '', transferStatus: 'PENDING' } };
+  f.findMessages.mockResolvedValueOnce({ messages: [pending], hasMore: false });
+  vi.mocked(fileStates).mockResolvedValueOnce([{ ...pending, attachment: { ...pending.attachment!, width: 96, height: 96 } }]);
+  try {
+    await f.chat.refresh();
+    await f.chat.pollMessages();
+    expect(f.chat.messages.value[0].attachment).toMatchObject({ transferStatus: 'PENDING', width: 96, height: 96 });
+  } finally { f.scope.stop(); }
 });
 
 it('历史上传失败的慢速检查不拖延新图片显示', async () => {
@@ -307,7 +320,7 @@ it('图片取消后重试沿用消息和引用，更换上传凭据，迟到的�
   f.sendMessage.mockReturnValueOnce(upload.promise).mockResolvedValueOnce(sent);
   try {
     const refreshing = f.chat.refresh();
-    f.transfers.enqueue('first', { id: 'image', kind: 'IMAGE', file, previewUrl: '', backgroundImage: true },
+    f.transfers.enqueue('first', { id: 'image', kind: 'IMAGE', file, previewUrl: '', backgroundImage: true, previewSize: { width: 1, height: 1 } },
       { id: 'target', available: true, senderNickname: '自己', type: 'TEXT', preview: '之前的消息', fileName: null });
     const job = f.transfers.outgoing.get('image')!;
     const first = job.attemptId;
@@ -320,6 +333,7 @@ it('图片取消后重试沿用消息和引用，更换上传凭据，迟到的�
     await f.transfers.retry(job);
     await vi.waitFor(() => expect(f.transfers.outgoing.size).toBe(0));
     expect(job.attemptId).not.toBe(first);
+    expect(vi.mocked(declareFile).mock.calls.map(call => call[8])).toEqual([{ width: 1, height: 1 }, { width: 1, height: 1 }]);
     expect(vi.mocked(declareFile).mock.calls.map(call => [call[1], call[2], call[3].name, call[6], call[7]])).toEqual([
       ['image', first, '图片.png', 'target', true], ['image', job.attemptId, '图片.png', 'target', true],
     ]);
@@ -1128,7 +1142,7 @@ it('压好的图片超过限额时优先使用合规原图，原图也超限时�
   const original = new File(['123'], '小图.png', { type: 'image/png' });
   const expanded = new File(['12345'], '优化图.png', { type: 'image/png' });
   f.uploadLimits.mockResolvedValue({ maxFileBytes: 4 });
-  f.compressChatImage.mockResolvedValueOnce(expanded).mockRejectedValueOnce(new Error('无法优化图片'));
+  f.compressChatImage.mockResolvedValueOnce({ blob: expanded, width: 640, height: 180 }).mockRejectedValueOnce(new Error('无法优化图片'));
   try {
     await f.chat.enqueueFiles([original, expanded], true);
     expect(f.chat.pendingAttachments.value.map(item => item.file)).toEqual([original]);
@@ -1184,7 +1198,7 @@ it.each([false, true])('连续添加立即按顺序展示，共用进行中的�
 it.each(['完成', '移除', '切群'])('普通文件独立就绪，大图%s后按保留的附件顺序发送', async outcome => {
   const f = setup();
   const image = new File(['test'], 'image.png', { type: 'image/png' });
-  const slow = deferred<File>();
+  const slow = deferred<{ blob: File; width: number; height: number }>();
   f.compressChatImage.mockReturnValueOnce(slow.promise);
   const preparing = f.chat.enqueueFiles([image], false);
   try {
@@ -1202,7 +1216,7 @@ it.each(['完成', '移除', '切群'])('普通文件独立就绪，大图%s后�
       await f.chat.submit();
     }
     expect(f.compressChatImage.mock.calls[0][1].aborted).toBe(outcome !== '完成');
-    slow.resolve(image);
+    slow.resolve({ blob: image, width: 640, height: 180 });
     await preparing;
     if (outcome === '切群') {
       expect(f.chat.pendingAttachments.value).toHaveLength(0);
@@ -1214,7 +1228,7 @@ it.each(['完成', '移除', '切群'])('普通文件独立就绪，大图%s后�
       await vi.waitFor(() => expect(f.sendMessage.mock.calls.map(call => call[1])).toEqual(['草稿']));
       expect(f.chat.pendingAttachments.value).toHaveLength(0);
     }
-  } finally { slow.resolve(image); f.scope.stop(); }
+  } finally { slow.resolve({ blob: image, width: 640, height: 180 }); f.scope.stop(); }
 });
 
 it('回车发送结束等输入框恢复可用后聚焦，发送失败仍可继续编辑', async () => {

@@ -1,6 +1,7 @@
 package com.lycansync.api.chat.mapper;
 
 import com.lycansync.api.chat.dto.ChatGroupActivityResponse;
+import com.lycansync.api.chat.dto.ChatImageSize;
 import com.lycansync.api.chat.dto.ChatUploadLimits;
 import com.lycansync.api.chat.dto.ChatReplyResponse;
 import com.lycansync.api.chat.model.ChatAttachment;
@@ -33,8 +34,10 @@ public interface ChatMapper {
     ChatUploadLimits findUploadLimits(@Param("defaultFileBytes") long defaultFileBytes, @Param("defaultStorageBytes") long defaultStorageBytes);
     int saveLimits(@Param("maxFileBytes") long maxFileBytes, @Param("maxStorageBytes") long maxStorageBytes);
     int insertDelivery(@Param("messageId") UUID messageId, @Param("attemptId") UUID attemptId,
-                       @Param("fileName") String fileName, @Param("byteSize") long byteSize);
-    int retryDelivery(@Param("messageId") UUID messageId, @Param("attemptId") UUID attemptId);
+                       @Param("fileName") String fileName, @Param("byteSize") long byteSize,
+                       @Param("imageSize") ChatImageSize imageSize);
+    int retryDelivery(@Param("messageId") UUID messageId, @Param("attemptId") UUID attemptId,
+                      @Param("imageSize") ChatImageSize imageSize);
     int extendActiveDelivery(@Param("messageId") UUID messageId, @Param("attemptId") UUID attemptId);
     int stopDelivery(@Param("groupId") UUID groupId, @Param("senderId") UUID senderId,
                      @Param("messageId") UUID messageId, @Param("attemptId") UUID attemptId);

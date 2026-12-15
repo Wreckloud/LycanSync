@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lycansync.api.audio.config.AudioProcessingProperties;
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.chat.config.ChatFileProperties;
+import com.lycansync.api.chat.dto.ChatImageSize;
 import com.lycansync.api.chat.dto.ChatReplyResponse;
 import com.lycansync.api.chat.dto.ChatUploadLimits;
 import com.lycansync.api.auth.mapper.AccessLinkMapper;
@@ -138,7 +139,7 @@ class ChatFileServiceTests {
         when(mapper.lockGroupForMessageSend(GROUP_ID)).thenReturn(1L);
         String name = Base64.getUrlEncoder().encodeToString("image.png".getBytes(java.nio.charset.StandardCharsets.UTF_8));
         assertThatThrownBy(() -> service.declare(GROUP_ID, USER, UUID.randomUUID(), UUID.randomUUID(), name,
-                ChatImageValidator.MAX_BYTES + 1L, "", null, true)).isInstanceOf(GroupException.class)
+                ChatImageValidator.MAX_BYTES + 1L, "", null, true, null)).isInstanceOf(GroupException.class)
                 .hasMessage("图片不能为空或超过 5 MB");
         verify(mapper, never()).allocateMessageSequence(GROUP_ID);
     }
@@ -156,13 +157,13 @@ class ChatFileServiceTests {
         when(mapper.findDeliveries(GROUP_ID, List.of(id))).thenReturn(List.of()).thenReturn(List.of(pending));
         when(mapper.findReplyTargets(GROUP_ID, List.of(targetId))).thenReturn(List.of(target)).thenReturn(List.of());
 
-        var created = service.declare(GROUP_ID, USER, id, UUID.randomUUID(), name, 100, "", targetId, true);
+        var created = service.declare(GROUP_ID, USER, id, UUID.randomUUID(), name, 100, "", targetId, true, null);
         assertThat(created.replyTo()).isEqualTo(target);
         verify(mapper).findReplyTargets(GROUP_ID, List.of(targetId));
 
         UUID retry = UUID.randomUUID();
-        when(mapper.retryDelivery(id, retry)).thenReturn(1);
-        var retried = service.declare(GROUP_ID, USER, id, retry, name, 100, "", targetId, true);
+        when(mapper.retryDelivery(id, retry, null)).thenReturn(1);
+        var retried = service.declare(GROUP_ID, USER, id, retry, name, 100, "", targetId, true, null);
         assertThat(retried.replyTo().available()).isFalse();
         verify(mapper, times(2)).findReplyTargets(GROUP_ID, List.of(targetId));
     }
@@ -182,9 +183,9 @@ class ChatFileServiceTests {
         when(mapper.lockGroupForMessageSend(GROUP_ID)).thenReturn(1L);
         when(mapper.allocateMessageSequence(GROUP_ID)).thenReturn(5L);
         when(mapper.findDeliveries(GROUP_ID, List.of(id))).thenReturn(List.of()).thenReturn(List.of(pending));
-        assertThat(service.declare(GROUP_ID, USER, id, attempt, name, png.length, "", null, true)
+        assertThat(service.declare(GROUP_ID, USER, id, attempt, name, png.length, "", null, true, new ChatImageSize(1, 1))
                 .attachment().transferStatus()).isEqualTo("PENDING");
-        verify(mapper).insertDelivery(id, attempt, "image.png", png.length);
+        verify(mapper).insertDelivery(id, attempt, "image.png", png.length, new ChatImageSize(1, 1));
         verify(mapper, never()).hasFileCapacity(png.length, properties.getMaxStorageSize());
 
         when(mapper.findSubmittedMessage(GROUP_ID, id, USER.id())).thenReturn(pending);
@@ -204,7 +205,7 @@ class ChatFileServiceTests {
         assertThat(completed.createdAt()).isEqualTo(pending.createdAt());
         when(mapper.isCurrentAttempt(id, attempt)).thenReturn(false);
         when(mapper.findDeliveries(GROUP_ID, List.of(id))).thenReturn(List.of(sent));
-        assertThat(service.declare(GROUP_ID, USER, id, UUID.randomUUID(), name, 0, "", null, true)).isEqualTo(completed);
+        assertThat(service.declare(GROUP_ID, USER, id, UUID.randomUUID(), name, 0, "", null, true, null)).isEqualTo(completed);
         var damaged = spy(new MockMultipartFile("image", "broken.png", "image/png", new byte[]{0}));
         assertThat(chat.sendMessage(GROUP_ID, USER, "", damaged, id, null, attempt)).isEqualTo(completed);
         verify(damaged, never()).getBytes();
@@ -294,7 +295,7 @@ class ChatFileServiceTests {
         UUID id = UUID.randomUUID();
         when(mapper.lockGroupForMessageSend(GROUP_ID)).thenReturn(1L);
         assertThatThrownBy(() -> service.declare(GROUP_ID, USER, id, UUID.randomUUID(), name,
-                300L * 1024 * 1024, "", null, false)).isInstanceOfSatisfying(GroupException.class, failure -> {
+                300L * 1024 * 1024, "", null, false, null)).isInstanceOfSatisfying(GroupException.class, failure -> {
                     assertThat(failure.getStatus()).isEqualTo(HttpStatus.PAYLOAD_TOO_LARGE);
                     assertThat(failure.getMessage()).contains("100 MiB");
                 });

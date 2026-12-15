@@ -14,7 +14,9 @@ async function encodeImage(source: ImageBitmap, type: string) {
     context.drawImage(source, 0, 0, canvas.width, canvas.height);
     for (const quality of type === 'image/png' ? [undefined] : [0.9, 0.82, 0.74]) {
       const blob = await canvas.convertToBlob({ type, quality });
-      if (blob.size > 0 && blob.size <= MAX_COMPRESSED_OUTPUT_BYTES) return blob;
+      if (blob.size > 0 && blob.size <= MAX_COMPRESSED_OUTPUT_BYTES) {
+        return { blob, width: canvas.width, height: canvas.height };
+      }
     }
   }
   return null;

@@ -493,8 +493,9 @@ async function prepareAttachment(item: PendingAttachment, index = pendingAttachm
         const optimized = await compressChatImage(original, request.signal).catch(() => undefined);
         if (!pendingAttachments.value.includes(item)) return;
         // 优化结果发不了时，保留原文件并走统一的文件限额校验。
-        if (optimized && optimized.size <= maxFileBytes) {
-          item.optimizedImage = new File([optimized], original.name, { type: optimized.type });
+        if (optimized && optimized.blob.size <= maxFileBytes) {
+          item.optimizedImage = new File([optimized.blob], original.name, { type: optimized.blob.type });
+          item.previewSize = { width: optimized.width, height: optimized.height };
           item.file = item.optimizedImage;
         } else item.sendOriginal = true;
       });
@@ -669,7 +670,8 @@ async function submit(restoreFocus = false) {
     const attachment: DraftAttachment = draft.recordingId !== undefined
       ? { id: draft.id, recordingId: draft.recordingId, kind: 'FILE', file: draft.file, previewUrl: draft.previewUrl }
       : { id: draft.id, kind: draft.sendOriginal ? 'FILE' : draft.kind, file: draft.file, previewUrl: draft.previewUrl,
-          previewSize: draft.previewSize, thumbnail: draft.thumbnail, backgroundImage: !draft.sendOriginal && draft.backgroundImage };
+          previewSize: !draft.sendOriginal && draft.kind === 'IMAGE' ? draft.previewSize : undefined,
+          thumbnail: draft.thumbnail, backgroundImage: !draft.sendOriginal && draft.backgroundImage };
     transfers.enqueue(groupId, attachment, !hasContent && index === 0 ? replyTo : undefined);
   });
   if (hasContent) transfers.enqueue(groupId, content, replyTo);
@@ -983,7 +985,8 @@ onScopeDispose(() => {
                   :video-loading="viewedMedia?.id === message.id && videoPercent !== null" :video-percent="videoPercent ?? undefined" @preview="(blob, thumbnail) => previewMedia(message, blob, thumbnail)" />
               </div>
             </div>
-            <div class="chat-message-actions">
+            <div class="chat-message-actions" :class="{ 'reserve-image-actions': message.type === 'IMAGE' && replySupported
+              && deletionSupported && !group.suspendedAt && message.senderUserId === user.id }">
               <ChatCopyButton v-if="message.type === 'TEXT' && message.content" :text="message.content" @copy-start="beginCopy"
                 @copy-error="messageActionError = '复制失败，请选中正文后手动复制。'" />
               <ChatCopyButton v-else-if="attachmentCopyTarget(message)" :target="attachmentCopyTarget(message)!"

@@ -1,6 +1,7 @@
 package com.lycansync.api.chat.controller;
 
 import com.lycansync.api.auth.model.AuthenticatedUser;
+import com.lycansync.api.chat.dto.ChatImageSize;
 import com.lycansync.api.chat.dto.ChatMessagePageResponse;
 import com.lycansync.api.chat.dto.ChatMessageResponse;
 import com.lycansync.api.chat.dto.ChatReeditDraft;
@@ -204,6 +205,7 @@ public class ChatController {
     public record Declaration(@NotNull UUID attemptId, @NotNull @Size(max = 2048) String encodedName,
                               @PositiveOrZero long byteSize, @Size(max = 4000) String content,
                               @Schema(description = "普通图片消息传 true，作为文件发送的原图不传") Boolean image,
+                              @Schema(description = "可选，仅图片消息登记时提供") @Valid ChatImageSize imageSize,
                               @Schema(description = "可选图片缩略图或视频封面，JPEG 最多 16 KiB 和 32640 像素") @Size(max = 16384) byte[] thumbnail,
                               @Schema(description = "要回复的同群消息 ID") UUID replyToMessageId) { }
 
@@ -212,7 +214,8 @@ public class ChatController {
     public ChatMessageResponse declare(@PathVariable UUID groupId, @PathVariable UUID messageId,
                                        @Valid @RequestBody Declaration request, @AuthenticationPrincipal AuthenticatedUser user) {
         return fileMedia.declare(groupId, user, messageId, request.attemptId(), request.encodedName(),
-                request.byteSize(), request.content(), request.thumbnail(), request.replyToMessageId(), Boolean.TRUE.equals(request.image()));
+                request.byteSize(), request.content(), request.thumbnail(), request.replyToMessageId(),
+                Boolean.TRUE.equals(request.image()), request.imageSize());
     }
 
     @GetMapping("/files/transfers")

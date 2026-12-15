@@ -34,13 +34,13 @@ it('图片登记和上传使用同一消息、引用和尝试 ID，兼容直发�
   vi.mocked(authenticatedFetch).mockImplementation(async () => Response.json({ id: 'image' }));
   const file = new File(['test'], '图片.png', { type: 'image/png' });
   const signal = new AbortController().signal;
-  await declareFile('group', 'image', 'attempt', file, signal, undefined, 'target', true);
+  await declareFile('group', 'image', 'attempt', file, signal, undefined, 'target', true, { width: 96, height: 96 });
   await sendMessage('group', '', file, signal, 'image', undefined, 'target', 'attempt');
   await sendMessage('group', '', file, signal, 'old');
   const [declaration, upload, direct] = vi.mocked(authenticatedFetch).mock.calls;
   expect(declaration[0]).toBe('/api/groups/group/files/transfers/image');
   expect(JSON.parse(declaration[1]!.body as string)).toMatchObject({
-    image: true, attemptId: 'attempt', byteSize: file.size, replyToMessageId: 'target',
+    image: true, imageSize: { width: 96, height: 96 }, attemptId: 'attempt', byteSize: file.size, replyToMessageId: 'target',
   });
   const form = upload[1]!.body as FormData;
   expect([form.get('messageId'), form.get('replyToMessageId'), form.get('attemptId')]).toEqual(['image', 'target', 'attempt']);

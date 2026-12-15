@@ -31,7 +31,9 @@ export class ChatImageError extends Error {
   }
 }
 
-export async function compressChatImage(file: File, signal: AbortSignal): Promise<Blob> {
+type CompressedImage = { blob: Blob; width: number; height: number };
+
+export async function compressChatImage(file: File, signal: AbortSignal): Promise<CompressedImage> {
   if (!ACCEPTED_TYPES.has(file.type)) throw new ChatImageError('目前仅支持 PNG 或 JPEG 图片。');
   if (file.size > MAX_COMPRESSED_SOURCE_BYTES) throw new ChatImageError('待压缩图片不能超过 10 MB。');
   if (file.type === 'image/png') {
@@ -58,12 +60,12 @@ export async function compressChatImage(file: File, signal: AbortSignal): Promis
     }
     signal.throwIfAborted();
     // 窗口繁忙时画布编码可能等数秒。直接移交位图，让后台完成所有尺寸的尝试。
-    return await new Promise<Blob>((resolve, reject) => {
+    return await new Promise<CompressedImage>((resolve, reject) => {
       worker = new Worker(new URL('./messageImage.worker.ts', import.meta.url), { type: 'module' });
       abort = () => reject(signal.reason);
       signal.addEventListener('abort', abort, { once: true });
-      worker.onmessage = ({ data }: MessageEvent<Blob | null>) => {
-        if (data?.size) resolve(data);
+      worker.onmessage = ({ data }: MessageEvent<CompressedImage | null>) => {
+        if (data) resolve(data);
         else reject(new ChatImageError('图片优化失败。'));
       };
       worker.onerror = worker.onmessageerror = () => reject(new ChatImageError('当前设备无法处理图片。'));

@@ -108,7 +108,10 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
         let changed = false;
         const refreshed = messages.value.map(message => {
           const updated = byId.get(message.id);
-          if (!message.attachment?.transferStatus || !updated || updated.attachment?.transferStatus === message.attachment.transferStatus) return message;
+          const attachment = message.attachment;
+          if (!attachment?.transferStatus || !updated) return message;
+          if (updated.attachment?.transferStatus === attachment.transferStatus
+            && updated.attachment.width === attachment.width && updated.attachment.height === attachment.height) return message;
           changed = true;
           return updated;
         });

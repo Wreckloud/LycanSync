@@ -3,6 +3,7 @@ package com.lycansync.api.chat.service;
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.chat.config.ChatFileProperties;
 import com.lycansync.api.chat.dto.ChatAttachmentResponse;
+import com.lycansync.api.chat.dto.ChatImageSize;
 import com.lycansync.api.chat.dto.ChatMessageResponse;
 import com.lycansync.api.chat.dto.ChatReplyResponse;
 import com.lycansync.api.chat.event.ChatMessageCreatedEvent;
@@ -171,7 +172,8 @@ public class ChatFileService {
 
     @Transactional
     public ChatMessageResponse declare(UUID groupId, AuthenticatedUser user, UUID id, UUID attempt,
-                                       String encodedFileName, long byteSize, String content, UUID replyToMessageId, boolean image) {
+                                       String encodedFileName, long byteSize, String content, UUID replyToMessageId,
+                                       boolean image, ChatImageSize imageSize) {
         groupService.requireWritable(groupId, user);
         String fileName = decodeFileName(encodedFileName);
         String text = normalizeContent(content);
@@ -189,6 +191,9 @@ public class ChatFileService {
         if (image && (byteSize <= 0 || byteSize > ChatImageValidator.MAX_BYTES)) {
             throw new GroupException(HttpStatus.BAD_REQUEST, ApiErrorCode.INVALID_REQUEST, "图片不能为空或超过 5 MB");
         }
+        if (imageSize != null && (!image || (long) imageSize.width() * imageSize.height() > ChatImageValidator.MAX_PIXELS)) {
+            throw new GroupException(HttpStatus.BAD_REQUEST, ApiErrorCode.INVALID_REQUEST, "图片尺寸与上传要求不符");
+        }
         settings.checkFileSize(byteSize);
         // 普通图片仍存入 chat_attachment，不占用磁盘文件配额。
         if (!image && !mapper.hasFileCapacity(byteSize, properties.getMaxStorageSize())) {
@@ -202,8 +207,8 @@ public class ChatFileService {
             long sequence = mapper.allocateMessageSequence(groupId);
             mapper.insertMessage(new ChatMessage(id, groupId, user.id(), type,
                     text, Instant.now(systemClock), sequence, replyToMessageId));
-            mapper.insertDelivery(id, attempt, fileName, byteSize);
-        } else if (mapper.retryDelivery(id, attempt) != 1) {
+            mapper.insertDelivery(id, attempt, fileName, byteSize, imageSize);
+        } else if (mapper.retryDelivery(id, attempt, imageSize) != 1) {
             throw deliveryConflict();
         }
         events.publishEvent(new ChatMessageCreatedEvent(groupId));
