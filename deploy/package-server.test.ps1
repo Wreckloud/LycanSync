@@ -22,6 +22,7 @@ $livekitProvenance = Join-Path $fixtureRoot 'vendor/livekit/provenance.json'
 $livekitPatch = Join-Path $fixtureRoot 'vendor/livekit/server-screen-share-recovery.patch'
 New-Item -ItemType Directory -Force -Path (Split-Path $livekitBinary -Parent), (Split-Path $livekitProvenance -Parent) | Out-Null
 foreach ($name in $files) { $original[$name] = [Text.Encoding]::UTF8.GetBytes("synthetic $name") }
+$original[$sourceName] = [Text.Encoding]::UTF8.GetBytes('x' * 8192)
 $installerSha = [Convert]::ToBase64String([Security.Cryptography.SHA512]::Create().ComputeHash($original[$installerName]))
 $original['latest.yml'] = [Text.Encoding]::UTF8.GetBytes("version: $version`npath: $installerName`nsha512: $installerSha`n")
 function Reset-Fixture {
@@ -73,6 +74,9 @@ try {
     foreach ($name in @($files + $recordName + 'LycanSync-setup.exe' + 'LycanSync-setup.exe.blockmap')) {
         $entry = $zip.Entries | Where-Object { $_.FullName.Replace('\', '/') -ceq "downloads/$name" }
         if (-not $entry) { throw "部署 ZIP 缺少 $name" }
+        if ($name -ceq $sourceName -and $entry.CompressedLength -lt $entry.Length) {
+            throw 'OBS 源码包不应重复压缩'
+        }
         if ($original.ContainsKey($name)) {
             $stream = $entry.Open()
             try { $hash = [Convert]::ToBase64String([Security.Cryptography.SHA256]::Create().ComputeHash($stream)) }

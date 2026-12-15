@@ -33,7 +33,8 @@ $recordPath = Join-Path $installerDirectory $recordName
 if (-not (Test-Path -LiteralPath $recordPath -PathType Leaf)) { throw '缺少同版本分发校验记录，请重新完整打包客户端。' }
 $recordText = Get-Content -LiteralPath $recordPath -Raw
 $record = $recordText | ConvertFrom-Json
-$downloadFiles = @($installerName, "$installerName.blockmap", "LycanSync-$version-obs-source.tar.gz",
+$sourceName = "LycanSync-$version-obs-source.tar.gz"
+$downloadFiles = @($installerName, "$installerName.blockmap", $sourceName,
     "LycanSync-$version-THIRD-PARTY-NOTICES.txt", 'latest.yml')
 if ($record.schemaVersion -ne 1 -or $record.version -cne $version -or $record.obsVersion -cne '32.2.2' `
     -or $record.runtimeSha256 -cnotmatch '^[0-9a-f]{64}$' -or @($record.files).Count -ne $downloadFiles.Count) {
@@ -114,8 +115,14 @@ try {
     try {
         # Windows PowerShell 5.1 默认归档可能使用反斜杠；Linux 部署统一写入 ZIP 标准路径。
         foreach ($name in @($bundleFiles + 'api.jar' + 'livekit/livekit-server' + 'livekit/provenance.json' + $downloadEntries)) {
+            # OBS 源码已经过 gzip 压缩。
+            $compression = if ($name -ceq "downloads/$sourceName") {
+                [IO.Compression.CompressionLevel]::NoCompression
+            } else {
+                [IO.Compression.CompressionLevel]::Optimal
+            }
             [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,
-                (Join-Path $bundleDirectory $name), $name, [IO.Compression.CompressionLevel]::Optimal) | Out-Null
+                (Join-Path $bundleDirectory $name), $name, $compression) | Out-Null
         }
     } finally { $archive.Dispose() }
     Move-Item -LiteralPath $temporaryArchive -Destination $bundleArchive -Force
