@@ -99,14 +99,14 @@ SectionEnd
     '  ${GetParameters} $R0', '  ${GetOptions} $R0 "/user=" $perUserInstallationFolder',
     '  ${GetOptions} $R0 "/machine=" $perMachineInstallationFolder',
     '  Call LycanDirectoryPagePre', `  FileOpen $0 "${directoryResults}" w`,
-    '  FileWrite $0 "$INSTDIR"', '  FileClose $0', 'SectionEnd',
+    '  FileWriteUTF16LE $0 "$INSTDIR"', '  FileClose $0', 'SectionEnd',
   ].join('\r\n'));
   const directoryBuild = run(compiler, ['/V2', '/INPUTCHARSET', 'UTF8', directoryScript]);
   assert.equal(directoryBuild.status, 0, directoryBuild.stdout + directoryBuild.stderr);
   function assertInstallDir(expected, args = []) {
     const result = run(directoryExecutable, args);
     assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.equal(readFileSync(directoryResults, 'utf8'), expected);
+    assert.equal(readFileSync(directoryResults, 'utf16le'), expected);
   }
   assertInstallDir(systemDefault);
   mkdirSync(testDrive);
@@ -116,7 +116,7 @@ SectionEnd
   assertInstallDir(preferredPath);
   assertInstallDir(systemDefault, ['/user=existing']);
   assertInstallDir(systemDefault, ['/machine=existing']);
-  const override = join(directory, 'custom-path');
+  const override = join(directory, '自选安装目录');
   assertInstallDir(override, [`/D=${override}`]);
   mkdirSync(systemDefault);
   symlinkSync(systemDefault, preferredPath, 'junction');
