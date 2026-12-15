@@ -18,8 +18,8 @@ describe('远控确认与私密展示', () => {
     const [publicVideo] = checkboxes;
     expect(publicVideo).toContain('checked');
     expect(html).toContain('频道成员都能观看，只有申请者能控制');
-    expect(html.match(/<button[^>]*class="confirm-button"[^>]*>/)?.[0]).toContain('disabled');
-    expect(html.indexOf('>拒绝</button>')).toBeLessThan(html.indexOf('>接受并共享</button>'));
+    expect(html.match(/<button[^>]*class="confirm-button card-actions-end"[^>]*>/)?.[0]).toContain('disabled');
+    expect(html.indexOf('>拒绝</button>')).toBeLessThan(html.indexOf('>接受并向频道共享</button>'));
     const busy = await renderToString(createSSRApp(RemoteControlRequest, { name: '好友', busy: true }));
     expect(busy).toContain('>取消准备</button>');
     expect(busy).not.toContain('正在准备远程控制');

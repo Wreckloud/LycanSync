@@ -38,7 +38,7 @@ async function askToClear() {
   error.value = ''; status.value = '';
   confirming.value = true;
   await nextTick();
-  if (confirming.value) confirmation.value?.focus({ preventScroll: true });
+  if (confirming.value) confirmation.value?.querySelector('button')?.focus({ preventScroll: true });
 }
 function cancel() {
   if (clearing.value) return;
@@ -76,10 +76,10 @@ onScopeDispose(() => { disposed = true; revision++; });
     <InlineFeedback :message="confirming ? '' : error" :status="status" />
     <DialogTransition>
       <div v-if="confirming" class="dialog-backdrop" v-on="backdropEvents" @keydown.esc.stop="cancel">
-        <section ref="confirmation" class="cache-confirm" role="dialog" aria-modal="true" tabindex="-1"
+        <section ref="confirmation" class="dialog-panel dialog-confirm" role="dialog" aria-modal="true" tabindex="-1"
           aria-labelledby="cache-confirm-title" aria-describedby="cache-confirm-description" @keydown="keepDialogFocus">
           <h2 id="cache-confirm-title">清理本机缓存？</h2>
-          <p id="cache-confirm-description">将清理本机全部账号与服务器的内容缓存。下次查看时会重新加载，不影响登录和服务器上的聊天记录。</p>
+          <p id="cache-confirm-description">这会清理本机所有账号和服务器的内容缓存。下次查看时会重新加载，登录状态和服务器上的聊天记录不受影响。</p>
           <footer class="card-actions">
             <button type="button" :disabled="clearing" @click="cancel()">取消</button>
             <InlineFeedback class="card-feedback" :message="error" :pending="clearing ? '正在清理缓存…' : ''" />
@@ -93,6 +93,4 @@ onScopeDispose(() => { disposed = true; revision++; });
 
 <style scoped>
 .cache-size { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.cache-confirm { width: min(460px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto; padding: 24px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); }
-.cache-confirm p { margin: 16px 0; line-height: 1.6; }
 </style>

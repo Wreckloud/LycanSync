@@ -12,15 +12,15 @@ const backdropEvents = useBackdropDismiss(cancel);
 function cancel() { if (!props.busy) emit('cancel'); }
 function confirm() { if (!props.busy) emit('confirm'); }
 
-onMounted(() => dialog.value?.focus());
+onMounted(() => dialog.value?.querySelector('button')?.focus());
 </script>
 
 <template>
     <div class="dialog-backdrop" v-on="backdropEvents" @keydown.esc.stop="cancel">
-      <section ref="dialog" class="dialog-panel update-restart-dialog" role="dialog" aria-modal="true"
+      <section ref="dialog" class="dialog-panel dialog-confirm" role="dialog" aria-modal="true"
         aria-labelledby="update-restart-title" aria-describedby="update-restart-description" tabindex="-1" @keydown="keepDialogFocus">
-        <header><h2 id="update-restart-title">发现新版本 {{ version }}</h2><p>重启软件并更新？</p></header>
-        <p id="update-restart-description">下载并检查新版后，将保存录制并结束通话、共享和远控，再重启安装。完成后自动打开，下载失败仍可使用当前版本。</p>
+        <header><h2 id="update-restart-title">重启并更新到 {{ version }}？</h2></header>
+        <p id="update-restart-description">下载并检查新版后会保存录制，结束通话、共享和远控，然后重启安装。下载失败仍可使用当前版本。</p>
         <footer class="card-actions">
           <button type="button" :disabled="busy" @click="cancel">取消</button>
           <InlineFeedback class="card-feedback" :message="error" :pending="busy ? '正在准备更新…' : ''" />
@@ -29,7 +29,3 @@ onMounted(() => dialog.value?.focus());
       </section>
     </div>
 </template>
-
-<style scoped>
-.update-restart-dialog > p { margin: 20px 0; color: var(--muted); }
-</style>

@@ -17,7 +17,7 @@ onMounted(() => { if (props.modal) panel.value?.focus(); });
 
 <template>
   <main class="startup-update-screen" :class="{ 'is-modal': modal }">
-    <section ref="panel" class="startup-update-card" aria-labelledby="startup-update-title"
+    <section ref="panel" class="startup-update-card" :class="{ 'dialog-panel dialog-compact': modal }" aria-labelledby="startup-update-title"
       :role="modal ? 'dialog' : undefined" :aria-modal="modal || undefined" :tabindex="modal ? -1 : undefined" @keydown="keydown">
       <header class="startup-update-heading">
         <h1 id="startup-update-title">{{ modal ? '更新 LycanSync' : '准备进入 LycanSync' }}</h1>
@@ -37,7 +37,10 @@ onMounted(() => { if (props.modal) panel.value?.focus(); });
 
 <style scoped>
 .startup-update-screen { display: grid; place-items: safe center; flex: 1; min-height: 0; overflow: auto; padding: 24px; }
-.startup-update-screen.is-modal { width: min(468px, 100vw); max-height: 100%; flex: none; }
+.startup-update-screen.is-modal { width: 100%; padding: 0; max-height: 100%; flex: none; }
+.is-modal .startup-update-card { width: min(var(--dialog-width), 100%); padding: 16px; }
+.is-modal .startup-update-card h1 { font-size: 16px; line-height: 24px; margin: 4px 0; }
+.is-modal .startup-update-card p { margin: 8px 0 12px; color: var(--text); font-size: 14px; }
 .startup-update-card { width: min(420px, 100%); padding: 24px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); font-size: 14px; line-height: 20px; }
 .startup-update-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .startup-update-card h1 { margin: 0 0 4px; font-size: 22px; line-height: 32px; }

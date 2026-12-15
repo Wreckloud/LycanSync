@@ -326,7 +326,7 @@ onScopeDispose(() => {
 
 <template>
   <div v-show="!inlineLoading" class="dialog-backdrop chat-media-backdrop" v-on="backdropEvents" @keydown.esc.stop="close">
-    <section ref="dialog" class="chat-media-viewer" :class="{ 'media-viewer-shell': !videoInterrupted && (format?.kind === 'image' || format?.kind === 'video'), 'video-interrupted': videoInterrupted }"
+    <section ref="dialog" class="chat-media-viewer" :class="{ 'media-viewer-shell': !videoInterrupted && (format?.kind === 'image' || format?.kind === 'video'), 'dialog-panel dialog-compact video-interrupted': videoInterrupted }"
       role="dialog" aria-modal="true" :aria-label="title" tabindex="-1" @keydown="keepDialogFocus">
       <header v-if="format?.kind === 'audio' || !source || (previewFailed && format?.kind === 'image')">
         <strong id="chat-media-title" :title="title">{{ title }}</strong>
@@ -365,11 +365,17 @@ onScopeDispose(() => {
       <div v-if="!localSource && !videoInterrupted && (format?.kind === 'audio' || !source || (previewFailed && format?.kind === 'image'))" class="media-fallback-tools">
         <button type="button" aria-label="下载文件" title="下载文件" :disabled="downloading || (imageMessage && !source)" @click="download"><Download :size="20" /></button>
       </div>
-      <footer v-if="error || downloadTask?.error" class="chat-media-feedback">
+      <template v-if="videoInterrupted">
+        <p v-if="error" role="alert">{{ error }}</p>
+        <p v-if="downloadTask?.error" class="download-error" role="alert">{{ downloadTask.error }}</p>
+        <footer class="card-actions">
+          <button type="button" :disabled="downloading" @click="download">{{ downloading ? '正在下载…' : '下载原文件' }}</button>
+          <button type="button" class="confirm-button card-actions-end" @click="load('manual')">重试</button>
+        </footer>
+      </template>
+      <footer v-else-if="error || downloadTask?.error" class="chat-media-feedback">
         <span role="alert">{{ error || downloadTask?.error }}</span>
-        <span v-if="videoInterrupted && downloadTask?.error" role="alert">{{ downloadTask.error }}</span>
         <button v-if="error && !localSource && !converting" type="button" @click="load('manual')">{{ conversion === 'failed' ? '重试原片' : '重试' }}</button>
-        <button v-if="videoInterrupted" type="button" :disabled="downloading" @click="download">{{ downloading ? '正在下载…' : '下载原文件' }}</button>
       </footer>
     </section>
   </div>
@@ -395,8 +401,9 @@ onScopeDispose(() => {
 .media-viewer-tools .convert-action, .compatible-label { width: auto; padding: 0 14px; white-space: nowrap; }
 .compatible-label { display: grid; place-items: center; background: #171c22cc; color: var(--muted); font-size: 13px; }
 .chat-media-feedback button { flex-shrink: 0; }
-.chat-media-viewer.video-interrupted { width: min(360px, 100%); height: auto; }
-.video-interrupted .chat-media-feedback { border-top: 0; flex-wrap: wrap; justify-content: flex-end; }
-.video-interrupted span { width: 100%; overflow-wrap: anywhere; }
-.video-interrupted span:first-child { color: var(--text); }
+.chat-media-viewer.video-interrupted { width: min(var(--dialog-width), 100%); height: auto; overflow-y: auto; }
+.video-interrupted header { padding: 0; border: none; }
+.video-interrupted header strong { font-size: 16px; line-height: 24px; }
+.video-interrupted header button { margin: -4px -8px -4px 0; }
+.video-interrupted .download-error[role="alert"] { color: var(--danger); font-size: 13px; }
 </style>

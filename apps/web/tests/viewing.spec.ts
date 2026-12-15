@@ -2827,12 +2827,14 @@ test('远控确认只选择显示器与观看范围，画笔设置有单独入�
   const request = (id: string) => page.evaluate(identity => (window as unknown as RequestHarness).__viewingTest.requestControl(identity), id);
   const dialog = page.getByRole('dialog', { name: /申请远程控制/ });
   const publicVideo = dialog.getByRole('checkbox', { name: '向语音频道其他成员公开画面' });
-  const accept = dialog.getByRole('button', { name: '接受并共享' });
+  const accept = dialog.getByRole('button', { name: /^接受并/ });
   await request('A');
   await expect(accept).toBeEnabled();
   await expect(dialog.getByRole('checkbox')).toHaveCount(1);
   await expect(publicVideo).toBeChecked();
+  await expect(accept).toHaveText('接受并向频道共享');
   await publicVideo.uncheck();
+  await expect(accept).toHaveText(/^接受并仅向.+共享$/);
   await accept.click();
   await expect(dialog).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 520 });

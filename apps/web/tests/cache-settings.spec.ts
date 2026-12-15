@@ -59,7 +59,7 @@ createApp({setup(){const settings=ref(null);return()=>h('main',{style:'padding:3
   await expect(page.getByRole('combobox')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '刷新大小' })).toHaveCount(0);
   await clearButton.click();
-  await expect(dialog).toContainText('本机全部账号与服务器');
+  await expect(dialog).toContainText('本机所有账号和服务器');
   await dialog.getByRole('button', { name: '清理缓存', exact: true }).click();
   await expect(dialog).not.toBeVisible();
   expect((await usage()).entries).toBe(0);

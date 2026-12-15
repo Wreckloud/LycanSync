@@ -39,10 +39,10 @@ onScopeDispose(() => {
 
 <template>
   <div class="dialog-backdrop" @mousedown.self.prevent @keydown.esc.stop.prevent="emit('reject')">
-    <section ref="dialog" class="remote-request-card" role="dialog" aria-modal="true" aria-labelledby="remote-request-title"
+    <section ref="dialog" class="dialog-panel dialog-complex remote-request-card" role="dialog" aria-modal="true" aria-labelledby="remote-request-title"
       tabindex="-1" @keydown="keepDialogFocus">
       <header><h2 id="remote-request-title">{{ name }}申请远程控制</h2>
-        <p>接受后将共享所选屏幕，并允许对方使用鼠标和常用按键。你可以随时停止。</p></header>
+        <p>接受后，{{ name }}可以使用你的鼠标和常用按键。你可以随时停止控制。</p></header>
       <label for="remote-control-monitor">共享显示器</label>
       <select id="remote-control-monitor" v-model="sourceId" :disabled="busy || loading">
         <option v-for="monitor in monitors" :key="monitor.sourceId" :value="monitor.sourceId">{{ monitor.title }}</option>
@@ -50,25 +50,25 @@ onScopeDispose(() => {
       <label class="remote-request-option"><input v-model="publicVideo" type="checkbox" :disabled="busy">
         向语音频道其他成员公开画面</label>
       <p class="remote-scope-note">{{ publicVideo ? '频道成员都能观看，只有申请者能控制；语音通话不受影响。' : '只有申请者能观看和控制，其他成员只能看到控制状态；语音通话不受影响。' }}</p>
+      <div v-if="error" class="remote-read-error">
+        <InlineFeedback :message="error" />
+        <button type="button" :disabled="busy || loading" @click="loadMonitors">重试</button>
+      </div>
       <footer class="card-actions">
         <button type="button" @click="emit('reject')">{{ busy ? '取消准备' : '拒绝' }}</button>
-        <InlineFeedback :message="error" :pending="busy ? '正在准备远程控制…' : loading ? '正在读取显示器…' : ''" />
-        <button v-if="error" type="button" :disabled="busy || loading" @click="loadMonitors">重试</button>
-        <button type="button" class="confirm-button" :disabled="busy || loading || !sourceId || Boolean(error)"
-          @click="emit('allow', sourceId, publicVideo)">接受并共享</button>
+        <InlineFeedback class="card-feedback" :pending="busy ? '正在准备远程控制…' : loading ? '正在读取显示器…' : ''" />
+        <button type="button" class="confirm-button card-actions-end" :disabled="busy || loading || !sourceId || Boolean(error)"
+          @click="emit('allow', sourceId, publicVideo)">{{ publicVideo ? '接受并向频道共享' : '接受并仅向' + name + '共享' }}</button>
       </footer>
     </section>
   </div>
 </template>
 
 <style scoped>
-.remote-request-card { width: min(520px, calc(100vw - 40px)); max-height: calc(100dvh - 36px); overflow-y: auto; padding: 24px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); display: grid; gap: 12px; }
-.remote-request-card h2 { margin: 0; font-size: 22px; line-height: 32px; }
-.remote-request-card p { margin: 0; color: var(--muted); font-size: 13px; line-height: 20px; }
-.remote-request-option { display: flex; align-items: center; gap: 8px; }
-.remote-scope-note { min-height: 40px; }
-.remote-request-card .card-actions { display: flex; align-items: center; gap: 8px; }
-.remote-request-card .inline-feedback { flex: 1; }
-.remote-request-card .confirm-button { margin-left: auto; }
-@media (max-width: 520px) { .remote-request-card { padding: 20px; } .remote-request-card .card-actions { flex-wrap: wrap; } .remote-request-card .inline-feedback { flex-basis: 100%; order: -1; } }
+.remote-request-card > label { display: flex; align-items: center; gap: 8px; margin: 16px 0 6px; }
+.remote-request-card select { width: 100%; min-height: 36px; }
+.remote-scope-note { margin: 0; color: var(--muted); font-size: 13px; line-height: 20px; }
+.remote-read-error { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.remote-read-error button { flex: none; }
+.remote-request-card .confirm-button { min-width: min(154px, 100%); overflow-wrap: anywhere; }
 </style>
