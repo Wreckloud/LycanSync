@@ -106,7 +106,7 @@
 .chat-reedit-error { color: var(--danger); }
 .chat-reedit-draft .chat-reply-dismiss { margin-inline-start: auto; }
 .composer-reedit-thumbnail { width: 32px; height: 24px; object-fit: cover; border-radius: 4px; }
-.chat-delete-dialog { width: min(420px, 100%); }
+.chat-reedit-parked { margin: 0; font-size: 12px; line-height: 18px; color: var(--muted); }
 .chat-reply-quote { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 1px 6px; border: 0; border-inline-start: 2px solid var(--border); background: transparent; color: var(--muted); text-align: start; font-size: 12px; line-height: 18px; }
 .chat-reply-quote strong { flex: 0 1 auto; max-width: 40cqi; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text); }
 .chat-reply-quote > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -107,14 +107,11 @@ const attachmentRows = computed(() => {
 });
 const transfers = inject(CHAT_TRANSFERS)!;
 const reedits = inject(CHAT_REEDITS, null);
-const reeditChoice = ref<string>();
 const reeditBusy = ref(false);
 const reeditError = ref('');
 const reeditThumbnail = ref('');
 let reeditThumbnailRequest: AbortController | undefined;
-const reeditChoiceCancel = ref<HTMLButtonElement | null>(null);
-const reeditChoiceBackdrop = useBackdropDismiss(() => { reeditChoice.value = undefined; });
-const editingDeleted = ref<{ id: string; key: string; resendId: string; expiresAt: number; attachment: ChatAttachment | null; fileLabel: string }>();
+const editingDeleted = ref<{ hadDraft: boolean; id: string; key: string; resendId: string; expiresAt: number; attachment: ChatAttachment | null; fileLabel: string }>();
 let parkedDraft: { content: string; reply: ChatReply | undefined; attachments: ComposerAttachment[] } | undefined;
 const selection = new AbortController();
 const preparing = computed(() => pendingAttachments.value.some(item => item.preparing));
@@ -287,19 +284,10 @@ async function confirmDelete() {
   }
 }
 
-function requestReedit(id: string) {
+async function requestReedit(id: string) {
   if (reeditBusy.value || editingDeleted.value || props.group.suspendedAt) return;
   if (preparing.value) { messageActionError.value = '附件准备完成后即可重新编辑。'; return; }
-  if (text.value || replying.value || pendingAttachments.value.length) {
-    reeditChoice.value = id;
-    void nextTick(() => reeditChoiceCancel.value?.focus());
-  } else void beginReedit(id);
-}
-
-async function beginReedit(id: string) {
-  if (reeditBusy.value || preparing.value || props.group.suspendedAt) return;
   const entry = reedits?.entries.get(id);
-  reeditChoice.value = undefined;
   if (!entry || Date.now() >= entry.expiresAt) return;
   reeditBusy.value = true;
   messageActionError.value = '';
@@ -307,10 +295,11 @@ async function beginReedit(id: string) {
     const restored = await chatReeditRequest<ChatReeditDraft>(props.group.id, id, 'claim',
       { key: entry.key, replyToMessageId: entry.replyTo?.id }, selection.signal);
     if (disposed) return;
+    const hadDraft = Boolean(text.value || replying.value || pendingAttachments.value.length);
     parkedDraft = { content: text.value, reply: replying.value, attachments: pendingAttachments.value };
     pendingPreview.value = null;
     pendingAttachments.value = [];
-    editingDeleted.value = { id, key: entry.key, resendId: crypto.randomUUID(), expiresAt: Date.parse(restored.expiresAt),
+    editingDeleted.value = { hadDraft, id, key: entry.key, resendId: crypto.randomUUID(), expiresAt: Date.parse(restored.expiresAt),
       attachment: restored.attachment, fileLabel: restored.attachment?.fileName ?? '图片' };
     text.value = entry.content;
     replying.value = restored.replyTo ?? undefined;
@@ -1005,6 +994,7 @@ onScopeDispose(() => {
               <strong>重新编辑</strong><span v-if="reeditError" role="alert" class="chat-reedit-error">{{ reeditError }}</span>
               <button type="button" class="chat-reply-dismiss" aria-label="退出重新编辑" :disabled="reeditBusy" @click="leaveReedit(true)"><X :size="14" /></button>
             </div>
+            <p v-if="editingDeleted?.hadDraft" class="chat-reedit-parked" role="status">当前草稿已暂存。发送或退出重新编辑后会恢复。</p>
             <div v-if="replying" class="chat-reply-quote chat-reply-draft">
               <strong>回复 {{ replying.senderNickname }}</strong><span>{{ replySummary(replying) }}</span>
               <button type="button" class="chat-reply-dismiss" aria-label="取消回复" :disabled="reeditBusy" @click="replying = undefined"><X :size="14" /></button>
@@ -1057,24 +1047,9 @@ onScopeDispose(() => {
         </button>
       </form>
     </div>
-    <DialogTransition :focus-fallback="messageInput ?? undefined" @closed="editingDeleted && messageInput?.focus()">
-      <div v-if="reeditChoice" class="dialog-backdrop" v-on="reeditChoiceBackdrop" @keydown.esc.stop="reeditChoice = undefined">
-        <section class="dialog-panel chat-delete-dialog" role="dialog" aria-modal="true"
-          aria-labelledby="chat-reedit-title" aria-describedby="chat-reedit-description" @keydown="keepDialogFocus">
-          <header>
-            <h2 id="chat-reedit-title">暂存当前草稿？</h2>
-            <p id="chat-reedit-description">重新编辑结束后，会回到你现在的草稿。</p>
-          </header>
-          <footer class="card-actions">
-            <button ref="reeditChoiceCancel" type="button" @click="reeditChoice = undefined">取消</button>
-            <button type="button" class="confirm-button card-actions-end" @click="beginReedit(reeditChoice)">继续编辑</button>
-          </footer>
-        </section>
-      </div>
-    </DialogTransition>
     <DialogTransition :focus-fallback="messageInput ?? undefined">
       <div v-if="deleteTarget" class="dialog-backdrop" v-on="deleteBackdropEvents" @keydown.esc.stop="closeDelete">
-        <section class="dialog-panel chat-delete-dialog" role="dialog" aria-modal="true"
+        <section class="dialog-panel dialog-confirm" role="dialog" aria-modal="true"
           aria-labelledby="chat-delete-title" aria-describedby="chat-delete-description" @keydown="keepDialogFocus">
           <header>
             <h2 id="chat-delete-title">删除这条消息？</h2>
@@ -1083,7 +1058,7 @@ onScopeDispose(() => {
           <footer class="card-actions">
             <button ref="deleteCancel" type="button" :disabled="deleting" @click="closeDelete">取消</button>
             <InlineFeedback class="card-feedback" :message="deleteError" :pending="deleting ? '正在删除…' : ''" />
-            <button type="button" class="confirm-button is-danger card-actions-end" :disabled="deleting" @click="confirmDelete">删除</button>
+            <button type="button" class="confirm-button is-danger card-actions-end" :disabled="deleting" @click="confirmDelete">删除消息</button>
           </footer>
         </section>
       </div>
