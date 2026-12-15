@@ -22,7 +22,7 @@ const autoStartSupported = ref<boolean>();
 const autoStartEnabled = ref(false);
 const autoStartBusy = ref(false);
 const autoStartError = ref('');
-const traySupported = ref(false);
+const traySupported = ref<boolean>();
 const closeToTray = ref(false);
 const trayBusy = ref(false);
 const trayError = ref('');
@@ -165,8 +165,9 @@ async function updateAutoStart(event: Event) {
       <template v-if="desktop">
         <div class="settings-toggle" :class="{ 'is-disabled': !updateState?.supported || autoUpdateBusy }">
           <span><strong>自动更新</strong><small>每次打开应用时检查更新，发现新版会自动下载并安装。</small></span>
-          <input type="checkbox" :checked="updateState?.autoUpdate" :disabled="!updateState?.supported || autoUpdateBusy"
+          <input v-if="updateState" type="checkbox" :checked="updateState.autoUpdate" :disabled="!updateState.supported || autoUpdateBusy"
             aria-label="自动更新" @change="updateAutoUpdate" />
+          <span v-else class="settings-toggle-placeholder" role="status" aria-label="自动更新尚未确认">—</span>
         </div>
         <InlineFeedback :message="autoUpdateError" />
       </template>
@@ -181,14 +182,16 @@ async function updateAutoStart(event: Event) {
       <div v-else class="settings-toggle-group">
         <div class="settings-toggle" :class="{ 'is-disabled': !autoStartSupported || autoStartBusy }">
           <span><strong>开机自动启动</strong><small v-if="autoStartDescription">{{ autoStartDescription }}</small></span>
-          <input type="checkbox" :checked="autoStartEnabled" :disabled="!autoStartSupported || autoStartBusy"
+          <input v-if="autoStartSupported !== undefined" type="checkbox" :checked="autoStartEnabled" :disabled="!autoStartSupported || autoStartBusy"
             aria-label="开机自动启动" @change="updateAutoStart" />
+          <span v-else class="settings-toggle-placeholder" role="status" aria-label="开机自动启动尚未确认">—</span>
         </div>
         <InlineFeedback :message="autoStartError" />
         <div class="settings-toggle" :class="{ 'is-disabled': !traySupported || trayBusy }">
           <span><strong>关闭时收起到托盘</strong><small role="status">{{ traySavingHint ? '正在保存托盘设置，请稍后再关闭窗口。' : '关闭窗口后继续通话、共享和录制；从托盘菜单退出应用。' }}</small></span>
-          <input type="checkbox" :checked="closeToTray" :disabled="!traySupported || trayBusy"
+          <input v-if="traySupported !== undefined" type="checkbox" :checked="closeToTray" :disabled="!traySupported || trayBusy"
             aria-label="关闭时收起到托盘" @change="updateCloseToTray" />
+          <span v-else class="settings-toggle-placeholder" role="status" aria-label="托盘设置尚未确认">—</span>
         </div>
         <InlineFeedback :message="trayError" />
         <div class="settings-toggle">

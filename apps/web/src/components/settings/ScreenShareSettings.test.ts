@@ -44,7 +44,7 @@ function setupCaptureAccess() {
   const controls = scope.run(() => runInNewContext(`${compiled}\n({ captureAccess, captureAccessAvailable, captureAccessError, toggleCaptureAccess })`, {
     ref, computed, watch, Track, defineProps: () => props, screenShareQuality,
     readScreenSharePreferences: () => ({ hideCursor: false }), window: { lycanDesktop: { getCaptureAccess, setCaptureAccess } },
-  })) as { captureAccess: Ref<boolean>; captureAccessAvailable: Ref<boolean>; captureAccessError: Ref<string>;
+  })) as { captureAccess: Ref<boolean>; captureAccessAvailable: Ref<boolean | undefined>; captureAccessError: Ref<string>;
     toggleCaptureAccess(event: Event): Promise<void> };
   return { scope, props, reads, controls, setCaptureAccess };
 }
@@ -64,6 +64,21 @@ it.each(['旧查询成功', '旧查询失败'])('重新进入后只显示最新�
     expect(controls.captureAccess.value).toBe(true);
     expect(controls.captureAccessAvailable.value).toBe(true);
     expect(controls.captureAccessError.value).toBe('');
+  } finally { scope.stop(); }
+});
+
+it('首次授权未知，切回慢读或刷新失败时保留已确认的开关', async () => {
+  const { scope, props, reads, controls } = setupCaptureAccess();
+  try {
+    expect(controls.captureAccessAvailable.value).toBeUndefined();
+    reads[0].resolve({ enabled: true, available: true });
+    await vi.waitFor(() => expect(controls.captureAccessAvailable.value).toBe(true));
+    props.active = false; await nextTick();
+    props.active = true; await nextTick();
+    expect(controls.captureAccess.value).toBe(true);
+    reads[1].reject(new Error('refresh failed'));
+    await vi.waitFor(() => expect(controls.captureAccessError.value).toContain('当前显示上次结果'));
+    expect(controls.captureAccess.value).toBe(true);
   } finally { scope.stop(); }
 });
 

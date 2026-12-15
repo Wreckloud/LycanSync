@@ -32,7 +32,7 @@ const cursorError = ref('');
 const captureAccess = ref(false);
 const captureAccessBusy = ref(false);
 const captureAccessError = ref('');
-const captureAccessAvailable = ref(false);
+const captureAccessAvailable = ref<boolean>();
 let captureAccessReadVersion = 0;
 const audioMode = computed(() => props.rtc.currentScreenShareAudioMode);
 const shareBusy = computed(() => busy.value || props.rtc.screenShareQualityBusy || props.rtc.screenShareSourceBusy
@@ -103,17 +103,21 @@ async function toggleCaptureAccess(event: Event) {
   } finally { captureAccessBusy.value = false; input.checked = captureAccess.value; }
 }
 watch(() => [props.active, props.desktop] as const, async ([active, desktop], _, onCleanup) => {
-  if (!active || !desktop || captureAccessBusy.value || typeof window === 'undefined' || !window.lycanDesktop?.getCaptureAccess) return;
+  if (!active || !desktop || captureAccessBusy.value || typeof window === 'undefined') return;
+  if (!window.lycanDesktop?.getCaptureAccess) {
+    captureAccessError.value = '无法读取游戏兼容授权，请更新客户端后重试。';
+    return;
+  }
   const readVersion = ++captureAccessReadVersion;
   onCleanup(() => { captureAccessReadVersion++; });
-  captureAccessError.value = '';
   try {
     const updated = await window.lycanDesktop.getCaptureAccess();
     if (readVersion !== captureAccessReadVersion) return;
     captureAccess.value = updated.enabled; captureAccessAvailable.value = updated.available;
-    if (!updated.available) captureAccessError.value = '当前 Windows 账号没有管理员资格，暂不能开启此功能。';
+    captureAccessError.value = updated.available ? '' : '当前 Windows 账号没有管理员资格，暂不能开启此功能。';
   } catch {
-    if (readVersion === captureAccessReadVersion) captureAccessError.value = '无法读取游戏兼容授权，请更新客户端后重试。';
+    if (readVersion === captureAccessReadVersion) captureAccessError.value = captureAccessAvailable.value === undefined
+      ? '无法读取游戏兼容授权，请更新客户端后重试。' : '无法刷新游戏兼容授权，当前显示上次结果。';
   }
 }, { immediate: true });
 watch(() => [props.active, props.rtc.screenShareActive], ([active]) => {
@@ -164,9 +168,10 @@ watch(() => [props.active, props.rtc.screenShareActive], ([active]) => {
         <InlineFeedback :message="cursorError" />
         <div v-if="desktop" class="settings-toggle">
           <span><strong>管理员游戏兼容</strong><small>首次开启需 Windows 授权，之后自动共享以管理员身份运行的游戏，无须切换采集方式。关闭时也需授权，更新后可能需要重新开启。</small></span>
-          <input type="checkbox" aria-label="管理员游戏兼容" :checked="captureAccess"
+          <input v-if="captureAccessAvailable !== undefined" type="checkbox" aria-label="管理员游戏兼容" :checked="captureAccess"
             :aria-busy="captureAccessBusy"
             :disabled="!captureAccessAvailable || captureAccessBusy || shareBusy || rtc.screenShareActive" @change="toggleCaptureAccess" />
+          <span v-else class="settings-toggle-placeholder" role="status" aria-label="游戏兼容授权尚未确认">—</span>
         </div>
         <InlineFeedback :message="captureAccessError" :pending="captureAccessBusy ? '正在更新游戏兼容设置…' : ''" />
       </div>

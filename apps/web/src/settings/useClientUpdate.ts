@@ -12,6 +12,7 @@ export function useClientUpdate(bridge: UpdateBridge | undefined, active: () => 
   let disposed = false;
   let attempt = 0;
   let stateRevision = 0;
+  let initialRead: Promise<StartupUpdateState> | undefined;
   const removeListener = bridge?.onUpdateState((next) => {
     if (disposed) return;
     stateRevision++;
@@ -25,13 +26,17 @@ export function useClientUpdate(bridge: UpdateBridge | undefined, active: () => 
     if (!state.value) {
       const revision = stateRevision;
       try {
-        const next = await bridge.getUpdateState();
+        initialRead ??= bridge.getUpdateState();
+        const next = await initialRead;
         if (disposed || opening !== attempt) return;
-        if (revision === stateRevision) state.value = next;
+        if (revision === stateRevision) {
+          state.value = next;
+          error.value = '';
+        }
       } catch {
-        if (!disposed && opening === attempt) error.value = '无法读取更新状态，请重新进入客户端设置。';
+        if (!disposed && opening === attempt && revision === stateRevision) error.value = '无法读取更新状态，请重新进入客户端设置。';
         return;
-      }
+      } finally { initialRead = undefined; }
     }
     // 每次进入只查询一次，不后台轮询，也不因自动查询弹出重启确认。
     if (!disposed && opening === attempt && state.value?.autoUpdate) void check(false);

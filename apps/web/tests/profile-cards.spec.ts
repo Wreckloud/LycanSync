@@ -928,6 +928,7 @@ async function installRecordingDesktop(page: Page) {
       showChatNotice: () => {}, dismissChatNotice: () => {}, onOpenChatNotice: () => () => {},
       getSystemIdleState: async () => ({ state: 'active', idleSeconds: 0 }),
       prepareCapture: async () => {}, getProcessMetrics: async () => ({ cpuPercent: 0, memoryMb: 0 }),
+      getCaptureAccess: async () => ({ enabled: false, available: true }),
       getCurrentActivity: async () => null, onActivityChange: () => () => {},
       getNativeMediaCapabilities: async () => ({ screenShareAudioCapture: { available: true, reason: 'windowsApplicationLoopbackProcessTree' } }),
       setMicrophoneEchoOutput: async () => ({ changed: false }),
@@ -954,14 +955,15 @@ async function installRecordingDesktop(page: Page) {
   });
 }
 
-test('桌面设置的八个栏目显示图标，窄栏保持图文对齐', async ({ page }, testInfo) => {
+test('桌面设置的各栏目显示图标，窄栏保持图文对齐', async ({ page }, testInfo) => {
   await installRecordingDesktop(page);
   await page.setViewportSize({ width: 1280, height: 820 });
   await page.goto('/');
   await page.getByRole('button', { name: '设置', exact: true }).click();
   const sidebar = page.getByRole('navigation', { name: '设置栏目' });
-  await expect(sidebar.getByRole('button')).toHaveText(['账号设置', '语音与音频', '音效', '快捷键', '共享与录制', '屏幕覆盖', '客户端', '服主管理']);
-  await expect(sidebar.locator('button > svg[aria-hidden="true"][width="16"][height="16"]')).toHaveCount(8);
+  const sections = ['账号设置', '语音与音频', '音效', '快捷键', '共享与录制', '屏幕覆盖', '客户端', '实验性功能', '服主管理'];
+  await expect(sidebar.getByRole('button')).toHaveText(sections);
+  await expect(sidebar.locator('button > svg[aria-hidden="true"][width="16"][height="16"]')).toHaveCount(sections.length);
   await expect(sidebar.getByRole('button', { name: '服主管理', exact: true }).locator('svg.lucide-server')).toHaveCount(1);
   await sidebar.screenshot({ path: testInfo.outputPath('settings-icons.png'), animations: 'disabled' });
 

@@ -28,8 +28,9 @@ onScopeDispose(() => { void props.overlay.edit(false); });
       <h2>屏幕覆盖</h2>
       <div class="settings-toggle">
         <span><strong>开启屏幕覆盖</strong><small>加入语音时置顶显示，离开后隐藏。覆盖设置保存在本机。</small></span>
-        <input type="checkbox" aria-label="开启屏幕覆盖" :checked="overlay.settings.value.enabled" :disabled="!overlay.ready.value || overlay.busy.value"
+        <input v-if="overlay.ready.value" type="checkbox" aria-label="开启屏幕覆盖" :checked="overlay.settings.value.enabled" :disabled="overlay.busy.value"
           @change="toggleSetting('enabled', $event)" />
+        <span v-else class="settings-toggle-placeholder" role="status" aria-label="屏幕覆盖尚未确认">—</span>
       </div>
       <div class="settings-range-row overlay-options">
         <span class="overlay-setting-copy">成员显示<small id="overlay-member-description">选择显示全部通话成员，或只在成员说话时显示。</small></span>
@@ -40,9 +41,10 @@ onScopeDispose(() => { void props.overlay.edit(false); });
       </div>
       <div class="settings-toggle">
         <span><strong>录制时隐藏屏幕覆盖</strong><small id="overlay-capture-description">关闭时，通话头像和昵称可能出现在录屏或屏幕共享中。开启后可能中断 NVIDIA 即时回放。</small></span>
-        <input type="checkbox" aria-label="录制时隐藏屏幕覆盖" aria-describedby="overlay-capture-description"
-          :checked="overlay.settings.value.captureExcluded" :disabled="!overlay.ready.value || overlay.busy.value"
+        <input v-if="overlay.ready.value" type="checkbox" aria-label="录制时隐藏屏幕覆盖" aria-describedby="overlay-capture-description"
+          :checked="overlay.settings.value.captureExcluded" :disabled="overlay.busy.value"
           @change="toggleSetting('captureExcluded', $event)" />
+        <span v-else class="settings-toggle-placeholder" role="status" aria-label="录制时隐藏屏幕覆盖尚未确认">—</span>
       </div>
       <InlineFeedback :message="overlay.error.value" />
     </section>

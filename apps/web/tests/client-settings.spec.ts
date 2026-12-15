@@ -16,6 +16,8 @@ let updateListener;
 let offerUpdate = false;
 let autoUpdate = true;
 let finishTraySave;
+let finishReading;
+const reading = new Promise(resolve => { finishReading = resolve; });
 const defaultPath = ['D:', 'LycanSync', 'data', 'exports'].join(String.fromCharCode(92));
 const customPath = ['E:', '游戏记录', '语音日志'].join(String.fromCharCode(92));
 let logPath = defaultPath;
@@ -28,13 +30,13 @@ window.lycanDesktop = {
     if (action === 'open') calls.value.push('open:'+logPath);
     return { path:logPath, defaultPath, isDefault:logPath === defaultPath, restored:action === 'read' };
   },
-  getAutoStart: async () => ({ supported:true, enabled:false }),
-  getTraySettings: async () => ({ supported:true, enabled:true, error:'' }),
+  getAutoStart: async () => { await reading; return { supported:true, enabled:false }; },
+  getTraySettings: async () => { await reading; return { supported:true, enabled:true, error:'' }; },
   setAutoStart: async () => { throw new Error('不应修改开机启动'); },
   setCloseToTray: enabled => new Promise(resolve => {
     finishTraySave = () => resolve({ supported:true, enabled, error:'' });
   }),
-  getUpdateState: async () => ({ phase:'ready', version:'0.4.19', supported:true, autoUpdate, message:'' }),
+  getUpdateState: async () => { await reading; return { phase:'ready', version:'0.4.19', supported:true, autoUpdate, message:'' }; },
   setAutoUpdate: async enabled => {
     autoUpdate = enabled;
     calls.value.push('autoUpdate:'+enabled);
@@ -65,6 +67,7 @@ createApp({ setup() {
     h(ClientSettings,{ desktop:true,active:active.value,userId:'client-layout-test',room:null,report,
       onOpenAbout:()=>calls.value.push('open:about') }),
     h('button',{onClick:()=>{active.value=!active.value;}},'切换测试页'),
+    h('button',{onClick:()=>finishReading()},'完成系统设置读取'),
     h('button',{onClick:()=>finishTraySave()},'完成托盘保存'),
     h('button',{onClick:()=>{offerUpdate=true;}},'模拟发现新版'),
     h('output',{'data-testid':'calls'},calls.value.join('|')),
@@ -73,6 +76,10 @@ createApp({ setup() {
   });
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 2 })).toHaveText(['应用信息', '系统设置', '应用日志', '本地缓存']);
+  await expect(page.locator('.settings-toggle-placeholder')).toHaveCount(3);
+  await expect(page.getByRole('checkbox', { name: /^(自动更新|开机自动启动|关闭时收起到托盘)$/ })).toHaveCount(0);
+  await page.getByRole('button', { name: '完成系统设置读取' }).click();
+  await expect(page.locator('.settings-toggle-placeholder')).toHaveCount(0);
   await expect(page.locator('.app-details strong')).toHaveText('LycanSync · 0.4.19');
   const authorLink = page.getByRole('link', { name: 'Wreckloud', exact: true });
   await expect(authorLink).toHaveAttribute('href', 'https://space.bilibili.com/177822535');

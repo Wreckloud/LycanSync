@@ -30,7 +30,8 @@ async function refresh() {
     const total = await getLocalContentCacheUsage();
     if (!disposed && revision === current) { usage.value = total.bytes; error.value = ''; }
   } catch {
-    if (!disposed && revision === current) { usage.value = null; error.value = '无法读取缓存大小，请重新打开此页面。'; }
+    if (!disposed && revision === current) error.value = usage.value === null
+      ? '无法读取缓存大小，请重新打开此页面。' : '无法刷新缓存大小，当前显示上次结果。';
   } finally { if (!disposed && revision === current) loading.value = false; }
 }
 async function askToClear() {
@@ -51,6 +52,7 @@ async function clear() {
     await clearLocalContentCache();
     if (disposed) return;
     confirming.value = false;
+    usage.value = null;
     status.value = '缓存已清理，之后查看的内容会按需重新缓存。';
     await refresh();
   } catch {
@@ -58,8 +60,10 @@ async function clear() {
   } finally { if (!disposed) clearing.value = false; }
 }
 watch(() => props.active, active => {
-  if (active) { status.value = ''; void refresh(); }
-  else if (!clearing.value) { revision++; loading.value = false; cancel(); }
+  if (!active) { cancel(); return; }
+  status.value = '';
+  // 切走不打断已有的容量统计，清理成功后仍会强制重新统计。
+  if (!loading.value && !clearing.value) void refresh();
 }, { immediate: true });
 onScopeDispose(() => { disposed = true; revision++; });
 </script>
@@ -70,7 +74,7 @@ onScopeDispose(() => { disposed = true; revision++; });
     <p>在本机保存常用聊天内容、成员资料和图片，加快再次打开的速度。</p>
     <div class="cache-size"><span>本机缓存约 {{ totalSize }}</span>
       <button type="button" class="settings-button settings-control" :disabled="clearing" @click="askToClear">清理缓存</button></div>
-    <InlineFeedback :message="confirming ? '' : error" :status="status" :pending="loading ? '正在读取缓存大小…' : ''" />
+    <InlineFeedback :message="confirming ? '' : error" :status="status" :pending="active && loading && usage === null ? '正在读取缓存大小…' : ''" />
     <DialogTransition>
       <div v-if="confirming" class="dialog-backdrop" v-on="backdropEvents" @keydown.esc.stop="cancel">
         <section ref="confirmation" class="cache-confirm" role="dialog" aria-modal="true" tabindex="-1"

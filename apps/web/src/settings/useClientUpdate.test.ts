@@ -132,6 +132,25 @@ describe('设置页确认重启更新', () => {
     expect(bridge.restartForUpdate).not.toHaveBeenCalled();
   });
 
+  it('初次读取期间切回客户端复用请求，只为最后一次进入检查更新', async () => {
+    const scope = effectScope();
+    const active = ref(true);
+    const delayed = deferred<StartupUpdateState>();
+    const bridge = { getUpdateState: vi.fn(() => delayed.promise), checkUpdates: vi.fn(async () => current),
+      restartForUpdate: async () => {}, onUpdateState: () => () => {} };
+    const update = scope.run(() => useClientUpdate(bridge, () => active.value))!;
+    try {
+      active.value = false; await nextTick();
+      active.value = true; await nextTick();
+      expect(bridge.getUpdateState).toHaveBeenCalledOnce();
+      expect(update.state.value).toBeUndefined();
+      delayed.resolve(current);
+      await nextTick();
+      expect(bridge.checkUpdates).toHaveBeenCalledOnce();
+      expect(update.state.value).toEqual(current);
+    } finally { scope.stop(); }
+  });
+
   it('初始状态读取的迟到快照不会覆盖已收到的新状态', async () => {
     const scope = effectScope();
     const delayed = deferred<StartupUpdateState>();
