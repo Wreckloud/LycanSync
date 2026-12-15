@@ -79,7 +79,7 @@ const confirmationTitle = computed(() => {
 });
 const confirmationAction = computed(() => {
   if (generatedForConfirmation.value) return '复制链接';
-  if (operation.value === 'revoke') return '确认撤销';
+  if (operation.value === 'revoke') return '撤销链接';
   if (operation.value === 'renew') return '重新生成';
   return existingRecovery.value ? '重新生成恢复链接' : '生成恢复链接';
 });
@@ -89,7 +89,11 @@ const filters: { id: AccessLinkFilter; label: string }[] = [
 const backdropEvents = useBackdropDismiss(close);
 
 function close() { if (!locked.value) { if (operation.value) cancelOperation(); else emit('close'); } }
-async function focusConfirmation() { await nextTick(); dialog.value?.focus({ preventScroll: true }); }
+async function focusConfirmation() {
+  await nextTick();
+  const back = dialog.value?.querySelector<HTMLButtonElement>('.access-confirm .card-actions button');
+  (back ?? dialog.value)?.focus({ preventScroll: true });
+}
 function selectMember(member: MemberOption) {
   if (selectedMember.value?.userId !== member.userId) note.value = `${member.nickname} 的恢复链接`;
   selectedMember.value = member; target.value = member.userId;
@@ -190,7 +194,9 @@ onMounted(() => dialog.value?.focus());
 
 <template>
   <div class="dialog-backdrop" v-on="backdropEvents" @keydown.esc.stop="close">
-    <section ref="dialog" class="member-access-dialog" role="dialog" aria-modal="true" :aria-label="operation ? confirmationTitle : title" tabindex="-1" @keydown="keepDialogFocus">
+    <section ref="dialog" class="member-access-dialog dialog-panel"
+      :class="{ 'dialog-complex': operation === 'recovery', 'dialog-confirm': operation === 'renew' || operation === 'revoke' }"
+      role="dialog" aria-modal="true" :aria-label="operation ? confirmationTitle : title" tabindex="-1" @keydown="keepDialogFocus">
       <div ref="stage" class="access-stage">
       <div v-show="!operation" class="access-main">
       <header>
@@ -290,7 +296,7 @@ onMounted(() => dialog.value?.focus());
       </footer>
       </div>
         <form v-if="operation" class="access-confirm" @submit.prevent="confirmOperation">
-          <header><h2>{{ confirmationTitle }}</h2><p v-if="operation === 'recovery'">{{ generatedForConfirmation ? '请手动复制链接，仅将恢复链接发给本人。' : '请核对成员信息，仅将恢复链接发给本人。' }}</p></header>
+          <header><h2>{{ confirmationTitle }}</h2><p v-if="operation === 'recovery'">{{ generatedForConfirmation ? '请手动复制链接，仅将恢复链接发给本人。' : '请核对成员信息。' }}</p></header>
           <div class="access-body">
             <template v-if="generatedForConfirmation">
               <label class="settings-field">链接<input ref="linkInput" :value="generatedUrl" readonly aria-label="生成的链接" /></label>
@@ -298,7 +304,7 @@ onMounted(() => dialog.value?.focus());
             </template>
             <template v-else-if="operation === 'recovery'">
               <MemberIdentity v-if="selectedMember" :member="selectedMember" :description="recoveryChanged ? '已有新的恢复链接' : existingRecovery ? '已有待使用的恢复链接' : '尚未生成恢复链接'" />
-              <p>{{ existingRecovery ? '重新生成后，之前的恢复链接将失效。' : '恢复链接 12 小时有效，请仅发给这位成员。' }}对方使用后，旧设备将退出登录。</p>
+              <p>{{ existingRecovery ? '之前的恢复链接将失效，请只将新链接发给本人。' : '恢复链接 12 小时有效，请仅发给这位成员。' }}对方使用后，旧设备将退出登录。</p>
               <label class="settings-field" for="recovery-note"><span>备注 <small>选填，仅服主可见</small></span><input id="recovery-note" v-model="note" maxlength="100" :disabled="locked || recoveryChanged" /></label>
             </template>
             <template v-else>
@@ -315,7 +321,7 @@ onMounted(() => dialog.value?.focus());
 </template>
 
 <style scoped>
-.member-access-dialog { width: min(540px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; padding: 24px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); font-size: 14px; line-height: 20px; }
+.member-access-dialog:not(.dialog-confirm, .dialog-complex) { --dialog-width: 540px; line-height: 20px; }
 .access-stage { overflow: hidden; }
 .access-main, .access-confirm { display: flow-root; }
 .access-confirm { animation: access-step-in var(--motion-layout-duration) var(--motion-ease); }
@@ -330,6 +336,9 @@ small { font-size: 12px; }
 .access-manage { display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px; padding: 4px 0; border: 0; background: transparent; color: var(--link); font-size: 12px; line-height: 20px; cursor: pointer; }
 .access-manage:is(:hover, :focus-visible):not(:disabled) { color: var(--link-hover); text-decoration: underline; text-underline-offset: 3px; }
 .access-body { display: grid; gap: 12px; margin: 20px 0; }
+.access-confirm .access-body { margin: 12px 0 0; }
+.access-confirm p { margin: 8px 0 0; color: inherit; }
+.access-confirm .access-body p { font-size: inherit; }
 .access-body p { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
 .access-body input { width: 100%; min-width: 0; height: 40px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); color: var(--text); font: inherit; }
 .access-body input:focus { border-color: var(--subtle); }
@@ -356,5 +365,5 @@ small { font-size: 12px; }
 .access-record .button-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .access-record .button-actions button { display: inline-flex; align-items: center; gap: 5px; }
 .access-revoke { color: var(--danger); }
-@media (max-width: 420px) { .member-access-dialog { padding: 20px; } .invitation-note { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 420px) { .access-confirm h2 { font-size: 20px; line-height: 28px; } .invitation-note { grid-template-columns: minmax(0, 1fr); } }
 </style>

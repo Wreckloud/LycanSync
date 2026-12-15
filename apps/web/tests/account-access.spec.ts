@@ -1174,7 +1174,7 @@ test('成员访问弹窗独立处理备注、全服搜索、复制与链接管�
   await expect(management.getByText('管理页备注', { exact: true })).toBeVisible();
   await expect.poll(async () => (await management.boundingBox())!.height).toBe(initialBox!.height);
   await management.locator('[data-link-id="link-4"]').getByRole('button', { name: '撤销链接', exact: true }).click();
-  await page.getByRole('dialog', { name: '撤销链接', exact: true }).getByRole('button', { name: '确认撤销', exact: true }).click();
+  await page.getByRole('dialog', { name: '撤销链接', exact: true }).getByRole('button', { name: '撤销链接', exact: true }).click();
   await expect(management.locator('.access-record')).toHaveCount(1);
   delayList = true;
   await management.getByRole('tab', { name: '已使用', exact: true }).click();
@@ -1577,8 +1577,8 @@ test('注销逐个处理群组，切换方式保留草稿并要求确认接任�
   await dissolve.getByRole('button', { name: '转让群主', exact: true }).click();
   await expect(dialog.getByLabel('输入对方昵称以确认')).toHaveValue('朋友');
   await expect(dialog.locator('.management-page:not([inert]) .member-identity')).toContainText('朋友29');
-  await expect(dialog.locator('.management-page:not([inert]) .confirmation-copy')).toContainText('朋友29');
-  expect(await dialog.locator('.management-page:not([inert]) .confirmation-copy').evaluate(element => getComputedStyle(element).userSelect)).toBe('text');
+  await expect(dialog.locator('.management-header .confirmation-copy')).toContainText('朋友29');
+  expect(await dialog.locator('.management-header .confirmation-copy').evaluate(element => getComputedStyle(element).userSelect)).toBe('text');
   await dialog.getByRole('button', { name: '解散群聊', exact: true }).click();
   await expect(dissolve.getByLabel('输入群聊名称以确认')).toHaveValue('第一');
   await dissolve.getByRole('button', { name: '转让群主', exact: true }).click();

@@ -46,7 +46,7 @@ async function openUnlink() {
   bindingChangedDuringUnlink.value = false;
   unlinkError.value = '';
   await nextTick();
-  unlinkDialog.value?.focus();
+  unlinkDialog.value?.querySelector('button')?.focus();
 }
 
 function cancelUnlink() {
@@ -116,7 +116,7 @@ onScopeDispose(() => unlinkRequest?.abort());
       @notice="emit('notice', $event)" @group-updated="emit('groupUpdated', $event)" @group-removed="emit('groupRemoved', $event)" />
     <DialogTransition :focus-fallback="bindButton">
       <div v-if="unlinkTarget" class="dialog-backdrop" v-on="backdropEvents" @keydown.esc.stop="cancelUnlink">
-        <section ref="unlinkDialog" class="dialog-panel" role="dialog" aria-modal="true" aria-labelledby="qq-unlink-title"
+        <section ref="unlinkDialog" class="dialog-panel dialog-confirm" role="dialog" aria-modal="true" aria-labelledby="qq-unlink-title"
           aria-describedby="qq-unlink-description" tabindex="-1" @keydown="keepDialogFocus">
           <header><h2 id="qq-unlink-title">解除 QQ 绑定？</h2>
             <p id="qq-unlink-description">解除「{{ unlinkTarget.nickname }}」的绑定后，当前登录会保留。以后无法用这个 QQ 登录原账号。</p>
@@ -128,7 +128,7 @@ onScopeDispose(() => unlinkRequest?.abort());
             <button type="button" :disabled="unlinkBusy" @click="cancelUnlink">取消</button>
             <InlineFeedback class="card-feedback" :message="unlinkError"
               :pending="unlinkBusy ? '正在解除绑定…' : ''" />
-            <button type="button" class="confirm-button card-actions-end"
+            <button type="button" class="confirm-button is-danger card-actions-end"
               :disabled="unlinkBusy || bindingChangedDuringUnlink || leaving" @click="confirmUnlink">解除绑定</button>
           </footer>
         </section>

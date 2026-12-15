@@ -34,6 +34,12 @@ const dissolveNameMatches = computed(() => dissolveName.value === props.group.na
 const ownerInvitation = computed(() => mode.value === 'invite' && props.group.role === 'OWNER');
 const title = computed(() => ({ invite: '邀请成员', invitationSettings: '邀请设置', members: '管理成员', transfer: '转让群主', leave: '退出群聊', dissolve: '解散群聊', resolve: '处理群组' })[mode.value]);
 const confirming = computed(() => mode.value !== 'resolve' && (showingConfirmation.value && !!confirmation.value || mode.value === 'leave' || mode.value === 'dissolve'));
+const confirmationTitle = computed(() => {
+  if (mode.value === 'leave') return `退出「${props.group.name}」？`;
+  if (mode.value === 'dissolve') return `解散「${props.group.name}」？`;
+  if (mode.value === 'transfer') return `将群主转让给${confirmation.value?.nickname}？`;
+  return `将${confirmation.value?.nickname}移出群聊？`;
+});
 const closeInHeader = computed(() => !confirming.value && (props.mode !== 'resolve' || mode.value === 'resolve'));
 const transferName = ref('');
 const transferNameMatches = computed(() => !!confirmation.value && transferName.value === confirmation.value.nickname);
@@ -179,7 +185,8 @@ watch(pageKey, async () => {
     animation = current;
     current.finished.then(() => { if (animation === current) element.style.removeProperty('height'); }, () => {});
   } else element.style.removeProperty('height');
-  page.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true });
+  const focus = page.querySelector('input') ?? dialog.value?.querySelector<HTMLButtonElement>('.card-actions button');
+  (focus ?? dialog.value)?.focus({ preventScroll: true });
 });
 watch(() => [props.group.role, props.group.membersCanInvite, props.group.suspendedAt] as const, ([role, allowed, suspended]) => {
   const inviting = mode.value === 'invite';
@@ -189,7 +196,8 @@ watch(() => [props.group.role, props.group.membersCanInvite, props.group.suspend
 
 
 onMounted(() => {
-  dialog.value?.focus();
+  const cancel = dialog.value?.querySelector<HTMLButtonElement>('.card-actions button');
+  (cancel ?? dialog.value)?.focus();
   if (mode.value === 'invite') {
     loadingCode.value = true;
     void getGroupInviteCode(props.group.id).then(result => {
@@ -206,8 +214,15 @@ onScopeDispose(() => {
 
 <template>
   <div class="dialog-backdrop" v-on="backdropEvents" @keydown.esc.stop="close">
-    <section ref="dialog" class="group-management" :inert="pending" role="dialog" aria-modal="true" :aria-label="title" tabindex="-1" @keydown="keepDialogFocus">
-      <header class="management-header"><div><h2>{{ title }}</h2><p>{{ group.name }}<span v-if="remaining && remaining > 1"> · 还有 {{ remaining - 1 }} 个群聊待处理</span></p></div>
+    <section ref="dialog" class="group-management"
+      :class="{ 'dialog-panel': confirming, 'dialog-confirm': confirming && (mode === 'leave' || mode === 'members'),
+        'dialog-complex': confirming && (mode === 'transfer' || mode === 'dissolve') }"
+      :inert="pending" role="dialog" aria-modal="true" :aria-label="title" tabindex="-1" @keydown="keepDialogFocus">
+      <header class="management-header"><div>
+          <h2 :class="{ 'confirmation-copy': confirming }">{{ confirming ? confirmationTitle : title }}</h2>
+          <p v-if="!confirming || mode === 'members' || mode === 'transfer'">{{ group.name }}<span v-if="remaining && remaining > 1"> · 还有 {{ remaining - 1 }} 个群聊待处理</span></p>
+          <p v-else-if="remaining && remaining > 1">还有 {{ remaining - 1 }} 个群聊待处理</p>
+        </div>
         <button v-if="props.mode === 'resolve' && mode !== 'resolve'" type="button" class="card-header-action" :disabled="busy"
           @click="chooseDisposition(mode === 'transfer' ? 'dissolve' : 'transfer')">{{ mode === 'transfer' ? '解散群聊' : '转让群主' }}<ArrowRight :size="16" aria-hidden="true" /></button>
         <button v-else-if="closeInHeader" type="button" class="dialog-close" :disabled="busy || pending" @click="close"><X :size="16" aria-hidden="true" /><span>{{ props.mode === 'resolve' ? '返回' : '关闭' }}</span></button>
@@ -222,23 +237,23 @@ onScopeDispose(() => {
       </div>
       <div v-else-if="confirming" class="management-confirm">
         <template v-if="mode === 'dissolve'">
-          <strong class="confirmation-copy">解散“{{ group.name }}”？</strong><p>群组、聊天记录和附件将被删除，当前语音、共享和远控会结束。此操作无法撤销。</p>
+          <p>群组、聊天记录和附件将被删除，当前语音、共享和远控会结束。此操作无法撤销。</p>
           <form id="group-dissolve-form" class="management-dissolve" @submit.prevent="confirm">
             <label for="group-dissolve-name">输入群聊名称以确认</label>
             <input id="group-dissolve-name" v-model="dissolveName" :disabled="busy" maxlength="32"
               autocomplete="off" :spellcheck="false" placeholder="输入完整群聊名称" />
           </form>
         </template>
-        <template v-else-if="mode === 'leave'"><strong>退出“{{ group.name }}”？</strong><p>退出后将结束你在本群的语音、共享和远控。再次加入需要群主添加，或使用当前邀请码。</p></template>
+        <template v-else-if="mode === 'leave'"><p>退出后将结束你在本群的语音、共享和远控。再次加入需要群主添加，或使用当前邀请码。</p></template>
         <template v-else-if="mode === 'transfer'">
           <MemberIdentity v-if="confirmation" :member="confirmation" />
-          <strong class="confirmation-copy">将群主转让给 <span>{{ confirmation?.nickname }}</span>？</strong><p>对方将拥有资料、成员和邀请码的管理权限，你将成为普通成员。当前邀请码会更换。</p>
+          <p>对方将拥有资料、成员和邀请码的管理权限，你将成为普通成员。当前邀请码会更换。</p>
           <form id="group-transfer-form" class="management-dissolve" @submit.prevent="confirm">
             <label for="group-transfer-name">输入对方昵称以确认</label>
             <input id="group-transfer-name" v-model="transferName" :disabled="busy" maxlength="32" autocomplete="off" :spellcheck="false" placeholder="输入完整昵称" />
           </form>
         </template>
-        <template v-else><strong>移出 {{ confirmation?.nickname }}？</strong><p>对方将失去群访问权限，并断开语音、共享和远控；邀请码会更换，其他成员不受影响。</p></template>
+        <template v-else><p>对方将无法访问本群，语音、共享和远控也会断开。邀请码会更换，其他成员不受影响。</p></template>
       </div>
       <div v-else-if="mode === 'invitationSettings'" class="management-body">
         <label class="settings-toggle"><span><strong>允许群成员邀请朋友进群</strong><small>仅限已有本服账号。关闭后，之前分享的入群链接会失效。</small></span>
@@ -264,10 +279,10 @@ onScopeDispose(() => {
       </div>
       <InlineFeedback v-if="closeInHeader" :message="error" :pending="busy ? '正在处理…' : ''" />
       <footer v-else class="card-actions" :class="{ 'card-actions-no-primary': !confirming }">
-        <button type="button" class="settings-button" :disabled="busy" @click="close">{{ props.mode === 'resolve' || showingConfirmation ? '返回' : '关闭' }}</button>
+        <button type="button" class="settings-button" :disabled="busy" @click="close">{{ props.mode === 'resolve' || showingConfirmation ? '返回' : '取消' }}</button>
         <InlineFeedback class="card-feedback" :message="error" :pending="busy ? '正在处理…' : ''" />
         <button v-if="mode === 'dissolve'" type="submit" form="group-dissolve-form" class="confirm-button is-danger card-actions-end" :disabled="busy || !dissolveNameMatches">确认解散</button>
-        <button v-else-if="mode === 'transfer' && confirming" type="submit" form="group-transfer-form" class="confirm-button card-actions-end" :disabled="busy || !transferNameMatches">确认转让</button>
+        <button v-else-if="mode === 'transfer' && confirming" type="submit" form="group-transfer-form" class="confirm-button is-danger card-actions-end" :disabled="busy || !transferNameMatches">确认转让</button>
         <button v-else-if="confirming" type="button" class="confirm-button is-danger card-actions-end" :disabled="busy" @click="confirm">{{ mode === 'leave' ? '退出群聊' : '移出成员' }}</button>
       </footer>
     </section>
@@ -275,7 +290,7 @@ onScopeDispose(() => {
 </template>
 
 <style scoped>
-.group-management { width: min(480px, 100%); max-height: calc(100dvh - 36px); overflow-y: auto; padding: 24px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-soft); font-size: 14px; line-height: 20px; }
+.group-management:where(:not(.dialog-panel)) { width: min(480px, 100%); max-height: calc(100dvh - 36px); overflow-y: auto; padding: 24px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-soft); font-size: 14px; line-height: 20px; }
 .management-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 h2 { margin: 0; font-size: 22px; line-height: 32px; }
 header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
@@ -295,7 +310,9 @@ header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
 .management-page { display: flow-root; min-width: 0; }
 .management-page.entry-mode-leave-active { position: absolute; inset: 0 0 auto; }
 .confirmation-copy { user-select: text; cursor: text; }
-.management-confirm { margin: 24px 0; }
-.management-confirm p { margin: 8px 0 0; color: var(--muted); }
+.management-confirm { margin-top: 8px; }
+.management-confirm p { margin: 0; }
+.management-confirm .member-identity { margin-bottom: 8px; }
+.management-header > div { min-width: 0; }
 @media (max-width: 420px) { .group-management { padding: 20px; } }
 </style>
