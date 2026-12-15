@@ -1221,6 +1221,11 @@ test('正式安装包交付唯一 OBS 采集宿主及插件资源', () => {
   assert.ok(module.exports.extraResources.some((entry) => entry.to === 'obs-capture'));
 });
 
+function fixtureRecord(name, contents) {
+  assert.ok(contents, `missing ${name}`);
+  return { path: name, bytes: contents.length, sha256: require('node:crypto').createHash('sha256').update(contents).digest('hex') };
+}
+
 test('打包前读取真实清单，未完成发布材料或文件变化时明确拒绝，不受 UTF-8 BOM 影响', () => {
   const source = readFileSync(join(__dirname, 'package-desktop.cjs'), 'utf8');
   const start = source.indexOf('const obsDirectory =');
@@ -1232,11 +1237,11 @@ test('打包前读取真实清单，未完成发布材料或文件变化时明�
       sha256: require('node:crypto').createHash('sha256').update(contents).digest('hex') }] };
   const version = '0.1.3';
   const sourceContents = Buffer.from('controlled source bundle fixture');
-  const sandbox = { recording: { active: undefined, withVideoChange: operation => operation() }, projectRoot: 'C:\\project', outputDirectory: 'C:\\project\\release\\desktop', version,
+  const sandbox = { projectRoot: 'C:\\project', outputDirectory: 'C:\\project\\release\\desktop', version,
     join: require('node:path').win32.join,
     createHash: require('node:crypto').createHash,
-    readFileSync: (file) => file.endsWith('build-manifest.json') ? '\uFEFF' + JSON.stringify(manifest)
-      : file.endsWith('.tar.gz') ? sourceContents : contents };
+    readFileSync: () => '\uFEFF' + JSON.stringify(manifest),
+    fileRecord: (_, name) => fixtureRecord(name, name.endsWith('.tar.gz') ? sourceContents : contents) };
   const check = () => runInNewContext(source.slice(start, end), { ...sandbox });
   assert.throws(check, /发布材料尚未核验/);
   manifest.redistributionReady = true;
@@ -1265,10 +1270,11 @@ test('完整客户端分发记录绑定同版安装包、源码、差量和版�
   const sandbox = { version: '0.2.99', outputDirectory: 'output', obsManifest: { obsVersion: '32.2.2' },
     livekit: { sdkCommit: 'tested-sdk', serverCommit: 'tested-server', protocol: 19 },
     obsSource: { path: 'LycanSync-0.2.99-obs-source.tar.gz', runtimeSha256: 'a'.repeat(64) },
-    createHash: require('node:crypto').createHash, join: (...paths) => paths.at(-1),
-    readFileSync: name => { assert.ok(files.has(name), `missing ${name}`); return files.get(name); },
+    join: (...paths) => paths.at(-1),
+    fileRecord: (_, name) => fixtureRecord(name, files.get(name)),
     copyFileSync: (from, to) => { assert.ok(files.has(from)); files.set(to, files.get(from)); },
     writeFileSync: (name, contents) => files.set(name, Buffer.from(contents)) };
+  sandbox.sourceRecord = sandbox.fileRecord(sandbox.outputDirectory, sandbox.obsSource.path);
   runInNewContext(source.slice(start), { ...sandbox });
   const record = JSON.parse(files.get('LycanSync-0.2.99-release.json'));
   assert.equal(record.version, '0.2.99');
@@ -1281,6 +1287,9 @@ test('完整客户端分发记录绑定同版安装包、源码、差量和版�
   }
   assert.ok(record.files.some(file => file.name === 'LycanSync-0.2.99-THIRD-PARTY-NOTICES.txt'));
   files.delete('LycanSync-0.2.99-release.json');
+  files.set(sandbox.obsSource.path, Buffer.from('change'));
+  assert.throws(() => runInNewContext(source.slice(start), { ...sandbox }), /打包期间 OBS 对应源码包发生变化/);
+  assert.equal(files.has('LycanSync-0.2.99-release.json'), false);
   files.delete('LycanSync-0.2.99-obs-source.tar.gz');
   assert.throws(() => runInNewContext(source.slice(start), { ...sandbox }), /missing/);
   assert.equal(files.has('LycanSync-0.2.99-release.json'), false);
