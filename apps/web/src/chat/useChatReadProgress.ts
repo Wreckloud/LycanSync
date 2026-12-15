@@ -8,6 +8,8 @@ export function useChatReadProgress(getSnapshot: () => UnreadSnapshot | undefine
   let timer: ReturnType<typeof setTimeout> | undefined;
   let request: AbortController | undefined;
   let submitted: string | undefined;
+  let retryWhen: 'online' | 'progress' | 'manual' = 'progress';
+  let reconnected = false;
 
   function reset() {
     clearTimeout(timer);
@@ -16,6 +18,8 @@ export function useChatReadProgress(getSnapshot: () => UnreadSnapshot | undefine
     request = undefined;
     seen.clear();
     submitted = undefined;
+    retryWhen = 'progress';
+    reconnected = false;
     error.value = '';
   }
 
@@ -47,8 +51,15 @@ export function useChatReadProgress(getSnapshot: () => UnreadSnapshot | undefine
       if (!seen.has(id) && visible(id)) seen.add(id);
     }
     const target = lastContinuous(snapshot);
-    if (!target || target === submitted || timer || request || error.value) return;
+    if (!target || timer || request || (error.value && retryWhen === 'manual')) return;
+    if (target === submitted && !(retryWhen === 'online' && reconnected)) return;
     timer = setTimeout(() => { timer = undefined; void confirm(); }, 180);
+  }
+
+  function reconnect() {
+    // 网络恢复可能早于旧请求报错，也可能发生在窗口没有焦点时。
+    reconnected = true;
+    observe(() => false);
   }
 
   async function confirm() {
@@ -56,8 +67,13 @@ export function useChatReadProgress(getSnapshot: () => UnreadSnapshot | undefine
     if (!snapshot || !canRead() || request) return;
     const messageId = lastContinuous(snapshot);
     if (!messageId || (submitted === messageId && !error.value)) return;
+    clearTimeout(timer);
+    timer = undefined;
     const { groupId, membershipId } = snapshot;
     const controller = request = new AbortController();
+    // 服务端按成员关系单调推进，同一位置在断线后只自动补报一次。
+    retryWhen = submitted === messageId ? 'progress' : 'online';
+    reconnected = false;
     submitted = messageId;
     error.value = '';
     try {
@@ -66,7 +82,11 @@ export function useChatReadProgress(getSnapshot: () => UnreadSnapshot | undefine
         body: JSON.stringify({ groupId, membershipId, messageId }),
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
       });
-      if (!response.ok) throw new Error('未能确认阅读进度');
+      if (request !== controller || submitted !== messageId) return;
+      if (!response.ok) {
+        if (response.status < 500 && response.status !== 408) retryWhen = 'manual';
+        error.value = '阅读进度未同步。';
+      } else retryWhen = 'progress';
     } catch {
       if (request !== controller || submitted !== messageId) return;
       error.value = '阅读进度未同步。';
@@ -74,10 +94,10 @@ export function useChatReadProgress(getSnapshot: () => UnreadSnapshot | undefine
       if (request === controller) {
         request = undefined;
         // 提交期间可能继续向下读，或本人另一端先推进了进度。
-        if (!error.value) observe(() => false);
+        observe(() => false);
       }
     }
   }
 
-  return { observe, error, retry: confirm };
+  return { observe, reconnect, error, retry: confirm };
 }

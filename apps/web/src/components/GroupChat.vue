@@ -827,6 +827,11 @@ function refreshOnActivation() {
   synchronization.refreshOnActivation();
 }
 
+function refreshOnReconnect() {
+  synchronization.refreshOnReconnect();
+  scroll.progress?.reconnect();
+}
+
 function handleVisibilityChange() {
   scheduleAttachmentErrorDismissal();
   if (document.visibilityState === 'hidden') {
@@ -844,7 +849,7 @@ onMounted(() => {
   refreshCalendar();
   void synchronization.pollMessages();
   window.addEventListener('focus', refreshOnActivation);
-  window.addEventListener('online', synchronization.refreshOnReconnect);
+  window.addEventListener('online', refreshOnReconnect);
   document.addEventListener('copy', copyChatSelection);
   document.addEventListener('visibilitychange', handleVisibilityChange);
 });
@@ -858,7 +863,7 @@ onScopeDispose(() => {
   closeHistoricalProfile();
   if (calendarTimer) clearTimeout(calendarTimer);
   window.removeEventListener('focus', refreshOnActivation);
-  window.removeEventListener('online', synchronization.refreshOnReconnect);
+  window.removeEventListener('online', refreshOnReconnect);
   document.removeEventListener('copy', copyChatSelection);
   document.removeEventListener('visibilitychange', handleVisibilityChange);
   chatSelectionDrag?.abort();
