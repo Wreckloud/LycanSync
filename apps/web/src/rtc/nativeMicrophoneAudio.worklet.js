@@ -37,6 +37,10 @@ class LycanMicrophoneProcessor extends AudioWorkletProcessor {
     this.dropped = 0;
     this.backloggedSamples = 0;
     this.recoveredSamples = 0;
+    this.underrunEvents = 0;
+    this.underrunSamples = 0;
+    this.maxUnderrunSamples = 0;
+    this.currentUnderrunSamples = null;
     this.pendingAcknowledgements = [];
     this.pushToTalk = false;
     this.remaining = 0;
@@ -59,6 +63,7 @@ class LycanMicrophoneProcessor extends AudioWorkletProcessor {
         if (changed || wasOpen !== (!this.pushToTalk || this.remaining > 0)) {
           this.queue.length = 0;
           this.current = null;
+          this.currentUnderrunSamples = null;
           this.backloggedSamples = 0;
           this.acknowledgeAvailableCapacity();
         }
@@ -88,7 +93,8 @@ class LycanMicrophoneProcessor extends AudioWorkletProcessor {
   }
   acknowledge(sequence) {
     this.audioPort.postMessage({ type: 'accepted', sessionId: this.sessionId, sequence,
-      rejectedChunks: this.rejected, droppedChunks: this.dropped, recoveredSamples: this.recoveredSamples });
+      rejectedChunks: this.rejected, droppedChunks: this.dropped, recoveredSamples: this.recoveredSamples,
+      underrunEvents: this.underrunEvents, underrunSamples: this.underrunSamples, maxUnderrunSamples: this.maxUnderrunSamples });
   }
   acknowledgeAvailableCapacity() {
     // 待播队列满时延后确认，让主进程暂停发送，避免持续积压。
@@ -129,10 +135,22 @@ class LycanMicrophoneProcessor extends AudioWorkletProcessor {
     if (!output || output.length < 1) return true;
     const samples = output[0];
     for (let index = 0; index < samples.length; index++) {
-      if (!this.current || this.current.offset >= this.current.samples.length) this.current = this.nextChunk();
+      if (!this.current || this.current.offset >= this.current.samples.length) {
+        this.current = this.nextChunk();
+        if (this.current) this.currentUnderrunSamples = 0;
+      }
       if (!this.current) {
         samples.fill(0, index);
-        this.remaining = Math.max(0, this.remaining - (samples.length - index));
+        // 首块前和禁发期间的静音不算断供，同一次断供可以跨多个渲染回调。
+        const missing = samples.length - index;
+        const allowed = this.pushToTalk ? Math.min(missing, this.remaining) : missing;
+        if (this.currentUnderrunSamples !== null && allowed > 0) {
+          if (this.currentUnderrunSamples === 0) this.underrunEvents++;
+          this.currentUnderrunSamples += allowed;
+          this.underrunSamples += allowed;
+          this.maxUnderrunSamples = Math.max(this.maxUnderrunSamples, this.currentUnderrunSamples);
+        }
+        this.remaining = Math.max(0, this.remaining - missing);
         break;
       }
       const value = this.current.samples[this.current.offset++];

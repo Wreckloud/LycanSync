@@ -121,6 +121,7 @@ interface NativeCaptureDiagnostics {
     lastDropAckWaitMs: number | null; acknowledgedChunks: number; maxAckMs: number | null;
     deliveryDroppedChunks: number; rendererDroppedChunks: number; workletDroppedChunks: number; queuedChunks: number;
     recoveredAudioMs: number;
+    workletUnderrunEvents: number | null; workletUnderrunMs: number | null; maxWorkletUnderrunMs: number | null;
   };
   microphoneCapture?: { sourceState: number; sourceFrames: number; framesReceived: number;
     pushToTalk?: boolean; transmissionAllowed?: boolean;

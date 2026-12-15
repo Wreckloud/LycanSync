@@ -7,6 +7,7 @@ function fixture() {
     process: (inputs: unknown[], outputs: Float32Array[][]) => boolean };
   const accepted: number[] = [];
   let recovered = 0;
+  let underrun: { events: number; samples: number; longest: number } | undefined;
   runInNewContext(readFileSync(new URL('./nativeMicrophoneAudio.worklet.js', import.meta.url), 'utf8'), {
     ArrayBuffer, Float32Array, sampleRate: 48000,
     AudioWorkletProcessor: class { port = { postMessage: (message: { sequence: number }) => accepted.push(message.sequence) }; },
@@ -15,10 +16,12 @@ function fixture() {
   const processor = new Constructor();
   const audio = {
     onmessage: (_event: { data: unknown }) => {},
-    postMessage(message: { type: string; sequence: number; recoveredSamples: number }) {
+    postMessage(message: { type: string; sequence: number; recoveredSamples: number;
+      underrunEvents: number; underrunSamples: number; maxUnderrunSamples: number }) {
       if (message.type === 'accepted') {
         accepted.push(message.sequence);
         recovered = message.recoveredSamples;
+        underrun = { events: message.underrunEvents, samples: message.underrunSamples, longest: message.maxUnderrunSamples };
       }
     },
   };
@@ -27,6 +30,7 @@ function fixture() {
   return {
     accepted,
     recovered: () => recovered,
+    underrun: () => underrun,
     sendSamples: (pcm: Float32Array) => audio.onmessage({ data: { sequence: ++sequence, transmissionEpoch: epoch, pcm: pcm.buffer } }),
     gate: (pushToTalk: boolean, held: boolean) => processor.port.onmessage({ data: { type: 'gate', pushToTalk, held, epoch: ++epoch } }),
     send: (value: number, transmissionEpoch = epoch, frames = 480) => audio.onmessage({ data: { transmissionEpoch,
@@ -34,6 +38,43 @@ function fixture() {
     render: (length = 480) => { const samples = new Float32Array(length); processor.process([], [[samples]]); return [...samples]; },
   };
 }
+
+it('只统计首块后的空队列补零，跨回调合并，恢复后再断供另计', () => {
+  const f = fixture();
+  f.render(1920);
+  f.send(0);
+  f.render();
+  f.send(0.25);
+  expect(f.underrun()).toEqual({ events: 0, samples: 0, longest: 0 });
+  // 480 帧在第 4 次回调中耗尽，随后共补 32 + 14 × 128 + 96 帧。
+  for (let i = 0; i < 18; i++) f.render(128);
+  f.render(96);
+  f.send(0);
+  expect(f.underrun()).toEqual({ events: 1, samples: 1920, longest: 1920 });
+  f.render(960);
+  f.send(0.5);
+  expect(f.underrun()).toEqual({ events: 2, samples: 2400, longest: 1920 });
+  expect(f.accepted).toEqual([1, 2, 3, 4]);
+});
+
+it('松键和重新按下等待首块不计断供，跨越发言到期点时只统计授权内的部分', () => {
+  const f = fixture();
+  f.gate(true, true);
+  f.send(0.25);
+  f.render();
+  f.gate(true, false);
+  f.render();
+  f.send(0);
+  f.render(960);
+  f.gate(true, true);
+  f.render(480);
+  f.send(0.25);
+  expect(f.underrun()).toEqual({ events: 0, samples: 0, longest: 0 });
+  f.render(350 * 48);
+  f.render();
+  f.send(0);
+  expect(f.underrun()).toEqual({ events: 1, samples: 330 * 48, longest: 330 * 48 });
+});
 
 it.each([0, 155, 223, 440])('100 ms 停顿后逐步追赶静音或 %i Hz 周期音，2 秒内余量不超过 30 ms', hz => {
   const f = fixture();

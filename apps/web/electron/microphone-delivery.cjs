@@ -17,6 +17,9 @@ function deliverySnapshot(audio, now = performance.now()) {
     deliveryDroppedChunks: audio.droppedChunks, rendererDroppedChunks: audio.rendererDroppedChunks,
     workletDroppedChunks: audio.workletDroppedChunks, queuedChunks: audio.queue.length,
     recoveredAudioMs: Math.round(audio.recoveredSamples / 48),
+    workletUnderrunEvents: audio.underrunEvents,
+    workletUnderrunMs: audio.underrunSamples === null ? null : Math.round(audio.underrunSamples / 48),
+    maxWorkletUnderrunMs: audio.maxUnderrunSamples === null ? null : Math.round(audio.maxUnderrunSamples / 48),
   };
 }
 
@@ -29,6 +32,7 @@ function attachMicrophoneDelivery(parent, createPipeServer = createServer) {
       acknowledgedChunks: 0, maxAckMs: null, lastDrop: null, sequence: 0, droppedChunks: 0,
       rendererDroppedChunks: 0, recoveredSamples: 0, pipeReadPackets: 0, lastRead: null,
       maxReadGap: null, workletDroppedChunks: 0,
+      underrunEvents: null, underrunSamples: null, maxUnderrunSamples: null,
     };
 
     function drain() {
@@ -59,9 +63,7 @@ function attachMicrophoneDelivery(parent, createPipeServer = createServer) {
     port.on('message', ({ data }) => {
       if (audio.stopping || data?.sessionId !== sessionId) return;
       if (data.type === 'ready') parent.postMessage({ type: 'ready' });
-      if (data.type === 'accepted') {
-        acknowledgeNativeMicrophoneChunk(data.sequence, data.rejectedChunks, data.droppedChunks, data.recoveredSamples);
-      }
+      if (data.type === 'accepted') acknowledgeNativeMicrophoneChunk(data);
     });
     port.once('close', () => fail('microphoneWorkletClosed'));
     port.start();
@@ -134,18 +136,27 @@ function attachMicrophoneDelivery(parent, createPipeServer = createServer) {
       }
     }
 
-    function acknowledgeNativeMicrophoneChunk(sequence, droppedChunks, workletDropped, recoveredSamples) {
+    function acknowledgeNativeMicrophoneChunk({ sequence, rejectedChunks, droppedChunks, recoveredSamples,
+      underrunEvents, underrunSamples, maxUnderrunSamples }) {
       if (!Number.isSafeInteger(sequence)
-          || !Number.isSafeInteger(droppedChunks) || droppedChunks < 0
-          || !Number.isSafeInteger(workletDropped) || workletDropped < 0) return;
+          || !Number.isSafeInteger(rejectedChunks) || rejectedChunks < 0
+          || !Number.isSafeInteger(droppedChunks) || droppedChunks < 0) return;
       const sentAt = audio.inFlight.get(sequence);
       if (sentAt === undefined) return;
       audio.inFlight.delete(sequence);
       audio.acknowledgedChunks++;
       audio.maxAckMs = Math.max(audio.maxAckMs ?? 0, Math.round(performance.now() - sentAt));
-      audio.rendererDroppedChunks = Math.max(audio.rendererDroppedChunks, droppedChunks);
-      audio.workletDroppedChunks = Math.max(audio.workletDroppedChunks, workletDropped);
+      audio.rendererDroppedChunks = Math.max(audio.rendererDroppedChunks, rejectedChunks);
+      audio.workletDroppedChunks = Math.max(audio.workletDroppedChunks, droppedChunks);
       if (Number.isSafeInteger(recoveredSamples) && recoveredSamples > audio.recoveredSamples) audio.recoveredSamples = recoveredSamples;
+      if (Number.isSafeInteger(underrunEvents) && underrunEvents >= (audio.underrunEvents ?? 0)
+          && Number.isSafeInteger(underrunSamples) && underrunSamples >= (audio.underrunSamples ?? 0)
+          && Number.isSafeInteger(maxUnderrunSamples) && maxUnderrunSamples >= (audio.maxUnderrunSamples ?? 0)
+          && maxUnderrunSamples <= underrunSamples && underrunEvents <= underrunSamples) {
+        audio.underrunEvents = underrunEvents;
+        audio.underrunSamples = underrunSamples;
+        audio.maxUnderrunSamples = maxUnderrunSamples;
+      }
       drainNativeMicrophoneQueue();
     }
   });

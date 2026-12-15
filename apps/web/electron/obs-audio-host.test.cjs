@@ -340,8 +340,8 @@ function microphoneBridge({ readyPort = true, stallContext = () => ({}), host, w
     ports.push(port);
     return { port1: port, port2: port };
   }
-  function acknowledge(sessionId, sequence, rejectedChunks, droppedChunks = 0, recoveredSamples = 0) {
-    ports.at(-1).emit('message', { data: { type: 'accepted', sessionId, sequence, rejectedChunks, droppedChunks, recoveredSamples } });
+  function acknowledge(sessionId, sequence, rejectedChunks, droppedChunks = 0, recoveredSamples = 0, underrun = {}) {
+    ports.at(-1).emit('message', { data: { type: 'accepted', sessionId, sequence, rejectedChunks, droppedChunks, recoveredSamples, ...underrun } });
   }
   window ??= { isDestroyed: () => false, webContents: { isDestroyed: () => false, send: (...args) => messages.push(args),
     postMessage: (channel, sessionId, [port]) => {
@@ -430,11 +430,12 @@ test('音频分包重组保留发言代次，有界队列丢弃最旧块，仅�
   assert.deepEqual(f.messages.map(([, packet]) => packet.transmissionEpoch), [0xffffffff, 3, 4]);
   f.acknowledge('other', 1, 0); f.acknowledge('voice-session', 99, 0);
   f.acknowledge('voice-session', 1, -1); assert.equal(f.messages.length, 3);
-  f.acknowledge('voice-session', 3, 1, 4, 1440);
+  assert.equal((await f.capture.diagnostics()).microphoneDelivery.workletUnderrunEvents, null);
+  f.acknowledge('voice-session', 3, 1, 4, 1440, { underrunEvents: 2, underrunSamples: 2400, maxUnderrunSamples: 1920 });
   assert.equal(f.messages[3][1].transmissionEpoch, 5);
   f.acknowledge('voice-session', 3, 100, 100);
   assert.equal(f.messages.length, 4);
-  f.acknowledge('voice-session', 1, 1, 4);
+  f.acknowledge('voice-session', 1, 1, 4, 0, { underrunEvents: 3, underrunSamples: 2600, maxUnderrunSamples: 3000 });
   assert.equal(f.messages[4][1].transmissionEpoch, 6);
   f.host.getDiagnostics = async () => ({ droppedChunks: 3, sourceState: 1, sourceFrames: 15, framesReceived: 15,
     pushToTalk: true, transmissionAllowed: true, processingMetrics: { samples: 480 } });
@@ -445,6 +446,7 @@ test('音频分包重组保留发言代次，有界队列丢弃最旧块，仅�
     delivery.workletDroppedChunks, delivery.pipeReadPackets], [3, 2, 1, 4, 15]);
   assert.equal(delivery.acknowledgedChunks, 2);
   assert.equal(delivery.recoveredAudioMs, 30);
+  assert.deepEqual([delivery.workletUnderrunEvents, delivery.workletUnderrunMs, delivery.maxWorkletUnderrunMs], [2, 50, 40]);
   assert.ok(Number.isFinite(delivery.maxAckMs));
   assert.equal(delivery.lastDropBatchChunks, 14);
   assert.ok(Number.isFinite(delivery.lastDropAckWaitMs));

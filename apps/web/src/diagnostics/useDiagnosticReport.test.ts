@@ -1202,7 +1202,8 @@ it('OBS 摘要分开记录宿主、页面和编码帧率，纹理桥丢帧只取
       textureSyncStage: 'import', textureSyncMs: 115, textureSyncAgeMs: 12, textureAckMs: 250, textureAckAgeMs: 5 },
     hostDroppedChunks: 95, hostDropSampleAgeMs: 0,
     lastDropAgeMs: 18, lastDropPipeGapMs: 9, lastDropBatchChunks: 1, lastDropAckWaitMs: 320,
-    acknowledgedChunks: 100, maxAckMs: 330, deliveryDroppedChunks: 16, rendererDroppedChunks: 3, workletDroppedChunks: 1, queuedChunks: 2, recoveredAudioMs: 75 };
+    acknowledgedChunks: 100, maxAckMs: 330, deliveryDroppedChunks: 16, rendererDroppedChunks: 3, workletDroppedChunks: 1, queuedChunks: 2, recoveredAudioMs: 75,
+    workletUnderrunEvents: 2, workletUnderrunMs: 50, maxWorkletUnderrunMs: 40 };
   Object.assign(first.native.microphoneDelivery, { device: 'private-device' });
   Object.assign(first.native.microphoneDelivery.mainStallContext!, { title: 'private-title' });
   first.native.obsRender = { configuration: 1, elapsedMs: 2000, totalFrames: 120, laggedFrames: 0,
@@ -1239,7 +1240,8 @@ it('OBS 摘要分开记录宿主、页面和编码帧率，纹理桥丢帧只取
   expect(result.samples[0].native.microphoneDelivery).toMatchObject({ lastMainStallMs: 1100,
     mainStallWindowMs: 1350, mainStallThreadCpuMs: 0,
     lastDropAgeMs: 18, lastDropPipeGapMs: 9, lastDropBatchChunks: 1, lastDropAckWaitMs: 320,
-    acknowledgedChunks: 100, maxAckMs: 330, hostDroppedChunks: 95, deliveryDroppedChunks: 16, rendererDroppedChunks: 3, workletDroppedChunks: 1, recoveredAudioMs: 75 });
+    acknowledgedChunks: 100, maxAckMs: 330, hostDroppedChunks: 95, deliveryDroppedChunks: 16, rendererDroppedChunks: 3, workletDroppedChunks: 1, recoveredAudioMs: 75,
+    workletUnderrunEvents: 2, workletUnderrunMs: 50, maxWorkletUnderrunMs: 40 });
   expect(result.samples[0].native.microphoneDelivery.mainStallContext).toEqual({
     windowChangeAgeMs: 40, captureStartAgeMs: 12300, suspensionChangeAgeMs: 0, suspended: true,
     textureSyncStage: 'import', textureSyncMs: 115, textureSyncAgeMs: 12, textureAckMs: 250, textureAckAgeMs: 5,

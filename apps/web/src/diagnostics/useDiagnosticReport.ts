@@ -427,6 +427,9 @@ export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, alias
         workletDroppedChunks: numeric(native.microphoneDelivery.workletDroppedChunks),
         queuedChunks: numeric(native.microphoneDelivery.queuedChunks),
         recoveredAudioMs: numeric(native.microphoneDelivery.recoveredAudioMs),
+        workletUnderrunEvents: numeric(native.microphoneDelivery.workletUnderrunEvents),
+        workletUnderrunMs: numeric(native.microphoneDelivery.workletUnderrunMs),
+        maxWorkletUnderrunMs: numeric(native.microphoneDelivery.maxWorkletUnderrunMs),
       } : null,
       microphoneCapture: native.microphoneCapture ? {
         sourceState: [0, 1, 2].includes(native.microphoneCapture.sourceState) ? native.microphoneCapture.sourceState : null,
@@ -812,6 +815,7 @@ export function useDiagnosticReport(options: {
           uplinkReportedLostPackets: 'cumulative RTCP count for the current outbound stream; late arrivals may reduce it',
           concealment: 'synthesized-samples-not-a-perceptual-quality-score', jitterBuffer: 'interval-delay-per-emitted-sample-not-end-to-end',
           microphone: 'native-48k-mono-blocks-since-last-query; RMS-and-peak-linear; limitedSamples-final-limiter-attenuation; fullScaleSamples-input-at-or-above-one-not-proof-of-hardware-clipping',
+          workletUnderrun: 'per-session-count-total-ms-and-longest-ms-through-last-ack; empty-queue-silence-after-first-block-while-gate-open',
           includesAudioContent: false },
         fps: 'counter-delta-divided-by-monotonic-elapsed-time; first-or-reset-sample-is-null',
         process: { scope: 'electron-and-owned-native-processes', memoryUnit: 'MiB',
