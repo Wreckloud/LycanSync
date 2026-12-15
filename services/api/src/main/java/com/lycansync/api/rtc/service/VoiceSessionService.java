@@ -122,8 +122,18 @@ public class VoiceSessionService {
         return sessions.lock(user.id());
     }
 
-    boolean authorized(UUID userId, UUID roomKey, String identity) {
+    boolean admit(UUID userId, UUID roomKey, String identity) {
+        // 网关每次转发只用一次。与开始授权争用同一行，不能在 GRANTING 后再放行旧身份。
         var call = sessions.find(userId);
+        return authorized(call, roomKey, identity) && admissible(call) && sessions.admit(call) == 1;
+    }
+
+    boolean authorized(UUID userId, UUID roomKey, String identity) {
+        // 已放行的连接可能在授权期间才收到入房事件，不能按新预检拒绝。
+        return authorized(sessions.find(userId), roomKey, identity);
+    }
+
+    private boolean authorized(VoiceSession call, UUID roomKey, String identity) {
         return call != null && !call.cancelled() && roomKey.equals(call.roomKey()) && identity.equals(call.identity())
                 && (admissible(call) || call.state() == GRANTING) && sessions.valid(call, now());
     }
@@ -138,6 +148,8 @@ public class VoiceSessionService {
         if (call == null || !request.operationId().equals(call.operationId()) || !admissible(call)) throw changed();
         ParticipantInfo participant = participant(call);
         if (participant == null || !participant.getSid().equals(request.participantSid())) throw changed();
+        // 先查齐所需信息，避免授权生效后还因查房失败留下无法判断的结果。
+        String roomSid = roomSid(call);
         var granting = transactions.execute(status -> {
             groups.lockMemberRoomKey(call.groupId(), user);
             UUID sessionId = sessionId(user);
@@ -157,6 +169,10 @@ public class VoiceSessionService {
                 stop(granting);
                 throw changed();
             }
+            if (updated.code() == 400 || updated.code() == 401 || updated.code() == 403) {
+                stop(granting);
+                throw unavailable();
+            }
             if (!updated.isSuccessful() || updated.body() == null) {
                 throw unavailable();
             }
@@ -166,18 +182,25 @@ public class VoiceSessionService {
                 stop(granting);
                 throw unavailable();
             }
-            finishGrant(granting, updated.body());
+            finishGrant(granting, updated.body(), roomSid);
         } catch (IOException exception) {
             throw new RtcServiceUnavailableException("无法确认语音权限，请稍后重试", exception);
         }
     }
 
-    private void finishGrant(VoiceSession granting, ParticipantInfo granted) throws IOException {
-        String name = GroupRtcRooms.roomName(granting.roomKey());
-        var result = rooms.listRooms(List.of(name)).execute();
-        if (!result.isSuccessful() || result.body() == null) throw unavailable();
-        String roomSid = result.body().stream().filter(room -> room.getName().equals(name))
-                .map(room -> room.getSid()).findFirst().orElseThrow(VoiceSessionService::unavailable);
+    private String roomSid(VoiceSession call) {
+        String name = GroupRtcRooms.roomName(call.roomKey());
+        try {
+            var result = rooms.listRooms(List.of(name)).execute();
+            if (!result.isSuccessful() || result.body() == null) throw unavailable();
+            return result.body().stream().filter(room -> room.getName().equals(name))
+                    .map(room -> room.getSid()).filter(sid -> !sid.isBlank()).findFirst().orElseThrow(VoiceSessionService::unavailable);
+        } catch (IOException exception) {
+            throw new RtcServiceUnavailableException("无法确认当前语音房间", exception);
+        }
+    }
+
+    private void finishGrant(VoiceSession granting, ParticipantInfo granted, String roomSid) {
         // 与撤销登录互斥提交，避免撤销回调只看到 GRANTING，随后又被写回 ACTIVE。
         boolean activated = granted.getSid().equals(granting.participantSid()) && Boolean.TRUE.equals(
                 transactions.execute(status -> sessions.valid(granting, now())
@@ -281,9 +304,16 @@ public class VoiceSessionService {
     private void cleanup(VoiceSession call) {
         try {
             if (call.state() == GRANTING) {
-                // 只有真实权限能证明在途授权已经落地。结果未知时保留互斥，禁止强行放行下一台。
+                if (sessions.cancelGrant(call) != 1) return;
+                // 唯一准入已经由授权前实查的 SID 消耗。先封住再断开并核对离房，
+                // 即使授权请求迟到，也没有第二个同身份的在途连接可获得权限。
+                if (call.admissions() == 1 && call.participantSid() != null) {
+                    stop(call);
+                    return;
+                }
                 var granted = participant(call);
-                if (granted != null && granted.getPermission().getCanSubscribe()) stop(call);
+                if (granted != null && granted.getSid().equals(call.participantSid())
+                        && granted.getPermission().getCanSubscribe()) stop(call);
                 else log.warn("无法核实在途语音授权，保留互斥状态：generation={}", call.generation());
             } else {
                 stop(call);

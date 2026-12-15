@@ -119,7 +119,7 @@ public class GroupRtcAdmissionService {
                     "你已不在此群，无法连接语音");
         }
         if (!sessions.enabled()) return token;
-        if (!"2".equals(gateway) || !sessions.authorized(userId, roomKey, claims.getSubject())) throw invalidToken();
+        if (!"2".equals(gateway) || !sessions.admit(userId, roomKey, claims.getSubject())) throw invalidToken();
         // 刷新凭证可能已包含媒体权限，代理只转发重新签发的无媒体权限凭证。
         return tokens.handshake(roomKey, claims.getSubject(), claims.getClaim("name").asString(), Instant.now()).token();
     }

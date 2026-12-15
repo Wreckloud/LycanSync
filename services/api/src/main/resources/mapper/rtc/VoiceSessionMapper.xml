@@ -33,7 +33,7 @@
     <update id="reserve">
         UPDATE rtc_voice_session SET version = version + 1, state = 'WAITING', session_id = #{sessionId},
             group_id = #{groupId}, room_key = #{roomKey}, operation_id = #{operationId}, generation = gen_random_uuid(),
-            issued_at = #{now}, changed_at = #{now}, room_sid = NULL, participant_sid = NULL, cancelled = false
+            issued_at = #{now}, changed_at = #{now}, room_sid = NULL, participant_sid = NULL, cancelled = false, admissions = 0
         WHERE user_id = #{userId}
     </update>
     <update id="stop">
@@ -44,6 +44,11 @@
     <update id="close">
         UPDATE rtc_voice_session SET state = 'IDLE', changed_at = #{now}
         WHERE user_id = #{call.userId} AND version = #{call.version} AND state = 'STOPPING'
+    </update>
+    <update id="admit">
+        UPDATE rtc_voice_session SET admissions = LEAST(2, admissions + 1)
+        WHERE user_id = #{call.userId} AND version = #{call.version} AND generation = #{call.generation}
+          AND state IN ('ACTIVE', 'WAITING') AND NOT cancelled
     </update>
     <update id="grant">
         UPDATE rtc_voice_session SET state = 'GRANTING', participant_sid = #{participantSid}, changed_at = #{now}
@@ -57,6 +62,7 @@
     <update id="cancelGrant">
         UPDATE rtc_voice_session SET cancelled = true
         WHERE user_id = #{call.userId} AND version = #{call.version} AND state = 'GRANTING'
+          AND participant_sid = #{call.participantSid} AND changed_at = #{call.changedAt}
     </update>
     <!-- 只处理快照之前确认过的连接。短暂断网保留同一代次，超过等待期限再结束。 -->
     <sql id="waitForReconnect">

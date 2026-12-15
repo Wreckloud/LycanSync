@@ -231,6 +231,64 @@ class VoiceSessionApplicationIT extends RtcApplicationFixture {
                 .andExpect(status().isConflict());
     }
 
+    @Test
+    void recoverOnlyConsumedAdmissionAfterInterruptedGrantAndRejectLateCompletion() throws Exception {
+        UUID group = createGroup();
+        var a = new LocalRtcTokenRequest(group, UUID.randomUUID(), 0L);
+        var original = join(sessionToken, a);
+        String gateway = "ws://" + gatewayAddress();
+        var listener = new JoinResponseListener();
+        var connection = connect(gateway, original, listener);
+        try {
+            var first = listener.joinResponse.get(10, TimeUnit.SECONDS);
+            var waiting = sessions.find(userId);
+            assertThat(waiting.admissions()).isEqualTo(1);
+            assertThat(sessions.grant(waiting, first.getParticipant().getSid(), Instant.now().minusSeconds(60))).isOne();
+            var interrupted = sessions.find(userId);
+            assertThatThrownBy(() -> connect(gateway, original, new JoinResponseListener()))
+                    .hasCauseInstanceOf(WebSocketHandshakeException.class);
+            // 模拟进程在外部授权发出后退出，连接也已消失。清理只依赖数据库与媒体服务。
+            rooms.removeParticipant(original.roomName(), original.participantIdentity()).execute();
+            listener.leftRoom.get(10, TimeUnit.SECONDS);
+            voice.expire();
+            assertThat(state(second).state()).isEqualTo("IDLE");
+            var b = new LocalRtcTokenRequest(group, UUID.randomUUID(), state(second).version());
+            var next = join(second, b);
+            assertThat(next.participantIdentity()).isNotEqualTo(original.participantIdentity());
+            assertThat(sessions.activate(interrupted, first.getRoom().getSid(), Instant.now())).isZero();
+            assertThat(rooms.updateParticipant(original.roomName(), original.participantIdentity(), null, null,
+                    livekit.LivekitModels.ParticipantPermission.newBuilder().setCanSubscribe(true).build()).execute()
+                    .isSuccessful()).isFalse();
+            assertThatThrownBy(() -> connect(gateway, original, new JoinResponseListener()))
+                    .hasCauseInstanceOf(WebSocketHandshakeException.class);
+            assertThat(state(second).state()).isEqualTo("WAITING");
+        } finally { connection.abort(); }
+    }
+
+    @Test
+    void secondPreflightKeepsUnknownGrantBlockedUntilMediaConfirmsIt() throws Exception {
+        var a = new LocalRtcTokenRequest(createGroup(), UUID.randomUUID(), 0L);
+        var original = join(sessionToken, a);
+        var listener = new JoinResponseListener();
+        var connection = connect("ws://" + gatewayAddress(), original, listener);
+        try {
+            var first = listener.joinResponse.get(10, TimeUnit.SECONDS);
+            mockMvc.perform(get("/internal/rtc/access").header("X-Lycan-Rtc-Gateway", "2")
+                    .header("Authorization", "Bearer " + original.token())).andExpect(status().isNoContent());
+            var waiting = sessions.find(userId);
+            assertThat(waiting.admissions()).isEqualTo(2);
+            sessions.grant(waiting, first.getParticipant().getSid(), Instant.now().minusSeconds(60));
+            voice.expire();
+            assertThat(state(second).state()).isEqualTo("GRANTING");
+            assertThat(rooms.updateParticipant(original.roomName(), original.participantIdentity(), null, null,
+                    livekit.LivekitModels.ParticipantPermission.newBuilder().setCanSubscribe(true).build()).execute()
+                    .isSuccessful()).isTrue();
+            voice.expire();
+            listener.leftRoom.get(10, TimeUnit.SECONDS);
+            assertThat(state(second).state()).isEqualTo("IDLE");
+        } finally { connection.abort(); }
+    }
+
     private UUID createGroup() throws Exception {
         var result = mockMvc.perform(post("/api/groups").header("Authorization", "Bearer " + sessionToken)
                         .contentType("application/json").content("{\"name\":\"同行\"}"))

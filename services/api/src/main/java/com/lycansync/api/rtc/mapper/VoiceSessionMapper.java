@@ -29,9 +29,10 @@ public interface VoiceSessionMapper {
                  @Param("roomKey") UUID roomKey, @Param("operationId") UUID operationId, @Param("now") Instant now);
     int stop(@Param("call") VoiceSession call, @Param("now") Instant now);
     int close(@Param("call") VoiceSession call, @Param("now") Instant now);
+    int admit(@Param("call") VoiceSession call);
     int grant(@Param("call") VoiceSession call, @Param("participantSid") String participantSid, @Param("now") Instant now);
     int activate(@Param("call") VoiceSession call, @Param("roomSid") String roomSid, @Param("now") Instant now);
-    void cancelGrant(@Param("call") VoiceSession call);
+    int cancelGrant(@Param("call") VoiceSession call);
     void missingRooms(@Param("rooms") List<String> rooms, @Param("at") Instant at);
     void missingMembers(@Param("roomSid") String roomSid, @Param("members") List<String> members, @Param("at") Instant at);
     void left(@Param("roomSid") String roomSid, @Param("participantSid") String participantSid, @Param("at") Instant at);

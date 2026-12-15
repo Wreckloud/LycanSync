@@ -11,7 +11,7 @@ import java.util.UUID;
  */
 public record VoiceSession(UUID userId, long version, State state, UUID sessionId, UUID groupId,
                            UUID roomKey, UUID operationId, UUID generation, Instant issuedAt, Instant changedAt,
-                           String roomSid, String participantSid, boolean cancelled) {
+                           String roomSid, String participantSid, boolean cancelled, int admissions) {
 
     public enum State { IDLE, STOPPING, WAITING, GRANTING, ACTIVE }
 

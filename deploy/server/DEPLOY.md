@@ -274,7 +274,7 @@ python3 maintenance/maintain-releases.py /opt/lycansync-invite --apply
 
 8443 的两个网关模板都必须覆盖 `X-Lycan-Rtc-Gateway` 并使用 `copy_headers Authorization`。每次初连、重连和刷新后的信令都由 API 重新签发隐藏、禁止媒体和数据发送的入房凭证。仅当当前登录、群资格、入房代次和真实参与者 SID 一致时，`/api/rtc/voice-session/activate` 才向 LiveKit 开放媒体。切勿放开 LiveKit 直连或在代理日志中记录认证头与查询参数。
 
-确认离房失败时，客户端可手动重试。等待加入或重连超过 45 秒后，服务端拒绝该操作再次准入。若授权发出后 API 重启或媒体请求结果未知，`rtc_voice_session` 会保留 `GRANTING`，防止旧授权迟到。先核对媒体连接和告警。若无法确认，须在维护窗口停止网关、API 和媒体进程，确认所有旧请求与连接均已结束，再备份并仅将受影响行改为 `IDLE`、递增 `version`，随后恢复服务。运行中不能强制清空或跳过确认。
+确认离房失败时，客户端可手动重试。等待加入或重连超过 45 秒后，服务端拒绝该操作再次准入。V43 记录本代次网关准入次数。必须保证每条媒体连接独立预检、凭证只转发一次，禁止绕过网关直连。若授权后 API 重启或结果未知，后台先禁止重新准入。仅放行一次且已查到对应连接时，断开并核实离房后允许重试。多次准入或旧数据须核实对应连接授权已生效后再清理，否则保留 `GRANTING`。先核对媒体连接和告警。若无法确认，须在维护窗口停止网关、API 和媒体进程，确认所有旧请求与连接均已结束，再备份并仅将受影响行改为 `IDLE`、递增 `version`，随后恢复服务。运行中不能强制清空或跳过确认。
 
 隔离信令回归使用 `LocalRtcApplicationIT` 和 `VoiceSessionApplicationIT`，指定 `-Dlycansync.test.livekit-image=lycansync-livekit:1.13.11-0d762b4-share-recovery-r2`。放行前仍需在同群和跨群核对第三端实际收发、断网恢复、采集停止、远控释放和关联录像可播放。
 
@@ -360,7 +360,7 @@ node scripts/rtc-timeline.cjs --report '发送端=sender.json' --report '听众�
 
 ### 多设备迁移准备
 
-先停旧 API、备份数据库和聊天文件，在副本验证后用新 API 执行 V38–V42。已有登录保留原摘要和有效期，未知的创建时间留空。旧 API 按用户唯一约束写会话，不能与迁移后数据库混用。默认仍按单设备签发。仅隔离测试启用 `lycansync.multi-device.enabled=true`，客户端读取登录选项中的 `multiDevice`。恢复链接和服主找回会退出其他设备，普通登录仅在多设备模式下保留原设备。
+先停旧 API、备份数据库和聊天文件，在副本验证后用新 API 执行 V38–V43。已有登录保留原摘要和有效期，未知的创建时间留空。旧 API 按用户唯一约束写会话，不能与迁移后数据库混用。默认仍按单设备签发。仅隔离测试启用 `lycansync.multi-device.enabled=true`，客户端读取登录选项中的 `multiDevice`。恢复链接和服主找回会退出其他设备，普通登录仅在多设备模式下保留原设备。
 
 放行前在独立空库恢复备份，核对旧会话有效期、群成员、消息、附件和隐私起点，再跑迁移。仓库的 `LycanSyncApiApplicationIT` 会对合成 V35 数据执行 `pg_dump` 和 `pg_restore`，在还原库迁移并检查新增会话、消息和重复执行。该用例不覆盖实际文件存储或生产数据量。
 
