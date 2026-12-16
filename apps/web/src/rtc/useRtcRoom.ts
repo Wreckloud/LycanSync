@@ -159,7 +159,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   let voiceOperation: string | undefined;
   let voiceRevision = 0;
   const pendingMedia = shallowRef(new Set<MediaSource>());
-  const unpublishedTracks = shallowRef(new Set<LocalTrack>());
+  const pendingBrowserTracks = new Set<LocalTrack>();
   const room = shallowRef<Room | null>(null);
   const playbackContext = shallowRef<AudioContext | null>(null);
   const status = ref<RoomStatus>('idle');
@@ -199,7 +199,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   let microphonePushToTalk = false;
   let microphoneTask: { room: Room; promise: Promise<void> } | null = null;
   let listeningTask: { room: Room; promise: Promise<void> } | null = null;
-  let leaveTask: { room: Room; promise: Promise<void> } | null = null;
+  let leaveTask: { room: Room; promise: Promise<void>; disposal?: Promise<void> } | null = null;
   let microphoneCaptureCleanupFailed = false;
   const roomsWithMicrophoneCleanupFailure = new WeakSet<Room>();
   const screenShareActive = ref(false);
@@ -363,7 +363,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       }
     }
     // 原生会话自己等待迟到启动并回收；停止采集不等待试听或发布请求。
-    void nativeMicrophoneSession?.stop().catch((error) => {
+    return nativeMicrophoneSession?.stop().catch((error) => {
       microphoneCaptureCleanupFailed = true;
       reportNativeAudioCleanupFailure(error);
       if (activeRoom.value === currentRoom) {
@@ -471,41 +471,12 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     options?.events?.fileTraffic?.('off');
     voiceRevision++;
     releaseVoice();
-    void stopApplicationAudio().catch(reportNativeAudioCleanupFailure);
-    microphoneVersion++;
-    microphoneIntent.value = false;
-    forbidMicrophone();
-    pendingJoin.value?.abort();
-    const currentRoom = activeRoom.value;
-    if (currentRoom) {
-      void remoteControl.cancelPending(undefined, currentRoom);
-      void remoteControl.exitControl();
-      void remoteControl.endShare(currentRoom, screenShareResource?.remoteShare ?? null);
+    if (activeRoom.value || pendingJoin.value) {
+      const task = leaveTask?.room === activeRoom.value ? leaveTask : null;
+      const disposal = leaveCurrentRoom(true);
+      if (task) task.disposal = disposal;
+      void disposal.catch(error => console.error('卸载时退出房间失败', error));
     }
-    activeRoom.value = null;
-    const roomTracks = currentRoom ? tracksByRoom.get(currentRoom) : undefined;
-    roomTracks?.eligibleTracks.clear();
-    roomTracks?.publishedSids.clear();
-    roomTracks?.controllers.clear();
-    const shareResource = screenShareResource;
-    screenShareResource = null;
-    const nativeAudio = nativeScreenAudioSession;
-    nativeScreenAudioSession = null;
-    const nativeMicrophone = nativeMicrophoneSession;
-    nativeMicrophoneSession = null;
-    void nativeAudio?.stop().catch(reportNativeAudioCleanupFailure);
-    void nativeMicrophone?.stop().catch(reportNativeAudioCleanupFailure);
-    void shareResource?.videoSession.stop().then(() => {
-      if (shareResource?.captureSessionId) remoteControl.completeNativeCleanup(shareResource.captureSessionId);
-    }).catch(reportNativeAudioCleanupFailure);
-    unpublishedTracks.value.forEach((track) => track.stop());
-    unpublishedTracks.value.clear();
-    currentRoom?.localParticipant.trackPublications.forEach((publication) => publication.track?.stop());
-    microphoneTracks.clear();
-    currentRoom?.removeAllListeners();
-    remoteControl.clearRoomState();
-    annotations.reset();
-    void currentRoom?.disconnect();
   });
 
   function releaseVoice() {
@@ -922,12 +893,12 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     return task.promise;
   }
 
-  async function leaveCurrentRoom(): Promise<void> {
+  async function leaveCurrentRoom(disposing = false): Promise<void> {
     const musicStop = stopApplicationAudio().catch(reportNativeAudioCleanupFailure);
     const previousNotice = noticeEvent.value;
     microphoneVersion++;
     microphoneIntent.value = false;
-    forbidMicrophone();
+    const microphoneStop = forbidMicrophone();
     // 先使旧会话失效，再停止发布与连接，防止迟到的事件覆盖下一次入房状态。
     pendingJoin.value?.abort();
     pendingJoin.value = null;
@@ -935,10 +906,16 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     // 先替换操作集合，使正在等待选择器或采集的任务立即进入旧会话清理路径。
     pendingMedia.value = new Set([Track.Source.Microphone, Track.Source.ScreenShare]);
     const currentRoom = activeRoom.value;
-    if (currentRoom) {
+    if (currentRoom && !(disposing && leaveTask?.room === currentRoom)) {
       void remoteControl.cancelPending(undefined, currentRoom);
       void remoteControl.exitControl();
-      await remoteControl.endShare(currentRoom, screenShareResource?.remoteShare ?? null);
+      const ending = remoteControl.endShare(currentRoom, screenShareResource?.remoteShare ?? null);
+      // 卸载不能等待远控撤权才停采集。若卸载已接手回收，原离房任务不再重复断连。
+      if (disposing) void ending.catch(error => console.error('卸载时结束远控失败', error));
+      else {
+        await ending;
+        if (activeRoom.value !== currentRoom) return leaveTask?.disposal;
+      }
     }
     activeRoom.value = null;
     const currentPlaybackContext = playbackContext.value;
@@ -959,11 +936,16 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       shareResource?.videoSession.stop().then(() => {
         if (shareResource.captureSessionId) remoteControl.completeNativeCleanup(shareResource.captureSessionId);
       }).catch(reportNativeAudioCleanupFailure),
-      nativeMicrophone?.stop().catch(reportNativeAudioCleanupFailure),
+      microphoneStop,
     ]);
-    unpublishedTracks.value.forEach((track) => track.stop());
-    unpublishedTracks.value.clear();
-    currentRoom?.localParticipant.trackPublications.forEach((publication) => publication.track?.stop());
+    // 原生轨道由所属会话释放。浏览器可能已收到发布事件，但发布任务仍未完成。
+    currentRoom?.localParticipant.trackPublications.forEach(({ track }) => {
+      if (!track || track === nativeMicrophone?.track || track === shareResource?.videoTrack
+          || track === nativeAudio?.track || track === music?.session.track) return;
+      pendingBrowserTracks.add(track);
+    });
+    pendingBrowserTracks.forEach(track => track.stop());
+    pendingBrowserTracks.clear();
     microphoneTracks.clear();
     currentRoom?.removeAllListeners();
     remoteControl.clearRoomState();
@@ -981,11 +963,16 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     // 只清理离房前的旧提示，等待期间产生的断开原因或清理错误应保留。
     if (noticeEvent.value === previousNotice) notice.value = '';
     // 桌面关窗需等待离房信令发送完毕；本地状态和采集已在上方立即清理。
-    try {
-      await nativeStop;
-      await (currentRoom?.disconnect() ?? Promise.resolve());
-    } finally {
-      await currentPlaybackContext?.close().catch((error) => console.error('房间音频上下文关闭失败', error));
+    const closePlayback = () => currentPlaybackContext?.close().catch(error => console.error('房间音频上下文关闭失败', error));
+    if (disposing) {
+      await Promise.all([nativeStop, currentRoom?.disconnect(false), closePlayback()]);
+    } else {
+      try {
+        await nativeStop;
+        await currentRoom?.disconnect(false);
+      } finally {
+        await closePlayback();
+      }
     }
   }
 
@@ -1249,7 +1236,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       }
       if (!isCurrentTask()) return;
       capturedTracks.forEach((track) => {
-        unpublishedTracks.value.add(track);
+        if (!nativeMicrophone) pendingBrowserTracks.add(track);
         roomTracks?.eligibleTracks.add(track);
       });
       const publishResults = await Promise.allSettled(capturedTracks.map((track) =>
@@ -1279,7 +1266,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     } finally {
       // 禁发先于异步清理；旧房间的轨道只由本任务所属房间回收。
       const releaseTracks = !published || !isCurrentTask();
-      capturedTracks.forEach((track) => unpublishedTracks.value.delete(track));
+      if (!releaseTracks) capturedTracks.forEach(track => pendingBrowserTracks.delete(track));
       if (releaseTracks) {
         capturedTracks.forEach((track) => {
           disableMicrophoneTrack(track);
@@ -1297,6 +1284,8 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         });
         for (const track of capturedTracks) {
           if (nativeMicrophone?.track === track) continue;
+          // 接入处理器前失败的轨道尚未登记；已登记的轨道可能被离房先行回收。
+          if (microphoneProcessorForTask && !pendingBrowserTracks.delete(track)) continue;
           try {
             track.stop();
           } catch (error) {
@@ -1548,12 +1537,10 @@ export function useRtcRoom(options?: RtcRoomOptions) {
           contentHint: screenShareContentHint(selectedQuality, selectedCustomQuality),
           resolution: screenShareVideoPreset(selectedQuality, selectedCustomQuality).resolution,
         });
-        if (!isCurrentTask()) return;
+        capturedTracks.forEach(track => pendingBrowserTracks.add(track));
       }
       // 3. 采集期间可能已经离房或取消选择；失效任务不能再发布。
       if (!isCurrentTask() || screenShareSelectionCancelled.value) return;
-      // 原生会话在采集前已登记，离房时直接由会话停止画面。
-      if (!nativeVideo) capturedTracks.forEach((track) => unpublishedTracks.value.add(track));
       // 发布前登记范围，新 SID 默认拒绝；私密画面不能短暂进入全房间白名单。
       capturedTracks.forEach((track) => {
         if (selectedSource?.controllerIdentity) {
@@ -1622,7 +1609,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       // 4. 失败或旧房间的轨道只由本任务所属房间清理，避免碰到新房间的发布。
       const releaseTracks = enabled && (!published || !isCurrentTask());
       let unpublishing: Promise<void>[] = [];
-      capturedTracks.forEach((track) => unpublishedTracks.value.delete(track));
+      if (!releaseTracks) capturedTracks.forEach(track => pendingBrowserTracks.delete(track));
       if (releaseTracks && capturedTracks.length) {
         capturedTracks.forEach((track) => retireRoomTrack(currentRoom, track));
         const participant = currentRoom.localParticipant;
@@ -1638,7 +1625,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
           }
         });
         for (const track of capturedTracks) {
-          if (track === nativeVideo?.track) continue;
+          if (!pendingBrowserTracks.delete(track)) continue;
           try {
             track.stop();
           } catch (error) {

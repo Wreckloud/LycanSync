@@ -206,7 +206,7 @@ vi.mock('livekit-client', () => {
     canPlaybackAudio = true;
     remoteParticipants = new Map();
     handlers = new Map<string, Array<(...args: unknown[]) => void>>();
-    publications = new Map<string, { trackSid: string; track: { stop: ReturnType<typeof vi.fn> }; source: string }>();
+    publications = new Map<string, { trackSid: string; track: { stop(): void }; source: string }>();
     attributes: Array<Record<string, string>> = [];
     localParticipant = {
       identity: 'local',
@@ -220,7 +220,7 @@ vi.mock('livekit-client', () => {
         this.attributes.push(attributes);
         await rtcMocks.attributesSet(this, attributes);
       },
-      publishTrack: async (track: { stop: ReturnType<typeof vi.fn> }, options?: { source: string; name?: string }) => {
+      publishTrack: async (track: { stop(): void }, options?: { source: string; name?: string }) => {
         await rtcMocks.published(track, options);
         const publication = { trackSid: `track-${++this.publicationSequence}`, track, trackName: options?.name ?? '', source: options?.source ?? source.Microphone };
         const key = this.publications.has(publication.source) ? publication.trackSid : publication.source;
@@ -260,7 +260,11 @@ vi.mock('livekit-client', () => {
       this.state = 'connected';
       this.emit(events.ConnectionStateChanged, 'connected');
     }
-    async disconnect() { this.state = 'disconnected'; }
+    async disconnect(stopTracks = true) {
+      if (stopTracks) this.publications.forEach(publication => publication.track.stop());
+      this.publications.clear();
+      this.state = 'disconnected';
+    }
     async startAudio() {}
     removeAllListeners() { this.handlers.clear(); }
   }
@@ -1359,6 +1363,98 @@ describe('room media lifecycle', () => {
       expect(grantedSids).not.toContain('track-3');
       expect(rtcMocks.nativeAudioStops).toHaveBeenCalledOnce();
     } finally { audioPublish.resolve(); await rtc.leave(); scope.stop(); }
+  });
+
+  it.each(['离房', '卸载', '离房时卸载'])('%s只停止一次本地麦克风、共享画面和声音，关闭混音上下文', async (action) => {
+    configureNativeScreenDesktop({ screenAudio: true });
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom({ inputGain: 1,
+      processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: false },
+      events: { selectNativeScreenSource: rtcMocks.selectedSources } }))!;
+    try {
+      await rtc.join('local-media');
+      await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
+      await waitForSharedAudio();
+      const tracks = rtcMocks.published.mock.calls.map(([track]) => track);
+      expect(tracks).toHaveLength(3);
+      const disconnect = vi.spyOn(mockRoom(), 'disconnect');
+      const context = rtc.playbackContext.value!;
+      const leaving = action === '卸载' ? undefined : rtc.leave();
+      if (action !== '离房') scope.stop();
+      await leaving;
+      await vi.waitFor(() => expect(disconnect).toHaveBeenCalledOnce());
+      expect(tracks.map(track => track.stop.mock.calls.length)).toEqual([1, 1, 1]);
+      expect(context.close).toHaveBeenCalledOnce();
+      expect(rtc.playbackContext.value).toBeNull();
+      expect(rtc.room.value).toBeNull();
+      expect(rtcMocks.nativeAudioStops).toHaveBeenCalledOnce();
+      expect(rtcMocks.nativeStops).toHaveBeenCalledOnce();
+      expect(rtcMocks.microphoneStopped).toHaveBeenCalledOnce();
+    } finally { scope.stop(); }
+  });
+
+  it('卸载先关混音，已开始的离房仍等待同一次断连确认', async () => {
+    configureNativeMicrophoneDesktop();
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom())!;
+    const signal = deferred<void>();
+    try {
+      await rtc.join('leaving');
+      const context = rtc.playbackContext.value!;
+      const disconnect = vi.spyOn(mockRoom(), 'disconnect').mockReturnValueOnce(signal.promise);
+      let finished = false;
+      const leaving = rtc.leave().then(() => { finished = true; });
+      scope.stop();
+      await vi.waitFor(() => expect(rtcMocks.microphoneStopped).toHaveBeenCalledOnce());
+      expect(finished).toBe(false);
+      expect(context.close).toHaveBeenCalledOnce();
+      signal.resolve();
+      await leaving;
+      expect(disconnect).toHaveBeenCalledOnce();
+    } finally { signal.resolve(); scope.stop(); }
+  });
+
+  it.each(['发布中', '已发布'])('离房停止%s的浏览器麦克风，迟到发布不重复停轨', async (phase) => {
+    rtcMocks.token.mockResolvedValue({ serverUrl: 'wss://example.test', token: 'test-token' });
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: {} });
+    const mic = browserMicrophoneTrack(async () => {});
+    rtcMocks.createTracks.mockResolvedValueOnce([mic]);
+    const publishing = deferred<void>();
+    if (phase === '发布中') rtcMocks.published.mockReturnValueOnce(publishing.promise);
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom())!;
+    try {
+      const joining = rtc.join('browser-leave');
+      await vi.waitFor(() => expect(rtcMocks.published).toHaveBeenCalledOnce());
+      if (phase === '已发布') await joining;
+      await rtc.leave();
+      expect(mic.stop).toHaveBeenCalledOnce();
+      publishing.resolve();
+      await joining;
+      expect(mic.stop).toHaveBeenCalledOnce();
+    } finally { publishing.resolve(); scope.stop(); }
+  });
+
+  it('离房后浏览器画面迟到发布只撤销旧发布', async () => {
+    rtcMocks.token.mockResolvedValue({ serverUrl: 'wss://example.test', token: 'test-token' });
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: {} });
+    const track = { source: Track.Source.ScreenShare, dimensions: { width: 1280, height: 720 }, stop: vi.fn() };
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom())!;
+    const publishing = deferred<void>();
+    try {
+      await rtc.join('browser-sharing');
+      Object.assign(mockRoom().localParticipant, { createScreenTracks: async () => [track] });
+      rtcMocks.published.mockClear().mockReturnValueOnce(publishing.promise);
+      const sharing = rtc.setMediaEnabled(Track.Source.ScreenShare, true);
+      await vi.waitFor(() => expect(rtcMocks.published).toHaveBeenCalledOnce());
+      await rtc.leave();
+      expect(track.stop).toHaveBeenCalledOnce();
+      publishing.resolve();
+      await sharing;
+      expect(rtcMocks.unpublishing).toHaveBeenCalledWith(track, false);
+      expect(track.stop).toHaveBeenCalledOnce();
+    } finally { publishing.resolve(); scope.stop(); }
   });
 
   it('房间拥有唯一混音上下文，离房失败也释放，再入房使用新上下文', async () => {
