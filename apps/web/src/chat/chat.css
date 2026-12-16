@@ -148,6 +148,9 @@
   .chat-message-main:has(> .chat-image-frame, .chat-transfer-image) { min-width: 48px; }
   .chat-message-content { width: fit-content; max-width: 100%; padding-inline-end: 0; }
   .chat-file-card { width: 360px; max-width: 100%; }
+  .chat-file-card, .chat-file-details, .chat-media-transfer-footer, .chat-transfer-state { flex-direction: row-reverse; }
+  .chat-file-summary, .chat-media-transfer-footer, .chat-transfer-state { text-align: end; }
+  .app-progress { transform: scaleX(-1); }
   .chat-file-media { width: auto; }
   .chat-message-content, .chat-reply-link, .chat-image-frame, .chat-file-card, .chat-inline-media { margin-inline-start: auto; }
 
@@ -160,7 +163,19 @@
   .chat-reply-link > svg { transform: scaleX(-1); }
   &.is-text .chat-message-main:has(> .chat-reply-link), .chat-message-main:has(> .chat-edited) {
     text-align: end;
-    :is(pre, ul, ol, blockquote, .chat-file-card, .chat-inline-media) { text-align: start; }
+    :is(pre, ul, ol, blockquote) { text-align: start; }
+  }
+
+  /* 只交换标记和正文的位置，避免改变标点、链接和数字的阅读顺序。 */
+  .chat-message-main:has(> .chat-message-content + .chat-edited) {
+    display: grid;
+    /* 「（已修改）」占五个全角字符，引用和图片的原始宽度不能撑大这一列。 */
+    grid-template-columns: minmax(55px, 1fr) minmax(0, max-content);
+    > .chat-reply-link { order: -2; }
+    > .chat-edited { order: -1; justify-self: end; white-space: nowrap; }
+    > :is(.chat-message-content, .chat-edited) { align-self: last baseline; }
+    > :not(.chat-message-content, .chat-edited) { grid-column: 1 / -1; }
+    > .is-plain { margin-top: 0; }
   }
 
   /* 和左侧消息镜像对齐，删除始终在外沿，回复箭头朝向正文。 */
@@ -314,6 +329,7 @@ button.chat-file-summary { cursor: pointer; }
 @container chat-image (width < 180px) or (height < 100px) {
   .chat-media-play[aria-hidden] { display: none; }
   .chat-media-progress + .chat-media-transfer-footer { position: absolute; top: 0; right: 0; padding: 0; border-bottom-left-radius: 50%; }
+  .own-on-right .is-own .chat-media-progress + .chat-media-transfer-footer { right: auto; left: 0; border-radius: 0 0 50% 0; }
   .chat-media-progress + .chat-media-transfer-footer small { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 
@@ -328,6 +344,8 @@ button.chat-file-summary { cursor: pointer; }
 .chat-inline-image:hover .chat-media-play, .chat-image-open:hover .chat-media-play { background: #252e39ee; }
 .chat-media-placeholder { position: absolute; inset: 0; background: var(--panel-soft); pointer-events: none; }
 .chat-inline-image > .chat-media-placeholder + .chat-media-play:last-child, .chat-image-download { inset: auto 10px 10px auto; transform: none; width: 36px; height: 36px; }
+:where(.own-on-right .is-own) .chat-inline-image > .chat-media-placeholder + .chat-media-play:last-child,
+:where(.own-on-right .is-own) .chat-image-download { inset-inline: 10px auto; }
 .chat-image-frame .chat-image-open .chat-image-temporary { width: auto; height: auto; padding: 4px 8px; border-radius: 4px; }
 
 .chat-media-progress { position: absolute; inset: auto 0 0; border-radius: 0; pointer-events: none; }

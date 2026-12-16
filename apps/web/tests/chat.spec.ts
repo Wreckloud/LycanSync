@@ -2662,6 +2662,13 @@ for (const side of ['左', '右']) test(`图片后台上传时后图和文字先
       expect(bounds[2]).toEqual([96, 96]);
       pendingFrames.set(tab, bounds);
     }
+    const uploading = page.locator('.chat-transfer-image .chat-inline-media');
+    await expect(uploading).toHaveCount(2);
+    for (const media of await uploading.all()) {
+      const region = (await media.boundingBox())!;
+      const cancel = (await media.getByRole('button', { name: '取消发送' }).boundingBox())!;
+      expect(cancel.x < region.x + region.width / 2).toBe(side === '右');
+    }
     await expect(peer.locator('.chat-message').first().getByText('图片上传中…')).toBeVisible();
     await expect(peer.locator('.chat-message').nth(2).locator('img[src^="blob:"]')).toBeVisible();
     await expect(page.locator('.chat-message').nth(2).getByRole('button', { name: '取消发送' })).toBeVisible();
@@ -2813,7 +2820,9 @@ test('三张图按预览顺序发送，图片和末尾配文可分别复制与�
   await expect(page.locator('.chat-reply-draft')).toContainText('演练.webm');
 });
 
-test('批量文件失败后重试只再次发送失败项', async ({ page }) => {
+for (const side of ['左', '右']) test(`批量文件失败后重试只再次发送失败项，靠${side}时文件操作位于另一侧`, async ({ page }, testInfo) => {
+  if (side === '右') await page.addInitScript(() => localStorage.setItem('lycansync.own-messages-right.v1', 'true'));
+  await page.setViewportSize({ width: 680, height: 790 });
   await mockChatShell(page);
   const requests = new Map<string, number>();
   await page.route('**/api/groups**', async (route) => {
@@ -2847,6 +2856,23 @@ test('批量文件失败后重试只再次发送失败项', async ({ page }) => 
   ]);
   await page.getByRole('button', { name: '发送消息' }).click();
   await expect(page.getByRole('alert').filter({ hasText: '上传失败' })).toBeVisible();
+  const cards = page.locator('.chat-file-card');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first().getByRole('button', { name: '下载文件' })).toBeVisible();
+  for (const card of await cards.all()) {
+    const summary = card.locator('.chat-file-summary');
+    await expect(summary).toHaveCSS('text-align', side === '右' ? 'end' : 'left');
+    const details = (await summary.boundingBox())!;
+    for (const button of await card.getByRole('button').all()) {
+      const bounds = (await button.boundingBox())!;
+      if (side === '右') expect(bounds.x + bounds.width).toBeLessThan(details.x);
+      else expect(bounds.x).toBeGreaterThan(details.x + details.width);
+    }
+  }
+  const first = (await page.locator('.chat-message').first().boundingBox())!;
+  const last = (await page.locator('.chat-message').last().boundingBox())!;
+  await page.screenshot({ path: testInfo.outputPath('file-retry.png'), animations: 'disabled',
+    clip: { x: first.x, y: first.y, width: first.width, height: last.y + last.height - first.y } });
   expect(requests.get('first.bin')).toBe(1);
   expect(requests.get('second.bin')).toBe(1);
   await page.locator('.chat-message').getByRole('button', { name: '重试', exact: true }).click();
