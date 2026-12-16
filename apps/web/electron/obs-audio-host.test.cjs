@@ -460,6 +460,23 @@ test('音频分包重组保留发言代次，有界队列丢弃最旧块，仅�
   assert.equal((await f.capture.diagnostics()).microphoneCaptureDroppedChunks, 10);
 });
 
+test('麦克风一次读取超过 64 KiB 时按块限流，末块差一字节时等待补齐', async () => {
+  const f = microphoneBridge();
+  await startMicrophoneBridge(f);
+  const socket = connectMicrophonePipe(f);
+  const batch = Buffer.concat(Array.from({ length: 41 }, (_, i) => microphonePacket(i + 1)));
+  socket.emit('data', batch.subarray(0, -1));
+  const { microphoneDelivery } = await f.capture.diagnostics();
+  assert.equal(microphoneDelivery.pipeReadPackets, 40);
+  assert.equal(microphoneDelivery.deliveryDroppedChunks, 28);
+  assert.deepEqual(f.messages.map(([, chunk]) => chunk.transmissionEpoch), [29, 30, 31]);
+  socket.emit('data', batch.subarray(-1));
+  for (let sequence = 1; sequence <= 10; sequence++) f.acknowledge('voice-session', sequence, 0);
+  assert.equal(f.messages.at(-1)[1].transmissionEpoch, 41);
+  const stopping = f.capture.stop('voice-session');
+  f.stopped(); await stopping;
+});
+
 test('音频线程接通之前不开设备，取消后旧端口的就绪与确认无效', async context => {
   const f = microphoneBridge({ readyPort: false });
   const rejected = assert.rejects(f.capture.start('voice-session', settings), /microphoneCaptureSessionStopped/);

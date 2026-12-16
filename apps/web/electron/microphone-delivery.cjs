@@ -113,10 +113,6 @@ function attachMicrophoneDelivery(parent, createPipeServer = createServer) {
         }
         audio.queue.push({ pcm, transmissionEpoch });
       }
-      if (audio.buffer.length > 65_536) {
-        fail('microphoneCaptureBufferOverflow');
-        return;
-      }
       drainNativeMicrophoneQueue();
     }
 
