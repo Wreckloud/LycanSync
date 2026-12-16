@@ -2326,6 +2326,28 @@ describe('room media lifecycle', () => {
     } finally { await rtc.leave(); scope.stop(); }
   });
 
+  it('开关麦克风和画面时，每次授权变化只同步一次，关麦先于异步撤轨生效', async () => {
+    configureNativeScreenDesktop();
+    addRemoteParticipant('alice');
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom({ inputGain: 1,
+      processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: false },
+      events: { selectNativeScreenSource: rtcMocks.selectedSources } }))!;
+    try {
+      expect(await rtc.join('permission-updates')).toBe(true);
+      await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
+      const muting = rtc.setMediaEnabled(Track.Source.Microphone, false);
+      expect(rtcMocks.subscriptionPermissions.at(-1)?.permissions).toEqual([
+        { participantIdentity: 'alice', allowAll: false, allowedTrackSids: ['track-2'] },
+      ]);
+      await muting;
+      await rtc.setMediaEnabled(Track.Source.ScreenShare, false);
+      expect(rtcMocks.subscriptionPermissions.map(({ permissions }) =>
+        (permissions[0] as { allowedTrackSids: string[] } | undefined)?.allowedTrackSids))
+        .toEqual([undefined, [], ['track-1'], ['track-1', 'track-2'], ['track-2'], []]);
+    } finally { await rtc.leave(); scope.stop(); }
+  });
+
   it('keeps subscription permissions denied until actual public track SIDs are published', async () => {
     rtcMocks.initialRemoteParticipants.push({ identity: 'alice', getTrackPublication: () => undefined });
     configureNativeScreenDesktop({ screenAudio: true });

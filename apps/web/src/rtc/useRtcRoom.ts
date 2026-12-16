@@ -321,8 +321,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     // 主动结束先撤销资格，SDK 的迟到发布事件就不能重新授予权限。
     roomTracks.eligibleTracks.delete(track);
     roomTracks.controllers.delete(track);
-    roomTracks.publishedSids.delete(track);
-    updateTrackSubscriptionPermissions(currentRoom);
+    if (roomTracks.publishedSids.delete(track)) updateTrackSubscriptionPermissions(currentRoom);
   }
 
   function disableMicrophoneTrack(track: LocalTrack) {
@@ -675,6 +674,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
             retireRoomTrack(currentRoom, publication.track);
           }
         }
+        // SDK 在 publishTrack 返回前发出事件，首次发布和重连重发都在这里登记当前 SID。
         const roomTracks = tracksByRoom.get(currentRoom);
         if (publication.track && publication.trackSid && roomTracks?.eligibleTracks.has(publication.track)
           && roomTracks.publishedSids.get(publication.track) !== publication.trackSid) {
@@ -1266,14 +1266,6 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         if (track.sender?.track) track.sender.track.enabled = true;
       });
       microphoneEnabled.value = true;
-      publishResults.forEach((result) => {
-        if (result.status === 'fulfilled' && result.value.track
-          && roomTracks?.eligibleTracks.has(result.value.track)
-          && typeof result.value.trackSid === 'string' && result.value.trackSid) {
-          roomTracks.publishedSids.set(result.value.track, result.value.trackSid);
-        }
-      });
-      updateTrackSubscriptionPermissions(currentRoom);
     } catch (error) {
       if (enabled) {
         published = false;
@@ -1335,7 +1327,6 @@ export function useRtcRoom(options?: RtcRoomOptions) {
           forbidMicrophone();
         }
       }
-      if (releaseTracks) updateTrackSubscriptionPermissions(currentRoom);
       operations.delete(source);
       if (activeRoom.value === currentRoom && pendingMedia.value === operations) busySources.value = [...operations];
       revision.value++;
@@ -1614,14 +1605,6 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       if (!isCurrentTask()) return;
       currentScreenShareQuality.value = selectedQuality;
       currentCustomScreenShareQuality.value = selectedCustomQuality;
-      publishResults.forEach((result) => {
-        if (result.status === 'fulfilled' && result.value.track
-          && roomTracks?.eligibleTracks.has(result.value.track)
-          && typeof result.value.trackSid === 'string' && result.value.trackSid) {
-          roomTracks.publishedSids.set(result.value.track, result.value.trackSid);
-        }
-      });
-      updateTrackSubscriptionPermissions(currentRoom);
       if (nativeVideo && nativeSourceId && nativeVideo.captureSessionId) {
         window.lycanDesktop!.recordScreenShareStartupTiming(nativeVideo.captureSessionId, 'screenVideoPublished',
           performance.now() - videoStartupStartedAt);
@@ -1701,7 +1684,6 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         if (nativeScreenAudioSession === nativeAudio) nativeScreenAudioSession = null;
         await nativeAudio.stop().catch(reportNativeAudioCleanupFailure);
       }
-      if (releaseTracks) updateTrackSubscriptionPermissions(currentRoom);
       operations.delete(source);
       if (activeRoom.value === currentRoom && pendingMedia.value === operations) {
         screenShareStarting.value = false;
