@@ -1387,7 +1387,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         let audioStopError: unknown;
         try {
           await Promise.all([
-            videoTrack ? participant.unpublishTrack(videoTrack, true) : Promise.resolve(),
+            videoTrack ? participant.unpublishTrack(videoTrack, videoTrack !== nativeVideo?.track) : Promise.resolve(),
             shareAudioTrack ? participant.unpublishTrack(shareAudioTrack, true) : Promise.resolve(),
           ]);
         } finally {
@@ -1512,7 +1512,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
               : code === 'nativeVideoFirstFrameTimeout' ? captureErrorMessage(new Error(code), Track.Source.ScreenShare)
               : '屏幕共享已停止，请重新开始共享。';
             retireRoomTrack(currentRoom, failedShareResource.videoTrack);
-            void currentRoom.localParticipant.unpublishTrack(failedShareResource.videoTrack, true).catch(() => {});
+            void currentRoom.localParticipant.unpublishTrack(failedShareResource.videoTrack, false).catch(() => {});
             const screenAudioTrack = screenAudioPublication(currentRoom.localParticipant)?.track ?? nativeScreenAudioSession?.track;
             if (screenAudioTrack) {
               retireRoomTrack(currentRoom, screenAudioTrack);
@@ -1566,7 +1566,8 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       }
       // 3. 采集期间可能已经离房或取消选择；失效任务不能再发布。
       if (!isCurrentTask() || screenShareSelectionCancelled.value) return;
-      capturedTracks.forEach((track) => unpublishedTracks.value.add(track));
+      // 原生会话在采集前已登记，离房时直接由会话停止画面。
+      if (!nativeVideo) capturedTracks.forEach((track) => unpublishedTracks.value.add(track));
       // 发布前登记范围，新 SID 默认拒绝；私密画面不能短暂进入全房间白名单。
       capturedTracks.forEach((track) => {
         if (selectedSource?.controllerIdentity) {
@@ -1634,33 +1635,31 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       captureSignal?.removeEventListener('abort', cancelCapture);
       // 4. 失败或旧房间的轨道只由本任务所属房间清理，避免碰到新房间的发布。
       const releaseTracks = !published || !isCurrentTask();
-      const releasedTracks = new Set<LocalTrack>();
+      let unpublishing: Promise<void>[] = [];
+      capturedTracks.forEach((track) => unpublishedTracks.value.delete(track));
       if (releaseTracks && capturedTracks.length) {
         capturedTracks.forEach((track) => retireRoomTrack(currentRoom, track));
         const participant = currentRoom.localParticipant;
         const publications = [...participant.trackPublications.values()]
           .filter((publication) => publication.track && capturedTracks.includes(publication.track));
-        await Promise.all(publications.map(async (publication) => {
+        unpublishing = publications.map(async (publication) => {
           const track = publication.track;
           if (!track) return;
           try {
-            await participant.unpublishTrack(track, true);
-            releasedTracks.add(track);
+            await participant.unpublishTrack(track, false);
           } catch (error) {
             reportNativeAudioCleanupFailure(error);
           }
-        }));
-      }
-      capturedTracks.forEach((track) => {
-        unpublishedTracks.value.delete(track);
-        if (releaseTracks && !releasedTracks.has(track)) {
+        });
+        for (const track of capturedTracks) {
+          if (track === nativeVideo?.track) continue;
           try {
             track.stop();
           } catch (error) {
             reportNativeAudioCleanupFailure(error);
           }
         }
-      });
+      }
       if (nativeVideo && releaseTracks) {
         try {
           await nativeVideo.stop();
@@ -1673,6 +1672,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
           }
         }
       }
+      if (unpublishing.length) await Promise.all(unpublishing);
       if (nativeAudio && releaseTracks) {
         if (nativeScreenAudioSession === nativeAudio) nativeScreenAudioSession = null;
         await nativeAudio.stop().catch(reportNativeAudioCleanupFailure);

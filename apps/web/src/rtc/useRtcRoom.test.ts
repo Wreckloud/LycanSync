@@ -105,6 +105,7 @@ vi.mock('./nativeScreenVideo', () => ({
       this.needsFrameRateRecovery = false;
     }
     stop(retryNativeStop = false) {
+      if (!this.stopPromise) this.track.stop();
       if (!this.stopPromise || (retryNativeStop && this.stopFailed)) {
         this.stopFailed = false;
         this.stopPromise = (async () => {
@@ -236,7 +237,7 @@ vi.mock('livekit-client', () => {
       },
       unpublishTrack: async (track: { stop: () => void }, stopTrack: boolean) => {
         if (stopTrack && [...this.publications.values()].some((publication) =>
-          publication.source === source.Microphone && publication.track === track)) track.stop();
+          publication.track === track)) track.stop();
         await rtcMocks.unpublishing(track, stopTrack);
         const entry = [...this.publications.entries()].find(([, publication]) => publication.track === track);
         if (entry) this.publications.delete(entry[0]);
@@ -3793,7 +3794,8 @@ describe('room media lifecycle', () => {
       expect(rtc.screenShareActive.value).toBe(true);
 
       await rtc.setMediaEnabled(Track.Source.ScreenShare, false);
-      expect(rtcMocks.unpublishing).toHaveBeenCalledWith(rtcMocks.published.mock.calls[0][0], true);
+      expect(rtcMocks.published.mock.calls[0][0].stop).toHaveBeenCalledOnce();
+      expect(rtcMocks.unpublishing).toHaveBeenCalledWith(rtcMocks.published.mock.calls[0][0], false);
       expect(rtcMocks.nativeStops).toHaveBeenCalledWith('native-session');
       expect(rtc.screenShareActive.value).toBe(false);
       expect(rtc.notice.value).toBe('');
@@ -3858,6 +3860,7 @@ describe('room media lifecycle', () => {
       rtcMocks.published.mockClear();
       await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
       rtcMocks.nativeError('nativeVideoTrackWriteFailed');
+      expect(rtcMocks.published.mock.calls[0][0].stop).toHaveBeenCalledOnce();
       expect(rtc.notice.value).toBe('屏幕共享已停止，请重新开始共享。');
       expect(rtcMocks.unpublishing).toHaveBeenCalledOnce();
       await vi.waitFor(() => expect(rtcMocks.nativeStops).toHaveBeenCalledWith('failed-session'));
@@ -4043,7 +4046,7 @@ describe('room media lifecycle', () => {
       if (first === '声音') rtcMocks.nativeError('captureTargetClosed');
       await vi.waitFor(() => expect(rtc.screenShareActive.value).toBe(false));
       expect(rtc.notice.value).toBe('');
-      expect(rtcMocks.unpublishing).toHaveBeenCalledWith(rtcMocks.published.mock.calls[0][0], true);
+      expect(rtcMocks.unpublishing).toHaveBeenCalledWith(rtcMocks.published.mock.calls[0][0], false);
       expect(rtcMocks.unpublishing).toHaveBeenCalledWith(rtcMocks.published.mock.calls[1][0], true);
     });
   });
@@ -4097,6 +4100,8 @@ describe('room media lifecycle', () => {
       expect(createScreenTracks).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ audio: false }));
       expect(participant.getTrackPublication(Track.Source.ScreenShare)).toMatchObject({ track });
       expect(rtcMocks.nativeStarts).not.toHaveBeenCalled();
+      await rtc.setMediaEnabled(Track.Source.ScreenShare, false);
+      expect(track.stop).toHaveBeenCalledOnce();
     } finally {
       await rtc.leave();
       scope.stop();
@@ -4416,8 +4421,8 @@ describe('room media lifecycle', () => {
         .filter((message) => message.type === 'state' && message.share);
       expect(sharePackets).toHaveLength(1);
       expect(rtc.screenShareActive.value).toBe(true);
-      expect(rtcMocks.unpublishing).toHaveBeenCalledWith(oldTrack, true);
       expect(oldTrack.stop).toHaveBeenCalledOnce();
+      expect(rtcMocks.unpublishing).toHaveBeenCalledWith(oldTrack, false);
       expect(mockRoom().localParticipant.getTrackPublication(Track.Source.ScreenShare)).toBeTruthy();
       const roomBPermissionUpdates = rtcMocks.subscriptionPermissions.filter((entry) => entry.room === roomB).length;
       (roomA as { emit: (event: string, ...args: unknown[]) => void }).emit('localTrackPublished', {

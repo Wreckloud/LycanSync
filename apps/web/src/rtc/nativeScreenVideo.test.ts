@@ -40,6 +40,7 @@ function deferred<T>() {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   Reflect.deleteProperty(globalThis, 'window');
 });
 
@@ -262,13 +263,17 @@ describe('NativeScreenVideoSession', () => {
     installWindowMessageTarget();
     const starting = deferred<{ sessionId: string; changed: boolean }>();
     const stopNativeVideo = vi.fn(async () => ({ changed: true }));
-    const generator = { writable: new WritableStream<VideoFrame>(), stop: vi.fn() };
+    vi.stubGlobal('MediaStream', class {});
+    const generator = Object.assign(new EventTarget(), {
+      kind: 'video', getSettings: () => ({}), getConstraints: () => ({}),
+      writable: new WritableStream<VideoFrame>(), stop: vi.fn(),
+    });
     const desktop: NativeVideoDesktopBridge = {
       recordScreenShareStartupTiming: vi.fn(), startNativeVideo: () => starting.promise, stopNativeVideo,
       configureNativeVideo: vi.fn(), onNativeVideoError: () => () => {}, onNativeVideoSuspended: () => () => {},
     };
     const session = new NativeScreenVideoSession(desktop, { maxFps: 60,
-      createGenerator: () => generator as never, createLocalTrack: () => ({ stop: vi.fn() }) as never });
+      createGenerator: () => generator as never });
     const ready = expect(session.start('window:1:0')).rejects.toThrow('nativeVideoSessionStopped');
     let stopped = false;
     const stopping = session.stop().then(() => { stopped = true; });
@@ -322,7 +327,7 @@ describe('NativeScreenVideoSession', () => {
     const removeErrorListener = vi.fn();
     const removeSuspensionListener = vi.fn();
     const stopGenerator = vi.fn();
-    const stopTrack = vi.fn();
+    const stopTrack = vi.fn(() => stopGenerator());
     const desktop: NativeVideoDesktopBridge = {
       recordScreenShareStartupTiming: vi.fn(),
       startNativeVideo: async () => { throw new Error('obsWindowRuntimeUnavailable'); },
@@ -516,7 +521,7 @@ describe('NativeScreenVideoSession', () => {
       writable: new WritableStream<VideoFrame>({ write: (frame) => { frames.push(frame); } }),
       stop: vi.fn(),
     };
-    const track = { stop: vi.fn() };
+    const track = { stop: vi.fn(() => generator.stop()) };
     const started = vi.fn(async () => ({ sessionId: 'session-1', changed: true }));
     const stopped = vi.fn(async () => ({ changed: true }));
     let helperError: ((failure: { sessionId: string; code: string }) => void) | undefined;
@@ -609,7 +614,7 @@ describe('NativeScreenVideoSession', () => {
       writable: new WritableStream<VideoFrame>(),
       stop: vi.fn(),
     };
-    const track = { stop: vi.fn() };
+    const track = { stop: vi.fn(() => generator.stop()) };
     const desktop: NativeVideoDesktopBridge = {
       recordScreenShareStartupTiming: vi.fn(),
       startNativeVideo: vi.fn(async () => ({ sessionId: 'stop-fails', changed: true })),
@@ -983,6 +988,7 @@ describe('NativeScreenVideoSession', () => {
       onNativeVideoSuspended: (callback) => { reportSuspension = callback; return () => {}; },
     };
     const track = createFakeTrack();
+    track.stop.mockImplementation(() => generator.stop());
     const session = new NativeScreenVideoSession(desktop, {
       maxFps: 30,
       createGenerator: () => generator as never,
@@ -1078,7 +1084,7 @@ describe('NativeScreenVideoSession', () => {
       maxFps: 60,
       onError,
       createGenerator: () => generator as never,
-      createLocalTrack: () => ({ stop: vi.fn() } as never),
+      createLocalTrack: () => ({ stop: () => generator.stop() } as never),
     });
     const ready = session.start('monitor:1:0');
     await Promise.resolve();

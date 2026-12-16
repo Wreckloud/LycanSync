@@ -441,7 +441,6 @@ export class NativeScreenVideoSession {
     this.startupReject?.(new Error('nativeVideoSessionStopped'));
     this.gameFirstFrameReject?.(new Error('nativeVideoSessionStopped'));
     this.gameFirstFrameReject = undefined;
-    this.generator.stop();
     this.track.stop();
     this.unconfirmedFrame?.close();
     this.unconfirmedFrame = undefined;
