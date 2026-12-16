@@ -176,7 +176,10 @@ export function useOwnPresence(userId: string, visibility: { showActivity: Ref<b
     void sendHeartbeat();
   }
 
-  onScopeDispose(() => { stopPresenceHeartbeat(); device?.stop(); removeActivityListener?.(); });
+  onScopeDispose(() => {
+    if (!presenceStopped) prepareLogout();
+    removeActivityListener?.();
+  });
   return { currentActivity, sharedActivity, currentPresenceStatus, publicPresenceStatus, personalPresenceLabel, device,
     presenceMode, presenceReady, presencePreferenceError, presenceSyncing, presenceSyncError,
     sendHeartbeat, changePresenceMode, startPresenceHeartbeat, updateOwnPresenceStatus, prepareLogout, reportOfflineBeforeClose,

@@ -35,6 +35,7 @@ function setup(replies: Array<OwnPresence | Response | Promise<OwnPresence>>, sa
 it('闲置端看到其他设备的游戏，心跳与退出只报告本机事实和递增序号', async () => {
   const { scope, requests, own, visibility } = setup([account, account, account]);
   try {
+    const stop = vi.spyOn(own.device!, 'stop');
     own.currentPresenceStatus.value = 'AWAY';
     await own.sendHeartbeat();
     expect(own.currentPresenceStatus.value).toBe('AWAY');
@@ -48,6 +49,9 @@ it('闲置端看到其他设备的游戏，心跳与退出只报告本机事实�
     expect(requests[1].body).toEqual({ runId: expect.any(String), previousRunId: 'previous', sequence: 1,
       status: 'AWAY', activity: null, privacyVersion: 4 });
     expect(requests[2].body).toEqual({ ...requests[1].body, sequence: 2, status: 'OFFLINE' });
+    scope.stop();
+    expect(stop).toHaveBeenCalledOnce();
+    expect(document.removeEventListener).toHaveBeenCalledTimes(2);
   } finally { scope.stop(); }
 });
 
