@@ -307,7 +307,7 @@ onScopeDispose(() => {
   removeCloseListener?.();
   closeGroupEditor(); management.value = null;
   for (const request of detailRequests.values()) request.abort();
-  listRequest.value?.abort(); void rtc.leave();
+  listRequest.value?.abort();
 });
 watch(() => rtc.status, (status) => {
   if (status !== 'connected') cancelQuickShare();

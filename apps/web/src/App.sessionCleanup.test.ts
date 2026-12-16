@@ -33,6 +33,12 @@ it.each([false, true])('录像完成前保留人声与连接，停止失败也�
   finish();
   if (fail) await expect(pending).rejects.toBe(failure);
   else await pending;
+  const dispose = source.statements.find(statement => statement.getText(source).startsWith('onScopeDispose(')
+    && statement.getText(source).includes('joinAttempt++'))!;
+  runInNewContext(ts.transpile(dispose.getText(source)), {
+    ...context, onScopeDispose: (cleanup: () => void) => cleanup(), joinAttempt: 0, viewingWindows: {},
+    removeCloseListener: undefined, closeGroupEditor: vi.fn(), management: {}, detailRequests: new Map(), listRequest: {},
+  });
   expect(calls).toEqual(['recording', 'microphone', 'leave', 'report']);
 });
 
