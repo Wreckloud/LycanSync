@@ -27,7 +27,7 @@ pub struct KnownGame {
     name_zh_cn: Option<String>,
     display_name: Option<String>,
     install_keys: Vec<String>,
-    executables: Vec<ExecutableRule>,
+    executables: Box<[ExecutableRule]>,
 }
 
 impl KnownGame {
@@ -53,7 +53,7 @@ impl KnownGame {
 #[derive(Deserialize)]
 struct Snapshot {
     schema_version: u32,
-    games: Vec<KnownGame>,
+    games: Box<[KnownGame]>,
     localized_names: HashMap<String, String>,
 }
 
@@ -63,7 +63,7 @@ pub struct GameMatch<'a> {
 }
 
 pub struct GameCatalog {
-    games: Vec<KnownGame>,
+    games: Box<[KnownGame]>,
     by_executable: HashMap<String, Vec<(usize, usize)>>,
     by_install_key: HashMap<String, Option<usize>>,
     localized_names: HashMap<String, String>,
@@ -82,11 +82,12 @@ impl GameCatalog {
             by_executable: HashMap::new(),
             by_install_key: HashMap::new(),
         };
-        for (game_index, game) in catalog.games.iter().enumerate() {
-            for key in &game.install_keys {
+        for (game_index, game) in catalog.games.iter_mut().enumerate() {
+            // 安装标识只用于查找，建索引后不再随游戏保留第二份。
+            for key in std::mem::take(&mut game.install_keys) {
                 catalog
                     .by_install_key
-                    .entry(key.clone())
+                    .entry(key)
                     .and_modify(|index| *index = None)
                     .or_insert(Some(game_index));
             }
@@ -94,7 +95,7 @@ impl GameCatalog {
                 catalog
                     .by_executable
                     .entry(rule.path.rsplit('\\').next().unwrap().to_owned())
-                    .or_default()
+                    .or_insert_with(|| Vec::with_capacity(1))
                     .push((game_index, rule_index));
             }
         }
@@ -212,6 +213,20 @@ mod tests {
             installed.display_name(Some("Counter-Strike 2")),
             "反恐精英2"
         );
+    }
+
+    #[test]
+    fn shared_install_keys_remain_ambiguous_after_indexing() {
+        let catalog = GameCatalog::from_json(
+            r#"{"schema_version":1,"localized_names":{},"games":[
+                {"id":"1","name":"A","install_keys":["steam:1","steam:2"],"executables":[]},
+                {"id":"2","name":"B","install_keys":["steam:2","steam:3"],"executables":[]}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!(catalog.installed_game("steam:1").unwrap().id, "1");
+        assert!(catalog.installed_game("steam:2").is_none());
+        assert_eq!(catalog.installed_game("steam:3").unwrap().id, "2");
     }
 
     #[test]
