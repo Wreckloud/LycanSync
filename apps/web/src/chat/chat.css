@@ -147,14 +147,14 @@
   .chat-file-media { width: auto; }
   .chat-message-content, .chat-reply-link, .chat-image-frame, .chat-file-card, .chat-inline-media { margin-inline-start: auto; }
 
-  .chat-message-actions { grid-area: 2 / 1; justify-self: end; min-width: 72px; flex-direction: row-reverse; justify-content: flex-start; }
-  .chat-message-actions::after { position: static; order: 1; margin: 0 -.5px 7px; }
-  .chat-delete-action { order: 2; }
-  .chat-copy-action > svg { inset-inline-start: 0; }
+  /* 和左侧消息镜像对齐，删除始终在外沿，回复箭头朝向正文。 */
+  .chat-message-actions { grid-area: 2 / 1; justify-self: start; min-width: 72px; flex-direction: row-reverse; }
+  .chat-message-actions::after { inset-inline: 24px auto; }
+  .chat-copy-action > svg { inset-inline-start: -3px; }
+  .chat-reply-action > svg { transform: scaleX(-1); }
 
   /* 发送状态复用左侧操作区，回执到达时长消息不会重新换行。 */
   .chat-send-pending { inset-inline-end: calc(100% + 9px); }
-  &:has(.chat-send-pending) .chat-message-actions { justify-content: flex-end; }
 }
 
 .chat-pending-icon { transform-origin: center; animation: app-loading-spin 1s linear infinite; }

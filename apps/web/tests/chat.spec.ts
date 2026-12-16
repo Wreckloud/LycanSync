@@ -513,6 +513,13 @@ test('自己的消息可切到右侧，连续文字、引用、贴纸和文件�
   await expect(list.locator('.chat-image')).toBeVisible();
   await expect.poll(() => list.locator('.chat-image').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
   await expect(list.locator('.chat-message.is-own').first()).toHaveCSS('flex-direction', 'row');
+  await text.hover();
+  const actions = list.locator('#chat-message-A02 .chat-message-actions');
+  const reply = actions.locator('.chat-reply-action');
+  await expect(reply).toHaveCSS('opacity', '1');
+  const original = await actions.evaluate(el => Array.from(el.children, button =>
+    el.closest('.chat-message')!.getBoundingClientRect().right - button.getBoundingClientRect().right));
+  await expect(reply.locator('svg')).toHaveCSS('transform', 'none');
   await panel.screenshot({ path: testInfo.outputPath('left.png'), animations: 'disabled' });
   await input.fill('准备出发');
   await openSettings();
@@ -521,10 +528,20 @@ test('自己的消息可切到右侧，连续文字、引用、贴纸和文件�
   await page.locator('.settings-block').filter({ has: toggle }).screenshot({ path: testInfo.outputPath('layout.png'), animations: 'disabled' });
   await button('返回应用').click();
   await expect(input).toHaveValue('准备出发');
-  await text.hover();
-  await expect(list.locator('#chat-message-A02 .chat-reply-action')).toHaveCSS('opacity', '1');
   for (const width of [1180, 680]) {
     await page.setViewportSize({ width, height: 900 });
+    await text.hover();
+    await expect(reply).toHaveCSS('opacity', '1');
+    await expect(reply.locator('svg')).toHaveCSS('transform', 'matrix(-1, 0, 0, 1, 0, 0)');
+    const mirrored = await actions.evaluate(el => Array.from(el.children, button =>
+      button.getBoundingClientRect().left - el.closest('.chat-message')!.getBoundingClientRect().left));
+    expect(mirrored).toEqual(original);
+    const offsets = await list.locator('.chat-message').evaluateAll(rows => rows.map(row => {
+      const bounds = row.getBoundingClientRect();
+      const buttons = row.querySelector('.chat-message-actions')!.getBoundingClientRect();
+      return row.classList.contains('is-own') ? buttons.left - bounds.left : bounds.right - buttons.right;
+    }));
+    expect(offsets.every(offset => offset === 0)).toBe(true);
     await panel.screenshot({ path: testInfo.outputPath('right-' + width + '.png'), animations: 'disabled' });
     expect(await list.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     const avatar = (await list.locator('.is-own .chat-message-avatar').first().boundingBox())!;
@@ -537,11 +554,7 @@ test('自己的消息可切到右侧，连续文字、引用、贴纸和文件�
     expect((await list.locator('.chat-image-frame').boundingBox())!.width).toBe(96);
     expect((await list.locator('.chat-message-avatar').first().boundingBox())!.x).toBeLessThan(avatar.x);
   }
-  await text.hover();
-  const actions = list.locator('#chat-message-A02 .chat-message-actions');
-  const box = (await actions.boundingBox())!;
-  expect((await text.boundingBox())!.x - box.x - box.width).toBeCloseTo(9, 0);
-  await actions.locator('.chat-reply-action').click();
+  await reply.click();
   await expect(page.locator('.chat-reply-draft')).toContainText('八点见！');
   await page.reload();
   await expect(list).toHaveClass(/own-on-right/);
