@@ -174,7 +174,6 @@ bool RecordingOutput::prepare_pipeline(const std::string &id, bool voices, obs_s
     if (!audio_) return fail("recordingAudioEncoderUnavailable");
     obs_encoder_set_audio(audio_, obs_get_audio());
   }
-  voice_failed_ = false;
   if (voices) {
     voice_ = std::make_unique<RecordingAudioInput>([this] { voice_failed_ = true; });
     if (!voice_->start(id)) return fail("recordingVoiceUnavailable");
@@ -265,8 +264,11 @@ std::string RecordingOutput::encoding_diagnostics() const {
   return result;
 }
 void RecordingOutput::stop() {
+  // 控制线程只请求一次停止，收到输出完成信号前仍保持录制状态。
+  if (!output_ || !running_ || stop_requested_) return;
+  stop_requested_ = true;
   if (voice_) voice_->request_stop();
-  if (output_ && running_) obs_output_stop(output_);
+  obs_output_stop(output_);
 }
 bool RecordingOutput::shutdown() {
   if (!output_) return true;
@@ -295,6 +297,8 @@ void RecordingOutput::release() {
 void RecordingOutput::release_pipeline() {
   started_ = false;
   voice_.reset();
+  voice_failed_ = false;
+  stop_requested_ = false;
   if (video_) { obs_encoder_release(video_); video_ = nullptr; }
   if (audio_) { obs_encoder_release(audio_); audio_ = nullptr; }
   // 编码器先脱离输出，再移除视图；共享来源仍由采集场景持有，不能随录像销毁。

@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <iostream>
 #include <mutex>
@@ -30,6 +31,13 @@ size_t position(const char *name) {
   return static_cast<size_t>(found - events.begin());
 }
 struct obs_output_t { bool active = true; };
+constexpr int OBS_OUTPUT_SUCCESS = 0, OBS_OUTPUT_NO_SPACE = 1;
+bool obs_sceneitem_visible(void *) { return false; }
+void obs_sceneitem_set_visible(void *, bool) {}
+void obs_output_stop(obs_output_t *) { events.emplace_back("stop-recording"); }
+struct Voice {
+  void request_stop() { events.emplace_back("stop-voice"); }
+};
 bool obs_output_active(obs_output_t *output) { return output->active; }
 void obs_output_force_stop(obs_output_t *output) { output->active = false; events.emplace_back("force"); }
 void obs_output_release(obs_output_t *output) {
@@ -39,6 +47,7 @@ void *obs_output_get_signal_handler(obs_output_t *) { return nullptr; }
 void signal_handler_disconnect(void *, const char *, void (*)(void *, void *), void *) {}
 
 struct Completion {
+  bool &completed;
   bool confirm = false;
   unsigned waits = 0;
   template<typename Predicate>
@@ -47,7 +56,8 @@ struct Completion {
     check(duration == std::chrono::seconds(8), "unexpected graceful timeout");
     if (ready()) return true;
     ++waits;
-    return confirm;
+    completed = confirm;
+    return completed;
   }
 };
 class RecordingOutput {
@@ -55,21 +65,30 @@ public:
   obs_output_t *output_ = nullptr;
   bool completed_ = false;
   std::mutex mutex_;
-  Completion stopped_;
+  Completion stopped_{completed_};
+  Voice *voice_ = nullptr;
+  std::atomic<bool> started_ = false, voice_failed_ = false;
+  bool running_ = true, stop_requested_ = false;
+  int stop_code_ = OBS_OUTPUT_SUCCESS;
+  std::string id_ = "test";
+  void *suspension_hint_ = nullptr;
+  bool window_suspended_() { return false; }
+  void emit_(std::string_view event, std::string_view, std::string_view code) {
+    check(event == "recordingStopped", "unexpected event");
+    output_->active = false;
+    events.emplace_back(code.empty() ? "saved" : code);
+  }
   ~RecordingOutput();
-  void stop() { events.emplace_back("stop-recording"); }
+  void stop();
   bool shutdown();
   void release();
   void release_pipeline() { events.emplace_back("pipeline"); }
-  void poll() {
-    events.emplace_back("poll");
-    if (output_) output_->active = false;
-    release();
-  }
+  void poll();
   static void started(void *, void *) {}
   static void stopped(void *, void *) {}
 };
 @RECORDING_DESTRUCTOR@
+@RECORDING_POLL@
 @RECORDING_SHUTDOWN@
 
 struct WindowVideoTarget { bool bound = false; };
@@ -162,14 +181,34 @@ void verify_cleanup(bool recording_active, bool confirm, bool keep_host) {
         check(protocol.str().find("captureStopped") != std::string::npos, "successful stop not reported");
       }
       waits = recording.stopped_.waits;
-      const auto polled = std::count(events.begin(), events.end(), "poll");
+      const auto saved = std::count(events.begin(), events.end(), "saved");
+      check(saved == unsigned(recording_active && confirm), "unexpected recording result");
       // 显式执行一次析构会执行的 shutdown，确认不会再次等待或强停。
       check(recording.shutdown(), "repeat shutdown remains incomplete");
       check(recording.stopped_.waits == waits, "repeat shutdown waits another eight seconds");
-      check(std::count(events.begin(), events.end(), "poll") == polled, "repeat shutdown polls released outputs");
+      check(std::count(events.begin(), events.end(), "saved") == saved, "repeat shutdown reports twice");
+      check(std::count(events.begin(), events.end(), "stop-recording") == unsigned(recording_active),
+          "unexpected number of stop requests");
     }
     std::cout.rdbuf(previous);
   } catch (...) { std::cout.rdbuf(previous); throw; }
+}
+
+void verify_voice_failure() {
+  events.clear();
+  obs_output_t output;
+  Voice voice;
+  RecordingOutput recording;
+  recording.output_ = &output;
+  recording.voice_ = &voice;
+  recording.voice_failed_ = true;
+  for (int i = 0; i < 10; ++i) recording.poll();
+  check(recording.running_, "failed voice bypassed output completion");
+  recording.stopped_.confirm = true;
+  check(recording.shutdown(), "failed voice prevented shutdown");
+  check(std::count(events.begin(), events.end(), "stop-voice") == 1, "duplicate voice stop");
+  check(std::count(events.begin(), events.end(), "stop-recording") == 1, "duplicate output stop");
+  check(position("recordingVoiceUnavailable") < position("release"), "voice failure not reported before release");
 }
 }
 
@@ -180,7 +219,8 @@ int main() {
     verify_cleanup(true, false, true);
     verify_cleanup(true, true, true);
     verify_cleanup(true, true, false);
-    std::cout << "texture reset and recording shutdown: 4 scenarios passed\n";
+    verify_voice_failure();
+    std::cout << "texture reset and recording shutdown: 5 scenarios passed\n";
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n'; return 1;
   }

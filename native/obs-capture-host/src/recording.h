@@ -44,6 +44,7 @@ private:
   uint32_t width_ = 0, height_ = 0;
   uint32_t frame_rate_ = 0;
   std::atomic<bool> running_ = false;
+  bool stop_requested_ = false;
   std::mutex mutex_;
   std::condition_variable stopped_;
   bool completed_ = true;
