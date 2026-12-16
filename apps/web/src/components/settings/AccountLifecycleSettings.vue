@@ -270,8 +270,7 @@ onScopeDispose(() => { document.removeEventListener('visibilitychange', closureV
 <style scoped>
 .lifecycle-settings { display: grid; gap: 12px; }
 .owner-account-actions .owner-command { margin-top: 6px; }
-.owner-account-actions { grid-template-columns: minmax(0, 1fr) max-content; }
-.owner-account-actions > .settings-action-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+.owner-account-actions .settings-action-row > div:only-child { flex: 1; }
 .lifecycle-settings p { margin: 0; color: var(--muted); line-height: 1.6; }
 .lifecycle-settings > button { justify-self: start; }
 .lifecycle-form { display: grid; gap: 12px; padding-top: 12px; max-width: 480px; }

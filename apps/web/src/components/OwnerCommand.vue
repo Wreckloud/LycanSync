@@ -25,14 +25,30 @@ async function copyCommand() {
 <template>
   <div class="owner-command">
     <code>{{ command }}</code>
-    <button type="button" class="settings-button" :disabled="state === 'copying'" @click="copyCommand">{{ state === 'copied' ? '已复制' : '复制命令' }}</button>
+    <button type="button" class="settings-button" :disabled="state === 'copying'" @click="copyCommand">
+      <span>{{ state === 'copied' ? '已复制' : '复制命令' }}</span>
+    </button>
     <span v-if="state === 'failed'" role="alert">复制失败，请手动选中并复制命令。</span>
   </div>
 </template>
 
 <style scoped>
-.owner-command { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 12px; border-radius: 6px; background: var(--background); }
-code { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; user-select: all; }
+.owner-command {
+  --command-padding: 12px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px var(--command-padding);
+  /* 背景延伸到正文留白，复制按钮与同页操作右对齐。 */
+  margin-inline-end: calc(-1 * var(--command-padding));
+  border-radius: 6px;
+  background: var(--background);
+}
+/* 并排时至少留出一条完整服主登录命令的宽度。 */
+code { flex: 1 1 37ch; min-width: 0; overflow-wrap: anywhere; text-wrap: balance; user-select: all; }
 button { margin-left: auto; }
-span { flex-basis: 100%; color: var(--danger); }
+button span { min-width: 4em; }
+[role='alert'] { flex-basis: 100%; color: var(--danger); }
 </style>

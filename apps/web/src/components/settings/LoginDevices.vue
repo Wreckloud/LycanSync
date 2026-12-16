@@ -187,7 +187,6 @@ label { font-weight: 600; border-top: 1px solid var(--border); padding-top: 14px
 .login-devices button.confirm-button:not(:disabled) { background: var(--accent); border-color: var(--accent); }
 .device-row input { flex: 1; min-width: 0; }
 .device-row button { flex-shrink: 0; }
-.owner-command :deep(code) { flex-basis: 100%; text-wrap: balance; }
 .others { justify-self: start; color: var(--danger); }
 .check-code { font-size: 22px; letter-spacing: 2px; }
 </style>

@@ -184,7 +184,7 @@ onScopeDispose(() => { controller.abort(); stopStatusRead(); animation?.cancel()
 .access-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
 h2 { margin: 0; font-size: 22px; line-height: 32px; }
 p { margin: 0; font-size: 13px; line-height: 20px; color: var(--muted); }
-.owner-transfer-stage { position: relative; overflow: hidden; }
+.owner-transfer-stage { position: relative; overflow-y: clip; }
 .owner-transfer-page { display: grid; gap: 12px; min-width: 0; }
 .owner-transfer-page :deep(.member-identity small) { overflow-wrap: anywhere; user-select: text; }
 .owner-transfer-page.entry-page-leave-active { position: absolute; inset: 0; }

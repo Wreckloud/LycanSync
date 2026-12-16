@@ -24,6 +24,6 @@ const emit = defineEmits<{ cancel: [] }>();
 
 <style scoped>
 .owner-recovery-card { width: min(480px, 100%); }
-.owner-recovery-card .owner-command { margin: 12px 0; background: var(--panel); }
+.owner-recovery-card .owner-command { margin-block: 12px; background: var(--panel); }
 .owner-recovery-card > .card-actions { margin-top: 20px; }
 </style>

@@ -797,8 +797,16 @@ test('仅服主显示邀请面板且生成链接只在成功后展示', async ({
   expect(invite!.y).toBe(recovery!.y);
   expect(Math.abs(invite!.width - recovery!.width)).toBeLessThan(1);
   expect(links!.width).toBeGreaterThan(invite!.width * 2);
-  await expect(page.locator('.owner-account-actions code')).toHaveText('sudo python3 install.py --owner-login');
-  await expect(page.getByRole('button', { name: '转让服主', exact: true })).toBeVisible();
+  const ownerActions = page.locator('.owner-account-actions');
+  await expect(ownerActions.locator('code')).toHaveText('sudo python3 install.py --owner-login');
+  const copyCommand = ownerActions.getByRole('button', { name: '复制命令' });
+  const transfer = ownerActions.getByRole('button', { name: '转让服主', exact: true });
+  await expect(transfer).toBeVisible();
+  const copyBounds = (await copyCommand.boundingBox())!;
+  const transferBounds = (await transfer.boundingBox())!;
+  expect(Math.abs(copyBounds.x + copyBounds.width - transferBounds.x - transferBounds.width)).toBeLessThan(1);
+  await copyCommand.click();
+  await expect(ownerActions.getByRole('button', { name: '已复制' })).toHaveCSS('width', `${copyBounds.width}px`);
   const accessSection = page.locator('section.settings-block').filter({ has: page.getByRole('heading', { name: '成员访问', exact: true }) });
   await expect(accessSection.getByRole('button', { name: /刷新/ })).toHaveCount(0);
   await page.locator('.owner-settings').screenshot({ path: testInfo.outputPath('owner-settings.png') });
@@ -917,7 +925,7 @@ test('仅服主显示邀请面板且生成链接只在成功后展示', async ({
   await expect(page.getByRole('button', { name: '注销账号', exact: true })).toHaveCount(0);
   await expect(page.getByLabel('新恢复密码（至少 6 位）', { exact: true })).toHaveCount(0);
   await expect(page.getByText(/换设备时，在服务器部署目录/)).toBeVisible();
-  await page.locator('.owner-account-actions').screenshot({ path: testInfo.outputPath('owner-settings.png'), animations: 'disabled' });
+  await ownerActions.screenshot({ path: testInfo.outputPath('owner-account.png'), animations: 'disabled' });
   await page.getByRole('button', { name: '账号设置', exact: true }).click();
   await expect(page.getByRole('button', { name: '注销账号', exact: true })).toBeEnabled();
   await expect(page.getByText('请先完成服主转让，再注销账号。', { exact: true })).toBeVisible();
