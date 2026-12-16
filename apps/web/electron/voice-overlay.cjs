@@ -284,6 +284,7 @@ function createVoiceOverlay({ BrowserWindow, screen, session, net, rendererRoot,
   }
 
   function clear() {
+    if (!owner) return;
     owner = null;
     editing = false;
     failed = false;

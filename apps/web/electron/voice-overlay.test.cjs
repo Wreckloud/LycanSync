@@ -94,6 +94,24 @@ test('加入语音后才显示已开启的覆盖，默认允许捕获并靠左�
   f.manager.clear();
 });
 
+test('窗口关闭和资源回收重复到达时只清理一次，下一次登录不继承旧头像', (t) => {
+  const f = fixture();
+  t.after(() => f.manager.clear());
+  f.configure({});
+  f.update(1, { portraits: [portrait] });
+  const window = f.ready();
+  f.manager.clear();
+  assert.equal(window.isDestroyed(), true);
+  const clear = t.mock.method(global, 'clearTimeout');
+  f.manager.clear();
+  f.manager.clear();
+  const next = f.manager.begin();
+  assert.equal(clear.mock.callCount(), 0);
+  assert.throws(() => f.update(2), /会话已结束/);
+  f.manager.update(next, { sequence: 0, roomId: 'room-a', status: 'connected', members: [member] });
+  assert.equal(f.ready().message.payload.portraits[0].avatar, '');
+});
+
 test('更名只发送成员状态，换头像仍发送新图片', (t) => {
   const f = fixture();
   t.after(() => f.manager.clear());
