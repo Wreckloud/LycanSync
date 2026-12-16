@@ -20,7 +20,7 @@ onMounted(() => dialog.value?.querySelector('button')?.focus());
       <section ref="dialog" class="dialog-panel dialog-confirm" role="dialog" aria-modal="true"
         aria-labelledby="update-restart-title" aria-describedby="update-restart-description" tabindex="-1" @keydown="keepDialogFocus">
         <header><h2 id="update-restart-title">更新 LycanSync 到 {{ version }}？</h2></header>
-        <p id="update-restart-description">下载完成后，LycanSync 将保存录制，结束通话、共享和远控，安装完成后自动重新打开。<br>下载失败仍可继续使用当前版本。</p>
+        <p id="update-restart-description">更新将结束当前通话和屏幕共享。<br>更新完成后，LycanSync 会自动重新打开。</p>
         <footer class="card-actions">
           <button type="button" :disabled="busy" @click="cancel">取消</button>
           <InlineFeedback class="card-feedback" :message="error" :pending="busy ? '正在准备更新…' : ''" />
