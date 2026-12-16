@@ -326,7 +326,8 @@ onScopeDispose(() => {
 </script>
 
 <template>
-  <div v-show="!inlineLoading" class="dialog-backdrop chat-media-backdrop" v-on="backdropEvents" @keydown.esc.stop="close">
+  <div v-show="!inlineLoading" class="dialog-backdrop chat-media-backdrop" :class="{ 'chat-image-backdrop': format?.kind === 'image' }"
+    v-on="backdropEvents" @keydown.esc.stop="close">
     <section ref="dialog" class="chat-media-viewer" :class="{ 'media-viewer-shell': !videoInterrupted && (format?.kind === 'image' || format?.kind === 'video'), 'dialog-panel dialog-compact video-interrupted': videoInterrupted }"
       role="dialog" aria-modal="true" :aria-label="title" tabindex="-1" @keydown="keepDialogFocus">
       <header v-if="format?.kind === 'audio' || !source || (previewFailed && format?.kind === 'image')">
@@ -383,6 +384,7 @@ onScopeDispose(() => {
 </template>
 
 <style scoped>
+.chat-image-backdrop { background: rgb(3 5 7 / 82%); }
 .chat-media-viewer { display: flex; flex-direction: column; width: min(1100px, calc(100vw - 48px)); height: min(780px, calc(100dvh - 48px)); min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
 .chat-media-viewer header { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
 .chat-media-viewer header strong { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
