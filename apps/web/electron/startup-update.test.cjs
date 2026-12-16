@@ -247,7 +247,7 @@ test('跳过启动后手动发现新版只报告版本，不下载、安装或�
   const state = await f.startup.checkOnly();
   assert.equal(state.phase, 'ready');
   assert.equal(state.nextVersion, '0.0.4');
-  assert.match(state.message, /可重启应用更新/);
+  assert.equal(state.message, '发现新版本 0.0.4，可立即更新。');
   assert.equal(f.updater.autoDownload, false);
   assert.equal(f.updater.autoInstallOnAppQuit, false);
   assert.deepEqual(f.counts(), { checkCount: 1, downloadCount: 0, cancelled: 0, prepared: 0, restored: 0 });
@@ -455,6 +455,7 @@ test('下载完成并通过 SDK 校验后才准备退出，静默安装并重新
   f.downloads.resolve(['verified-installer.exe']);
   await flush();
   assert.equal(f.startup.getState().phase, 'installing');
+  assert.equal(f.startup.getState().message, '正在安装更新，完成后将自动打开 LycanSync…');
   assert.equal(f.counts().prepared, 1);
   assert.deepEqual(f.installs, [[true, true]]);
   assert.equal(f.updater.autoRunAppAfterInstall, true);

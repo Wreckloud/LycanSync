@@ -46,7 +46,7 @@ window.lycanDesktop = {
   checkUpdates: async () => { calls.value.push('check'); return { phase:'ready', version:'0.4.19', supported:true, autoUpdate,
     nextVersion:offerUpdate ? '0.4.20' : undefined, message:'当前已是最新版本。' }; },
   restartForUpdate: () => {
-    updateListener({ phase:'installing', version:'0.4.19', supported:true, message:'即将开始安装，完成后自动打开应用…' });
+    updateListener({ phase:'installing', version:'0.4.19', supported:true, message:'正在安装更新，完成后将自动打开 LycanSync…' });
     return new Promise(() => {});
   },
   openExternal: async url => { calls.value.push(url); },
@@ -206,6 +206,7 @@ createApp({ setup() {
   await expect(page.getByTestId('calls')).toContainText('open:about');
   await page.getByRole('button', { name: '模拟发现新版' }).click();
   await page.getByRole('button', { name: '检查更新', exact: true }).click();
-  await page.getByRole('button', { name: '重启更新', exact: true }).click();
-  await expect(page.getByText('即将开始安装，完成后自动打开应用…', { exact: true })).toBeVisible();
+  await page.getByRole('dialog', { name: '更新 LycanSync 到 0.4.20？' }).screenshot({ path: testInfo.outputPath('update-confirm.png'), animations: 'disabled' });
+  await page.getByRole('button', { name: '立即更新', exact: true }).click();
+  await expect(page.getByText('正在安装更新，完成后将自动打开 LycanSync…', { exact: true })).toBeVisible();
 });

@@ -174,7 +174,7 @@ function createStartupUpdate({ enabled, version, createUpdater, onChange, before
       await beforeInstall(state.intent);
       if (!active()) { onInstallFailure(); return; }
       recordTiming('updatePrepare', preparingAt);
-      publish({ phase: 'installing', message: '即将开始安装，完成后自动打开应用…' });
+      publish({ phase: 'installing', message: '正在安装更新，完成后将自动打开 LycanSync…' });
       updater.autoRunAppAfterInstall = true;
       // 应用内升级沿用安装位置与设置，静默替换后重开；首次手动安装仍显示向导。
       updater.quitAndInstall(true, true);
@@ -192,7 +192,7 @@ function createStartupUpdate({ enabled, version, createUpdater, onChange, before
       if (!result) throw new Error('更新检查没有返回结果');
       const nextVersion = result.isUpdateAvailable ? result.updateInfo.version : undefined;
       publish({ phase: 'ready', nextVersion, message: nextVersion
-        ? `发现新版 ${nextVersion}，可重启应用更新。` : '当前已是最新版本' });
+        ? `发现新版本 ${nextVersion}，可立即更新。` : '当前已是最新版本' });
     } catch (error) {
       console.error('客户端手动检查更新失败', error?.code ?? error?.name ?? 'Error');
       publish({ phase: 'ready', error: true, message: '无法检查更新，请检查网络后重试。' });
