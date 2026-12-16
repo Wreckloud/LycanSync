@@ -110,6 +110,15 @@ it('来源选择取消不影响当前录像；确认后先保存再换源，换�
   } finally { f.scope.stop(); }
 });
 
+it('换源时保留上一段已保存的录像，不因为还带有文件编号就续录', async () => {
+  const f = await fixture({ phase: 'saved', recordingId: 'old', saved: true });
+  try {
+    await f.recording.withSourceChange(async before => { await before(); return true; });
+    expect(f.desktop.stopRecording).not.toHaveBeenCalled();
+    expect(f.desktop.startRecording).not.toHaveBeenCalled();
+  } finally { f.scope.stop(); }
+});
+
 it('录制开始回复迟于保存事件时保留已保存状态', async () => {
   const f = await fixture();
   let complete!: (value: DesktopRecordingStatus) => void;

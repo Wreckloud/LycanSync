@@ -148,19 +148,16 @@ export function useRecording(options: { track: () => MediaStreamTrack | undefine
   }
   async function withSourceChange(change: (beforeChange: () => Promise<void>) => Promise<boolean>) {
     const version = ++sourceChangeVersion;
-    let resume = false;
     let previousId: string | undefined;
     try {
       const changed = await change(async () => {
         if (state.value.phase !== 'recording') return;
-        previousId = state.value.phase === 'recording' ? state.value.recordingId ?? undefined : undefined;
-        resume = Boolean(previousId); changingSource.value = true;
-        if (resume && !await stopCurrent()) throw new Error('recordingStopUnconfirmed');
+        previousId = state.value.recordingId ?? undefined;
+        changingSource.value = true;
+        if (previousId && !await stopCurrent()) throw new Error('recordingStopUnconfirmed');
       });
       changingSource.value = false;
-      if (changed && version === sourceChangeVersion && !disposed) {
-        if (resume) await startCurrent(previousId);
-      }
+      if (changed && previousId && version === sourceChangeVersion && !disposed) await startCurrent(previousId);
       return changed;
     } finally { changingSource.value = false; }
   }
