@@ -408,7 +408,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     active.stop = Promise.allSettled([
       releaseCapture,
       active.start.catch(() => {}).then(async () => {
-        if (active.published) await active.room.localParticipant.unpublishTrack(active.published, true);
+        if (active.published) await active.room.localParticipant.unpublishTrack(active.published, false);
       }),
     ]).then(results => {
       const failure = results.find(result => result.status === 'rejected');
@@ -1014,7 +1014,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         const track = screenAudioPublication(currentRoom.localParticipant)?.track;
         if (track) {
           retireRoomTrack(currentRoom, track);
-          void currentRoom.localParticipant.unpublishTrack(track, true).catch(reportNativeAudioCleanupFailure);
+          void currentRoom.localParticipant.unpublishTrack(track, track !== session.track).catch(reportNativeAudioCleanupFailure);
         }
         revision.value++;
       },
@@ -1346,7 +1346,6 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     let selectedCustomQuality = validateCustomScreenShareQuality(currentCustomScreenShareQuality.value);
     let nativeVideo: NativeScreenVideoSession | null = null;
     let shareResource: ScreenShareResource | null = null;
-    let nativeAudio: NativeScreenAudioSession | null = null;
     let nativeSourceId: string | null = null;
     let shareAudioRequested = false;
     let videoStartupStartedAt = 0;
@@ -1369,7 +1368,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       if (!enabled) {
         shareResource = screenShareResource;
         nativeVideo = shareResource?.videoSession ?? null;
-        nativeAudio = nativeScreenAudioSession;
+        const nativeAudio = nativeScreenAudioSession;
         if (shareResource) shareResource.stopping = true;
         const videoTrack = shareResource?.videoTrack ?? existingTrack;
         const shareAudioTrack = screenAudioPublication(participant)?.track;
@@ -1379,41 +1378,27 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         if (nativeAudio?.track && nativeAudio.track !== shareAudioTrack) retireRoomTrack(currentRoom, nativeAudio.track);
         if (screenShareResource === shareResource) screenShareResource = null;
         if (nativeScreenAudioSession === nativeAudio) nativeScreenAudioSession = null;
-        const nativeStop = nativeVideo?.stop(true);
-        await remoteControl.endShare(currentRoom, shareResource?.remoteShare ?? null);
-        let videoStopFailed = false;
-        let videoStopError: unknown;
-        let audioStopFailed = false;
-        let audioStopError: unknown;
+        // 由会话释放本地轨道，不能等 SDK 的取消发布或远控结束后才停采集。
+        const nativeStops = Promise.allSettled([nativeVideo?.stop(true), nativeAudio?.stop()]);
         try {
+          await remoteControl.endShare(currentRoom, shareResource?.remoteShare ?? null);
           await Promise.all([
             videoTrack ? participant.unpublishTrack(videoTrack, videoTrack !== nativeVideo?.track) : Promise.resolve(),
-            shareAudioTrack ? participant.unpublishTrack(shareAudioTrack, true) : Promise.resolve(),
+            shareAudioTrack ? participant.unpublishTrack(shareAudioTrack, shareAudioTrack !== nativeAudio?.track) : Promise.resolve(),
           ]);
         } finally {
-          try {
-            await nativeStop;
-          } catch (error) {
+          const [videoStop, audioStop] = await nativeStops;
+          if (videoStop.status === 'rejected') {
             nativeVideoStopFailed = true;
-            videoStopFailed = true;
-            videoStopError = error;
+            reportNativeAudioCleanupFailure(videoStop.reason);
             if (isCurrentTask() && shareResource && !screenShareResource) screenShareResource = shareResource;
-          }
-          try {
-            await nativeAudio?.stop();
-          } catch (error) {
-            audioStopFailed = true;
-            audioStopError = error;
-            reportNativeAudioCleanupFailure(error);
-            if (isCurrentTask() && nativeAudio && !nativeScreenAudioSession) {
-              nativeScreenAudioSession = nativeAudio;
-            }
-          }
-          if (!videoStopFailed && shareResource?.captureSessionId) {
+          } else if (shareResource?.captureSessionId) {
             remoteControl.completeNativeCleanup(shareResource.captureSessionId);
           }
-          if (videoStopFailed) throw videoStopError;
-          if (audioStopFailed) throw audioStopError;
+          // 声音管道的停止确认归主进程，旧发布失败不能阻止重新共享画面。
+          if (audioStop.status === 'rejected') reportNativeAudioCleanupFailure(audioStop.reason);
+          if (videoStop.status === 'rejected') throw videoStop.reason;
+          if (audioStop.status === 'rejected') throw audioStop.reason;
         }
         return;
       }
@@ -1513,12 +1498,13 @@ export function useRtcRoom(options?: RtcRoomOptions) {
               : '屏幕共享已停止，请重新开始共享。';
             retireRoomTrack(currentRoom, failedShareResource.videoTrack);
             void currentRoom.localParticipant.unpublishTrack(failedShareResource.videoTrack, false).catch(() => {});
-            const screenAudioTrack = screenAudioPublication(currentRoom.localParticipant)?.track ?? nativeScreenAudioSession?.track;
+            const nativeAudio = nativeScreenAudioSession;
+            const screenAudioTrack = screenAudioPublication(currentRoom.localParticipant)?.track ?? nativeAudio?.track;
             if (screenAudioTrack) {
               retireRoomTrack(currentRoom, screenAudioTrack);
-              void currentRoom.localParticipant.unpublishTrack(screenAudioTrack, true).catch(() => {});
+              void currentRoom.localParticipant.unpublishTrack(screenAudioTrack, screenAudioTrack !== nativeAudio?.track)
+                .catch(reportNativeAudioCleanupFailure);
             }
-            nativeAudio = nativeScreenAudioSession;
             nativeScreenAudioSession = null;
             void nativeAudio?.stop().catch(reportNativeAudioCleanupFailure);
             void failedVideoSession.stop().then(() => {
@@ -1634,7 +1620,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     } finally {
       captureSignal?.removeEventListener('abort', cancelCapture);
       // 4. 失败或旧房间的轨道只由本任务所属房间清理，避免碰到新房间的发布。
-      const releaseTracks = !published || !isCurrentTask();
+      const releaseTracks = enabled && (!published || !isCurrentTask());
       let unpublishing: Promise<void>[] = [];
       capturedTracks.forEach((track) => unpublishedTracks.value.delete(track));
       if (releaseTracks && capturedTracks.length) {
@@ -1673,10 +1659,6 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         }
       }
       if (unpublishing.length) await Promise.all(unpublishing);
-      if (nativeAudio && releaseTracks) {
-        if (nativeScreenAudioSession === nativeAudio) nativeScreenAudioSession = null;
-        await nativeAudio.stop().catch(reportNativeAudioCleanupFailure);
-      }
       operations.delete(source);
       if (activeRoom.value === currentRoom && pendingMedia.value === operations) {
         screenShareStarting.value = false;
@@ -1969,13 +1951,12 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         session = nativeScreenAudioSession;
         if (existingTrack) retireRoomTrack(currentRoom, existingTrack);
         if (nativeScreenAudioSession === session) nativeScreenAudioSession = null;
-        try {
-          if (existingTrack) await participant.unpublishTrack(existingTrack, true);
-        } finally {
-          // 管道停止的确认由主进程持有；页面只收尾这一代发布。
-          await session?.stop();
-        }
-        session = null;
+        const results = await Promise.allSettled([
+          session?.stop(),
+          existingTrack ? participant.unpublishTrack(existingTrack, existingTrack !== session?.track) : undefined,
+        ]);
+        const failure = results.find(result => result.status === 'rejected');
+        if (failure) throw failure.reason;
         return isCurrentTask();
       }
       if (existingTrack) return true;
@@ -2031,11 +2012,12 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         });
       }
       if (enabled && session && (!published || !isCurrentTask())) {
+        let unpublishing;
         if (audioTrack) {
           retireRoomTrack(currentRoom, audioTrack);
           const publication = screenAudioPublication(currentRoom.localParticipant);
           if (publication?.track === audioTrack) {
-            await currentRoom.localParticipant.unpublishTrack(audioTrack, true).catch(reportNativeAudioCleanupFailure);
+            unpublishing = currentRoom.localParticipant.unpublishTrack(audioTrack, false).catch(reportNativeAudioCleanupFailure);
           }
         }
         try {
@@ -2044,6 +2026,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
           reportNativeAudioCleanupFailure(error);
           if (isCurrentTask()) notice.value = '共享声音尚未确认停止，请稍后重试。';
         } finally {
+          await unpublishing;
           if (nativeScreenAudioSession === session) nativeScreenAudioSession = null;
         }
       }

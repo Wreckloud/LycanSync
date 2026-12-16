@@ -142,6 +142,7 @@ vi.mock('./nativeScreenAudio', () => ({
     }
     stop() {
       if (!this.stopPromise) {
+        this.track.stop();
         this.stopPromise = (async () => {
           if (this.sessionId) await this.desktop!.stopNativeScreenAudio(this.sessionId);
         })();
@@ -763,7 +764,7 @@ describe('room media lifecycle', () => {
       await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
       await waitForSharedAudio();
       const participant = mockRoom().localParticipant;
-      const old = participant.getTrackPublication(Track.Source.ScreenShareAudio) as { trackSid: string };
+      const old = participant.getTrackPublication(Track.Source.ScreenShareAudio) as { trackSid: string; track: { stop(): void } };
       rtcMocks.nativeAudioStops.mockReturnValueOnce(stopped.promise);
       const switching = direction === 'toMusic' ? rtc.startApplicationAudio(musicSource) : rtc.setScreenShareAudioEnabled(true);
       await vi.waitFor(() => expect(rtcMocks.nativeAudioStops).toHaveBeenCalledOnce());
@@ -776,6 +777,7 @@ describe('room media lifecycle', () => {
       expect(allowed().some(sids => sids.includes(next.trackSid))).toBe(false);
       stopped.resolve({ changed: true });
       expect(await switching).toBe(true);
+      expect(old.track.stop).toHaveBeenCalledOnce();
       expect(allowed().some(sids => sids.includes(next.trackSid))).toBe(true);
       expect(allowed().some(sids => sids.includes(old.trackSid) && sids.includes(next.trackSid))).toBe(false);
       const latest = rtcMocks.subscriptionPermissions.at(-1)!.permissions as Array<{ allowedTrackSids: string[] }>;
@@ -1349,7 +1351,8 @@ describe('room media lifecycle', () => {
       const audioTrack = rtcMocks.published.mock.calls.find(call => call[1]?.source === Track.Source.ScreenShareAudio)![0];
       await rtc.setMediaEnabled(Track.Source.ScreenShare, false);
       audioPublish.resolve();
-      await vi.waitFor(() => expect(rtcMocks.unpublishing).toHaveBeenCalledWith(audioTrack, true));
+      await vi.waitFor(() => expect(rtcMocks.unpublishing).toHaveBeenCalledWith(audioTrack, false));
+      expect(audioTrack.stop).toHaveBeenCalledOnce();
       await vi.waitFor(() => expect(mockRoom().localParticipant.getTrackPublication(Track.Source.ScreenShareAudio)).toBeUndefined());
       const grantedSids = rtcMocks.subscriptionPermissions.flatMap(entry =>
         (entry.permissions as Array<{ allowedTrackSids: string[] }>).flatMap(permission => permission.allowedTrackSids));
@@ -3920,11 +3923,28 @@ describe('room media lifecycle', () => {
       ]);
 
       await rtc.setMediaEnabled(Track.Source.ScreenShare, false);
+      expect(rtcMocks.published.mock.calls[1][0].stop).toHaveBeenCalledOnce();
       expect(rtcMocks.nativeAudioStops).toHaveBeenCalledWith(rtcMocks.nativeAudioStarts.mock.calls.find(call => call[1] === 'native-session')?.[2]);
       expect(rtcMocks.nativeStops).toHaveBeenCalledWith('native-session');
     } finally {
       scope.stop();
     }
+  });
+
+  it('停止共享时声音清理失败仍能重新开始画面，由主进程确认新声音是否可用', async () => {
+    const failure = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await withWindowAudioShare(async (rtc) => {
+        await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
+        await waitForSharedAudio();
+        rtcMocks.nativeAudioStops.mockRejectedValueOnce(new Error('screenShareAudioStopFailed'));
+        await rtc.setMediaEnabled(Track.Source.ScreenShare, false);
+        expect(rtc.notice.value).toContain('发生问题');
+        rtcMocks.selectedSources.mockResolvedValueOnce({ sourceId: 'window:2:0', shareAudio: false });
+        await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
+        expect(rtc.screenShareActive.value).toBe(true);
+      });
+    } finally { failure.mockRestore(); }
   });
 
   it('关闭声音失败后可在同一画面重开，未确认的重试失败仍可离房', async () => {
@@ -4036,6 +4056,25 @@ describe('room media lifecycle', () => {
     }
   }
 
+  it.each(['声音', '整个共享'])('关闭%s时取消发布尚未返回也要释放本地声音', async (target) => {
+    await withWindowAudioShare(async (rtc) => {
+      await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
+      await waitForSharedAudio();
+      const pending = deferred<void>();
+      rtcMocks.unpublishing.mockImplementation(() => pending.promise);
+      const stop = target === '声音' ? rtc.setScreenShareAudioEnabled(false)
+        : rtc.setMediaEnabled(Track.Source.ScreenShare, false);
+      try {
+        await vi.waitFor(() => expect(rtcMocks.unpublishing).toHaveBeenCalled());
+        expect(rtcMocks.nativeAudioStops).toHaveBeenCalledOnce();
+      } finally {
+        pending.resolve();
+        await stop;
+      }
+      expect(rtcMocks.published.mock.calls[1][0].stop).toHaveBeenCalledOnce();
+    });
+  });
+
   it.each(['声音', '画面'])('共享窗口关闭时，%s先结束也静默撤下两条轨道', async (first) => {
     await withWindowAudioShare(async (rtc) => {
       await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
@@ -4047,7 +4086,8 @@ describe('room media lifecycle', () => {
       await vi.waitFor(() => expect(rtc.screenShareActive.value).toBe(false));
       expect(rtc.notice.value).toBe('');
       expect(rtcMocks.unpublishing).toHaveBeenCalledWith(rtcMocks.published.mock.calls[0][0], false);
-      expect(rtcMocks.unpublishing).toHaveBeenCalledWith(rtcMocks.published.mock.calls[1][0], true);
+      expect(rtcMocks.published.mock.calls[1][0].stop).toHaveBeenCalledOnce();
+      expect(rtcMocks.unpublishing).toHaveBeenCalledWith(rtcMocks.published.mock.calls[1][0], false);
     });
   });
 
@@ -4081,7 +4121,8 @@ describe('room media lifecycle', () => {
       expect(rtc.notice.value).toContain('共享声音已停止，画面仍在共享（声音连接已中断）');
       expect(rtc.screenShareActive.value).toBe(true);
       expect(rtcMocks.unpublishing).toHaveBeenCalledOnce();
-      expect(rtcMocks.unpublishing).toHaveBeenCalledWith(rtcMocks.published.mock.calls[1][0], true);
+      expect(rtcMocks.published.mock.calls[1][0].stop).toHaveBeenCalledOnce();
+      expect(rtcMocks.unpublishing).toHaveBeenCalledWith(rtcMocks.published.mock.calls[1][0], false);
     });
   });
 
