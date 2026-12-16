@@ -125,7 +125,12 @@ function state(entry: RecordingLibraryEntry) {
   if (entry.availability === 'unavailable') return '暂时无法读取';
   return entry.state === 'saved' ? '已保存' : '保存未确认，请检查原片';
 }
-watch(() => [props.status.recordingId, props.status.phase], () => { void library.load(); });
+function fileSize(entry: RecordingLibraryEntry) {
+  const bytes = entry.state === 'recording' && props.status.recordingId === entry.id
+    ? Math.max(props.status.bytes, entry.bytes ?? 0) : entry.bytes;
+  return bytes === null ? '' : ` · ${(bytes / 1024 / 1024).toFixed(1)} MiB`;
+}
+watch([() => props.status.recordingId, () => props.status.phase], () => { void library.load(); });
 watch(entries, () => {
   // 已删除的录像退场后，将丢失的键盘焦点留在管理器内。
   if (document.activeElement === document.body && !dialog.value?.inert) dialog.value?.focus();
@@ -169,7 +174,7 @@ onScopeDispose(() => window.removeEventListener('focus', refreshOnReturn));
               </RecordingThumbnail>
               <span class="library-description">
                 <strong>{{ title(entry) }}</strong>
-                <small>{{ duration(entry.durationMs) }}<template v-if="entry.bytes !== null"> · {{ (entry.bytes / 1024 / 1024).toFixed(1) }} MiB</template></small>
+                <small>{{ duration(entry.durationMs) }}{{ fileSize(entry) }}</small>
                 <small v-if="entry.state !== 'saved'">{{ state(entry) }}</small>
               </span>
             </button>
