@@ -21,8 +21,9 @@ export interface UnreadSnapshot {
 
 type ActivityResponse = (GroupActivity | UnreadSnapshot) & { preview?: ChatMessagePreview };
 
-export function useChatActivity({ desktop, getReadingGroup, getGroupName, openGroup }: {
+export function useChatActivity({ desktop, monitorSharePending, getReadingGroup, getGroupName, openGroup }: {
   desktop: Window['lycanDesktop'];
+  monitorSharePending: () => boolean;
   getReadingGroup: () => string | null;
   getGroupName: (groupId: string) => string | undefined;
   openGroup: (groupId: string) => void;
@@ -43,6 +44,9 @@ export function useChatActivity({ desktop, getReadingGroup, getGroupName, openGr
     if (!multiDeviceEnabled()) markRead(groupId);
   }, { flush: 'sync' });
   const includePreview = () => Boolean(desktop && desktopChatNotificationsEnabled.value && desktopChatPreviewEnabled.value);
+  watch(monitorSharePending, pending => {
+    if (pending) desktop?.dismissChatNotice(null);
+  }, { flush: 'sync' });
   watch([desktopChatNotificationsEnabled, desktopChatPreviewEnabled], () => {
     if (!includePreview()) desktop?.dismissChatNotice(null);
     if (request) void listen();
@@ -51,7 +55,7 @@ export function useChatActivity({ desktop, getReadingGroup, getGroupName, openGr
   function notify(groupId: string, count: number, preview?: ChatMessagePreview) {
     if (!desktop || !desktopChatNotificationsEnabled.value) return;
     desktop.showChatNotice(groupId, getGroupName(groupId) ?? '', count,
-      includePreview() ? chatNotificationText(preview) : undefined);
+      includePreview() && !monitorSharePending() ? chatNotificationText(preview) : undefined);
   }
 
   function applySnapshot(group: UnreadSnapshot, preview?: ChatMessagePreview) {

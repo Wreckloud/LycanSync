@@ -67,7 +67,10 @@ test('群聊红点、Windows 通知打开目标群及桌面通知设置', async 
       globalThis.chatTestNotices = [];
       globalThis.chatTestClosed = [];
       Notification.prototype.close = function (this: Electron.Notification) { globalThis.chatTestClosed.push(this); };
-      Notification.prototype.show = function (this: Electron.Notification) { globalThis.chatTestNotices.push(this); };
+      Notification.prototype.show = function (this: Electron.Notification) {
+        globalThis.chatTestNotices.push(this);
+        this.emit('show');
+      };
     });
     const page = await application.firstWindow();
     expect(await application.evaluate(() => globalThis.chatTestWindowsAppId)).toBe('com.lycansync.desktop.dev');

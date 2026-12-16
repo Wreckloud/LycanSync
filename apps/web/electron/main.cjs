@@ -501,7 +501,7 @@ const nativeVideo = createNativeVideoSession({ host: obsCaptureHost, mediaHelper
   getBridge: () => nativeMediaBridge ??= loadNativeMediaBridge(), getWindow: () => mainWindow, sharedTexture,
   getRecording: () => recording, screenAudio: nativeScreenAudio, getGameFollow: () => leagueCaptureFollow,
   isClosing: () => closing, setMediaBackgroundActive, writeDiagnostic: writeMediaDiagnostic, recordFailure: recordVideoFailure,
-  onMonitorStarting: () => desktopTray.dismissChatNotice(null),
+  onMonitorStarting: desktopTray.prepareMonitorShare,
   onCaptureStopping: annotationOverlay.stop });
 
 const recordingVoice = createRecordingVoice();

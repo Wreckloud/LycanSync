@@ -34,7 +34,7 @@ function fixture(context, saved) {
   class Notification extends EventEmitter {
     constructor(options) { super(); this.options = options; remoteNotices.push(this); }
     static isSupported() { return true; }
-    show() { this.shown = true; }
+    show() { this.shown = true; this.emit('show'); }
     close() { this.closed = true; }
   }
   const options = { Tray, Menu: { buildFromTemplate: menu => menu }, Notification, iconPath: resolve(__dirname, 'tray.ico'),
@@ -199,6 +199,43 @@ test('整屏采集开始即收起旧预览，停止前隐藏正文，窗口采�
   video = { sourceKind: 'window' };
   notify();
   assert.deepEqual(f.remoteNotices[3].options, { title: 'LycanSync · 车队（3 条未读）', body: '小狼：今晚开黑吗？', silent: true });
+});
+
+test('整屏等待已被替换的异步预览，迟到横幅收起后才能继续，纯计数不阻塞', async context => {
+  const f = fixture(context);
+  f.window.focused = false;
+  f.options.Notification.prototype.show = () => {};
+  const tray = createDesktopTray({ ...f.options, isSharingMonitor: () => false });
+  tray.showChatNotice('a', '群', 1, assert.fail, '旧正文');
+  tray.showChatNotice('a', '群', 2, assert.fail, '新正文');
+  tray.showChatNotice('b', '另一群', 1, assert.fail);
+  let ready = false;
+  const waiting = tray.prepareMonitorShare().then(() => { ready = true; });
+  const [old, latest] = f.remoteNotices;
+  assert.equal(old.closed, undefined);
+  latest.emit('show');
+  assert.equal(latest.closed, true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ready, false);
+  old.emit('show');
+  await waiting;
+  assert.equal(old.closed, true);
+  old.emit('click');
+});
+
+test('正文一直没有显示结果时阻止整屏，迟到的结果仍会被清理', async context => {
+  const f = fixture(context);
+  f.window.focused = false;
+  f.options.Notification.prototype.show = () => {};
+  const tray = createDesktopTray({ ...f.options, isSharingMonitor: () => false });
+  tray.showChatNotice('a', '群', 1, assert.fail, '正文');
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const waiting = assert.rejects(tray.prepareMonitorShare(), /chatPreviewPending/);
+  context.mock.timers.tick(2000);
+  await waiting;
+  f.remoteNotices[0].emit('show');
+  assert.equal(f.remoteNotices[0].closed, true);
+  await tray.prepareMonitorShare();
 });
 
 test('被控期间托盘提供独立的停止入口，使用后既不退出也不唤起窗口', context => {

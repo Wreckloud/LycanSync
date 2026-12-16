@@ -116,6 +116,7 @@ function captureErrorMessage(error: unknown, source: MediaSource): string {
     if (source === Track.Source.ScreenShare) {
       if (code === 'nativeVideoStopNotConfirmed' || code === 'obsCaptureStopUnconfirmed') return SCREEN_SHARE_STOP_NOTICE;
       if (code === 'nativeVideoFirstFrameTimeout') return '未能取得共享画面，已停止共享。请重新选择窗口或屏幕。';
+      if (code === 'chatPreviewPending') return '消息通知尚未收起，未开始共享整个屏幕。请稍后重试或改为共享窗口。';
       if (code === 'dxgiMonitorUnavailable') return '所选显示器暂不支持无边框共享，请确认显示器连接后重试。';
       if (code === 'dxgiAdapterMismatch') return '无法共享所选屏幕，本次共享已停止。请重新选择屏幕后重试。';
       if (code === 'dxgiCaptureUnsupported') return '当前显示环境无法共享整个屏幕，请选择要共享的窗口。';
@@ -204,6 +205,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   const roomsWithMicrophoneCleanupFailure = new WeakSet<Room>();
   const screenShareActive = ref(false);
   const screenShareStarting = ref(false);
+  const monitorSharePending = ref(false);
   const screenShareSelectionCancelled = ref(false);
   const remoteAudioSubscriptions = new Map<string, boolean>();
   const tracksByRoom = new WeakMap<Room, RoomTrackRegistry>();
@@ -954,6 +956,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     busySources.value = [];
     screenShareActive.value = false;
     screenShareStarting.value = false;
+    monitorSharePending.value = false;
     screenShareSelectionCancelled.value = false;
     microphoneProcessor = null;
     room.value = null;
@@ -1420,6 +1423,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         const selection = selectedSource ?? await selectSource!(capabilitiesPromise);
         if (!isCurrentTask() || screenShareSelectionCancelled.value || !selection) return;
         screenShareStarting.value = true;
+        monitorSharePending.value = selection.sourceId.startsWith('monitor:');
         // 仅共享画面时直接走原生启动校验，声音能力可以稍后补充。
         const pictureOnly = selection.pictureOnly === true && !selection.shareAudio;
         const capabilities = pictureOnly ? undefined : await capabilitiesPromise;
@@ -1649,6 +1653,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       operations.delete(source);
       if (activeRoom.value === currentRoom && pendingMedia.value === operations) {
         screenShareStarting.value = false;
+        if (enabled) monitorSharePending.value = false;
         screenShareSelectionCancelled.value = false;
       }
       if (activeRoom.value === currentRoom && pendingMedia.value === operations) busySources.value = [...operations];
@@ -1880,6 +1885,8 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       // 选择期间保留原共享；只有确认且原房间、采集仍有效时才撤销授权并重建。
       const selection = await selectSource(desktop.getNativeMediaCapabilities());
       if (!selection || activeRoom.value !== currentRoom || screenShareResource !== resource) return false;
+      // 旧来源停止后到新采集建立前，主进程暂时没有来源可供判断。
+      monitorSharePending.value = selection.sourceId.startsWith('monitor:');
       await beforeChange?.();
       if (activeRoom.value !== currentRoom || screenShareResource !== resource) return false;
       await setMediaEnabled(Track.Source.ScreenShare, false);
@@ -1894,6 +1901,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       if (activeRoom.value === currentRoom) notice.value = captureErrorMessage(error, Track.Source.ScreenShare);
       return false;
     } finally {
+      if (activeRoom.value === currentRoom) monitorSharePending.value = false;
       screenShareSourceBusy.value = false;
     }
   }
@@ -2035,7 +2043,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   }
 
   return { revision, speakerRevision, room, playbackContext, status, joinStage, participants, notice, noticeEvent, needsAudioPlayback, busySources, screenShareActive,
-    screenShareStarting, startApplicationAudio, stopApplicationAudio, applicationAudioSource, applicationAudioBusy,
+    screenShareStarting, monitorSharePending, startApplicationAudio, stopApplicationAudio, applicationAudioSource, applicationAudioBusy,
     listening, microphoneIntent, microphoneEnabled,
     currentScreenShareQuality, currentCustomScreenShareQuality, screenShareQualityBusy, setScreenShareQuality,
     get screenShareNeedsFrameRateRecovery() { return screenShareResource?.videoSession.needsFrameRateRecovery === true; },

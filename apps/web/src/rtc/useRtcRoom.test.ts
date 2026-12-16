@@ -2288,6 +2288,40 @@ describe('room media lifecycle', () => {
     }
   });
 
+  it('窗口切整屏和整屏互切从确认到启动连续隐藏正文，启动失败解除保护', async () => {
+    configureNativeScreenDesktop();
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom({ inputGain: 1,
+      processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: false },
+      events: { selectNativeScreenSource: rtcMocks.selectedSources },
+    }))!;
+    try {
+      await rtc.join('monitor-change');
+      await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
+      const states: boolean[] = [];
+      for (const sourceId of ['monitor:1:0', 'monitor:2:0']) {
+        rtcMocks.selectedSources.mockResolvedValueOnce({ sourceId, shareAudio: false });
+        rtcMocks.nativeStops.mockImplementationOnce(async () => {
+          states.push(rtc.monitorSharePending.value);
+          return { changed: true };
+        });
+        rtcMocks.nativeStarts.mockImplementationOnce(async () => {
+          states.push(rtc.monitorSharePending.value);
+          return { sessionId: sourceId + '-session', changed: true };
+        });
+        expect(await rtc.changeScreenShareSource(async () => { states.push(rtc.monitorSharePending.value); })).toBe(true);
+        expect(rtc.monitorSharePending.value).toBe(false);
+      }
+      expect(states).toEqual([true, true, true, true, true, true]);
+      rtcMocks.selectedSources.mockResolvedValueOnce({ sourceId: 'monitor:1:0', shareAudio: false });
+      rtcMocks.nativeStarts.mockRejectedValueOnce(new Error('chatPreviewPending'));
+      expect(await rtc.changeScreenShareSource()).toBe(false);
+      expect(rtc.notice.value).toContain('消息通知尚未收起');
+      expect(rtc.monitorSharePending.value).toBe(false);
+      expect(mockRoom().localParticipant.getTrackPublication(Track.Source.ScreenShare)).toBeUndefined();
+    } finally { await rtc.leave(); scope.stop(); }
+  });
+
   it('更换来源时原采集停止未确认，不叠加新采集', async () => {
     configureNativeScreenDesktop();
     const scope = effectScope();
