@@ -14,8 +14,7 @@ describe('更新确认卡片', () => {
   it('展示版本和中断影响，取消在左、立即更新在右，无反馈时不占空白', async () => {
     const html = await renderDialog();
     expect(html).toContain('更新 LycanSync 到 0.0.10？');
-    expect(html).toContain('更新将结束当前通话和屏幕共享。');
-    expect(html).toContain('更新完成后，LycanSync 会自动重新打开。');
+    expect(html).toContain('更新将结束当前通话和屏幕共享。更新完成后，LycanSync 会自动重新打开。');
     expect(html).not.toContain('重启');
     expect(html).toContain('role="dialog"');
     expect(html).toContain('class="card-actions"');
