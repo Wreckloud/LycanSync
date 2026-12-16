@@ -798,12 +798,14 @@ test('仅服主显示邀请面板且生成链接只在成功后展示', async ({
   expect(Math.abs(invite!.width - recovery!.width)).toBeLessThan(1);
   expect(links!.width).toBeGreaterThan(invite!.width * 2);
   const ownerActions = page.locator('.owner-account-actions');
-  await expect(ownerActions.locator('code')).toHaveText('sudo python3 install.py --owner-login');
+  const command = ownerActions.locator('code');
+  await expect(command).toHaveText('sudo python3 install.py --owner-login');
   const copyCommand = ownerActions.getByRole('button', { name: '复制命令' });
   const transfer = ownerActions.getByRole('button', { name: '转让服主', exact: true });
   await expect(transfer).toBeVisible();
   const copyBounds = (await copyCommand.boundingBox())!;
   const transferBounds = (await transfer.boundingBox())!;
+  expect((await command.boundingBox())!.x).toBe((await ownerActions.boundingBox())!.x);
   expect(Math.abs(copyBounds.x + copyBounds.width - transferBounds.x - transferBounds.width)).toBeLessThan(1);
   await copyCommand.click();
   await expect(ownerActions.getByRole('button', { name: '已复制' })).toHaveCSS('width', `${copyBounds.width}px`);

@@ -41,8 +41,8 @@ async function copyCommand() {
   gap: 8px;
   min-width: 0;
   padding: 10px var(--command-padding);
-  /* 背景延伸到正文留白，复制按钮与同页操作右对齐。 */
-  margin-inline-end: calc(-1 * var(--command-padding));
+  /* 背景向两侧延伸，命令和复制按钮仍与正文两端对齐。 */
+  margin-inline: calc(-1 * var(--command-padding));
   border-radius: 6px;
   background: var(--background);
 }
