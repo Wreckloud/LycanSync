@@ -28,6 +28,10 @@ function isForwarded(demand: ViewDemand, state: ViewingState) {
   return demand.reason === 'visible' && !(state.pausePreviews && demand.onNetworkPause);
 }
 
+export function screenShareViewRevision(publication: RemoteTrackPublication) {
+  return viewingDemands.get(publication)?.revision;
+}
+
 export function screenShareViewKinds(publication: RemoteTrackPublication) {
   const visible = [...(viewingDemands.get(publication)?.demands ?? [])].filter(demand => demand.reason === 'visible');
   return { primary: visible.some(demand => !demand.onNetworkPause), preview: visible.some(demand => demand.onNetworkPause) };

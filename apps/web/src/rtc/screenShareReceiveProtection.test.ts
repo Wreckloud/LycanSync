@@ -3,11 +3,16 @@ import { ConnectionState, Track, VideoQuality, type Participant, type RemotePart
 import { createMediaDiagnosticsSampler } from '../diagnostics/mediaDiagnostics';
 import { classifyScreenShareReception, createScreenShareReceivePolicy, startScreenShareReceiveProtection } from './screenShareReceiveProtection';
 
-const { refresh } = vi.hoisted(() => ({ refresh: vi.fn(() => true) }));
+const { refresh, viewingReport } = vi.hoisted(() => ({
+  refresh: vi.fn(() => true),
+  viewingReport: vi.fn((publication: { revision: number; observeRecovery: boolean }) =>
+    publication.observeRecovery ? { revision: publication.revision } : null),
+}));
 
 vi.mock('./screenShareViewing', () => ({
-  readScreenShareViewing: (publication: { revision: number; observeRecovery: boolean }) =>
-    publication.observeRecovery ? { revision: publication.revision } : null,
+  readScreenShareViewing: viewingReport,
+  screenShareViewRevision: (publication: { revision: number; observeRecovery: boolean }) =>
+    publication.observeRecovery ? publication.revision : undefined,
   refreshVisibleScreenShare: refresh,
   screenShareViewKinds: (publication: { primary: boolean; visible?: boolean }) => ({
     primary: publication.visible !== false && publication.primary,
@@ -24,6 +29,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   refresh.mockClear();
+  viewingReport.mockClear();
 });
 
 const healthy = { loss: 0, packets: 100, lost: 0, concealment: 0, videoStalled: false, framesDecoded: 60, freezeDuration: 0 };
@@ -348,6 +354,26 @@ it.each(['关闭旧窗口', '旧发布离房', '同一发布换轨'] as const)('
   }
 });
 
+it('所有画面隐藏时每轮只检查一次成员，保留降档上限并解除预览暂停', async () => {
+  const f = receiving();
+  try {
+    await f.reduce();
+    f.main.visible = f.preview.visible = false;
+    const lookup = vi.spyOn(f.room.remoteParticipants.get('main')!, 'getTrackPublication');
+    const read = vi.spyOn(f.main.track, 'getRTCStatsReport');
+    for (let i = 0; i < 5; i++) await f.tick();
+    expect(lookup).toHaveBeenCalledTimes(5);
+    expect(read).not.toHaveBeenCalled();
+    expect(f.preview.paused).toBe(false);
+    expect(f.main.quality).toBe(VideoQuality.MEDIUM);
+    f.main.visible = f.preview.visible = true;
+    await f.tick();
+    expect(read).toHaveBeenCalledOnce();
+    expect(f.preview.paused).toBe(true);
+    expect(f.main.quality).toBe(VideoQuality.MEDIUM);
+  } finally { f.stop(); }
+});
+
 it('下行收包恢复但没有收到完整帧时，只刷新受影响的观看轨道一次', async () => {
   const f = receiving();
   try {
@@ -357,6 +383,7 @@ it('下行收包恢复但没有收到完整帧时，只刷新受影响的观看�
     expect(refresh).not.toHaveBeenCalled();
     await f.recoveryProbe();
     expect(refresh).toHaveBeenCalledExactlyOnceWith(f.main, expect.any(AbortSignal));
+    expect(viewingReport).not.toHaveBeenCalled();
     for (let i = 0; i < 4; i++) await f.tick({ packets: 75, lost: 25, frames: 0 }, {});
     for (let i = 0; i < 5; i++) await f.recoveryProbe();
     expect(refresh).toHaveBeenCalledTimes(1);

@@ -1,7 +1,7 @@
 import { ConnectionState, Track, VideoQuality, type RemoteTrackPublication, type Room } from 'livekit-client';
 import { audioCounters, readAudioQuality } from '../diagnostics/audioQuality';
 import { readTrackStats } from './mediaStats';
-import { limitScreenShareReceiving, readScreenShareViewing, refreshVisibleScreenShare, screenShareViewKinds } from './screenShareViewing';
+import { limitScreenShareReceiving, refreshVisibleScreenShare, screenShareViewKinds, screenShareViewRevision } from './screenShareViewing';
 
 const SAMPLE_MS = 2_000;
 const SAMPLE_TIMEOUT_MS = 1_000;
@@ -184,7 +184,7 @@ export function startScreenShareReceiveProtection(room: Room) {
     const last = lastProbe.get(track);
     if (!start || start.frames === undefined || start.completeFrames === undefined
       || (last?.counters.id === start.counters.id && start.frames === last.frames)) return;
-    let revision = readScreenShareViewing(publication)?.revision;
+    let revision = screenShareViewRevision(publication);
     if (revision === undefined) return;
     // 同一条轨道在重新解码前只观察一次，避免长时间断流时持续高频采样。
     lastProbe.set(track, start);
@@ -196,7 +196,7 @@ export function startScreenShareReceiveProtection(room: Room) {
     const stillWatching = () => !stopped && performance.now() < until && performance.now() >= refreshAvailableAt
       && room.state === ConnectionState.Connected
       && publication.track === track && publication.isEnabled && !publication.isMuted
-      && (readScreenShareViewing(publication)?.revision === revision
+      && (screenShareViewRevision(publication) === revision
         || (watchingPreview && screenShareViewKinds(publication).primary));
 
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -227,7 +227,7 @@ export function startScreenShareReceiveProtection(room: Room) {
       // 同一轨道从卡片进入主画面时，重新累计干净收包时间，不延长本次观察期限。
       if (watchingPreview && screenShareViewKinds(publication).primary) {
         watchingPreview = false;
-        revision = readScreenShareViewing(publication)?.revision;
+        revision = screenShareViewRevision(publication);
         samples.splice(0, samples.length, current);
       }
       while (samples.length > 1 && timestamp - samples[1].counters.timestamp >= RECOVERY_OBSERVATION_MS) samples.shift();
@@ -293,9 +293,9 @@ export function startScreenShareReceiveProtection(room: Room) {
   async function poll() {
     for (const probe of recoveryProbes.values()) if (!probe.stillWatching()) probe.cancel();
     if (stopped || polling) return;
-    const pending = receivingTracks();
+    let current = receivingTracks();
     const batch = Math.floor(pollCount++ / BATCH_POLLS);
-    let selectedVideo = pending.videoShares;
+    let selectedVideo = current.videoShares;
     if (selectedVideo.length > MAX_TRACKS_PER_KIND) {
       const primary = selectedVideo.filter(share => share.primary);
       const previews = selectedVideo.filter(share => !share.primary);
@@ -304,17 +304,22 @@ export function startScreenShareReceiveProtection(room: Room) {
       selectedVideo = [...selectedPrimary, ...trackBatch(previews, MAX_TRACKS_PER_KIND - selectedPrimary.length, batch)];
     }
     polling = true;
-    const deadline = sampleDeadline(SAMPLE_TIMEOUT_MS);
+    let deadline: ReturnType<typeof sampleDeadline> | undefined;
     try {
-      const [videoSamples, audioSamples] = await Promise.all([
-        sampleTracks(selectedVideo, 'video', deadline),
-        sampleTracks(trackBatch(pending.microphones, MAX_TRACKS_PER_KIND, batch), 'audio', deadline),
-      ]);
-      if (stopped) return;
-      // 统计异步返回，只用当前仍在接收的发布和音视频轨道判断保护与恢复。
-      const { shares, videoShares, microphones } = receivingTracks();
-      const video = currentSamples(videoShares, videoSamples);
-      const audio = currentSamples(microphones, audioSamples);
+      let videoSamples, audioSamples;
+      if (selectedVideo.length) {
+        deadline = sampleDeadline(SAMPLE_TIMEOUT_MS);
+        [videoSamples, audioSamples] = await Promise.all([
+          sampleTracks(selectedVideo, 'video', deadline),
+          sampleTracks(trackBatch(current.microphones, MAX_TRACKS_PER_KIND, batch), 'audio', deadline),
+        ]);
+        if (stopped) return;
+        // 只有异步采样后才需要重新核对轨道。没有可收画面时仍按当前布局应用保护。
+        current = receivingTracks();
+      }
+      const { shares, videoShares, microphones } = current;
+      const video = videoSamples ? currentSamples(videoShares, videoSamples) : [];
+      const audio = audioSamples ? currentSamples(microphones, audioSamples) : [];
       const hasPrimary = shares.some(({ publication, primary }) => primary && publication.track && !publication.isMuted);
       const hasSecondary = hasPrimary && shares.some(share => share.preview && !share.primary);
       const allTracksSampled = video.length === videoShares.length && audio.length === microphones.length;
@@ -339,7 +344,7 @@ export function startScreenShareReceiveProtection(room: Room) {
           && sample.loss !== null && sample.loss >= SEVERE_LOSS_PERCENT) watchForStalledRecovery(publication, track);
       }
     } finally {
-      deadline.clear();
+      deadline?.clear();
       polling = false;
     }
   }
