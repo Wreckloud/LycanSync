@@ -9,16 +9,16 @@ function createNativeScreenAudio({ host: obsCaptureHost, applicationHost, getVid
   let nativeScreenAudioSession;
   let lastScreenAudioDroppedChunks = 0;
 
-  function finishNativeScreenAudioPipe(audio, { destroy = false } = {}) {
-    if (!audio) return;
-    audio.stopping = true;
-    clearTimeout(audio.sourceCheckTimer);
-    audio.queue.length = 0;
-    audio.inFlight = undefined;
-    audio.buffer = Buffer.alloc(0);
-    if (audio.socket && !audio.socket.destroyed) {
-      if (destroy) audio.socket.destroy(); else audio.socket.end();
+  function finishNativeScreenAudioPipe(audio) {
+    if (!audio.stopping) {
+      audio.stopping = true;
+      if (audio.sourceCheckTimer) clearTimeout(audio.sourceCheckTimer);
+      audio.queue.length = 0;
+      audio.inFlight = undefined;
+      audio.buffer = undefined;
+      if (audio.socket && !audio.socket.destroyed) audio.socket.destroy();
     }
+    // 启动期间取消时，管道可能在首次清理之后才开始监听。
     if (audio.server.listening) audio.server.close();
   }
 
@@ -27,7 +27,7 @@ function createNativeScreenAudio({ host: obsCaptureHost, applicationHost, getVid
     if (!audio || audio.sessionId !== sessionId
         || (pipeId !== undefined && pipeId !== audio.pipeId)) return;
     notifyNativeScreenAudioError(audio, 'screenShareAudioFailed');
-    finishNativeScreenAudioPipe(audio, { destroy: true });
+    finishNativeScreenAudioPipe(audio);
     lastScreenAudioDroppedChunks = audio.droppedChunks + audio.rendererDroppedChunks;
     if (nativeScreenAudioSession === audio) nativeScreenAudioSession = undefined;
   }
@@ -133,7 +133,7 @@ function createNativeScreenAudio({ host: obsCaptureHost, applicationHost, getVid
       });
     }
     const safeCode = /^[a-z][A-Za-z0-9]{0,63}$/.test(code) ? code : 'screenShareAudioFailed';
-    finishNativeScreenAudioPipe(audio, { destroy: true });
+    finishNativeScreenAudioPipe(audio);
     if (audio.publicationId && mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
       mainWindow.webContents.send('media:native-screen-audio-error', { sessionId: audio.publicationId, code: safeCode });
     }
@@ -212,7 +212,7 @@ function createNativeScreenAudio({ host: obsCaptureHost, applicationHost, getVid
         sendNextNativeScreenAudioChunk(audio);
         return format;
       } catch (error) {
-        finishNativeScreenAudioPipe(audio, { destroy: true });
+        finishNativeScreenAudioPipe(audio);
         try { if (nativeScreenAudioSession === audio) await stopScreenAudioCapture(audio); }
         catch (cleanupError) {
           throw new AggregateError([error, cleanupError], '共享声音启动失败，请重启应用后再试。');
@@ -248,7 +248,7 @@ function createNativeScreenAudio({ host: obsCaptureHost, applicationHost, getVid
     audio.stopPromise = (async () => {
       const helperStop = stopScreenAudioCapture(audio);
       // 先切断本机交付，再等待来源清理；失败时保留身份，不能重新启动声音。
-      finishNativeScreenAudioPipe(audio, { destroy: true });
+      finishNativeScreenAudioPipe(audio);
       try {
         const result = await helperStop;
         if (nativeScreenAudioSession === audio) nativeScreenAudioSession = undefined;

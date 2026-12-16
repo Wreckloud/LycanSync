@@ -1022,6 +1022,25 @@ test('停止声音后迟到的管道连接立即断开，不等待宿主停止�
   }
 });
 
+test('伴奏宿主意外停止后只清一次来源定时器，迟到声音不能重新进入交付队列', async context => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const host = {
+    state: { videoSessionId: sessionId },
+    startApplicationAudio: async () => audioFormat,
+    shutdown: context.mock.fn(async () => {}),
+  };
+  const f = mainScreenAudioFixture({ applicationHost: host, applicationSourceAvailable: () => true });
+  await f.capture.start('player', sessionId, sessionId, { pid: 37 });
+  const socket = f.connect();
+  const clear = context.mock.method(global, 'clearTimeout');
+  f.capture.confirmStopped(sessionId);
+  assert.equal(clear.mock.callCount(), 1);
+  socket.emit('data', f.packet());
+  assert.equal(socket.destroyed, true);
+  assert.equal(host.shutdown.mock.callCount(), 1);
+  assert.deepEqual(f.messages, [['media:native-screen-audio-error', { sessionId, code: 'screenShareAudioFailed' }]]);
+});
+
 test('页面销毁后声音故障仍完成回收，不再向页面发送错误', async () => {
   const f = mainScreenAudioFixture();
   await f.start();
