@@ -1010,6 +1010,14 @@ test('同一用户的连续文字紧凑排列，窄窗发送提示不遮字或�
   const input = page.getByRole('textbox', { name: '消息内容' });
   const content = page.locator('.chat-message-content');
   const label = page.locator('.chat-send-pending');
+  // 浏览器把未交付的尺寸变化派发给窗口，Playwright 的 pageerror 收不到这类事件。
+  const resizeErrors = await page.evaluateHandle(() => {
+    const errors: string[] = [];
+    window.addEventListener('error', event => {
+      if (event.message.includes('ResizeObserver')) errors.push(event.message);
+    });
+    return errors;
+  });
   try {
     await input.fill('没事');
     await input.press('Enter');
@@ -1055,6 +1063,7 @@ test('同一用户的连续文字紧凑排列，窄窗发送提示不遮字或�
     await expect(label).toHaveCount(0);
     expect(await readBodies()).toEqual(bodies);
     await screenshot('text-layout-after.png');
+    expect(await resizeErrors.jsonValue()).toEqual([]);
   } finally { confirm(); }
 });
 

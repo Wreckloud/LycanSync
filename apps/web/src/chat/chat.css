@@ -235,6 +235,10 @@ button.chat-file-summary { cursor: pointer; }
 .composer > button:enabled:focus-visible, .chat-stickers > button:enabled:focus-visible { color: var(--text); }
 
 .composer-content { min-width: 0; overflow: hidden; container-type: inline-size; transition: height var(--motion-layout-duration) var(--motion-ease); }
+@media (prefers-reduced-motion: reduce) {
+  /* 无过渡时由内容直接撑高，避免在尺寸回调中用行内高度再次挤压消息列表。 */
+  .composer-content { height: auto !important; }
+}
 .composer .chat-pending-icon { color: var(--text); }
 .composer textarea {
   transition: color var(--motion-feedback-duration) ease;
