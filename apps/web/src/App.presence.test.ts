@@ -11,7 +11,7 @@ const sourceFile = ts.createSourceFile('App.ts', script, ts.ScriptTarget.Latest,
 const functionNames = ['refreshOnActivation', 'handlePresenceNetworkRestored', 'rememberLeavingMembers', 'leaveVoice', 'roomOccupancyCount'];
 const variableNames = ['leavingIdentity', 'voicePreview', 'roomSummary', 'groupHasVoiceActivity'];
 const callbacks = sourceFile.statements.filter(statement => {
-  if (ts.isFunctionDeclaration(statement)) return Boolean(statement.name && functionNames.includes(statement.name.text));
+  if (ts.isFunctionDeclaration(statement)) return Boolean(statement.name && [...functionNames, 'refreshVisibleGroups'].includes(statement.name.text));
   if (ts.isVariableStatement(statement)) return statement.declarationList.declarations
     .some(declaration => variableNames.includes(declaration.name.getText(sourceFile)));
   return false;
@@ -153,6 +153,24 @@ it('离房修正只针对原群和本人，服务端确认无人后恢复正常�
     await settle();
     expect(state.locallyLeftVoiceGroupId.value).toBeNull();
     expect(app.roomSummary.value?.participantCount).toBe(0);
+  } finally { stop(); }
+});
+
+it.each(['visible', 'hidden'])('启动 %s 时由心跳负责首次闲置查询，只有可见窗口刷新群组', visibility => {
+  const { state, stop } = setup();
+  try {
+    const mount = sourceFile.statements.find(statement => ts.isExpressionStatement(statement)
+      && statement.getText(sourceFile).startsWith('onMounted(') && statement.getText(sourceFile).includes('startPresenceHeartbeat()'))!;
+    runInNewContext(compiled + '\n' + ts.transpile(mount.getText(sourceFile)), {
+      ...state, onMounted: (start: () => void) => start(), desktop: undefined, window: { addEventListener: vi.fn() },
+      document: { visibilityState: visibility, addEventListener: vi.fn() }, setInterval: vi.fn(),
+      GROUP_LIST_REFRESH_INTERVAL_MS: 1, ROOM_OCCUPANCY_REFRESH_INTERVAL_MS: 1,
+      handleVisibilityChange: vi.fn(), handlePresenceNetworkLost: vi.fn(),
+      startPresenceHeartbeat() { void state.updateOwnPresenceStatus(); void state.sendHeartbeat(); },
+    });
+    expect(state.updateOwnPresenceStatus).toHaveBeenCalledOnce();
+    expect(state.sendHeartbeat).toHaveBeenCalledOnce();
+    expect(state.refreshGroups).toHaveBeenCalledTimes(visibility === 'visible' ? 1 : 0);
   } finally { stop(); }
 });
 

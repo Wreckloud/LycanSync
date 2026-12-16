@@ -605,14 +605,18 @@ async function refreshGroups(refreshDetail = true, refreshOccupancy = true, scop
 let groupListRefreshTimer: ReturnType<typeof setInterval> | null = null;
 let roomOccupancyRefreshTimer: ReturnType<typeof setInterval> | null = null;
 let lastActivationRefreshAt = 0;
-function refreshOnActivation() {
-  if (document.visibilityState === 'hidden' || Date.now() - lastActivationRefreshAt < 2_000) return;
+function refreshVisibleGroups() {
+  if (document.visibilityState === 'hidden' || Date.now() - lastActivationRefreshAt < 2_000) return false;
   lastActivationRefreshAt = Date.now();
-  void updateOwnPresenceStatus();
-  void sendHeartbeat();
   roomSummaryRefreshVersion.value++;
   if (!listRequest.value) void refreshGroups(false);
   if (selectedGroupId.value) refreshGroupPresence();
+  return true;
+}
+function refreshOnActivation() {
+  if (!refreshVisibleGroups()) return;
+  void updateOwnPresenceStatus();
+  void sendHeartbeat();
 }
 function handleVisibilityChange() {
   refreshOnActivation();
@@ -620,7 +624,7 @@ function handleVisibilityChange() {
 onMounted(() => {
   void desktop?.prepareCapture().catch(() => { if (!appDisposed) console.warn('capture preparation request failed'); });
   startPresenceHeartbeat();
-  refreshOnActivation();
+  refreshVisibleGroups();
   window.addEventListener('focus', refreshOnActivation);
   window.addEventListener('online', handlePresenceNetworkRestored);
   window.addEventListener('offline', handlePresenceNetworkLost);
