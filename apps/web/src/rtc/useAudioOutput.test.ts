@@ -2,6 +2,7 @@ import { effectScope } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useAudioPreferences } from './useAudioPreferences';
 import { useAudioOutput } from './useAudioOutput';
+import { useMicrophoneDevices } from './useMicrophoneDevices';
 
 class OutputContext extends EventTarget {
   state = 'running';
@@ -37,6 +38,26 @@ function fixture(id = 'default', echoOutput?: { setMicrophoneEchoOutput: (select
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('统一声音输出', () => {
+  it('浏览器输入和输出共用本轮枚举，失败和设备变化之后都重新读取', async () => {
+    const f = fixture();
+    try {
+      const input = f.scope.run(() => useMicrophoneDevices({ preferences: f.preferences,
+        mediaDevices: f.media as unknown as MediaDevices, changeInput: vi.fn(), stopTest: vi.fn(), inputLost: vi.fn() }))!;
+      await vi.waitFor(() => expect(f.output.devices.value).toHaveLength(2));
+      expect(f.media.enumerateDevices).toHaveBeenCalledOnce();
+      f.media.enumerateDevices.mockRejectedValueOnce(new Error('unavailable'));
+      await Promise.all([f.output.refresh(), input.refresh()]);
+      expect(f.media.enumerateDevices).toHaveBeenCalledTimes(2);
+      expect(input.notice.value).toContain('无法读取');
+      expect(f.output.notice.value).toContain('无法读取');
+      f.devices.push({ kind: 'audioinput', deviceId: 'mic', label: '麦克风' });
+      f.media.dispatchEvent(new Event('devicechange'));
+      await vi.waitFor(() => expect(input.devices.value).toEqual([{ id: 'mic', label: '麦克风' }]));
+      expect(f.output.devices.value).toHaveLength(2);
+      expect(f.media.enumerateDevices).toHaveBeenCalledTimes(3);
+    } finally { f.scope.stop(); }
+  });
+
   it('连续刷新只保留一个枚举任务，再读取最新列表，不应用旧的设备缺失结果', async () => {
     const f = fixture('speaker-a');
     let finish!: (devices: typeof f.devices) => void;

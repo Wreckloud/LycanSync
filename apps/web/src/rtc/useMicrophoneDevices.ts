@@ -1,5 +1,6 @@
 import { onScopeDispose, ref } from 'vue';
 import type { useAudioPreferences } from './useAudioPreferences';
+import { enumerateAudioDevices } from './enumerateAudioDevices';
 
 interface MicrophoneDeviceOptions {
   preferences: ReturnType<typeof useAudioPreferences>;
@@ -32,7 +33,7 @@ export function useMicrophoneDevices(options: MicrophoneDeviceOptions) {
         const version = selectionVersion;
         try {
           const available = options.desktop ? await options.desktop.listMicrophoneDevices()
-            : (await media.enumerateDevices()).filter((device) => device.kind === 'audioinput'
+            : (await enumerateAudioDevices(media)).filter((device) => device.kind === 'audioinput'
               && device.deviceId && device.deviceId !== 'default' && device.deviceId !== 'communications')
               .map((device, index) => ({ id: device.deviceId, label: device.label || `麦克风 ${index + 1}` }));
           if (disposed) return;

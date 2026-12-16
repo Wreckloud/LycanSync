@@ -1,5 +1,6 @@
 import { computed, onScopeDispose, ref } from 'vue';
 import type { useAudioPreferences } from './useAudioPreferences';
+import { enumerateAudioDevices } from './enumerateAudioDevices';
 
 export interface AudioOutputBinding { ready: Promise<void>; release: () => void; }
 export interface AudioOutputRouting {
@@ -134,7 +135,7 @@ export function useAudioOutput(preferences: ReturnType<typeof useAudioPreference
       do {
         version = refreshVersion;
         try {
-          const current = await media.enumerateDevices();
+          const current = await enumerateAudioDevices(media);
           if (disposed || version !== refreshVersion) continue;
           devices.value = current.filter((device) => device.kind === 'audiooutput' && device.deviceId
             && device.deviceId !== 'default' && device.deviceId !== 'communications')
