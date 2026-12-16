@@ -3,7 +3,9 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <meta name="description" content="LycanSync，面向熟人游戏小队的语音交流与屏幕共享工具。" />
+  <meta name="description" content="和朋友一起语音聊天，同时看几个人的游戏画面，也可以录下自己的精彩瞬间。" />
+  <meta property="og:title" content="LycanSync · 游戏语音与屏幕共享" />
+  <meta property="og:description" content="和朋友一起语音聊天，同时看几个人的游戏画面，也可以录下自己的精彩瞬间。" />
   <title>LycanSync · 游戏语音与屏幕共享</title>
   <link rel="stylesheet" href="/site.css" />
   <link rel="icon" type="image/png" href="/site-icon.png" />
@@ -13,12 +15,12 @@
   <header><a class="brand" href="/"><img src="/site-icon.png" width="24" height="24" alt="" />LycanSync</a><nav aria-label="主导航"><a href="/">产品</a><a href="/account">账号</a>{{SITE_CONTACT}}</nav></header>
   <main>
     <section id="product" class="product">
-      <div><h1>游戏语音与屏幕共享</h1><p class="intro">打游戏时和朋友连麦，同时看几个人的画面，也可以把自己的画面录下来。</p>
+      <div><h1>游戏语音与屏幕共享</h1><p class="intro">和朋友一起语音聊天，同时看几个人的游戏画面，也可以录下自己的精彩瞬间。</p>
         <a class="button join-guide" href="#details">查看加入步骤</a>
       </div>
       <section class="account-card" aria-label="QQ 登录与账号确认">
         <h2 id="account-title">登录 LycanSync</h2>
-        <p id="account-description">使用 QQ 登录并管理账号资料。加入朋友的群组仍需要邀请。</p>
+        <p id="account-description">已绑定 QQ 的账号可以在这里登录，修改昵称和签名。</p>
         <button id="qq-login" type="button" class="qq-login" disabled><img src="/qq-login.png" width="16" height="16" alt="" />QQ 登录</button>
         <div id="identity" hidden><img id="avatar" width="64" height="64" alt="QQ 账号头像" /><strong id="nickname"></strong></div>
         <p id="feedback" role="status" aria-live="polite">正在读取登录方式…</p>
@@ -30,9 +32,9 @@
     <section id="details" class="details" aria-labelledby="join-title">
       <h2 id="join-title">怎么和朋友一起用</h2>
       <ol>
-        <li><h3>找服主要服务器邀请</h3><p>目前是邀请测试。拿到链接后，用 Windows 电脑打开。</p></li>
-        <li><h3>安装并打开应用</h3><p>从邀请页下载安装。装好后回到同一页，点「打开应用」并确认加入。</p></li>
-        <li><h3>加入群聊和语音</h3><p>如果左侧还没有群组，请找朋友要群邀请码。进群后双击群头像加入语音。</p></li>
+        <li><h3>向朋友要邀请链接</h3><p>已有本服账号？请朋友发入群链接。还没注册？先问群主能否邀请你注册进群，或向服主索取注册邀请。</p></li>
+        <li><h3>在 Windows 电脑上打开链接</h3><p>点「打开应用」，在 LycanSync 中确认。还没安装？请先下载 Windows 应用，安装后回到邀请页继续。</p></li>
+        <li><h3>进群，和朋友连麦</h3><p>使用新人邀请注册后会直接进群。如果还没进群，请打开朋友发来的入群链接。双击群头像就能加入语音。</p></li>
       </ol>
     </section>
     <article id="legal" class="legal" hidden><h1 id="legal-title"></h1><div id="legal-content"></div><a href="/account">返回账号页 →</a></article>

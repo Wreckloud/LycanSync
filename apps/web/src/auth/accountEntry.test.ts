@@ -6,15 +6,14 @@ const script = readFileSync(new URL('../../../../services/api/src/main/resources
 const token = 'a'.repeat(43);
 
 function entry(fetchMock: ReturnType<typeof vi.fn>, hash = `#token=${token}`) {
-  const elements = Object.fromEntries(['status', 'open', 'retry', 'error', 'server', 'download', 'instruction', 'title', 'kind', 'subtitle']
+  const elements = Object.fromEntries(['status', 'open', 'retry', 'error', 'server', 'download', 'instruction', 'registration', 'title', 'kind', 'subtitle']
     .map((id) => [id, { textContent: '', disabled: id === 'open', hidden: id === 'retry',
       listeners: {} as Record<string, () => void | Promise<void>>,
       addEventListener(event: string, callback: () => void | Promise<void>) { this.listeners[event] = callback; } }]));
   const location = { hash, host: 'friends.example', origin: 'https://friends.example', href: '' };
-  elements.title.textContent = '与你的朋友相聚';
-  elements.kind.textContent = '· 账号入口';
-  elements.subtitle.textContent = '一起开黑，一起看';
-  const document = { title: 'LycanSync · 账号入口', getElementById: (id: string) => elements[id] };
+  elements.title.textContent = '打开 LycanSync';
+  elements.instruction.textContent = '首次使用请先安装';
+  const document = { title: 'LycanSync · 邀请与登录', getElementById: (id: string) => elements[id] };
   const events: Record<string, () => void | Promise<void>> = {};
   const window = { addEventListener: (name: string, callback: () => void | Promise<void>) => { events[name] = callback; } };
   runInNewContext(script, { window, document, location, fetch: fetchMock, URLSearchParams, AbortSignal, AbortController, Error });
@@ -33,15 +32,18 @@ describe('浏览器账号入口', () => {
     await state.changeHash('#token=bad');
     expect(state.elements.status.textContent).toContain('链接不完整');
     expect(state.elements.open.disabled).toBe(true);
-    expect(state.document.title).toBe('LycanSync · 账号入口');
-    expect(state.elements.title.textContent).toBe('与你的朋友相聚');
-    expect(state.elements.kind.textContent).toBe('· 账号入口');
-    expect(state.elements.subtitle.textContent).toBe('一起开黑，一起看');
+    expect(state.document.title).toBe('LycanSync · 邀请与登录');
+    expect(state.elements.title.textContent).toBe('打开 LycanSync');
+    expect(state.elements.kind.textContent).toBe('');
+    expect(state.elements.subtitle.textContent).toBe('');
     await state.changeHash('#group=Room-Only-Code01');
+    state.elements.open.listeners.click();
     const checking = state.changeHash(`#token=${token}`);
-    expect(state.elements.title.textContent).toBe('与你的朋友相聚');
+    expect(state.elements.title.textContent).toBe('打开 LycanSync');
+    expect(state.elements.registration.textContent).toBe('');
+    expect(state.elements.instruction.textContent).toBe('首次使用请先安装');
     await checking;
-    expect(state.document.title).toBe('LycanSync · 账号入口');
+    expect(state.document.title).toBe('LycanSync · 邀请与登录');
     expect(state.elements.open.disabled).toBe(true);
   });
 
@@ -60,11 +62,26 @@ describe('浏览器账号入口', () => {
     const fetchMock = vi.fn();
     const group = 'Room-Only-Code01';
     const { elements, location } = entry(fetchMock, `#group=${group}`);
-    expect(elements.status.textContent).toContain('请向服主获取注册邀请');
+    expect(elements.registration.textContent).toContain('问群主能否');
+    expect(elements.registration.textContent).toContain('向服主索取注册邀请');
     expect(elements.open.disabled).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
     elements.open.listeners.click();
+    expect(elements.instruction.textContent).toContain('「＋」→「加入群聊」');
     expect(location.href).toBe(`lycansync://access?server=https%3A%2F%2Ffriends.example#group=${group}`);
+  });
+
+  test('只有可用的新人邀请才提示注册后直接进群', async () => {
+    const invite = { kind: 'INVITE', serverName: '朋友的小队', groupName: '周末联机' };
+    const state = entry(vi.fn().mockResolvedValueOnce(Response.json({ ...invite, status: 'PENDING' }))
+      .mockResolvedValueOnce(Response.json({ ...invite, status: 'EXPIRED' })));
+    await vi.waitFor(() => expect(state.elements.open.disabled).toBe(false));
+    expect(state.document.title).toBe('LycanSync · 新人邀请');
+    expect(state.elements.subtitle.textContent).toContain('注册后会直接加入「周末联机」');
+    await state.changeHash(`#token=${'b'.repeat(43)}`);
+    expect(state.elements.status.textContent).toContain('已过期');
+    expect(state.elements.subtitle.textContent).toBe('');
+    expect(state.elements.open.disabled).toBe(true);
   });
 
   test('同一网页从旧链接切到新恢复链接，重新检查并使用新凭据唤起', async () => {
@@ -112,7 +129,12 @@ describe('浏览器账号入口', () => {
     expect(state.elements.status.textContent).toContain('链接不完整');
   });
 
-  test.each([['ACTIVATE', '激活服务器'], ['INVITE', '邀请加入'], ['RECOVERY', '恢复登录']])('%s 沿用同一页面并显示对应操作', async (kind, label) => {
+  test.each([
+    ['ACTIVATE', '激活服务器', '首次激活服主'],
+    ['OWNER_LOGIN', '服主登录', '服主登录'],
+    ['INVITE', '注册邀请', '更多'],
+    ['RECOVERY', '恢复登录', '更多'],
+  ])('%s 沿用同一页面并显示对应操作', async (kind, label, manualEntry) => {
     const fetchMock = vi.fn().mockResolvedValue(preview(kind));
     const { elements, location, document } = entry(fetchMock);
     expect(elements.open.disabled).toBe(true);
@@ -124,6 +146,7 @@ describe('浏览器账号入口', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith('/api/auth/access/preview', expect.objectContaining({ credentials: 'omit', cache: 'no-store' }));
     elements.open.listeners.click();
+    expect(elements.instruction.textContent).toContain(`「${manualEntry}」`);
     expect(location.href).toBe(`lycansync://access?server=https%3A%2F%2Ffriends.example#token=${token}`);
   });
 
