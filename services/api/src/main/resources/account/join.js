@@ -10,18 +10,17 @@ const retry = document.getElementById('retry');
 const error = document.getElementById('error');
 const defaultPageTitle = document.title;
 const instruction = document.getElementById('instruction');
-const linkDetails = ['title', 'kind', 'subtitle', 'registration', 'instruction'].map(id => {
-  const element = document.getElementById(id);
-  return { element, initial: element.textContent };
-});
+const registration = document.getElementById('registration');
+const title = document.getElementById('title');
+const defaultTitle = title.textContent;
+const kindLabel = document.getElementById('kind');
 const kinds = {
-  ACTIVATE: { label: '激活服务器', entry: '首次激活服主', subtitle: '确认后将创建服主账号。此链接仅供服主本人使用，请勿转发。' },
-  OWNER_LOGIN: { label: '服主登录', entry: '服主登录', subtitle: '确认后其他设备会退出登录，待确认的服主转让也会取消。请勿转发此链接。' },
-  INVITE: { label: '注册邀请', entry: '更多', subtitle: '确认后将创建本服账号。注册后，请打开朋友发来的入群链接。' },
-  RECOVERY: { label: '恢复登录', entry: '更多', subtitle: '确认后将登录原账号，其他设备会退出登录。请勿转发此链接。' },
+  ACTIVATE: { label: '激活服务器', entry: '首次激活服主', message: '确认后将创建服主账号。请勿转发此链接。' },
+  OWNER_LOGIN: { label: '服主登录', entry: '服主登录', message: '登录后其他设备会退出，待确认的服主转让也会取消。请勿转发此链接。' },
+  INVITE: { label: '注册邀请', entry: '更多', message: '在应用中创建账号后，用朋友发来的入群链接加入群组。' },
+  RECOVERY: { label: '恢复登录', entry: '更多', message: '恢复登录后，其他设备会退出登录。请勿转发此链接。' },
 };
-const labels = {
-  PENDING: '链接有效，请在 Windows 应用中确认。',
+const inactiveMessages = {
   COMPLETED: '此链接已使用。如需恢复登录，请联系服主。',
   EXPIRED: '此链接已过期，请向发送者索取新链接。',
   REVOKED: '此链接已撤销，请联系发送者。',
@@ -34,7 +33,7 @@ open.addEventListener('click', () => {
   location.href = `lycansync://access?server=${encodeURIComponent(location.origin)}${checkedFragment}`;
 });
 document.getElementById('download').addEventListener('click', () => {
-  instruction.textContent = '安装完成后，回到本页点「打开应用」继续。';
+  if (!open.disabled) instruction.textContent = '安装完成后，回到本页点「打开应用」。';
 });
 retry.addEventListener('click', checkLink);
 // 浏览器可能复用同一网页，只更换片段；新链接必须重新核验，不能沿用旧状态。
@@ -53,16 +52,19 @@ async function checkLink() {
   open.disabled = true;
   error.textContent = '';
   document.title = defaultPageTitle;
-  for (const { element, initial } of linkDetails) element.textContent = initial;
+  title.textContent = defaultTitle;
+  kindLabel.textContent = '';
+  instruction.textContent = '';
+  registration.hidden = true;
+  registration.open = false;
   const fields = new URLSearchParams(currentFragment.slice(1));
   const token = fields.get('token') ?? '';
   const groupCode = fields.get('group') ?? '';
   if (fields.size === 1 && /^[A-Za-z0-9_-]{16}$/.test(groupCode)) {
-    document.getElementById('title').textContent = '群组邀请';
-    document.getElementById('subtitle').textContent = '请在 Windows 应用中登录本服账号，确认加入群组。';
+    title.textContent = '群组邀请';
     document.title = 'LycanSync · 群组邀请';
-    status.textContent = '还没有本服账号？';
-    document.getElementById('registration').textContent = '先问群主能否邀请你注册进群。也可以向服主索取注册邀请，注册后再打开这条链接。';
+    status.textContent = '请用本服账号在应用中确认加入。';
+    registration.hidden = false;
     manualInstruction = '应用没打开？登录后点「＋」→「加入群聊」，粘贴这条链接。';
     open.disabled = false;
     retry.disabled = false;
@@ -85,27 +87,29 @@ async function checkLink() {
     const result = await response.json().catch(() => { throw new Error('服务器暂时无法检查链接，请稍后重试。'); });
     if (task !== generation) return;
     if (!response.ok) throw new Error(result.detail || '无法检查链接，请稍后重试。');
-    if (!result || !Object.hasOwn(kinds, result.kind) || !Object.hasOwn(labels, result.status) || typeof result.serverName !== 'string') {
+    const pending = result?.status === 'PENDING';
+    if (!result || !Object.hasOwn(kinds, result.kind) || (!pending && !Object.hasOwn(inactiveMessages, result.status)) || typeof result.serverName !== 'string') {
       throw new Error('链接状态无法确认，请稍后重试。');
     }
     const kind = kinds[result.kind];
     const groupInvite = result.kind === 'INVITE' && typeof result.groupName === 'string' && result.groupName.length > 0;
     const label = groupInvite ? '新人邀请' : kind.label;
-    document.getElementById('title').textContent = result.serverName;
-    document.getElementById('kind').textContent = `· ${label}`;
+    title.textContent = result.serverName;
+    kindLabel.textContent = `· ${label}`;
     document.title = `LycanSync · ${label}`;
-    status.textContent = labels[result.status];
-    if (result.status === 'PENDING') {
-      document.getElementById('subtitle').textContent = groupInvite
-        ? `注册后会直接加入「${result.groupName}」。此链接只能使用一次。` : kind.subtitle;
+    if (pending) {
+      status.textContent = groupInvite
+        ? `注册后直接加入「${result.groupName}」。邀请仅限使用一次。` : kind.message;
       manualInstruction = `应用没打开？在登录页点「${kind.entry}」，粘贴这条链接。`;
     } else if (result.kind === 'OWNER_LOGIN') {
       status.textContent = '登录链接已失效，请在服务器终端重新生成。';
     } else if (result.kind === 'ACTIVATE') {
       status.textContent = result.status === 'COMPLETED'
         ? '此激活链接已使用，请使用服主账号登录。' : '激活链接已失效，请在服务器上获取新的激活链接。';
+    } else {
+      status.textContent = inactiveMessages[result.status];
     }
-    open.disabled = result.status !== 'PENDING';
+    open.disabled = !pending;
     retry.hidden = true;
   } catch (exception) {
     if (task !== generation) return;

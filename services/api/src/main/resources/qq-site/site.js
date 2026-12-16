@@ -38,7 +38,7 @@ function account(user) {
   byId('profile-signature').value = user.signature || '';
   history.replaceState(null, '', '/account');
   document.title = 'LycanSync · 账号';
-  feedback('登录成功。要加入群组、语音聊天或共享屏幕，请打开 Windows 应用。');
+  feedback('登录成功。聊天和屏幕共享请使用 Windows 应用。');
 }
 
 async function start() {
@@ -144,7 +144,7 @@ async function initialize() {
   if (location.pathname === '/account') document.title = 'LycanSync · 账号';
   const options = await api('auth/options');
   byId('qq-login').disabled = !options.qqAvailable;
-  feedback(options.qqAvailable ? '首次注册请在 Windows 电脑上打开邀请链接。' : '本服尚未开启 QQ 登录。请在 Windows 应用中登录。');
+  feedback(options.qqAvailable ? '首次注册需要邀请链接。' : '本服尚未开启 QQ 登录。请在 Windows 应用中登录。');
 }
 
 byId('qq-login').addEventListener('click', start);

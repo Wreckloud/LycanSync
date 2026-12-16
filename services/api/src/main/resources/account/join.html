@@ -11,16 +11,16 @@
     * { box-sizing:border-box; }
     body { margin:0; min-height:100dvh; display:grid; place-items:center; background:#10151a; color:#e7edf3; font:14px/20px system-ui,sans-serif; }
     main { width:min(560px,100%); padding:32px; }
-    .brand { display:flex; align-items:center; gap:7px; margin:0 0 24px; color:#93a4b5; font-size:13px; }
+    .brand { display:flex; align-items:center; flex-wrap:wrap; gap:7px; margin:0 0 24px; color:#93a4b5; font-size:13px; }
     .brand img { display:block; flex:none; }
+    #server { margin-left:auto; font-size:12px; overflow-wrap:anywhere; }
     h1 { margin:0; overflow-wrap:anywhere; font-size:24px; line-height:32px; }
-    .subtitle { margin:4px 0 0; color:#93a4b5; font-size:13px; }
-    .details { margin:24px 0; }
-    .details h2 { margin:0; font-size:14px; line-height:20px; font-weight:500; }
-    .details p { margin:4px 0 0; color:#93a4b5; font-size:13px; overflow-wrap:anywhere; }
-    main:has(#open:disabled) #instruction, .details p:empty, .subtitle:empty { display:none; }
-    .details .server { margin:16px 0 0; font-size:12px; }
-    footer { display:flex; align-items:center; gap:16px; border-top:1px solid #202b35; padding-top:16px; }
+    #status { margin:8px 0 0; color:#c1cdd8; line-height:22px; overflow-wrap:anywhere; }
+    details, #instruction { margin:16px 0 0; font-size:13px; color:#93a4b5; }
+    summary { width:fit-content; cursor:pointer; color:#87baff; }
+    details p { margin:6px 0 0; }
+    #instruction:empty { display:none; }
+    footer { display:flex; align-items:center; gap:16px; border-top:1px solid #202b35; margin-top:24px; padding-top:16px; }
     .feedback { display:flex; align-items:center; gap:8px; flex:1; min-width:0; color:#f09c9c; font-size:12px; }
     .feedback p { flex:1; min-width:0; margin:0; overflow-wrap:anywhere; }
     .actions { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:8px; flex-shrink:0; }
@@ -39,17 +39,15 @@
   <script defer src="/join.js"></script>
 </head>
 <body><main>
-  <p class="brand"><img src="/site-icon.png" width="20" height="20" alt=""><span>LycanSync <span id="kind"></span></span></p>
-  <header>
-    <h1 id="title">打开 LycanSync</h1>
-    <p id="subtitle" class="subtitle"></p>
-  </header>
-  <section class="details" aria-labelledby="status">
-    <h2 id="status" role="status">正在检查链接…</h2>
-    <p id="registration"></p>
-    <p id="instruction">首次使用请先安装 Windows 应用，再回到本页点「打开应用」。</p>
-    <p class="server">服务器 · <span id="server"></span></p>
-  </section>
+  <p class="brand"><img src="/site-icon.png" width="20" height="20" alt=""><span>LycanSync <span id="kind"></span></span><span id="server"></span></p>
+  <h1 id="title">打开 LycanSync</h1>
+  <p id="status" role="status">正在检查链接…</p>
+  <details id="registration" hidden>
+    <summary>还没有账号？</summary>
+    <p>问问群主能否发一条新人邀请，注册后就能直接进群。</p>
+    <p>也可以向服主索取注册邀请，注册后再打开这条链接。</p>
+  </details>
+  <p id="instruction" role="status"></p>
   <footer>
     <div class="feedback">
       <p id="error" role="alert"></p>

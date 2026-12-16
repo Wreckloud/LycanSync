@@ -6,13 +6,12 @@ const script = readFileSync(new URL('../../../../services/api/src/main/resources
 const token = 'a'.repeat(43);
 
 function entry(fetchMock: ReturnType<typeof vi.fn>, hash = `#token=${token}`) {
-  const elements = Object.fromEntries(['status', 'open', 'retry', 'error', 'server', 'download', 'instruction', 'registration', 'title', 'kind', 'subtitle']
-    .map((id) => [id, { textContent: '', disabled: id === 'open', hidden: id === 'retry',
+  const elements = Object.fromEntries(['status', 'open', 'retry', 'error', 'server', 'download', 'instruction', 'registration', 'title', 'kind']
+    .map((id) => [id, { textContent: '', disabled: id === 'open', hidden: id === 'retry' || id === 'registration', open: false,
       listeners: {} as Record<string, () => void | Promise<void>>,
       addEventListener(event: string, callback: () => void | Promise<void>) { this.listeners[event] = callback; } }]));
   const location = { hash, host: 'friends.example', origin: 'https://friends.example', href: '' };
   elements.title.textContent = '打开 LycanSync';
-  elements.instruction.textContent = '首次使用请先安装';
   const document = { title: 'LycanSync · 邀请与登录', getElementById: (id: string) => elements[id] };
   const events: Record<string, () => void | Promise<void>> = {};
   const window = { addEventListener: (name: string, callback: () => void | Promise<void>) => { events[name] = callback; } };
@@ -35,13 +34,14 @@ describe('浏览器账号入口', () => {
     expect(state.document.title).toBe('LycanSync · 邀请与登录');
     expect(state.elements.title.textContent).toBe('打开 LycanSync');
     expect(state.elements.kind.textContent).toBe('');
-    expect(state.elements.subtitle.textContent).toBe('');
     await state.changeHash('#group=Room-Only-Code01');
+    state.elements.registration.open = true;
     state.elements.open.listeners.click();
     const checking = state.changeHash(`#token=${token}`);
     expect(state.elements.title.textContent).toBe('打开 LycanSync');
-    expect(state.elements.registration.textContent).toBe('');
-    expect(state.elements.instruction.textContent).toBe('首次使用请先安装');
+    expect(state.elements.registration.hidden).toBe(true);
+    expect(state.elements.registration.open).toBe(false);
+    expect(state.elements.instruction.textContent).toBe('');
     await checking;
     expect(state.document.title).toBe('LycanSync · 邀请与登录');
     expect(state.elements.open.disabled).toBe(true);
@@ -62,8 +62,10 @@ describe('浏览器账号入口', () => {
     const fetchMock = vi.fn();
     const group = 'Room-Only-Code01';
     const { elements, location } = entry(fetchMock, `#group=${group}`);
-    expect(elements.registration.textContent).toContain('问群主能否');
-    expect(elements.registration.textContent).toContain('向服主索取注册邀请');
+    expect(elements.status.textContent).toContain('本服账号');
+    expect(elements.registration.hidden).toBe(false);
+    expect(elements.registration.open).toBe(false);
+    expect(elements.instruction.textContent).toBe('');
     expect(elements.open.disabled).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
     elements.open.listeners.click();
@@ -77,10 +79,12 @@ describe('浏览器账号入口', () => {
       .mockResolvedValueOnce(Response.json({ ...invite, status: 'EXPIRED' })));
     await vi.waitFor(() => expect(state.elements.open.disabled).toBe(false));
     expect(state.document.title).toBe('LycanSync · 新人邀请');
-    expect(state.elements.subtitle.textContent).toContain('注册后会直接加入「周末联机」');
+    expect(state.elements.status.textContent).toContain('注册后直接加入「周末联机」');
     await state.changeHash(`#token=${'b'.repeat(43)}`);
     expect(state.elements.status.textContent).toContain('已过期');
-    expect(state.elements.subtitle.textContent).toBe('');
+    expect(state.elements.status.textContent).not.toContain('周末联机');
+    state.elements.download.listeners.click();
+    expect(state.elements.instruction.textContent).toBe('');
     expect(state.elements.open.disabled).toBe(true);
   });
 
@@ -111,7 +115,7 @@ describe('浏览器账号入口', () => {
     if (result === 'response') complete(preview('ACTIVATE', 'COMPLETED'));
     else fail(new Error('旧请求失败'));
     await new Promise(resolve => setTimeout(resolve, 0));
-    expect(state.elements.status.textContent).toContain('链接有效');
+    expect(state.elements.status.textContent).toContain('恢复登录后');
     expect(state.elements.error.textContent).toBe('');
     expect(state.elements.open.disabled).toBe(false);
   });
