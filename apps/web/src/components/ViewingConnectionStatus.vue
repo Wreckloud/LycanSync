@@ -4,7 +4,7 @@ import ConnectionSignal from './ConnectionSignal.vue';
 import { Track, type Participant } from 'livekit-client';
 import type { MediaDiagnosticsSnapshot } from '../diagnostics/mediaDiagnostics';
 import { roomLatency } from '../rtc/roomLatency';
-import { readVideoLayers, type VideoLayerStats } from '../rtc/mediaStats';
+import { readTrackStats, readVideoLayers, type VideoLayerStats } from '../rtc/mediaStats';
 
 const props = defineProps<{ participant: Participant; revision: number; active: boolean; local: boolean;
   compact?: boolean; subject?: string; voiceOnly?: boolean; snapshot?: MediaDiagnosticsSnapshot | null }>();
@@ -52,7 +52,7 @@ watch(() => {
   let timer: ReturnType<typeof setTimeout>;
   let stopped = false;
   cleanup(() => { stopped = true; clearTimeout(timer); });
-  async function sample() {
+  const sample = async () => {
     try {
       const snapshot = props.snapshot;
       const time = snapshot ? Date.parse(snapshot.time) : 0;
@@ -61,7 +61,7 @@ watch(() => {
       let layers: VideoLayerStats[] = [];
       if (stream) layers = stream.layers;
       else {
-        const report = await track?.getRTCStatsReport?.();
+        const report = await readTrackStats(track);
         if (stopped) return;
         if (report && trackId) layers = readVideoLayers(report, props.local ? 'outbound-rtp' : 'inbound-rtp', previous, trackId);
       }
@@ -74,7 +74,7 @@ watch(() => {
     } finally {
       if (!stopped) timer = setTimeout(sample, 2000);
     }
-  }
+  };
   void sample();
 }, { immediate: true });
 </script>
