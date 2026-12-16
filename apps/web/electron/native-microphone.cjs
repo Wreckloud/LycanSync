@@ -135,10 +135,15 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, createChannel, 
     return promise;
   }
 
-  function releaseDelivery(audio) {
+  function cancelDelivery(audio) {
+    if (audio.stopping) return;
+    audio.stopping = true;
     clearInterval(audio.loopTimer);
     audio.cancelConnect?.();
     audio.pendingSnapshot?.finish(null);
+  }
+
+  function releaseDeliveryProcess(audio) {
     const child = audio.child;
     audio.child = null;
     if (!child || audio.exited) return;
@@ -198,7 +203,10 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, createChannel, 
         audio.hostReady = true;
         return format;
       } catch (error) {
-        if (!audio.hostStarted) releaseDelivery(audio);
+        if (!audio.hostStarted && !audio.stopping) {
+          cancelDelivery(audio);
+          releaseDeliveryProcess(audio);
+        }
         if (nativeMicrophoneSession === audio) {
           if (audio.hostStarted) {
             try { await stopNativeMicrophoneCapture(sessionId); }
@@ -227,19 +235,16 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, createChannel, 
     if (audio.stopPromise) return audio.stopPromise;
     audio.stopPromise = (async () => {
       // 立即撤销页面交付，但保持管道排空至宿主停止，避免正常停止被误报为写管道故障。
-      audio.stopping = true;
-      clearInterval(audio.loopTimer);
-      audio.cancelConnect?.();
-      audio.pendingSnapshot?.finish(null);
+      cancelDelivery(audio);
       if (audio.child && !audio.exited) {
         try { audio.child.postMessage({ type: 'drain' }); }
         catch {
           // 通道已断时直接撤销交付，不得因此跳过宿主停止。
-          releaseDelivery(audio);
+          releaseDeliveryProcess(audio);
         }
       }
       try { return audio.hostStarted ? await obsAudioHost.stop(sessionId) : { changed: false }; }
-      finally { releaseDelivery(audio); }
+      finally { releaseDeliveryProcess(audio); }
     })().then(result => {
       lastMicrophoneDroppedChunks = droppedChunks(audio.hostDroppedChunks, audio.lastSnapshot);
       if (nativeMicrophoneSession === audio) nativeMicrophoneSession = undefined;

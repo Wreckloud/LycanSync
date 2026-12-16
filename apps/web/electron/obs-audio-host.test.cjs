@@ -460,14 +460,16 @@ test('音频分包重组保留发言代次，有界队列丢弃最旧块，仅�
   assert.equal((await f.capture.diagnostics()).microphoneCaptureDroppedChunks, 10);
 });
 
-test('音频线程接通之前不开设备，取消后旧端口的就绪与确认无效', async () => {
+test('音频线程接通之前不开设备，取消后旧端口的就绪与确认无效', async context => {
   const f = microphoneBridge({ readyPort: false });
   const rejected = assert.rejects(f.capture.start('voice-session', settings), /microphoneCaptureSessionStopped/);
   f.listen(); await delay(0);
   const old = f.ports[0];
   assert.equal(f.requests.length, 0);
+  const clear = context.mock.method(global, 'clearInterval');
   await f.capture.stop('voice-session');
   await rejected;
+  assert.equal(clear.mock.callCount(), 1);
   assert.equal(old.closed, true);
   old.emit('message', { data: { type: 'ready', sessionId: 'voice-session' } });
   assert.equal(f.requests.length, 0);
@@ -528,8 +530,10 @@ test('交付端统计迟到时保持未知值，断开的控制通道不阻止�
   child.postMessage = message => {
     if (message.type === 'drain') { child.postMessage = post; throw new Error('disconnected'); }
   };
+  const clear = context.mock.method(global, 'clearInterval');
   const stopping = f.capture.stop('voice-session');
   f.stopped(); await stopping;
+  assert.equal(clear.mock.callCount(), 1);
   assert.equal(f.capture.sessionId, undefined);
   assert.equal(f.ports[0].closed, true);
 });
@@ -805,11 +809,12 @@ test('主进程取消启动中的设备时立即向宿主停止，迟到就绪�
   assert.equal(f.capture.sessionId, undefined);
 });
 
-test('停止未确认时保留会话身份，重复停止不能返回虚假成功，确认后才允许重开', async () => {
+test('停止未确认时保留会话身份，重复停止不能返回虚假成功，确认后才允许重开', async context => {
   const f = microphoneBridge();
   const starting = f.capture.start('voice-session', settings);
   f.listen(); await delay(0); f.ready(); await starting;
   let confirmed = false;
+  const clear = context.mock.method(global, 'clearInterval');
   f.host.stop = async () => {
     if (!confirmed) throw new Error('microphoneCaptureStopFailed');
     return { changed: false };
@@ -820,6 +825,7 @@ test('停止未确认时保留会话身份，重复停止不能返回虚假成�
   await assert.rejects(f.capture.start('new-session', settings), /microphoneCaptureAlreadyRunning/);
   confirmed = true;
   assert.deepEqual(await f.capture.stop('voice-session'), { changed: false });
+  assert.equal(clear.mock.callCount(), 1);
   assert.equal(f.capture.sessionId, undefined);
 });
 
