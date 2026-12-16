@@ -39,7 +39,7 @@ function setup(selected = true) {
     refreshRoomOccupancies: vi.fn(), roomOccupancyRequest: null,
   };
   const app = runInNewContext(`const listRequest = ref(null);\n${compiled}\n({ loadGroup, refreshGroups, retryGroupSync, retryGroupDetail, rejectGroupAccess, groupError })`,
-    { ...state, selectedGroup: computed(() => state.groups.value.find(group => group.id === state.selectedGroupId.value)),
+    { ...state, railGroups: state.groups, selectedGroup: computed(() => state.groups.value.find(group => group.id === state.selectedGroupId.value)),
       AbortController, Error, readWithRetry, ApiRequestError, computed, ref, toRaw }) as {
       loadGroup(groupId: string): Promise<void>;
       refreshGroups(refreshDetail?: boolean, refreshOccupancy?: boolean): Promise<void>;

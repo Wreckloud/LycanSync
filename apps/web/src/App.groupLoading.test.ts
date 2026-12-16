@@ -98,7 +98,9 @@ function setup(withDetails = true) {
     leaveVoice: vi.fn(), refreshGroups: vi.fn(async () => {}), refreshRoomOccupancies: vi.fn(async () => {}),
   };
   // 只控制 HTTP 返回顺序，执行正式群资料查询及其失败清理。
-  const methods = runInNewContext(`${compiled}\n({ load: loadGroup, preview: previewGroup })`, { ...state, AbortController, Error, readWithRetry, ApiRequestError }) as {
+  const methods = runInNewContext(`${compiled}\n({ load: loadGroup, preview: previewGroup })`, {
+    ...state, railGroups: state.groups, AbortController, Error, readWithRetry, ApiRequestError,
+  }) as {
     load(groupId: string): Promise<void>; preview(groupId: string): void;
   };
   return { state, ...methods, request };

@@ -59,7 +59,7 @@ function setup() {
   };
   // 执行 App 正式弹窗回调、切群监听及销毁清理；只替代 HTTP 和 RTC 边界。
   const app = scope.run(() => runInNewContext(`${compiled}\n({ ${functionNames.join(', ')}, groupError, groupDetailFailure })`, {
-    ...state, props, emit, selectedGroup: { get value() { const group = state.groups.value.find(group => group.id === state.selectedGroupId.value);
+    ...state, railGroups: state.groups, props, emit, selectedGroup: { get value() { const group = state.groups.value.find(group => group.id === state.selectedGroupId.value);
       if (group) { const { members, ...summary } = group; return summary; } } }, AbortController, computed, onScopeDispose, ref, watch,
   })) as {
     loadGroup(id: string): Promise<void>; openEditor(): void; closeGroupEditor(): void; createGroupFromDialog(name: string, description: string, avatar: string): Promise<void>;

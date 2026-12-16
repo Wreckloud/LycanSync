@@ -7,8 +7,8 @@ import { useNotice } from './feedback/useNotice';
 import { useInitialLoading } from './profile/useInitialLoading';
 import { provideOwnVoiceTime } from './profile/useOwnVoiceTime';
 import { ArrowLeft, AudioLines, Copy, CornerUpLeft, Headphones,
-  LoaderCircle, LogOut, Minus, Plus,
-  MousePointer2, Settings, Square, UserRound, Volume2, X } from '@lucide/vue';
+  LoaderCircle, LogOut, Minus,
+  MousePointer2, Settings, Square, UserRound, X } from '@lucide/vue';
 import { RemoteAudioTrack, Track, type Participant } from 'livekit-client';
 import ParticipantAccompaniment from './components/ParticipantAccompaniment.vue';
 import AccompanimentPicker from './components/AccompanimentPicker.vue';
@@ -18,7 +18,7 @@ import PersonalStatusCard from './components/PersonalStatusCard.vue';
 import RemoteAudio from './components/RemoteAudio.vue';
 import IconButton from './components/IconButton.vue';
 import SidebarToggle from './components/SidebarToggle.vue';
-import HoverHint from './components/HoverHint.vue';
+import GroupRail from './components/GroupRail.vue';
 import { useLoadingHint } from './components/useLoadingHint';
 import SettingsView from './components/SettingsView.vue';
 import AppNotice from './components/AppNotice.vue';
@@ -51,6 +51,7 @@ import { useAudioOutput } from './rtc/useAudioOutput';
 import RecordingLibrary from './components/settings/RecordingLibrary.vue';
 import { useRecordingClipExport } from './recording/useRecordingClipExport';
 import { useRecentGroups } from './group/useRecentGroups';
+import { useGroupOrder } from './group/useGroupOrder';
 import RecordingShareDialog from './components/settings/RecordingShareDialog.vue';
 import { useRecordingShare, RECORDING_SHARE } from './recording/useRecordingShare';
 import { useRecording } from './recording/useRecording';
@@ -453,7 +454,7 @@ function rejectGroupAccess(groupId: string) {
   if (selectedGroupId.value === groupId) {
     selectedGroupDetail.value = null;
     groupLoading.value = false;
-    selectedGroupId.value = groups.value[0]?.id ?? null;
+    selectedGroupId.value = railGroups.value[0]?.id ?? null;
     if (selectedGroupId.value) void loadGroup(selectedGroupId.value, { preferCache: true });
   }
   if (management.value?.group.id === groupId) management.value = null;
@@ -584,7 +585,7 @@ async function refreshGroups(refreshDetail = true, refreshOccupancy = true, scop
     }
     groupListError.value = '';
     if (!selectedGroupId.value || !result.some((group) => group.id === selectedGroupId.value)) {
-      selectedGroupId.value = result[0]?.id ?? null;
+      selectedGroupId.value = railGroups.value[0]?.id ?? null;
     }
     if (selectedGroupId.value) {
       const selectedSummary = result.find((group) => group.id === selectedGroupId.value);
@@ -947,7 +948,7 @@ async function finishSettingsLeave() {
 }
 
 const selectedGroup = computed(() => groups.value.find((group) => group.id === selectedGroupId.value) ?? null);
-const selectedGroupIndex = computed(() => groups.value.findIndex((group) => group.id === selectedGroupId.value));
+const { railGroups, moveGroup } = useGroupOrder(groups, props.serverOrigin, props.user.id, message => showAppNotice(message, 'group'));
 const joinedGroup = computed(() => groups.value.find((group) => group.id === joinedGroupId.value) ?? null);
 const callbarGroup = computed(() => joinedGroup.value
   ?? groups.value.find((group) => group.id === joiningGroupId.value)
@@ -1391,9 +1392,9 @@ function groupUnreadLabel(groupId: string) {
   return count ? `${count} 条新消息未读` : '';
 }
 
-function groupUnreadBadge(groupId: string) {
-  const count = unreadGroups.get(groupId);
-  return count !== undefined && count > 99 ? '99+' : count;
+function groupRailLabel(group: GroupSummary) {
+  const unread = groupUnreadLabel(group.id);
+  return `${group.name}${unread ? '，' + unread : ''}${groupHasVoiceActivity(group.id) ? '，当前有语音成员' : ''}，单击预览，双击加入语音`;
 }
 
 function groupRailDetail(groupId: string) {
@@ -1514,29 +1515,10 @@ function participantListening(participant: Participant) {
     <div class="app-content" v-show="mainWindowVisible" :style="{ visibility: settingsCovered ? 'hidden' : undefined }" :inert="initialLoading || settingsOpen || !!rtc.remoteControlRequest"
       :aria-hidden="initialLoading || settingsOpen || undefined">
     <div class="workspace" :inert="editorOpen || !!management">
-      <nav class="group-rail" aria-label="群组">
-        <div class="group-list">
-          <span v-if="selectedGroupIndex >= 0" class="group-selection-marker" aria-hidden="true"
-            :style="{ '--selected-group-index': selectedGroupIndex }" />
-          <HoverHint boundary=".group-rail" v-for="group in groups" :key="group.id" :text="group.name"
-             :detail="groupRailDetail(group.id)"
-            :disabled="settingsOpen || editorOpen || !!management || !mainWindowVisible || initialLoading || !!rtc.remoteControlRequest">
-          <template #default="{ descriptionId }">
-          <button type="button" class="group-button"
-            :class="{ 'is-selected': selectedGroupId === group.id, 'is-in-call': joinedGroupId === group.id }"
-            :aria-label="`${group.name}${groupUnreadLabel(group.id) ? '，' + groupUnreadLabel(group.id) : ''}${groupHasVoiceActivity(group.id) ? '，当前有语音成员' : ''}，单击预览，双击加入语音`" :aria-pressed="selectedGroupId === group.id"
-            :aria-describedby="descriptionId"
-            @click="$event.detail < 2 && previewGroup(group.id)" @dblclick="requestJoin(group.id)" @keydown.enter.prevent="requestJoin(group.id)">
-            <img v-if="group.avatar" :src="group.avatar" class="group-rail-avatar" alt="" />
-            <span v-else>{{ group.name.slice(0, 1) }}</span>
-            <span v-if="unreadGroups.has(group.id)" class="group-unread-badge" aria-hidden="true">{{ groupUnreadBadge(group.id) }}</span>
-            <span v-if="joinedGroupId === group.id" class="group-call-badge" aria-hidden="true"><Volume2 :size="12" :stroke-width="2.6" /></span>
-          </button>
-          </template>
-          </HoverHint>
-        </div>
-        <button class="group-button add-group" type="button" aria-label="创建群组" @click="openEditor"><Plus :size="17" /></button>
-      </nav>
+      <GroupRail :groups="railGroups" :selected-id="selectedGroupId" :joined-id="joinedGroupId" :unread="unreadGroups"
+        :label="groupRailLabel" :detail="groupRailDetail"
+        :blocked="settingsOpen || editorOpen || !!management || !mainWindowVisible || initialLoading || !!rtc.remoteControlRequest || !!interactionBlocked"
+        @move="moveGroup" @preview="previewGroup" @join="requestJoin" @create="openEditor" />
       <main class="group-main">
         <div v-if="selectedGroup" class="group-heading-content">
         <div class="group-header-region" :class="{ 'is-drag-revealed': showingJoinedGroup && viewingWindows?.headerReveal }"

@@ -298,6 +298,111 @@ test('创建群组时可选择头像，群组栏显示裁剪后的图片', async
   await expect(page.getByLabel('消息内容')).toHaveCSS('cursor', 'text');
 });
 
+test('群头像只纵向拖动，让位和取消不切群，松手后按账号记住顺序', async ({ page }, testInfo) => {
+  const account = { id: userId, nickname: '小狼', avatar: '', administrator: false };
+  const names = ['周末开黑', '画画小队', '星轨电台', '橘子海', '林间营地', '午夜街机厅'];
+  const landscape = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" fill="#eb8a72"/><circle cx="24" cy="24" r="14" fill="#ffdf96"/><path fill="#813f61" d="M0 26h48v22H0z"/><path stroke="#ffb083" stroke-width="2" d="M8 28h30m-25 4h17m-12 4h15m-17 4h9"/></svg>';
+  let groups = names.map((name, i) => ({
+    id: 'rail-' + i, name, description: '', avatar: i === 3 ? 'data:image/svg+xml,' + encodeURIComponent(landscape) : '',
+    role: 'OWNER', memberCount: 1, createdAt: '2026-09-12T00:00:00Z', updatedAt: '2026-09-12T00:00:00Z',
+  }));
+  const tokens: string[] = [];
+  await page.route('**/api/auth/options', route => route.fulfill({ json: { mode: 'invite', initialized: true } }));
+  await page.route('**/api/auth/me', route => route.fulfill({ json: account }));
+  await page.route('**/api/auth/session', route => route.fulfill({ json: account }));
+  await page.route('**/api/rtc/room-summary*', route => route.fulfill({ json: { participantCount: 0, participants: [] } }));
+  await page.route('**/api/rtc/token', route => { tokens.push(route.request().postDataJSON().groupId); return route.fulfill({ status: 403 }); });
+  await page.route('**/api/groups**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === '/api/groups') return route.fulfill({ json: groups });
+    if (path.endsWith('/presence-changes')) return holdPresencePoll(route);
+    if (path.endsWith('/presences')) return route.fulfill({ json: [] });
+    if (path.endsWith('/messages')) return route.fulfill({ json: { messages: [], hasMore: false } });
+    const group = groups.find(item => path === '/api/groups/' + item.id);
+    return group ? route.fulfill({ json: { ...group, members: [] } }) : route.fulfill({ status: 404 });
+  });
+  await page.goto('/');
+  const rail = page.locator('.group-list');
+  const buttons = rail.getByRole('button');
+  const sunset = rail.getByRole('button', { name: /^橘子海/ });
+  const marker = rail.locator('.group-selection-marker');
+  await expect(sunset).toBeVisible();
+  await expect(sunset.locator('img')).toHaveJSProperty('draggable', false);
+  const first = (await buttons.first().boundingBox())!;
+  const fourth = (await sunset.boundingBox())!;
+  const x = fourth.x + 22;
+  const y = fourth.y + 22;
+  const start = async () => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+  };
+  await start();
+  await page.mouse.move(x + 130, y);
+  await page.mouse.up();
+  await expect(buttons.first()).toHaveAttribute('aria-pressed', 'true');
+  await start();
+  await page.mouse.move(x + 100, y - 93, { steps: 6 });
+  await expect(sunset).toHaveCSS('cursor', 'pointer');
+  await expect.poll(() => sunset.boundingBox()).toEqual({ ...fourth, y: fourth.y - 93 });
+  await expect.poll(async () => (await buttons.nth(1).boundingBox())!.y).toBe(first.y + 112);
+  await expect(page.getByRole('tooltip')).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('rail-drag.png'), clip: { x: 0, y: first.y - 14, width: 350, height: 360 } });
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect.poll(() => sunset.boundingBox()).toEqual(fourth);
+  await start();
+  await page.mouse.move(x, first.y + 35, { steps: 10 });
+  await sunset.evaluate(button => {
+    const slot = button.closest('.group-slot')!;
+    slot.addEventListener('transitionrun', event => {
+      if (event.target === slot && (event as TransitionEvent).propertyName === 'transform') button.dataset.settling = 'true';
+    });
+  });
+  await page.mouse.up();
+  await expect(buttons.first()).toHaveAccessibleName(/^橘子海/);
+  await expect(sunset).toHaveAttribute('data-settling', 'true', { timeout: 1500 });
+  await expect.poll(() => sunset.boundingBox()).toEqual(first);
+  await expect.poll(async () => (await marker.boundingBox())!.y).toBe(first.y + 56 + 11);
+  await expect(page.getByRole('heading', { name: '周末开黑' })).toBeVisible();
+  expect(tokens).toEqual([]);
+  await page.screenshot({ path: testInfo.outputPath('rail-drop.png'), clip: { x: 0, y: first.y - 14, width: 350, height: 360 } });
+
+  groups = [{ ...groups[0], id: 'new', name: '新加入' }, ...groups.filter(item => item.name !== '星轨电台')];
+  await page.reload();
+  await expect(buttons.first()).toHaveAccessibleName(/^橘子海/);
+  await expect(buttons.last()).toHaveAccessibleName(/^新加入/);
+  await expect(buttons).toHaveCount(6);
+  await expect(sunset).toHaveAttribute('aria-pressed', 'true');
+  await sunset.press('Alt+ArrowDown');
+  await expect(buttons.nth(1)).toHaveAccessibleName(/^橘子海/);
+  await expect(sunset).toBeFocused();
+  await sunset.press('Alt+ArrowUp');
+  await expect(buttons.first()).toHaveAccessibleName(/^橘子海/);
+  await buttons.nth(1).click();
+  await expect(page.getByRole('heading', { name: '周末开黑' })).toBeVisible();
+  account.id = friendId;
+  await page.reload();
+  await expect(buttons.first()).toHaveAccessibleName(/^新加入/);
+  await expect(sunset).toHaveAttribute('aria-pressed', 'false');
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 580, height: 380 });
+  const selected = rail.getByRole('button', { name: /^新加入/ });
+  const narrow = (await selected.boundingBox())!;
+  const bounds = (await rail.boundingBox())!;
+  expect(narrow.width).toBe(42);
+  await page.mouse.move(narrow.x + 20, narrow.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(narrow.x + 20, bounds.y + bounds.height - 10, { steps: 8 });
+  await expect.poll(() => rail.evaluate(el => el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight)).toBe(true);
+  await page.mouse.up();
+  await expect(buttons.last()).toHaveAccessibleName(/^新加入/);
+  await expect(selected).toHaveAttribute('aria-pressed', 'true');
+  expect((await marker.boundingBox())!.y).toBe((await selected.boundingBox())!.y + 9);
+  await expect(page.locator('.add-group')).toBeInViewport();
+  expect(tokens).toEqual([]);
+});
+
 test('群组与成员独立滚动，固定入口不移动，成员搜索只影响当前群', async ({ page }) => {
   const user = { id: userId, nickname: '当前昵称', avatar, administrator: true };
   const members = Array.from({ length: 80 }, (_, index) => ({
