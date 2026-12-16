@@ -173,6 +173,7 @@ vi.mock('./nativeMicrophoneAudio', () => ({
     stop() {
       this.stopping ??= (async () => {
         try { await this.starting; } catch { return; }
+        this.track.stop();
         if (this.sessionId) await this.desktop!.stopNativeMicrophone(this.sessionId);
       })();
       return this.stopping;
@@ -1537,6 +1538,52 @@ describe('room media lifecycle', () => {
     } finally { await rtc.leave(); scope.stop(); }
   });
 
+  it.each(['桌面', '浏览器'] as const)('%s关麦不等待撤轨，采集方只停止一次音轨', async platform => {
+    if (platform === '桌面') configureNativeMicrophoneDesktop();
+    else {
+      rtcMocks.token.mockResolvedValue({ serverUrl: 'wss://example.test', token: 'test-token' });
+      Object.defineProperty(globalThis, 'window', { configurable: true, value: {} });
+      rtcMocks.browserTracks.push(browserMicrophoneTrack(async () => {}));
+    }
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom())!;
+    const unpublish = deferred<void>();
+    try {
+      await rtc.join('stop-once');
+      const track = rtc.room.value!.localParticipant.getTrackPublication(Track.Source.Microphone)!.track!;
+      rtcMocks.unpublishing.mockReturnValueOnce(unpublish.promise);
+      const stopping = rtc.setMediaEnabled(Track.Source.Microphone, false);
+      expect(track.mediaStreamTrack.enabled).toBe(false);
+      await vi.waitFor(() => expect(track.stop).toHaveBeenCalledOnce());
+      expect(rtcMocks.unpublishing).toHaveBeenCalledWith(track, false);
+      unpublish.resolve();
+      await stopping;
+      expect(track.stop).toHaveBeenCalledOnce();
+    } finally { unpublish.resolve(); await rtc.leave(); scope.stop(); }
+  });
+
+  it('浏览器音轨停止失败仍撤销发布，换房间也不重开采集', async () => {
+    rtcMocks.token.mockResolvedValue({ serverUrl: 'wss://example.test', token: 'test-token' });
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: {} });
+    const track = browserMicrophoneTrack(async () => {});
+    rtcMocks.browserTracks.push(track);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom())!;
+    try {
+      await rtc.join('failed-track-stop');
+      vi.mocked(track.stop).mockImplementationOnce(() => { throw new Error('stop failed'); });
+      await rtc.setMediaEnabled(Track.Source.Microphone, false);
+      expect(track.mediaStreamTrack.enabled).toBe(false);
+      expect(mockRoom().localParticipant.getTrackPublication(Track.Source.Microphone)).toBeUndefined();
+      expect(rtc.notice.value).toContain('停止麦克风时发生问题');
+      await rtc.leave();
+      await rtc.join('new-room');
+      expect(rtcMocks.createTracks).toHaveBeenCalledOnce();
+      expect(rtc.microphoneEnabled.value).toBe(false);
+    } finally { await rtc.leave(); scope.stop(); log.mockRestore(); }
+  });
+
   it('停止及状态同步未完成时，实际 sender 和图标状态已关闭，原生采集不等待网络', async () => {
     configureNativeMicrophoneDesktop();
     const scope = effectScope();
@@ -2474,7 +2521,7 @@ describe('room media lifecycle', () => {
       rtcMocks.unpublishing.mockImplementation(() => pendingUnpublish.promise);
 
       rtcMocks.nativeMicrophoneError('microphoneDeviceUnavailable');
-      await vi.waitFor(() => expect(rtcMocks.unpublishing).toHaveBeenCalledWith(microphonePublication.track, true));
+      await vi.waitFor(() => expect(rtcMocks.unpublishing).toHaveBeenCalledWith(microphonePublication.track, false));
       room.emit('localTrackPublished', { ...microphonePublication, trackSid: 'late-microphone-error-sid' });
       const permissions = [...rtcMocks.subscriptionPermissions].at(-1)?.permissions as Array<{
         allowedTrackSids: string[];

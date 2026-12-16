@@ -1163,13 +1163,13 @@ export function useRtcRoom(options?: RtcRoomOptions) {
           disableMicrophoneTrack(existingTrack);
           retireRoomTrack(currentRoom, existingTrack);
           nativeMicrophone = nativeMicrophoneSession;
-          if (nativeMicrophoneSession === nativeMicrophone) nativeMicrophoneSession = null;
+          nativeMicrophoneSession = null;
           if (microphoneProcessor === microphoneProcessorAtStart) microphoneProcessor = null;
-          // 采集停止不依赖取消发布的网络进度；每项释放都尝试并保留真实失败。
+          // SDK 只撤销发布。原生会话停止自己创建的轨道，浏览器轨道由房间停止，两者都不等网络。
           const stops = await Promise.allSettled([
             microphoneMutes.get(existingTrack),
-            participant.unpublishTrack(existingTrack, true),
-            Promise.resolve().then(() => existingTrack.stop()),
+            participant.unpublishTrack(existingTrack, false),
+            nativeMicrophone?.track === existingTrack ? undefined : Promise.resolve().then(() => existingTrack.stop()),
             nativeMicrophone?.stop(),
           ]);
           const [, , trackStop, nativeStop] = stops;
@@ -1279,28 +1279,24 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     } finally {
       // 禁发先于异步清理；旧房间的轨道只由本任务所属房间回收。
       const releaseTracks = !published || !isCurrentTask();
-      if (releaseTracks) capturedTracks.forEach(disableMicrophoneTrack);
-      const releasedTracks = new Set<LocalTrack>();
-      if (releaseTracks && capturedTracks.length) {
-        capturedTracks.forEach((track) => retireRoomTrack(currentRoom, track));
+      capturedTracks.forEach((track) => unpublishedTracks.value.delete(track));
+      if (releaseTracks) {
+        capturedTracks.forEach((track) => {
+          disableMicrophoneTrack(track);
+          retireRoomTrack(currentRoom, track);
+          microphoneTracks.delete(track);
+        });
         const participant = currentRoom.localParticipant;
-        const publications = [...participant.trackPublications.values()]
-          .filter((publication) => publication.track && capturedTracks.includes(publication.track));
-        await Promise.all(publications.map(async (publication) => {
-          const track = publication.track;
-          if (!track) return;
-          try {
-            await participant.unpublishTrack(track, true);
-            releasedTracks.add(track);
-          } catch (error) {
+        const unpublishing = capturedTracks.map(async (track) => {
+          if (![...participant.trackPublications.values()].some(publication => publication.track === track)) return;
+          try { await participant.unpublishTrack(track, false); }
+          catch (error) {
             reportNativeAudioCleanupFailure(error);
             roomsWithMicrophoneCleanupFailure.add(currentRoom);
           }
-        }));
-      }
-      capturedTracks.forEach((track) => {
-        unpublishedTracks.value.delete(track);
-        if (releaseTracks && !releasedTracks.has(track)) {
+        });
+        for (const track of capturedTracks) {
+          if (nativeMicrophone?.track === track) continue;
           try {
             track.stop();
           } catch (error) {
@@ -1308,20 +1304,17 @@ export function useRtcRoom(options?: RtcRoomOptions) {
             microphoneCaptureCleanupFailed = true;
           }
         }
-        if (releaseTracks) microphoneTracks.delete(track);
-      });
-      if (releaseTracks) {
-        const muted = await Promise.allSettled(capturedTracks.map((track) => microphoneMutes.get(track)));
-        if (muted.some((result) => result.status === 'rejected')) roomsWithMicrophoneCleanupFailure.add(currentRoom);
+        const nativeStop = nativeMicrophone?.stop().catch((error) => {
+          microphoneCaptureCleanupFailed = true;
+          reportNativeAudioCleanupFailure(error);
+        });
+        const cleanup = await Promise.allSettled([
+          ...unpublishing, nativeStop, ...capturedTracks.map((track) => microphoneMutes.get(track)),
+        ]);
+        if (cleanup.some((result) => result.status === 'rejected')) roomsWithMicrophoneCleanupFailure.add(currentRoom);
         const processorToRelease = microphoneProcessorForTask ?? microphoneProcessorAtStart;
         if (processorToRelease && microphoneProcessor === processorToRelease) microphoneProcessor = null;
-        if (nativeMicrophone) {
-          if (nativeMicrophoneSession === nativeMicrophone) nativeMicrophoneSession = null;
-          await nativeMicrophone.stop().catch((error) => {
-            microphoneCaptureCleanupFailed = true;
-            reportNativeAudioCleanupFailure(error);
-          });
-        }
+        if (nativeMicrophone && nativeMicrophoneSession === nativeMicrophone) nativeMicrophoneSession = null;
         if (microphoneCleanupFailed(currentRoom) && activeRoom.value === currentRoom) {
           notice.value = MICROPHONE_STOP_NOTICE;
           forbidMicrophone();
