@@ -55,8 +55,8 @@ test('音效配置可切换、复制和独立保存，导入的提示音仅在�
   await page.getByLabel('配置名称').fill('夜间语音');
   await button('保存').click();
   await expect(microphone).toHaveValue('material/navigation_backward-selection-minimal.ogg');
-  await expect(microphone.locator('option')).toHaveCount(8);
-  await expect(microphone.locator('option[value^="material/"]')).toHaveCount(8);
+  await expect(microphone.locator('option')).toHaveCount(9);
+  await expect(microphone.locator('option[value^="material/"]')).toHaveCount(9);
   await microphone.selectOption('material/navigation_hover-tap.ogg');
   await button('试听麦克风静音').click();
   await expect(page.locator('body')).toHaveAttribute('data-starts', '2');

@@ -48,6 +48,12 @@
       "modified": false
     },
     {
+      "file": "notification_simple-01.ogg",
+      "sha256": "3d932661931e306fa09cb285adf1c51c09adc614b63e5b89d4380a4fa7a33d77",
+      "bytes": 11295,
+      "modified": false
+    },
+    {
       "file": "navigation_forward-selection-minimal-short.wav",
       "sha256": "068769d2f93d7f012c01228b4c002ef0ba057836c1dfc14f030ec2589cd63c77",
       "bytes": 40118,

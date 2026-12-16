@@ -40,10 +40,7 @@ function gameRoutingFixture(classify, startFailure, requiresWindowCapture = fals
       startVideo: () => assert.fail('不能回退到 Rust') },
     recordVideoFailure: () => {} };
   sandbox.nativeVideo = createNativeVideoSession({ host: sandbox.obsCaptureHost, mediaHelper: sandbox.mediaHelper,
-    captureAccess, onMonitorStarting: () => {
-      calls.push({ action: 'dismiss-notices' });
-      return sandbox.monitorReady;
-    },
+    captureAccess,
     getSources: () => sandbox.nativeVideoSourcesById, isCaptureGame: executable => sandbox.activityMonitor.isCaptureGame(executable),
     getBridge: () => sandbox.nativeMediaBridge, getWindow: () => sandbox.mainWindow, sharedTexture: sandbox.sharedTexture,
     getRecording: () => sandbox.recording, screenAudio: sandbox.nativeScreenAudio,
@@ -68,34 +65,6 @@ test('先预留窗口身份再分类启动，停止先确认宿主再释放身�
   assert.equal(f.sandbox.nativeVideo.current, undefined);
 });
 
-test('收起正文前不能预留或启动整屏，取消后迟到的通知回调不能启动旧来源', async () => {
-  const { sandbox, target, calls } = gameRoutingFixture(() => false);
-  target.kind = 'monitor';
-  sandbox.nativeVideoSourcesById.set('monitor:7:0', { kind: 'monitor' });
-  const ready = Promise.withResolvers();
-  sandbox.monitorReady = ready.promise;
-  const start = sandbox.nativeVideo.start('monitor:7:0', 60, {});
-  await flush();
-  assert.deepEqual(calls.map(call => call.action), ['dismiss-notices']);
-  await sandbox.nativeVideo.stop(sandbox.nativeVideo.current.sessionId);
-  ready.resolve();
-  await assert.rejects(start, /nativeVideoSessionStopped/);
-  assert.equal(calls.some(call => ['start', 'reserve'].includes(call.action)), false);
-  assert.equal(sandbox.nativeVideo.current, undefined);
-});
-
-test('通知未就绪时不启动整屏，解除保护后仍可正常共享窗口', async () => {
-  const f = gameRoutingFixture(() => false);
-  f.sandbox.nativeVideoSourcesById.set('monitor:7:0', { kind: 'monitor' });
-  f.sandbox.monitorReady = Promise.reject(new Error('chatPreviewPending'));
-  await assert.rejects(f.sandbox.nativeVideo.start('monitor:7:0', 60, {}), /chatPreviewPending/);
-  assert.equal(f.calls.some(call => call.action === 'reserve' || call.action === 'start'), false);
-  assert.equal(f.sandbox.nativeVideo.current, undefined);
-  const window = await f.start();
-  assert.equal(f.sandbox.nativeVideo.current.sourceKind, 'window');
-  await f.sandbox.nativeVideo.stop(window.sessionId);
-});
-
 test('显示器各帧率均走 OBS，计时记录真实启动且重复停止不触发新清理', async () => {
   const f = gameRoutingFixture(() => assert.fail('显示器不进行游戏分类'));
   const { sandbox } = f;
@@ -105,9 +74,7 @@ test('显示器各帧率均走 OBS，计时记录真实启动且重复停止不�
   const timings = [];
   sandbox.writeMediaDiagnostic = async entry => timings.push(entry);
   for (const fps of [30, 60, 120]) {
-    const before = f.calls.length;
     const started = await sandbox.nativeVideo.start('monitor:7:0', fps, { hideCursor: true, hideBorder: false });
-    assert.equal(f.calls[before].action, 'dismiss-notices');
     assert.equal(f.calls.at(-1).fps, fps);
     assert.equal(f.calls.at(-1).target.kind, 'monitor');
     await sandbox.nativeVideo.stop(started.sessionId);

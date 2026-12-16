@@ -501,7 +501,6 @@ const nativeVideo = createNativeVideoSession({ host: obsCaptureHost, mediaHelper
   getBridge: () => nativeMediaBridge ??= loadNativeMediaBridge(), getWindow: () => mainWindow, sharedTexture,
   getRecording: () => recording, screenAudio: nativeScreenAudio, getGameFollow: () => leagueCaptureFollow,
   isClosing: () => closing, setMediaBackgroundActive, writeDiagnostic: writeMediaDiagnostic, recordFailure: recordVideoFailure,
-  onMonitorStarting: desktopTray.prepareMonitorShare,
   onCaptureStopping: annotationOverlay.stop });
 
 const recordingVoice = createRecordingVoice();
@@ -1183,14 +1182,14 @@ ipcMain.on('media:remote-control:request-notice', (event, requestId) => {
   desktopTray.setRemoteRequest(requestId);
 });
 const chatNoticeGroupId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-ipcMain.on('chat:notice:show', (event, groupId, groupName, count, preview) => {
+ipcMain.on('chat:notice:show', (event, groupId, groupName, count, preview, hideOnMonitor) => {
   if (!trustedSender(event) || closing || !sessionToken || typeof groupId !== 'string' || !chatNoticeGroupId.test(groupId)
       || typeof groupName !== 'string' || groupName.length > 160 || !Number.isSafeInteger(count) || count < 1
-      || (preview !== undefined && (typeof preview !== 'string' || preview.length > 320))) return;
+      || typeof hideOnMonitor !== 'boolean' || (preview !== undefined && (typeof preview !== 'string' || preview.length > 320))) return;
   const revision = sessionRevision;
   desktopTray.showChatNotice(groupId, groupName, count, (window, id) => {
     if (sessionRevision === revision && sessionToken) window.webContents.send('chat:notice:open', id);
-  }, preview);
+  }, preview, hideOnMonitor);
 });
 ipcMain.on('chat:notice:dismiss', (event, groupId) => {
   if (!trustedSender(event) || (groupId !== null && (typeof groupId !== 'string' || !chatNoticeGroupId.test(groupId)))) return;

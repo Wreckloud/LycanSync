@@ -180,62 +180,38 @@ test('群聊仅在后台无声通知，点击超时横幅对应的通知仍可�
   assert.equal(opened.length, 1);
 });
 
-test('整屏采集开始即收起旧预览，停止前隐藏正文，窗口采集不隐藏', context => {
+test('默认共享整屏也显示消息，启用隐藏后仅在整屏采集期间隐藏', context => {
   const f = fixture(context);
   f.window.focused = false;
-  let video;
+  let video = { sourceKind: 'monitor', starting: true };
   const tray = createDesktopTray({ ...f.options, isSharingMonitor: () => video?.sourceKind === 'monitor' });
-  const notify = () => tray.showChatNotice('a', '车队', 3, () => {}, '小狼：今晚开黑吗？');
-  notify();
-  assert.equal(f.remoteNotices[0].options.body, '小狼：今晚开黑吗？');
-  video = { sourceKind: 'monitor', starting: true };
-  tray.dismissChatNotice(null);
-  assert.equal(f.remoteNotices[0].closed, true);
-  notify();
-  assert.deepEqual(f.remoteNotices[1].options, { title: 'LycanSync · 车队', body: '3 条新消息未读', silent: true });
+  const notify = hide => {
+    tray.showChatNotice('a', '车队', 3, () => {}, '小狼：今晚开黑吗？', hide);
+    return f.remoteNotices.at(-1).options.body;
+  };
+  assert.equal(notify(false), '小狼：今晚开黑吗？');
+  assert.equal(notify(true), '3 条新消息未读');
   video = { sourceKind: 'monitor', stopping: true };
-  notify();
-  assert.equal(f.remoteNotices[2].options.body, '3 条新消息未读');
+  assert.equal(notify(true), '3 条新消息未读');
   video = { sourceKind: 'window' };
-  notify();
-  assert.deepEqual(f.remoteNotices[3].options, { title: 'LycanSync · 车队（3 条未读）', body: '小狼：今晚开黑吗？', silent: true });
+  assert.equal(notify(true), '小狼：今晚开黑吗？');
 });
 
-test('整屏等待已被替换的异步预览，迟到横幅收起后才能继续，纯计数不阻塞', async context => {
+test('不等待 Windows 创建横幅，迟到的旧正文和已开启整屏隐藏的正文会主动收起', context => {
   const f = fixture(context);
   f.window.focused = false;
+  let sharing = false;
   f.options.Notification.prototype.show = () => {};
-  const tray = createDesktopTray({ ...f.options, isSharingMonitor: () => false });
-  tray.showChatNotice('a', '群', 1, assert.fail, '旧正文');
-  tray.showChatNotice('a', '群', 2, assert.fail, '新正文');
-  tray.showChatNotice('b', '另一群', 1, assert.fail);
-  let ready = false;
-  const waiting = tray.prepareMonitorShare().then(() => { ready = true; });
+  const tray = createDesktopTray({ ...f.options, isSharingMonitor: () => sharing });
+  tray.showChatNotice('a', '群', 1, assert.fail, '旧正文', true);
+  tray.showChatNotice('a', '群', 2, assert.fail, '新正文', true);
   const [old, latest] = f.remoteNotices;
-  assert.equal(old.closed, undefined);
+  old.emit('show');
+  assert.equal(old.closed, true);
+  sharing = true;
   latest.emit('show');
   assert.equal(latest.closed, true);
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(ready, false);
-  old.emit('show');
-  await waiting;
-  assert.equal(old.closed, true);
-  old.emit('click');
-});
-
-test('正文一直没有显示结果时阻止整屏，迟到的结果仍会被清理', async context => {
-  const f = fixture(context);
-  f.window.focused = false;
-  f.options.Notification.prototype.show = () => {};
-  const tray = createDesktopTray({ ...f.options, isSharingMonitor: () => false });
-  tray.showChatNotice('a', '群', 1, assert.fail, '正文');
-  context.mock.timers.enable({ apis: ['setTimeout'] });
-  const waiting = assert.rejects(tray.prepareMonitorShare(), /chatPreviewPending/);
-  context.mock.timers.tick(2000);
-  await waiting;
-  f.remoteNotices[0].emit('show');
-  assert.equal(f.remoteNotices[0].closed, true);
-  await tray.prepareMonitorShare();
+  latest.emit('click');
 });
 
 test('被控期间托盘提供独立的停止入口，使用后既不退出也不唤起窗口', context => {

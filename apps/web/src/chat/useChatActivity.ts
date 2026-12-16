@@ -1,7 +1,7 @@
 import { onMounted, onScopeDispose, reactive, watch } from 'vue';
 import { authenticatedFetch } from '../auth/authApi';
 import { multiDeviceEnabled } from '../auth/multiDevice';
-import { desktopChatNotificationsEnabled, desktopChatPreviewEnabled } from '../settings/chatNotificationPreference';
+import { desktopChatNotificationsEnabled, desktopChatPreviewEnabled, hideChatPreviewOnMonitor } from '../settings/chatNotificationPreference';
 import { chatNotificationText, type ChatMessagePreview } from './chatNotification';
 
 interface GroupActivity {
@@ -21,8 +21,9 @@ export interface UnreadSnapshot {
 
 type ActivityResponse = (GroupActivity | UnreadSnapshot) & { preview?: ChatMessagePreview };
 
-export function useChatActivity({ desktop, monitorSharePending, getReadingGroup, getGroupName, openGroup }: {
+export function useChatActivity({ desktop, playMessageSound, monitorSharePending, getReadingGroup, getGroupName, openGroup }: {
   desktop: Window['lycanDesktop'];
+  playMessageSound: () => void;
   monitorSharePending: () => boolean;
   getReadingGroup: () => string | null;
   getGroupName: (groupId: string) => string | undefined;
@@ -44,8 +45,8 @@ export function useChatActivity({ desktop, monitorSharePending, getReadingGroup,
     if (!multiDeviceEnabled()) markRead(groupId);
   }, { flush: 'sync' });
   const includePreview = () => Boolean(desktop && desktopChatNotificationsEnabled.value && desktopChatPreviewEnabled.value);
-  watch(monitorSharePending, pending => {
-    if (pending) desktop?.dismissChatNotice(null);
+  watch([monitorSharePending, hideChatPreviewOnMonitor], ([pending, hide], [, wasHidden]) => {
+    if (hide && (pending || !wasHidden)) desktop?.dismissChatNotice(null);
   }, { flush: 'sync' });
   watch([desktopChatNotificationsEnabled, desktopChatPreviewEnabled], () => {
     if (!includePreview()) desktop?.dismissChatNotice(null);
@@ -54,8 +55,10 @@ export function useChatActivity({ desktop, monitorSharePending, getReadingGroup,
 
   function notify(groupId: string, count: number, preview?: ChatMessagePreview) {
     if (!desktop || !desktopChatNotificationsEnabled.value) return;
+    playMessageSound();
+    const hide = hideChatPreviewOnMonitor.value;
     desktop.showChatNotice(groupId, getGroupName(groupId) ?? '', count,
-      includePreview() && !monitorSharePending() ? chatNotificationText(preview) : undefined);
+      includePreview() && !(hide && monitorSharePending()) ? chatNotificationText(preview) : undefined, hide);
   }
 
   function applySnapshot(group: UnreadSnapshot, preview?: ChatMessagePreview) {

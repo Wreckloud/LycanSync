@@ -116,7 +116,6 @@ function captureErrorMessage(error: unknown, source: MediaSource): string {
     if (source === Track.Source.ScreenShare) {
       if (code === 'nativeVideoStopNotConfirmed' || code === 'obsCaptureStopUnconfirmed') return SCREEN_SHARE_STOP_NOTICE;
       if (code === 'nativeVideoFirstFrameTimeout') return '未能取得共享画面，已停止共享。请重新选择窗口或屏幕。';
-      if (code === 'chatPreviewPending') return '消息通知尚未收起，未开始共享整个屏幕。请稍后重试或改为共享窗口。';
       if (code === 'dxgiMonitorUnavailable') return '所选显示器暂不支持无边框共享，请确认显示器连接后重试。';
       if (code === 'dxgiAdapterMismatch') return '无法共享所选屏幕，本次共享已停止。请重新选择屏幕后重试。';
       if (code === 'dxgiCaptureUnsupported') return '当前显示环境无法共享整个屏幕，请选择要共享的窗口。';

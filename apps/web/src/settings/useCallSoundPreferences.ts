@@ -15,8 +15,8 @@ interface SoundPreset {
 function readSwitches(values: Partial<EventMap<boolean>>, legacy = false) {
   return mapEvents(({ id }) => {
     const value = values[id];
-    // 早期版本没有收听提示，缺少的两项按默认开启。
-    if (legacy && id.startsWith('listening') && value === undefined) return true;
+    // 消息音晚于自定义方案上线，更早的内置方案还缺少收听提示。
+    if (value === undefined && (id === 'messageReceived' || (legacy && id.startsWith('listening')))) return true;
     if (typeof value !== 'boolean') throw new Error('invalid sound switch');
     return value;
   });
@@ -48,6 +48,7 @@ export function useCallSoundPreferences(userId: string, storage: Pick<Storage, '
         throw new Error('invalid sound preset');
       const sounds = mapEvents(({ id }) => {
         const file = item.sounds[id];
+        if (id === 'messageReceived' && file === undefined) return defaultPreset.sounds[id];
         // 0.9.9 的自建配置可能混用已下架的音效，只还原受影响的动作。
         if (typeof file === 'string' && file.startsWith('uisfx/')) return defaultPreset.sounds[id];
         if (typeof file !== 'string' || !(bundledSounds.has(file) || file.startsWith('local:'))) throw new Error('invalid sound');

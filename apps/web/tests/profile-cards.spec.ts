@@ -1191,6 +1191,9 @@ test('本机提示音保留统一音量、逐项开关和入场音效操作，�
   await page.getByRole('button', { name: '音效', exact: true }).click();
   await expect(page.getByRole('heading', { name: '本机提示音', exact: true })).toBeVisible();
   const muted = page.getByRole('checkbox', { name: '麦克风静音', exact: true });
+  const messageSound = page.getByRole('checkbox', { name: '收到新消息', exact: true });
+  await expect(messageSound).toBeChecked();
+  await messageSound.uncheck();
   await muted.uncheck();
   await page.getByRole('slider', { name: '提示音音量', exact: true }).fill('40');
   await expect(page.getByRole('button', { name: '重置提示音音量', exact: true })).toBeVisible();
@@ -1211,7 +1214,7 @@ test('本机提示音保留统一音量、逐项开关和入场音效操作，�
   await sharingSound.uncheck();
   await expect.poll(() => page.locator('.sound-settings').evaluate(element => element.getAnimations({ subtree: true }).length)).toBe(0);
   const soundTogglePositions = await page.locator('.sound-settings input[type="checkbox"]').evaluateAll(inputs => inputs.map(input => input.getBoundingClientRect().right));
-  expect(soundTogglePositions).toHaveLength(11);
+  expect(soundTogglePositions).toHaveLength(12);
   expect(Math.max(...soundTogglePositions) - Math.min(...soundTogglePositions)).toBeLessThan(1);
   await page.screenshot({ path: test.info().outputPath('call-sound-settings.png') });
   await page.getByRole('button', { name: '收起其他提示音', exact: true }).click();
@@ -1224,6 +1227,7 @@ test('本机提示音保留统一音量、逐项开关和入场音效操作，�
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '音效', exact: true }).click();
   await expect(muted).not.toBeChecked();
+  await expect(messageSound).not.toBeChecked();
   await expect(page.getByRole('slider', { name: '提示音音量', exact: true })).toHaveValue('40');
   await expect(page.getByRole('button', { name: '重置提示音音量', exact: true })).toHaveCount(0);
   await page.getByRole('slider', { name: '提示音音量', exact: true }).fill('60');
@@ -1263,6 +1267,7 @@ test('Material 提示音从本地资源解码，设置试听采用对应事件�
     ['麦克风恢复', 'navigation_forward-selection-minimal.ogg'], ['麦克风静音', 'navigation_backward-selection-minimal.ogg'],
     ['开始共享', 'navigation_selection-complete-celebration.ogg'], ['停止共享', 'navigation-cancel.ogg'],
     ['恢复收听', 'navigation_forward-selection-minimal-short.wav'], ['停止收听', 'navigation_hover-tap.ogg'],
+    ['收到新消息', 'notification_simple-01.ogg'],
   ];
   for (const [label, file] of events) {
     const before = await page.evaluate(() => (window as unknown as { materialSoundStarts: number }).materialSoundStarts);

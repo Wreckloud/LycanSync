@@ -7,6 +7,8 @@ import { bundledSounds, channels, type CallSoundEvent } from '../settings/callSo
 import { localSoundBytes } from '../settings/localCallSounds';
 
 const DEFAULT_ENTRANCE_DELAY_MS = 700;
+const MESSAGE_SOUND_INTERVAL_MS = 3000;
+const MESSAGE_REQUEST = `${channels.messageReceived}:`;
 const PREVIEW_REQUEST = Symbol('preview');
 type PreviewClip = CallSoundEvent | { file: string };
 
@@ -20,12 +22,14 @@ export function useCallSounds(outputVolume: Ref<number>, preferences: ReturnType
   const previewing = ref<PreviewClip | null>(null);
   const previewError = ref('');
   let previewVersion = 0;
+  let nextMessageSoundAt = 0;
   let context: AudioContext | null = null;
   let outputBinding: AudioOutputBinding | undefined;
   let disposed = false;
 
   function volume() { return normalizeAudioVolume(outputVolume.value) * preferences.volume.value; }
   function canPlay(event: CallSoundEvent | null) {
+    if (event === 'messageReceived' && performance.now() < nextMessageSoundAt) return false;
     return !disposed && (output?.available.value ?? true) && volume() > 0 && (event === null || preferences.enabled[event]);
   }
   function track(source: AudioScheduledSourceNode, gain: GainNode, preview: boolean) {
@@ -101,7 +105,7 @@ export function useCallSounds(outputVolume: Ref<number>, preferences: ReturnType
     return playClip(preferences.current.value.sounds[event], event, identity);
   }
 
-  // 试听可以听已关闭的单项，实际通话始终检查该事件的开关。
+  // 试听可以听已关闭的单项，实际播放始终检查该事件的开关。
   async function playClip(file: string, event: CallSoundEvent | null, identity: string) {
     const key = event === null ? PREVIEW_REQUEST : `${channels[event]}:${identity}`;
     const request = Symbol();
@@ -119,6 +123,8 @@ export function useCallSounds(outputVolume: Ref<number>, preferences: ReturnType
       source.connect(gain).connect(currentContext.destination);
       track(source, gain, event === null);
       source.start();
+      // 所有群共用间隔，试听和未能播放的消息不占用下一次提醒。
+      if (event === 'messageReceived') nextMessageSoundAt = performance.now() + MESSAGE_SOUND_INTERVAL_MS;
       return true;
     } catch (error) {
       // 提示音失败不打断通话；设置页试听仍明确返回失败，资源问题留诊断线索。
@@ -205,8 +211,8 @@ export function useCallSounds(outputVolume: Ref<number>, preferences: ReturnType
   function left() {
     pendingEntrances.forEach(clearTimeout);
     pendingEntrances.clear();
-    // 离房撤销旧房间提示音的播放资格，设置页试听可继续使用正在加载的素材。
-    for (const key of requests.keys()) if (key !== PREVIEW_REQUEST) requests.delete(key);
+    // 离房只撤销旧房间的提示音，聊天和设置页试听不受影响。
+    for (const key of requests.keys()) if (key !== PREVIEW_REQUEST && key !== MESSAGE_REQUEST) requests.delete(key);
     return playEvent('left');
   }
 
@@ -239,6 +245,7 @@ export function useCallSounds(outputVolume: Ref<number>, preferences: ReturnType
 
   return {
     joined: () => playEvent('joined'),
+    messageReceived: () => playEvent('messageReceived'),
     left,
     screenShareStarted: () => playEvent('screenShareStarted'),
     screenShareStopped: () => playEvent('screenShareStopped'),

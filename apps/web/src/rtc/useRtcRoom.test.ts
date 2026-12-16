@@ -2288,7 +2288,7 @@ describe('room media lifecycle', () => {
     }
   });
 
-  it('窗口切整屏和整屏互切从确认到启动连续隐藏正文，启动失败解除保护', async () => {
+  it('窗口切整屏和整屏互切从确认到启动连续标记目标，启动失败清理标记', async () => {
     configureNativeScreenDesktop();
     const scope = effectScope();
     const rtc = scope.run(() => useRtcRoom({ inputGain: 1,
@@ -2314,9 +2314,9 @@ describe('room media lifecycle', () => {
       }
       expect(states).toEqual([true, true, true, true, true, true]);
       rtcMocks.selectedSources.mockResolvedValueOnce({ sourceId: 'monitor:1:0', shareAudio: false });
-      rtcMocks.nativeStarts.mockRejectedValueOnce(new Error('chatPreviewPending'));
+      rtcMocks.nativeStarts.mockRejectedValueOnce(new Error('dxgiMonitorUnavailable'));
       expect(await rtc.changeScreenShareSource()).toBe(false);
-      expect(rtc.notice.value).toContain('消息通知尚未收起');
+      expect(rtc.notice.value).toContain('所选显示器暂不支持');
       expect(rtc.monitorSharePending.value).toBe(false);
       expect(mockRoom().localParticipant.getTrackPublication(Track.Source.ScreenShare)).toBeUndefined();
     } finally { await rtc.leave(); scope.stop(); }

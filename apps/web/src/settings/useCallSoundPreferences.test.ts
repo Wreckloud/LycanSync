@@ -45,7 +45,7 @@ it('复制方案后开关和音色独立，音量和成员入场偏好共用，�
   prefs.setSound('joined', 'local:one.wav');
   prefs.createPreset('Google Material Design', true);
   expect(prefs.current.value.custom).toBe(false);
-  expect(bundledSounds.size).toBe(8);
+  expect(bundledSounds.size).toBe(9);
   expect(prefs.current.value.sounds.joined).toBe(defaultSounds.joined);
   prefs.createPreset('深夜', true);
   expect(prefs.enabled.joined).toBe(false);
@@ -75,10 +75,30 @@ it('内置配置改名后，原有同名自建配置仍按 ID 恢复', () => {
   expect(prefs.current.value.custom).toBe(true);
 });
 
-it('默认开启十种提示，只有一个音量，开关不修改其他事件', () => {
+it('旧版内置和自建配置补上消息音，保留原有开关、音量、自选文件和后续静音选择', () => {
+  const events = CALL_SOUND_EVENTS.filter(event => event.id !== 'messageReceived');
+  const enabled = Object.fromEntries(events.map(({ id }) => [id, id !== 'joined']));
+  const sounds = Object.fromEntries(events.map(({ id }) => [id, id === 'left' ? 'local:bye.wav' : defaultSounds[id]]));
+  const custom = { id: 'custom-night', name: '夜间', enabled, sounds };
+  let stored = JSON.stringify({ enabled, volume: 0.2, customEntrances: false, selected: custom.id, custom: [custom] });
+  const storage = { getItem: () => stored, setItem: (_key: string, value: string) => { stored = value; } };
+  const prefs = useCallSoundPreferences('self', storage);
+  expect(prefs.error.value).toBe('');
+  expect(prefs.volume.value).toBe(0.2);
+  expect(prefs.current.value.id).toBe(custom.id);
+  expect(prefs.current.value.sounds).toEqual({ ...sounds, messageReceived: defaultSounds.messageReceived });
+  expect(prefs.enabled.joined).toBe(false);
+  expect(prefs.enabled.messageReceived).toBe(true);
+  prefs.setEnabled('messageReceived', false);
+  expect(useCallSoundPreferences('self', storage).enabled.messageReceived).toBe(false);
+  prefs.selectPreset('default');
+  expect(prefs.enabled.messageReceived).toBe(true);
+});
+
+it('默认开启全部提示，只有一个音量，开关不修改其他事件', () => {
   const storage = { getItem: () => null, setItem: vi.fn() };
   const preferences = useCallSoundPreferences('self', storage);
-  expect(CALL_SOUND_EVENTS).toHaveLength(10);
+  expect(CALL_SOUND_EVENTS).toHaveLength(11);
   expect(preferences.volume.value).toBe(1);
   preferences.setEnabled('microphoneOff', false);
   preferences.setVolume(0.4);

@@ -786,6 +786,7 @@ const readingGroup = computed(() => chatWindowFocused.value && mainWindowVisible
   && !settingsOpen.value && !settingsPresented.value && !props.interactionBlocked ? selectedGroupId.value : null);
 const { unread: unreadGroups, snapshots: chatSnapshots, forgetGroup: forgetChatActivity } = useChatActivity({ desktop,
   monitorSharePending: () => rtc.monitorSharePending,
+  playMessageSound: callSounds.messageReceived,
   getReadingGroup: () => readingGroup.value,
   getGroupName: groupId => groups.value.find(group => group.id === groupId)?.name,
   openGroup: groupId => { void openChatFromNotice(groupId); },

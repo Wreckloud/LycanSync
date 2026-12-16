@@ -9,6 +9,7 @@ export const CALL_SOUND_EVENTS = [
   { id: 'microphoneOff', label: '麦克风静音', channel: 'voice', file: 'navigation_backward-selection-minimal.ogg' },
   { id: 'listeningOn', label: '恢复收听', channel: 'voice', file: 'navigation_forward-selection-minimal-short.wav' },
   { id: 'listeningOff', label: '停止收听', channel: 'voice', file: 'navigation_hover-tap.ogg' },
+  { id: 'messageReceived', label: '收到新消息', channel: 'message', file: 'notification_simple-01.ogg' },
 ] as const;
 
 type SoundEvent = typeof CALL_SOUND_EVENTS[number];

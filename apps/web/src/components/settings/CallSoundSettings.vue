@@ -18,7 +18,7 @@ const { previewing, previewError, stopPreview } = props.sounds;
 const localSounds = ref<string[]>([]);
 const moreSoundsOpen = ref(false);
 const moreSoundsId = useId();
-const commonSounds = CALL_SOUND_EVENTS.filter(event => ['participantJoined', 'participantLeft', 'microphoneOn', 'microphoneOff', 'listeningOn', 'listeningOff'].includes(event.id));
+const commonSounds = CALL_SOUND_EVENTS.filter(event => ['participantJoined', 'participantLeft', 'microphoneOn', 'microphoneOff', 'listeningOn', 'listeningOff', 'messageReceived'].includes(event.id));
 const moreSounds = CALL_SOUND_EVENTS.filter(event => !commonSounds.includes(event));
 
 function preview(event: CallSoundEvent | { file: string }) {

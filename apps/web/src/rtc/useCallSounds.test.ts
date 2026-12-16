@@ -30,6 +30,28 @@ function fixture() {
   return { scope, output, preferences, sounds, context, nodes, constructor, fetchAudio };
 }
 
+it('消息音从实际播放起间隔三秒，关闭或试听不占间隔，离房不撤销消息音', async () => {
+  const f = fixture();
+  const now = vi.spyOn(performance, 'now').mockReturnValue(100);
+  try {
+    f.preferences.setEnabled('messageReceived', false);
+    expect(await f.sounds.messageReceived()).toBe(false);
+    expect(f.constructor).not.toHaveBeenCalled();
+    expect(await f.sounds.preview('messageReceived')).toBe(true);
+    expect(f.fetchAudio.mock.calls[0][0]).toBe('/sounds/material/notification_simple-01.ogg');
+    f.preferences.setEnabled('messageReceived', true);
+    const message = f.sounds.messageReceived();
+    await f.sounds.left();
+    expect(await message).toBe(true);
+    now.mockReturnValue(3099);
+    expect(await f.sounds.messageReceived()).toBe(false);
+    expect(await f.sounds.preview('messageReceived')).toBe(true);
+    now.mockReturnValue(3100);
+    expect(await Promise.all([f.sounds.messageReceived(), f.sounds.messageReceived()])).toEqual([false, true]);
+    expect(f.nodes).toHaveLength(5);
+  } finally { now.mockRestore(); f.scope.stop(); }
+});
+
 it('通话与试听立即跟随方案，成员不播放自定义入场时使用当前搭配', async () => {
   const f = fixture();
   try {

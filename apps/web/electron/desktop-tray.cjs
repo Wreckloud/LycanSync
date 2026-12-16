@@ -16,7 +16,7 @@ function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, g
   let remoteControlActive = false;
   const chatNotices = new Map();
   // Windows 在后台创建横幅。即使同群已有更新的通知，旧正文也可能还没显示。
-  const pendingChatNotices = new Map();
+  const pendingChatNotices = new WeakSet();
 
   function settings() {
     const supported = Boolean(tray && !tray.isDestroyed());
@@ -92,52 +92,33 @@ function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, g
     if (notice && !pendingChatNotices.has(notice)) notice.close();
   }
 
-  async function prepareMonitorShare() {
-    dismissChatNotice(null);
-    const previews = [...pendingChatNotices.values()].filter(Boolean);
-    if (!previews.length) return;
-    // 未收到 show 时提前 close 会丢失回调，无法撤下随后出现的正文。
-    let timer;
-    try {
-      await Promise.race([
-        Promise.all(previews),
-        new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new Error('chatPreviewPending')), 2000);
-        }),
-      ]);
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  function showChatNotice(groupId, groupName, count, openChat, preview) {
+  function showChatNotice(groupId, groupName, count, openChat, preview, hideOnMonitor) {
     dismissChatNotice(groupId);
     const window = notificationWindow();
     if (!window) return;
-    let notice;
     try {
       // 展示时以实际采集会话为准，覆盖切换来源和启动、停止中的消息。
-      const body = preview && !isSharingMonitor() ? preview : undefined;
+      const body = hideOnMonitor && isSharingMonitor() ? undefined : preview;
       const title = `LycanSync · ${groupName || '群聊'}`;
-      notice = new Notification({ title: body ? `${title}（${count} 条未读）` : title,
+      const notice = new Notification({ title: body ? `${title}（${count} 条未读）` : title,
         body: body || `${count} 条新消息未读`, silent: true });
       chatNotices.set(groupId, notice);
-      const pending = body ? Promise.withResolvers() : null;
-      pendingChatNotices.set(notice, pending?.promise);
-      notice.once('show', () => {
-        if (chatNotices.get(groupId) !== notice) notice.close();
-        pendingChatNotices.delete(notice);
-        pending?.resolve();
-      });
       const forget = () => {
         if (chatNotices.get(groupId) === notice) chatNotices.delete(groupId);
       };
+      pendingChatNotices.add(notice);
+      notice.once('show', () => {
+        pendingChatNotices.delete(notice);
+        if (chatNotices.get(groupId) !== notice || (body && hideOnMonitor && isSharingMonitor())) {
+          forget();
+          notice.close();
+        }
+      });
       // 横幅超时后仍可从 Windows 通知中心打开群聊。
       notice.once('close', (details) => { if (details?.reason === 'userCanceled') forget(); });
       notice.once('failed', () => {
         forget();
         pendingChatNotices.delete(notice);
-        pending?.resolve();
         console.warn('无法显示群聊消息通知');
       });
       notice.once('click', () => {
@@ -148,7 +129,6 @@ function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, g
       });
       notice.show();
     } catch {
-      pendingChatNotices.delete(notice);
       chatNotices.delete(groupId);
       console.warn('无法显示群聊消息通知');
     }
@@ -179,7 +159,7 @@ function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, g
     // 保存中重开设置页要等写入结束，失败时仍读取原值。关窗直接使用当前生效值。
     settings: () => saving ? saving.then(settings, settings) : settings(),
     show, quit, prepareToQuit, setRemoteRequest, notifyPendingRemoteRequest, dismissRemoteRequestNotice,
-    showChatNotice, dismissChatNotice, prepareMonitorShare,
+    showChatNotice, dismissChatNotice,
     setRemoteControlActive(active) {
       if (remoteControlActive === active) return;
       remoteControlActive = active;

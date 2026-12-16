@@ -2,7 +2,7 @@ import { effectScope, ref } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import { authenticatedFetch } from '../auth/authApi';
 import { setMultiDeviceEnabled } from '../auth/multiDevice';
-import { setDesktopChatPreviewEnabled } from '../settings/chatNotificationPreference';
+import { setDesktopChatNotificationsEnabled, setDesktopChatPreviewEnabled, setHideChatPreviewOnMonitor } from '../settings/chatNotificationPreference';
 import { chatNotificationText, type ChatMessagePreview } from './chatNotification';
 import { useChatActivity, type UnreadSnapshot } from './useChatActivity';
 
@@ -17,7 +17,7 @@ it('首份未读快照返回前已撤群，迟到的响应不重新显示旧提�
   vi.stubGlobal('window', new EventTarget());
   setMultiDeviceEnabled(true);
   const scope = effectScope();
-  const activity = scope.run(() => useChatActivity({ desktop: undefined, monitorSharePending: () => false, getReadingGroup: () => null,
+  const activity = scope.run(() => useChatActivity({ desktop: undefined, playMessageSound: vi.fn(), monitorSharePending: () => false, getReadingGroup: () => null,
     getGroupName: () => undefined, openGroup: vi.fn() }))!;
   let finish!: (response: Response) => void;
   vi.mocked(authenticatedFetch).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
@@ -43,7 +43,8 @@ it('按最新快照覆盖计数，另一端读过后清理提醒并忽略迟到�
   const scope = effectScope();
   vi.stubGlobal('localStorage', { setItem: vi.fn() });
   setDesktopChatPreviewEnabled(true);
-  const { unread, snapshots } = scope.run(() => useChatActivity({ desktop, monitorSharePending: () => false, getReadingGroup: () => reading.value,
+  const playMessageSound = vi.fn();
+  const { unread, snapshots } = scope.run(() => useChatActivity({ desktop, playMessageSound, monitorSharePending: () => false, getReadingGroup: () => reading.value,
     getGroupName: () => '群聊', openGroup: vi.fn() }))!;
   const responses: Array<(snapshot: Partial<UnreadSnapshot> & { preview?: ChatMessagePreview }) => void> = [];
   vi.mocked(authenticatedFetch).mockImplementation(() => new Promise(resolve => {
@@ -54,9 +55,10 @@ it('按最新快照覆盖计数，另一端读过后清理提醒并忽略迟到�
     responses[0]({ cursor: 1, unreadCount: 1, lastUnreadSequence: 1, unreadMessageIds: ['old'] });
     await vi.waitFor(() => expect(unread.get('group')).toBe(1));
     expect(showChatNotice).not.toHaveBeenCalled();
+    expect(playMessageSound).not.toHaveBeenCalled();
     responses[1]({ cursor: 2, unreadCount: 2, lastUnreadSequence: 2, unreadMessageIds: ['old', 'new'],
       preview: { messageId: 'new', type: 'TEXT', senderNickname: '小狼', content: '晚上开黑吗？' } });
-    await vi.waitFor(() => expect(showChatNotice).toHaveBeenCalledExactlyOnceWith('group', '群聊', 2, '小狼：晚上开黑吗？'));
+    await vi.waitFor(() => expect(showChatNotice).toHaveBeenCalledExactlyOnceWith('group', '群聊', 2, '小狼：晚上开黑吗？', false));
     expect(snapshots.get('group')).not.toHaveProperty('preview');
     reading.value = 'group';
     expect(unread.get('group')).toBe(2);
@@ -71,7 +73,31 @@ it('按最新快照覆盖计数，另一端读过后清理提醒并忽略迟到�
     await vi.waitFor(() => expect(responses).toHaveLength(7));
     expect(unread.has('group')).toBe(false);
     expect(showChatNotice).toHaveBeenCalledTimes(1);
+    expect(playMessageSound).toHaveBeenCalledTimes(1);
   } finally { scope.stop(); }
+});
+
+it('只提醒没在读的群，关闭桌面通知后未读数继续累加且不响', async () => {
+  vi.stubGlobal('window', new EventTarget());
+  vi.stubGlobal('localStorage', { setItem: vi.fn() });
+  const playMessageSound = vi.fn(), showChatNotice = vi.fn();
+  const desktop = { showChatNotice, dismissChatNotice: vi.fn(), onOpenChatNotice: () => () => {} } as unknown as Window['lycanDesktop'];
+  const scope = effectScope();
+  const { unread } = scope.run(() => useChatActivity({ desktop, playMessageSound, monitorSharePending: () => false,
+    getReadingGroup: () => 'a', getGroupName: id => id, openGroup: vi.fn() }))!;
+  const response = (cursor: number) => Response.json(['a', 'b'].map(groupId => ({ groupId, cursor, newMessages: 1 })));
+  vi.mocked(authenticatedFetch).mockResolvedValueOnce(response(1)).mockReturnValue(new Promise(() => {}));
+  try {
+    hooks.mount();
+    await vi.waitFor(() => expect(unread.get('b')).toBe(1));
+    expect(unread.has('a')).toBe(false);
+    expect(playMessageSound).toHaveBeenCalledOnce();
+    vi.mocked(authenticatedFetch).mockResolvedValueOnce(response(2));
+    setDesktopChatNotificationsEnabled(false);
+    await vi.waitFor(() => expect(unread.get('b')).toBe(2));
+    expect(playMessageSound).toHaveBeenCalledOnce();
+    expect(showChatNotice).toHaveBeenCalledOnce();
+  } finally { scope.stop(); setDesktopChatNotificationsEnabled(true); }
 });
 
 it('确认整屏立即收起旧提醒，换源间隙收到的在途正文不传入桌面，结束后恢复', async () => {
@@ -82,7 +108,8 @@ it('确认整屏立即收起旧提醒，换源间隙收到的在途正文不传�
   const showChatNotice = vi.fn(), dismissChatNotice = vi.fn();
   const desktop = { showChatNotice, dismissChatNotice, onOpenChatNotice: () => () => {} } as unknown as Window['lycanDesktop'];
   const scope = effectScope();
-  scope.run(() => useChatActivity({ desktop, monitorSharePending: () => pending.value,
+  const playMessageSound = vi.fn();
+  scope.run(() => useChatActivity({ desktop, playMessageSound, monitorSharePending: () => pending.value,
     getReadingGroup: () => null, getGroupName: () => '群聊', openGroup: vi.fn() }));
   const messages: Array<() => void> = [];
   vi.mocked(authenticatedFetch).mockImplementation(() => new Promise(resolve => {
@@ -91,14 +118,17 @@ it('确认整屏立即收起旧提醒，换源间隙收到的在途正文不传�
   }));
   try {
     hooks.mount();
+    setHideChatPreviewOnMonitor(true);
+    dismissChatNotice.mockClear();
     pending.value = true;
     expect(dismissChatNotice).toHaveBeenCalledWith(null);
     messages[0]();
-    await vi.waitFor(() => expect(showChatNotice).toHaveBeenCalledWith('group', '群聊', 1, undefined));
+    await vi.waitFor(() => expect(showChatNotice).toHaveBeenCalledWith('group', '群聊', 1, undefined, true));
+    expect(playMessageSound).toHaveBeenCalledOnce();
     pending.value = false;
     messages[1]();
-    await vi.waitFor(() => expect(showChatNotice).toHaveBeenLastCalledWith('group', '群聊', 2, '小狼：消息'));
-  } finally { scope.stop(); }
+    await vi.waitFor(() => expect(showChatNotice).toHaveBeenLastCalledWith('group', '群聊', 2, '小狼：消息', true));
+  } finally { scope.stop(); setHideChatPreviewOnMonitor(false); }
 });
 
 it('通知摘要只展示一行，按字符截短，旧服务和不完整附件仅显示数量', () => {

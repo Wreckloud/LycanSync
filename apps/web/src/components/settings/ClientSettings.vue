@@ -5,8 +5,8 @@ import ProjectAttribution from '../ProjectAttribution.vue';
 import { useLoadingHint } from '../useLoadingHint';
 import UpdateRestartDialog from '../UpdateRestartDialog.vue';
 import DialogTransition from '../DialogTransition.vue';
-import { desktopChatNotificationError, desktopChatNotificationsEnabled, desktopChatPreviewEnabled,
-  setDesktopChatNotificationsEnabled, setDesktopChatPreviewEnabled } from '../../settings/chatNotificationPreference';
+import { desktopChatNotificationError, desktopChatNotificationsEnabled, desktopChatPreviewEnabled, hideChatPreviewOnMonitor,
+  setDesktopChatNotificationsEnabled, setDesktopChatPreviewEnabled, setHideChatPreviewOnMonitor } from '../../settings/chatNotificationPreference';
 import { useClientUpdate } from '../../settings/useClientUpdate';
 import CacheSettings from './CacheSettings.vue';
 import DiagnosticReportSettings from './DiagnosticReportSettings.vue';
@@ -127,6 +127,11 @@ function updateDesktopChatPreview(event: Event) {
   setDesktopChatPreviewEnabled((event.target as HTMLInputElement).checked);
 }
 
+const canHideChatPreview = computed(() => desktopChatNotificationsEnabled.value && desktopChatPreviewEnabled.value);
+function updateHideChatPreview(event: Event) {
+  setHideChatPreviewOnMonitor((event.target as HTMLInputElement).checked);
+}
+
 async function updateAutoStart(event: Event) {
   if (autoStartBusy.value || !autoStartSupported.value || !desktopBridge) return;
   const input = event.target as HTMLInputElement;
@@ -196,14 +201,19 @@ async function updateAutoStart(event: Event) {
         </div>
         <InlineFeedback :message="trayError" />
         <div class="settings-toggle">
-          <span><strong>桌面消息通知</strong><small>切到其他程序、最小化或收进托盘时，显示新群聊消息通知。</small></span>
+          <span><strong>桌面消息通知</strong><small>切到其他程序、最小化或收进托盘时显示通知。查看其他群时也会响，可在「音效」中单独关闭提示音。</small></span>
           <input type="checkbox" :checked="desktopChatNotificationsEnabled"
             aria-label="桌面消息通知" @change="updateDesktopChatNotifications" />
         </div>
         <div class="settings-toggle" :class="{ 'is-disabled': !desktopChatNotificationsEnabled }">
-          <span><strong>显示消息内容</strong><small>通知中显示发送人和消息摘要。关闭此项或共享整个屏幕时，只显示群名和未读数。</small></span>
+          <span><strong>显示消息内容</strong><small>通知中显示发送人和消息摘要。关闭后只显示群名和未读数。</small></span>
           <input type="checkbox" :checked="desktopChatPreviewEnabled" :disabled="!desktopChatNotificationsEnabled"
             aria-label="显示消息内容" @change="updateDesktopChatPreview" />
+        </div>
+        <div class="settings-toggle" :class="{ 'is-disabled': !canHideChatPreview }">
+          <span><strong>整屏共享时隐藏消息内容</strong><small>在 LycanSync 共享整个屏幕时，新通知只显示群名和未读数。共享窗口时不受影响。</small></span>
+          <input type="checkbox" :checked="hideChatPreviewOnMonitor" :disabled="!canHideChatPreview"
+            aria-label="整屏共享时隐藏消息内容" @change="updateHideChatPreview" />
         </div>
         <InlineFeedback :message="desktopChatNotificationError" />
       </div>
