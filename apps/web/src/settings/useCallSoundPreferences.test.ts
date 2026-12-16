@@ -1,13 +1,38 @@
 import { expect, it, vi } from 'vitest';
 import { CALL_SOUND_EVENTS, useCallSoundPreferences } from './useCallSoundPreferences';
-import { builtInPresets, bundledSounds, defaultSounds } from './callSoundCatalog';
+import { bundledSounds, defaultSounds, mapEvents } from './callSoundCatalog';
 
-it('内置方案覆盖十个动作，默认保留八段原声，新素材全部可以逐项选择', () => {
-  expect(new Set(Object.values(defaultSounds)).size).toBe(8);
-  expect(bundledSounds.size).toBe(42);
-  for (const preset of builtInPresets) {
-    for (const event of CALL_SOUND_EVENTS) expect(bundledSounds.has(preset.sounds[event.id])).toBe(true);
-  }
+it.each(['mix', 'minimal', 'soft', 'arcade'])('旧配置 %s 切回原版并保留原版开关', selected => {
+  const enabled = mapEvents(({ id }) => id !== 'joined');
+  const stored = { volume: 0.3, customEntrances: false, enabled, selected, switches: { [selected]: mapEvents(() => true) } };
+  const storage = { getItem: () => JSON.stringify(stored), setItem: vi.fn() };
+  const prefs = useCallSoundPreferences('self', storage);
+  expect(prefs.error.value).toBe('');
+  expect(prefs.presets.value).toHaveLength(1);
+  expect(prefs.current.value.id).toBe('default');
+  expect(prefs.enabled.joined).toBe(false);
+  expect(prefs.volume.value).toBe(0.3);
+  expect(prefs.customEntrances.value).toBe(false);
+  prefs.setVolume(0.4);
+  const saved = JSON.parse(storage.setItem.mock.calls[0][1]);
+  expect(saved.selected).toBe('default');
+  expect(saved).not.toHaveProperty('switches');
+});
+
+it('升级只还原自建配置中已下架的音效，保留其他选项和后续配置', () => {
+  const enabled = mapEvents(({ id }) => id !== 'left');
+  const sounds = { ...defaultSounds, joined: 'local:one.wav', left: defaultSounds.listeningOff, microphoneOff: 'uisfx/soft/close.ogg' };
+  const custom = [{ id: 'custom-1', name: '白天', sounds, enabled }, { id: 'custom-2', name: '夜间', sounds: defaultSounds, enabled }];
+  const stored = { volume: 1, customEntrances: true, enabled, selected: 'custom-1', custom };
+  const storage = { getItem: () => JSON.stringify(stored), setItem: vi.fn() };
+  const prefs = useCallSoundPreferences('self', storage);
+  expect(prefs.error.value).toBe('');
+  expect(prefs.current.value.name).toBe('白天');
+  expect(prefs.enabled.left).toBe(false);
+  expect(prefs.current.value.sounds).toEqual({ ...sounds, microphoneOff: defaultSounds.microphoneOff });
+  prefs.selectPreset('custom-2');
+  expect(prefs.current.value.name).toBe('夜间');
+  expect(storage.setItem.mock.calls[0][1]).not.toContain('uisfx/');
 });
 
 it('复制方案后开关和音色独立，音量和成员入场偏好共用，重开恢复原选择', () => {
@@ -17,26 +42,23 @@ it('复制方案后开关和音色独立，音量和成员入场偏好共用，�
   prefs.setEnabled('joined', false);
   prefs.setVolume(0.3);
   prefs.setCustomEntrances(false);
-  prefs.selectPreset('soft');
-  prefs.setEnabled('left', false);
   prefs.setSound('joined', 'local:one.wav');
-  prefs.createPreset('UI SFX · Soft', true);
+  prefs.createPreset('Google Material Design', true);
   expect(prefs.current.value.custom).toBe(false);
+  expect(bundledSounds.size).toBe(8);
+  expect(prefs.current.value.sounds.joined).toBe(defaultSounds.joined);
   prefs.createPreset('深夜', true);
-  expect(prefs.enabled.left).toBe(false);
-  prefs.setEnabled('left', true);
+  expect(prefs.enabled.joined).toBe(false);
+  prefs.setEnabled('joined', true);
   prefs.setSound('joined', 'local:one.wav');
   prefs.renamePreset('夜间');
   const restored = useCallSoundPreferences('self', storage);
   expect(restored.current.value.name).toBe('夜间');
   expect(restored.current.value.sounds.joined).toBe('local:one.wav');
-  expect(restored.enabled.left).toBe(true);
-  restored.selectPreset('soft');
-  expect(restored.current.value.sounds.joined).toBe('uisfx/soft/connect.ogg');
-  expect(restored.enabled.left).toBe(false);
   expect(restored.enabled.joined).toBe(true);
   restored.createPreset('从默认开始', false);
   expect(restored.enabled.joined).toBe(false);
+  expect(restored.current.value.sounds.joined).toBe(defaultSounds.joined);
   restored.deletePreset();
   expect(restored.current.value.id).toBe('default');
   expect(restored.customEntrances.value).toBe(false);

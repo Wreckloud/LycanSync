@@ -42,26 +42,24 @@ test('音效配置可切换、复制和独立保存，导入的提示音仅在�
   await select.click();
   await page.screenshot({ path: testInfo.outputPath('options.png'), animations: 'disabled' });
   await page.keyboard.press('Escape');
-  await expect(select.locator('option')).toHaveText([
-    'Google Material Design', 'UI SFX · Mix', 'UI SFX · Minimal', 'UI SFX · Soft', 'UI SFX · Arcade', '新建配置…',
-  ]);
+  await expect(select.locator('option')).toHaveText(['Google Material Design', '新建配置…']);
   await expect(button('整套试听')).toHaveCount(0);
   await expect(button('新建')).toHaveCount(0);
-  for (const [index, id] of ['mix', 'minimal', 'soft', 'arcade'].entries()) {
-    await select.selectOption(id);
-    await button('试听麦克风静音').click();
-    await expect(page.locator('body')).toHaveAttribute('data-starts', String(index + 1));
-    await expect(button('试听麦克风静音')).toBeVisible();
-  }
-  await select.selectOption('mix');
+  await button('试听麦克风静音').click();
+  await expect(page.locator('body')).toHaveAttribute('data-starts', '1');
+  await expect(button('试听麦克风静音')).toBeVisible();
   await select.selectOption({ label: '新建配置…' });
   await button('取消').click();
-  await expect(select).toHaveValue('mix');
+  await expect(select).toHaveValue('default');
   await button('另存为').click();
   await page.getByLabel('配置名称').fill('夜间语音');
   await button('保存').click();
-  await expect(microphone).toHaveValue('uisfx/minimal/toggle-off.ogg');
-  await expect(microphone.locator('option:checked')).toHaveText('Minimal / toggle-off.ogg');
+  await expect(microphone).toHaveValue('material/navigation_backward-selection-minimal.ogg');
+  await expect(microphone.locator('option')).toHaveCount(8);
+  await expect(microphone.locator('option[value^="material/"]')).toHaveCount(8);
+  await microphone.selectOption('material/navigation_hover-tap.ogg');
+  await button('试听麦克风静音').click();
+  await expect(page.locator('body')).toHaveAttribute('data-starts', '2');
   await expect(select.locator('option').last()).toHaveText('新建配置…');
   await page.getByRole('button', { name: /本机音效库/ }).click();
   const file = { name: '轻提示.wav', mimeType: 'audio/wav', buffer: readFileSync('public/sounds/material/navigation_forward-selection-minimal-short.wav') };
@@ -74,7 +72,7 @@ test('音效配置可切换、复制和独立保存，导入的提示音仅在�
   await page.getByRole('checkbox', { name: '成员离开语音' }).uncheck();
   await page.screenshot({ path: testInfo.outputPath('custom.png'), animations: 'disabled' });
   await button('试听轻提示.wav').click();
-  await expect(page.locator('body')).toHaveAttribute('data-starts', '5');
+  await expect(page.locator('body')).toHaveAttribute('data-starts', '3');
   await picker.setInputFiles(file);
   await expect(page.getByText(/已有同名提示音/)).toBeVisible();
   await open();
@@ -84,7 +82,7 @@ test('音效配置可切换、复制和独立保存，导入的提示音仅在�
   await page.setViewportSize({ width: 720, height: 860 });
   await page.screenshot({ path: testInfo.outputPath('narrow.png'), animations: 'disabled' });
   expect(await page.locator('.sound-settings').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-  await select.selectOption('mix');
+  await select.selectOption('default');
   await expect(page.getByRole('checkbox', { name: '成员离开语音' })).toBeChecked();
   await page.getByRole('button', { name: /本机音效库/ }).click();
   await expect(button('移除轻提示.wav')).toBeDisabled();

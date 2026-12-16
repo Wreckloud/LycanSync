@@ -1,5 +1,5 @@
 import { ref } from 'vue';
-import { builtInPresets, bundledSounds, mapEvents, type CallSoundEvent, type EventMap } from './callSoundCatalog';
+import { bundledSounds, defaultPreset, mapEvents, type CallSoundEvent, type EventMap } from './callSoundCatalog';
 
 export { CALL_SOUND_EVENTS, type CallSoundEvent } from './callSoundCatalog';
 export const DEFAULT_CALL_SOUND_VOLUME = 1;
@@ -25,9 +25,7 @@ function readSwitches(values: Partial<EventMap<boolean>>, legacy = false) {
 export function useCallSoundPreferences(userId: string, storage: Pick<Storage, 'getItem' | 'setItem'> = localStorage) {
   const volume = ref(DEFAULT_CALL_SOUND_VOLUME);
   const customEntrances = ref(true);
-  const presets = ref<SoundPreset[]>(builtInPresets.map(preset => ({
-    ...preset, enabled: mapEvents(() => true), custom: false,
-  })));
+  const presets = ref<SoundPreset[]>([{ ...defaultPreset, enabled: mapEvents(() => true), custom: false }]);
   const current = ref(presets.value[0]);
   const error = ref('');
   const key = `lycansync.call-sounds.v1.${userId}`;
@@ -43,9 +41,6 @@ export function useCallSoundPreferences(userId: string, storage: Pick<Storage, '
     current.value.enabled = readSwitches(parsed.enabled, true);
     volume.value = parsed.volume;
     customEntrances.value = parsed.customEntrances;
-    for (const preset of presets.value.slice(1)) {
-      if (parsed.switches?.[preset.id]) preset.enabled = readSwitches(parsed.switches[preset.id]);
-    }
     for (const item of parsed.custom ?? []) {
       // 内置配置改名后，旧的同名自建配置仍按独立 ID 恢复。
       if (typeof item.name !== 'string' || !item.name.trim() || presets.value.some(preset => preset.custom && preset.name === item.name)
@@ -53,12 +48,14 @@ export function useCallSoundPreferences(userId: string, storage: Pick<Storage, '
         throw new Error('invalid sound preset');
       const sounds = mapEvents(({ id }) => {
         const file = item.sounds[id];
+        // 0.9.9 的自建配置可能混用已下架的音效，只还原受影响的动作。
+        if (typeof file === 'string' && file.startsWith('uisfx/')) return defaultPreset.sounds[id];
         if (typeof file !== 'string' || !(bundledSounds.has(file) || file.startsWith('local:'))) throw new Error('invalid sound');
         return file;
       });
       presets.value.push({ id: item.id, name: item.name, sounds, enabled: readSwitches(item.enabled), custom: true });
     }
-    if (parsed.selected) {
+    if (parsed.selected && !['mix', 'minimal', 'soft', 'arcade'].includes(parsed.selected)) {
       const selected = presets.value.find(preset => preset.id === parsed.selected);
       if (!selected) throw new Error('unknown sound preset');
       current.value = selected;
@@ -71,13 +68,10 @@ export function useCallSoundPreferences(userId: string, storage: Pick<Storage, '
   } catch { error.value = `无法读取部分提示音设置，暂用 ${presets.value[0].name}。`; }
 
   function save() {
-    // 旧字段始终对应原来的默认方案，切换时不覆盖它的开关。
-    const switches = Object.fromEntries(presets.value.filter(preset => !preset.custom && preset.id !== 'default')
-      .map(preset => [preset.id, preset.enabled]));
     try {
       storage.setItem(key, JSON.stringify({
         volume: volume.value, customEntrances: customEntrances.value, enabled: presets.value[0].enabled,
-        selected: current.value.id, switches, custom: presets.value.filter(preset => preset.custom),
+        selected: current.value.id, custom: presets.value.filter(preset => preset.custom),
       }));
       error.value = '';
     } catch { error.value = '本次提示音设置已生效，但未能保存。'; }

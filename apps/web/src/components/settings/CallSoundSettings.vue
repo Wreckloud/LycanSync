@@ -43,8 +43,6 @@ onScopeDispose(stopPreview);
     <ProjectAttribution>
       音效来源 · <a href="https://github.com/nana-4/materia-sound-theme" title="查看音效存档（GitHub）" target="_blank" rel="noopener noreferrer">Google Material Design</a>
       （<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>）
-      <span class="source"><a href="https://uisfx.com/" target="_blank" rel="noopener noreferrer">UI SFX</a> / Romain Simon
-      （<a href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" rel="noopener noreferrer">CC0</a>）</span>
     </ProjectAttribution>
   </section>
   <section class="settings-block call-sound-settings">
@@ -63,7 +61,3 @@ onScopeDispose(stopPreview);
     </div>
   </section>
 </template>
-
-<style scoped>
-.source { display: inline-block; }
-</style>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { defaultSounds, soundGroups, type CallSoundEvent } from '../../settings/callSoundCatalog';
+import { bundledSounds, defaultPreset, defaultSounds, type CallSoundEvent } from '../../settings/callSoundCatalog';
 import type { useCallSoundPreferences } from '../../settings/useCallSoundPreferences';
 
 const props = defineProps<{
@@ -27,9 +27,9 @@ function missingLocalFile(file: string) {
         <optgroup v-if="localSounds.length" label="本机音效库">
           <option v-for="name in localSounds" :key="name" :value="'local:' + name">{{ name }}</option>
         </optgroup>
-        <optgroup v-for="group in soundGroups" :key="group.name" :label="group.name">
-          <template v-for="clip in group.clips" :key="clip.file">
-            <option v-if="clip.file !== defaultSounds[event.id]" :value="clip.file">{{ clip.label }}</option>
+        <optgroup :label="defaultPreset.name">
+          <template v-for="[file, label] in bundledSounds" :key="file">
+            <option v-if="file !== defaultSounds[event.id]" :value="file">{{ label }}</option>
           </template>
         </optgroup>
       </select>
