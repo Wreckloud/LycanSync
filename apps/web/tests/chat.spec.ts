@@ -1650,7 +1650,7 @@ test('切群时等待贴纸预览不闪加载原图按钮', async ({ page }, tes
   await article.screenshot({ path: testInfo.outputPath('ready.png'), animations: 'disabled' });
 });
 
-test('历史图片先加载缩略图，点击原图后保留比例且来回滚动不重复请求', async ({ page }) => {
+test('历史图片先加载缩略图，点开自动加载原图，来回滚动不重复请求', async ({ page }) => {
   await mockChatShell(page);
   await page.setViewportSize({ width: 360, height: 760 });
   const initial = [imageMessage(31, 'offscreen-wide', 1600, 400),
@@ -1694,11 +1694,9 @@ test('历史图片先加载缩略图，点击原图后保留比例且来回滚�
   expect(thumbnailRequests).toBe(1);
   expect(imageRequests).toBe(0);
   await article.getByRole('button', { name: '查看图片' }).click();
-  const hd = page.getByRole('button', { name: /^查看原图/ });
-  await expect(hd).toBeVisible();
-  expect(imageRequests).toBe(0);
-  await hd.click();
-  await expect(page.getByRole('button', { name: '已显示原图' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.chat-photo-viewer')).toBeVisible();
+  await expect.poll(() => imageRequests).toBe(1);
+  await expect(page.getByRole('group', { name: '图片工具' }).getByRole('button')).toHaveCount(3);
   await page.keyboard.press('Escape');
   expect(imageRequests).toBe(1);
   await expect(article.getByRole('button', { name: '查看图片' })).toBeVisible();
@@ -1714,6 +1712,72 @@ test('历史图片先加载缩略图，点击原图后保留比例且来回滚�
   await list.evaluate((element) => { element.scrollTop = 0; });
   await expect(article.getByAltText('群主 发送的图片')).toBeVisible();
   expect(imageRequests).toBe(1);
+});
+
+test('原图失败保留预览并允许重试，大文件只在点击 HD 后读取', async ({ page }, testInfo) => {
+  await mockChatShell(page);
+  await page.setViewportSize({ width: 1200, height: 830 });
+  const original = readFileSync('../../services/api/src/main/resources/account/default.png');
+  const thumbnail = readFileSync('../../services/api/src/main/resources/qq-site/site-icon.png');
+  const picture = imageMessage(1, 'picture', 689, 689);
+  picture.attachment!.byteSize = original.length;
+  const large = fileMessage('A02', 'large', '图片.png');
+  large.attachment!.byteSize = 3 * 1024 * 1024;
+  let requests = 0;
+  let fileRequests = 0;
+  let failFirst!: () => void;
+  const firstRequest = new Promise<void>(resolve => { failFirst = resolve; });
+  await page.route('**/api/groups**', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/api/groups') return route.fulfill({ json: [group] });
+    if (url.pathname === `/api/groups/${groupId}`) return route.fulfill({ json: group });
+    if (url.pathname.endsWith('/messages')) return route.fulfill({
+      json: { messages: url.searchParams.has('afterMessageId') ? [] : [picture, large], hasMore: false },
+    });
+    if (url.pathname.endsWith('/thumbnail')) return route.fulfill({ contentType: 'image/png', body: thumbnail });
+    if (url.pathname.endsWith('/attachments/picture')) {
+      if (++requests === 1) return firstRequest.then(() => route.fulfill({ status: 503 }));
+      return route.fulfill({ contentType: 'image/png', body: original });
+    }
+    if (url.pathname.endsWith('/files/large')) {
+      fileRequests++;
+      return route.fulfill({ contentType: 'application/octet-stream', body: original });
+    }
+    return route.fulfill({ status: 404 });
+  });
+  await mockTransferPresences(page);
+  await page.goto('/');
+  const open = page.getByRole('button', { name: '查看图片', exact: true });
+  const photo = page.locator('.chat-photo-viewer img.pswp__img');
+  const hd = page.getByRole('button', { name: /^查看原图/ });
+  await open.first().click();
+  await expect(photo).toHaveJSProperty('naturalWidth', thumbnail.readUInt32BE(16));
+  await expect(hd).toHaveCount(0);
+  await expect(page.getByText('正在加载原图')).toBeVisible();
+  failFirst();
+  await page.getByRole('button', { name: '原图加载失败，重试' }).click();
+  await expect(photo).toHaveJSProperty('naturalWidth', 689);
+  await expect(page.locator('.chat-photo-viewer .pswp__bg')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await page.mouse.move(0, 0);
+  await page.screenshot({ path: testInfo.outputPath('picture.png'), animations: 'disabled' });
+  await page.keyboard.press('Escape');
+  await expect(photo).toHaveCount(0);
+  await page.setViewportSize({ width: 360, height: 760 });
+  await open.first().click();
+  await expect(photo).toHaveJSProperty('naturalWidth', 689);
+  await page.screenshot({ path: testInfo.outputPath('narrow.png'), animations: 'disabled' });
+  expect(requests).toBe(2);
+  await page.keyboard.press('Escape');
+  await open.last().click();
+  await expect(hd).toBeVisible();
+  await expect(photo).toHaveJSProperty('naturalWidth', thumbnail.readUInt32BE(16));
+  expect(fileRequests).toBe(0);
+  await hd.click();
+  await expect(photo).toHaveJSProperty('naturalWidth', 689);
+  await expect(hd).toHaveCount(0);
+  expect(fileRequests).toBe(1);
+  await page.keyboard.press('Escape');
+  await expect(photo).toHaveCount(0);
 });
 
 test('切换群组会取消未完成的图片请求并释放已创建的 Blob URL', async ({ page }) => {

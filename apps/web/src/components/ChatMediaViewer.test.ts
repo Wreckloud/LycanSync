@@ -11,7 +11,7 @@ const parsed = ts.createSourceFile('viewer.ts', script, ts.ScriptTarget.Latest, 
 const compiled = ts.transpile(parsed.statements.filter(statement => !ts.isImportDeclaration(statement))
   .map(statement => statement.getText(parsed)).join('\n'), { target: ts.ScriptTarget.ES2022 });
 
-function setup(imageMessage = false, desktop = false, previewBlob?: Blob, localSource?: string, cache: { read: ReturnType<typeof vi.fn>; write: ReturnType<typeof vi.fn>; revision: number } | null = null) {
+function setup(imageMessage = false, desktop = false, previewBlob?: Blob, localSource?: string, cache: { read: ReturnType<typeof vi.fn>; write: ReturnType<typeof vi.fn>; revision: number } | null = null, byteSize = 3) {
   const scope = effectScope();
   const pending: Array<{ resolve(blob: Blob): void; signal: AbortSignal }> = [];
   const fetchFilePreview = vi.fn((_group: string, _id: string, signal: AbortSignal, _progress?: (bytes: number) => void) =>
@@ -28,7 +28,7 @@ function setup(imageMessage = false, desktop = false, previewBlob?: Blob, localS
     Image: class { decode = decode; }, CHAT_IMAGE_CACHE_LIMIT: 1024,
     ref, computed, watch, nextTick: async () => {}, ACCOUNT_CACHE: accountCache, CHAT_TRANSFERS: Symbol(), inject: (key: symbol) => key === accountCache ? cache : ({ downloads: new Map() }), onScopeDispose, onMounted: () => {}, defineEmits: () => emit,
     defineProps: () => ({ groupId: 'group', imageMessage, previewBlob, localSource, thumbnail: imageMessage && Boolean(cache),
-      attachment: { id: 'file', fileName: imageMessage ? 'test.png' : 'test.mp4', byteSize: 3, contentType: 'application/octet-stream' } }),
+      attachment: { id: 'file', fileName: imageMessage ? 'test.png' : 'test.mp4', byteSize, contentType: 'application/octet-stream' } }),
     desktopMediaUrl: (_group: string, _id: string, compatible: boolean) => desktop ? '/api/groups/group/files/file/' + (compatible ? 'preview/media' : 'media') : null, chatMediaFormat, useLoadingHint: () => ref(false), useBackdropDismiss: () => ({}),
     videoPreviewStatus, fetchCompatibleVideo, setTimeout, clearTimeout, Date,
     fetchAttachment, fetchFilePreview, downloadFile: vi.fn(), AbortController, Error, DOMException, TypeError,
@@ -37,9 +37,25 @@ function setup(imageMessage = false, desktop = false, previewBlob?: Blob, localS
   return { scope, viewer, pending, decode, createObjectURL, revokeObjectURL, fetchAttachment, fetchFilePreview, videoPreviewStatus, fetchCompatibleVideo, emit };
 }
 
-it('仅打开缩略图时原图未命中不联网，随后点击 HD 仍可加载', async () => {
+it('恰好 2 MiB 的图片点开即加载，关闭时取消请求并忽略迟到的图片', async () => {
   const cache = { revision: 0, read: vi.fn().mockResolvedValue(null), write: vi.fn() };
-  const f = setup(true, false, new Blob(['thumb']), undefined, cache);
+  const f = setup(true, false, new Blob(['thumb']), undefined, cache, 2 * 1024 * 1024);
+  try {
+    await f.viewer.load();
+    await vi.waitFor(() => expect(f.pending).toHaveLength(1));
+    expect(f.viewer.source.value).toBe('blob:preview');
+    f.viewer.close();
+    expect(f.pending[0].signal.aborted).toBe(true);
+    f.pending[0].resolve(new Blob(['image']));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(f.decode).not.toHaveBeenCalled();
+    expect(cache.write).not.toHaveBeenCalled();
+  } finally { f.scope.stop(); }
+});
+
+it('超过 2 MiB 的图片原图未命中不联网，随后点击 HD 仍可加载', async () => {
+  const cache = { revision: 0, read: vi.fn().mockResolvedValue(null), write: vi.fn() };
+  const f = setup(true, false, new Blob(['thumb']), undefined, cache, 2 * 1024 * 1024 + 1);
   try {
     await f.viewer.load();
     await new Promise(resolve => setTimeout(resolve, 0));
@@ -55,7 +71,7 @@ it('仅打开缩略图时原图未命中不联网，随后点击 HD 仍可加载
 it.each([true, false])('点 HD 接续未完成的原图缓存读取，命中 %s', async hit => {
   let finish!: (value: Blob | null) => void;
   const read = vi.fn(() => new Promise<Blob | null>(resolve => { finish = resolve; }));
-  const f = setup(true, false, new Blob(['thumb']), undefined, { read, write: vi.fn(), revision: 0 });
+  const f = setup(true, false, new Blob(['thumb']), undefined, { read, write: vi.fn(), revision: 0 }, 3 * 1024 * 1024);
   try {
     await f.viewer.load();
     const loading = f.viewer.loadOriginal();

@@ -38,7 +38,8 @@ let originalVideoCache: { revision: number; pending?: Blob } | undefined;
 let disposed = false;
 const original = ref<{ url: string; width: number; height: number }>();
 const originalPercent = ref<number>();
-const originalError = ref('');
+const originalFailed = ref(false);
+const autoLoadOriginal = computed(() => props.attachment.byteSize > 0 && props.attachment.byteSize <= 2 * 1024 * 1024);
 interface OriginalRequest {
   controller: AbortController;
   cachedOnly: boolean;
@@ -92,7 +93,7 @@ async function readOriginal(request: OriginalRequest) {
   } catch {
     if (signal.aborted) return;
     if (cached) await cache?.discard('image', props.groupId, key);
-    if (!signal.aborted && !request.cachedOnly) originalError.value = '原图加载失败，点击 HD 重试';
+    if (!signal.aborted && !request.cachedOnly) originalFailed.value = true;
   } finally {
     signal.removeEventListener('abort', releaseUrl);
     releaseUrl();
@@ -106,14 +107,14 @@ async function readOriginal(request: OriginalRequest) {
 function loadOriginal(cachedOnly = false) {
   if (disposed || original.value) return;
   if (originalRequest) {
-    // HD 和下载接续预读，只有用户主动请求后才允许缓存未命中时联网。
+    // 大图只预读缓存，点击 HD 或下载时接续同一次读取。
     if (!cachedOnly && originalRequest.cachedOnly) {
       originalRequest.cachedOnly = false;
       originalPercent.value = 0;
     }
     return originalRequest.task;
   }
-  originalError.value = '';
+  originalFailed.value = false;
   if (!cachedOnly) originalPercent.value = 0;
   const request: OriginalRequest = { controller: new AbortController(), cachedOnly };
   originalRequest = request;
@@ -195,7 +196,7 @@ async function load(mode: 'open' | 'manual' | 'automatic' = 'open') {
       originalVideoCache = { revision, pending: cached ? undefined : blob };
     }
     source.value = URL.createObjectURL(blob.slice(0, blob.size, props.thumbnail ? blob.type : format.value?.contentType || blob.type));
-    if (props.thumbnail) void loadOriginal(true);
+    if (props.thumbnail) void loadOriginal(!autoLoadOriginal.value);
   } catch (reason) {
     if (!current.signal.aborted && !disposed) {
       if (videoStarting.value && reason instanceof TypeError) {
@@ -334,8 +335,8 @@ onScopeDispose(() => {
       </header>
       <div v-if="!videoInterrupted" class="chat-media-stage" :aria-busy="loading">
         <ChatImageSurface v-if="source && format?.kind === 'image' && !previewFailed" :source="source" :title="title" :downloadable="!localSource"
-          :original-label="thumbnail ? '查看原图 · ' + formatAttachmentSize(attachment.byteSize) : undefined" :original="original"
-          :percent="originalPercent" :original-error="originalError" @original-request="loadOriginal()" @close="close" @download="download" @error="playbackFailed" />
+          :original-label="thumbnail && !autoLoadOriginal ? '查看原图 · ' + formatAttachmentSize(attachment.byteSize) : undefined" :original="original"
+          :percent="originalPercent" :original-failed="originalFailed" @original-request="loadOriginal()" @close="close" @download="download" @error="playbackFailed" />
         <MediaVideoSurface v-else-if="source && format?.kind === 'video'" :key="source" :source="source" :downloadable="!localSource" :downloading="downloading"
           :buffer-for-preview="inlineLoading || videoStarting" :autoplay="compatible" @progress="videoProgress" @metadata="videoProgress"
           @buffered="percent => { if (!source.startsWith('blob:')) emit('progress', percent); }" @playable="videoPlayable" @close="close" @download="download" @error="playbackFailed">
