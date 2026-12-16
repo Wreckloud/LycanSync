@@ -9,22 +9,22 @@
   <link rel="icon" type="image/png" href="/site-icon.png">
   <style>
     * { box-sizing:border-box; }
-    body { margin:0; min-height:100dvh; display:grid; place-items:center; background:#10151a; color:#e7edf3; font:14px/20px system-ui,sans-serif; }
+    body { margin:0; min-height:100dvh; display:grid; place-items:center; background:#10151a; color:#e7edf3; font:14px/20px "Segoe UI","Microsoft YaHei UI",sans-serif; }
     main { width:min(560px,100%); padding:32px; }
-    .brand { display:flex; align-items:center; flex-wrap:wrap; gap:7px; margin:0 0 24px; color:#93a4b5; font-size:13px; }
+    .brand { display:flex; align-items:center; gap:8px; margin:0 0 24px; color:#b0becc; font-size:13px; font-weight:500; }
     .brand img { display:block; flex:none; }
-    #server { margin-left:auto; font-size:12px; overflow-wrap:anywhere; }
     h1 { margin:0; overflow-wrap:anywhere; font-size:24px; line-height:32px; }
-    #status { margin:8px 0 0; color:#c1cdd8; line-height:22px; overflow-wrap:anywhere; }
-    details, #instruction { margin:16px 0 0; font-size:13px; color:#93a4b5; }
-    summary { width:fit-content; cursor:pointer; color:#87baff; }
-    details p { margin:6px 0 0; }
+    #status { margin:6px 0 0; color:#b4c2d0; line-height:22px; overflow-wrap:anywhere; }
+    #registration { margin-top:24px; }
+    h2 { margin:0; font-size:14px; font-weight:500; }
+    #registration p, #instruction { margin:5px 0 0; color:#acbac9; font-size:13px; }
     #instruction:empty { display:none; }
-    footer { display:flex; align-items:center; gap:16px; border-top:1px solid #202b35; margin-top:24px; padding-top:16px; }
+    .server { margin:16px 0 0; color:#93a4b5; font-size:12px; overflow-wrap:anywhere; }
+    footer { display:flex; align-items:center; gap:16px; border-top:1px solid #27313c; margin-top:24px; padding-top:16px; }
     .feedback { display:flex; align-items:center; gap:8px; flex:1; min-width:0; color:#f09c9c; font-size:12px; }
     .feedback p { flex:1; min-width:0; margin:0; overflow-wrap:anywhere; }
     .actions { display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:8px; flex-shrink:0; }
-    a,button { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:32px; padding:5px 10px; border:1px solid #2b3742; border-radius:6px; background:#1a232c; color:#e7edf3; text-decoration:none; cursor:pointer; font:14px/20px system-ui,sans-serif; }
+    a,button { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:32px; padding:6px 12px; border:1px solid #2b3742; border-radius:6px; background:#1a232c; color:#e7edf3; text-decoration:none; cursor:pointer; font:inherit; }
     a:hover,button:hover:not(:disabled) { background:#25313c; }
     .primary { border-color:#3b82f6; background:#3b82f6; }
     .primary:hover:not(:disabled) { background:#3174df; }
@@ -39,15 +39,15 @@
   <script defer src="/join.js"></script>
 </head>
 <body><main>
-  <p class="brand"><img src="/site-icon.png" width="20" height="20" alt=""><span>LycanSync <span id="kind"></span></span><span id="server"></span></p>
+  <p class="brand"><img src="/site-icon.png" width="20" height="20" alt=""><span>LycanSync <span id="kind"></span></span></p>
   <h1 id="title">打开 LycanSync</h1>
   <p id="status" role="status">正在检查链接…</p>
-  <details id="registration" hidden>
-    <summary>还没有账号？</summary>
-    <p>问问群主能否发一条新人邀请，注册后就能直接进群。</p>
-    <p>也可以向服主索取注册邀请，注册后再打开这条链接。</p>
-  </details>
+  <section id="registration" hidden>
+    <h2>还没有账号？</h2>
+    <p>请联系服主或群主获取注册邀请。</p>
+  </section>
   <p id="instruction" role="status"></p>
+  <p class="server">服务器 · <span id="server"></span></p>
   <footer>
     <div class="feedback">
       <p id="error" role="alert"></p>

@@ -56,14 +56,13 @@ async function checkLink() {
   kindLabel.textContent = '';
   instruction.textContent = '';
   registration.hidden = true;
-  registration.open = false;
   const fields = new URLSearchParams(currentFragment.slice(1));
   const token = fields.get('token') ?? '';
   const groupCode = fields.get('group') ?? '';
   if (fields.size === 1 && /^[A-Za-z0-9_-]{16}$/.test(groupCode)) {
     title.textContent = '群组邀请';
     document.title = 'LycanSync · 群组邀请';
-    status.textContent = '请用本服账号在应用中确认加入。';
+    status.textContent = '使用此服务器的账号登录后，即可确认加入。';
     registration.hidden = false;
     manualInstruction = '应用没打开？登录后点「＋」→「加入群聊」，粘贴这条链接。';
     open.disabled = false;
