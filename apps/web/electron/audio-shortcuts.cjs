@@ -47,11 +47,11 @@ function createAudioShortcuts({ getWindow, bridge, onRelease = () => {}, onActiv
   function requireOwner(token) { if (!owner || owner !== token) throw new Error('快捷键会话已失效，请重新打开客户端。'); }
   function updateActivity() { onActivityChanged(Boolean(owner && roomId && pushToTalk && bindings.pushToTalk && !suspended && !blockers.size)); }
   function releaseHold() {
-    const wasHeld = held;
+    if (!held) return;
     held = false;
     holdSequence++;
-    if (wasHeld) onRelease();
-    if (wasHeld && owner && roomId) getWindow()?.webContents.send('audio-shortcuts:hold', { owner, roomId, sequence: holdSequence, held: false });
+    onRelease();
+    if (owner && roomId) getWindow()?.webContents.send('audio-shortcuts:hold', { owner, roomId, sequence: holdSequence, held: false });
   }
   function pressed() {
     const binding = parseBinding(bindings.pushToTalk);
@@ -97,7 +97,8 @@ function createAudioShortcuts({ getWindow, bridge, onRelease = () => {}, onActiv
   }
   function begin() {
     end(owner);
-    unregister();
+    // 上次注销失败的组合仍由当前窗口持有，重新开始前必须释放。
+    if (registered.size) unregister();
     owner = randomUUID();
     hookedWindow = getWindow();
     hookedWindow.hookWindowMessage(WM_HOTKEY, wParam => {

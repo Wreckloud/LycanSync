@@ -3,7 +3,7 @@ const { test } = require('node:test');
 const { createAudioShortcuts, parseBinding, validateBindings } = require('./audio-shortcuts.cjs');
 const { createMediaBackgroundPolicy } = require('./media-background.cjs');
 
-function fixture() {
+function fixture(onActivityChanged) {
   const registered = new Map(), sent = [], hooks = new Map();
   const operations = { register: 0, unregister: 0 };
   let rejectedKey;
@@ -22,9 +22,10 @@ function fixture() {
     },
     unregisterAudioHotkey: (_window, id) => { operations.unregister++; assert.equal(registered.delete(id), true); },
   };
-  const shortcuts = createAudioShortcuts({ getWindow: () => window, bridge: () => bridge, onRelease: () => releases.push(true) });
+  const shortcuts = createAudioShortcuts({ getWindow: () => window, bridge: () => bridge,
+    onRelease: () => releases.push(true), onActivityChanged });
   const owner = shortcuts.begin();
-  return { shortcuts, owner, registered, sent, hooks, releases, operations,
+  return { shortcuts, owner, registered, sent, hooks, releases, operations, bridge,
     setHeld: value => { held = value; }, rejectKey: key => { rejectedKey = key; },
     press: id => { const param = Buffer.alloc(8); param.writeUInt32LE(id); hooks.get(0x0312)?.(param); } };
 }
@@ -217,6 +218,42 @@ test('恢复旧绑定失败后，保存相同配置仍会尝试注册', context 
   f.shortcuts.configure(f.owner, bindings);
 
   assert.equal(f.registered.get(0x4c01).key, 77);
+});
+
+test('按住发言键时更换会话，旧房间只撤销一次发言和后台保活', () => {
+  const activity = [];
+  const f = fixture(active => activity.push(active));
+  const bindings = { microphone: '', listening: '', pushToTalk: 'F2', recording: '' };
+  f.shortcuts.configure(f.owner, bindings, true);
+  f.shortcuts.activate(f.owner, 'old');
+  f.setHeld(true); f.press(0x4c03);
+  const pressed = f.sent.at(-1)[1];
+  activity.length = 0;
+  const next = f.shortcuts.begin();
+  assert.deepEqual(f.sent.at(-1)[1], { ...pressed, held: false, sequence: pressed.sequence + 1 });
+  assert.equal(f.releases.length, 1);
+  assert.deepEqual(activity, [false]);
+  assert.equal(f.registered.size, 0);
+  f.setHeld(false);
+  f.shortcuts.configure(next, bindings, true);
+  f.shortcuts.activate(next, 'new');
+  f.setHeld(true); f.press(0x4c03);
+  assert.equal(f.sent.at(-1)[1].sequence, pressed.sequence + 2);
+  f.shortcuts.end(next);
+});
+
+test('旧窗口注销失败时，开始新会话前仍会重试释放残留的快捷键', () => {
+  const f = fixture();
+  f.shortcuts.configure(f.owner, { microphone: 'M', listening: '', pushToTalk: '', recording: '' });
+  f.shortcuts.activate(f.owner, 'room');
+  const unregister = f.bridge.unregisterAudioHotkey;
+  f.bridge.unregisterAudioHotkey = () => { throw new Error('busy'); };
+  assert.throws(() => f.shortcuts.end(f.owner), /停止快捷键/);
+  assert.throws(() => f.shortcuts.begin(), /停止快捷键/);
+  f.bridge.unregisterAudioHotkey = unregister;
+  const next = f.shortcuts.begin();
+  assert.equal(f.registered.size, 0);
+  f.shortcuts.end(next);
 });
 
 test('失效会话不能修改配置或清理新会话，结束后释放窗口消息钩子', () => {
