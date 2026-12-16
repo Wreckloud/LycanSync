@@ -203,40 +203,49 @@ fn process_snapshot(system: &mut System) -> Vec<ProcessSnapshot> {
         true,
         ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet),
     );
+    let mut snapshots = Vec::with_capacity(system.processes().len());
+    let mut argument_pids = Vec::new();
+    for (pid, process) in system.processes() {
+        let Some(path) = process.exe() else { continue };
+        let executable = detection::normalize_path(&path.to_string_lossy());
+        if known_games::bundled().needs_arguments(&executable) {
+            argument_pids.push(*pid);
+        }
+        snapshots.push(ProcessSnapshot {
+            pid: pid.as_u32(),
+            executable,
+            started_at: process.start_time(),
+            arguments: Vec::new(),
+        });
+    }
     // 仅为具有参数条件的候选程序读取命令行，不扫描或输出其他程序的参数。
-    let argument_pids: Vec<_> = system
-        .processes()
-        .iter()
-        .filter_map(|(pid, process)| {
-            let executable = detection::normalize_path(&process.exe()?.to_string_lossy());
-            known_games::bundled()
-                .needs_arguments(&executable)
-                .then_some(*pid)
-        })
-        .collect();
     if !argument_pids.is_empty() {
         system.refresh_processes_specifics(
             ProcessesToUpdate::Some(&argument_pids),
             false,
             ProcessRefreshKind::nothing().with_cmd(UpdateKind::OnlyIfNotSet),
         );
+        // 候选与快照同序。补参数时排除两次读取间已被复用的进程号。
+        let mut candidates = argument_pids.into_iter().peekable();
+        snapshots.retain_mut(|snapshot| {
+            let Some(pid) = candidates.next_if(|pid| pid.as_u32() == snapshot.pid) else {
+                return true;
+            };
+            let Some(process) = system.process(pid) else {
+                return false;
+            };
+            if process.start_time() != snapshot.started_at || process.exe().is_none() {
+                return false;
+            }
+            snapshot.arguments = process
+                .cmd()
+                .iter()
+                .map(|value| value.to_string_lossy().into_owned())
+                .collect();
+            true
+        });
     }
-    system
-        .processes()
-        .iter()
-        .filter_map(|(pid, process)| {
-            Some(ProcessSnapshot {
-                pid: pid.as_u32(),
-                executable: detection::normalize_path(&process.exe()?.to_string_lossy()),
-                started_at: process.start_time(),
-                arguments: process
-                    .cmd()
-                    .iter()
-                    .map(|value| value.to_string_lossy().into_owned())
-                    .collect(),
-            })
-        })
-        .collect()
+    snapshots
 }
 
 fn write_activity(activity: Option<&DetectedActivity>, configuration_id: u64) {
