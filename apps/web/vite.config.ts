@@ -1,4 +1,6 @@
 import vue from '@vitejs/plugin-vue';
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
 import { defineConfig, loadEnv } from 'vite';
 import { fileURLToPath } from 'node:url';
 
@@ -6,9 +8,18 @@ const webPort = Number(process.env.WEB_PORT ?? 4173);
 
 const projectRoot = fileURLToPath(new URL('../..', import.meta.url));
 
+// 历史消息只保存图片，按原文件生成指纹，避免把同尺寸的普通图片当作贴纸。
+const stickerDir = new URL('./public/stickers/', import.meta.url);
+const stickerDigests: Record<number, string[]> = {};
+for (const file of readdirSync(stickerDir).filter(name => name.endsWith('.png'))) {
+  const png = readFileSync(new URL(file, stickerDir));
+  (stickerDigests[png.length] ??= []).push(createHash('sha256').update(png).digest('base64'));
+}
+
 export default defineConfig(({ mode }) => ({
   envDir: projectRoot,
   plugins: [vue()],
+  define: { __CHAT_STICKER_DIGESTS__: JSON.stringify(stickerDigests) },
   build: { rollupOptions: { input: { app: 'index.html', overlay: 'overlay.html', annotations: 'annotation-overlay.html', viewer: 'viewer.html' } } },
   server: {
     host: '127.0.0.1',

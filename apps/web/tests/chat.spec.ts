@@ -1722,17 +1722,18 @@ test('切群时等待贴纸预览不闪加载原图按钮', async ({ page }, tes
   const other = { ...group, id: 'f45d69f7-ea7d-4a4f-b0bb-b17d91b78dc2', name: '第二群组' };
   const sticker = imageMessage(1, 'sticker', 96, 96);
   const png = readFileSync('public/stickers/facepalm.png');
+  sticker.attachment!.byteSize = png.length;
   let release!: () => void;
   const pending = new Promise<void>(resolve => { release = resolve; });
-  let originals = 0;
+  let thumbnails = 0;
   await page.route('**/api/groups**', async route => {
     const { pathname, searchParams } = new URL(route.request().url());
     if (pathname === '/api/groups') return route.fulfill({ json: [group, other] });
-    if (pathname.endsWith('/attachments/sticker/thumbnail')) {
+    if (pathname.endsWith('/attachments/sticker/thumbnail')) thumbnails++;
+    if (pathname.endsWith('/attachments/sticker')) {
       await pending;
       return route.fulfill({ contentType: 'image/png', body: png });
     }
-    if (pathname.endsWith('/attachments/sticker')) originals++;
     for (const current of [group, other]) {
       if (pathname === `/api/groups/${current.id}`) return route.fulfill({ json: current });
       if (pathname === `/api/groups/${current.id}/messages`) {
@@ -1743,7 +1744,7 @@ test('切群时等待贴纸预览不闪加载原图按钮', async ({ page }, tes
     return route.fulfill({ status: 404 });
   });
   await mockTransferPresences(page);
-  const requested = page.waitForRequest(request => request.url().endsWith('/attachments/sticker/thumbnail'));
+  const requested = page.waitForRequest(request => request.url().endsWith('/attachments/sticker'));
   await page.goto('/');
   await requested;
   await expect(page.locator('.app-loading')).toBeHidden();
@@ -1769,8 +1770,34 @@ test('切群时等待贴纸预览不闪加载原图按钮', async ({ page }, tes
     await expect(preview).toHaveJSProperty('naturalWidth', 96);
   }
   expect(await page.locator('body').getAttribute('data-arrow-flashed')).toBeNull();
-  expect(originals).toBe(0);
+  expect(thumbnails).toBe(0);
+  await expect(frame.locator('button')).toHaveCount(0);
+  await preview.click();
+  await expect(page.locator('.chat-photo-viewer')).toHaveCount(0);
   await article.screenshot({ path: testInfo.outputPath('ready.png'), animations: 'disabled' });
+});
+
+test('和贴纸尺寸、字节数都相同的普通图片仍能查看原图', async ({ page }) => {
+  await mockChatShell(page);
+  const size = readFileSync('public/stickers/facepalm.png').length;
+  const photo = imageMessage(1, 'photo', 96, 96);
+  photo.attachment!.byteSize = size;
+  const png = Buffer.alloc(size);
+  readFileSync('public/stickers/angry.png').copy(png);
+  await page.route('**/api/groups**', route => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    if (pathname === '/api/groups') return route.fulfill({ json: [group] });
+    if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
+    if (pathname.endsWith('/messages')) return route.fulfill({ json: {
+      messages: searchParams.has('afterMessageId') ? [] : [photo], hasMore: false,
+    } });
+    if (pathname.endsWith('/attachments/photo')) return route.fulfill({ contentType: 'image/png', body: png });
+    return route.fulfill({ status: 404 });
+  });
+  await mockTransferPresences(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: '查看图片' }).click();
+  await expect(page.locator('.chat-photo-viewer')).toBeVisible();
 });
 
 test('历史图片先加载缩略图，点开自动加载原图，来回滚动不重复请求', async ({ page }) => {
@@ -2590,6 +2617,7 @@ test('图片后台上传时后图和文字先送达，双方仍按登记顺序�
           originals.set(attachmentId, Buffer.from(await file.arrayBuffer()));
           const png = originals.get(attachmentId)!;
           posts[index] = { ...imageMessage(index + 1, attachmentId, png.readUInt32BE(16), png.readUInt32BE(20)), id };
+          posts[index]!.attachment!.byteSize = png.length;
           return route.fulfill({ status: 201, json: posts[index] });
         }
         const thumbnail = pathname.endsWith('/thumbnail');
@@ -2641,6 +2669,10 @@ test('图片后台上传时后图和文字先送达，双方仍按登记顺序�
       await expect(tab.locator('.chat-image-frame')).toHaveCount(3, { timeout: 8000 });
       expect(await frames(tab)).toEqual(pendingFrames.get(tab));
       await expect(tab.locator('.chat-image').last()).toBeVisible();
+      const sticker = tab.locator('.chat-message').nth(2).locator('.chat-image-frame');
+      await expect(sticker.locator('button')).toHaveCount(0);
+      await sticker.locator('img').click();
+      await expect(tab.locator('.chat-photo-viewer')).toHaveCount(0);
       expect(await tab.locator('.chat-message').evaluateAll(items => items.map(item => item.getAttribute('data-message-id')))).toEqual(order);
     }
     await peer.screenshot({ path: testInfo.outputPath('image-ready.png'), animations: 'disabled',

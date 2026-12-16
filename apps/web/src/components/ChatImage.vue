@@ -7,12 +7,15 @@ import ChatMediaProgress from './ChatMediaProgress.vue';
 import { fetchAttachment, fetchChatThumbnail, fetchFilePreview } from '../chat/chatApi';
 import { ApiRequestError } from '../auth/authApi';
 
+declare const __CHAT_STICKER_DIGESTS__: Record<number, string[] | undefined>;
+
 const props = defineProps<{ groupId: string; attachmentId: string; width: number; height: number; byteSize: number; alt: string; fileContentType?: string }>();
 const emit = defineEmits<{ preview: [blob: Blob, thumbnail?: boolean]; unpreviewable: [] }>();
 const cache = inject(ACCOUNT_CACHE, null);
 const frame = ref<HTMLElement | null>(null);
 const source = ref('');
 const thumbnail = ref(false);
+const sticker = ref(false);
 const error = ref('');
 const loaded = ref<number | null>(null);
 const frameStyle = computed(() => chatMediaFrameStyle(props.width, props.height));
@@ -38,6 +41,7 @@ function clearSource() {
   activeBlob = undefined;
   source.value = '';
   thumbnail.value = false;
+  sticker.value = false;
 }
 
 async function load(skipCache = false, previewOnly = false) {
@@ -57,7 +61,10 @@ async function load(skipCache = false, previewOnly = false) {
     const originalKey = cacheId.value;
     let cached = cache && !skipCache ? await cache.read<Blob>('image', groupId, originalKey) : null;
     if (!current()) return;
-    const isThumbnail = !(cached instanceof Blob) && previewOnly;
+    // 缩略图会重新编码。仅对可能是内置贴纸的几 KB 小图直接读取原文件。
+    const digests = !fileType && props.width === 96 && props.height === 96
+      ? __CHAT_STICKER_DIGESTS__[props.byteSize] : undefined;
+    const isThumbnail = !(cached instanceof Blob) && previewOnly && !digests;
     if (isThumbnail && cache && !skipCache) {
       cached = await cache.read<Blob>('image', groupId, `thumb:${originalKey}`);
       if (!current()) return;
@@ -70,7 +77,7 @@ async function load(skipCache = false, previewOnly = false) {
         if (current() && blob && cache?.revision === cacheRevision) void cache?.write('image', groupId, blob, `thumb:${originalKey}`);
       }
     } else if (!(blob instanceof Blob)) {
-      const progress = (bytes: number) => { if (current()) loaded.value = bytes; };
+      const progress = previewOnly ? undefined : (bytes: number) => { if (current()) loaded.value = bytes; };
       blob = fileType ? await fetchFilePreview(groupId, attachmentId, currentController.signal, progress)
         : await fetchAttachment(groupId, attachmentId, currentController.signal, progress);
       if (fileType) blob = blob.slice(0, blob.size, fileType);
@@ -79,10 +86,17 @@ async function load(skipCache = false, previewOnly = false) {
       }
     }
     if (!current() || !(blob instanceof Blob)) return;
+    let isSticker = false;
+    if (digests && blob.size === props.byteSize) {
+      const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+      if (!current()) return;
+      isSticker = digests.includes(btoa(String.fromCharCode(...new Uint8Array(digest))));
+    }
     previewState.value = 'ready';
     transientFailures = 0;
     clearSource();
     cachedSource = cached instanceof Blob;
+    sticker.value = isSticker;
     thumbnail.value = isThumbnail;
     activeUrl = URL.createObjectURL(blob);
     activeBlob = blob;
@@ -193,7 +207,8 @@ onScopeDispose(() => {
 <template>
   <div ref="frame" class="chat-image-frame" :style="frameStyle">
     <span v-if="!source" class="chat-media-placeholder" aria-hidden="true" />
-    <button v-if="source || canLoadOriginal" type="button" class="chat-image-open" :aria-label="source ? '查看图片' : originalAction"
+    <img v-if="sticker" class="chat-image" :src="source" :alt="alt" draggable="false" @error="imageFailed(($event.currentTarget as HTMLImageElement).src)" />
+    <button v-else-if="source || canLoadOriginal" type="button" class="chat-image-open" :aria-label="source ? '查看图片' : originalAction"
       :disabled="loaded !== null || !!error" @click="openImage">
       <img v-if="source" :key="source" class="chat-image" :src="source" :alt="alt" @error="imageFailed(($event.currentTarget as HTMLImageElement).src)" />
       <span v-else class="chat-media-play chat-image-download"
