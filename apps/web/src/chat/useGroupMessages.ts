@@ -8,11 +8,47 @@ import type { useChatScroll } from './useChatScroll';
 
 type MessageScroll = Pick<ReturnType<typeof useChatScroll>, 'list' | 'atBottom' | 'followingScroll' | 'unreadMessageIds'
   | 'scrollToBottom' | 'updateReadMessages' | 'preserveHistoryPosition' | 'finishHistoryLoad' | 'resetReadingPosition'>;
-type MessageCacheSnapshot = { messages: ChatMessage[]; hasMore: boolean; deletionCursor?: number };
+type CachedMessage = ChatMessage & { avatarFrom?: number };
+type MessageCacheSnapshot = { messages: CachedMessage[]; hasMore: boolean; deletionCursor?: number };
 
 const MESSAGE_PAGE_SIZE = 30;
 const MESSAGE_CACHE_LIMIT = 500;
 const ACTIVE_TRANSFER_CHECK_MS = 2500;
+
+// 每条消息都带完整头像。截取快照后再建立引用，避免淘汰旧消息时丢失头像。
+function compactMessageAvatars(messages: ChatMessage[]): CachedMessage[] {
+  const previous = new Map<string, number>();
+  return messages.map((message, index) => {
+    if (!message.senderAvatar) return message;
+    const avatarFrom = previous.get(message.senderUserId);
+    if (avatarFrom !== undefined && messages[avatarFrom].senderAvatar === message.senderAvatar) {
+      return { ...message, senderAvatar: undefined, avatarFrom };
+    }
+    previous.set(message.senderUserId, index);
+    return message;
+  });
+}
+
+function restoreCachedMessages(messages: CachedMessage[]): ChatMessage[] | null {
+  if (!Array.isArray(messages) || messages.length > MESSAGE_CACHE_LIMIT) return null;
+  const restored: ChatMessage[] = [];
+  for (const message of messages) {
+    if (!message || typeof message.id !== 'string' || typeof message.content !== 'string'
+        || typeof message.senderUserId !== 'string' || typeof message.senderNickname !== 'string'
+        || typeof message.createdAt !== 'string' || !Number.isFinite(Date.parse(message.createdAt))) return null;
+    // 旧快照直接保存头像。新引用只能指向本快照中同一发送者的更早原值。
+    if (message.avatarFrom === undefined) {
+      restored.push(message);
+      continue;
+    }
+    const { avatarFrom, ...fields } = message;
+    if (!Number.isInteger(avatarFrom) || avatarFrom < 0 || avatarFrom >= restored.length || fields.senderAvatar !== undefined) return null;
+    const source = messages[avatarFrom];
+    if (source.senderUserId !== message.senderUserId || typeof source.senderAvatar !== 'string' || !source.senderAvatar) return null;
+    restored.push({ ...fields, senderAvatar: source.senderAvatar });
+  }
+  return restored;
+}
 
 function isGroupAccessLost(reason: unknown) {
   return reason instanceof ApiRequestError && ((reason.status === 404 && reason.code === 'GROUP_NOT_FOUND')
@@ -30,7 +66,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
 }) {
   const { list, atBottom, followingScroll, unreadMessageIds, scrollToBottom, updateReadMessages } = scroll;
   let cacheLoaded = false;
-  let cachedHistory: Pick<MessageCacheSnapshot, 'messages' | 'hasMore'> | null = null;
+  let cachedHistory: { messages: ChatMessage[]; hasMore: boolean } | null = null;
   let restoringFromCache = false;
   let initialLoadNotified = false;
   let cacheWriteTimer: ReturnType<typeof setTimeout> | null = null;
@@ -48,6 +84,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
   const reeditSupported = ref(false);
   let deletionCursor: number | undefined;
   const deletedIds = new Set<string>();
+  const senderAvatars = new Map<string, string>();
   let pollRequest: AbortController | null = null;
   let historyRequest: AbortController | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -85,9 +122,17 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
     saveMessageCache();
   }
 
-  function redactPage(incoming: ChatMessage[]) {
+  function preparePage(incoming: ChatMessage[]) {
     applyDeletions(incoming.filter(message => message.deleted).map(message => message.id));
-    return incoming.map(redactDeleted);
+    return incoming.map(message => {
+      const visible = redactDeleted(message);
+      if (!visible.senderAvatar) return visible;
+      // 跨页和单条轮询也复用相同字符串，换头像后保留每条消息收到的实际内容。
+      const avatar = senderAvatars.get(visible.senderUserId);
+      if (avatar === visible.senderAvatar) return { ...visible, senderAvatar: avatar };
+      senderAvatars.set(visible.senderUserId, visible.senderAvatar);
+      return visible;
+    });
   }
 
   let stateTimer: ReturnType<typeof setTimeout> | undefined;
@@ -104,7 +149,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
       for (let offset = 0; offset < pending.length; offset += 50) {
         const updates = await fileStates(groupId, pending.slice(offset, offset + 50).map(message => message.id), controller.signal);
         if (disposed || controller.signal.aborted || groupId !== getGroupId()) return;
-        const byId = new Map(redactPage(updates).map(message => [message.id, message]));
+        const byId = new Map(preparePage(updates).map(message => [message.id, message]));
         let changed = false;
         const refreshed = messages.value.map(message => {
           const updated = byId.get(message.id);
@@ -137,7 +182,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
 
   function appendMessages(incoming: ChatMessage[], forceScroll = false, behavior: ScrollBehavior = 'smooth') {
     const known = new Set(messages.value.map((message) => message.id));
-    const added = redactPage(incoming).filter((message) => {
+    const added = preparePage(incoming).filter((message) => {
       if (known.has(message.id)) return false;
       known.add(message.id);
       return true;
@@ -154,8 +199,9 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
     if (!confirmedEnd && (!initialLoaded.value || messages.value.length)) return;
     const historyRoom = Math.max(0, MESSAGE_CACHE_LIMIT - confirmedEnd);
     const retainedHistory = historyRoom && cachedHistory ? cachedHistory.messages.slice(-historyRoom) : [];
+    const recent = messages.value.slice(Math.max(0, confirmedEnd - MESSAGE_CACHE_LIMIT), confirmedEnd);
     void cache?.write('messages', getGroupId(), {
-      messages: [...retainedHistory, ...messages.value.slice(Math.max(0, confirmedEnd - MESSAGE_CACHE_LIMIT), confirmedEnd)],
+      messages: compactMessageAvatars([...retainedHistory, ...recent]),
       hasMore: (cachedHistory?.hasMore ?? hasMore.value) || confirmedEnd + (cachedHistory?.messages.length ?? 0) > MESSAGE_CACHE_LIMIT,
       deletionCursor,
     });
@@ -183,18 +229,16 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
         const warm = cache?.peekMessages?.<MessageCacheSnapshot>(groupId);
         const cached = warm ?? (cache ? await cache.read<MessageCacheSnapshot>('messages', groupId) : null);
         if (controller.signal.aborted || disposed || pollRequest !== controller) return null;
-        if (cached && Array.isArray(cached.messages) && cached.messages.length <= MESSAGE_CACHE_LIMIT
-            && cached.messages.every(message => message && typeof message.id === 'string' && typeof message.content === 'string'
-              && typeof message.senderUserId === 'string' && typeof message.senderNickname === 'string'
-              && typeof message.createdAt === 'string' && Number.isFinite(Date.parse(message.createdAt)))) {
+        const restored = cached && restoreCachedMessages(cached.messages);
+        if (cached && restored) {
           // 只渲染最近一页，其余消息保留在快照，向上翻页时仍按服务端游标读取。
-          const recent = cached.messages.slice(-MESSAGE_PAGE_SIZE);
-          if (cached.messages.length > recent.length) {
-            cachedHistory = { messages: cached.messages.slice(0, -MESSAGE_PAGE_SIZE), hasMore: Boolean(cached.hasMore) };
+          const recent = restored.slice(-MESSAGE_PAGE_SIZE);
+          if (restored.length > recent.length) {
+            cachedHistory = { messages: restored.slice(0, -MESSAGE_PAGE_SIZE), hasMore: Boolean(cached.hasMore) };
           }
           const cachedIds = new Set(recent.map(message => message.id));
           messages.value = [...recent, ...messages.value.filter(message => !cachedIds.has(message.id))];
-          hasMore.value = Boolean(cached.hasMore) || cached.messages.length > recent.length;
+          hasMore.value = Boolean(cached.hasMore) || restored.length > recent.length;
           latestFetchedMessageId = recent.at(-1)?.id;
           restoringFromCache = Boolean(latestFetchedMessageId);
           if (Number.isSafeInteger(cached.deletionCursor)) deletionCursor = cached.deletionCursor;
@@ -228,7 +272,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
       deletionSupported.value = typeof page.deletionCursor === 'number';
       deletionCursor = page.deletionCursor ?? undefined;
       applyDeletions(page.deletedMessageIds ?? []);
-      const snapshot = redactPage(page.messages);
+      const snapshot = preparePage(page.messages);
       if (previousDeletionCursor !== deletionCursor) saveMessageCache();
       if (!latestId) {
         hasMore.value = page.hasMore;
@@ -308,6 +352,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
     deletionSupported.value = false;
     deletionCursor = undefined;
     deletedIds.clear();
+    senderAvatars.clear();
     historyError.value = '';
     scroll.resetReadingPosition();
     messages.value = [];
@@ -343,7 +388,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
       const page = await findMessages(groupId, { beforeMessageId: cursor }, controller.signal);
       if (controller.signal.aborted || disposed || historyRequest !== controller || getGroupId() !== groupId) return;
       const known = new Set(messages.value.map((message) => message.id));
-      const older = redactPage(page.messages).filter((message) => {
+      const older = preparePage(page.messages).filter((message) => {
         if (known.has(message.id)) return false;
         known.add(message.id);
         return true;

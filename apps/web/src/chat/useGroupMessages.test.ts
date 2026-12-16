@@ -145,6 +145,51 @@ it('已切走的聊天忽略迟到的权限失败', async () => {
   expect(f.accessLost).not.toHaveBeenCalled();
 });
 
+it('重复头像在快照内只存一次，切群恢复保留换头像前后的原值与空头像', async () => {
+  const first = setup();
+  const page = ['old', 'old', 'new', 'new', ''].map((senderAvatar, i) => ({ ...message(String(i)), senderAvatar }));
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: page, hasMore: false });
+  await first.messages.refresh();
+  first.scope.stop();
+  const snapshot = JSON.parse(JSON.stringify(vi.mocked(first.cache.write).mock.calls[0][2]));
+  expect(snapshot.messages).toEqual([page[0], { ...message('1'), avatarFrom: 0 }, page[2], { ...message('3'), avatarFrom: 2 }, page[4]]);
+  const second = setup();
+  vi.mocked(second.cache.peekMessages!).mockReturnValue(snapshot);
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: [], hasMore: false });
+  const refresh = second.messages.refresh();
+  expect(second.messages.messages.value).toEqual(page);
+  await refresh;
+});
+
+it('从旧快照追加消息并淘汰头像原值后，新快照仍能独立恢复最近页', async () => {
+  const first = setup();
+  const page = Array.from({ length: 501 }, (_, i) => ({ ...message(String(i)), senderAvatar: 'avatar' }));
+  vi.mocked(first.cache.read).mockResolvedValueOnce({ messages: page.slice(0, 500), hasMore: false });
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: page.slice(500), hasMore: false });
+  await first.messages.refresh();
+  first.scope.stop();
+  const snapshot = JSON.parse(JSON.stringify(vi.mocked(first.cache.write).mock.calls[0][2]));
+  expect(snapshot.messages).toHaveLength(500);
+  expect(snapshot.messages[0]).toEqual(page[1]);
+  expect(snapshot.messages.at(-1)).toEqual({ ...message('500'), avatarFrom: 0 });
+  const second = setup();
+  vi.mocked(second.cache.read).mockResolvedValueOnce(snapshot);
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: [], hasMore: false });
+  await second.messages.refresh();
+  expect(second.messages.messages.value).toEqual(page.slice(-30));
+});
+
+it.each([-1, 0, 1, 2])('拒绝越界或跨发送者的头像引用 %i，从服务端读取最近页', async avatarFrom => {
+  const f = setup();
+  vi.mocked(f.cache.read).mockResolvedValueOnce({ messages: [
+    { ...message('first'), senderAvatar: 'private' }, { ...message('second'), senderUserId: 'other', avatarFrom },
+  ], hasMore: false });
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: [message('fresh')], hasMore: false });
+  await f.messages.refresh();
+  expect(f.cache.discard).toHaveBeenCalledWith('messages', 'group');
+  expect(f.messages.messages.value).toEqual([message('fresh')]);
+});
+
 it('切群只恢复最近一页，并从第一条可见消息向前读取历史', async () => {
   const f = setup();
   const cached = Array.from({ length: 500 }, (_, index) => message('cached-' + index));
