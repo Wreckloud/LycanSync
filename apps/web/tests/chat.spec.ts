@@ -505,6 +505,8 @@ test('自己的消息可切到右侧，连续文字、引用、贴纸和文件�
   const panel = page.locator('.chat-panel');
   const list = page.locator('.message-list');
   const text = page.locator('#chat-message-A02 .chat-message-content');
+  const quotedReply = list.locator('#chat-message-A05');
+  const quote = quotedReply.locator('.chat-reply-link');
   const input = page.getByRole('textbox', { name: '消息内容' });
   const openSettings = async () => {
     await button('设置').click();
@@ -520,6 +522,8 @@ test('自己的消息可切到右侧，连续文字、引用、贴纸和文件�
   const original = await actions.evaluate(el => Array.from(el.children, button =>
     el.closest('.chat-message')!.getBoundingClientRect().right - button.getBoundingClientRect().right));
   await expect(reply.locator('svg')).toHaveCSS('transform', 'none');
+  await expect(quote).toHaveCSS('border-left-width', '2px');
+  await expect(quote.locator('svg')).toHaveCSS('transform', 'none');
   await panel.screenshot({ path: testInfo.outputPath('left.png'), animations: 'disabled' });
   await input.fill('准备出发');
   await openSettings();
@@ -542,6 +546,21 @@ test('自己的消息可切到右侧，连续文字、引用、贴纸和文件�
       return row.classList.contains('is-own') ? buttons.left - bounds.left : bounds.right - buttons.right;
     }));
     expect(offsets.every(offset => offset === 0)).toBe(true);
+    await expect(quote).toHaveCSS('border-right-width', '2px');
+    await expect(quote).toHaveCSS('border-left-width', '0px');
+    await expect(quote.locator('svg')).toHaveCSS('transform', 'matrix(-1, 0, 0, 1, 0, 0)');
+    const [name, summary, arrow] = await quote.locator(':scope > *').evaluateAll(nodes =>
+      nodes.map(node => node.getBoundingClientRect().left));
+    expect(arrow).toBeLessThan(summary);
+    expect(summary).toBeLessThan(name);
+    const lineEnds = await quotedReply.locator('.chat-message-content').evaluate(el => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return Array.from(range.getClientRects()).filter(rect => rect.width > 0).map(rect => rect.right);
+    });
+    expect(lineEnds.length).toBeGreaterThan(1);
+    for (const end of lineEnds) expect(end).toBeCloseTo(lineEnds[0], 0);
+    await quotedReply.screenshot({ path: testInfo.outputPath('reply-right-' + width + '.png'), animations: 'disabled' });
     await panel.screenshot({ path: testInfo.outputPath('right-' + width + '.png'), animations: 'disabled' });
     expect(await list.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     const avatar = (await list.locator('.is-own .chat-message-avatar').first().boundingBox())!;
@@ -556,6 +575,7 @@ test('自己的消息可切到右侧，连续文字、引用、贴纸和文件�
   }
   await reply.click();
   await expect(page.locator('.chat-reply-draft')).toContainText('八点见！');
+  await expect(page.locator('.chat-reply-draft')).toHaveCSS('border-left-width', '2px');
   await page.reload();
   await expect(list).toHaveClass(/own-on-right/);
   await openSettings();

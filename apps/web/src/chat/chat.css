@@ -147,6 +147,18 @@
   .chat-file-media { width: auto; }
   .chat-message-content, .chat-reply-link, .chat-image-frame, .chat-file-card, .chat-inline-media { margin-inline-start: auto; }
 
+  .chat-reply-link {
+    flex-direction: row-reverse;
+    border-inline-start: 0;
+    border-inline-end: 2px solid var(--border);
+    text-align: end;
+  }
+  .chat-reply-link > svg { transform: scaleX(-1); }
+  &.is-text .chat-message-main:has(> .chat-reply-link) {
+    text-align: end;
+    :is(pre, ul, ol, blockquote) { text-align: start; }
+  }
+
   /* 和左侧消息镜像对齐，删除始终在外沿，回复箭头朝向正文。 */
   .chat-message-actions { grid-area: 2 / 1; justify-self: start; min-width: 72px; flex-direction: row-reverse; }
   .chat-message-actions::after { inset-inline: 24px auto; }
