@@ -66,10 +66,13 @@ public class ChatActivityService {
     }
 
     public DeferredResult<List<ChatGroupActivityResponse>> await(UUID userId, UUID clientId, long requestId,
-                                                                Map<UUID, Long> cursors, boolean snapshot) {
+                                                                Map<UUID, Long> cursors, boolean snapshot,
+                                                                String previewSessionHash) {
         if (snapshot) requireMultiDevice();
         var result = new DeferredResult<List<ChatGroupActivityResponse>>(25_000L);
-        var waiter = new Waiter(requestId, cursors, snapshot, result);
+        // 首次同步只建立基线，不为积压消息读取正文。
+        var waiter = new Waiter(requestId, cursors, snapshot,
+                cursors == null || cursors.isEmpty() ? null : previewSessionHash, result);
         var activity = query(userId, waiter);
         if (cursors == null || changed(cursors, activity)) {
             result.setResult(activity);
@@ -144,8 +147,8 @@ public class ChatActivityService {
     }
 
     private List<ChatGroupActivityResponse> query(UUID userId, Waiter waiter) {
-        return waiter.snapshot() ? mapper.findUnreadActivity(userId, waiter.cursors())
-                : mapper.findGroupActivity(userId, waiter.cursors());
+        return waiter.snapshot() ? mapper.findUnreadActivity(userId, waiter.cursors(), waiter.previewSessionHash())
+                : mapper.findGroupActivity(userId, waiter.cursors(), waiter.previewSessionHash());
     }
 
     private boolean changed(Map<UUID, Long> cursors, List<ChatGroupActivityResponse> activity) {
@@ -164,7 +167,7 @@ public class ChatActivityService {
     record ReadChanged(UUID userId) {
     }
 
-    private record Waiter(long requestId, Map<UUID, Long> cursors, boolean snapshot,
+    private record Waiter(long requestId, Map<UUID, Long> cursors, boolean snapshot, String previewSessionHash,
                           DeferredResult<List<ChatGroupActivityResponse>> result) {
     }
 }

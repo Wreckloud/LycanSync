@@ -6,7 +6,7 @@ const { createNativeVideoTextures } = require('./native-video-textures.cjs');
 function createNativeVideoSession({ host: obsCaptureHost, mediaHelper, getSources, isCaptureGame,
   getBridge, getWindow, sharedTexture, getRecording, screenAudio: nativeScreenAudio, getGameFollow,
   isClosing, setMediaBackgroundActive, writeDiagnostic: writeMediaDiagnostic, recordFailure: recordVideoFailure,
-  onCaptureStopping,
+  onMonitorStarting, onCaptureStopping,
   platform = process.platform, captureAccess }) {
   let nativeVideoSession;
   let nativeVideoPreparation;
@@ -113,6 +113,8 @@ function createNativeVideoSession({ host: obsCaptureHost, mediaHelper, getSource
         ...(typeof settings?.hideBorder === 'boolean' ? { borderAllowed: !settings.hideBorder } : {}) } : {}),
       hostReused: Boolean(obsCaptureHost.state && !obsCaptureHost.state.closed && !obsCaptureHost.state.failed) });
     try {
+      // 在来源预留和首帧采集之前收起已有的正文通知。
+      if (source.kind === 'monitor') onMonitorStarting?.();
       video.renderer = getWindow()?.webContents;
       if (!video.renderer || video.renderer.isDestroyed()) throw new Error('sharedTextureReceiverUnavailable');
       // 纹理接收与画布复制依赖主页面；共享期间切到游戏不能把该页面降为后台节流。

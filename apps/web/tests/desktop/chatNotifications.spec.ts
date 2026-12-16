@@ -6,6 +6,8 @@ import { desktopTestEnvironment } from './fixtures/desktopTestEnvironment';
 
 declare global {
   var chatTestNotices: Electron.Notification[];
+  var chatTestClosed: Electron.Notification[];
+  var setChatTestSource: (kind?: 'monitor' | 'window') => void;
   var chatTestWindowsAppId: string | undefined;
 }
 
@@ -20,13 +22,26 @@ test('群聊红点、Windows 通知打开目标群及桌面通知设置', async 
     'app.disableHardwareAcceleration();',
     'const setAppUserModelId = app.setAppUserModelId.bind(app);',
     'app.setAppUserModelId = id => { globalThis.chatTestWindowsAppId = id; setAppUserModelId(id); };',
+    // 只替换来源状态，不启动本机采集，保留主进程的通知与采集回调。
+    `const video = require(${JSON.stringify(resolve('electron/native-video-session.cjs'))});`,
+    'const create = video.createNativeVideoSession;',
+    'video.createNativeVideoSession = options => {',
+    '  const session = create(options);',
+    '  let current;',
+    '  globalThis.setChatTestSource = kind => {',
+    '    current = kind && { sourceKind: kind };',
+    "    if (kind === 'monitor') options.onMonitorStarting();",
+    '  };',
+    "  return Object.defineProperty(session, 'current', { get: () => current });",
+    '};',
     `require(${JSON.stringify(resolve('electron/main.cjs'))});`,
   ].join('\n'));
   const sequences = [30, 40];
+  let supportsPreview = true;
   const wakeups = new Set<() => void>();
   let requests = 0;
   const api = await startDesktopApi('霜原', async (body, response) => {
-    const { cursors } = JSON.parse(body) as { cursors?: Record<string, number> };
+    const { cursors, includePreview } = JSON.parse(body) as { cursors?: Record<string, number>; includePreview?: boolean };
     requests++;
     if (cursors && api.groupIds.every((id, index) => cursors[id] === sequences[index])) {
       await new Promise<void>((done) => {
@@ -39,6 +54,8 @@ test('群聊红点、Windows 通知打开目标群及桌面通知设置', async 
     response.setHeader('Content-Type', 'application/json');
     response.end(JSON.stringify(api.groupIds.map((groupId, index) => ({ groupId, cursor: sequences[index],
       newMessages: sequences[index] - (cursors?.[groupId] ?? sequences[index]),
+      preview: supportsPreview && includePreview && cursors
+        ? { messageId: String(sequences[index]), senderNickname: '小狼', type: 'TEXT', content: '今晚八点开黑吗？' } : undefined,
     }))));
   });
   const application = await electron.launch({ args: [entry, `--user-data-dir=${profile}`],
@@ -48,6 +65,8 @@ test('群聊红点、Windows 通知打开目标群及桌面通知设置', async 
     // 真实桌面窗口、鉴权代理和 IPC；只记录系统通知调用，防止测试打扰本机桌面。
     await application.evaluate(({ Notification }) => {
       globalThis.chatTestNotices = [];
+      globalThis.chatTestClosed = [];
+      Notification.prototype.close = function (this: Electron.Notification) { globalThis.chatTestClosed.push(this); };
       Notification.prototype.show = function (this: Electron.Notification) { globalThis.chatTestNotices.push(this); };
     });
     const page = await application.firstWindow();
@@ -90,11 +109,14 @@ test('群聊红点、Windows 通知打开目标群及桌面通知设置', async 
     };
     const closeSettings = page.getByRole('button', { name: '返回应用', exact: true });
     const toggle = page.getByRole('checkbox', { name: '桌面消息通知' });
+    const preview = page.getByRole('checkbox', { name: '显示消息内容' });
     await openClientSettings();
     await expect(toggle).toBeChecked();
+    await expect(preview).toBeChecked();
     const systemSettings = page.locator('.settings-block').filter({ has: page.getByRole('heading', { name: '系统设置' }) });
     await systemSettings.screenshot({ path: testInfo.outputPath('desktop-notifications-on.png'), animations: 'disabled' });
     await toggle.uncheck();
+    await expect(preview).toBeDisabled();
     await main.evaluate(window => window.setSize(920, 640));
     await expect(toggle).not.toBeChecked();
     await systemSettings.screenshot({ path: testInfo.outputPath('desktop-notifications-off-narrow.png'), animations: 'disabled' });
@@ -113,20 +135,38 @@ test('群聊红点、Windows 通知打开目标群及桌面通知设置', async 
       await blurred.evaluate(window => window.focus());
       await expect.poll(() => main.evaluate(window => window.isFocused())).toBe(false);
       await publish(1);
-      await expect.poll(notices).toEqual([{ title: 'LycanSync · 周末车队', body: '4 条新消息未读', silent: true }]);
+      await expect.poll(notices).toEqual([{ title: 'LycanSync · 周末车队（4 条未读）', body: '小狼：今晚八点开黑吗？', silent: true }]);
+      await application.evaluate(() => globalThis.setChatTestSource('monitor'));
+      expect(await application.evaluate(() => globalThis.chatTestClosed.includes(globalThis.chatTestNotices[0]))).toBe(true);
+      await publish(1);
+      await expect.poll(async () => (await notices()).at(-1)?.body).toBe('5 条新消息未读');
+      await application.evaluate(() => globalThis.setChatTestSource('window'));
+      await publish(1);
+      await expect.poll(async () => (await notices()).at(-1)?.body).toBe('小狼：今晚八点开黑吗？');
+      await application.evaluate(() => globalThis.setChatTestSource());
     } finally { await blurred.evaluate(window => window.destroy()); }
 
+    await main.evaluate(window => window.focus());
+    await openClientSettings();
+    await preview.uncheck();
+    expect(await page.evaluate(() => localStorage.getItem('lycansync.desktop-chat-preview.v1'))).toBe('false');
+    await closeSettings.click();
     await main.evaluate(window => window.minimize());
     await expect.poll(() => main.evaluate(window => window.isMinimized())).toBe(true);
     await publish(1);
-    await expect.poll(async () => (await notices()).at(-1)?.body).toBe('5 条新消息未读');
+    await expect.poll(async () => (await notices()).at(-1)?.body).toBe('7 条新消息未读');
     await main.evaluate(window => { window.restore(); window.focus(); });
     await expect.poll(() => main.evaluate(window => window.isMinimized())).toBe(false);
 
+    await openClientSettings();
+    await preview.check();
+    await closeSettings.click();
+    // 旧服务没有摘要时仍能打开对应群。
+    supportsPreview = false;
     await main.evaluate(window => window.close());
     await expect.poll(() => main.evaluate(window => window.isVisible())).toBe(false);
     await publish(1);
-    await expect.poll(async () => (await notices()).at(-1)?.body).toBe('6 条新消息未读');
+    await expect.poll(async () => (await notices()).at(-1)?.body).toBe('8 条新消息未读');
     await application.evaluate(() => { globalThis.chatTestNotices.at(-1)!.emit('click'); });
     await expect(other).toHaveAttribute('aria-pressed', 'true');
     await expect(other.locator('.group-unread-badge')).toHaveCount(0);

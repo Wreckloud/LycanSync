@@ -78,8 +78,10 @@ public interface ChatMapper {
                                      @Param("senderUserId") UUID senderUserId);
     List<ChatMessageView> findMessages(@Param("groupId") UUID groupId, @Param("beforeMessageId") UUID beforeMessageId,
                                        @Param("afterMessageId") UUID afterMessageId, @Param("limit") int limit);
-    List<ChatGroupActivityResponse> findGroupActivity(@Param("userId") UUID userId, @Param("cursors") Map<UUID, Long> cursors);
-    List<ChatGroupActivityResponse> findUnreadActivity(@Param("userId") UUID userId, @Param("cursors") Map<UUID, Long> cursors);
+    List<ChatGroupActivityResponse> findGroupActivity(@Param("userId") UUID userId, @Param("cursors") Map<UUID, Long> cursors,
+                                                      @Param("previewSessionHash") String previewSessionHash);
+    List<ChatGroupActivityResponse> findUnreadActivity(@Param("userId") UUID userId, @Param("cursors") Map<UUID, Long> cursors,
+                                                       @Param("previewSessionHash") String previewSessionHash);
     ReadPosition lockReadPosition(@Param("userId") UUID userId, @Param("sessionHash") String sessionHash,
                                   @Param("groupId") UUID groupId, @Param("membershipId") UUID membershipId,
                                   @Param("messageId") UUID messageId);

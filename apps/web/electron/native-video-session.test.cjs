@@ -40,7 +40,7 @@ function gameRoutingFixture(classify, startFailure, requiresWindowCapture = fals
       startVideo: () => assert.fail('不能回退到 Rust') },
     recordVideoFailure: () => {} };
   sandbox.nativeVideo = createNativeVideoSession({ host: sandbox.obsCaptureHost, mediaHelper: sandbox.mediaHelper,
-    captureAccess,
+    captureAccess, onMonitorStarting: () => calls.push({ action: 'dismiss-notices' }),
     getSources: () => sandbox.nativeVideoSourcesById, isCaptureGame: executable => sandbox.activityMonitor.isCaptureGame(executable),
     getBridge: () => sandbox.nativeMediaBridge, getWindow: () => sandbox.mainWindow, sharedTexture: sandbox.sharedTexture,
     getRecording: () => sandbox.recording, screenAudio: sandbox.nativeScreenAudio,
@@ -74,7 +74,9 @@ test('显示器各帧率均走 OBS，计时记录真实启动且重复停止不�
   const timings = [];
   sandbox.writeMediaDiagnostic = async entry => timings.push(entry);
   for (const fps of [30, 60, 120]) {
+    const before = f.calls.length;
     const started = await sandbox.nativeVideo.start('monitor:7:0', fps, { hideCursor: true, hideBorder: false });
+    assert.equal(f.calls[before].action, 'dismiss-notices');
     assert.equal(f.calls.at(-1).fps, fps);
     assert.equal(f.calls.at(-1).target.kind, 'monitor');
     await sandbox.nativeVideo.stop(started.sessionId);

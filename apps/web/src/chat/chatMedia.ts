@@ -32,21 +32,21 @@ const formats: Record<string, { kind: ChatMediaKind; contentType: string }> = {
   flac: { kind: 'audio', contentType: 'audio/flac' },
 };
 
-function fileExtension(name = '') {
-  return name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+export function chatFileFormat(name = '', contentType?: string) {
+  const extension = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+  if (extension) return formats[extension] ?? null;
+  return Object.values(formats).find(format => format.contentType === contentType) ?? null;
 }
 
 export function isEmptyChatImage(file: File) {
-  return file.size === 0 && (file.type.startsWith('image/') || formats[fileExtension(file.name)]?.kind === 'image');
+  return file.size === 0 && (file.type.startsWith('image/') || chatFileFormat(file.name)?.kind === 'image');
 }
 
 export function chatMediaFormat(attachment: ChatAttachment) {
   // 旧版可能把空截图存成普通文件，保留记录但不再请求缩略图或复制空图。
   if (attachment.byteSize === 0) return null;
   // 普通文件接口统一返回 octet-stream，只按最后一个扩展名提供预览入口。
-  const extension = fileExtension(attachment.fileName);
-  if (extension) return formats[extension] ?? null;
-  return Object.values(formats).find(format => format.contentType === attachment.contentType) ?? null;
+  return chatFileFormat(attachment.fileName, attachment.contentType);
 }
 
 // 图片、动图和视频采用相同的原始比例与聊天区域尺寸上限。

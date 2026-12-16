@@ -180,6 +180,27 @@ test('群聊仅在后台无声通知，点击超时横幅对应的通知仍可�
   assert.equal(opened.length, 1);
 });
 
+test('整屏采集开始即收起旧预览，停止前隐藏正文，窗口采集不隐藏', context => {
+  const f = fixture(context);
+  f.window.focused = false;
+  let video;
+  const tray = createDesktopTray({ ...f.options, isSharingMonitor: () => video?.sourceKind === 'monitor' });
+  const notify = () => tray.showChatNotice('a', '车队', 3, () => {}, '小狼：今晚开黑吗？');
+  notify();
+  assert.equal(f.remoteNotices[0].options.body, '小狼：今晚开黑吗？');
+  video = { sourceKind: 'monitor', starting: true };
+  tray.dismissChatNotice(null);
+  assert.equal(f.remoteNotices[0].closed, true);
+  notify();
+  assert.deepEqual(f.remoteNotices[1].options, { title: 'LycanSync · 车队', body: '3 条新消息未读', silent: true });
+  video = { sourceKind: 'monitor', stopping: true };
+  notify();
+  assert.equal(f.remoteNotices[2].options.body, '3 条新消息未读');
+  video = { sourceKind: 'window' };
+  notify();
+  assert.deepEqual(f.remoteNotices[3].options, { title: 'LycanSync · 车队（3 条未读）', body: '小狼：今晚开黑吗？', silent: true });
+});
+
 test('被控期间托盘提供独立的停止入口，使用后既不退出也不唤起窗口', context => {
   const f = fixture(context);
   f.manager.initialize();

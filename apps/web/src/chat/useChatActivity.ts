@@ -1,7 +1,8 @@
 import { onMounted, onScopeDispose, reactive, watch } from 'vue';
 import { authenticatedFetch } from '../auth/authApi';
 import { multiDeviceEnabled } from '../auth/multiDevice';
-import { desktopChatNotificationsEnabled } from '../settings/chatNotificationPreference';
+import { desktopChatNotificationsEnabled, desktopChatPreviewEnabled } from '../settings/chatNotificationPreference';
+import { chatNotificationText, type ChatMessagePreview } from './chatNotification';
 
 interface GroupActivity {
   groupId: string;
@@ -17,6 +18,8 @@ export interface UnreadSnapshot {
   unreadMessageIds: string[];
   lastUnreadSequence?: number;
 }
+
+type ActivityResponse = (GroupActivity | UnreadSnapshot) & { preview?: ChatMessagePreview };
 
 export function useChatActivity({ desktop, getReadingGroup, getGroupName, openGroup }: {
   desktop: Window['lycanDesktop'];
@@ -39,11 +42,19 @@ export function useChatActivity({ desktop, getReadingGroup, getGroupName, openGr
   watch(getReadingGroup, groupId => {
     if (!multiDeviceEnabled()) markRead(groupId);
   }, { flush: 'sync' });
-  watch(desktopChatNotificationsEnabled, enabled => {
-    if (!enabled) desktop?.dismissChatNotice(null);
+  const includePreview = () => Boolean(desktop && desktopChatNotificationsEnabled.value && desktopChatPreviewEnabled.value);
+  watch([desktopChatNotificationsEnabled, desktopChatPreviewEnabled], () => {
+    if (!includePreview()) desktop?.dismissChatNotice(null);
+    if (request) void listen();
   }, { flush: 'sync' });
 
-  function applySnapshot(group: UnreadSnapshot) {
+  function notify(groupId: string, count: number, preview?: ChatMessagePreview) {
+    if (!desktop || !desktopChatNotificationsEnabled.value) return;
+    desktop.showChatNotice(groupId, getGroupName(groupId) ?? '', count,
+      includePreview() ? chatNotificationText(preview) : undefined);
+  }
+
+  function applySnapshot(group: UnreadSnapshot, preview?: ChatMessagePreview) {
     const { groupId, cursor, membershipId, unreadCount, lastUnreadSequence } = group;
     const previous = snapshots.get(groupId);
     if (previous && previous.membershipId === membershipId && previous.cursor >= cursor) return;
@@ -57,9 +68,10 @@ export function useChatActivity({ desktop, getReadingGroup, getGroupName, openGr
       return;
     }
     if ((lastUnreadSequence ?? 0) > (previous.lastUnreadSequence ?? 0)
-        && groupId !== getReadingGroup() && desktopChatNotificationsEnabled.value) {
-      desktop?.showChatNotice(groupId, getGroupName(groupId) ?? '', unreadCount);
-    } else if (unreadCount < previous.unreadCount) {
+        && groupId !== getReadingGroup()) {
+      notify(groupId, unreadCount, preview);
+    } else if (previous.unreadCount) {
+      // 编辑、删除或其他设备已读都可能使之前展示的正文失效。
       desktop?.dismissChatNotice(groupId);
     }
   }
@@ -73,12 +85,13 @@ export function useChatActivity({ desktop, getReadingGroup, getGroupName, openGr
       try {
         const response = await authenticatedFetch('/api/chat/activity', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ clientId, requestId: ++requestId, cursors, snapshot: snapshot || undefined }),
+          body: JSON.stringify({ clientId, requestId: ++requestId, cursors, snapshot: snapshot || undefined,
+            includePreview: includePreview() || undefined }),
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(55_000)]),
         });
         if (response.status === 404 || response.status === 405) return;
         if (!response.ok) throw new Error('无法读取群聊活动');
-        const activity: (GroupActivity | UnreadSnapshot)[] = await response.json();
+        const activity: ActivityResponse[] = await response.json();
         if (controller.signal.aborted) return;
         const nextCursors = Object.fromEntries(activity.map(group => [group.groupId, group.cursor]));
         for (const groupId of unread.keys()) {
@@ -87,22 +100,25 @@ export function useChatActivity({ desktop, getReadingGroup, getGroupName, openGr
         for (const groupId of snapshots.keys()) {
           if (!Object.hasOwn(nextCursors, groupId)) snapshots.delete(groupId);
         }
-        for (const group of activity) {
+        // 摘要只用于本次通知，不写入阅读快照或聊天缓存。
+        for (const { preview, ...group } of activity) {
           if ('membershipId' in group) {
             if (snapshot) {
-              applySnapshot(group);
+              applySnapshot(group, preview);
               nextCursors[group.groupId] = snapshots.get(group.groupId)?.cursor ?? group.cursor;
             }
             continue;
           }
           if (snapshot) throw new Error('服务器未返回阅读进度');
           const { groupId, newMessages } = group;
-          if (!newMessages || groupId === getReadingGroup()) continue;
+          if (!newMessages) {
+            if (unread.has(groupId) && cursors?.[groupId] !== group.cursor) desktop?.dismissChatNotice(groupId);
+            continue;
+          }
+          if (groupId === getReadingGroup()) continue;
           const count = (unread.get(groupId) ?? 0) + newMessages;
           unread.set(groupId, count);
-          if (desktopChatNotificationsEnabled.value) {
-            desktop?.showChatNotice(groupId, getGroupName(groupId) ?? '', count);
-          }
+          notify(groupId, count, preview);
         }
         cursors = nextCursors;
       } catch {

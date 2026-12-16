@@ -34,7 +34,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/chat/activity")
 @RequiredArgsConstructor
-@Tag(name = "群聊提醒", description = "监听已加入群组的新消息计数")
+@Tag(name = "群聊提醒", description = "监听已加入群组的新消息计数和可选摘要")
 public class ChatActivityController {
     private final ChatActivityService chatActivityService;
 
@@ -42,7 +42,8 @@ public class ChatActivityController {
     @Operation(summary = "等待群聊活动", description = "首次返回当前游标，后续无变动时最多等待 25 秒")
     public DeferredResult<List<ChatGroupActivityResponse>> waitForActivity(@Valid @RequestBody ActivityRequest request,
                                                                           @AuthenticationPrincipal AuthenticatedUser user) {
-        return chatActivityService.await(user.id(), request.clientId(), request.requestId(), request.cursors(), request.snapshot());
+        return chatActivityService.await(user.id(), request.clientId(), request.requestId(), request.cursors(),
+                request.snapshot(), request.includePreview() ? user.sessionHash() : null);
     }
 
     @PostMapping("/read")
@@ -55,7 +56,8 @@ public class ChatActivityController {
     @Schema(description = "当前客户端确认的各群消息游标，首次请求时省略游标")
     public record ActivityRequest(@NotNull UUID clientId, @Positive long requestId,
                                   @Size(max = 4096) Map<UUID, @NotNull @PositiveOrZero Long> cursors,
-                                  @Schema(description = "多端使用未读快照，省略时沿用旧版增量") boolean snapshot) {
+                                  @Schema(description = "多端使用未读快照，省略时沿用旧版增量") boolean snapshot,
+                                  @Schema(description = "按本设备通知偏好请求最新消息摘要，默认不返回") boolean includePreview) {
     }
 
     /**

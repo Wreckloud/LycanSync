@@ -2,6 +2,8 @@ import { effectScope, ref } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import { authenticatedFetch } from '../auth/authApi';
 import { setMultiDeviceEnabled } from '../auth/multiDevice';
+import { setDesktopChatPreviewEnabled } from '../settings/chatNotificationPreference';
+import { chatNotificationText, type ChatMessagePreview } from './chatNotification';
 import { useChatActivity, type UnreadSnapshot } from './useChatActivity';
 
 const hooks = vi.hoisted(() => ({ mount: () => {} }));
@@ -39,9 +41,11 @@ it('按最新快照覆盖计数，另一端读过后清理提醒并忽略迟到�
   const desktop = { showChatNotice, dismissChatNotice, onOpenChatNotice: () => () => {} } as unknown as Window['lycanDesktop'];
   const reading = ref<string | null>(null);
   const scope = effectScope();
-  const { unread } = scope.run(() => useChatActivity({ desktop, getReadingGroup: () => reading.value,
+  vi.stubGlobal('localStorage', { setItem: vi.fn() });
+  setDesktopChatPreviewEnabled(true);
+  const { unread, snapshots } = scope.run(() => useChatActivity({ desktop, getReadingGroup: () => reading.value,
     getGroupName: () => '群聊', openGroup: vi.fn() }))!;
-  const responses: Array<(snapshot: Partial<UnreadSnapshot>) => void> = [];
+  const responses: Array<(snapshot: Partial<UnreadSnapshot> & { preview?: ChatMessagePreview }) => void> = [];
   vi.mocked(authenticatedFetch).mockImplementation(() => new Promise(resolve => {
     responses.push(snapshot => resolve(Response.json([{ groupId: 'group', membershipId: 'member', ...snapshot }])));
   }));
@@ -50,8 +54,10 @@ it('按最新快照覆盖计数，另一端读过后清理提醒并忽略迟到�
     responses[0]({ cursor: 1, unreadCount: 1, lastUnreadSequence: 1, unreadMessageIds: ['old'] });
     await vi.waitFor(() => expect(unread.get('group')).toBe(1));
     expect(showChatNotice).not.toHaveBeenCalled();
-    responses[1]({ cursor: 2, unreadCount: 2, lastUnreadSequence: 2, unreadMessageIds: ['old', 'new'] });
-    await vi.waitFor(() => expect(showChatNotice).toHaveBeenCalledExactlyOnceWith('group', '群聊', 2));
+    responses[1]({ cursor: 2, unreadCount: 2, lastUnreadSequence: 2, unreadMessageIds: ['old', 'new'],
+      preview: { messageId: 'new', type: 'TEXT', senderNickname: '小狼', content: '晚上开黑吗？' } });
+    await vi.waitFor(() => expect(showChatNotice).toHaveBeenCalledExactlyOnceWith('group', '群聊', 2, '小狼：晚上开黑吗？'));
+    expect(snapshots.get('group')).not.toHaveProperty('preview');
     reading.value = 'group';
     expect(unread.get('group')).toBe(2);
     responses[2]({ cursor: 2 });
@@ -66,4 +72,15 @@ it('按最新快照覆盖计数，另一端读过后清理提醒并忽略迟到�
     expect(unread.has('group')).toBe(false);
     expect(showChatNotice).toHaveBeenCalledTimes(1);
   } finally { scope.stop(); }
+});
+
+it('通知摘要只展示一行，按字符截短，旧服务和不完整附件仅显示数量', () => {
+  const base = { messageId: 'new', senderNickname: '小狼' };
+  expect(chatNotificationText()).toBeUndefined();
+  expect(chatNotificationText({ ...base, type: 'FILE' })).toBeUndefined();
+  expect(chatNotificationText({ ...base, type: 'IMAGE', content: '看\n这里' })).toBe('小狼：[图片] 看 这里');
+  expect(chatNotificationText({ ...base, type: 'IMAGE' })).toBe('小狼：[图片]');
+  expect(chatNotificationText({ ...base, type: 'FILE', fileName: '游戏.MP4' })).toBe('小狼：[视频]');
+  expect(chatNotificationText({ ...base, type: 'FILE', fileName: '游戏.zip' })).toBe('小狼：[文件] 游戏.zip');
+  expect(chatNotificationText({ ...base, type: 'TEXT', content: '🐺'.repeat(121) })).toBe('小狼：' + '🐺'.repeat(119) + '…');
 });

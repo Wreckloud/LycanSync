@@ -3,7 +3,7 @@ const { writeSettings } = require('./write-settings.cjs');
 
 // 托盘提供后台入口；退出与远控停止由各自的资源持有者收尾。
 function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, getWindow, onQuit, onStopRemoteControl,
-  platform = process.platform }) {
+  isSharingMonitor, platform = process.platform }) {
   let tray;
   let closeToTray = true;
   let quitting = false;
@@ -90,13 +90,16 @@ function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, g
     notice?.close();
   }
 
-  function showChatNotice(groupId, groupName, count, openChat) {
+  function showChatNotice(groupId, groupName, count, openChat, preview) {
+    dismissChatNotice(groupId);
     const window = notificationWindow();
     if (!window) return;
-    dismissChatNotice(groupId);
     try {
-      const notice = new Notification({ title: groupName ? `LycanSync · ${groupName}` : 'LycanSync · 群聊',
-        body: `${count} 条新消息未读`, silent: true });
+      // 展示时以实际采集会话为准，覆盖切换来源和启动、停止中的消息。
+      const body = preview && !isSharingMonitor() ? preview : undefined;
+      const title = `LycanSync · ${groupName || '群聊'}`;
+      const notice = new Notification({ title: body ? `${title}（${count} 条未读）` : title,
+        body: body || `${count} 条新消息未读`, silent: true });
       chatNotices.set(groupId, notice);
       const forget = () => {
         if (chatNotices.get(groupId) === notice) chatNotices.delete(groupId);

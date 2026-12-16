@@ -5,7 +5,8 @@ import ProjectAttribution from '../ProjectAttribution.vue';
 import { useLoadingHint } from '../useLoadingHint';
 import UpdateRestartDialog from '../UpdateRestartDialog.vue';
 import DialogTransition from '../DialogTransition.vue';
-import { desktopChatNotificationError, desktopChatNotificationsEnabled, setDesktopChatNotificationsEnabled } from '../../settings/chatNotificationPreference';
+import { desktopChatNotificationError, desktopChatNotificationsEnabled, desktopChatPreviewEnabled,
+  setDesktopChatNotificationsEnabled, setDesktopChatPreviewEnabled } from '../../settings/chatNotificationPreference';
 import { useClientUpdate } from '../../settings/useClientUpdate';
 import CacheSettings from './CacheSettings.vue';
 import DiagnosticReportSettings from './DiagnosticReportSettings.vue';
@@ -122,6 +123,10 @@ function updateDesktopChatNotifications(event: Event) {
   setDesktopChatNotificationsEnabled((event.target as HTMLInputElement).checked);
 }
 
+function updateDesktopChatPreview(event: Event) {
+  setDesktopChatPreviewEnabled((event.target as HTMLInputElement).checked);
+}
+
 async function updateAutoStart(event: Event) {
   if (autoStartBusy.value || !autoStartSupported.value || !desktopBridge) return;
   const input = event.target as HTMLInputElement;
@@ -194,6 +199,11 @@ async function updateAutoStart(event: Event) {
           <span><strong>桌面消息通知</strong><small>切到其他程序、最小化或收进托盘时，显示新群聊消息通知。</small></span>
           <input type="checkbox" :checked="desktopChatNotificationsEnabled"
             aria-label="桌面消息通知" @change="updateDesktopChatNotifications" />
+        </div>
+        <div class="settings-toggle" :class="{ 'is-disabled': !desktopChatNotificationsEnabled }">
+          <span><strong>显示消息内容</strong><small>通知中显示发送人和消息摘要。关闭此项或共享整个屏幕时，只显示群名和未读数。</small></span>
+          <input type="checkbox" :checked="desktopChatPreviewEnabled" :disabled="!desktopChatNotificationsEnabled"
+            aria-label="显示消息内容" @change="updateDesktopChatPreview" />
         </div>
         <InlineFeedback :message="desktopChatNotificationError" />
       </div>

@@ -1362,15 +1362,20 @@ class ChatApplicationIT {
                 .content(objectMapper.writeValueAsString(Map.of("clientId", clientId, "requestId", 1)))).andReturn();
         var baseline = objectMapper.readTree(mvc.perform(asyncDispatch(initial)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].groupId").value(groupId))
-                .andExpect(jsonPath("$[0].newMessages").value(0)).andReturn().getResponse().getContentAsString());
+                .andExpect(jsonPath("$[0].newMessages").value(0)).andExpect(jsonPath("$[0].preview").doesNotExist())
+                .andReturn().getResponse().getContentAsString());
         long cursor = baseline.get(0).path("cursor").asLong();
         var waiting = mvc.perform(post("/api/chat/activity").contentType(MediaType.APPLICATION_JSON)
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + member)
-                .content(objectMapper.writeValueAsString(Map.of("clientId", clientId, "requestId", 2, "cursors", Map.of(groupId, cursor)))))
+                .content(objectMapper.writeValueAsString(Map.of("clientId", clientId, "requestId", 2,
+                        "includePreview", true, "cursors", Map.of(groupId, cursor)))))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted()).andReturn();
         var sent = objectMapper.readTree(mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
                 .param("content", "打开客户端之后的消息")).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
-        mvc.perform(asyncDispatch(waiting)).andExpect(status().isOk()).andExpect(jsonPath("$[0].newMessages").value(1));
+        mvc.perform(asyncDispatch(waiting)).andExpect(status().isOk()).andExpect(jsonPath("$[0].newMessages").value(1))
+                .andExpect(jsonPath("$[0].preview.messageId").value(sent.path("id").asText()))
+                .andExpect(jsonPath("$[0].preview.type").value("TEXT"))
+                .andExpect(jsonPath("$[0].preview.content").value("打开客户端之后的消息"));
         mvc.perform(delete(messages + "/" + sent.path("id").asText()).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
                 .andExpect(status().isNoContent());
         mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + member)
@@ -1418,6 +1423,7 @@ class ChatApplicationIT {
         mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + sender)
                 .param("content", "入群前的记录")).andExpect(status().isCreated());
         addFriend(group, sender, desktop);
+        var beforeMessages = unreadActivity(mobile);
         List<String> ids = new ArrayList<>();
         for (int i = 0; i < 65; i++) {
             String id = UUID.randomUUID().toString();
@@ -1427,6 +1433,10 @@ class ChatApplicationIT {
         }
         var initial = unreadActivity(mobile);
         assertThat(initial.has("newMessages")).isFalse();
+        assertThat(initial.has("preview")).isFalse();
+        mvc.perform(asyncDispatch(waitForActivity(mobile, beforeMessages))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].preview.messageId").value(ids.get(64)))
+                .andExpect(jsonPath("$[0].preview.content").value("消息 64"));
         assertThat(initial.path("unreadCount").asLong()).isEqualTo(65);
         assertThat(initial.path("unreadMessageIds").size()).isEqualTo(30);
         assertThat(initial.path("unreadMessageIds").get(0).asText()).isEqualTo(ids.get(0));
@@ -1473,7 +1483,10 @@ class ChatApplicationIT {
 
     private MvcResult waitForActivity(String token, JsonNode previous) throws Exception {
         Map<String, Object> request = new java.util.HashMap<>(Map.of("clientId", UUID.randomUUID(), "requestId", 1, "snapshot", true));
-        if (previous != null) request.put("cursors", Map.of(previous.path("groupId").asText(), previous.path("cursor").asLong()));
+        if (previous != null) {
+            request.put("includePreview", true);
+            request.put("cursors", Map.of(previous.path("groupId").asText(), previous.path("cursor").asLong()));
+        }
         return mvc.perform(post("/api/chat/activity").contentType(MediaType.APPLICATION_JSON)
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token).content(objectMapper.writeValueAsString(request))).andReturn();
     }

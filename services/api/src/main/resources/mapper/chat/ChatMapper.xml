@@ -241,20 +241,49 @@
             ) baseline(group_id, sequence) ON baseline.group_id = g.id
         </if>
     </sql>
+    <sql id="activityPreviewColumns">
+        <choose>
+            <when test="previewSessionHash != null">
+                preview.id AS message_id,
+                CASE WHEN sender.deleted_at IS NULL THEN sender.nickname ELSE '账号已注销' END AS sender_nickname,
+                preview.type, left(btrim(regexp_replace(preview.content, '[[:space:]]+', ' ', 'g')), 121) AS content,
+                attachment.file_name
+            </when>
+            <otherwise>
+                NULL AS message_id, NULL AS sender_nickname, NULL AS type, NULL AS content, NULL AS file_name
+            </otherwise>
+        </choose>
+    </sql>
+    <sql id="activityPreview">
+        <if test="previewSessionHash != null">
+            -- 等待期间可能已移除设备，返回正文前再核对原会话。
+            JOIN auth_session session ON session.user_id = u.id AND session.token_hash = #{previewSessionHash}
+                AND session.expires_at > clock_timestamp()
+            LEFT JOIN chat_message preview ON preview.group_id = g.id
+                AND COALESCE(preview.delivery_sequence, preview.sequence_number) = unread.latest
+                AND preview.deletion_sequence IS NULL AND preview.type IN ('TEXT', 'IMAGE', 'FILE')
+            LEFT JOIN app_user sender ON sender.id = preview.sender_user_id
+            LEFT JOIN chat_file_attachment attachment ON attachment.message_id = preview.id
+        </if>
+    </sql>
     <select id="findGroupActivity" resultType="com.lycansync.api.chat.dto.ChatGroupActivityResponse" useCache="false">
         SELECT g.id AS group_id, g.next_message_sequence - 1 AS cursor,
+               unread.total AS new_messages, NULL AS membership_id, NULL AS unread_count, NULL AS last_unread_sequence,
+               NULL AS unread_ids, <include refid="activityPreviewColumns"/>
+        <include refid="activityGroups"/>
         <choose>
             <when test="cursors != null and !cursors.isEmpty()">
-                CASE WHEN baseline.sequence IS NOT NULL AND baseline.sequence &lt; g.next_message_sequence - 1 THEN (
-                    SELECT COUNT(*) FROM chat_message m
-                    WHERE m.group_id = g.id AND m.sequence_number &gt; baseline.sequence
-                        AND m.sender_user_id != #{userId} AND m.deletion_sequence IS NULL
-                        AND m.type IN ('TEXT', 'IMAGE', 'FILE')
-                ) ELSE 0 END
+                CROSS JOIN LATERAL (
+                    SELECT COUNT(*) AS total, MAX(COALESCE(m.delivery_sequence, m.sequence_number)) AS latest
+                    FROM chat_message m
+                    WHERE baseline.sequence &lt; g.next_message_sequence - 1
+                      AND m.group_id = g.id AND COALESCE(m.delivery_sequence, m.sequence_number) > baseline.sequence
+                      AND <include refid="readablePeerMessage"/>
+                ) unread
             </when>
-            <otherwise>CAST(0 AS BIGINT)</otherwise>
-        </choose> AS new_messages, NULL AS membership_id, NULL AS unread_count, NULL AS last_unread_sequence, NULL AS unread_ids
-        <include refid="activityGroups"/>
+            <otherwise>CROSS JOIN (SELECT 0::bigint AS total, NULL::bigint AS latest) unread</otherwise>
+        </choose>
+        <include refid="activityPreview"/>
         WHERE g.suspended_at IS NULL
     </select>
     <sql id="readablePeerMessage">
@@ -274,7 +303,7 @@
         -- 群序号和本人阅读位置都只向前，任一变化都会唤醒等待。未变化的群不重新计数。
         SELECT g.id AS group_id, g.next_message_sequence - 1 + membership.read_sequence AS cursor,
                NULL AS new_messages, membership.membership_id, unread.total AS unread_count,
-               unread.latest AS last_unread_sequence, unread.ids AS unread_ids
+               unread.latest AS last_unread_sequence, unread.ids AS unread_ids, <include refid="activityPreviewColumns"/>
         <include refid="activityGroups"/>
         LEFT JOIN LATERAL (
             SELECT COALESCE(MAX(page.total), 0) AS total, MAX(page.latest) AS latest,
@@ -289,6 +318,7 @@
                 ORDER BY position LIMIT 30
             ) page
         ) unread ON <include refid="activityChanged"/>
+        <include refid="activityPreview"/>
         WHERE g.suspended_at IS NULL
     </select>
     <select id="lockReadPosition" resultType="com.lycansync.api.chat.mapper.ChatMapper$ReadPosition" useCache="false" flushCache="true">

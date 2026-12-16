@@ -295,7 +295,7 @@ interface Window {
       input: import('./rtc/remoteControl').RemoteControlInput): Promise<{ changed: boolean; dropped?: boolean }>;
     revokeNativeRemoteControl(sessionId: string, controlSessionId: string): Promise<{ changed: boolean }>;
     setRemoteControlRequestNotice(requestId: string | null): void;
-    showChatNotice(groupId: string, groupName: string, count: number): void;
+    showChatNotice(groupId: string, groupName: string, count: number, preview?: string): void;
     dismissChatNotice(groupId: string | null): void;
     onOpenChatNotice(callback: (groupId: string) => void): () => void;
     onNativeRemoteControlStopped(callback: (target: { captureSessionId: string; controlSessionId: string }) => void): () => void;

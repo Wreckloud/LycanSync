@@ -233,6 +233,7 @@ let nativeMediaBridge;
 const STOP_REMOTE_CONTROL_SHORTCUT = 'Ctrl+Alt+Shift+F12';
 let remoteControlShortcutRegistered = false;
 const desktopTray = createDesktopTray({ Tray, Menu, Notification,
+  isSharingMonitor: () => nativeVideo.current?.sourceKind === 'monitor',
   iconPath: resolve(__dirname, 'tray.ico'), settingsPath: resolve(app.getPath('userData'), 'desktop-settings.json'),
   getWindow: () => mainWindow,
   onStopRemoteControl: stopLocalRemoteControl,
@@ -500,6 +501,7 @@ const nativeVideo = createNativeVideoSession({ host: obsCaptureHost, mediaHelper
   getBridge: () => nativeMediaBridge ??= loadNativeMediaBridge(), getWindow: () => mainWindow, sharedTexture,
   getRecording: () => recording, screenAudio: nativeScreenAudio, getGameFollow: () => leagueCaptureFollow,
   isClosing: () => closing, setMediaBackgroundActive, writeDiagnostic: writeMediaDiagnostic, recordFailure: recordVideoFailure,
+  onMonitorStarting: () => desktopTray.dismissChatNotice(null),
   onCaptureStopping: annotationOverlay.stop });
 
 const recordingVoice = createRecordingVoice();
@@ -1181,13 +1183,14 @@ ipcMain.on('media:remote-control:request-notice', (event, requestId) => {
   desktopTray.setRemoteRequest(requestId);
 });
 const chatNoticeGroupId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-ipcMain.on('chat:notice:show', (event, groupId, groupName, count) => {
+ipcMain.on('chat:notice:show', (event, groupId, groupName, count, preview) => {
   if (!trustedSender(event) || closing || !sessionToken || typeof groupId !== 'string' || !chatNoticeGroupId.test(groupId)
-      || typeof groupName !== 'string' || groupName.length > 160 || !Number.isSafeInteger(count) || count < 1) return;
+      || typeof groupName !== 'string' || groupName.length > 160 || !Number.isSafeInteger(count) || count < 1
+      || (preview !== undefined && (typeof preview !== 'string' || preview.length > 320))) return;
   const revision = sessionRevision;
   desktopTray.showChatNotice(groupId, groupName, count, (window, id) => {
     if (sessionRevision === revision && sessionToken) window.webContents.send('chat:notice:open', id);
-  });
+  }, preview);
 });
 ipcMain.on('chat:notice:dismiss', (event, groupId) => {
   if (!trustedSender(event) || (groupId !== null && (typeof groupId !== 'string' || !chatNoticeGroupId.test(groupId)))) return;
