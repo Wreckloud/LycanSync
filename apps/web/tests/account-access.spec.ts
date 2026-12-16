@@ -176,6 +176,7 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
 });
 
 test('服主可开通建群、停用恢复群组、确认解散及封禁解封', async ({ page }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
   const owner = { id: 'owner', nickname: '服主', avatar: '', administrator: true };
   const timestamp = '2026-12-06T11:00:00Z';
   const avatar = `data:image/png;base64,${readFileSync(new URL('../src/preview/assets/stardew.png', import.meta.url), 'base64')}`;
@@ -238,10 +239,19 @@ test('服主可开通建群、停用恢复群组、确认解散及封禁解封',
   await page.getByRole('button', { name: '服主管理', exact: true }).click();
   const creation = page.getByRole('checkbox', { name: '允许普通成员创建群聊' });
   await expect(creation).not.toBeChecked();
+  await creation.evaluate(input => {
+    input.addEventListener('transitionend', event => {
+      if (event instanceof TransitionEvent && event.pseudoElement === '::after' && event.propertyName === 'transform' && event.elapsedTime > 0) {
+        input.setAttribute('data-slide-ended', String(input.matches(':checked')));
+      }
+    });
+  });
   await creation.click();
   await expect(creation).toBeChecked();
-  await creation.click();
+  await expect(creation).toHaveAttribute('data-slide-ended', 'true');
+  await creation.press('Space');
   await expect(creation).not.toBeChecked();
+  await expect(creation).toHaveAttribute('data-slide-ended', 'false');
   await page.locator('.settings-block').filter({ has: creation }).screenshot({ path: testInfo.outputPath('server-management-entry.png'), animations: 'disabled' });
 
   await page.getByRole('button', { name: '群组管理', exact: true }).click();

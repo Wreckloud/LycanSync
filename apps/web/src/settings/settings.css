@@ -34,8 +34,7 @@
 .settings-toggle input[type='checkbox'] { position: relative; appearance: none; box-sizing: border-box; width: 44px; height: 28px; flex: 0 0 44px; margin: 0; padding: 0; border: 0; border-radius: 8px; background: transparent; cursor: pointer; }
 .settings-toggle input::before { content: ''; position: absolute; inset: 4px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel-raised); }
 .settings-toggle input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.settings-toggle input::after { content: ''; position: absolute; top: 7px; left: 7px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); }
-.settings-toggle input:focus::after { transition: transform var(--motion-feedback-duration) ease; }
+.settings-toggle input::after { content: ''; position: absolute; top: 7px; left: 7px; width: 14px; height: 14px; border-radius: 50%; background: var(--muted); transition: transform var(--motion-feedback-duration) ease; }
 .settings-toggle input:checked::before { border-color: var(--accent); background: var(--accent); }
 .settings-toggle input:checked::after { transform: translateX(16px); background: white; }
 .settings-toggle.is-disabled { opacity: .65; }

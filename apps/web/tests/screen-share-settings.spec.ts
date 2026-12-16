@@ -20,6 +20,7 @@ import ScreenShareSettings from '/src/components/settings/ScreenShareSettings.vu
 import { readScreenShareQuality, saveScreenShareQuality } from '/src/rtc/screenShareQuality.ts';
 import '/src/styles.css';
 import '/src/settings/settings.css';
+window.lycanDesktop = { getCaptureAccess: async () => ({ enabled: false, available: true }) };
 createApp({ setup() {
   const state = reactive({ active:true, sharedAudio:true, rejectChange:false, allowScreenAnnotations:true, showDesktopAnnotations:true,
     ...readScreenShareQuality(), rtc:{ screenShareActive:false, screenShareQualityBusy:false, screenShareSourceBusy:false,
