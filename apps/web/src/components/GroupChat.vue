@@ -131,10 +131,18 @@ let deleteOriginal: ChatMessage | undefined;
 const deleteBackdropEvents = useBackdropDismiss(closeDelete);
 
 function attachmentCopyTarget(message: ChatMessage) {
-  if (message.type === 'TEXT' || !message.attachment || message.attachment.transferStatus || transfers.outgoing.has(message.id)) return;
+  if (message.type === 'TEXT' || !message.attachment) return;
   const kind = message.type === 'IMAGE' ? 'image' : chatMediaFormat(message.attachment)?.kind;
   if (kind === 'image') return '图片';
   if (kind === 'video' && window.lycanDesktop?.copyChatVideo) return '视频文件';
+}
+
+// 传输中还不能操作，按完成后可用的按钮数占位，避免回执改变正文宽度。
+function pendingActionCount(message: ChatMessage, canEdit = false) {
+  if (!message.attachment?.transferStatus && !transfers.outgoing.has(message.id)) return;
+  const own = message.senderUserId === props.user.id && !props.group.suspendedAt;
+  const copy = message.type === 'TEXT' ? !!message.content : !!attachmentCopyTarget(message);
+  return Number(copy) + Number(replySupported.value) + Number(own && deletionSupported.value) + Number(own && canEdit);
 }
 
 function beginCopy() {
@@ -986,11 +994,11 @@ onScopeDispose(() => {
                   :video-loading="viewedMedia?.id === message.id && videoPercent !== null" :video-percent="videoPercent ?? undefined" @preview="(blob, thumbnail) => previewMedia(message, blob, thumbnail)" />
               </div>
             </div>
-            <div class="chat-message-actions" :class="{ 'reserve-image-actions': message.type === 'IMAGE' && replySupported
-              && deletionSupported && !group.suspendedAt && message.senderUserId === user.id }">
+            <div class="chat-message-actions" :style="{ '--pending-actions': pendingActionCount(message) }">
               <ChatCopyButton v-if="message.type === 'TEXT' && message.content" :text="message.content" @copy-start="beginCopy"
                 @copy-error="messageActionError = '复制失败，请选中正文后手动复制。'" />
-              <ChatCopyButton v-else-if="attachmentCopyTarget(message)" :target="attachmentCopyTarget(message)!"
+              <ChatCopyButton v-else-if="!message.attachment?.transferStatus && !transfers.outgoing.has(message.id) && attachmentCopyTarget(message)"
+                :target="attachmentCopyTarget(message)!"
                 :write="signal => writeAttachment(message, signal)" @copy-start="beginCopy"
                 @copy-error="messageActionError = $event || '复制附件失败，请重试。'" />
               <button v-if="replySupported && !message.attachment?.transferStatus && !transfers.outgoing.has(message.id)" type="button"

@@ -1003,7 +1003,8 @@ test('长文本输入和清空平滑伸缩，发送后随输入框收起完整�
   }
 });
 
-test('同一用户的连续文字紧凑排列，窄窗发送提示不遮字或回弹', async ({ page }, testInfo) => {
+for (const side of ['左', '右']) test(`同一用户的连续文字紧凑排列，窄窗靠${side}发送提示不遮字或回弹`, async ({ page }, testInfo) => {
+  if (side === '右') await page.addInitScript(() => localStorage.setItem('lycansync.own-messages-right.v1', 'true'));
   await mockChatShell(page);
   await page.setViewportSize({ width: 680, height: 790 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -1021,7 +1022,7 @@ test('同一用户的连续文字紧凑排列，窄窗发送提示不遮字或�
         await gate;
         return route.fulfill({ json: { ...chatMessage(1), id: form.get('messageId'), content: form.get('content'), createdAt: new Date().toISOString() } });
       }
-      return route.fulfill({ json: { messages: [], hasMore: false } });
+      return route.fulfill({ json: { messages: [], hasMore: false, replySupported: true, deletionCursor: 0, editCursor: 0 } });
     }
     return route.fulfill({ status: 404 });
   });
@@ -1051,7 +1052,7 @@ test('同一用户的连续文字紧凑排列，窄窗发送提示不遮字或�
       context.font = style.font;
       return '字'.repeat(Math.floor((el.clientWidth - parseFloat(style.paddingInlineEnd)) / context.measureText('字').width));
     });
-    await input.fill(fullLine);
+    await input.fill(side === '右' ? '北门集合后沿着小路过桥走到营地入口处' : fullLine);
     await input.press('Enter');
     await expect(label).toHaveCount(4);
     const readBodies = () => content.evaluateAll(rows => rows.map(row => {
@@ -1066,16 +1067,19 @@ test('同一用户的连续文字紧凑排列，窄窗发送提示不遮字或�
     expect(titleGap).toBe(4);
     for (const [index, body] of bodies.entries()) {
       const hint = (await label.nth(index).boundingBox())!;
-      expect(hint.x).toBeGreaterThan(body.textRight);
-      expect(hint.x + hint.width).toBeCloseTo(body.x + body.width, 0);
+      if (side === '右') expect(hint.x + hint.width).toBeLessThan(body.x);
+      else {
+        expect(hint.x).toBeGreaterThan(body.textRight);
+        expect(hint.x + hint.width).toBeCloseTo(body.x + body.width, 0);
+      }
       expect(hint.y + hint.height).toBeCloseTo(body.y + body.height - 4, 0);
       if (index) expect(body.y - bodies[index - 1].y - bodies[index - 1].height).toBe(titleGap);
     }
     const screenshot = async (name: string) => {
-      const header = (await page.locator('.chat-message-meta').boundingBox())!;
+      const header = (await page.locator('.chat-message').first().boundingBox())!;
       const last = (await content.last().boundingBox())!;
       await page.screenshot({ path: testInfo.outputPath(name), clip: {
-        x: header.x - 50, y: header.y - 8, width: header.width + 56, height: last.y + last.height - header.y + 24,
+        x: header.x - 5, y: header.y - 8, width: header.width + 10, height: last.y + last.height - header.y + 24,
       } });
     };
     await screenshot('compact-text-sending.png');
@@ -2552,7 +2556,8 @@ test('极窄、极扁和微小图片保留操作空间，上传完成后边界�
   await checkFrames();
 });
 
-test('图片后台上传时后图和文字先送达，双方仍按登记顺序就地更新', async ({ page, context }, testInfo) => {
+for (const side of ['左', '右']) test(`图片后台上传时后图和文字先送达，靠${side}时双方仍按登记顺序就地更新`, async ({ page, context }, testInfo) => {
+  if (side === '右') await page.addInitScript(() => localStorage.setItem('lycansync.own-messages-right.v1', 'true'));
   const peer = await context.newPage();
   await page.setViewportSize({ width: 900, height: 900 });
   const posts: ChatMessage[] = [];
@@ -2578,7 +2583,7 @@ test('图片后台上传时后图和文字先送达，双方仍按登记顺序�
         if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
         if (pathname.endsWith('/messages') && request.method() === 'GET') {
           const cursor = posts.findIndex(post => post.id === searchParams.get('afterMessageId'));
-          return route.fulfill({ json: { messages: posts.slice(cursor + 1), hasMore: false, replySupported: true, deletionCursor: 0 } });
+          return route.fulfill({ json: { messages: posts.slice(cursor + 1), hasMore: false, replySupported: true, deletionCursor: 0, editCursor: 0 } });
         }
         if (pathname.endsWith('/files/transfers')) {
           const ids = searchParams.get('ids')!.split(',');

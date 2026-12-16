@@ -84,8 +84,10 @@
 .chat-message-initial { display: grid; place-items: center; background: var(--panel); border: 1px solid var(--border); color: var(--muted); }
 .chat-message-body { min-width: 0; flex: 1; container-type: inline-size; }
 .chat-message:focus-visible { outline: 1px solid var(--border); outline-offset: -1px; }
-.chat-message-actions { position: relative; display: flex; align-items: flex-end; justify-content: flex-end; flex: 0 0 48px; }
-.chat-message-actions:has(> :nth-child(3)), .chat-message-actions.reserve-image-actions { flex-basis: 72px; }
+.chat-message-actions {
+  position: relative; display: flex; align-items: flex-end; justify-content: flex-end; flex: none;
+  min-width: calc(max(var(--min-actions, 2), var(--pending-actions, 0)) * 24px);
+}
 .chat-message-action, .chat-reply-dismiss { display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--subtle); cursor: pointer; }
 .chat-message-action { opacity: 0; pointer-events: none; transition: opacity var(--motion-feedback-duration) ease, color var(--motion-feedback-duration) ease; }
 .chat-copy-action:has(+ .chat-reply-action) > svg { position: relative; inset-inline-start: 3px; }
@@ -136,6 +138,8 @@
   row-gap: 0;
   container-type: inline-size;
 
+  &.is-editing { box-shadow: 2px 0 var(--accent); }
+
   /* 昵称和时间独占一行，避免短消息的按钮被昵称推远。 */
   .chat-message-body { display: contents; }
   .chat-message-avatar, .chat-message-avatar-placeholder { grid-area: 1 / 3 / 3; }
@@ -154,13 +158,13 @@
     text-align: end;
   }
   .chat-reply-link > svg { transform: scaleX(-1); }
-  &.is-text .chat-message-main:has(> .chat-reply-link) {
+  &.is-text .chat-message-main:has(> .chat-reply-link), .chat-message-main:has(> .chat-edited) {
     text-align: end;
-    :is(pre, ul, ol, blockquote) { text-align: start; }
+    :is(pre, ul, ol, blockquote, .chat-file-card, .chat-inline-media) { text-align: start; }
   }
 
   /* 和左侧消息镜像对齐，删除始终在外沿，回复箭头朝向正文。 */
-  .chat-message-actions { grid-area: 2 / 1; justify-self: start; min-width: 72px; flex-direction: row-reverse; }
+  .chat-message-actions { grid-area: 2 / 1; justify-self: start; --min-actions: 3; flex-direction: row-reverse; }
   .chat-message-actions::after { inset-inline: 24px auto; }
   .chat-copy-action > svg { inset-inline-start: -3px; }
   .chat-reply-action > svg { transform: scaleX(-1); }
