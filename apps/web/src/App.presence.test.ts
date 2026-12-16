@@ -35,7 +35,7 @@ function setup() {
   ] });
   const state = {
     localParticipant: ref({ identity: 'user-self' }),
-    props: { user: { id: 'self' } }, ownPresence: { stopped: false },
+    props: { user: { id: 'self' } }, ownPresence: { stopped: false }, presenceSnapshotLoading: ref(false),
     selectedGroupId: ref<string | null>('group'), joinedGroupId: ref<string | null>('group'),
     joiningGroupId: ref<string | null>(null), joinedGroupDetail: ref<unknown>(null),
     locallyLeftVoiceGroupId: ref<string | null>(null), roomSummaryRefreshVersion: ref(0),
@@ -171,6 +171,27 @@ it.each(['visible', 'hidden'])('启动 %s 时由心跳负责首次闲置查询�
     expect(state.updateOwnPresenceStatus).toHaveBeenCalledOnce();
     expect(state.sendHeartbeat).toHaveBeenCalledOnce();
     expect(state.refreshGroups).toHaveBeenCalledTimes(visibility === 'visible' ? 1 : 0);
+  } finally { stop(); }
+});
+
+it('联网后聚焦不打断刚发出的成员查询，反过来联网仍须替换断网前的请求', () => {
+  const { state, app, stop } = setup();
+  try {
+    let request: AbortController | undefined;
+    state.refreshGroupPresence.mockImplementation(() => {
+      request?.abort();
+      request = new AbortController();
+      state.presenceSnapshotLoading.value = true;
+    });
+    app.handlePresenceNetworkRestored();
+    const restored = request!;
+    app.refreshOnActivation();
+    expect(state.refreshGroupPresence).toHaveBeenCalledOnce();
+    expect(restored.signal.aborted).toBe(false);
+    expect(state.refreshGroups).toHaveBeenCalledOnce();
+    app.handlePresenceNetworkRestored();
+    expect(restored.signal.aborted).toBe(true);
+    expect(state.refreshGroupPresence).toHaveBeenCalledTimes(2);
   } finally { stop(); }
 });
 

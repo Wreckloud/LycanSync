@@ -611,7 +611,8 @@ function refreshVisibleGroups() {
   lastActivationRefreshAt = Date.now();
   roomSummaryRefreshVersion.value++;
   if (!listRequest.value) void refreshGroups(false);
-  if (selectedGroupId.value) refreshGroupPresence();
+  // 聚焦可沿用正在读取的成员快照。联网事件仍强制替换断网前的请求。
+  if (selectedGroupId.value && !presenceSnapshotLoading.value) refreshGroupPresence();
   return true;
 }
 function refreshOnActivation() {
