@@ -54,10 +54,6 @@ function createNativeScreenAudio({ host: obsCaptureHost, applicationHost, getVid
       }
       audio.buffer = audio.buffer.subarray(packetBytes);
     }
-    if (audio.buffer.length > 65_536) {
-      notifyNativeScreenAudioError(audio, 'screenShareAudioBufferOverflow');
-      return;
-    }
     sendNextNativeScreenAudioChunk(audio);
   }
 

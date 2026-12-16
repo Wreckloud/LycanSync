@@ -1053,6 +1053,28 @@ test('页面销毁后声音故障仍完成回收，不再向页面发送错误',
   assert.equal(f.capture.sessionId, undefined);
 });
 
+test('共享声音最大包只差一字节时等待补齐，帧数越界时只凭包头就停止', async () => {
+  for (const invalidFrames of [0, 4097]) {
+    const f = mainScreenAudioFixture();
+    await f.start();
+    const socket = f.connect();
+    const packet = Buffer.alloc(4 + 4096 * 8);
+    packet.writeUInt32LE(4096);
+    socket.emit('data', Buffer.concat([packet, packet.subarray(0, -1)]));
+    assert.equal(f.messages[0][1].frames, 4096);
+    f.capture.acknowledge(sessionId, 1, 0);
+    assert.equal(f.messages.length, 1);
+    socket.emit('data', packet.subarray(-1));
+    assert.equal(f.messages[1][1].pcm.byteLength, 4096 * 8);
+    const header = Buffer.alloc(4);
+    header.writeUInt32LE(invalidFrames);
+    socket.emit('data', header);
+    assert.equal(socket.destroyed, true);
+    assert.equal(f.messages.at(-1)[1].code, 'screenShareAudioInvalidPacket');
+    await f.stop();
+  }
+});
+
 test('共享声音队列有界，只有对应确认才能推进，丢帧统计在停止后保留', async () => {
   const f = mainScreenAudioFixture();
   await f.start();
