@@ -471,6 +471,87 @@ test('群聊回复保留原文和目标，失败重试后仍可跳到原消息',
   expect(historyLoads).toBe(1);
 });
 
+test('自己的消息可切到右侧，连续文字、引用、贴纸和文件对齐并保留草稿', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1180, height: 900 });
+  await mockChatShell(page);
+  const friend = { senderUserId: 'friend', senderNickname: '小北' };
+  const question = { ...chatMessage(1), ...friend, content: '今晚几点出发？我在北门等你们。' };
+  const messages: ChatMessage[] = [
+    question,
+    { ...chatMessage(2), content: '八点见！' },
+    { ...chatMessage(3), content: '我来开房间。' },
+    { ...chatMessage(4), ...friend, content: '好，把路线也发一下吧。' },
+    { ...chatMessage(5), content: '从北门出发，沿着河一直走到木桥。\n过桥后往左，在营地集合。', replyTo: {
+      id: question.id, available: true, senderNickname: friend.senderNickname, type: 'TEXT', preview: question.content, fileName: null } },
+    imageMessage(6, 'sticker', 96, 96),
+    { ...fileMessage('A07', 'route', '周末小队路线图.pdf'), createdAt: chatMessage(7).createdAt },
+  ];
+  await page.route('**/api/groups**', route => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    if (pathname === '/api/groups') return route.fulfill({ json: [group] });
+    if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
+    if (pathname.endsWith('/messages')) return route.fulfill({ json: {
+      messages: searchParams.has('afterMessageId') ? [] : messages, hasMore: false, deletionCursor: 0, replySupported: true,
+    } });
+    if (pathname.endsWith('/attachments/sticker/thumbnail')) return route.fulfill({
+      contentType: 'image/png', body: readFileSync('public/stickers/cheer.png'),
+    });
+    return route.fulfill({ status: 404 });
+  });
+  await mockTransferPresences(page);
+  await page.goto('/');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const toggle = page.getByRole('checkbox', { name: '自己的消息靠右显示' });
+  const panel = page.locator('.chat-panel');
+  const list = page.locator('.message-list');
+  const text = page.locator('#chat-message-A02 .chat-message-content');
+  const input = page.getByRole('textbox', { name: '消息内容' });
+  const openSettings = async () => {
+    await button('设置').click();
+    await button('客户端').click();
+  };
+  await expect(list.locator('.chat-image')).toBeVisible();
+  await expect.poll(() => list.locator('.chat-image').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await expect(list.locator('.chat-message.is-own').first()).toHaveCSS('flex-direction', 'row');
+  await panel.screenshot({ path: testInfo.outputPath('left.png'), animations: 'disabled' });
+  await input.fill('准备出发');
+  await openSettings();
+  await expect(toggle).not.toBeChecked();
+  await toggle.check();
+  await page.locator('.settings-block').filter({ has: toggle }).screenshot({ path: testInfo.outputPath('layout.png'), animations: 'disabled' });
+  await button('返回应用').click();
+  await expect(input).toHaveValue('准备出发');
+  await text.hover();
+  await expect(list.locator('#chat-message-A02 .chat-reply-action')).toHaveCSS('opacity', '1');
+  for (const width of [1180, 680]) {
+    await page.setViewportSize({ width, height: 900 });
+    await panel.screenshot({ path: testInfo.outputPath('right-' + width + '.png'), animations: 'disabled' });
+    expect(await list.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    const avatar = (await list.locator('.is-own .chat-message-avatar').first().boundingBox())!;
+    const edge = avatar.x - 9;
+    for (const part of ['.chat-message-content', '.chat-reply-link', '.chat-image-frame', '.chat-file-card']) {
+      const ends = await list.locator('.is-own ' + part).evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().right));
+      expect(ends.length).toBeGreaterThan(0);
+      for (const end of ends) expect(end).toBeCloseTo(edge, 0);
+    }
+    expect((await list.locator('.chat-image-frame').boundingBox())!.width).toBe(96);
+    expect((await list.locator('.chat-message-avatar').first().boundingBox())!.x).toBeLessThan(avatar.x);
+  }
+  await text.hover();
+  const actions = list.locator('#chat-message-A02 .chat-message-actions');
+  const box = (await actions.boundingBox())!;
+  expect((await text.boundingBox())!.x - box.x - box.width).toBeCloseTo(9, 0);
+  await actions.locator('.chat-reply-action').click();
+  await expect(page.locator('.chat-reply-draft')).toContainText('八点见！');
+  await page.reload();
+  await expect(list).toHaveClass(/own-on-right/);
+  await openSettings();
+  await expect(toggle).toBeChecked();
+  await toggle.uncheck();
+  await button('返回应用').click();
+  await expect(list.locator('.chat-message.is-own').first()).toHaveCSS('flex-direction', 'row');
+});
+
 async function openComposer(page: Page) {
   await mockChatShell(page);
   await page.route('**/api/groups**', route => {
@@ -2364,7 +2445,7 @@ async function dropChatImages(page: Page, count: number) {
 
 test('极窄、极扁和微小图片保留操作空间，上传完成后边界不变', async ({ page }) => {
   await mockChatShell(page);
-  const sizes = [[1, 1], [1, 8], [1, 2400], [2400, 1], [900, 1800]];
+  const sizes = [[640, 180], [1, 1], [1, 8], [1, 2400], [2400, 1], [900, 1800]];
   const messages = sizes.flatMap(([width, height], index) => {
     const pending = imageMessage(index * 2 + 1, 'pending-' + index, width, height);
     pending.attachment!.transferStatus = 'PENDING';
@@ -2385,12 +2466,21 @@ test('极窄、极扁和微小图片保留操作空间，上传完成后边界�
   await page.goto('/');
   const pending = page.locator('.chat-inline-media');
   const ready = page.locator('.chat-image-frame');
-  await expect(ready).toHaveCount(sizes.length);
   const dimensions = (node: Element) => [node.clientWidth, node.clientHeight];
-  for (const [index, expected] of [[48, 48], [48, 48], [48, 340], [420, 48], [170, 340]].entries()) {
-    expect(await pending.nth(index).evaluate(dimensions)).toEqual(expected);
-    expect(await ready.nth(index).evaluate(dimensions)).toEqual(expected);
-  }
+  const checkFrames = async () => {
+    await expect(ready).toHaveCount(sizes.length);
+    for (const [index, expected] of [[420, 118], [48, 48], [48, 48], [48, 340], [420, 48], [170, 340]].entries()) {
+      expect(await pending.nth(index).evaluate(dimensions)).toEqual(expected);
+      expect(await ready.nth(index).evaluate(dimensions)).toEqual(expected);
+    }
+  };
+  await checkFrames();
+  // 第一张图带昵称，第二张没有。空间刚好够宽时，两者仍应保持一致。
+  await page.setViewportSize({ width: 900, height: 900 });
+  await page.evaluate(() => localStorage.setItem('lycansync.own-messages-right.v1', 'true'));
+  await page.reload();
+  await expect(page.locator('.message-list')).toHaveClass(/own-on-right/);
+  await checkFrames();
 });
 
 test('图片后台上传时后图和文字先送达，双方仍按登记顺序就地更新', async ({ page, context }, testInfo) => {

@@ -2,6 +2,7 @@
 import '../chat/chat.css';
 import { computed, inject, nextTick, onMounted, onScopeDispose, reactive, ref, watch } from 'vue';
 import { useChatScroll } from '../chat/useChatScroll';
+import { ownMessagesRight } from '../settings/chatLayoutPreference';
 import type { UnreadSnapshot } from '../chat/useChatActivity';
 import { useComposerHeight } from '../chat/useComposerHeight';
 import { useGroupMessages } from '../chat/useGroupMessages';
@@ -931,7 +932,7 @@ onScopeDispose(() => {
       <slot name="heading-action" :preserve-position="scroll.preserveReadingPosition" />
     </div>
     <div class="chat-timeline">
-      <div :ref="scroll.list" class="message-list"
+      <div :ref="scroll.list" class="message-list" :class="{ 'own-on-right': ownMessagesRight }"
         @scroll="onScroll" @scrollend="onScrollEnd" @wheel="onWheel" @pointerdown="startChatSelection"
         @keydown="['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes($event.key) && cancelScrollFollow()">
         <div v-if="!initialLoaded && (pollError || initialLoadingHint || (switchingGroup && !messages.length))"

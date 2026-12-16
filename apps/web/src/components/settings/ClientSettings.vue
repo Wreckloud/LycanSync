@@ -5,6 +5,7 @@ import ProjectAttribution from '../ProjectAttribution.vue';
 import { useLoadingHint } from '../useLoadingHint';
 import UpdateRestartDialog from '../UpdateRestartDialog.vue';
 import DialogTransition from '../DialogTransition.vue';
+import { chatLayoutError, ownMessagesRight, setOwnMessagesRight } from '../../settings/chatLayoutPreference';
 import { desktopChatNotificationError, desktopChatNotificationsEnabled, desktopChatPreviewEnabled, hideChatPreviewOnMonitor,
   setDesktopChatNotificationsEnabled, setDesktopChatPreviewEnabled, setHideChatPreviewOnMonitor } from '../../settings/chatNotificationPreference';
 import { useClientUpdate } from '../../settings/useClientUpdate';
@@ -217,6 +218,15 @@ async function updateAutoStart(event: Event) {
         </div>
         <InlineFeedback :message="desktopChatNotificationError" />
       </div>
+    </section>
+    <section class="settings-block">
+      <h2>聊天布局</h2>
+      <div class="settings-toggle">
+        <span><strong>自己的消息靠右显示</strong><small>仅影响本机。其他成员的消息仍在左侧。</small></span>
+        <input type="checkbox" aria-label="自己的消息靠右显示" :checked="ownMessagesRight"
+          @change="setOwnMessagesRight(($event.target as HTMLInputElement).checked)" />
+      </div>
+      <InlineFeedback :message="chatLayoutError" />
     </section>
     <DiagnosticReportSettings :report="report" :room="room" :active="active" :viewing-suspended="diagnosticViewingSuspended" />
     <CacheSettings v-if="userId" ref="cacheSettings" :user-id="userId" :active="active" />
