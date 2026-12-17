@@ -3,7 +3,6 @@ package com.lycansync.chat;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-import static com.lycansync.chat.ChatOrigin.HOME;
 import static com.lycansync.chat.ChatOrigin.Source.API;
 import static com.lycansync.chat.ChatOrigin.Source.ASSET;
 import static com.lycansync.chat.ChatOrigin.Source.BLOCKED;
@@ -15,7 +14,19 @@ import static com.lycansync.chat.ChatOrigin.Source.BLOCKED;
  * @since 2026-12-17
  */
 public final class ChatOriginCheck {
+    private static final String HOME = ChatOrigin.LAB.home;
+
     public static void main(String[] args) throws Exception {
+        if (ChatOrigin.forPackage("com.lycansync.chat.lab") != ChatOrigin.LAB
+                || ChatOrigin.forPackage("com.lycansync.chat.preview") != ChatOrigin.PREVIEW
+                || !ChatOrigin.PREVIEW.home.equals("https://lycansync.wreckloud.com/")) {
+            throw new AssertionError("安装包与接口来源不符");
+        }
+        for (ChatOrigin origin : ChatOrigin.values()) {
+            ChatOrigin other = origin == ChatOrigin.LAB ? ChatOrigin.PREVIEW : ChatOrigin.LAB;
+            if (origin.source(other.home + "api/auth/me", "GET", false) != BLOCKED
+                    || origin.source(other.home, "GET", true) != BLOCKED) throw new AssertionError("安装包未隔离");
+        }
         Path web = Path.of(args[0]);
         if (!Files.isRegularFile(web.resolve("index.html"))) throw new AssertionError("请先构建群聊页面");
         check(HOME, "GET", true, ASSET);
@@ -47,6 +58,9 @@ public final class ChatOriginCheck {
     }
 
     private static void check(String url, String method, boolean mainFrame, ChatOrigin.Source expected) {
-        if (ChatOrigin.source(url, method, mainFrame) != expected) throw new AssertionError(method + " " + url);
+        for (ChatOrigin origin : ChatOrigin.values()) {
+            String target = url.startsWith(HOME) ? origin.home + url.substring(HOME.length()) : url;
+            if (origin.source(target, method, mainFrame) != expected) throw new AssertionError(method + " " + target);
+        }
     }
 }

@@ -39,7 +39,8 @@ public final class ChatActivity extends Activity {
         settings.setDomStorageEnabled(true);
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         CookieManager.getInstance().setAcceptCookie(false);
-        chat.setWebViewClient(new ChatClient(getAssets()));
+        ChatOrigin origin = ChatOrigin.forPackage(getPackageName());
+        chat.setWebViewClient(new ChatClient(getAssets(), origin));
         chat.addJavascriptInterface(new ChatSession(this), "lycanSession");
         FrameLayout root = new FrameLayout(this);
         root.addView(chat);
@@ -57,7 +58,7 @@ public final class ChatActivity extends Activity {
                     OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::returnOrBackground);
         }
         setContentView(root);
-        chat.loadUrl(ChatOrigin.HOME);
+        chat.loadUrl(origin.home);
     }
 
     @Override
@@ -99,9 +100,11 @@ public final class ChatActivity extends Activity {
                 + "connect-src 'self' blob:; img-src 'self' blob: data:; media-src 'self' blob:; "
                 + "worker-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-src 'none'; frame-ancestors 'none'";
         private final AssetManager assets;
+        private final ChatOrigin origin;
 
-        ChatClient(AssetManager assets) {
+        ChatClient(AssetManager assets, ChatOrigin origin) {
             this.assets = assets;
+            this.origin = origin;
         }
 
         @Override
@@ -113,7 +116,7 @@ public final class ChatActivity extends Activity {
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             String url = request.getUrl().toString();
-            ChatOrigin.Source source = ChatOrigin.source(url, request.getMethod(), request.isForMainFrame());
+            ChatOrigin.Source source = origin.source(url, request.getMethod(), request.isForMainFrame());
             if (source == ChatOrigin.Source.API) return null;
             if (source == ChatOrigin.Source.BLOCKED) {
                 return new WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", null, null);

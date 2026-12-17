@@ -4,22 +4,34 @@ import java.net.URI;
 import java.util.regex.Pattern;
 
 /**
- * 群聊联测包只从 APK 读取界面，通过 ADB 反向端口访问临时 API。
+ * 两种安装包都只从 APK 读取界面，各自访问固定来源的 API。
  *
  * @author Wreckloud
  * @since 2026-12-17
  */
-final class ChatOrigin {
-    static final String HOME = "http://127.0.0.1:48763/";
+enum ChatOrigin {
+    LAB("http://127.0.0.1:48763/"),
+    PREVIEW("https://lycansync.wreckloud.com/");
+
+    final String home;
     private static final Pattern PATH = Pattern.compile("/[a-zA-Z0-9_./-]+");
 
     enum Source { ASSET, API, BLOCKED }
 
-    private ChatOrigin() {
+    ChatOrigin(String home) {
+        this.home = home;
     }
 
-    static Source source(String url, String method, boolean mainFrame) {
-        if (!url.startsWith(HOME)) return Source.BLOCKED;
+    static ChatOrigin forPackage(String name) {
+        switch (name) {
+            case "com.lycansync.chat.lab": return LAB;
+            case "com.lycansync.chat.preview": return PREVIEW;
+            default: throw new IllegalArgumentException("未知的群聊安装包");
+        }
+    }
+
+    Source source(String url, String method, boolean mainFrame) {
+        if (!url.startsWith(home)) return Source.BLOCKED;
         String path;
         try {
             path = URI.create(url).getRawPath();
@@ -27,7 +39,7 @@ final class ChatOrigin {
             return Source.BLOCKED;
         }
         boolean read = "GET".equals(method);
-        if (mainFrame) return read && HOME.equals(url) ? Source.ASSET : Source.BLOCKED;
+        if (mainFrame) return read && home.equals(url) ? Source.ASSET : Source.BLOCKED;
         // 仅接受当前接口的普通路径。编码斜线和点段不能在转发后变成另一条路由。
         if (!PATH.matcher(path).matches() || path.contains("..") || path.contains("/./") || path.contains("//")) {
             return Source.BLOCKED;
