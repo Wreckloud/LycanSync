@@ -19,7 +19,8 @@ public final class ChatOriginCheck {
     public static void main(String[] args) throws Exception {
         if (ChatOrigin.forPackage("com.lycansync.chat.lab") != ChatOrigin.LAB
                 || ChatOrigin.forPackage("com.lycansync.chat.preview") != ChatOrigin.PREVIEW
-                || !ChatOrigin.PREVIEW.home.equals("https://lycansync.wreckloud.com/")) {
+                || !ChatOrigin.PREVIEW.home.equals("https://lycansync.wreckloud.com/")
+                || !ChatOrigin.PREVIEW.voiceGateway.equals("wss://lycansync.wreckloud.com:8443")) {
             throw new AssertionError("安装包与接口来源不符");
         }
         for (ChatOrigin origin : ChatOrigin.values()) {
@@ -44,7 +45,9 @@ public final class ChatOriginCheck {
         check(HOME + "api/rtc/room-occupancies", "GET", false, API);
         check(HOME + "api/rtc/voice-time", "GET", false, API);
         check(HOME + "api/rtc/room-summary", "POST", false, BLOCKED);
-        check(HOME + "api/rtc/token", "POST", false, BLOCKED);
+        for (String path : new String[]{"token", "voice-session", "voice-session/activate", "voice-session/leave"}) {
+            check(HOME + "api/rtc/" + path, "POST", false, BLOCKED);
+        }
         for (String url : new String[]{"https://example.org/", "http://127.0.0.1:48763@example.org/",
                 "http://127.0.0.1:48764/api/auth/me", "file:///android_asset/index.html", "content://local/test",
                 HOME + "api/rtc/voice-session", HOME + "api/rtc/voice-session/leave", HOME + "api/rtc/token",

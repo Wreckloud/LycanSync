@@ -10,16 +10,18 @@ import java.util.regex.Pattern;
  * @since 2026-12-17
  */
 enum ChatOrigin {
-    LAB("http://127.0.0.1:48763/"),
-    PREVIEW("https://lycansync.wreckloud.com/");
+    LAB("http://127.0.0.1:48763/", "ws://127.0.0.1:48764"),
+    PREVIEW("https://lycansync.wreckloud.com/", "wss://lycansync.wreckloud.com:8443");
 
     final String home;
+    final String voiceGateway;
     private static final Pattern PATH = Pattern.compile("/[a-zA-Z0-9_./-]+");
 
     enum Source { ASSET, API, BLOCKED }
 
-    ChatOrigin(String home) {
+    ChatOrigin(String home, String voiceGateway) {
         this.home = home;
+        this.voiceGateway = voiceGateway;
     }
 
     static ChatOrigin forPackage(String name) {
