@@ -1,0 +1,131 @@
+package com.lycansync.chat;
+
+import android.app.Activity;
+import android.content.res.AssetManager;
+import android.graphics.Insets;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.WindowInsets;
+import android.widget.FrameLayout;
+import android.window.OnBackInvokedDispatcher;
+import android.webkit.CookieManager;
+import android.webkit.MimeTypeMap;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+import java.io.IOException;
+import java.util.Collections;
+
+/**
+ * Android 群聊联测入口。只加载随包页面，不向网页提供系统调用桥。
+ *
+ * @author Wreckloud
+ * @since 2026-12-17
+ */
+public final class ChatActivity extends Activity {
+    private WebView chat;
+
+    @Override
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        chat = new WebView(this);
+        WebSettings settings = chat.getSettings();
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
+        CookieManager.getInstance().setAcceptCookie(false);
+        chat.setWebViewClient(new ChatClient(getAssets()));
+        FrameLayout root = new FrameLayout(this);
+        root.addView(chat);
+        // Android 15 强制边到边显示。输入法出现时只保留一次底部间距。
+        if (Build.VERSION.SDK_INT >= 35) {
+            root.setOnApplyWindowInsetsListener((view, insets) -> {
+                Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
+                        | WindowInsets.Type.ime());
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                return WindowInsets.CONSUMED;
+            });
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::returnOrBackground);
+        }
+        setContentView(root);
+        chat.loadUrl(ChatOrigin.HOME);
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        returnOrBackground();
+    }
+
+    private void returnOrBackground() {
+        chat.evaluateJavascript("window.dispatchEvent(new Event('lycan:android-back', { cancelable: true }))",
+                unhandled -> {
+                    if ("true".equals(unhandled) && !isDestroyed() && hasWindowFocus()) moveTaskToBack(true);
+                });
+    }
+
+    @Override
+    protected void onPause() {
+        chat.onPause();
+        super.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        chat.onResume();
+    }
+
+    @Override
+    protected void onDestroy() {
+        chat.stopLoading();
+        ((FrameLayout) chat.getParent()).removeView(chat);
+        chat.destroy();
+        super.onDestroy();
+    }
+
+    private static final class ChatClient extends WebViewClient {
+        private static final String POLICY = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                + "connect-src 'self' blob:; img-src 'self' blob: data:; media-src 'self' blob:; "
+                + "worker-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+        private final AssetManager assets;
+
+        ChatClient(AssetManager assets) {
+            this.assets = assets;
+        }
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            // 登录或消息里的外部链接不能替换本地页面。
+            return true;
+        }
+
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            String url = request.getUrl().toString();
+            ChatOrigin.Source source = ChatOrigin.source(url, request.getMethod(), request.isForMainFrame());
+            if (source == ChatOrigin.Source.API) return null;
+            if (source == ChatOrigin.Source.BLOCKED) {
+                return new WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", null, null);
+            }
+            String name = request.isForMainFrame() ? "index.html" : request.getUrl().getPath().substring(1);
+            String extension = MimeTypeMap.getFileExtensionFromUrl(name);
+            String mime = extension.equals("js") ? "text/javascript" : MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
+            try {
+                return new WebResourceResponse(mime, null, 200, "OK",
+                        Collections.singletonMap("Content-Security-Policy", POLICY), assets.open(name));
+            } catch (IOException missing) {
+                // 缺失资源不可回退到网络，否则接口服务可以替换应用脚本。
+                return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", null, null);
+            }
+        }
+    }
+}
