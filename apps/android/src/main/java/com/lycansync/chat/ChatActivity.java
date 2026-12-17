@@ -20,13 +20,14 @@ import java.io.IOException;
 import java.util.Collections;
 
 /**
- * Android 群聊入口。只加载随包页面，仅开放当前设备的登录存储。
+ * Android 群聊入口。仅向随包页面开放本机登录存储与语音操作。
  *
  * @author Wreckloud
  * @since 2026-12-17
  */
 public final class ChatActivity extends Activity {
     private WebView chat;
+    private VoiceBridge voice;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -42,6 +43,8 @@ public final class ChatActivity extends Activity {
         ChatOrigin origin = ChatOrigin.forPackage(getPackageName());
         chat.setWebViewClient(new ChatClient(getAssets(), origin));
         chat.addJavascriptInterface(new ChatSession(this), "lycanSession");
+        voice = new VoiceBridge(this, chat);
+        chat.addJavascriptInterface(voice, "lycanVoice");
         FrameLayout root = new FrameLayout(this);
         root.addView(chat);
         // Android 15 强制边到边显示。输入法出现时只保留一次底部间距。
@@ -87,8 +90,16 @@ public final class ChatActivity extends Activity {
     }
 
     @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        voice.permissionResult(requestCode, grantResults.length > 0);
+    }
+
+    @Override
     protected void onDestroy() {
+        voice.close();
         chat.stopLoading();
+        chat.removeJavascriptInterface("lycanVoice");
         chat.removeJavascriptInterface("lycanSession");
         ((FrameLayout) chat.getParent()).removeView(chat);
         chat.destroy();

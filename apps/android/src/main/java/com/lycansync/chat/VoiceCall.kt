@@ -34,7 +34,7 @@ internal class VoiceCall(
     private val room: Room,
     private val session: VoiceSession,
     private val changed: (phase: String, microphone: Boolean, notice: String) -> Unit,
-    private val ended: (String) -> Unit
+    private val ended: (String, Job) -> Unit
 ) {
     private val lifetime = SupervisorJob()
     private val scope = CoroutineScope(lifetime + Dispatchers.Main.immediate)
@@ -185,7 +185,7 @@ internal class VoiceCall(
             lifetime.join()
         }
         cleanup = job
-        ended(notice)
+        ended(notice, job)
         return job
     }
 
