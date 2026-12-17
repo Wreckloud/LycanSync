@@ -336,6 +336,7 @@ onScopeDispose(() => {
       </header>
       <div v-if="!videoInterrupted" class="chat-media-stage" :aria-busy="loading">
         <ChatImageSurface v-if="source && format?.kind === 'image' && !previewFailed" :source="source" :title="title" :downloadable="!localSource"
+          :thumbnail-of="thumbnail ? attachment : undefined"
           :original-label="thumbnail && !autoLoadOriginal ? '查看原图 · ' + formatAttachmentSize(attachment.byteSize) : undefined" :original="original"
           :percent="originalPercent" :original-failed="originalFailed" @original-request="loadOriginal()" @close="close" @download="download" @error="playbackFailed" />
         <MediaVideoSurface v-else-if="source && format?.kind === 'video'" :key="source" :source="source" :downloadable="!localSource" :downloading="downloading"

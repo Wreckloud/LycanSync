@@ -6,7 +6,12 @@ import { useLoadingHint } from './useLoadingHint';
 import type PhotoSwipe from 'photoswipe';
 import 'photoswipe/style.css';
 
-const props = defineProps<{ source: string; title: string; downloadable?: boolean; originalLabel?: string; original?: { url: string; width: number; height: number }; percent?: number; originalFailed?: boolean }>();
+const props = defineProps<{
+  source: string; title: string; downloadable?: boolean;
+  thumbnailOf?: { width?: number; height?: number };
+  originalLabel?: string; original?: { url: string; width: number; height: number };
+  percent?: number; originalFailed?: boolean;
+}>();
 const emit = defineEmits<{ close: []; download: []; originalRequest: []; error: [] }>();
 const host = ref<HTMLElement | null>(null);
 let viewer: PhotoSwipe | undefined;
@@ -23,24 +28,34 @@ function requestOriginal() {
   viewer?.element?.focus({ preventScroll: true });
   emit('originalRequest');
 }
-function showOriginal() {
-  const original = props.original;
-  if (!viewer || !original) return;
-  viewer.options.dataSource = [{ src: original.url, width: original.width, height: original.height, alt: props.title }];
-  viewer.refreshSlideContent(0);
-}
-watch(() => props.original, showOriginal);
+watch(() => props.original, original => {
+  const content = viewer?.currSlide?.content;
+  if (!original || !(content?.element instanceof HTMLImageElement)) return;
+  // 原图已解码，只换图源。重建幻灯片会丢失正在进行的缩放和拖动。
+  content.data.src = original.url;
+  content.element.src = original.url;
+});
 
 onMounted(async () => {
   try {
     image.src = props.source;
     const [module] = await Promise.all([import('photoswipe'), image.decode()]);
     if (disposed || !host.value) return;
+    const dimensions = props.original ?? props.thumbnailOf;
+    const knownSize = dimensions?.width && dimensions.height
+      ? { width: dimensions.width, height: dimensions.height } : undefined;
+    const { width, height } = knownSize ?? { width: image.naturalWidth, height: image.naturalHeight };
+    // 文件消息可能缺少尺寸。只有触及服务端缩略图边界时才按比例铺到可用区域。
+    const fitThumbnail = props.thumbnailOf && !knownSize && (width >= 420 || height >= 340);
     duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180;
     viewer = new module.default({
-      dataSource: [{ src: props.source, width: image.naturalWidth, height: image.naturalHeight, alt: props.title }],
+      dataSource: [{ src: props.original?.url ?? props.source, width, height, alt: props.title }],
       appendToEl: host.value, mainClass: 'chat-photo-viewer',
-      wheelToZoom: true, maxZoomLevel: 5, secondaryZoomLevel: 1,
+      wheelToZoom: true,
+      initialZoomLevel: zoom => fitThumbnail && zoom.panAreaSize
+        ? Math.min(zoom.panAreaSize.x / width, zoom.panAreaSize.y / height) : zoom.fit,
+      secondaryZoomLevel: zoom => fitThumbnail && zoom.initial >= 1 ? zoom.initial * 2 : 1,
+      maxZoomLevel: zoom => Math.max(1, zoom.initial) * 5,
       paddingFn: viewport => ({ top: viewport.x < 1000 ? 100 : 64, bottom: 76,
         left: Math.min(72, viewport.x * 0.06), right: Math.min(72, viewport.x * 0.06) }),
       allowPanToNext: false,
@@ -53,7 +68,6 @@ onMounted(async () => {
     viewer.on('destroy', () => { if (!disposed) emit('close'); });
     viewer.on('bindEvents', () => viewer?.element?.focus({ preventScroll: true }));
     viewer.init();
-    showOriginal();
   } catch { if (!disposed) emit('error'); }
 });
 onScopeDispose(() => { disposed = true; viewer?.destroy(); image.removeAttribute('src'); });
@@ -79,7 +93,7 @@ onScopeDispose(() => { disposed = true; viewer?.destroy(); image.removeAttribute
 /* 外层 dialog-backdrop 已经压暗聊天背景。 */
 .chat-photo-viewer { position: absolute; inset: 0; z-index: 1; --pswp-bg: transparent; --pswp-icon-color: #e1e6eb; }
 .chat-photo-viewer .pswp__item { clip-path: inset(64px min(72px, 6vw) 76px round 8px); }
-.chat-photo-viewer .pswp__img { cursor: pointer !important; }
+.chat-photo-viewer .pswp__img { cursor: pointer !important; object-fit: contain; }
 .chat-photo-viewer .pswp__top-bar { padding: calc(var(--titlebar-height) + 8px) 12px 0; }
 .chat-photo-viewer .pswp__button { display: grid; place-items: center; width: 42px; height: 42px; margin: 0; border-radius: 50%; background: #171c22ed; color: #e1e6eb; box-shadow: 0 0 0 1px #ffffff1f; }
 .chat-photo-viewer .pswp__button--close .pswp__icn { width: 28px; height: 28px; top: 7px; left: 7px; }
