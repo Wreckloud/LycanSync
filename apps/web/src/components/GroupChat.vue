@@ -14,7 +14,8 @@ import type { AuthUser } from '../auth/authApi';
 import { copyChatVideo, deleteChatMessage, editMessage, fetchAttachment, fetchFilePreview, fetchChatThumbnail, isChatSystemNotice, uploadLimits, type ChatMessage, type ChatReply } from '../chat/chatApi';
 import { CHAT_TRANSFERS, type DraftAttachment } from '../chat/useChatTransfers';
 import { chatImageClipboardPng, chatUploadImageThumbnail, compressChatImage } from '../chat/messageImage';
-import { formatFullMessageTime, formatMessageDateDivider, formatMessageTime, localDateKey } from '../chat/messageTime';
+import { formatFullMessageTime, formatMessageDateDivider, localDateKey } from '../chat/messageTime';
+import ChatMessageTime from './ChatMessageTime.vue';
 import type { GroupMember, GroupSummary } from '../group/groupApi';
 import ChatTransferStatus from './ChatTransferStatus.vue';
 import ChatImage from './ChatImage.vue';
@@ -974,7 +975,12 @@ onScopeDispose(() => {
             </template>
             <span v-else class="chat-message-avatar-placeholder" aria-hidden="true" />
             <div class="chat-message-body">
-              <div v-if="startsNewMessageGroup(message, index)" class="chat-message-meta"><button v-if="message.senderDeletedAt" type="button" class="chat-historical-sender" @click="showHistoricalProfile(message, $event.currentTarget as HTMLElement)">{{ senderName(message) }}</button><strong v-else>{{ senderName(message) }}</strong><time :datetime="message.createdAt" :title="formatFullMessageTime(message.createdAt)">{{ formatMessageTime(message.createdAt, calendarNow) }}</time></div>
+              <div v-if="startsNewMessageGroup(message, index)" class="chat-message-meta">
+                <button v-if="message.senderDeletedAt" type="button" class="chat-historical-sender"
+                  @click="showHistoricalProfile(message, $event.currentTarget as HTMLElement)">{{ senderName(message) }}</button>
+                <strong v-else>{{ senderName(message) }}</strong>
+                <ChatMessageTime :value="message.createdAt" :now="calendarNow" />
+              </div>
               <div class="chat-message-main">
                 <button v-if="message.replyTo" type="button" class="chat-reply-quote chat-reply-link"
                   :aria-label="message.replyTo.available ? `跳到${message.replyTo.senderNickname}的原消息` : '原消息已不可用'"

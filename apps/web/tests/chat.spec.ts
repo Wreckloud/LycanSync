@@ -61,7 +61,7 @@ test('纯文字修改沿用底部输入框，回车保存后保留发送时间',
   await page.setViewportSize({ width: 1040, height: 720 });
   await mockChatShell(page);
   const time = new Date();
-  time.setHours(20, 34, 0, 0);
+  time.setHours(20, 34, 9, 0);
   const source = { ...chatMessage(1), senderNickname: '维克罗德', content: '走西门，门口集合。', createdAt: time.toISOString(),
     senderAvatar: 'data:image/png;base64,' + readFileSync('../../services/api/src/main/resources/account/default.png').toString('base64') };
   const content = '走北门，过桥集合。';
@@ -86,13 +86,28 @@ test('纯文字修改沿用底部输入框，回车保存后保留发送时间',
   await page.goto('/');
   const row = page.locator('[data-message-id="A01"]');
   const input = page.getByRole('textbox', { name: '消息内容' });
+  const stamp = row.locator('.chat-message-meta time');
+  const detailOpacity = () => stamp.evaluate(el => getComputedStyle(el, '::before').opacity);
+  await input.hover();
+  await expect(stamp).toHaveText('今天 20:34');
+  await expect(stamp).not.toHaveAttribute('title');
+  await expect(stamp).toHaveAttribute('data-seconds', ':09');
+  await expect(stamp).toHaveAttribute('data-date', /^\d+月\d+日 周./);
+  await expect.poll(detailOpacity).toBe('0');
+  const originalBounds = await row.boundingBox();
+  await row.screenshot({ path: testInfo.outputPath('time-rest.png'), animations: 'disabled' });
   await row.hover();
+  await expect.poll(detailOpacity).toBe('1');
+  expect(await row.boundingBox()).toEqual(originalBounds);
   await expect(row.locator('.chat-message-action')).toHaveClass([
     /chat-copy-action/, /chat-reply-action/, /chat-edit-action/, /chat-delete-action/,
   ]);
   const edit = row.getByRole('button', { name: '修改消息' });
   await expect(edit).toHaveCSS('opacity', '1');
   await row.screenshot({ path: testInfo.outputPath('text-actions.png'), animations: 'disabled' });
+  await input.hover();
+  await expect.poll(detailOpacity).toBe('0');
+  await row.hover();
   const submit = page.locator('.composer > button[type="submit"]');
   const sendIcon = await submit.locator('svg').evaluate(icon => icon.outerHTML);
   const sendWidth = await submit.evaluate(button => button.clientWidth);
@@ -668,6 +683,9 @@ test('自己的消息可切到右侧，连续文字、引用、贴纸和文件�
     await text.hover();
     await expect(reply).toHaveCSS('opacity', '1');
     await expect(reply.locator('svg')).toHaveCSS('transform', 'none');
+    const stamp = list.locator('#chat-message-A02 .chat-message-meta time');
+    await expect.poll(() => stamp.evaluate(el => getComputedStyle(el, '::after').opacity)).toBe('1');
+    await expect(stamp).not.toHaveAttribute('title');
     const mirrored = await actions.evaluate(el => Array.from(el.children, button =>
       button.getBoundingClientRect().left - el.closest('.chat-message')!.getBoundingClientRect().left));
     expect(mirrored).toEqual(original);

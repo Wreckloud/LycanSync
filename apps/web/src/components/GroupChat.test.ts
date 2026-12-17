@@ -10,7 +10,7 @@ import { createChatTransfers, CHAT_TRANSFERS } from '../chat/useChatTransfers';
 import { declareFile, fileStates, isChatSystemNotice, sendFile as requestFile, sendMessage as requestMessage, findMessages as requestMessages, stopFile } from '../chat/chatApi';
 import type { ChatMessage, ChatMessagePage } from '../chat/chatApi';
 import type { AccountCache } from '../cache/localCache';
-import { formatFullMessageTime, formatMessageDateDivider, formatMessageTime, localDateKey } from '../chat/messageTime';
+import { formatFullMessageTime, formatMessageDateDivider, localDateKey } from '../chat/messageTime';
 import { useLoadingHint } from './useLoadingHint';
 import { useBackdropDismiss } from './useBackdropDismiss';
 import { CHAT_STICKER_SIZE, chatMediaFormat, formatAttachmentSize, isEmptyChatImage } from '../chat/chatMedia';
@@ -87,7 +87,7 @@ function setup(cache: AccountCache | null = null) {
     inject: (key: symbol) => key === CHAT_TRANSFERS ? transfers : cache,
     CHAT_TRANSFERS, ACCOUNT_CACHE: Symbol(), uploadLimits,
     sendMessage, sendFile, File, compressChatImage, chatUploadImageThumbnail, defaultAvatar,
-    formatFullMessageTime, formatMessageDateDivider, formatMessageTime, localDateKey,
+    formatFullMessageTime, formatMessageDateDivider, localDateKey,
     AbortController, ReadableStream, crypto, fetch: fetchMedia, setTimeout, clearTimeout, Error, Date, CHAT_STICKER_SIZE, chatMediaFormat, formatAttachmentSize, isEmptyChatImage,
     document, window, scrollPreference, useChatScroll, useGroupMessages, useBackdropDismiss, isChatSystemNotice,
     URL: { revokeObjectURL: vi.fn(), createObjectURL: vi.fn(() => 'blob:preview') },
