@@ -271,8 +271,8 @@ class LycanSyncApiApplicationIT {
         UUID fresh = UUID.randomUUID();
         UUID expired = UUID.randomUUID();
         byte[] compressed = {1, 2, 3};
-        diagnosticReports.insert(fresh, member, 3, compressed, false);
-        diagnosticReports.insert(expired, expiredMember, 3, compressed, true);
+        diagnosticReports.insert(fresh, member, 3, compressed, false, null);
+        diagnosticReports.insert(expired, expiredMember, 3, compressed, true, null);
         diagnosticReports.claimAutomaticUpload(member);
         diagnosticReports.claimAutomaticUpload(expiredMember);
         jdbcClient.sql("UPDATE diagnostic_report SET uploaded_at = CURRENT_TIMESTAMP - INTERVAL '8 days' WHERE id = :id")
@@ -299,11 +299,11 @@ class LycanSyncApiApplicationIT {
         UUID member = UUID.randomUUID();
         authenticatedSession(member, false);
         UUID manual = UUID.randomUUID();
-        diagnosticReports.insert(manual, member, 1, new byte[]{1}, false);
+        diagnosticReports.insert(manual, member, 1, new byte[]{1}, false, null);
         jdbcClient.sql("UPDATE diagnostic_report SET uploaded_at = CURRENT_TIMESTAMP - INTERVAL '6 days' WHERE id = :id")
                 .param("id", manual).update();
         for (int index = 0; index < 3; index++) {
-            diagnosticReports.insert(UUID.randomUUID(), member, 1, new byte[]{1}, true);
+            diagnosticReports.insert(UUID.randomUUID(), member, 1, new byte[]{1}, true, null);
         }
         diagnosticReports.prune(member);
         assertThat(jdbcClient.sql("SELECT COUNT(*) FROM diagnostic_report WHERE user_id = :id")

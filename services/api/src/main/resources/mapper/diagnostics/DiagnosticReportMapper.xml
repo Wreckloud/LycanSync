@@ -2,9 +2,16 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.lycansync.api.diagnostics.mapper.DiagnosticReportMapper">
     <insert id="insert">
-        INSERT INTO diagnostic_report(id, user_id, uploaded_at, json_bytes, compressed_report, automatic)
-        VALUES (#{id}, #{userId}, clock_timestamp(), #{size}, #{gzip}, #{automatic})
+        INSERT INTO diagnostic_report(id, user_id, uploaded_at, json_bytes, compressed_report, automatic, share_failure_id)
+        VALUES (#{id}, #{userId}, clock_timestamp(), #{size}, #{gzip}, #{automatic}, #{shareFailureId})
     </insert>
+    <select id="hasShareFailure" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM diagnostic_report WHERE user_id = #{userId} AND share_failure_id = #{failureId})
+    </select>
+    <select id="recentShareFailure" resultType="boolean">
+        SELECT EXISTS (SELECT 1 FROM diagnostic_report WHERE user_id = #{userId} AND share_failure_id IS NOT NULL
+            AND uploaded_at &gt; CURRENT_TIMESTAMP - INTERVAL '15 minutes')
+    </select>
     <insert id="claimAutomaticUpload">
         INSERT INTO diagnostic_automatic_upload(user_id, uploaded_at) VALUES (#{userId}, clock_timestamp())
         ON CONFLICT (user_id) DO UPDATE SET uploaded_at = EXCLUDED.uploaded_at
@@ -18,11 +25,13 @@
     </delete>
     <delete id="prune">
         DELETE FROM diagnostic_report WHERE id IN (
-            SELECT id FROM diagnostic_report WHERE user_id = #{userId} ORDER BY automatic, uploaded_at DESC, id DESC OFFSET 3
+            SELECT id FROM diagnostic_report WHERE user_id = #{userId}
+            ORDER BY automatic, share_failure_id IS NULL, uploaded_at DESC, id DESC OFFSET 3
         )
     </delete>
     <delete id="pruneOldest">
-        DELETE FROM diagnostic_report WHERE id IN (SELECT id FROM diagnostic_report ORDER BY automatic, uploaded_at DESC, id DESC OFFSET 32)
+        DELETE FROM diagnostic_report WHERE id IN (SELECT id FROM diagnostic_report
+            ORDER BY automatic, share_failure_id IS NULL, uploaded_at DESC, id DESC OFFSET 32)
     </delete>
     <select id="list" resultType="com.lycansync.api.diagnostics.model.DiagnosticReportEntry">
         SELECT r.id, r.user_id AS userId, u.nickname, r.uploaded_at AS uploadedAt, r.json_bytes AS byteSize

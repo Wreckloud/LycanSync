@@ -67,6 +67,7 @@ const apiRoutePolicies = new Map([
   ['POST /api/diagnostics/reports/request', {}],
   ['POST /api/diagnostics/reports', { maxBodyBytes: 8 * 1024 * 1024, reportTransfer: true }],
   ['POST /api/diagnostics/reports/automatic', { maxBodyBytes: 512 * 1024, reportTransfer: true }],
+  ['POST /api/diagnostics/reports/share-failure', { maxBodyBytes: 16 * 1024, reportTransfer: true }],
   ['PUT /api/chat/upload-limits', {}],
   ['GET /api/auth/server-settings', {}],
   ['GET /api/auth/server-settings/qq', {}],

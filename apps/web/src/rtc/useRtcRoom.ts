@@ -1,5 +1,6 @@
 import { computed, markRaw, onScopeDispose, ref, shallowRef, watch } from 'vue';
 import { useNotice } from '../feedback/useNotice';
+import type { ScreenShareOutcome } from '../diagnostics/screenShareFailure';
 import { DirectVoice, type VoiceChange } from './directVoice';
 import {
   AudioPresets, ConnectionState, DisconnectReason, LocalAudioTrack, Room, RoomEvent, Track, TrackEvent,
@@ -47,6 +48,7 @@ interface RtcRoomEvents {
   participantEntranceSound?(identity: string, bytes: Uint8Array): void;
   screenShareStarted?(): void;
   screenShareStopped?(): void;
+  screenShareOutcome?(outcome: ScreenShareOutcome): void;
   disconnected?(reason?: DisconnectReason): void;
   voiceChange?(change: VoiceChange): void;
   selectNativeScreenSource?(
@@ -1374,6 +1376,14 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     }
   }
 
+  function recordShareFailure(stage: ScreenShareOutcome['stage'], source: ScreenShareOutcome['source'],
+    error: unknown, session?: NativeScreenVideoSession | null) {
+    if (!window.lycanDesktop) return;
+    const code = error instanceof Error ? error.message.match(/(?:^|: )([a-z][A-Za-z0-9]{0,63})$/)?.[1] ?? error.name : 'unknown';
+    if (['captureTargetClosed', 'captureAccessCancelled', 'nativeVideoSessionStopped', 'AbortError'].includes(code)) return;
+    options?.events?.screenShareOutcome?.({ stage, source, code, frames: session?.readDiagnostics() });
+  }
+
   async function applyScreenShareEnabled(enabled: boolean, selectedSource?: NativeScreenSourceSelection,
     captureSignal?: AbortSignal) {
     const source = Track.Source.ScreenShare;
@@ -1397,6 +1407,8 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     let nativeSourceId: string | null = null;
     let shareAudioRequested = false;
     let videoStartupStartedAt = 0;
+    let shareStage: ScreenShareOutcome['stage'] = enabled ? 'selection' : 'stop';
+    let nativeFailureHandled = false;
     let published = false;
     let nativeVideoStopFailed = false;
     const roomTracks = tracksByRoom.get(currentRoom);
@@ -1478,6 +1490,8 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         }
         const selection = selectedSource ?? await selectSource!(capabilitiesPromise);
         if (!isCurrentTask() || screenShareSelectionCancelled.value || !selection) return;
+        shareStage = 'capture';
+        nativeSourceId = selection.sourceId;
         screenShareStarting.value = true;
         monitorSharePending.value = selection.sourceId.startsWith('monitor:');
         // 仅共享画面时直接走原生启动校验，声音能力可以稍后补充。
@@ -1491,7 +1505,6 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         selectedQuality = selection.quality ?? selectedQuality;
         selectedCustomQuality = validateCustomScreenShareQuality(selection.customQuality ?? selectedCustomQuality);
         const selectedProfile = screenShareQuality(selectedQuality, selectedCustomQuality);
-        nativeSourceId = sourceId;
         const kind = sourceId.startsWith('monitor:') ? 'monitor' : 'window';
         nativeVideo = new NativeScreenVideoSession(desktop, {
           maxFps: selectedProfile.fps,
@@ -1539,6 +1552,11 @@ export function useRtcRoom(options?: RtcRoomOptions) {
             const failedVideoSession = nativeVideo;
             if (!failedShareResource || !failedVideoSession || screenShareResource !== failedShareResource
                 || activeRoom.value !== currentRoom) return;
+            // 原生启动失败还会使 start 拒绝，同一次失败只在这里记录一次。
+            nativeFailureHandled = true;
+            if (!failedShareResource.stopping && isCurrentTask()) {
+              recordShareFailure(shareStage, failedShareResource.kind, new Error(code), failedVideoSession);
+            }
             failedShareResource.stopping = true;
             void remoteControl.endShare(currentRoom, failedShareResource.remoteShare);
             if (code !== 'captureTargetClosed') notice.value = code === 'nativeGameFollowFailed'
@@ -1608,6 +1626,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         }
         roomTracks?.eligibleTracks.add(track);
       });
+      shareStage = 'publish';
       const publishResults = await Promise.allSettled(capturedTracks.map((track) => {
         if (track.source === Track.Source.ScreenShare || (nativeVideo && track === nativeVideo.track)) {
           const nativeFrame = nativeVideo?.frameDimensions;
@@ -1653,12 +1672,21 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       }
       const videoPublication = participant.getTrackPublication(Track.Source.ScreenShare);
       remoteControl.beginShare(currentRoom, videoPublication?.trackSid ?? null);
+      shareStage = 'running';
+      if (shareResource && !shareResource.stopping && shareResource === screenShareResource) {
+        options?.events?.screenShareOutcome?.({ stage: 'published', source: shareResource.kind,
+          code: 'published', frames: shareResource.videoSession.readDiagnostics() });
+      }
     } catch (error) {
       // 自定义选择器的取消会被 Chromium 以拒绝采集返回；这是正常结束，不能误报为权限或连接故障。
       const targetClosed = error instanceof Error
         && /(?:^|: )captureTargetClosed$/.test(error.message);
       if (isCurrentTask() && !targetClosed
         && !screenShareSelectionCancelled.value) {
+        if (!nativeFailureHandled && (enabled || nativeVideoStopFailed)) {
+          const source = nativeSourceId?.startsWith('monitor:') ? 'monitor' : nativeSourceId ? 'window' : 'unknown';
+          recordShareFailure(shareStage, shareResource?.kind ?? source, error, nativeVideo);
+        }
         notice.value = enabled ? captureErrorMessage(error, source)
           : nativeVideoStopFailed
             ? SCREEN_SHARE_STOP_NOTICE
@@ -1958,7 +1986,10 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       return activeRoom.value === currentRoom && screenShareResource !== null
         && Boolean(currentRoom.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track);
     } catch (error) {
-      if (activeRoom.value === currentRoom) notice.value = captureErrorMessage(error, Track.Source.ScreenShare);
+      if (activeRoom.value === currentRoom) {
+        if (screenShareResource === resource) recordShareFailure('selection', 'unknown', error);
+        notice.value = captureErrorMessage(error, Track.Source.ScreenShare);
+      }
       return false;
     } finally {
       if (activeRoom.value === currentRoom) monitorSharePending.value = false;

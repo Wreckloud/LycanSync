@@ -30,7 +30,7 @@ import java.util.concurrent.Semaphore;
 import java.util.zip.GZIPInputStream;
 
 /**
- * 校验成员主动提交的诊断快照，并限制收件箱的写入和读取范围。
+ * 校验成员提交的诊断快照和自动摘要，并限制收件箱的写入和读取范围。
  *
  * @author Wreckloud
  * @since 2026-11-24
@@ -41,9 +41,14 @@ public class DiagnosticReportService {
     private static final int MAX_COMPRESSED_BYTES = 8 * 1024 * 1024;
     private static final int MAX_AUTOMATIC_BYTES = 512 * 1024;
     private static final int MAX_AUTOMATIC_JSON_BYTES = 16 * 1024;
+    private static final String FAILURE_ID = "[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}";
+    private static final Set<String> SHARE_STAGES = Set.of("selection", "capture", "publish", "running", "stop", "published");
+    private static final Set<String> SHARE_SOURCES = Set.of("window", "monitor", "unknown");
+    private static final List<String> SHARE_METRICS = List.of("firstFrameMs", "receivedFrames", "submittedFrames", "writeFailures");
     private static final Set<String> SUMMARY_FIELDS = Set.of(
             "capturedAt", "clientVersion", "sampleCount", "peakLossPercent", "peakJitterMs", "disconnectReason");
     private static final ObjectMapper SUMMARY_JSON = new ObjectMapper()
+            .enable(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     private static final int MAX_JSON_BYTES = 40 * 1024 * 1024;
     private static final JsonFactory JSON = JsonFactory.builder().streamReadConstraints(
@@ -54,22 +59,39 @@ public class DiagnosticReportService {
     private final TransactionTemplate transactions;
     private final Semaphore uploads = new Semaphore(2);
 
-    public void receive(AuthenticatedUser user, InputStream body, boolean automatic) throws IOException {
+    public enum ReportType { MANUAL, DAILY, SHARE_FAILURE }
+
+    public void receive(AuthenticatedUser user, InputStream body, ReportType type) throws IOException {
         if (!uploads.tryAcquire()) throw new GroupException(HttpStatus.TOO_MANY_REQUESTS, ApiErrorCode.INVALID_REQUEST, "其他日志正在上传，请稍后重试。");
         try {
-            int limit = automatic ? MAX_AUTOMATIC_BYTES : MAX_COMPRESSED_BYTES;
+            int limit = switch (type) {
+                case MANUAL -> MAX_COMPRESSED_BYTES;
+                case DAILY -> MAX_AUTOMATIC_BYTES;
+                case SHARE_FAILURE -> MAX_AUTOMATIC_JSON_BYTES;
+            };
             byte[] gzip = body.readNBytes(limit + 1);
             if (gzip.length > limit) throw tooLarge();
-            long size = automatic ? validateSummary(gzip) : validate(gzip);
+            ValidatedSummary summary = type == ReportType.MANUAL ? null : validateSummary(gzip, type);
+            long size = summary == null ? validate(gzip) : summary.bytes();
+            UUID failureId = summary == null ? null : summary.failureId();
             // 网络读取和格式校验完成后才占用数据库连接；写入与轮换一起提交。
             transactions.executeWithoutResult(status -> {
                 if (!Boolean.TRUE.equals(access.lockInitialization())) throw new GroupException(HttpStatus.CONFLICT,
                         ApiErrorCode.INVALID_REQUEST, "服务器尚未完成首次激活");
-                if (automatic && reports.claimAutomaticUpload(user.id()) == 0) return;
+                if (type == ReportType.DAILY && reports.claimAutomaticUpload(user.id()) == 0) return;
                 reports.expire();
-                reports.insert(UUID.randomUUID(), user.id(), size, gzip, automatic);
+                if (failureId != null) {
+                    if (reports.hasShareFailure(user.id(), failureId)) return;
+                    if (reports.recentShareFailure(user.id())) throw new GroupException(HttpStatus.TOO_MANY_REQUESTS,
+                            ApiErrorCode.INVALID_REQUEST, "共享故障摘要提交过于频繁，请稍后重试。");
+                }
+                reports.insert(UUID.randomUUID(), user.id(), size, gzip, type != ReportType.MANUAL, failureId);
                 reports.prune(user.id());
                 reports.pruneOldest();
+                // 手动报告占满收件箱时不能确认送达，否则客户端会丢弃唯一的故障副本。
+                if (failureId != null && !reports.hasShareFailure(user.id(), failureId)) {
+                    throw new GroupException(HttpStatus.TOO_MANY_REQUESTS, ApiErrorCode.INVALID_REQUEST, "诊断收件箱已满，请稍后重试。");
+                }
             });
         } finally { uploads.release(); }
     }
@@ -80,7 +102,9 @@ public class DiagnosticReportService {
         reports.expireAutomaticClaims();
     }
 
-    private long validateSummary(byte[] gzip) {
+    private record ValidatedSummary(int bytes, UUID failureId) {}
+
+    private ValidatedSummary validateSummary(byte[] gzip, ReportType type) {
         try (var input = new GZIPInputStream(new ByteArrayInputStream(gzip))) {
             byte[] text = input.readNBytes(MAX_AUTOMATIC_JSON_BYTES + 1);
             if (text.length > MAX_AUTOMATIC_JSON_BYTES) throw tooLarge();
@@ -89,6 +113,9 @@ public class DiagnosticReportService {
                     || !"lycansync-diagnostics".equals(root.path("kind").asText())
                     || !root.path("schemaVersion").isIntegralNumber() || root.path("schemaVersion").asInt() != 15
                     || !root.path("samples").isArray() || !root.path("samples").isEmpty()) throw invalid();
+            if (type == ReportType.SHARE_FAILURE) {
+                return new ValidatedSummary(text.length, validateShareFailure(root.path("shareFailure")));
+            }
             JsonNode summary = root.path("automaticSummary");
             if (!summary.isObject() || summary.size() != SUMMARY_FIELDS.size()) throw invalid();
             for (String field : SUMMARY_FIELDS) if (!summary.has(field)) throw invalid();
@@ -100,8 +127,33 @@ public class DiagnosticReportService {
                     || !optionalMetric(summary.path("peakJitterMs"), Double.MAX_VALUE)
                     || !(summary.path("disconnectReason").isNull()
                         || summary.path("disconnectReason").asText().matches("[A-Z_]{1,64}"))) throw invalid();
-            return text.length;
+            return new ValidatedSummary(text.length, null);
         } catch (IOException e) { throw invalid(); }
+    }
+
+    private UUID validateShareFailure(JsonNode failure) {
+        JsonNode events = failure.path("events");
+        String id = failure.path("id").asText();
+        boolean followUp = failure.has("previousId");
+        if (!failure.isObject() || failure.size() != (followUp ? 4 : 3) || !id.matches(FAILURE_ID)
+                || (followUp && !failure.path("previousId").asText().matches(FAILURE_ID))
+                || !failure.path("clientVersion").asText().matches("[0-9]{1,8}[.][0-9]{1,8}[.][0-9]{1,8}")
+                || !events.isArray() || events.isEmpty() || events.size() > 8
+                || (!followUp && "published".equals(events.get(0).path("stage").asText()))) throw invalid();
+        for (JsonNode event : events) {
+            if (!event.isObject() || event.size() != 5 + SHARE_METRICS.size()
+                    || !event.path("time").asText().matches("[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z")
+                    || !SHARE_STAGES.contains(event.path("stage").asText())
+                    || !SHARE_SOURCES.contains(event.path("source").asText())
+                    || !event.path("afterRestart").isBoolean()
+                    || !event.path("code").isTextual() || !event.path("code").asText().matches("[a-zA-Z][a-zA-Z0-9]{0,63}")
+                    || "published".equals(event.path("stage").asText()) != "published".equals(event.path("code").asText())) throw invalid();
+            for (String field : SHARE_METRICS) {
+                JsonNode metric = event.path(field);
+                if (!metric.isNull() && (!metric.isIntegralNumber() || !optionalMetric(metric, Integer.MAX_VALUE))) throw invalid();
+            }
+        }
+        return UUID.fromString(id);
     }
 
     private static boolean optionalMetric(JsonNode metric, double max) {

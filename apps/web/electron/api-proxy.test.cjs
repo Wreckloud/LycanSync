@@ -238,6 +238,7 @@ test('图片读取、后台传输与普通消息各用自己的连接，保留�
     ['POST', group + '/files', 'background-transfers', undefined],
     ['POST', reports, 'background-transfers', 1800000],
     ['POST', reports + '/automatic', 'background-transfers', 1800000],
+    ['POST', reports + '/share-failure', 'background-transfers', 1800000],
     ['GET', reports + '/' + id, 'background-transfers', 1800000],
     ['GET', reports, 'core', 15000],
     ['POST', reports + '/request', 'core', 15000],

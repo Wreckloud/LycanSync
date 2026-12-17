@@ -92,6 +92,7 @@ vi.mock('./nativeScreenVideo', () => ({
       return this.startPromise;
     }
     get captureSessionId() { return this.sessionId; }
+    readDiagnostics() { return { receivedFrames: 12, submittedFrames: 11, writeFailures: 1, firstFrameMs: 230 }; }
     async switchGameSource(sourceId: string, sessionId: string) {
       if (!this.options.canChangeGameSource?.()) throw new Error('game source change unavailable');
       await this.options.onGameSourceChanging?.();
@@ -3976,8 +3977,43 @@ describe('room media lifecycle', () => {
     }
   });
 
+  it('只记录真正失败的共享和重试结果，取消、关窗与主动停止均不报错', async () => {
+    configureNativeScreenDesktop();
+    const screenShareOutcome = vi.fn();
+    rtcMocks.nativeStarts.mockRejectedValueOnce(new Error('captureAccessCancelled'))
+      .mockRejectedValueOnce(new Error('nativeVideoFirstFrameTimeout'))
+      .mockResolvedValue({ sessionId: 'session', changed: true });
+    rtcMocks.nativeStops.mockResolvedValue({ changed: true });
+    rtcMocks.selectedSources.mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ sourceId: 'window:1:0', shareAudio: false })
+      .mockResolvedValueOnce({ sourceId: 'window:1:0', shareAudio: false })
+      .mockResolvedValue({ sourceId: 'monitor:1:0', shareAudio: false });
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom({
+      inputGain: 1,
+      processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: false },
+      events: { selectNativeScreenSource: rtcMocks.selectedSources, screenShareOutcome },
+    }))!;
+    try {
+      await rtc.join('group-retry');
+      const share = (enabled = true) => rtc.setMediaEnabled(Track.Source.ScreenShare, enabled);
+      await share();
+      await share();
+      expect(screenShareOutcome).not.toHaveBeenCalled();
+      await share();
+      expect(screenShareOutcome).toHaveBeenCalledWith(expect.objectContaining({
+        source: 'window', stage: 'capture', code: 'nativeVideoFirstFrameTimeout' }));
+      await share();
+      await share(false);
+      await share();
+      rtcMocks.nativeError('captureTargetClosed');
+      expect(screenShareOutcome.mock.calls.map(([entry]) => entry.stage)).toEqual(['capture', 'published', 'published']);
+    } finally { await rtc.leave(); scope.stop(); }
+  });
+
   it('shows a genuine running track write failure to the user', async () => {
     configureNativeScreenDesktop();
+    const screenShareOutcome = vi.fn();
     rtcMocks.nativeStarts.mockResolvedValue({ sessionId: 'failed-session', changed: true });
     rtcMocks.nativeStops.mockResolvedValue({ changed: true });
     rtcMocks.selectedSources.mockResolvedValue({ sourceId: 'monitor:1:0', shareAudio: false });
@@ -3985,7 +4021,7 @@ describe('room media lifecycle', () => {
     const rtc = scope.run(() => useRtcRoom({
       inputGain: 1,
       processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: false },
-      events: { selectNativeScreenSource: rtcMocks.selectedSources },
+      events: { selectNativeScreenSource: rtcMocks.selectedSources, screenShareOutcome },
     }))!;
     try {
       await rtc.join('group-3');
@@ -3993,6 +4029,8 @@ describe('room media lifecycle', () => {
       rtcMocks.published.mockClear();
       await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
       rtcMocks.nativeError('nativeVideoTrackWriteFailed');
+      expect(screenShareOutcome).toHaveBeenLastCalledWith(expect.objectContaining({
+        source: 'monitor', stage: 'running', code: 'nativeVideoTrackWriteFailed', frames: expect.objectContaining({ writeFailures: 1 }) }));
       expect(rtcMocks.published.mock.calls[0][0].stop).toHaveBeenCalledOnce();
       expect(rtc.notice.value).toBe('屏幕共享已停止，请重新开始共享。');
       expect(rtcMocks.unpublishing).toHaveBeenCalledOnce();

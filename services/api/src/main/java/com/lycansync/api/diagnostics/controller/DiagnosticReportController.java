@@ -4,6 +4,7 @@ import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.diagnostics.model.DiagnosticReportEntry;
 import com.lycansync.api.diagnostics.service.DiagnosticReportRequests;
 import com.lycansync.api.diagnostics.service.DiagnosticReportService;
+import com.lycansync.api.diagnostics.service.DiagnosticReportService.ReportType;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -48,14 +49,21 @@ public class DiagnosticReportController {
     @PostMapping(consumes = "application/gzip")
     @Operation(summary = "向服主提交诊断报告")
     public ResponseEntity<Void> upload(@AuthenticationPrincipal AuthenticatedUser user, HttpServletRequest request) throws IOException {
-        reports.receive(user, request.getInputStream(), false);
+        reports.receive(user, request.getInputStream(), ReportType.MANUAL);
         return ResponseEntity.noContent().build();
     }
 
     @PostMapping(value = "/automatic", consumes = "application/gzip")
     @Operation(summary = "向服主提交定期诊断摘要")
     public ResponseEntity<Void> automatic(@AuthenticationPrincipal AuthenticatedUser user, HttpServletRequest request) throws IOException {
-        reports.receive(user, request.getInputStream(), true);
+        reports.receive(user, request.getInputStream(), ReportType.DAILY);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping(value = "/share-failure", consumes = "application/gzip")
+    @Operation(summary = "向服主提交屏幕共享故障摘要", description = "最多 8 条事件，压缩前后均不超过 16 KiB，同一账号每 15 分钟最多一份")
+    public ResponseEntity<Void> shareFailure(@AuthenticationPrincipal AuthenticatedUser user, HttpServletRequest request) throws IOException {
+        reports.receive(user, request.getInputStream(), ReportType.SHARE_FAILURE);
         return ResponseEntity.noContent().build();
     }
 

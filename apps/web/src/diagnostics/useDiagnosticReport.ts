@@ -530,6 +530,7 @@ export function useDiagnosticReport(options: {
   let samples: DiagnosticSample[] = [];
   const automaticUpload = options.backgroundUpload && useAutomaticDiagnosticUpload({
     userId: options.backgroundUpload.userId,
+    recordFailures: () => automaticEnabled.value,
     ready: options.backgroundUpload.ready,
     busy: () => saving.value || options.backgroundUpload!.busy(),
     digest: () => {
@@ -870,7 +871,10 @@ export function useDiagnosticReport(options: {
     if (enabled) {
       if (recording.value) automaticRecording = true;
       else start(true);
-    } else stop('automaticDisabled');
+    } else {
+      automaticUpload?.clearFailure();
+      stop('automaticDisabled');
+    }
     try { localStorage.setItem(AUTOMATIC_DIAGNOSTICS_KEY, String(enabled)); }
     catch { error.value = '本次自动诊断选择已生效，但无法保存；下次启动请检查开关。'; }
   }
@@ -1084,6 +1088,7 @@ export function useDiagnosticReport(options: {
       if (disposed) return;
       await bridge.clearSavedDiagnosticReports();
       if (disposed) return;
+      automaticUpload?.clearFailure();
       resetVoice();
       aliases.clear(); membersByAlias.clear(); streamSegments.clear(); samples = []; sampleSizes = []; sampleBytes = 0;
       lastRoomDisconnect = null;

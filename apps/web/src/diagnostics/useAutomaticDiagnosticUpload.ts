@@ -1,5 +1,6 @@
 import { onScopeDispose, ref, watch } from 'vue';
 import { authenticatedFetch, readApiError } from '../auth/authApi';
+import { appendShareOutcome, isFailureId, restoreShareFailure, type ScreenShareOutcome, type ShareFailure } from './screenShareFailure';
 
 interface DiagnosticDigest {
   capturedAt: string;
@@ -20,6 +21,7 @@ export function useAutomaticDiagnosticUpload(options: {
   userId: string;
   ready: () => boolean;
   busy: () => boolean;
+  recordFailures: () => boolean;
   digest: () => DiagnosticDigest | null;
 }) {
   const desktop = window.lycanDesktop;
@@ -29,6 +31,11 @@ export function useAutomaticDiagnosticUpload(options: {
   const sentAt = ref(0);
   let key = '';
   let pending: DiagnosticDigest | null = null;
+  let failure: ShareFailure | null = null;
+  let previousFailureId: string | undefined;
+  let afterRestart = false;
+  let failureRetryAt = 0;
+  let failureAttempts = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let upload: AbortController | undefined;
   let running: Promise<void> | undefined;
@@ -39,9 +46,43 @@ export function useAutomaticDiagnosticUpload(options: {
   let startupDigest: DiagnosticDigest | null = null;
 
   function persist(nextEnabled: boolean, digest: DiagnosticDigest | null, lastSent: number) {
-    try { localStorage.setItem(key, JSON.stringify({ enabled: nextEnabled, pending: digest, sentAt: lastSent })); }
-    catch { error.value = '无法保存自动发送设置，请检查本机存储。'; return false; }
+    try {
+      localStorage.setItem(key, JSON.stringify({ enabled: nextEnabled, pending: digest, sentAt: lastSent,
+        failure, failureRetryAt, failureAttempts, previousFailureId }));
+    } catch { error.value = '无法保存自动发送设置，请检查本机存储。'; return false; }
     return true;
+  }
+
+  function clearFailure() {
+    if (!failure && !previousFailureId) return;
+    upload?.abort();
+    previousFailureId = undefined;
+    failure = null;
+    afterRestart = false;
+    failureAttempts = 0;
+    persist(enabled.value, pending, sentAt.value);
+  }
+
+  function expireFailure() {
+    if (failure && Date.now() - Date.parse(failure.events[0].time) >= day) clearFailure();
+    if (previousFailureId && Date.now() >= failureRetryAt) clearFailure();
+  }
+
+  function recordShareOutcome(outcome: ScreenShareOutcome) {
+    if (!enabled.value || stopped || closing || !options.recordFailures()) return;
+    expireFailure();
+    let next: ShareFailure | null;
+    try { next = appendShareOutcome(failure, outcome, afterRestart, previousFailureId); }
+    catch {
+      // 诊断失败不能中断共享的发布或清理。
+      error.value = '未能生成共享故障摘要。';
+      return;
+    }
+    if (next === failure) return;
+    previousFailureId = undefined;
+    failure = next;
+    persist(true, pending, sentAt.value);
+    schedule();
   }
 
   function retain() {
@@ -56,22 +97,52 @@ export function useAutomaticDiagnosticUpload(options: {
   function schedule() {
     clearTimeout(timer);
     if (!stopped && !closing && enabled.value && options.ready() && !upload) {
+      expireFailure();
       const cooldown = Math.max(sentAt.value + day, nextAttempt) - Date.now();
       const afterLeave = cooldown <= 0 && roomEnded && !options.busy();
       const startup = !afterLeave && cooldown <= 0 && !options.busy() ? startupDigest : null;
+      const dailyDelay = afterLeave ? leaveDelay : startup ? startupDelay : Math.max(60_000, cooldown);
+      // 只复用已有的唤醒，通话或传输结束后由 busy 的变化重新安排。
+      const failureDelay = failure && !options.busy()
+        ? Math.max(afterRestart ? startupDelay : leaveDelay, failureRetryAt - Date.now()) : Infinity;
       timer = setTimeout(() => {
+        if (failureDelay <= dailyDelay) {
+          running = attempt(null, 'failure');
+          return;
+        }
         startupDigest = null;
         if (afterLeave) roomEnded = false;
         running = attempt(startup, afterLeave ? 'left' : 'idle');
-      }, afterLeave ? leaveDelay : startup ? startupDelay : Math.max(60_000, cooldown));
+      }, Math.min(dailyDelay, failureDelay));
     }
   }
 
-  async function attempt(startup: DiagnosticDigest | null, trigger: 'idle' | 'left' | 'close') {
+  async function attempt(startup: DiagnosticDigest | null, trigger: 'idle' | 'left' | 'close' | 'failure') {
     if (!desktop || stopped || !enabled.value || !options.ready() || upload) return;
-    if (options.busy() || Date.now() < Math.max(sentAt.value + day, nextAttempt)) { schedule(); return; }
+    expireFailure();
+    const report = (trigger === 'failure' || trigger === 'close') && Date.now() >= failureRetryAt ? failure : null;
+    if (options.busy() || (!report && (trigger === 'failure' || Date.now() < Math.max(sentAt.value + day, nextAttempt)))) {
+      schedule();
+      return;
+    }
     const controller = upload = new AbortController();
     try {
+      if (report) {
+        await sendSummary('share-failure', { shareFailure: report }, controller);
+        if (!controller.signal.aborted) {
+          failureRetryAt = Date.now() + retryDelay;
+          error.value = '';
+          if (failure === report) {
+            // 退出已送达时只留下编号，限频期内重新共享可关联这次结果，不重发原报告。
+            previousFailureId = report.events.at(-1)?.stage === 'published' ? undefined : report.id;
+            failure = null;
+            afterRestart = false;
+            failureAttempts = 0;
+          }
+          persist(enabled.value, pending, sentAt.value);
+        }
+        return;
+      }
       if (!startup && trigger === 'idle') {
         const idle = await desktop.getSystemIdleState();
         if (controller.signal.aborted || options.busy() || !['idle', 'locked'].includes(idle.state) || idle.idleSeconds < 300) return;
@@ -84,21 +155,12 @@ export function useAutomaticDiagnosticUpload(options: {
         if (pending === digest && persist(true, null, sentAt.value)) pending = null;
         return;
       }
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
-      const body = await new Response(new Blob([JSON.stringify({
-        kind: 'lycansync-diagnostics', schemaVersion: 15, samples: [],
+      await sendSummary('automatic', {
         automaticSummary: {
           capturedAt: digest.capturedAt, clientVersion: digest.clientVersion, sampleCount: digest.sampleCount,
           peakLossPercent: digest.peakLossPercent, peakJitterMs: digest.peakJitterMs, disconnectReason: digest.disconnectReason,
         },
-      })]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
-      if (signal.aborted || !options.ready() || options.busy()) return;
-      if (body.size > 512 * 1024) throw new Error('自动诊断摘要超过大小上限。');
-      const response = await authenticatedFetch('/api/diagnostics/reports/automatic', {
-        method: 'POST', headers: { 'Content-Type': 'application/gzip' }, body,
-        signal,
-      });
-      if (!response.ok) throw await readApiError(response);
+      }, controller);
       if (!controller.signal.aborted) {
         sentAt.value = Date.now();
         if (pending === digest || Date.parse(pending?.capturedAt ?? '') <= Date.parse(digest.capturedAt)) pending = null;
@@ -107,13 +169,30 @@ export function useAutomaticDiagnosticUpload(options: {
       }
     } catch {
       if (!controller.signal.aborted) {
-        nextAttempt = Date.now() + retryDelay;
+        if (report) {
+          failureAttempts++;
+          failureRetryAt = Date.now() + retryDelay * Math.min(32, 2 ** (failureAttempts - 1));
+          persist(enabled.value, pending, sentAt.value);
+        } else nextAttempt = Date.now() + retryDelay;
         error.value = '自动发送暂未完成，将等下一次空闲时重试。';
       }
     } finally {
       upload = undefined;
       schedule();
     }
+  }
+
+  async function sendSummary(path: 'share-failure' | 'automatic', fields: object, controller: AbortController) {
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)]);
+    const json = JSON.stringify({ kind: 'lycansync-diagnostics', schemaVersion: 15, samples: [], ...fields });
+    const body = await new Response(new Blob([json]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+    if (!options.ready() || options.busy()) controller.abort();
+    signal.throwIfAborted();
+    if (body.size > (path === 'share-failure' ? 16 : 512) * 1024) throw new Error('自动诊断摘要超过大小上限。');
+    const response = await authenticatedFetch('/api/diagnostics/reports/' + path, {
+      method: 'POST', headers: { 'Content-Type': 'application/gzip' }, body, signal,
+    });
+    if (!response.ok || (path === 'share-failure' && response.status !== 204)) throw await readApiError(response);
   }
 
   function afterLeave() {
@@ -148,6 +227,10 @@ export function useAutomaticDiagnosticUpload(options: {
       enabled.value = false;
       upload?.abort();
       pending = null;
+      failure = null;
+      previousFailureId = undefined;
+      afterRestart = false;
+      failureAttempts = 0;
       startupDigest = null;
       roomEnded = false;
       schedule();
@@ -183,13 +266,19 @@ export function useAutomaticDiagnosticUpload(options: {
     if (enabled.value) {
       if (saved?.pending && typeof saved.pending.capturedAt === 'string') pending = saved.pending;
       startupDigest = pending;
+      failure = restoreShareFailure(saved?.failure);
+      if (!failure && isFailureId(saved?.previousFailureId)) previousFailureId = saved.previousFailureId;
+      afterRestart = failure !== null || !!previousFailureId;
+      if (Number.isSafeInteger(saved?.failureRetryAt)) failureRetryAt = Math.min(saved.failureRetryAt, Date.now() + day);
+      if (failure && Number.isSafeInteger(saved.failureAttempts)) failureAttempts = saved.failureAttempts;
     }
     available.value = true;
+    if (!options.recordFailures()) clearFailure();
     schedule();
   }).catch(() => { if (!stopped) error.value = '无法读取自动发送设置。'; });
   watch(options.busy, busy => {
     if (busy) upload?.abort();
-    if (roomEnded) schedule();
+    if (roomEnded || failure) schedule();
   }, { flush: 'sync' });
   watch(options.ready, ready => {
     if (ready) schedule();
@@ -199,5 +288,5 @@ export function useAutomaticDiagnosticUpload(options: {
     }
   }, { flush: 'sync' });
   onScopeDispose(stop);
-  return { available, enabled, error, sentAt, setEnabled, retain, afterLeave, beginClose, flushOnClose };
+  return { available, enabled, error, sentAt, setEnabled, retain, afterLeave, beginClose, flushOnClose, recordShareOutcome, clearFailure };
 }

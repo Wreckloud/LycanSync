@@ -16,7 +16,9 @@ import java.util.UUID;
 @Mapper
 public interface DiagnosticReportMapper {
     void insert(@Param("id") UUID id, @Param("userId") UUID userId, @Param("size") long size, @Param("gzip") byte[] gzip,
-                @Param("automatic") boolean automatic);
+                @Param("automatic") boolean automatic, @Param("shareFailureId") UUID shareFailureId);
+    boolean hasShareFailure(@Param("userId") UUID userId, @Param("failureId") UUID failureId);
+    boolean recentShareFailure(@Param("userId") UUID userId);
     int claimAutomaticUpload(@Param("userId") UUID userId);
     void expire();
     void expireAutomaticClaims();

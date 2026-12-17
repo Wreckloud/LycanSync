@@ -149,6 +149,39 @@ class AuthApplicationIT {
         mvc.perform(get(path).header("Authorization", owner)).andExpect(jsonPath("$.length()").value(0));
     }
 
+    @Test
+    void shareFailureHasIndependentQuotaAndOnlyAcknowledgesRetainedReports() throws Exception {
+        String owner = "Bearer " + registerAdmin();
+        String path = "/api/diagnostics/reports";
+        String id = "b95c81a6-0b5c-45af-9079-7bf39db9f311";
+        String failure = """
+                {"kind":"lycansync-diagnostics","schemaVersion":15,"samples":[],
+                 "shareFailure":{"id":"%s","clientVersion":"0.9.10","events":[
+                 {"time":"2026-12-17T06:13:01.000Z","source":"window","stage":"capture","code":"nativeVideoFirstFrameTimeout",
+                  "firstFrameMs":null,"receivedFrames":0,"submittedFrames":0,"writeFailures":0,"afterRestart":false}]}}
+                """.formatted(id);
+        String upload = path + "/share-failure";
+        byte[] second = gzip(failure.replace(id, "cd1941c3-a892-4813-b619-ae64dba2019c"));
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mvc.perform(post(upload).header("Authorization", owner).contentType("application/gzip").content(gzip(failure)))
+                    .andExpect(status().isNoContent());
+        }
+        mvc.perform(post(upload).header("Authorization", owner).contentType("application/gzip").content(second))
+                .andExpect(status().isTooManyRequests());
+        assertThat(jdbc.sql("SELECT count(*) FROM diagnostic_automatic_upload").query(Long.class).single()).isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM diagnostic_report WHERE share_failure_id IS NOT NULL").query(Long.class).single()).isOne();
+        jdbc.sql("UPDATE diagnostic_report SET uploaded_at = CURRENT_TIMESTAMP - INTERVAL '16 minutes'").update();
+        mvc.perform(post(upload).header("Authorization", owner).contentType("application/gzip").content(second))
+                .andExpect(status().isNoContent());
+        for (int i = 0; i < 3; i++) {
+            mvc.perform(post(path).header("Authorization", owner).contentType("application/gzip")
+                    .content(gzip("{\"kind\":\"lycansync-diagnostics\",\"samples\":[]}"))).andExpect(status().isNoContent());
+        }
+        mvc.perform(post(upload).header("Authorization", owner).contentType("application/gzip").content(second))
+                .andExpect(status().isTooManyRequests());
+        assertThat(jdbc.sql("SELECT count(*) FROM diagnostic_report WHERE NOT automatic").query(Long.class).single()).isEqualTo(3);
+    }
+
     private byte[] gzip(String json) throws Exception {
         var bytes = new ByteArrayOutputStream();
         try (var stream = new GZIPOutputStream(bytes)) { stream.write(json.getBytes(StandardCharsets.UTF_8)); }

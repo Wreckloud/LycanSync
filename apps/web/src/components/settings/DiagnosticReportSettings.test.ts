@@ -23,7 +23,8 @@ it.each([true, false])('自动记录为 %s 时开关、导出和手动操作保�
   expect(exportButton!.includes('disabled')).toBe(false);
   expect(html.includes('结束记录</button>')).toBe(!automatic);
   expect(html).toContain('包括通话成员的昵称和账号 ID。本机保存的副本会移除这些信息。');
-  expect(html).toContain('摘要不含其他成员的昵称和账号 ID。');
+  expect(html).toContain('不含画面、声音、窗口标题或其他成员信息。');
+  expect(html).toContain('共享出错时另发故障和重试结果，每 15 分钟最多一份');
   expect(html).toContain('问题说明会原样保留，分享前请检查。');
   expect(html).toContain('每 24 小时最多一份');
   expect(html).not.toContain('测试版默认开启');

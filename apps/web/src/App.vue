@@ -234,6 +234,7 @@ const rtc = reactive(useRtcRoom({
     screenShareStarted: callSounds.screenShareStarted,
     screenShareStopped: callSounds.screenShareStopped,
     voiceChange: (change): void => diagnosticReport.recordVoiceChange(change),
+    screenShareOutcome: (outcome): void => diagnosticReport.automaticUpload?.recordShareOutcome(outcome),
     disconnected: (reason): void => {
       diagnosticReport.recordRoomDisconnect(reason);
       callSounds.left();
