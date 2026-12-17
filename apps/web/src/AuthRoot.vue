@@ -184,7 +184,11 @@ async function initialize(automatic = false) {
     else if (response.status === 401) entryUser.value = null;
     else throw new Error('无法恢复登录，请稍后重试。');
   } catch (exception) {
-    if (!request.signal.aborted) error.value = exception instanceof Error ? exception.message : '无法连接服务器';
+    if (!request.signal.aborted) {
+      error.value = androidChat && exception instanceof TypeError
+        ? '连接不到本地测试服，请检查电脑上的联测服务和设备连接。'
+        : exception instanceof Error ? exception.message : '无法连接服务器';
+    }
   } finally {
     if (initializationRequest === request) {
       initializationRequest = null;

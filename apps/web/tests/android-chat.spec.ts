@@ -11,6 +11,7 @@ test('配对前核对测试服，账号退出和移除只使用本机会话，�
   const token = 't'.repeat(43);
   const calls: string[] = [];
   const back = () => page.evaluate(() => window.dispatchEvent(new Event('lycan:android-back', { cancelable: true })));
+  let connected = false;
   let multiDevice = false;
   let revoked = false;
   const button = (name: string) => page.getByRole('button', { name, exact: true });
@@ -19,7 +20,10 @@ test('配对前核对测试服，账号退出和移除只使用本机会话，�
     const path = new URL(request.url()).pathname;
     calls.push(path);
     const json = (body: unknown) => route.fulfill({ json: body });
-    if (path === '/api/auth/options') return json({ mode: 'invite', initialized: true, multiDevice, qqAvailable: true });
+    if (path === '/api/auth/options') {
+      if (!connected) return route.abort('connectionrefused');
+      return json({ mode: 'invite', initialized: true, multiDevice, qqAvailable: true });
+    }
     if (path === '/api/auth/devices/start') return json({ serverName: '测试服', code: '12345678', checkCode: '2468',
       proof: 'test-proof', expiresAt: new Date(Date.now() + 60000).toISOString() });
     if (path === '/api/auth/devices/exchange') {
@@ -58,6 +62,10 @@ test('配对前核对测试服，账号退出和移除只使用本机会话，�
   });
 
   await page.goto('/');
+  await expect(page.getByRole('alert')).toContainText('连接不到本地测试服');
+  await page.screenshot({ path: testInfo.outputPath('offline.png'), animations: 'disabled' });
+  connected = true;
+  await button('重新连接').tap();
   await expect(page.getByRole('alert')).toContainText('启用多设备登录');
   await expect(button('用其他设备登录')).toHaveCount(0);
   multiDevice = true;
