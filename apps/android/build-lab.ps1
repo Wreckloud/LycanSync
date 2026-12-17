@@ -1,19 +1,16 @@
 #Requires -Version 7
 # 仅构建本地群聊联测包。使用 Android SDK 和 JDK，不下载工具，不连接设备。
-param(
-    [string]$Sdk = $env:ANDROID_HOME,
-    [string]$UserDir = $env:ANDROID_USER_HOME
-)
+param([string]$Sdk = $env:ANDROID_HOME)
 
 $ErrorActionPreference = 'Stop'
-if (!$Sdk -or !$UserDir -or !$env:JAVA_HOME) {
-    throw '请指定 Android SDK、Android 用户目录和 JAVA_HOME。'
+if (!$Sdk -or !$env:JAVA_HOME) {
+    throw '请指定 Android SDK 和 JAVA_HOME。'
 }
 $tools = Join-Path $Sdk 'build-tools/35.0.0'
 $platform = Join-Path $Sdk 'platforms/android-35/android.jar'
 $jdk = Join-Path $env:JAVA_HOME 'bin'
-$key = Join-Path $UserDir 'debug.keystore'
-$output = [IO.Path]::GetFullPath("$PSScriptRoot/../../output/android-m2a")
+$key = Join-Path $PSScriptRoot 'secrets/debug.keystore'
+$output = [IO.Path]::GetFullPath("$PSScriptRoot/../../output/android")
 $apk = Join-Path $output 'LycanSync-chat-lab.apk'
 $work = Join-Path $output ([guid]::NewGuid().ToString('N'))
 
@@ -40,6 +37,7 @@ try {
     Invoke-BuildTool "$jdk/jar.exe" uf "$work/base.apk" -C "$work/dex" classes.dex -C $work assets
     Invoke-BuildTool "$tools/zipalign.exe" -f 4 "$work/base.apk" "$work/aligned.apk"
     if (!(Test-Path -LiteralPath $key)) {
+        New-Item -ItemType Directory -Path "$PSScriptRoot/secrets" -Force | Out-Null
         Invoke-BuildTool "$jdk/keytool.exe" -genkeypair -keystore $key -keyalg RSA -keysize 2048 -validity 10000 `
             -alias androiddebugkey -storepass android -keypass android -dname 'CN=Android Debug,O=Android,C=US'
     }
@@ -47,7 +45,9 @@ try {
         --v4-signing-enabled false --out "$work/signed.apk" "$work/aligned.apk"
     Invoke-BuildTool "$tools/apksigner.bat" verify --verbose "$work/signed.apk"
     Copy-Item -LiteralPath "$work/signed.apk" -Destination $apk
-    Get-FileHash -LiteralPath $apk -Algorithm SHA256
+    $digest = Get-FileHash -LiteralPath $apk -Algorithm SHA256
+    Set-Content -LiteralPath "$apk.sha256" -Value "$($digest.Hash)  $(Split-Path $apk -Leaf)" -Encoding ascii
+    $digest
 } finally {
     Pop-Location
     $folder = Get-Item -LiteralPath $work -ErrorAction SilentlyContinue
