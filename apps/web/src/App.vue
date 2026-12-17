@@ -1407,9 +1407,11 @@ function groupUnreadLabel(groupId: string) {
   return count ? `${count} 条新消息未读` : '';
 }
 
+const touchPointer = window.matchMedia('(pointer: coarse)');
 function groupRailLabel(group: GroupSummary) {
   const unread = groupUnreadLabel(group.id);
-  return `${group.name}${unread ? '，' + unread : ''}${groupHasVoiceActivity(group.id) ? '，当前有语音成员' : ''}，单击预览，双击加入语音`;
+  const hint = touchPointer.matches ? '点按预览，进入群聊后可加入语音' : '单击预览，双击加入语音';
+  return `${group.name}${unread ? '，' + unread : ''}${groupHasVoiceActivity(group.id) ? '，当前有语音成员' : ''}，${hint}`;
 }
 
 function groupRailDetail(groupId: string) {
@@ -1556,12 +1558,13 @@ function participantListening(participant: Participant) {
                 aria-controls="group-members-sidebar group-personal-card" :aria-expanded="membersOpen" @click="membersOpen = !membersOpen">
                 <MessageSquareText v-if="membersOpen" :size="18" /><Users v-else :size="18" />
               </IconButton>
-              <IconButton :label="showingJoinedGroup && viewingWindows?.detached ? '收回画面' : joinedGroupId === selectedGroup.id ? '离开当前群组语音' : '加入当前群组语音'"
+              <IconButton class="group-voice-action" :label="showingJoinedGroup && viewingWindows?.detached ? '收回画面' : joinedGroupId === selectedGroup.id ? '离开当前群组语音' : '加入当前群组语音'"
                 :class="{ 'is-danger': joinedGroupId === selectedGroup.id && !viewingWindows?.detached }"
                 :disabled="!!selectedGroup.suspendedAt || joiningGroupId !== null || showingJoinedGroup && viewingWindows?.returning"
                 @click="showingJoinedGroup && viewingWindows?.detached ? viewingWindows.returnWatching() : joinedGroupId === selectedGroup.id ? leaveVoice() : requestJoin(selectedGroup.id)">
-                <CornerUpLeft v-if="showingJoinedGroup && viewingWindows?.detached" :size="18" />
-                <LogOut v-else-if="joinedGroupId === selectedGroup.id" :size="18" /><Headphones v-else :size="18" />
+                <template v-if="showingJoinedGroup && viewingWindows?.detached"><CornerUpLeft :size="18" /><span>收回</span></template>
+                <template v-else-if="joinedGroupId === selectedGroup.id"><LogOut :size="18" /><span>离开</span></template>
+                <template v-else><Headphones :size="18" /><span>加入</span></template>
               </IconButton>
             </header>
           </div>

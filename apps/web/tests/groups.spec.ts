@@ -23,41 +23,48 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/api/rtc/room-occupancies', (route) => route.fulfill({ json: [] }));
 });
 
-test('预览不接管，点击加入直接按另一设备的语音版本切换，冲突后不自动重试', async ({ page }, testInfo) => {
-  const account = { id: userId, nickname: '小狼', avatar: '', administrator: false };
-  const group = { id: groupId, name: '周末联机', description: '今晚八点集合', avatar: '', role: 'MEMBER',
-    membersCanInvite: true, memberCount: 2, createdAt: '2026-12-06T00:00:00Z', updatedAt: '2026-12-06T00:00:00Z',
-    members: [{ userId, nickname: account.nickname, avatar: '', role: 'MEMBER' },
-      { userId: friendId, nickname: '群友', avatar: '', role: 'OWNER' }] };
-  const presence = { runId: null, privacyVersion: 1, canMigrate: false, status: 'ONLINE',
-    invisible: false, showActivity: false, showLastOnline: false };
-  const joins: { version: number; operationId: string; groupId: string }[] = [];
-  await page.route('**/api/auth/options', route => route.fulfill({ json: { mode: 'invite', initialized: true, multiDevice: true } }));
-  await page.route('**/api/auth/me', route => route.fulfill({ json: account }));
-  await page.route('**/api/auth/session', route => route.fulfill({ json: account }));
-  await page.route('**/api/presence/*', route => route.fulfill({ json: presence }));
-  await page.route('**/api/groups', route => route.fulfill({ json: [group] }));
-  await page.route(`**/api/groups/${groupId}`, route => route.fulfill({ json: group }));
-  await page.route(`**/api/groups/${groupId}/presence-changes*`, holdPresencePoll);
-  await page.route(`**/api/groups/${groupId}/messages**`, route => route.fulfill({ json: { messages: [], hasMore: false } }));
-  await page.route('**/api/rtc/room-summary*', route => route.fulfill({ json: { participantCount: 1,
-    participants: [{ participantIdentity: `user-${userId}:${friendId}`, displayName: '旧昵称' }] } }));
-  await page.route('**/api/rtc/voice-session', route => route.fulfill({ json: { version: 7,
-    state: 'ACTIVE', groupId, currentDevice: false, deviceName: '手机' } }));
-  await page.route('**/api/rtc/voice-session/leave', route => route.fulfill({ status: 204 }));
-  await page.route('**/api/rtc/token', route => {
-    joins.push(route.request().postDataJSON());
-    return route.fulfill({ status: 409 });
+for (const touch of [false, true]) test.describe(touch ? '触屏' : '鼠标', () => {
+  test.use(touch ? { hasTouch: true, viewport: { width: 390, height: 844 } } : {});
+
+  test('预览不接管，点击加入直接按另一设备的语音版本切换，冲突后不自动重试', async ({ page }, testInfo) => {
+    const account = { id: userId, nickname: '小狼', avatar: '', administrator: false };
+    const group = { id: groupId, name: '周末联机', description: '今晚八点集合', avatar: '', role: 'MEMBER',
+      membersCanInvite: true, memberCount: 2, createdAt: '2026-12-06T00:00:00Z', updatedAt: '2026-12-06T00:00:00Z',
+      members: [{ userId, nickname: account.nickname, avatar: '', role: 'MEMBER' },
+        { userId: friendId, nickname: '群友', avatar: '', role: 'OWNER' }] };
+    const presence = { runId: null, privacyVersion: 1, canMigrate: false, status: 'ONLINE',
+      invisible: false, showActivity: false, showLastOnline: false };
+    const joins: { version: number; operationId: string; groupId: string }[] = [];
+    await page.route('**/api/auth/options', route => route.fulfill({ json: { mode: 'invite', initialized: true, multiDevice: true } }));
+    await page.route('**/api/auth/me', route => route.fulfill({ json: account }));
+    await page.route('**/api/auth/session', route => route.fulfill({ json: account }));
+    await page.route('**/api/presence/*', route => route.fulfill({ json: presence }));
+    await page.route('**/api/groups', route => route.fulfill({ json: [group] }));
+    await page.route(`**/api/groups/${groupId}`, route => route.fulfill({ json: group }));
+    await page.route(`**/api/groups/${groupId}/presence-changes*`, holdPresencePoll);
+    await page.route(`**/api/groups/${groupId}/messages**`, route => route.fulfill({ json: { messages: [], hasMore: false } }));
+    await page.route('**/api/rtc/room-summary*', route => route.fulfill({ json: { participantCount: 1,
+      participants: [{ participantIdentity: `user-${userId}:${friendId}`, displayName: '旧昵称' }] } }));
+    await page.route('**/api/rtc/voice-session', route => route.fulfill({ json: { version: 7,
+      state: 'ACTIVE', groupId, currentDevice: false, deviceName: '手机' } }));
+    await page.route('**/api/rtc/voice-session/leave', route => route.fulfill({ status: 204 }));
+    await page.route('**/api/rtc/token', route => {
+      joins.push(route.request().postDataJSON());
+      return route.fulfill({ status: 409 });
+    });
+    await page.goto('/');
+    const join = page.getByRole('button', { name: '加入当前群组语音' });
+    await expect(page.locator('.voice-preview-member strong')).toHaveText('小狼');
+    await expect(join.getByText('加入', { exact: true })).toBeVisible({ visible: touch });
+    if (touch) await expect(page.locator('.group-button').first()).toHaveAccessibleName(/点按预览/);
+    expect(joins).toHaveLength(0);
+    await page.screenshot({ path: testInfo.outputPath('voice-preview.png'), animations: 'disabled' });
+    if (touch) await join.tap();
+    else await join.click();
+    await expect(page.getByText('语音状态已变化，请重新确认后再加入。')).toBeVisible();
+    await expect(page.locator('.switch-confirm')).toHaveCount(0);
+    expect(joins).toEqual([{ version: 7, operationId: expect.any(String), groupId }]);
   });
-  await page.goto('/');
-  const join = page.getByRole('button', { name: '加入当前群组语音' });
-  await expect(page.locator('.voice-preview-member strong')).toHaveText('小狼');
-  expect(joins).toHaveLength(0);
-  await page.screenshot({ path: testInfo.outputPath('voice-preview.png'), animations: 'disabled' });
-  await join.click();
-  await expect(page.getByText('语音状态已变化，请重新确认后再加入。')).toBeVisible();
-  await expect(page.locator('.switch-confirm')).toHaveCount(0);
-  expect(joins).toEqual([{ version: 7, operationId: expect.any(String), groupId }]);
 });
 
 test('普通成员可复制入群链接，收件人确认后才加入本服群组', async ({ page }, testInfo) => {

@@ -809,6 +809,12 @@ body:has(> .dialog-backdrop .dialog-panel:is(.dialog-confirm, .dialog-complex, .
   .personal-card.settings-footer { width: 176px; }
 }
 
+.group-voice-action > span { display: none; }
+@media (pointer: coarse) {
+  .group-voice-action { display: flex; align-items: center; gap: 5px; width: auto; padding-inline: 9px; }
+  .group-voice-action > span { display: inline; font-size: 13px; }
+}
+
 @media (max-width: 960px), (pointer: coarse) {
   :root:has(.app-shell > .titlebar:not(.desktop-titlebar)) { --titlebar-height: 0px; }
   .titlebar:not(.desktop-titlebar) { visibility: hidden; overflow: hidden; }
