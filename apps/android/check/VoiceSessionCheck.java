@@ -67,6 +67,10 @@ public final class VoiceSessionCheck {
                 }
             }
             if (path.equals("voice-session/activate") || path.equals("voice-session/leave")) {
+                if (session.mediaReady("first", true, true, true)
+                        || session.mediaReady("reconnected", true, true, true)) {
+                    throw new AssertionError("激活未完成或离开时仍允许使用媒体");
+                }
                 exchange.sendResponseHeaders(path.endsWith("leave") ? 204 : activate, -1);
             } else if (path.equals("token") && token == null) {
                 exchange.getResponseHeaders().add("Location", "/api/rtc/redirected");
@@ -84,12 +88,19 @@ public final class VoiceSessionCheck {
         String leave = "POST voice-session/leave";
         session = new VoiceSession(ChatOrigin.LAB, LOGIN);
         VoiceSession.Connection connection = session.join(GROUP);
-        if (!connection.token.equals("rtc") || !connection.identity.equals("me")) throw new AssertionError();
-        session.activate("first");
-        session.activate("reconnected");
+        if (!connection.token.equals("rtc") || session.mediaReady("first", true, true, true)) throw new AssertionError();
+        session.activate("me", "first");
+        if (session.mediaReady("first", false, true, true) || session.mediaReady("first", true, false, true)
+                || session.mediaReady("first", true, true, false) || session.mediaReady(null, true, true, true)
+                || !session.mediaReady("first", true, true, true)) throw new AssertionError("授权条件错误");
+        session.activate("me", "reconnected");
+        if (session.mediaReady("first", true, true, true) || !session.mediaReady("reconnected", true, true, true)) {
+            throw new AssertionError("重连未替换原连接");
+        }
         activate = 409;
-        rejected(() -> session.activate("taken-over"));
-        rejected(() -> session.activate("late"));
+        rejected(() -> session.activate("me", "taken-over"));
+        rejected(() -> session.activate("me", "late"));
+        if (session.mediaReady("reconnected", true, true, true)) throw new AssertionError("接管后未停止媒体");
         session.close();
         session.close();
         JSONObject request = new JSONObject(bodies.get(1));
@@ -99,6 +110,22 @@ public final class VoiceSessionCheck {
             throw new AssertionError("语音版本、群或重连身份错误");
         }
         verify(read, join, grant, grant, grant, leave);
+
+        activate = 204;
+        session = new VoiceSession(ChatOrigin.LAB, LOGIN);
+        session.join(GROUP);
+        rejected(() -> session.activate("other", "first"));
+        rejected(() -> session.activate("me", "first"));
+        session.close();
+        verify(read, join, leave);
+
+        session = new VoiceSession(ChatOrigin.LAB, LOGIN);
+        session.join(GROUP);
+        session.activate("me", "first");
+        session.cancel();
+        if (session.mediaReady("first", true, true, true)) throw new AssertionError("取消后仍允许使用媒体");
+        session.close();
+        verify(read, join, grant, leave);
 
         // 离房发生在状态查询发出之后。即使查询还未返回，也没有需要等待清理的入房操作。
         cancelAt = "close";
@@ -136,13 +163,12 @@ public final class VoiceSessionCheck {
             verify(read, join, leave);
         }
         token = TOKEN;
-        activate = 204;
         for (String step : List.of("voice-session", "token", "voice-session/activate")) {
             cancelAt = step;
             session = new VoiceSession(ChatOrigin.LAB, LOGIN);
             rejected(() -> {
                 session.join(GROUP);
-                session.activate("cancelled");
+                session.activate("me", "cancelled");
             });
             session.close();
             if (step.equals("voice-session")) verify(read);

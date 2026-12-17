@@ -23,7 +23,8 @@ final class VoiceSession implements AutoCloseable {
     private final String login;
     private final UUID operationId = UUID.randomUUID();
     private boolean requested;
-    private boolean credentialIssued;
+    private String expectedIdentity;
+    private volatile String activatedSid;
     private volatile boolean cancelled;
 
     VoiceSession(ChatOrigin origin, String login) {
@@ -35,12 +36,10 @@ final class VoiceSession implements AutoCloseable {
     static final class Connection {
         final String serverUrl;
         final String token;
-        final String identity;
 
-        Connection(String serverUrl, String token, String identity) {
+        Connection(String serverUrl, String token) {
             this.serverUrl = serverUrl;
             this.token = token;
-            this.identity = identity;
         }
     }
 
@@ -74,15 +73,18 @@ final class VoiceSession implements AutoCloseable {
         checkActive();
         String url = origin.voiceGateway;
         if (!url.equals(response.getString("serverUrl"))) throw new IOException("语音服务器地址不匹配");
-        Connection connection = new Connection(url, required(response, "token"), required(response, "participantIdentity"));
-        credentialIssued = true;
+        Connection connection = new Connection(url, required(response, "token"));
+        expectedIdentity = required(response, "participantIdentity");
         return connection;
     }
 
-    synchronized void activate(String participantSid) throws IOException {
+    synchronized void activate(String identity, String participantSid) throws IOException {
         checkActive();
-        if (!credentialIssued || participantSid == null || participantSid.trim().isEmpty()) {
-            throw new IllegalStateException("尚未取得语音连接");
+        activatedSid = null;
+        if (expectedIdentity == null || !expectedIdentity.equals(identity)
+                || participantSid == null || participantSid.trim().isEmpty()) {
+            cancel();
+            throw new IOException("无法确认当前语音连接，请重新加入");
         }
         try {
             request("voice-session/activate", operation().put("participantSid", participantSid), 15000, 204);
@@ -93,6 +95,13 @@ final class VoiceSession implements AutoCloseable {
             throw new IOException("无法提交语音连接信息", invalid);
         }
         checkActive();
+        activatedSid = participantSid;
+    }
+
+    // 激活响应和本地媒体权限可能以任意顺序到达，重连前的 SID 不能授权新连接。
+    boolean mediaReady(String currentSid, boolean canPublish, boolean canSubscribe, boolean canPublishData) {
+        return currentSid != null && currentSid.equals(activatedSid)
+                && canPublish && canSubscribe && canPublishData && !cancelled;
     }
 
     void cancel() {
