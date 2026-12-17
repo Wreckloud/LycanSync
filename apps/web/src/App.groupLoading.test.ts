@@ -93,7 +93,7 @@ function setup(withDetails = true) {
     joinedGroupDetail: ref<GroupDetail | null>(withDetails ? detail('one') : null), management: ref<{ group: GroupDetail } | null>(null),
     groupDetailFailure: ref<{ groupId: string; message: string } | null>(null),
     groupDetailError: ref(''), groupLoading: ref(false), detailRequests: new Map<string, AbortController>(),
-    pendingSwitchGroupId: ref<string | null>(null), viewerNotice: ref(''),
+    pendingSwitchGroupId: ref<string | null>(null), viewerNotice: ref(''), membersOpen: ref(false),
     findGroup: vi.fn((_id: string, _signal: AbortSignal) => request.promise),
     leaveVoice: vi.fn(), refreshGroups: vi.fn(async () => {}), refreshRoomOccupancies: vi.fn(async () => {}),
   };

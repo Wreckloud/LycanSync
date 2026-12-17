@@ -282,8 +282,19 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
   .settings-header { min-height: 56px; padding: 10px 16px; }
   .settings-content { padding: 16px; }
 }
-@media (max-width: 520px) {
-  .settings-view { --settings-sidebar-width: 132px; }
-  .settings-navigation > button { padding: 7px 8px; font-size: 13px; }
+@media (max-width: 600px) {
+  .settings-view {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-areas: 'sidebar' 'main';
+    padding-bottom: calc(var(--voice-bar-height) + var(--voice-bar-bottom-space));
+  }
+  .settings-sidebar { border: 0; }
+  .settings-navigation { flex-direction: row; overflow-x: auto; padding: 6px 10px; }
+  .settings-navigation > button { padding: 7px 10px; font-size: 13px; }
+  .settings-footer-space { display: none; }
+  .settings-about { grid-row: 1 / -1; }
+  .settings-header { min-height: 44px; padding-block: 6px; }
+  .settings-content { padding: 14px; scrollbar-gutter: auto; }
 }
 </style>

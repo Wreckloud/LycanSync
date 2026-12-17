@@ -58,8 +58,10 @@ function position(index: number) {
 function begin(event: PointerEvent, from: number) {
   if (!event.isPrimary || event.button !== 0 || press || props.blocked) return;
   // 拖动后紧接着的一次点击也可能被浏览器算成双击。
-  suppressDoubleClick = suppressClick;
+  suppressDoubleClick = suppressClick || event.pointerType === 'touch';
   suppressClick = false;
+  // 触屏滑动只滚动群列表，连点群头像也不能接管语音。
+  if (event.pointerType === 'touch') return;
   const rail = list.value!;
   const button = event.currentTarget as HTMLButtonElement;
   const step = button.offsetHeight + parseFloat(getComputedStyle(rail).rowGap);

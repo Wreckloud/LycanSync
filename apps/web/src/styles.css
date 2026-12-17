@@ -809,9 +809,17 @@ body:has(> .dialog-backdrop .dialog-panel:is(.dialog-confirm, .dialog-complex, .
   .personal-card.settings-footer { width: 176px; }
 }
 
-@media (max-width: 520px) {
-  .workspace { --member-panel-width: 132px; }
-  .personal-card.settings-footer { width: 132px; }
+@media (max-width: 960px), (pointer: coarse) {
+  :root:has(.app-shell > .titlebar:not(.desktop-titlebar)) { --titlebar-height: 0px; }
+  .titlebar:not(.desktop-titlebar) { visibility: hidden; overflow: hidden; }
+}
+
+@media (max-height: 500px) {
+  .group-header { height: auto; min-height: 54px; padding-block: 6px; }
+  .group-copy p { display: none; }
+  .voice-preview-content { display: flex; align-items: center; gap: 12px; padding-block: 4px; }
+  .voice-preview-content > :first-child { flex: none; margin: 0; }
+  .voice-preview { max-height: 28%; }
 }
 
 @media (max-width: 600px) {
@@ -819,6 +827,22 @@ body:has(> .dialog-backdrop .dialog-panel:is(.dialog-confirm, .dialog-complex, .
   .workspace { grid-template-columns: 56px minmax(0, 1fr); --rail-control-size: 42px; }
   .group-list { padding-inline: 5px; }
   .group-header, .voice-preview-content, .chat-panel, .callbar { padding-left: 10px; padding-right: 10px; }
+  .group-header { height: auto; min-height: 60px; padding-block: 8px; gap: 8px; }
+  .group-title-row h1 { font-size: 18px; }
+  .group-copy p:empty { display: none; }
+  .voice-preview-content { padding-block: 8px; }
+  /* 让聊天保持原尺寸，切换成员列表时不重建消息列表和草稿。 */
+  .group-conversation { grid-template-columns: minmax(0, 1fr); transition: none; }
+  .group-conversation > :is(.members-directory, .personal-card, .personal-card-space) {
+    grid-column: 1; width: 100%; border: 0; transition: none;
+  }
+  .group-conversation.member-sidebar-collapsed > :is(.members-directory, .personal-card, .personal-card-space) { display: none; }
+  .group-conversation > .members-directory-empty { display: none; }
+  .conversation-main:has(.group-empty) { grid-row: 1; }
+  .conversation-main.is-covered { visibility: hidden; }
+  .personal-card { grid-template-columns: 32px minmax(0, 1fr) 42px; }
+  .personal-card .icon-button { width: 42px; height: 42px; }
+  .personal-card.settings-footer { width: 100%; }
   .callbar { flex-wrap: wrap; }
   .call-state { flex-basis: 100%; }
 }

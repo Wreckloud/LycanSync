@@ -783,6 +783,71 @@ test('自己的消息可切到右侧，连续文字、引用、贴纸和文件�
   await expect(list.locator('.chat-message.is-own').first()).toHaveCSS('flex-direction', 'row');
 });
 
+test.describe('自适应群聊', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test.beforeEach(async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await mockChatShell(page);
+    await page.route('**/api/rtc/voice-time*', route => route.fulfill({ json: { seconds: 0 } }));
+    const friend = { ...group.members[0], userId: 'a1ae7096-049b-46ed-8e62-4f3dd0e7f80d', nickname: '小白', role: 'MEMBER' };
+    const room = { ...group, memberCount: 2, members: [...group.members, friend] };
+    const messages = ['晚上一起打两局？', '好呀，我刚到家。', '我在语音里了，等你来。'].map((content, index) => ({
+      ...chatMessage(index + 1), content,
+      ...(index === 1 ? {} : { senderUserId: friend.userId, senderNickname: friend.nickname }),
+    }));
+    await page.route('**/api/rtc/room-summary*', route => route.fulfill({ json: { participantCount: 1,
+      participants: [{ participantIdentity: 'user-' + friend.userId, displayName: friend.nickname }] } }));
+    await page.route('**/api/groups**', route => {
+      const { pathname, searchParams } = new URL(route.request().url());
+      if (pathname === '/api/groups') return route.fulfill({ json: [room] });
+      if (pathname.endsWith(groupId)) return route.fulfill({ json: room });
+      if (pathname.endsWith('/messages')) {
+        if (route.request().method() === 'POST') return route.fulfill({ status: 201, json: { ...chatMessage(4), content: '我来了' } });
+        if (searchParams.has('afterMessageId')) return new Promise<void>(() => {});
+        return route.fulfill({ json: { messages, hasMore: false, replySupported: true, deletionCursor: 0, editCursor: 0 } });
+      }
+      return route.fulfill({ status: 404 });
+    });
+    await mockTransferPresences(page);
+  });
+
+  test('切换成员、设置与横竖屏保留草稿，触屏连点群头像只预览', async ({ page }, testInfo) => {
+    const claims: string[] = [];
+    page.on('request', request => {
+      if (/\/api\/rtc\/(voice-session|token)/.test(request.url())) claims.push(request.url());
+    });
+    await page.goto('/');
+    const input = page.getByLabel('消息内容');
+    await expect(page.locator('.voice-preview-member strong')).toHaveText('小白');
+    const rail = page.locator('.group-button').first();
+    await rail.tap();
+    await rail.tap();
+    await input.fill('等我一下');
+    expect((await input.boundingBox())!.width).toBeGreaterThan(140);
+    await page.screenshot({ path: testInfo.outputPath('phone.png') });
+    await page.getByRole('button', { name: '群成员和设置' }).tap();
+    await expect(input).toBeHidden();
+    await expect(page.locator('.group-member-name')).toHaveCount(2);
+    await page.screenshot({ path: testInfo.outputPath('members.png') });
+    await page.getByRole('button', { name: '设置', exact: true }).tap();
+    await expect(page.locator('.settings-view')).toBeVisible();
+    await expect(page.locator('.app-content')).toBeHidden();
+    await page.screenshot({ path: testInfo.outputPath('settings.png') });
+    await page.getByRole('button', { name: '返回应用', exact: true }).tap();
+    await expect(page.locator('.settings-view')).toHaveCount(0);
+    await page.getByRole('button', { name: '返回群聊' }).tap();
+    for (const [width, height] of [[844, 390], [800, 1280], [1280, 800], [320, 600], [390, 844]] as const) {
+      await page.setViewportSize({ width, height });
+      await expect(input).toBeInViewport({ ratio: 1 });
+      await expect(input).toHaveValue('等我一下');
+      await expect(page.locator('#group-members-sidebar')).toBeVisible({ visible: width > 600 });
+      await page.screenshot({ path: testInfo.outputPath(`chat-${width}.png`) });
+    }
+    expect(claims).toEqual([]);
+  });
+});
+
 async function openComposer(page: Page) {
   await mockChatShell(page);
   await page.route('**/api/groups**', route => {

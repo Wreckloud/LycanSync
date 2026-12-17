@@ -8,7 +8,7 @@ import { useInitialLoading } from './profile/useInitialLoading';
 import { provideOwnVoiceTime } from './profile/useOwnVoiceTime';
 import { ArrowLeft, AudioLines, Copy, CornerUpLeft, Headphones,
   LoaderCircle, LogOut, Minus,
-  MousePointer2, Settings, Square, UserRound, X } from '@lucide/vue';
+  MessageSquareText, MousePointer2, Settings, Square, UserRound, Users, X } from '@lucide/vue';
 import { RemoteAudioTrack, Track, type Participant } from 'livekit-client';
 import ParticipantAccompaniment from './components/ParticipantAccompaniment.vue';
 import AccompanimentPicker from './components/AccompanimentPicker.vue';
@@ -780,7 +780,17 @@ onScopeDispose(() => {
   window.removeEventListener('blur', syncChatWindowFocus);
   document.removeEventListener('visibilitychange', syncChatWindowFocus);
 });
-const readingGroup = computed(() => chatWindowFocused.value && mainWindowVisible.value && !initialLoading.value
+const narrowWindow = window.matchMedia('(max-width: 600px)');
+const compactLayout = ref(narrowWindow.matches);
+const membersOpen = ref(false);
+function syncLayout() {
+  compactLayout.value = narrowWindow.matches;
+  membersOpen.value = false;
+}
+narrowWindow.addEventListener('change', syncLayout);
+onScopeDispose(() => narrowWindow.removeEventListener('change', syncLayout));
+watch(selectedGroupId, () => { membersOpen.value = false; });
+const readingGroup = computed(() => chatWindowFocused.value && mainWindowVisible.value && !initialLoading.value && !membersOpen.value
   && !settingsOpen.value && !settingsPresented.value && !props.interactionBlocked ? selectedGroupId.value : null);
 const { unread: unreadGroups, snapshots: chatSnapshots, forgetGroup: forgetChatActivity } = useChatActivity({ desktop,
   monitorSharePending: () => rtc.monitorSharePending,
@@ -791,7 +801,9 @@ const { unread: unreadGroups, snapshots: chatSnapshots, forgetGroup: forgetChatA
 });
 const personalMenuOpen = ref(false);
 const memberSidebarCollapsed = ref(false);
-const hideMemberSidebar = computed(() => selectedGroupId.value !== null && memberSidebarCollapsed.value);
+const hideMemberSidebar = computed(() => selectedGroupId.value !== null
+  && (compactLayout.value ? !membersOpen.value : memberSidebarCollapsed.value));
+watch(hideMemberSidebar, hidden => { if (hidden) personalMenuOpen.value = false; });
 const readingSettingsDocument = computed(() => settingsView.value?.readingDocument === true);
 const profileCardsBlocked = computed(() => Boolean(props.interactionBlocked || settingsOpen.value || !mainWindowVisible.value
   || editorOpen.value || management.value || captureRequest.value || pendingSwitchGroupId.value || rtc.remoteControlRequest));
@@ -801,7 +813,6 @@ const personalCardActive = computed(() => settingsOpen.value
   : !profileCardsBlocked.value && !hideMemberSidebar.value);
 function toggleMemberSidebar() {
   memberSidebarCollapsed.value = !memberSidebarCollapsed.value;
-  if (memberSidebarCollapsed.value) personalMenuOpen.value = false;
 }
 watch(profileCardsBlocked, blocked => { if (blocked) personalMenuOpen.value = false; });
 watch(readingSettingsDocument, reading => {
@@ -1408,6 +1419,7 @@ function groupRailDetail(groupId: string) {
 }
 
 function previewGroup(groupId: string) {
+  membersOpen.value = false;
   const changed = selectedGroupId.value !== groupId;
   selectedGroupId.value = groupId;
   if (changed || selectedGroupDetail.value?.id !== groupId || groupDetailError.value) {
@@ -1540,6 +1552,10 @@ function participantListening(participant: Participant) {
                 </div>
                 <p :title="selectedGroup.description || undefined">{{ selectedGroup.description }}</p>
               </div>
+              <IconButton v-if="compactLayout" :label="membersOpen ? '返回群聊' : '群成员和设置'"
+                aria-controls="group-members-sidebar group-personal-card" :aria-expanded="membersOpen" @click="membersOpen = !membersOpen">
+                <MessageSquareText v-if="membersOpen" :size="18" /><Users v-else :size="18" />
+              </IconButton>
               <IconButton :label="showingJoinedGroup && viewingWindows?.detached ? '收回画面' : joinedGroupId === selectedGroup.id ? '离开当前群组语音' : '加入当前群组语音'"
                 :class="{ 'is-danger': joinedGroupId === selectedGroup.id && !viewingWindows?.detached }"
                 :disabled="!!selectedGroup.suspendedAt || joiningGroupId !== null || showingJoinedGroup && viewingWindows?.returning"
@@ -1582,7 +1598,7 @@ function participantListening(participant: Participant) {
           </section>
         </Transition>
         <div class="group-conversation" :class="{ 'member-sidebar-collapsed': hideMemberSidebar }">
-          <div class="conversation-main">
+          <div class="conversation-main" :inert="membersOpen" :class="{ 'is-covered': membersOpen }">
             <GroupChat v-if="selectedGroup" :key="selectedGroup.id" :group="selectedGroup"
               :read-state="chatSnapshots.get(selectedGroup.id)" :reading="readingGroup === selectedGroup.id && !profileCardsBlocked"
               :switching-group="!initialLoading"
@@ -1593,7 +1609,7 @@ function participantListening(participant: Participant) {
               :members="selectedGroupDetail?.members ?? []" :user="user" @initial-load="initialChatGroupId = $event"
               @group-access-lost="rejectGroupAccess">
               <template #heading-action="{ preservePosition }">
-                <SidebarToggle v-if="!(showingJoinedGroup && viewingWindows?.inlineExpanded)" class="member-sidebar-toggle"
+                <SidebarToggle v-if="!compactLayout && !(showingJoinedGroup && viewingWindows?.inlineExpanded)" class="member-sidebar-toggle"
                   :label="hideMemberSidebar ? '展开右侧栏' : '收起右侧栏'"
                   :inert="!!voicePreviewTarget || (showingJoinedGroup && !!viewingTarget && !viewingWindows?.inlineFolded && !viewingWindows?.detached)"
                   aria-controls="group-members-sidebar group-personal-card" :expanded="!hideMemberSidebar"
