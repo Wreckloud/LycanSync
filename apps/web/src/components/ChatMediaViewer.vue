@@ -39,7 +39,7 @@ let disposed = false;
 const original = ref<{ url: string; width: number; height: number }>();
 const originalPercent = ref<number>();
 const originalFailed = ref(false);
-const autoLoadOriginal = computed(() => props.attachment.byteSize > 0 && props.attachment.byteSize <= 2 * 1024 * 1024);
+const autoLoadOriginal = computed(() => props.attachment.byteSize > 0 && props.attachment.byteSize <= 10 * 1024 * 1024);
 interface OriginalRequest {
   controller: AbortController;
   cachedOnly: boolean;

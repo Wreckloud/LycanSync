@@ -37,9 +37,9 @@ function setup(imageMessage = false, desktop = false, previewBlob?: Blob, localS
   return { scope, viewer, pending, decode, createObjectURL, revokeObjectURL, fetchAttachment, fetchFilePreview, videoPreviewStatus, fetchCompatibleVideo, emit };
 }
 
-it('恰好 2 MiB 的图片点开即加载，关闭时取消请求并忽略迟到的图片', async () => {
+it('恰好 10 MiB 的图片点开即加载，关闭时取消请求并忽略迟到的图片', async () => {
   const cache = { revision: 0, read: vi.fn().mockResolvedValue(null), write: vi.fn() };
-  const f = setup(true, false, new Blob(['thumb']), undefined, cache, 2 * 1024 * 1024);
+  const f = setup(true, false, new Blob(['thumb']), undefined, cache, 10 * 1024 * 1024);
   try {
     await f.viewer.load();
     await vi.waitFor(() => expect(f.pending).toHaveLength(1));
@@ -53,9 +53,9 @@ it('恰好 2 MiB 的图片点开即加载，关闭时取消请求并忽略迟到
   } finally { f.scope.stop(); }
 });
 
-it('超过 2 MiB 的图片原图未命中不联网，随后点击 HD 仍可加载', async () => {
+it('超过 10 MiB 的图片原图未命中不联网，随后点击 HD 仍可加载', async () => {
   const cache = { revision: 0, read: vi.fn().mockResolvedValue(null), write: vi.fn() };
-  const f = setup(true, false, new Blob(['thumb']), undefined, cache, 2 * 1024 * 1024 + 1);
+  const f = setup(true, false, new Blob(['thumb']), undefined, cache, 10 * 1024 * 1024 + 1);
   try {
     await f.viewer.load();
     await new Promise(resolve => setTimeout(resolve, 0));
@@ -71,7 +71,7 @@ it('超过 2 MiB 的图片原图未命中不联网，随后点击 HD 仍可加�
 it.each([true, false])('点 HD 接续未完成的原图缓存读取，命中 %s', async hit => {
   let finish!: (value: Blob | null) => void;
   const read = vi.fn(() => new Promise<Blob | null>(resolve => { finish = resolve; }));
-  const f = setup(true, false, new Blob(['thumb']), undefined, { read, write: vi.fn(), revision: 0 }, 3 * 1024 * 1024);
+  const f = setup(true, false, new Blob(['thumb']), undefined, { read, write: vi.fn(), revision: 0 }, 11 * 1024 * 1024);
   try {
     await f.viewer.load();
     const loading = f.viewer.loadOriginal();

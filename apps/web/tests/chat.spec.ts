@@ -2029,10 +2029,10 @@ test('原图失败保留预览并允许重试，大文件只在点击 HD 后读�
   await page.setViewportSize({ width: 1200, height: 830 });
   const original = readFileSync('../../services/api/src/main/resources/account/default.png');
   const thumbnail = readFileSync('../../services/api/src/main/resources/qq-site/site-icon.png');
-  const picture = imageMessage(1, 'picture', 689, 689);
-  picture.attachment!.byteSize = original.length;
+  const picture = fileMessage('A01', 'picture', '截图.png');
+  picture.attachment!.byteSize = 10 * 1024 * 1024;
   const large = fileMessage('A02', 'large', '图片.png');
-  large.attachment!.byteSize = 3 * 1024 * 1024;
+  large.attachment!.byteSize = 10 * 1024 * 1024 + 1;
   let requests = 0;
   let fileRequests = 0;
   let failFirst!: () => void;
@@ -2045,9 +2045,9 @@ test('原图失败保留预览并允许重试，大文件只在点击 HD 后读�
       json: { messages: url.searchParams.has('afterMessageId') ? [] : [picture, large], hasMore: false },
     });
     if (url.pathname.endsWith('/thumbnail')) return route.fulfill({ contentType: 'image/png', body: thumbnail });
-    if (url.pathname.endsWith('/attachments/picture')) {
+    if (url.pathname.endsWith('/files/picture')) {
       if (++requests === 1) return firstRequest.then(() => route.fulfill({ status: 503 }));
-      return route.fulfill({ contentType: 'image/png', body: original });
+      return route.fulfill({ contentType: 'application/octet-stream', body: original });
     }
     if (url.pathname.endsWith('/files/large')) {
       fileRequests++;
