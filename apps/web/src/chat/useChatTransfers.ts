@@ -7,6 +7,7 @@ export type DraftAttachment = {
   id: string;
   previewUrl: string;
   previewSize?: { width: number; height: number };
+  stickerName?: string;
   thumbnail?: string;
   backgroundImage?: boolean;
 } & (

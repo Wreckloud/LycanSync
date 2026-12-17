@@ -4,7 +4,7 @@ import { parse } from '@vue/compiler-sfc';
 import ts from 'typescript';
 import { computed, effectScope, nextTick, onScopeDispose, reactive, ref, watch } from 'vue';
 import { expect, it, vi } from 'vitest';
-import { chatMediaFrameStyle, CHAT_IMAGE_CACHE_LIMIT } from '../chat/chatMedia';
+import { chatMediaFrameStyle, CHAT_IMAGE_CACHE_LIMIT, CHAT_STICKER_SIZE } from '../chat/chatMedia';
 import type { AccountCache } from '../cache/localCache';
 import { ApiRequestError } from '../auth/authApi';
 
@@ -42,17 +42,43 @@ function setup(cache: AccountCache | null = null, byteSize = 20) {
   const emit = vi.fn();
   const window = new EventTarget();
   const navigator = { onLine: true };
-  const image = scope.run(() => runInNewContext(`${compiled}\n({ frame, source, thumbnail, error, originalAction, canLoadOriginal, observeFrame, load, imageFailed, openImage })`, {
+  const digests: Record<string, string[]> = {};
+  const image = scope.run(() => runInNewContext(`${compiled}\n({ frame, frameStyle, sticker, source, thumbnail, error, originalAction, canLoadOriginal, observeFrame, load, imageFailed, openImage })`, {
     computed, ref, watch, onScopeDispose, onMounted: () => {}, defineProps: () => props, defineEmits: () => emit,
-    chatMediaFrameStyle, CHAT_IMAGE_CACHE_LIMIT, inject: () => cache, ACCOUNT_CACHE: Symbol(), Blob, ApiRequestError,
+    chatMediaFrameStyle, CHAT_IMAGE_CACHE_LIMIT, CHAT_STICKER_SIZE, __CHAT_STICKER_DIGESTS__: digests, crypto, btoa,
+    inject: () => cache, ACCOUNT_CACHE: Symbol(), Blob, ApiRequestError,
     fetchAttachment, fetchChatThumbnail, fetchFilePreview: fetchAttachment, AbortController, Error, IntersectionObserver: FakeObserver,
     window, navigator, URL: { createObjectURL, revokeObjectURL },
   })) as { frame: { value: HTMLElement | null }; source: { value: string }; error: { value: string };
+    frameStyle: { value: ReturnType<typeof chatMediaFrameStyle> }; sticker: { value: boolean };
     thumbnail: { value: boolean }; originalAction: { value: string }; canLoadOriginal: { value: boolean }; observeFrame: () => void; load: () => Promise<void>; imageFailed: () => Promise<void>; openImage: () => void };
   image.frame.value = { closest: () => null } as unknown as HTMLElement;
   image.observeFrame();
-  return { scope, props, image, observers, pending, fetchAttachment, fetchChatThumbnail, createObjectURL, revokeObjectURL, emit, window, navigator };
+  return { scope, props, image, observers, pending, fetchAttachment, fetchChatThumbnail, createObjectURL, revokeObjectURL, emit, window, navigator, digests };
 }
+
+it('大尺寸贴纸加载前后都按 96 像素方框展示，同尺寸同字节的其他图片恢复原比例', async () => {
+  const blob = new Blob(['sticker']);
+  const f = setup(null, blob.size);
+  try {
+    const hash = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+    f.digests['512x256:' + blob.size] = [Buffer.from(hash).toString('base64')];
+    Object.assign(f.props, { width: 512, height: 256 });
+    await nextTick();
+    expect(f.image.frameStyle.value).toEqual(chatMediaFrameStyle(96, 96));
+    f.observers.at(-2)!.intersect();
+    f.pending[0].resolve(blob);
+    await vi.waitFor(() => expect(f.image.sticker.value).toBe(true));
+    expect(f.image.frameStyle.value).toEqual(chatMediaFrameStyle(96, 96));
+    f.props.attachmentId = 'photo';
+    await nextTick();
+    f.observers.at(-2)!.intersect();
+    f.pending[1].resolve(new Blob(['picture']));
+    await vi.waitFor(() => expect(f.image.source.value).not.toBe(''));
+    expect(f.image.sticker.value).toBe(false);
+    expect(f.image.frameStyle.value).toEqual(chatMediaFrameStyle(512, 256));
+  } finally { f.scope.stop(); }
+});
 
 it('断网时收到替换的图片，重连后可见预览只补试一次，不下载原图', async () => {
   const f = setup();

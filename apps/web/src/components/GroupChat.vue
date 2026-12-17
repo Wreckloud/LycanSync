@@ -27,7 +27,7 @@ import { findGroupMemberProfile, type GroupMemberProfile } from '../group/groupA
 import ChatFileMedia from './ChatFileMedia.vue';
 import ChatMediaViewer from './ChatMediaViewer.vue';
 import RecordingThumbnail from './settings/RecordingThumbnail.vue';
-import { chatMediaFormat, formatAttachmentSize, isEmptyChatImage } from '../chat/chatMedia';
+import { CHAT_STICKER_SIZE, chatMediaFormat, formatAttachmentSize, isEmptyChatImage } from '../chat/chatMedia';
 import DialogTransition from './DialogTransition.vue';
 import InlineFeedback from './InlineFeedback.vue';
 import { keepDialogFocus } from './dialogFocus';
@@ -36,7 +36,6 @@ import MarkdownText from './MarkdownText.vue';
 
 type PendingAttachment = DraftAttachment & {
   preparing: boolean;
-  stickerName?: string;
   originalFile?: File; optimizedImage?: File; sendOriginal?: boolean; originalLimit?: number;
   imageRequest?: AbortController;
   originalSizeError?: string;
@@ -498,7 +497,7 @@ async function addSticker(source: string, name: string) {
   }
   const item = reactive<PendingAttachment>({ id: loading.id, kind: 'IMAGE', stickerName: name,
     file: new File([image], name + '.png', { type: image.type }), previewUrl: source, preparing: true,
-    previewSize: { width: 96, height: 96 } });
+    previewSize: { width: CHAT_STICKER_SIZE, height: CHAT_STICKER_SIZE } });
   await prepareAttachment(item, index);
 }
 
@@ -679,7 +678,7 @@ async function submit(restoreFocus = false) {
       ? { id: draft.id, recordingId: draft.recordingId, kind: 'FILE', file: draft.file, previewUrl: draft.previewUrl }
       : { id: draft.id, kind: draft.sendOriginal ? 'FILE' : draft.kind, file: draft.file, previewUrl: draft.previewUrl,
           previewSize: !draft.sendOriginal && draft.kind === 'IMAGE' ? draft.previewSize : undefined,
-          thumbnail: draft.thumbnail, backgroundImage: !draft.sendOriginal && draft.backgroundImage };
+          stickerName: draft.stickerName, thumbnail: draft.thumbnail, backgroundImage: !draft.sendOriginal && draft.backgroundImage };
     transfers.enqueue(groupId, attachment, !hasContent && index === 0 ? replyTo : undefined);
   });
   if (hasContent) transfers.enqueue(groupId, content, replyTo);

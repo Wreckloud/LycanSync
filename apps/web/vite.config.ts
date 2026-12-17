@@ -10,10 +10,12 @@ const projectRoot = fileURLToPath(new URL('../..', import.meta.url));
 
 // 历史消息只保存图片，按原文件生成指纹，避免把同尺寸的普通图片当作贴纸。
 const stickerDir = new URL('./public/stickers/', import.meta.url);
-const stickerDigests: Record<number, string[]> = {};
+const stickerDigests: Record<string, string[]> = {};
 for (const file of readdirSync(stickerDir).filter(name => name.endsWith('.png'))) {
   const png = readFileSync(new URL(file, stickerDir));
-  (stickerDigests[png.length] ??= []).push(createHash('sha256').update(png).digest('base64'));
+  // PNG 的 IHDR 保存素材像素尺寸，与聊天中展示的尺寸无关。
+  const key = `${png.readUInt32BE(16)}x${png.readUInt32BE(20)}:${png.length}`;
+  (stickerDigests[key] ??= []).push(createHash('sha256').update(png).digest('base64'));
 }
 
 export default defineConfig(({ mode }) => ({

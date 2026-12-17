@@ -118,8 +118,21 @@ test('纯文字修改沿用底部输入框，回车保存后保留发送时间',
 test('底部修改原消息并换图，保留引用、位置和未发草稿', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1040, height: 840 });
   await mockChatShell(page);
-  const original = readFileSync('public/stickers/peek.png');
-  const replacement = readFileSync('public/stickers/heart.png');
+  // 换图使用实际宽高与消息一致的普通图片，避免把拉宽的贴纸当作聊天效果。
+  const mapImage = async (gate: string) => Buffer.from(await page.evaluate(label => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 350;
+    canvas.height = 180;
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = '#c6e3db';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = '#213e36';
+    context.font = 'bold 26px sans-serif';
+    context.fillText(label, 34, 94);
+    return canvas.toDataURL().split(',')[1]!;
+  }, gate), 'base64');
+  const original = await mapImage('西门集合');
+  const replacement = await mapImage('北门集合');
   const when = (minute: number) => {
     const time = new Date();
     time.setHours(20, minute, 0, 0);
@@ -128,10 +141,11 @@ test('底部修改原消息并换图，保留引用、位置和未发草稿', as
   const peer = { senderUserId: 'peer', senderNickname: '归芒' };
   const first = { ...chatMessage(1), ...peer, content: '今晚从哪个门进？', createdAt: when(32) };
   const source = { ...imageMessage(2, 'old', 350, 180), content: '走西门，门口集合。', createdAt: when(34) };
+  source.attachment!.byteSize = original.length;
   const reply = { ...chatMessage(3), ...peer, content: '这张是昨天的吧？今天好像走北门。', createdAt: when(36),
     replyTo: { id: source.id, available: true, senderNickname: '维克罗德', type: source.type, preview: null, fileName: null } };
   const updated = { ...source, content: '走北门，过桥集合。', editSequence: 4, editedAt: when(39),
-    attachment: { ...source.attachment!, id: 'new' } };
+    attachment: { ...source.attachment!, id: 'new', byteSize: replacement.length } };
   let saved = false;
   let attempts = 0;
   await page.route('**/api/auth/me', route => route.fulfill({ json: { ...user, nickname: '维克罗德',
@@ -1841,8 +1855,8 @@ test('空频道恢复后更新历史分页状态，带游标轮询不清除它',
 test('切群时等待贴纸预览不闪加载原图按钮', async ({ page }, testInfo) => {
   await mockChatShell(page);
   const other = { ...group, id: 'f45d69f7-ea7d-4a4f-b0bb-b17d91b78dc2', name: '第二群组' };
-  const sticker = imageMessage(1, 'sticker', 96, 96);
   const png = readFileSync('public/stickers/facepalm.png');
+  const sticker = imageMessage(1, 'sticker', png.readUInt32BE(16), png.readUInt32BE(20));
   sticker.attachment!.byteSize = png.length;
   let release!: () => void;
   const pending = new Promise<void>(resolve => { release = resolve; });
@@ -1871,13 +1885,17 @@ test('切群时等待贴纸预览不闪加载原图按钮', async ({ page }, tes
   await expect(page.locator('.app-loading')).toBeHidden();
   const frame = page.locator('.chat-image-frame');
   await expect(frame.locator('.chat-media-placeholder')).toBeVisible();
+  await expect(frame).toHaveCSS('width', '96px');
+  await expect(frame).toHaveCSS('height', '96px');
   await expect(frame.locator('button')).toHaveCount(0);
   const article = page.locator('[data-message-id="A01"]');
   await expect(frame).toBeInViewport({ ratio: 1 });
   await article.screenshot({ path: testInfo.outputPath('waiting.png'), animations: 'disabled' });
   release();
   const preview = frame.getByRole('img');
-  await expect(preview).toHaveJSProperty('naturalWidth', 96);
+  await expect(preview).toHaveJSProperty('naturalWidth', sticker.attachment!.width);
+  await expect(frame).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(frame).toHaveCSS('border-radius', '0px');
   // 快速命中缓存时也要捕获两次断言之间短暂出现过的按钮。
   await page.evaluate(() => {
     new MutationObserver(() => {
@@ -1888,7 +1906,9 @@ test('切群时等待贴纸预览不闪加载原图按钮', async ({ page }, tes
     await page.getByRole('button', { name: /第二群组，单击预览/ }).click();
     await expect(page.locator('[data-message-id="B01"]')).toBeVisible();
     await page.getByRole('button', { name: /周末开黑，单击预览/ }).click();
-    await expect(preview).toHaveJSProperty('naturalWidth', 96);
+    await expect(preview).toHaveJSProperty('naturalWidth', sticker.attachment!.width);
+    await expect(preview).toHaveCSS('width', '96px');
+    await expect(preview).toHaveCSS('height', '96px');
   }
   expect(await page.locator('body').getAttribute('data-arrow-flashed')).toBeNull();
   expect(thumbnails).toBe(0);
@@ -1900,8 +1920,9 @@ test('切群时等待贴纸预览不闪加载原图按钮', async ({ page }, tes
 
 test('和贴纸尺寸、字节数都相同的普通图片仍能查看原图', async ({ page }) => {
   await mockChatShell(page);
-  const size = readFileSync('public/stickers/facepalm.png').length;
-  const photo = imageMessage(1, 'photo', 96, 96);
+  const original = readFileSync('public/stickers/facepalm.png');
+  const size = original.length;
+  const photo = imageMessage(1, 'photo', original.readUInt32BE(16), original.readUInt32BE(20));
   photo.attachment!.byteSize = size;
   const png = Buffer.alloc(size);
   readFileSync('public/stickers/angry.png').copy(png);
@@ -2781,6 +2802,7 @@ for (const side of ['左', '右']) test(`图片后台上传时后图和文字先
     }
     const uploading = page.locator('.chat-transfer-image .chat-inline-media');
     await expect(uploading).toHaveCount(2);
+    await expect(page.locator('.chat-transfer-image.is-sticker .chat-inline-media')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     for (const media of await uploading.all()) {
       const region = (await media.boundingBox())!;
       const cancel = (await media.getByRole('button', { name: '取消发送' }).boundingBox())!;
