@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { androidChat, handleAndroidBack } from './androidChat';
+import { androidChat, androidLab, handleAndroidBack } from './androidChat';
 import { multiDeviceEnabled, setMultiDeviceEnabled } from './auth/multiDevice';
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { ChevronDown, Minus, Square, UserRound, X } from '@lucide/vue';
@@ -150,12 +150,11 @@ async function initialize(automatic = false) {
   error.value = '';
   try {
     setMultiDeviceEnabled(false);
+    if (androidChat) initialized.value = null;
     const options = await authRequest<{ multiDevice?: boolean; mode: 'invite'; qqAvailable?: boolean; initialized?: boolean }>('options', 'GET', undefined, request.signal);
     if (request.signal.aborted) return;
     if (options.mode !== 'invite') throw new Error('服务器尚未启用邀请登录，请联系服主。');
-    if (androidChat && (options.multiDevice !== true || options.initialized !== true)) {
-      throw new Error('此测试包需要已启用多设备登录的测试服务器。');
-    }
+    if (androidChat && options.initialized !== true) throw new Error('服务器尚未激活，请联系服主。');
     setMultiDeviceEnabled(options.multiDevice === true);
     qqAvailable.value = !androidChat && Boolean(options.qqAvailable);
     initialized.value = typeof options.initialized === 'boolean' ? options.initialized : null;
@@ -186,7 +185,7 @@ async function initialize(automatic = false) {
   } catch (exception) {
     if (!request.signal.aborted) {
       error.value = androidChat && exception instanceof TypeError
-        ? '连接不到本地测试服，请检查电脑上的联测服务和设备连接。'
+        ? androidLab ? '连接不到本地测试服，请检查电脑上的联测服务和设备连接。' : '连接不到服务器，请检查网络后重试。'
         : exception instanceof Error ? exception.message : '无法连接服务器';
     }
   } finally {
@@ -514,12 +513,13 @@ onMounted(async () => {
           </div>
           <template v-if="!entryUser">
             <div class="auth-guest">
-              <p v-if="androidChat">群聊测试版仅供本地联测，请用已登录的测试设备确认配对。</p>
+              <p v-if="androidChat && initialized && !multiDeviceEnabled()">当前只支持一台设备登录。恢复登录后，原设备会退出。</p>
+              <p v-else-if="androidChat && initialized">在已登录设备的「账号设置 → 管理设备」中确认，原设备会保持登录。</p>
               <p v-else-if="initialized === false">服务器尚未激活，请等待服主完成激活。</p>
               <p v-else-if="initialized === true && multiDeviceEnabled()">已有账号可用已登录的设备确认登录。首次加入请使用邀请链接。</p>
               <p v-else-if="initialized === true && qqAvailable">已绑定 QQ 的账号可直接登录。首次注册请先打开邀请链接。</p>
               <p v-else-if="initialized === true">使用服主分享的邀请链接即可加入。更换设备或需要重新登录时，请向服主获取新的恢复链接。</p>
-              <p v-else>暂时无法确认服务器是否已激活，请重新连接。</p>
+              <p v-else-if="!androidChat">暂时无法确认服务器是否已激活，请重新连接。</p>
             </div>
           </template>
           <div v-if="error && !removeConfirm" class="button-actions">
@@ -529,6 +529,8 @@ onMounted(async () => {
         <p v-if="error && !removeConfirm && !logoutTarget" role="alert" class="auth-error">{{ error }}</p>
         <section v-if="ready" class="auth-server-settings">
           <template v-if="!entryUser">
+            <ManualAccessLink v-if="androidChat && initialized && !multiDeviceEnabled()" v-model:checking="checkingLink"
+              label="邀请或登录链接" :disabled="submitting || removing" @offer="receiveEntryOffer" />
             <button v-if="initialized && multiDeviceEnabled()" class="confirm-button" type="button"
               :disabled="qq.busy.value || checkingLink || serverSaving || submitting || removing" @click="pairingOpen = true">用其他设备登录</button>
             <div v-if="qqAvailable" class="auth-qq-login">

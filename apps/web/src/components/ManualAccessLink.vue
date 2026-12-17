@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onScopeDispose, ref } from 'vue';
+import { androidChat, parseAndroidAccessLink } from '../androidChat';
 import type { EntryOffer } from '../auth/accountAccess';
 import InlineFeedback from './InlineFeedback.vue';
 
@@ -12,11 +13,11 @@ let disposed = false;
 onScopeDispose(() => { disposed = true; if (checking.value) checking.value = false; });
 
 async function checkLink() {
-  if (!window.lycanDesktop || checking.value || props.disabled || props.savedAccount) return;
+  if (checking.value || props.disabled || props.savedAccount) return;
   checking.value = true;
   error.value = '';
   try {
-    const offer = await window.lycanDesktop.parseAccessLink(link.value);
+    const offer = androidChat ? parseAndroidAccessLink(link.value) : await window.lycanDesktop!.parseAccessLink(link.value);
     if (disposed || props.savedAccount) return;
     if (props.ownerOnly && 'groupCode' in offer) {
       error.value = '这是群组邀请，请粘贴服务器终端生成的链接。';

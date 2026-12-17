@@ -1,5 +1,18 @@
-// 只限制 Android 群聊测试包。窗口宽度、触摸屏和浏览器标识都不决定通话能力。
+// 只限制 Android 群聊包。窗口宽度、触摸屏和浏览器标识都不决定通话能力。
 export const androidChat = import.meta.env.MODE === 'android-chat';
+export const androidLab = androidChat && window.location.protocol === 'http:';
+
+// 手机包只有一个服务器。只解析本服生成的网页链接，不访问粘贴的地址。
+export function parseAndroidAccessLink(value: string) {
+  const server = window.location.origin;
+  const prefix = server + '/join#token=';
+  const link = value.trim();
+  const token = link.slice(prefix.length);
+  if (!link.startsWith(prefix) || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+    throw new Error('请粘贴本服完整的邀请或登录链接。');
+  }
+  return { server, token };
+}
 
 // 旧版系统 WebView 已支持单独的取消和超时，但不能组合两者。任一路结束都移除其余监听。
 export function combineAbortSignals(signals: AbortSignal[]): AbortSignal {

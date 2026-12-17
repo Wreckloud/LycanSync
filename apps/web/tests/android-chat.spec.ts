@@ -71,10 +71,10 @@ test('配对前核对测试服，账号退出和移除只使用本机会话，�
   await page.screenshot({ path: testInfo.outputPath('offline.png'), animations: 'disabled' });
   connected = true;
   await button('重新连接').tap();
-  await expect(page.getByRole('alert')).toContainText('启用多设备登录');
+  await expect(page.getByLabel('邀请或登录链接')).toBeVisible();
   await expect(button('用其他设备登录')).toHaveCount(0);
   multiDevice = true;
-  await button('重新连接').tap();
+  await page.reload();
   await expect(button('用其他设备登录')).toBeVisible();
   await expect(button('QQ 登录')).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('login.png'), animations: 'disabled' });
@@ -138,4 +138,47 @@ test('配对前核对测试服，账号退出和移除只使用本机会话，�
   await expect(button('用其他设备登录')).toBeVisible();
   expect(revoked).toBe(true);
   expect(calls.filter(path => /^\/api\/(rtc\/(token|voice-session)|auth\/devices\/remove)/.test(path))).toEqual([]);
+});
+
+test('单端服只检查本服链接，取消不兑换，确认服主登录前说明旧设备会退出', async ({ page }, testInfo) => {
+  const token = 'x'.repeat(43);
+  const user = { id: crypto.randomUUID(), nickname: '小狼', administrator: true, avatar: '' };
+  let previews = 0;
+  let redemptions = 0;
+  await page.route('**/api/**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === '/api/auth/options') return route.fulfill({ json: { mode: 'invite', initialized: true, multiDevice: false } });
+    if (path === '/api/auth/access/preview') {
+      expect(request.postDataJSON()).toEqual({ token });
+      previews++;
+      return route.fulfill({ json: { kind: 'OWNER_LOGIN', status: 'PENDING', serverName: '测试服' } });
+    }
+    if (path === '/api/auth/access/redeem') {
+      expect(request.postDataJSON().token).toBe(token);
+      redemptions++;
+      return route.fulfill({ json: { user, sessionToken: 's'.repeat(43) } });
+    }
+    return route.fulfill({ status: 401 });
+  });
+  await page.goto('/');
+  const input = page.getByLabel('邀请或登录链接');
+  await expect(input).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('single.png'), animations: 'disabled' });
+  const link = new URL('/join#token=' + token, page.url()).href;
+  for (const invalid of ['https://other.invalid/join#token=' + token, link + '&token=' + token]) {
+    await input.fill(invalid);
+    await page.getByRole('button', { name: '检查链接' }).tap();
+    await expect(page.getByText('请粘贴本服完整的邀请或登录链接。')).toBeVisible();
+  }
+  expect(previews).toBe(0);
+  for (const action of ['取消', '确认登录']) {
+    await input.fill(link);
+    await page.getByRole('button', { name: '检查链接' }).tap();
+    await expect(page.getByText(/旧设备会退出登录/)).toBeVisible();
+    expect(redemptions).toBe(0);
+    await page.getByRole('button', { name: action, exact: true }).tap();
+  }
+  await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible();
+  expect(redemptions).toBe(1);
 });
