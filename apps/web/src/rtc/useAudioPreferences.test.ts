@@ -14,6 +14,20 @@ function memoryStorage() {
 afterEach(() => vi.useRealTimers());
 
 describe('useAudioPreferences', () => {
+  it('语音直连默认关闭，仅记住本机当前账号明确开启的选择，撤回立即保存', () => {
+    const storage = memoryStorage();
+    const scope = effectScope();
+    const load = (id: string) => scope.run(() => useAudioPreferences(id, storage))!;
+    const first = load('a');
+    expect(first.directVoice.value).toBe(false);
+    first.setDirectVoice(true);
+    expect(load('b').directVoice.value).toBe(false);
+    const next = load('a');
+    expect(next.directVoice.value).toBe(true);
+    next.setDirectVoice(false);
+    expect(load('a').directVoice.value).toBe(false);
+    scope.stop();
+  });
   it('保存失败保留当前音量并显示错误，重试保存最新状态后清除错误且不再重复写入', () => {
     vi.useFakeTimers();
     const storage = memoryStorage();

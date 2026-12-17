@@ -22,6 +22,7 @@ export function useAudioPreferences(userId: string,
   const focusedShareVolume = ref(stored.focusedShareVolume);
   const focusedMediaBackground = ref(stored.focusedMediaBackground);
   const voiceVolumeBalance = ref(stored.voiceVolumeBalance);
+  const directVoice = ref(stored.directVoice);
   const lowLatency = ref(stored.lowLatency);
   const processing = reactive<AudioProcessingSettings>({
     echoCancellation: stored.echoCancellation,
@@ -46,6 +47,7 @@ export function useAudioPreferences(userId: string,
       focusedShareVolume: focusedShareVolume.value,
       focusedMediaBackground: focusedMediaBackground.value,
       voiceVolumeBalance: voiceVolumeBalance.value,
+      directVoice: directVoice.value,
       lowLatency: lowLatency.value,
       ...processing,
       participantVolumes: Object.fromEntries(participantVolumes),
@@ -175,6 +177,14 @@ export function useAudioPreferences(userId: string,
     return true;
   }
 
+  function setDirectVoice(enabled: boolean) {
+    if (directVoice.value === enabled) return;
+    directVoice.value = enabled;
+    // 直接保存授权和撤回，不等待音量滑块的合并写入。
+    dirty = true;
+    saveNow();
+  }
+
   function setLowLatency(enabled: boolean) {
     if (lowLatency.value === enabled) return;
     lowLatency.value = enabled;
@@ -196,6 +206,8 @@ export function useAudioPreferences(userId: string,
     focusedShareVolume,
     focusedMediaBackground,
     voiceVolumeBalance,
+    directVoice,
+    setDirectVoice,
     lowLatency,
     setLowLatency,
     processing,

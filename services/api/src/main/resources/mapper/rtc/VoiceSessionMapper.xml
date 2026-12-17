@@ -10,6 +10,10 @@
     <select id="find" resultType="com.lycansync.api.rtc.model.VoiceSession" useCache="false">
         SELECT * FROM rtc_voice_session WHERE user_id = #{userId}
     </select>
+    <select id="diagnosticOwnerId" resultType="string" useCache="false">
+        SELECT u.id::text FROM app_user u JOIN group_member gm ON gm.user_id = u.id
+        WHERE gm.group_id = #{groupId} AND u.administrator AND u.banned_at IS NULL AND u.deleted_at IS NULL
+    </select>
     <select id="lockRoom" resultType="com.lycansync.api.rtc.model.VoiceSession" flushCache="true" useCache="false">
         SELECT * FROM rtc_voice_session WHERE room_key = #{roomKey} AND state != 'IDLE' ORDER BY user_id FOR UPDATE
     </select>

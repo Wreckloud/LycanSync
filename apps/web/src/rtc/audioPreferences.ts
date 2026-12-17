@@ -16,6 +16,7 @@ export interface AudioPreferences extends AudioProcessingSettings {
   focusedShareVolume: number;
   focusedMediaBackground: FocusedMediaBackground;
   voiceVolumeBalance: boolean;
+  directVoice: boolean;
   lowLatency: boolean;
   participantVolumes: Record<string, number>;
   participantLastAudibleVolumes: Record<string, number>;
@@ -38,6 +39,7 @@ export const DEFAULT_AUDIO_PREFERENCES: AudioPreferences = {
   focusedShareVolume: 0.50,
   focusedMediaBackground: 'reduce',
   voiceVolumeBalance: true,
+  directVoice: false,
   lowLatency: true,
   echoCancellation: true,
   noiseSuppression: true,
@@ -118,6 +120,7 @@ export function loadAudioPreferences(userId: string, storage: Pick<Storage, 'get
       focusedMediaBackground: stored.focusedMediaBackground === 'mute' || stored.focusedMediaBackground === 'keep'
         ? stored.focusedMediaBackground : DEFAULT_AUDIO_PREFERENCES.focusedMediaBackground,
       voiceVolumeBalance: stored.voiceVolumeBalance !== false,
+      directVoice: stored.directVoice === true,
       lowLatency: typeof stored.lowLatency === 'boolean' ? stored.lowLatency : DEFAULT_AUDIO_PREFERENCES.lowLatency,
       echoCancellation: stored.echoCancellation !== false,
       noiseSuppression: stored.noiseSuppression !== false,

@@ -73,10 +73,11 @@ export class VoiceHealth {
   }
 }
 
-type VoiceReason = 'waiting-for-media' | 'media-unavailable' | 'signal-stale' | 'concealment' | 'packet-gap'
-  | 'media-ready' | 'stable-again' | 'disconnected' | 'signal-error' | 'peer-restarted' | 'peer-stopped'
-  | 'negotiation-error' | 'connection-failed' | 'no-candidate' | 'timeout' | 'stats-error'
-  | 'member-left' | 'mic-or-access-changed' | 'disabled' | 'proxy' | 'session-ended';
+export const VOICE_REASONS = ['waiting-for-media', 'media-unavailable', 'signal-stale', 'concealment', 'packet-gap',
+  'media-ready', 'stable-again', 'disconnected', 'signal-error', 'peer-restarted', 'peer-stopped',
+  'negotiation-error', 'connection-failed', 'no-candidate', 'timeout', 'stats-error',
+  'member-left', 'mic-or-access-changed', 'disabled', 'proxy', 'session-ended'] as const;
+type VoiceReason = typeof VOICE_REASONS[number];
 
 export type VoiceChange = { identity: string; from: 'livekit' | 'p2p'; to: 'livekit' | 'p2p';
   reason: VoiceReason; received: number | null; lost: number | null; packetAgeMs: number | null };

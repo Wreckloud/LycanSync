@@ -86,6 +86,7 @@ interface RoomTrackRegistry {
 
 interface RtcRoomOptions {
   lowLatency?: () => boolean;
+  directVoice?: () => boolean;
   inputDeviceId?: string;
   screenShareQuality?: ScreenShareQualityId;
   customScreenShareQuality?: CustomScreenShareQuality;
@@ -209,7 +210,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   const monitorSharePending = ref(false);
   const screenShareSelectionCancelled = ref(false);
   const remoteAudioSubscriptions = new Map<string, boolean>();
-  const directVoiceEnabled = ref(false);
+  const directVoiceEnabled = computed(() => options?.directVoice?.() === true);
   const directVoiceBlocked = ref(false);
   const directVoiceRevision = ref(0);
   let directVoice: DirectVoice | undefined;
@@ -226,9 +227,6 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       state: !directVoiceEnabled.value ? 'off' : directVoiceBlocked.value ? 'proxy-or-unknown'
         : !listening.value || !microphoneEnabled.value ? 'inactive' : 'checking',
     };
-  }
-  function setDirectVoice(enabled: boolean) {
-    directVoiceEnabled.value = enabled && status.value === 'connected';
   }
   watch([directVoiceEnabled, status, activeRoom, listening, microphoneEnabled], (_, __, onCleanup) => {
     directVoiceBlocked.value = false;
@@ -954,7 +952,6 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   async function leaveCurrentRoom(disposing = false): Promise<void> {
     directVoice?.stop('session-ended');
     directVoice = undefined;
-    setDirectVoice(false);
     const musicStop = stopApplicationAudio().catch(reportNativeAudioCleanupFailure);
     const previousNotice = noticeEvent.value;
     microphoneVersion++;
@@ -2108,7 +2105,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   return { revision, speakerRevision, room, playbackContext, status, joinStage, participants, notice, noticeEvent, needsAudioPlayback, busySources, screenShareActive,
     screenShareStarting, monitorSharePending, startApplicationAudio, stopApplicationAudio, applicationAudioSource, applicationAudioBusy,
     listening, microphoneIntent, microphoneEnabled, directVoiceEnabled, directVoiceBlocked, directVoiceCount,
-    setDirectVoice, directVoiceTrack, voiceDiagnostics,
+    directVoiceTrack, voiceDiagnostics,
     currentScreenShareQuality, currentCustomScreenShareQuality, screenShareQualityBusy, setScreenShareQuality,
     get screenShareNeedsFrameRateRecovery() { return screenShareResource?.videoSession.needsFrameRateRecovery === true; },
     currentScreenShareAudioMode, screenShareSourceBusy, changeScreenShareSource, setScreenShareAudioEnabled,

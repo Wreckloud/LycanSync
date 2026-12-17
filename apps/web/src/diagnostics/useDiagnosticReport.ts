@@ -2,6 +2,7 @@ import { onScopeDispose, ref, shallowRef, watch } from 'vue';
 import { DisconnectReason, Track, type Participant, type Room } from 'livekit-client';
 import type { DirectVoice, VoiceChange } from '../rtc/directVoice';
 import { audioCounters, readAudioQuality } from './audioQuality';
+import { connectVoiceDiagnostics, type RoomVoice } from './voiceExchange';
 import { createMediaDiagnosticsSampler, type MediaDiagnosticsSnapshot } from './mediaDiagnostics';
 import packageInfo from '../../package.json';
 import { SCREEN_SHARE_QUALITIES, screenShareQuality, type CustomScreenShareQuality } from '../rtc/screenShareQuality';
@@ -34,6 +35,7 @@ function errorCode(value: unknown) {
 }
 
 type DiagnosticSample = Omit<ReturnType<typeof diagnosticReportSample>, 'streams'> & { requestedSettings: ReportSettings;
+  roomVoice?: RoomVoice[];
   elapsedMs: number; actualIntervalMs: number | null;
   streams: (ReturnType<typeof diagnosticReportSample>['streams'][number] & { segmentId: string; segmentReason: string })[] };
 
@@ -494,6 +496,8 @@ function resetLayerInterval(layer: DiagnosticSample['streams'][number]['layers']
 
 export function useDiagnosticReport(options: {
   voice?: (identity: string) => VoiceStatus;
+  voiceGroup?: () => string | null;
+  administrator?: () => boolean;
   room: () => Room | null;
   participants: () => Participant[];
   settings: () => DiagnosticSettings;
@@ -568,12 +572,27 @@ export function useDiagnosticReport(options: {
     viewingRevision: number | null; segmentId: string; lastSampleIndex: number }>();
   const aliases = new Map<string, string>();
   const voiceEvents: VoiceEvent[] = [];
+  const roomVoice: RoomVoice[] = [];
+  const voiceExchangeUnavailable = ref(false);
+  let exchange: ReturnType<typeof connectVoiceDiagnostics> | undefined;
+  let droppedRoomVoice = 0;
+  watch([options.room, () => options.voiceGroup?.(), () => options.administrator?.(), recording],
+    ([room, groupId, administrator, enabled], _, onCleanup) => {
+      voiceExchangeUnavailable.value = false;
+      if (!room || !groupId || !enabled) return;
+      exchange = connectVoiceDiagnostics(room, groupId, administrator === true, id => aliasFor(aliases, id), entry => {
+        if (roomVoice.length >= 64) { roomVoice.shift(); droppedRoomVoice++; }
+        roomVoice.push(entry);
+      }, value => { voiceExchangeUnavailable.value = value; });
+      onCleanup(() => { exchange?.stop(); exchange = undefined; });
+    }, { flush: 'sync' });
   const previousVoice = new Map<string, ReturnType<typeof audioCounters>>();
   let discardedVoiceEvents = 0;
 
   function recordVoiceChange(change: VoiceChange) {
     if (disposed || !recording.value) return;
     const member = aliasFor(aliases, change.identity);
+    if (change.reason !== 'disabled' && change.reason !== 'session-ended') exchange?.change(change);
     if (change.reason === 'media-ready') previousVoice.delete(member);
     if (voiceEvents.length >= MAX_VOICE_EVENTS) { voiceEvents.shift(); discardedVoiceEvents++; }
     voiceEvents.push({ time: new Date().toISOString(), member, from: change.from, to: change.to,
@@ -599,6 +618,8 @@ export function useDiagnosticReport(options: {
   function resetVoice() {
     previousVoice.clear();
     voiceEvents.length = 0;
+    roomVoice.length = 0;
+    droppedRoomVoice = 0;
     discardedVoiceEvents = 0;
   }
   const membersByAlias = new Map<string, { userId: string; nickname: string | null }>();
@@ -647,6 +668,12 @@ export function useDiagnosticReport(options: {
     }
     if (!discardedSamples.value) return;
     const members = new Set<string>();
+    const retain = (entry: RoomVoice) => {
+      members.add(entry.listener);
+      if (entry.change) members.add(entry.change.source);
+      for (const path of entry.paths ?? []) members.add(path.source);
+    };
+    roomVoice.forEach(retain);
     while (voiceEvents.length && samples.length && voiceEvents[0].time < samples[0].time) {
       voiceEvents.shift(); discardedVoiceEvents++;
     }
@@ -659,6 +686,7 @@ export function useDiagnosticReport(options: {
       }
       for (const audio of sample.audio) members.add(audio.member);
       for (const entry of sample.voice ?? []) members.add(entry.member);
+      sample.roomVoice?.forEach(retain);
     }
     for (const [identity, member] of aliases) {
       if (members.has(member)) continue;
@@ -688,6 +716,7 @@ export function useDiagnosticReport(options: {
     const requestedSettings = readSettings();
     try {
       const participants = room ? options.participants() : [];
+      const currentExchange = exchange;
       const voice = room && recording.value && options.voice ? sampleVoice(room, participants) : undefined;
       const snapshot = await sampler.collect(room, participants);
       if (disposed || attempt !== generation || room !== options.room()) return;
@@ -696,6 +725,19 @@ export function useDiagnosticReport(options: {
         const monotonicNow = performance.now();
         const currentSampleIndex = sampleSequence++;
         const exported = diagnosticReportSample(snapshot, aliases, voice);
+        if (voice && currentExchange && currentExchange === exchange && !options.administrator?.()) {
+          const sources = new Map(participants.map(p => [aliases.get(p.identity), p.sid]));
+          currentExchange.sample(voice.flatMap(item => {
+            const source = sources.get(item.member);
+            if (!source) return [];
+            const relay = exported.audio.find(a => a.member === item.member && a.source === 'microphone'
+              && a.direction === '接收')?.quality;
+            return [{ source, state: item.state, route: item.route, received: item.p2p?.interval?.received ?? null,
+              lost: item.p2p?.interval?.lost ?? null, packetAgeMs: item.p2p?.packetAgeMs ?? null,
+              jitterMs: item.p2p?.jitterMs ?? null, concealedMs: item.p2p?.interval?.concealedMs ?? null,
+              relayReceived: relay?.receivedPackets ?? null, relayLost: relay?.lostPackets ?? null }];
+          }));
+        }
         // 在采样期间切换时，该区间跨越两种播放策略，下一轮重新建立接收基线。
         const latencyChanged = requestedSettings.lowLatency !== options.settings().lowLatency
           || (samples.length > 0 && samples.at(-1)?.requestedSettings.lowLatency !== requestedSettings.lowLatency);
@@ -770,6 +812,7 @@ export function useDiagnosticReport(options: {
           return { ...stream, segmentId: segment.segmentId, segmentReason };
         });
         const sample: DiagnosticSample = { ...exported, streams: reportStreams, requestedSettings,
+          ...(roomVoice.length > 0 && { roomVoice: roomVoice.slice() }),
           elapsedMs: Math.round(monotonicNow - startedMonotonicAt),
           actualIntervalMs: lastSampleMonotonicAt === null ? null : Math.round(monotonicNow - lastSampleMonotonicAt) };
         lastSampleMonotonicAt = monotonicNow;
@@ -781,6 +824,7 @@ export function useDiagnosticReport(options: {
         if (!automaticRecording && sampleBytes + size > MAX_SAMPLE_BYTES) { stop('limit'); return; }
         sampleBytes += size;
         samples.push(sample); sampleSizes.push(size);
+        roomVoice.length = 0;
         rememberMembers(participants);
         if (automaticRecording) trimAutomaticSamples(sample.elapsedMs);
         sampleCount.value = samples.length;
@@ -865,6 +909,7 @@ export function useDiagnosticReport(options: {
     const reportEnd = endedAt ?? new Date().toISOString();
     const report = { kind: 'lycansync-diagnostics', schemaVersion: 15,
       ...(options.voice && { voiceEvents: voiceEvents.slice(), discardedVoiceEvents,
+        ...(options.administrator?.() && { pendingRoomVoice: roomVoice.slice(), droppedRoomVoice }),
         voiceScope: 'local receive only; sample.voice.route = selected route; sample.audio = LiveKit; p2p counters include recovery probes; packetAgeMs = time since last observed packet count increase, not audible gap; same-route events are connection state changes; null = unknown' }),
       startedAt: reportStart, endedAt: reportEnd,
       lastRoomDisconnect: lastRoomDisconnect && lastRoomDisconnect.time >= reportStart
@@ -1127,6 +1172,6 @@ export function useDiagnosticReport(options: {
   if (automaticEnabled.value) start(true);
   void refreshSavedReport();
   onScopeDispose(() => { stop('closed'); disposed = true; generation++; if (timer) clearInterval(timer); });
-  return { latest, recording, automaticEnabled, automaticUpload, discardedSamples, sampleCount, reason, error, saving, notes, problemMarkers, markProblem, recordRoomDisconnect, recordVoiceChange,
+  return { latest, recording, automaticEnabled, automaticUpload, discardedSamples, sampleCount, reason, error, saving, notes, problemMarkers, markProblem, recordRoomDisconnect, recordVoiceChange, voiceExchangeUnavailable,
     savedReport, savedSizeBytes, persistenceError, setViewing, setAutomatic, start, stop, save, upload, exportStatus, clearSaved, beginClose, flush };
 }

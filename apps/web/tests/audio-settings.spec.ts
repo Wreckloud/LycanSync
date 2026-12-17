@@ -21,14 +21,12 @@ if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({
 createApp({ setup() {
   const preferences = useAudioPreferences('audio-settings-test');
   const applied = ref([]);
-  const direct = ref(false);
   const active = ref(true);
   const shown = ref(true);
   const refreshes = ref({ input: 0, output: 0 });
   return () => h('main', { style: 'padding:24px' }, [shown.value && h(AudioSettings, {
     desktop: ${desktop}, preferences, active: active.value, inputLevelPercent: 0,
-    rtc: { status: 'connected', microphoneEnabled: true, directVoiceEnabled: direct.value,
-      directVoiceCount: direct.value ? 1 : 0, setDirectVoice: enabled => { direct.value = enabled; },
+    rtc: { status: 'connected', microphoneEnabled: true, directVoiceCount: preferences.directVoice.value ? 1 : 0,
       busySources: [], setMicrophoneInputGain: async () => {}, setMicrophoneProcessing: async settings => {
       applied.value.push({ ...settings });
     } },
@@ -52,10 +50,24 @@ createApp({ setup() {
     await expect(page.getByTestId('applied-processing')).toHaveText('[]');
     await expect(page.getByText('当前沿用之前的单项设置。开启后应用完整的声音处理。')).toBeVisible();
     await expect(page.getByRole('checkbox')).toHaveCount(desktop ? 3 : 2);
-    const voice = page.getByRole('checkbox', { name: '本次通话允许语音直连' });
+    const voice = page.getByRole('checkbox', { name: '自动直连' });
     if (desktop) {
       await expect(voice).not.toBeChecked();
-      await voice.check();
+      await voice.click();
+      const dialog = page.getByRole('dialog', { name: '开启语音直连？' });
+      await expect(dialog).toContainText('公网 IP');
+      await expect(dialog).not.toContainText('服主');
+      await expect(dialog.locator('p')).toHaveCount(1);
+      await dialog.locator('button').first().focus();
+      await page.screenshot({ path: testInfo.outputPath('voice-consent.png'), animations: 'disabled' });
+      await dialog.screenshot({ path: testInfo.outputPath('voice-dialog.png'), animations: 'disabled' });
+      await dialog.getByRole('button', { name: '取消' }).click();
+      await expect(voice).not.toBeChecked();
+      await voice.click();
+      await dialog.getByRole('button', { name: '开启直连' }).click();
+      await expect(voice).toBeChecked();
+      await page.reload();
+      await expect(voice).toBeChecked();
       await expect(page.getByText('正在直连收听 1 人。')).toBeVisible();
       await page.setViewportSize({ width: 680, height: 800 });
       await page.locator('.settings-block').filter({ has: voice }).screenshot({ path: testInfo.outputPath('direct-voice.png') });

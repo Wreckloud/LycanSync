@@ -208,6 +208,7 @@ async function changeScreenShareAudio(enabled: boolean) {
   return true;
 }
 const rtc = reactive(useRtcRoom({
+  directVoice: () => Boolean(desktop && audioPreferences.directVoice.value),
   lowLatency: () => audioPreferences.lowLatency.value,
   inputDeviceId: audioPreferences.inputDeviceId.value,
   screenShareQuality: captureQuality.value,
@@ -1440,6 +1441,9 @@ function logoutImpact() {
 
 const diagnosticReport = useDiagnosticReport({
   voice: rtc.voiceDiagnostics,
+  voiceGroup: () => desktop && rtc.status === 'connected' && (props.user.administrator || rtc.directVoiceEnabled)
+    ? joinedGroupId.value : null,
+  administrator: () => props.user.administrator,
   room: () => rtc.room, participants: () => rtc.participants,
   backgroundUpload: desktop && { userId: props.user.id, ready: () => !initialLoading.value,
     busy: () => rtc.status !== 'idle' || Boolean(joiningGroupId.value)
