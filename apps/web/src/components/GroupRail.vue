@@ -69,7 +69,7 @@ function begin(event: PointerEvent, from: number) {
   button.setPointerCapture(event.pointerId);
   window.addEventListener('blur', cancel);
   window.addEventListener('resize', cancel);
-  window.addEventListener('keydown', escape);
+  document.addEventListener('keydown', escape);
 }
 
 function updatePosition() {
@@ -119,7 +119,9 @@ function finish(event: PointerEvent) {
 }
 
 function escape(event: KeyboardEvent) {
-  if (event.key === 'Escape') cancel();
+  if (event.key !== 'Escape') return;
+  event.preventDefault();
+  cancel();
 }
 
 function cancel() {
@@ -136,7 +138,7 @@ function clearPress() {
   list.value?.style.removeProperty('--drag-y');
   window.removeEventListener('blur', cancel);
   window.removeEventListener('resize', cancel);
-  window.removeEventListener('keydown', escape);
+  document.removeEventListener('keydown', escape);
 }
 
 watch(() => props.groups, (groups, previous) => {

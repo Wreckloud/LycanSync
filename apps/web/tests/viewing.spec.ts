@@ -1194,6 +1194,97 @@ test('观看状态使用实际往返延迟，滚轮进网格且网格选中一�
   await expect(page.getByRole('button', { name: '展开成员' })).toBeVisible();
 });
 
+test('Esc 在画面外也逐层退出占满窗口、聚焦和网格，长按不连退', async ({ page }) => {
+  await sharing(page, ['A', 'B']);
+  const input = page.getByRole('textbox', { name: '消息内容' });
+  const panel = page.locator('#inline-call-view');
+  const tiles = panel.locator('.viewing-tile:not([inert])');
+  for (const count of [1, 2]) {
+    await page.getByRole('button', { name: '观看成员A的共享画面', exact: true }).click();
+    await input.fill('继续聊天');
+    if (count === 2) await panel.locator('.viewing-stage').dispatchEvent('wheel', { deltaY: 120 });
+    await expect(tiles).toHaveCount(count);
+    await expect(input).toBeFocused();
+    await input.dispatchEvent('keydown', { key: 'Escape', isComposing: true });
+    await expect(tiles).toHaveCount(count);
+    await tiles.first().hover();
+    await tiles.first().getByRole('button', { name: '占满窗口' }).click();
+    await expect(panel).toHaveClass(/is-expanded/);
+    await page.locator(':focus').blur();
+    await page.keyboard.down('Escape');
+    await expect(panel).not.toHaveClass(/is-expanded/);
+    await page.keyboard.down('Escape');
+    await page.keyboard.up('Escape');
+    await expect(tiles).toHaveCount(count);
+    await input.focus();
+    await page.keyboard.press('Escape');
+    await expect(tiles).toHaveCount(0);
+    await expect(input).toBeFocused();
+    await expect(input).toHaveValue('继续聊天');
+  }
+});
+
+test('Esc 先取消回复、修改和菜单操作，保留聚焦画面和原草稿', async ({ page }) => {
+  await page.route('**/api/groups/viewing-group-0/messages**', route => route.fulfill({ json: {
+    messages: [{ id: 'own', senderUserId: user.id, senderNickname: user.nickname, type: 'TEXT',
+      content: '之前的消息', createdAt: '2026-10-10T00:00:00Z', attachment: null }],
+    hasMore: false, replySupported: true, editCursor: 0, deletionCursor: 0,
+  } }));
+  await page.reload();
+  await page.getByRole('button', { name: /^观看测试，/ }).dblclick();
+  await sharing(page, ['A']);
+  await page.getByRole('button', { name: '观看成员A的共享画面', exact: true }).click();
+  const input = page.getByRole('textbox', { name: '消息内容' });
+  const tile = page.locator('.viewing-tile:not([inert])');
+  await input.fill('原草稿');
+  for (const action of ['回复', '修改']) {
+    await page.getByText('之前的消息', { exact: true }).hover();
+    await page.getByRole('button', { name: new RegExp('^' + action + '.*消息$') }).click();
+    const cancel = page.getByRole('button', { name: '取消' + action });
+    await expect(input).toBeFocused();
+    await input.dispatchEvent('keydown', { key: 'Escape', isComposing: true });
+    await expect(cancel).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(cancel).toHaveCount(0);
+    await expect(input).toHaveValue('原草稿');
+    await expect(tile).toBeVisible();
+  }
+  const menu = page.getByRole('button', { name: '个人菜单', exact: true });
+  await menu.click();
+  await expect(menu).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeFocused();
+  await expect(tile).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(tile).toHaveCount(0);
+});
+
+test('Esc 取消群组拖动或拒绝远控请求时不收起观看', async ({ page }) => {
+  await sharing(page, ['A']);
+  await page.getByRole('button', { name: '观看成员A的共享画面', exact: true }).click();
+  const tile = page.locator('.viewing-tile:not([inert])');
+  const target = (await page.getByRole('button', { name: /^另一群组，/ }).boundingBox())!;
+  await page.getByRole('button', { name: /^观看测试，/ }).hover();
+  await page.mouse.down();
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2);
+  await expect(page.locator('.group-list')).toHaveClass(/is-sorting/);
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  await expect(page.locator('.group-list')).not.toHaveClass(/is-sorting/);
+  await expect(tile).toBeVisible();
+
+  await page.evaluate(() => (window as unknown as { __viewingTest: { requestControl(id: string): void } }).__viewingTest.requestControl('A'));
+  const dialog = page.getByRole('dialog', { name: /申请远程控制/ });
+  await expect(dialog).toBeVisible();
+  await page.locator(':focus').blur();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
+  await expect(tile).toBeVisible();
+  await dialog.getByRole('button', { name: '拒绝', exact: true }).press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(tile).toBeVisible();
+});
+
 test('整体收起和展开保留成员、聚焦或网格布局以及聊天草稿', async ({ page }, testInfo) => {
   await sharing(page, ['A', 'B']);
   const input = page.getByRole('textbox', { name: '消息内容' });
@@ -1213,6 +1304,7 @@ test('整体收起和展开保留成员、聚焦或网格布局以及聊天草�
     await handle.press('ArrowUp');
     await expect(members).toHaveCount(0);
     await expect(page.locator('.viewing-stage')).toHaveCSS('height', '0px');
+    await input.press('Escape');
     await expect(page.getByTestId('callbar')).toBeVisible();
     await expect(input).toHaveValue('继续聊天');
     if (mode === '聚焦') await page.screenshot({ path: testInfo.outputPath('view-folded.png') });
@@ -1801,6 +1893,28 @@ async function mockWatchingWindow(context: ReturnType<Page['context']>) {
   });
 }
 
+test('独立观看窗只响应本窗 Esc，先关设置再收起网格，主窗保留原布局', async ({ page, context }) => {
+  await mockWatchingWindow(context);
+  await sharing(page, ['A', 'B']);
+  const viewer = await openWatching(page);
+  const tiles = viewer.locator('.viewing-tile:not([inert])');
+  await expect(tiles).toHaveCount(2);
+  await page.getByRole('textbox', { name: '消息内容' }).press('Escape');
+  await expect(tiles).toHaveCount(2);
+  await viewer.mouse.move(24, 15);
+  const settings = viewer.getByRole('button', { name: '观看窗口设置' });
+  await settings.click();
+  await viewer.getByRole('slider', { name: '窗口不透明度' }).press('Escape');
+  await expect(settings).toBeFocused();
+  await expect(tiles).toHaveCount(2);
+  await viewer.keyboard.press('Escape');
+  await expect(viewer.locator('.call-viewing-panel')).toHaveClass(/is-cards-only/);
+  await viewer.keyboard.press('Escape');
+  await expect(viewer.getByRole('region', { name: '语音成员' })).toBeVisible();
+  await viewer.close();
+  await expect(page.locator('.viewing-tile:not([inert])')).toHaveCount(2);
+});
+
 test('观看窗口设置支持滑条预览、进出渐变、重新打开和恢复默认', async ({ page, context }, testInfo) => {
   await mockWatchingWindow(context);
   await sharing(page, ['A']);
@@ -2020,6 +2134,9 @@ test('观看小窗伴奏按钮复用主界面样式，菜单在当前窗口打�
   await expect(menu).toBeVisible();
   await surface.click({ position: { x: 12, y: 12 } });
   await expect(menu).toHaveCount(0);
+  if (await members.getAttribute('aria-expanded') === 'false') await members.click();
+  await badge.press('Escape');
+  await expect(viewer.locator('.call-viewing-panel')).toHaveClass(/is-cards-only/);
 });
 
 test('暂停提示在成员卡片、窄网格和聚焦画面使用同一套样式并调整字号', async ({ page }, testInfo) => {

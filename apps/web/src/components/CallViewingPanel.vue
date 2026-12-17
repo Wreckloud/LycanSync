@@ -562,17 +562,22 @@ function layoutWheel(event: WheelEvent) {
   event.stopPropagation();
 }
 
+function onWindowKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat) return;
+  // 弹窗隔离了背景时，焦点即使落回页面也不能操作观看区。
+  if (panel.value?.closest('[inert]')) return;
+  escape(event);
+}
+
 function escape(event: KeyboardEvent) {
   if (drawing.value) {
     drawing.value = false;
     // 退出绘制后让键盘回到画面，否则画笔按钮的焦点会使下沿一直展开。
     if (props.detached) stage.value?.querySelector<HTMLElement>('.viewing-tile:not([inert]) .viewing-surface')?.focus({ preventScroll: true });
-  } else if (cardsOnly.value) return;
-  else if (props.view.expanded) props.view.expanded = false;
+  } else if (props.view.expanded) props.view.expanded = false;
   else if (props.detached) collapseWatching();
   else props.view.collapse();
   event.preventDefault();
-  event.stopPropagation();
 }
 
 function trapFocus(event: KeyboardEvent) {
@@ -657,8 +662,14 @@ watch(() => props.view.expanded, async () => {
   active.finished.then(() => { if (panelAnimation === active) stopPanelMotion(); }, () => {});
 }, { flush: 'pre' });
 onMounted(() => {
+  const owner = panel.value!.ownerDocument.defaultView!;
+  // 让菜单和聊天先处理 Esc，主窗和弹出的观看窗各自只接收本窗口剩下的按键。
+  watch(() => props.active && props.videoActive && !cardsOnly.value, (watching, _, onCleanup) => {
+    if (!watching) return;
+    owner.addEventListener('keydown', onWindowKeydown);
+    onCleanup(() => owner.removeEventListener('keydown', onWindowKeydown));
+  }, { immediate: true });
   if (props.detached) {
-    const owner = panel.value!.ownerDocument.defaultView!;
     stopWindowRestore = observeWindowLayoutRestore(owner).stop;
     const bridge = owner.lycanViewerWindow;
     if (bridge) {
@@ -673,7 +684,7 @@ onMounted(() => {
       }, { immediate: true });
     }
   }
-  motionPreference = panel.value!.ownerDocument.defaultView!.matchMedia('(prefers-reduced-motion: reduce)');
+  motionPreference = owner.matchMedia('(prefers-reduced-motion: reduce)');
   motionPreference.addEventListener('change', reducePanelMotion);
 });
 onScopeDispose(() => {
@@ -693,7 +704,7 @@ onScopeDispose(() => {
 
 <template>
   <section ref="panel" :id="detached ? undefined : 'inline-call-view'" class="call-viewing-panel" :class="{ 'is-detached': detached, 'is-expanded': active && view.expanded && !cardsOnly, 'is-resizing': resizing, 'is-detached-resizing': detachedResizing, 'is-collapsed': !active, 'is-framing': framing, 'is-cards-only': cardsOnly, 'is-stage-restoring': restoringDetachedStage }"
-    :aria-label="active ? '共享观看区' : undefined" @keydown.esc="escape" @keydown.tab="trapFocus">
+    :aria-label="active ? '共享观看区' : undefined" @keydown.tab="trapFocus">
     <div ref="stage" class="viewing-stage" @wheel.capture="layoutWheel" @resize.capture="readVideoAspect" :class="{ 'is-focus-stage': focus && (!cardsOnly || outgoingStageHeight !== null), 'is-single-stage': singleStage }"
       :style="{ height: (outgoingStageHeight ?? (active && !folded && !cardsOnly ? stageHeight : 0)) + 'px', opacity: memberBlend ? 1 - memberBlend : undefined,
         '--annotation-panel-height': `max(0px, ${stageHeight - 38}px)` }" :inert="!active || folded || detachedCardsVisible"

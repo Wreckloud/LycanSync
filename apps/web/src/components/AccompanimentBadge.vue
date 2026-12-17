@@ -14,7 +14,7 @@ watch(() => props.icon, () => { iconFailed.value = false; });
       class="audio-badge" :class="{ 'own-badge': local, 'is-sharing': sharing, 'is-open': local && open }"
       :disabled="local && busy || undefined" :type="local ? 'button' : undefined" :aria-expanded="local ? !!open : undefined"
       :aria-label="local && sharing ? '选择伴奏' : undefined"
-      @keydown.stop @keyup.stop @click.stop="local && emit('activate', $event)">
+      @keydown="$event.key !== 'Escape' && $event.stopPropagation()" @keyup.stop @click.stop="local && emit('activate', $event)">
       <span :key="sharing" class="audio-badge-content">
         <span class="record-icon" aria-hidden="true">
           <img v-if="icon && !iconFailed" class="source-icon" :src="icon" alt="" @error="iconFailed = true" />

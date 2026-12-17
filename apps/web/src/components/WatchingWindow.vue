@@ -28,8 +28,9 @@ function updateWindowState(state: ViewerWindowState) {
   }
 }
 
-function dismissSettings() {
+function dismissSettings(event: KeyboardEvent) {
   if (!settingsOpen.value) return;
+  event.stopPropagation();
   settingsOpen.value = false;
   settingsTrigger.value?.focus();
 }
@@ -132,11 +133,11 @@ function suppressDragClick(event: MouseEvent) {
 </script>
 
 <template>
-  <section class="watching-window" aria-label="多人观看窗口"
+  <section class="watching-window" aria-label="多人观看窗口" @keydown.esc="dismissSettings"
     @pointerdown="startDrag" @pointermove="pointerMove" @pointerenter="hovered = true" @pointerleave="hovered = false"
     @lostpointercapture="stopDrag" @pointercancel="stopDrag" @pointerup="stopDrag" @click.capture="suppressDragClick">
     <header v-if="bridge" class="watching-titlebar" :class="{ 'settings-open': settingsOpen }">
-      <div class="watching-settings" @keydown.esc.stop="dismissSettings">
+      <div class="watching-settings">
         <button ref="settingsTrigger" class="watching-settings-trigger" type="button" aria-label="观看窗口设置"
           :aria-expanded="settingsOpen" @click="notice = ''; settingsOpen = !settingsOpen">
           <span>{{ groupName }}</span><ChevronDown :size="13" />

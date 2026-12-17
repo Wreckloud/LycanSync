@@ -1706,7 +1706,7 @@ function participantListening(participant: Participant) {
         <PersonalStatusCard id="group-personal-card" :user="user" :status="publicPresenceStatus" :status-label="personalPresenceLabel"
           :aria-label="settingsOpen ? '个人状态与返回应用' : '个人状态与设置'"
           :class="{ 'settings-footer': settingsPresented }"
-          :inert="!settingsPresented && hideMemberSidebar" @keydown.esc.stop="settingsOpen && settingsView?.closeSettings()"
+          :inert="!settingsPresented && hideMemberSidebar" @keydown.esc="settingsOpen && settingsView?.closeSettings()"
           v-model:menu-open="personalMenuOpen" menu-enabled :active="personalCardActive"
           :presence-mode="presenceMode" :presence-ready="presenceReady" :presence-syncing="presenceSyncing"
           :presence-error="presencePreferenceError || presenceSyncError" @presence-mode="changePresenceMode"

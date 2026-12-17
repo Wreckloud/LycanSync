@@ -638,7 +638,8 @@ function handleDrop(event: DragEvent) {
 }
 
 function handleKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape' && editing.value && !event.isComposing) {
+  if (event.isComposing) return;
+  if (event.key === 'Escape' && editing.value) {
     event.stopPropagation();
     if (!saving.value) leaveEdit();
     return;
@@ -648,7 +649,7 @@ function handleKeydown(event: KeyboardEvent) {
     replyTarget.value = undefined;
     return;
   }
-  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+  if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault();
     void submit(true);
   }
