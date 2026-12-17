@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { androidChat } from './androidChat';
+import { androidChat, androidVoice, type AndroidVoiceState } from './androidChat';
 import { applicationAudioName, screenAudioPublication } from './rtc/applicationAudio';
 import { computed, nextTick, onMounted, onScopeDispose, provide, reactive, ref, shallowReactive, shallowRef, toRaw, watch } from 'vue';
 import { useChatActivity } from './chat/useChatActivity';
@@ -8,7 +8,7 @@ import { useNotice } from './feedback/useNotice';
 import { useInitialLoading } from './profile/useInitialLoading';
 import { provideOwnVoiceTime } from './profile/useOwnVoiceTime';
 import { ArrowLeft, AudioLines, Copy, CornerUpLeft, Headphones,
-  LoaderCircle, LogOut, Minus,
+  LoaderCircle, LogOut, Mic, MicOff, Minus,
   MessageSquareText, MousePointer2, Settings, Square, UserRound, Users, X } from '@lucide/vue';
 import { RemoteAudioTrack, Track, type Participant } from 'livekit-client';
 import ParticipantAccompaniment from './components/ParticipantAccompaniment.vue';
@@ -71,7 +71,7 @@ import { useGroupPresences } from './group/useGroupPresences';
 import { useOwnPresence } from './presence/useOwnPresence';
 import { PRESENCE_STATUS_LABELS } from './presence/presenceApi';
 import { readWithRetry } from './auth/readWithRetry';
-import { ApiRequestError, type AuthUser, type ProfileUpdate } from './auth/authApi';
+import { ApiRequestError, joinAndroidVoice, type AuthUser, type ProfileUpdate } from './auth/authApi';
 import type { SettingsSectionId } from './settings/settingsSections';
 import { usePresenceVisibility } from './settings/usePresenceVisibility';
 import { useActivityMappings } from './settings/useActivityMappings';
@@ -297,6 +297,7 @@ const removeCloseListener = desktop?.onClose(async () => {
   } finally { desktop.finishClose(); }
 });
 async function releaseSession() {
+  androidVoice?.leave();
   // 录像封装完成前保留采集与人声管道；最后等待诊断落盘，再允许卸载界面。
   const failures: unknown[] = [];
   for (const stop of [recording.stop, microphoneTest.stop, rtc.leave, diagnosticReport.flush]) {
@@ -447,6 +448,7 @@ function revokeGroupCache(groupId: string) {
 }
 
 function rejectGroupAccess(groupId: string) {
+  if (nativeCall.value?.groupId === groupId) androidVoice?.leave();
   const leavingGroup = joinedGroupId.value === groupId || joiningGroupId.value === groupId;
   if (leavingGroup) leaveVoice();
   revokeGroupCache(groupId);
@@ -572,6 +574,9 @@ async function refreshGroups(refreshDetail = true, refreshOccupancy = true, scop
     const result = scope === 'remaining' ? fetched.filter(group => previous.some(item => item.id === group.id)) : fetched;
     const removed = groups.value.filter(previous => !result.some(group => group.id === previous.id));
     groups.value = result;
+    if (nativeCall.value && !result.some(group => group.id === nativeCall.value?.groupId && !group.suspendedAt)) {
+      androidVoice?.leave();
+    }
     if (joinedGroupId.value && !result.some((group) => group.id === joinedGroupId.value)) leaveVoice();
     if (joiningGroupId.value && !result.some((group) => group.id === joiningGroupId.value)) leaveVoice();
     for (const previous of removed) revokeGroupCache(previous.id);
@@ -969,12 +974,29 @@ async function finishSettingsLeave() {
 const selectedGroup = computed(() => groups.value.find((group) => group.id === selectedGroupId.value) ?? null);
 const { railGroups, moveGroup } = useGroupOrder(groups, props.serverOrigin, props.user.id, message => showAppNotice(message, 'group'));
 const joinedGroup = computed(() => groups.value.find((group) => group.id === joinedGroupId.value) ?? null);
+// 原生通话只复用通话栏，不创建第二个浏览器房间。
+const nativeCall = shallowRef<AndroidVoiceState | null>(null);
+if (androidVoice) {
+  const update = (event: Event) => {
+    const state = (event as CustomEvent<AndroidVoiceState>).detail;
+    nativeCall.value = state.phase === 'idle' ? null : state;
+    if (!nativeCall.value) pendingSwitchGroupId.value = null;
+    if (state.notice) showAppNotice(state.notice, 'rtc');
+  };
+  window.addEventListener('lycan:voice', update);
+  onMounted(() => androidVoice?.sync());
+  onScopeDispose(() => {
+    window.removeEventListener('lycan:voice', update);
+    androidVoice?.leave();
+  });
+}
 const callbarGroup = computed(() => joinedGroup.value
+  ?? groups.value.find(group => group.id === nativeCall.value?.groupId)
   ?? groups.value.find((group) => group.id === joiningGroupId.value)
   ?? groups.value.find((group) => group.id === departingGroupId.value)
   ?? null);
-const callbarConnection = computed(() => callbarLeaving.value ? 'leaving'
-  : joiningGroupId.value && rtc.status === 'idle' ? 'joining' : rtc.status);
+const callbarConnection = computed(() => nativeCall.value?.phase ?? (callbarLeaving.value ? 'leaving'
+  : joiningGroupId.value && rtc.status === 'idle' ? 'joining' : rtc.status));
 const showJoinStage = useLoadingHint(() => callbarConnection.value === 'joining' && Boolean(rtc.joinStage));
 const callbarJoinDetail = computed(() => showJoinStage.value && rtc.joinStage ? JOIN_STAGE_LABELS[rtc.joinStage] : '');
 const pendingSwitchGroup = computed(() => groups.value.find((group) => group.id === pendingSwitchGroupId.value) ?? null);
@@ -1205,8 +1227,19 @@ async function joinGroup(groupId: string, previous?: VoiceSession, listenOnly = 
   if (attempt === joinAttempt) joiningGroupId.value = null;
 }
 
+function joinNative(groupId: string, confirmed = false) {
+  if (!multiDeviceEnabled() || !groups.value.some(group => group.id === groupId && !group.suspendedAt)) return;
+  if (nativeCall.value && !confirmed) {
+    pendingSwitchGroupId.value = groupId;
+    return;
+  }
+  pendingSwitchGroupId.value = null;
+  try { joinAndroidVoice(groupId); }
+  catch (error) { showAppNotice(error instanceof Error ? error.message : '无法加入语音。', 'rtc'); }
+}
+
 function requestJoin(groupId: string) {
-  // 群栏的回车和双击也走这里。聊天包不能申请接管另一台设备的通话。
+  // 群栏的回车和双击只预览。手机上只有明确点击加入才可接管。
   if (androidChat) return previewGroup(groupId);
   if (joiningGroupId.value !== null) return;
   selectedGroupId.value = groupId;
@@ -1447,7 +1480,7 @@ function transferringFiles() {
 
 function logoutImpact() {
   const ending: string[] = [];
-  if (rtc.status !== 'idle' || rtc.room || joinedGroupId.value || joiningGroupId.value) ending.push('语音通话');
+  if (nativeCall.value || rtc.status !== 'idle' || rtc.room || joinedGroupId.value || joiningGroupId.value) ending.push('语音通话');
   if (rtc.screenShareActive || captureRequest.value || captureAccessRequestId.value) ending.push('屏幕共享');
   if (rtc.remoteControlActive || rtc.remoteControlOwner || rtc.remoteControlPending || rtc.remoteControlRequest
     || rtc.remoteControlGranting || rtc.remoteControlCleanupPending || rtc.remoteControlRestoring) ending.push('远程控制');
@@ -1547,7 +1580,7 @@ function participantListening(participant: Participant) {
     <div class="app-content" v-show="mainWindowVisible" :style="{ visibility: settingsCovered ? 'hidden' : undefined }" :inert="initialLoading || settingsOpen || !!rtc.remoteControlRequest"
       :aria-hidden="initialLoading || settingsOpen || undefined">
     <div class="workspace" :inert="editorOpen || !!management">
-      <GroupRail :groups="railGroups" :selected-id="selectedGroupId" :joined-id="joinedGroupId" :unread="unreadGroups"
+      <GroupRail :groups="railGroups" :selected-id="selectedGroupId" :joined-id="nativeCall?.groupId ?? joinedGroupId" :unread="unreadGroups"
         :label="groupRailLabel" :detail="groupRailDetail"
         :blocked="settingsOpen || editorOpen || !!management || !mainWindowVisible || initialLoading || !!rtc.remoteControlRequest || !!interactionBlocked"
         @move="moveGroup" @preview="previewGroup" @join="requestJoin" @create="openEditor" />
@@ -1576,13 +1609,21 @@ function participantListening(participant: Participant) {
                 <template v-else-if="joinedGroupId === selectedGroup.id"><LogOut :size="18" /><span>离开</span></template>
                 <template v-else><Headphones :size="18" /><span>加入</span></template>
               </IconButton>
+              <IconButton v-else-if="androidVoice && multiDeviceEnabled() && selectedGroup.id !== nativeCall?.groupId"
+                class="group-voice-action" label="加入当前群组语音" :disabled="!!selectedGroup.suspendedAt"
+                @click="joinNative(selectedGroup.id)"><Headphones :size="18" /><span>加入</span></IconButton>
             </header>
           </div>
         </div>
         <Transition name="layout-reveal" @before-leave="($event as HTMLElement).inert = true">
-          <div v-if="(pendingSwitchGroup && (joinedGroup || previousVoice)) || summaryError" class="layout-reveal">
+          <div v-if="(pendingSwitchGroup && (nativeCall || joinedGroup || previousVoice)) || summaryError" class="layout-reveal">
             <div class="layout-reveal-inner">
-              <div v-if="pendingSwitchGroup && (joinedGroup || previousVoice)" class="group-feedback-bar switch-confirm" role="alert">
+              <div v-if="pendingSwitchGroup && nativeCall" class="group-feedback-bar switch-confirm" role="alert">
+                <span>离开当前语音，切换到“{{ pendingSwitchGroup.name }}”？</span>
+                <button type="button" @click="pendingSwitchGroupId = null">取消</button>
+                <button type="button" class="confirm-button" @click="joinNative(pendingSwitchGroup.id, true)">切换</button>
+              </div>
+              <div v-else-if="pendingSwitchGroup && (joinedGroup || previousVoice)" class="group-feedback-bar switch-confirm" role="alert">
                 <span v-if="previousVoice">切换到本机的“{{ pendingSwitchGroup.name }}”语音？{{ previousVoice.currentDevice ? '本机' : previousVoice.deviceName || '其他设备' }}的原通话、共享、远控和关联录像将结束。</span>
                 <span v-else>切换到“{{ pendingSwitchGroup.name }}”？当前共享将停止。</span>
                 <button type="button" @click="pendingSwitchGroupId = null">取消</button>
@@ -1635,7 +1676,7 @@ function participantListening(participant: Participant) {
               <button v-if="groupListError" type="button" @click="retryGroupSync">重新读取群组</button>
             </div>
             <Transition enter-active-class="callbar-enter-active">
-              <div v-if="callbarGroup || joiningGroupId" class="callbar-reveal" :class="{ 'is-leaving': callbarLeaving }" data-testid="callbar">
+              <div v-if="nativeCall || callbarGroup || joiningGroupId" class="callbar-reveal" :class="{ 'is-leaving': callbarLeaving }" data-testid="callbar">
                 <div class="callbar-content">
                   <footer class="callbar">
                     <div class="call-state" role="status">
@@ -1653,7 +1694,16 @@ function participantListening(participant: Participant) {
                       </span>
                     </div>
                     <IconButton v-if="joinedGroup && selectedGroupId !== joinedGroup.id" label="返回当前通话群组" @click="previewGroup(joinedGroup.id)"><CornerUpLeft :size="17" /></IconButton>
-                    <CallControls :connected="connected" :desktop="Boolean(desktop)"
+                    <template v-if="nativeCall && androidVoice">
+                      <IconButton :label="nativeCall.microphone ? '关闭麦克风' : '打开麦克风'"
+                        :disabled="nativeCall.phase !== 'connected'" :class="{ 'is-danger': !nativeCall.microphone }"
+                        @click="androidVoice.microphone(!nativeCall.microphone)">
+                        <Mic v-if="nativeCall.microphone" :size="18" /><MicOff v-else :size="18" />
+                      </IconButton>
+                      <IconButton :label="nativeCall.phase === 'joining' ? '取消连接' : '离开语音'" class="is-danger"
+                        @click="androidVoice.leave()"><LogOut :size="17" /></IconButton>
+                    </template>
+                    <CallControls v-else :connected="connected" :desktop="Boolean(desktop)"
                       :microphone-enabled="rtc.microphoneEnabled" :microphone-intent="rtc.microphoneIntent" :microphone-busy="microphoneBusy"
                       :microphone-level="localMicrophoneLevel" :microphone-transmitting="microphoneTransmitting" :input-level-percent="localInputLevelPercent"
                       :listening="listening" :input-gain="inputGain" :output-volume="outputVolume"
@@ -1688,7 +1738,7 @@ function participantListening(participant: Participant) {
                           :start="rtc.startApplicationAudio" :stop="rtc.stopApplicationAudio" @close="close" @notice="viewerNotice = $event" />
                       </template>
                     </CallControls>
-                    <IconButton :label="joiningGroupId ? '取消连接' : '离开语音'" class="is-danger"
+                    <IconButton v-if="!nativeCall" :label="joiningGroupId ? '取消连接' : '离开语音'" class="is-danger"
                       :disabled="callbarLeaving || (!joinedGroup && joiningGroupId === null)" @click="leaveVoice"><LogOut :size="17" /></IconButton>
                   </footer>
                 </div>

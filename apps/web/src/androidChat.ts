@@ -13,6 +13,23 @@ interface AndroidSession {
 export const androidSession = androidChat
   ? (window as Window & { lycanSession?: AndroidSession }).lycanSession : undefined;
 
+export interface AndroidVoiceState {
+  groupId: string | null;
+  phase: 'idle' | 'joining' | 'connected' | 'reconnecting';
+  microphone: boolean;
+  notice: string;
+}
+
+interface AndroidVoice {
+  join(groupId: string, login: string): void;
+  microphone(enabled: boolean): void;
+  leave(): void;
+  sync(): void;
+}
+
+export const androidVoice = androidChat
+  ? (window as Window & { lycanVoice?: AndroidVoice }).lycanVoice : undefined;
+
 // 手机包只有一个服务器。只解析本服生成的网页链接，不访问粘贴的地址。
 export function parseAndroidAccessLink(value: string) {
   const server = window.location.origin;

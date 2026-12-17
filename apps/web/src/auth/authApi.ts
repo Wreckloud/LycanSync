@@ -1,3 +1,5 @@
+import { androidVoice } from '../androidChat';
+
 export interface AuthUser {
   id: string;
   nickname: string;
@@ -70,6 +72,12 @@ const publicApiPaths = new Set([
 export function setBrowserSession(token: string | null) {
   if (token !== null && !/^[A-Za-z0-9_-]{43}$/.test(token)) throw new Error('登录未完成。');
   browserSession = token;
+}
+
+// 使用当前登录，不能从本机存储重新读取可能已被替换的旧账号。
+export function joinAndroidVoice(groupId: string) {
+  if (!androidVoice || !browserSession) throw new Error('无法加入语音，请重新登录。');
+  androidVoice.join(groupId, browserSession);
 }
 
 // multipart 交给浏览器编码；XHR 提供上传字节进度，并沿用下方同一套会话过期处理。

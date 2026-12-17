@@ -158,6 +158,92 @@ test('配对前核对测试服，账号退出和移除只使用本机会话，�
   expect(calls.filter(path => /^\/api\/(rtc\/(token|voice-session)|auth\/devices\/remove)/.test(path))).toEqual([]);
 });
 
+test('原生语音仅主动加入时接管，本机切群需确认，撤销登录释放通话', async ({ page }, testInfo) => {
+  const token = 's'.repeat(43);
+  const user = { id: crypto.randomUUID(), nickname: '小白', avatar: '', administrator: false };
+  const groups = ['周末开黑', '闲聊'].map(name => ({ id: crypto.randomUUID(), name, avatar: '', description: '',
+    role: 'MEMBER', memberCount: 1, members: [{ userId: user.id, nickname: user.nickname, avatar: '', role: 'MEMBER' }] }));
+  let multiDevice = false;
+  let revoked = false;
+  const webRtc: string[] = [];
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    const json = (body: unknown) => route.fulfill({ json: body });
+    if (path === '/api/auth/options') return json({ mode: 'invite', initialized: true, multiDevice });
+    if (revoked) return route.fulfill({ status: 401 });
+    if (path.startsWith('/api/auth/')) return json(user);
+    if (path === '/api/groups') return json(groups);
+    const group = groups.find(item => path.endsWith(item.id));
+    if (group) return json(group);
+    if (path.endsWith('/messages')) return json({ messages: [], hasMore: false });
+    if (path.endsWith('/presences') || path.endsWith('/room-occupancies')) return json([]);
+    if (path.endsWith('/room-summary')) return json({ participantCount: 0, participants: [] });
+    if (path.endsWith('/presence-changes') || path === '/api/chat/activity') return new Promise<void>(() => {});
+    if (path.startsWith('/api/presence/')) return json({ privacyVersion: 1, status: 'ONLINE', invisible: false });
+    if (/^\/api\/rtc\/(token|voice-session)/.test(path)) webRtc.push(path);
+    return route.fulfill({ status: 404 });
+  });
+  await page.addInitScript(login => {
+    let groupId: string | null = null;
+    const calls: string[] = [];
+    const publish = (phase: string, microphone: boolean) => window.dispatchEvent(new CustomEvent('lycan:voice', {
+      detail: { phase, microphone, groupId, notice: '' },
+    }));
+    Object.assign(window, {
+      lycanSession: { restore: () => login, requiresLogin: () => false, clear: () => true },
+      lycanVoice: {
+        sync() { publish('idle', false); },
+        join(id: string, session: string) {
+          calls.push(session === login ? id : 'wrong-session');
+          groupId = id;
+          publish('connected', true);
+        },
+        microphone(enabled: boolean) { calls.push(String(enabled)); publish('connected', enabled); },
+        leave() { calls.push('leave'); groupId = null; publish('idle', false); },
+      },
+      voiceCalls: calls,
+    });
+  }, token);
+  const calls = () => page.evaluate(() => Reflect.get(window, 'voiceCalls') as string[]);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const join = button('加入当前群组语音');
+  const rail = page.getByRole('navigation', { name: '群组' }).getByRole('button', { name: /打开群聊/ });
+  await page.goto('/');
+  await expect(rail).toHaveCount(2);
+  await expect(join).toHaveCount(0);
+  multiDevice = true;
+  await page.reload();
+  await rail.first().dblclick();
+  await rail.first().press('Enter');
+  expect(await calls()).toEqual([]);
+  await join.tap();
+  await expect(page.getByTestId('callbar')).toContainText(groups[0].name);
+  await button('关闭麦克风').tap();
+  await page.screenshot({ path: testInfo.outputPath('voice.png'), animations: 'disabled' });
+  await button('打开麦克风').tap();
+  await rail.last().tap();
+  await join.tap();
+  await button('取消').tap();
+  expect(await calls()).toEqual([groups[0].id, 'false', 'true']);
+  await join.tap();
+  await button('切换').tap();
+  await expect(page.getByTestId('callbar')).toContainText(groups[1].name);
+  await button('离开语音').tap();
+  await expect(page.getByTestId('callbar')).toHaveCount(0);
+  await join.tap();
+  await button('群成员和设置').tap();
+  await button('个人菜单').tap();
+  await button('退出登录').tap();
+  await expect(page.getByRole('dialog')).toContainText('退出将结束语音通话');
+  await page.getByRole('dialog').getByText('取消').tap();
+  await button('返回群聊').tap();
+  revoked = true;
+  await rail.first().tap();
+  await expect(button('用其他设备登录')).toBeVisible();
+  expect(await calls()).toEqual([groups[0].id, 'false', 'true', groups[1].id, 'leave', groups[1].id, 'leave']);
+  expect(webRtc).toEqual([]);
+});
+
 test('启动期间断网保留凭据，服务器明确撤销后才清除', async ({ page }) => {
   await page.addInitScript(() => {
     Object.assign(window, { lycanSession: {
