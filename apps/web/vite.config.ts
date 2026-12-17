@@ -23,7 +23,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [vue()],
   define: { __CHAT_STICKER_DIGESTS__: JSON.stringify(stickerDigests) },
   build: mode === 'android-chat'
-    ? { outDir: '../../output/android-m2a/web', emptyOutDir: true }
+    ? { outDir: '../../output/android-m2a/web', emptyOutDir: true, target: 'chrome110', cssTarget: 'chrome110' }
     : { rollupOptions: { input: { app: 'index.html', overlay: 'overlay.html', annotations: 'annotation-overlay.html', viewer: 'viewer.html' } } },
   preview: mode === 'android-chat' ? { proxy: {} } : undefined,
   server: {

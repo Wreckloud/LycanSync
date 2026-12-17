@@ -61,6 +61,8 @@ test('配对前核对测试服，账号退出和移除只使用本机会话，�
     return route.fulfill({ status: 404 });
   });
 
+  // MuMu 的 Android 12 系统 WebView 110 缺少组合取消信号。
+  await page.addInitScript(() => Reflect.deleteProperty(AbortSignal, 'any'));
   await page.goto('/');
   await expect(page.getByRole('alert')).toContainText('连接不到本地测试服');
   await page.screenshot({ path: testInfo.outputPath('offline.png'), animations: 'disabled' });
