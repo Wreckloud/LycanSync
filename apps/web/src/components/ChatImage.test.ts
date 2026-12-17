@@ -40,17 +40,37 @@ function setup(cache: AccountCache | null = null, byteSize = 20) {
   const revokeObjectURL = vi.fn();
   // 回调可以在断开观察之后人工送达，验证正式监听/销毁边界，不读取图片或运行浏览器。
   const emit = vi.fn();
+  const window = new EventTarget();
+  const navigator = { onLine: true };
   const image = scope.run(() => runInNewContext(`${compiled}\n({ frame, source, thumbnail, error, originalAction, canLoadOriginal, observeFrame, load, imageFailed, openImage })`, {
     computed, ref, watch, onScopeDispose, onMounted: () => {}, defineProps: () => props, defineEmits: () => emit,
     chatMediaFrameStyle, CHAT_IMAGE_CACHE_LIMIT, inject: () => cache, ACCOUNT_CACHE: Symbol(), Blob, ApiRequestError,
     fetchAttachment, fetchChatThumbnail, fetchFilePreview: fetchAttachment, AbortController, Error, IntersectionObserver: FakeObserver,
-    URL: { createObjectURL, revokeObjectURL },
+    window, navigator, URL: { createObjectURL, revokeObjectURL },
   })) as { frame: { value: HTMLElement | null }; source: { value: string }; error: { value: string };
     thumbnail: { value: boolean }; originalAction: { value: string }; canLoadOriginal: { value: boolean }; observeFrame: () => void; load: () => Promise<void>; imageFailed: () => Promise<void>; openImage: () => void };
   image.frame.value = { closest: () => null } as unknown as HTMLElement;
   image.observeFrame();
-  return { scope, props, image, observers, pending, fetchAttachment, fetchChatThumbnail, createObjectURL, revokeObjectURL, emit };
+  return { scope, props, image, observers, pending, fetchAttachment, fetchChatThumbnail, createObjectURL, revokeObjectURL, emit, window, navigator };
 }
+
+it('断网时收到替换的图片，重连后可见预览只补试一次，不下载原图', async () => {
+  const f = setup();
+  try {
+    f.navigator.onLine = false;
+    f.fetchChatThumbnail.mockRejectedValueOnce(new TypeError('offline')).mockResolvedValue(new Blob(['preview']));
+    f.observers[0].intersect();
+    await settleRequests();
+    expect(f.image.canLoadOriginal.value).toBe(true);
+    f.navigator.onLine = true;
+    f.window.dispatchEvent(new Event('online'));
+    await settleRequests();
+    f.window.dispatchEvent(new Event('online'));
+    expect(f.fetchChatThumbnail).toHaveBeenCalledTimes(2);
+    expect(f.image.thumbnail.value).toBe(true);
+    expect(f.fetchAttachment).not.toHaveBeenCalled();
+  } finally { f.scope.stop(); }
+});
 
 it('可见时仅加载缩略图，手动加载完成后替换并复用原图', async () => {
   const f = setup();

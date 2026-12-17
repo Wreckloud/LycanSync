@@ -5,6 +5,7 @@ import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.chat.dto.ChatMessagePageResponse;
 import com.lycansync.api.chat.event.ChatMessageCreatedEvent;
 import com.lycansync.api.chat.event.ChatMessageDeletedEvent;
+import com.lycansync.api.chat.event.ChatMessageEditedEvent;
 import com.lycansync.api.group.event.GroupChangedEvent;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -42,8 +43,13 @@ public class ChatMessageWaitService {
 
     public DeferredResult<ChatMessagePageResponse> await(UUID groupId, AuthenticatedUser user, UUID afterMessageId,
                                                         UUID clientId, long requestId, Long afterDeletion) {
+        return await(groupId, user, afterMessageId, clientId, requestId, afterDeletion, null);
+    }
+
+    public DeferredResult<ChatMessagePageResponse> await(UUID groupId, AuthenticatedUser user, UUID afterMessageId,
+                                                        UUID clientId, long requestId, Long afterDeletion, Long afterEdit) {
         // 首次查询在注册前完成校验；注册后再查一次，覆盖消息恰在两步之间提交的情况。
-        Waiter waiter = new Waiter(groupId, user, afterMessageId, new WaiterKey(user.id(), clientId), requestId, afterDeletion);
+        Waiter waiter = new Waiter(groupId, user, afterMessageId, new WaiterKey(user.id(), clientId), requestId, afterDeletion, afterEdit);
         ChatMessagePageResponse page = findChanges(waiter);
         if (hasChanges(page)) {
             waiter.result.setResult(page);
@@ -78,6 +84,11 @@ public class ChatMessageWaitService {
 
     @TransactionalEventListener(phase = AFTER_COMMIT)
     public void messageCreated(ChatMessageCreatedEvent event) {
+        wake(event.groupId());
+    }
+
+    @TransactionalEventListener(phase = AFTER_COMMIT)
+    public void messageEdited(ChatMessageEditedEvent event) {
         wake(event.groupId());
     }
 
@@ -118,13 +129,17 @@ public class ChatMessageWaitService {
     }
 
     private ChatMessagePageResponse findChanges(Waiter waiter) {
+        if (waiter.afterEdit != null) {
+            return chatService.findMessages(waiter.groupId, waiter.user, null, waiter.afterMessageId,
+                    waiter.afterDeletion, waiter.afterEdit);
+        }
         return waiter.afterDeletion == null
                 ? chatService.findMessages(waiter.groupId, waiter.user, null, waiter.afterMessageId)
                 : chatService.findMessages(waiter.groupId, waiter.user, null, waiter.afterMessageId, waiter.afterDeletion);
     }
 
     private boolean hasChanges(ChatMessagePageResponse page) {
-        return !page.messages().isEmpty() || !page.deletedMessageIds().isEmpty();
+        return !page.messages().isEmpty() || !page.deletedMessageIds().isEmpty() || !page.editedMessages().isEmpty();
     }
 
     private void remove(Waiter waiter) {
@@ -145,15 +160,17 @@ public class ChatMessageWaitService {
         private final WaiterKey key;
         private final long requestId;
         private final Long afterDeletion;
+        private final Long afterEdit;
         private final DeferredResult<ChatMessagePageResponse> result = new DeferredResult<>(25_000L);
 
-        private Waiter(UUID groupId, AuthenticatedUser user, UUID afterMessageId, WaiterKey key, long requestId, Long afterDeletion) {
+        private Waiter(UUID groupId, AuthenticatedUser user, UUID afterMessageId, WaiterKey key, long requestId, Long afterDeletion, Long afterEdit) {
             this.groupId = groupId;
             this.user = user;
             this.afterMessageId = afterMessageId;
             this.key = key;
             this.requestId = requestId;
             this.afterDeletion = afterDeletion;
+            this.afterEdit = afterEdit;
         }
     }
 }

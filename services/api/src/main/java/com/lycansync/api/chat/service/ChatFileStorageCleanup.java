@@ -2,6 +2,7 @@ package com.lycansync.api.chat.service;
 
 import com.lycansync.api.chat.config.ChatFileProperties;
 import com.lycansync.api.chat.event.ChatMessageDeletedEvent;
+import com.lycansync.api.chat.event.ChatMessageEditedEvent;
 import com.lycansync.api.chat.mapper.ChatMapper;
 import com.lycansync.api.chat.model.ChatFileUploadReservation;
 import com.lycansync.api.group.event.GroupChangedEvent;
@@ -73,8 +74,17 @@ public class ChatFileStorageCleanup {
 
     @TransactionalEventListener
     public void messageDeleted(ChatMessageDeletedEvent event) {
-        if (event.fileAttachmentId() != null) {
-            deleteForRecovery(properties.getStorageDirectory().toAbsolutePath().normalize().resolve(event.fileAttachmentId() + ".bin"));
+        removeFile(event.fileAttachmentId());
+    }
+
+    @TransactionalEventListener
+    public void messageEdited(ChatMessageEditedEvent event) {
+        removeFile(event.fileAttachmentId());
+    }
+
+    private void removeFile(UUID id) {
+        if (id != null) {
+            deleteForRecovery(properties.getStorageDirectory().toAbsolutePath().normalize().resolve(id + ".bin"));
         }
     }
 

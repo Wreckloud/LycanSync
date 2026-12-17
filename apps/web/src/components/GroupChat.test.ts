@@ -13,7 +13,6 @@ import type { AccountCache } from '../cache/localCache';
 import { formatFullMessageTime, formatMessageDateDivider, formatMessageTime, localDateKey } from '../chat/messageTime';
 import { useLoadingHint } from './useLoadingHint';
 import { useBackdropDismiss } from './useBackdropDismiss';
-import { CHAT_REEDITS } from '../chat/chatReedits';
 import { chatMediaFormat, formatAttachmentSize, isEmptyChatImage } from '../chat/chatMedia';
 import defaultAvatar from '../../../../services/api/src/main/resources/account/default.png';
 
@@ -85,8 +84,8 @@ function setup(cache: AccountCache | null = null) {
     text, attachmentErrors, syncError, retrySync, pendingAttachments, removePendingAttachment, canSend, initialLoadingHint, historyLoadingHint, refreshCalendar, calendarNow, senderName, senderAvatar, messageInput,
     setScrollPreference: value => { Object.assign(scrollPreference, value); } })`, {
     computed, reactive, ref, watch, nextTick, onScopeDispose, useLoadingHint, useComposerHeight: () => () => {}, onMounted: () => {}, defineProps: () => props, defineEmits: () => emit,
-    inject: (key: symbol) => key === CHAT_TRANSFERS ? transfers : key === CHAT_REEDITS ? null : cache,
-    CHAT_TRANSFERS, CHAT_REEDITS, ACCOUNT_CACHE: Symbol(), uploadLimits,
+    inject: (key: symbol) => key === CHAT_TRANSFERS ? transfers : cache,
+    CHAT_TRANSFERS, ACCOUNT_CACHE: Symbol(), uploadLimits,
     sendMessage, sendFile, File, compressChatImage, chatUploadImageThumbnail, defaultAvatar,
     formatFullMessageTime, formatMessageDateDivider, formatMessageTime, localDateKey,
     AbortController, ReadableStream, crypto, fetch: fetchMedia, setTimeout, clearTimeout, Error, Date, chatMediaFormat, formatAttachmentSize, isEmptyChatImage,
@@ -444,7 +443,7 @@ it('命中历史先展示已确认快照，随后按最后游标补齐新消息�
     const refreshing = f.chat.refresh();
     await vi.waitFor(() => expect(f.findMessages).toHaveBeenCalledOnce());
     expect(f.chat.messages.value.map(message => message.id)).toEqual(['cached']);
-    expect(f.findMessages).toHaveBeenCalledWith('first', { afterMessageId: 'cached' }, expect.any(AbortSignal), false, 0);
+    expect(f.findMessages).toHaveBeenCalledWith('first', { afterMessageId: 'cached' }, expect.any(AbortSignal), false, 0, 0);
     page.resolve({ messages: [message('new')], hasMore: false });
     await refreshing;
     expect(f.chat.messages.value.map(message => message.id)).toEqual(['cached', 'new']);
@@ -483,7 +482,7 @@ it('命中缓存后首次联网被隐藏取消，恢复时直接同步并只通�
     expect(f.emit).not.toHaveBeenCalled();
     f.document.visibilityState = 'visible';
     await f.chat.retryRefresh();
-    expect(f.findMessages).toHaveBeenLastCalledWith('first', { afterMessageId: 'cached' }, expect.any(AbortSignal), false, 0);
+    expect(f.findMessages).toHaveBeenLastCalledWith('first', { afterMessageId: 'cached' }, expect.any(AbortSignal), false, 0, 0);
     expect(f.emit).toHaveBeenCalledExactlyOnceWith('initialLoad', 'first');
     await f.chat.refresh();
     expect(f.emit).toHaveBeenCalledTimes(1);

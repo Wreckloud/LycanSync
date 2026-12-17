@@ -151,12 +151,32 @@
         SELECT page.id, page.sender_user_id, page.sender_nickname, page.type, page.content, page.created_at,
                page.attachment_id, page.attachment_content_type, page.attachment_width, page.attachment_height,
                page.attachment_byte_size, page.attachment_file_name, page.sender_avatar, page.sender_deleted_at,
-               page.transfer_status, page.reply_to_message_id, page.deleted
+               page.transfer_status, page.reply_to_message_id, page.deleted, page.edit_sequence, page.edited_at
         FROM (<include refid="messageProjection"/> WHERE m.group_id = #{groupId} AND m.id = #{messageId}) page
     </select>
     <select id="wasFileUploadDeleted" resultType="boolean">
         SELECT EXISTS (SELECT 1 FROM chat_message WHERE group_id = #{groupId}
             AND sender_user_id = #{senderId} AND deleted_upload_id = #{uploadId})
+    </select>
+    <update id="editMessage">
+        UPDATE chat_message SET content = #{content}, type = #{type},
+            edit_sequence = #{sequence}, edited_at = #{now}
+        WHERE id = #{messageId} AND group_id = #{groupId} AND sender_user_id = #{senderId}
+            AND deletion_sequence IS NULL AND COALESCE(edit_sequence, 0) = #{version}
+    </update>
+    <select id="latestEditSequence" resultType="long">
+        SELECT COALESCE(MAX(edit_sequence), 0) FROM chat_message
+        WHERE group_id = #{groupId} AND edit_sequence IS NOT NULL
+    </select>
+    <select id="findMessageEdits" resultType="com.lycansync.api.chat.model.ChatMessageView">
+        SELECT page.id, page.sender_user_id, page.sender_nickname, page.type, page.content, page.created_at,
+               page.attachment_id, page.attachment_content_type, page.attachment_width, page.attachment_height,
+               page.attachment_byte_size, page.attachment_file_name, page.sender_avatar, page.sender_deleted_at,
+               page.transfer_status, page.reply_to_message_id, page.deleted, page.edit_sequence, page.edited_at
+        FROM (<include refid="messageProjection"/>
+            WHERE m.group_id = #{groupId} AND m.edit_sequence &gt; #{afterEdit} AND m.deletion_sequence IS NULL
+            ORDER BY m.edit_sequence LIMIT #{limit}
+        ) page ORDER BY page.edit_sequence
     </select>
     <select id="latestDeletionSequence" resultType="long">
         SELECT COALESCE(max(deletion_sequence), 0) FROM chat_message
@@ -171,7 +191,7 @@
         SELECT m.id, TRUE AS available,
                CASE WHEN users.deleted_at IS NULL THEN users.nickname ELSE '账号已注销' END AS sender_nickname,
                m.type, left(btrim(regexp_replace(m.content, '[[:space:]]+', ' ', 'g')), 120) AS preview,
-               file_attachment.file_name
+               file_attachment.file_name, m.edited_at, m.edit_sequence
         FROM chat_message m
         JOIN app_user users ON users.id = m.sender_user_id
         LEFT JOIN chat_file_attachment file_attachment ON file_attachment.message_id = m.id
@@ -191,7 +211,7 @@
                NULL AS attachment_file_name, users.avatar AS sender_avatar, users.deleted_at AS sender_deleted_at,
                CASE WHEN delivery.pending_until > now() THEN 'PENDING'
                     WHEN delivery.message_id IS NOT NULL THEN 'FAILED' END AS transfer_status,
-               message.reply_to_message_id, message.deletion_sequence IS NOT NULL AS deleted
+               message.reply_to_message_id, message.deletion_sequence IS NOT NULL AS deleted, message.edit_sequence, message.edited_at
         FROM chat_message message
         JOIN app_user users ON users.id = message.sender_user_id
         LEFT JOIN chat_attachment attachment ON attachment.message_id = message.id AND message.deletion_sequence IS NULL
@@ -210,7 +230,7 @@
                    COALESCE(file_attachment.file_name, delivery.file_name) AS attachment_file_name, users.avatar AS sender_avatar, users.deleted_at AS sender_deleted_at,
                    CASE WHEN delivery.pending_until > now() THEN 'PENDING'
                         WHEN delivery.message_id IS NOT NULL THEN 'FAILED' END AS transfer_status, m.reply_to_message_id,
-                   m.deletion_sequence IS NOT NULL AS deleted
+                   m.deletion_sequence IS NOT NULL AS deleted, m.edit_sequence, m.edited_at
             FROM chat_message m
             JOIN app_user users ON users.id = m.sender_user_id
             LEFT JOIN chat_attachment attachment ON attachment.message_id = m.id AND m.deletion_sequence IS NULL
@@ -221,7 +241,7 @@
         SELECT page.id, page.sender_user_id, page.sender_nickname, page.type, page.content, page.created_at,
                page.attachment_id, page.attachment_content_type, page.attachment_width,
                page.attachment_height, page.attachment_byte_size, page.attachment_file_name, page.sender_avatar, page.sender_deleted_at, page.transfer_status,
-               page.reply_to_message_id, page.deleted
+               page.reply_to_message_id, page.deleted, page.edit_sequence, page.edited_at
         FROM (<include refid="messageProjection"/>
             WHERE m.group_id = #{groupId} AND m.type IN ('FILE', 'IMAGE') AND m.id IN
             <foreach collection="ids" item="id" open="(" separator="," close=")">
@@ -340,7 +360,7 @@
         SELECT page.id, page.sender_user_id, page.sender_nickname, page.type, page.content, page.created_at,
                page.attachment_id, page.attachment_content_type, page.attachment_width,
                page.attachment_height, page.attachment_byte_size, page.attachment_file_name, page.sender_avatar, page.sender_deleted_at, page.transfer_status,
-               page.reply_to_message_id, page.deleted
+               page.reply_to_message_id, page.deleted, page.edit_sequence, page.edited_at
         FROM (
             <include refid="messageProjection"/>
             WHERE m.group_id = #{groupId}
@@ -379,7 +399,7 @@
                'application/octet-stream' AS attachment_content_type, NULL AS attachment_width,
                NULL AS attachment_height, attachment.byte_size AS attachment_byte_size,
                attachment.file_name AS attachment_file_name, users.avatar AS sender_avatar, users.deleted_at AS sender_deleted_at, NULL AS transfer_status,
-               message.reply_to_message_id, message.deletion_sequence IS NOT NULL AS deleted
+               message.reply_to_message_id, message.deletion_sequence IS NOT NULL AS deleted, message.edit_sequence, message.edited_at
         FROM chat_file_attachment attachment
         JOIN chat_message message ON message.id = attachment.message_id
         JOIN app_user users ON users.id = message.sender_user_id

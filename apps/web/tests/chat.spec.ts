@@ -57,82 +57,168 @@ async function mockChatShell(page: Page) {
   await page.route('**/api/rtc/room-summary*', (route) => route.fulfill({ json: { participantCount: 0, participants: [] } }));
 }
 
-test('只有删除者可重新编辑，恢复附件和引用后再发并回到原草稿', async ({ page, context }, testInfo) => {
-  const peer = await context.newPage();
-  const target = { ...chatMessage(1), senderUserId: 'peer', senderNickname: '归芒', content: '把刚才那段发给我' };
-  const quote = { id: target.id, available: true, senderNickname: '归芒', type: target.type, preview: target.content, fileName: null };
-  const source = { ...fileMessage('A02', 'retained', '周末录像.mp4', '原配文'), replyTo: quote };
-  const expiration = () => new Date(Date.now() + 300_000).toISOString();
-  const operations: string[] = [];
-  let deleted = false;
-  for (const tab of [page, peer]) {
-    await mockChatShell(tab);
-    if (tab === peer) await tab.route('**/api/auth/me', route => route.fulfill({ json: { ...user, id: 'peer', nickname: '归芒' } }));
-    await tab.route('**/api/groups**', route => {
-      const { pathname, searchParams } = new URL(route.request().url());
-      if (pathname === '/api/groups') return route.fulfill({ json: [group] });
-      if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
-      if (pathname.endsWith('/presences')) return route.fulfill({ json: [] });
-      if (pathname.endsWith('/presence-changes')) return route.fulfill({ json: { changed: false, version: 0, serverInstanceId: 'chat-reedit' } });
-      if (pathname.endsWith('/reedit/delete')) {
-        deleted = true;
-        return route.fulfill({ json: { expiresAt: expiration() } });
-      }
-      if (pathname.endsWith('/reedit/claim')) return route.fulfill({ json: { expiresAt: expiration(), attachment: source.attachment, replyTo: quote } });
-      if (pathname.endsWith('/reedit/thumbnail')) return route.fulfill({ status: 204 });
-      if (pathname.endsWith('/reedit/send')) {
-        operations.push('attachment');
-        const body = route.request().postDataJSON();
-        expect(body.replyToMessageId).toBe(target.id);
-        expect(body.attachReply).toBe(false);
-        return route.fulfill({ status: 201, json: { ...source, id: body.messageId, content: '', replyTo: null,
-          attachment: { ...source.attachment, id: 'new-attachment' } } });
-      }
-      if (pathname.endsWith('/messages') && route.request().method() === 'POST') {
-        operations.push('caption');
-        const body = route.request().postData() ?? '';
-        expect(body).toContain('更新的配文');
-        expect(body).toContain(target.id);
-        return route.fulfill({ status: 201, json: { ...chatMessage(3), content: '更新的配文', replyTo: quote } });
-      }
-      if (pathname.endsWith('/messages')) {
-        return route.fulfill({ json: { messages: searchParams.has('afterMessageId') ? [] : [target,
-          deleted ? { ...source, content: '', deleted: true, attachment: null, replyTo: null } : source], hasMore: false,
-          replySupported: true, reeditSupported: true, deletionCursor: deleted ? 3 : 0,
-          deletedMessageIds: deleted && searchParams.get('afterDeletion') === '0' ? [source.id] : [] } });
-      }
-      return route.fulfill({ status: 404 });
-    });
-    await tab.goto('/');
-    await expect(tab.locator('[data-message-id="A02"] .chat-reply-link')).toContainText(target.content);
-    await expect(tab.getByText('原配文')).toBeVisible();
-  }
-  await page.bringToFront();
-  const composer = page.getByRole('textbox', { name: '消息内容' });
-  await composer.fill('还没发的另一条草稿');
-  const row = page.locator('[data-message-id="A02"]');
+test('纯文字修改沿用底部输入框，回车保存后保留发送时间', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1040, height: 720 });
+  await mockChatShell(page);
+  const time = new Date();
+  time.setHours(20, 34, 0, 0);
+  const source = { ...chatMessage(1), senderNickname: '维克罗德', content: '走西门，门口集合。', createdAt: time.toISOString(),
+    senderAvatar: 'data:image/png;base64,' + readFileSync('../../services/api/src/main/resources/account/default.png').toString('base64') };
+  const content = '走北门，过桥集合。';
+  await page.route('**/api/auth/me', route => route.fulfill({ json: { ...user, nickname: source.senderNickname,
+    avatar: source.senderAvatar } }));
+  await page.route('**/api/groups**', route => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    if (pathname === '/api/groups') return route.fulfill({ json: [group] });
+    if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
+    if (pathname.endsWith('/messages/A01/edit')) {
+      const data = route.request().postDataBuffer()!.toString();
+      expect(data).toContain(content);
+      expect(data).not.toContain('name="image"');
+      return route.fulfill({ json: { ...source, content, editSequence: 2, editedAt: new Date(+time + 120000).toISOString() } });
+    }
+    if (pathname.endsWith('/messages')) return route.fulfill({ json: {
+      messages: searchParams.has('afterMessageId') ? [] : [source], hasMore: false, replySupported: true,
+      deletionCursor: 0, editCursor: 0 } });
+    return route.fulfill({ status: 404 });
+  });
+  await mockTransferPresences(page);
+  await page.goto('/');
+  const row = page.locator('[data-message-id="A01"]');
+  const input = page.getByRole('textbox', { name: '消息内容' });
   await row.hover();
-  await row.getByRole('button', { name: '删除消息' }).click();
-  await page.getByRole('dialog', { name: '删除这条消息？' }).getByRole('button', { name: '删除消息', exact: true }).click();
-  await expect(row.getByRole('button', { name: '重新编辑' })).toBeVisible();
-  await row.screenshot({ path: testInfo.outputPath('reedit-link.png'), animations: 'disabled' });
-  await peer.bringToFront();
-  await expect(peer.locator('[data-message-id="A02"]')).toHaveText('消息已删除');
-  await page.bringToFront();
-  await row.getByRole('button', { name: '重新编辑' }).click();
-  await expect(page.getByRole('dialog', { name: '暂存当前草稿？' })).toHaveCount(0);
-  await expect(composer).toBeFocused();
-  await expect(composer).toHaveValue('原配文');
-  await expect(page.locator('.chat-reedit-parked')).toHaveText('当前草稿已暂存。发送或退出重新编辑后会恢复。');
-  await expect(page.locator('.composer').getByText('周末录像.mp4')).toBeVisible();
-  await expect(page.locator('.composer').getByText('回复 归芒')).toBeVisible();
-  await page.locator('.composer').screenshot({ path: testInfo.outputPath('reedit-composer.png'), animations: 'disabled' });
-  await composer.fill('更新的配文');
-  await page.getByRole('button', { name: '发送消息' }).click();
-  await expect(composer).toHaveValue('还没发的另一条草稿');
-  await expect(page.locator('.chat-reedit-parked')).toHaveCount(0);
-  await expect.poll(() => operations).toEqual(['attachment', 'caption']);
-  await peer.close();
+  await expect(row.locator('.chat-message-action')).toHaveClass([
+    /chat-copy-action/, /chat-reply-action/, /chat-edit-action/, /chat-delete-action/,
+  ]);
+  const edit = row.getByRole('button', { name: '修改消息' });
+  await expect(edit).toHaveCSS('opacity', '1');
+  await row.screenshot({ path: testInfo.outputPath('text-actions.png'), animations: 'disabled' });
+  const submit = page.locator('.composer > button[type="submit"]');
+  const sendIcon = await submit.locator('svg').evaluate(icon => icon.outerHTML);
+  const sendWidth = await submit.evaluate(button => button.clientWidth);
+  await row.locator('.chat-reply-action').click();
+  await expect(page.locator('.chat-reply-draft')).toContainText(source.content);
+  await row.hover();
+  await edit.click();
+  await expect(input).toHaveValue(source.content);
+  await expect(page.locator('.chat-panel textarea')).toHaveCount(1);
+  await expect(submit).toHaveText('');
+  expect(await submit.locator('svg').evaluate(icon => icon.outerHTML)).toBe(sendIcon);
+  expect(await submit.evaluate(button => button.clientWidth)).toBe(sendWidth);
+  await input.fill(content);
+  await page.locator('.composer').screenshot({ path: testInfo.outputPath('editing-text.png'), animations: 'disabled' });
+  await input.press('Enter');
+  await expect(row).toContainText(content);
+  await expect(row.locator('.chat-edited')).toHaveText('（已修改）');
+  await expect(row.locator('.chat-message-meta time')).toHaveAttribute('datetime', source.createdAt);
+  await expect(input).toHaveValue('');
+  await expect(page.locator('.chat-reply-draft')).toContainText(content, { timeout: 2000 });
+});
+
+test('底部修改原消息并换图，保留引用、位置和未发草稿', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1040, height: 840 });
+  await mockChatShell(page);
+  const original = readFileSync('public/stickers/peek.png');
+  const replacement = readFileSync('public/stickers/heart.png');
+  const when = (minute: number) => {
+    const time = new Date();
+    time.setHours(20, minute, 0, 0);
+    return time.toISOString();
+  };
+  const peer = { senderUserId: 'peer', senderNickname: '归芒' };
+  const first = { ...chatMessage(1), ...peer, content: '今晚从哪个门进？', createdAt: when(32) };
+  const source = { ...imageMessage(2, 'old', 350, 180), content: '走西门，门口集合。', createdAt: when(34) };
+  const reply = { ...chatMessage(3), ...peer, content: '这张是昨天的吧？今天好像走北门。', createdAt: when(36),
+    replyTo: { id: source.id, available: true, senderNickname: '维克罗德', type: source.type, preview: null, fileName: null } };
+  const updated = { ...source, content: '走北门，过桥集合。', editSequence: 4, editedAt: when(39),
+    attachment: { ...source.attachment!, id: 'new' } };
+  let saved = false;
+  let attempts = 0;
+  await page.route('**/api/auth/me', route => route.fulfill({ json: { ...user, nickname: '维克罗德',
+    avatar: 'data:image/png;base64,' + readFileSync('../../services/api/src/main/resources/account/default.png').toString('base64') } }));
+  await page.route('**/api/groups**', route => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    if (pathname === '/api/groups') return route.fulfill({ json: [group] });
+    if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
+    if (pathname.includes('/attachments/')) return route.fulfill({ contentType: 'image/png',
+      body: pathname.includes('/new') ? replacement : original });
+    if (pathname.endsWith('/messages/A02/edit')) {
+      const data = route.request().postDataBuffer()!.toString();
+      expect(data).toContain('name="version"');
+      expect(data).toContain('name="image"');
+      expect(data).toContain(updated.content);
+      if (!attempts++) return route.fulfill({ status: 503, json: { detail: '保存失败，请重试。' } });
+      saved = true;
+      return route.fulfill({ json: updated });
+    }
+    if (pathname.endsWith('/messages')) return route.fulfill({ json: {
+      messages: searchParams.has('afterMessageId') ? [] : [first, source, reply], hasMore: false,
+      replySupported: true, deletionCursor: 0, editCursor: saved ? 4 : 0, editedMessages: [] } });
+    return route.fulfill({ status: 404 });
+  });
+  await mockTransferPresences(page);
+  await page.goto('/');
+  const row = page.locator('[data-message-id="A02"]');
+  const quote = page.locator('[data-message-id="A03"] .chat-reply-link');
+  const input = page.getByRole('textbox', { name: '消息内容' });
+  const edit = row.getByRole('button', { name: '修改消息' });
+  const save = page.getByRole('button', { name: '保存修改' });
+  await expect(page.getByRole('button', { name: '修改消息' })).toHaveCount(1);
+  await expect(row.locator('img.chat-image')).toBeVisible();
+  await row.hover();
+  await expect(edit).toHaveCSS('opacity', '1');
+  await expect(row.locator('.chat-message-action')).toHaveClass([
+    /chat-copy-action/, /chat-reply-action/, /chat-edit-action/, /chat-delete-action/,
+  ]);
+  await row.screenshot({ path: testInfo.outputPath('actions.png'), animations: 'disabled' });
+  await input.fill('我先进语音等你。');
+  await edit.click();
+  await expect(input).toHaveValue(source.content);
+  await input.press('Escape');
+  await expect(input).toHaveValue('我先进语音等你。');
+  await row.hover();
+  await edit.click();
+  await page.getByRole('button', { name: '移除原附件' }).click();
+  await input.fill('');
+  await input.press('Enter');
+  const dialog = page.getByRole('dialog', { name: '删除这条消息？' });
+  await dialog.getByRole('button', { name: '取消' }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('button', { name: '取消修改' }).click();
+  await row.hover();
+  await edit.click();
+  await expect(page.locator('.composer-edit-thumbnail')).toBeVisible();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: '换图' }).click();
+  await (await chooser).setFiles({ name: '北门路线.png', mimeType: 'image/png', buffer: replacement });
+  await input.fill(updated.content);
+  await expect(save).toBeEnabled();
+  await expect(row).toContainText(source.content);
+  await expect(page.locator('.composer .composer-attachment-preview img')).toBeVisible();
+  const capture = async (name: string) => {
+    await page.mouse.move(5, 5);
+    const panel = (await page.locator('.chat-panel').boundingBox())!;
+    const firstRow = (await page.locator('[data-message-id="A01"]').boundingBox())!;
+    await page.screenshot({ path: testInfo.outputPath(name), animations: 'disabled',
+      clip: { x: panel.x, y: firstRow.y - 12, width: panel.width, height: panel.y + panel.height - firstRow.y + 12 } });
+  };
+  await capture('editing.png');
+  await save.click();
+  await expect(page.locator('.chat-edit-error')).toContainText('保存失败');
+  await expect(input).toHaveValue(updated.content);
+  await expect(row).toContainText(source.content);
+  await save.click();
+  await expect(row.locator('.chat-edited')).toHaveText('（已修改）');
+  await expect(input).toHaveValue('我先进语音等你。');
+  await expect(quote).toContainText('原消息已修改');
+  await expect(row).toContainText(updated.content);
+  await expect(row.locator('.chat-message-meta time')).toHaveAttribute('datetime', source.createdAt);
+  await expect(row.locator('img.chat-image')).toBeVisible();
+  expect(await page.locator('[data-message-id]').evaluateAll(rows => rows.map(row => row.getAttribute('data-message-id'))))
+    .toEqual(['A01', 'A02', 'A03']);
+  await capture('saved.png');
+  await quote.click();
+  await expect(row).toBeFocused();
 });
 
 test('群聊系统记录在两个客户端居中显示，并保留普通消息分组', async ({ page, context }, testInfo) => {
@@ -184,9 +270,10 @@ test('群聊系统记录在两个客户端居中显示，并保留普通消息�
   await peer.close();
 });
 
-test('删除自己的消息需确认，两个客户端同步留痕并清空回复摘要', async ({ page, context }, testInfo) => {
+test('删除自己的消息需确认，两个客户端同步移除整行并清空回复摘要', async ({ page, context }, testInfo) => {
   const peer = await context.newPage();
-  const target = chatMessage(1);
+  const before = { ...chatMessage(0), content: '今晚几点上线？' };
+  const target = { ...chatMessage(1), content: '刚才那条发错了' };
   const reply = { ...chatMessage(2), senderUserId: 'peer', senderNickname: '队友', content: '看到了',
     replyTo: { id: target.id, available: true, senderNickname: user.nickname, type: target.type, preview: target.content, fileName: null } };
   let deletions = 0;
@@ -207,7 +294,7 @@ test('删除自己的消息需确认，两个客户端同步留痕并清空回�
         const incremental = searchParams.has('afterMessageId');
         const tombstone = { ...target, deleted: true, content: '' };
         const replyRow = deletions ? { ...reply, replyTo: { ...reply.replyTo, available: false, preview: null } } : reply;
-        return route.fulfill({ json: { messages: incremental ? [] : [deletions ? tombstone : target, replyRow],
+        return route.fulfill({ json: { messages: incremental ? [] : [before, deletions ? tombstone : target, replyRow],
           hasMore: false, replySupported: true, deletionCursor: deletions ? 3 : 0,
           deletedMessageIds: deletions && incremental && searchParams.get('afterDeletion') === '0' ? [target.id] : [] } });
       }
@@ -233,16 +320,46 @@ test('删除自己的消息需确认，两个客户端同步留痕并清空回�
   await own.hover();
   await own.getByRole('button', { name: '删除消息' }).click();
   await dialog.getByRole('button', { name: '删除消息', exact: true }).click();
-  await expect(own).toHaveText('消息已删除');
+  await expect(own).toHaveCount(0);
   expect(deletions).toBe(1);
   await peer.bringToFront();
-  await expect(other).toHaveText('消息已删除');
+  await expect(other).toHaveCount(0);
   for (const tab of [page, peer]) {
     await expect(tab.locator('[data-message-id="A02"]').getByRole('button', { name: '原消息已不可用' })).toBeDisabled();
-    await expect(tab.locator('[data-message-id="A01"]').getByRole('button')).toHaveCount(0);
+    await expect(tab.getByText('消息已删除', { exact: true })).toHaveCount(0);
   }
-  await other.screenshot({ path: testInfo.outputPath('deleted-message.png'), animations: 'disabled' });
+  const top = (await peer.locator('[data-message-id="A00"]').boundingBox())!;
+  const bottom = (await peer.locator('[data-message-id="A02"]').boundingBox())!;
+  await peer.screenshot({ path: testInfo.outputPath('deleted-message.png'), animations: 'disabled',
+    clip: { x: top.x - 12, y: top.y - 12, width: 502, height: bottom.y + bottom.height - top.y + 24 } });
   await peer.close();
+});
+
+test('整页已删除时仍可查看更早消息，日期和连续发言只按可见消息分组', async ({ page }) => {
+  await mockChatShell(page);
+  const removed = { ...chatMessage(4), createdAt: '2026-09-16T00:00:00Z', deleted: true, content: '' };
+  const older = [chatMessage(1), { ...chatMessage(2), senderUserId: 'peer', deleted: true, content: '' }, chatMessage(3)];
+  await page.route('**/api/groups**', route => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    if (pathname === '/api/groups') return route.fulfill({ json: [group] });
+    if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
+    if (pathname.endsWith('/messages')) {
+      if (searchParams.get('beforeMessageId') === removed.id) return route.fulfill({ json: { messages: older, hasMore: false } });
+      const messages = searchParams.has('afterMessageId') ? [] : [removed];
+      return route.fulfill({ json: { messages, hasMore: true } });
+    }
+    return route.fulfill({ status: 404 });
+  });
+  await mockTransferPresences(page);
+  await page.goto('/');
+  const history = page.getByRole('button', { name: '查看更早消息' });
+  await expect(history).toBeVisible();
+  await expect(page.getByText('还没有消息')).toHaveCount(0);
+  await expect(page.locator('.chat-date-divider, [data-message-id]')).toHaveCount(0);
+  await history.click();
+  await expect(page.locator('[data-message-id]')).toHaveCount(2);
+  await expect(page.locator('.chat-date-divider')).toHaveCount(1);
+  await expect(page.locator('[data-message-id="A03"]')).toHaveClass(/is-grouped/);
 });
 
 test('跨消息复制完整记录和附件说明，单段文字仍按选区复制', async ({ page }, testInfo) => {
@@ -3683,4 +3800,55 @@ test('发送时确认失去群权限，切到剩余群，迟到的上传及重�
   await expect(page.getByLabel('消息内容')).toBeEnabled();
   await expect(page.locator('[data-message-id="F-old"]')).toHaveCount(0);
   expect([sends, uploads]).toEqual([1, 1]);
+});
+
+for (const side of ['左', '右']) test(`靠${side}时原位换文件保留配文和消息编号，操作栏不挤动正文`, async ({ page }, testInfo) => {
+  if (side === '右') await page.addInitScript(() => localStorage.setItem('lycansync.own-messages-right.v1', 'true'));
+  await page.setViewportSize({ width: 840, height: 720 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await mockChatShell(page);
+  const source = { ...fileMessage('A02', 'old', '周末安排.txt', '这是第一版。'), editSequence: 2 };
+  const fileName = '集合路线.txt';
+  const updated = { ...fileMessage('A02', 'new', fileName, '北门见，路线在附件里。'),
+    editSequence: 5, editedAt: '2026-09-14T12:03:00Z' };
+  await page.route('**/api/groups**', async route => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    if (pathname === '/api/groups') return route.fulfill({ json: [group] });
+    if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
+    if (pathname.endsWith('/messages')) return route.fulfill({ json: {
+      messages: searchParams.has('afterMessageId') ? [] : [source], hasMore: false,
+      replySupported: true, deletionCursor: 0, editCursor: 2 } });
+    if (pathname.endsWith('/files')) {
+      const headers = await route.request().allHeaders();
+      expect(searchParams.get('editVersion')).toBe('2');
+      expect(headers['x-file-message']).toBe(source.id);
+      expect(Buffer.from(headers['x-file-name'], 'base64url').toString()).toBe(fileName);
+      expect(Buffer.from(headers['x-message-content'], 'base64url').toString()).toBe(updated.content);
+      return route.fulfill({ json: updated });
+    }
+    return route.fulfill({ status: 404 });
+  });
+  await mockTransferPresences(page);
+  await page.goto('/');
+  const row = page.locator('[data-message-id="A02"]');
+  await row.hover();
+  await row.getByRole('button', { name: '修改消息' }).click();
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: '替换', exact: true }).click();
+  await (await chooser).setFiles({ name: fileName, mimeType: 'text/plain', buffer: Buffer.from('abc') });
+  const input = page.getByLabel('消息内容');
+  await expect(input).toHaveValue(source.content);
+  await input.fill(updated.content);
+  await page.getByRole('button', { name: '保存修改' }).click();
+  await expect(row).toContainText(fileName);
+  await expect(row).not.toContainText('周末安排.txt');
+  await expect(row.locator('.chat-message-content')).toHaveText(updated.content);
+  const before = await row.locator('.chat-message-content').boundingBox();
+  await row.hover();
+  await expect(row.locator('.chat-edit-action')).toHaveCSS('opacity', '1');
+  expect(await row.locator('.chat-message-content').boundingBox()).toEqual(before);
+  const mark = (await row.locator('.chat-edited').boundingBox())!;
+  if (side === '右') expect(mark.x + mark.width).toBeLessThanOrEqual(before!.x + 1);
+  else expect(mark.x).toBeGreaterThanOrEqual(before!.x + before!.width - 1);
+  await row.screenshot({ path: testInfo.outputPath(side === '右' ? 'file-right.png' : 'file-left.png'), animations: 'disabled' });
 });

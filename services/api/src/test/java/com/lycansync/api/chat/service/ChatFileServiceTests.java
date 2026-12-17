@@ -45,6 +45,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -82,11 +83,12 @@ class ChatFileServiceTests {
                 .thenReturn(new ChatUploadLimits(properties.getMaxFileSize(), properties.getMaxStorageSize()));
         ChatUploadSettingsService settings = new ChatUploadSettingsService(mapper, properties,
                 mock(OwnerSettingsService.class), mock(AccessLinkMapper.class));
+        var editor = new ChatMessageEditor(mapper, groupService, clock, mock(ApplicationEventPublisher.class));
         chat = new ChatService(mapper, groupService, Clock.systemUTC(), mock(ApplicationEventPublisher.class),
-                settings, mock(ChatFileMediaService.class), new ChatReplyService(mapper));
+                settings, mock(ChatFileMediaService.class), new ChatReplyService(mapper), editor);
         service = new ChatFileService(mapper, quotaService, groupService, properties,
                 clock, transactions, coordinator, mock(ApplicationEventPublisher.class), settings, new ChatVideoEncoder(media),
-                new ChatReplyService(mapper));
+                new ChatReplyService(mapper), editor);
     }
 
     @Test
@@ -123,6 +125,61 @@ class ChatFileServiceTests {
                 assertThat(Files.readAllBytes(stored)).isEqualTo(original);
             }
         }
+    }
+
+    @Test
+    void editsOwnTextInPlaceAndRejectsAnotherAuthorOrAnOlderVersion() {
+        UUID id = UUID.randomUUID();
+        Instant sent = Instant.parse("2026-12-16T12:00:00Z");
+        var source = new ChatMessageView(id, USER.id(), USER.nickname(), ChatMessageType.TEXT, "西门", sent,
+                null, null, null, null, null, null);
+        var edited = new ChatMessageView(id, USER.id(), USER.nickname(), ChatMessageType.TEXT, "北门", sent,
+                null, null, null, null, null, null, "", null, null, null, false, 8L, sent.plusSeconds(30));
+        when(mapper.lockGroupForMessageSend(GROUP_ID)).thenReturn(7L);
+        when(mapper.findMessage(GROUP_ID, id)).thenReturn(source, edited);
+        when(mapper.allocateMessageSequence(GROUP_ID)).thenReturn(8L);
+        when(mapper.editMessage(eq(GROUP_ID), eq(id),
+                eq(USER.id()), eq(0L),
+                eq("北门"), eq("TEXT"),
+                eq(8L), any())).thenReturn(1);
+        var result = chat.editMessage(GROUP_ID, id, USER, 0, "北门", false, null);
+        assertThat(result.id()).isEqualTo(id);
+        assertThat(result.createdAt()).isEqualTo(sent);
+        assertThat(result.editSequence()).isEqualTo(8L);
+        assertThatThrownBy(() -> chat.editMessage(GROUP_ID, id, USER, 0, "覆盖", false, null))
+                .isInstanceOfSatisfying(GroupException.class, error -> assertThat(error.getStatus()).isEqualTo(HttpStatus.CONFLICT));
+        var other = new AuthenticatedUser(UUID.randomUUID(), "Other", false);
+        assertThatThrownBy(() -> chat.editMessage(GROUP_ID, id, other, 8, "覆盖", false, null))
+                .isInstanceOfSatisfying(GroupException.class, error -> assertThat(error.getStatus()).isEqualTo(HttpStatus.NOT_FOUND));
+        verify(mapper).allocateMessageSequence(GROUP_ID);
+    }
+
+    @Test
+    void replacesAFileInTheOriginalMessageAndDecodesItsCaption() {
+        UUID id = UUID.randomUUID();
+        Instant sent = Instant.parse("2026-12-16T12:00:00Z");
+        var source = new ChatMessageView(id, USER.id(), USER.nickname(), ChatMessageType.FILE, "旧版", sent,
+                UUID.randomUUID(), "application/octet-stream", null, null, 6L, "old.bin");
+        var updated = new ChatMessageView(id, USER.id(), USER.nickname(), ChatMessageType.FILE, "hi", sent,
+                UUID.randomUUID(), "application/octet-stream", null, null, 3L, "new.bin", "", null, null, null,
+                false, 9L, sent.plusSeconds(10));
+        when(mapper.findMessage(GROUP_ID, id)).thenReturn(source, source, updated);
+        when(mapper.lockGroupForMessageSend(GROUP_ID)).thenReturn(8L);
+        when(mapper.allocateMessageSequence(GROUP_ID)).thenReturn(9L);
+        when(mapper.deleteFileAttachment(id)).thenReturn(source.attachmentId().toString());
+        when(mapper.editMessage(eq(GROUP_ID), eq(id), eq(USER.id()), eq(0L), eq("hi"), eq("FILE"), eq(9L), any()))
+                .thenReturn(1);
+        when(transactions.execute(any())).thenAnswer(call ->
+                call.<TransactionCallback<?>>getArgument(0).doInTransaction(null));
+        var saved = service.replaceFile(GROUP_ID, USER, id, 0L, "bmV3LmJpbg", "aGk", 3L,
+                new ByteArrayInputStream(new byte[] { 1, 2, 3 }));
+        assertThat(saved.id()).isEqualTo(id);
+        assertThat(saved.createdAt()).isEqualTo(sent);
+        assertThat(saved.editSequence()).isEqualTo(9L);
+        verify(mapper).deleteFileAttachment(id);
+        verify(mapper).insertFileAttachment(org.mockito.ArgumentMatchers.argThat(file ->
+                file.messageId().equals(id) && file.fileName().equals("new.bin") && file.byteSize() == 3));
+        verify(quotaService).complete(any(), eq(3L));
     }
 
     @Test

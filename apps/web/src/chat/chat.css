@@ -76,6 +76,10 @@
 .chat-date-divider::before, .chat-date-divider::after { content: ""; height: 1px; flex: 1; background: var(--border-soft); }
 
 .chat-message { display: flex; gap: 9px; }
+.chat-message.is-editing {
+  background: color-mix(in srgb, var(--accent) 9%, transparent);
+  box-shadow: -2px 0 var(--accent);
+}
 .chat-message.is-grouped { margin-top: -9px; }
 .chat-message.is-own.is-text + .chat-message.is-grouped:not(.is-text) { margin-top: -3px; }
 .chat-message.is-text + .chat-message.is-grouped.is-text { margin-top: calc(0px - var(--chat-message-gap)); }
@@ -89,26 +93,26 @@
   min-width: calc(max(var(--min-actions, 2), var(--pending-actions, 0)) * 24px);
 }
 .chat-message-action, .chat-reply-dismiss { display: grid; place-items: center; flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--subtle); cursor: pointer; }
+.chat-message-action:disabled { opacity: 0; pointer-events: none; }
 .chat-message-action { opacity: 0; pointer-events: none; transition: opacity var(--motion-feedback-duration) ease, color var(--motion-feedback-duration) ease; }
-.chat-copy-action:has(+ .chat-reply-action) > svg { position: relative; inset-inline-start: 3px; }
+.chat-message-actions:not(:has(.chat-edit-action)) .chat-copy-action:has(+ .chat-reply-action) > svg { position: relative; inset-inline-start: 3px; }
 .chat-message-actions:has(> .chat-message-action + .chat-delete-action)::after {
   content: ""; position: absolute; inset-inline-end: 24px; inset-block-end: 7px; width: 1px; height: 10px;
   background: var(--border); opacity: 0; pointer-events: none; transition: opacity var(--motion-feedback-duration) ease;
 }
-.chat-message:hover .chat-message-action, .chat-message-action:focus-visible { opacity: 1; pointer-events: auto; }
+.chat-message:hover .chat-message-action:not(:disabled), .chat-message-action:focus-visible { opacity: 1; pointer-events: auto; }
 .message-list:not(:active) .chat-message:hover .chat-message-actions::after { opacity: 1; pointer-events: auto; }
 .message-list:active .chat-message-action:not(:hover) { opacity: 0; }
 .chat-message-action:is(:hover, :focus-visible), .chat-reply-dismiss:is(:hover, :focus-visible) { color: var(--text); }
 .chat-message-action.chat-delete-action { color: color-mix(in srgb, var(--danger) 75%, var(--muted)); }
 .chat-message-action.chat-delete-action:is(:hover, :focus-visible) { color: var(--danger); }
 .chat-message.chat-system-notice { justify-content: center; padding-block: 8px; color: var(--muted); font-size: 12px; text-align: center; overflow-wrap: anywhere; }
-.chat-system-notice .chat-reedit-link { padding: 0; border: 0; background: none; color: var(--link); font: inherit; }
-.chat-system-notice .chat-reedit-link:hover:not(:disabled), .chat-system-notice .chat-reedit-link:focus-visible { color: var(--link-hover); }
-.chat-system-notice .chat-reedit-link:disabled { opacity: .5; }
-.chat-reedit-error { color: var(--danger); }
-.chat-reedit-draft .chat-reply-dismiss { margin-inline-start: auto; }
-.composer-reedit-thumbnail { width: 32px; height: 24px; object-fit: cover; border-radius: 4px; }
-.chat-reedit-parked { margin: 0; font-size: 12px; line-height: 18px; color: var(--muted); }
+.chat-edit-error { margin: 4px 0; font-size: 12px; color: var(--danger); }
+.composer-edit-thumbnail { width: 44px; height: 30px; object-fit: cover; border-radius: 4px; }
+.chat-edited { display: inline-block; margin-top: 4px; font-size: 11px; color: var(--muted); user-select: none; }
+.chat-message-content.is-plain:has(+ .chat-edited) { display: inline; padding-inline-end: 0; }
+.chat-message-main:has(> .is-plain + .chat-edited) { padding-top: 4px; }
+.chat-message-main > .is-plain + .chat-edited { margin-top: 0; }
 .chat-reply-quote { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 1px 6px; border: 0; border-inline-start: 2px solid var(--border); background: transparent; color: var(--muted); text-align: start; font-size: 12px; line-height: 18px; }
 .chat-reply-quote strong { flex: 0 1 auto; max-width: 40cqi; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--text); }
 .chat-reply-quote > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -249,6 +253,7 @@ button.chat-file-summary { cursor: pointer; }
   background: var(--panel-soft);
 }
 
+.composer-attachment > .chat-edit-replace { width: auto; color: var(--link-hover); }
 .composer > button, .chat-stickers { margin-bottom: 1px; }
 .composer > button, .chat-stickers > button {
   width: 100%;

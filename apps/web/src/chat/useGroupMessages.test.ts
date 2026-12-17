@@ -39,6 +39,32 @@ function setup() {
   return { scope, cache, scroll, messages, initialLoad, accessLost };
 }
 
+it('只收到修改时更新原位置、引用和缓存，迟到的旧版本不会覆盖修改或复活已删除消息', async () => {
+  const f = setup();
+  const source = message('x');
+  const reply = { ...message('y'), replyTo: { id: source.id, available: true, senderNickname: '朋友',
+    type: source.type, preview: 'x', fileName: null } };
+  const updated = { ...source, editSequence: 8, editedAt: '2026-11-11T12:05:00Z', content: '北门' };
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: [source, reply], hasMore: false, editCursor: 0 })
+    .mockResolvedValueOnce({ messages: [], hasMore: false, editCursor: 8, editedMessages: [updated] });
+  await f.messages.refresh();
+  await f.messages.refresh();
+  expect(vi.mocked(findMessages).mock.calls.at(-1)?.[5]).toBe(0);
+  f.messages.applyEdits([{ ...source, editSequence: 7, editedAt: updated.editedAt }]);
+  expect(f.messages.messages.value.map(row => row.content)).toEqual(['北门', 'y']);
+  expect(f.messages.messages.value[1].replyTo).toMatchObject({ preview: '北门', editedAt: updated.editedAt });
+  // 修改回复的回执在原消息更新后才到，正文应该生效，引用不能退回旧内容。
+  f.messages.applyEdits([{ ...reply, content: '北门见', editSequence: 6, editedAt: '2026-11-11T12:04:00Z' }]);
+  expect(f.messages.messages.value[1]).toMatchObject({ content: '北门见', replyTo: { preview: '北门', editSequence: 8 } });
+  expect(f.scroll.unreadMessageIds.value).toEqual([]);
+  f.messages.applyDeletions(['x']);
+  f.messages.applyEdits([updated]);
+  expect(f.messages.messages.value[0]).toMatchObject({ content: '', deleted: true });
+  expect(f.messages.messages.value[1].replyTo?.available).toBe(false);
+  f.scope.stop();
+  expect(f.cache.write).toHaveBeenCalledWith('messages', 'group', expect.objectContaining({ editCursor: 8 }));
+});
+
 it.each([[400, 'INVALID_REQUEST'], [403, 'ACCESS_DENIED'], [404, 'GROUP_NOT_FOUND']] as const)(
   '刷新确认不可用（%s）后，取消历史并阻止迟到历史恢复内容', async (status, code) => {
   const f = setup();
@@ -198,7 +224,7 @@ it('切群只恢复最近一页，并从第一条可见消息向前读取历史'
   await f.messages.refresh();
   expect(f.messages.messages.value).toEqual(cached.slice(-30));
   expect(f.messages.hasMore.value).toBe(true);
-  expect(findMessages).toHaveBeenLastCalledWith('group', { afterMessageId: 'cached-499' }, expect.any(AbortSignal), false, 42);
+  expect(findMessages).toHaveBeenLastCalledWith('group', { afterMessageId: 'cached-499' }, expect.any(AbortSignal), false, 42, 0);
 
   vi.mocked(findMessages).mockResolvedValueOnce({ messages: cached.slice(-60, -30), hasMore: true });
   await f.messages.loadOlder();

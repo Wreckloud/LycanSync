@@ -107,6 +107,10 @@ async function load(skipCache = false, previewOnly = false) {
       const transient = !(reason instanceof ApiRequestError) || reason.status === 408 || reason.status === 429 || reason.status >= 500;
       transientFailures++;
       previewState.value = transient && transientFailures === 1 ? 'retryOnEntry' : 'unavailable';
+      // 断网前发出的长轮询仍可能送来新附件，可见图片不必等用户滚出再滚回。
+      if (previewState.value === 'retryOnEntry' && !navigator.onLine) {
+        window.addEventListener('online', retryAfterReconnect, { once: true });
+      }
     } else {
       error.value = reason instanceof Error ? reason.message : '图片加载失败';
     }
@@ -173,11 +177,18 @@ function observeFrame() {
   currentRetentionObserver.observe(frame.value);
 }
 
+function retryAfterReconnect() {
+  if (previewState.value !== 'retryOnEntry' || !prefetchVisible || !nearby) return;
+  previewState.value = 'ready';
+  loadIfNeeded();
+}
+
 function loadIfNeeded() {
   if (nearby && prefetchVisible && !source.value && !controller && !error.value && previewState.value === 'ready') void load(false, true);
 }
 
 watch(() => [props.groupId, props.attachmentId, props.fileContentType], () => {
+  window.removeEventListener('online', retryAfterReconnect);
   observer?.disconnect();
   observer = null;
   retentionObserver?.disconnect();
@@ -195,6 +206,7 @@ watch(() => [props.groupId, props.attachmentId, props.fileContentType], () => {
 onMounted(observeFrame);
 onScopeDispose(() => {
   disposed = true;
+  window.removeEventListener('online', retryAfterReconnect);
   observer?.disconnect();
   observer = null;
   retentionObserver?.disconnect();

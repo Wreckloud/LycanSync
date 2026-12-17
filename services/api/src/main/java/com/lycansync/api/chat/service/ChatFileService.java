@@ -66,6 +66,7 @@ public class ChatFileService {
     private final ChatUploadSettingsService settings;
     private final ChatVideoEncoder encoder;
     private final ChatReplyService replies;
+    private final ChatMessageEditor editor;
     private final Clock systemClock;
     private final TransactionTemplate transactions;
     private final ChatFileStorageCoordinator coordinator;
@@ -74,7 +75,7 @@ public class ChatFileService {
     public ChatFileService(ChatMapper mapper, ChatFileQuotaService quotaService, GroupService groupService,
                           ChatFileProperties properties, Clock systemClock, TransactionTemplate transactions,
                           ChatFileStorageCoordinator coordinator, ApplicationEventPublisher events, ChatUploadSettingsService settings,
-                          ChatVideoEncoder encoder, ChatReplyService replies) {
+                          ChatVideoEncoder encoder, ChatReplyService replies, ChatMessageEditor editor) {
         this.mapper = mapper;
         this.quotaService = quotaService;
         this.groupService = groupService;
@@ -86,6 +87,7 @@ public class ChatFileService {
         this.settings = settings;
         this.encoder = encoder;
         this.replies = replies;
+        this.editor = editor;
     }
 
     public ChatMessageResponse upload(UUID groupId, AuthenticatedUser user, UUID uploadId,
@@ -114,6 +116,25 @@ public class ChatFileService {
                     || !mapper.isCurrentAttempt(declaredMessageId, uploadId)) throw deliveryConflict();
         }
 
+        return storeFile(groupId, user, uploadId, fileName, content, expectedSize, input, declaredMessageId, optimizeVideo, null);
+    }
+
+    private record Replacement(UUID messageId, long version) { }
+
+    public ChatMessageResponse replaceFile(UUID groupId, AuthenticatedUser user, UUID messageId, long version,
+                                           String encodedName, String content, long size, InputStream input) {
+        groupService.requireWritable(groupId, user);
+        ChatMessageView source = messageId == null ? null : mapper.findMessage(groupId, messageId);
+        if (source == null || source.deleted() || !source.senderUserId().equals(user.id())
+                || source.transferStatus() != null) throw deliveryConflict();
+        settings.checkFileSize(size);
+        return storeFile(groupId, user, UUID.randomUUID(), decodeFileName(encodedName), content, size, input,
+                null, false, new Replacement(messageId, version));
+    }
+
+    private ChatMessageResponse storeFile(UUID groupId, AuthenticatedUser user, UUID uploadId, String fileName,
+                                           String content, long expectedSize, InputStream input,
+                                           UUID declaredMessageId, boolean optimizeVideo, Replacement replacement) {
         UUID attachmentId = UUID.randomUUID();
         Path temporaryFile = temporaryPath(uploadId);
         Path storedFile = storedPath(attachmentId);
@@ -137,7 +158,7 @@ public class ChatFileService {
                 writeTemporaryFile(input, temporaryFile, expectedSize, declaredMessageId, uploadId);
                 var attachment = storeUpload(temporaryFile, storedFile, attachmentId, fileName, expectedSize, optimizeVideo);
                 ChatMessageResponse response = transactions.execute(status -> persistMessageInTransaction(groupId,
-                        user, attachmentId, uploadId, attachment.fileName(), content, attachment.byteSize(), declaredMessageId));
+                        user, attachmentId, uploadId, attachment.fileName(), content, attachment.byteSize(), declaredMessageId, replacement));
                 completed = true;
                 return response;
             } catch (IncompleteUploadException exception) {
@@ -276,11 +297,14 @@ public class ChatFileService {
 
     private ChatMessageResponse persistMessageInTransaction(UUID groupId, AuthenticatedUser user, UUID attachmentId,
                                                             UUID uploadId, String fileName, String content,
-                                                            long byteSize, UUID declaredMessageId) {
+                                                            long byteSize, UUID declaredMessageId, Replacement replacement) {
         Instant createdAt = Instant.now(systemClock);
         UUID messageId;
         String normalizedContent = normalizeContent(decodeHeaderText(content));
-        if (declaredMessageId != null) {
+        if (replacement != null) {
+            messageId = replacement.messageId();
+            editor.updateMessage(groupId, messageId, user, replacement.version(), normalizedContent, ChatMessageType.FILE);
+        } else if (declaredMessageId != null) {
             if (mapper.lockGroupForMessageSend(groupId) == null) throw deliveryConflict();
             groupService.lockChatWriteAccess(groupId, user);
             if (mapper.finishDelivery(declaredMessageId, uploadId) != 1) throw deliveryConflict();
@@ -299,6 +323,7 @@ public class ChatFileService {
         }
         mapper.insertFileAttachment(new ChatFileAttachment(attachmentId, messageId, uploadId, fileName, byteSize));
         quotaService.complete(uploadId, byteSize);
+        if (replacement != null) return replies.response(groupId, mapper.findMessage(groupId, messageId));
         events.publishEvent(new ChatMessageCreatedEvent(groupId));
         if (declaredMessageId != null) return replies.response(groupId, declaration(groupId, declaredMessageId));
         ChatAttachmentResponse attachment = new ChatAttachmentResponse(attachmentId,

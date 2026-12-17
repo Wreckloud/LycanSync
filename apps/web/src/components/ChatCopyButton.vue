@@ -47,9 +47,9 @@ onScopeDispose(() => {
     <LoaderCircle v-if="copying && write" class="chat-pending-icon" :size="12" />
     <Check v-else-if="copied" :size="12" />
     <svg v-else width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <rect x="9" y="9" width="12" height="12" rx="1.8" />
-      <path d="M15 5H5v10" />
+      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <rect x="9" y="9" width="12" height="12" rx="2" />
+      <path d="M15 3H5a2 2 0 0 0-2 2v10" />
     </svg>
   </button>
 </template>

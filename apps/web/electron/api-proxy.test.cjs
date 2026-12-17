@@ -233,7 +233,7 @@ test('图片读取、后台传输与普通消息各用自己的连接，保留�
   for (const [method, path, expected, timeout, headers] of [
     ['GET', group + '/attachments/' + id, 'chat-downloads', 15000],
     ['GET', group + '/attachments/' + id + '/thumbnail', 'chat-downloads', 15000],
-    ['POST', group + '/messages/' + id + '/reedit/thumbnail', 'chat-downloads', 15000],
+    ['POST', group + '/messages/' + id + '/edit', 'background-transfers', 15000, image],
     ['POST', group + '/messages', 'background-transfers', 15000, image],
     ['POST', group + '/files', 'background-transfers', undefined],
     ['POST', reports, 'background-transfers', 1800000],
@@ -691,6 +691,25 @@ function uploadFixture(overrides = {}) {
   }
   return { serve, client, transport, reply, chunks, get outgoing() { return outgoing; }, get aborted() { return aborted; } };
 }
+
+test('原消息替换文件保留修改版本、消息 ID 和正文', async () => {
+  const f = uploadFixture();
+  f.client.once('finish', () => f.reply(200, '{"editSequence":8}'));
+  const path = '/api/groups/11111111-1111-4111-8111-111111111111/files?editVersion=6';
+  const request = new Request('lycan://app' + path, {
+    method: 'POST', body: new Uint8Array([1, 2, 3]), headers: {
+      'Content-Type': 'application/octet-stream', 'X-File-Name': 'ZmlsZS5iaW4', 'X-File-Size': '3',
+      'X-Upload-Id': '22222222-2222-4222-8222-222222222222', 'X-Message-Content': 'aGk',
+      'X-File-Message': '33333333-3333-4333-8333-333333333333',
+    },
+  });
+  const response = await f.serve(request);
+  assert.equal(response.status, 200);
+  assert.equal(f.outgoing.url, 'https://example.test' + path);
+  const headers = new Headers(f.outgoing.headers);
+  assert.equal(headers.get('X-File-Message'), '33333333-3333-4333-8333-333333333333');
+  assert.equal(headers.get('X-Message-Content'), 'aGk');
+});
 
 test('文件上传分块写入独立会话，保留认证、元数据和响应，不转发额外请求头', async () => {
   const f = uploadFixture();

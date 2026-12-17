@@ -17,7 +17,14 @@ public record ChatMessagePageResponse(
         @Schema(description = "是否还有更早消息") boolean hasMore,
         @Schema(description = "当前服务器是否支持消息回复") boolean replySupported,
         @Schema(description = "已读取的群聊删除游标") Long deletionCursor,
-        @Schema(description = "删除游标之后已删除的原消息 ID") List<UUID> deletedMessageIds) {
+        @Schema(description = "删除游标之后已删除的原消息 ID") List<UUID> deletedMessageIds,
+        @Schema(description = "群内修改游标") Long editCursor,
+        @Schema(description = "发生修改的原消息，按修改序号递增") List<ChatMessageResponse> editedMessages) {
+    public ChatMessagePageResponse(List<ChatMessageResponse> messages, boolean hasMore, boolean replySupported,
+                                   Long deletionCursor, List<UUID> deletedMessageIds) {
+        this(messages, hasMore, replySupported, deletionCursor, deletedMessageIds, null, List.of());
+    }
+
     public ChatMessagePageResponse(List<ChatMessageResponse> messages, boolean hasMore) {
         this(messages, hasMore, true, null, List.of());
     }

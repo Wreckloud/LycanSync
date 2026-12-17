@@ -77,10 +77,13 @@ public class ChatController {
             @PathVariable @Parameter(description = "群组 ID") UUID groupId,
             @RequestParam(required = false) @Parameter(description = "已确认的最新消息游标") UUID afterMessageId,
             @RequestParam(required = false) @PositiveOrZero @Parameter(description = "已确认的删除游标") Long afterDeletion,
+            @RequestParam(required = false) @PositiveOrZero @Parameter(description = "已确认的修改游标") Long afterEdit,
             @RequestParam @Parameter(description = "当前客户端标识") UUID clientId,
             @RequestParam @Positive @Parameter(description = "递增请求序号") long requestId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
+        if (afterEdit != null) return chatMessageWaitService.await(groupId, user, afterMessageId, clientId, requestId,
+                afterDeletion, afterEdit);
         return afterDeletion == null ? chatMessageWaitService.await(groupId, user, afterMessageId, clientId, requestId)
                 : chatMessageWaitService.await(groupId, user, afterMessageId, clientId, requestId, afterDeletion);
     }
@@ -92,15 +95,32 @@ public class ChatController {
             @RequestParam(required = false) @Parameter(description = "查询更早消息的游标") UUID beforeMessageId,
             @RequestParam(required = false) @Parameter(description = "查询更新消息的游标") UUID afterMessageId,
             @RequestParam(required = false) @PositiveOrZero @Parameter(description = "已确认的删除游标") Long afterDeletion,
+            @RequestParam(required = false) @PositiveOrZero @Parameter(description = "已确认的修改游标") Long afterEdit,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(afterDeletion == null ? chatService.findMessages(groupId, user, beforeMessageId, afterMessageId)
+                .body(afterEdit != null ? chatService.findMessages(groupId, user, beforeMessageId, afterMessageId, afterDeletion, afterEdit)
+                        : afterDeletion == null ? chatService.findMessages(groupId, user, beforeMessageId, afterMessageId)
                         : chatService.findMessages(groupId, user, beforeMessageId, afterMessageId, afterDeletion));
     }
 
+    @PostMapping(value = "/messages/{messageId}/edit", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @Operation(summary = "原位修改本人消息，保留发送时间和回复关系")
+    public ResponseEntity<ChatMessageResponse> editMessage(
+            @PathVariable @Parameter(description = "群组 ID") UUID groupId,
+            @PathVariable @Parameter(description = "原消息 ID") UUID messageId,
+            @RequestParam @PositiveOrZero @Parameter(description = "开始修改时的版本，未修改过传 0") long version,
+            @RequestParam(required = false) @Parameter(description = "保存后的消息正文") String content,
+            @RequestParam(defaultValue = "false") @Parameter(description = "移除原附件") boolean removeAttachment,
+            @RequestPart(required = false) @Parameter(description = "替换原附件的图片") MultipartFile image,
+            @AuthenticationPrincipal AuthenticatedUser user
+    ) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(chatService.editMessage(groupId, messageId, user, version, content, removeAttachment, image));
+    }
+
     @DeleteMapping("/messages/{messageId}")
-    @Operation(summary = "删除自己的群聊消息", description = "删除对群内所有成员生效，原消息位置保留删除状态")
+    @Operation(summary = "删除自己的群聊消息", description = "删除对群内所有成员生效，保留同步游标")
     public ResponseEntity<Void> deleteMessage(@PathVariable @Parameter(description = "群组 ID") UUID groupId,
                                               @PathVariable @Parameter(description = "消息 ID") UUID messageId,
                                               @AuthenticationPrincipal AuthenticatedUser user) {
@@ -190,12 +210,18 @@ public class ChatController {
             @RequestHeader("X-File-Size") @Parameter(description = "预期文件字节数") long byteSize,
             @RequestHeader(value = "X-Message-Content", required = false)
             @Parameter(description = "UTF-8 消息文字的 Base64 URL 编码") String content,
-            @RequestHeader(value = "X-File-Message", required = false) UUID messageId,
+            @RequestHeader(value = "X-File-Message", required = false) @Parameter(description = "登记的消息或待修改的消息 ID") UUID messageId,
+            @RequestParam(required = false) @PositiveOrZero @Parameter(description = "替换附件时传原消息版本") Long editVersion,
             @RequestHeader(value = "X-Optimize-Video", defaultValue = "false")
             @Parameter(description = "生成可播放和下载的 MP4 文件") boolean optimizeVideo,
             HttpServletRequest request,
             @AuthenticationPrincipal AuthenticatedUser user
     ) throws IOException {
+        if (editVersion != null) {
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                    .body(chatFileService.replaceFile(groupId, user, messageId, editVersion, encodedFileName,
+                            content, byteSize, request.getInputStream()));
+        }
         return ResponseEntity.status(201).cacheControl(CacheControl.noStore())
                 .body(chatFileService.upload(groupId, user, uploadId, encodedFileName, content, byteSize,
                         request.getInputStream(), messageId, optimizeVideo));

@@ -30,9 +30,13 @@ export interface ChatMessage {
   attachment: ChatAttachment | null;
   replyTo?: ChatReply | null;
   deleted?: boolean;
+  editSequence?: number | null;
+  editedAt?: string | null;
 }
 
 export interface ChatReply {
+  editSequence?: number | null;
+  editedAt?: string | null;
   id: string;
   available: boolean;
   senderNickname: string | null;
@@ -47,7 +51,8 @@ export interface ChatMessagePage {
   replySupported?: boolean;
   deletionCursor?: number | null;
   deletedMessageIds?: string[];
-  reeditSupported?: boolean;
+  editCursor?: number | null;
+  editedMessages?: ChatMessage[];
 }
 
 function messagePath(groupId: string) {
@@ -56,11 +61,12 @@ function messagePath(groupId: string) {
 
 export async function findMessages(groupId: string,
   cursor?: { beforeMessageId: string; afterMessageId?: never } | { afterMessageId: string; beforeMessageId?: never },
-  signal?: AbortSignal, wait = false, afterDeletion?: number): Promise<ChatMessagePage> {
+  signal?: AbortSignal, wait = false, afterDeletion?: number, afterEdit?: number): Promise<ChatMessagePage> {
   const search = new URLSearchParams();
   if (cursor?.beforeMessageId) search.set('beforeMessageId', cursor.beforeMessageId);
   if (cursor?.afterMessageId) search.set('afterMessageId', cursor.afterMessageId);
   if (afterDeletion !== undefined) search.set('afterDeletion', String(afterDeletion));
+  if (afterEdit !== undefined) search.set('afterEdit', String(afterEdit));
   const waiter = wait ? nextPresenceWaitRequest() : null;
   if (waiter) {
     search.set('wait', 'true');
@@ -82,30 +88,23 @@ export async function deleteChatMessage(groupId: string, messageId: string, sign
   if (!response.ok) throw await readApiError(response);
 }
 
-export interface ChatReeditDraft {
-  expiresAt: string;
-  attachment: ChatAttachment | null;
-  replyTo: ChatReply | null;
-}
-
-async function requestReedit(groupId: string, id: string, action: 'delete' | 'claim' | 'send' | 'thumbnail',
-  body: { key: string; messageId?: string; replyToMessageId?: string; attachReply?: boolean }, signal: AbortSignal): Promise<Response> {
-  const response = await authenticatedFetch(`${messagePath(groupId)}/${encodeURIComponent(id)}/reedit/${action}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-    signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+export async function editMessage(groupId: string, original: ChatMessage, content: string, removeAttachment: boolean,
+  replacement: { file: File; kind: 'FILE' | 'IMAGE' } | undefined, signal: AbortSignal): Promise<ChatMessage> {
+  const version = original.editSequence ?? 0;
+  if (replacement?.kind === 'FILE') {
+    return sendFile(groupId, replacement.file, crypto.randomUUID(), signal, () => {}, original.id, { version, content });
+  }
+  const body = new FormData();
+  body.append('version', String(version));
+  body.append('content', content);
+  if (replacement) body.append('image', replacement.file, replacement.file.name);
+  else if (removeAttachment) body.append('removeAttachment', 'true');
+  const response = await authenticatedFetch(messagePath(groupId) + '/' + encodeURIComponent(original.id) + '/edit', {
+    method: 'POST', body, headers: replacement && window.lycanDesktop ? { 'X-Chat-Image': '1' } : {},
+    signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
   });
   if (!response.ok) throw await readApiError(response);
-  return response;
-}
-
-export async function chatReeditRequest<T>(groupId: string, id: string, action: 'delete' | 'claim' | 'send',
-  body: { key: string; messageId?: string; replyToMessageId?: string; attachReply?: boolean }, signal: AbortSignal): Promise<T> {
-  return (await requestReedit(groupId, id, action, body, signal)).json() as Promise<T>;
-}
-
-export async function fetchReeditThumbnail(groupId: string, id: string, key: string, signal: AbortSignal): Promise<Blob | undefined> {
-  const response = await requestReedit(groupId, id, 'thumbnail', { key }, signal);
-  if (response.status !== 204) return response.blob();
+  return response.json();
 }
 
 function trackBytes(stream: ReadableStream<Uint8Array<ArrayBuffer>>, progress: (bytes: number) => void) {
@@ -198,7 +197,7 @@ function watchFileProgress(signal: AbortSignal, failure: string) {
 }
 
 export async function sendFile(groupId: string, file: Pick<File, 'name' | 'size' | 'stream'>, uploadId: string, signal: AbortSignal,
-  onProgress: (loadedBytes: number) => void, messageId: string): Promise<ChatMessage> {
+  onProgress: (loadedBytes: number) => void, messageId: string, edit?: { version: number; content: string }): Promise<ChatMessage> {
   // 桌面端由代理按实际分块发送计时，页面读完文件时网络可能还在上传。
   const idle = window.lycanDesktop ? null : watchFileProgress(signal, '文件上传长时间没有进展，请检查网络后重试。');
   try {
@@ -207,12 +206,14 @@ export async function sendFile(groupId: string, file: Pick<File, 'name' | 'size'
       idle?.renew();
       onProgress(bytes);
     });
-    const response = await authenticatedFetch('/api/groups/' + encodeURIComponent(groupId) + '/files', {
+    const path = '/api/groups/' + encodeURIComponent(groupId) + '/files';
+    const response = await authenticatedFetch(edit ? path + '?editVersion=' + edit.version : path, {
       method: 'POST',
       headers: {
         Accept: 'application/json',
         'Content-Type': 'application/octet-stream',
         'X-File-Message': messageId,
+        ...(edit ? { 'X-Message-Content': headerText(edit.content) } : {}),
         'X-File-Name': headerText(file.name),
         'X-File-Size': String(file.size),
         'X-Upload-Id': uploadId,

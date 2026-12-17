@@ -150,6 +150,89 @@ class ChatApplicationIT {
     }
 
     @Test
+    void editReplacesAnImageWithoutMovingTheMessageOrBreakingItsReplies() throws Exception {
+        String owner = localAuth.register(new LocalRegistrationRequest("EditOwner", PASSWORD)).sessionToken();
+        String member = localAuth.register(new LocalRegistrationRequest("EditMember", PASSWORD)).sessionToken();
+        String group = createGroup(owner);
+        addFriend(group, owner, member);
+        String base = "/api/groups/" + group;
+        String messages = base + "/messages";
+        var source = objectMapper.readTree(mvc.perform(multipart(messages)
+                        .file(new MockMultipartFile("image", "old.png", "image/png", PNG)).param("content", "西门")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)).andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString());
+        String id = source.path("id").asText();
+        var reply = objectMapper.readTree(mvc.perform(multipart(messages).param("content", "收到")
+                        .param("replyToMessageId", id).header(HttpHeaders.AUTHORIZATION, "Bearer " + member))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+        var stored = objectMapper.readTree(mvc.perform(get(messages).param("beforeMessageId", reply.path("id").asText())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString()).path("messages");
+        String edit = messages + "/" + id + "/edit";
+        mvc.perform(multipart(edit).param("version", "0").param("content", "其他人")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + member)).andExpect(status().isNotFound());
+        var changed = objectMapper.readTree(mvc.perform(multipart(edit)
+                        .file(new MockMultipartFile("image", "new.png", "image/png", PNG)).param("version", "0").param("content", "北门")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(id))
+                .andExpect(jsonPath("$.editedAt").exists()).andReturn().getResponse().getContentAsString());
+        assertThat(changed.path("createdAt")).isEqualTo(stored.get(stored.size() - 1).path("createdAt"));
+        String oldImage = source.path("attachment").path("id").asText();
+        assertThat(changed.path("attachment").path("id").asText()).isNotEqualTo(oldImage);
+        mvc.perform(get(base + "/attachments/" + oldImage + "/thumbnail")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + member)).andExpect(status().isNotFound());
+        mvc.perform(multipart(edit).param("version", "0").param("content", "旧版本")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)).andExpect(status().isConflict());
+        mvc.perform(get(messages).param("afterMessageId", reply.path("id").asText()).param("afterEdit", "0")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + member)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.messages").isEmpty()).andExpect(jsonPath("$.editedMessages[0].content").value("北门"))
+                .andExpect(jsonPath("$.editCursor").value(changed.path("editSequence").asInt()));
+        mvc.perform(get(messages).param("afterMessageId", id).header(HttpHeaders.AUTHORIZATION, "Bearer " + member))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.messages[0].replyTo.id").value(id))
+                .andExpect(jsonPath("$.messages[0].replyTo.editedAt").exists())
+                .andExpect(jsonPath("$.messages[0].replyTo.editSequence").value(changed.path("editSequence").asInt()));
+    }
+
+    @Test
+    void replacingAFilePreservesTheCurrentAttachmentOnConflictAndReleasesStorageOnRemoval() throws Exception {
+        String owner = localAuth.register(new LocalRegistrationRequest("FileEditor", PASSWORD)).sessionToken();
+        String group = createGroup(owner);
+        String base = "/api/groups/" + group;
+        String auth = "Bearer " + owner;
+        var source = objectMapper.readTree(sendFile(group, owner, UUID.randomUUID(), "old.bin", "旧文件", new byte[]{1, 2})
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString());
+        String id = source.path("id").asText();
+        String oldId = source.path("attachment").path("id").asText();
+        byte[] replacement = {3, 4, 5};
+        var saved = objectMapper.readTree(mvc.perform(post(base + "/files").param("editVersion", "0")
+                        .header(HttpHeaders.AUTHORIZATION, auth).header("X-File-Message", id)
+                        .header("X-Upload-Id", UUID.randomUUID()).header("X-File-Name", encodeFileName("new.bin"))
+                        .header("X-File-Size", replacement.length).contentType(MediaType.APPLICATION_OCTET_STREAM)
+                        .content(replacement))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(id))
+                .andExpect(jsonPath("$.attachment.fileName").value("new.bin"))
+                .andReturn().getResponse().getContentAsString());
+        String newId = saved.path("attachment").path("id").asText();
+        assertThat(FILE_STORAGE.resolve(oldId + ".bin")).doesNotExist();
+        mvc.perform(post(base + "/files").param("editVersion", "0")
+                        .header(HttpHeaders.AUTHORIZATION, auth).header("X-File-Message", id)
+                        .header("X-Upload-Id", UUID.randomUUID()).header("X-File-Name", encodeFileName("stale.bin"))
+                        .header("X-File-Size", 1).contentType(MediaType.APPLICATION_OCTET_STREAM).content(new byte[]{6}))
+                .andExpect(status().isConflict());
+        mvc.perform(get(base + "/files/" + newId).header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isOk()).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content().bytes(replacement));
+        assertThat(jdbc.sql("SELECT used_bytes + reserved_bytes FROM chat_file_storage_quota WHERE id = 1")
+                .query(Long.class).single()).isEqualTo(replacement.length);
+        mvc.perform(multipart(base + "/messages/" + id + "/edit").param("version", saved.path("editSequence").asText())
+                        .param("content", "只留文字").param("removeAttachment", "true").header(HttpHeaders.AUTHORIZATION, auth))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.type").value("TEXT"))
+                .andExpect(jsonPath("$.attachment").doesNotExist());
+        assertThat(FILE_STORAGE.resolve(newId + ".bin")).doesNotExist();
+        assertThat(jdbc.sql("SELECT used_bytes + reserved_bytes FROM chat_file_storage_quota WHERE id = 1")
+                .query(Long.class).single()).isZero();
+    }
+
+    @Test
     void reeditKeepsAFilePrivateAndResendsItWithAFreshAttachmentIdWithoutUploadingAgain() throws Exception {
         String owner = localAuth.register(new LocalRegistrationRequest("ReeditOwner", PASSWORD)).sessionToken();
         String member = localAuth.register(new LocalRegistrationRequest("ReeditMember", PASSWORD)).sessionToken();

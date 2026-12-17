@@ -142,7 +142,7 @@ const groupPresencePath = /^\/api\/groups\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[
 const groupPresenceChangesPath = /^\/api\/groups\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/presence-changes$/i;
 const groupMessagePath = /^\/api\/groups\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/messages$/i;
 const groupMessageDeletePath = /^\/api\/groups\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/messages\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const groupMessageReeditPath = new RegExp(groupMessageDeletePath.source.slice(0, -1) + '/reedit/(?:delete|claim|send|thumbnail)$', 'i');
+const groupMessageEditPath = new RegExp(groupMessageDeletePath.source.slice(0, -1) + '/edit$', 'i');
 const groupAttachmentPath = /^\/api\/groups\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/attachments\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/thumbnail)?$/i;
 const transferPath = /^\/api\/groups\/[0-9a-f-]{36}\/files\/transfers$/i;
 const declareFilePath = /^\/api\/groups\/[0-9a-f-]{36}\/files\/transfers\/[0-9a-f-]{36}$/i;
@@ -794,8 +794,7 @@ async function serveApplication(request, managedDownload = false) {
       ?? (groupManagementPath.test(url.pathname) && ((request.method === 'GET' && url.pathname.endsWith('/candidates'))
         || (request.method === 'POST' && !url.pathname.endsWith('/candidates'))) ? {} : undefined)
       // 图片 multipart 保持原有限制，普通文件只按流转发到固定的上传路径。
-      ?? (request.method === 'POST' && groupMessagePath.test(url.pathname) ? { maxBodyBytes: 6 * 1024 * 1024 } : undefined)
-      ?? (request.method === 'POST' && groupMessageReeditPath.test(url.pathname) ? { maxBodyBytes: 2048 } : undefined)
+      ?? (request.method === 'POST' && (groupMessagePath.test(url.pathname) || groupMessageEditPath.test(url.pathname)) ? { maxBodyBytes: 6 * 1024 * 1024 } : undefined)
       ?? (request.method === 'POST' && groupFilePath.test(url.pathname) && url.pathname.endsWith('/files')
         ? { streamBody: true } : undefined);
     if (!routePolicy) return new Response(null, { status: 404 });
@@ -836,10 +835,9 @@ async function serveApplication(request, managedDownload = false) {
       const groupList = request.method === 'GET' && url.pathname === '/api/groups';
       const chatFileRead = ['GET', 'HEAD'].includes(request.method)
         && (groupFileDownloadPath.test(url.pathname) || groupFileMediaPath.test(url.pathname));
-      const chatImageRead = (request.method === 'GET' && groupAttachmentPath.test(url.pathname))
-        || (request.method === 'POST' && groupMessageReeditPath.test(url.pathname) && url.pathname.endsWith('/thumbnail'));
+      const chatImageRead = request.method === 'GET' && groupAttachmentPath.test(url.pathname);
       // 图片和文字共用消息接口。只在本机选通道，不转发标记，也不解析 multipart 正文。
-      const chatImageUpload = request.method === 'POST' && groupMessagePath.test(url.pathname)
+      const chatImageUpload = request.method === 'POST' && (groupMessagePath.test(url.pathname) || groupMessageEditPath.test(url.pathname))
         && request.headers.get('X-Chat-Image') === '1';
       // 大流量读写各用独立内存会话，给长轮询、文字和入房凭证保留普通连接。
       let transport = net;

@@ -24,16 +24,18 @@ public record ChatMessageResponse(
         @Schema(description = "发送者保留的头像") String senderAvatar,
         @Schema(description = "发送者注销时间；昵称统一为账号已注销、头像清空，历史消息保留") Instant senderDeletedAt,
         @Schema(description = "回复的原消息摘要；普通消息为空") ChatReplyResponse replyTo,
-        @Schema(description = "消息已对全群删除") boolean deleted) {
+        @Schema(description = "消息已对全群删除") boolean deleted,
+        @Schema(description = "群内最后一次修改序号，未修改为空") Long editSequence,
+        @Schema(description = "最后修改时间") Instant editedAt) {
     public ChatMessageResponse(UUID id, UUID senderUserId, String senderNickname, ChatMessageType type,
                                String content, Instant createdAt, ChatAttachmentResponse attachment) {
-        this(id, senderUserId, senderNickname, type, content, createdAt, attachment, "", null, null, false);
+        this(id, senderUserId, senderNickname, type, content, createdAt, attachment, "", null, null, false, null, null);
     }
 
     public ChatMessageResponse(UUID id, UUID senderUserId, String senderNickname, ChatMessageType type, String content,
                                Instant createdAt, ChatAttachmentResponse attachment, String senderAvatar,
                                Instant senderDeletedAt, ChatReplyResponse replyTo) {
-        this(id, senderUserId, senderNickname, type, content, createdAt, attachment, senderAvatar, senderDeletedAt, replyTo, false);
+        this(id, senderUserId, senderNickname, type, content, createdAt, attachment, senderAvatar, senderDeletedAt, replyTo, false, null, null);
     }
 
     public static ChatMessageResponse from(ChatMessageView message, ChatReplyResponse replyTo) {
@@ -48,6 +50,7 @@ public record ChatMessageResponse(
             default -> message.content();
         };
         return new ChatMessageResponse(message.id(), message.senderUserId(), message.senderNickname(), message.type(),
-                content, message.createdAt(), attachment, message.senderAvatar(), message.senderDeletedAt(), replyTo, message.deleted());
+                content, message.createdAt(), attachment, message.senderAvatar(), message.senderDeletedAt(), replyTo, message.deleted(),
+                message.editSequence(), message.editedAt());
     }
 }

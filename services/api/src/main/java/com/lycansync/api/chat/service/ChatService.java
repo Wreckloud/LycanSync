@@ -50,11 +50,13 @@ public class ChatService {
     private final ChatUploadSettingsService settings;
     private final ChatFileMediaService media;
     private final ChatReplyService replies;
+    private final ChatMessageEditor editor;
     private final Clock systemClock;
     private final ApplicationEventPublisher events;
 
     public ChatService(ChatMapper mapper, GroupService groupService, Clock systemClock, ApplicationEventPublisher events,
-                       ChatUploadSettingsService settings, ChatFileMediaService media, ChatReplyService replies) {
+                       ChatUploadSettingsService settings, ChatFileMediaService media, ChatReplyService replies,
+                       ChatMessageEditor editor) {
         this.mapper = mapper;
         this.groupService = groupService;
         this.systemClock = systemClock;
@@ -62,6 +64,7 @@ public class ChatService {
         this.settings = settings;
         this.media = media;
         this.replies = replies;
+        this.editor = editor;
     }
 
     public ChatMessagePageResponse findMessages(
@@ -73,6 +76,11 @@ public class ChatService {
     public ChatMessagePageResponse findMessages(
             UUID groupId, AuthenticatedUser user, UUID beforeMessageId, UUID afterMessageId, Long afterDeletion
     ) {
+        return findMessages(groupId, user, beforeMessageId, afterMessageId, afterDeletion, null);
+    }
+
+    public ChatMessagePageResponse findMessages(UUID groupId, AuthenticatedUser user, UUID beforeMessageId,
+                                                 UUID afterMessageId, Long afterDeletion, Long afterEdit) {
         groupService.requireMember(groupId, user);
         if (beforeMessageId != null && afterMessageId != null) throw invalid("不能同时使用前后消息游标");
         if ((beforeMessageId != null && !mapper.messageExists(groupId, beforeMessageId))
@@ -86,11 +94,31 @@ public class ChatService {
         List<ChatMessageDeletion> deletions = beforeMessageId == null && afterDeletion != null
                 ? mapper.findMessageDeletions(groupId, afterDeletion, PAGE_SIZE) : List.of();
         if (!deletions.isEmpty()) deletionCursor = deletions.get(deletions.size() - 1).sequenceNumber();
+        // 修改不改变原消息位置。独立读取修改序号，避免新消息先返回时漏掉旧消息的修改。
+        Long editCursor = beforeMessageId == null && afterEdit == null ? Long.valueOf(mapper.latestEditSequence(groupId)) : afterEdit;
+        List<ChatMessageView> edits = beforeMessageId == null && afterEdit != null
+                ? mapper.findMessageEdits(groupId, afterEdit, PAGE_SIZE) : List.of();
+        if (!edits.isEmpty()) editCursor = edits.get(edits.size() - 1).editSequence();
         List<ChatMessageView> messages = mapper.findMessages(groupId, beforeMessageId, afterMessageId, PAGE_SIZE + 1);
         boolean hasMore = afterMessageId == null && messages.size() > PAGE_SIZE;
         if (hasMore) messages = messages.subList(1, messages.size());
         return new ChatMessagePageResponse(replies.responses(groupId, messages), hasMore, true,
-                deletionCursor, deletions.stream().map(ChatMessageDeletion::id).toList());
+                deletionCursor, deletions.stream().map(ChatMessageDeletion::id).toList(), editCursor, replies.responses(groupId, edits));
+    }
+
+    @Transactional
+    public ChatMessageResponse editMessage(UUID groupId, UUID messageId, AuthenticatedUser user, long version,
+                                           String content, boolean removeAttachment, MultipartFile image) {
+        groupService.requireWritable(groupId, user);
+        String text = normalizeContent(content);
+        ChatImageValidator.ValidatedImage replacement = image == null ? null : prepareImage(groupId, null, null, image);
+        ChatMessageType type = replacement != null ? ChatMessageType.IMAGE : removeAttachment ? ChatMessageType.TEXT : null;
+        editor.updateMessage(groupId, messageId, user, version, text, type);
+        if (replacement != null) {
+            settings.checkFileSize(replacement.data().length);
+            saveImage(messageId, replacement);
+        }
+        return replies.response(groupId, mapper.findMessage(groupId, messageId));
     }
 
     @Transactional

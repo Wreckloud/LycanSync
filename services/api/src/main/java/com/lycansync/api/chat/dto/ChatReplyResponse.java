@@ -3,7 +3,9 @@ package com.lycansync.api.chat.dto;
 import com.lycansync.api.chat.model.ChatMessageType;
 import io.swagger.v3.oas.annotations.media.Schema;
 
+import java.time.Instant;
 import java.util.UUID;
+import org.apache.ibatis.annotations.AutomapConstructor;
 
 /**
  * 回复中可展示的一层原消息信息。
@@ -18,5 +20,14 @@ public record ChatReplyResponse(
         @Schema(description = "原消息发送者的当前公开昵称") String senderNickname,
         @Schema(description = "原消息的类型") ChatMessageType type,
         @Schema(description = "截短后的文本摘要") String preview,
-        @Schema(description = "原文件名称") String fileName) {
+        @Schema(description = "原文件名称") String fileName,
+        @Schema(description = "原消息最后修改时间") Instant editedAt,
+        @Schema(description = "原消息修改序号") Long editSequence) {
+    @AutomapConstructor
+    public ChatReplyResponse { }
+
+    public ChatReplyResponse(UUID id, boolean available, String senderNickname, ChatMessageType type,
+                             String preview, String fileName) {
+        this(id, available, senderNickname, type, preview, fileName, null, null);
+    }
 }

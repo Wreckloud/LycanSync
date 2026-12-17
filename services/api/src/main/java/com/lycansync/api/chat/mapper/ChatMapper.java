@@ -70,6 +70,12 @@ public interface ChatMapper {
     ChatAttachmentContent findReeditImage(@Param("messageId") UUID messageId);
     ChatFileMetadata findReeditFile(@Param("messageId") UUID messageId);
     boolean wasFileUploadDeleted(@Param("groupId") UUID groupId, @Param("senderId") UUID senderId, @Param("uploadId") UUID uploadId);
+    long latestEditSequence(@Param("groupId") UUID groupId);
+    List<ChatMessageView> findMessageEdits(@Param("groupId") UUID groupId,
+                                            @Param("afterEdit") long afterEdit, @Param("limit") int limit);
+    int editMessage(@Param("groupId") UUID groupId, @Param("messageId") UUID messageId,
+                    @Param("senderId") UUID senderId, @Param("version") long version, @Param("content") String content,
+                    @Param("type") String type, @Param("sequence") long sequence, @Param("now") Instant now);
     long latestDeletionSequence(@Param("groupId") UUID groupId);
     List<ChatMessageDeletion> findMessageDeletions(@Param("groupId") UUID groupId,
                                                   @Param("afterSequence") long afterSequence, @Param("limit") int limit);

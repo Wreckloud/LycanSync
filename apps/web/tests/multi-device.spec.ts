@@ -44,6 +44,7 @@ test('真实 API 下两端独立配对、收发、离线补齐与撤销', async 
     }
     await page.route(url => url.origin === testInfo.project.use.baseURL && url.pathname.startsWith('/api/') && !url.pathname.startsWith('/api/rtc/'),
       route => route.continue({ headers: { ...route.request().headers(), ...reader } }));
+    await page.addInitScript(() => localStorage.setItem('lycansync.own-messages-right.v1', 'true'));
     await page.goto('/');
     await expect(page.getByLabel('消息内容')).toBeVisible();
     await second.goto('/');
@@ -65,10 +66,43 @@ test('真实 API 下两端独立配对、收发、离线补齐与撤销', async 
     await expect(second.getByLabel('消息内容')).toBeVisible();
     await page.reload();
     await expect(page.locator('.chat-panel article').first()).toBeVisible();
-    await send(page, '从甲发送');
-    await expect(second.getByText('从甲发送', { exact: true })).toBeVisible();
-    await send(second, '从乙回复');
-    await expect(page.getByText('从乙回复', { exact: true })).toBeVisible();
+    await send(page, '今晚八点在西门集合');
+    const original = page.locator('.chat-message').filter({ hasText: '今晚八点在西门集合' });
+    const id = await original.getAttribute('data-message-id');
+    const row = (client: Page) => client.locator(`[data-message-id="${id}"]`);
+    await row(second).hover();
+    await row(second).locator('.chat-reply-action').click();
+    await send(second, '收到，八点见。');
+    await expect(page.locator('.chat-reply-link')).toContainText('西门');
+
+    // 同时编辑同一条消息，另一端保存后，本机的旧稿不能覆盖新版本。
+    for (const client of [second, page]) {
+      await row(client).hover();
+      await row(client).getByRole('button', { name: '修改消息' }).click();
+      await expect(client.getByLabel('消息内容')).toHaveValue('今晚八点在西门集合');
+    }
+    await second.getByLabel('消息内容').fill('乙端还没保存的内容');
+    await page.getByLabel('消息内容').fill('今晚八点在北门集合');
+    await page.getByRole('button', { name: '保存修改' }).click();
+    for (const client of [page, second]) {
+      await expect(row(client).locator('.chat-message-content')).toHaveText('今晚八点在北门集合');
+      await expect(row(client).locator('.chat-edited')).toBeVisible();
+      await expect(client.locator('.chat-reply-link')).toContainText('今晚八点在北门集合 · 原消息已修改');
+    }
+    await second.getByRole('button', { name: '保存修改' }).click();
+    await expect(second.locator('.chat-edit-error')).toContainText('原消息已变化');
+    await expect(second.getByLabel('消息内容')).toHaveValue('乙端还没保存的内容');
+    const captureEdit = async (client: Page, name: string) => {
+      const clip = await client.locator('.chat-panel').evaluate(panel => {
+        const bounds = panel.getBoundingClientRect();
+        const top = panel.querySelector('.chat-message.is-own')!.getBoundingClientRect().top - 40;
+        return { x: bounds.left, y: top, width: bounds.width, height: bounds.bottom - top };
+      });
+      await client.screenshot({ path: testInfo.outputPath(name), clip, animations: 'disabled' });
+    };
+    await captureEdit(second, 'edit-conflict.png');
+    await second.getByRole('button', { name: '取消修改' }).click();
+    await expect(row(second).locator('.chat-message-content')).toHaveText('今晚八点在北门集合');
     await expect(page.locator('.group-unread-badge')).toHaveCount(0);
     await expect(second.locator('.group-unread-badge')).toHaveCount(0);
     await page.getByRole('button', { name: '设置', exact: true }).click();
@@ -95,10 +129,20 @@ test('真实 API 下两端独立配对、收发、离线补齐与撤销', async 
     await expect(page.locator('.group-unread-badge')).toHaveCount(0);
     await other.setOffline(true);
     await second.evaluate(() => window.dispatchEvent(new Event('offline')));
+    await row(page).hover();
+    await row(page).getByRole('button', { name: '修改消息' }).click();
+    await page.getByRole('button', { name: '贴纸', exact: true }).click();
+    await page.getByRole('button', { name: '添加贴纸：大笑' }).click();
+    await page.getByRole('button', { name: '保存修改' }).click();
+    await expect(row(page).locator('.chat-image-frame > img')).toBeVisible();
+    await row(page).hover();
+    await captureEdit(page, 'edit-sticker.png');
     await send(page, '断线期间发送');
     await other.setOffline(false);
     await second.evaluate(() => window.dispatchEvent(new Event('online')));
     await expect(second.getByText('断线期间发送', { exact: true })).toBeVisible();
+    await expect(row(second).locator('.chat-image-frame > img')).toBeVisible();
+    await expect(second.locator('.chat-reply-link')).toContainText('图片 · 原消息已修改');
     expect(clientIds.size).toBe(2);
     expect(clientIds.get(page)).toBeTruthy();
     expect(clientIds.get(second)).toBeTruthy();
