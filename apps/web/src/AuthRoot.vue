@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { androidChat } from './androidChat';
+import { androidChat, handleAndroidBack } from './androidChat';
 import { multiDeviceEnabled, setMultiDeviceEnabled } from './auth/multiDevice';
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { ChevronDown, Minus, Square, UserRound, X } from '@lucide/vue';
@@ -31,6 +31,11 @@ import { useQqLogin } from './auth/useQqLogin';
 
 const desktop = window.lycanDesktop;
 const application = ref<InstanceType<typeof App> | null>(null);
+if (androidChat) {
+  const back = (event: Event) => handleAndroidBack(event, () => application.value?.returnToChat() ?? false);
+  window.addEventListener('lycan:android-back', back);
+  onScopeDispose(() => window.removeEventListener('lycan:android-back', back));
+}
 const pageOrigin = window.location.origin;
 const SESSION_HEARTBEAT_INTERVAL_MS = 20_000;
 const user = ref<AuthUser | null>(null);

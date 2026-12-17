@@ -377,7 +377,7 @@ const activityVisibilityError = ownPresence.device ? '' : visibility.error;
 const { currentActivity, sharedActivity, publicPresenceStatus, personalPresenceLabel,
   presenceMode, presenceReady, presencePreferenceError, presenceSyncing, presenceSyncError,
   sendHeartbeat, changePresenceMode, startPresenceHeartbeat, updateOwnPresenceStatus, prepareLogout, reportOfflineBeforeClose } = ownPresence;
-defineExpose({ prepareLogout, releaseSession, logoutImpact });
+defineExpose({ prepareLogout, releaseSession, logoutImpact, returnToChat });
 const currentGame = computed(() => desktop && currentActivity.value?.type === 'GAME' ? currentActivity.value : null);
 const gameShareBusy = computed(() => !connected.value || !!captureRequest.value || screenShareLimitReached.value
   || rtc.busySources.includes(Track.Source.ScreenShare) || rtc.screenShareQualityBusy || rtc.screenShareSourceBusy);
@@ -784,6 +784,11 @@ onScopeDispose(() => {
 const narrowWindow = window.matchMedia('(max-width: 600px)');
 const compactLayout = ref(narrowWindow.matches);
 const membersOpen = ref(false);
+function returnToChat() {
+  if (!membersOpen.value) return false;
+  membersOpen.value = false;
+  return true;
+}
 function syncLayout() {
   compactLayout.value = narrowWindow.matches;
   membersOpen.value = false;
