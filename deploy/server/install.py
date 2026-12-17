@@ -296,7 +296,9 @@ def main():
     prepare_downloads(Path("downloads"))
     subprocess.run(compose + ["up", "-d", "--no-recreate"], check=True)
     if wait_for_api(compose):
-        print("本机 API 已就绪。服主已激活，无需重复激活。换设备时可运行 python3 install.py --owner-login。")
+        print("本机 API 已就绪。服主已激活，无需重复激活。")
+        print("已开启多设备且原设备仍可用时，请在原设备的「账号设置 → 管理设备」配对，保留原登录。")
+        print("需要找回服主账号时运行 python3 install.py --owner-login。确认登录会退出其他设备并取消待确认的服主转让。")
         return
 
     print("本机 API 已就绪。下一步请按 QUICKSTART.md 激活服主，再邀请朋友。", flush=True)
