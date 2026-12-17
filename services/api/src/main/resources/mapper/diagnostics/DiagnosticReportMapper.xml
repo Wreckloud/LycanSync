@@ -26,12 +26,12 @@
     <delete id="prune">
         DELETE FROM diagnostic_report WHERE id IN (
             SELECT id FROM diagnostic_report WHERE user_id = #{userId}
-            ORDER BY automatic, share_failure_id IS NULL, uploaded_at DESC, id DESC OFFSET 3
+            ORDER BY (automatic AND share_failure_id IS NULL), uploaded_at DESC, id DESC OFFSET 3
         )
     </delete>
     <delete id="pruneOldest">
         DELETE FROM diagnostic_report WHERE id IN (SELECT id FROM diagnostic_report
-            ORDER BY automatic, share_failure_id IS NULL, uploaded_at DESC, id DESC OFFSET 32)
+            ORDER BY (automatic AND share_failure_id IS NULL), uploaded_at DESC, id DESC OFFSET 32)
     </delete>
     <select id="list" resultType="com.lycansync.api.diagnostics.model.DiagnosticReportEntry">
         SELECT r.id, r.user_id AS userId, u.nickname, r.uploaded_at AS uploadedAt, r.json_bytes AS byteSize

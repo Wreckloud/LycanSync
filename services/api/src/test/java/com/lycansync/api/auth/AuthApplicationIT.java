@@ -25,6 +25,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
@@ -150,7 +151,7 @@ class AuthApplicationIT {
     }
 
     @Test
-    void shareFailureHasIndependentQuotaAndOnlyAcknowledgesRetainedReports() throws Exception {
+    void shareFailureHasIndependentQuotaAndReplacesOldestManualReport() throws Exception {
         String owner = "Bearer " + registerAdmin();
         String path = "/api/diagnostics/reports";
         String id = "b95c81a6-0b5c-45af-9079-7bf39db9f311";
@@ -177,9 +178,15 @@ class AuthApplicationIT {
             mvc.perform(post(path).header("Authorization", owner).contentType("application/gzip")
                     .content(gzip("{\"kind\":\"lycansync-diagnostics\",\"samples\":[]}"))).andExpect(status().isNoContent());
         }
-        mvc.perform(post(upload).header("Authorization", owner).contentType("application/gzip").content(second))
-                .andExpect(status().isTooManyRequests());
         assertThat(jdbc.sql("SELECT count(*) FROM diagnostic_report WHERE NOT automatic").query(Long.class).single()).isEqualTo(3);
+        UUID oldest = jdbc.sql("SELECT id FROM diagnostic_report ORDER BY uploaded_at, id LIMIT 1")
+                .query(UUID.class).single();
+        mvc.perform(post(upload).header("Authorization", owner).contentType("application/gzip").content(second))
+                .andExpect(status().isNoContent());
+        assertThat(jdbc.sql("SELECT count(*) FROM diagnostic_report WHERE id = :oldest")
+                .param("oldest", oldest).query(Long.class).single()).isZero();
+        assertThat(jdbc.sql("SELECT count(*) FROM diagnostic_report WHERE NOT automatic").query(Long.class).single()).isEqualTo(2);
+        assertThat(jdbc.sql("SELECT count(*) FROM diagnostic_report WHERE share_failure_id IS NOT NULL").query(Long.class).single()).isOne();
     }
 
     private byte[] gzip(String json) throws Exception {

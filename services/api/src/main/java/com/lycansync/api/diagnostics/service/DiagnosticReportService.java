@@ -88,7 +88,7 @@ public class DiagnosticReportService {
                 reports.insert(UUID.randomUUID(), user.id(), size, gzip, type != ReportType.MANUAL, failureId);
                 reports.prune(user.id());
                 reports.pruneOldest();
-                // 手动报告占满收件箱时不能确认送达，否则客户端会丢弃唯一的故障副本。
+                // 两轮清理后仍保留故障报告，客户端才可以删除待发副本。
                 if (failureId != null && !reports.hasShareFailure(user.id(), failureId)) {
                     throw new GroupException(HttpStatus.TOO_MANY_REQUESTS, ApiErrorCode.INVALID_REQUEST, "诊断收件箱已满，请稍后重试。");
                 }
