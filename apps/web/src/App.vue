@@ -1209,7 +1209,8 @@ function requestJoin(groupId: string) {
       if (attempt !== joinAttempt || selectedGroupId.value !== groupId || appDisposed) return;
       if (current.state === 'GRANTING') {
         showAppNotice('语音正在确认连接，请稍后再加入。', 'rtc');
-      } else if (current.state === 'IDLE' && !joinedGroupId.value) {
+      } else if (!joinedGroupId.value && !current.currentDevice) {
+        // 只有主动加入才接管其他设备。本机切群仍先确认，避免误停正在共享的画面。
         void joinGroup(groupId, current);
       } else {
         previousVoice.value = current;

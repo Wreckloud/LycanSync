@@ -23,7 +23,7 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/api/rtc/room-occupancies', (route) => route.fulfill({ json: [] }));
 });
 
-test('预览和取消均不接管，明确切换才按已确认的语音版本加入', async ({ page }, testInfo) => {
+test('预览不接管，点击加入直接按另一设备的语音版本切换，冲突后不自动重试', async ({ page }, testInfo) => {
   const account = { id: userId, nickname: '小狼', avatar: '', administrator: false };
   const group = { id: groupId, name: '周末联机', description: '今晚八点集合', avatar: '', role: 'MEMBER',
     membersCanInvite: true, memberCount: 2, createdAt: '2026-12-06T00:00:00Z', updatedAt: '2026-12-06T00:00:00Z',
@@ -52,17 +52,11 @@ test('预览和取消均不接管，明确切换才按已确认的语音版本�
   await page.goto('/');
   const join = page.getByRole('button', { name: '加入当前群组语音' });
   await expect(page.locator('.voice-preview-member strong')).toHaveText('小狼');
-  await join.click();
-  const prompt = page.getByRole('alert').filter({ hasText: '手机的原通话' });
-  await expect(prompt).toBeVisible();
   expect(joins).toHaveLength(0);
-  await page.screenshot({ path: testInfo.outputPath('voice-switch.png'), animations: 'disabled' });
-  await prompt.getByRole('button', { name: '取消' }).click();
-  await expect(prompt).toBeHidden();
-  expect(joins).toHaveLength(0);
+  await page.screenshot({ path: testInfo.outputPath('voice-preview.png'), animations: 'disabled' });
   await join.click();
-  await prompt.getByRole('button', { name: '仅收听' }).click();
   await expect(page.getByText('语音状态已变化，请重新确认后再加入。')).toBeVisible();
+  await expect(page.locator('.switch-confirm')).toHaveCount(0);
   expect(joins).toEqual([{ version: 7, operationId: expect.any(String), groupId }]);
 });
 

@@ -77,9 +77,8 @@ try {
   }
 
   const [first, second, observer] = pages;
-  const join = async (page, switching = false) => {
+  const join = async page => {
     await page.getByRole('button', { name: '加入当前群组语音' }).click();
-    if (switching) await page.locator('.switch-confirm .confirm-button').click();
     await page.getByText('语音已连接', { exact: true }).waitFor();
     await page.waitForFunction(() => window.testRoom.localParticipant.isMicrophoneEnabled);
   };
@@ -134,7 +133,7 @@ try {
     window.previousMic = window.testRoom.localParticipant.getTrackPublication('microphone').track.mediaStreamTrack;
   });
   assert.equal(await verifyAudio(first), initial);
-  await join(second, true);
+  await join(second);
   assert.notEqual(await verifyAudio(second), initial);
   await first.getByText('语音已切换到手机。', { exact: true }).waitFor();
   await first.getByRole('button', { name: '加入当前群组语音' }).waitFor();
@@ -152,7 +151,7 @@ try {
   await first.getByRole('button', { name: /^远足，/ }).click();
   await first.getByRole('heading', { name: '远足', exact: true }).waitFor();
   await verifyAudio(second);
-  await join(first, true);
+  await join(first);
   await second.getByText('语音已切换到电脑。', { exact: true }).waitFor();
   assert.equal(await second.evaluate(() => window.testRoom.state), 'disconnected');
   await observer.waitForFunction(() => window.testRoom.remoteParticipants.size === 0);
