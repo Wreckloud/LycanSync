@@ -667,7 +667,7 @@ test('自己的消息可切到右侧，连续文字、引用、贴纸和文件�
     await page.setViewportSize({ width, height: 900 });
     await text.hover();
     await expect(reply).toHaveCSS('opacity', '1');
-    await expect(reply.locator('svg')).toHaveCSS('transform', 'matrix(-1, 0, 0, 1, 0, 0)');
+    await expect(reply.locator('svg')).toHaveCSS('transform', 'none');
     const mirrored = await actions.evaluate(el => Array.from(el.children, button =>
       button.getBoundingClientRect().left - el.closest('.chat-message')!.getBoundingClientRect().left));
     expect(mirrored).toEqual(original);

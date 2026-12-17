@@ -182,11 +182,10 @@
     > .is-plain { margin-top: 0; }
   }
 
-  /* 和左侧消息镜像对齐，删除始终在外沿，回复箭头朝向正文。 */
+  /* 只调整按钮排列，删除仍在外沿，图标方向保持不变。 */
   .chat-message-actions { grid-area: 2 / 1; justify-self: start; --min-actions: 3; flex-direction: row-reverse; }
   .chat-message-actions::after { inset-inline: 24px auto; }
   .chat-copy-action > svg { inset-inline-start: -3px; }
-  .chat-reply-action > svg { transform: scaleX(-1); }
 
   /* 发送状态复用左侧操作区，回执到达时长消息不会重新换行。 */
   .chat-send-pending { inset-inline-end: calc(100% + 9px); }
