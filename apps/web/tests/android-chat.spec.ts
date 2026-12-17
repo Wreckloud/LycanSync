@@ -1,0 +1,93 @@
+import { expect, test } from '@playwright/test';
+
+test.skip(process.env.TEST_ANDROID_CHAT !== '1', '使用打包后的 Android 群聊页面');
+test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+
+test('配对前核对测试服，账号退出和移除只使用本机会话，预览不能接管通话', async ({ page }, testInfo) => {
+  const user = { id: crypto.randomUUID(), nickname: '小白', avatar: '', administrator: false };
+  const friend = { userId: crypto.randomUUID(), nickname: '小灰', avatar: '', role: 'OWNER' };
+  const group = { id: crypto.randomUUID(), name: '周末开黑', avatar: '', description: '', role: 'MEMBER',
+    memberCount: 2, members: [friend, { userId: user.id, nickname: user.nickname, avatar: '', role: 'MEMBER' }] };
+  const token = 't'.repeat(43);
+  const calls: string[] = [];
+  let multiDevice = false;
+  let revoked = false;
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await page.route('**/api/**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    calls.push(path);
+    const json = (body: unknown) => route.fulfill({ json: body });
+    if (path === '/api/auth/options') return json({ mode: 'invite', initialized: true, multiDevice, qqAvailable: true });
+    if (path === '/api/auth/devices/start') return json({ serverName: '测试服', code: '12345678', checkCode: '2468',
+      proof: 'test-proof', expiresAt: new Date(Date.now() + 60000).toISOString() });
+    if (path === '/api/auth/devices/exchange') {
+      expect(request.postDataJSON()).toEqual({ proof: 'test-proof' });
+      return json({ user, sessionToken: token });
+    }
+    if (revoked || request.headers().authorization !== 'Bearer ' + token) return route.fulfill({ status: 401 });
+    if (path === '/api/auth/logout') {
+      revoked = true;
+      return route.fulfill({ status: 204 });
+    }
+    if (['/api/auth/me', '/api/auth/session', '/api/auth/account'].includes(path)) return json(user);
+    if (path === '/api/groups') return json([group]);
+    if (path.endsWith(group.id)) return json(group);
+    if (path.endsWith('/messages')) {
+      if (request.method() === 'POST') {
+        const form = await new Response(new Uint8Array(request.postDataBuffer()!), {
+          headers: { 'Content-Type': request.headers()['content-type'] },
+        }).formData();
+        expect(form.get('content')).toBe('我到了');
+        return json({ id: form.get('messageId'), content: form.get('content'), senderUserId: user.id,
+          senderNickname: user.nickname, type: 'TEXT', createdAt: new Date().toISOString(), attachment: null });
+      }
+      if (request.url().includes('afterMessageId')) return new Promise<void>(() => {});
+      return json({ messages: [], hasMore: false });
+    }
+    if (path.endsWith('/presences')) return json([{ userId: friend.userId, status: 'ONLINE' }]);
+    if (path.endsWith('/presence-changes') || path === '/api/chat/activity') return new Promise<void>(() => {});
+    if (path.startsWith('/api/presence/')) return json({ runId: null, privacyVersion: 1, status: 'ONLINE',
+      canMigrate: false, invisible: false, showActivity: false, showLastOnline: false });
+    if (path === '/api/rtc/room-occupancies') return json([{ groupId: group.id, participantCount: 1 }]);
+    if (path === '/api/rtc/room-summary') return json({ participantCount: 1,
+      participants: [{ participantIdentity: 'user-' + friend.userId, displayName: friend.nickname }] });
+    if (path === '/api/rtc/voice-time') return json({ seconds: 0 });
+    return route.fulfill({ status: 404 });
+  });
+
+  await page.goto('/');
+  await expect(page.getByRole('alert')).toContainText('启用多设备登录');
+  await expect(button('用其他设备登录')).toHaveCount(0);
+  multiDevice = true;
+  await button('重新连接').tap();
+  await expect(button('用其他设备登录')).toBeVisible();
+  await expect(button('QQ 登录')).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('login.png'), animations: 'disabled' });
+  await button('用其他设备登录').tap();
+  await expect(page.getByLabel('设备名称')).toHaveValue('我的设备');
+  await button('获取配对码').tap();
+  await button('已确认，登录').tap();
+  await button('登录').tap();
+  await expect(page.locator('.voice-preview-member strong')).toHaveText(friend.nickname);
+  await expect(button('加入当前群组语音')).toHaveCount(0);
+  const rail = page.locator('.group-button').first();
+  await rail.tap();
+  await rail.dblclick();
+  await rail.press('Enter');
+  await page.getByLabel('消息内容').fill('我到了');
+  await button('发送消息').tap();
+  await expect(page.locator('.chat-message-content')).toHaveText('我到了');
+  await page.screenshot({ path: testInfo.outputPath('chat.png'), animations: 'disabled' });
+  await button('群成员和设置').tap();
+  await button('个人菜单').tap();
+  await button('退出登录').tap();
+  await expect(button('登录')).toBeVisible();
+  expect(revoked).toBe(false);
+  await button('更多').tap();
+  await button('清除本机登录凭据').tap();
+  await button('清除登录凭据').tap();
+  await expect(button('用其他设备登录')).toBeVisible();
+  expect(revoked).toBe(true);
+  expect(calls.filter(path => /^\/api\/(rtc\/(token|voice-session)|auth\/devices\/remove)/.test(path))).toEqual([]);
+});

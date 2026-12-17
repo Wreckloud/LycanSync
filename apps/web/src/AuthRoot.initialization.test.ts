@@ -28,7 +28,7 @@ function setup() {
     user: ref<AuthUser | null>(null), error: ref(''), ready: ref(false), onboarding: ref(false), disposed: false, sessionRevision: 0,
     qq: { cancel: vi.fn() },
     initializationRequest: null as AbortController | null, clearRequest: null, desktop: undefined, sessionHeartbeat: null,
-    setMultiDeviceEnabled: vi.fn(),
+    androidChat: false, setMultiDeviceEnabled: vi.fn(),
     authRequest: vi.fn(async (_path: string, _method?: string, _body?: unknown, _signal?: AbortSignal): Promise<unknown> => ({ mode: 'invite' })),
     authenticatedFetch: vi.fn(async (_path: string, _options: RequestInit): Promise<Pick<Response, 'ok' | 'status' | 'json'>> => ({
       ok: false, status: 401, json: async () => null,

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { androidChat } from './androidChat';
 import { applicationAudioName, screenAudioPublication } from './rtc/applicationAudio';
 import { computed, nextTick, onMounted, onScopeDispose, provide, reactive, ref, shallowReactive, shallowRef, toRaw, watch } from 'vue';
 import { useChatActivity } from './chat/useChatActivity';
@@ -1199,6 +1200,8 @@ async function joinGroup(groupId: string, previous?: VoiceSession, listenOnly = 
 }
 
 function requestJoin(groupId: string) {
+  // 群栏的回车和双击也走这里。聊天包不能申请接管另一台设备的通话。
+  if (androidChat) return previewGroup(groupId);
   if (joiningGroupId.value !== null) return;
   selectedGroupId.value = groupId;
   viewerNotice.value = '';
@@ -1410,13 +1413,14 @@ function groupUnreadLabel(groupId: string) {
 const touchPointer = window.matchMedia('(pointer: coarse)');
 function groupRailLabel(group: GroupSummary) {
   const unread = groupUnreadLabel(group.id);
-  const hint = touchPointer.matches ? '点按预览，进入群聊后可加入语音' : '单击预览，双击加入语音';
+  const hint = androidChat ? '打开群聊' : touchPointer.matches ? '点按预览，进入群聊后可加入语音' : '单击预览，双击加入语音';
   return `${group.name}${unread ? '，' + unread : ''}${groupHasVoiceActivity(group.id) ? '，当前有语音成员' : ''}，${hint}`;
 }
 
 function groupRailDetail(groupId: string) {
   const active = groupHasVoiceActivity(groupId);
-  const voice = joinedGroupId.value === groupId ? '语音中' : active === null ? '语音人数暂不可用' : active ? '双击加入语音' : '';
+  const voice = joinedGroupId.value === groupId ? '语音中' : active === null ? '语音人数暂不可用'
+    : active ? (androidChat ? '当前有语音成员' : '双击加入语音') : '';
   return [groupUnreadLabel(groupId), voice].filter(Boolean).join(' · ') || undefined;
 }
 
@@ -1558,7 +1562,7 @@ function participantListening(participant: Participant) {
                 aria-controls="group-members-sidebar group-personal-card" :aria-expanded="membersOpen" @click="membersOpen = !membersOpen">
                 <MessageSquareText v-if="membersOpen" :size="18" /><Users v-else :size="18" />
               </IconButton>
-              <IconButton class="group-voice-action" :label="showingJoinedGroup && viewingWindows?.detached ? '收回画面' : joinedGroupId === selectedGroup.id ? '离开当前群组语音' : '加入当前群组语音'"
+              <IconButton v-if="!androidChat" class="group-voice-action" :label="showingJoinedGroup && viewingWindows?.detached ? '收回画面' : joinedGroupId === selectedGroup.id ? '离开当前群组语音' : '加入当前群组语音'"
                 :class="{ 'is-danger': joinedGroupId === selectedGroup.id && !viewingWindows?.detached }"
                 :disabled="!!selectedGroup.suspendedAt || joiningGroupId !== null || showingJoinedGroup && viewingWindows?.returning"
                 @click="showingJoinedGroup && viewingWindows?.detached ? viewingWindows.returnWatching() : joinedGroupId === selectedGroup.id ? leaveVoice() : requestJoin(selectedGroup.id)">

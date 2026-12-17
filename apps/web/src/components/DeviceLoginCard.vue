@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onScopeDispose, ref } from 'vue';
+import { androidChat } from '../androidChat';
 import { authRequest, type AuthUser } from '../auth/authApi';
 import InlineFeedback from './InlineFeedback.vue';
 
@@ -12,7 +13,7 @@ interface Pairing {
 }
 
 const emit = defineEmits<{ cancel: []; paired: [result: { sessionToken?: string; user: AuthUser }] }>();
-const name = ref('我的电脑');
+const name = ref(androidChat ? '我的设备' : '我的电脑');
 const pairing = ref<Pairing | null>(null);
 const busy = ref(false);
 const error = ref('');

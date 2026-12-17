@@ -29,7 +29,7 @@ function setup() {
   const pending = new Promise<AuthSessionStatus>((done) => { resolve = done; });
   const user = ref<AuthUser | null>({ id: 'member', nickname: '旧昵称', avatar: '', administrator: false });
   const authRequest = vi.fn((path: string): Promise<unknown> => path === 'session' ? pending : Promise.resolve(path === 'account' ? { administrator: false } : { mode: 'invite' }));
-  const context = { user, authRequest, setMultiDeviceEnabled: vi.fn(), disposed: false, sessionHeartbeatInFlight: false, sessionRevision: 0, cleanedSessionRevision: -1,
+  const context = { user, authRequest, androidChat: false, setMultiDeviceEnabled: vi.fn(), disposed: false, sessionHeartbeatInFlight: false, sessionRevision: 0, cleanedSessionRevision: -1,
     qq: { cancel: vi.fn(), finishing: ref(false) },
     clearLocalContentCache: vi.fn(async () => {}),
     application: ref({ logoutImpact: vi.fn(() => '退出将结束语音通话。'), prepareLogout: vi.fn(() => ({ showActivity: false, showLastOnline: true })), releaseSession: vi.fn(async () => {}) }),

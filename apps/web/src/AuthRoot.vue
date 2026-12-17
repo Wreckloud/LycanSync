@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { androidChat } from './androidChat';
 import { multiDeviceEnabled, setMultiDeviceEnabled } from './auth/multiDevice';
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { ChevronDown, Minus, Square, UserRound, X } from '@lucide/vue';
@@ -147,8 +148,11 @@ async function initialize(automatic = false) {
     const options = await authRequest<{ multiDevice?: boolean; mode: 'invite'; qqAvailable?: boolean; initialized?: boolean }>('options', 'GET', undefined, request.signal);
     if (request.signal.aborted) return;
     if (options.mode !== 'invite') throw new Error('服务器尚未启用邀请登录，请联系服主。');
+    if (androidChat && (options.multiDevice !== true || options.initialized !== true)) {
+      throw new Error('此测试包需要已启用多设备登录的测试服务器。');
+    }
     setMultiDeviceEnabled(options.multiDevice === true);
-    qqAvailable.value = Boolean(options.qqAvailable);
+    qqAvailable.value = !androidChat && Boolean(options.qqAvailable);
     initialized.value = typeof options.initialized === 'boolean' ? options.initialized : null;
     // 没有 Cookie 或页面持久化凭据；桌面主进程会自动附加已保存会话。
     const response = await authenticatedFetch('/api/auth/me', {
@@ -501,7 +505,8 @@ onMounted(async () => {
           </div>
           <template v-if="!entryUser">
             <div class="auth-guest">
-              <p v-if="initialized === false">服务器尚未激活，请等待服主完成激活。</p>
+              <p v-if="androidChat">群聊测试版仅供本地联测，请用已登录的测试设备确认配对。</p>
+              <p v-else-if="initialized === false">服务器尚未激活，请等待服主完成激活。</p>
               <p v-else-if="initialized === true && multiDeviceEnabled()">已有账号可用已登录的设备确认登录。首次加入请使用邀请链接。</p>
               <p v-else-if="initialized === true && qqAvailable">已绑定 QQ 的账号可直接登录。首次注册请先打开邀请链接。</p>
               <p v-else-if="initialized === true">使用服主分享的邀请链接即可加入。更换设备或需要重新登录时，请向服主获取新的恢复链接。</p>
@@ -523,7 +528,7 @@ onMounted(async () => {
               <button v-if="qq.busy.value" type="button" :disabled="qq.finishing.value" @click="qq.cancel">{{ qq.finishing.value ? '正在确认账号…' : '取消授权等待' }}</button>
               <InlineFeedback :message="qq.error.value" :status="qq.busy.value ? '请在系统浏览器确认 QQ 授权' : ''" />
             </div>
-            <p class="auth-guest-note"><button type="button" class="auth-recovery-link" :disabled="qq.busy.value || checkingLink || submitting || serverSaving"
+            <p v-if="!androidChat" class="auth-guest-note"><button type="button" class="auth-recovery-link" :disabled="qq.busy.value || checkingLink || submitting || serverSaving"
               @click="recoveryOpen = true">{{ initialized === false ? '首次激活服主' : '服主登录' }}</button></p>
           </template>
           <div class="account-entry-actions">
@@ -531,7 +536,7 @@ onMounted(async () => {
               更多<ChevronDown :size="14" :class="{ 'is-open': moreOpen }" />
             </button>
             <div v-if="entryUser" class="account-login-actions">
-              <label class="auto-login-option"><input type="checkbox" :checked="autoLogin"
+              <label v-if="!androidChat" class="auto-login-option"><input type="checkbox" :checked="autoLogin"
                 :disabled="submitting || preferenceSaving || logoutBusy || removing" @change="changeAutoLogin" />记住账号</label>
               <button class="confirm-button" :disabled="submitting || preferenceSaving || logoutBusy || removing"
                 @click="enterAccount">{{ submitting ? '正在登录…' : '登录' }}</button>

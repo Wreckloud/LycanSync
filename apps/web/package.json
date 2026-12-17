@@ -13,6 +13,7 @@
     "typecheck": "vue-tsc --noEmit -p tsconfig.json",
     "typecheck:test": "vue-tsc --noEmit -p tsconfig.test.json",
     "build": "npm run typecheck && vite build",
+    "build:android-chat": "vite build --mode android-chat",
     "build:activity": "cargo build --manifest-path ../../native/activity-helper/Cargo.toml --release",
     "update:activity-catalog": "node ../../native/activity-helper/update-game-catalog.cjs",
     "update:activity-names": "powershell -NoProfile -ExecutionPolicy Bypass -File ../../native/activity-helper/update-game-names.ps1",

@@ -250,7 +250,7 @@ function setupOccupancies() {
   const body = ts.transpile(callbacks.map(statement => statement.getText(sourceFile)).join('\n'), { target: ts.ScriptTarget.ES2022 });
   const pending: Array<{ resolve: (rooms: Array<{ groupId: string; participantCount: number }>) => void;
     reject: (error: Error) => void; signal: AbortSignal }> = [];
-  const state = { roomOccupancyRequest: null as AbortController | null,
+  const state = { androidChat: false, roomOccupancyRequest: null as AbortController | null,
     roomOccupancies: ref<Record<string, { participantCount: number; observedAt: number }>>({}),
     groups: ref([{ id: 'group' }]), joinedGroupId: ref(null), selectedGroupId: ref(null), roomSummary: ref(null),
     groupUnreadLabel: () => '',
