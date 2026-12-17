@@ -20,6 +20,7 @@ it.each([false, true])('录像完成前保留人声与连接，停止失败也�
   let finish!: () => void;
   const failure = new Error('recording failed');
   const context = {
+    androidVoice: undefined,
     recording: { stop: () => new Promise<void>((resolve, reject) => {
       calls.push('recording'); finish = () => fail ? reject(failure) : resolve();
     }) },

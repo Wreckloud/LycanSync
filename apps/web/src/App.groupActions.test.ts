@@ -54,7 +54,7 @@ function setup() {
     findGroup: vi.fn((_id: string, _signal: AbortSignal): Promise<GroupDetail> => Promise.resolve(detail('one'))),
     createGroup: vi.fn(async () => detail('created')), updateGroup: vi.fn(async () => detail('one')),
     refreshGroups: vi.fn(async () => {}), groupPresences: ref({}), presenceConnectionLost: ref(false),
-    leaveVoice: vi.fn(), voicePreview: { forget: vi.fn() },
+    nativeCall: ref(null), leaveVoice: vi.fn(), voicePreview: { forget: vi.fn() },
     joinAttempt: 0, selectCaptureSource: vi.fn(), removeCloseListener: null,
     detailRequests: new Map<string, AbortController>(), listRequest: ref(null), rtc: { leave: vi.fn(async () => {}) },
   };

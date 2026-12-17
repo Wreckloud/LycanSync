@@ -33,6 +33,7 @@ function setup(selected = true) {
     joinedGroupId: ref(null), joinedGroupDetail: ref(null), joiningGroupId: ref(null), management: ref(null), editingGroup: ref(null),
     presenceConnectionLost: ref(false), presenceSnapshotLoading: ref(false), refreshGroupPresence: vi.fn(), detailRequests: new Map(),
     accountCache: { revision: 0, allowGroups: vi.fn(), read: vi.fn(async () => null), write: vi.fn(), revokeGroup: vi.fn() },
+    nativeCall: ref<{ groupId: string } | null>(null), androidVoice: { leave: vi.fn() },
     voicePreview: { forget: vi.fn() },
     findGroup: vi.fn(async (): Promise<GroupDetail> => ({ ...detail })),
     findGroups: vi.fn(async (): Promise<GroupSummary[]> => [{ ...detail }]),
@@ -77,6 +78,16 @@ it('群资料保存后不回填迟到的旧列表，重新核对新列表', asyn
   expect(f.findGroups).toHaveBeenCalledTimes(2);
   expect(f.findGroups).toHaveBeenLastCalledWith(expect.any(AbortSignal), edited);
   expect(f.groups.value[0].name).toBe('新群名');
+});
+
+it('仅当原生通话所在群失去访问权时才退出该通话', async () => {
+  const f = setup();
+  f.nativeCall.value = { groupId: detail.id };
+  await f.refreshGroups(false, false);
+  expect(f.androidVoice.leave).not.toHaveBeenCalled();
+  f.findGroups.mockResolvedValueOnce([]);
+  await f.refreshGroups(false, false);
+  expect(f.androidVoice.leave).toHaveBeenCalledOnce();
 });
 
 it('群权限失效会取消旧群列表，迟到的旧列表不会恢复群权限', async () => {

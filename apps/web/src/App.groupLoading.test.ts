@@ -88,7 +88,7 @@ function setup(withDetails = true) {
     selectedGroupId: ref<string | null>('one'), selectedGroupDetail: ref<GroupDetail | null>(withDetails ? detail('one') : null),
     selectedGroup: ref<GroupDetail | null>(detail('one')),
     accountCache: { revision: 0, read: vi.fn(async (): Promise<GroupDetail | null> => null), write: vi.fn(), revokeGroup: vi.fn() },
-    voicePreview: { forget: vi.fn() },
+    nativeCall: ref(null), voicePreview: { forget: vi.fn() },
     joinedGroupId: ref<string | null>('one'), joiningGroupId: ref<string | null>(null),
     joinedGroupDetail: ref<GroupDetail | null>(withDetails ? detail('one') : null), management: ref<{ group: GroupDetail } | null>(null),
     groupDetailFailure: ref<{ groupId: string; message: string } | null>(null),
