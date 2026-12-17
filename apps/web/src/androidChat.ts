@@ -2,6 +2,17 @@
 export const androidChat = import.meta.env.MODE === 'android-chat';
 export const androidLab = androidChat && window.location.protocol === 'http:';
 
+interface AndroidSession {
+  restore(): string | null;
+  remember(token: string): boolean;
+  requiresLogin(): boolean;
+  setManualLogin(manual: boolean): boolean;
+  clear(): boolean;
+}
+
+export const androidSession = androidChat
+  ? (window as Window & { lycanSession?: AndroidSession }).lycanSession : undefined;
+
 // 手机包只有一个服务器。只解析本服生成的网页链接，不访问粘贴的地址。
 export function parseAndroidAccessLink(value: string) {
   const server = window.location.origin;

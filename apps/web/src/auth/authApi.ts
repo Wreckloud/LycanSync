@@ -98,11 +98,12 @@ function uploadForm(path: string, form: FormData, headers: Headers, signal: Abor
 export async function authenticatedFetch(input: string, init: RequestInit = {}, uploadProgress?: (fraction: number) => void) {
   const headers = new Headers(init.headers);
   const requestSession = browserSession;
-  if (requestSession) headers.set('Authorization', 'Bearer ' + requestSession);
+  const path = new URL(input, 'http://localhost').pathname;
+  // 过期凭据也会被服务端过滤器拒绝。先匿名取得登录方式，再让 /me 判断是否需要重新登录。
+  if (requestSession && path !== '/api/auth/options') headers.set('Authorization', 'Bearer ' + requestSession);
   const response = uploadProgress && init.method === 'POST' && init.body instanceof FormData
     ? await uploadForm(input, init.body, headers, init.signal, uploadProgress)
     : await fetch(input, { ...init, headers, credentials: 'omit', cache: 'no-store' });
-  const path = new URL(input, 'http://localhost').pathname;
   if (response.status === 502 && path === '/api/auth/account/close' && window.lycanDesktop
       && response.headers.get('X-Lycan-Session-Expired') === 'true') {
     // 代理已确认注销，只需把本机凭据清理提示带回登录入口。

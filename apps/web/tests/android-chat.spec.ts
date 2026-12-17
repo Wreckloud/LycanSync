@@ -65,6 +65,17 @@ test('配对前核对测试服，账号退出和移除只使用本机会话，�
   await page.addInitScript(() => {
     Reflect.deleteProperty(AbortSignal, 'any');
     Reflect.deleteProperty(HTMLElement.prototype, 'showPopover');
+    // 测试替身跨刷新保留状态，不将生产凭据写进页面存储。
+    Object.assign(window, { lycanSession: {
+      restore: () => sessionStorage.getItem('mockSession') ?? '',
+      requiresLogin: () => sessionStorage.getItem('mockManual') === 'true',
+      remember(token: string) {
+        sessionStorage.setItem('mockSession', token);
+        return this.setManualLogin(true);
+      },
+      setManualLogin(manual: boolean) { sessionStorage.setItem('mockManual', String(manual)); return true; },
+      clear() { sessionStorage.removeItem('mockSession'); return true; },
+    } });
   });
   await page.goto('/');
   await expect(page.getByRole('alert')).toContainText('连接不到本地测试服');
@@ -84,7 +95,11 @@ test('配对前核对测试服，账号退出和移除只使用本机会话，�
   await button('用其他设备登录').tap();
   await button('获取配对码').tap();
   await button('已确认，登录').tap();
+  await expect(button('登录')).toBeVisible();
+  await page.reload();
   await button('登录').tap();
+  await expect(page.locator('.voice-preview-member strong')).toHaveText(friend.nickname);
+  await page.reload();
   await expect(page.locator('.voice-preview-member strong')).toHaveText(friend.nickname);
   await expect(button('加入当前群组语音')).toHaveCount(0);
   const rail = page.locator('.group-button').first();
@@ -131,13 +146,42 @@ test('配对前核对测试服，账号退出和移除只使用本机会话，�
   await button('个人菜单').tap();
   await button('退出登录').tap();
   await expect(button('登录')).toBeVisible();
+  await page.reload();
+  await expect(button('登录')).toBeVisible();
   expect(revoked).toBe(false);
   await button('更多').tap();
   await button('清除本机登录凭据').tap();
   await button('清除登录凭据').tap();
   await expect(button('用其他设备登录')).toBeVisible();
   expect(revoked).toBe(true);
+  expect(await page.evaluate(() => sessionStorage.getItem('mockSession'))).toBeNull();
   expect(calls.filter(path => /^\/api\/(rtc\/(token|voice-session)|auth\/devices\/remove)/.test(path))).toEqual([]);
+});
+
+test('启动期间断网保留凭据，服务器明确撤销后才清除', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.assign(window, { lycanSession: {
+      restore: () => 's'.repeat(43), requiresLogin: () => false,
+      clear() { sessionStorage.setItem('cleared', 'yes'); return true; },
+    } });
+  });
+  let revoked = false;
+  await page.route('**/api/**', async route => {
+    if (route.request().url().endsWith('/options')) {
+      expect(route.request().headers().authorization).toBeUndefined();
+      return route.fulfill({ json: { mode: 'invite', initialized: true, multiDevice: true } });
+    }
+    expect(route.request().headers().authorization).toBe('Bearer ' + 's'.repeat(43));
+    return revoked ? route.fulfill({ status: 401 }) : route.abort('connectionrefused');
+  });
+  await page.goto('/');
+  await expect(page.getByRole('alert')).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem('cleared'))).toBeNull();
+  await expect(page.getByRole('button', { name: '用其他设备登录' })).toHaveCount(0);
+  revoked = true;
+  await page.getByRole('button', { name: '重新连接' }).tap();
+  await expect(page.getByRole('button', { name: '用其他设备登录' })).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem('cleared'))).toBe('yes');
 });
 
 test('单端服只检查本服链接，取消不兑换，确认服主登录前说明旧设备会退出', async ({ page }, testInfo) => {

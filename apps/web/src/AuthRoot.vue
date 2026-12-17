@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { androidChat, androidLab, handleAndroidBack } from './androidChat';
+import { androidChat, androidLab, androidSession, handleAndroidBack } from './androidChat';
 import { multiDeviceEnabled, setMultiDeviceEnabled } from './auth/multiDevice';
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { ChevronDown, Minus, Square, UserRound, X } from '@lucide/vue';
@@ -42,6 +42,7 @@ const user = ref<AuthUser | null>(null);
 const entryUser = ref<AuthUser | null>(null);
 const autoLogin = ref(true);
 const manualEntryRequired = ref(false);
+const storedOnDevice = ref(false);
 const preferenceSaving = ref(false);
 const removeConfirm = ref(false);
 const removing = ref(false);
@@ -106,6 +107,10 @@ function expired(event?: Event) {
   user.value = null;
   entryUser.value = null;
   onboarding.value = false;
+  if (androidChat && event && storedOnDevice.value && androidSession) {
+    storedOnDevice.value = !androidSession.clear();
+    if (storedOnDevice.value) error.value = '登录已失效，请在「更多」中清除本机登录凭据。';
+  }
   if (event && event instanceof CustomEvent && typeof event.detail === 'string') error.value = event.detail;
 }
 function receiveEntryOffer(offer: EntryOffer) {
@@ -150,7 +155,16 @@ async function initialize(automatic = false) {
   error.value = '';
   try {
     setMultiDeviceEnabled(false);
-    if (androidChat) initialized.value = null;
+    if (androidChat) {
+      initialized.value = null;
+      if (androidSession && !entryUser.value && sessionRevision === 0) {
+        const token = androidSession.restore();
+        storedOnDevice.value = token !== '';
+        if (token === null) throw new Error('无法读取本机登录信息，请重试或在「更多」中清除本机登录凭据。');
+        setBrowserSession(token || null);
+        manualEntryRequired.value = !!token && androidSession.requiresLogin();
+      }
+    }
     const options = await authRequest<{ multiDevice?: boolean; mode: 'invite'; qqAvailable?: boolean; initialized?: boolean }>('options', 'GET', undefined, request.signal);
     if (request.signal.aborted) return;
     if (options.mode !== 'invite') throw new Error('服务器尚未启用邀请登录，请联系服主。');
@@ -158,7 +172,7 @@ async function initialize(automatic = false) {
     setMultiDeviceEnabled(options.multiDevice === true);
     qqAvailable.value = !androidChat && Boolean(options.qqAvailable);
     initialized.value = typeof options.initialized === 'boolean' ? options.initialized : null;
-    // 没有 Cookie 或页面持久化凭据；桌面主进程会自动附加已保存会话。
+    // 只让服务器确认账号和有效期，不缓存上次的身份或权限。
     const response = await authenticatedFetch('/api/auth/me', {
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]),
     });
@@ -200,6 +214,10 @@ function acceptSession(result: { sessionToken?: string; user: AuthUser }) {
   if (!desktop) {
     if (!result.sessionToken) throw new Error('登录未完成，请重试。');
     setBrowserSession(result.sessionToken);
+    if (androidChat && androidSession) {
+      storedOnDevice.value = androidSession.remember(result.sessionToken);
+      if (!storedOnDevice.value) error.value = '本次可以登录，但未能保存账号。关闭应用后需要重新登录。';
+    }
   }
   sessionRevision++;
   qq.cancel();
@@ -250,6 +268,10 @@ async function enterAccount() {
       if (entryUser.value.id !== accountId) { error.value = '账号发生变化，请确认当前资料后重新尝试登录。'; return; }
       failureMessage = '登录设置保存失败，请检查安装目录权限后重试。';
       if (desktop) await desktop.setAutoLogin(entryUser.value.id, autoLogin.value, false);
+      if (androidChat && storedOnDevice.value && !androidSession?.setManualLogin(false)) {
+        error.value = '无法保存登录设置，请重试。';
+        return;
+      }
       if (disposed || !entryUser.value) return;
       manualEntryRequired.value = false;
       user.value = entryUser.value;
@@ -320,6 +342,12 @@ async function confirmLogout(target: { id: string } | null = logoutTarget.value)
 }
 
 async function logout() {
+  // 先记住主动退出，避免清理途中进程被回收后又自动进入群聊。
+  if (androidChat && storedOnDevice.value && !androidSession?.setManualLogin(true)) {
+    if (user.value) logoutTarget.value = { id: user.value.id, impact: '' };
+    error.value = '无法保存退出状态，请重试。';
+    return;
+  }
   const revision = ++sessionRevision;
   initializationRequest?.abort();
   error.value = '';
@@ -365,7 +393,7 @@ async function requestClearSession() {
     if (stale()) return;
     if (typeof status.administrator !== 'boolean') throw new Error('无法检查账号身份，请重试。');
     entryUser.value = { ...account, administrator: status.administrator };
-    if (status.administrator) {
+    if (status.administrator && !androidChat) {
       const [binding, options] = await Promise.all([
         authRequest<{ bound: boolean }>('qq/binding', 'GET', undefined, request.signal),
         authRequest<{ qqAvailable: boolean }>('options', 'GET', undefined, request.signal),
@@ -411,6 +439,10 @@ async function clearLocalSession() {
     if (!canFinishClearing()) return;
     const clearResult = await desktop?.clearSession();
     if (!canFinishClearing()) return;
+    if (androidChat && storedOnDevice.value) {
+      if (!androidSession?.clear()) throw new Error('无法清除本机登录信息。');
+      storedOnDevice.value = false;
+    }
     setBrowserSession(null);
     expired();
     autoLogin.value = true;
@@ -473,6 +505,7 @@ onMounted(async () => {
   </DialogTransition>
   <DialogTransition>
     <LogoutConfirmDialog v-if="removeConfirm" mode="remove" :server-login-required="serverLoginRequired" :administrator="entryUser?.administrator ?? false"
+      :device-login="androidChat ? multiDeviceEnabled() ? 'pair' : 'link' : undefined"
       :busy="removing" :error="error" @cancel="cancelClearSession" @confirm="confirmClearSession" />
   </DialogTransition>
   <Transition name="entry-shell" @before-enter="($event as HTMLElement).inert = false" @before-leave="($event as HTMLElement).inert = true">
@@ -511,7 +544,7 @@ onMounted(async () => {
             <span v-else class="account-avatar-placeholder" data-identity-avatar><UserRound :size="26" aria-hidden="true" /></span>
             <div><strong data-identity-name>{{ entryUser.nickname }}</strong><small>{{ entryUser.administrator ? '服主' : '成员' }} · {{ serverAddress || pageOrigin }}</small></div>
           </div>
-          <template v-if="!entryUser">
+          <template v-if="!entryUser && !storedOnDevice">
             <div class="auth-guest">
               <p v-if="androidChat && initialized && !multiDeviceEnabled()">当前只支持一台设备登录。恢复登录后，原设备会退出。</p>
               <p v-else-if="androidChat && initialized">在已登录设备的「账号设置 → 管理设备」中确认，原设备会保持登录。</p>
@@ -528,7 +561,7 @@ onMounted(async () => {
         </template>
         <p v-if="error && !removeConfirm && !logoutTarget" role="alert" class="auth-error">{{ error }}</p>
         <section v-if="ready" class="auth-server-settings">
-          <template v-if="!entryUser">
+          <template v-if="!entryUser && !storedOnDevice">
             <ManualAccessLink v-if="androidChat && initialized && !multiDeviceEnabled()" v-model:checking="checkingLink"
               label="邀请或登录链接" :disabled="submitting || removing" @offer="receiveEntryOffer" />
             <button v-if="initialized && multiDeviceEnabled()" class="confirm-button" type="button"
@@ -543,7 +576,7 @@ onMounted(async () => {
               @click="recoveryOpen = true">{{ initialized === false ? '首次激活服主' : '服主登录' }}</button></p>
           </template>
           <div class="account-entry-actions">
-            <button v-if="desktop || serverEditable || entryUser" type="button" class="auth-more-toggle" :aria-expanded="moreOpen" aria-controls="account-more-options" @click="moreOpen = !moreOpen">
+            <button v-if="desktop || serverEditable || entryUser || storedOnDevice" type="button" class="auth-more-toggle" :aria-expanded="moreOpen" aria-controls="account-more-options" @click="moreOpen = !moreOpen">
               更多<ChevronDown :size="14" :class="{ 'is-open': moreOpen }" />
             </button>
             <div v-if="entryUser" class="account-login-actions">
@@ -569,7 +602,7 @@ onMounted(async () => {
           </form>
           <InlineFeedback v-if="entryUser && (desktop || serverEditable)" id="account-switch-feedback" class="account-switch-feedback"
             status="本机已保存当前账号。要使用邀请或恢复链接、修改服务器地址，请先清除本机登录凭据。" />
-          <button v-if="desktop || entryUser" type="button" class="settings-button account-clear-session" :disabled="!ready || checkingLink || submitting || logoutBusy || preferenceSaving || qq.finishing.value"
+          <button v-if="desktop || entryUser || storedOnDevice" type="button" class="settings-button account-clear-session" :disabled="!ready || checkingLink || submitting || logoutBusy || preferenceSaving || qq.finishing.value"
             :aria-disabled="removing" @click="requestClearSession">清除本机登录凭据</button>
           <InlineFeedback :pending="removing && !removeConfirm ? '正在检查登录方式…' : ''" />
           </div>

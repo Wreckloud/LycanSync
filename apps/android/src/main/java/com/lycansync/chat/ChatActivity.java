@@ -20,7 +20,7 @@ import java.io.IOException;
 import java.util.Collections;
 
 /**
- * Android 群聊联测入口。只加载随包页面，不向网页提供系统调用桥。
+ * Android 群聊入口。只加载随包页面，仅开放当前设备的登录存储。
  *
  * @author Wreckloud
  * @since 2026-12-17
@@ -40,6 +40,7 @@ public final class ChatActivity extends Activity {
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         CookieManager.getInstance().setAcceptCookie(false);
         chat.setWebViewClient(new ChatClient(getAssets()));
+        chat.addJavascriptInterface(new ChatSession(this), "lycanSession");
         FrameLayout root = new FrameLayout(this);
         root.addView(chat);
         // Android 15 强制边到边显示。输入法出现时只保留一次底部间距。
@@ -87,6 +88,7 @@ public final class ChatActivity extends Activity {
     @Override
     protected void onDestroy() {
         chat.stopLoading();
+        chat.removeJavascriptInterface("lycanSession");
         ((FrameLayout) chat.getParent()).removeView(chat);
         chat.destroy();
         super.onDestroy();
@@ -95,7 +97,7 @@ public final class ChatActivity extends Activity {
     private static final class ChatClient extends WebViewClient {
         private static final String POLICY = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
                 + "connect-src 'self' blob:; img-src 'self' blob: data:; media-src 'self' blob:; "
-                + "worker-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+                + "worker-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-src 'none'; frame-ancestors 'none'";
         private final AssetManager assets;
 
         ChatClient(AssetManager assets) {
