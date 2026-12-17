@@ -161,11 +161,29 @@ test('无输入、无效快照、停止或旧进程迟到消息不能维持在�
   } finally { f.monitor.stop(); }
 });
 
+test('语音直连只接受主窗口，代理配置必须明确为 DIRECT', async () => {
+  const main = readFileSync(join(__dirname, 'main.cjs'), 'utf8');
+  const start = main.indexOf("ipcMain.handle('voice:direct-network'");
+  const end = main.indexOf("ipcMain.handle('settings:auto-start:get'", start);
+  assert.ok(start >= 0 && end > start);
+  let check;
+  const context = { ipcMain: { handle: (_, callback) => { check = callback; } },
+    backend: { href: 'https://example.test/' }, trustedSender: event => event.trusted, closing: false };
+  runInNewContext(main.slice(start, end), context);
+  assert.equal(await check({ trusted: false }), false);
+  for (const result of ['DIRECT', 'PROXY local:1234; DIRECT', '']) {
+    assert.equal(await check({ trusted: true, sender: { session: { resolveProxy: async url => {
+      assert.equal(url, context.backend.href);
+      return result;
+    } } } }), result === 'DIRECT');
+  }
+});
+
 test('闲置 IPC 实际合并输入快照，来源校验仍在系统读取之前', () => {
   const f = fixture();
   const main = readFileSync(join(__dirname, 'main.cjs'), 'utf8');
   const start = main.indexOf("ipcMain.handle('presence:system-idle-state'");
-  const end = main.indexOf("ipcMain.handle('settings:auto-start:get'", start);
+  const end = main.indexOf("ipcMain.handle('voice:direct-network'", start);
   assert.ok(start >= 0 && end > start);
   let handler;
   let reads = 0;

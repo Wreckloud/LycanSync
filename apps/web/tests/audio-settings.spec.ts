@@ -21,12 +21,15 @@ if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({
 createApp({ setup() {
   const preferences = useAudioPreferences('audio-settings-test');
   const applied = ref([]);
+  const direct = ref(false);
   const active = ref(true);
   const shown = ref(true);
   const refreshes = ref({ input: 0, output: 0 });
   return () => h('main', { style: 'padding:24px' }, [shown.value && h(AudioSettings, {
     desktop: ${desktop}, preferences, active: active.value, inputLevelPercent: 0,
-    rtc: { status: 'idle', busySources: [], setMicrophoneInputGain: async () => {}, setMicrophoneProcessing: async settings => {
+    rtc: { status: 'connected', microphoneEnabled: true, directVoiceEnabled: direct.value,
+      directVoiceCount: direct.value ? 1 : 0, setDirectVoice: enabled => { direct.value = enabled; },
+      busySources: [], setMicrophoneInputGain: async () => {}, setMicrophoneProcessing: async settings => {
       applied.value.push({ ...settings });
     } },
     microphoneTest: { state: 'idle', notice: '', inputLevelPercent: 0, stop: async () => {} },
@@ -48,7 +51,18 @@ createApp({ setup() {
     await expect(toggle).toHaveAttribute('aria-checked', 'mixed');
     await expect(page.getByTestId('applied-processing')).toHaveText('[]');
     await expect(page.getByText('当前沿用之前的单项设置。开启后应用完整的声音处理。')).toBeVisible();
-    await expect(page.getByRole('checkbox')).toHaveCount(2);
+    await expect(page.getByRole('checkbox')).toHaveCount(desktop ? 3 : 2);
+    const voice = page.getByRole('checkbox', { name: '本次通话允许语音直连' });
+    if (desktop) {
+      await expect(voice).not.toBeChecked();
+      await voice.check();
+      await expect(page.getByText('正在直连收听 1 人。')).toBeVisible();
+      await page.setViewportSize({ width: 680, height: 800 });
+      await page.locator('.settings-block').filter({ has: voice }).screenshot({ path: testInfo.outputPath('direct-voice.png') });
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await voice.uncheck();
+      await expect(page.getByText('当前使用服务器转发。')).toBeVisible();
+    } else await expect(voice).toHaveCount(0);
     await expect(page.getByRole('checkbox', { name: '低延迟模式' })).toHaveCount(0);
     await expect(page.getByText('桌面版暂不支持回声消除，建议使用耳机通话。')).toHaveCount(0);
     if (!desktop) await expect(page.getByText('声音处理由浏览器提供。')).toBeVisible();

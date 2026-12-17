@@ -18,7 +18,8 @@ const props = defineProps<{
   desktop: boolean;
   preferences: ReturnType<typeof useAudioPreferences>;
   rtc: Pick<UnwrapNestedRefs<ReturnType<typeof useRtcRoom>>,
-    'status' | 'busySources' | 'setMicrophoneProcessing' | 'setMicrophoneInputGain'>;
+    'status' | 'busySources' | 'setMicrophoneProcessing' | 'setMicrophoneInputGain' | 'directVoiceEnabled'
+    | 'directVoiceBlocked' | 'directVoiceCount' | 'setDirectVoice' | 'microphoneEnabled'>;
   microphoneTest: UnwrapNestedRefs<ReturnType<typeof useMicrophoneTest>>;
   microphoneDevices: UnwrapNestedRefs<ReturnType<typeof useMicrophoneDevices>>;
   audioOutput: ReturnType<typeof useAudioOutput>;
@@ -85,6 +86,22 @@ function updateInputGain(gain: number) {
   <div class="settings-section audio-settings">
     <InlineFeedback :message="preferences.persistenceError.value" />
     <button v-if="preferences.persistenceError.value" type="button" @click="preferences.retrySave">重试保存</button>
+    <section v-if="desktop" class="settings-block">
+      <h2>语音直连测试</h2>
+      <div class="settings-toggle">
+        <span><strong>本次通话允许语音直连</strong>
+          <small id="direct-help">双方开启并开麦后，会向对方透露网络地址，可能包括公网 IP。网络不稳时自动转发，退出通话后关闭。屏幕共享仍由服务器转发。</small>
+          <small role="status">{{ rtc.status !== 'connected' ? '加入语音后可开启。'
+            : !rtc.directVoiceEnabled ? '当前使用服务器转发。'
+            : !rtc.microphoneEnabled ? '开麦后尝试直连。'
+            : rtc.directVoiceBlocked ? '检测到代理或无法确认网络设置，继续使用服务器转发。'
+            : rtc.directVoiceCount ? '正在直连收听 ' + rtc.directVoiceCount + ' 人。' : '暂无直连，继续使用服务器转发。' }}</small>
+        </span>
+        <input type="checkbox" aria-label="本次通话允许语音直连" aria-describedby="direct-help"
+          :disabled="rtc.status !== 'connected'" :checked="rtc.directVoiceEnabled"
+          @change="rtc.setDirectVoice(($event.target as HTMLInputElement).checked)" />
+      </div>
+    </section>
     <section class="settings-block">
       <h2>输入</h2>
       <label class="settings-range-row"><span>麦克风</span>

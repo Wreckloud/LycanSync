@@ -14,6 +14,8 @@ async function renderAudioSettings(testState: 'idle' | 'listening' | 'stopping' 
     return await renderToString(createSSRApp(AudioSettings, {
       desktop, preferences, active: true, inputLevelPercent: 0,
       rtc: { status: 'idle', busySources: busy ? [Track.Source.Microphone] : [],
+        directVoiceEnabled: false, directVoiceBlocked: false, directVoiceCount: 0, microphoneEnabled: false,
+        setDirectVoice: () => {},
         setMicrophoneProcessing: async () => {}, setMicrophoneInputGain: () => {} } satisfies InstanceType<typeof AudioSettings>['$props']['rtc'],
       audioOutput: { devices: { value: [] }, notice: { value: '' }, available: { value: true }, changing: { value: false }, supported: true, refresh: async () => {}, select: async () => {} },
       microphoneDevices: { devices: [], notice: '', changing: false, loading: false, refresh: async () => {}, select: async () => {} },
@@ -24,6 +26,12 @@ async function renderAudioSettings(testState: 'idle' | 'listening' | 'stopping' 
 }
 
 describe('语音设置的本机试听入口', () => {
+  it('测试开关默认关闭，加入语音后才能开启，提示地址可见范围', async () => {
+    const html = await renderAudioSettings();
+    expect(html).toContain('可能包括公网 IP');
+    expect(html).toMatch(/aria-label="本次通话允许语音直连"[^>]*disabled/);
+    expect(await renderAudioSettings('idle', false, false)).not.toContain('语音直连测试');
+  });
   it('统一处理开关按平台展示支持范围，试听排在处理之前', async () => {
     const desktop = await renderAudioSettings();
     expect(desktop).toMatch(/aria-label="智能声音处理"[^>]*checked[^>]*aria-checked="true"/);
@@ -32,7 +40,7 @@ describe('语音设置的本机试听入口', () => {
     expect(desktop).toContain('https://github.com/xiph/rnnoise');
     expect(desktop).not.toMatch(/<strong[^>]*>自动增益<\/strong>/);
     expect([...desktop.matchAll(/<h2[^>]*>([^<]+)<\/h2>/g)].map(match => match[1]))
-      .toEqual(['输入', '麦克风试听', '声音处理', '输出']);
+      .toEqual(['语音直连测试', '输入', '麦克风试听', '声音处理', '输出']);
     const browser = await renderAudioSettings('idle', false, false);
     expect(browser).toContain('声音处理由浏览器提供');
     expect(browser).not.toContain('桌面版暂不支持');

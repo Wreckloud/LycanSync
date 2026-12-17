@@ -1,5 +1,6 @@
 import { computed, markRaw, onScopeDispose, ref, shallowRef, watch } from 'vue';
 import { useNotice } from '../feedback/useNotice';
+import { DirectVoice, type VoiceChange } from './directVoice';
 import {
   AudioPresets, ConnectionState, DisconnectReason, LocalAudioTrack, Room, RoomEvent, Track, TrackEvent,
   type LocalTrack, type Participant, type RemoteParticipant,
@@ -47,6 +48,7 @@ interface RtcRoomEvents {
   screenShareStarted?(): void;
   screenShareStopped?(): void;
   disconnected?(reason?: DisconnectReason): void;
+  voiceChange?(change: VoiceChange): void;
   selectNativeScreenSource?(
     capabilities: Promise<Record<string, { available: boolean; reason: string }>>,
   ): Promise<NativeScreenSourceSelection | null>;
@@ -207,6 +209,61 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   const monitorSharePending = ref(false);
   const screenShareSelectionCancelled = ref(false);
   const remoteAudioSubscriptions = new Map<string, boolean>();
+  const directVoiceEnabled = ref(false);
+  const directVoiceBlocked = ref(false);
+  const directVoiceRevision = ref(0);
+  let directVoice: DirectVoice | undefined;
+  const directVoiceCount = computed(() => {
+    void directVoiceRevision.value;
+    return directVoice?.count ?? 0;
+  });
+  function directVoiceTrack(identity: string) {
+    void directVoiceRevision.value;
+    return directVoice?.track(identity);
+  }
+  function voiceDiagnostics(identity: string) {
+    return directVoice?.diagnostics(identity) ?? {
+      state: !directVoiceEnabled.value ? 'off' : directVoiceBlocked.value ? 'proxy-or-unknown'
+        : !listening.value || !microphoneEnabled.value ? 'inactive' : 'checking',
+    };
+  }
+  function setDirectVoice(enabled: boolean) {
+    directVoiceEnabled.value = enabled && status.value === 'connected';
+  }
+  watch([directVoiceEnabled, status, activeRoom, listening, microphoneEnabled], (_, __, onCleanup) => {
+    directVoiceBlocked.value = false;
+    const current = activeRoom.value;
+    const context = playbackContext.value;
+    if (!current || !context || !directVoiceEnabled.value || status.value !== 'connected'
+      || !listening.value || !microphoneEnabled.value) return;
+    let disposed = false;
+    let checking = false;
+    async function checkNetwork() {
+      if (checking) return;
+      checking = true;
+      const allowed = await window.lycanDesktop?.directVoiceNetwork?.().catch(() => false);
+      checking = false;
+      if (disposed) return;
+      directVoiceBlocked.value = !allowed;
+      if (!allowed) {
+        directVoice?.stop('proxy');
+        directVoice = undefined;
+      } else if (!directVoice) {
+        directVoice = new DirectVoice(current!, context!, () => { directVoiceRevision.value++; }, options?.events?.voiceChange);
+        directVoice.sync();
+      }
+    }
+    void checkNetwork();
+    const timer = window.setInterval(checkNetwork, 10000);
+    onCleanup(() => {
+      disposed = true;
+      clearInterval(timer);
+      directVoice?.stop(!directVoiceEnabled.value ? 'disabled'
+        : !listening.value || !microphoneEnabled.value ? 'mic-or-access-changed' : 'session-ended');
+      directVoice = undefined;
+    });
+  }, { flush: 'sync' });
+  watch(revision, () => directVoice?.sync(), { flush: 'sync' });
   const tracksByRoom = new WeakMap<Room, RoomTrackRegistry>();
   let microphoneInputGain = normalizeAudioVolume(options?.inputGain ?? DEFAULT_AUDIO_PREFERENCES.inputGain);
   let microphoneProcessing: AudioProcessingSettings = options?.processing
@@ -895,6 +952,9 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   }
 
   async function leaveCurrentRoom(disposing = false): Promise<void> {
+    directVoice?.stop('session-ended');
+    directVoice = undefined;
+    setDirectVoice(false);
     const musicStop = stopApplicationAudio().catch(reportNativeAudioCleanupFailure);
     const previousNotice = noticeEvent.value;
     microphoneVersion++;
@@ -1822,7 +1882,11 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     remoteAudioSubscriptions.set(accountIdentity(identity), subscribed);
     const publication = activeRoom.value?.remoteParticipants.get(identity)
       ?.getTrackPublication(Track.Source.Microphone);
-    if (publication && publication.isDesired !== subscribed) publication.setSubscribed(subscribed);
+    if (publication && publication.isDesired !== subscribed) {
+      if (!subscribed && directVoice?.track(identity)) publication.setEnabled(true);
+      publication.setSubscribed(subscribed);
+    }
+    directVoice?.sync();
   }
 
   async function toggleMedia(source: MediaSource) {
@@ -2043,7 +2107,8 @@ export function useRtcRoom(options?: RtcRoomOptions) {
 
   return { revision, speakerRevision, room, playbackContext, status, joinStage, participants, notice, noticeEvent, needsAudioPlayback, busySources, screenShareActive,
     screenShareStarting, monitorSharePending, startApplicationAudio, stopApplicationAudio, applicationAudioSource, applicationAudioBusy,
-    listening, microphoneIntent, microphoneEnabled,
+    listening, microphoneIntent, microphoneEnabled, directVoiceEnabled, directVoiceBlocked, directVoiceCount,
+    setDirectVoice, directVoiceTrack, voiceDiagnostics,
     currentScreenShareQuality, currentCustomScreenShareQuality, screenShareQualityBusy, setScreenShareQuality,
     get screenShareNeedsFrameRateRecovery() { return screenShareResource?.videoSession.needsFrameRateRecovery === true; },
     currentScreenShareAudioMode, screenShareSourceBusy, changeScreenShareSource, setScreenShareAudioEnabled,
