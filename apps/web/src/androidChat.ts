@@ -16,6 +16,12 @@ export function combineAbortSignals(signals: AbortSignal[]): AbortSignal {
 
 // 返回键先交给正在操作的弹层，网页消费后 Android 才会留在当前任务。
 export function handleAndroidBack(event: Event, returnToChat: () => boolean) {
+  const actions = document.querySelector<HTMLDialogElement>('.chat-action-dialog[open]');
+  if (actions) {
+    actions.close();
+    event.preventDefault();
+    return;
+  }
   const menu = CSS.supports('selector(:popover-open)') && document.querySelector<HTMLElement>(':popover-open');
   if (menu) {
     menu.hidePopover();

@@ -61,8 +61,11 @@ test('配对前核对测试服，账号退出和移除只使用本机会话，�
     return route.fulfill({ status: 404 });
   });
 
-  // MuMu 的 Android 12 系统 WebView 110 缺少组合取消信号。
-  await page.addInitScript(() => Reflect.deleteProperty(AbortSignal, 'any'));
+  // MuMu 的 Android 12 系统 WebView 110 缺少组合取消信号和 Popover。
+  await page.addInitScript(() => {
+    Reflect.deleteProperty(AbortSignal, 'any');
+    Reflect.deleteProperty(HTMLElement.prototype, 'showPopover');
+  });
   await page.goto('/');
   await expect(page.getByRole('alert')).toContainText('连接不到本地测试服');
   await page.screenshot({ path: testInfo.outputPath('offline.png'), animations: 'disabled' });
@@ -92,10 +95,24 @@ test('配对前核对测试服，账号退出和移除只使用本机会话，�
   await button('发送消息').tap();
   await expect(page.locator('.chat-message-content')).toHaveText('我到了');
   await page.screenshot({ path: testInfo.outputPath('chat.png'), animations: 'disabled' });
-  await page.locator('.chat-message-content').click({ button: 'right' });
-  await expect(page.locator(':popover-open')).toBeVisible();
+  const message = page.locator('.chat-message-content');
+  const bounds = (await message.boundingBox())!;
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [
+    { x: bounds.x + 8, y: bounds.y + 8 },
+  ] });
+  const actions = page.locator('.chat-action-dialog[open]');
+  await expect(actions).toBeVisible();
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await cdp.detach();
+  await expect(actions).toBeVisible();
   expect(await back()).toBe(false);
-  await expect(page.locator(':popover-open')).toHaveCount(0);
+  await expect(page.locator('.chat-action-dialog')).toHaveCount(0);
+  await expect(page.locator('.chat-message > .chat-message-actions')).toHaveCount(1);
+  await message.click({ button: 'right' });
+  await expect(actions).toBeVisible();
+  await page.touchscreen.tap(8, 8);
+  await expect(page.locator('.chat-action-dialog')).toHaveCount(0);
   await page.getByLabel('消息内容').fill('稍等');
   await button('群成员和设置').tap();
   await button('设置').tap();
