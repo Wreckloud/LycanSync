@@ -1,5 +1,6 @@
 package com.lycansync.api;
 
+import com.github.dockerjava.api.model.Ports;
 import com.lycansync.api.auth.dto.LocalRegistrationRequest;
 import com.lycansync.api.auth.service.AuthSecrets;
 import com.lycansync.api.auth.service.LocalAuthService;
@@ -22,7 +23,7 @@ import java.util.concurrent.TimeUnit;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 仅显式启用时，用临时数据库和回环地址验证两个独立渲染端的登录、聊天与撤销。
+ * 仅显式启用时，在回环地址验证两个独立渲染端和第三个 API 会话的登录、聊天与撤销。
  *
  * @author Wreckloud
  * @since 2026-12-15
@@ -36,7 +37,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class MultiDeviceBrowserIT {
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:18.6-bookworm");
+    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:18.6-bookworm")
+            .withCreateContainerCmdModifier(cmd -> cmd.getHostConfig().withPublishAllPorts(false)
+                    .getPortBindings().getBindings().replaceAll((port, bindings) ->
+                            new Ports.Binding[]{Ports.Binding.bindIp("127.0.0.1")}));
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {

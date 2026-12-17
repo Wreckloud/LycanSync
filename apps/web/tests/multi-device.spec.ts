@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-test('真实 API 下两端独立配对、收发、离线补齐与撤销', async ({ page, browser, request }, testInfo) => {
+test('同账号三端独立配对、收发、已读与隐身同步、离线补齐和单端撤销', async ({ page, browser, request }, testInfo) => {
   test.skip(!process.env.TEST_READER || !process.env.TEST_OBSERVER, '由 MultiDeviceBrowserIT 提供临时账号');
   test.setTimeout(90_000);
   const reader = { Authorization: 'Bearer ' + process.env.TEST_READER };
@@ -107,13 +107,26 @@ test('真实 API 下两端独立配对、收发、离线补齐与撤销', async 
     await expect(second.locator('.group-unread-badge')).toHaveCount(0);
     await page.getByRole('button', { name: '设置', exact: true }).click();
     await second.getByRole('button', { name: '设置', exact: true }).click();
+    // 第三端仅通过公开接口配对和读取快照，不打开聊天，也不能因此推进已读。
+    const start = await request.post('/api/auth/devices/start', { data: { deviceName: '测试设备丙' } });
+    expect(start.ok()).toBe(true);
+    const { code: tabletCode, proof } = await start.json();
+    const preview = await request.post('/api/auth/devices/preview', { headers: reader, data: { code: tabletCode } });
+    expect(preview.ok()).toBe(true);
+    const { pairing } = await preview.json();
+    const approved = await request.post('/api/auth/devices/approve', { headers: reader, data: { id: pairing.id } });
+    expect(approved.status()).toBe(204);
+    const exchange = await request.post('/api/auth/devices/exchange', { data: { proof } });
+    expect(exchange.ok()).toBe(true);
+    const tablet = { Authorization: 'Bearer ' + (await exchange.json()).sessionToken };
     const peerMessage = await request.post('/api/groups/' + groupId + '/messages', {
       headers: observer, multipart: { content: '群友发来消息' },
     });
     expect(peerMessage.ok()).toBe(true);
     const snapshot = async () => {
-      const response = await request.post('/api/chat/activity', { headers: reader,
+      const response = await request.post('/api/chat/activity', { headers: tablet,
         data: { snapshot: true, clientId: crypto.randomUUID(), requestId: 1 } });
+      expect(response.ok()).toBe(true);
       return (await response.json())[0].unreadCount;
     };
     await expect.poll(snapshot).toBe(1);
@@ -150,12 +163,35 @@ test('真实 API 下两端独立配对、收发、离线补齐与撤销', async 
     expect(calls).not.toContain('/api/rtc/token');
     await expect(second.locator('.chat-sync-status')).toHaveCount(0);
     await second.screenshot({ path: testInfo.outputPath('paired-chat.png') });
-    const devices = await (await request.get('/api/auth/devices', { headers: reader })).json();
-    expect(devices).toHaveLength(2);
-    expect(devices[1].deviceName).toBe('测试设备乙');
-    const removed = await request.post('/api/auth/devices/remove', { headers: reader, data: { id: devices[1].id } });
+    const presence = await (await request.get('/api/presence/state', { headers: tablet })).json();
+    expect(presence.invisible).toBe(false);
+    const hidden = await request.post('/api/presence/privacy', { headers: tablet, data: {
+      privacyVersion: presence.privacyVersion, invisible: true,
+      showActivity: presence.showActivity, showLastOnline: presence.showLastOnline,
+    } });
+    expect(hidden.ok()).toBe(true);
+    // 等待正常的设备心跳取回第三端的偏好，不能靠刷新页面或重新登录。
+    for (const client of [page, second]) {
+      await expect(client.locator('.personal-copy small')).toHaveText('隐身', { timeout: 30_000 });
+    }
+    const devices: { id: string; deviceName: string | null }[] =
+      await (await request.get('/api/auth/devices', { headers: reader })).json();
+    expect(devices).toHaveLength(3);
+    const target = devices.find(device => device.deviceName === '测试设备乙');
+    expect(target).toBeDefined();
+    const removed = await request.post('/api/auth/devices/remove', { headers: reader, data: { id: target!.id } });
     expect(removed.status()).toBe(204);
     await expect(second.getByRole('button', { name: '用其他设备登录' })).toBeVisible({ timeout: 30000 });
+    for (const headers of [reader, tablet]) {
+      const state = await request.get('/api/presence/state', { headers });
+      expect(state.ok()).toBe(true);
+      expect(await state.json()).toMatchObject({ invisible: true, status: 'OFFLINE' });
+    }
+    const sent = await request.post('/api/groups/' + groupId + '/messages', {
+      headers: tablet, multipart: { content: '平板仍可发言' },
+    });
+    expect(sent.ok()).toBe(true);
+    await expect(page.getByText('平板仍可发言', { exact: true })).toBeVisible();
     await send(page, '撤销后仍可聊天');
   } finally { await other.close(); }
 });
