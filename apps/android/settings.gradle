@@ -1,0 +1,30 @@
+pluginManagement {
+    repositories {
+        google {
+            content {
+                includeGroupByRegex 'com\\.android.*'
+                includeGroupByRegex 'com\\.google.*'
+                includeGroupByRegex 'androidx.*'
+            }
+        }
+        mavenCentral()
+    }
+}
+
+dependencyResolutionManagement {
+    repositories {
+        google {
+            content {
+                includeGroupByRegex 'com\\.android.*'
+                includeGroupByRegex 'androidx.*'
+            }
+        }
+        mavenCentral()
+        maven {
+            url = uri('https://jitpack.io')
+            content { includeGroup 'com.github.davidliu' }
+        }
+    }
+}
+
+rootProject.name = 'LycanSync'

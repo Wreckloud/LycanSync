@@ -1,0 +1,48 @@
+plugins {
+    id 'com.android.application' version '8.10.1'
+    id 'org.jetbrains.kotlin.android' version '2.1.21'
+}
+
+def output = file('../../output/android')
+layout.buildDirectory.set(new File(output, 'build'))
+
+android {
+    namespace 'com.lycansync.chat'
+    compileSdk 35
+    defaultConfig {
+        minSdk 26
+        targetSdk 35
+        versionCode 2
+        versionName '0.2.0'
+        // 只打包 WebRTC 和 LiveKit FFI 两者均提供原生库的架构。
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64' }
+    }
+    flavorDimensions 'server'
+    productFlavors {
+        lab {
+            dimension 'server'
+            applicationIdSuffix '.lab'
+            versionNameSuffix '-lab'
+            manifestPlaceholders = [appName: 'LycanSync 联测']
+        }
+        preview {
+            dimension 'server'
+            applicationIdSuffix '.preview'
+            versionNameSuffix '-preview'
+            manifestPlaceholders = [appName: 'LycanSync 试用版']
+        }
+    }
+    sourceSets.main {
+        assets.srcDir new File(output, 'web')
+        res.srcDir new File(output, 'res')
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'io.livekit:livekit-android:2.32.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0'
+}
