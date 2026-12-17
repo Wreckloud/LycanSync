@@ -812,6 +812,72 @@ test.describe('自适应群聊', () => {
     await mockTransferPresences(page);
   });
 
+  test('手指滑过消息不打开操作，选中文字时保留系统菜单，旋转收起已打开的菜单', async ({ page }) => {
+    await page.goto('/');
+    const content = page.locator('#chat-message-A03 .chat-message-content');
+    const menu = page.locator('.chat-message-actions:popover-open');
+    const bounds = (await content.boundingBox())!;
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [
+      { x: bounds.x + 10, y: bounds.y + 8 },
+    ] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [
+      { x: bounds.x + 10, y: bounds.y - 48 },
+    ] });
+    // 覆盖完整的长按判定时间，避免在定时器到期前就结束手势。
+    await page.waitForTimeout(600);
+    await expect(menu).toHaveCount(0);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await cdp.detach();
+    expect(await content.evaluate(element => {
+      const selection = window.getSelection()!;
+      selection.selectAllChildren(element);
+      const allowed = element.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      selection.removeAllRanges();
+      return allowed;
+    })).toBe(true);
+    await expect(menu).toHaveCount(0);
+    await content.click({ button: 'right' });
+    await expect(menu).toBeVisible();
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect(menu).toHaveCount(0);
+  });
+
+  test('触控长按和鼠标右键共用消息操作，按发送人显示权限并能回复', async ({ page }, testInfo) => {
+    await page.goto('/');
+    const own = page.locator('#chat-message-A02 .chat-message-content');
+    const menu = page.locator('.chat-message-actions:popover-open');
+    await own.click({ button: 'right' });
+    await expect(menu.locator('button')).toHaveCount(4);
+    await page.keyboard.press('Escape');
+    await expect(menu).toHaveCount(0);
+
+    const friend = page.locator('#chat-message-A03 .chat-message-content');
+    const bounds = (await friend.boundingBox())!;
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [
+      { x: bounds.x + 10, y: bounds.y + 8 },
+    ] });
+    await expect(menu).toBeVisible({ timeout: 3000 });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await cdp.detach();
+    await expect(menu).toBeVisible({ timeout: 3000 });
+    await expect(menu.locator('button')).toHaveCount(2);
+    await page.screenshot({ path: testInfo.outputPath('actions.png') });
+    await menu.locator('.chat-reply-action').tap();
+    await expect(page.locator('.chat-reply-draft')).toContainText('等你来');
+    await page.getByLabel('消息内容').fill('我来了');
+    const sending = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/messages'));
+    await page.getByRole('button', { name: '发送消息', exact: true }).tap();
+    const request = await sending;
+    const form = await new Response(new Uint8Array(request.postDataBuffer()!), {
+      headers: { 'Content-Type': request.headers()['content-type'] },
+    }).formData();
+    expect(form.get('replyToMessageId')).toBe('A03');
+    expect(form.get('content')).toBe('我来了');
+    await expect(page.locator('#chat-message-A04 .chat-message-content')).toHaveText('我来了');
+  });
+
   test('切换成员、设置与横竖屏保留草稿，触屏连点群头像只预览', async ({ page }, testInfo) => {
     const claims: string[] = [];
     page.on('request', request => {
@@ -1266,10 +1332,10 @@ test('长文本输入和清空平滑伸缩，发送后随输入框收起完整�
   }
 });
 
-for (const side of ['左', '右']) test(`同一用户的连续文字紧凑排列，窄窗靠${side}发送提示不遮字或回弹`, async ({ page }, testInfo) => {
+for (const width of [390, 680]) for (const side of ['左', '右']) test(`同一用户的连续文字紧凑排列，${width} 宽靠${side}发送提示不遮字或回弹`, async ({ page }, testInfo) => {
   if (side === '右') await page.addInitScript(() => localStorage.setItem('lycansync.own-messages-right.v1', 'true'));
   await mockChatShell(page);
-  await page.setViewportSize({ width: 680, height: 790 });
+  await page.setViewportSize({ width, height: 790 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   let confirm!: () => void;
   const gate = new Promise<void>(resolve => { confirm = resolve; });
@@ -1330,7 +1396,10 @@ for (const side of ['左', '右']) test(`同一用户的连续文字紧凑排列
     expect(titleGap).toBe(4);
     for (const [index, body] of bodies.entries()) {
       const hint = (await label.nth(index).boundingBox())!;
-      if (side === '右') expect(hint.x + hint.width).toBeLessThan(body.x);
+      if (side === '右') {
+        expect(hint.x).toBeGreaterThanOrEqual((await page.locator('.chat-message').first().boundingBox())!.x);
+        expect(hint.x + hint.width).toBeLessThan(body.x);
+      }
       else {
         expect(hint.x).toBeGreaterThan(body.textRight);
         expect(hint.x + hint.width).toBeCloseTo(body.x + body.width, 0);

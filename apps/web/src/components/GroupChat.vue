@@ -2,6 +2,7 @@
 import '../chat/chat.css';
 import { computed, inject, nextTick, onMounted, onScopeDispose, reactive, ref, watch } from 'vue';
 import { useChatScroll } from '../chat/useChatScroll';
+import { useChatMessageActions } from '../chat/useChatMessageActions';
 import { ownMessagesRight } from '../settings/chatLayoutPreference';
 import type { UnreadSnapshot } from '../chat/useChatActivity';
 import { useComposerHeight } from '../chat/useComposerHeight';
@@ -746,11 +747,14 @@ async function jumpToReply(reply: ChatReply) {
   } finally { findingReply.value = false; }
 }
 
+const messageActions = useChatMessageActions(messages);
+
 let chatSelectionDrag: AbortController | undefined;
 
 function startChatSelection(event: PointerEvent) {
   cancelScrollFollow();
   chatSelectionDrag?.abort();
+  messageActions.press(event);
   if (event.pointerType !== 'mouse' || event.button !== 0 || !(event.target instanceof Element)) return;
   const content = event.target.closest('.chat-message-content');
   const row = content?.closest('.chat-message');
@@ -943,7 +947,8 @@ onScopeDispose(() => {
     </div>
     <div class="chat-timeline">
       <div :ref="scroll.list" class="message-list" :class="{ 'own-on-right': ownMessagesRight }"
-        @scroll="onScroll" @scrollend="onScrollEnd" @wheel="onWheel" @pointerdown="startChatSelection"
+        @scroll="messageActions.close(); onScroll()" @scrollend="onScrollEnd" @wheel="onWheel" @pointerdown="startChatSelection"
+        @contextmenu="messageActions.open" @touchend="messageActions.finishTouch"
         @keydown="['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes($event.key) && cancelScrollFollow()">
         <div v-if="!initialLoaded && (pollError || initialLoadingHint || (switchingGroup && !messages.length))"
           class="chat-initial-state" :class="{ 'is-empty': !messages.length, 'is-switching': switchingGroup && !pollError }">
