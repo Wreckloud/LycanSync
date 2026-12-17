@@ -14,6 +14,25 @@ function memoryStorage() {
 afterEach(() => vi.useRealTimers());
 
 describe('useAudioPreferences', () => {
+  it('旧版直连授权不会自动扩展到代理网络，保存其他设置也不会代为授权', () => {
+    const storage = memoryStorage();
+    const key = 'lycansync.audio-preferences.v1.old';
+    storage.setItem(key, JSON.stringify({ directVoice: true, inputGain: 1.4, lowLatency: false }));
+    const scope = effectScope();
+    const load = () => scope.run(() => useAudioPreferences('old', storage))!;
+    const old = load();
+    expect(old.directVoice.value).toBe(false);
+    expect(old.inputGain.value).toBe(1.4);
+    expect(old.lowLatency.value).toBe(false);
+    old.setInputGain(1.2);
+    old.retrySave();
+    expect(load().directVoice.value).toBe(false);
+    expect(JSON.parse(storage.getItem(key)!)).not.toHaveProperty('directVoice');
+    old.setDirectVoice(true);
+    expect(load().directVoice.value).toBe(true);
+    scope.stop();
+  });
+
   it('语音直连默认关闭，仅记住本机当前账号明确开启的选择，撤回立即保存', () => {
     const storage = memoryStorage();
     const scope = effectScope();

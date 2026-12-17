@@ -5,6 +5,7 @@ import { VOICE_REASONS, type VoiceChange } from '../rtc/directVoice';
 const TOPIC = 'lycan.voice.diagnostics.v1';
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+// 同房的 0.9.10 客户端仍会上报 checking、proxy-or-unknown 和切换原因 proxy。
 const states = ['direct', 'recovering', 'connecting', 'waiting', 'stopped', 'ineligible',
   'checking', 'inactive', 'proxy-or-unknown', 'off'];
 type Count = number | null;

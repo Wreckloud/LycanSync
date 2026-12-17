@@ -31,7 +31,7 @@ describe('语音设置的本机试听入口', () => {
       setup() {
         const preferences = useAudioPreferences('test', { getItem: () => null, setItem: () => {} });
         return () => h(ExperimentalSettings, { desktop, preferences,
-          rtc: { status: 'idle', directVoiceBlocked: false, directVoiceCount: 0, microphoneEnabled: false } });
+          rtc: { status: 'idle', directVoiceCount: 0, microphoneEnabled: false } });
       },
     }));
     const html = await renderExperimental(true);

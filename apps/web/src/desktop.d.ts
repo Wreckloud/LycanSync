@@ -199,7 +199,6 @@ interface Window {
     onPaths(callback: (paths: (import('./rtc/screenAnnotations').AnnotationOverlayPath | string)[]) => void): void;
   };
   lycanDesktop?: {
-    directVoiceNetwork?: () => Promise<boolean>;
     onMonitorAnnotationVisibility(callback: (sessionId: string, visible: boolean) => void): () => void;
     updateScreenAnnotationOverlay(sessionId: string, paths: import('./rtc/screenAnnotations').AnnotationOverlayPath[]): void;
     copyText(text: string): Promise<void>;

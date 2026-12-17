@@ -11,7 +11,7 @@ const props = defineProps<{
   desktop: boolean;
   preferences: ReturnType<typeof useAudioPreferences>;
   rtc: Pick<UnwrapNestedRefs<ReturnType<typeof useRtcRoom>>,
-    'status' | 'directVoiceBlocked' | 'directVoiceCount' | 'microphoneEnabled'>;
+    'status' | 'directVoiceCount' | 'microphoneEnabled'>;
 }>();
 
 const supportsLowLatency = typeof RTCRtpReceiver !== 'undefined' && 'jitterBufferTarget' in RTCRtpReceiver.prototype;
@@ -38,7 +38,6 @@ function toggleDirect(event: Event) {
           <small role="status">{{ rtc.status !== 'connected' ? '此设置保存在本机，适用于当前账号的后续通话。'
             : !preferences.directVoice.value ? '当前使用服务器转发。'
             : !rtc.microphoneEnabled ? '开麦后尝试直连。'
-            : rtc.directVoiceBlocked ? '检测到代理或无法确认网络设置，继续使用服务器转发。'
             : rtc.directVoiceCount ? '正在直连收听 ' + rtc.directVoiceCount + ' 人。' : '暂无直连，继续使用服务器转发。' }}</small>
         </span>
         <input type="checkbox" aria-label="自动直连" aria-describedby="direct-help"
@@ -49,7 +48,7 @@ function toggleDirect(event: Event) {
           <section class="dialog-panel dialog-confirm" role="dialog" aria-modal="true" aria-labelledby="direct-title"
             aria-describedby="direct-network" tabindex="-1" @keydown="keepDialogFocus">
             <header><h2 id="direct-title">开启语音直连？</h2></header>
-            <p id="direct-network">双方开启直连后，可能看到彼此的公网 IP。直连不稳定时会自动切回服务器转发。</p>
+            <p id="direct-network">双方开启直连后，语音可能绕过系统代理，彼此可能看到真实公网 IP。直连不稳定时会自动切回服务器转发。</p>
             <footer class="card-actions">
               <button ref="cancelDirect" type="button" @click="confirmingDirect = false">取消</button>
               <button type="button" class="confirm-button card-actions-end"

@@ -17,7 +17,7 @@ import '/src/settings/settings.css';
 const key = 'lycansync.audio-preferences.v1.audio-settings-test';
 if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({
   echoCancellation: false, noiseSuppression: false, autoGainControl: true, voiceEnhancement: true,
-  inputGain: 1.4, outputVolume: 0.8, screenShareVolume: 0.6,
+  inputGain: 1.4, outputVolume: 0.8, screenShareVolume: 0.6, directVoice: true,
 }));
 createApp({ setup() {
   const preferences = useAudioPreferences('audio-settings-test');
@@ -63,7 +63,8 @@ createApp({ setup() {
       await expect(voice).not.toBeChecked();
       await voice.click();
       const dialog = page.getByRole('dialog', { name: '开启语音直连？' });
-      await expect(dialog).toContainText('公网 IP');
+      await expect(dialog).toContainText('语音可能绕过系统代理，彼此可能看到真实公网 IP');
+      await expect(dialog).toContainText('直连不稳定时会自动切回服务器转发');
       await expect(dialog).not.toContainText('服主');
       await expect(dialog.locator('p')).toHaveCount(1);
       await dialog.locator('button').first().focus();

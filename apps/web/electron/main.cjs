@@ -1471,10 +1471,6 @@ ipcMain.handle('presence:system-idle-state', (event) => {
     idleSeconds: powerMonitor.getSystemIdleTime(),
   });
 });
-ipcMain.handle('voice:direct-network', async (event) => {
-  if (!trustedSender(event) || closing) return false;
-  return (await event.sender.session.resolveProxy(backend.href)) === 'DIRECT';
-});
 ipcMain.handle('settings:auto-start:get', (event) => {
   if (!trustedSender(event)) throw new Error('请求来源无效');
   return autoStartSettings();
