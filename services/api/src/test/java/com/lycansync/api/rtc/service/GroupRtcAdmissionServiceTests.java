@@ -4,16 +4,20 @@ import com.auth0.jwt.JWT;
 import com.auth0.jwt.algorithms.Algorithm;
 import com.lycansync.api.auth.exception.AuthException;
 import com.lycansync.api.group.mapper.GroupMapper;
+import com.lycansync.api.group.service.GroupService;
 import com.lycansync.api.rtc.config.LiveKitProperties;
+import com.lycansync.api.rtc.controller.GroupRtcAdmissionController;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Clock;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.Map;
 import java.util.UUID;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -35,9 +39,10 @@ class GroupRtcAdmissionServiceTests {
     private final GroupRtcAccessService rtc = mock(GroupRtcAccessService.class);
     private final SharedVoiceTimeService sharedTime = mock(SharedVoiceTimeService.class);
     private final VoiceSessionService sessions = mock(VoiceSessionService.class);
-    private final GroupRtcAdmissionService admission = new GroupRtcAdmissionService(groups,
-            new LiveKitProperties("wss://localhost:8443", "http://localhost:7990", "test-key", SECRET), rtc, sharedTime,
-            sessions, mock(LocalRtcTokenService.class));
+    private final LiveKitProperties properties = new LiveKitProperties(
+            "wss://localhost:8443", "http://localhost:7990", "test-key", SECRET);
+    private final GroupRtcAdmissionService admission = new GroupRtcAdmissionService(groups, properties, rtc, sharedTime,
+            sessions, new LocalRtcTokenService(properties, mock(GroupService.class), Clock.systemUTC()));
 
     @Test
     void acceptsCurrentMemberUsingQueryOrBearerCredential() {
@@ -47,6 +52,43 @@ class GroupRtcAdmissionServiceTests {
         admission.requireMember(null, token, null);
         admission.requireMember("Bearer " + token, "irrelevant-query-value", null);
         verify(groups, org.mockito.Mockito.times(2)).memberExists(groupId, userId);
+    }
+
+    @Test
+    void upgradedGatewayPreservesSingleDeviceTokenUntilCutover() {
+        when(groups.lockRtcGroup(roomKey)).thenReturn(groupId.toString());
+        when(groups.memberExists(groupId, userId)).thenReturn(true);
+        String token = token(SECRET, "test-key", Instant.now().plusSeconds(600), roomKey, userId);
+        var response = new GroupRtcAdmissionController(admission).checkAccess(null, token, "2");
+        assertThat(response.getHeaders().getFirst("Authorization")).isEqualTo("Bearer " + token);
+    }
+
+    @Test
+    void multiDeviceRequiresNewGatewayAndReplacesMediaGrantsBeforeActivation() {
+        String identity = "user-" + userId + ":" + UUID.randomUUID();
+        String room = GroupRtcRooms.roomName(roomKey);
+        String token = JWT.create().withIssuer("test-key").withSubject(identity).withClaim("name", "小狼")
+                .withExpiresAt(Instant.now().plusSeconds(600))
+                .withClaim("video", Map.of("roomJoin", true, "room", room, "canPublish", true, "canSubscribe", true))
+                .sign(Algorithm.HMAC256(SECRET));
+        when(groups.lockRtcGroup(roomKey)).thenReturn(groupId.toString());
+        when(groups.memberExists(groupId, userId)).thenReturn(true);
+        when(sessions.enabled()).thenReturn(true);
+        when(sessions.admit(userId, roomKey, identity)).thenReturn(true);
+        var controller = new GroupRtcAdmissionController(admission);
+        assertThatThrownBy(() -> controller.checkAccess(null, token, null)).isInstanceOf(AuthException.class);
+        assertThatThrownBy(() -> controller.checkAccess(null, token, "1")).isInstanceOf(AuthException.class);
+
+        var response = controller.checkAccess("Bearer " + token, null, "2");
+        verify(sessions).admit(userId, roomKey, identity);
+        String authorization = response.getHeaders().getFirst("Authorization");
+        assertThat(authorization).startsWith("Bearer ");
+        var handshake = JWT.require(Algorithm.HMAC256(SECRET)).withIssuer("test-key").build()
+                .verify(authorization.substring(7));
+        assertThat(handshake.getSubject()).isEqualTo(identity);
+        assertThat(handshake.getClaim("video").asMap()).containsAllEntriesOf(Map.of(
+                "room", room, "roomJoin", true, "hidden", true, "canPublish", false,
+                "canSubscribe", false, "canPublishData", false, "canUpdateOwnMetadata", false));
     }
 
     @Test
