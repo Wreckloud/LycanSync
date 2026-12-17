@@ -1,8 +1,9 @@
-import { createSSRApp, effectScope } from 'vue';
+import { createSSRApp, effectScope, h } from 'vue';
 import { renderToString } from '@vue/server-renderer';
 import { describe, expect, it } from 'vitest';
 import { Track } from 'livekit-client';
 import AudioSettings from './AudioSettings.vue';
+import ExperimentalSettings from './ExperimentalSettings.vue';
 import { useAudioPreferences } from '../../rtc/useAudioPreferences';
 import type { AudioProcessingSettings } from '../../rtc/audioPreferences';
 
@@ -14,7 +15,6 @@ async function renderAudioSettings(testState: 'idle' | 'listening' | 'stopping' 
     return await renderToString(createSSRApp(AudioSettings, {
       desktop, preferences, active: true, inputLevelPercent: 0,
       rtc: { status: 'idle', busySources: busy ? [Track.Source.Microphone] : [],
-        directVoiceBlocked: false, directVoiceCount: 0, microphoneEnabled: false,
         setMicrophoneProcessing: async () => {}, setMicrophoneInputGain: () => {} } satisfies InstanceType<typeof AudioSettings>['$props']['rtc'],
       audioOutput: { devices: { value: [] }, notice: { value: '' }, available: { value: true }, changing: { value: false }, supported: true, refresh: async () => {}, select: async () => {} },
       microphoneDevices: { devices: [], notice: '', changing: false, loading: false, refresh: async () => {}, select: async () => {} },
@@ -25,12 +25,20 @@ async function renderAudioSettings(testState: 'idle' | 'listening' | 'stopping' 
 }
 
 describe('语音设置的本机试听入口', () => {
-  it('语音直连默认关闭，未入房也能修改，浏览器不显示', async () => {
-    const html = await renderAudioSettings();
+  it('仅桌面实验性功能提供语音直连，默认关闭，未入房也能修改', async () => {
+    expect(await renderAudioSettings()).not.toContain('自动直连');
+    const renderExperimental = (desktop: boolean) => renderToString(createSSRApp({
+      setup() {
+        const preferences = useAudioPreferences('test', { getItem: () => null, setItem: () => {} });
+        return () => h(ExperimentalSettings, { desktop, preferences,
+          rtc: { status: 'idle', directVoiceBlocked: false, directVoiceCount: 0, microphoneEnabled: false } });
+      },
+    }));
+    const html = await renderExperimental(true);
     expect(html).toContain('适用于当前账号的后续通话');
     expect(html).toContain('aria-label="自动直连"');
     expect(html).not.toMatch(/aria-label="自动直连"[^>]*(disabled|checked)/);
-    expect(await renderAudioSettings('idle', false, false)).not.toContain('自动直连');
+    expect(await renderExperimental(false)).not.toContain('自动直连');
   });
   it('统一处理开关按平台展示支持范围，试听排在处理之前', async () => {
     const desktop = await renderAudioSettings();
@@ -40,7 +48,7 @@ describe('语音设置的本机试听入口', () => {
     expect(desktop).toContain('https://github.com/xiph/rnnoise');
     expect(desktop).not.toMatch(/<strong[^>]*>自动增益<\/strong>/);
     expect([...desktop.matchAll(/<h2[^>]*>([^<]+)<\/h2>/g)].map(match => match[1]))
-      .toEqual(['语音直连', '输入', '麦克风试听', '声音处理', '输出']);
+      .toEqual(['输入', '麦克风试听', '声音处理', '输出']);
     const browser = await renderAudioSettings('idle', false, false);
     expect(browser).toContain('声音处理由浏览器提供');
     expect(browser).not.toContain('桌面版暂不支持');

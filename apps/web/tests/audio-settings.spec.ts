@@ -10,6 +10,7 @@ for (const desktop of [true, false]) {
       await route.fulfill({ contentType: 'text/javascript', body: `
 import { createApp, ref, h } from ${JSON.stringify(vuePath)};
 import AudioSettings from '/src/components/settings/AudioSettings.vue';
+import ExperimentalSettings from '/src/components/settings/ExperimentalSettings.vue';
 import { useAudioPreferences } from '/src/rtc/useAudioPreferences.ts';
 import '/src/styles.css';
 import '/src/settings/settings.css';
@@ -24,9 +25,13 @@ createApp({ setup() {
   const active = ref(true);
   const shown = ref(true);
   const refreshes = ref({ input: 0, output: 0 });
+  if (location.search === '?experimental') return () => h(ExperimentalSettings, {
+    desktop: ${desktop}, preferences,
+    rtc: { status: 'connected', microphoneEnabled: true, directVoiceCount: preferences.directVoice.value ? 1 : 0 },
+  });
   return () => h('main', { style: 'padding:24px' }, [shown.value && h(AudioSettings, {
     desktop: ${desktop}, preferences, active: active.value, inputLevelPercent: 0,
-    rtc: { status: 'connected', microphoneEnabled: true, directVoiceCount: preferences.directVoice.value ? 1 : 0,
+    rtc: { status: 'connected',
       busySources: [], setMicrophoneInputGain: async () => {}, setMicrophoneProcessing: async settings => {
       applied.value.push({ ...settings });
     } },
@@ -49,8 +54,11 @@ createApp({ setup() {
     await expect(toggle).toHaveAttribute('aria-checked', 'mixed');
     await expect(page.getByTestId('applied-processing')).toHaveText('[]');
     await expect(page.getByText('当前沿用之前的单项设置。开启后应用完整的声音处理。')).toBeVisible();
-    await expect(page.getByRole('checkbox')).toHaveCount(desktop ? 3 : 2);
+    await expect(page.getByRole('checkbox')).toHaveCount(2);
     const voice = page.getByRole('checkbox', { name: '自动直连' });
+    await expect(voice).toHaveCount(0);
+    await page.goto('/?experimental');
+    await expect(page.getByRole('checkbox', { name: '低延迟模式' })).toBeVisible();
     if (desktop) {
       await expect(voice).not.toBeChecked();
       await voice.click();
@@ -75,6 +83,7 @@ createApp({ setup() {
       await voice.uncheck();
       await expect(page.getByText('当前使用服务器转发。')).toBeVisible();
     } else await expect(voice).toHaveCount(0);
+    await page.goto('/');
     await expect(page.getByRole('checkbox', { name: '低延迟模式' })).toHaveCount(0);
     await expect(page.getByText('桌面版暂不支持回声消除，建议使用耳机通话。')).toHaveCount(0);
     if (!desktop) await expect(page.getByText('声音处理由浏览器提供。')).toBeVisible();
