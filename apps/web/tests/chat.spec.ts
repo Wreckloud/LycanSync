@@ -57,7 +57,8 @@ async function mockChatShell(page: Page) {
   await page.route('**/api/rtc/room-summary*', (route) => route.fulfill({ json: { participantCount: 0, participants: [] } }));
 }
 
-test('纯文字修改沿用底部输入框，回车保存后保留发送时间', async ({ page }, testInfo) => {
+for (const side of ['左', '右']) test(`靠${side}时纯文字修改保留发送时间，悬停在首行显示修改时间`, async ({ page }, testInfo) => {
+  if (side === '右') await page.addInitScript(() => localStorage.setItem('lycansync.own-messages-right.v1', 'true'));
   await page.setViewportSize({ width: 1040, height: 720 });
   await mockChatShell(page);
   const time = new Date();
@@ -87,17 +88,18 @@ test('纯文字修改沿用底部输入框，回车保存后保留发送时间',
   const row = page.locator('[data-message-id="A01"]');
   const input = page.getByRole('textbox', { name: '消息内容' });
   const stamp = row.locator('.chat-message-meta time');
-  const detailOpacity = () => stamp.evaluate(el => getComputedStyle(el, '::before').opacity);
+  const expanded = row.locator('.chat-time-detail');
   await input.hover();
   await expect(stamp).toHaveText('今天 20:34');
   await expect(stamp).not.toHaveAttribute('title');
-  await expect(stamp).toHaveAttribute('data-seconds', ':09');
-  await expect(stamp).toHaveAttribute('data-date', /^\d+月\d+日 周./);
-  await expect.poll(detailOpacity).toBe('0');
+  await expect(expanded).toHaveAttribute('data-seconds', ':09');
+  await expect(expanded.locator('.chat-time-date')).toHaveText(/^\d+月\d+日 周./);
+  await expect(row.locator('.chat-edit-time, .chat-edited')).toHaveCount(0);
+  await expect(expanded).toHaveCSS('opacity', '0');
   const originalBounds = await row.boundingBox();
   await row.screenshot({ path: testInfo.outputPath('time-rest.png'), animations: 'disabled' });
   await row.hover();
-  await expect.poll(detailOpacity).toBe('1');
+  await expect(expanded).toHaveCSS('opacity', '1');
   expect(await row.boundingBox()).toEqual(originalBounds);
   await expect(row.locator('.chat-message-action')).toHaveClass([
     /chat-copy-action/, /chat-reply-action/, /chat-edit-action/, /chat-delete-action/,
@@ -106,7 +108,7 @@ test('纯文字修改沿用底部输入框，回车保存后保留发送时间',
   await expect(edit).toHaveCSS('opacity', '1');
   await row.screenshot({ path: testInfo.outputPath('text-actions.png'), animations: 'disabled' });
   await input.hover();
-  await expect.poll(detailOpacity).toBe('0');
+  await expect(expanded).toHaveCSS('opacity', '0');
   await row.hover();
   const submit = page.locator('.composer > button[type="submit"]');
   const sendIcon = await submit.locator('svg').evaluate(icon => icon.outerHTML);
@@ -125,29 +127,42 @@ test('纯文字修改沿用底部输入框，回车保存后保留发送时间',
   await input.press('Enter');
   await expect(row).toContainText(content);
   const mark = row.locator('.chat-edited');
-  const short = mark.locator('span').first();
-  const detail = mark.locator('.chat-edit-time');
+  const detail = row.locator('.chat-message-meta .chat-edit-time');
   await input.hover();
   await expect(mark).not.toHaveAttribute('title');
-  await expect(short).toHaveText('（已修改）');
-  await expect(short).toHaveCSS('opacity', '1');
-  await expect(detail).toHaveCSS('opacity', '0');
+  await expect(mark).toHaveText('已修改');
+  await expect(mark).toHaveCSS('opacity', '1');
+  await expect(expanded).toHaveCSS('opacity', '0');
   await expect(detail).toHaveText('最后修改于 20:36:09');
   await expect(row.locator('.chat-message-content')).toHaveCSS('padding-inline-end', '0px');
   const savedBounds = await row.boundingBox();
   await row.screenshot({ path: testInfo.outputPath('edited-rest.png'), animations: 'disabled' });
   await mark.hover();
-  await expect(short).toHaveCSS('opacity', '0');
-  await expect(detail).toHaveCSS('opacity', '1');
-  await expect(detail).toHaveCSS('transition-duration', await edit.evaluate(el => getComputedStyle(el).transitionDuration.split(',')[0]));
+  await expect(mark).toHaveCSS('opacity', '1');
+  await expect(expanded).toHaveCSS('opacity', '1');
+  await expect(expanded).toHaveCSS('transition-duration', await edit.evaluate(el => getComputedStyle(el).transitionDuration.split(',')[0]));
+  const dateBounds = (await expanded.locator('.chat-time-date').boundingBox())!;
+  const editBounds = (await detail.boundingBox())!;
+  expect(editBounds.x).toBeGreaterThanOrEqual(dateBounds.x + dateBounds.width - 1);
+  expect(editBounds.y).toBeCloseTo(dateBounds.y, 0);
   expect(await row.boundingBox()).toEqual(savedBounds);
   await row.screenshot({ path: testInfo.outputPath('edited-hover.png'), animations: 'disabled' });
   await input.hover();
-  await expect(short).toHaveCSS('opacity', '1');
-  await expect(detail).toHaveCSS('opacity', '0');
+  await expect(mark).toHaveCSS('opacity', '1');
+  await expect(expanded).toHaveCSS('opacity', '0');
   await expect(row.locator('.chat-message-meta time')).toHaveAttribute('datetime', source.createdAt);
   await expect(input).toHaveValue('');
   await expect(page.locator('.chat-reply-draft')).toContainText(content, { timeout: 2000 });
+  await page.setViewportSize({ width: 680, height: 720 });
+  const name = row.locator('.chat-message-meta strong');
+  const nameBounds = await name.boundingBox();
+  await row.hover();
+  await expect(expanded).toHaveCSS('opacity', '1');
+  expect(await name.boundingBox()).toEqual(nameBounds);
+  expect(nameBounds!.height).toBeLessThan(22);
+  expect(await expanded.locator('.chat-time-date').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await row.screenshot({ path: testInfo.outputPath('narrow-hover.png'), animations: 'disabled' });
 });
 
 test('底部修改原消息并换图，保留引用、位置和未发草稿', async ({ page }, testInfo) => {
@@ -704,7 +719,7 @@ test('自己的消息可切到右侧，连续文字、引用、贴纸和文件�
     await expect(reply).toHaveCSS('opacity', '1');
     await expect(reply.locator('svg')).toHaveCSS('transform', 'none');
     const stamp = list.locator('#chat-message-A02 .chat-message-meta time');
-    await expect.poll(() => stamp.evaluate(el => getComputedStyle(el, '::after').opacity)).toBe('1');
+    await expect(list.locator('#chat-message-A02 .chat-time-detail')).toHaveCSS('opacity', '1');
     await expect(stamp).not.toHaveAttribute('title');
     const mirrored = await actions.evaluate(el => Array.from(el.children, button =>
       button.getBoundingClientRect().left - el.closest('.chat-message')!.getBoundingClientRect().left));
@@ -733,9 +748,10 @@ test('自己的消息可切到右侧，连续文字、引用、贴纸和文件�
     await panel.screenshot({ path: testInfo.outputPath('right-' + width + '.png'), animations: 'disabled' });
     const grouped = list.locator('#chat-message-A03');
     await expect(grouped.locator('.chat-message-meta')).toHaveCount(0);
-    await expect(grouped.locator('.chat-edit-time')).toHaveCSS('opacity', '0');
+    await expect(grouped.locator('.chat-edited')).toHaveText('已修改');
     await grouped.hover();
-    await expect(grouped.locator('.chat-edit-time')).toHaveCSS('opacity', '1');
+    await expect(grouped.locator('.chat-edit-time')).toHaveCount(0);
+    await expect(grouped.locator('.chat-edited')).toHaveCSS('opacity', '1');
     await grouped.screenshot({ path: testInfo.outputPath('edited-grouped-' + width + '.png'), animations: 'disabled' });
     expect(await list.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     const avatar = (await list.locator('.is-own .chat-message-avatar').first().boundingBox())!;
@@ -3921,8 +3937,8 @@ for (const side of ['左', '右']) test(`靠${side}时原位换文件保留配�
   await expect(row.locator('.chat-edit-action')).toHaveCSS('opacity', '1');
   expect(await row.locator('.chat-message-content').boundingBox()).toEqual(before);
   const mark = (await row.locator('.chat-edited').boundingBox())!;
-  await expect(row.locator('.chat-edit-time')).toHaveCSS('opacity', '1');
-  await expect(row.locator('.chat-edit-time')).toHaveCSS('transition-duration', '0s');
+  await expect(row.locator('.chat-time-detail')).toHaveCSS('opacity', '1');
+  await expect(row.locator('.chat-time-detail')).toHaveCSS('transition-duration', '0s');
   if (side === '右') expect(mark.x + mark.width).toBeLessThanOrEqual(before!.x + 1);
   else expect(mark.x).toBeGreaterThanOrEqual(before!.x + before!.width - 1);
   await row.screenshot({ path: testInfo.outputPath(side === '右' ? 'file-right.png' : 'file-left.png'), animations: 'disabled' });

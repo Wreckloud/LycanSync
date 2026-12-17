@@ -109,11 +109,7 @@
 .chat-message.chat-system-notice { justify-content: center; padding-block: 8px; color: var(--muted); font-size: 12px; text-align: center; overflow-wrap: anywhere; }
 .chat-edit-error { margin: 4px 0; font-size: 12px; color: var(--danger); }
 .composer-edit-thumbnail { width: 44px; height: 30px; object-fit: cover; border-radius: 4px; }
-/* 两种提示叠在同一格，以较长的时间预留空间，悬停时正文不重新换行。 */
-.chat-edited { display: inline-grid; margin-top: 4px; user-select: none; }
-.chat-edited > span { grid-area: 1 / 1; }
-.chat-edit-time { padding-inline-start: .5em; opacity: 0; }
-.chat-edit-time strong { font-weight: 600; font-variant-numeric: tabular-nums; }
+.chat-edited { display: inline-block; margin: 4px 0 0 6px; user-select: none; }
 .chat-message-content.is-plain:has(+ .chat-edited) { display: inline; }
 .chat-message-main:has(> .is-plain + .chat-edited) { padding-top: 4px; }
 .chat-message-main > .is-plain + .chat-edited { margin-top: 0; }
@@ -131,21 +127,14 @@
 .chat-message-meta { display: flex; align-items: center; gap: 9px; cursor: text; }
 .chat-message-meta button.chat-historical-sender { user-select: text; }
 .chat-message-meta strong { font-size: 15px; line-height: 1.25; }
-.chat-message-meta time, .chat-edited { color: var(--subtle); font-size: 11px; white-space: nowrap; }
-.chat-message-meta time { display: flex; align-items: center; min-width: 0; }
-/* 用生成内容补齐时间，让文字选择和复制保持原样，悬停只改变透明度。 */
-.chat-message-meta time::after { content: attr(data-seconds); }
-.chat-message-meta time[data-date]::before {
-  content: " · " attr(data-date); order: 1; white-space: pre; overflow: hidden; text-overflow: ellipsis;
-}
-.chat-message-meta time::before, .chat-message-meta time::after { opacity: 0; }
-.chat-message-meta time::before, .chat-message-meta time::after, .chat-edited > span {
-  transition: opacity var(--motion-feedback-duration) ease;
-}
-.chat-message:is(:hover, :focus-visible, :has(.chat-message-action:focus-visible)) {
-  .chat-message-meta time::before, .chat-message-meta time::after, .chat-edit-time { opacity: 1; }
-  .chat-edited > span:first-child { opacity: 0; }
-}
+.chat-message-meta time, .chat-message-time, .chat-edited { color: var(--subtle); font-size: 11px; white-space: nowrap; }
+.chat-message-time { display: flex; min-width: 0; }
+.chat-message-time time, .chat-time-detail { transition: opacity var(--motion-feedback-duration) ease; }
+.chat-time-detail { display: flex; min-width: 0; user-select: none; opacity: 0; }
+.chat-time-detail::before { content: attr(data-seconds); }
+.chat-time-detail > span::before { content: " · "; white-space: pre; }
+.chat-time-date { overflow: hidden; text-overflow: ellipsis; }
+.chat-message:is(:hover, :focus-visible, :has(.chat-message-action:focus-visible)) .chat-time-detail { opacity: 1; }
 .chat-message-main { position: relative; display: flow-root; }
 .chat-message-content { margin: 4px 0 0; }
 .chat-message-content.is-plain, .chat-message-content :is(p, li) { white-space: pre-wrap; }
@@ -153,21 +142,36 @@
 .chat-message.is-own.is-text .chat-message-content:where(:not(:has(+ .chat-edited))) { padding-inline-end: 40px; }
 .chat-send-pending { position: absolute; inset-block-end: 4px; inset-inline-end: 0; color: var(--subtle); font-size: 11px; line-height: 12px; white-space: nowrap; user-select: none; pointer-events: none; }
 
-/* 只改变自己消息的横向排布，保持正文阅读方向和时间顺序。 */
-.own-on-right .chat-message.is-own {
+/* 修改时间和昵称使用工具栏上方的空间，正文仍给按钮留出独立的一列。 */
+.chat-message:has(.chat-edit-time), .own-on-right .chat-message.is-own {
   display: grid;
-  grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) 32px;
   row-gap: 0;
   container-type: inline-size;
+  .chat-message-body { display: contents; }
+  .chat-message-main { grid-area: 2 / 2; min-width: 0; }
+}
+.chat-message:has(.chat-edit-time) {
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  .chat-message-avatar { grid-area: 1 / 1 / 3; }
+  .chat-message-meta { grid-area: 1 / 2 / 2 / 4; }
+  .chat-message-actions { grid-area: 2 / 3; }
+}
+
+/* 只改变自己消息的横向排布，保持正文阅读方向和时间顺序。 */
+.own-on-right .chat-message.is-own {
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) 32px;
 
   &.is-editing { box-shadow: 2px 0 var(--accent); }
 
   /* 昵称和时间独占一行，避免短消息的按钮被昵称推远。 */
-  .chat-message-body { display: contents; }
   .chat-message-avatar, .chat-message-avatar-placeholder { grid-area: 1 / 3 / 3; }
   .chat-message-meta { grid-area: 1 / 1 / 2 / 3; flex-direction: row-reverse; contain: inline-size; }
-  .chat-message-meta time[data-date]::before { content: attr(data-date) " · "; order: -1; }
-  .chat-message-main { grid-area: 2 / 2; min-width: 0; }
+  /* 靠右时两种长度共用右边缘，昵称不动，时间仍按从左到右的顺序读。 */
+  .chat-message-time { display: grid; justify-items: end; }
+  .chat-message-time > * { grid-area: 1 / 1; }
+  .chat-time-detail::before { content: attr(data-short) attr(data-seconds); }
+  &:is(:hover, :focus-visible, :has(.chat-message-action:focus-visible)) .chat-message-time time { opacity: 0; }
+  .chat-edited { margin-inline: 0 6px; }
   .chat-message-main:has(> .chat-image-frame, .chat-transfer-image) { min-width: 48px; }
   .chat-message-content { width: fit-content; max-width: 100%; padding-inline-end: 0; }
   .chat-file-card { width: 360px; max-width: 100%; }
@@ -195,7 +199,6 @@
     grid-template-columns: 1fr minmax(0, max-content);
     > .chat-reply-link { order: -2; }
     > .chat-edited { order: -1; justify-self: end; }
-    .chat-edit-time { padding-inline: 0 .5em; }
     > :is(.chat-message-content, .chat-edited) { align-self: last baseline; }
     > :not(.chat-message-content, .chat-edited) { grid-column: 1 / -1; }
     > .is-plain { margin-top: 0; }

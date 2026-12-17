@@ -14,7 +14,7 @@ import type { AuthUser } from '../auth/authApi';
 import { copyChatVideo, deleteChatMessage, editMessage, fetchAttachment, fetchFilePreview, fetchChatThumbnail, isChatSystemNotice, uploadLimits, type ChatMessage, type ChatReply } from '../chat/chatApi';
 import { CHAT_TRANSFERS, type DraftAttachment } from '../chat/useChatTransfers';
 import { chatImageClipboardPng, chatUploadImageThumbnail, compressChatImage } from '../chat/messageImage';
-import { formatEditTime, formatFullMessageTime, formatMessageDateDivider, localDateKey } from '../chat/messageTime';
+import { formatFullMessageTime, formatMessageDateDivider, localDateKey } from '../chat/messageTime';
 import ChatMessageTime from './ChatMessageTime.vue';
 import type { GroupMember, GroupSummary } from '../group/groupApi';
 import ChatTransferStatus from './ChatTransferStatus.vue';
@@ -979,7 +979,7 @@ onScopeDispose(() => {
                 <button v-if="message.senderDeletedAt" type="button" class="chat-historical-sender"
                   @click="showHistoricalProfile(message, $event.currentTarget as HTMLElement)">{{ senderName(message) }}</button>
                 <strong v-else>{{ senderName(message) }}</strong>
-                <ChatMessageTime :value="message.createdAt" :now="calendarNow" />
+                <ChatMessageTime :value="message.createdAt" :edited-at="message.editedAt" :now="calendarNow" />
               </div>
               <div class="chat-message-main">
                 <button v-if="message.replyTo" type="button" class="chat-reply-quote chat-reply-link"
@@ -991,11 +991,7 @@ onScopeDispose(() => {
                 <!-- 旧附件消息可能带配文，新配文会作为独立文字消息发送。 -->
                 <MarkdownText v-if="message.content" class="chat-message-content" :content="message.content"
                   @link-error="messageActionError = '无法打开默认浏览器。'" />
-                <time v-if="message.editedAt" class="chat-edited" :datetime="message.editedAt"
-                  :aria-label="'最后修改于 ' + formatFullMessageTime(message.editedAt)">
-                  <span>（已修改）</span>
-                  <span class="chat-edit-time">最后修改于 <strong>{{ formatEditTime(message.editedAt) }}</strong></span>
-                </time>
+                <span v-if="message.editedAt" class="chat-edited">已修改</span>
                 <ChatTransferStatus v-if="transfers.outgoing.has(message.id) || message.attachment?.transferStatus"
                   :group-id="group.id" :message="message" :job="transfers.outgoing.get(message.id)" @retry="transfers.retry" @dismiss="transfers.forget" />
                 <ChatImage :key="message.attachment.id" v-else-if="message.type === 'IMAGE' && message.attachment" :group-id="group.id" :attachment-id="message.attachment.id"
