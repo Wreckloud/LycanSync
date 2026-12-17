@@ -5,6 +5,7 @@ import io.livekit.android.ConnectOptions
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room
+import io.livekit.android.room.participant.RemoteParticipant
 import io.livekit.android.room.track.LocalTrackPublication
 import io.livekit.android.room.track.RemoteTrackPublication
 import io.livekit.android.room.track.Track
@@ -72,6 +73,8 @@ internal class VoiceCall(
                         connectionChanged.trySend(Unit)
                         if (activeSid != null && !authorized()) stop("语音授权已失效，请重新加入。")
                     }
+                    // 新成员可能已带着轨道进入，不能只等后续发布事件。
+                    is RoomEvent.ParticipantConnected -> subscribeMicrophones(event.participant)
                     is RoomEvent.TrackPublished -> subscribe(event.publication as? RemoteTrackPublication)
                     is RoomEvent.Reconnecting -> reconnecting()
                     // 激活需要继续收权限事件，不能在事件循环里等待激活完成。
@@ -110,11 +113,13 @@ internal class VoiceCall(
             return
         }
         activeSid = sid
-        room.remoteParticipants.values.forEach { participant ->
-            participant.trackPublications.values.forEach { subscribe(it as? RemoteTrackPublication) }
-        }
+        room.remoteParticipants.values.forEach(::subscribeMicrophones)
         changed("connected", false, "")
         if (openMicrophone) microphone(true)
+    }
+
+    private fun subscribeMicrophones(participant: RemoteParticipant) {
+        participant.trackPublications.values.forEach { subscribe(it as? RemoteTrackPublication) }
     }
 
     private fun subscribe(track: RemoteTrackPublication?) {

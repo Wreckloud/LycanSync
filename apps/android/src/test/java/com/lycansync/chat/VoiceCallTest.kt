@@ -19,6 +19,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.mockito.Mockito.*
@@ -106,6 +107,25 @@ class VoiceCallTest {
         events.emit(RoomEvent.ParticipantPermissionsChanged(room, local, grants, null))
         call.microphone(true)
         verify(local, never()).setMicrophoneEnabled(true)
+    }
+
+    @Test
+    fun participantArrivingWithMicrophoneDoesNotNeedAnotherPublishEvent() = checkCall(false) {
+        val friend = mock(RemoteParticipant::class.java)
+        val voice = mock(RemoteTrackPublication::class.java)
+        val screen = mock(RemoteTrackPublication::class.java)
+        `when`(voice.source).thenReturn(Track.Source.MICROPHONE)
+        `when`(screen.source).thenReturn(Track.Source.SCREEN_SHARE)
+        `when`(friend.trackPublications).thenReturn(mapOf("voice" to voice, "screen" to screen))
+        allowMedia()
+        events.emit(RoomEvent.ParticipantConnected(room, friend))
+        yield()
+        verify(voice).setSubscribed(true)
+        verify(screen, never()).setSubscribed(true)
+        `when`(voice.isDesired).thenReturn(true)
+        events.emit(RoomEvent.TrackPublished(room, voice, friend))
+        yield()
+        verify(voice).setSubscribed(true)
     }
 
     @Test
