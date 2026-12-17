@@ -10,6 +10,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 回环假服务只接收测试凭据，核对实际 HTTP 请求、迟到响应和离房归属。
@@ -29,6 +32,8 @@ public final class VoiceSessionCheck {
     private volatile int activate = 204;
     private volatile String cancelAt;
     private volatile VoiceSession session;
+    private final CountDownLatch reading = new CountDownLatch(1);
+    private final CountDownLatch resume = new CountDownLatch(1);
 
     public static void main(String[] args) throws Exception {
         VoiceSessionCheck check = new VoiceSessionCheck();
@@ -52,6 +57,15 @@ public final class VoiceSessionCheck {
                 return;
             }
             if (path.equals(cancelAt)) session.cancel();
+            if (path.equals("voice-session") && "close".equals(cancelAt)) {
+                reading.countDown();
+                try {
+                    if (!resume.await(5, TimeUnit.SECONDS)) throw new AssertionError("未放行状态查询");
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException(interrupted);
+                }
+            }
             if (path.equals("voice-session/activate") || path.equals("voice-session/leave")) {
                 exchange.sendResponseHeaders(path.endsWith("leave") ? 204 : activate, -1);
             } else if (path.equals("token") && token == null) {
@@ -85,6 +99,26 @@ public final class VoiceSessionCheck {
             throw new AssertionError("语音版本、群或重连身份错误");
         }
         verify(read, join, grant, grant, grant, leave);
+
+        // 离房发生在状态查询发出之后。即使查询还未返回，也没有需要等待清理的入房操作。
+        cancelAt = "close";
+        session = new VoiceSession(ChatOrigin.LAB, LOGIN);
+        FutureTask<Void> joining = new FutureTask<>(() -> {
+            rejected(() -> session.join(GROUP));
+            return null;
+        });
+        new Thread(joining).start();
+        if (!reading.await(3, TimeUnit.SECONDS)) throw new AssertionError("未开始状态查询");
+        FutureTask<Void> closing = new FutureTask<>(() -> { session.close(); return null; });
+        new Thread(closing).start();
+        try {
+            closing.get(2, TimeUnit.SECONDS);
+        } finally {
+            resume.countDown();
+        }
+        joining.get(3, TimeUnit.SECONDS);
+        verify(read);
+        cancelAt = null;
 
         for (String state : List.of("GRANTING", "UNKNOWN", "IDLE")) {
             current = "{\"state\":\"" + state + "\",\"version\":" + (state.equals("IDLE") ? -1 : 1) + "}";

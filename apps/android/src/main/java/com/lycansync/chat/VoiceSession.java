@@ -44,8 +44,8 @@ final class VoiceSession implements AutoCloseable {
         }
     }
 
-    synchronized Connection join(UUID groupId) throws IOException {
-        if (requested || groupId == null) throw new IllegalStateException("本次加入不能重复申请");
+    Connection join(UUID groupId) throws IOException {
+        if (groupId == null) throw new IllegalArgumentException("请选择语音群组");
         checkActive();
         try {
             JSONObject current = new JSONObject(request("voice-session", null, 10000, 200));
@@ -58,20 +58,25 @@ final class VoiceSession implements AutoCloseable {
                 case "GRANTING": throw new IOException("语音正在切换，请稍后再加入");
                 default: throw new IOException("无法确认语音状态");
             }
-            checkActive();
-            // 请求超时也可能已在服务端占位，结束时仍须用原操作取消。
-            requested = true;
-            JSONObject response = new JSONObject(request("token", operation().put("version", version)
-                    .put("groupId", groupId.toString()), 25000, 200));
-            checkActive();
-            String url = origin.voiceGateway;
-            if (!url.equals(response.getString("serverUrl"))) throw new IOException("语音服务器地址不匹配");
-            Connection connection = new Connection(url, required(response, "token"), required(response, "participantIdentity"));
-            credentialIssued = true;
-            return connection;
+            return reserve(groupId, ((Number) version).longValue());
         } catch (JSONException invalid) {
             throw new IOException("未能读取语音连接信息");
         }
+    }
+
+    // 查询归属不占位。仅从申请凭据起才需要与离房串行，防止取消先于占位到达服务端。
+    private synchronized Connection reserve(UUID groupId, long version) throws IOException, JSONException {
+        checkActive();
+        if (requested) throw new IllegalStateException("本次加入不能重复申请");
+        requested = true;
+        JSONObject response = new JSONObject(request("token", operation().put("version", version)
+                .put("groupId", groupId.toString()), 25000, 200));
+        checkActive();
+        String url = origin.voiceGateway;
+        if (!url.equals(response.getString("serverUrl"))) throw new IOException("语音服务器地址不匹配");
+        Connection connection = new Connection(url, required(response, "token"), required(response, "participantIdentity"));
+        credentialIssued = true;
+        return connection;
     }
 
     synchronized void activate(String participantSid) throws IOException {
@@ -95,8 +100,12 @@ final class VoiceSession implements AutoCloseable {
     }
 
     @Override
-    public synchronized void close() throws IOException {
+    public void close() throws IOException {
         cancel();
+        leave();
+    }
+
+    private synchronized void leave() throws IOException {
         if (!requested) return;
         requested = false;
         try {
