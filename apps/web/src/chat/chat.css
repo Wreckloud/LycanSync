@@ -109,7 +109,11 @@
 .chat-message.chat-system-notice { justify-content: center; padding-block: 8px; color: var(--muted); font-size: 12px; text-align: center; overflow-wrap: anywhere; }
 .chat-edit-error { margin: 4px 0; font-size: 12px; color: var(--danger); }
 .composer-edit-thumbnail { width: 44px; height: 30px; object-fit: cover; border-radius: 4px; }
-.chat-edited { display: inline-block; margin: 4px 0 0 6px; user-select: none; }
+.chat-edited { display: inline-grid; margin: 4px 0 0 6px; user-select: none; }
+/* 两段文字共用一格，淡入淡出时正文和工具栏都不挪动。 */
+.chat-edited > * { grid-area: 1 / 1; }
+.chat-edit-time { opacity: 0; }
+.chat-edit-time strong { font-weight: 600; font-variant-numeric: tabular-nums; }
 .chat-message-content.is-plain:has(+ .chat-edited) { display: inline; }
 .chat-message-main:has(> .is-plain + .chat-edited) { padding-top: 4px; }
 .chat-message-main > .is-plain + .chat-edited { margin-top: 0; }
@@ -129,12 +133,15 @@
 .chat-message-meta strong { font-size: 15px; line-height: 1.25; }
 .chat-message-meta time, .chat-message-time, .chat-edited { color: var(--subtle); font-size: 11px; white-space: nowrap; }
 .chat-message-time { display: flex; min-width: 0; }
-.chat-message-time time, .chat-time-detail { transition: opacity var(--motion-feedback-duration) ease; }
+.chat-message-time time, .chat-time-detail, .chat-edited > * { transition: opacity var(--motion-feedback-duration) ease; }
 .chat-time-detail { display: flex; min-width: 0; user-select: none; opacity: 0; }
 .chat-time-detail::before { content: attr(data-seconds); }
 .chat-time-detail > span::before { content: " · "; white-space: pre; }
 .chat-time-date { overflow: hidden; text-overflow: ellipsis; }
-.chat-message:is(:hover, :focus-visible, :has(.chat-message-action:focus-visible)) .chat-time-detail { opacity: 1; }
+.chat-message:is(:hover, :focus-visible, :has(.chat-message-action:focus-visible)) {
+  .chat-time-detail, .chat-edit-time { opacity: 1; }
+  .chat-edited > span { opacity: 0; }
+}
 .chat-message-main { position: relative; display: flow-root; }
 .chat-message-content { margin: 4px 0 0; }
 .chat-message-content.is-plain, .chat-message-content :is(p, li) { white-space: pre-wrap; }
@@ -142,24 +149,14 @@
 .chat-message.is-own.is-text .chat-message-content:where(:not(:has(+ .chat-edited))) { padding-inline-end: 40px; }
 .chat-send-pending { position: absolute; inset-block-end: 4px; inset-inline-end: 0; color: var(--subtle); font-size: 11px; line-height: 12px; white-space: nowrap; user-select: none; pointer-events: none; }
 
-/* 修改时间和昵称使用工具栏上方的空间，正文仍给按钮留出独立的一列。 */
-.chat-message:has(.chat-edit-time), .own-on-right .chat-message.is-own {
+/* 只改变自己消息的横向排布，保持正文阅读方向和时间顺序。 */
+.own-on-right .chat-message.is-own {
   display: grid;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) 32px;
   row-gap: 0;
   container-type: inline-size;
   .chat-message-body { display: contents; }
   .chat-message-main { grid-area: 2 / 2; min-width: 0; }
-}
-.chat-message:has(.chat-edit-time) {
-  grid-template-columns: 32px minmax(0, 1fr) auto;
-  .chat-message-avatar { grid-area: 1 / 1 / 3; }
-  .chat-message-meta { grid-area: 1 / 2 / 2 / 4; }
-  .chat-message-actions { grid-area: 2 / 3; }
-}
-
-/* 只改变自己消息的横向排布，保持正文阅读方向和时间顺序。 */
-.own-on-right .chat-message.is-own {
-  grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) 32px;
 
   &.is-editing { box-shadow: 2px 0 var(--accent); }
 
