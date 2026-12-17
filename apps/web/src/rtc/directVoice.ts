@@ -46,7 +46,7 @@ export class VoiceHealth {
     return false;
   }
 
-  sample(now: number, stats: RTCInboundRtpStreamStats, speaking: boolean, fresh: boolean) {
+  sample(now: number, stats: RTCInboundRtpStreamStats, pair: Pick<Pair, 'speaking' | 'lastSignal' | 'direct'>) {
     if (stats.packetsReceived === undefined) return this.interrupt();
     if (stats.packetsReceived > this.packets) this.lastPacket = now;
     this.packets = stats.packetsReceived;
@@ -57,17 +57,21 @@ export class VoiceHealth {
       this.windowStart = now;
       this.concealed = count;
     }
-    // 安静时 Opus 可以停发。只有对方仍在发声，断包才说明这条路可能中断。
-    if (!fresh || (speaking && now - this.lastPacket >= 300) || this.badWindows >= 2) {
-      return this.interrupt(!fresh ? 'signal-stale' : this.badWindows >= 2 ? 'concealment' : 'packet-gap');
-    }
-    if (!this.recovering) return this.packets >= 5;
-    if (this.badWindows || now - this.lastPacket >= 300) {
+    const signalAgeMs = now - pair.lastSignal;
+    const fresh = signalAgeMs < 850;
+    const packetGap = now - this.lastPacket >= 300;
+    // 发声状态经服务器转发，可能晚于直连音频。仅在持续收包时容忍短暂延迟，切入直连仍需新鲜状态。
+    if (signalAgeMs >= 2000 || (!fresh && packetGap)) return this.interrupt('signal-stale');
+    if (this.badWindows >= 2) return this.interrupt('concealment');
+    // 对方安静时 Opus 可以停发。
+    if (pair.speaking && packetGap) return this.interrupt('packet-gap');
+    if (!this.recovering) return this.packets >= 5 && (pair.direct || fresh);
+    if (this.badWindows || packetGap) {
       this.healthySince = undefined;
       return false;
     }
     this.healthySince ??= now;
-    if (now - this.healthySince < 15000) return false;
+    if (!fresh || now - this.healthySince < 15000) return false;
     this.recovering = false;
     return true;
   }
@@ -304,12 +308,12 @@ export class DirectVoice {
         if (pulse) void this.send(pair, talking ? 'talk' : 'quiet');
         if (now - pair.lastSignal > 10000 || (pair.pc.connectionState !== 'connected'
           && now - (pair.started ?? now) > 12000)) this.fallback(pair, 'timeout');
-        else if (pair.pc.connectionState === 'connected' && !pair.sampling) void this.sample(pair, now);
+        else if (pair.pc.connectionState === 'connected' && !pair.sampling) void this.sample(pair);
       }
     }, 100);
   }
 
-  private async sample(pair: Pair, now: number) {
+  private async sample(pair: Pair) {
     const pc = pair.pc;
     const receiver = pair.audio?.receiver;
     if (!pc || !receiver) return;
@@ -324,7 +328,7 @@ export class DirectVoice {
         this.route(pair, false, 'media-unavailable');
         return;
       }
-      const healthy = pair.health.sample(now, inbound, pair.speaking, now - pair.lastSignal < 850);
+      const healthy = pair.health.sample(performance.now(), inbound, pair);
       this.route(pair, healthy, healthy ? pair.reason ? 'stable-again' : 'media-ready' : pair.health.reason);
     } catch {
       if (pair.pc === pc) this.fallback(pair, 'stats-error');
