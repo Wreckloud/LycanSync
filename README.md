@@ -91,6 +91,6 @@ $env:PLAYWRIGHT_CHANNEL = 'chrome'
 mvn -o -f services/api/pom.xml "-Dlycansync.test.browsers=true" "-Dtest=SessionDispatchTests" "-Dit.test=MultiDeviceBrowserIT,LycanSyncApiApplicationIT" verify
 ```
 
-语音联测另需固定的 LiveKit 镜像、Caddy 2.10.2 和空闲的回环端口 TCP 49271、UDP 49272。参考 [三端合成媒体测试](apps/web/tests/voice-session-media.mjs) 顶部命令。测试使用合成麦克风和画布，验证接管、重连、采集停止及第三方接收。原生远控和录像需要单独验收。
+语音联测另需固定的 LiveKit 镜像、Caddy 2.10.2 和空闲的回环端口 TCP 49271、UDP 49272。参考 [三端合成媒体测试](apps/web/tests/voice-session-media.mjs) 顶部命令。测试使用合成麦克风和画布，验证接管、重连及采集停止。同群通话要求当前设备和群友两端的音频收包数都继续增长。跨群切换检查原群成员离开。真机听感、原生远控和录像需要单独验收。
 
 </details>

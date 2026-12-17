@@ -4,7 +4,7 @@
  * mvn -o -f services/api/pom.xml "-Dlycansync.test.voice-browser=true" "-Dlycansync.test.livekit-image=lycansync-livekit:1.13.11-0d762b4-share-recovery-r3" "-Dtest=LocalRtcRoomSummaryServiceTests" "-Dit.test=VoiceSessionBrowserIT" verify
  * 仅使用回环 TCP 49271、UDP 49272 和随机 Web 端口。禁止用真实会话运行。
  */
-import { chromium } from '@playwright/test';
+import { chromium, expect } from '@playwright/test';
 import vue from '@vitejs/plugin-vue';
 import { createServer } from 'vite';
 import assert from 'node:assert/strict';
@@ -82,15 +82,30 @@ try {
     await page.getByText('语音已连接', { exact: true }).waitFor();
     await page.waitForFunction(() => window.testRoom.localParticipant.isMicrophoneEnabled);
   };
+  const waitForAudio = async (page, identity, direction) => {
+    // 重连前的累计收包数不能证明恢复。每轮重新取同一条音频流的两次统计。
+    let previous;
+    await expect.poll(async () => {
+      const current = await page.evaluate(async target => {
+        const member = window.testRoom.remoteParticipants.get(target);
+        const receiver = member?.getTrackPublication('microphone')?.track?.receiver;
+        if (!receiver) return null;
+        const stats = await receiver.getStats();
+        const audio = [...stats.values()].find(row => row.type === 'inbound-rtp' && row.kind === 'audio');
+        return audio && { id: audio.id, packets: audio.packetsReceived };
+      }, identity);
+      const received = current && previous && current.id === previous.id && current.packets > previous.packets;
+      previous = current;
+      return Boolean(received);
+    }, { timeout: 20000, message: direction }).toBe(true);
+  };
   const verifyAudio = async page => {
     const identity = await page.evaluate(() => window.testRoom.localParticipant.identity);
-    await observer.waitForFunction(async target => {
-      const member = window.testRoom.remoteParticipants.get(target);
-      const receiver = member?.getTrackPublication('microphone')?.track?.receiver;
-      if (!receiver) return false;
-      const stats = await receiver.getStats();
-      return [...stats.values()].some(row => row.type === 'inbound-rtp' && row.packetsReceived > 0);
-    }, identity);
+    const friend = await observer.evaluate(() => window.testRoom.localParticipant.identity);
+    await Promise.all([
+      waitForAudio(observer, identity, '群友未收到通话设备的新语音包'),
+      waitForAudio(page, friend, '通话设备未收到群友的新语音包'),
+    ]);
     await observer.locator('.member-card').nth(1).waitFor();
     return identity;
   };
