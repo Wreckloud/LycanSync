@@ -1,5 +1,6 @@
 package com.lycansync.chat
 
+import android.util.Log
 import io.livekit.android.events.EventListenable
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.room.Room
@@ -23,6 +24,7 @@ import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.mockito.Mockito.*
+import java.io.IOException
 import java.util.UUID
 import kotlin.coroutines.ContinuationInterceptor
 
@@ -95,6 +97,25 @@ class VoiceCallTest {
         events.emit(RoomEvent.Reconnected(room))
         assertEquals("next", activated.receive())
         allowMedia()
+        verify(session).join(group)
+        verify(local).setMicrophoneEnabled(true)
+    }
+
+    @Test
+    fun rejectedReconnectEndsCallEvenIfTheSdkStillReportsMediaGrants() = checkCall(true) { call ->
+        allowMedia()
+        assertEquals("connected" to true, updates.receive())
+        events.emit(RoomEvent.Reconnecting(room))
+        assertEquals("reconnecting" to false, updates.receive())
+        // 离线期间另一台设备接管。原设备恢复网络时仍可能读到缓存的媒体授权。
+        `when`(local.sid).thenReturn(Participant.Sid("old-device"))
+        doThrow(IOException("409")).`when`(session).activate("me", "old-device")
+        mockStatic(Log::class.java).use {
+            events.emit(RoomEvent.Reconnected(room))
+            assertEquals("ended" to false, updates.receive())
+        }
+        call.microphone(true)
+        verify(session).activate("me", "old-device")
         verify(session).join(group)
         verify(local).setMicrophoneEnabled(true)
     }
