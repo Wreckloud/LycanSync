@@ -109,8 +109,12 @@
 .chat-message.chat-system-notice { justify-content: center; padding-block: 8px; color: var(--muted); font-size: 12px; text-align: center; overflow-wrap: anywhere; }
 .chat-edit-error { margin: 4px 0; font-size: 12px; color: var(--danger); }
 .composer-edit-thumbnail { width: 44px; height: 30px; object-fit: cover; border-radius: 4px; }
-.chat-edited { display: inline-block; margin-top: 4px; font-size: 11px; color: var(--muted); user-select: none; }
-.chat-message-content.is-plain:has(+ .chat-edited) { display: inline; padding-inline-end: 0; }
+/* 两种提示叠在同一格，以较长的时间预留空间，悬停时正文不重新换行。 */
+.chat-edited { display: inline-grid; margin-top: 4px; user-select: none; }
+.chat-edited > span { grid-area: 1 / 1; }
+.chat-edit-time { padding-inline-start: .5em; opacity: 0; }
+.chat-edit-time strong { font-weight: 600; font-variant-numeric: tabular-nums; }
+.chat-message-content.is-plain:has(+ .chat-edited) { display: inline; }
 .chat-message-main:has(> .is-plain + .chat-edited) { padding-top: 4px; }
 .chat-message-main > .is-plain + .chat-edited { margin-top: 0; }
 .chat-reply-quote { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 1px 6px; border: 0; border-inline-start: 2px solid var(--border); background: transparent; color: var(--muted); text-align: start; font-size: 12px; line-height: 18px; }
@@ -127,23 +131,26 @@
 .chat-message-meta { display: flex; align-items: center; gap: 9px; cursor: text; }
 .chat-message-meta button.chat-historical-sender { user-select: text; }
 .chat-message-meta strong { font-size: 15px; line-height: 1.25; }
-.chat-message-meta time { display: flex; align-items: center; min-width: 0; color: var(--subtle); font-size: 11px; white-space: nowrap; }
+.chat-message-meta time, .chat-edited { color: var(--subtle); font-size: 11px; white-space: nowrap; }
+.chat-message-meta time { display: flex; align-items: center; min-width: 0; }
 /* 用生成内容补齐时间，让文字选择和复制保持原样，悬停只改变透明度。 */
 .chat-message-meta time::after { content: attr(data-seconds); }
 .chat-message-meta time[data-date]::before {
   content: " · " attr(data-date); order: 1; white-space: pre; overflow: hidden; text-overflow: ellipsis;
 }
-.chat-message-meta time::before, .chat-message-meta time::after {
-  opacity: 0; transition: opacity var(--motion-feedback-duration) ease;
+.chat-message-meta time::before, .chat-message-meta time::after { opacity: 0; }
+.chat-message-meta time::before, .chat-message-meta time::after, .chat-edited > span {
+  transition: opacity var(--motion-feedback-duration) ease;
 }
-.chat-message:is(:hover, :focus-visible, :has(.chat-message-action:focus-visible)) .chat-message-meta time {
-  &::before, &::after { opacity: 1; }
+.chat-message:is(:hover, :focus-visible, :has(.chat-message-action:focus-visible)) {
+  .chat-message-meta time::before, .chat-message-meta time::after, .chat-edit-time { opacity: 1; }
+  .chat-edited > span:first-child { opacity: 0; }
 }
 .chat-message-main { position: relative; display: flow-root; }
 .chat-message-content { margin: 4px 0 0; }
 .chat-message-content.is-plain, .chat-message-content :is(p, li) { white-space: pre-wrap; }
 /* 给自己的文字留出固定的行尾状态位置，发送确认时正文无需重新换行。 */
-.chat-message.is-own.is-text .chat-message-content { padding-inline-end: 40px; }
+.chat-message.is-own.is-text .chat-message-content:where(:not(:has(+ .chat-edited))) { padding-inline-end: 40px; }
 .chat-send-pending { position: absolute; inset-block-end: 4px; inset-inline-end: 0; color: var(--subtle); font-size: 11px; line-height: 12px; white-space: nowrap; user-select: none; pointer-events: none; }
 
 /* 只改变自己消息的横向排布，保持正文阅读方向和时间顺序。 */
@@ -185,10 +192,10 @@
   /* 只交换标记和正文的位置，避免改变标点、链接和数字的阅读顺序。 */
   .chat-message-main:has(> .chat-message-content + .chat-edited) {
     display: grid;
-    /* 「（已修改）」占五个全角字符，引用和图片的原始宽度不能撑大这一列。 */
-    grid-template-columns: minmax(55px, 1fr) minmax(0, max-content);
+    grid-template-columns: 1fr minmax(0, max-content);
     > .chat-reply-link { order: -2; }
-    > .chat-edited { order: -1; justify-self: end; white-space: nowrap; }
+    > .chat-edited { order: -1; justify-self: end; }
+    .chat-edit-time { padding-inline: 0 .5em; }
     > :is(.chat-message-content, .chat-edited) { align-self: last baseline; }
     > :not(.chat-message-content, .chat-edited) { grid-column: 1 / -1; }
     > .is-plain { margin-top: 0; }

@@ -14,7 +14,7 @@ import type { AuthUser } from '../auth/authApi';
 import { copyChatVideo, deleteChatMessage, editMessage, fetchAttachment, fetchFilePreview, fetchChatThumbnail, isChatSystemNotice, uploadLimits, type ChatMessage, type ChatReply } from '../chat/chatApi';
 import { CHAT_TRANSFERS, type DraftAttachment } from '../chat/useChatTransfers';
 import { chatImageClipboardPng, chatUploadImageThumbnail, compressChatImage } from '../chat/messageImage';
-import { formatFullMessageTime, formatMessageDateDivider, localDateKey } from '../chat/messageTime';
+import { formatEditTime, formatFullMessageTime, formatMessageDateDivider, localDateKey } from '../chat/messageTime';
 import ChatMessageTime from './ChatMessageTime.vue';
 import type { GroupMember, GroupSummary } from '../group/groupApi';
 import ChatTransferStatus from './ChatTransferStatus.vue';
@@ -992,7 +992,10 @@ onScopeDispose(() => {
                 <MarkdownText v-if="message.content" class="chat-message-content" :content="message.content"
                   @link-error="messageActionError = '无法打开默认浏览器。'" />
                 <time v-if="message.editedAt" class="chat-edited" :datetime="message.editedAt"
-                  :title="'修改于 ' + formatFullMessageTime(message.editedAt)">（已修改）</time>
+                  :aria-label="'最后修改于 ' + formatFullMessageTime(message.editedAt)">
+                  <span>（已修改）</span>
+                  <span class="chat-edit-time">最后修改于 <strong>{{ formatEditTime(message.editedAt) }}</strong></span>
+                </time>
                 <ChatTransferStatus v-if="transfers.outgoing.has(message.id) || message.attachment?.transferStatus"
                   :group-id="group.id" :message="message" :job="transfers.outgoing.get(message.id)" @retry="transfers.retry" @dismiss="transfers.forget" />
                 <ChatImage :key="message.attachment.id" v-else-if="message.type === 'IMAGE' && message.attachment" :group-id="group.id" :attachment-id="message.attachment.id"

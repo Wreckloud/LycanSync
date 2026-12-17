@@ -124,7 +124,27 @@ test('纯文字修改沿用底部输入框，回车保存后保留发送时间',
   await page.locator('.composer').screenshot({ path: testInfo.outputPath('editing-text.png'), animations: 'disabled' });
   await input.press('Enter');
   await expect(row).toContainText(content);
-  await expect(row.locator('.chat-edited')).toHaveText('（已修改）');
+  const mark = row.locator('.chat-edited');
+  const short = mark.locator('span').first();
+  const detail = mark.locator('.chat-edit-time');
+  await input.hover();
+  await expect(mark).not.toHaveAttribute('title');
+  await expect(short).toHaveText('（已修改）');
+  await expect(short).toHaveCSS('opacity', '1');
+  await expect(detail).toHaveCSS('opacity', '0');
+  await expect(detail).toHaveText('最后修改于 20:36:09');
+  await expect(row.locator('.chat-message-content')).toHaveCSS('padding-inline-end', '0px');
+  const savedBounds = await row.boundingBox();
+  await row.screenshot({ path: testInfo.outputPath('edited-rest.png'), animations: 'disabled' });
+  await mark.hover();
+  await expect(short).toHaveCSS('opacity', '0');
+  await expect(detail).toHaveCSS('opacity', '1');
+  await expect(detail).toHaveCSS('transition-duration', await edit.evaluate(el => getComputedStyle(el).transitionDuration.split(',')[0]));
+  expect(await row.boundingBox()).toEqual(savedBounds);
+  await row.screenshot({ path: testInfo.outputPath('edited-hover.png'), animations: 'disabled' });
+  await input.hover();
+  await expect(short).toHaveCSS('opacity', '1');
+  await expect(detail).toHaveCSS('opacity', '0');
   await expect(row.locator('.chat-message-meta time')).toHaveAttribute('datetime', source.createdAt);
   await expect(input).toHaveValue('');
   await expect(page.locator('.chat-reply-draft')).toContainText(content, { timeout: 2000 });
@@ -237,7 +257,7 @@ test('底部修改原消息并换图，保留引用、位置和未发草稿', as
   await expect(input).toHaveValue(updated.content);
   await expect(row).toContainText(source.content);
   await save.click();
-  await expect(row.locator('.chat-edited')).toHaveText('（已修改）');
+  await expect(row.locator('.chat-edit-time')).toHaveText('最后修改于 20:39:00');
   await expect(input).toHaveValue('我先进语音等你。');
   await expect(quote).toContainText('原消息已修改');
   await expect(row).toContainText(updated.content);
@@ -625,7 +645,7 @@ test('自己的消息可切到右侧，连续文字、引用、贴纸和文件�
   const messages: ChatMessage[] = [
     question,
     { ...chatMessage(2), content: '八点见！' },
-    { ...chatMessage(3), content: '我来开房间。' },
+    { ...chatMessage(3), content: '我来开房间。', editedAt: '2026-09-14T00:02:17Z', editSequence: 8 },
     { ...chatMessage(4), ...friend, content: '好，把路线也发一下吧。' },
     { ...chatMessage(5), content: '从北门出发，沿着河一直走到木桥。\n过桥后往左，在营地集合。', replyTo: {
       id: question.id, available: true, senderNickname: friend.senderNickname, type: 'TEXT', preview: question.content, fileName: null } },
@@ -711,6 +731,12 @@ test('自己的消息可切到右侧，连续文字、引用、贴纸和文件�
     for (const end of lineEnds) expect(end).toBeCloseTo(lineEnds[0], 0);
     await quotedReply.screenshot({ path: testInfo.outputPath('reply-right-' + width + '.png'), animations: 'disabled' });
     await panel.screenshot({ path: testInfo.outputPath('right-' + width + '.png'), animations: 'disabled' });
+    const grouped = list.locator('#chat-message-A03');
+    await expect(grouped.locator('.chat-message-meta')).toHaveCount(0);
+    await expect(grouped.locator('.chat-edit-time')).toHaveCSS('opacity', '0');
+    await grouped.hover();
+    await expect(grouped.locator('.chat-edit-time')).toHaveCSS('opacity', '1');
+    await grouped.screenshot({ path: testInfo.outputPath('edited-grouped-' + width + '.png'), animations: 'disabled' });
     expect(await list.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     const avatar = (await list.locator('.is-own .chat-message-avatar').first().boundingBox())!;
     const edge = avatar.x - 9;
@@ -722,6 +748,7 @@ test('自己的消息可切到右侧，连续文字、引用、贴纸和文件�
     expect((await list.locator('.chat-image-frame').boundingBox())!.width).toBe(96);
     expect((await list.locator('.chat-message-avatar').first().boundingBox())!.x).toBeLessThan(avatar.x);
   }
+  await text.hover();
   await reply.click();
   await expect(page.locator('.chat-reply-draft')).toContainText('八点见！');
   await expect(page.locator('.chat-reply-draft')).toHaveCSS('border-left-width', '2px');
@@ -3884,10 +3911,18 @@ for (const side of ['左', '右']) test(`靠${side}时原位换文件保留配�
   await expect(row).not.toContainText('周末安排.txt');
   await expect(row.locator('.chat-message-content')).toHaveText(updated.content);
   const before = await row.locator('.chat-message-content').boundingBox();
+  // 文件横跨两列，不能让文件的宽度挤占短配文的空间。
+  expect(await row.locator('.chat-message-content').evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    return range.getClientRects().length;
+  })).toBe(1);
   await row.hover();
   await expect(row.locator('.chat-edit-action')).toHaveCSS('opacity', '1');
   expect(await row.locator('.chat-message-content').boundingBox()).toEqual(before);
   const mark = (await row.locator('.chat-edited').boundingBox())!;
+  await expect(row.locator('.chat-edit-time')).toHaveCSS('opacity', '1');
+  await expect(row.locator('.chat-edit-time')).toHaveCSS('transition-duration', '0s');
   if (side === '右') expect(mark.x + mark.width).toBeLessThanOrEqual(before!.x + 1);
   else expect(mark.x).toBeGreaterThanOrEqual(before!.x + before!.width - 1);
   await row.screenshot({ path: testInfo.outputPath(side === '右' ? 'file-right.png' : 'file-left.png'), animations: 'disabled' });

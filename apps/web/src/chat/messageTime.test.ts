@@ -1,7 +1,11 @@
 import { expect, it } from 'vitest';
-import { formatFullMessageTime, formatMessageDateDivider, formatMessageTime, localDateKey } from './messageTime';
+import { formatEditTime, formatFullMessageTime, formatMessageDateDivider, formatMessageTime, localDateKey } from './messageTime';
 
 const now = new Date(2026, 9, 30, 0, 5);
+
+it('最后修改时间使用本地时分秒，午夜和个位数保留两位', () => {
+  expect(formatEditTime(new Date(2026, 9, 30, 0, 1, 9).toISOString())).toBe('00:01:09');
+});
 
 it.each([
   [new Date(2026, 10, 3, 12), '2026年11月3日'],

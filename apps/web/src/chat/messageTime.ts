@@ -13,6 +13,15 @@ export function localDateKey(value: string) {
   return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
 }
 
+function formatSeconds(date: Date) {
+  return ':' + String(date.getSeconds()).padStart(2, '0');
+}
+
+export function formatEditTime(value: string) {
+  const date = new Date(value);
+  return timeFormatter.format(date) + formatSeconds(date);
+}
+
 export function formatMessageTime(value: string, now: Date) {
   const date = new Date(value);
   // 按本地日历日比较，跨午夜及夏令时切换不能用相差 24 小时判断。
@@ -33,7 +42,7 @@ export function formatMessageTime(value: string, now: Date) {
   }
   return {
     short: `${label} ${timeFormatter.format(date)}`,
-    seconds: ':' + String(date.getSeconds()).padStart(2, '0'),
+    seconds: formatSeconds(date),
     detail,
     full: fullFormatter.format(date),
   };
