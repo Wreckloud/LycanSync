@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('客户端按应用、系统、日志、缓存排列，诊断选项可收起且不改变系统偏好', async ({ page }, testInfo) => {
+test('客户端按应用、系统、聊天布局、日志、缓存排列，诊断选项可收起且不改变系统偏好', async ({ page }, testInfo) => {
   await page.route(url => url.pathname.startsWith('/api/'), route => route.abort());
   await page.route('**/src/main.ts*', async route => {
     const original = await (await route.fetch()).text();
@@ -75,7 +75,7 @@ createApp({ setup() {
 } }).mount('#root');` });
   });
   await page.goto('/');
-  await expect(page.getByRole('heading', { level: 2 })).toHaveText(['应用信息', '系统设置', '应用日志', '本地缓存']);
+  await expect(page.getByRole('heading', { level: 2 })).toHaveText(['应用信息', '系统设置', '聊天布局', '应用日志', '本地缓存']);
   const preferences = page.getByRole('checkbox', { name: /^(自动更新|开机自动启动|关闭时收起到托盘)$/ });
   await expect(preferences).toHaveCount(0);
   await expect(page.locator('.client-settings')).not.toContainText('—');
