@@ -103,6 +103,68 @@ class VoiceSessionApplicationIT extends RtcApplicationFixture {
     }
 
     @Test
+    void twoDevicesCompeteForActiveCallAndOldDeviceCannotReclaimIt() throws Exception {
+        UUID group = createGroup();
+        String desktop = AuthSecrets.generate();
+        authMapper.insertSession(AuthSecrets.hash(desktop), userId, Instant.now().plusSeconds(600));
+        var original = new LocalRtcTokenRequest(group, UUID.randomUUID(), 0L);
+        var credential = join(desktop, original);
+        String gatewayUrl = "ws://" + gatewayAddress();
+        var old = new JoinResponseListener();
+        var connection = connect(gatewayUrl, credential, old);
+        try {
+            var sid = old.joinResponse.get(10, TimeUnit.SECONDS).getParticipant().getSid();
+            activate(desktop, original, sid).andExpect(status().isNoContent());
+            var phone = new LocalRtcTokenRequest(group, UUID.randomUUID(), state(sessionToken).version());
+            var tablet = new LocalRtcTokenRequest(group, UUID.randomUUID(), state(second).version());
+            summary(group, 1);
+            assertThat(state(desktop).currentDevice()).isTrue();
+
+            var pool = Executors.newFixedThreadPool(2);
+            boolean phoneWon;
+            try {
+                var first = pool.submit(() -> token(sessionToken, phone).andReturn().getResponse().getStatus());
+                var other = pool.submit(() -> token(second, tablet).andReturn().getResponse().getStatus());
+                int firstStatus = first.get(10, TimeUnit.SECONDS);
+                assertThat(List.of(firstStatus, other.get(10, TimeUnit.SECONDS))).containsExactlyInAnyOrder(200, 409);
+                phoneWon = firstStatus == 200;
+            } finally {
+                pool.shutdownNow();
+            }
+            old.leftRoom.get(10, TimeUnit.SECONDS);
+            String winner = phoneWon ? sessionToken : second;
+            String otherDevice = phoneWon ? second : sessionToken;
+            var request = phoneWon ? phone : tablet;
+            var listener = new JoinResponseListener();
+            var active = connect(gatewayUrl, join(winner, request), listener);
+            try {
+                var newSid = listener.joinResponse.get(10, TimeUnit.SECONDS).getParticipant().getSid();
+                activate(winner, request, newSid).andExpect(status().isNoContent());
+                var current = state(winner);
+                assertThat(current.state()).isEqualTo("ACTIVE");
+                assertThat(current.currentDevice()).isTrue();
+                assertThat(state(otherDevice).currentDevice()).isFalse();
+
+                // 旧设备恢复网络后只能看到新归属，重连和延迟离房都不能改动新通话。
+                assertThat(state(desktop).currentDevice()).isFalse();
+                assertThatThrownBy(() -> connect(gatewayUrl, credential, new JoinResponseListener()))
+                        .hasCauseInstanceOf(WebSocketHandshakeException.class);
+                leave(desktop, original).andExpect(status().isNoContent());
+                mockMvc.perform(post("/api/auth/logout").header("Authorization", "Bearer " + desktop))
+                        .andExpect(status().isNoContent());
+                mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + desktop))
+                        .andExpect(status().isUnauthorized());
+                assertThat(state(winner)).isEqualTo(current);
+                assertThat(state(otherDevice).state()).isEqualTo("ACTIVE");
+                summary(group, 1);
+                assertThat(listener.leftRoom).isNotDone();
+                leave(winner, request).andExpect(status().isNoContent());
+                listener.leftRoom.get(10, TimeUnit.SECONDS);
+            } finally { active.abort(); }
+        } finally { connection.abort(); }
+    }
+
+    @Test
     void switchedIdentityCannotResumeOrRegainMediaAfterPreflight() throws Exception {
         UUID group = createGroup();
         UUID other = createGroup();
