@@ -80,7 +80,7 @@ public class DeviceController {
     }
 
     @PostMapping("/approve")
-    @Operation(summary = "确认允许新设备登录，服主需要先在服务器终端确认本次申请和当前登录")
+    @Operation(summary = "由已登录设备确认允许新设备登录")
     public ResponseEntity<Void> approve(@AuthenticationPrincipal AuthenticatedUser user, @Valid @RequestBody Approval request) {
         devices.approve(user, request.id());
         return ResponseEntity.noContent().build();

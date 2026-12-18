@@ -176,65 +176,65 @@ class AccessLinkApplicationIT {
         assertThat(devices.list(a)).hasSize(1);
     }
 
-    private void confirmInTerminal(AuthenticatedUser current, UUID pairing) {
-        assertThat(jdbc.sql("UPDATE auth_device_pairing SET approved_session_id = ? "
-                + "WHERE id = ? AND approved_session_id IS NULL")
-                .param(devices.list(current).get(0).id()).param(pairing).update()).isOne();
+    @Test
+    void ownerApprovesOnCurrentDeviceAndOnlyThatApplicationCanBeClaimed() {
+        var request = devices.start("新设备");
+        var preview = devices.preview(owner, request.code());
+        assertThat(preview.administrator()).isTrue();
+        var id = preview.pairing().id();
+        var another = devices.start("另一台电脑");
+        assertThatThrownBy(() -> devices.exchange(request.proof())).isInstanceOf(AuthException.class);
+        devices.approve(owner, id);
+        assertThatThrownBy(() -> devices.preview(owner, request.code())).isInstanceOf(AuthException.class);
+        assertThatThrownBy(() -> devices.approve(owner, id)).isInstanceOf(AuthException.class);
+        assertThatThrownBy(() -> devices.exchange(another.proof())).isInstanceOf(AuthException.class);
+        var login = devices.exchange(request.proof());
+        var second = sessions.authenticate(login.sessionToken());
+        assertThat(second.id()).isEqualTo(owner.id());
+        assertThat(second.administrator()).isTrue();
+        assertThat(devices.exchange(request.proof()).sessionToken()).isEqualTo(login.sessionToken());
+        assertThat(devices.list(owner)).hasSize(2);
+
+        var otherId = devices.preview(second, another.code()).pairing().id();
+        devices.approve(second, otherId);
+        var reader = local.register(new LocalRegistrationRequest("Reader", "reader-password"));
+        var member = sessions.authenticate(reader.sessionToken());
+        assertThatThrownBy(() -> devices.approve(member, otherId)).isInstanceOf(AuthException.class);
+        devices.revoke(owner, devices.list(owner).get(1).id());
+        assertThatThrownBy(() -> devices.exchange(another.proof())).isInstanceOf(AuthException.class);
+        assertThatThrownBy(() -> devices.revoke(second, null)).isInstanceOf(AuthException.class);
+        assertThat(devices.list(owner)).hasSize(1);
     }
 
     @Test
-    void terminalConfirmationRequiresTheSameApplicationAndOwnerSessionAndCannotBeReplayed() {
-        var request = devices.start("新设备");
-        var id = devices.preview(owner, request.code()).pairing().id();
-        assertThatThrownBy(() -> devices.approve(owner, id)).isInstanceOf(AuthException.class);
-        confirmInTerminal(owner, id);
-        assertThatThrownBy(() -> devices.exchange(request.proof())).isInstanceOf(AuthException.class);
-        assertThat(devices.preview(owner, request.code()).pairing().id()).isEqualTo(id);
-        var another = devices.start("另一台电脑");
-        var otherId = devices.preview(owner, another.code()).pairing().id();
-        assertThatThrownBy(() -> devices.approve(owner, otherId)).isInstanceOf(AuthException.class);
-        devices.approve(owner, id);
-        assertThatThrownBy(() -> devices.approve(owner, id)).isInstanceOf(AuthException.class);
-        var b = sessions.authenticate(devices.exchange(request.proof()).sessionToken());
-        assertThat(b.administrator()).isTrue();
-
-        var reader = local.register(new LocalRegistrationRequest("Reader", "reader-password"));
-        var member = sessions.authenticate(reader.sessionToken());
-        confirmInTerminal(b, otherId);
-        assertThatThrownBy(() -> devices.preview(owner, another.code())).isInstanceOf(AuthException.class);
-        assertThatThrownBy(() -> devices.approve(owner, otherId)).isInstanceOf(AuthException.class);
-        assertThatThrownBy(() -> devices.approve(member, otherId)).isInstanceOf(AuthException.class);
-        assertThatThrownBy(() -> devices.exchange(another.proof())).isInstanceOf(AuthException.class);
-        devices.approve(b, otherId);
-
-        var pending = devices.start("尚未确认");
-        var pendingId = devices.preview(owner, pending.code()).pairing().id();
-        confirmInTerminal(owner, pendingId);
-        devices.revoke(owner, null);
-        assertThatThrownBy(() -> devices.approve(owner, pendingId)).isInstanceOf(AuthException.class);
-        assertThatThrownBy(() -> devices.exchange(another.proof())).isInstanceOf(AuthException.class);
-        assertThatThrownBy(() -> devices.revoke(b, null)).isInstanceOf(AuthException.class);
-        assertThat(devices.list(owner)).hasSize(1);
+    void ownerTransferInvalidatesOutstandingApprovalsForBothRoles() {
+        var joined = links.redeem(token(links.invitation(owner)), AuthSecrets.generate(), null);
+        var member = sessions.authenticate(joined.sessionToken());
+        var first = devices.start("原服主的平板");
+        var second = devices.start("接任者的手机");
+        devices.approve(owner, devices.preview(owner, first.code()).pairing().id());
+        devices.approve(member, devices.preview(member, second.code()).pairing().id());
+        offerTransfer(member.id());
+        lifecycle.acceptTransfer(member);
+        assertThatThrownBy(() -> devices.exchange(first.proof())).isInstanceOf(AuthException.class);
+        assertThatThrownBy(() -> devices.exchange(second.proof())).isInstanceOf(AuthException.class);
     }
 
     @Test
     void ownerPairingRejectsCancelledExpiredAndRevokedApprovals() {
         var cancelled = devices.start("新设备");
         var id = devices.preview(owner, cancelled.code()).pairing().id();
-        confirmInTerminal(owner, id);
         devices.cancel(cancelled.proof());
         assertThatThrownBy(() -> devices.approve(owner, id)).isInstanceOf(AuthException.class);
 
         var pending = devices.start("尚未领取");
         var pendingId = devices.preview(owner, pending.code()).pairing().id();
-        confirmInTerminal(owner, pendingId);
         devices.approve(owner, pendingId);
         devices.revoke(owner, null);
         assertThatThrownBy(() -> devices.exchange(pending.proof())).isInstanceOf(AuthException.class);
 
         var expired = devices.start("新设备");
         var expiredId = devices.preview(owner, expired.code()).pairing().id();
-        confirmInTerminal(owner, expiredId);
         jdbc.sql("UPDATE auth_device_pairing SET expires_at = now() WHERE code = ?").param(expired.code()).update();
         assertThatThrownBy(() -> devices.preview(owner, expired.code())).isInstanceOf(AuthException.class);
         assertThatThrownBy(() -> devices.approve(owner, expiredId)).isInstanceOf(AuthException.class);
@@ -272,7 +272,6 @@ class AccessLinkApplicationIT {
         String key = AuthSecrets.generate();
         var request = devices.start("原来的第二台设备");
         UUID id = devices.preview(owner, request.code()).pairing().id();
-        confirmInTerminal(owner, id);
         devices.approve(owner, id);
         var old = devices.exchange(request.proof());
         assertThat(devices.list(owner)).hasSize(2);
@@ -283,7 +282,6 @@ class AccessLinkApplicationIT {
         assertThat(devices.list(recovered)).hasSize(1);
         var next = devices.start("找回后添加的设备");
         UUID nextId = devices.preview(recovered, next.code()).pairing().id();
-        confirmInTerminal(recovered, nextId);
         devices.approve(recovered, nextId);
         var added = devices.exchange(next.proof());
         assertThat(links.redeem(login, key, null).sessionToken()).isEqualTo(first.sessionToken());

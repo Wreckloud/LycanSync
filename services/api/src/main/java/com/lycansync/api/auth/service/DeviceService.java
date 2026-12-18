@@ -48,7 +48,8 @@ public class DeviceService {
     private boolean enabled;
 
     public record Request(String serverName, String code, String checkCode, String proof, Instant expiresAt) { }
-    public record Preview(String serverName, String nickname, boolean owner, DeviceMapper.Pairing pairing) { }
+    // 旧客户端会把 owner 当作终端确认指令。角色沿用账号接口的 administrator 字段。
+    public record Preview(String serverName, String nickname, boolean administrator, DeviceMapper.Pairing pairing) { }
 
     public List<DeviceMapper.Device> list(AuthenticatedUser user) {
         requireEnabled();
@@ -81,7 +82,7 @@ public class DeviceService {
 
     public Preview preview(AuthenticatedUser user, String code) {
         requireEnabled();
-        var pair = devices.preview(code, user.sessionHash(), clock.instant());
+        var pair = devices.preview(code, clock.instant());
         if (pair == null) throw invalid("配对码无效、已使用或已过期，请在新设备重新申请。");
         return new Preview(settings.getServerName(), user.nickname(), user.administrator(), pair);
     }
@@ -94,9 +95,6 @@ public class DeviceService {
         var current = requireCurrent(user);
         if (current.administrator() != user.administrator()) throw invalid("账号身份已变化，请重新核对。");
         if (devices.approve(id, user.sessionHash(), current.administrator(), clock.instant()) != 1) {
-            if (current.administrator()) {
-                throw invalid("请先在服务器终端确认本次配对。已确认仍无法登录时，请在新设备重新申请。");
-            }
             throw invalid("申请已取消、已确认或已过期，请在新设备重新申请。");
         }
     }

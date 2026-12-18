@@ -229,47 +229,6 @@ $transfer$;
     print("已发起转让。请对方在 24 小时内打开「设置 → 账号设置 → 查看转让」确认接任。")
 
 
-def confirm_device(compose, pairing_id, session_id):
-    if not sys.stdin.isatty() or not sys.stdout.isatty():
-        sys.exit("请在自己的交互终端核对登录设备。")
-    try:
-        pairing = UUID(pairing_id)
-        session = UUID(session_id)
-    except ValueError:
-        sys.exit("配对申请或登录设备 ID 无效，请从「管理设备」重新复制命令。")
-
-    psql = compose + ["exec", "-T", "postgres", "psql", "-XqAt", "-v", "ON_ERROR_STOP=1",
-                      "-U", "lycansync", "-d", "lycansync"]
-    # 仅公开 UUID 进入命令。确认时重查原登录和申请，不占用交互期间的行锁。
-    eligible = f"""
-        auth_session s JOIN app_user u ON u.id = s.user_id
-        WHERE s.id = '{session}' AND s.expires_at > clock_timestamp()
-          AND u.administrator AND u.deleted_at IS NULL AND u.banned_at IS NULL
-          AND p.id = '{pairing}' AND p.expires_at > clock_timestamp()
-          AND p.approved_session_id IS NULL AND p.approved_as_owner IS NULL AND NOT p.consumed
-    """
-    preview = f"""
-        SELECT json_build_object('owner', u.nickname, 'current', s.device_name,
-                                 'device', p.device_name, 'check', p.check_code)
-        FROM auth_device_pairing p, {eligible};
-    """
-    result = subprocess.check_output(psql, input=preview.encode()).strip()
-    if not result:
-        sys.exit("未找到有效的服主登录或待确认的申请，请重新核对。")
-    request = json.loads(result)
-    current = request["current"] or "未命名设备"
-    print(f"服主：{request['owner']!r}  原设备：{current!r}  登录 ID：{session}")
-    print(f"新设备：{request['device']!r}  核对码：{request['check']}")
-    print("新设备将以服主身份登录。请核对两台设备上的核对码，确认都是自己的设备。")
-    if input("输入 yes 确认本次配对，其他输入取消：").strip() != "yes":
-        print("已取消，未确认配对。")
-        return
-    confirm = f"UPDATE auth_device_pairing p SET approved_session_id = s.id FROM {eligible} RETURNING 1;"
-    if subprocess.check_output(psql, input=confirm.encode()).strip() != b"1":
-        sys.exit("原登录或配对申请已失效，请重新核对。")
-    print("终端已确认。请回到原设备点击「允许登录」。")
-
-
 def main():
     os.chdir(Path(__file__).resolve().parent)
     compose = ["docker", "compose"]
@@ -279,14 +238,11 @@ def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--transfer-owner":
         transfer_owner(compose, sys.argv[2])
         return
-    if len(sys.argv) == 4 and sys.argv[1] == "--confirm-device":
-        confirm_device(compose, sys.argv[2], sys.argv[3])
-        return
     if sys.argv[1:] == ["--prepare-downloads"]:
         prepare_downloads(Path("downloads"))
         return
     if sys.argv[1:]:
-        sys.exit("用法：python3 install.py [--prepare-downloads | --owner-login | --transfer-owner 成员ID | --confirm-device 申请ID 登录ID]")
+        sys.exit("用法：python3 install.py [--prepare-downloads | --owner-login | --transfer-owner 成员ID]")
     for name in ("api.jar", "livekit/livekit-server", "downloads/latest.yml"):
         if not Path(name).is_file():
             sys.exit(f"缺少 {name}，请解压完整服务端发布包后重试。")
@@ -315,5 +271,5 @@ if __name__ == "__main__":
     try:
         main()
     except (OSError, ValueError, EOFError, subprocess.CalledProcessError) as error:
-        action = {"--confirm-device": "确认服主配对", "--owner-login": "生成服主登录链接", "--transfer-owner": "发起服主转让"}.get(sys.argv[1] if len(sys.argv) > 1 else "", "安装")
+        action = {"--owner-login": "生成服主登录链接", "--transfer-owner": "发起服主转让"}.get(sys.argv[1] if len(sys.argv) > 1 else "", "安装")
         sys.exit(f"{action}未完成：{error}")
