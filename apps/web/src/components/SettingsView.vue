@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import '../settings/settings.css';
+import { ChevronLeft, ChevronRight } from '@lucide/vue';
+import IconButton from './IconButton.vue';
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
 import type { UnwrapNestedRefs } from 'vue';
 import type { AuthUser, ProfileUpdate } from '../auth/authApi';
@@ -39,7 +41,8 @@ import type { GroupDetail } from '../group/groupApi';
 const about = aboutMarkdown.replace('{{version}}', packageInfo.version);
 
 const props = defineProps<{
-  section: SettingsSectionId;
+  section: SettingsSectionId | null;
+  singlePane?: boolean;
   user: AuthUser;
   blocked?: boolean;
   desktop: boolean;
@@ -77,7 +80,7 @@ const props = defineProps<{
   activityMappings: ReturnType<typeof useActivityMappings>;
   saveProfile: (profile: ProfileUpdate) => Promise<AuthUser>;
 }>();
-const emit = defineEmits<{ notice: [message: string]; recordingLibrary: []; close: []; logout: []; groupUpdated: [group: GroupDetail]; groupRemoved: [id: string]; 'update:section': [section: SettingsSectionId]; activityVisibility: [enabled: boolean]; lastOnlineVisibility: [enabled: boolean]; presenceMode: [mode: PresenceMode] }>();
+const emit = defineEmits<{ notice: [message: string]; recordingLibrary: []; close: []; logout: []; groupUpdated: [group: GroupDetail]; groupRemoved: [id: string]; 'update:section': [section: SettingsSectionId | null]; activityVisibility: [enabled: boolean]; lastOnlineVisibility: [enabled: boolean]; presenceMode: [mode: PresenceMode] }>();
 const heading = ref<HTMLElement | null>(null);
 const settingsContent = ref<HTMLElement | null>(null);
 const aboutEntry = ref<HTMLButtonElement | null>(null);
@@ -89,10 +92,11 @@ const profileSettings = ref<InstanceType<typeof ProfileSettings> | null>(null);
 const accountSettings = ref<InstanceType<typeof AccountSettings> | null>(null);
 const activitySettings = ref<InstanceType<typeof ActivitySettings> | null>(null);
 const clientSettings = ref<InstanceType<typeof ClientSettings> | null>(null);
-const activeSection = ref<SettingsSectionId>(props.section);
+const activeSection = ref(props.section);
+const indexHeading = ref<HTMLElement>();
 const leaving = ref(false);
-const sectionTitle = computed(() => settingsSectionTitle(activeSection.value));
-const sectionDescription = computed(() => SETTINGS_SECTIONS.find(item => item.id === activeSection.value)!.description);
+const sectionTitle = computed(() => activeSection.value ? settingsSectionTitle(activeSection.value) : '');
+const sectionDescription = computed(() => SETTINGS_SECTIONS.find(item => item.id === activeSection.value)?.description);
 const visibleSections = computed(() => SETTINGS_SECTIONS.filter((item) => (item.id !== 'members' || props.user.administrator)
   && (item.id !== 'overlay' || (props.desktop && props.overlay))));
 const interactionBlocked = computed(() => Boolean(props.blocked || profileSettings.value?.cropping
@@ -100,18 +104,22 @@ const interactionBlocked = computed(() => Boolean(props.blocked || profileSettin
 
 watch(() => props.section, (section) => { activeSection.value = section; });
 watch(activeSection, async (section, previous) => {
-  if (settingsContent.value) sectionScrollTops.set(previous, settingsContent.value.scrollTop);
+  if (previous && settingsContent.value) sectionScrollTops.set(previous, settingsContent.value.scrollTop);
   aboutEntry.value = null;
   await nextTick();
   if (activeSection.value !== section) return;
+  if (!section) {
+    indexHeading.value?.focus({ preventScroll: true });
+    return;
+  }
   if (settingsContent.value) settingsContent.value.scrollTop = sectionScrollTops.get(section) ?? 0;
   heading.value?.focus({ preventScroll: true });
 });
 
-onMounted(() => heading.value?.focus());
+onMounted(() => (activeSection.value ? heading : indexHeading).value?.focus());
 onScopeDispose(() => { void props.microphoneTest.stop(); });
 
-async function selectSection(section: SettingsSectionId) {
+async function selectSection(section: SettingsSectionId | null) {
   if (section === 'members' && !props.user.administrator) return;
   if (interactionBlocked.value || leaving.value || section === activeSection.value) return;
   if (activeSection.value === 'account' && !await profileSettings.value?.finishEditing()) return;
@@ -161,27 +169,30 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
 </script>
 
 <template>
-  <main class="settings-view" aria-label="设置" :inert="interactionBlocked"
-    @keydown.esc.stop="aboutEntry ? closeAbout() : closeSettings()">
-    <nav v-show="!readingDocument || !aboutCoveredSettings" class="settings-sidebar" aria-label="设置栏目" :inert="readingDocument">
+  <main class="settings-view" :class="{ 'single-pane': singlePane }" aria-label="设置" :inert="interactionBlocked"
+    @keydown.esc.stop="aboutEntry ? closeAbout() : singlePane && activeSection ? selectSection(null) : closeSettings()">
+    <nav v-show="(!singlePane || !activeSection) && (!readingDocument || !aboutCoveredSettings)" class="settings-sidebar" aria-label="设置栏目" :inert="readingDocument">
+      <header v-if="singlePane" class="settings-header"><h1 ref="indexHeading" tabindex="-1">设置</h1></header>
       <div class="settings-navigation">
         <button v-for="item in visibleSections" :key="item.id" type="button"
           :class="{ 'is-selected': activeSection === item.id }" :aria-current="activeSection === item.id ? 'page' : undefined"
           :disabled="leaving" @click="selectSection(item.id)">
           <component :is="item.icon" :size="16" :stroke-width="1.75" aria-hidden="true" />
           <span>{{ item.title }}</span>
+          <ChevronRight v-if="singlePane" class="next" :size="17" aria-hidden="true" />
         </button>
       </div>
       <div class="settings-footer-space" aria-hidden="true" />
     </nav>
-    <section v-show="!readingDocument || !aboutCoveredSettings" class="settings-main" :inert="readingDocument">
+    <section v-show="activeSection && (!readingDocument || !aboutCoveredSettings)" class="settings-main" :inert="readingDocument">
       <header class="settings-header">
+        <IconButton v-if="singlePane" label="返回设置" @click="selectSection(null)"><ChevronLeft :size="21" /></IconButton>
         <div class="settings-header-content">
           <h1 ref="heading" tabindex="-1">{{ sectionTitle }}</h1>
         </div>
       </header>
       <div ref="settingsContent" class="settings-content">
-        <p v-if="sectionDescription" :key="activeSection" class="settings-intro settings-page-intro">{{ sectionDescription }}</p>
+        <p v-if="activeSection && sectionDescription" :key="activeSection" class="settings-intro settings-page-intro">{{ sectionDescription }}</p>
         <div v-if="user.administrator" v-show="activeSection === 'members'" class="owner-settings-page">
           <OwnerSettings :key="user.id" :user-id="user.id" @notice="emit('notice', $event)" @qq-settings-saved="accountSettings?.bindingChanged()"
             :active="activeSection === 'members'" :leaving="leaving" />
@@ -297,4 +308,20 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
   .settings-header { min-height: 44px; padding-block: 6px; }
   .settings-content { padding: 14px; scrollbar-gutter: auto; }
 }
+.settings-view.single-pane {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: none;
+  padding-bottom: calc(var(--voice-bar-height) + var(--voice-bar-bottom-space));
+}
+.single-pane :is(.settings-sidebar, .settings-main, .settings-about) { grid-area: 1 / 1 / 2 / 2; }
+.single-pane .settings-sidebar { grid-template-rows: auto minmax(0, 1fr); border: 0; }
+.single-pane .settings-navigation { flex-direction: column; overflow: auto; padding: 8px 12px; gap: 0; }
+.single-pane .settings-navigation > button { min-height: 52px; font-size: 15px; gap: 12px; color: var(--text); }
+.single-pane .settings-navigation svg { color: var(--muted); }
+.single-pane .next { margin-left: auto; }
+.single-pane .settings-footer-space { display: none; }
+.single-pane .settings-header { min-height: 56px; gap: 4px; padding: 6px 20px; }
+.single-pane .settings-main .settings-header { padding-left: 6px; }
+.single-pane .icon-button { width: 44px; height: 44px; flex: none; background: transparent; border: none; }
 </style>

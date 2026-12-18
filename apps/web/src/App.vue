@@ -884,7 +884,11 @@ async function toggleRecording() {
   if (recording.active.value) await recording.stop();
   else await recording.start();
 }
-const settingsSection = ref<SettingsSectionId>('account');
+const singlePaneSettings = computed(() => androidChat && compactLayout.value);
+const settingsSection = ref<SettingsSectionId | null>('account');
+watch(singlePaneSettings, single => {
+  if (!single && settingsSection.value === null) settingsSection.value = 'account';
+});
 const hasRecordings = ref<boolean | null>(null);
 let recordingLibraryRevision = 0;
 async function refreshRecordingAvailability() {
@@ -952,7 +956,7 @@ watch(viewerInputBlocked, (blocked) => { if (blocked) viewingWindows.value?.disa
 const departingGroupId = ref<string | null>(null);
 const callbarLeaving = ref(false);
 
-async function openSettings(section: SettingsSectionId, event: Event | HTMLElement) {
+async function openSettings(section: SettingsSectionId | null, event: Event | HTMLElement) {
   if (settingsOpen.value) { await settingsView.value?.selectSection(section); return; }
   settingsReturnFocus.value = event instanceof HTMLElement ? event
     : event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
@@ -1793,7 +1797,7 @@ function participantListening(participant: Participant) {
         <Teleport to="body" :disabled="!settingsPresented">
         <PersonalStatusCard id="group-personal-card" :user="user" :status="publicPresenceStatus" :status-label="personalPresenceLabel"
           :aria-label="settingsOpen ? '个人状态与返回应用' : '个人状态与设置'"
-          :class="{ 'settings-footer': settingsPresented }"
+          :class="{ 'settings-footer': settingsPresented }" :style="settingsPresented && singlePaneSettings ? { width: '100%' } : undefined"
           :inert="!settingsPresented && (androidChat ? !!drawer : hideMemberSidebar)" @keydown.esc="settingsOpen && settingsView?.closeSettings()"
           v-model:menu-open="personalMenuOpen" menu-enabled :active="personalCardActive"
           :presence-mode="presenceMode" :presence-ready="presenceReady" :presence-syncing="presenceSyncing"
@@ -1801,7 +1805,7 @@ function participantListening(participant: Participant) {
           :has-recordings="hasRecordings === true" @recordings="recordingLibraryContext = { groupId: settingsPresented ? undefined : selectedGroup?.id }"
           :activity-status="personalActivityStatus" @settings="openSettings" @logout="settingsOpen ? settingsView?.requestLogout() : emit('logout')">
           <IconButton :label="settingsOpen ? '返回应用' : '设置'" :disabled="settingsOpen && !personalCardActive"
-            @click="settingsOpen ? settingsView?.closeSettings() : openSettings('account', $event)">
+            @click="settingsOpen ? settingsView?.closeSettings() : openSettings(singlePaneSettings ? null : 'account', $event)">
             <component :is="settingsOpen ? ArrowLeft : Settings" :size="16" />
           </IconButton>
         </PersonalStatusCard>
@@ -1824,7 +1828,7 @@ function participantListening(participant: Participant) {
     <Transition name="settings-page" @after-enter="settingsCovered = settingsOpen" @enter-cancelled="settingsCovered = false"
       @after-leave="finishSettingsLeave" @leave-cancelled="settingsPresented = true"
       @before-leave="settingsCovered = false; ($event as HTMLElement).inert = true">
-    <SettingsView @recording-library="recordingLibraryContext = {}" @notice="showAppNotice($event, 'account', 'success')" v-if="settingsOpen" ref="settingsView" :blocked="Boolean(props.interactionBlocked || rtc.remoteControlRequest || !mainWindowVisible)" v-model:section="settingsSection" :user="user" :desktop="Boolean(desktop)"
+    <SettingsView @recording-library="recordingLibraryContext = {}" @notice="showAppNotice($event, 'account', 'success')" v-if="settingsOpen" ref="settingsView" :blocked="Boolean(props.interactionBlocked || rtc.remoteControlRequest || !mainWindowVisible)" :single-pane="singlePaneSettings" v-model:section="settingsSection" :user="user" :desktop="Boolean(desktop)"
       @group-updated="applyGroupDetail" @group-removed="rejectGroupAccess"
       :audio-shortcuts="audioShortcuts" :call-sound-preferences="callSoundPreferences" :call-sounds="callSounds"
       :overlay="desktop ? voiceOverlay : undefined"

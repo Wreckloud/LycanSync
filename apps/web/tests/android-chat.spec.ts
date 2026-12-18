@@ -146,6 +146,8 @@ test('配对前核对测试服，账号退出和移除只使用本机会话，�
   await button('清理缓存').scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath('cache-settings.png'), animations: 'disabled' });
   expect(await back()).toBe(false);
+  await expect(button('客户端')).toBeVisible();
+  expect(await back()).toBe(false);
   await expect(page.locator('.settings-view')).toHaveCount(0);
   await expect(page.getByLabel('消息内容')).toHaveValue('稍等');
   expect(await back()).toBe(true);
@@ -458,6 +460,7 @@ test('扫码只核对设备，授权前停止相机，取消及迟到权限不�
   const scan = button('扫码添加设备');
   const tracks = () => page.evaluate(() => Reflect.get(window, 'testTracks'));
   await button('设置').tap();
+  await button('账号设置').tap();
   await button('管理设备').tap();
   await expect(scan).toBeVisible();
   expect(await tracks()).toEqual([]);
