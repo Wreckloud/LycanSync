@@ -36,7 +36,7 @@ it('只有匹配原请求的返回事件能兑换，重复事件不重复登录'
   vi.mocked(authRequest).mockResolvedValueOnce({ user, newAccount: true });
   await f.complete(request);
   expect(authRequest).toHaveBeenLastCalledWith('qq/exchange', 'POST', { request, verifier: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) });
-  expect(f.login).toHaveBeenCalledExactlyOnceWith(user, true);
+  expect(f.login).toHaveBeenCalledExactlyOnceWith({ user, newAccount: true });
   await f.complete(request);
   expect(authRequest).toHaveBeenCalledTimes(2);
   expect(f.flow.busy.value).toBe(false);

@@ -13,6 +13,23 @@ interface AndroidSession {
 export const androidSession = androidChat
   ? (window as Window & { lycanSession?: AndroidSession }).lycanSession : undefined;
 
+const qq = androidChat ? (window as Window & { lycanQq?: { open(request: string): boolean } }).lycanQq : undefined;
+export const androidQq = qq && {
+  async openQqLogin(url: string) {
+    const prefix = window.location.origin + '/api/auth/qq/authorize?request=';
+    const request = url.slice(prefix.length);
+    if (!url.startsWith(prefix) || !/^[A-Za-z0-9_-]{43}$/.test(request)) {
+      throw new Error('QQ 授权地址与当前服务器不匹配。');
+    }
+    if (!qq.open(request)) throw new Error('无法打开系统浏览器，请检查浏览器设置后重试。');
+  },
+  onQqLogin(callback: (request: string) => void) {
+    const receive = (event: Event) => callback((event as CustomEvent<string>).detail);
+    window.addEventListener('lycan:qq-return', receive);
+    return () => window.removeEventListener('lycan:qq-return', receive);
+  },
+};
+
 export interface AndroidVoiceState {
   groupId: string | null;
   phase: 'idle' | 'joining' | 'connected' | 'reconnecting';

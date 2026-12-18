@@ -17,6 +17,18 @@ public final class ChatOriginCheck {
     private static final String HOME = ChatOrigin.LAB.home;
 
     public static void main(String[] args) throws Exception {
+        String request = "a-_".repeat(14) + "z";
+        String link = "lycansync://qq?server=https%3A%2F%2Flycansync.wreckloud.com#request=" + request;
+        if (!request.equals(ChatOrigin.PREVIEW.qqReturn(link))
+                || !("https://lycansync.wreckloud.com/api/auth/qq/authorize?request=" + request)
+                .equals(ChatOrigin.PREVIEW.qqAuthorization(request))
+                || ChatOrigin.LAB.qqReturn(link) != null || ChatOrigin.LAB.qqAuthorization(request) != null
+                || ChatOrigin.PREVIEW.qqReturn(link.replace("wreckloud", "other")) != null
+                || ChatOrigin.PREVIEW.qqReturn(link + "&request=" + request) != null
+                || ChatOrigin.PREVIEW.qqReturn(link.substring(0, link.length() - 1) + "'") != null
+                || ChatOrigin.PREVIEW.qqAuthorization(request + "&extra=1") != null) {
+            throw new AssertionError("QQ 授权必须限定当前服务器和请求");
+        }
         if (ChatOrigin.forPackage("com.lycansync.chat.lab") != ChatOrigin.LAB
                 || ChatOrigin.forPackage("com.lycansync.chat.preview") != ChatOrigin.PREVIEW
                 || !ChatOrigin.PREVIEW.home.equals("https://lycansync.wreckloud.com/")

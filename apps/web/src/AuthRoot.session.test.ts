@@ -485,7 +485,7 @@ it.each(['other-entry', 'own-qq'] as const)('QQ 并发资格 %s：新接入终�
   const desktop = { openQqLogin: vi.fn(async () => {}), onQqLogin: (next: typeof callback) => { callback = next; return () => {}; } };
   vi.stubGlobal('window', { lycanDesktop: desktop });
   const scope = effectScope();
-  const flow = scope.run(() => useQqLogin(account => f.completeAccess({ user: account }, 'RECOVERY')))!;
+  const flow = scope.run(() => useQqLogin(result => f.completeAccess(result, 'RECOVERY')))!;
   f.context.qq.cancel.mockImplementation(() => flow.cancel());
   const recovered = { id: 'recovered', nickname: '恢复账号', avatar: '', administrator: false };
   const qqUser = { id: 'qq-user', nickname: 'QQ账号', avatar: '', administrator: false };

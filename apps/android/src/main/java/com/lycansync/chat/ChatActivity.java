@@ -1,14 +1,18 @@
 package com.lycansync.chat;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
 import android.content.res.AssetManager;
 import android.graphics.Insets;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.WindowInsets;
 import android.widget.FrameLayout;
 import android.window.OnBackInvokedDispatcher;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.MimeTypeMap;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -20,7 +24,7 @@ import java.io.IOException;
 import java.util.Collections;
 
 /**
- * Android 群聊入口。仅向随包页面开放本机登录存储与语音操作。
+ * Android 群聊入口。仅向随包页面开放登录与语音操作。
  *
  * @author Wreckloud
  * @since 2026-12-17
@@ -43,6 +47,7 @@ public final class ChatActivity extends Activity {
         ChatOrigin origin = ChatOrigin.forPackage(getPackageName());
         chat.setWebViewClient(new ChatClient(getAssets(), origin));
         chat.addJavascriptInterface(new ChatSession(this), "lycanSession");
+        if (origin == ChatOrigin.PREVIEW) chat.addJavascriptInterface(new QqBrowser(), "lycanQq");
         voice = new VoiceBridge(this, chat);
         chat.addJavascriptInterface(voice, "lycanVoice");
         FrameLayout root = new FrameLayout(this);
@@ -62,6 +67,32 @@ public final class ChatActivity extends Activity {
         }
         setContentView(root);
         chat.loadUrl(origin.home);
+    }
+
+    public final class QqBrowser {
+        @JavascriptInterface
+        public boolean open(String request) {
+            String url = ChatOrigin.PREVIEW.qqAuthorization(request);
+            if (url == null) return false;
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                return true;
+            } catch (ActivityNotFoundException | SecurityException unavailable) {
+                return false;
+            }
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (!Intent.ACTION_VIEW.equals(intent.getAction())) return;
+        // 只通知还在等待的页面。冷启动已丢失一次性校验值，不能用外部链接恢复授权。
+        String request = ChatOrigin.forPackage(getPackageName()).qqReturn(intent.getDataString());
+        if (request != null) {
+            chat.evaluateJavascript("window.dispatchEvent(new CustomEvent('lycan:qq-return',{detail:'"
+                    + request + "'}))", null);
+        }
     }
 
     @Override
@@ -101,6 +132,7 @@ public final class ChatActivity extends Activity {
         chat.stopLoading();
         chat.removeJavascriptInterface("lycanVoice");
         chat.removeJavascriptInterface("lycanSession");
+        chat.removeJavascriptInterface("lycanQq");
         ((FrameLayout) chat.getParent()).removeView(chat);
         chat.destroy();
         super.onDestroy();

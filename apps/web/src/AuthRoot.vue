@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { androidChat, androidLab, androidSession, handleAndroidBack } from './androidChat';
+import { androidChat, androidLab, androidQq, androidSession, handleAndroidBack } from './androidChat';
 import { multiDeviceEnabled, setMultiDeviceEnabled } from './auth/multiDevice';
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { ChevronDown, Minus, Square, UserRound, X } from '@lucide/vue';
@@ -84,14 +84,14 @@ let sessionHeartbeat: number | null = null;
 let sessionHeartbeatInFlight = false;
 let logoutInProgress = false;
 let initializationRequest: AbortController | null = null;
-const qq = useQqLogin(async (account, newAccount) => {
-  acceptSession({ user: account });
+const qq = useQqLogin(async result => {
+  acceptSession(result);
   accessOffer.value = null;
-  onboarding.value = newAccount;
+  onboarding.value = result.newAccount;
   autoLogin.value = true;
   manualEntryRequired.value = true;
   if (desktop) {
-    try { await desktop.setAutoLogin(account.id, true, true); }
+    try { await desktop.setAutoLogin(result.user.id, true, true); }
     catch { autoLogin.value = false; error.value = '自动登录设置保存失败，请手动登录后重试。'; }
   }
 });
@@ -166,6 +166,7 @@ async function initialize(automatic = false) {
     setMultiDeviceEnabled(false);
     if (androidChat) {
       initialized.value = null;
+      qqAvailable.value = false;
       if (androidSession && !entryUser.value && sessionRevision === 0) {
         const token = androidSession.restore();
         storedOnDevice.value = token !== '';
@@ -179,7 +180,7 @@ async function initialize(automatic = false) {
     if (options.mode !== 'invite') throw new Error('服务器尚未启用邀请登录，请联系服主。');
     if (androidChat && options.initialized !== true) throw new Error('服务器尚未激活，请联系服主。');
     setMultiDeviceEnabled(options.multiDevice === true);
-    qqAvailable.value = !androidChat && Boolean(options.qqAvailable);
+    qqAvailable.value = Boolean(options.qqAvailable && (!androidChat || androidQq));
     initialized.value = typeof options.initialized === 'boolean' ? options.initialized : null;
     // 只让服务器确认账号和有效期，不缓存上次的身份或权限。
     const response = await authenticatedFetch('/api/auth/me', {
@@ -521,7 +522,7 @@ onMounted(async () => {
   </DialogTransition>
   <DialogTransition>
     <LogoutConfirmDialog v-if="removeConfirm" mode="remove" :server-login-required="serverLoginRequired" :administrator="entryUser?.administrator ?? false"
-      :device-login="androidChat ? multiDeviceEnabled() ? 'pair' : 'link' : undefined"
+      :device-login="androidChat ? multiDeviceEnabled() ? 'pair' : 'link' : undefined" :qq-available="qqAvailable"
       :busy="removing" :error="error" @cancel="cancelClearSession" @confirm="confirmClearSession" />
   </DialogTransition>
   <Transition name="entry-shell" @before-enter="($event as HTMLElement).inert = false" @before-leave="($event as HTMLElement).inert = true">
@@ -563,7 +564,7 @@ onMounted(async () => {
           <template v-if="!entryUser && !storedOnDevice">
             <div class="auth-guest">
               <p v-if="androidChat && initialized && !multiDeviceEnabled()">当前只支持一台设备登录。恢复登录后，原设备会退出。</p>
-              <p v-else-if="androidChat && initialized">在已登录设备的「账号设置 → 管理设备」中确认，原设备会保持登录。</p>
+              <p v-else-if="androidChat && initialized">{{ qqAvailable ? '可以用已绑定的 QQ 登录，或在其他设备的「账号设置 → 管理设备」中确认。' : '在已登录设备的「账号设置 → 管理设备」中确认，原设备会保持登录。' }}</p>
               <p v-else-if="initialized === false">服务器尚未激活，请等待服主完成激活。</p>
               <p v-else-if="initialized === true && multiDeviceEnabled()">已有账号可用已登录的设备确认登录。首次加入请使用邀请链接。</p>
               <p v-else-if="initialized === true && qqAvailable">已绑定 QQ 的账号可直接登录。首次注册请先打开邀请链接。</p>
@@ -572,21 +573,21 @@ onMounted(async () => {
             </div>
           </template>
           <div v-if="error && !removeConfirm" class="button-actions">
-            <button :disabled="submitting || logoutBusy || removing" @click="initialize()">重新连接</button>
+            <button :disabled="submitting || logoutBusy || removing || qq.busy.value" @click="initialize()">重新连接</button>
           </div>
         </template>
         <p v-if="error && !removeConfirm && !logoutTarget" role="alert" class="auth-error">{{ error }}</p>
         <section v-if="ready" class="auth-server-settings">
           <template v-if="!entryUser && !storedOnDevice">
             <ManualAccessLink v-if="androidChat && initialized && !multiDeviceEnabled()" v-model:checking="checkingLink"
-              label="邀请或登录链接" :disabled="submitting || removing" @offer="receiveEntryOffer" />
+              label="邀请或登录链接" :disabled="submitting || removing || qq.busy.value" @offer="receiveEntryOffer" />
             <button v-if="initialized && multiDeviceEnabled()" class="confirm-button" type="button"
               :disabled="qq.busy.value || checkingLink || serverSaving || submitting || removing" @click="pairingOpen = true">用其他设备登录</button>
             <div v-if="qqAvailable" class="auth-qq-login">
               <button type="button" class="settings-button qq-login-button"
                 :disabled="qq.busy.value || checkingLink || submitting || removing" @click="qq.start()">QQ 登录</button>
               <button v-if="qq.busy.value" type="button" :disabled="qq.finishing.value" @click="qq.cancel">{{ qq.finishing.value ? '正在确认账号…' : '取消授权等待' }}</button>
-              <InlineFeedback :message="qq.error.value" :status="qq.busy.value ? '请在系统浏览器确认 QQ 授权' : ''" />
+              <InlineFeedback :message="qq.error.value" :status="qq.busy.value ? '请在系统浏览器确认 QQ 授权并返回 LycanSync' : ''" />
             </div>
             <p v-if="!androidChat" class="auth-guest-note"><button type="button" class="auth-recovery-link" :disabled="qq.busy.value || checkingLink || submitting || serverSaving"
               @click="recoveryOpen = true">{{ initialized === false ? '首次激活服主' : '服主登录' }}</button></p>
@@ -635,6 +636,7 @@ onMounted(async () => {
 
 <style scoped>
 .auth-qq-login { display: grid; justify-items: start; gap: 8px; margin-bottom: 18px; }
+.auth-server-settings > button + .auth-qq-login { margin-top: 12px; }
 .auth-recovery-link { padding: 0; border: 0; border-radius: 0; color: var(--link); background: transparent; text-decoration: underline; text-underline-offset: 3px; }
 .auth-recovery-link:is(:hover, :focus-visible):not(:disabled) { color: var(--link-hover); }
 .account-preview { display: flex; align-items: center; gap: 12px; margin: 20px 0; min-width: 0; }

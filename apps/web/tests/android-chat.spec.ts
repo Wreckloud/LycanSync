@@ -260,6 +260,69 @@ test('原生语音仅主动加入时接管，本机切群需确认，撤销登�
   expect(webRtc).toEqual([]);
 });
 
+test('安卓 QQ 仅接收当前浏览器授权，取消、错配和重复返回不能兑换', async ({ page }, testInfo) => {
+  const token = 's'.repeat(43);
+  const user = { id: crypto.randomUUID(), nickname: '已绑定账号', avatar: '', administrator: false };
+  const requests = ['a', 'b', 'c'].map(letter => letter.repeat(43));
+  let starts = 0;
+  let exchanges = 0;
+  let challenge = '';
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      lycanSession: {
+        restore: () => sessionStorage.getItem('session') ?? '', requiresLogin: () => true,
+        remember(token: string) { sessionStorage.setItem('session', token); return true; },
+      },
+      lycanQq: { open(id: string) { sessionStorage.setItem('opened', id); return true; } },
+    });
+  });
+  await page.route('**/api/**', async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.pathname.endsWith('/options')) return route.fulfill({ json: {
+      mode: 'invite', initialized: true, multiDevice: true, qqAvailable: true,
+    } });
+    if (url.pathname.endsWith('/qq/start')) {
+      expect(req.postDataJSON()).toMatchObject({ desktop: true, binding: false });
+      challenge = req.postDataJSON().challenge;
+      const request = requests[starts++];
+      const server = starts === 1 ? 'https://wrong.invalid' : url.origin;
+      return route.fulfill({ json: { request, authorizationUrl: server + '/api/auth/qq/authorize?request=' + request } });
+    }
+    if (url.pathname.endsWith('/qq/exchange')) {
+      exchanges++;
+      const { request, verifier } = req.postDataJSON();
+      expect(request).toBe(requests[2]);
+      const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+      expect(Buffer.from(hash).toString('hex')).toBe(challenge);
+      return route.fulfill({ json: { user, sessionToken: token, newAccount: false } });
+    }
+    if (req.headers().authorization === 'Bearer ' + token) return route.fulfill({ json: user });
+    return route.fulfill({ status: 401 });
+  });
+  const login = page.getByRole('button', { name: 'QQ 登录', exact: true });
+  const callback = (detail: string) => page.evaluate(detail =>
+    window.dispatchEvent(new CustomEvent('lycan:qq-return', { detail })), detail);
+  await page.goto('/');
+  await expect(login).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('qq-login.png'), animations: 'disabled' });
+  await login.tap();
+  await expect(page.getByText('QQ 授权地址与当前服务器不匹配。')).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem('opened'))).toBeNull();
+  await login.tap();
+  await page.getByRole('button', { name: '取消授权等待' }).tap();
+  await callback(requests[1]);
+  await login.tap();
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem('opened'))).toBe(requests[2]);
+  await callback(requests[1]);
+  await callback(requests[2]);
+  await callback(requests[2]);
+  await expect(page.getByText(user.nickname)).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(user.nickname)).toBeVisible();
+  expect(exchanges).toBe(1);
+});
+
 test('启动期间断网保留凭据，服务器明确撤销后才清除', async ({ page }) => {
   await page.addInitScript(() => {
     Object.assign(window, { lycanSession: {

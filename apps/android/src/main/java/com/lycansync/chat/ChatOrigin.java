@@ -16,6 +16,7 @@ enum ChatOrigin {
     final String home;
     final String voiceGateway;
     private static final Pattern PATH = Pattern.compile("/[a-zA-Z0-9_./-]+");
+    private static final Pattern REQUEST = Pattern.compile("[A-Za-z0-9_-]{43}");
 
     enum Source { ASSET, API, BLOCKED }
 
@@ -30,6 +31,21 @@ enum ChatOrigin {
             case "com.lycansync.chat.preview": return PREVIEW;
             default: throw new IllegalArgumentException("未知的群聊安装包");
         }
+    }
+
+    String qqAuthorization(String request) {
+        if (this != PREVIEW || request == null || !REQUEST.matcher(request).matches()) return null;
+        return home + "api/auth/qq/authorize?request=" + request;
+    }
+
+    String qqReturn(String link) {
+        if (this != PREVIEW || link == null || link.length() > 512) return null;
+        // 官网使用 encodeURIComponent(location.origin)，只接受当前服的完整返回格式。
+        String server = home.substring(0, home.length() - 1).replace("://", "%3A%2F%2F");
+        String prefix = "lycansync://qq?server=" + server + "#request=";
+        if (!link.startsWith(prefix)) return null;
+        String request = link.substring(prefix.length());
+        return REQUEST.matcher(request).matches() ? request : null;
     }
 
     Source source(String url, String method, boolean mainFrame) {
