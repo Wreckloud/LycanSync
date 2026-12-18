@@ -186,7 +186,8 @@ onScopeDispose(() => { document.removeEventListener('visibilitychange', closureV
       <div class="settings-toggle-group owner-account-actions">
         <div class="settings-action-row">
           <div><strong>服主登录</strong>
-            <small>换设备时，在服务器部署目录运行以下命令，生成一次性登录链接。</small>
+            <small v-if="multiDeviceEnabled()">添加设备请到「账号设置 → 管理设备」配对。仅在找回账号时使用下方命令，确认登录会退出其他设备并取消待确认的服主转让。</small>
+            <small v-else>换设备时，在服务器部署目录运行以下命令，生成一次性登录链接。</small>
             <OwnerCommand :command="OWNER_LOGIN_COMMAND" />
           </div>
         </div>

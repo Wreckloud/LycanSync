@@ -108,5 +108,13 @@ for (const role of ['成员', '服主', '旧服务器服主']) test(`${role}在�
     await expect(dialog).not.toContainText(pairing.deviceName);
     await expect(dialog).toContainText('书房电脑');
     expect(paired).toBe(false);
+    if (owner) {
+      await dialog.getByRole('button', { name: '关闭' }).click();
+      await page.getByRole('button', { name: '服主管理', exact: true }).click();
+      const actions = page.locator('.owner-account-actions');
+      await expect(actions).toContainText('添加设备请到「账号设置 → 管理设备」配对');
+      await expect(actions).toContainText('确认登录会退出其他设备并取消待确认的服主转让');
+      await expect(actions).toContainText('sudo python3 install.py --owner-login');
+    }
   } finally { await context.close(); }
 });
