@@ -19,7 +19,7 @@ createApp({ setup() {
   window.quickControlsTest = state;
   const source = shallowRef(null);
   return () => h('div', { class:'callbar', style:'position:fixed;bottom:20px;right:20px' }, [h(CallControls, {
-    connected:true, desktop:true, microphoneEnabled:true, microphoneIntent:true, microphoneBusy:false,
+    connected:true, desktop:true, microphoneEnabled:true,
     microphoneLevel:0.3, inputLevelPercent:30, listening:true, inputGain:1, outputVolume:1,
     shareBusy:false, choosingSource:false, shareLimitReached:false, quality:'standard', shareAudio:true, audioMode:'process',
     recordingElapsed:'03:24',

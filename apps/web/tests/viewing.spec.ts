@@ -75,7 +75,7 @@ import { useScreenAnnotations } from '/src/rtc/screenAnnotations.ts';
 import { startRoomLatency } from '/src/rtc/roomLatency.ts';
 export function useRtcRoom(options) {
   const revision = ref(0), status = ref('idle'), room = shallowRef(null), participants = shallowRef([]);
-  const listening = ref(true), microphoneIntent = ref(false), microphoneEnabled = ref(false);
+  const listening = ref(true), microphoneIntent = ref(false), microphoneEnabled = ref(false), busySources = ref([]);
   const remoteControlShares = ref({}), remoteControlActive = ref(null), remoteControlPending = ref(null);
   const remoteControlAvailable = ref({}), remoteControlRequest = ref(null);
   const controlApprovals = [];
@@ -142,6 +142,7 @@ export function useRtcRoom(options) {
   };
   const friends = ['A','B','C','D','E','F','G','H'].map((id) => makeParticipant(id, '成员' + id));
   window.__viewingTest = {
+    holdMicrophoneStart: false,
     addShareAudio(ids) {
       shareAudioContext ??= new AudioContext();
       for (const id of ids) {
@@ -271,7 +272,7 @@ export function useRtcRoom(options) {
     void shareAudioContext?.close();
     for (const { video, source } of screenSources.values()) { video.stop(); source.stop(); }
   }, { once: true });
-  return { revision, status, room, participants, notice: ref(''), busySources: ref([]),
+  return { revision, status, room, participants, notice: ref(''), busySources,
     async startApplicationAudio() { throw new Error('此观看测试未模拟应用声音采集'); },
     async stopApplicationAudio() {},
     get screenShareActive() { void revision.value; return local.isScreenShareEnabled; },
@@ -303,7 +304,12 @@ export function useRtcRoom(options) {
     setMicrophoneInputGain() {}, setMicrophoneProcessing() {}, setRemoteAudioSubscribed() {},
     async sendEntranceSound() {}, async toggleMedia(source) {
       if (source !== Track.Source.Microphone || status.value !== 'connected') return;
-      microphoneIntent.value = !microphoneEnabled.value;
+      microphoneIntent.value = !microphoneEnabled.value && !busySources.value.includes(source);
+      if (microphoneIntent.value && window.__viewingTest.holdMicrophoneStart) {
+        busySources.value = [source];
+        return;
+      }
+      busySources.value = [];
       if (microphoneIntent.value) listening.value = true;
       microphoneEnabled.value = listening.value && microphoneIntent.value;
       local.isMicrophoneEnabled = microphoneEnabled.value; revision.value++;
@@ -332,6 +338,26 @@ export function useRtcRoom(options) {
 async function sharing(page: Page, ids: string[]) {
   await page.evaluate((identities) => (window as unknown as { __viewingTest: { sharing(ids: string[]): void } }).__viewingTest.sharing(identities), ids);
 }
+
+test('开麦立即提示准备中，成员卡和底栏均可取消', async ({ page }, testInfo) => {
+  const bar = page.getByTestId('callbar');
+  await bar.getByRole('button', { name: '关闭麦克风' }).click();
+  await page.evaluate(() => {
+    (window as unknown as { __viewingTest: { holdMicrophoneStart: boolean } }).__viewingTest.holdMicrophoneStart = true;
+  });
+  await bar.getByRole('button', { name: '开启麦克风' }).click();
+  await expect(bar.getByText('正在准备麦克风…')).toBeVisible({ timeout: 500 });
+  await expect(page.locator('.microphone-starting')).toHaveCount(2);
+  const card = page.getByTestId('participant-card').filter({ has: page.getByRole('button', { name: '取消开麦' }) });
+  await bar.screenshot({ path: testInfo.outputPath('microphone-starting.png') });
+  await card.screenshot({ path: testInfo.outputPath('microphone-card.png') });
+  await card.getByRole('button', { name: '取消开麦' }).click();
+  await expect(page.locator('.microphone-starting')).toHaveCount(0);
+  await page.getByRole('button', { name: '开启自己的麦克风' }).click();
+  await bar.getByRole('button', { name: '取消开麦' }).click();
+  await expect(bar.getByText('正在准备麦克风…')).toHaveCount(0);
+  await expect(bar.getByRole('button', { name: '开启麦克风' })).toBeEnabled();
+});
 
 test('右侧栏收起后仍能使用语音面板、麦克风和共享预览', async ({ page }, testInfo) => {
   const callbar = page.getByTestId('callbar');

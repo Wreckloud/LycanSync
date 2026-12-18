@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue';
-import { Circle, Fullscreen, HeadphoneOff, Headphones, MicOff } from '@lucide/vue';
+import { Circle, Fullscreen, HeadphoneOff, Headphones, LoaderCircle, MicOff } from '@lucide/vue';
 import { Track, VideoQuality, type Participant, type RemoteTrackPublication } from 'livekit-client';
 import ViewingConnectionStatus from './ViewingConnectionStatus.vue';
 import type { MediaDiagnosticsSnapshot } from '../diagnostics/mediaDiagnostics';
@@ -24,6 +24,7 @@ const props = withDefaults(defineProps<{
   recordingElapsed?: string;
   isListening: boolean | null;
   localMicrophoneEnabled?: boolean;
+  localMicrophoneTransition?: 'starting' | 'stopping';
   localSpeaking?: boolean;
   avatar?: string;
   variant?: 'card' | 'viewer';
@@ -417,9 +418,11 @@ onBeforeUnmount(() => {
         <template v-else>正在控制 {{ remoteControlName || media.name }} · {{ inputBlocked ? '操作已暂停' : !videoReady ? '等待画面就绪' : inputArmed ? 'Esc 退出' : '点击画面开始操作' }}</template>
       </small>
       <button v-if="variant === 'card' && isLocal" type="button" class="participant-state participant-state-button"
-        :class="{ 'is-off': !media.microphone }"
-        :aria-label="media.microphone ? '关闭自己的麦克风' : '开启自己的麦克风'" @click="emit('toggleMicrophone')">
-        <VoiceLevelMic v-if="media.microphone" :size="14" :level="speaking ? 1 : 0" :steps="1" /><MicOff v-else :size="14" />
+        :class="{ 'is-off': !media.microphone && localMicrophoneTransition !== 'starting' }"
+        :disabled="localMicrophoneTransition === 'stopping'"
+        :aria-label="localMicrophoneTransition === 'starting' ? '取消开麦' : media.microphone ? '关闭自己的麦克风' : '开启自己的麦克风'" @click="emit('toggleMicrophone')">
+        <LoaderCircle v-if="localMicrophoneTransition === 'starting'" class="microphone-starting" :size="14" aria-hidden="true" />
+        <VoiceLevelMic v-else-if="media.microphone" :size="14" :level="speaking ? 1 : 0" :steps="1" /><MicOff v-else :size="14" />
       </button>
       <MemberAudioControls v-else-if="variant === 'card'" :name="media.name" :share-audio="Boolean(shareAudio && shareAudioListening)"
         :share-volume="shareVolume" :voice="{ volume: playbackVolume, label: remoteAudioLabel, speaking }"

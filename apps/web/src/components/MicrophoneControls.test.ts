@@ -8,20 +8,20 @@ import VoiceLevelMic from './VoiceLevelMic.vue';
 
 afterEach(() => vi.unstubAllGlobals());
 
-async function renderControls(enabled: boolean, listening: boolean, busy = false, intent = true) {
+async function renderControls(enabled: boolean, listening: boolean, transition?: 'starting' | 'stopping') {
   vi.stubGlobal('document', { fullscreenEnabled: false });
   const participant = { identity: 'local', name: '自己', isMicrophoneEnabled: true,
     isSpeaking: true, isScreenShareEnabled: false, getTrackPublication: () => undefined } as unknown as Participant;
   const controls = await renderToString(createSSRApp(CallControls, {
-    connected: true, desktop: true, microphoneEnabled: enabled, microphoneIntent: intent,
-    microphoneBusy: busy, microphoneLevel: 0, inputLevelPercent: 0, listening, inputGain: 1,
+    connected: true, desktop: true, microphoneEnabled: enabled, microphoneTransition: transition,
+    microphoneLevel: 0, inputLevelPercent: 0, listening, inputGain: 1,
     outputVolume: 1, sharing: false, shareBusy: false, choosingSource: false, shareLimitReached: false,
     quality: 'standard', shareAudio: false, audioMode: 'unavailable',
   }));
   const cards = await Promise.all((['card'] as const).map((variant) =>
     renderToString(createSSRApp(ParticipantCard, {
       participant, revision: 0, isLocal: true, isListening: listening,
-      localMicrophoneEnabled: enabled, variant,
+      localMicrophoneEnabled: enabled, localMicrophoneTransition: transition, variant,
     }))));
   return { controls, cards };
 }
@@ -39,7 +39,7 @@ describe('本机麦克风按钮的权威状态', () => {
   });
 
   it('SDK 仍报告开麦时，底栏和成员卡仍一致显示禁发和停止收听', async () => {
-    const { controls, cards } = await renderControls(false, false, true);
+    const { controls, cards } = await renderControls(false, false, 'stopping');
     expect(controls).toContain('lucide-mic-off');
     expect(controls).toContain('lucide-headphone-off');
     for (const html of cards) {
@@ -59,11 +59,14 @@ describe('本机麦克风按钮的权威状态', () => {
   });
 
   it('开麦启动中仍可点击关闭，而停止清理中禁止重复启动', async () => {
-    const pending = await renderControls(false, true, true);
-    const button = pending.controls.match(/<button[^>]*aria-label="关闭麦克风"[^>]*>/)?.[0];
-    expect(button).toBeDefined();
-    expect(button).not.toContain('disabled');
-    const stopping = await renderControls(false, true, true, false);
+    const pending = await renderControls(false, true, 'starting');
+    for (const html of [pending.controls, ...pending.cards]) {
+      const button = html.match(/<button[^>]*aria-label="取消开麦"[^>]*>.*?<\/button>/)?.[0];
+      expect(button).toContain('microphone-starting');
+      expect(button).not.toMatch(/disabled|is-off|voice-level-mic/);
+    }
+    const stopping = await renderControls(false, true, 'stopping');
+    expect(stopping.cards[0]).toMatch(/<button[^>]*disabled[^>]*aria-label="开启自己的麦克风"/);
     const stoppingButton = stopping.controls.match(/<button[^>]*aria-label="开启麦克风"[^>]*>/)?.[0];
     expect(stoppingButton).toContain('disabled');
     expect(stoppingButton).toContain('is-microphone-stopping');

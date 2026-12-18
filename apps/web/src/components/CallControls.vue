@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
-import { ChevronDown, ChevronLeft, ChevronRight, Disc3, HeadphoneOff, Headphones, MicOff, MonitorUp, MonitorX, Settings, SlidersHorizontal, Volume2 } from '@lucide/vue';
+import { ChevronDown, ChevronLeft, ChevronRight, Disc3, HeadphoneOff, Headphones, LoaderCircle, MicOff, MonitorUp, MonitorX, Settings, SlidersHorizontal, Volume2 } from '@lucide/vue';
 import VoiceLevelMic from './VoiceLevelMic.vue';
 import RangeValue from './RangeValue.vue';
 import { AUDIO_VOLUME_MAX, AUDIO_VOLUME_STEP } from '../rtc/audioPreferences';
@@ -16,7 +16,7 @@ import { useOutsidePress } from './useOutsidePress';
 
 const props = withDefaults(defineProps<{
   connected: boolean; desktop: boolean;
-  microphoneEnabled: boolean; microphoneIntent: boolean; microphoneBusy: boolean; microphoneLevel: number; microphoneTransmitting?: boolean; inputLevelPercent: number;
+  microphoneEnabled: boolean; microphoneTransition?: 'starting' | 'stopping'; microphoneLevel: number; microphoneTransmitting?: boolean; inputLevelPercent: number;
   listening: boolean; inputGain: number; outputVolume: number;
   memberVolumes?: { identity: string; name: string; volume: number }[];
   sharing: boolean; shareBusy: boolean; choosingSource: boolean; shareLimitReached: boolean;
@@ -178,10 +178,12 @@ onScopeDispose(() => {
 <template>
   <div ref="root" class="call-controls" :style="{ '--call-menu-max-height': menuMaxHeight + 'px' }" @keydown.esc="escape" @focusout="dismissAfterFocus">
     <div class="call-control-split">
-      <button type="button" class="icon-button call-control-main" :aria-label="microphoneEnabled || (microphoneBusy && microphoneIntent) ? '关闭麦克风' : '开启麦克风'"
-        :class="{ 'is-off': !microphoneEnabled, 'is-microphone-stopping': connected && microphoneBusy && !microphoneIntent }"
-        :disabled="!connected || (microphoneBusy && !microphoneIntent)" @click="emit('microphone')">
-        <VoiceLevelMic v-if="microphoneEnabled" :size="17" :level="microphoneLevel"
+      <button type="button" class="icon-button call-control-main"
+        :aria-label="microphoneTransition === 'starting' ? '取消开麦' : microphoneEnabled ? '关闭麦克风' : '开启麦克风'"
+        :class="{ 'is-off': !microphoneEnabled && microphoneTransition !== 'starting', 'is-microphone-stopping': microphoneTransition === 'stopping' }"
+        :disabled="!connected || microphoneTransition === 'stopping'" @click="emit('microphone')">
+        <LoaderCircle v-if="microphoneTransition === 'starting'" class="microphone-starting" :size="17" aria-hidden="true" />
+        <VoiceLevelMic v-else-if="microphoneEnabled" :size="17" :level="microphoneLevel"
           :class="{ 'is-transmission-blocked': microphoneTransmitting === false }" /><MicOff v-else :size="17" />
       </button>
       <button type="button" class="call-control-more" aria-label="麦克风选项" :aria-expanded="menu === 'microphone'"
@@ -203,7 +205,7 @@ onScopeDispose(() => {
           <button type="button" class="call-shortcut-hint" @click="openShortcutSettings">请先为按键发言设置快捷键<ChevronRight :size="14" /></button>
         </ExpandSection>
         <label class="call-share-audio"><span>智能声音处理</span><input type="checkbox" :checked="processingEnabled"
-          :indeterminate="processingPartial" :aria-checked="processingPartial ? 'mixed' : !!processingEnabled" :disabled="microphoneBusy" @change="toggleProcessing" /></label>
+          :indeterminate="processingPartial" :aria-checked="processingPartial ? 'mixed' : !!processingEnabled" :disabled="Boolean(microphoneTransition)" @change="toggleProcessing" /></label>
         <InlineFeedback :message="microphoneError" />
         <div class="call-menu-divider" role="separator" />
         <button type="button" class="call-menu-action" @click="openAudioSettings"><Settings :size="15" />{{ settingsSectionTitle('audio') }}<ChevronRight class="call-menu-chevron" :size="14" /></button>
