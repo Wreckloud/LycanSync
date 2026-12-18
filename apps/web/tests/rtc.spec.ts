@@ -419,13 +419,21 @@ test('自定义入场音通过房间数据流播放给已在语音中的成员',
   }
 });
 
-test('标准共享发布中间层，观看区弹出、占满窗口和关闭不影响小预览或群聊', async ({ browser, context, page }, testInfo) => {
+for (const { title, quality, bitrates } of [
+  { title: '标准共享发布中间层', quality: 'standard', bitrates: [1_000_000, 2_000_000, 10_000_000] },
+  { title: '默认游戏共享发布两层', quality: undefined, bitrates: [1_000_000, 18_000_000] },
+]) test(title + '，观看区弹出、占满窗口和关闭不影响小预览或群聊', async ({ browser, context, page }, testInfo) => {
   const teammate = await browser.newContext({
     baseURL: webBaseUrl, permissions: ['microphone'], viewport: { width: 1440, height: 1000 },
   });
   try {
     await installSyntheticMedia(context);
     await installSyntheticMedia(teammate, { width: 1920, height: 1080 });
+    if (quality) {
+      await teammate.addInitScript((quality) => {
+        localStorage.setItem('lycansync.screen-share-quality', JSON.stringify({ quality, customQuality: { resolution: 1080, fps: 60 } }));
+      }, quality);
+    }
     const otherPage = await teammate.newPage();
     await join(page, '苏州小狼');
     await join(otherPage, '福州小狼');
@@ -434,17 +442,13 @@ test('标准共享发布中间层，观看区弹出、占满窗口和关闭不�
       const video = window.__rtcTest.captureOptions?.video as MediaTrackConstraints;
       return { width: video.width, height: video.height, frameRate: video.frameRate };
     })).toEqual({ width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: 60 });
+    // SDK 把发送优先级放在第一层，主画面在最后一层。
     await expect.poll(() => otherPage.evaluate(() => window.__rtcTest.peers.flatMap((peer) => peer.getSenders())
       .filter((sender) => sender.track?.kind === 'video')
-      .flatMap((sender) => sender.getParameters().encodings ?? [])
-      .map((encoding) => ({ maxBitrate: encoding.maxBitrate, maxFramerate: encoding.maxFramerate, priority: encoding.priority }))))
-      .toContainEqual(expect.objectContaining({ maxBitrate: 6_000_000, maxFramerate: 60 }));
-    // SDK 把整条发送轨道的优先级放在第一个编码层，不随主层所在位置变化。
-    expect(await otherPage.evaluate(() => window.__rtcTest.peers.flatMap((peer) => peer.getSenders())
-      .find((sender) => sender.track?.kind === 'video')?.getParameters().encodings[0].priority)).toBe('high');
-    await expect.poll(() => otherPage.evaluate(() => window.__rtcTest.peers.flatMap((peer) => peer.getSenders())
-      .filter((sender) => sender.track?.kind === 'video')
-      .map((sender) => sender.getParameters().encodings.map(layer => layer.maxBitrate)))).toEqual([[1_000_000, 2_000_000, 6_000_000]]);
+      .map((sender) => {
+        const layers = sender.getParameters().encodings;
+        return { bitrates: layers.map(layer => layer.maxBitrate), mainFps: layers.at(-1)?.maxFramerate, priority: layers[0]?.priority };
+      }))).toEqual([{ bitrates, mainFps: 60, priority: 'high' }]);
     await expect(page.getByTestId('participant-card').locator('video')).toHaveCount(1);
     const viewer = await openSharedViewer(page, '福州小狼');
     const focusedVideo = viewer.getByTestId('viewer-screen').locator('video');
@@ -519,8 +523,10 @@ test('双人同时语音和共享：实际收包、多画面观看、静音、�
     await expect(page.locator('video')).toHaveCount(2);
     const remoteCard = page.getByTestId('participant-card').filter({ hasText: '福州小狼' });
     const remoteMic = remoteCard.getByRole('button', { name: /福州小狼(?:麦克风已开启|正在说话).*点击取消收听/ });
+    const volumeRail = remoteCard.locator('.volume-rail');
     await remoteMic.hover();
     await expect(remoteMic).toHaveAttribute('aria-description', /100%/);
+    await expect(volumeRail).toHaveCSS('opacity', '1');
     await page.mouse.wheel(0, -100);
     await expect(remoteMic).toHaveAttribute('aria-description', /105%/);
     await page.getByRole('button', { name: '收听选项', exact: true }).click();
@@ -530,13 +536,15 @@ test('双人同时语音和共享：实际收包、多画面观看、静音、�
     await volume.fill('2');
     await page.getByRole('button', { name: '收听选项', exact: true }).click();
     await remoteMic.click();
-    await expect(remoteCard.getByRole('button', { name: /福州小狼已取消收听，点击恢复收听/ })).toBeVisible();
-    await expect(remoteCard.locator('.participant-volume-popover')).toHaveCount(0);
+    const mutedMic = remoteCard.getByRole('button', { name: /福州小狼已取消收听，点击恢复收听/ });
+    await expect(mutedMic).toHaveAttribute('aria-description', '当前音量 0%');
     await expect(page.locator('audio')).toHaveCount(0);
     await expect(otherPage.getByTestId('participant-card').filter({ hasText: '苏州小狼' })
       .getByRole('button', { name: /苏州小狼(?:麦克风已开启|正在说话).*点击取消收听/ })).toBeVisible();
-    await remoteCard.getByRole('button', { name: /福州小狼已取消收听，点击恢复收听/ }).click();
-    await expect(remoteCard.locator('.participant-volume-popover')).toHaveCount(0);
+    await mutedMic.click();
+    await expect(remoteMic).toHaveAttribute('aria-description', '当前音量 200%');
+    await page.mouse.move(0, 0);
+    await expect(volumeRail).toHaveCount(0);
     await expect(page.locator('audio')).toHaveCount(1);
     await expect.poll(() => page.evaluate(() => {
       const key = Object.keys(localStorage).find((item) => item.startsWith('lycansync.audio-preferences.v1.'));
