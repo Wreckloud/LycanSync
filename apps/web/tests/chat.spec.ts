@@ -111,10 +111,13 @@ for (const side of ['左', '右']) test(`靠${side}时纯文字修改保留发�
   await more.click();
   await expect(hint).toHaveCount(0);
   await expect(menu.getByRole('button')).toHaveClass([/chat-edit-action/, /chat-delete-action/]);
+  await expect(menu).toHaveCSS('box-shadow', 'none');
+  await expect(edit).toHaveCSS('height', '32px');
   await expect(edit).toBeFocused();
   expect(await row.boundingBox()).toEqual(originalBounds);
   const rect = (await row.boundingBox())!;
   const popup = (await menu.boundingBox())!;
+  expect(popup.width).toBeLessThanOrEqual(110);
   const y = Math.min(rect.y, popup.y) - 10;
   await page.screenshot({ path: testInfo.outputPath('more.png'), animations: 'disabled', clip: {
     x: rect.x - 10, y, width: rect.width + 20, height: Math.max(rect.y + rect.height, popup.y + popup.height) - y + 10,
@@ -864,6 +867,8 @@ test.describe('自适应群聊', () => {
     await expect(menu.getByRole('button')).toHaveClass([
       /chat-copy-action/, /chat-reply-action/, /chat-edit-action/, /chat-delete-action/,
     ]);
+    await expect(menu).toHaveCSS('box-shadow', 'none');
+    await expect(menu.locator('.chat-edit-action')).toHaveCSS('height', '42px');
     await page.keyboard.press('Escape');
     await expect(menu).toHaveCount(0);
 
