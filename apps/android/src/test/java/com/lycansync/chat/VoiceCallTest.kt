@@ -47,7 +47,7 @@ class VoiceCallTest {
 
     private fun checkCall(open: Boolean, check: suspend (VoiceCall) -> Unit) = runBlocking {
         Dispatchers.setMain(coroutineContext[ContinuationInterceptor] as CoroutineDispatcher)
-        val call = VoiceCall(group, room, session, { phase, mic, _ -> updates.trySend(phase to mic) },
+        val call = VoiceCall(group, room, session, { phase, mic, _ -> updates.trySend(phase to mic) }, {},
             { _, _ -> updates.trySend("ended" to false) })
         try {
             `when`(session.join(group)).thenReturn(VoiceSession.Connection("ws://localhost", "fixture"))
@@ -118,6 +118,23 @@ class VoiceCallTest {
         verify(session).activate("me", "old-device")
         verify(session).join(group)
         verify(local).setMicrophoneEnabled(true)
+    }
+
+    @Test
+    fun membersAreOnlyVisibleDuringActiveCall() = checkCall(false) { call ->
+        val friend = mock(RemoteParticipant::class.java)
+        val identity = Participant.Identity("friend")
+        `when`(friend.identity).thenReturn(identity)
+        `when`(friend.isSpeaking).thenReturn(true)
+        `when`(room.remoteParticipants).thenReturn(mapOf(identity to friend))
+        assertEquals(emptyList<VoiceCall.Member>(), call.members())
+        allowMedia()
+        assertEquals(listOf("friend", "me"), call.members().map { it.identity })
+        assertEquals(true, call.members().first().speaking)
+        assertEquals(true, call.members().last().self)
+        events.emit(RoomEvent.Reconnecting(room))
+        assertEquals("reconnecting" to false, updates.receive())
+        assertEquals(emptyList<VoiceCall.Member>(), call.members())
     }
 
     @Test

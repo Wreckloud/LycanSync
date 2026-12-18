@@ -35,6 +35,7 @@ internal class VoiceCall(
     private val room: Room,
     private val session: VoiceSession,
     private val changed: (phase: String, microphone: Boolean, notice: String) -> Unit,
+    private val membersChanged: () -> Unit,
     private val ended: (String, Job) -> Unit
 ) {
     private val lifetime = SupervisorJob()
@@ -47,6 +48,17 @@ internal class VoiceCall(
     private var microphoneJob: Job? = null
     private var cleanup: Job? = null
     private val closed get() = !lifetime.isActive
+
+    data class Member(val identity: String, val name: String, val speaking: Boolean, val mic: Boolean, val self: Boolean)
+
+    fun members(): List<Member> {
+        if (closed || activeSid == null || !authorized()) return emptyList()
+        return (room.remoteParticipants.values + local).mapNotNull { person ->
+            val identity = person.identity?.value ?: return@mapNotNull null
+            Member(identity, person.name.orEmpty(), person.isSpeaking,
+                if (person === local) microphone else person.isMicrophoneEnabled, person === local)
+        }
+    }
 
     fun start(openMicrophone: Boolean) {
         changed("joining", false, "")
@@ -81,6 +93,12 @@ internal class VoiceCall(
                     is RoomEvent.Reconnected -> launch { authorize(false) }
                     is RoomEvent.Disconnected -> stop("语音已断开。")
                     else -> Unit
+                }
+                if (!closed && activeSid != null && (event is RoomEvent.ActiveSpeakersChanged ||
+                        event is RoomEvent.ParticipantConnected || event is RoomEvent.ParticipantDisconnected ||
+                        event is RoomEvent.ParticipantNameChanged || event is RoomEvent.TrackPublished ||
+                        event is RoomEvent.TrackUnpublished || event is RoomEvent.TrackMuted || event is RoomEvent.TrackUnmuted)) {
+                    membersChanged()
                 }
             }
         }

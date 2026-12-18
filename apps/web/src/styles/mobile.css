@@ -1,3 +1,6 @@
+.mobile-workspace .mobile-panel { max-height: none; background: var(--panel-sidebar); }
+.mobile-workspace .chat-heading:not(:has(.chat-sync-status)) { display: none; }
+.mobile-workspace .chat-panel:not(:has(.chat-sync-status)) { grid-template-rows: minmax(0, 1fr) auto; }
 .mobile-workspace .group-conversation { grid-template-rows: minmax(0, 1fr) 62px; }
 .mobile-workspace .conversation-main { grid-row: 1; }
 .mobile-workspace .group-conversation > .personal-card { min-height: 0; padding-block: 6px; }

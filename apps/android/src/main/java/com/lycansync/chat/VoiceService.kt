@@ -17,6 +17,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
@@ -64,7 +65,7 @@ class VoiceService : Service() {
                 lastLeave?.join()
                 try {
                     val room = LiveKit.create(applicationContext)
-                    val next = VoiceCall(id, room, session, ::changed) { notice, cleanup ->
+                    val next = VoiceCall(id, room, session, ::changed, ::updateMembers) { notice, cleanup ->
                         lastLeave = cleanup
                         finish(notice)
                     }
@@ -123,14 +124,30 @@ class VoiceService : Service() {
         }
     }
 
+    private var lastMembers = emptyList<VoiceCall.Member>()
+
+    private fun updateMembers() {
+        val next = call?.members().orEmpty()
+        if (lastMembers == next) return
+        lastMembers = next
+        sync()
+    }
+
     private fun changed(state: String, enabled: Boolean, notice: String) {
+        lastMembers = call?.members().orEmpty()
         phase = state
         microphone = enabled
         sync(notice)
     }
 
     internal fun sync(notice: String = "") {
-        listener?.invoke(JSONObject().put("phase", phase).put("groupId", group?.toString() ?: JSONObject.NULL)
+        val send = listener ?: return
+        val people = JSONArray()
+        for (member in lastMembers) {
+            people.put(JSONObject().put("identity", member.identity).put("name", member.name)
+                .put("speaking", member.speaking).put("mic", member.mic).put("self", member.self))
+        }
+        send(JSONObject().put("members", people).put("phase", phase).put("groupId", group?.toString() ?: JSONObject.NULL)
             .put("microphone", microphone).put("notice", notice).toString())
     }
 

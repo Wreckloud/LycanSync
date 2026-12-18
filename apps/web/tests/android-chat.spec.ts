@@ -208,7 +208,11 @@ test('原生语音仅主动加入时接管，本机切群需确认，撤销登�
     let groupId: string | null = null;
     const calls: string[] = [];
     const publish = (phase: string, microphone: boolean) => window.dispatchEvent(new CustomEvent('lycan:voice', {
-      detail: { phase, microphone, groupId, notice: '' },
+      detail: { phase, microphone, groupId, notice: '', members: groupId ? [
+        { identity: 'a', name: '小灰', speaking: true, mic: true, self: false },
+        { identity: 'b', name: '阿夏', speaking: false, mic: true, self: false },
+        { identity: 'c', name: '小白', speaking: false, mic: microphone, self: true },
+      ] : [] },
     }));
     Object.assign(window, {
       lycanSession: { restore: () => login, requiresLogin: () => false, clear: () => true },
@@ -244,9 +248,17 @@ test('原生语音仅主动加入时接管，本机切群需确认，撤销登�
   await expect(page.getByTestId('callbar')).toContainText(groups[0].name);
   await button('关闭麦克风').tap();
   await page.screenshot({ path: testInfo.outputPath('voice.png'), animations: 'disabled' });
+  await expect(page.locator('.viewing-fold')).toHaveCount(0);
+  const grip = page.locator('.mobile-grip');
+  await expect(page.locator('.mobile-cards .is-speaking strong')).toHaveText('小灰');
+  await grip.tap();
+  await expect(button('展开成员卡片')).toBeVisible();
+  await grip.tap();
+  await expect(button('收起成员卡片')).toBeVisible();
   await button('打开麦克风').tap();
   await button('群聊').tap();
   await rail.last().tap();
+  await expect(grip).toHaveCount(0);
   await join.tap();
   await button('取消').tap();
   expect(await calls()).toEqual([groups[0].id, 'false', 'true']);

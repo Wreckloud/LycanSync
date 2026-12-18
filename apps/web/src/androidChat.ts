@@ -32,7 +32,16 @@ export const androidQq = qq && {
   },
 };
 
+export interface AndroidVoiceMember {
+  identity: string;
+  name: string;
+  speaking: boolean;
+  mic: boolean;
+  self: boolean;
+}
+
 export interface AndroidVoiceState {
+  members: AndroidVoiceMember[];
   groupId: string | null;
   phase: 'idle' | 'joining' | 'connected' | 'reconnecting';
   microphone: boolean;

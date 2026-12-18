@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { androidChat, androidVoice, type AndroidVoiceState } from './androidChat';
+import MobileVoicePanel from './components/MobileVoicePanel.vue';
 import MobileBar from './components/MobileBar.vue';
 import './styles/mobile.css';
 import { applicationAudioName, screenAudioPublication } from './rtc/applicationAudio';
@@ -1075,7 +1076,8 @@ watch(() => connected.value ? rtc.room : null, (room, _, onCleanup) => {
   onCleanup(() => clearTimeout(timer));
 });
 const showingJoinedGroup = computed(() => joinedGroupId.value !== null && selectedGroupId.value === joinedGroupId.value);
-const voicePreview = useRoomSummary(selectedGroupId, computed(() => !showingJoinedGroup.value),
+const nativeHere = computed(() => nativeCall.value?.phase === 'connected' && nativeCall.value.groupId === selectedGroupId.value);
+const voicePreview = useRoomSummary(selectedGroupId, computed(() => !showingJoinedGroup.value && !nativeHere.value),
   (message) => { summaryError.value = message; }, roomSummaryRefreshVersion, (groupId, summary) => {
     if (locallyLeftVoiceGroupId.value === groupId
       && !summary.participants.some(participant => participant.participantIdentity === leavingIdentity)) {
@@ -1661,6 +1663,10 @@ function participantListening(participant: Participant) {
         <Transition :css="false" @before-enter="voicePanelMotion.beforeEnter" @leave="voicePanelMotion.leave">
           <section v-if="showingJoinedGroup && groupParticipants.length > 0" key="call" ref="viewingTarget" class="voice-panel"
             :class="{ 'is-viewing': viewingWindows?.inlineExpanded }" aria-label="当前语音成员" />
+          <section v-else-if="nativeHere && nativeCall" key="native" ref="viewingTarget" class="voice-panel mobile-panel"
+            :inert="!!drawer" aria-label="当前语音成员">
+            <MobileVoicePanel :members="nativeCall.members" :name="previewParticipantName" :avatar="previewParticipantAvatar" />
+          </section>
           <section v-else-if="!showingJoinedGroup && previewCount > 0" key="preview" ref="voicePreviewTarget" class="voice-panel voice-preview" aria-label="当前语音成员预览">
             <div class="voice-preview-content">
               <div class="voice-heading"><span><AudioLines :size="15" />语音中</span><small data-testid="room-summary-count">{{ previewCount }} 人</small></div>
@@ -1837,7 +1843,7 @@ function participantListening(participant: Participant) {
       @choose="chooseCaptureSource" @refresh-thumbnails="refreshVisibleSourceThumbnails" @preview-loaded="reportRenderedPreviews"
       @close="selectCaptureSource(null)" @confirm="(settings, pictureOnly) => selectCaptureSource(selectedCaptureSourceId, settings, pictureOnly)" />
     </DialogTransition>
-    <ScreenShareWindows ref="viewingWindows" :snapshot="diagnosticReport.latest.value" :rtc="rtc" :group-name="joinedGroup?.name ?? ''"
+    <ScreenShareWindows v-if="!androidChat" ref="viewingWindows" :snapshot="diagnosticReport.latest.value" :rtc="rtc" :group-name="joinedGroup?.name ?? ''"
       :recording-elapsed="recording.state.value.phase === 'recording' ? recording.elapsed.value : undefined"
       :inline-target="viewingTarget" :inline-visible="mainWindowVisible && !settingsPresented"
       :avatar="participantAvatar"
