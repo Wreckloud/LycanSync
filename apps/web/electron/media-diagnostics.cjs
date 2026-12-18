@@ -149,7 +149,7 @@ async function readDiagnosticEvents(path, startedAt, endedAt) {
           'microphoneModuleLoadFailed', 'microphoneCaptureStartFailed', 'microphoneProcessingFailed',
           'microphoneCapturePipeFailed', 'microphoneCaptureStartTimedOut', 'microphoneCaptureFailed',
           'microphoneDeviceUnavailable', 'invalidMicrophoneCommand', 'obsAudioProtocolInvalid',
-          'microphoneDeliveryExited', 'microphoneRequestTimedOut', 'microphoneCaptureStopFailed', 'microphoneCapturePipeClosed',
+          'microphoneDeliveryExited', 'microphoneWorkletClosed', 'microphoneRequestTimedOut', 'microphoneCaptureStopFailed', 'microphoneCapturePipeClosed',
           'microphoneCaptureInvalidPacket', 'microphoneCaptureBufferOverflow',
           'recordingShareUnavailable', 'recordingBusy', 'recordingPathInvalid', 'recordingHardwareEncoderUnavailable',
           'recordingEncoderStartFailed', 'recordingAudioEncoderUnavailable', 'recordingOutputUnavailable',
@@ -170,9 +170,18 @@ async function readDiagnosticEvents(path, startedAt, endedAt) {
         if (stage === 'microphoneSourceFailed' && entry.code === 'microphoneCapturePipeFailed'
             && ['samples', 'open', 'completionEvent', 'write', 'writeWait', 'writeResult', 'shortWrite'].includes(entry.pipePhase)) {
           details.pipePhase = entry.pipePhase;
+          if (typeof entry.stopRequested === 'boolean') details.stopRequested = entry.stopRequested;
           if (Number.isSafeInteger(entry.hostDroppedChunks) && entry.hostDroppedChunks >= 0) details.hostDroppedChunks = entry.hostDroppedChunks;
           if (Number.isInteger(entry.win32Error) && entry.win32Error > 0 && entry.win32Error <= 0xffffffff) {
             details.win32Error = entry.win32Error;
+          }
+        }
+        if (stage === 'microphoneStopFailed' || stage === 'microphoneHostExited') {
+          for (const key of ['hostReady', 'stopAcknowledged']) {
+            if (typeof entry[key] === 'boolean') details[key] = entry[key];
+          }
+          for (const key of ['stopRequestedAfterMs', 'forceAfterMs', 'sinceExitMs']) {
+            if (Number.isSafeInteger(entry[key]) && entry[key] >= 0) details[key] = entry[key];
           }
         }
         if (stage === 'microphoneCaptureFailed' || stage === 'microphonePipeReadResumed') {

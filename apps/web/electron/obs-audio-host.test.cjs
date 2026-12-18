@@ -874,12 +874,18 @@ for (const reason of ['explicit', 'failure', 'startFailure', 'cancelStartup']) t
   await rejectedStart; await rejectedStop;
   assert.equal(bridge.capture.sessionId, 'voice-session');
   assert.equal(f.manager.state.alive, true);
+  const timeout = f.diagnostics.find(entry => entry.stage === 'microphoneStopFailed');
+  assert.equal(timeout.hostReady, !rejectedStart);
+  assert.equal(timeout.stopAcknowledged, false);
+  assert.ok(timeout.forceAfterMs >= 0);
+  assert.equal(timeout.sinceExitMs, undefined);
   await assert.rejects(bridge.capture.stop('voice-session'), /microphoneCaptureStopFailed/);
   await assert.rejects(bridge.capture.start('new-session', settings), /microphoneCaptureAlreadyRunning/);
   f.children[0].emit('exit', 1);
   assert.equal(bridge.capture.sessionId, 'voice-session');
   f.children[0].emit('close', 1);
   assert.equal(bridge.capture.sessionId, undefined);
+  assert.ok(f.diagnostics.find(entry => entry.stage === 'microphoneHostExited').sinceExitMs >= 0);
   assert.equal(f.children.length, 1);
   assert.deepEqual(await bridge.capture.stop('voice-session'), { changed: false });
   const retry = bridge.capture.start('new-session', settings);
@@ -952,6 +958,27 @@ test('主进程和宿主同时收尾时强制退出仍确认停止，退出后�
   assert.equal(f.children.length, 2);
 });
 
+test('进程已退出但标准流未关时继续禁发，区分退出耗时与等待关闭耗时', async context => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = fixture(context, { stopHang: true });
+  await f.started();
+  const stopping = assert.rejects(f.manager.stop('voice-session'), /microphoneCaptureStopFailed/);
+  const child = f.children[0];
+  child.send({ event: 'stopped' });
+  child.emit('exit', 0);
+  context.mock.timers.tick(20);
+  context.mock.timers.tick(20);
+  await stopping;
+  const timeout = f.diagnostics.at(-1);
+  assert.equal(timeout.stopAcknowledged, true);
+  assert.ok(timeout.sinceExitMs >= 0);
+  assert.equal(timeout.forceAfterMs, undefined);
+  assert.equal(child.kills, 0);
+  await assert.rejects(f.start(), /microphoneCaptureAlreadyRunning/);
+  child.emit('close', 0);
+  assert.equal(f.diagnostics.at(-1).stopMode, 'graceful');
+});
+
 test('管道故障保留固定阶段和 Win32 错误，不透传设备或任意阶段', async context => {
   const f = fixture(context);
   await f.started();
@@ -959,13 +986,19 @@ test('管道故障保留固定阶段和 Win32 错误，不透传设备或任意�
     win32Error: 258, hostDroppedChunks: 104, device: 'private-device', message: 'private-message' });
   await delay(0);
   assert.deepEqual(f.diagnostics[1], { stage: 'microphoneSourceFailed', code: 'microphoneCapturePipeFailed',
-    pipePhase: 'writeWait', win32Error: 258, hostDroppedChunks: 104 });
+    pipePhase: 'writeWait', stopRequested: false, win32Error: 258, hostDroppedChunks: 104 });
   const second = fixture(context);
   await second.started();
   second.children[0].send({ event: 'failed', code: 'microphoneCapturePipeFailed', pipePhase: 'private-path', win32Error: -1 });
   await delay(0);
   assert.deepEqual(second.diagnostics[1], { stage: 'microphoneSourceFailed', code: 'microphoneCapturePipeFailed' });
   assert.doesNotMatch(JSON.stringify([f.diagnostics, second.diagnostics]), /private-/);
+  const third = fixture(context);
+  await third.started();
+  const stopped = third.manager.stop('voice-session');
+  third.children[0].send({ event: 'failed', code: 'microphoneCapturePipeFailed', pipePhase: 'write', win32Error: 232 });
+  await stopped;
+  assert.equal(third.diagnostics[1].stopRequested, true);
 });
 
 

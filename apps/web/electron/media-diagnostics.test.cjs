@@ -655,13 +655,17 @@ test('管道故障导出固定阶段与系统错误，不将原始正文或非�
   const path = join(directory, 'events.jsonl'), time = new Date().toISOString();
   await writeFile(path, [
     { stage: 'microphoneSourceFailed', code: 'microphoneCapturePipeFailed', pipePhase: 'writeWait', win32Error: 258,
-      hostDroppedChunks: 73, device: 'private-device', message: 'private-message' },
+      hostDroppedChunks: 73, stopRequested: true, device: 'private-device', message: 'private-message' },
     { stage: 'microphoneSourceFailed', code: 'microphoneCapturePipeFailed', pipePhase: 'private-path', win32Error: 5 },
     { stage: 'microphoneSourceFailed', code: 'microphoneCapturePipeFailed', pipePhase: 'open', win32Error: -1 },
     { stage: 'microphoneSourceFailed', code: 'microphoneDeviceUnavailable', pipePhase: 'write', win32Error: 5 },
     { stage: 'microphonePipeReadResumed', maxPipeReadGapMs: 1240, lastMainStallMs: 970, workletDroppedChunks: -1,
       mainStallWindowMs: 1220, mainStallThreadCpuMs: 24,
       mainDroppedChunks: 4, raw: 'private-audio' },
+    { stage: 'microphoneStopFailed', hostReady: false, stopAcknowledged: false, stopRequestedAfterMs: 410,
+      forceAfterMs: 4000, sinceExitMs: -1 },
+    { stage: 'microphoneHostExited', hostReady: 'private-value', sinceExitMs: 2060, durationMs: 6081 },
+    { stage: 'microphoneCaptureFailed', code: 'microphoneWorkletClosed' },
   ].map(entry => JSON.stringify({ time, ...entry })).join('\n'));
   const events = await readDiagnosticEvents(path, 0, Date.parse(time));
   assert.equal(events[0].pipePhase, 'writeWait'); assert.equal(events[0].win32Error, 258);
@@ -672,6 +676,12 @@ test('管道故障导出固定阶段与系统错误，不将原始正文或非�
   assert.equal(events[4].maxPipeReadGapMs, 1240); assert.equal(events[4].lastMainStallMs, 970);
   assert.equal(events[4].mainStallWindowMs, 1220); assert.equal(events[4].mainStallThreadCpuMs, 24);
   assert.equal(events[4].mainDroppedChunks, 4); assert.equal(events[4].workletDroppedChunks, undefined);
+  assert.equal(events[0].stopRequested, true);
+  assert.equal(events[5].hostReady, false); assert.equal(events[5].stopAcknowledged, false);
+  assert.equal(events[5].stopRequestedAfterMs, 410); assert.equal(events[5].forceAfterMs, 4000);
+  assert.equal(events[5].sinceExitMs, undefined);
+  assert.equal(events[6].sinceExitMs, 2060); assert.equal(events[6].durationMs, 6081);
+  assert.equal(events[7].code, 'microphoneWorkletClosed');
   assert.doesNotMatch(JSON.stringify(events), /private-/);
 });
 

@@ -113,6 +113,8 @@ class ObsAudioHostManager {
       this.fail(state, 'microphoneCaptureStartFailed');
       if (!child.pid) this.close(state, 1);
     });
+    // exit 只说明进程结束，标准流可能仍未关闭。继续以 close 作为回收依据。
+    child.once('exit', () => { state.exitedAt = performance.now(); });
     child.once('close', code => this.close(state, code));
     return state.start;
   }
@@ -181,6 +183,7 @@ class ObsAudioHostManager {
         if (event.code === 'microphoneCapturePipeFailed'
             && ['samples', 'open', 'completionEvent', 'write', 'writeWait', 'writeResult', 'shortWrite'].includes(event.pipePhase)) {
           pipeFailure.pipePhase = event.pipePhase;
+          pipeFailure.stopRequested = Boolean(state.stopping);
           if (Number.isSafeInteger(event.hostDroppedChunks) && event.hostDroppedChunks >= 0) {
             pipeFailure.hostDroppedChunks = event.hostDroppedChunks;
           }
@@ -276,6 +279,18 @@ class ObsAudioHostManager {
     state.startup.clear();
   }
 
+  stopTiming(state) {
+    const now = performance.now();
+    const timing = { hostReady: state.ready, stopAcknowledged: state.stopped };
+    if (state.stopStartedAt !== undefined) {
+      timing.stopRequestedAfterMs = Math.round(state.stopStartedAt - state.startedAt);
+      timing.durationMs = Math.round(now - state.stopStartedAt);
+      if (state.killAt !== undefined) timing.forceAfterMs = Math.round(state.killAt - state.stopStartedAt);
+    }
+    if (state.exitedAt !== undefined) timing.sinceExitMs = Math.round(now - state.exitedAt);
+    return timing;
+  }
+
   close(state, code) {
     if (!state.alive) return;
     const expected = state.stopping && state.stopped && code === 0;
@@ -291,7 +306,7 @@ class ObsAudioHostManager {
     if (state.stopTimedOut) state.onLateClose?.();
     this.onDiagnostic({ stage: 'microphoneHostExited', stopMode: expected ? 'graceful' : state.killed ? 'forced' : 'unexpected',
       ...(Number.isInteger(code) ? { exitCode: code } : {}),
-      ...(state.stopStartedAt !== undefined ? { durationMs: Math.round(performance.now() - state.stopStartedAt) } : {}) });
+      ...this.stopTiming(state) });
     if (state.ready && !state.stopping && !state.failed) this.onFailure(state.sessionId, 'microphoneCaptureFailed');
   }
 
@@ -311,7 +326,7 @@ class ObsAudioHostManager {
     this.rejectRequests(state, 'microphoneCaptureSessionStopped');
     state.stop = state.closed.then(closed => {
       if (!closed) {
-        this.onDiagnostic({ stage: 'microphoneStopFailed', code: 'microphoneCaptureStopFailed' });
+        this.onDiagnostic({ stage: 'microphoneStopFailed', code: 'microphoneCaptureStopFailed', ...this.stopTiming(state) });
         throw new Error('microphoneCaptureStopFailed');
       }
       return { changed: true };
@@ -319,8 +334,10 @@ class ObsAudioHostManager {
     state.child.stdin.write('stop\n', () => {});
     state.stopTimer = setTimeout(() => {
       if (!state.alive) return;
-      state.killed = true;
-      state.child.kill();
+      if (state.exitedAt === undefined) {
+        state.killAt = performance.now();
+        state.killed = state.child.kill();
+      }
       state.killTimer = setTimeout(() => {
         if (!state.alive) return;
         // 未确认退出仍保留 state，下一次启动不能叠加进程。
