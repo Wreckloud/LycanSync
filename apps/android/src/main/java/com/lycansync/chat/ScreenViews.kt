@@ -16,15 +16,17 @@ import kotlin.math.roundToInt
 internal class ScreenViews(private val chat: WebView) {
     private class Tile(val track: VideoTrack, val view: TextureViewRenderer, val frame: FrameLayout)
     private val tiles = mutableMapOf<String, Tile>()
-    var bounds = emptyMap<String, RectF>()
-        private set
+    private var bounds = emptyMap<String, RectF>()
+    private var covered = false
 
-    fun layout(next: Map<String, RectF>) {
+    fun layout(next: Map<String, RectF>, covered: Boolean) {
+        this.covered = covered
         bounds = next
         for ((sid, tile) in tiles) next[sid]?.let { position(tile.frame, it) }
     }
 
     private fun position(view: FrameLayout, rect: RectF) {
+        view.alpha = if (covered) 0f else 1f
         val params = FrameLayout.LayoutParams((chat.width * rect.width()).roundToInt(), (chat.height * rect.height()).roundToInt())
         params.leftMargin = (chat.width * rect.left).roundToInt()
         params.topMargin = (chat.height * rect.top).roundToInt()

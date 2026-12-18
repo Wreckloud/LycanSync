@@ -8,6 +8,7 @@ import MobileScreenStage from './MobileScreenStage.vue';
 const props = defineProps<{
   groupId: string;
   blocked: boolean;
+  covered: boolean;
   members: AndroidVoiceMember[];
   name: (identity: string, fallback: string) => string;
   avatar: (identity: string) => string;
@@ -129,7 +130,7 @@ function finish(event: PointerEvent) {
   <div class="mobile-well" :style="{ height: height + 'px' }" :class="{ pulling: pulling !== undefined }" :inert="folded">
     <div v-if="focused || grid || stageHeight > 0" class="stage-space" :style="{ height: stageHeight + 'px' }">
       <MobileScreenStage v-if="focused || grid" v-model:muted="muted" :group-id="groupId" :screens="screens" :focus="focused" :name="name"
-        :grid="grid" :full="full" :blocked="blocked || (!full && stageHeight < 60)"
+        :grid="grid" :full="full" :covered="covered" :blocked="blocked || (!full && stageHeight < 60)"
         @select="select" @full="full = !full" @close="closeScreen"
         @grid="grid && !focus ? select(screens[0].screen!) : grid = !grid" />
     </div>

@@ -52,7 +52,7 @@ export interface AndroidVoiceState {
 }
 
 interface AndroidVoice {
-  watch(groupId: string, layout: string, audio: string): void;
+  watch(groupId: string, layout: string, audio: string, covered: boolean): void;
   fullscreen(enabled: boolean): void;
   join(groupId: string, login: string): void;
   microphone(enabled: boolean): void;

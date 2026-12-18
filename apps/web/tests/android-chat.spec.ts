@@ -222,7 +222,8 @@ test('原生语音仅主动加入时接管，本机切群需确认，撤销登�
       lycanSession: { restore: () => login, requiresLogin: () => false, clear: () => true },
       lycanVoice: {
         sync() { publish('idle', false); },
-        watch(id: string, layout: string, audio: string) {
+        watch(id: string, layout: string, audio: string, covered: boolean) {
+          document.body.dataset.covered = String(covered);
           if (id !== groupId) throw new Error('观看目标群不匹配');
           layouts.push([audio, ...JSON.parse(layout).map((tile: string[]) => tile[0])]);
         },
@@ -281,6 +282,12 @@ test('原生语音仅主动加入时接管，本机切群需确认，撤销登�
   await page.mouse.up();
   await expect.poll(layout).toEqual(['screen-a', 'screen-a']);
   await expect(page.locator('.stage-space')).toHaveCSS('height', '164px');
+  await button('成员').tap();
+  await expect(page.locator('body')).toHaveAttribute('data-covered', 'true');
+  expect(await layout()).toEqual(['screen-a', 'screen-a']);
+  await page.evaluate(() => window.dispatchEvent(new Event('lycan:android-back', { cancelable: true })));
+  await expect(page.locator('body')).toHaveAttribute('data-covered', 'false');
+  expect(await layout()).toEqual(['screen-a', 'screen-a']);
   await button('网格观看').tap();
   await expect.poll(layout).toEqual(['screen-a', 'screen-a', 'screen-b']);
   await button('关闭共享声音').tap();

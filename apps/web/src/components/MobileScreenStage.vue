@@ -11,6 +11,7 @@ const props = defineProps<{
   grid: boolean;
   full: boolean;
   blocked: boolean;
+  covered: boolean;
   name: (identity: string, fallback: string) => string;
 }>();
 const emit = defineEmits<{ select: [screen: string]; grid: []; full: []; close: [] }>();
@@ -24,21 +25,24 @@ let previous = '';
 // 原生视频位于 WebView 上方，只交付可见矩形，不把工具栏和弹窗盖住。
 function align() {
   frame = 0;
-  const visible = !props.blocked && !document.hidden && !document.querySelector('dialog[open], [role="dialog"]:not([inert])');
+  // 抽屉临时挡住原生图层，保留所选共享。设置、后台与退房仍停止接收。
+  const visible = !props.blocked && !document.hidden
+    && (props.covered || !document.querySelector('dialog[open], [role="dialog"]:not([inert])'));
   const targets = [];
   if (visible && stage.value) {
     for (const tile of stage.value.querySelectorAll<HTMLElement>('[data-screen]')) {
       const { left, top, right, bottom, height, width } = tile.getBoundingClientRect();
-      if (height < 1 || width < 1 || !tile.contains(document.elementFromPoint(left + width / 2, top + height / 2))) continue;
+      if (height < 1 || width < 1 || (!props.covered && !tile.contains(document.elementFromPoint(left + width / 2, top + height / 2)))) continue;
       targets.push([tile.dataset.screen, Math.max(0, left / innerWidth), Math.max(0, top / innerHeight),
         Math.min(1, right / innerWidth), Math.min(1, bottom / innerHeight)]);
     }
   }
   const layout = JSON.stringify(targets);
   const audio = !muted.value && props.focus?.audio ? props.focus.screen ?? '' : '';
-  if (previous === layout + audio) return;
-  previous = layout + audio;
-  androidVoice?.watch(props.groupId, layout, audio);
+  const state = layout + audio + (props.covered ? ':covered' : ':visible');
+  if (previous === state) return;
+  previous = state;
+  androidVoice?.watch(props.groupId, layout, audio, props.covered);
 }
 function schedule() {
   if (!frame) frame = requestAnimationFrame(align);
@@ -47,7 +51,7 @@ function resume() {
   previous = '';
   schedule();
 }
-watch(() => [props.screens, props.grid, props.full, props.blocked, props.focus, muted.value], schedule, { flush: 'post' });
+watch(() => [props.screens, props.grid, props.full, props.blocked, props.covered, props.focus, muted.value], schedule, { flush: 'post' });
 watch(() => props.full, full => androidVoice?.fullscreen(full));
 onMounted(() => {
   resize = new ResizeObserver(schedule);
@@ -66,7 +70,7 @@ onScopeDispose(() => {
   window.removeEventListener('lycan:resume', resume);
   window.removeEventListener('resize', schedule);
   cancelAnimationFrame(frame);
-  androidVoice?.watch(props.groupId, '[]', '');
+  androidVoice?.watch(props.groupId, '[]', '', false);
   if (props.full) androidVoice?.fullscreen(false);
 });
 </script>

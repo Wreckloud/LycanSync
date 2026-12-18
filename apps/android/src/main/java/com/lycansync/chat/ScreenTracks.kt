@@ -13,9 +13,12 @@ internal class ScreenTracks {
 
     fun includes(sid: String) = sid in selected
 
-    fun select(sids: Set<String>, audio: String?) {
+    // 手柄拖动只改变显示尺寸，订阅集合不变时无需扫描房间。
+    fun select(sids: Set<String>, audio: String?): Boolean {
+        if (selected == sids && sound == audio) return false
         selected = sids
         sound = audio
+        return true
     }
 
     fun refresh(people: Collection<RemoteParticipant>): Map<String, VideoTrack> {

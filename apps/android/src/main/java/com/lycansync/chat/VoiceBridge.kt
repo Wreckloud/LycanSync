@@ -136,7 +136,7 @@ internal class VoiceBridge(private val activity: Activity, private val chat: Web
     }
 
     @JavascriptInterface
-    fun watch(group: String, layout: String, audio: String) = activity.runOnUiThread {
+    fun watch(group: String, layout: String, audio: String, covered: Boolean) = activity.runOnUiThread {
         if (closed || !visible) return@runOnUiThread
         val next = mutableMapOf<String, RectF>()
         try {
@@ -159,7 +159,7 @@ internal class VoiceBridge(private val activity: Activity, private val chat: Web
         }
         if (service?.connectedGroup() != group) return@runOnUiThread
         watching = group
-        screens.layout(next)
+        screens.layout(next, covered)
         service?.watch(group, next.keys, audio.takeIf { it in next })
     }
 

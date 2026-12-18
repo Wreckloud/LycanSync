@@ -58,8 +58,7 @@ internal class VoiceCall(
 
     fun watch(sids: Set<String>, audio: String?) {
         if (closed || activeSid == null || !authorized()) return
-        screens.select(sids, audio)
-        refreshVideos()
+        if (screens.select(sids, audio)) refreshVideos()
     }
 
     private fun refreshVideos() {

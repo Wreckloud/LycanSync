@@ -19,6 +19,15 @@ class ScreenTracksTest {
     }
 
     @Test
+    fun resizingAndCoveringDoNotChangeSubscriptions() {
+        val screens = ScreenTracks()
+        assertEquals(true, screens.select(setOf("a", "b"), "a"))
+        assertEquals(false, screens.select(setOf("b", "a"), "a"))
+        assertEquals(true, screens.select(setOf("a", "b"), null))
+        assertEquals(true, screens.select(emptySet(), null))
+    }
+
+    @Test
     fun waitsForVideoAndIgnoresAccompanimentAndLateFrames() {
         val friend = mock(RemoteParticipant::class.java)
         val video = publication("video", Track.Source.SCREEN_SHARE)

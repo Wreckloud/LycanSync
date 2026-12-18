@@ -1684,7 +1684,8 @@ function participantListening(participant: Participant) {
             :inert="!!drawer" aria-label="当前语音成员">
             <MobileVoicePanel ref="mobilePanel" v-model:focus="mobileFocus" v-model:wanted="mobileHeight"
               v-model:muted="mobileMuted" :group-id="nativeCall.groupId!" :members="nativeCall.members"
-              :blocked="!!drawer || profileCardsBlocked || personalMenuOpen || settingsPresented" :name="previewParticipantName" :avatar="previewParticipantAvatar" />
+              :covered="!!drawer" :blocked="profileCardsBlocked || personalMenuOpen || settingsPresented"
+              :name="previewParticipantName" :avatar="previewParticipantAvatar" />
           </section>
           <section v-else-if="!showingJoinedGroup && previewCount > 0" key="preview" ref="voicePreviewTarget" class="voice-panel voice-preview" aria-label="当前语音成员预览">
             <div class="voice-preview-content">
