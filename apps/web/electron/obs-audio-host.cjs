@@ -288,17 +288,20 @@ class ObsAudioHostManager {
     this.lastStopped = state.sessionId;
     // close 已确认进程及标准流结束；是否正常退出只影响诊断，不再冒充资源仍被占用。
     state.resolveClose(true);
+    if (state.stopTimedOut) state.onLateClose?.();
     this.onDiagnostic({ stage: 'microphoneHostExited', stopMode: expected ? 'graceful' : state.killed ? 'forced' : 'unexpected',
       ...(Number.isInteger(code) ? { exitCode: code } : {}),
       ...(state.stopStartedAt !== undefined ? { durationMs: Math.round(performance.now() - state.stopStartedAt) } : {}) });
     if (state.ready && !state.stopping && !state.failed) this.onFailure(state.sessionId, 'microphoneCaptureFailed');
   }
 
-  stop(sessionId) {
+  stop(sessionId, onLateClose) {
     const state = this.state;
     if (!state) return this.lastStopped === sessionId
       ? Promise.resolve({ changed: false }) : Promise.reject(new Error('microphoneCaptureSessionMismatch'));
     if (state.sessionId !== sessionId) return Promise.reject(new Error('microphoneCaptureSessionMismatch'));
+    // 宿主报错可能先发起停止，主进程随后接管同一个请求。
+    if (onLateClose) state.onLateClose = onLateClose;
     if (state.stop) return state.stop;
     state.stopping = true;
     this.finishStartup(state, state.failed ? 'failed' : 'stopped');
@@ -321,6 +324,7 @@ class ObsAudioHostManager {
       state.killTimer = setTimeout(() => {
         if (!state.alive) return;
         // 未确认退出仍保留 state，下一次启动不能叠加进程。
+        state.stopTimedOut = true;
         state.resolveClose(false);
       }, this.killTimeoutMs);
       state.killTimer.unref?.();

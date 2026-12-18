@@ -37,6 +37,7 @@ const ENTRANCE_SOUND_RECEIVE_TIMEOUT_MS = 8_000;
 const PROCESSING_RESTART_NOTICE = '重新开启麦克风后，部分声音处理设置才会生效。';
 const PROCESSING_UNSUPPORTED_NOTICE = '这项声音处理设置需要重新开启麦克风后生效。';
 const MICROPHONE_STOP_NOTICE = '停止麦克风时发生问题，已禁止发送声音。请重启应用后再开麦。';
+const MICROPHONE_STOP_PENDING = '麦克风关闭较慢，已停止发送声音。可稍后手动开麦，若仍失败请重启应用。';
 
 interface RtcRoomEvents {
   fileTraffic?(state: FileTrafficState): void;
@@ -206,6 +207,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   let listeningTask: { room: Room; promise: Promise<void> } | null = null;
   let leaveTask: { room: Room; promise: Promise<void>; disposal?: Promise<void> } | null = null;
   let microphoneCaptureCleanupFailed = false;
+  let confirmMicrophoneStop: (() => Promise<boolean>) | undefined;
   const roomsWithMicrophoneCleanupFailure = new WeakSet<Room>();
   const screenShareActive = ref(false);
   const screenShareStarting = ref(false);
@@ -424,6 +426,11 @@ export function useRtcRoom(options?: RtcRoomOptions) {
           return;
         }
         await applyMicrophoneEnabled(enabled);
+        if (confirmMicrophoneStop && activeRoom.value === currentRoom && !microphoneCleanupFailed(currentRoom)) {
+          microphoneIntent.value = false;
+          notice.value = MICROPHONE_STOP_PENDING;
+          return;
+        }
       } while (activeRoom.value === currentRoom && appliedVersion !== microphoneVersion);
     })().finally(() => { if (microphoneTask === task) microphoneTask = null; });
     return task.promise;
@@ -882,7 +889,8 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       listening.value = true;
       const mediaStartedAt = performance.now();
       const mediaReady = Promise.all([
-        (listenOnly ? Promise.resolve() : setMediaEnabled(Track.Source.Microphone, true)).then(() => performance.now() - mediaStartedAt),
+        (listenOnly || confirmMicrophoneStop ? Promise.resolve() : setMediaEnabled(Track.Source.Microphone, true))
+          .then(() => performance.now() - mediaStartedAt),
         synchronizeListeningAttribute(currentRoom).then(() => performance.now() - mediaStartedAt),
       ]);
       // 先让界面进入已连接状态；麦克风仍由本次房间任务管理和计时。
@@ -1212,6 +1220,16 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       const desktop = window.lycanDesktop;
       if (microphonePushToTalk && !desktop) throw new Error('pushToTalkUnsupported');
       if (desktop) {
+        if (confirmMicrophoneStop) {
+          let confirmed: boolean;
+          try { confirmed = await confirmMicrophoneStop(); }
+          catch (error) {
+            reportNativeAudioCleanupFailure(error);
+            return;
+          }
+          if (!isCurrentTask() || !confirmed) return;
+          confirmMicrophoneStop = undefined;
+        }
         const nativeSettings: NativeMicrophoneSettings = {
           inputGain: microphoneInputGain,
           noiseSuppression: microphoneProcessing.noiseSuppression,
@@ -1221,6 +1239,11 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         nativeMicrophone = new NativeMicrophoneAudioSession(desktop, {
           deviceId: microphoneInputDeviceId,
           pushToTalk: microphonePushToTalk,
+          onStopPending: (confirm) => {
+            // 迟到的退出只解除设备占用。切房、恢复收听和重连都不能替用户重新开麦。
+            confirmMicrophoneStop = confirm;
+            microphoneIntent.value = false;
+          },
           onError: (code) => {
             if (nativeMicrophoneSession !== nativeMicrophone || activeRoom.value !== currentRoom) return;
             // 采集中断只作废这次任务；改变用户意愿版本会让同步循环再次启动同一个设备。

@@ -495,12 +495,17 @@ test('音频线程接通之前不开设备，取消后旧端口的就绪与确�
 test('音频端口意外关闭会停止采集，旧端口不能确认重开后的同序号音频', async () => {
   const f = microphoneBridge();
   await startMicrophoneBridge(f);
+  const pipe = connectMicrophonePipe(f);
   const old = f.ports[0];
   old.close();
   assert.deepEqual(f.messages[0], ['media:native-microphone-error',
     { sessionId: 'voice-session', code: 'microphoneWorkletClosed' }]);
   const stopped = f.capture.stop('voice-session');
+  pipe.emit('data', microphonePacket());
+  assert.equal(pipe.destroyed, false);
+  assert.equal(f.messages.length, 1);
   f.stopped(); await stopped;
+  assert.equal(pipe.destroyed, true);
   await startMicrophoneBridge(f);
   connectMicrophonePipe(f).emit('data', microphonePacket());
   old.emit('message', { data: { type: 'accepted', sessionId: 'voice-session', sequence: 1, rejectedChunks: 0, droppedChunks: 1 } });
@@ -846,19 +851,22 @@ test('停止未确认时保留会话身份，重复停止不能返回虚假成�
   assert.equal(f.capture.sessionId, undefined);
 });
 
-for (const reason of ['explicit', 'failure', 'startFailure']) test(`宿主退出未确认时 ${reason} 保留身份，迟到 close 后能完成停止`, async context => {
+for (const reason of ['explicit', 'failure', 'startFailure', 'cancelStartup']) test(`宿主退出未确认时 ${reason} 保留身份，迟到 close 后自动回收`, async context => {
   // 显式推进两段停止计时，避免假进程无系统句柄时依赖墙钟等待保活。
   context.mock.timers.enable({ apis: ['setTimeout'] });
   const f = fixture(context, { stopHang: true, killHang: true });
   const bridge = microphoneBridge({ host: f.manager });
   f.manager.onFailure = (sessionId, code) => bridge.capture.notifyFailure(sessionId, code);
   const starting = bridge.capture.start('voice-session', settings);
-  const rejectedStart = reason === 'startFailure' ? assert.rejects(starting, /microphoneCaptureStartFailed/) : null;
+  const rejectedStart = reason === 'startFailure' ? assert.rejects(starting, /microphoneCaptureStartFailed/)
+    : reason === 'cancelStartup' ? assert.rejects(starting, /microphoneCaptureSessionStopped/) : null;
   bridge.listen(); await new Promise(resolve => setImmediate(resolve));
   if (reason === 'startFailure') f.children[0].send({ event: 'failed', code: 'microphoneCaptureStartFailed' });
-  else { f.children[0].send(ready); await starting; }
+  else if (!rejectedStart) { f.children[0].send(ready); await starting; }
   let rejectedStop;
-  if (reason === 'explicit') rejectedStop = assert.rejects(bridge.capture.stop('voice-session'), /microphoneCaptureStopFailed/);
+  if (reason === 'explicit' || reason === 'cancelStartup') {
+    rejectedStop = assert.rejects(bridge.capture.stop('voice-session'), /microphoneCaptureStopFailed/);
+  }
   if (reason === 'failure') f.children[0].send({ event: 'failed', code: 'microphoneCapturePipeFailed' });
   context.mock.timers.tick(20);
   assert.equal(f.children[0].kills, 1);
@@ -868,9 +876,20 @@ for (const reason of ['explicit', 'failure', 'startFailure']) test(`宿主退出
   assert.equal(f.manager.state.alive, true);
   await assert.rejects(bridge.capture.stop('voice-session'), /microphoneCaptureStopFailed/);
   await assert.rejects(bridge.capture.start('new-session', settings), /microphoneCaptureAlreadyRunning/);
+  f.children[0].emit('exit', 1);
+  assert.equal(bridge.capture.sessionId, 'voice-session');
   f.children[0].emit('close', 1);
-  assert.deepEqual(await bridge.capture.stop('voice-session'), { changed: false });
   assert.equal(bridge.capture.sessionId, undefined);
+  assert.equal(f.children.length, 1);
+  assert.deepEqual(await bridge.capture.stop('voice-session'), { changed: false });
+  const retry = bridge.capture.start('new-session', settings);
+  bridge.listen(); await new Promise(resolve => setImmediate(resolve));
+  f.children[1].send(ready); await retry;
+  await assert.rejects(bridge.capture.stop('voice-session'), /microphoneCaptureSessionMismatch/);
+  assert.equal(bridge.capture.sessionId, 'new-session');
+  const stop = bridge.capture.stop('new-session');
+  f.children[1].send({ event: 'stopped' });
+  f.children[1].emit('close', 0); await stop;
 });
 
 test('宿主启动前参数拒绝不遗留占用，已停止的旧启动结果不停止新会话', async () => {

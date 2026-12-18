@@ -20,6 +20,7 @@ interface NativeMicrophoneOptions {
   deviceId?: string;
   pushToTalk?: boolean;
   onError?: (code: string) => void;
+  onStopPending?: (confirm: () => Promise<boolean>) => void;
   createContext?: (sampleRate: number) => AudioContext;
   createWorkletNode?: (context: AudioContext) => AudioWorkletNode;
   createLocalTrack?: (track: MediaStreamTrack, context: AudioContext) => LocalAudioTrack;
@@ -39,6 +40,7 @@ export class NativeMicrophoneAudioSession {
   private stopped = false;
   private started = false;
   private readonly onError?: (code: string) => void;
+  private readonly onStopPending?: NativeMicrophoneOptions['onStopPending'];
   private readonly inputDeviceId: string;
   private pushToTalk: boolean;
   private transmissionHeld = false;
@@ -51,6 +53,7 @@ export class NativeMicrophoneAudioSession {
     this.inputDeviceId = options.deviceId ?? 'default';
     this.pushToTalk = options.pushToTalk ?? false;
     this.onError = options.onError;
+    this.onStopPending = options.onStopPending;
     this.createContext = options.createContext ?? ((sampleRate) => new AudioContext({ sampleRate }));
     this.createWorkletNode = options.createWorkletNode ?? ((context) => new AudioWorkletNode(context,
       'lycan-native-microphone', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] }));
@@ -139,19 +142,17 @@ export class NativeMicrophoneAudioSession {
       this.context = undefined;
       this.node = undefined;
       this.removeErrorListener = undefined;
-      // 分别尝试每项清理，单个资源失败不能阻断其余释放。
+      // 先请求宿主停止，再关闭音频线程。两边并行释放，不等待设备启动或进程退出。
+      const nativeStop = this.nativeStartCommand && this.sessionId
+        ? stopCapture(this.desktop, this.sessionId, this.onStopPending) : undefined;
+      this.started = false;
       const cleanups = [
         Promise.resolve().then(() => removeErrors?.()),
         Promise.resolve().then(() => node?.port.close()),
         Promise.resolve().then(() => node?.disconnect()),
         Promise.resolve().then(() => this.track?.stop()),
         Promise.resolve().then(() => context && context.state !== 'closed' ? context.close() : undefined),
-        Promise.resolve().then(async () => {
-          if (!this.nativeStartCommand || !this.sessionId) return;
-          // 宿主支持启动中撤销，不等待设备就绪再发停止。
-          this.started = false;
-          await this.desktop.stopNativeMicrophone(this.sessionId);
-        }),
+        nativeStop,
       ];
       const results = await Promise.allSettled(cleanups);
       const errors = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
@@ -183,4 +184,19 @@ export class NativeMicrophoneAudioSession {
       void this.stop().catch((error) => console.error('原生麦克风异常后的清理失败', error));
     }
   }
+}
+
+async function stopCapture(desktop: NativeMicrophoneDesktopBridge, sessionId: string,
+  onStopPending: NativeMicrophoneOptions['onStopPending']) {
+  async function confirm() {
+    try {
+      await desktop.stopNativeMicrophone(sessionId);
+      return true;
+    } catch (error) {
+      // Electron 给异常加上调用前缀。只有宿主超时可以复核，其他清理错误仍需上报。
+      if (onStopPending && error instanceof Error && /(?:^|: )microphoneCaptureStopFailed$/.test(error.message)) return false;
+      throw error;
+    }
+  }
+  if (!await confirm()) onStopPending?.(confirm);
 }

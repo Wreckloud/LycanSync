@@ -233,6 +233,11 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, createChannel, 
     if (!audio) return { changed: false };
     if (audio.sessionId !== sessionId) throw new Error('microphoneCaptureSessionMismatch');
     if (audio.stopPromise) return audio.stopPromise;
+    const releaseSession = () => {
+      if (nativeMicrophoneSession !== audio) return;
+      lastMicrophoneDroppedChunks = droppedChunks(audio.hostDroppedChunks, audio.lastSnapshot);
+      nativeMicrophoneSession = undefined;
+    };
     audio.stopPromise = (async () => {
       // 立即撤销页面交付，但保持管道排空至宿主停止，避免正常停止被误报为写管道故障。
       cancelDelivery(audio);
@@ -243,11 +248,10 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, createChannel, 
           releaseDeliveryProcess(audio);
         }
       }
-      try { return audio.hostStarted ? await obsAudioHost.stop(sessionId) : { changed: false }; }
+      try { return audio.hostStarted ? await obsAudioHost.stop(sessionId, releaseSession) : { changed: false }; }
       finally { releaseDeliveryProcess(audio); }
     })().then(result => {
-      lastMicrophoneDroppedChunks = droppedChunks(audio.hostDroppedChunks, audio.lastSnapshot);
-      if (nativeMicrophoneSession === audio) nativeMicrophoneSession = undefined;
+      releaseSession();
       return result;
     }).catch(error => {
       // 停止失败仍占用会话；允许之后核对迟到的宿主退出，但不把重试当作已经成功。

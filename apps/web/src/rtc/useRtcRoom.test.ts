@@ -32,6 +32,7 @@ const rtcMocks = vi.hoisted(() => ({
   nativeVideoInstances: [] as unknown[],
   nativeAudioInstances: [] as unknown[],
   nativeMicrophoneError: vi.fn(),
+  microphoneStopPending: vi.fn(),
   selectedSources: vi.fn(),
   nativeError: vi.fn(),
   publishData: vi.fn(),
@@ -159,8 +160,10 @@ vi.mock('./nativeMicrophoneAudio', () => ({
     private sessionId = '';
     private starting?: Promise<unknown>;
     private stopping?: Promise<void>;
-    constructor(private readonly desktop: Window['lycanDesktop'], private readonly options: { deviceId?: string; pushToTalk?: boolean; onError?: (code: string) => void }) {
+    constructor(private readonly desktop: Window['lycanDesktop'], private readonly options: { deviceId?: string; pushToTalk?: boolean;
+      onError?: (code: string) => void; onStopPending?: (confirm: () => Promise<boolean>) => void }) {
       rtcMocks.microphoneInstances.push(this);
+      if (options.onStopPending) rtcMocks.microphoneStopPending.mockImplementation(options.onStopPending);
       if (options.onError) rtcMocks.nativeMicrophoneError.mockImplementation(options.onError);
     }
     async start(sessionId: string, settings: unknown) {
@@ -3753,6 +3756,62 @@ describe('room media lifecycle', () => {
       await rtc.leave();
       scope.stop();
     }
+  });
+
+  it('超时后恢复收听或换房不重开麦克风，手动开麦只在确认旧进程退出后生效', async () => {
+    configureNativeMicrophoneDesktop();
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom())!;
+    const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+    try {
+      await rtc.join('first');
+      rtcMocks.microphoneStopped.mockImplementationOnce(async () => rtcMocks.microphoneStopPending(confirm));
+      await rtc.updateListeningState(false);
+      expect(rtc.notice.value).toContain('稍后手动开麦');
+      expect(rtc.microphoneIntent.value).toBe(false);
+      await rtc.updateListeningState(true);
+      await rtc.leave();
+      await rtc.join('second');
+      expect(confirm).not.toHaveBeenCalled();
+      await rtc.toggleMedia(Track.Source.Microphone);
+      expect(rtc.microphoneEnabled.value).toBe(false);
+      expect(rtc.microphoneIntent.value).toBe(false);
+      expect(rtcMocks.microphoneStarted).toHaveBeenCalledOnce();
+      await rtc.toggleMedia(Track.Source.Microphone);
+      expect(rtc.microphoneEnabled.value).toBe(true);
+      expect(rtcMocks.microphoneStarted).toHaveBeenCalledTimes(2);
+      expect(rtc.notice.value).toBe('');
+    } finally { await rtc.leave(); scope.stop(); }
+  });
+
+  it('开麦启动中取消且停止超时，复核时再次取消不接受迟到的确认', async () => {
+    configureNativeMicrophoneDesktop();
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom())!;
+    const starting = deferred<unknown>();
+    const confirmation = deferred<boolean>();
+    const confirm = vi.fn(() => confirmation.promise);
+    try {
+      await rtc.join('cancel');
+      await rtc.toggleMedia(Track.Source.Microphone);
+      rtcMocks.microphoneStarted.mockReturnValueOnce(starting.promise);
+      rtcMocks.microphoneStopped.mockImplementationOnce(async () => rtcMocks.microphoneStopPending(confirm));
+      const opening = rtc.toggleMedia(Track.Source.Microphone);
+      await vi.waitFor(() => expect(rtcMocks.microphoneStarted).toHaveBeenCalledTimes(2));
+      const closing = rtc.toggleMedia(Track.Source.Microphone);
+      starting.resolve(undefined);
+      await Promise.all([opening, closing]);
+      expect(rtc.notice.value).toContain('稍后手动开麦');
+      const retry = rtc.toggleMedia(Track.Source.Microphone);
+      await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+      const cancel = rtc.toggleMedia(Track.Source.Microphone);
+      confirmation.resolve(true);
+      await Promise.all([retry, cancel]);
+      expect(rtc.microphoneEnabled.value).toBe(false);
+      expect(rtcMocks.microphoneStarted).toHaveBeenCalledTimes(2);
+      await rtc.toggleMedia(Track.Source.Microphone);
+      expect(rtc.microphoneEnabled.value).toBe(true);
+    } finally { starting.resolve(undefined); confirmation.resolve(true); await rtc.leave(); scope.stop(); }
   });
 
   it('reports an unconfirmed microphone stop without a misleading capture permission error', async () => {

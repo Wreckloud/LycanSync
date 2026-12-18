@@ -90,7 +90,7 @@ describe('NativeMicrophoneAudioSession', () => {
   });
 });
 
-function cleanupHarness() {
+function cleanupHarness(onStopPending?: (confirm: () => Promise<boolean>) => void) {
   const fakes = createFakes();
   const format = { sampleRate: 48000 as const, channels: 1 as const,
     bitsPerSample: 32 as const, nominalChunkMs: 10 as const };
@@ -109,7 +109,7 @@ function cleanupHarness() {
     configureNativeMicrophone: configured,
     onNativeMicrophoneError: (callback) => { reportError = () => callback({ sessionId: 'session', code: 'microphoneDeviceUnavailable' }); return removeErrors; },
   };
-  const session = new NativeMicrophoneAudioSession(desktop, { onError,
+  const session = new NativeMicrophoneAudioSession(desktop, { onError, onStopPending,
     createContext: () => fakes.context, createWorkletNode: () => fakes.node,
     createLocalTrack: () => track as never });
   return { ...fakes, format, started, stopped, transmission, configured, removeErrors, track, onError, session,
@@ -123,6 +123,31 @@ function deferred<T>() {
 }
 
 describe('NativeMicrophoneAudioSession cleanup failures', () => {
+  it('仅复核超时的原生会话，不重复关闭音轨和音频上下文', async () => {
+    const pending = vi.fn();
+    const h = cleanupHarness(pending);
+    await h.start();
+    const timeout = new Error("Error invoking remote method 'media:native-microphone:stop': Error: microphoneCaptureStopFailed");
+    h.stopped.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout);
+    await h.session.stop();
+    expect(pending).toHaveBeenCalledOnce();
+    const confirm = pending.mock.calls[0][0];
+    expect(await confirm()).toBe(false);
+    expect(await confirm()).toBe(true);
+    expect(h.stopped.mock.calls).toEqual([['session'], ['session'], ['session']]);
+    expect(h.stopped.mock.invocationCallOrder[0]).toBeLessThan(h.close.mock.invocationCallOrder[0]);
+    expect(h.track.stop).toHaveBeenCalledOnce();
+    expect(h.close).toHaveBeenCalledOnce();
+  });
+
+  it('宿主超时不能掩盖音轨清理失败', async () => {
+    const h = cleanupHarness(vi.fn());
+    await h.start();
+    h.stopped.mockRejectedValueOnce(new Error('microphoneCaptureStopFailed'));
+    h.track.stop.mockImplementation(() => { throw new Error('track stop failed'); });
+    await expect(h.session.stop()).rejects.toThrow('track stop failed');
+  });
+
   it.each(['context', 'native', 'both'] as const)('attempts every cleanup when %s fails and shares the failed stop promise', async (failure) => {
     const harness = cleanupHarness();
     await harness.start();

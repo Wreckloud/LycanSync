@@ -48,7 +48,8 @@ function attachMicrophoneDelivery(parent, createPipeServer = createServer) {
       const snapshot = deliverySnapshot(audio);
       drain();
       parent.postMessage({ type: 'failure', code, snapshot });
-      audio.socket?.destroy();
+      // 音频线程可能先于主进程的 drain 关闭。已连接的管道继续读空，避免宿主还在写最后一块时断管。
+      if (code !== 'microphoneWorkletClosed') audio.socket?.destroy();
       if (server.listening) server.close();
     }
 
