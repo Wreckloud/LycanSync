@@ -18,12 +18,27 @@ export function useChatMessageActions(messages: Ref<readonly unknown[]>) {
     if (window.getSelection()?.isCollapsed === false) return;
     const row = event.target.closest<HTMLElement>('.chat-message');
     const menu = row?.querySelector<HTMLElement>('.chat-message-actions');
-    if (!row?.isConnected || !menu?.querySelector('button:enabled')) return;
+    if (!row || !menu) return;
+    if (active?.menu === menu) return event.preventDefault();
+    show(row, menu, event);
+  }
+
+  function openMore(event: MouseEvent) {
+    const trigger = event.currentTarget as HTMLButtonElement;
+    const row = trigger.closest<HTMLElement>('.chat-message');
+    const menu = row?.querySelector<HTMLElement>('.chat-more-menu');
+    if (!row || !menu) return;
+    if (active?.menu === menu) return close();
+    show(row, menu, event, trigger);
+  }
+
+  function show(row: HTMLElement, menu: HTMLElement, event: MouseEvent, trigger?: HTMLButtonElement) {
+    if (!row.isConnected || !menu.querySelector('button:enabled')) return;
     event.preventDefault();
-    if (menu === active?.menu) return;
     close();
-    // 浮到顶层时留出原宽度，避免桌面正文重新换行。
-    row.style.setProperty('--action-space', menu.offsetWidth + 'px');
+    const anchor = trigger?.getBoundingClientRect();
+    // 只有右键和长按会把整条操作栏移入浮层，需要保留原宽度。
+    if (!trigger) row.style.setProperty('--action-space', menu.offsetWidth + 'px');
     // 旧 WebView 没有 Popover。用临时对话框托起同一组按钮，避免被滚动容器裁切。
     const dialog = typeof menu.showPopover === 'function' ? null : document.createElement('dialog');
     menu.classList.add('is-menu-open');
@@ -37,9 +52,11 @@ export function useChatMessageActions(messages: Ref<readonly unknown[]>) {
       menu.showPopover();
     }
     const { width, height } = menu.getBoundingClientRect();
-    menu.style.left = Math.max(8, Math.min(event.clientX, innerWidth - width - 8)) + 'px';
-    menu.style.top = (event.clientY + height + 12 <= innerHeight
-      ? event.clientY + 4 : Math.max(8, event.clientY - height - 4)) + 'px';
+    const left = anchor ? (anchor.left < innerWidth / 2 ? anchor.left : anchor.right - width) : event.clientX;
+    const below = (anchor?.bottom ?? event.clientY) + 4;
+    const above = (anchor?.top ?? event.clientY) - height - 4;
+    menu.style.left = Math.max(8, Math.min(left, innerWidth - width - 8)) + 'px';
+    menu.style.top = Math.max(8, below + height <= innerHeight - 8 ? below : above) + 'px';
     const listeners = new AbortController();
     const options = { signal: listeners.signal };
     const dispose = () => {
@@ -62,7 +79,7 @@ export function useChatMessageActions(messages: Ref<readonly unknown[]>) {
     (dialog ?? menu).addEventListener('click', close, options);
     window.addEventListener('resize', close, options);
     window.addEventListener('blur', close, options);
-    if (event.type === 'contextmenu' && event.button === 0) {
+    if (trigger || (event.type === 'contextmenu' && event.button === 0)) {
       menu.querySelector<HTMLButtonElement>('button:enabled')?.focus({ preventScroll: true });
     }
   }
@@ -105,5 +122,5 @@ export function useChatMessageActions(messages: Ref<readonly unknown[]>) {
     if (active && !active.menu.isConnected) active.dispose();
   }, { flush: 'post' });
   onScopeDispose(close);
-  return { open, press, close, finishTouch };
+  return { open, openMore, press, close, finishTouch };
 }

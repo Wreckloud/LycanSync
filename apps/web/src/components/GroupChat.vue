@@ -9,13 +9,13 @@ import { useComposerHeight } from '../chat/useComposerHeight';
 import { useGroupMessages } from '../chat/useGroupMessages';
 import { ACCOUNT_CACHE } from '../cache/localCache';
 import { useLoadingHint } from './useLoadingHint';
-import { ArrowDown, ChevronRight, LoaderCircle, MessageSquareText, Plus, Send, Trash2, X } from '@lucide/vue';
+import { ArrowDown, ChevronRight, Ellipsis, LoaderCircle, MessageSquareText, Plus, Send, Trash2, X } from '@lucide/vue';
 import defaultAvatar from '../../../../services/api/src/main/resources/account/default.png';
 import type { AuthUser } from '../auth/authApi';
 import { copyChatVideo, deleteChatMessage, editMessage, fetchAttachment, fetchFilePreview, fetchChatThumbnail, isChatSystemNotice, uploadLimits, type ChatMessage, type ChatReply } from '../chat/chatApi';
 import { CHAT_TRANSFERS, type DraftAttachment } from '../chat/useChatTransfers';
 import { chatImageClipboardPng, chatUploadImageThumbnail, compressChatImage } from '../chat/messageImage';
-import { formatEditTime, formatFullMessageTime, formatMessageDateDivider, localDateKey } from '../chat/messageTime';
+import { formatFullMessageTime, formatMessageDateDivider, localDateKey } from '../chat/messageTime';
 import ChatMessageTime from './ChatMessageTime.vue';
 import type { GroupMember, GroupSummary } from '../group/groupApi';
 import ChatTransferStatus from './ChatTransferStatus.vue';
@@ -144,12 +144,15 @@ function attachmentCopyTarget(message: ChatMessage) {
   if (kind === 'video' && window.lycanDesktop?.copyChatVideo) return '视频文件';
 }
 
+function hasMoreActions(message: ChatMessage) {
+  return message.senderUserId === props.user.id && !props.group.suspendedAt && (editSupported.value || deletionSupported.value);
+}
+
 // 传输中还不能操作，按完成后可用的按钮数占位，避免回执改变正文宽度。
-function pendingActionCount(message: ChatMessage, canEdit: boolean) {
+function pendingActionCount(message: ChatMessage) {
   if (!message.attachment?.transferStatus && !transfers.outgoing.has(message.id)) return;
-  const own = message.senderUserId === props.user.id && !props.group.suspendedAt;
   const copy = message.type === 'TEXT' ? !!message.content : !!attachmentCopyTarget(message);
-  return Number(copy) + Number(replySupported.value) + Number(own && deletionSupported.value) + Number(own && canEdit);
+  return Number(copy) + Number(replySupported.value) + Number(hasMoreActions(message));
 }
 
 function beginCopy() {
@@ -997,13 +1000,7 @@ onScopeDispose(() => {
                 <!-- 旧附件消息可能带配文，新配文会作为独立文字消息发送。 -->
                 <MarkdownText v-if="message.content" class="chat-message-content" :content="message.content"
                   @link-error="messageActionError = '无法打开默认浏览器。'" />
-                <span v-if="message.editedAt" class="chat-edited">
-                  <template v-if="startsNewMessageGroup(message, index)">
-                    <span aria-hidden="true">已修改</span>
-                    <time class="chat-edit-time" :datetime="message.editedAt" :aria-label="'最后修改于 ' + formatFullMessageTime(message.editedAt)">最后修改于 <strong>{{ formatEditTime(message.editedAt) }}</strong></time>
-                  </template>
-                  <template v-else>已修改</template>
-                </span>
+                <ChatMessageTime v-if="message.editedAt" :value="message.editedAt" :now="calendarNow" edited />
                 <ChatTransferStatus v-if="transfers.outgoing.has(message.id) || message.attachment?.transferStatus"
                   :group-id="group.id" :message="message" :job="transfers.outgoing.get(message.id)" @retry="transfers.retry" @dismiss="transfers.forget" />
                 <ChatImage :key="message.attachment.id" v-else-if="message.type === 'IMAGE' && message.attachment" :group-id="group.id" :attachment-id="message.attachment.id"
@@ -1012,7 +1009,7 @@ onScopeDispose(() => {
                   :video-loading="viewedMedia?.id === message.id && videoPercent !== null" :video-percent="videoPercent ?? undefined" @preview="(blob, thumbnail) => previewMedia(message, blob, thumbnail)" />
               </div>
             </div>
-            <div class="chat-message-actions" :style="{ '--pending-actions': pendingActionCount(message, editSupported) }">
+            <div class="chat-message-actions" :style="{ '--pending-actions': pendingActionCount(message) }">
               <ChatCopyButton v-if="message.type === 'TEXT' && message.content" :text="message.content" @copy-start="beginCopy"
                 @copy-error="messageActionError = '复制失败，请选中正文后手动复制。'" />
               <ChatCopyButton v-else-if="!message.attachment?.transferStatus && !transfers.outgoing.has(message.id) && attachmentCopyTarget(message)"
@@ -1023,20 +1020,27 @@ onScopeDispose(() => {
                 class="chat-message-action chat-reply-action" :aria-label="`回复${senderName(message)}的消息`" title="回复" :disabled="!!editing" @click="startReply(message)">
                 <ChatReplyIcon />
               </button>
-              <button v-if="editSupported && !group.suspendedAt && message.senderUserId === user.id
-                && !message.attachment?.transferStatus && !transfers.outgoing.has(message.id)" type="button"
-                class="chat-message-action chat-edit-action" aria-label="修改消息" title="修改" :disabled="!!editing" @click="startEdit(message)">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                  stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5" />
-                  <path d="m9 15 1-4 8-8a1.4 1.4 0 0 1 2 0l1 1a1.4 1.4 0 0 1 0 2l-8 8Z" />
-                </svg>
-              </button>
-              <button v-if="deletionSupported && !group.suspendedAt && message.senderUserId === user.id
-                && !message.attachment?.transferStatus && !transfers.outgoing.has(message.id)" type="button"
-                class="chat-message-action chat-delete-action" aria-label="删除消息" title="删除消息" :disabled="saving" @click="openDelete(message)">
-                <Trash2 :size="12" />
-              </button>
+              <template v-if="hasMoreActions(message) && !message.attachment?.transferStatus && !transfers.outgoing.has(message.id)">
+                <button type="button" class="chat-message-action chat-more-action" aria-label="更多" title="更多"
+                  :popovertarget="`chat-more-${message.id}`" :disabled="saving || (!!editing && !deletionSupported)"
+                  @click.prevent="messageActions.openMore">
+                  <Ellipsis :size="16" />
+                </button>
+                <div :id="`chat-more-${message.id}`" class="chat-more-menu">
+                  <button v-if="editSupported" type="button"
+                    class="chat-message-action chat-edit-action" aria-label="修改消息" title="修改" :disabled="!!editing" @click="startEdit(message)">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                      stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M10 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-5" />
+                      <path d="m9 15 1-4 8-8a1.4 1.4 0 0 1 2 0l1 1a1.4 1.4 0 0 1 0 2l-8 8Z" />
+                    </svg>
+                  </button>
+                  <button v-if="deletionSupported" type="button"
+                    class="chat-message-action chat-delete-action" aria-label="删除消息" title="删除消息" :disabled="saving" @click="openDelete(message)">
+                    <Trash2 :size="12" />
+                  </button>
+                </div>
+              </template>
             </div>
           </article>
         </template>

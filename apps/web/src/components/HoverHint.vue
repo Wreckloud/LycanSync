@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { onScopeDispose, ref, useId, watch } from 'vue';
-import { autoUpdate, computePosition, offset, shift } from '@floating-ui/dom';
+import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom';
 
 defineOptions({ inheritAttrs: false });
-const props = defineProps<{ text: string; detail?: string; disabled?: boolean; boundary: string }>();
+const props = defineProps<{ text: string; detail?: string; disabled?: boolean; boundary?: string }>();
 const anchor = ref<HTMLElement | null>(null);
 const surface = ref<HTMLElement | null>(null);
 const open = ref(false);
@@ -36,11 +36,13 @@ watch([open, surface], ([visible, element], _, onCleanup) => {
   const stop = autoUpdate(trigger, element, () => {
     if (!trigger.getClientRects().length) { close(); return; }
     const revision = ++request;
+    const boundary = props.boundary;
     void computePosition(trigger, element, {
-      strategy: 'fixed', placement: 'right', middleware: [offset(() => {
-        const boundary = trigger.closest(props.boundary);
-        return 10 + (boundary ? boundary.getBoundingClientRect().right - trigger.getBoundingClientRect().right : 0);
-      }), shift({ padding: 8, crossAxis: true })],
+      strategy: 'fixed', placement: boundary ? 'right' : 'top',
+      middleware: boundary ? [offset(() => {
+        const edge = trigger.closest(boundary);
+        return 10 + (edge ? edge.getBoundingClientRect().right - trigger.getBoundingClientRect().right : 0);
+      }), shift({ padding: 8, crossAxis: true })] : [offset(6), flip({ padding: 8 }), shift({ padding: 8 })],
     }).then(({ x, y }) => {
       if (active && revision === request) position.value = { left: `${x}px`, top: `${y}px`, visibility: 'visible' };
     }).catch(error => { if (active) { console.warn('[hover-hint] positioning failed', error); close(); } });

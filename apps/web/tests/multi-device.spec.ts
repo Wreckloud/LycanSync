@@ -78,6 +78,7 @@ test('同账号三端独立配对、收发、已读与隐身同步、离线补�
     // 同时编辑同一条消息，另一端保存后，本机的旧稿不能覆盖新版本。
     for (const client of [second, page]) {
       await row(client).hover();
+      await row(client).locator('.chat-more-action').click();
       await row(client).getByRole('button', { name: '修改消息' }).click();
       await expect(client.getByLabel('消息内容')).toHaveValue('今晚八点在西门集合');
     }
@@ -143,6 +144,7 @@ test('同账号三端独立配对、收发、已读与隐身同步、离线补�
     await other.setOffline(true);
     await second.evaluate(() => window.dispatchEvent(new Event('offline')));
     await row(page).hover();
+    await row(page).locator('.chat-more-action').click();
     await row(page).getByRole('button', { name: '修改消息' }).click();
     await page.getByRole('button', { name: '贴纸', exact: true }).click();
     await page.getByRole('button', { name: '添加贴纸：大笑' }).click();

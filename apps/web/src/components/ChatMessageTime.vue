@@ -1,16 +1,16 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { formatMessageTime } from '../chat/messageTime';
+import { formatFullMessageTime, formatMessageTime } from '../chat/messageTime';
+import HoverHint from './HoverHint.vue';
 
-const props = defineProps<{ value: string; now: Date }>();
-const time = computed(() => formatMessageTime(props.value, props.now));
+const props = defineProps<{ value: string; now: Date; edited?: boolean }>();
+const time = computed(() => props.edited
+  ? { short: '已修改', full: '最后修改于 ' + formatFullMessageTime(props.value) }
+  : formatMessageTime(props.value, props.now));
 </script>
 
 <template>
-  <span class="chat-message-time">
+  <HoverHint :class="edited ? 'chat-edited' : 'chat-message-time'" :text="time.full">
     <time :datetime="value" :aria-label="time.full">{{ time.short }}</time>
-    <span class="chat-time-detail" aria-hidden="true" :data-short="time.short" :data-seconds="time.seconds">
-      <span v-if="time.detail" class="chat-time-date">{{ time.detail }}</span>
-    </span>
-  </span>
+  </HoverHint>
 </template>

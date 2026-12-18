@@ -1,11 +1,7 @@
 import { expect, it } from 'vitest';
-import { formatEditTime, formatFullMessageTime, formatMessageDateDivider, formatMessageTime, localDateKey } from './messageTime';
+import { formatFullMessageTime, formatMessageDateDivider, formatMessageTime, localDateKey } from './messageTime';
 
 const now = new Date(2026, 9, 30, 0, 5);
-
-it('最后修改时间使用本地时分秒，午夜和个位数保留两位', () => {
-  expect(formatEditTime(new Date(2026, 9, 30, 0, 1, 9).toISOString())).toBe('00:01:09');
-});
 
 it.each([
   [new Date(2026, 10, 3, 12), '2026年11月3日'],
@@ -16,7 +12,6 @@ it.each([
 });
 
 it.each([
-  [new Date(2026, 9, 30, 0, 1), '今天'],
   [new Date(2026, 9, 29, 23, 59), '昨天'],
   [new Date(2026, 9, 28, 12), '周三'],
   [new Date(2026, 9, 24, 12), '周六'],
@@ -29,7 +24,7 @@ it.each([
 
 it('跨年昨天不误用年份，超过最近六天才显示月日', () => {
   expect(formatMessageTime(new Date(2025, 11, 31, 23, 59).toISOString(), new Date(2026, 0, 1, 0, 1)))
-    .toMatchObject({ short: '昨天 23:59', seconds: ':00', detail: '2025年12月31日 周三' });
+    .toEqual({ short: '昨天 23:59', full: '2025年12月31日周三 23:59:00' });
   expect(localDateKey(new Date(2026, 0, 1, 0, 1).toISOString()))
     .not.toBe(localDateKey(new Date(2025, 11, 31, 23, 59).toISOString()));
 });
@@ -37,9 +32,7 @@ it('跨年昨天不误用年份，超过最近六天才显示月日', () => {
 it('短时间保留两位时分，完整时间保留年月日、星期和秒', () => {
   const value = new Date(2026, 9, 30, 0, 1, 9).toISOString();
   expect(formatMessageTime(value, now)).toEqual({
-    short: '今天 00:01', seconds: ':09', detail: '10月30日 周五', full: formatFullMessageTime(value),
+    short: '00:01', full: formatFullMessageTime(value),
   });
-  expect(formatMessageTime(new Date(2026, 9, 28, 12).toISOString(), now).detail).toBe('10月28日');
-  expect(formatMessageTime(new Date(2026, 9, 23, 12).toISOString(), now).detail).toBe('');
   expect(formatFullMessageTime(value)).toBe('2026年10月30日周五 00:01:09');
 });

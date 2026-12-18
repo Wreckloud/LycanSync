@@ -57,7 +57,7 @@ async function mockChatShell(page: Page) {
   await page.route('**/api/rtc/room-summary*', (route) => route.fulfill({ json: { participantCount: 0, participants: [] } }));
 }
 
-for (const side of ['左', '右']) test(`靠${side}时纯文字修改保留发送时间，悬停原位显示修改时间`, async ({ page }, testInfo) => {
+for (const side of ['左', '右']) test(`靠${side}时纯文字修改保留发送时间，单独悬停时间和已修改才显示详情`, async ({ page }, testInfo) => {
   if (side === '右') await page.addInitScript(() => localStorage.setItem('lycansync.own-messages-right.v1', 'true'));
   await page.setViewportSize({ width: 1040, height: 720 });
   await mockChatShell(page);
@@ -88,27 +88,43 @@ for (const side of ['左', '右']) test(`靠${side}时纯文字修改保留发�
   const row = page.locator('[data-message-id="A01"]');
   const input = page.getByRole('textbox', { name: '消息内容' });
   const stamp = row.locator('.chat-message-meta time');
-  const expanded = row.locator('.chat-time-detail');
+  const hint = page.getByRole('tooltip');
+  const more = row.getByRole('button', { name: '更多', exact: true });
+  const edit = row.getByRole('button', { name: '修改消息' });
+  const menu = row.locator('.chat-more-menu');
   await input.hover();
-  await expect(stamp).toHaveText('今天 20:34');
+  await expect(stamp).toHaveText('20:34');
   await expect(stamp).not.toHaveAttribute('title');
-  await expect(expanded).toHaveAttribute('data-seconds', ':09');
-  await expect(expanded.locator('.chat-time-date')).toHaveText(/^\d+月\d+日 周./);
-  await expect(row.locator('.chat-edit-time, .chat-edited')).toHaveCount(0);
-  await expect(expanded).toHaveCSS('opacity', '0');
+  await expect(row.locator('.chat-edited')).toHaveCount(0);
   const originalBounds = await row.boundingBox();
   await row.screenshot({ path: testInfo.outputPath('time-rest.png'), animations: 'disabled' });
   await row.hover();
-  await expect(expanded).toHaveCSS('opacity', '1');
-  expect(await row.boundingBox()).toEqual(originalBounds);
-  await expect(row.locator('.chat-message-action')).toHaveClass([
-    /chat-copy-action/, /chat-reply-action/, /chat-edit-action/, /chat-delete-action/,
+  await expect(more).toHaveCSS('opacity', '1');
+  await expect(row.locator('.chat-message-action:visible')).toHaveClass([
+    /chat-copy-action/, /chat-reply-action/, /chat-more-action/,
   ]);
-  const edit = row.getByRole('button', { name: '修改消息' });
-  await expect(edit).toHaveCSS('opacity', '1');
+  await expect(hint).toHaveCount(0);
   await row.screenshot({ path: testInfo.outputPath('text-actions.png'), animations: 'disabled' });
-  await input.hover();
-  await expect(expanded).toHaveCSS('opacity', '0');
+  await stamp.hover();
+  await expect(hint).toHaveText(/年\d+月\d+日周. 20:34:09/);
+  expect(await row.boundingBox()).toEqual(originalBounds);
+  await more.click();
+  await expect(hint).toHaveCount(0);
+  await expect(menu.getByRole('button')).toHaveClass([/chat-edit-action/, /chat-delete-action/]);
+  await expect(edit).toBeFocused();
+  expect(await row.boundingBox()).toEqual(originalBounds);
+  const rect = (await row.boundingBox())!;
+  const popup = (await menu.boundingBox())!;
+  const y = Math.min(rect.y, popup.y) - 10;
+  await page.screenshot({ path: testInfo.outputPath('more.png'), animations: 'disabled', clip: {
+    x: rect.x - 10, y, width: rect.width + 20, height: Math.max(rect.y + rect.height, popup.y + popup.height) - y + 10,
+  } });
+  await more.click();
+  await expect(menu).toBeHidden();
+  await more.press('Enter');
+  await expect(edit).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
   await row.hover();
   const submit = page.locator('.composer > button[type="submit"]');
   const sendIcon = await submit.locator('svg').evaluate(icon => icon.outerHTML);
@@ -116,6 +132,7 @@ for (const side of ['左', '右']) test(`靠${side}时纯文字修改保留发�
   await row.locator('.chat-reply-action').click();
   await expect(page.locator('.chat-reply-draft')).toContainText(source.content);
   await row.hover();
+  await more.click();
   await edit.click();
   await expect(input).toHaveValue(source.content);
   await expect(page.locator('.chat-panel textarea')).toHaveCount(1);
@@ -127,35 +144,20 @@ for (const side of ['左', '右']) test(`靠${side}时纯文字修改保留发�
   await input.press('Enter');
   await expect(row).toContainText(content);
   const mark = row.locator('.chat-edited');
-  const short = mark.locator('span');
-  const detail = mark.locator('.chat-edit-time');
-  await input.hover();
-  await expect(mark).not.toHaveAttribute('title');
-  await expect(row.locator('.chat-message-meta .chat-edit-time')).toHaveCount(0);
-  await expect(short).toHaveText('已修改');
-  await expect(short).toHaveCSS('opacity', '1');
-  await expect(detail).toHaveCSS('opacity', '0');
-  await expect(expanded).toHaveCSS('opacity', '0');
-  await expect(detail).toHaveText('最后修改于 20:36:09');
+  await row.hover();
+  await expect(mark).toHaveText('已修改');
+  await expect(hint).toHaveCount(0);
   await expect(row.locator('.chat-message-content')).toHaveCSS('padding-inline-end', '0px');
   const savedBounds = await row.boundingBox();
   const markBounds = await mark.boundingBox();
   await row.screenshot({ path: testInfo.outputPath('edited-rest.png'), animations: 'disabled' });
   await mark.hover();
-  await expect(short).toHaveCSS('opacity', '0');
-  await expect(detail).toHaveCSS('opacity', '1');
-  await expect(expanded).toHaveCSS('opacity', '1');
-  const duration = await edit.evaluate(el => getComputedStyle(el).transitionDuration.split(',')[0]);
-  await expect(expanded).toHaveCSS('transition-duration', duration);
-  await expect(detail).toHaveCSS('transition-duration', duration);
+  await expect(hint).toHaveText(/^最后修改于 .*20:36:09$/);
+  await expect(stamp).toHaveText('20:34');
   expect(await mark.boundingBox()).toEqual(markBounds);
   expect(await row.boundingBox()).toEqual(savedBounds);
-  await row.screenshot({ path: testInfo.outputPath('edited-hover.png'), animations: 'disabled' });
   await input.hover();
-  await expect(short).toHaveCSS('opacity', '1');
-  await expect(detail).toHaveCSS('opacity', '0');
-  expect(await mark.boundingBox()).toEqual(markBounds);
-  await expect(expanded).toHaveCSS('opacity', '0');
+  await expect(hint).toHaveCount(0);
   await expect(row.locator('.chat-message-meta time')).toHaveAttribute('datetime', source.createdAt);
   await expect(input).toHaveValue('');
   await expect(page.locator('.chat-reply-draft')).toContainText(content, { timeout: 2000 });
@@ -163,12 +165,15 @@ for (const side of ['左', '右']) test(`靠${side}时纯文字修改保留发�
   const name = row.locator('.chat-message-meta strong');
   const nameBounds = await name.boundingBox();
   await row.hover();
-  await expect(expanded).toHaveCSS('opacity', '1');
+  await stamp.hover();
+  await expect(hint).toContainText('20:34:09');
   expect(await name.boundingBox()).toEqual(nameBounds);
   expect(nameBounds!.height).toBeLessThan(22);
-  expect(await expanded.locator('.chat-time-date').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-  await row.screenshot({ path: testInfo.outputPath('narrow-hover.png'), animations: 'disabled' });
+  const tip = (await hint.boundingBox())!;
+  expect(tip.y + tip.height).toBeLessThanOrEqual(nameBounds!.y);
+  await page.screenshot({ path: testInfo.outputPath('narrow-hover.png'), animations: 'disabled',
+    clip: { x: 0, y: tip.y - 8, width: 680, height: nameBounds!.y + 54 - tip.y + 8 } });
 });
 
 test('底部修改原消息并换图，保留引用、位置和未发草稿', async ({ page }, testInfo) => {
@@ -233,20 +238,20 @@ test('底部修改原消息并换图，保留引用、位置和未发草稿', as
   const input = page.getByRole('textbox', { name: '消息内容' });
   const edit = row.getByRole('button', { name: '修改消息' });
   const save = page.getByRole('button', { name: '保存修改' });
-  await expect(page.getByRole('button', { name: '修改消息' })).toHaveCount(1);
+  await expect(page.locator('.chat-more-action')).toHaveCount(1);
   await expect(row.locator('img.chat-image')).toBeVisible();
   await row.hover();
-  await expect(edit).toHaveCSS('opacity', '1');
-  await expect(row.locator('.chat-message-action')).toHaveClass([
-    /chat-copy-action/, /chat-reply-action/, /chat-edit-action/, /chat-delete-action/,
-  ]);
+  await expect(row.locator('.chat-more-action')).toHaveCSS('opacity', '1');
+  await expect(edit).toBeHidden();
   await row.screenshot({ path: testInfo.outputPath('actions.png'), animations: 'disabled' });
   await input.fill('我先进语音等你。');
+  await row.locator('.chat-more-action').click();
   await edit.click();
   await expect(input).toHaveValue(source.content);
   await input.press('Escape');
   await expect(input).toHaveValue('我先进语音等你。');
   await row.hover();
+  await row.locator('.chat-more-action').click();
   await edit.click();
   await page.getByRole('button', { name: '移除原附件' }).click();
   await input.fill('');
@@ -256,6 +261,7 @@ test('底部修改原消息并换图，保留引用、位置和未发草稿', as
   await expect(dialog).toHaveCount(0);
   await page.getByRole('button', { name: '取消修改' }).click();
   await row.hover();
+  await row.locator('.chat-more-action').click();
   await edit.click();
   await expect(page.locator('.composer-edit-thumbnail')).toBeVisible();
   const chooser = page.waitForEvent('filechooser');
@@ -278,7 +284,8 @@ test('底部修改原消息并换图，保留引用、位置和未发草稿', as
   await expect(input).toHaveValue(updated.content);
   await expect(row).toContainText(source.content);
   await save.click();
-  await expect(row.locator('.chat-edit-time')).toHaveText('最后修改于 20:39:00');
+  await row.locator('.chat-edited').hover();
+  await expect(page.getByRole('tooltip')).toHaveText(/^最后修改于 .*20:39:00$/);
   await expect(input).toHaveValue('我先进语音等你。');
   await expect(quote).toContainText('原消息已修改');
   await expect(row).toContainText(updated.content);
@@ -377,8 +384,11 @@ test('删除自己的消息需确认，两个客户端同步移除整行并清�
   const own = page.locator('[data-message-id="A01"]'), other = peer.locator('[data-message-id="A01"]');
   await expect(other.getByRole('button', { name: '删除消息' })).toHaveCount(0);
   await own.hover();
-  await expect(own.getByRole('button', { name: '删除消息' })).toHaveCSS('opacity', '1');
+  await expect(other.locator('.chat-more-action')).toHaveCount(0);
+  await expect(own.locator('.chat-more-action')).toHaveCSS('opacity', '1');
   await own.screenshot({ path: testInfo.outputPath('delete-action.png'), animations: 'disabled' });
+  await own.locator('.chat-more-action').click();
+  await expect(own.locator('.chat-more-menu button')).toHaveCount(1);
   await own.getByRole('button', { name: '删除消息' }).click();
   const dialog = page.getByRole('dialog', { name: '删除这条消息？' });
   await expect(dialog.getByText('删除后，群内所有成员都无法再查看这条消息。')).toBeVisible();
@@ -388,6 +398,8 @@ test('删除自己的消息需确认，两个客户端同步移除整行并清�
   await expect(dialog).toHaveCount(0);
   expect(deletions).toBe(0);
   await own.hover();
+  await own.locator('.chat-more-action').click();
+  await expect(own.locator('.chat-more-menu button')).toHaveCount(1);
   await own.getByRole('button', { name: '删除消息' }).click();
   await dialog.getByRole('button', { name: '删除消息', exact: true }).click();
   await expect(own).toHaveCount(0);
@@ -706,7 +718,7 @@ test('自己的消息可切到右侧，连续文字、引用、贴纸和文件�
   const actions = list.locator('#chat-message-A02 .chat-message-actions');
   const reply = actions.locator('.chat-reply-action');
   await expect(reply).toHaveCSS('opacity', '1');
-  const original = await actions.evaluate(el => Array.from(el.children, button =>
+  const original = await actions.evaluate(el => Array.from(el.querySelectorAll(':scope > button'), button =>
     el.closest('.chat-message')!.getBoundingClientRect().right - button.getBoundingClientRect().right));
   await expect(reply.locator('svg')).toHaveCSS('transform', 'none');
   await expect(quote).toHaveCSS('border-left-width', '2px');
@@ -725,9 +737,9 @@ test('自己的消息可切到右侧，连续文字、引用、贴纸和文件�
     await expect(reply).toHaveCSS('opacity', '1');
     await expect(reply.locator('svg')).toHaveCSS('transform', 'none');
     const stamp = list.locator('#chat-message-A02 .chat-message-meta time');
-    await expect(list.locator('#chat-message-A02 .chat-time-detail')).toHaveCSS('opacity', '1');
+    await expect(stamp).toHaveCSS('opacity', '1');
     await expect(stamp).not.toHaveAttribute('title');
-    const mirrored = await actions.evaluate(el => Array.from(el.children, button =>
+    const mirrored = await actions.evaluate(el => Array.from(el.querySelectorAll(':scope > button'), button =>
       button.getBoundingClientRect().left - el.closest('.chat-message')!.getBoundingClientRect().left));
     expect(mirrored).toEqual(original);
     const offsets = await list.locator('.chat-message').evaluateAll(rows => rows.map(row => {
@@ -756,7 +768,8 @@ test('自己的消息可切到右侧，连续文字、引用、贴纸和文件�
     await expect(grouped.locator('.chat-message-meta')).toHaveCount(0);
     await expect(grouped.locator('.chat-edited')).toHaveText('已修改');
     await grouped.hover();
-    await expect(grouped.locator('.chat-edit-time')).toHaveCount(0);
+    await grouped.locator('.chat-edited').hover();
+    await expect(page.getByRole('tooltip')).toContainText('最后修改于');
     await expect(grouped.locator('.chat-edited')).toHaveCSS('opacity', '1');
     await grouped.screenshot({ path: testInfo.outputPath('edited-grouped-' + width + '.png'), animations: 'disabled' });
     expect(await list.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
@@ -848,7 +861,9 @@ test.describe('自适应群聊', () => {
     const own = page.locator('#chat-message-A02 .chat-message-content');
     const menu = page.locator('.chat-message-actions:popover-open');
     await own.click({ button: 'right' });
-    await expect(menu.locator('button')).toHaveCount(4);
+    await expect(menu.getByRole('button')).toHaveClass([
+      /chat-copy-action/, /chat-reply-action/, /chat-edit-action/, /chat-delete-action/,
+    ]);
     await page.keyboard.press('Escape');
     await expect(menu).toHaveCount(0);
 
@@ -4129,6 +4144,7 @@ for (const side of ['左', '右']) test(`靠${side}时原位换文件保留配�
   await page.goto('/');
   const row = page.locator('[data-message-id="A02"]');
   await row.hover();
+  await row.locator('.chat-more-action').click();
   await row.getByRole('button', { name: '修改消息' }).click();
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: '替换', exact: true }).click();
@@ -4148,13 +4164,12 @@ for (const side of ['左', '右']) test(`靠${side}时原位换文件保留配�
     return range.getClientRects().length;
   })).toBe(1);
   await row.hover();
-  await expect(row.locator('.chat-edit-action')).toHaveCSS('opacity', '1');
+  await expect(row.locator('.chat-more-action')).toHaveCSS('opacity', '1');
   expect(await row.locator('.chat-message-content').boundingBox()).toEqual(before);
   const mark = (await row.locator('.chat-edited').boundingBox())!;
-  await expect(row.locator('.chat-time-detail')).toHaveCSS('opacity', '1');
-  await expect(row.locator('.chat-time-detail')).toHaveCSS('transition-duration', '0s');
-  await expect(row.locator('.chat-edit-time')).toHaveCSS('opacity', '1');
-  await expect(row.locator('.chat-edit-time')).toHaveCSS('transition-duration', '0s');
+  await row.locator('.chat-edited').hover();
+  await expect(page.getByRole('tooltip')).toContainText('最后修改于');
+  await expect(page.getByRole('tooltip')).toHaveCSS('transition-duration', '0s');
   if (side === '右') expect(mark.x + mark.width).toBeLessThanOrEqual(before!.x + 1);
   else expect(mark.x).toBeGreaterThanOrEqual(before!.x + before!.width - 1);
   await row.screenshot({ path: testInfo.outputPath(side === '右' ? 'file-right.png' : 'file-left.png'), animations: 'disabled' });
