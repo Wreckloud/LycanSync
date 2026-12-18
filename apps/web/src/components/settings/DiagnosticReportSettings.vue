@@ -79,9 +79,7 @@ function updateAutomaticUpload(event: Event) {
           </span>
         </div>
         <div class="settings-toggle">
-          <span><strong>自动记录诊断</strong><small>在本机记录版本、设备、通话质量及成员昵称和账号 ID，不录制语音或画面。</small>
-            <small v-if="desktop">记录各路语音的连接方式、丢包和切换原因。服主导出时会包含同房成员分享的语音诊断。</small>
-            <small v-if="report.voiceExchangeUnavailable?.value" role="status">语音诊断暂时无法分享，本机仍在记录。</small></span>
+          <span><strong>自动记录诊断</strong><small>在本机记录版本、设备、通话质量及成员昵称和账号 ID，不录制语音或画面。</small></span>
           <input type="checkbox" aria-label="自动记录诊断" :checked="automaticEnabled" :disabled="saving" @change="updateAutomatic" />
         </div>
         <div v-if="!automaticEnabled" class="settings-action-row">

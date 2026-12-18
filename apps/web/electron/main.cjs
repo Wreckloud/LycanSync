@@ -110,7 +110,6 @@ const apiRoutePolicies = new Map([
   ['POST /api/rtc/voice-session/activate', { requiresSession: true }],
   ['POST /api/rtc/voice-session/leave', { requiresSession: true }],
   ['GET /api/rtc/room-summary', {}],
-  ['GET /api/rtc/diagnostic-owner', { requiresSession: true }],
   ['GET /api/rtc/voice-time', {}],
   ['GET /api/rtc/room-occupancies', {}],
   ['POST /api/presence/heartbeat', {}],

@@ -16,7 +16,6 @@ export interface AudioPreferences extends AudioProcessingSettings {
   focusedShareVolume: number;
   focusedMediaBackground: FocusedMediaBackground;
   voiceVolumeBalance: boolean;
-  directVoice: boolean;
   lowLatency: boolean;
   participantVolumes: Record<string, number>;
   participantLastAudibleVolumes: Record<string, number>;
@@ -39,7 +38,6 @@ export const DEFAULT_AUDIO_PREFERENCES: AudioPreferences = {
   focusedShareVolume: 0.50,
   focusedMediaBackground: 'reduce',
   voiceVolumeBalance: true,
-  directVoice: false,
   lowLatency: true,
   echoCancellation: true,
   noiseSuppression: true,
@@ -64,10 +62,7 @@ export function normalizeMediaVolume(value: number, fallback: number) {
   return Math.min(SHARE_VOLUME_MAX, Math.max(0, Math.round(value * 100) / 100));
 }
 
-type StoredAudioPreferences = Partial<Omit<AudioPreferences, 'directVoice'>> & {
-  screenShareVolume?: number;
-  directVoiceWithProxyConsent?: boolean;
-};
+type StoredAudioPreferences = Partial<AudioPreferences> & { screenShareVolume?: number };
 // 旧版单滑块按首次拆分时的比例换算，避免新默认值放大已保存的音量。
 const LEGACY_SHARE_VOLUME_DEFAULT = 0.35;
 const LEGACY_MEDIA_VOLUMES = { backgroundMediaVolume: 0.10, focusedShareVolume: 0.20 };
@@ -123,8 +118,6 @@ export function loadAudioPreferences(userId: string, storage: Pick<Storage, 'get
       focusedMediaBackground: stored.focusedMediaBackground === 'mute' || stored.focusedMediaBackground === 'keep'
         ? stored.focusedMediaBackground : DEFAULT_AUDIO_PREFERENCES.focusedMediaBackground,
       voiceVolumeBalance: stored.voiceVolumeBalance !== false,
-      // 旧版 directVoice 只授权了无代理网络，升级后需重新确认一次。
-      directVoice: stored.directVoiceWithProxyConsent === true,
       lowLatency: typeof stored.lowLatency === 'boolean' ? stored.lowLatency : DEFAULT_AUDIO_PREFERENCES.lowLatency,
       echoCancellation: stored.echoCancellation !== false,
       noiseSuppression: stored.noiseSuppression !== false,
@@ -143,8 +136,7 @@ export function loadAudioPreferences(userId: string, storage: Pick<Storage, 'get
 export function saveAudioPreferences(userId: string, preferences: AudioPreferences,
   storage: Pick<Storage, 'setItem'> = localStorage) {
   try {
-    const { directVoice, ...other } = preferences;
-    storage.setItem(STORAGE_PREFIX + userId, JSON.stringify({ ...other, directVoiceWithProxyConsent: directVoice }));
+    storage.setItem(STORAGE_PREFIX + userId, JSON.stringify(preferences));
     return true;
   } catch {
     return false;

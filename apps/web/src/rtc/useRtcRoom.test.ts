@@ -197,8 +197,6 @@ vi.mock('livekit-client', () => {
     LocalTrackPublished: 'localTrackPublished', TrackUnpublished: 'trackUnpublished',
     LocalTrackUnpublished: 'localTrackUnpublished', ActiveSpeakersChanged: 'activeSpeakersChanged',
     ConnectionStateChanged: 'connectionStateChanged', Disconnected: 'disconnected', DataReceived: 'dataReceived',
-    ParticipantPermissionsChanged: 'participantPermissionsChanged',
-    TrackSubscriptionPermissionChanged: 'trackSubscriptionPermissionChanged',
   };
   class MockRoom {
     constructor() {
@@ -292,7 +290,6 @@ vi.mock('livekit-client', () => {
     Room: MockRoom,
     RoomEvent: events,
     Track: { Source: source },
-    TrackPublication: { PermissionStatus: { Allowed: 'allowed' } },
     TrackEvent: { Muted: 'muted', Unmuted: 'unmuted' },
     VideoPreset: MockVideoPreset,
     VideoQuality: { LOW: 0, MEDIUM: 1, HIGH: 2 },
@@ -453,39 +450,6 @@ function configureNativeScreenDesktop(options: {
 describe('room media lifecycle', () => {
   const musicSource = { id: 'isolated-player', application: 'vlc', name: 'VLC' };
   const otherDevice = { version: 3, state: 'ACTIVE' as const, currentDevice: false, groupId: 'old', deviceName: '手机' };
-
-  it('通话中开启直连无需代理接口，协商失败保留转发，关闭后停止尝试', async () => {
-    configureNativeMicrophoneDesktop();
-    const enabled = ref(false);
-    const scope = effectScope();
-    const rtc = scope.run(() => useRtcRoom({ directVoice: () => enabled.value, inputGain: 1,
-      processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: false } }))!;
-    try {
-      await rtc.join('voice');
-      const room = mockRoom();
-      const local = room.localParticipant.getTrackPublication(Track.Source.Microphone) as { track: { sender: { track: object } } };
-      Object.assign(local.track.sender.track, { readyState: 'live' });
-      const friend = addRemoteParticipant('friend');
-      const mic = { trackSid: 'remote-mic', track: {}, isDesired: true, isSubscribed: true,
-        permissionStatus: 'allowed', setEnabled: vi.fn() };
-      Object.assign(friend, { permissions: { canSubscribe: true, canPublish: true, canPublishData: true },
-        getTrackPublication: (source: string) => source === Track.Source.Microphone ? mic : undefined });
-      expect(rtc.voiceDiagnostics('friend').state).toBe('off');
-      rtcMocks.publishData.mockRejectedValueOnce(new Error('发送失败'));
-      enabled.value = true;
-      await vi.waitFor(() => expect(rtc.voiceDiagnostics('friend')).toMatchObject({ state: 'stopped', reason: 'signal-error' }));
-      expect(rtc.directVoiceCount.value).toBe(0);
-      expect(mic.setEnabled).not.toHaveBeenCalledWith(false);
-      enabled.value = false;
-      enabled.value = true;
-      expect(rtc.voiceDiagnostics('friend').state).toBe('waiting');
-      expect(rtcMocks.sentPackets.filter(p => p.options.topic === 'lycan.voice.direct.v1')).toHaveLength(2);
-      enabled.value = false;
-      room.emit('participantPermissionsChanged', friend);
-      expect(rtc.voiceDiagnostics('friend').state).toBe('off');
-      expect(rtcMocks.sentPackets.filter(p => p.options.topic === 'lycan.voice.direct.v1')).toHaveLength(2);
-    } finally { await rtc.leave(); scope.stop(); }
-  });
 
   it('接管前先确认本机已就绪，取消不签发凭据，确认仅收听后不采集麦克风', async () => {
     configureNativeMicrophoneDesktop();

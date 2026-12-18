@@ -1,8 +1,5 @@
 import { onScopeDispose, ref, shallowRef, watch } from 'vue';
-import { DisconnectReason, Track, type Participant, type Room } from 'livekit-client';
-import type { DirectVoice, VoiceChange } from '../rtc/directVoice';
-import { audioCounters, readAudioQuality } from './audioQuality';
-import { connectVoiceDiagnostics, type RoomVoice } from './voiceExchange';
+import { DisconnectReason, type Participant, type Room } from 'livekit-client';
 import { createMediaDiagnosticsSampler, type MediaDiagnosticsSnapshot } from './mediaDiagnostics';
 import packageInfo from '../../package.json';
 import { SCREEN_SHARE_QUALITIES, screenShareQuality, type CustomScreenShareQuality } from '../rtc/screenShareQuality';
@@ -35,7 +32,6 @@ function errorCode(value: unknown) {
 }
 
 type DiagnosticSample = Omit<ReturnType<typeof diagnosticReportSample>, 'streams'> & { requestedSettings: ReportSettings;
-  roomVoice?: RoomVoice[];
   elapsedMs: number; actualIntervalMs: number | null;
   streams: (ReturnType<typeof diagnosticReportSample>['streams'][number] & { segmentId: string; segmentReason: string })[] };
 
@@ -231,50 +227,22 @@ function summarizeSegments(samples: DiagnosticSample[], clientVersion: string, d
 }
 
 /** 导出只挑选统计字段，不能序列化原始SDK报告、来源对象、昵称或会话标识。 */
-function aliasFor(aliases: Map<string, string>, identity: string) {
-  if (!aliases.has(identity)) {
-    const assigned = new Set(aliases.values());
-    let number = aliases.size + 1;
-    while (assigned.has(`member-${number}`)) number++;
-    aliases.set(identity, `member-${number}`);
-  }
-  return aliases.get(identity)!;
-}
-
-type VoiceStatus = Partial<ReturnType<DirectVoice['diagnostics']>> & { state: string };
-type VoiceEvent = Omit<VoiceChange, 'identity'> & { member: string; time: string };
-const MAX_VOICE_EVENTS = 512;
-
-// 直连在回退期间仍探测恢复情况。两条路分开计数，不能把探测包当作正在播放的音频。
-function voiceSample(member: string, status: VoiceStatus, receiving: boolean,
-  previous: Map<string, ReturnType<typeof audioCounters>>) {
-  const inbound = status.inbound;
-  const now = Date.now();
-  const fresh = inbound && Math.abs(now - inbound.timestamp) < 1500 ? inbound : undefined;
-  const counters = fresh && audioCounters(fresh);
-  const interval = counters && readAudioQuality(counters, previous.get(member));
-  if (counters) previous.set(member, counters);
-  else previous.delete(member);
-  return { member, state: status.state, reason: status.reason ?? null,
-    route: status.state === 'direct' ? 'p2p' : receiving ? 'livekit' : 'inactive',
-    p2p: fresh ? { time: new Date(fresh.timestamp).toISOString(), received: numeric(fresh.packetsReceived),
-      lost: numeric(fresh.packetsLost), packetAgeMs: numeric(status.packetAgeMs),
-      jitterMs: fresh.jitter == null ? null : numeric(Math.round(fresh.jitter * 1000)),
-      interval: interval?.intervalMs ? { ms: Math.round(interval.intervalMs), received: interval.receivedPackets,
-        lost: interval.lostPackets, lossPercent: interval.lossPercent, concealedMs: interval.concealedSamples === null
-          ? null : Math.round(interval.concealedSamples / 48), discarded: interval.discardedPackets } : null } : null };
-}
-
-export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, aliases: Map<string, string>,
-  voice?: ReturnType<typeof voiceSample>[]) {
-  const alias = (identity: string) => aliasFor(aliases, identity);
+export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, aliases: Map<string, string>) {
+  const alias = (identity: string) => {
+    if (!aliases.has(identity)) {
+      const assigned = new Set(aliases.values());
+      let number = aliases.size + 1;
+      while (assigned.has(`member-${number}`)) number++;
+      aliases.set(identity, `member-${number}`);
+    }
+    return aliases.get(identity)!;
+  };
   const native = snapshot.native;
   const stall = native?.microphoneDelivery?.mainStallContext;
   const recordingPhase = native?.recording && ['idle', 'starting', 'recording', 'stopping', 'saved', 'failed'].includes(native.recording.phase)
     ? native.recording.phase : null;
   return {
     time: snapshot.time, pageVisible: snapshot.pageVisible, participantCount: snapshot.participantCount,
-    ...(voice && { voice }),
     remoteParticipantCount: numeric(snapshot.remoteParticipantCount), roomState: label(snapshot.roomState),
     dynacast: snapshot.dynacast,
     activity: { localCapture: native && ['idle', 'starting', 'running', 'stopping'].includes(native.state) ? native.state : null,
@@ -495,9 +463,6 @@ function resetLayerInterval(layer: DiagnosticSample['streams'][number]['layers']
 }
 
 export function useDiagnosticReport(options: {
-  voice?: (identity: string) => VoiceStatus;
-  voiceGroup?: () => string | null;
-  administrator?: () => boolean;
   room: () => Room | null;
   participants: () => Participant[];
   settings: () => DiagnosticSettings;
@@ -572,57 +537,6 @@ export function useDiagnosticReport(options: {
   const streamSegments = new Map<string, { sessionKey: string | null; quality: string; dimensions: string; renderConfiguration: number | null;
     viewingRevision: number | null; segmentId: string; lastSampleIndex: number }>();
   const aliases = new Map<string, string>();
-  const voiceEvents: VoiceEvent[] = [];
-  const roomVoice: RoomVoice[] = [];
-  const voiceExchangeUnavailable = ref(false);
-  let exchange: ReturnType<typeof connectVoiceDiagnostics> | undefined;
-  let droppedRoomVoice = 0;
-  watch([options.room, () => options.voiceGroup?.(), () => options.administrator?.(), recording],
-    ([room, groupId, administrator, enabled], _, onCleanup) => {
-      voiceExchangeUnavailable.value = false;
-      if (!room || !groupId || !enabled) return;
-      exchange = connectVoiceDiagnostics(room, groupId, administrator === true, id => aliasFor(aliases, id), entry => {
-        if (roomVoice.length >= 64) { roomVoice.shift(); droppedRoomVoice++; }
-        roomVoice.push(entry);
-      }, value => { voiceExchangeUnavailable.value = value; });
-      onCleanup(() => { exchange?.stop(); exchange = undefined; });
-    }, { flush: 'sync' });
-  const previousVoice = new Map<string, ReturnType<typeof audioCounters>>();
-  let discardedVoiceEvents = 0;
-
-  function recordVoiceChange(change: VoiceChange) {
-    if (disposed || !recording.value) return;
-    const member = aliasFor(aliases, change.identity);
-    if (change.reason !== 'disabled' && change.reason !== 'session-ended') exchange?.change(change);
-    if (change.reason === 'media-ready') previousVoice.delete(member);
-    if (voiceEvents.length >= MAX_VOICE_EVENTS) { voiceEvents.shift(); discardedVoiceEvents++; }
-    voiceEvents.push({ time: new Date().toISOString(), member, from: change.from, to: change.to,
-      reason: change.reason, received: numeric(change.received), lost: numeric(change.lost),
-      packetAgeMs: numeric(change.packetAgeMs) });
-  }
-
-  function sampleVoice(room: Room, participants: Participant[]) {
-    const entries = [];
-    for (const participant of participants.slice(0, 32)) {
-      if (participant === room.localParticipant) continue;
-      const mic = participant.getTrackPublication(Track.Source.Microphone);
-      if (!mic) continue;
-      const receiving = mic.isSubscribed && !mic.isMuted && (!('isEnabled' in mic) || mic.isEnabled === true);
-      entries.push(voiceSample(aliasFor(aliases, participant.identity), options.voice!(participant.identity),
-        receiving, previousVoice));
-    }
-    const active = new Set(entries.map(item => item.member));
-    for (const member of previousVoice.keys()) if (!active.has(member)) previousVoice.delete(member);
-    return entries;
-  }
-
-  function resetVoice() {
-    previousVoice.clear();
-    voiceEvents.length = 0;
-    roomVoice.length = 0;
-    droppedRoomVoice = 0;
-    discardedVoiceEvents = 0;
-  }
   const membersByAlias = new Map<string, { userId: string; nickname: string | null }>();
 
   // 采样仍只用别名。只关联有音视频记录的账号，不保留多设备连接代次或整个房间名单。
@@ -669,16 +583,6 @@ export function useDiagnosticReport(options: {
     }
     if (!discardedSamples.value) return;
     const members = new Set<string>();
-    const retain = (entry: RoomVoice) => {
-      members.add(entry.listener);
-      if (entry.change) members.add(entry.change.source);
-      for (const path of entry.paths ?? []) members.add(path.source);
-    };
-    roomVoice.forEach(retain);
-    while (voiceEvents.length && samples.length && voiceEvents[0].time < samples[0].time) {
-      voiceEvents.shift(); discardedVoiceEvents++;
-    }
-    for (const event of voiceEvents) members.add(event.member);
     const streamKeys = new Set<string>();
     for (const sample of samples) {
       for (const stream of sample.streams) {
@@ -686,8 +590,6 @@ export function useDiagnosticReport(options: {
         streamKeys.add(`${stream.member}:${stream.direction}`);
       }
       for (const audio of sample.audio) members.add(audio.member);
-      for (const entry of sample.voice ?? []) members.add(entry.member);
-      sample.roomVoice?.forEach(retain);
     }
     for (const [identity, member] of aliases) {
       if (members.has(member)) continue;
@@ -717,28 +619,13 @@ export function useDiagnosticReport(options: {
     const requestedSettings = readSettings();
     try {
       const participants = room ? options.participants() : [];
-      const currentExchange = exchange;
-      const voice = room && recording.value && options.voice ? sampleVoice(room, participants) : undefined;
       const snapshot = await sampler.collect(room, participants);
       if (disposed || attempt !== generation || room !== options.room()) return;
       latest.value = snapshot;
       if (recording.value) {
         const monotonicNow = performance.now();
         const currentSampleIndex = sampleSequence++;
-        const exported = diagnosticReportSample(snapshot, aliases, voice);
-        if (voice && currentExchange && currentExchange === exchange && !options.administrator?.()) {
-          const sources = new Map(participants.map(p => [aliases.get(p.identity), p.sid]));
-          currentExchange.sample(voice.flatMap(item => {
-            const source = sources.get(item.member);
-            if (!source) return [];
-            const relay = exported.audio.find(a => a.member === item.member && a.source === 'microphone'
-              && a.direction === '接收')?.quality;
-            return [{ source, state: item.state, route: item.route, received: item.p2p?.interval?.received ?? null,
-              lost: item.p2p?.interval?.lost ?? null, packetAgeMs: item.p2p?.packetAgeMs ?? null,
-              jitterMs: item.p2p?.jitterMs ?? null, concealedMs: item.p2p?.interval?.concealedMs ?? null,
-              relayReceived: relay?.receivedPackets ?? null, relayLost: relay?.lostPackets ?? null }];
-          }));
-        }
+        const exported = diagnosticReportSample(snapshot, aliases);
         // 在采样期间切换时，该区间跨越两种播放策略，下一轮重新建立接收基线。
         const latencyChanged = requestedSettings.lowLatency !== options.settings().lowLatency
           || (samples.length > 0 && samples.at(-1)?.requestedSettings.lowLatency !== requestedSettings.lowLatency);
@@ -813,7 +700,6 @@ export function useDiagnosticReport(options: {
           return { ...stream, segmentId: segment.segmentId, segmentReason };
         });
         const sample: DiagnosticSample = { ...exported, streams: reportStreams, requestedSettings,
-          ...(roomVoice.length > 0 && { roomVoice: roomVoice.slice() }),
           elapsedMs: Math.round(monotonicNow - startedMonotonicAt),
           actualIntervalMs: lastSampleMonotonicAt === null ? null : Math.round(monotonicNow - lastSampleMonotonicAt) };
         lastSampleMonotonicAt = monotonicNow;
@@ -825,7 +711,6 @@ export function useDiagnosticReport(options: {
         if (!automaticRecording && sampleBytes + size > MAX_SAMPLE_BYTES) { stop('limit'); return; }
         sampleBytes += size;
         samples.push(sample); sampleSizes.push(size);
-        roomVoice.length = 0;
         rememberMembers(participants);
         if (automaticRecording) trimAutomaticSamples(sample.elapsedMs);
         sampleCount.value = samples.length;
@@ -847,9 +732,7 @@ export function useDiagnosticReport(options: {
     generation++;
     sampler = createMediaDiagnosticsSampler();
     // 自动开关恢复时保留此前记录；手动开始仍明确替换上次记录。
-    previousVoice.clear();
     if (!automatic || !startedAt) {
-      resetVoice();
       lastRoomDisconnect = null;
       problemMarkers.value = [];
       aliases.clear(); membersByAlias.clear(); samples = []; sampleCount.value = 0; nextSegmentNumber = 1;
@@ -899,7 +782,6 @@ export function useDiagnosticReport(options: {
       // 保留窗口外的基线不可冒充窗口内区间；导出副本不影响继续采样。
       const first = exportedSamples[0];
       exportedSamples[0] = { ...first, actualIntervalMs: null, nativeInterval: null, obsRenderInterval: null,
-        voice: first.voice?.map(item => ({ ...item, p2p: item.p2p && { ...item.p2p, interval: null } })),
         audio: first.audio.map(audio => ({ ...audio, quality: null,
           uplink: audio.uplink && { ...audio.uplink, intervalMs: null, sentPackets: null, packetSendDelayMs: null } })),
         streams: first.streams.map((stream) => ({ ...stream, segmentReason: 'retained-window',
@@ -912,9 +794,6 @@ export function useDiagnosticReport(options: {
     const reportStart = discardedSamples.value && exportedSamples.length ? exportedSamples[0].time : startedAt ?? new Date().toISOString();
     const reportEnd = endedAt ?? new Date().toISOString();
     const report = { kind: 'lycansync-diagnostics', schemaVersion: 15,
-      ...(options.voice && { voiceEvents: voiceEvents.slice(), discardedVoiceEvents,
-        ...(options.administrator?.() && { pendingRoomVoice: roomVoice.slice(), droppedRoomVoice }),
-        voiceScope: 'local receive only; sample.voice.route = selected route; sample.audio = LiveKit; p2p counters include recovery probes; packetAgeMs = time since last observed packet count increase, not audible gap; same-route events are connection state changes; null = unknown' }),
       startedAt: reportStart, endedAt: reportEnd,
       lastRoomDisconnect: lastRoomDisconnect && lastRoomDisconnect.time >= reportStart
         && Date.parse(reportEnd) - Date.parse(lastRoomDisconnect.time) <= MAX_DURATION_MS ? lastRoomDisconnect : null,
@@ -988,7 +867,7 @@ export function useDiagnosticReport(options: {
       },
       limitations: ['null表示未取得；轨道目标不等于实测；统计不包含真实屏幕到屏幕延迟或GPU利用率',
         '帧时序使用浏览器估计的采集和预计显示时间，可能受转发和时钟映射影响；接收至显示与缓冲、解码等阶段重叠，不能相加',
-        'audio 记录本机与 SFU 的一段，voice 单独记录直连接收和回退探测。切换时刻不代表扬声器恢复时间。RTT 不能除以二冒充端到端延迟。',
+        '网络统计只描述本机与SFU的一段；ICE连接RTT与RTCP报告RTT分别保留，不相互替代或截断大值；RTT不能除以二冒充端到端延迟；接收缓冲等待不含完整解码与显示耗时',
         '节能编码标志是浏览器提供的线索，不单独证明硬件编码；旧接收报告保留年龄，不重复计为新反馈',
         '仅记录本客户端及其原生子进程，不含其他客户端、压测端和服务器；clientCpuMachinePercent是按逻辑处理器数归一的合计，缺少任一运行进程数据时为null。旧cpuPercent与memoryMb仍仅含Electron。工作集可能重复计算共享页，私有提交不等于驻留RAM；不含显存',
         '原生I/O计数包含文件、网络和管道，不等于磁盘写入量；录制与回放事件耗时不等于文件内容时长，文件完整性和实际帧率仍需单独验证',
@@ -1089,7 +968,6 @@ export function useDiagnosticReport(options: {
       await bridge.clearSavedDiagnosticReports();
       if (disposed) return;
       automaticUpload?.clearFailure();
-      resetVoice();
       aliases.clear(); membersByAlias.clear(); streamSegments.clear(); samples = []; sampleSizes = []; sampleBytes = 0;
       lastRoomDisconnect = null;
       problemMarkers.value = [];
@@ -1158,7 +1036,6 @@ export function useDiagnosticReport(options: {
     finally { saving.value = false; }
   }
   watch(options.room, (_room, previousRoom) => {
-    previousVoice.clear();
     if (previousRoom && !_room) automaticUpload?.afterLeave();
     else if (previousRoom) automaticUpload?.retain();
     if (!automaticEnabled.value) stop('roomChanged');
@@ -1177,6 +1054,6 @@ export function useDiagnosticReport(options: {
   if (automaticEnabled.value) start(true);
   void refreshSavedReport();
   onScopeDispose(() => { stop('closed'); disposed = true; generation++; if (timer) clearInterval(timer); });
-  return { latest, recording, automaticEnabled, automaticUpload, discardedSamples, sampleCount, reason, error, saving, notes, problemMarkers, markProblem, recordRoomDisconnect, recordVoiceChange, voiceExchangeUnavailable,
+  return { latest, recording, automaticEnabled, automaticUpload, discardedSamples, sampleCount, reason, error, saving, notes, problemMarkers, markProblem, recordRoomDisconnect,
     savedReport, savedSizeBytes, persistenceError, setViewing, setAutomatic, start, stop, save, upload, exportStatus, clearSaved, beginClose, flush };
 }

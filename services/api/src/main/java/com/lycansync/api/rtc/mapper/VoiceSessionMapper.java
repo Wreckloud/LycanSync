@@ -20,7 +20,6 @@ public interface VoiceSessionMapper {
     void initialize(@Param("userId") UUID userId);
     VoiceSession lock(@Param("userId") UUID userId);
     VoiceSession find(@Param("userId") UUID userId);
-    String diagnosticOwnerId(@Param("groupId") UUID groupId);
     List<VoiceSession> lockRoom(@Param("roomKey") UUID roomKey);
     List<RtcRoomOccupancyResponse> countActive(@Param("roomSids") List<String> roomSids);
     String sessionId(@Param("userId") UUID userId, @Param("hash") String hash, @Param("now") Instant now);

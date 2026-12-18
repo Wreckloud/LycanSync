@@ -224,7 +224,7 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
         <ClientSettings ref="clientSettings" v-show="activeSection === 'client'" :desktop="desktop" :active="activeSection === 'client'" :user-id="user.id"
           :diagnostic-viewing-suspended="readingDocument"
           :room="rtc.room" :report="diagnosticReport" @open-about="openAbout" />
-        <ExperimentalSettings v-if="activeSection === 'experimental'" :desktop="desktop" :preferences="preferences" :rtc="rtc" />
+        <ExperimentalSettings v-if="activeSection === 'experimental'" :preferences="preferences" />
       </div>
     </section>
     <Transition name="settings-page" @after-enter="aboutCoveredSettings = readingDocument"

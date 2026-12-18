@@ -6,7 +6,6 @@ import com.lycansync.api.group.service.GroupService;
 import com.lycansync.api.rtc.dto.RtcParticipantSummaryResponse;
 import com.lycansync.api.rtc.dto.RtcRoomOccupancyResponse;
 import com.lycansync.api.rtc.dto.RtcRoomSummaryResponse;
-import com.lycansync.api.rtc.dto.VoiceDiagnosticOwnerResponse;
 import com.lycansync.api.rtc.exception.RtcServiceUnavailableException;
 import com.lycansync.api.rtc.mapper.VoiceSessionMapper;
 import io.livekit.server.RoomServiceClient;
@@ -43,30 +42,6 @@ public class LocalRtcRoomSummaryService {
     private boolean multiDevice;
 
     public RtcRoomSummaryResponse getSummary(UUID groupId, AuthenticatedUser user) {
-        List<RtcParticipantSummaryResponse> participants = visibleParticipants(groupId, user).stream()
-                .sorted(Comparator.comparingLong(ParticipantInfo::getJoinedAtMs))
-                .map(participant -> new RtcParticipantSummaryResponse(participant.getIdentity(),
-                        participant.getName().isBlank() ? participant.getIdentity() : participant.getName().strip()))
-                .toList();
-        return new RtcRoomSummaryResponse(participants.size(), participants);
-    }
-
-    public VoiceDiagnosticOwnerResponse diagnosticOwner(UUID groupId, AuthenticatedUser user) {
-        List<ParticipantInfo> participants = visibleParticipants(groupId, user);
-        if (participants.stream().noneMatch(p -> user.id().equals(GroupRtcRooms.userId(p.getIdentity())))) {
-            return new VoiceDiagnosticOwnerResponse(null);
-        }
-        String owner = sessions.diagnosticOwnerId(groupId);
-        if (owner == null) return new VoiceDiagnosticOwnerResponse(null);
-        UUID ownerId = UUID.fromString(owner);
-        // 成员可以改昵称和元数据。仅信任服务器签发的身份，并把接收授权限定在本次连接。
-        List<ParticipantInfo> recipients = participants.stream()
-                .filter(p -> ownerId.equals(GroupRtcRooms.userId(p.getIdentity())) && p.getPermission().getCanSubscribe())
-                .toList();
-        return new VoiceDiagnosticOwnerResponse(recipients.size() == 1 ? recipients.get(0).getSid() : null);
-    }
-
-    private List<ParticipantInfo> visibleParticipants(UUID groupId, AuthenticatedUser user) {
         UUID roomKey = groupService.memberRoomKey(groupId, user);
         // TODO: 多客户端高频查询时增加短时有界缓存，但不能把查询失败当作无人。
         try {
@@ -77,14 +52,20 @@ public class LocalRtcRoomSummaryService {
             // LiveKit 在无人房间销毁后返回 404，对业务而言就是当前没有语音成员。
             // TODO: 查询链路引入代理时区分房间不存在与路由错误，避免将所有 404 解释为无人。
             if (response.code() == 404) {
-                return List.of();
+                return new RtcRoomSummaryResponse(0, List.of());
             }
             if (!response.isSuccessful() || response.body() == null) {
                 throw new RtcServiceUnavailableException(
                         "LiveKit 房间摘要查询失败，HTTP " + response.code());
             }
 
-            return response.body().stream().filter(p -> !p.getPermission().getHidden()).toList();
+            List<RtcParticipantSummaryResponse> participants = response.body().stream()
+                    .filter(participant -> !participant.getPermission().getHidden())
+                    .sorted(Comparator.comparingLong(ParticipantInfo::getJoinedAtMs))
+                    .map(participant -> new RtcParticipantSummaryResponse(participant.getIdentity(),
+                            participant.getName().isBlank() ? participant.getIdentity() : participant.getName().strip()))
+                    .toList();
+            return new RtcRoomSummaryResponse(participants.size(), participants);
         } catch (IOException exception) {
             throw new RtcServiceUnavailableException("无法连接 LiveKit 房间服务", exception);
         }

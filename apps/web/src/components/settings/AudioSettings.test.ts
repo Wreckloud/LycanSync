@@ -1,9 +1,8 @@
-import { createSSRApp, effectScope, h } from 'vue';
+import { createSSRApp, effectScope } from 'vue';
 import { renderToString } from '@vue/server-renderer';
 import { describe, expect, it } from 'vitest';
 import { Track } from 'livekit-client';
 import AudioSettings from './AudioSettings.vue';
-import ExperimentalSettings from './ExperimentalSettings.vue';
 import { useAudioPreferences } from '../../rtc/useAudioPreferences';
 import type { AudioProcessingSettings } from '../../rtc/audioPreferences';
 
@@ -25,21 +24,6 @@ async function renderAudioSettings(testState: 'idle' | 'listening' | 'stopping' 
 }
 
 describe('语音设置的本机试听入口', () => {
-  it('仅桌面实验性功能提供语音直连，默认关闭，未入房也能修改', async () => {
-    expect(await renderAudioSettings()).not.toContain('自动直连');
-    const renderExperimental = (desktop: boolean) => renderToString(createSSRApp({
-      setup() {
-        const preferences = useAudioPreferences('test', { getItem: () => null, setItem: () => {} });
-        return () => h(ExperimentalSettings, { desktop, preferences,
-          rtc: { status: 'idle', directVoiceCount: 0, microphoneEnabled: false } });
-      },
-    }));
-    const html = await renderExperimental(true);
-    expect(html).toContain('适用于当前账号的后续通话');
-    expect(html).toContain('aria-label="自动直连"');
-    expect(html).not.toMatch(/aria-label="自动直连"[^>]*(disabled|checked)/);
-    expect(await renderExperimental(false)).not.toContain('自动直连');
-  });
   it('统一处理开关按平台展示支持范围，试听排在处理之前', async () => {
     const desktop = await renderAudioSettings();
     expect(desktop).toMatch(/aria-label="智能声音处理"[^>]*checked[^>]*aria-checked="true"/);

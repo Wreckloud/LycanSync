@@ -10,7 +10,6 @@ import com.lycansync.api.rtc.exception.RtcServiceUnavailableException;
 import com.lycansync.api.rtc.mapper.VoiceSessionMapper;
 import io.livekit.server.RoomServiceClient;
 import livekit.LivekitModels.ParticipantInfo;
-import livekit.LivekitModels.ParticipantPermission;
 import livekit.LivekitModels.Room;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -47,7 +46,6 @@ class LocalRtcRoomSummaryServiceTests {
     private Call<List<ParticipantInfo>> participantCall;
     private Call<List<Room>> roomCall;
     private LocalRtcRoomSummaryService roomSummaryService;
-    private VoiceSessionMapper sessions;
 
     @BeforeEach
     @SuppressWarnings("unchecked")
@@ -57,28 +55,9 @@ class LocalRtcRoomSummaryServiceTests {
         when(groupService.memberRoomKey(GROUP_ID, USER)).thenReturn(GROUP_ID);
         participantCall = mock(Call.class);
         roomCall = mock(Call.class);
-        sessions = mock(VoiceSessionMapper.class);
-        roomSummaryService = new LocalRtcRoomSummaryService(roomServiceClient, groupService, sessions);
+        roomSummaryService = new LocalRtcRoomSummaryService(roomServiceClient, groupService, mock(VoiceSessionMapper.class));
         when(roomServiceClient.listParticipants("lycan-sync-group-" + GROUP_ID)).thenReturn(participantCall);
         when(roomServiceClient.listRooms(List.of("lycan-sync-group-" + GROUP_ID))).thenReturn(roomCall);
-    }
-
-    @Test
-    void shouldVerifyOwnerByIdentityAndCurrentRoomInsteadOfDisplayName() throws IOException {
-        UUID ownerId = UUID.randomUUID();
-        when(sessions.diagnosticOwnerId(GROUP_ID)).thenReturn(ownerId.toString());
-        var member = ParticipantInfo.newBuilder().setIdentity("user-" + USER.id()).setName("服主").build();
-        var owner = ParticipantInfo.newBuilder().setIdentity("user-" + ownerId + ":" + UUID.randomUUID())
-                .setSid("PA_current").setPermission(ParticipantPermission.newBuilder().setCanSubscribe(true)).build();
-        var hidden = owner.toBuilder().setPermission(ParticipantPermission.newBuilder().setHidden(true)).build();
-        when(participantCall.execute()).thenReturn(Response.success(List.of(member, owner)))
-                .thenReturn(Response.success(List.of(member, hidden)))
-                .thenReturn(Response.success(List.of(owner)))
-                .thenReturn(Response.success(List.of(member, owner, owner.toBuilder().setSid("PA_previous").build())));
-        assertThat(roomSummaryService.diagnosticOwner(GROUP_ID, USER).participantSid()).isEqualTo("PA_current");
-        assertThat(roomSummaryService.diagnosticOwner(GROUP_ID, USER).participantSid()).isNull();
-        assertThat(roomSummaryService.diagnosticOwner(GROUP_ID, USER).participantSid()).isNull();
-        assertThat(roomSummaryService.diagnosticOwner(GROUP_ID, USER).participantSid()).isNull();
     }
 
     @Test

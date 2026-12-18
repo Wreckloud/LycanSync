@@ -11,7 +11,6 @@ import com.lycansync.api.rtc.service.SharedVoiceTimeService;
 import com.lycansync.api.rtc.dto.VoiceTimeResponse;
 import com.lycansync.api.rtc.dto.VoiceSessionRequest;
 import com.lycansync.api.rtc.dto.VoiceSessionResponse;
-import com.lycansync.api.rtc.dto.VoiceDiagnosticOwnerResponse;
 import com.lycansync.api.rtc.service.VoiceSessionService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -114,15 +113,6 @@ public class LocalRtcController {
         } finally {
             response.addHeader("Server-Timing", "rtc;dur=" + (System.nanoTime() - startedAt) / 1_000_000);
         }
-    }
-
-    @GetMapping("/diagnostic-owner")
-    @Operation(summary = "核实同房服主的诊断接收连接", description = "仅核对当前语音身份，不接收或存储诊断内容")
-    public ResponseEntity<VoiceDiagnosticOwnerResponse> diagnosticOwner(
-            @RequestParam @Parameter(description = "当前语音群组 UUID") UUID groupId,
-            @AuthenticationPrincipal AuthenticatedUser user) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(localRtcRoomSummaryService.diagnosticOwner(groupId, user));
     }
 
     @GetMapping("/room-summary")

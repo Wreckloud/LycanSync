@@ -1,7 +1,6 @@
 import { computed, markRaw, onScopeDispose, ref, shallowRef, watch } from 'vue';
 import { useNotice } from '../feedback/useNotice';
 import type { ScreenShareOutcome } from '../diagnostics/screenShareFailure';
-import { DirectVoice, type VoiceChange } from './directVoice';
 import {
   AudioPresets, ConnectionState, DisconnectReason, LocalAudioTrack, Room, RoomEvent, Track, TrackEvent,
   type LocalTrack, type Participant, type RemoteParticipant,
@@ -51,7 +50,6 @@ interface RtcRoomEvents {
   screenShareStopped?(): void;
   screenShareOutcome?(outcome: ScreenShareOutcome): void;
   disconnected?(reason?: DisconnectReason): void;
-  voiceChange?(change: VoiceChange): void;
   selectNativeScreenSource?(
     capabilities: Promise<Record<string, { available: boolean; reason: string }>>,
   ): Promise<NativeScreenSourceSelection | null>;
@@ -89,7 +87,6 @@ interface RoomTrackRegistry {
 
 interface RtcRoomOptions {
   lowLatency?: () => boolean;
-  directVoice?: () => boolean;
   inputDeviceId?: string;
   screenShareQuality?: ScreenShareQualityId;
   customScreenShareQuality?: CustomScreenShareQuality;
@@ -214,34 +211,6 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   const monitorSharePending = ref(false);
   const screenShareSelectionCancelled = ref(false);
   const remoteAudioSubscriptions = new Map<string, boolean>();
-  const directVoiceEnabled = computed(() => options?.directVoice?.() === true);
-  const directVoiceRevision = ref(0);
-  let directVoice: DirectVoice | undefined;
-  const directVoiceCount = computed(() => {
-    void directVoiceRevision.value;
-    return directVoice?.count ?? 0;
-  });
-  function directVoiceTrack(identity: string) {
-    void directVoiceRevision.value;
-    return directVoice?.track(identity);
-  }
-  function voiceDiagnostics(identity: string) {
-    return directVoice?.diagnostics(identity) ?? {
-      state: directVoiceEnabled.value ? 'inactive' : 'off',
-    };
-  }
-  watch([directVoiceEnabled, status, activeRoom, playbackContext, listening, microphoneEnabled],
-    ([enabled, state, current, context, canListen, micOn], _, onCleanup) => {
-      if (!enabled || state !== 'connected' || !current || !context || !canListen || !micOn) return;
-      directVoice = new DirectVoice(current, context, () => { directVoiceRevision.value++; }, options?.events?.voiceChange);
-      directVoice.sync();
-      onCleanup(() => {
-        directVoice?.stop(!directVoiceEnabled.value ? 'disabled'
-          : !listening.value || !microphoneEnabled.value ? 'mic-or-access-changed' : 'session-ended');
-        directVoice = undefined;
-      });
-    }, { flush: 'sync' });
-  watch(revision, () => directVoice?.sync(), { flush: 'sync' });
   const tracksByRoom = new WeakMap<Room, RoomTrackRegistry>();
   let microphoneInputGain = normalizeAudioVolume(options?.inputGain ?? DEFAULT_AUDIO_PREFERENCES.inputGain);
   let microphoneProcessing: AudioProcessingSettings = options?.processing
@@ -936,8 +905,6 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   }
 
   async function leaveCurrentRoom(source: MicrophoneStopSource, disposing = false): Promise<void> {
-    directVoice?.stop('session-ended');
-    directVoice = undefined;
     const musicStop = stopApplicationAudio().catch(reportNativeAudioCleanupFailure);
     const previousNotice = noticeEvent.value;
     microphoneVersion++;
@@ -1910,11 +1877,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     remoteAudioSubscriptions.set(accountIdentity(identity), subscribed);
     const publication = activeRoom.value?.remoteParticipants.get(identity)
       ?.getTrackPublication(Track.Source.Microphone);
-    if (publication && publication.isDesired !== subscribed) {
-      if (!subscribed && directVoice?.track(identity)) publication.setEnabled(true);
-      publication.setSubscribed(subscribed);
-    }
-    directVoice?.sync();
+    if (publication && publication.isDesired !== subscribed) publication.setSubscribed(subscribed);
   }
 
   async function toggleMedia(source: MediaSource, stopSource: MicrophoneStopSource = 'microphoneButton') {
@@ -2139,8 +2102,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
 
   return { revision, speakerRevision, room, playbackContext, status, joinStage, participants, notice, noticeEvent, needsAudioPlayback, busySources, screenShareActive,
     screenShareStarting, monitorSharePending, startApplicationAudio, stopApplicationAudio, applicationAudioSource, applicationAudioBusy,
-    listening, microphoneIntent, microphoneEnabled, directVoiceEnabled, directVoiceCount,
-    directVoiceTrack, voiceDiagnostics,
+    listening, microphoneIntent, microphoneEnabled,
     currentScreenShareQuality, currentCustomScreenShareQuality, screenShareQualityBusy, setScreenShareQuality,
     get screenShareNeedsFrameRateRecovery() { return screenShareResource?.videoSession.needsFrameRateRecovery === true; },
     currentScreenShareAudioMode, screenShareSourceBusy, changeScreenShareSource, setScreenShareAudioEnabled,

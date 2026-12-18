@@ -212,7 +212,6 @@ async function changeScreenShareAudio(enabled: boolean) {
   return true;
 }
 const rtc = reactive(useRtcRoom({
-  directVoice: () => Boolean(desktop && audioPreferences.directVoice.value),
   lowLatency: () => audioPreferences.lowLatency.value,
   inputDeviceId: audioPreferences.inputDeviceId.value,
   screenShareQuality: captureQuality.value,
@@ -236,7 +235,6 @@ const rtc = reactive(useRtcRoom({
     participantEntranceSound: (identity, bytes) => { void callSounds.participantEntranceSound(identity, bytes); },
     screenShareStarted: callSounds.screenShareStarted,
     screenShareStopped: callSounds.screenShareStopped,
-    voiceChange: (change): void => diagnosticReport.recordVoiceChange(change),
     screenShareOutcome: (outcome): void => diagnosticReport.automaticUpload?.recordShareOutcome(outcome),
     disconnected: (reason): void => {
       diagnosticReport.recordRoomDisconnect(reason);
@@ -869,7 +867,7 @@ const recording = useRecording({
     if (settings.friends && rtc.listening) {
       for (const participant of room.remoteParticipants.values()) {
         const publication = participant.getTrackPublication(Track.Source.Microphone);
-        const track = rtc.directVoiceTrack(participant.identity) ?? publication?.track;
+        const track = publication?.track;
         const gain = remotePlaybackVolume(participant.identity);
         if (track instanceof RemoteAudioTrack && publication?.isSubscribed && !publication.isMuted && gain > 0) {
           tracks.push({ track: track.mediaStreamTrack, gain: Math.min(gain, track.getVolume()) });
@@ -1191,9 +1189,7 @@ watch(callbarLeaving, (leaving, _, onCleanup) => {
 const remoteAudioTracks = computed(() => rtc.participants
   .filter((participant) => participant !== localParticipant.value)
   .flatMap(participant => [...participant.audioTrackPublications.values()].flatMap(publication => {
-    const { source } = publication;
-    const track = source === Track.Source.Microphone
-      ? rtc.directVoiceTrack(participant.identity) ?? publication.track : publication.track;
+    const { track, source } = publication;
     if (!(track instanceof RemoteAudioTrack) || (source !== Track.Source.Microphone && source !== Track.Source.ScreenShareAudio)) return [];
     return [{ participantIdentity: participant.identity, source, track,
       music: Boolean(applicationAudioName(publication)), muted: publication.isMuted }];
@@ -1539,10 +1535,6 @@ function logoutImpact() {
 }
 
 const diagnosticReport = useDiagnosticReport({
-  voice: rtc.voiceDiagnostics,
-  voiceGroup: () => desktop && rtc.status === 'connected' && (props.user.administrator || rtc.directVoiceEnabled)
-    ? joinedGroupId.value : null,
-  administrator: () => props.user.administrator,
   room: () => rtc.room, participants: () => rtc.participants,
   backgroundUpload: desktop && { userId: props.user.id, ready: () => !initialLoading.value,
     busy: () => rtc.status !== 'idle' || Boolean(joiningGroupId.value)

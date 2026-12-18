@@ -1,5 +1,5 @@
 import { effectScope, shallowRef } from 'vue';
-import { DisconnectReason, Track, type Participant, type Room } from 'livekit-client';
+import { DisconnectReason, type Participant, type Room } from 'livekit-client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { MediaDiagnosticsSnapshot } from './mediaDiagnostics';
 import { diagnosticReportSample, useDiagnosticReport } from './useDiagnosticReport';
@@ -32,8 +32,7 @@ function snapshot(): MediaDiagnosticsSnapshot {
         receiveLossPercent: null, jitterBufferMs: null }] }],
     audio: [], process: null, native: null, failures: [] };
 }
-function setup(automaticDefault = false, participants: Participant[] = [],
-  voice?: Parameters<typeof useDiagnosticReport>[0]['voice']) {
+function setup(automaticDefault = false, participants: Participant[] = []) {
   const scope = effectScope(); scopes.push(scope);
   const room = shallowRef<Room | null>({} as Room);
   const settings = { quality: 'standard', customQuality: { resolution: 1080, fps: 60 } as CustomScreenShareQuality,
@@ -44,7 +43,7 @@ function setup(automaticDefault = false, participants: Participant[] = [],
   const exportDiagnosticReport = vi.fn(async (_text: string) => ({ saved: true }));
   vi.stubGlobal('window', { lycanDesktop: { exportDiagnosticReport } });
   const report = scope.run(() => useDiagnosticReport({ room: () => room.value, participants: () => participants,
-    automaticDefault, voice, settings: () => ({ ...settings }) }))!;
+    automaticDefault, settings: () => ({ ...settings }) }))!;
   return { scope, room, settings, report, exportDiagnosticReport };
 }
 
@@ -128,54 +127,6 @@ beforeEach(() => {
   yieldSerialization.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => { scopes.splice(0).forEach((scope) => scope.stop()); vi.useRealTimers(); vi.unstubAllGlobals(); });
-
-it('直连和恢复探测分别记录播放状态，切换保留准确时刻和匿名成员，退出后可导出', async () => {
-  const identity = 'private-peer';
-  const mic = { isSubscribed: true, isMuted: false, isEnabled: false };
-  const member = { identity, getTrackPublication: (source: Track.Source) =>
-    source === Track.Source.Microphone ? mic : undefined } as Participant;
-  const start = Date.now();
-  const { room, report, exportDiagnosticReport } = setup(true, [member], () => ({
-    state: mic.isEnabled ? 'recovering' : 'direct',
-    inbound: { id: 'private-stats-id', address: '192.0.2.10', timestamp: Date.now(),
-      packetsReceived: Date.now() === start ? 100 : 190, packetsLost: Date.now() === start ? 0 : 10,
-      jitter: 0.018 } as unknown as RTCInboundRtpStreamStats,
-  }));
-  await vi.advanceTimersByTimeAsync(310);
-  const event = { identity, from: 'p2p', to: 'livekit', reason: 'packet-gap', received: 111, lost: 0, packetAgeMs: 310 } as const;
-  report.recordVoiceChange(event);
-  mic.isEnabled = true;
-  await vi.advanceTimersByTimeAsync(1690);
-  room.value = null;
-  await report.save('');
-  const text = exportDiagnosticReport.mock.lastCall![0];
-  const result = JSON.parse(text);
-  expect(text).not.toMatch(/private-peer|private-stats-id|192\.0\.2\.10/);
-  const first = result.samples[0].voice[0];
-  expect(first).toMatchObject({ route: 'p2p', p2p: { interval: null, jitterMs: 18 } });
-  expect(result.samples[1].voice[0]).toMatchObject({ member: first.member, route: 'livekit', state: 'recovering',
-    p2p: { interval: { ms: 2000, received: 90, lost: 10, lossPercent: 10 } } });
-  expect(result.voiceEvents).toEqual([{ member: first.member, time: new Date(start + 310).toISOString(),
-    from: 'p2p', to: 'livekit', reason: 'packet-gap', received: 111, lost: 0, packetAgeMs: 310 }]);
-});
-
-it('停止诊断后不保留新切换，重新手动记录清空旧事件并限制高频切换数量', async () => {
-  const { report, exportDiagnosticReport } = setup(false, [], () => ({ state: 'off' }));
-  const event = { identity: 'peer', from: 'livekit', to: 'p2p', reason: 'media-ready', received: 12, lost: 1, packetAgeMs: 0 } as const;
-  report.start();
-  await vi.advanceTimersByTimeAsync(10);
-  for (let i = 0; i < 515; i++) report.recordVoiceChange(event);
-  await report.stop();
-  report.recordVoiceChange(event);
-  await report.save('');
-  const result = JSON.parse(exportDiagnosticReport.mock.lastCall![0]);
-  expect(result.voiceEvents).toHaveLength(512);
-  expect(result.discardedVoiceEvents).toBe(3);
-  report.start();
-  await vi.advanceTimersByTimeAsync(10);
-  await report.save('');
-  expect(JSON.parse(exportDiagnosticReport.mock.lastCall![0]).voiceEvents).toEqual([]);
-});
 
 it('房间清理后仍能导出 SDK 断开原因，关闭记录和新报告隔离', async () => {
   const { room, report, exportDiagnosticReport } = setup();

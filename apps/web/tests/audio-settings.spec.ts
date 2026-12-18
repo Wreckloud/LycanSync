@@ -10,14 +10,13 @@ for (const desktop of [true, false]) {
       await route.fulfill({ contentType: 'text/javascript', body: `
 import { createApp, ref, h } from ${JSON.stringify(vuePath)};
 import AudioSettings from '/src/components/settings/AudioSettings.vue';
-import ExperimentalSettings from '/src/components/settings/ExperimentalSettings.vue';
 import { useAudioPreferences } from '/src/rtc/useAudioPreferences.ts';
 import '/src/styles.css';
 import '/src/settings/settings.css';
 const key = 'lycansync.audio-preferences.v1.audio-settings-test';
 if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({
   echoCancellation: false, noiseSuppression: false, autoGainControl: true, voiceEnhancement: true,
-  inputGain: 1.4, outputVolume: 0.8, screenShareVolume: 0.6, directVoice: true,
+  inputGain: 1.4, outputVolume: 0.8, screenShareVolume: 0.6,
 }));
 createApp({ setup() {
   const preferences = useAudioPreferences('audio-settings-test');
@@ -25,14 +24,9 @@ createApp({ setup() {
   const active = ref(true);
   const shown = ref(true);
   const refreshes = ref({ input: 0, output: 0 });
-  if (location.search === '?experimental') return () => h(ExperimentalSettings, {
-    desktop: ${desktop}, preferences,
-    rtc: { status: 'connected', microphoneEnabled: true, directVoiceCount: preferences.directVoice.value ? 1 : 0 },
-  });
   return () => h('main', { style: 'padding:24px' }, [shown.value && h(AudioSettings, {
     desktop: ${desktop}, preferences, active: active.value, inputLevelPercent: 0,
-    rtc: { status: 'connected',
-      busySources: [], setMicrophoneInputGain: async () => {}, setMicrophoneProcessing: async settings => {
+    rtc: { status: 'idle', busySources: [], setMicrophoneInputGain: async () => {}, setMicrophoneProcessing: async settings => {
       applied.value.push({ ...settings });
     } },
     microphoneTest: { state: 'idle', notice: '', inputLevelPercent: 0, stop: async () => {} },
@@ -55,36 +49,6 @@ createApp({ setup() {
     await expect(page.getByTestId('applied-processing')).toHaveText('[]');
     await expect(page.getByText('当前沿用之前的单项设置。开启后应用完整的声音处理。')).toBeVisible();
     await expect(page.getByRole('checkbox')).toHaveCount(2);
-    const voice = page.getByRole('checkbox', { name: '自动直连' });
-    await expect(voice).toHaveCount(0);
-    await page.goto('/?experimental');
-    await expect(page.getByRole('checkbox', { name: '低延迟模式' })).toBeVisible();
-    if (desktop) {
-      await expect(voice).not.toBeChecked();
-      await voice.click();
-      const dialog = page.getByRole('dialog', { name: '开启语音直连？' });
-      await expect(dialog).toContainText('语音可能绕过系统代理，彼此可能看到真实公网 IP');
-      await expect(dialog).toContainText('直连不稳定时会自动切回服务器转发');
-      await expect(dialog).not.toContainText('服主');
-      await expect(dialog.locator('p')).toHaveCount(1);
-      await dialog.locator('button').first().focus();
-      await page.screenshot({ path: testInfo.outputPath('voice-consent.png'), animations: 'disabled' });
-      await dialog.screenshot({ path: testInfo.outputPath('voice-dialog.png'), animations: 'disabled' });
-      await dialog.getByRole('button', { name: '取消' }).click();
-      await expect(voice).not.toBeChecked();
-      await voice.click();
-      await dialog.getByRole('button', { name: '开启直连' }).click();
-      await expect(voice).toBeChecked();
-      await page.reload();
-      await expect(voice).toBeChecked();
-      await expect(page.getByText('正在直连收听 1 人。')).toBeVisible();
-      await page.setViewportSize({ width: 680, height: 800 });
-      await page.locator('.settings-block').filter({ has: voice }).screenshot({ path: testInfo.outputPath('direct-voice.png') });
-      await page.setViewportSize({ width: 1440, height: 1000 });
-      await voice.uncheck();
-      await expect(page.getByText('当前使用服务器转发。')).toBeVisible();
-    } else await expect(voice).toHaveCount(0);
-    await page.goto('/');
     await expect(page.getByRole('checkbox', { name: '低延迟模式' })).toHaveCount(0);
     await expect(page.getByText('桌面版暂不支持回声消除，建议使用耳机通话。')).toHaveCount(0);
     if (!desktop) await expect(page.getByText('声音处理由浏览器提供。')).toBeVisible();

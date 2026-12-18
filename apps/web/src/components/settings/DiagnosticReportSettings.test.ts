@@ -16,7 +16,6 @@ it.each([true, false])('自动记录为 %s 时开关、导出和手动操作保�
     automaticUpload: { available: ref(true), enabled: ref(true), error: ref('') } } as unknown as ReturnType<typeof useDiagnosticReport>;
   const html = await renderToString(createSSRApp(DiagnosticReportSettings, { report, room: null, active: true }));
   expect(html).toContain('aria-label="自动记录诊断"');
-  expect(html).toContain('服主导出时会包含同房成员分享的语音诊断');
   expect(html).toMatch(automatic ? /aria-label="自动记录诊断" checked/ : /aria-label="自动记录诊断"(?! checked)/);
   const exportButton = html.match(/<button[^>]*>导出全部报告<\/button>/)?.[0];
   expect(exportButton).toBeDefined();
