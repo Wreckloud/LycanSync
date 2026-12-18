@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { onScopeDispose, ref } from 'vue';
+import { onScopeDispose, ref, watch } from 'vue';
 import { androidChat } from '../androidChat';
 import { authRequest, type AuthUser } from '../auth/authApi';
+import { pairingImage } from '../auth/pairingQr';
 import InlineFeedback from './InlineFeedback.vue';
 
 interface Pairing {
@@ -18,6 +19,24 @@ const pairing = ref<Pairing | null>(null);
 const busy = ref(false);
 const error = ref('');
 const request = new AbortController();
+const qrImage = ref('');
+
+watch(pairing, async (offer, _, onCleanup) => {
+  qrImage.value = '';
+  if (!offer) return;
+  let active = true;
+  const expiry = window.setTimeout(() => {
+    active = false;
+    qrImage.value = '';
+  }, Date.parse(offer.expiresAt) - Date.now());
+  onCleanup(() => { active = false; window.clearTimeout(expiry); });
+  try {
+    const image = await pairingImage(offer.code);
+    if (active) qrImage.value = image;
+  } catch {
+    if (active) error.value = '无法显示二维码，请在原设备输入配对码。';
+  }
+});
 
 async function submit() {
   if (busy.value) return;
@@ -60,7 +79,8 @@ onScopeDispose(() => request.abort());
     <h1>用其他设备登录</h1>
     <form @submit.prevent="submit" @keydown.esc.stop="cancel">
       <template v-if="pairing">
-        <p>在 {{ pairing.serverName }} 的原设备打开「账号设置 → 管理设备」，输入下方配对码。</p>
+        <p>在已登录 {{ pairing.serverName }} 的设备上打开「账号设置 → 管理设备」，{{ qrImage ? '扫码或' : '' }}输入下方配对码。</p>
+        <img v-if="qrImage" class="pair-qr" :src="qrImage" alt="设备配对二维码" draggable="false" />
         <strong class="pair-code">{{ pairing.code.slice(0, 4) }} {{ pairing.code.slice(4) }}</strong>
         <p>两边的核对码都为 <strong>{{ pairing.checkCode }}</strong> 时再确认。请勿将配对码发给他人。</p>
         <p>配对码将在 {{ new Date(pairing.expiresAt).toLocaleTimeString('zh-CN') }} 失效。</p>
@@ -83,5 +103,6 @@ onScopeDispose(() => request.abort());
 .pairing-card { width: min(460px, 100%); }
 .pairing-card form { display: grid; gap: 12px; margin-top: 16px; }
 .pairing-card form p { margin: 0; line-height: 1.65; }
+.pair-qr { justify-self: center; width: min(200px, 100%); image-rendering: pixelated; }
 .pair-code { text-align: center; font-size: 32px; letter-spacing: 4px; font-variant-numeric: tabular-nums; }
 </style>

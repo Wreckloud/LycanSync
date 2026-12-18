@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import jsQR from 'jsqr';
 
 for (const role of ['成员', '服主', '旧服务器服主']) test(`${role}在原设备核对配对、允许登录后可以单独移除新设备`, async ({ page, browser }, testInfo) => {
   const owner = role !== '成员';
@@ -62,6 +63,16 @@ for (const role of ['成员', '服主', '旧服务器服主']) test(`${role}在�
     await second.getByLabel('设备名称').fill(pairing.deviceName);
     await second.getByRole('button', { name: '获取配对码' }).click();
     await expect(second.getByText('0123 4567')).toBeVisible();
+    const pixels = await second.getByAltText('设备配对二维码').evaluate(async (image: HTMLImageElement) => {
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      const size = canvas.width = canvas.height = image.clientWidth;
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(image, 0, 0, size, size);
+      return { size, values: [...ctx.getImageData(0, 0, size, size).data] };
+    });
+    expect(jsQR(new Uint8ClampedArray(pixels.values), pixels.size, pixels.size)?.data)
+      .toBe('LycanSync:pair:1:' + new URL(second.url()).origin + '#01234567');
     await second.locator('.pairing-card').screenshot({ path: testInfo.outputPath('pair-code.png'), animations: 'disabled' });
     await page.goto('/');
     await page.getByRole('button', { name: '设置', exact: true }).click();
