@@ -79,6 +79,11 @@ test('配对前核对测试服，账号退出和移除只使用本机会话，�
   });
   await page.goto('/');
   await expect(page.getByRole('alert')).toContainText('连接不到本地测试服');
+  await button('更多').tap();
+  await button('清理缓存').tap();
+  await page.getByRole('dialog').getByRole('button', { name: '清理缓存' }).tap();
+  await expect(page.getByText(/缓存已清理/)).toBeVisible();
+  await button('更多').tap();
   await page.screenshot({ path: testInfo.outputPath('offline.png'), animations: 'disabled' });
   connected = true;
   await button('重新连接').tap();
@@ -155,6 +160,17 @@ test('配对前核对测试服，账号退出和移除只使用本机会话，�
   await expect(button('用其他设备登录')).toBeVisible();
   expect(revoked).toBe(true);
   expect(await page.evaluate(() => sessionStorage.getItem('mockSession'))).toBeNull();
+  await expect.poll(() => page.evaluate(async () => {
+    const request = indexedDB.open('lycan-content-cache');
+    return new Promise<number>((resolve, reject) => {
+      request.onerror = () => reject(request.error);
+      request.onsuccess = () => {
+        const count = request.result.transaction('contents').objectStore('contents').count();
+        count.onsuccess = () => resolve(count.result);
+        request.result.close();
+      };
+    });
+  })).toBe(0);
   expect(calls.filter(path => /^\/api\/(rtc\/(token|voice-session)|auth\/devices\/remove)/.test(path))).toEqual([]);
 });
 

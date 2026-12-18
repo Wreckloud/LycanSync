@@ -15,6 +15,7 @@ import ExpandSection from './components/ExpandSection.vue';
 import ManualAccessLink from './components/ManualAccessLink.vue';
 import OwnerRecoveryCard from './components/OwnerRecoveryCard.vue';
 import DeviceLoginCard from './components/DeviceLoginCard.vue';
+import CacheSettings from './components/settings/CacheSettings.vue';
 import type { AccessOffer, EntryOffer } from './auth/accountAccess';
 import { groupInvitationUrl } from './group/groupInvitation';
 import {
@@ -28,6 +29,7 @@ import {
 import { sendPresenceHeartbeat } from './presence/presenceApi';
 import { useIdentityTransition } from './profile/useIdentityTransition';
 import { useQqLogin } from './auth/useQqLogin';
+import { clearRemovedAccountCache } from './cache/localCache';
 
 const desktop = window.lycanDesktop;
 const application = ref<InstanceType<typeof App> | null>(null);
@@ -102,7 +104,14 @@ useIdentityTransition(() => ({
 }));
 
 function expired(event?: Event) {
-  sessionRevision++;
+  const accountId = (user.value ?? entryUser.value)?.id;
+  const revision = ++sessionRevision;
+  // 匿名探测 /me 也会返回 401。主动清除由原操作等待并报告结果。
+  if (event && !(removing.value && removeConfirm.value) && (accountId || desktop || storedOnDevice.value)) {
+    void clearRemovedAccountCache(accountId).catch(() => {
+      if (!disposed && revision === sessionRevision) error.value += '本机缓存未清理，请在「更多」中重试。';
+    });
+  }
   initializationRequest?.abort();
   user.value = null;
   entryUser.value = null;
@@ -451,6 +460,13 @@ async function clearLocalSession() {
     if (clearResult?.cleanupFailed) {
       error.value = (error.value || '本机登录信息已清除。') + '部分通话资源尚未回收，重新登录时会再尝试清理。';
     }
+    const revision = sessionRevision;
+    try { await clearRemovedAccountCache(account?.id); }
+    catch {
+      if (!disposed && revision === sessionRevision) {
+        error.value = (error.value || '本机登录信息已清除。') + '本机缓存未清理，请在「更多」中重试。';
+      }
+    }
   } catch {
     if (canFinishClearing()) error.value = '无法清除本机登录信息，请检查数据目录的读写权限后重试。';
   }
@@ -576,7 +592,7 @@ onMounted(async () => {
               @click="recoveryOpen = true">{{ initialized === false ? '首次激活服主' : '服主登录' }}</button></p>
           </template>
           <div class="account-entry-actions">
-            <button v-if="desktop || serverEditable || entryUser || storedOnDevice" type="button" class="auth-more-toggle" :aria-expanded="moreOpen" aria-controls="account-more-options" @click="moreOpen = !moreOpen">
+            <button v-if="desktop || androidChat || serverEditable || entryUser || storedOnDevice" type="button" class="auth-more-toggle" :aria-expanded="moreOpen" aria-controls="account-more-options" @click="moreOpen = !moreOpen">
               更多<ChevronDown :size="14" :class="{ 'is-open': moreOpen }" />
             </button>
             <div v-if="entryUser" class="account-login-actions">
@@ -588,6 +604,7 @@ onMounted(async () => {
           </div>
           <ExpandSection :open="moreOpen" id="account-more-options">
           <div class="auth-more-content">
+          <CacheSettings v-if="desktop || androidChat" :active="moreOpen" />
           <ManualAccessLink v-if="desktop" v-model:checking="checkingLink" label="邀请或恢复登录链接"
             :disabled="serverSaving || qq.busy.value || submitting || removing" :saved-account="!!entryUser" @offer="receiveEntryOffer" />
           <form v-if="serverEditable" @submit.prevent="saveServerAddress">

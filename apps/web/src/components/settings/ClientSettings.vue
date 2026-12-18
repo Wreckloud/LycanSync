@@ -229,7 +229,7 @@ async function updateAutoStart(event: Event) {
       <InlineFeedback :message="chatLayoutError" />
     </section>
     <DiagnosticReportSettings :report="report" :room="room" :active="active" :viewing-suspended="diagnosticViewingSuspended" />
-    <CacheSettings v-if="userId" ref="cacheSettings" :user-id="userId" :active="active" />
+    <CacheSettings v-if="userId" ref="cacheSettings" :active="active" />
   </div>
 </template>
 

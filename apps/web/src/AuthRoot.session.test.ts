@@ -31,7 +31,7 @@ function setup() {
   const authRequest = vi.fn((path: string): Promise<unknown> => path === 'session' ? pending : Promise.resolve(path === 'account' ? { administrator: false } : { mode: 'invite' }));
   const context = { user, authRequest, androidChat: false, setMultiDeviceEnabled: vi.fn(), disposed: false, sessionHeartbeatInFlight: false, sessionRevision: 0, cleanedSessionRevision: -1,
     qq: { cancel: vi.fn(), finishing: ref(false) },
-    clearLocalContentCache: vi.fn(async () => {}),
+    clearRemovedAccountCache: vi.fn(async (_userId?: string) => {}),
     application: ref({ logoutImpact: vi.fn(() => '退出将结束语音通话。'), prepareLogout: vi.fn(() => ({ showActivity: false, showLastOnline: true })), releaseSession: vi.fn(async () => {}) }),
     entryUser: ref<AuthUser | null>(null), qqAvailable: ref(false), initialized: ref<boolean | null>(null), accountUpdated: vi.fn(), autoLogin: ref(true), manualEntryRequired: ref(false), preferenceSaving: ref(false),
     clearRequest: null, checkingLink: ref(false), serverLoginRequired: ref(false), removeConfirm: ref(false), removing: ref(false), submitting: ref(false), ready: ref(true), accessOffer: ref(null),
@@ -64,6 +64,7 @@ it('注销已完成时返回入口并显示本机凭据清理提示', () => {
   const f = setup();
   const detail = '账号已注销。本机登录信息未能清除，请检查数据目录的读写权限。';
   f.expired(new CustomEvent('lycan:unauthorized', { detail }));
+  expect(f.context.clearRemovedAccountCache).toHaveBeenCalledWith('member');
   expect(f.context.user.value).toBeNull();
   expect(f.context.entryUser.value).toBeNull();
   expect(f.context.error.value).toBe(detail);
@@ -87,21 +88,21 @@ it('通话时退出先确认，取消不动凭据；确认后只停止媒体并�
   expect(f.context.authRequest).not.toHaveBeenCalled();
   expect(f.context.desktop.clearSession).not.toHaveBeenCalled();
   expect(f.context.setBrowserSession).not.toHaveBeenCalled();
-  expect(f.context.clearLocalContentCache).not.toHaveBeenCalled();
+  expect(f.context.clearRemovedAccountCache).not.toHaveBeenCalled();
   expect(f.context.logoutTarget.value).toBeNull();
 });
 
-it('移除登录信息不清理内容缓存，也不受缓存存储失败影响', async () => {
+it('移除登录信息同时清理账号缓存，清理失败不恢复凭据并提示重试', async () => {
   const f = setup();
   f.context.user.value = null;
   f.context.entryUser.value = { id: 'member', nickname: '成员', avatar: '', administrator: false };
-  f.context.clearLocalContentCache.mockRejectedValueOnce(new Error('storage unavailable'));
+  f.context.clearRemovedAccountCache.mockRejectedValueOnce(new Error('storage unavailable'));
   await f.requestClearSession();
   await f.confirmClearSession();
   expect(f.context.desktop.clearSession).toHaveBeenCalledOnce();
   expect(f.context.entryUser.value).toBeNull();
-  expect(f.context.clearLocalContentCache).not.toHaveBeenCalled();
-  expect(f.context.error.value).toBe('');
+  expect(f.context.clearRemovedAccountCache).toHaveBeenCalledWith('member');
+  expect(f.context.error.value).toContain('本机缓存未清理');
 });
 
 it('退出成功后手动进入只重新核对会话，下次退出仍会清理', async () => {

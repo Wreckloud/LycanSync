@@ -6,7 +6,7 @@ import DialogTransition from '../DialogTransition.vue';
 import { keepDialogFocus } from '../dialogFocus';
 import { useBackdropDismiss } from '../useBackdropDismiss';
 
-const props = defineProps<{ userId: string; active: boolean }>();
+const props = defineProps<{ active: boolean }>();
 const usage = ref<number | null>(null);
 const loading = ref(false);
 const clearing = ref(false);
@@ -45,7 +45,7 @@ function cancel() {
   confirming.value = false;
 }
 async function clear() {
-  if (clearing.value || !confirming.value || !props.userId) return;
+  if (clearing.value || !confirming.value || !props.active) return;
   clearing.value = true; error.value = ''; status.value = '';
   try {
     await clearLocalContentCache();

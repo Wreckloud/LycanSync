@@ -25,6 +25,7 @@ watch(() => props.busy, busy => { if (!busy) focusCancel(); }, { flush: 'post' }
     <section ref="dialog" class="dialog-panel dialog-confirm" role="dialog" aria-modal="true"
       aria-labelledby="logout-confirm-title" aria-describedby="logout-confirm-description" tabindex="-1" @keydown="keepDialogFocus">
       <header><h2 id="logout-confirm-title">{{ removing ? '清除本机登录凭据？' : '退出当前账号？' }}</h2></header>
+      <p v-if="removing">同时清理本机的聊天缓存，保留服务器上的消息和你保存的文件。</p>
       <p v-if="deviceLogin === 'pair'" id="logout-confirm-description">清除后需要其他已登录的设备确认，才能重新配对。请先确认还有一台设备可以登录。</p>
       <p v-else-if="deviceLogin === 'link'" id="logout-confirm-description">清除后需要新的登录链接，才能在这台设备上重新登录。</p>
       <p v-else-if="serverLoginRequired" id="logout-confirm-description">目前无法用 QQ 登录。清除后需要在服务器终端生成登录链接，才能重新登录。</p>

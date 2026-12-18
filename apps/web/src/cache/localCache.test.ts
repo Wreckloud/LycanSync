@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { openDB } from 'idb';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
-import { clearLocalContentCache, clearOtherAccountContentCaches, createAccountCache, getLocalContentCacheUsage } from './localCache';
+import { clearLocalContentCache, clearOtherAccountContentCaches, clearRemovedAccountCache, createAccountCache, getLocalContentCacheUsage } from './localCache';
 
 beforeEach(async () => {
   vi.stubGlobal('window', { location: { origin: 'https://first.example' } });
@@ -21,6 +21,22 @@ it('重建账号缓存仍能读取历史，但不同账号或服务器不能串�
   expect(await cache('bob').read('messages', 'group')).toBeNull();
   vi.stubGlobal('window', { location: { origin: 'https://second.example' } });
   expect(await cache().read('messages', 'group')).toBeNull();
+});
+
+it('主动移除只清当前账号，启动时撤销只清当前服务器，迟到写入不能复活', async () => {
+  await cache().write('messages', 'group', ['first']);
+  vi.stubGlobal('window', { location: { origin: 'https://second.example' } });
+  await cache().write('messages', 'group', ['second']);
+  await cache('bob').write('image', 'group', new Blob(['photo']));
+  const pending = cache().write('members', 'group', ['member']);
+  await clearRemovedAccountCache('alice');
+  await pending;
+  expect((await getLocalContentCacheUsage('alice')).entries).toBe(0);
+  expect((await getLocalContentCacheUsage('bob')).entries).toBe(1);
+  await clearRemovedAccountCache();
+  expect((await getLocalContentCacheUsage()).entries).toBe(1);
+  vi.stubGlobal('window', { location: { origin: 'https://first.example' } });
+  expect(await cache().read('messages', 'group')).toEqual(['first']);
 });
 
 it('成员资格未确认时不读写，撤销资格删除本群历史与图片', async () => {

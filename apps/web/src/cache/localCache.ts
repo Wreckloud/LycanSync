@@ -62,9 +62,13 @@ function reportCacheFailure() {
   console.warn('local content cache unavailable');
 }
 
-async function accountKey(userId: string) {
+async function serverOrigin() {
   const server = window.lycanDesktop ? (await window.lycanDesktop.getServerSettings()).apiUrl : window.location.origin;
-  return JSON.stringify([new URL(server).origin, userId]);
+  return new URL(server).origin;
+}
+
+async function accountKey(userId: string) {
+  return JSON.stringify([await serverOrigin(), userId]);
 }
 
 export function createAccountCache(userId: string): AccountCache {
@@ -231,16 +235,28 @@ export async function clearOtherAccountContentCaches(userId: string, signal: Abo
   await tx.done;
 }
 
-export async function clearLocalContentCache(userId?: string) {
+export function clearLocalContentCache(userId?: string) {
+  return clearContent(userId ? 'account' : 'all', userId);
+}
+
+// 冷启动时凭据可能已撤销，无法再用 /me 取回账号。本机每服只保存一个登录。
+export function clearRemovedAccountCache(userId?: string) {
+  return clearContent(userId ? 'account' : 'server', userId);
+}
+
+async function clearContent(scope: 'account' | 'server' | 'all', userId?: string) {
   // 撤销清理前的异步读写；清理完成后仍允许当前账号发起新的缓存请求。
   generation++;
   clearing++;
   try {
     const owner = userId ? await accountKey(userId) : undefined;
+    const prefix = scope === 'server' ? '[' + JSON.stringify(await serverOrigin()) + ',' : undefined;
     const db = await getDatabase();
     const tx = db.transaction(['entries', 'contents'], 'readwrite');
-    if (owner) {
-      for (const entry of await tx.objectStore('entries').index('account').getAll(owner)) {
+    if (scope !== 'all') {
+      const entries = await tx.objectStore('entries').index('account').getAll(owner);
+      for (const entry of entries) {
+        if (prefix && !entry.account.startsWith(prefix)) continue;
         await tx.objectStore('entries').delete(entry.key);
         await tx.objectStore('contents').delete(entry.key);
       }
