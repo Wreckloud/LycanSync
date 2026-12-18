@@ -93,7 +93,7 @@ function setup(withDetails = true) {
     joinedGroupDetail: ref<GroupDetail | null>(withDetails ? detail('one') : null), management: ref<{ group: GroupDetail } | null>(null),
     groupDetailFailure: ref<{ groupId: string; message: string } | null>(null),
     groupDetailError: ref(''), groupLoading: ref(false), detailRequests: new Map<string, AbortController>(),
-    pendingSwitchGroupId: ref<string | null>(null), viewerNotice: ref(''), membersOpen: ref(false),
+    pendingSwitchGroupId: ref<string | null>(null), viewerNotice: ref(''), drawer: ref<string>('groups'),
     findGroup: vi.fn((_id: string, _signal: AbortSignal) => request.promise),
     leaveVoice: vi.fn(), refreshGroups: vi.fn(async () => {}), refreshRoomOccupancies: vi.fn(async () => {}),
   };
@@ -109,6 +109,7 @@ function setup(withDetails = true) {
 it('切群直接读取目标资料，重复点击当前群时保留成员，不等待群列表网络往返', async () => {
   const f = setup();
   f.preview('one');
+  expect(f.state.drawer.value).toBeUndefined();
   expect(f.state.selectedGroupDetail.value?.id).toBe('one');
   expect(f.state.groupLoading.value).toBe(false);
   expect(f.state.refreshRoomOccupancies).not.toHaveBeenCalled();
