@@ -2,7 +2,10 @@
 import { onMounted, onScopeDispose, ref } from 'vue';
 import { loadPairingDecoder } from '../../androidChat';
 import { readPairingCode } from '../../auth/pairingQr';
+import { useLoadingHint } from '../useLoadingHint';
 
+const props = defineProps<{ checking: boolean }>();
+const showChecking = useLoadingHint(() => props.checking);
 const emit = defineEmits<{ scanned: [code: string]; cancel: [message?: string] }>();
 const video = ref<HTMLVideoElement | null>(null);
 const ready = ref(false);
@@ -96,8 +99,8 @@ onScopeDispose(() => {
 
 <template>
   <video ref="video" muted playsinline aria-label="配对扫码预览" />
-  <p>{{ ready ? '将新设备上的配对二维码放入取景框。' : '正在打开相机…' }}</p>
-  <button type="button" class="settings-button" @click="cancel()">取消扫码</button>
+  <p>{{ showChecking ? '正在核对设备…' : ready ? '将新设备上的配对二维码放入取景框。' : '正在打开相机…' }}</p>
+  <button type="button" class="settings-button" :disabled="checking" @click="cancel()">取消扫码</button>
 </template>
 
 <style scoped>

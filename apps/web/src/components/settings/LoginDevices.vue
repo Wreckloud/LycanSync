@@ -4,6 +4,7 @@ import { X } from '@lucide/vue';
 import { androidChat } from '../../androidChat';
 import PairingScanner from './PairingScanner.vue';
 import { ApiRequestError, authRequest } from '../../auth/authApi';
+import { usePairingMotion } from '../../auth/usePairingMotion';
 import { keepDialogFocus } from '../dialogFocus';
 import { useBackdropDismiss } from '../useBackdropDismiss';
 import InlineFeedback from '../InlineFeedback.vue';
@@ -40,6 +41,7 @@ const loading = ref(false);
 const error = ref('');
 const status = ref('');
 const backdrop = useBackdropDismiss(close);
+usePairingMotion(dialog, () => scanning.value ? 'scan' : preview.value ? 'preview' : target.value ? 'remove' : 'list');
 let request: AbortController | undefined;
 
 function name(device: Device) {
@@ -66,6 +68,14 @@ function close() {
   opener.value?.focus();
 }
 
+function startScan() {
+  error.value = '';
+  status.value = '';
+  // 入口按钮即将卸载，保留弹窗焦点让外接键盘仍能取消扫码。
+  dialog.value?.focus({ preventScroll: true });
+  scanning.value = true;
+}
+
 function cancelScan(message = '') {
   scanning.value = false;
   error.value = message;
@@ -74,8 +84,8 @@ function cancelScan(message = '') {
 
 function scanned(value: string) {
   if (!visible.value || !scanning.value) return;
-  scanning.value = false;
   code.value = value;
+  // 相机已经停止。核对完成前保留取景区尺寸，避免中途闪回设备列表。
   void submit();
 }
 
@@ -102,7 +112,7 @@ async function open() {
 }
 
 async function submit() {
-  if (busy.value || loading.value || scanning.value || !request) return;
+  if (busy.value || loading.value || !request) return;
   busy.value = true;
   error.value = '';
   status.value = '';
@@ -132,11 +142,14 @@ async function submit() {
       }
       preview.value = result;
     }
-    await nextTick();
-    dialog.value?.focus();
   } catch (reason) {
     if (!signal.aborted) error.value = reason instanceof Error ? reason.message : '操作未完成，请重试。';
-  } finally { busy.value = false; }
+  } finally {
+    scanning.value = false;
+    busy.value = false;
+  }
+  await nextTick();
+  dialog.value?.focus();
 }
 
 onScopeDispose(() => { request?.abort(); reset(); });
@@ -149,14 +162,14 @@ onScopeDispose(() => { request?.abort(); reset(); });
   </div>
   <div v-if="visible" class="dialog-backdrop" v-on="backdrop" @keydown.esc.stop="close">
     <form ref="dialog" class="login-devices" role="dialog" aria-modal="true" aria-label="登录设备"
-      tabindex="-1" @keydown="keepDialogFocus" @submit.prevent="submit">
+      tabindex="-1" @keydown="keepDialogFocus" @submit.prevent="!scanning && submit()">
       <header>
         <h2>{{ scanning ? '扫码添加设备' : preview ? '确认添加设备' : target ? '确认退出' : '登录设备' }}</h2>
         <button v-if="!target && !preview && !scanning" type="button" class="dialog-close" :disabled="busy" @click="close">
           <X :size="16" aria-hidden="true" />关闭
         </button>
       </header>
-      <PairingScanner v-if="androidChat && scanning" @scanned="scanned" @cancel="cancelScan" />
+      <PairingScanner v-if="androidChat && scanning" :checking="busy" @scanned="scanned" @cancel="cancelScan" />
       <template v-else-if="target">
         <p>{{ target === 'others' ? '其他设备将全部退出，尚未完成的配对也会取消。' : '「' + name(target) + '」将退出登录。' }}相关设备上的通话和共享会结束，此设备保留登录。</p>
       </template>
@@ -182,15 +195,14 @@ onScopeDispose(() => { request?.abort(); reset(); });
         <button v-if="devices.length > 1" type="button" class="settings-button others" :disabled="busy" @click="reset(); target = 'others'">退出其他设备</button>
         <label for="pair-code">添加设备</label>
         <p>在新设备选择「用其他设备登录」，获取配对码。</p>
-        <button v-if="androidChat" type="button" class="settings-button" :disabled="busy"
-          @click="error = ''; status = ''; scanning = true">扫码添加设备</button>
+        <button v-if="androidChat" type="button" class="settings-button" :disabled="busy" @click="startScan">扫码添加设备</button>
         <div class="device-row settings-field">
           <input id="pair-code" v-model="code" placeholder="8 位配对码" autocomplete="off" inputmode="numeric"
             pattern="[0-9]{8}" maxlength="8" :disabled="busy" required />
           <button type="submit" class="confirm-button" :disabled="busy || !/^[0-9]{8}$/.test(code)">核对设备</button>
         </div>
       </template>
-      <InlineFeedback :message="error" :status="status" :pending="loading ? '正在读取设备…' : busy ? '正在处理…' : ''" />
+      <InlineFeedback :message="error" :status="status" :pending="loading ? '正在读取设备…' : busy && !scanning ? '正在处理…' : ''" />
       <footer v-if="target || preview" class="card-actions">
         <button type="button" :disabled="busy" class="settings-button" @click="close">取消</button>
         <button type="submit" :disabled="busy" class="confirm-button card-actions-end">{{ target ? '确认退出' : '允许登录' }}</button>
@@ -200,7 +212,7 @@ onScopeDispose(() => { request?.abort(); reset(); });
 </template>
 
 <style scoped>
-.login-devices { display: grid; gap: 14px; width: min(460px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; padding: 24px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
+.login-devices { display: grid; grid-auto-rows: max-content; gap: 14px; width: min(460px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; padding: 24px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
 header, .device-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 h2 { font-size: 22px; margin: 0; }
 p, small { margin: 0; display: block; color: var(--muted); }

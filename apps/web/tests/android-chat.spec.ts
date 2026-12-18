@@ -335,9 +335,11 @@ test('扫码只核对设备，授权前停止相机，取消及迟到权限不�
   qr.addData('LycanSync:pair:1:' + baseURL + '#01234567');
   qr.make();
   const image = qr.createDataURL(6);
+  let finishPreview!: () => void;
+  const previewGate = new Promise<void>(resolve => { finishPreview = resolve; });
   let previews = 0;
   let approvals = 0;
-  await page.route('**/api/**', route => {
+  await page.route('**/api/**', async route => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
     const json = (body: unknown) => route.fulfill({ json: body });
@@ -346,6 +348,7 @@ test('扫码只核对设备，授权前停止相机，取消及迟到权限不�
     if (path === '/api/auth/devices/preview') {
       expect(req.postDataJSON()).toEqual({ code: '01234567' });
       previews++;
+      await previewGate;
       return json({ pairing, serverName: '测试服', nickname: user.nickname });
     }
     if (path === '/api/auth/devices/approve') {
@@ -425,11 +428,29 @@ test('扫码只核对设备，授权前停止相机，取消及迟到权限不�
   await expect(page.getByText(/放入取景框/)).toBeVisible();
   await expect(page.getByText(/扫码已超时/)).toBeVisible({ timeout: 35_000 });
   expect(await tracks()).toEqual(['ended', 'ended', 'ended', 'ended']);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await scan.tap();
   await expect(page.getByText(/放入取景框/)).toBeVisible();
+  const dialog = page.locator('.login-devices');
+  expect(await dialog.evaluate(el => el.getAnimations().length)).toBe(0);
+  await page.keyboard.press('Escape');
+  await expect(scan).toBeVisible();
+  expect(await tracks()).toEqual(Array(5).fill('ended'));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.addStyleTag({ content: '.login-devices { --motion-layout-duration: 5s; }' });
+  await scan.tap();
+  await expect(page.getByText(/放入取景框/)).toBeVisible();
+  expect(await dialog.evaluate(el => el.getAnimations().some(a =>
+    (a.effect as KeyframeEffect).getKeyframes().some(k => k.height)))).toBe(true);
   await page.evaluate(detail => window.dispatchEvent(new CustomEvent('show-qr', { detail })), image);
+  await expect(page.getByText('正在核对设备…')).toBeVisible();
+  await expect(scan).toHaveCount(0);
+  await expect(button('允许登录')).toHaveCount(0);
+  expect(await tracks()).toEqual(Array(6).fill('ended'));
+  await page.evaluate(detail => window.dispatchEvent(new CustomEvent('show-qr', { detail })), image);
+  finishPreview();
   await expect(page.getByText('核对码 0327')).toBeVisible();
-  expect(await tracks()).toEqual(['ended', 'ended', 'ended', 'ended', 'ended']);
+  expect(await tracks()).toEqual(Array(6).fill('ended'));
   expect(previews).toBe(1);
   expect(approvals).toBe(0);
   await page.screenshot({ path: testInfo.outputPath('scan-confirm.png'), animations: 'disabled' });
