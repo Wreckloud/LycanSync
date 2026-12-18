@@ -38,10 +38,13 @@ export interface AndroidVoiceMember {
   speaking: boolean;
   mic: boolean;
   self: boolean;
+  screen?: string;
+  audio: boolean;
 }
 
 export interface AndroidVoiceState {
   members: AndroidVoiceMember[];
+  screenFailed?: boolean;
   groupId: string | null;
   phase: 'idle' | 'joining' | 'connected' | 'reconnecting';
   microphone: boolean;
@@ -49,6 +52,8 @@ export interface AndroidVoiceState {
 }
 
 interface AndroidVoice {
+  watch(groupId: string, layout: string, audio: string): void;
+  fullscreen(enabled: boolean): void;
   join(groupId: string, login: string): void;
   microphone(enabled: boolean): void;
   leave(): void;

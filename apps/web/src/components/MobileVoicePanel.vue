@@ -1,30 +1,89 @@
 <script setup lang="ts">
-import { computed, onMounted, onScopeDispose, ref } from 'vue';
-import { AudioLines, Mic, MicOff } from '@lucide/vue';
+import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
+import { AudioLines, Mic, MicOff, MonitorPlay } from '@lucide/vue';
 import type { AndroidVoiceMember } from '../androidChat';
 import Avatar from './Avatar.vue';
+import MobileScreenStage from './MobileScreenStage.vue';
 
-defineProps<{
+const props = defineProps<{
+  groupId: string;
+  blocked: boolean;
   members: AndroidVoiceMember[];
   name: (identity: string, fallback: string) => string;
   avatar: (identity: string) => string;
 }>();
 
+const focus = defineModel<string>('focus');
+const screens = computed(() => props.members.filter(person => person.screen));
+const focused = computed(() => screens.value.find(person => person.screen === focus.value));
+const grid = ref(false);
+const full = ref(false);
+const wanted = defineModel<number>('wanted');
+const muted = defineModel<boolean>('muted', { required: true });
+const available = ref(0);
 const strip = ref<HTMLElement>();
 const cardsHeight = ref(0);
 const folded = ref(false);
 const pulling = ref<number>();
 const direction = ref(0);
-const height = computed(() => pulling.value ?? (folded.value ? 0 : cardsHeight.value));
+const maximum = computed(() => screens.value.length ? Math.max(cardsHeight.value, available.value) : cardsHeight.value);
+const height = computed(() => {
+  if (pulling.value !== undefined) return pulling.value;
+  if (folded.value || (!full.value && available.value < cardsHeight.value)) return 0;
+  if (!focused.value && !grid.value) return cardsHeight.value;
+  const natural = cardsHeight.value + 44 + (strip.value?.clientWidth ?? 0) * 9 / 16;
+  return Math.min(maximum.value, wanted.value ?? natural);
+});
+const stageHeight = computed(() => Math.max(0, height.value - cardsHeight.value));
+const gripLabel = computed(() => folded.value ? '展开成员卡片' : focused.value || grid.value ? '收起共享画面'
+  : screens.value.length ? '展开共享画面' : '收起成员卡片');
 let observer: ResizeObserver | undefined;
 let drag: { id: number; y: number; last: number; start: number; moved: boolean } | undefined;
 
 onMounted(() => {
-  observer = new ResizeObserver(() => { cardsHeight.value = strip.value!.offsetHeight; });
+  const chat = strip.value!.closest('.group-main')!.querySelector<HTMLElement>('.conversation-main')!;
+  observer = new ResizeObserver(() => {
+    cardsHeight.value = strip.value!.offsetHeight;
+    // 留出手柄、输入框和最近的消息。键盘遮挡时不覆盖用户之前选定的高度。
+    available.value = Math.max(0, chat.clientHeight - 180);
+  });
   observer.observe(strip.value!);
+  observer.observe(chat);
 });
 onScopeDispose(() => observer?.disconnect());
 
+function closeScreen() {
+  full.value = false;
+  grid.value = false;
+  focus.value = undefined;
+  wanted.value = undefined;
+}
+
+function select(sid: string) {
+  if (!screens.value.some(person => person.screen === sid)) return;
+  focus.value = sid;
+  grid.value = false;
+  folded.value = false;
+}
+
+function tap() {
+  if (folded.value) folded.value = false;
+  else if (focus.value || grid.value) closeScreen();
+  else if (screens.value[0]?.screen) select(screens.value[0].screen);
+  else folded.value = true;
+}
+
+function back() {
+  if (full.value) full.value = false;
+  else if (focus.value || grid.value) closeScreen();
+  else return false;
+  return true;
+}
+defineExpose({ back, closeScreen });
+
+watch(screens, list => {
+  if (!list.length || (!grid.value && !focused.value)) closeScreen();
+});
 function start(event: PointerEvent) {
   if (drag || !event.isPrimary || event.button !== 0) return;
   (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
@@ -38,14 +97,21 @@ function move(event: PointerEvent) {
   drag.moved = true;
   if (event.clientY !== drag.last) direction.value = Math.sign(event.clientY - drag.last);
   drag.last = event.clientY;
-  pulling.value = Math.max(0, Math.min(cardsHeight.value, drag.start + distance));
+  pulling.value = Math.max(0, Math.min(maximum.value, drag.start + distance));
 }
 
 function finish(event: PointerEvent) {
   if (!drag || event.pointerId !== drag.id) return;
   if (event.type === 'pointerup') {
     move(event);
-    folded.value = drag.moved ? height.value < cardsHeight.value / 2 : !folded.value;
+    if (!drag.moved) tap();
+    else if (height.value > cardsHeight.value + 78 && screens.value[0]?.screen) {
+      if (!grid.value && !focus.value) select(screens.value[0].screen);
+      wanted.value = height.value;
+    } else {
+      closeScreen();
+      folded.value = height.value < cardsHeight.value / 2;
+    }
   }
   drag = undefined;
   pulling.value = undefined;
@@ -55,10 +121,18 @@ function finish(event: PointerEvent) {
 
 <template>
   <div class="mobile-well" :style="{ height: height + 'px' }" :class="{ pulling: pulling !== undefined }" :inert="folded">
+    <div v-if="focused || grid || stageHeight > 0" class="stage-space" :style="{ height: stageHeight + 'px' }">
+      <MobileScreenStage v-if="focused || grid" v-model:muted="muted" :group-id="groupId" :screens="screens" :focus="focused" :name="name"
+        :grid="grid" :full="full" :blocked="blocked || (!full && stageHeight < 60)"
+        @select="select" @full="full = !full" @close="closeScreen"
+        @grid="grid && !focus ? select(screens[0].screen!) : grid = !grid" />
+    </div>
     <div ref="strip" class="mobile-cards">
       <article v-for="person in members" :key="person.identity" class="participant-card" :class="{ 'is-speaking': person.speaking }">
         <div class="participant-media">
-          <Avatar :src="avatar(person.identity)" class="large-avatar" placeholder-class="profile-avatar-placeholder" />
+          <button v-if="person.screen" type="button" class="watch-share" :aria-label="'观看' + name(person.identity, person.name) + '的共享画面'"
+            @click="select(person.screen)"><MonitorPlay :size="22" />{{ focus === person.screen ? '观看中' : '观看画面' }}</button>
+          <Avatar v-else :src="avatar(person.identity)" class="large-avatar" placeholder-class="profile-avatar-placeholder" />
         </div>
         <div class="participant-meta">
           <strong>{{ name(person.identity, person.name) }}</strong>
@@ -68,9 +142,9 @@ function finish(event: PointerEvent) {
       </article>
     </div>
   </div>
-  <button type="button" class="mobile-grip" :aria-label="folded ? '展开成员卡片' : '收起成员卡片'" :aria-expanded="!folded"
+  <button type="button" class="mobile-grip" :aria-label="gripLabel" :aria-expanded="!folded"
     @pointerdown="start" @pointermove="move" @pointerup="finish" @pointercancel="finish" @lostpointercapture="finish"
-    @click="!$event.detail && (folded = !folded)">
+    @click="!$event.detail && tap()">
     <span v-if="folded"><AudioLines :size="16" />语音中 · {{ members.length }}</span>
     <svg viewBox="0 0 22 10" aria-hidden="true">
       <path :d="direction > 0 ? 'M2 3 L11 7 L20 3' : direction < 0 ? 'M2 7 L11 3 L20 7' : 'M2 5 L11 5 L20 5'" />
@@ -79,8 +153,10 @@ function finish(event: PointerEvent) {
 </template>
 
 <style scoped>
+.stage-space { overflow: hidden; background: #050608; }
+.watch-share { width: 100%; height: 100%; display: grid; place-content: center; justify-items: center; gap: 6px; background: transparent; border: 0; color: var(--link); font-size: 13px; }
 .mobile-well { overflow: hidden; transition: height var(--motion-surface-duration) var(--motion-ease); }
-.mobile-well.pulling { transition: none; }
+.mobile-well.pulling, .mobile-well:has(.stage-space) { transition: none; }
 .mobile-cards { display: flex; gap: 8px; overflow-x: auto; overscroll-behavior-x: contain; padding: 10px 12px 4px; scrollbar-width: none; }
 .participant-card { flex: 0 0 clamp(132px, 39vw, 186px); }
 .participant-media { min-height: 0; aspect-ratio: 16 / 9; }

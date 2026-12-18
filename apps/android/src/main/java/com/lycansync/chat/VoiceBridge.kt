@@ -43,7 +43,7 @@ internal class VoiceBridge(private val activity: Activity, private val chat: Web
                 } catch (failure: RuntimeException) {
                     Log.w("LycanSyncVoice", "Video display failed: ${failure.javaClass.simpleName}")
                     stopWatching()
-                    service?.sync("画面显示失败，请重新选择。")
+                    service?.sync("画面显示失败，请重新选择。", screenFailed = true)
                 }
             }
             it.sync()
@@ -150,7 +150,7 @@ internal class VoiceBridge(private val activity: Activity, private val chat: Web
             }
         } catch (failure: JSONException) {
             stopWatching()
-            service?.sync("无法确定观看位置。")
+            service?.sync("无法确定观看位置。", screenFailed = true)
             return@runOnUiThread
         }
         if (next.isEmpty()) {

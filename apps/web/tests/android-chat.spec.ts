@@ -207,10 +207,12 @@ test('原生语音仅主动加入时接管，本机切群需确认，撤销登�
   await page.addInitScript(login => {
     let groupId: string | null = null;
     const calls: string[] = [];
+    let shares = false;
+    const layouts: string[][] = [];
     const publish = (phase: string, microphone: boolean) => window.dispatchEvent(new CustomEvent('lycan:voice', {
       detail: { phase, microphone, groupId, notice: '', members: groupId ? [
-        { identity: 'a', name: '小灰', speaking: true, mic: true, self: false },
-        { identity: 'b', name: '阿夏', speaking: false, mic: true, self: false },
+        { identity: 'a', name: '小灰', screen: shares ? 'screen-a' : undefined, audio: shares, speaking: true, mic: true, self: false },
+        { identity: 'b', name: '阿夏', screen: shares ? 'screen-b' : undefined, speaking: false, mic: true, self: false },
         { identity: 'c', name: '小白', speaking: false, mic: microphone, self: true },
       ] : [] },
     }));
@@ -218,6 +220,11 @@ test('原生语音仅主动加入时接管，本机切群需确认，撤销登�
       lycanSession: { restore: () => login, requiresLogin: () => false, clear: () => true },
       lycanVoice: {
         sync() { publish('idle', false); },
+        watch(id: string, layout: string, audio: string) {
+          if (id !== groupId) throw new Error('观看目标群不匹配');
+          layouts.push([audio, ...JSON.parse(layout).map((tile: string[]) => tile[0])]);
+        },
+        fullscreen(on: boolean) { document.body.dataset.fullscreen = String(on); },
         join(id: string, session: string) {
           calls.push(session === login ? id : 'wrong-session');
           groupId = id;
@@ -226,7 +233,8 @@ test('原生语音仅主动加入时接管，本机切群需确认，撤销登�
         microphone(enabled: boolean) { calls.push(String(enabled)); publish('connected', enabled); },
         leave() { calls.push('leave'); groupId = null; publish('idle', false); },
       },
-      voiceCalls: calls,
+      voiceCalls: calls, layouts,
+      share(on: boolean) { shares = on; publish('connected', false); },
     });
   }, token);
   const calls = () => page.evaluate(() => Reflect.get(window, 'voiceCalls') as string[]);
@@ -255,6 +263,32 @@ test('原生语音仅主动加入时接管，本机切群需确认，撤销登�
   await expect(button('展开成员卡片')).toBeVisible();
   await grip.tap();
   await expect(button('收起成员卡片')).toBeVisible();
+  const layout = () => page.evaluate(() => (Reflect.get(window, 'layouts') as string[][]).at(-1));
+  await page.evaluate(() => Reflect.get(window, 'share')(true));
+  await expect(button('观看小灰的共享画面')).toBeVisible();
+  expect(await layout()).toBeUndefined();
+  const bounds = (await grip.boundingBox())!;
+  await page.mouse.move(190, bounds.y + 16);
+  await page.mouse.down();
+  await page.mouse.move(190, bounds.y + 180, { steps: 8 });
+  await page.mouse.up();
+  await expect.poll(layout).toEqual(['screen-a', 'screen-a']);
+  await expect(page.locator('.stage-space')).toHaveCSS('height', '164px');
+  await button('网格观看').tap();
+  await expect.poll(layout).toEqual(['screen-a', 'screen-a', 'screen-b']);
+  await button('关闭共享声音').tap();
+  await expect.poll(layout).toEqual(['', 'screen-a', 'screen-b']);
+  await button('全屏观看').tap();
+  await expect(page.locator('body')).toHaveAttribute('data-fullscreen', 'true');
+  await page.setViewportSize({ width: 844, height: 390 });
+  await button('聚焦阿夏').tap();
+  await expect.poll(layout).toEqual(['', 'screen-b']);
+  await page.evaluate(() => window.dispatchEvent(new Event('lycan:android-back', { cancelable: true })));
+  await expect(page.locator('body')).toHaveAttribute('data-fullscreen', 'false');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => Reflect.get(window, 'share')(false));
+  await expect.poll(layout).toEqual(['']);
+  await expect(grip).toBeVisible();
   await button('打开麦克风').tap();
   await button('群聊').tap();
   await rail.last().tap();

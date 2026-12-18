@@ -47,7 +47,7 @@ class VoiceCallTest {
 
     private fun checkCall(open: Boolean, check: suspend (VoiceCall) -> Unit) = runBlocking {
         Dispatchers.setMain(coroutineContext[ContinuationInterceptor] as CoroutineDispatcher)
-        val call = VoiceCall(group, room, session, { phase, mic, _ -> updates.trySend(phase to mic) }, {}, { _, _ -> },
+        val call = VoiceCall(group, room, session, { phase, mic, _ -> updates.trySend(phase to mic) }, {}, {}, { _, _ -> },
             { _, _ -> updates.trySend("ended" to false) })
         try {
             `when`(session.join(group)).thenReturn(VoiceSession.Connection("ws://localhost", "fixture"))

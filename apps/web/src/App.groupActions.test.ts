@@ -10,7 +10,7 @@ import type { GroupDetail } from './group/groupApi';
 
 const script = parse(readFileSync(new URL('./App.vue', import.meta.url), 'utf8')).descriptor.scriptSetup!.content;
 const sourceFile = ts.createSourceFile('App.ts', script, ts.ScriptTarget.Latest, true);
-const functionNames = ['returnToChat', 'openEditor', 'closeGroupEditor', 'createGroupFromDialog', 'applyGroupDetail', 'joinedFromCode', 'openGroupAction', 'loadGroup',
+const functionNames = ['openEditor', 'closeGroupEditor', 'createGroupFromDialog', 'applyGroupDetail', 'joinedFromCode', 'openGroupAction', 'loadGroup',
   'rememberGroupDetail', 'revokeGroupCache', 'rejectGroupAccess', 'matchesGroupSummary'];
 const declarations = ['groupEditorGeneration', 'groupListError', 'groupDetailFailure', 'groupDetailError', 'groupError'];
 const callbacks = sourceFile.statements.filter((statement) => {

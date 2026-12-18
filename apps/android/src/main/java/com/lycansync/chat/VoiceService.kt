@@ -75,7 +75,7 @@ class VoiceService : Service() {
                 lastLeave?.join()
                 try {
                     val room = LiveKit.create(applicationContext)
-                    val next = VoiceCall(id, room, session, ::changed, ::updateMembers,
+                    val next = VoiceCall(id, room, session, ::changed, ::updateMembers, { sync("画面连接失败，请重新选择。", screenFailed = true) },
                         { source, videos -> videoListener?.invoke(source, videos) }) { notice, cleanup ->
                         lastLeave = cleanup
                         finish(notice)
@@ -151,7 +151,7 @@ class VoiceService : Service() {
         sync(notice)
     }
 
-    internal fun sync(notice: String = "") {
+    internal fun sync(notice: String = "", screenFailed: Boolean = false) {
         val send = listener ?: return
         val people = JSONArray()
         for (member in lastMembers) {
@@ -159,7 +159,8 @@ class VoiceService : Service() {
                 .put("speaking", member.speaking).put("mic", member.mic).put("self", member.self)
                 .put("screen", member.screen).put("audio", member.audio))
         }
-        send(JSONObject().put("members", people).put("phase", phase).put("groupId", group?.toString() ?: JSONObject.NULL)
+        send(JSONObject().put("members", people).put("screenFailed", screenFailed)
+            .put("phase", phase).put("groupId", group?.toString() ?: JSONObject.NULL)
             .put("microphone", microphone).put("notice", notice).toString())
     }
 

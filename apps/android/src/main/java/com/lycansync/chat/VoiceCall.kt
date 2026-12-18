@@ -37,6 +37,7 @@ internal class VoiceCall(
     private val session: VoiceSession,
     private val changed: (phase: String, microphone: Boolean, notice: String) -> Unit,
     private val membersChanged: () -> Unit,
+    private val screenFailed: () -> Unit,
     private val videosChanged: (Room, Map<String, VideoTrack>) -> Unit,
     private val ended: (String, Job) -> Unit
 ) {
@@ -121,7 +122,7 @@ internal class VoiceCall(
                 if (closed || activeSid == null) return@collect
                 if (event is RoomEvent.TrackSubscriptionFailed && screens.includes(event.sid)) {
                     stopViewing()
-                    changed("connected", microphone, "画面连接失败，请重新选择。")
+                    screenFailed()
                 }
                 val tracksChanged = event is RoomEvent.TrackSubscriptionPermissionChanged ||
                     event is RoomEvent.TrackSubscribed || event is RoomEvent.TrackUnsubscribed ||

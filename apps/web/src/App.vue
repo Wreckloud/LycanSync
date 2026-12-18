@@ -792,10 +792,14 @@ onScopeDispose(() => {
 });
 const narrowWindow = window.matchMedia(androidChat ? '(max-width: 739px), (max-height: 539px)' : '(max-width: 600px)');
 const compactLayout = ref(narrowWindow.matches);
+const mobilePanel = ref<InstanceType<typeof MobileVoicePanel>>();
+const mobileFocus = ref<string>();
+const mobileHeight = ref<number>();
+const mobileMuted = ref(false);
 const drawer = ref<'groups' | 'members' | 'call'>();
 const membersOpen = computed(() => drawer.value === 'members');
 function returnToChat() {
-  if (!drawer.value) return false;
+  if (!drawer.value) return mobilePanel.value?.back() ?? false;
   drawer.value = undefined;
   return true;
 }
@@ -820,7 +824,7 @@ function syncLayout() {
 }
 narrowWindow.addEventListener('change', syncLayout);
 onScopeDispose(() => narrowWindow.removeEventListener('change', syncLayout));
-watch(selectedGroupId, returnToChat);
+watch(selectedGroupId, () => { drawer.value = undefined; });
 const readingGroup = computed(() => chatWindowFocused.value && mainWindowVisible.value && !initialLoading.value && !drawer.value
   && !settingsOpen.value && !settingsPresented.value && !props.interactionBlocked ? selectedGroupId.value : null);
 const { unread: unreadGroups, snapshots: chatSnapshots, forgetGroup: forgetChatActivity } = useChatActivity({ desktop,
@@ -993,16 +997,24 @@ async function finishSettingsLeave() {
 const selectedGroup = computed(() => groups.value.find((group) => group.id === selectedGroupId.value) ?? null);
 const { railGroups, moveGroup } = useGroupOrder(groups, props.serverOrigin, props.user.id, message => showAppNotice(message, 'group'));
 const joinedGroup = computed(() => groups.value.find((group) => group.id === joinedGroupId.value) ?? null);
-// 原生通话只复用通话栏，不创建第二个浏览器房间。
+// 安卓所有媒体使用前台服务的同一间房。切群可保留观看选择，但不能跨通话或换源恢复。
 const nativeCall = shallowRef<AndroidVoiceState | null>(null);
 if (androidVoice) {
   const update = (event: Event) => {
     const state = (event as CustomEvent<AndroidVoiceState>).detail;
+    if (state.phase !== 'connected' || nativeCall.value?.groupId !== state.groupId) {
+      mobileMuted.value = false;
+      mobileHeight.value = undefined;
+      mobileFocus.value = undefined;
+    } else if (mobileFocus.value && !state.members.some(person => person.screen === mobileFocus.value)) {
+      mobileFocus.value = undefined;
+    }
     nativeCall.value = state.phase === 'idle' ? null : state;
     if (!nativeCall.value) {
       pendingSwitchGroupId.value = null;
       if (drawer.value === 'call') returnToChat();
     }
+    if (state.screenFailed) mobilePanel.value?.closeScreen();
     if (state.notice) showAppNotice(state.notice, 'rtc');
   };
   window.addEventListener('lycan:voice', update);
@@ -1665,7 +1677,9 @@ function participantListening(participant: Participant) {
             :class="{ 'is-viewing': viewingWindows?.inlineExpanded }" aria-label="当前语音成员" />
           <section v-else-if="nativeHere && nativeCall" key="native" ref="viewingTarget" class="voice-panel mobile-panel"
             :inert="!!drawer" aria-label="当前语音成员">
-            <MobileVoicePanel :members="nativeCall.members" :name="previewParticipantName" :avatar="previewParticipantAvatar" />
+            <MobileVoicePanel ref="mobilePanel" v-model:focus="mobileFocus" v-model:wanted="mobileHeight"
+              v-model:muted="mobileMuted" :group-id="nativeCall.groupId!" :members="nativeCall.members"
+              :blocked="!!drawer || profileCardsBlocked || personalMenuOpen || settingsPresented" :name="previewParticipantName" :avatar="previewParticipantAvatar" />
           </section>
           <section v-else-if="!showingJoinedGroup && previewCount > 0" key="preview" ref="voicePreviewTarget" class="voice-panel voice-preview" aria-label="当前语音成员预览">
             <div class="voice-preview-content">
