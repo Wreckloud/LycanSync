@@ -12,6 +12,7 @@ const props = defineProps<{
   label: (group: GroupSummary) => string;
   detail: (groupId: string) => string | undefined;
   blocked: boolean;
+  expanded?: boolean;
 }>();
 const emit = defineEmits<{
   preview: [id: string];
@@ -158,7 +159,7 @@ onScopeDispose(cancel);
         :class="{ 'is-held': drag?.from === selectedIndex, 'is-reordering': movingSelection }"
         :style="{ '--group-index': position(selectedIndex) }" />
       <HoverHint v-for="(group, index) in groups" :key="group.id" boundary=".group-rail" :text="group.name"
-        :detail="detail(group.id)" :disabled="blocked || !!drag" class="group-slot"
+        :detail="detail(group.id)" :disabled="blocked || !!drag || expanded" class="group-slot"
         :class="{ 'is-held': drag?.from === index }" :style="{ '--group-index': position(index) }">
         <template #default="{ descriptionId }">
           <button type="button" class="group-button"
@@ -171,12 +172,13 @@ onScopeDispose(cancel);
             @dblclick="!suppressClick && !suppressDoubleClick && emit('join', group.id)" @keydown.enter.prevent="emit('join', group.id)">
             <img v-if="group.avatar" :src="group.avatar" class="group-rail-avatar" draggable="false" alt="" />
             <span v-else>{{ group.name.slice(0, 1) }}</span>
+            <span v-if="expanded" class="rail-name">{{ group.name }}</span>
             <span v-if="unread.has(group.id)" class="group-unread-badge" aria-hidden="true">{{ unreadBadge(group.id) }}</span>
             <span v-if="joinedId === group.id" class="group-call-badge" aria-hidden="true"><Volume2 :size="12" :stroke-width="2.6" /></span>
           </button>
         </template>
       </HoverHint>
     </div>
-    <button class="group-button add-group" type="button" aria-label="创建群组" @click="emit('create')"><Plus :size="17" /></button>
+    <button class="group-button add-group" type="button" aria-label="创建群组" @click="emit('create')"><Plus :size="17" /><span v-if="expanded">创建群组</span></button>
   </nav>
 </template>

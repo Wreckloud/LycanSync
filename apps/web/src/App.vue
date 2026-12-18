@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { androidChat, androidVoice, type AndroidVoiceState } from './androidChat';
+import MobileBar from './components/MobileBar.vue';
+import './styles/mobile.css';
 import { applicationAudioName, screenAudioPublication } from './rtc/applicationAudio';
 import { computed, nextTick, onMounted, onScopeDispose, provide, reactive, ref, shallowReactive, shallowRef, toRaw, watch } from 'vue';
 import { useChatActivity } from './chat/useChatActivity';
@@ -8,7 +10,7 @@ import { useNotice } from './feedback/useNotice';
 import { useInitialLoading } from './profile/useInitialLoading';
 import { provideOwnVoiceTime } from './profile/useOwnVoiceTime';
 import { ArrowLeft, AudioLines, Copy, CornerUpLeft, Headphones,
-  LoaderCircle, LogOut, Mic, MicOff, Minus,
+  LoaderCircle, LogOut, Minus,
   MessageSquareText, MousePointer2, Settings, Square, UserRound, Users, X } from '@lucide/vue';
 import { RemoteAudioTrack, Track, type Participant } from 'livekit-client';
 import ParticipantAccompaniment from './components/ParticipantAccompaniment.vue';
@@ -787,22 +789,38 @@ onScopeDispose(() => {
   window.removeEventListener('blur', syncChatWindowFocus);
   document.removeEventListener('visibilitychange', syncChatWindowFocus);
 });
-const narrowWindow = window.matchMedia('(max-width: 600px)');
+const narrowWindow = window.matchMedia(androidChat ? '(max-width: 739px), (max-height: 539px)' : '(max-width: 600px)');
 const compactLayout = ref(narrowWindow.matches);
-const membersOpen = ref(false);
+const drawer = ref<'groups' | 'members' | 'call'>();
+const membersOpen = computed(() => drawer.value === 'members');
 function returnToChat() {
-  if (!membersOpen.value) return false;
-  membersOpen.value = false;
+  if (!drawer.value) return false;
+  drawer.value = undefined;
   return true;
+}
+let startTouch: Touch | undefined;
+function startSwipe(event: TouchEvent) {
+  startTouch = androidChat && compactLayout.value && event.touches.length === 1
+    && !(event.target as Element).closest('button, input, textarea, a, video, [contenteditable], [role="dialog"], .voice-panel, .mobile-panel')
+    ? event.touches[0] : undefined;
+}
+function finishSwipe(event: TouchEvent) {
+  const start = startTouch;
+  startTouch = undefined;
+  if (!start || event.changedTouches[0]?.identifier !== start.identifier || personalMenuOpen.value || profileCardsBlocked.value) return;
+  const dx = event.changedTouches[0].clientX - start.clientX;
+  if (Math.abs(dx) < 72 || Math.abs(dx) < Math.abs(event.changedTouches[0].clientY - start.clientY) * 2) return;
+  if (!drawer.value) drawer.value = dx > 0 ? 'groups' : selectedGroup.value ? 'members' : undefined;
+  else if (drawer.value === (dx > 0 ? 'members' : 'groups')) returnToChat();
 }
 function syncLayout() {
   compactLayout.value = narrowWindow.matches;
-  membersOpen.value = false;
+  drawer.value = undefined;
 }
 narrowWindow.addEventListener('change', syncLayout);
 onScopeDispose(() => narrowWindow.removeEventListener('change', syncLayout));
-watch(selectedGroupId, () => { membersOpen.value = false; });
-const readingGroup = computed(() => chatWindowFocused.value && mainWindowVisible.value && !initialLoading.value && !membersOpen.value
+watch(selectedGroupId, returnToChat);
+const readingGroup = computed(() => chatWindowFocused.value && mainWindowVisible.value && !initialLoading.value && !drawer.value
   && !settingsOpen.value && !settingsPresented.value && !props.interactionBlocked ? selectedGroupId.value : null);
 const { unread: unreadGroups, snapshots: chatSnapshots, forgetGroup: forgetChatActivity } = useChatActivity({ desktop,
   monitorSharePending: () => rtc.monitorSharePending,
@@ -822,7 +840,7 @@ const profileCardsBlocked = computed(() => Boolean(props.interactionBlocked || s
 const personalCardActive = computed(() => settingsOpen.value
   ? Boolean(settingsView.value)
     && !settingsView.value?.interactionBlocked && !settingsView.value?.leaving
-  : !profileCardsBlocked.value && !hideMemberSidebar.value);
+  : !profileCardsBlocked.value && (androidChat ? !drawer.value : !hideMemberSidebar.value));
 function toggleMemberSidebar() {
   memberSidebarCollapsed.value = !memberSidebarCollapsed.value;
 }
@@ -980,7 +998,10 @@ if (androidVoice) {
   const update = (event: Event) => {
     const state = (event as CustomEvent<AndroidVoiceState>).detail;
     nativeCall.value = state.phase === 'idle' ? null : state;
-    if (!nativeCall.value) pendingSwitchGroupId.value = null;
+    if (!nativeCall.value) {
+      pendingSwitchGroupId.value = null;
+      if (drawer.value === 'call') returnToChat();
+    }
     if (state.notice) showAppNotice(state.notice, 'rtc');
   };
   window.addEventListener('lycan:voice', update);
@@ -1464,7 +1485,7 @@ function groupRailDetail(groupId: string) {
 }
 
 function previewGroup(groupId: string) {
-  membersOpen.value = false;
+  drawer.value = undefined;
   const changed = selectedGroupId.value !== groupId;
   selectedGroupId.value = groupId;
   if (changed || selectedGroupDetail.value?.id !== groupId || groupDetailError.value) {
@@ -1579,13 +1600,15 @@ function participantListening(participant: Participant) {
     </Transition>
     <div class="app-content" v-show="mainWindowVisible" :style="{ visibility: settingsCovered ? 'hidden' : undefined }" :inert="initialLoading || settingsOpen || !!rtc.remoteControlRequest"
       :aria-hidden="initialLoading || settingsOpen || undefined">
-    <div class="workspace" :inert="editorOpen || !!management">
-      <GroupRail :groups="railGroups" :selected-id="selectedGroupId" :joined-id="nativeCall?.groupId ?? joinedGroupId" :unread="unreadGroups"
+    <div class="workspace" :class="{ 'mobile-workspace': androidChat, 'is-compact': compactLayout && androidChat }"
+      :data-drawer="drawer" @keydown.esc="returnToChat" @touchstart.passive="startSwipe" @touchend.passive="finishSwipe" :inert="editorOpen || !!management">
+      <button v-if="androidChat && drawer" class="mobile-shade" type="button" aria-label="返回群聊" @click="returnToChat" />
+      <GroupRail :expanded="androidChat && compactLayout" :inert="androidChat && (compactLayout ? drawer !== 'groups' : !!drawer)" :groups="railGroups" :selected-id="selectedGroupId" :joined-id="nativeCall?.groupId ?? joinedGroupId" :unread="unreadGroups"
         :label="groupRailLabel" :detail="groupRailDetail"
         :blocked="settingsOpen || editorOpen || !!management || !mainWindowVisible || initialLoading || !!rtc.remoteControlRequest || !!interactionBlocked"
-        @move="moveGroup" @preview="previewGroup" @join="requestJoin" @create="openEditor" />
+        @move="moveGroup" @preview="previewGroup" @join="requestJoin" @create="returnToChat(); openEditor()" />
       <main class="group-main">
-        <div v-if="selectedGroup" class="group-heading-content">
+        <div v-if="selectedGroup" class="group-heading-content" :inert="androidChat && !!drawer">
         <div class="group-header-region" :class="{ 'is-drag-revealed': showingJoinedGroup && viewingWindows?.headerReveal }"
           :style="showingJoinedGroup && viewingWindows?.headerReveal ? { opacity: viewingWindows.headerReveal } : undefined" :aria-hidden="showingJoinedGroup && viewingWindows?.inlineExpanded || undefined" :inert="showingJoinedGroup && viewingWindows?.inlineExpanded">
           <div class="group-header-clip">
@@ -1597,8 +1620,8 @@ function participantListening(participant: Participant) {
                 </div>
                 <p :title="selectedGroup.description || undefined">{{ selectedGroup.description }}</p>
               </div>
-              <IconButton v-if="compactLayout" :label="membersOpen ? '返回群聊' : '群成员和设置'"
-                aria-controls="group-members-sidebar group-personal-card" :aria-expanded="membersOpen" @click="membersOpen = !membersOpen">
+              <IconButton v-if="compactLayout && !androidChat" :label="membersOpen ? '返回群聊' : '群成员和设置'"
+                aria-controls="group-members-sidebar group-personal-card" :aria-expanded="membersOpen" @click="drawer = membersOpen ? undefined : 'members'">
                 <MessageSquareText v-if="membersOpen" :size="18" /><Users v-else :size="18" />
               </IconButton>
               <IconButton v-if="!androidChat" class="group-voice-action" :label="showingJoinedGroup && viewingWindows?.detached ? '收回画面' : joinedGroupId === selectedGroup.id ? '离开当前群组语音' : '加入当前群组语音'"
@@ -1652,7 +1675,7 @@ function participantListening(participant: Participant) {
           </section>
         </Transition>
         <div class="group-conversation" :class="{ 'member-sidebar-collapsed': hideMemberSidebar }">
-          <div class="conversation-main" :inert="membersOpen" :class="{ 'is-covered': membersOpen }">
+          <div class="conversation-main" :inert="!!drawer" :class="{ 'is-covered': !androidChat && membersOpen }">
             <GroupChat v-if="selectedGroup" :key="selectedGroup.id" :group="selectedGroup"
               :read-state="chatSnapshots.get(selectedGroup.id)" :reading="readingGroup === selectedGroup.id && !profileCardsBlocked"
               :switching-group="!initialLoading"
@@ -1672,11 +1695,11 @@ function participantListening(participant: Participant) {
             </GroupChat>
             <div v-else class="group-empty">
               <p v-if="groupListError" role="alert">{{ groupListError }}</p>
-              <p v-else class="group-empty-hint">还没有群组，点击左侧的 + 创建一个开黑小队。</p>
+              <p v-else class="group-empty-hint">{{ androidChat && compactLayout ? '打开下方「群聊」创建群组。' : '还没有群组，点击左侧的 + 创建一个开黑小队。' }}</p>
               <button v-if="groupListError" type="button" @click="retryGroupSync">重新读取群组</button>
             </div>
             <Transition enter-active-class="callbar-enter-active">
-              <div v-if="nativeCall || callbarGroup || joiningGroupId" class="callbar-reveal" :class="{ 'is-leaving': callbarLeaving }" data-testid="callbar">
+              <div v-if="!androidChat && (callbarGroup || joiningGroupId)" class="callbar-reveal" :class="{ 'is-leaving': callbarLeaving }" data-testid="callbar">
                 <div class="callbar-content">
                   <footer class="callbar">
                     <div class="call-state" role="status">
@@ -1694,16 +1717,7 @@ function participantListening(participant: Participant) {
                       </span>
                     </div>
                     <IconButton v-if="joinedGroup && selectedGroupId !== joinedGroup.id" label="返回当前通话群组" @click="previewGroup(joinedGroup.id)"><CornerUpLeft :size="17" /></IconButton>
-                    <template v-if="nativeCall && androidVoice">
-                      <IconButton :label="nativeCall.microphone ? '关闭麦克风' : '打开麦克风'"
-                        :disabled="nativeCall.phase !== 'connected'" :class="{ 'is-danger': !nativeCall.microphone }"
-                        @click="androidVoice.microphone(!nativeCall.microphone)">
-                        <Mic v-if="nativeCall.microphone" :size="18" /><MicOff v-else :size="18" />
-                      </IconButton>
-                      <IconButton :label="nativeCall.phase === 'joining' ? '取消连接' : '离开语音'" class="is-danger"
-                        @click="androidVoice.leave()"><LogOut :size="17" /></IconButton>
-                    </template>
-                    <CallControls v-else :connected="connected" :desktop="Boolean(desktop)"
+                    <CallControls :connected="connected" :desktop="Boolean(desktop)"
                       :microphone-enabled="rtc.microphoneEnabled" :microphone-intent="rtc.microphoneIntent" :microphone-busy="microphoneBusy"
                       :microphone-level="localMicrophoneLevel" :microphone-transmitting="microphoneTransmitting" :input-level-percent="localInputLevelPercent"
                       :listening="listening" :input-gain="inputGain" :output-volume="outputVolume"
@@ -1738,7 +1752,7 @@ function participantListening(participant: Participant) {
                           :start="rtc.startApplicationAudio" :stop="rtc.stopApplicationAudio" @close="close" @notice="viewerNotice = $event" />
                       </template>
                     </CallControls>
-                    <IconButton v-if="!nativeCall" :label="joiningGroupId ? '取消连接' : '离开语音'" class="is-danger"
+                    <IconButton :label="joiningGroupId ? '取消连接' : '离开语音'" class="is-danger"
                       :disabled="callbarLeaving || (!joinedGroup && joiningGroupId === null)" @click="leaveVoice"><LogOut :size="17" /></IconButton>
                   </footer>
                 </div>
@@ -1746,17 +1760,21 @@ function participantListening(participant: Participant) {
             </Transition>
           </div>
           <GroupMembersPanel v-if="selectedGroup" id="group-members-sidebar" :key="selectedGroup.id" :members="orderedMembers" :user="user" :loading="groupLoading"
-            :group-id="selectedGroup.id" :inert="hideMemberSidebar" :profile-blocked="profileCardsBlocked || hideMemberSidebar || personalMenuOpen"
+            :group-id="selectedGroup.id" :inert="hideMemberSidebar || (!!drawer && !membersOpen)" :profile-blocked="profileCardsBlocked || hideMemberSidebar || personalMenuOpen"
             :member-count="selectedGroupDetail?.memberCount"
             :failed="!!groupDetailError" :status="memberOnlineStatus"
             :status-label="memberStatusLabel" :activity="memberActivity" :presences="groupPresences" />
         <aside v-else class="members-directory members-directory-empty" aria-label="群组成员" />
+        <MobileBar v-if="androidChat" :compact="compactLayout" :drawer="drawer" :unread="unreadGroups.size > 0"
+          :group="selectedGroup" :call="nativeCall" :call-name="callbarGroup?.name" :count="previewCount"
+          :can-join="!!androidVoice && multiDeviceEnabled() && !!selectedGroup && !selectedGroup.suspendedAt"
+          @drawer="drawer = $event" @preview="previewGroup" @join="returnToChat(); joinNative($event)" />
         <div v-if="settingsPresented" class="personal-card-space" aria-hidden="true" />
         <Teleport to="body" :disabled="!settingsPresented">
         <PersonalStatusCard id="group-personal-card" :user="user" :status="publicPresenceStatus" :status-label="personalPresenceLabel"
           :aria-label="settingsOpen ? '个人状态与返回应用' : '个人状态与设置'"
           :class="{ 'settings-footer': settingsPresented }"
-          :inert="!settingsPresented && hideMemberSidebar" @keydown.esc="settingsOpen && settingsView?.closeSettings()"
+          :inert="!settingsPresented && (androidChat ? !!drawer : hideMemberSidebar)" @keydown.esc="settingsOpen && settingsView?.closeSettings()"
           v-model:menu-open="personalMenuOpen" menu-enabled :active="personalCardActive"
           :presence-mode="presenceMode" :presence-ready="presenceReady" :presence-syncing="presenceSyncing"
           :presence-error="presencePreferenceError || presenceSyncError" @presence-mode="changePresenceMode"
