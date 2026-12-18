@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import qrcode from 'qrcode-generator';
 
 test.skip(process.env.TEST_ANDROID_CHAT !== '1', '使用打包后的 Android 群聊页面');
 test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
@@ -137,6 +138,10 @@ test('配对前核对测试服，账号退出和移除只使用本机会话，�
   await button('群成员和设置').tap();
   await button('设置').tap();
   await expect(page.locator('.settings-view')).toBeVisible();
+  await button('客户端').tap();
+  await expect(button('清理缓存')).toBeVisible();
+  await button('清理缓存').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath('cache-settings.png'), animations: 'disabled' });
   expect(await back()).toBe(false);
   await expect(page.locator('.settings-view')).toHaveCount(0);
   await expect(button('返回群聊')).toBeVisible();
@@ -321,6 +326,116 @@ test('安卓 QQ 仅接收当前浏览器授权，取消、错配和重复返回�
   await page.reload();
   await expect(page.getByText(user.nickname)).toBeVisible();
   expect(exchanges).toBe(1);
+});
+
+test('扫码只核对设备，授权前停止相机，取消及迟到权限不保留视频轨道', async ({ page, baseURL }, testInfo) => {
+  const user = { id: crypto.randomUUID(), nickname: '小白', avatar: '', administrator: false, ownedGroups: [] };
+  const pairing = { id: crypto.randomUUID(), deviceName: '书房电脑', checkCode: '0327' };
+  const qr = qrcode(0, 'M');
+  qr.addData('LycanSync:pair:1:' + baseURL + '#01234567');
+  qr.make();
+  const image = qr.createDataURL(6);
+  let previews = 0;
+  let approvals = 0;
+  await page.route('**/api/**', route => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    const json = (body: unknown) => route.fulfill({ json: body });
+    if (path === '/api/auth/options') return json({ mode: 'invite', initialized: true, multiDevice: true });
+    if (path === '/api/auth/devices') return json([{ id: 'a', deviceName: '手机', current: true }]);
+    if (path === '/api/auth/devices/preview') {
+      expect(req.postDataJSON()).toEqual({ code: '01234567' });
+      previews++;
+      return json({ pairing, serverName: '测试服', nickname: user.nickname });
+    }
+    if (path === '/api/auth/devices/approve') {
+      expect(req.postDataJSON()).toEqual({ id: pairing.id });
+      approvals++;
+      return route.fulfill({ status: 204 });
+    }
+    if (path.startsWith('/api/auth/')) return json(user);
+    if (path === '/api/groups' || path.endsWith('/room-occupancies')) return json([]);
+    if (path.startsWith('/api/presence/')) return json({ privacyVersion: 1, status: 'ONLINE', invisible: false });
+    return route.fulfill({ status: 404 });
+  });
+  await page.addInitScript(() => {
+    Object.assign(window, { lycanSession: { restore: () => 's'.repeat(43), requiresLogin: () => false } });
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 480;
+    const ctx = canvas.getContext('2d')!;
+    const tracks: CanvasCaptureMediaStreamTrack[] = [];
+    let grant: (() => void) | undefined;
+    Object.assign(navigator.mediaDevices, {
+      async getUserMedia(constraints: MediaStreamConstraints) {
+        if (constraints.audio !== false || !constraints.video) throw new Error('只允许视频');
+        if (sessionStorage.mode === 'denied') throw new DOMException('denied', 'NotAllowedError');
+        if (sessionStorage.mode === 'pending') await new Promise<void>(resolve => {
+          grant = resolve;
+          sessionStorage.waiting = 'yes';
+        });
+        ctx.fillStyle = 'white';
+        ctx.fillRect(0, 0, 480, 480);
+        const stream = canvas.captureStream(0);
+        tracks.push(stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack);
+        return stream;
+      },
+    });
+    window.addEventListener('grant', () => grant?.());
+    window.addEventListener('show-qr', async event => {
+      const img = new Image();
+      img.src = (event as CustomEvent<string>).detail;
+      await img.decode();
+      tracks.at(-1)!.requestFrame();
+      ctx.drawImage(img, 50, 50, 380, 380);
+    });
+    Object.defineProperty(window, 'testTracks', { get: () => tracks.map(track => track.readyState) });
+  });
+  await page.goto('/');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const scan = button('扫码添加设备');
+  const tracks = () => page.evaluate(() => Reflect.get(window, 'testTracks'));
+  await button('设置').tap();
+  await button('管理设备').tap();
+  await expect(scan).toBeVisible();
+  expect(await tracks()).toEqual([]);
+  await page.screenshot({ path: testInfo.outputPath('scan-entry.png'), animations: 'disabled' });
+  await page.evaluate(() => { sessionStorage.mode = 'denied'; });
+  await scan.tap();
+  await expect(page.getByText(/无法使用相机/)).toBeVisible();
+  await expect(page.getByPlaceholder('8 位配对码')).toBeEditable();
+  await page.evaluate(() => { sessionStorage.mode = 'pending'; });
+  await scan.tap();
+  await expect.poll(() => page.evaluate(() => sessionStorage.waiting)).toBe('yes');
+  await button('取消扫码').tap();
+  await page.evaluate(() => { sessionStorage.mode = ''; window.dispatchEvent(new Event('grant')); });
+  await expect.poll(tracks).toEqual(['ended']);
+  await scan.tap();
+  await expect(page.getByText(/放入取景框/)).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('lycan:scan-stop')));
+  await expect.poll(tracks).toEqual(['ended', 'ended']);
+  await scan.tap();
+  await expect(page.getByText(/放入取景框/)).toBeVisible();
+  const other = qrcode(0, 'M');
+  other.addData('LycanSync:pair:1:https://other.invalid#01234567');
+  other.make();
+  await page.evaluate(detail => window.dispatchEvent(new CustomEvent('show-qr', { detail })), other.createDataURL(6));
+  await expect(page.getByText(/请扫描同一服务器/)).toBeVisible();
+  expect(previews).toBe(0);
+  await scan.tap();
+  await expect(page.getByText(/放入取景框/)).toBeVisible();
+  await expect(page.getByText(/扫码已超时/)).toBeVisible({ timeout: 35_000 });
+  expect(await tracks()).toEqual(['ended', 'ended', 'ended', 'ended']);
+  await scan.tap();
+  await expect(page.getByText(/放入取景框/)).toBeVisible();
+  await page.evaluate(detail => window.dispatchEvent(new CustomEvent('show-qr', { detail })), image);
+  await expect(page.getByText('核对码 0327')).toBeVisible();
+  expect(await tracks()).toEqual(['ended', 'ended', 'ended', 'ended', 'ended']);
+  expect(previews).toBe(1);
+  expect(approvals).toBe(0);
+  await page.screenshot({ path: testInfo.outputPath('scan-confirm.png'), animations: 'disabled' });
+  await button('允许登录').tap();
+  await expect(page.getByText(/已确认。请在新设备/)).toBeVisible();
+  expect(approvals).toBe(1);
 });
 
 test('启动期间断网保留凭据，服务器明确撤销后才清除', async ({ page }) => {

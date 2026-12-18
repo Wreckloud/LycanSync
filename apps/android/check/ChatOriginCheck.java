@@ -37,6 +37,16 @@ public final class ChatOriginCheck {
         }
         for (ChatOrigin origin : ChatOrigin.values()) {
             ChatOrigin other = origin == ChatOrigin.LAB ? ChatOrigin.PREVIEW : ChatOrigin.LAB;
+            String video = "android.webkit.resource.VIDEO_CAPTURE";
+            String audio = "android.webkit.resource.AUDIO_CAPTURE";
+            if (!origin.allowsCamera(origin.home, new String[]{video})
+                    || !origin.allowsCamera(origin.home.substring(0, origin.home.length() - 1), new String[]{video})
+                    || origin.allowsCamera(other.home, new String[]{video})
+                    || origin.allowsCamera(origin.home + "other", new String[]{video})
+                    || origin.allowsCamera(origin.home, new String[]{audio})
+                    || origin.allowsCamera(origin.home, new String[]{video, audio})) {
+                throw new AssertionError("扫码只能向本服页面开放视频采集");
+            }
             if (origin.source(other.home + "api/auth/me", "GET", false) != BLOCKED
                     || origin.source(other.home, "GET", true) != BLOCKED) throw new AssertionError("安装包未隔离");
         }

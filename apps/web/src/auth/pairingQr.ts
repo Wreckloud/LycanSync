@@ -4,6 +4,11 @@ export function pairingPayload(server: string, code: string) {
   return 'LycanSync:pair:1:' + new URL(server).origin + '#' + code;
 }
 
+export function readPairingCode(payload: string, server: string) {
+  const code = payload.slice(-8);
+  return /^[0-9]{8}$/.test(code) && payload === pairingPayload(server, code) ? code : null;
+}
+
 export async function pairingImage(code: string) {
   const server = window.lycanDesktop ? (await window.lycanDesktop.getServerSettings()).apiUrl : window.location.origin;
   const { default: qrcode } = await import('qrcode-generator');

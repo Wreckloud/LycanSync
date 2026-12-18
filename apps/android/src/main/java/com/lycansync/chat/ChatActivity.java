@@ -1,8 +1,10 @@
 package com.lycansync.chat;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
 import android.graphics.Insets;
 import android.net.Uri;
@@ -14,6 +16,8 @@ import android.window.OnBackInvokedDispatcher;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.MimeTypeMap;
+import android.webkit.PermissionRequest;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -24,14 +28,17 @@ import java.io.IOException;
 import java.util.Collections;
 
 /**
- * Android 群聊入口。仅向随包页面开放登录与语音操作。
+ * Android 群聊入口。仅向随包页面开放登录、扫码与语音操作。
  *
  * @author Wreckloud
  * @since 2026-12-17
  */
 public final class ChatActivity extends Activity {
+    private static final int REQUEST_CAMERA = 101;
     private WebView chat;
     private VoiceBridge voice;
+    private PermissionRequest camera;
+    private boolean askingCamera;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -46,6 +53,28 @@ public final class ChatActivity extends Activity {
         CookieManager.getInstance().setAcceptCookie(false);
         ChatOrigin origin = ChatOrigin.forPackage(getPackageName());
         chat.setWebViewClient(new ChatClient(getAssets(), origin));
+        chat.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                if (askingCamera || !hasWindowFocus()
+                        || !origin.allowsCamera(request.getOrigin().toString(), request.getResources())) {
+                    request.deny();
+                    return;
+                }
+                camera = request;
+                if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                    finishCameraRequest(true);
+                } else {
+                    askingCamera = true;
+                    requestPermissions(new String[]{Manifest.permission.CAMERA}, REQUEST_CAMERA);
+                }
+            }
+
+            @Override
+            public void onPermissionRequestCanceled(PermissionRequest request) {
+                if (camera == request) camera = null;
+            }
+        });
         chat.addJavascriptInterface(new ChatSession(this), "lycanSession");
         if (origin == ChatOrigin.PREVIEW) chat.addJavascriptInterface(new QqBrowser(), "lycanQq");
         voice = new VoiceBridge(this, chat);
@@ -123,7 +152,28 @@ public final class ChatActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_CAMERA) {
+            askingCamera = false;
+            finishCameraRequest(grantResults.length == 1 && grantResults[0] == PackageManager.PERMISSION_GRANTED);
+            return;
+        }
         voice.permissionResult(requestCode, grantResults.length > 0);
+    }
+
+    private void finishCameraRequest(boolean approved) {
+        PermissionRequest pending = camera;
+        camera = null;
+        if (pending == null) return;
+        if (approved) pending.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+        else pending.deny();
+    }
+
+    @Override
+    protected void onStop() {
+        // 系统权限框可能在页面关闭后才返回。迟到结果不能交给下一次扫码。
+        finishCameraRequest(false);
+        chat.evaluateJavascript("window.dispatchEvent(new Event('lycan:scan-stop'))", null);
+        super.onStop();
     }
 
     @Override

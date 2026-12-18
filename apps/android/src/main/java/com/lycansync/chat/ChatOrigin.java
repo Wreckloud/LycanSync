@@ -48,6 +48,11 @@ enum ChatOrigin {
         return REQUEST.matcher(request).matches() ? request : null;
     }
 
+    boolean allowsCamera(String origin, String[] resources) {
+        return (home.equals(origin) || home.equals(origin + "/"))
+                && resources.length == 1 && "android.webkit.resource.VIDEO_CAPTURE".equals(resources[0]);
+    }
+
     Source source(String url, String method, boolean mainFrame) {
         if (!url.startsWith(home)) return Source.BLOCKED;
         String path;

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { nextTick, onScopeDispose, ref } from 'vue';
 import { X } from '@lucide/vue';
+import { androidChat } from '../../androidChat';
+import PairingScanner from './PairingScanner.vue';
 import { ApiRequestError, authRequest } from '../../auth/authApi';
 import { keepDialogFocus } from '../dialogFocus';
 import { useBackdropDismiss } from '../useBackdropDismiss';
@@ -31,6 +33,7 @@ const devices = ref<Device[]>([]);
 const target = ref<Device | 'others' | null>(null);
 const preview = ref<Preview | null>(null);
 const code = ref('');
+const scanning = ref(false);
 const command = ref('');
 const busy = ref(false);
 const loading = ref(false);
@@ -44,6 +47,7 @@ function name(device: Device) {
 }
 
 function reset() {
+  scanning.value = false;
   error.value = '';
   status.value = '';
   code.value = '';
@@ -54,11 +58,25 @@ function reset() {
 
 function close() {
   if (busy.value) return;
+  if (scanning.value) { cancelScan(); return; }
   if (preview.value || target.value) { reset(); return; }
   request?.abort();
   visible.value = false;
   reset();
   opener.value?.focus();
+}
+
+function cancelScan(message = '') {
+  scanning.value = false;
+  error.value = message;
+  dialog.value?.focus();
+}
+
+function scanned(value: string) {
+  if (!visible.value || !scanning.value) return;
+  scanning.value = false;
+  code.value = value;
+  void submit();
 }
 
 async function open() {
@@ -84,7 +102,7 @@ async function open() {
 }
 
 async function submit() {
-  if (busy.value || loading.value || !request) return;
+  if (busy.value || loading.value || scanning.value || !request) return;
   busy.value = true;
   error.value = '';
   status.value = '';
@@ -133,12 +151,13 @@ onScopeDispose(() => { request?.abort(); reset(); });
     <form ref="dialog" class="login-devices" role="dialog" aria-modal="true" aria-label="登录设备"
       tabindex="-1" @keydown="keepDialogFocus" @submit.prevent="submit">
       <header>
-        <h2>{{ preview ? '确认添加设备' : target ? '确认退出' : '登录设备' }}</h2>
-        <button v-if="!target && !preview" type="button" class="dialog-close" :disabled="busy" @click="close">
+        <h2>{{ scanning ? '扫码添加设备' : preview ? '确认添加设备' : target ? '确认退出' : '登录设备' }}</h2>
+        <button v-if="!target && !preview && !scanning" type="button" class="dialog-close" :disabled="busy" @click="close">
           <X :size="16" aria-hidden="true" />关闭
         </button>
       </header>
-      <template v-if="target">
+      <PairingScanner v-if="androidChat && scanning" @scanned="scanned" @cancel="cancelScan" />
+      <template v-else-if="target">
         <p>{{ target === 'others' ? '其他设备将全部退出，尚未完成的配对也会取消。' : '「' + name(target) + '」将退出登录。' }}相关设备上的通话和共享会结束，此设备保留登录。</p>
       </template>
       <template v-else-if="preview">
@@ -163,6 +182,8 @@ onScopeDispose(() => { request?.abort(); reset(); });
         <button v-if="devices.length > 1" type="button" class="settings-button others" :disabled="busy" @click="reset(); target = 'others'">退出其他设备</button>
         <label for="pair-code">添加设备</label>
         <p>在新设备选择「用其他设备登录」，获取配对码。</p>
+        <button v-if="androidChat" type="button" class="settings-button" :disabled="busy"
+          @click="error = ''; status = ''; scanning = true">扫码添加设备</button>
         <div class="device-row settings-field">
           <input id="pair-code" v-model="code" placeholder="8 位配对码" autocomplete="off" inputmode="numeric"
             pattern="[0-9]{8}" maxlength="8" :disabled="busy" required />
