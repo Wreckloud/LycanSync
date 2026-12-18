@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onScopeDispose, ref } from 'vue';
+import { loadPairingDecoder } from '../../androidChat';
 import { readPairingCode } from '../../auth/pairingQr';
 
 const emit = defineEmits<{ scanned: [code: string]; cancel: [message?: string] }>();
@@ -31,13 +32,13 @@ function visibility() { if (document.hidden) background(); }
 onMounted(async () => {
   const preview = video.value!;
   const unavailable = '无法使用相机，请检查相机权限或手动输入配对码。';
-  if (!navigator.mediaDevices?.getUserMedia || document.hidden) return cancel(unavailable);
+  if (!loadPairingDecoder || !navigator.mediaDevices?.getUserMedia || document.hidden) return cancel(unavailable);
   document.addEventListener('visibilitychange', visibility);
   window.addEventListener('lycan:scan-stop', background);
   window.addEventListener('pagehide', background);
   timeout = window.setTimeout(() => cancel('扫码已超时，相机已关闭。可重新扫码或输入配对码。'), 30_000);
   try {
-    const { default: decode } = await import('jsqr');
+    const { default: decode } = await loadPairingDecoder();
     if (stopped) return;
     const camera = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: { ideal: 'environment' }, width: { ideal: 640 }, height: { ideal: 480 } }, audio: false,

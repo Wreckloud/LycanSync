@@ -1,6 +1,8 @@
 // 只限制 Android 群聊包。窗口宽度、触摸屏和浏览器标识都不决定通话能力。
 export const androidChat = import.meta.env.MODE === 'android-chat';
 export const androidLab = androidChat && window.location.protocol === 'http:';
+// 只有安卓包生成扫码解码模块，用户打开取景框后才加载。
+export const loadPairingDecoder = androidChat ? () => import('jsqr') : undefined;
 
 interface AndroidSession {
   restore(): string | null;
