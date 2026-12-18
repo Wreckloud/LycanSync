@@ -61,8 +61,27 @@ for (const role of ['成员', '服主', '旧服务器服主']) test(`${role}在�
     await second.goto('/');
     await second.getByRole('button', { name: '用其他设备登录' }).click();
     await second.getByLabel('设备名称').fill(pairing.deviceName);
+    await second.emulateMedia({ reducedMotion: owner ? 'reduce' : 'no-preference' });
+    const form = second.locator('.pairing-card form');
+    const initialHeight = await form.evaluate(el => el.clientHeight);
+    if (!owner) await second.addStyleTag({ content: '.pairing-card { --motion-layout-duration: 5s; }' });
     await second.getByRole('button', { name: '获取配对码' }).click();
     await expect(second.getByText('0123 4567')).toBeVisible();
+    const heights = await form.evaluate(el => {
+      const motion = el.getAnimations().find(a => (a.effect as KeyframeEffect).getKeyframes().some(k => k.height));
+      if (!motion) return [];
+      motion.pause();
+      motion.currentTime = 1000;
+      const middle = el.clientHeight;
+      motion.finish();
+      return [middle, el.clientHeight];
+    });
+    if (owner) expect(heights).toEqual([]);
+    else {
+      expect(heights[0]).toBeGreaterThan(initialHeight);
+      expect(heights[0]).toBeLessThan(heights[1]);
+    }
+    const codePosition = await second.locator('.pair-code').evaluate((el: HTMLElement) => el.offsetTop);
     const pixels = await second.getByAltText('设备配对二维码').evaluate(async (image: HTMLImageElement) => {
       await image.decode();
       const canvas = document.createElement('canvas');
@@ -73,6 +92,7 @@ for (const role of ['成员', '服主', '旧服务器服主']) test(`${role}在�
     });
     expect(jsQR(new Uint8ClampedArray(pixels.values), pixels.size, pixels.size)?.data)
       .toBe('LycanSync:pair:1:' + new URL(second.url()).origin + '#01234567');
+    expect(await second.locator('.pair-code').evaluate((el: HTMLElement) => el.offsetTop)).toBe(codePosition);
     await second.locator('.pairing-card').screenshot({ path: testInfo.outputPath('pair-code.png'), animations: 'disabled' });
     await page.goto('/');
     await page.getByRole('button', { name: '设置', exact: true }).click();

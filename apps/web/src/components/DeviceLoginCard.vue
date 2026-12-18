@@ -3,6 +3,7 @@ import { onScopeDispose, ref, watch } from 'vue';
 import { androidChat } from '../androidChat';
 import { authRequest, type AuthUser } from '../auth/authApi';
 import { pairingImage } from '../auth/pairingQr';
+import { usePairingMotion } from '../auth/usePairingMotion';
 import InlineFeedback from './InlineFeedback.vue';
 
 interface Pairing {
@@ -19,10 +20,13 @@ const pairing = ref<Pairing | null>(null);
 const busy = ref(false);
 const error = ref('');
 const request = new AbortController();
-const qrImage = ref('');
+// 生成期间先占好正方形位置，失败或过期才收起。
+const qrImage = ref<string | null>(null);
+const stage = ref<HTMLElement | null>(null);
+usePairingMotion(stage, () => !pairing.value ? 'name' : qrImage.value === '' ? 'manual' : 'qr');
 
 watch(pairing, async (offer, _, onCleanup) => {
-  qrImage.value = '';
+  qrImage.value = null;
   if (!offer) return;
   let active = true;
   const expiry = window.setTimeout(() => {
@@ -34,7 +38,10 @@ watch(pairing, async (offer, _, onCleanup) => {
     const image = await pairingImage(offer.code);
     if (active) qrImage.value = image;
   } catch {
-    if (active) error.value = '无法显示二维码，请在原设备输入配对码。';
+    if (active) {
+      qrImage.value = '';
+      error.value = '无法显示二维码，请在原设备输入配对码。';
+    }
   }
 });
 
@@ -77,10 +84,12 @@ onScopeDispose(() => request.abort());
 <template>
   <section class="auth-card pairing-card">
     <h1>用其他设备登录</h1>
-    <form @submit.prevent="submit" @keydown.esc.stop="cancel">
+    <form ref="stage" @submit.prevent="submit" @keydown.esc.stop="cancel">
       <template v-if="pairing">
-        <p>在已登录 {{ pairing.serverName }} 的设备上打开「账号设置 → 管理设备」，{{ qrImage ? '扫码或' : '' }}输入下方配对码。</p>
-        <img v-if="qrImage" class="pair-qr" :src="qrImage" alt="设备配对二维码" draggable="false" />
+        <p>在已登录 {{ pairing.serverName }} 的设备上打开「账号设置 → 管理设备」，{{ qrImage !== '' ? '扫码或' : '' }}输入下方配对码。</p>
+        <div v-if="qrImage !== ''" class="pair-qr">
+          <img v-if="qrImage" :src="qrImage" alt="设备配对二维码" draggable="false" />
+        </div>
         <strong class="pair-code">{{ pairing.code.slice(0, 4) }} {{ pairing.code.slice(4) }}</strong>
         <p>两边的核对码都为 <strong>{{ pairing.checkCode }}</strong> 时再确认。请勿将配对码发给他人。</p>
         <p>配对码将在 {{ new Date(pairing.expiresAt).toLocaleTimeString('zh-CN') }} 失效。</p>
@@ -101,8 +110,9 @@ onScopeDispose(() => request.abort());
 
 <style scoped>
 .pairing-card { width: min(460px, 100%); }
-.pairing-card form { display: grid; gap: 12px; margin-top: 16px; }
+.pairing-card form { display: grid; grid-auto-rows: max-content; overflow: clip; gap: 12px; margin-top: 16px; }
 .pairing-card form p { margin: 0; line-height: 1.65; }
-.pair-qr { justify-self: center; width: min(200px, 100%); image-rendering: pixelated; }
+.pair-qr { justify-self: center; width: min(200px, 100%); aspect-ratio: 1; }
+.pair-qr img { display: block; width: 100%; image-rendering: pixelated; animation: group-content-reveal var(--motion-surface-duration) var(--motion-ease); }
 .pair-code { text-align: center; font-size: 32px; letter-spacing: 4px; font-variant-numeric: tabular-nums; }
 </style>
