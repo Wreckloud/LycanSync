@@ -1,14 +1,14 @@
 import { expect, test } from '@playwright/test';
 
-for (const owner of [false, true]) test(owner
-  ? '服主配对只显示指定申请和本机登录的终端命令，终端确认后可重试'
-  : '两个独立窗口核对配对码，取消移除保留登录，确认后只退出另一端', async ({ page, browser }, testInfo) => {
+for (const role of ['成员', '服主', '旧服务器服主']) test(`${role}在原设备核对配对、允许登录后可以单独移除新设备`, async ({ page, browser }, testInfo) => {
+  const owner = role !== '成员';
+  const legacy = role === '旧服务器服主';
   const context = await browser.newContext({ viewport: { width: 760, height: 780 } });
   const second = await context.newPage();
   const user = { id: '2d983469-4442-44f5-b5a8-f3819f16a611', nickname: '小狼', avatar: '', administrator: owner };
   const proof = 'p'.repeat(43);
   const session = 'c26dfd52-94a8-41d8-9ff6-fe21f94b30ac';
-  let invalidPreview = owner;
+  let invalidPreview = legacy;
   let terminalConfirmed = false;
   const pairing = { id: 'f7da7bc8-1437-4a36-b342-d224b7a54002', deviceName: '客厅电脑', checkCode: '0327' };
   let approved = false;
@@ -35,10 +35,10 @@ for (const owner of [false, true]) test(owner
           case '/api/auth/devices/preview':
             expect(route.request().postDataJSON()).toEqual({ code: '01234567' });
             return json({ pairing: invalidPreview ? { ...pairing, id: pairing.id + '; invalid' } : pairing,
-              nickname: user.nickname, serverName: '测试服', owner });
+              nickname: user.nickname, serverName: '测试服', ...(legacy ? { owner } : { administrator: owner }) });
           case '/api/auth/devices/approve':
             expect(route.request().postDataJSON()).toEqual({ id: pairing.id });
-            if (owner && !terminalConfirmed) return route.fulfill({ status: 409, json: { detail: '请先在服务器终端确认本次配对。已确认仍无法登录时，请在新设备重新申请。' } });
+            if (legacy && !terminalConfirmed) return route.fulfill({ status: 409, json: { detail: '请先在服务器终端确认本次配对。已确认仍无法登录时，请在新设备重新申请。' } });
             approved = true;
             return done();
           case '/api/auth/devices/exchange':
@@ -70,7 +70,7 @@ for (const owner of [false, true]) test(owner
     const dialog = page.getByRole('dialog', { name: '登录设备' });
     await dialog.getByPlaceholder('8 位配对码').fill('01234567');
     await dialog.getByRole('button', { name: '核对设备' }).click();
-    if (owner) {
+    if (legacy) {
       await expect(dialog).toContainText('配对申请或当前登录无效');
       await expect(dialog.locator('code')).toHaveCount(0);
       invalidPreview = false;
@@ -78,7 +78,7 @@ for (const owner of [false, true]) test(owner
     }
     await expect(dialog).toContainText('核对码 0327');
     await expect(dialog.locator('input[type=password]')).toHaveCount(0);
-    if (owner) {
+    if (legacy) {
       await expect(dialog.locator('code')).toHaveText('sudo python3 install.py --confirm-device ' + pairing.id + ' ' + session);
       await dialog.screenshot({ path: testInfo.outputPath('owner-confirm.png'), animations: 'disabled' });
       await dialog.getByRole('button', { name: '允许登录' }).click();
@@ -86,6 +86,8 @@ for (const owner of [false, true]) test(owner
       terminalConfirmed = true;
     } else {
       await expect(dialog.locator('code')).toHaveCount(0);
+      await expect(dialog).not.toContainText('服务器终端');
+      await expect(dialog.getByText(/新设备也将拥有服主管理权限/)).toHaveCount(owner ? 1 : 0);
     }
     expect(approved).toBe(false);
     await dialog.screenshot({ path: testInfo.outputPath('confirm.png'), animations: 'disabled' });

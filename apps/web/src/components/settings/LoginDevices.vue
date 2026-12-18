@@ -17,7 +17,9 @@ interface Device {
 interface Preview {
   serverName: string;
   nickname: string;
-  owner: boolean;
+  administrator?: boolean;
+  // 旧版服务器用 owner 要求终端确认，升级前仍须保留命令入口。
+  owner?: boolean;
   pairing: { id: string; deviceName: string; checkCode: string };
 }
 
@@ -147,6 +149,7 @@ onScopeDispose(() => { request?.abort(); reset(); });
           <p>新设备将以服主身份登录。请在服务器部署目录运行以下命令，核对服主和两台设备。确认无误后在终端输入 yes，再回到这里点击「允许登录」。</p>
           <OwnerCommand :command="command" />
         </template>
+        <p v-else-if="preview.administrator">新设备也将拥有服主管理权限。请只允许自己的设备登录。</p>
       </template>
       <template v-else-if="devices.length">
         <div class="device-list">
