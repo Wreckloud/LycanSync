@@ -162,7 +162,7 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, createChannel, 
       mainWindow.webContents.send('media:native-microphone-error', { sessionId: audio.sessionId, code: safeCode });
     }
     // 宿主管理器记录停止失败；错误通知与主动停止使用同一结果，不能提前清除会话身份。
-    void stopNativeMicrophoneCapture(audio.sessionId).catch(() => {});
+    void stopNativeMicrophoneCapture(audio.sessionId, code === 'microphoneWorkletClosed' ? 'workletClosed' : 'deliveryFailure').catch(() => {});
   }
 
   async function startNativeMicrophoneCapture(sessionId, settings, deviceId, pushToTalk) {
@@ -209,7 +209,7 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, createChannel, 
         }
         if (nativeMicrophoneSession === audio) {
           if (audio.hostStarted) {
-            try { await stopNativeMicrophoneCapture(sessionId); }
+            try { await stopNativeMicrophoneCapture(sessionId, 'startFailure'); }
             catch (stopError) {
               // 参数校验或创建进程之前失败时，宿主没有接管这个会话。
               if (stopError.message === 'microphoneCaptureSessionMismatch' && nativeMicrophoneSession === audio) {
@@ -228,7 +228,7 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, createChannel, 
     return audio.startPromise;
   }
 
-  async function stopNativeMicrophoneCapture(sessionId) {
+  async function stopNativeMicrophoneCapture(sessionId, source) {
     const audio = nativeMicrophoneSession;
     if (!audio) return { changed: false };
     if (audio.sessionId !== sessionId) throw new Error('microphoneCaptureSessionMismatch');
@@ -248,7 +248,7 @@ function createNativeMicrophone({ host: obsAudioHost, getWindow, createChannel, 
           releaseDeliveryProcess(audio);
         }
       }
-      try { return audio.hostStarted ? await obsAudioHost.stop(sessionId, releaseSession) : { changed: false }; }
+      try { return audio.hostStarted ? await obsAudioHost.stop(sessionId, source, releaseSession) : { changed: false }; }
       finally { releaseDeliveryProcess(audio); }
     })().then(result => {
       releaseSession();

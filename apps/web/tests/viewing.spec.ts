@@ -302,9 +302,10 @@ export function useRtcRoom(options) {
     async enableAudioPlayback() {},
     setMicrophoneVoiceMode() {}, setPushToTalkHeld() {},
     setMicrophoneInputGain() {}, setMicrophoneProcessing() {}, setRemoteAudioSubscribed() {},
-    async sendEntranceSound() {}, async toggleMedia(source) {
+    async sendEntranceSound() {}, async toggleMedia(source, stopSource) {
       if (source !== Track.Source.Microphone || status.value !== 'connected') return;
       microphoneIntent.value = !microphoneEnabled.value && !busySources.value.includes(source);
+      if (!microphoneIntent.value) window.__viewingTest.microphoneStopSource = stopSource;
       if (microphoneIntent.value && window.__viewingTest.holdMicrophoneStart) {
         busySources.value = [source];
         return;
@@ -354,6 +355,14 @@ test('开麦立即提示准备中，底栏与成员卡保留闭麦图标', async
   await bar.getByRole('button', { name: '关闭麦克风' }).click();
   await expect(bar.getByText('正在准备麦克风…')).toHaveCount(0);
   await expect(bar.getByRole('button', { name: '开启麦克风' })).toBeEnabled();
+  const lastSource = () => page.evaluate(() =>
+    (window as unknown as { __viewingTest: { microphoneStopSource: string } }).__viewingTest.microphoneStopSource);
+  expect(await lastSource()).toBe('microphoneButton');
+  await bar.getByRole('button', { name: '开启麦克风' }).click();
+  await expect(bar.getByText('正在准备麦克风…')).toBeVisible({ timeout: 500 });
+  await card.getByRole('button', { name: '开启自己的麦克风' }).click();
+  await expect(bar.getByText('正在准备麦克风…')).toHaveCount(0);
+  expect(await lastSource()).toBe('microphoneCard');
 });
 
 test('右侧栏收起后仍能使用语音面板、麦克风和共享预览', async ({ page }, testInfo) => {

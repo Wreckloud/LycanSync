@@ -273,7 +273,7 @@ const microphoneDevices = reactive(useMicrophoneDevices({
   changeInput: (deviceId) => rtc.setMicrophoneDeviceId(deviceId),
   inputLost: async () => {
     const room = rtc.room;
-    await rtc.setMediaEnabled(Track.Source.Microphone, false);
+    await rtc.setMicrophoneEnabled(false, 'deviceLost');
     if (room && rtc.room === room) rtc.notice = '所选麦克风已断开，已停止发声。请检查设备或在语音设置中重新选择。';
   },
 }));
@@ -294,16 +294,16 @@ const removeCloseListener = desktop?.onClose(async () => {
   viewingWindows.value?.closeAll();
   try {
     // 离线通知独立于本机收尾；任一失败时仍等待另一项结束再确认关窗。
-    const [offline, released] = await Promise.allSettled([reportOfflineBeforeClose(), releaseSession()]);
+    const [offline, released] = await Promise.allSettled([reportOfflineBeforeClose(), releaseSession('shutdown')]);
     if (released.status === 'rejected') throw released.reason;
     if (offline.status === 'rejected') throw offline.reason;
   } finally { desktop.finishClose(); }
 });
-async function releaseSession() {
+async function releaseSession(source: 'accountExit' | 'shutdown' = 'accountExit') {
   androidVoice?.leave();
   // 录像封装完成前保留采集与人声管道；最后等待诊断落盘，再允许卸载界面。
   const failures: unknown[] = [];
-  for (const stop of [recording.stop, microphoneTest.stop, rtc.leave, diagnosticReport.flush]) {
+  for (const stop of [recording.stop, microphoneTest.stop, () => rtc.leave(false, source), diagnosticReport.flush]) {
     try { await stop(); }
     catch (error) { failures.push(error); }
   }
@@ -1232,7 +1232,7 @@ async function joinGroup(groupId: string, previous?: VoiceSession, listenOnly = 
   if (joinedGroupId.value !== null) {
     void callSounds.left();
     rememberLeavingMembers(joinedGroupId.value);
-    try { await rtc.leave(Boolean(previous)); }
+    try { await rtc.leave(Boolean(previous), 'switchRoom'); }
     catch {
       if (attempt !== joinAttempt) return;
       joiningGroupId.value = null;
@@ -1363,23 +1363,23 @@ function leaveVoice() {
 }
 
 let audioToggleVersion = 0;
-async function toggleMicrophone() {
+async function toggleMicrophone(source: 'microphoneButton' | 'microphoneCard' | 'microphoneShortcut' = 'microphoneButton') {
   if (!connected.value || !localParticipant.value) return;
   const version = ++audioToggleVersion;
   const room = rtc.room;
   const wasEnabled = rtc.microphoneEnabled;
-  await rtc.toggleMedia(Track.Source.Microphone);
+  await rtc.toggleMedia(Track.Source.Microphone, source);
   if (version === audioToggleVersion && room === rtc.room && connected.value && wasEnabled !== rtc.microphoneEnabled) {
     void callSounds.microphoneChanged(rtc.microphoneEnabled);
   }
 }
 
-async function toggleListening() {
+async function toggleListening(source: 'listeningButton' | 'listeningCard' | 'listeningShortcut' = 'listeningButton') {
   if (!connected.value) return;
   const version = ++audioToggleVersion;
   const room = rtc.room;
   const enabled = !listening.value;
-  const changing = rtc.updateListeningState(enabled);
+  const changing = rtc.updateListeningState(enabled, source);
   if (rtc.needsAudioPlayback && enabled) {
     await rtc.enableAudioPlayback();
   }
@@ -1398,7 +1398,9 @@ watch(() => connected.value ? rtc.room : null, room => {
 }, { immediate: true, flush: 'sync' });
 const audioShortcuts = reactive(useAudioShortcuts(props.user.id, {
   roomId: () => audioShortcutRoomId.value,
-  microphone: toggleMicrophone, listening: toggleListening, recording: toggleRecording,
+  microphone: () => toggleMicrophone('microphoneShortcut'),
+  listening: () => toggleListening('listeningShortcut'),
+  recording: toggleRecording,
   modeChanged: rtc.setMicrophoneVoiceMode,
   transmissionChanged: rtc.setPushToTalkHeld,
 }));
@@ -1896,7 +1898,7 @@ function participantListening(participant: Participant) {
           @change-share-volume="updateSharedVolume(participant.identity, $event)" @change-voice-volume="updateParticipantVolume(participant.identity, $event)"
           @toggle-share-audio="toggleSharedAudio(participant.identity)" @select="viewerNotice = ''; select(participant.identity)"
           @toggle-audio="toggleParticipantAudio(participant.identity)"
-          @toggle-microphone="toggleMicrophone" @toggle-listening="toggleListening">
+          @toggle-microphone="toggleMicrophone('microphoneCard')" @toggle-listening="toggleListening('listeningCard')">
           <template #accompaniment="{ screen }">
             <ParticipantAccompaniment :local="participant === localParticipant" :screen="screen" :visible="visible"
               :publication="participant.getTrackPublication(Track.Source.ScreenShareAudio)" :revision="rtc.revision"

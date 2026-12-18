@@ -18,7 +18,7 @@ import { NativeScreenVideoSession } from './nativeScreenVideo';
 import type { ScreenSharePreferences } from '../settings/screenSharePreferences';
 import { screenAudioPublication, type ApplicationAudioSource } from './applicationAudio';
 import { NativeScreenAudioSession } from './nativeScreenAudio';
-import { NativeMicrophoneAudioSession, type NativeMicrophoneSettings } from './nativeMicrophoneAudio';
+import { NativeMicrophoneAudioSession, type MicrophoneStopSource, type NativeMicrophoneSettings } from './nativeMicrophoneAudio';
 import { nativeScreenAudioMode, resolveNativeScreenAudioCapability, type NativeScreenAudioMode } from './nativeScreenAudioMode';
 import { REMOTE_CONTROL_TOPIC, type RemoteControlInput } from './remoteControl';
 import { RemoteControlSession, type RemoteControlShare } from './remoteControlSession';
@@ -372,7 +372,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     return microphoneCaptureCleanupFailed || roomsWithMicrophoneCleanupFailure.has(currentRoom);
   }
 
-  function forbidMicrophone() {
+  function forbidMicrophone(source: MicrophoneStopSource) {
     microphoneEnabled.value = false;
     const currentRoom = activeRoom.value;
     microphoneTracks.forEach((_source, track) => {
@@ -399,7 +399,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       }
     }
     // 原生会话自己等待迟到启动并回收；停止采集不等待试听或发布请求。
-    return nativeMicrophoneSession?.stop().catch((error) => {
+    return nativeMicrophoneSession?.stop(source).catch((error) => {
       microphoneCaptureCleanupFailed = true;
       reportNativeAudioCleanupFailure(error);
       if (activeRoom.value === currentRoom) {
@@ -514,7 +514,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     releaseVoice();
     if (activeRoom.value || pendingJoin.value) {
       const task = leaveTask?.room === activeRoom.value ? leaveTask : null;
-      const disposal = leaveCurrentRoom(true);
+      const disposal = leaveCurrentRoom('cleanup', true);
       if (task) task.disposal = disposal;
       void disposal.catch(error => console.error('卸载时退出房间失败', error));
     }
@@ -632,7 +632,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         const microphone = currentRoom.localParticipant.getTrackPublication(Track.Source.Microphone);
         if (microphoneEnabled.value && microphone?.isMuted) {
           // 退出已静音的发布，避免手动开麦时误把旧轨道当成正常采集。
-          void setMediaEnabled(Track.Source.Microphone, false);
+          void setMicrophoneEnabled(false, 'trackMuted');
           notice.value = '麦克风已停止发送。你可以重新开麦。';
         }
         revision.value++;
@@ -793,7 +793,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
               notice.value = '语音已恢复，麦克风和共享已关闭。';
             } catch {
               if (current()) {
-                void leave();
+                void leave(false, 'reconnect');
                 notice.value = '语音未能恢复，请重新加入。';
               }
               return;
@@ -834,7 +834,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
             // 让 SDK 在当前任务中拆除旧 PeerConnection，避免撤轨重新触发旧连接协商。
             stoppingCapture = new Promise<void>(resolve => setTimeout(resolve, 0)).then(() => {
               if (activeRoom.value !== currentRoom || leaveTask) return [];
-              return Promise.allSettled([stopApplicationAudio(), setMediaEnabled(Track.Source.Microphone, false),
+              return Promise.allSettled([stopApplicationAudio(), setMicrophoneEnabled(false, 'reconnect'),
                 setMediaEnabled(Track.Source.ScreenShare, false)]);
             });
           }
@@ -844,7 +844,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       currentRoom.on(RoomEvent.Disconnected, (reason) => {
         if (activeRoom.value !== currentRoom) return;
         options?.events?.disconnected?.(reason);
-        void leave();
+        void leave(false, 'disconnect');
         if (operation) {
           notice.value = takeover && !activeSid ? '原设备已断开，本机未连上语音。请重新加入。' : '语音连接已断开。';
           if (!activeSid) return;
@@ -905,7 +905,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       return true;
     } catch (error) {
       if (request.signal.aborted) return false;
-      if (activeRoom.value === joiningRoom) leave();
+      if (activeRoom.value === joiningRoom) leave(false, 'disconnect');
       status.value = 'idle';
       notice.value = takeover ? '原设备已断开，本机未连上语音。请重新加入。'
         : error instanceof TokenRequestError ? error.message
@@ -922,27 +922,27 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     }
   }
 
-  function leave(switching = false): Promise<void> {
+  function leave(switching = false, source: MicrophoneStopSource = switching ? 'switchRoom' : 'leave'): Promise<void> {
     if (switching) voiceOperation = undefined;
     else releaseVoice();
     const currentRoom = activeRoom.value;
-    if (!currentRoom) return leaveCurrentRoom();
+    if (!currentRoom) return leaveCurrentRoom(source);
     if (leaveTask?.room === currentRoom) return leaveTask.promise;
     // 同一房间只清理一次；重复离房不能越过仍在等待的远控撤权，提前放行下一次入房。
     const task = { room: currentRoom, promise: Promise.resolve() };
     leaveTask = task;
-    task.promise = leaveCurrentRoom().finally(() => { if (leaveTask === task) leaveTask = null; });
+    task.promise = leaveCurrentRoom(source).finally(() => { if (leaveTask === task) leaveTask = null; });
     return task.promise;
   }
 
-  async function leaveCurrentRoom(disposing = false): Promise<void> {
+  async function leaveCurrentRoom(source: MicrophoneStopSource, disposing = false): Promise<void> {
     directVoice?.stop('session-ended');
     directVoice = undefined;
     const musicStop = stopApplicationAudio().catch(reportNativeAudioCleanupFailure);
     const previousNotice = noticeEvent.value;
     microphoneVersion++;
     microphoneIntent.value = false;
-    const microphoneStop = forbidMicrophone();
+    const microphoneStop = forbidMicrophone(source);
     // 先使旧会话失效，再停止发布与连接，防止迟到的事件覆盖下一次入房状态。
     pendingJoin.value?.abort();
     pendingJoin.value = null;
@@ -1147,6 +1147,10 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       }
       return applyScreenShareEnabled(enabled, selectedSource);
     }
+    return setMicrophoneEnabled(enabled, 'mediaRequest');
+  }
+
+  function setMicrophoneEnabled(enabled: boolean, source: MicrophoneStopSource): Promise<void> {
     if (!activeRoom.value || (enabled && status.value !== 'connected')) return Promise.resolve();
     if (enabled && microphoneEnabled.value && listening.value) return Promise.resolve();
     if (microphoneTask?.room === activeRoom.value && microphoneIntent.value === enabled
@@ -1154,7 +1158,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     // 停止收听只挂起发送，保留开麦意愿。
     microphoneIntent.value = enabled;
     microphoneVersion++;
-    if (!enabled) forbidMicrophone();
+    if (!enabled) forbidMicrophone(source);
     else if (!listening.value) return updateListeningState(true);
     return synchronizeMicrophone();
   }
@@ -1248,7 +1252,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
             if (nativeMicrophoneSession !== nativeMicrophone || activeRoom.value !== currentRoom) return;
             // 采集中断只作废这次任务；改变用户意愿版本会让同步循环再次启动同一个设备。
             nativeInterrupted = true;
-            forbidMicrophone();
+            forbidMicrophone('captureFailure');
             // 原生中断同样走房间的关麦清理，不留下另一条吞错的取消发布路径。
             void applyMicrophoneEnabled(false);
             const reason = code === 'microphoneDeviceUnavailable'
@@ -1316,7 +1320,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     } catch (error) {
       if (enabled) {
         published = false;
-        if (isCurrentTask()) forbidMicrophone();
+        if (isCurrentTask()) forbidMicrophone('publishFailure');
       } else {
         roomsWithMicrophoneCleanupFailure.add(currentRoom);
         reportNativeAudioCleanupFailure(error);
@@ -1366,7 +1370,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         if (nativeMicrophone && nativeMicrophoneSession === nativeMicrophone) nativeMicrophoneSession = null;
         if (microphoneCleanupFailed(currentRoom) && activeRoom.value === currentRoom) {
           notice.value = MICROPHONE_STOP_NOTICE;
-          forbidMicrophone();
+          forbidMicrophone('cleanup');
         }
       }
       operations.delete(source);
@@ -1759,7 +1763,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     }
   }
 
-  function updateListeningState(enabled: boolean): Promise<void> {
+  function updateListeningState(enabled: boolean, source: MicrophoneStopSource = 'listeningButton'): Promise<void> {
     const currentRoom = activeRoom.value;
     if (!currentRoom || (enabled && status.value !== 'connected')) return Promise.resolve();
     if (listening.value === enabled && microphoneTask?.room === currentRoom) {
@@ -1768,7 +1772,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     }
     listening.value = enabled;
     microphoneVersion++;
-    if (!enabled) forbidMicrophone();
+    if (!enabled) forbidMicrophone(source);
     return Promise.all([synchronizeMicrophone(), synchronizeListeningAttribute(currentRoom)]).then(() => {});
   }
 
@@ -1809,7 +1813,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     microphoneDeviceChanging = true;
     microphoneInputDeviceId = deviceId;
     microphoneVersion++;
-    forbidMicrophone();
+    forbidMicrophone('deviceChange');
     try {
       // 先禁发并等旧任务回收，不能在切换时重叠打开两支麦克风。
       await synchronizeMicrophone();
@@ -1913,13 +1917,14 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     directVoice?.sync();
   }
 
-  async function toggleMedia(source: MediaSource) {
+  async function toggleMedia(source: MediaSource, stopSource: MicrophoneStopSource = 'microphoneButton') {
     const currentRoom = activeRoom.value;
     if (!currentRoom || currentRoom.state !== ConnectionState.Connected) return;
     const enabled = source === Track.Source.Microphone
       ? microphoneEnabled.value || (busySources.value.includes(source) && microphoneIntent.value)
       : Boolean(currentRoom.localParticipant.getTrackPublication(source)?.track);
-    await setMediaEnabled(source, !enabled);
+    if (source === Track.Source.Microphone) await setMicrophoneEnabled(!enabled, stopSource);
+    else await setMediaEnabled(source, !enabled);
   }
 
   async function setScreenShareQuality(quality: ScreenShareQualityId, customQuality = currentCustomScreenShareQuality.value): Promise<boolean> {
@@ -2145,7 +2150,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     remoteControlAvailable: remoteControl.available, remoteControlPresentations: remoteControl.presentations,
     remoteControlRestoring: remoteControl.restoring,
     remoteControlPending: remoteControl.pending, remoteControlGranting: remoteControl.granting,
-    join, leave, toggleMedia, setMediaEnabled, enableAudioPlayback, updateListeningState,
+    join, leave, toggleMedia, setMediaEnabled, setMicrophoneEnabled, enableAudioPlayback, updateListeningState,
     setMicrophoneVoiceMode, setPushToTalkHeld, setMicrophoneDeviceId, setMicrophoneInputGain, setMicrophoneProcessing, setRemoteAudioSubscribed, sendEntranceSound,
     requestRemoteControl: (identity: string) => remoteControl.requestControl(identity),
     sendRemoteControlInput: (input: RemoteControlInput) => remoteControl.sendInput(input),

@@ -51,7 +51,7 @@ test('桌面真实麦克风连续三次启动、交付和停止，无残留错�
           const delivery = (await desktop.getNativeMediaDiagnostics()).microphoneDelivery;
           results.push({ format, delivery, captureError });
         } finally {
-          if (started) await desktop.stopNativeMicrophone(sessionId);
+          if (started) await desktop.stopNativeMicrophone(sessionId, 'test');
           window.removeEventListener('message', attach);
           removeErrors();
           node?.port.close();

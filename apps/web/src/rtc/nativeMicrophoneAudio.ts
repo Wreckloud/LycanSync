@@ -2,6 +2,11 @@ import { LocalAudioTrack } from 'livekit-client';
 import processorUrl from './nativeMicrophoneAudio.worklet.js?url&no-inline';
 import type { AudioProcessingSettings } from './audioPreferences';
 
+export type MicrophoneStopSource =
+  | 'microphoneButton' | 'microphoneCard' | 'microphoneShortcut' | 'listeningButton' | 'listeningCard' | 'listeningShortcut'
+  | 'deviceChange' | 'deviceLost' | 'trackMuted' | 'reconnect' | 'disconnect' | 'leave' | 'switchRoom' | 'accountExit' | 'shutdown'
+  | 'test' | 'workletFailure' | 'captureFailure' | 'startFailure' | 'publishFailure' | 'cleanup' | 'mediaRequest';
+
 export interface NativeMicrophoneSettings extends AudioProcessingSettings {
   inputGain: number;
 }
@@ -11,7 +16,7 @@ export interface NativeMicrophoneDesktopBridge {
     sampleRate: 48000; channels: 1; bitsPerSample: 32; nominalChunkMs: 10;
   }>;
   configureNativeMicrophone(sessionId: string, settings: NativeMicrophoneSettings): Promise<{ changed: boolean }>;
-  stopNativeMicrophone(sessionId: string): Promise<{ changed: boolean }>;
+  stopNativeMicrophone(sessionId: string, source: MicrophoneStopSource): Promise<{ changed: boolean }>;
   setNativeMicrophoneTransmission(sessionId: string, pushToTalk: boolean, held: boolean, epoch: number): void;
   onNativeMicrophoneError(callback: (failure: { sessionId: string; code: string }) => void): () => void;
 }
@@ -122,7 +127,7 @@ export class NativeMicrophoneAudioSession {
       if (this.stopped) throw new Error('microphoneSessionStopped');
     } catch (error) {
       try {
-        await this.stop();
+        await this.stop('startFailure');
       } catch (cleanupError) {
         throw new AggregateError([error, cleanupError], '麦克风启动失败，请重启应用后再试。');
       }
@@ -130,7 +135,7 @@ export class NativeMicrophoneAudioSession {
     }
   }
 
-  stop(): Promise<void> {
+  stop(source: MicrophoneStopSource = 'cleanup'): Promise<void> {
     if (this.stopPromise) return this.stopPromise;
     this.stopped = true;
     this.stopPromise = Promise.resolve().then(async () => {
@@ -144,7 +149,7 @@ export class NativeMicrophoneAudioSession {
       this.removeErrorListener = undefined;
       // 先请求宿主停止，再关闭音频线程。两边并行释放，不等待设备启动或进程退出。
       const nativeStop = this.nativeStartCommand && this.sessionId
-        ? stopCapture(this.desktop, this.sessionId, this.onStopPending) : undefined;
+        ? stopCapture(this.desktop, this.sessionId, source, this.onStopPending) : undefined;
       this.started = false;
       const cleanups = [
         Promise.resolve().then(() => removeErrors?.()),
@@ -178,19 +183,18 @@ export class NativeMicrophoneAudioSession {
   private fail(code: string) {
     if (this.stopped) return;
     const safeCode = /^[a-z][A-Za-z0-9]{0,63}$/.test(code) ? code : 'microphoneCaptureFailed';
-    try {
-      this.onError?.(safeCode);
-    } finally {
-      void this.stop().catch((error) => console.error('原生麦克风异常后的清理失败', error));
-    }
+    // 通知房间前先确定故障来源，回调中的同步关麦会复用同一个停止请求。
+    void this.stop(safeCode === 'microphoneWorkletFailed' ? 'workletFailure' : 'captureFailure')
+      .catch((error) => console.error('原生麦克风异常后的清理失败', error));
+    this.onError?.(safeCode);
   }
 }
 
-async function stopCapture(desktop: NativeMicrophoneDesktopBridge, sessionId: string,
+async function stopCapture(desktop: NativeMicrophoneDesktopBridge, sessionId: string, source: MicrophoneStopSource,
   onStopPending: NativeMicrophoneOptions['onStopPending']) {
   async function confirm() {
     try {
-      await desktop.stopNativeMicrophone(sessionId);
+      await desktop.stopNativeMicrophone(sessionId, source);
       return true;
     } catch (error) {
       // Electron 给异常加上调用前缀。只有宿主超时可以复核，其他清理错误仍需上报。

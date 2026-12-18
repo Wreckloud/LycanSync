@@ -48,7 +48,7 @@ describe('NativeMicrophoneAudioSession', () => {
     await h.session.stop();
     transferPort('session');
     expect(h.port.postMessage).toHaveBeenCalledOnce();
-    expect(h.stopped).toHaveBeenCalledWith('session');
+    expect(h.stopped).toHaveBeenCalledWith('session', 'cleanup');
     expect(h.addModule).toHaveBeenCalledWith(expect.stringContaining('nativeMicrophoneAudio.worklet.js'));
   });
 
@@ -82,11 +82,12 @@ describe('NativeMicrophoneAudioSession', () => {
   it('音频线程异常时通知调用方并关闭会话', async () => {
     const h = cleanupHarness();
     await h.start();
+    h.onError.mockImplementation(() => { void h.session.stop('captureFailure'); });
     h.node.onprocessorerror!(new Event('processorerror') as ErrorEvent);
     await h.session.stop();
     expect(h.onError).toHaveBeenCalledWith('microphoneWorkletFailed');
     expect(h.node.onprocessorerror).toBeNull();
-    expect(h.stopped).toHaveBeenCalledOnce();
+    expect(h.stopped).toHaveBeenCalledExactlyOnceWith('session', 'workletFailure');
   });
 });
 
@@ -129,12 +130,12 @@ describe('NativeMicrophoneAudioSession cleanup failures', () => {
     await h.start();
     const timeout = new Error("Error invoking remote method 'media:native-microphone:stop': Error: microphoneCaptureStopFailed");
     h.stopped.mockRejectedValueOnce(timeout).mockRejectedValueOnce(timeout);
-    await h.session.stop();
+    await h.session.stop('microphoneCard');
     expect(pending).toHaveBeenCalledOnce();
     const confirm = pending.mock.calls[0][0];
     expect(await confirm()).toBe(false);
     expect(await confirm()).toBe(true);
-    expect(h.stopped.mock.calls).toEqual([['session'], ['session'], ['session']]);
+    expect(h.stopped.mock.calls).toEqual(Array(3).fill(['session', 'microphoneCard']));
     expect(h.stopped.mock.invocationCallOrder[0]).toBeLessThan(h.close.mock.invocationCallOrder[0]);
     expect(h.track.stop).toHaveBeenCalledOnce();
     expect(h.close).toHaveBeenCalledOnce();
@@ -194,12 +195,13 @@ describe('NativeMicrophoneAudioSession cleanup failures', () => {
     const starting = harness.start();
     const startResult = starting.catch((error: unknown) => error);
     await startRequested.promise;
-    const stopping = harness.session.stop();
+    const stopping = harness.session.stop('microphoneButton');
     let finished = false;
     void stopping.then(() => { finished = true; });
     await stopRequested.promise;
     expect(finished).toBe(false);
-    expect(harness.session.stop()).toBe(stopping);
+    expect(harness.session.stop('leave')).toBe(stopping);
+    expect(harness.stopped).toHaveBeenCalledExactlyOnceWith('session', 'microphoneButton');
     stopAcknowledged.resolve({ changed: true });
     await stopping;
     nativeReady.resolve(harness.format);

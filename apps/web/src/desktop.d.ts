@@ -321,7 +321,7 @@ interface Window {
       sampleRate: 48000; channels: 1; bitsPerSample: 32; nominalChunkMs: 10;
     }>;
     configureNativeMicrophone(sessionId: string, settings: import('./rtc/nativeMicrophoneAudio').NativeMicrophoneSettings): Promise<{ changed: boolean }>;
-    stopNativeMicrophone(sessionId: string): Promise<{ changed: boolean }>;
+    stopNativeMicrophone(sessionId: string, source: import('./rtc/nativeMicrophoneAudio').MicrophoneStopSource): Promise<{ changed: boolean }>;
     setNativeMicrophoneTransmission(sessionId: string, pushToTalk: boolean, held: boolean, epoch: number): void;
     onNativeMicrophoneError(callback: (failure: { sessionId: string; code: string }) => void): () => void;
     getNativeMediaDiagnostics(): Promise<NativeCaptureDiagnostics>;

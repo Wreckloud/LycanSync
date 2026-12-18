@@ -241,7 +241,9 @@ test('启动等待超时后仍接收正常停止确认，保留启动错误并�
   const state = f.manager.state;
   await delay(80); await rejected;
   assert.deepEqual(await state.stop, { changed: true });
-  assert.equal(f.diagnostics.find(entry => entry.stage === 'microphoneHostExited').stopMode, 'graceful');
+  const exited = f.diagnostics.find(entry => entry.stage === 'microphoneHostExited');
+  assert.equal(exited.stopMode, 'graceful');
+  assert.equal(exited.stopSource, 'startTimeout');
   assert.equal(f.children.length, 1);
   assert.equal(f.children[0].kills, 0);
   await f.started();
@@ -865,7 +867,7 @@ for (const reason of ['explicit', 'failure', 'startFailure', 'cancelStartup']) t
   else if (!rejectedStart) { f.children[0].send(ready); await starting; }
   let rejectedStop;
   if (reason === 'explicit' || reason === 'cancelStartup') {
-    rejectedStop = assert.rejects(bridge.capture.stop('voice-session'), /microphoneCaptureStopFailed/);
+    rejectedStop = assert.rejects(bridge.capture.stop('voice-session', 'microphoneButton'), /microphoneCaptureStopFailed/);
   }
   if (reason === 'failure') f.children[0].send({ event: 'failed', code: 'microphoneCapturePipeFailed' });
   context.mock.timers.tick(20);
@@ -876,16 +878,19 @@ for (const reason of ['explicit', 'failure', 'startFailure', 'cancelStartup']) t
   assert.equal(f.manager.state.alive, true);
   const timeout = f.diagnostics.find(entry => entry.stage === 'microphoneStopFailed');
   assert.equal(timeout.hostReady, !rejectedStart);
+  assert.equal(timeout.stopSource, rejectedStop ? 'microphoneButton' : 'hostFailure');
   assert.equal(timeout.stopAcknowledged, false);
   assert.ok(timeout.forceAfterMs >= 0);
   assert.equal(timeout.sinceExitMs, undefined);
-  await assert.rejects(bridge.capture.stop('voice-session'), /microphoneCaptureStopFailed/);
+  await assert.rejects(bridge.capture.stop('voice-session', 'leave'), /microphoneCaptureStopFailed/);
   await assert.rejects(bridge.capture.start('new-session', settings), /microphoneCaptureAlreadyRunning/);
   f.children[0].emit('exit', 1);
   assert.equal(bridge.capture.sessionId, 'voice-session');
   f.children[0].emit('close', 1);
   assert.equal(bridge.capture.sessionId, undefined);
-  assert.ok(f.diagnostics.find(entry => entry.stage === 'microphoneHostExited').sinceExitMs >= 0);
+  const exited = f.diagnostics.find(entry => entry.stage === 'microphoneHostExited');
+  assert.ok(exited.sinceExitMs >= 0);
+  assert.equal(exited.stopSource, timeout.stopSource);
   assert.equal(f.children.length, 1);
   assert.deepEqual(await bridge.capture.stop('voice-session'), { changed: false });
   const retry = bridge.capture.start('new-session', settings);

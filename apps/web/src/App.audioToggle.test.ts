@@ -29,12 +29,14 @@ function fixture() {
 it('收听切换联动麦克风时只响收听提示，单独切麦仍响麦克风提示', async () => {
   const f = fixture();
   await f.toggleListening();
+  expect(f.rtc.updateListeningState).toHaveBeenLastCalledWith(false, 'listeningButton');
   expect(f.callSounds.listeningChanged).toHaveBeenLastCalledWith(false);
   await f.toggleListening();
   expect(f.callSounds.listeningChanged).toHaveBeenLastCalledWith(true);
   expect(f.callSounds.listeningChanged).toHaveBeenCalledTimes(2);
   expect(f.callSounds.microphoneChanged).not.toHaveBeenCalled();
   await f.toggleMicrophone();
+  expect(f.rtc.toggleMedia).toHaveBeenCalledExactlyOnceWith('microphone', 'microphoneButton');
   expect(f.callSounds.microphoneChanged).toHaveBeenCalledExactlyOnceWith(false);
 });
 

@@ -30,7 +30,8 @@ const { createDesktopTray } = require('./desktop-tray.cjs');
 const { createLoginPreferences } = require('./login-preferences.cjs');
 const { createRecordingEditor } = require('./recording-editor.cjs');
 const { createRecordingVoice } = require('./recording-voice.cjs');
-const { createMediaDiagnostics, readDiagnosticEvents, createProcessMetricsReader, observeVoiceSignalFailures } = require('./media-diagnostics.cjs');
+const { createMediaDiagnostics, readDiagnosticEvents, createProcessMetricsReader, observeVoiceSignalFailures,
+  validMicrophoneStopSource } = require('./media-diagnostics.cjs');
 const { diagnosticScope, withoutMemberDetails, validateReportText, compactSavedSamples, createDiagnosticReportStore, parseDiagnosticReport,
   hasScreenActivity, reportIdPattern } = require('./diagnostic-reports.cjs');
 const { loadServerSettings, saveServerSettings } = require('./server-settings.cjs');
@@ -1858,11 +1859,12 @@ ipcMain.handle('media:native-microphone:configure', (event, sessionId, settings)
       || !validMicrophoneSettings(settings)) throw new Error('请求参数无效');
   return nativeMicrophone.configure(sessionId, settings);
 });
-ipcMain.handle('media:native-microphone:stop', (event, sessionId) => {
+ipcMain.handle('media:native-microphone:stop', (event, sessionId, source) => {
   if (!trustedSender(event) || typeof sessionId !== 'string' || sessionId.length > 128) {
     throw new Error('请求参数无效');
   }
-  return nativeMicrophone.stop(sessionId);
+  // 诊断来源无效也必须关麦，不把页面传入的任意字符串写进日志。
+  return nativeMicrophone.stop(sessionId, validMicrophoneStopSource(source) ? source : 'unknown');
 });
 ipcMain.on('media:native-video:receiver-error', (event, failure) => {
   if (!trustedSender(event) || !nativeVideo.current || nativeVideo.current.stopping
@@ -1940,7 +1942,7 @@ async function releaseMediaResources() {
   await stop('recording editor', () => recordingEditor.cancel());
   await stop('recording', () => recording.stopAll());
   if (nativeScreenAudio.sessionId) await stop('native screen audio', () => nativeScreenAudio.stop(nativeScreenAudio.sessionId));
-  if (nativeMicrophone.sessionId) await stop('native microphone', () => nativeMicrophone.stop(nativeMicrophone.sessionId));
+  if (nativeMicrophone.sessionId) await stop('native microphone', () => nativeMicrophone.stop(nativeMicrophone.sessionId, 'shutdown'));
   if (nativeVideo.current) await stop('native video', () => nativeVideo.stop(nativeVideo.current.sessionId));
   if (applicationAudio.sessionId) await stop('application audio', () => applicationAudio.stop(applicationAudio.sessionId, true));
   await stop('application host', () => applicationHost.dispose());
@@ -2037,7 +2039,7 @@ async function returnToAccountEntry() {
     () => nativeVideo.current && nativeVideo.stop(nativeVideo.current.sessionId),
     () => applicationAudio.sessionId && applicationAudio.stop(applicationAudio.sessionId, true),
     () => nativeScreenAudio.sessionId && nativeScreenAudio.stop(nativeScreenAudio.sessionId, true),
-    () => nativeMicrophone.sessionId && nativeMicrophone.stop(nativeMicrophone.sessionId),
+    () => nativeMicrophone.sessionId && nativeMicrophone.stop(nativeMicrophone.sessionId, 'accountExit'),
     () => savedDiagnosticReports.flush(),
     () => writeMediaDiagnostic.flush(),
   ]) {

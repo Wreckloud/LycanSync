@@ -264,7 +264,7 @@ class ObsAudioHostManager {
     this.rejectRequests(state, code);
     if (state.ready && !state.stopping) this.onFailure(state.sessionId, code);
     // 停止结果由同一份 stop Promise 记录，主进程同步请求清理时不重复报错。
-    void this.stop(state.sessionId).catch(() => {});
+    void this.stop(state.sessionId, 'hostFailure').catch(() => {});
   }
 
   rejectRequests(state, code) {
@@ -283,6 +283,7 @@ class ObsAudioHostManager {
     const now = performance.now();
     const timing = { hostReady: state.ready, stopAcknowledged: state.stopped };
     if (state.stopStartedAt !== undefined) {
+      timing.stopSource = state.stopSource;
       timing.stopRequestedAfterMs = Math.round(state.stopStartedAt - state.startedAt);
       timing.durationMs = Math.round(now - state.stopStartedAt);
       if (state.killAt !== undefined) timing.forceAfterMs = Math.round(state.killAt - state.stopStartedAt);
@@ -310,7 +311,7 @@ class ObsAudioHostManager {
     if (state.ready && !state.stopping && !state.failed) this.onFailure(state.sessionId, 'microphoneCaptureFailed');
   }
 
-  stop(sessionId, onLateClose) {
+  stop(sessionId, source, onLateClose) {
     const state = this.state;
     if (!state) return this.lastStopped === sessionId
       ? Promise.resolve({ changed: false }) : Promise.reject(new Error('microphoneCaptureSessionMismatch'));
@@ -318,6 +319,9 @@ class ObsAudioHostManager {
     // 宿主报错可能先发起停止，主进程随后接管同一个请求。
     if (onLateClose) state.onLateClose = onLateClose;
     if (state.stop) return state.stop;
+    // fail 会同步通知主进程回收。只在首次发出停止命令时记录触发方，后续复核不改写。
+    state.stopSource = state.failed === 'microphoneCaptureStartTimedOut' ? 'startTimeout'
+      : state.failed ? 'hostFailure' : source;
     state.stopping = true;
     this.finishStartup(state, state.failed ? 'failed' : 'stopped');
     state.stopStartedAt = performance.now();
@@ -352,7 +356,7 @@ class ObsAudioHostManager {
 
   async dispose() {
     this.disposed = true;
-    if (this.state) await this.stop(this.state.sessionId);
+    if (this.state) await this.stop(this.state.sessionId, 'shutdown');
   }
 }
 

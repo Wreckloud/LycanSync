@@ -319,7 +319,7 @@ contextBridge.exposeInMainWorld('lycanDesktop', {
   startNativeMicrophone: (sessionId, settings, deviceId, pushToTalk) => ipcRenderer.invoke('media:native-microphone:start', sessionId, settings, deviceId, pushToTalk),
   setNativeMicrophoneTransmission: (sessionId, pushToTalk, held, epoch) => ipcRenderer.send('media:native-microphone:transmission', sessionId, pushToTalk, held, epoch),
   configureNativeMicrophone: (sessionId, settings) => ipcRenderer.invoke('media:native-microphone:configure', sessionId, settings),
-  stopNativeMicrophone: (sessionId) => ipcRenderer.invoke('media:native-microphone:stop', sessionId),
+  stopNativeMicrophone: (sessionId, source) => ipcRenderer.invoke('media:native-microphone:stop', sessionId, source),
   onNativeMicrophoneError: (callback) => {
     const listener = (_event, failure) => callback(failure);
     ipcRenderer.on('media:native-microphone-error', listener);

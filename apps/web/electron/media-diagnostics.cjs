@@ -1,6 +1,16 @@
 const { appendFile, mkdir, open, rename, stat } = require('node:fs/promises');
 const { dirname } = require('node:path');
 
+const microphoneStopSources = new Set([
+  'microphoneButton', 'microphoneCard', 'microphoneShortcut', 'listeningButton', 'listeningCard', 'listeningShortcut',
+  'deviceChange', 'deviceLost', 'trackMuted', 'reconnect', 'disconnect', 'leave', 'switchRoom', 'accountExit', 'shutdown', 'test', 'workletFailure',
+  'captureFailure', 'startFailure', 'publishFailure', 'cleanup', 'mediaRequest',
+]);
+
+function validMicrophoneStopSource(value) {
+  return microphoneStopSources.has(value);
+}
+
 // 保存故障与一次性启动摘要；串行轮转避免并发写入时覆盖日志。
 function createMediaDiagnostics(path, maxBytes = 1024 * 1024) {
   let pending = Promise.resolve();
@@ -177,6 +187,10 @@ async function readDiagnosticEvents(path, startedAt, endedAt) {
           }
         }
         if (stage === 'microphoneStopFailed' || stage === 'microphoneHostExited') {
+          if (validMicrophoneStopSource(entry.stopSource)
+              || ['deliveryFailure', 'workletClosed', 'hostFailure', 'startTimeout', 'unknown'].includes(entry.stopSource)) {
+            details.stopSource = entry.stopSource;
+          }
           for (const key of ['hostReady', 'stopAcknowledged']) {
             if (typeof entry[key] === 'boolean') details[key] = entry[key];
           }
@@ -369,4 +383,4 @@ function createProcessMetricsReader(openNativeProcess, { now = () => performance
   };
 }
 
-module.exports = { createMediaDiagnostics, readDiagnosticEvents, createProcessMetricsReader, observeVoiceSignalFailures };
+module.exports = { createMediaDiagnostics, readDiagnosticEvents, createProcessMetricsReader, observeVoiceSignalFailures, validMicrophoneStopSource };

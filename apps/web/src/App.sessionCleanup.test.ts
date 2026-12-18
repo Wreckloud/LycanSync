@@ -25,7 +25,7 @@ it.each([false, true])('录像完成前保留人声与连接，停止失败也�
       calls.push('recording'); finish = () => fail ? reject(failure) : resolve();
     }) },
     microphoneTest: { stop: async () => { calls.push('microphone'); } },
-    rtc: { leave: async () => { calls.push('leave'); } },
+    rtc: { leave: vi.fn(async () => { calls.push('leave'); }) },
     diagnosticReport: { flush: vi.fn(async () => { calls.push('report'); }) },
   };
   const release = runInNewContext(`${compiled}; releaseSession`, context) as () => Promise<void>;
@@ -41,6 +41,7 @@ it.each([false, true])('录像完成前保留人声与连接，停止失败也�
     removeCloseListener: undefined, closeGroupEditor: vi.fn(), management: {}, detailRequests: new Map(), listRequest: {},
   });
   expect(calls).toEqual(['recording', 'microphone', 'leave', 'report']);
+  expect(context.rtc.leave).toHaveBeenCalledExactlyOnceWith(false, 'accountExit');
 });
 
 it('关窗时离线通知挂起也立即停止本机媒体，清理失败仍等通知结束才关窗', async () => {
@@ -54,7 +55,7 @@ it('关窗时离线通知挂起也立即停止本机媒体，清理失败仍等�
     reportOfflineBeforeClose: () => new Promise<void>(resolve => { finishOffline = resolve; }),
   });
   const pending = close();
-  expect(releaseSession).toHaveBeenCalledOnce();
+  expect(releaseSession).toHaveBeenCalledExactlyOnceWith('shutdown');
   await Promise.resolve();
   expect(desktop.finishClose).not.toHaveBeenCalled();
   finishOffline();

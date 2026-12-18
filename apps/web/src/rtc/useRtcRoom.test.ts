@@ -176,11 +176,11 @@ vi.mock('./nativeMicrophoneAudio', () => ({
     configure(settings: unknown) {
       return this.desktop!.configureNativeMicrophone!(this.sessionId, settings as never);
     }
-    stop() {
+    stop(source: import('./nativeMicrophoneAudio').MicrophoneStopSource = 'cleanup') {
       this.stopping ??= (async () => {
         try { await this.starting; } catch { return; }
         this.track.stop();
-        if (this.sessionId) await this.desktop!.stopNativeMicrophone(this.sessionId);
+        if (this.sessionId) await this.desktop!.stopNativeMicrophone(this.sessionId, source);
       })();
       return this.stopping;
     }
@@ -1660,6 +1660,22 @@ describe('room media lifecycle', () => {
       expect(rtc.notice.value).toContain('停止麦克风试听时发生问题');
     } finally { await rtc.leave(); scope.stop(); }
   });
+  it.each(['microphoneButton', 'microphoneCard', 'microphoneShortcut', 'listeningButton', 'listeningCard',
+    'listeningShortcut', 'deviceLost', 'deviceChange', 'leave', 'switchRoom'] as const)('原生关麦保留触发来源 %s', async source => {
+    configureNativeMicrophoneDesktop();
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom())!;
+    try {
+      expect(await rtc.join('stop-source')).toBe(true);
+      if (source === 'deviceLost') await rtc.setMicrophoneEnabled(false, source);
+      else if (source === 'deviceChange') await rtc.setMicrophoneDeviceId('other');
+      else if (source === 'leave' || source === 'switchRoom') await rtc.leave(source === 'switchRoom');
+      else if (source.startsWith('listening')) await rtc.updateListeningState(false, source);
+      else await rtc.toggleMedia(Track.Source.Microphone, source);
+      expect(rtcMocks.microphoneStopped).toHaveBeenCalledExactlyOnceWith(expect.any(String), source);
+    } finally { await rtc.leave(); scope.stop(); }
+  });
+
   it.each([true, false])('停止收听后恢复只沿用此前开麦意愿：%s', async (intent) => {
     configureNativeMicrophoneDesktop();
     const scope = effectScope();

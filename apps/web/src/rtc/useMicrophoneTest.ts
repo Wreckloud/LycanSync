@@ -68,7 +68,7 @@ export function useMicrophoneTest(options: MicrophoneTestOptions) {
     if (previous.meterTimer !== undefined) clearInterval(previous.meterTimer);
     previous.outputBinding?.release();
     const playbackStop = Promise.resolve().then(() => previous.loopback.stop());
-    const nativeStop = Promise.resolve().then(() => previous.native?.stop());
+    const nativeStop = Promise.resolve().then(() => previous.native?.stop('test'));
     // 停止可能先于启动完成；先观察拒绝，后面仍统一等待并报告。
     void playbackStop.catch(() => {});
     void nativeStop.catch(() => {});

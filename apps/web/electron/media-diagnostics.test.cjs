@@ -663,9 +663,10 @@ test('管道故障导出固定阶段与系统错误，不将原始正文或非�
       mainStallWindowMs: 1220, mainStallThreadCpuMs: 24,
       mainDroppedChunks: 4, raw: 'private-audio' },
     { stage: 'microphoneStopFailed', hostReady: false, stopAcknowledged: false, stopRequestedAfterMs: 410,
-      forceAfterMs: 4000, sinceExitMs: -1 },
-    { stage: 'microphoneHostExited', hostReady: 'private-value', sinceExitMs: 2060, durationMs: 6081 },
+      forceAfterMs: 4000, sinceExitMs: -1, stopSource: 'microphoneShortcut' },
+    { stage: 'microphoneHostExited', hostReady: 'private-value', sinceExitMs: 2060, durationMs: 6081, stopSource: 'hostFailure' },
     { stage: 'microphoneCaptureFailed', code: 'microphoneWorkletClosed' },
+    { stage: 'microphoneHostExited', stopSource: 'private-key' },
   ].map(entry => JSON.stringify({ time, ...entry })).join('\n'));
   const events = await readDiagnosticEvents(path, 0, Date.parse(time));
   assert.equal(events[0].pipePhase, 'writeWait'); assert.equal(events[0].win32Error, 258);
@@ -682,6 +683,9 @@ test('管道故障导出固定阶段与系统错误，不将原始正文或非�
   assert.equal(events[5].sinceExitMs, undefined);
   assert.equal(events[6].sinceExitMs, 2060); assert.equal(events[6].durationMs, 6081);
   assert.equal(events[7].code, 'microphoneWorkletClosed');
+  assert.equal(events[5].stopSource, 'microphoneShortcut');
+  assert.equal(events[6].stopSource, 'hostFailure');
+  assert.equal(events[8].stopSource, undefined);
   assert.doesNotMatch(JSON.stringify(events), /private-/);
 });
 
