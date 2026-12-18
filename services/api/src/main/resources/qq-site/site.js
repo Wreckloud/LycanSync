@@ -110,7 +110,7 @@ async function resultPage() {
 async function showDownloads(multiDevice) {
   const guide = document.querySelector('.join-guide');
   const windows = { name: 'Windows', file: 'LycanSync-setup.exe' };
-  const version = '0.2.0';
+  const version = '0.3.0';
   const android = { name: 'Android 试用版', file: `LycanSync-${version}-android-preview.apk` };
   // 试用包固定连接此站，不能让自建服用户误把账号配对到另一个服务器。
   const clients = [windows];
