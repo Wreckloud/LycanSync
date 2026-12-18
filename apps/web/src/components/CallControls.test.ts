@@ -170,7 +170,7 @@ it('最后一名远端成员离开时返回收听菜单，再次加入不会自�
 
 it('共享音频位于一级菜单，画质调整子菜单最后一项为自定义', async () => {
     const app = createSSRApp(CallControls, {
-      connected: true, desktop: true, microphoneEnabled: false,
+      connected: true, desktop: true, microphoneEnabled: false, microphoneIntent: false, microphoneBusy: false,
       microphoneLevel: 0, inputLevelPercent: 0, listening: true, inputGain: 1, outputVolume: 1,
       sharing: true, shareBusy: false, choosingSource: false, shareLimitReached: false,
       quality: 'custom', customQuality: { resolution: 1440, fps: 120 }, shareAudio: false, audioMode: 'process',

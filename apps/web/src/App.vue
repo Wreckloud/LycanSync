@@ -1078,10 +1078,9 @@ watch([() => rtc.room, () => rtc.status], ([room, status], [previousRoom, previo
     onCleanup(() => clearTimeout(timer));
   }
 }, { flush: 'sync' });
-const microphoneTransition = computed(() => {
-  if (!connected.value || rtc.microphoneEnabled || !rtc.busySources.includes(Track.Source.Microphone)) return;
-  return rtc.microphoneIntent && rtc.listening ? 'starting' : 'stopping';
-});
+const microphoneBusy = computed(() => rtc.busySources.includes(Track.Source.Microphone));
+const preparingMicrophone = computed(() => connected.value && listening.value && microphoneBusy.value
+  && rtc.microphoneIntent && !rtc.microphoneEnabled);
 watch(() => connected.value ? rtc.room : null, (room, _, onCleanup) => {
   if (!desktop || !room) return;
   const capabilities = desktop.getNativeMediaCapabilities?.();
@@ -1737,14 +1736,14 @@ function participantListening(participant: Participant) {
                       </span>
                         <small v-if="!callbarLeaving && quickShareWaiting">正在等待游戏窗口…</small>
                         <small v-else-if="!callbarLeaving && connected && rtc.screenShareStarting">正在启动屏幕共享…</small>
-                        <small v-else-if="!callbarLeaving && microphoneTransition === 'starting'">正在准备麦克风…</small>
+                        <small v-else-if="!callbarLeaving && preparingMicrophone">正在准备麦克风…</small>
                         <small v-else-if="callbarJoinDetail">{{ callbarJoinDetail }}</small>
                         <small v-else>{{ callbarGroup?.name }}{{ joinedGroup && selectedGroupId !== joinedGroup.id && selectedGroup ? ' · 正在浏览 ' + selectedGroup.name : '' }}</small>
                       </span>
                     </div>
                     <IconButton v-if="joinedGroup && selectedGroupId !== joinedGroup.id" label="返回当前通话群组" @click="previewGroup(joinedGroup.id)"><CornerUpLeft :size="17" /></IconButton>
                     <CallControls :connected="connected" :desktop="Boolean(desktop)"
-                      :microphone-enabled="rtc.microphoneEnabled" :microphone-transition="microphoneTransition"
+                      :microphone-enabled="rtc.microphoneEnabled" :microphone-intent="rtc.microphoneIntent" :microphone-busy="microphoneBusy"
                       :microphone-level="localMicrophoneLevel" :microphone-transmitting="microphoneTransmitting" :input-level-percent="localInputLevelPercent"
                       :listening="listening" :input-gain="inputGain" :output-volume="outputVolume"
                       :member-volumes="memberVolumes" @member-volume="updateParticipantVolume"
@@ -1889,7 +1888,6 @@ function participantListening(participant: Participant) {
           :revision="rtc.revision" :speaker-revision="rtc.speakerRevision" :avatar="participantAvatar(participant.identity)" :is-local="participant === localParticipant"
           :recording-elapsed="recording.state.value.phase === 'recording' ? recording.elapsed.value : undefined"
           :is-listening="participantListening(participant)" :local-microphone-enabled="rtc.microphoneEnabled"
-          :local-microphone-transition="participant === localParticipant ? microphoneTransition : undefined"
           :local-speaking="participant === localParticipant && localSpeaking"
           :private-control="remoteControlPlaceholder(participant.identity)"
           :playback-volume="participantVolume(participant.identity)"

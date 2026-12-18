@@ -339,7 +339,7 @@ async function sharing(page: Page, ids: string[]) {
   await page.evaluate((identities) => (window as unknown as { __viewingTest: { sharing(ids: string[]): void } }).__viewingTest.sharing(identities), ids);
 }
 
-test('开麦立即提示准备中，成员卡和底栏均可取消', async ({ page }, testInfo) => {
+test('开麦立即提示准备中，底栏与成员卡保留闭麦图标', async ({ page }, testInfo) => {
   const bar = page.getByTestId('callbar');
   await bar.getByRole('button', { name: '关闭麦克风' }).click();
   await page.evaluate(() => {
@@ -347,14 +347,11 @@ test('开麦立即提示准备中，成员卡和底栏均可取消', async ({ pa
   });
   await bar.getByRole('button', { name: '开启麦克风' }).click();
   await expect(bar.getByText('正在准备麦克风…')).toBeVisible({ timeout: 500 });
-  await expect(page.locator('.microphone-starting')).toHaveCount(2);
-  const card = page.getByTestId('participant-card').filter({ has: page.getByRole('button', { name: '取消开麦' }) });
+  const card = page.getByTestId('participant-card').filter({ has: page.getByRole('button', { name: '开启自己的麦克风' }) });
+  await expect(card.locator('.lucide-mic-off')).toBeVisible();
+  await expect(bar.getByRole('button', { name: '关闭麦克风' }).locator('.lucide-mic-off')).toBeVisible();
   await bar.screenshot({ path: testInfo.outputPath('microphone-starting.png') });
-  await card.screenshot({ path: testInfo.outputPath('microphone-card.png') });
-  await card.getByRole('button', { name: '取消开麦' }).click();
-  await expect(page.locator('.microphone-starting')).toHaveCount(0);
-  await page.getByRole('button', { name: '开启自己的麦克风' }).click();
-  await bar.getByRole('button', { name: '取消开麦' }).click();
+  await bar.getByRole('button', { name: '关闭麦克风' }).click();
   await expect(bar.getByText('正在准备麦克风…')).toHaveCount(0);
   await expect(bar.getByRole('button', { name: '开启麦克风' })).toBeEnabled();
 });
