@@ -107,6 +107,54 @@ async function resultPage() {
   };
 }
 
+async function showDownloads(multiDevice) {
+  const guide = document.querySelector('.join-guide');
+  const windows = { name: 'Windows', file: 'LycanSync-setup.exe' };
+  const version = '0.2.0';
+  const android = { name: 'Android 试用版', file: `LycanSync-${version}-android-preview.apk` };
+  // 试用包固定连接此站，不能让自建服用户误把账号配对到另一个服务器。
+  const clients = [windows];
+  if (multiDevice && location.origin === 'https://lycansync.wreckloud.com') clients.push(android);
+
+  // 独立账号站和未放入安装包的站点仍保留原来的加入步骤。
+  const available = await Promise.allSettled(clients.map(async client => {
+    const response = await fetch('/downloads/' + client.file, {
+      method: 'HEAD', credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(5000),
+    });
+    return response.ok && Number(response.headers.get('Content-Length')) > 0
+      && !response.headers.get('Content-Type')?.includes('text/html');
+  }));
+  const ready = clients.filter((_, index) => available[index].status === 'fulfilled' && available[index].value);
+  if (!ready.length) return;
+
+  const ua = navigator.userAgent;
+  let preferred;
+  if (/Android/i.test(ua) && !/Windows Phone/i.test(ua)) preferred = android;
+  else if (/Windows NT/i.test(ua)) preferred = windows;
+  if (preferred === android) ready.reverse();
+  const links = document.createElement('p');
+  for (const client of ready) {
+    const link = document.createElement('a');
+    link.href = '/downloads/' + client.file;
+    link.download = client.file;
+    link.textContent = '下载 ' + client.name;
+    if (client === preferred) link.className = 'button join-guide primary';
+    if (links.childElementCount) links.append('　');
+    links.append(link);
+  }
+  guide.before(links);
+  if (!ready.includes(preferred)) {
+    const notice = document.createElement('p');
+    notice.textContent = '当前设备没有匹配的安装包，可为其他设备下载。';
+    links.before(notice);
+  }
+  if (ready.includes(android)) {
+    const hint = document.createElement('p');
+    hint.textContent = `安卓试用版 ${version} 支持聊天和语音，暂不支持观看共享。需 Android 8 及以上，请在电脑「账号设置 → 管理设备」中配对。`;
+    guide.before(hint);
+  }
+}
+
 const privacy = [
   ['我们收集什么', 'QQ 登录用于验证你的账号身份。经你授权，我们读取 QQ 的应用内身份标识（OpenID）、昵称和头像，用于建立或关联 LycanSync 账号。不会读取 QQ 密码、好友列表或聊天记录。'],
   ['账号与内容', '账号资料及 QQ 绑定保存在服务端。已有账号只有主动绑定后才关联，不能凭相同昵称合并。加入群组、聊天、语音和屏幕共享需另行操作；浏览官网或登录不会自动采集麦克风、屏幕或游戏活动。'],
@@ -143,6 +191,7 @@ async function initialize() {
   }
   if (location.pathname === '/account') document.title = 'LycanSync · 账号';
   const options = await api('auth/options');
+  if (location.pathname === '/') void showDownloads(options.multiDevice);
   byId('qq-login').disabled = !options.qqAvailable;
   feedback(options.qqAvailable ? '首次注册需要邀请链接。' : '本服尚未开启 QQ 登录。请在 Windows 应用中登录。');
 }

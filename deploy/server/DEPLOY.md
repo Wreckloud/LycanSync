@@ -294,6 +294,12 @@ python3 maintenance/maintain-releases.py /opt/lycansync-invite --apply
 
 同版本 `compose.yaml` 配置 LiveKit 签名 webhook 到 `http://api:18080/internal/rtc/events`，用于复核迟到入房，不轮询房间。升级已有部署时需要加载这项 LiveKit 配置；先确认无人通话，再更新后端及 LiveKit，最后验证并重新加载 Caddy。不要对外开放回调路径，不关闭签名和正文 SHA-256 校验。此异步复核不等于零帧暴露保证。
 
+### 官网客户端下载
+
+首页仅检查本域安装包的响应头。Windows 沿用 `/downloads/LycanSync-setup.exe`。安卓试用版固定连接 `https://lycansync.wreckloud.com`，仅此域名启用多设备且对应 APK 已发布时才显示。自建服请勿直接分发该包。系统识别只影响推荐，下载仍需用户点击。邀请链接继续用于 Windows。
+
+发布安卓试用版时，用签名验证过的 preview 包，禁止上传 lab 包或密钥。按 `qq-site/site.js` 中的版本将安装包放到 `downloads/LycanSync-<版本>-android-preview.apk`，先核对线上文件摘要、类型和长度，再更新首页。不要覆盖已有版本或改动 Windows 的 `latest.yml`。撤下对应 APK 后刷新首页即可隐藏该入口。
+
 ### 多设备语音切换
 
 默认维持单端。Compose 将 `.env` 的 `MULTI_DEVICE_ENABLED` 传给 API 的 `lycansync.multi-device.enabled`，省略或留空都为 `false`。这是全服开关，同时影响登录、在线状态、已读和语音。先在隔离环境演练，再安排维护窗口。
