@@ -2,6 +2,8 @@ package com.lycansync.chat
 
 import android.graphics.RectF
 import android.util.Log
+import android.view.Gravity
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.webkit.WebView
 import android.widget.FrameLayout
 import io.livekit.android.renderer.TextureViewRenderer
@@ -12,17 +14,17 @@ import kotlin.math.roundToInt
 
 /** 页面只交付目标位置。解码和绘制都在原生层，不经 JS 传输视频帧。 */
 internal class ScreenViews(private val chat: WebView) {
-    private class Tile(val track: VideoTrack, val view: TextureViewRenderer)
+    private class Tile(val track: VideoTrack, val view: TextureViewRenderer, val frame: FrameLayout)
     private val tiles = mutableMapOf<String, Tile>()
     var bounds = emptyMap<String, RectF>()
         private set
 
     fun layout(next: Map<String, RectF>) {
         bounds = next
-        for ((sid, tile) in tiles) next[sid]?.let { position(tile.view, it) }
+        for ((sid, tile) in tiles) next[sid]?.let { position(tile.frame, it) }
     }
 
-    private fun position(view: TextureViewRenderer, rect: RectF) {
+    private fun position(view: FrameLayout, rect: RectF) {
         val params = FrameLayout.LayoutParams((chat.width * rect.width()).roundToInt(), (chat.height * rect.height()).roundToInt())
         params.leftMargin = (chat.width * rect.left).roundToInt()
         params.topMargin = (chat.height * rect.top).roundToInt()
@@ -37,18 +39,22 @@ internal class ScreenViews(private val chat: WebView) {
             val rect = bounds[sid] ?: continue
             if (tiles.containsKey(sid)) continue
             val view = TextureViewRenderer(chat.context)
-            tiles[sid] = Tile(track, view)
+            // 给视频精确宽高会强制裁切。只固定容器，让渲染器按旋转后的帧比例测量。
+            val frame = FrameLayout(chat.context)
+            frame.setBackgroundColor(0xff050608.toInt())
+            frame.addView(view, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+            tiles[sid] = Tile(track, view, frame)
             room.initVideoRenderer(view)
             view.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
-            position(view, rect)
-            (chat.parent as FrameLayout).addView(view)
+            position(frame, rect)
+            (chat.parent as FrameLayout).addView(frame)
             track.addRenderer(view)
         }
     }
 
     private fun remove(sid: String) {
         val tile = tiles.remove(sid) ?: return
-        (tile.view.parent as? FrameLayout)?.removeView(tile.view)
+        (tile.frame.parent as? FrameLayout)?.removeView(tile.frame)
         try {
             tile.track.removeRenderer(tile.view)
         } catch (failure: RuntimeException) {
