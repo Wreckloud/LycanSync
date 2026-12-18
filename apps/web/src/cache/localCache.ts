@@ -191,13 +191,13 @@ export function createAccountCache(userId: string): AccountCache {
         // 附件通常在未命中后才写，不再查一次。快照同键覆盖且不增大时只需回收过期项。
         const previous = kind === 'image' || kind === 'video' ? undefined : await entries.get(entryKey);
         const cutoff = Date.now() - CACHE_MAX_AGE_MS;
-        const range = previous && bytes <= previous.bytes ? IDBKeyRange.upperBound(cutoff, true) : undefined;
+        const range = previous && bytes <= previous.bytes ? IDBKeyRange.upperBound(cutoff) : undefined;
         const metadata = await entries.index('touchedAt').getAll(range);
         let used = metadata.reduce((sum, entry) => sum + (entry.key === entryKey ? 0 : entry.bytes), 0);
         let count = metadata.filter(entry => entry.key !== entryKey).length;
         for (const entry of metadata) {
           if (entry.key === entryKey) continue;
-          if (entry.touchedAt >= cutoff && used + bytes <= CACHE_BUDGET_BYTES && count < CACHE_MAX_ENTRIES) continue;
+          if (entry.touchedAt > cutoff && used + bytes <= CACHE_BUDGET_BYTES && count < CACHE_MAX_ENTRIES) continue;
           await entries.delete(entry.key);
           await contents.delete(entry.key);
           used -= entry.bytes;
@@ -220,15 +220,17 @@ export async function getLocalContentCacheUsage(userId?: string) {
   return { bytes: entries.reduce((total, entry) => total + entry.bytes, 0), entries: entries.length };
 }
 
-export async function clearOtherAccountContentCaches(userId: string, signal: AbortSignal) {
+export async function pruneContentCacheOnLogin(userId: string, signal: AbortSignal) {
   const owner = await accountKey(userId);
   if (signal.aborted) return;
   const db = await getDatabase();
   if (signal.aborted) return;
+  // 复用登录时的元数据扫描。即使不再打开旧群，也能回收过期图片和视频。
+  const cutoff = Date.now() - CACHE_MAX_AGE_MS;
   const tx = db.transaction(['entries', 'contents'], 'readwrite');
   for (const entry of await tx.objectStore('entries').getAll()) {
     if (signal.aborted) { tx.abort(); break; }
-    if (entry.account === owner) continue;
+    if (entry.account === owner && entry.touchedAt > cutoff) continue;
     await tx.objectStore('entries').delete(entry.key);
     await tx.objectStore('contents').delete(entry.key);
   }

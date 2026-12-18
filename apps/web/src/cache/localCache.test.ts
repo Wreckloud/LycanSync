@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { openDB } from 'idb';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
-import { clearLocalContentCache, clearOtherAccountContentCaches, clearRemovedAccountCache, createAccountCache, getLocalContentCacheUsage } from './localCache';
+import { clearLocalContentCache, clearRemovedAccountCache, createAccountCache, getLocalContentCacheUsage, pruneContentCacheOnLogin } from './localCache';
 
 beforeEach(async () => {
   vi.stubGlobal('window', { location: { origin: 'https://first.example' } });
@@ -130,16 +130,30 @@ it('重新认证进入后清理其他账号和服务器的残留，保留当前�
   vi.stubGlobal('window', { location: { origin: 'https://second.example' } });
   const current = cache();
   await current.write('messages', 'group', ['current server']);
-  await clearOtherAccountContentCaches('alice', new AbortController().signal);
+  await pruneContentCacheOnLogin('alice', new AbortController().signal);
   expect(await current.read('messages', 'group')).toEqual(['current server']);
   expect((await getLocalContentCacheUsage()).entries).toBe(1);
+});
+
+it('登录后不必再次打开旧群就能回收满 30 天的内容，保留最近访问过的图片', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(1_000);
+  const first = cache();
+  await first.write('video', 'group', new Blob(['old']), 'video');
+  await first.write('image', 'group', new Blob(['keep']), 'photo');
+  now.mockReturnValue(2_000);
+  await first.read('image', 'group', 'photo');
+  first.dispose();
+  now.mockReturnValue(1_000 + 30 * 24 * 60 * 60_000);
+  await pruneContentCacheOnLogin('alice', new AbortController().signal);
+  expect(await getLocalContentCacheUsage()).toEqual({ bytes: 4, entries: 1 });
+  expect(await cache().read('image', 'group', 'photo')).toBeInstanceOf(Blob);
 });
 
 it('登录实例取消后不再执行迟到的其他账号清理', async () => {
   const current = cache('bob');
   await current.write('messages', 'group', ['keep']);
   const controller = new AbortController();
-  const clearing = clearOtherAccountContentCaches('alice', controller.signal);
+  const clearing = pruneContentCacheOnLogin('alice', controller.signal);
   controller.abort();
   await clearing;
   expect(await current.read('messages', 'group')).toEqual(['keep']);

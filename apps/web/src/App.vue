@@ -3,7 +3,7 @@ import { androidChat, androidVoice, type AndroidVoiceState } from './androidChat
 import { applicationAudioName, screenAudioPublication } from './rtc/applicationAudio';
 import { computed, nextTick, onMounted, onScopeDispose, provide, reactive, ref, shallowReactive, shallowRef, toRaw, watch } from 'vue';
 import { useChatActivity } from './chat/useChatActivity';
-import { ACCOUNT_CACHE, clearOtherAccountContentCaches, createAccountCache } from './cache/localCache';
+import { ACCOUNT_CACHE, createAccountCache, pruneContentCacheOnLogin } from './cache/localCache';
 import { useNotice } from './feedback/useNotice';
 import { useInitialLoading } from './profile/useInitialLoading';
 import { provideOwnVoiceTime } from './profile/useOwnVoiceTime';
@@ -95,8 +95,8 @@ const props = defineProps<{
 const emit = defineEmits<{ logout: []; dismissUpdateWarning: []; ready: []; groupInvitationOpened: [] }>();
 const accountCache = createAccountCache(props.user.id);
 const cacheCleanup = new AbortController();
-void clearOtherAccountContentCaches(props.user.id, cacheCleanup.signal).catch(() => {
-  if (!cacheCleanup.signal.aborted) console.warn('previous account content cache cleanup failed');
+void pruneContentCacheOnLogin(props.user.id, cacheCleanup.signal).catch(() => {
+  if (!cacheCleanup.signal.aborted) console.warn('login content cache cleanup failed');
 });
 onScopeDispose(() => { accountCache.dispose(); cacheCleanup.abort(); });
 provide(ACCOUNT_CACHE, accountCache);
