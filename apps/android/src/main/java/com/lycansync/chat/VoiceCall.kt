@@ -9,6 +9,7 @@ import io.livekit.android.room.participant.RemoteParticipant
 import io.livekit.android.room.track.LocalTrackPublication
 import io.livekit.android.room.track.RemoteTrackPublication
 import io.livekit.android.room.track.Track
+import io.livekit.android.room.track.VideoTrack
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -36,6 +37,7 @@ internal class VoiceCall(
     private val session: VoiceSession,
     private val changed: (phase: String, microphone: Boolean, notice: String) -> Unit,
     private val membersChanged: () -> Unit,
+    private val videosChanged: (Room, Map<String, VideoTrack>) -> Unit,
     private val ended: (String, Job) -> Unit
 ) {
     private val lifetime = SupervisorJob()
@@ -49,14 +51,36 @@ internal class VoiceCall(
     private var cleanup: Job? = null
     private val closed get() = !lifetime.isActive
 
-    data class Member(val identity: String, val name: String, val speaking: Boolean, val mic: Boolean, val self: Boolean)
+    private val screens = ScreenTracks()
+    data class Member(val identity: String, val name: String, val speaking: Boolean, val mic: Boolean,
+                      val self: Boolean, val screen: String?, val audio: Boolean)
+
+    fun watch(sids: Set<String>, audio: String?) {
+        if (closed || activeSid == null || !authorized()) return
+        screens.select(sids, audio)
+        refreshVideos()
+    }
+
+    private fun refreshVideos() {
+        val active = !closed && activeSid != null && authorized()
+        val people = if (active) room.remoteParticipants.values else emptyList()
+        videosChanged(room, screens.refresh(people))
+    }
+
+    private fun stopViewing() {
+        screens.select(emptySet(), null)
+        videosChanged(room, screens.refresh(emptyList()))
+    }
 
     fun members(): List<Member> {
         if (closed || activeSid == null || !authorized()) return emptyList()
         return (room.remoteParticipants.values + local).mapNotNull { person ->
             val identity = person.identity?.value ?: return@mapNotNull null
+            val remote = person as? RemoteParticipant
+            val screen = remote?.let(ScreenTracks::screen)
             Member(identity, person.name.orEmpty(), person.isSpeaking,
-                if (person === local) microphone else person.isMicrophoneEnabled, person === local)
+                if (person === local) microphone else person.isMicrophoneEnabled, person === local, screen?.sid,
+                screen != null && ScreenTracks.audio(remote) != null)
         }
     }
 
@@ -94,10 +118,18 @@ internal class VoiceCall(
                     is RoomEvent.Disconnected -> stop("语音已断开。")
                     else -> Unit
                 }
-                if (!closed && activeSid != null && (event is RoomEvent.ActiveSpeakersChanged ||
-                        event is RoomEvent.ParticipantConnected || event is RoomEvent.ParticipantDisconnected ||
-                        event is RoomEvent.ParticipantNameChanged || event is RoomEvent.TrackPublished ||
-                        event is RoomEvent.TrackUnpublished || event is RoomEvent.TrackMuted || event is RoomEvent.TrackUnmuted)) {
+                if (closed || activeSid == null) return@collect
+                if (event is RoomEvent.TrackSubscriptionFailed && screens.includes(event.sid)) {
+                    stopViewing()
+                    changed("connected", microphone, "画面连接失败，请重新选择。")
+                }
+                val tracksChanged = event is RoomEvent.TrackSubscriptionPermissionChanged ||
+                    event is RoomEvent.TrackSubscribed || event is RoomEvent.TrackUnsubscribed ||
+                    event is RoomEvent.ParticipantConnected || event is RoomEvent.ParticipantDisconnected ||
+                    event is RoomEvent.TrackPublished || event is RoomEvent.TrackUnpublished ||
+                    event is RoomEvent.TrackMuted || event is RoomEvent.TrackUnmuted
+                if (tracksChanged) refreshVideos()
+                if (tracksChanged || event is RoomEvent.ParticipantNameChanged || event is RoomEvent.ActiveSpeakersChanged) {
                     membersChanged()
                 }
             }
@@ -179,6 +211,7 @@ internal class VoiceCall(
             stop("语音连接中断，请重新加入。")
             return
         }
+        stopViewing()
         activeSid = null
         microphoneJob?.cancel()
         // 完整重连时 SDK 会尝试重新发布未静音轨道，不能自动带回旧麦克风。
@@ -191,6 +224,7 @@ internal class VoiceCall(
 
     fun stop(notice: String = ""): Job {
         cleanup?.let { return it }
+        stopViewing()
         session.cancel()
         lifetime.cancel()
         try {

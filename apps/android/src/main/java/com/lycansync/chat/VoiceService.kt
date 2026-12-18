@@ -11,6 +11,8 @@ import android.os.Binder
 import android.os.Build
 import android.util.Log
 import io.livekit.android.LiveKit
+import io.livekit.android.room.Room
+import io.livekit.android.room.track.VideoTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,6 +44,14 @@ class VoiceService : Service() {
     private var microphone = false
     internal var listener: ((String) -> Unit)? = null
 
+    internal var videoListener: ((Room, Map<String, VideoTrack>) -> Unit)? = null
+
+    internal fun connectedGroup() = group?.takeIf { phase == "connected" }?.toString()
+
+    internal fun watch(groupId: String, targets: Set<String>, sound: String?) {
+        if (group?.toString() == groupId) call?.watch(targets, sound)
+    }
+
     override fun onBind(intent: Intent) = Connection()
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -65,7 +75,8 @@ class VoiceService : Service() {
                 lastLeave?.join()
                 try {
                     val room = LiveKit.create(applicationContext)
-                    val next = VoiceCall(id, room, session, ::changed, ::updateMembers) { notice, cleanup ->
+                    val next = VoiceCall(id, room, session, ::changed, ::updateMembers,
+                        { source, videos -> videoListener?.invoke(source, videos) }) { notice, cleanup ->
                         lastLeave = cleanup
                         finish(notice)
                     }
@@ -145,7 +156,8 @@ class VoiceService : Service() {
         val people = JSONArray()
         for (member in lastMembers) {
             people.put(JSONObject().put("identity", member.identity).put("name", member.name)
-                .put("speaking", member.speaking).put("mic", member.mic).put("self", member.self))
+                .put("speaking", member.speaking).put("mic", member.mic).put("self", member.self)
+                .put("screen", member.screen).put("audio", member.audio))
         }
         send(JSONObject().put("members", people).put("phase", phase).put("groupId", group?.toString() ?: JSONObject.NULL)
             .put("microphone", microphone).put("notice", notice).toString())

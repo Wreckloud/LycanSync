@@ -80,7 +80,9 @@ public final class ChatActivity extends Activity {
         voice = new VoiceBridge(this, chat);
         chat.addJavascriptInterface(voice, "lycanVoice");
         FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(0xff0d1116);
         root.addView(chat);
+        voice.fullscreen(false);
         // Android 15 强制边到边显示。输入法出现时只保留一次底部间距。
         if (Build.VERSION.SDK_INT >= 35) {
             root.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -139,6 +141,7 @@ public final class ChatActivity extends Activity {
 
     @Override
     protected void onPause() {
+        voice.pause();
         chat.onPause();
         super.onPause();
     }
@@ -147,6 +150,7 @@ public final class ChatActivity extends Activity {
     protected void onResume() {
         super.onResume();
         chat.onResume();
+        voice.resume();
     }
 
     @Override
