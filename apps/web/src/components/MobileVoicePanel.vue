@@ -16,6 +16,9 @@ const props = defineProps<{
 const focus = defineModel<string>('focus');
 const screens = computed(() => props.members.filter(person => person.screen));
 const focused = computed(() => screens.value.find(person => person.screen === focus.value));
+// 收起会停止订阅。只允许恢复用户明确点过、仍在发布的同一路画面。
+const previousScreen = ref(focus.value);
+const canRestore = computed(() => previousScreen.value && screens.value.some(person => person.screen === previousScreen.value));
 const grid = ref(false);
 const full = ref(false);
 const wanted = defineModel<number>('wanted');
@@ -26,7 +29,7 @@ const cardsHeight = ref(0);
 const folded = ref(false);
 const pulling = ref<number>();
 const direction = ref(0);
-const maximum = computed(() => screens.value.length ? Math.max(cardsHeight.value, available.value) : cardsHeight.value);
+const maximum = computed(() => (focused.value || grid.value || canRestore.value) ? Math.max(cardsHeight.value, available.value) : cardsHeight.value);
 const height = computed(() => {
   if (pulling.value !== undefined) return pulling.value;
   if (folded.value || (!full.value && available.value < cardsHeight.value)) return 0;
@@ -36,7 +39,7 @@ const height = computed(() => {
 });
 const stageHeight = computed(() => Math.max(0, height.value - cardsHeight.value));
 const gripLabel = computed(() => folded.value ? '展开成员卡片' : focused.value || grid.value ? '收起共享画面'
-  : screens.value.length ? '展开共享画面' : '收起成员卡片');
+  : canRestore.value ? '展开共享画面' : '收起成员卡片');
 let observer: ResizeObserver | undefined;
 let drag: { id: number; y: number; last: number; start: number; moved: boolean } | undefined;
 
@@ -52,15 +55,17 @@ onMounted(() => {
 });
 onScopeDispose(() => observer?.disconnect());
 
-function closeScreen() {
+function closeScreen(remember = false) {
+  previousScreen.value = remember ? focus.value : undefined;
   full.value = false;
   grid.value = false;
   focus.value = undefined;
-  wanted.value = undefined;
+  if (!remember) wanted.value = undefined;
 }
 
 function select(sid: string) {
   if (!screens.value.some(person => person.screen === sid)) return;
+  previousScreen.value = sid;
   focus.value = sid;
   grid.value = false;
   folded.value = false;
@@ -68,8 +73,8 @@ function select(sid: string) {
 
 function tap() {
   if (folded.value) folded.value = false;
-  else if (focus.value || grid.value) closeScreen();
-  else if (screens.value[0]?.screen) select(screens.value[0].screen);
+  else if (focus.value || grid.value) closeScreen(true);
+  else if (canRestore.value) select(previousScreen.value!);
   else folded.value = true;
 }
 
@@ -82,7 +87,8 @@ function back() {
 defineExpose({ back, closeScreen });
 
 watch(screens, list => {
-  if (!list.length || (!grid.value && !focused.value)) closeScreen();
+  if (!canRestore.value) previousScreen.value = undefined;
+  if (!list.length || (!grid.value && !focused.value && !canRestore.value)) closeScreen();
 });
 function start(event: PointerEvent) {
   if (drag || !event.isPrimary || event.button !== 0) return;
@@ -105,11 +111,11 @@ function finish(event: PointerEvent) {
   if (event.type === 'pointerup') {
     move(event);
     if (!drag.moved) tap();
-    else if (height.value > cardsHeight.value + 78 && screens.value[0]?.screen) {
-      if (!grid.value && !focus.value) select(screens.value[0].screen);
+    else if (height.value > cardsHeight.value + 78 && (grid.value || canRestore.value)) {
+      if (!grid.value && !focus.value) select(previousScreen.value!);
       wanted.value = height.value;
     } else {
-      closeScreen();
+      if (focus.value || grid.value) closeScreen(true);
       folded.value = height.value < cardsHeight.value / 2;
     }
   }

@@ -267,6 +267,11 @@ test('原生语音仅主动加入时接管，本机切群需确认，撤销登�
   await page.evaluate(() => Reflect.get(window, 'share')(true));
   await expect(button('观看小灰的共享画面')).toBeVisible();
   expect(await layout()).toBeUndefined();
+  await button('观看小灰的共享画面').tap();
+  await expect.poll(layout).toEqual(['screen-a', 'screen-a']);
+  await grip.tap();
+  await expect.poll(layout).toEqual(['']);
+  await grip.hover(); // 等收起动画结束再取拖动起点。
   const bounds = (await grip.boundingBox())!;
   await page.mouse.move(190, bounds.y + 16);
   await page.mouse.down();
@@ -286,6 +291,10 @@ test('原生语音仅主动加入时接管，本机切群需确认，撤销登�
   await page.evaluate(() => window.dispatchEvent(new Event('lycan:android-back', { cancelable: true })));
   await expect(page.locator('body')).toHaveAttribute('data-fullscreen', 'false');
   await page.setViewportSize({ width: 390, height: 844 });
+  await grip.tap();
+  await expect.poll(layout).toEqual(['']);
+  await grip.tap();
+  await expect.poll(layout).toEqual(['', 'screen-b']);
   await page.evaluate(() => Reflect.get(window, 'share')(false));
   await expect.poll(layout).toEqual(['']);
   await expect(grip).toBeVisible();
