@@ -38,7 +38,7 @@ export const DEFAULT_AUDIO_PREFERENCES: AudioPreferences = {
   outputDeviceId: 'default',
   inputGain: 1,
   outputVolume: 1,
-  musicVolume: 0.50,
+  musicVolume: 0.60,
   backgroundMediaVolume: 0.25,
   focusedShareVolume: 0.50,
   focusedMediaBackground: 'reduce',

@@ -128,7 +128,7 @@ describe('useAudioPreferences', () => {
     scope.stop();
     const next = effectScope();
     const restored = next.run(() => useAudioPreferences('listener', storage))!;
-    expect(restored.musicVolume.value).toBe(0.5);
+    expect(restored.musicVolume.value).toBe(0.6);
     expect(restored.participantMediaVolume('friend', 'music')).toBe(1);
     expect(restored.participantMediaVolume('friend', 'share')).toBe(0);
     next.stop();

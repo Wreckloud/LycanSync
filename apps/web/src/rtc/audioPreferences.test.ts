@@ -84,7 +84,7 @@ describe('audioPreferences', () => {
     const loaded = loadAudioPreferences('old-user', storage);
     expect(loaded.participantMusicVolumes).toEqual({ A: 0 });
     expect(loaded).toMatchObject({
-      musicVolume: screenShareVolume === 0 ? 0 : 0.5,
+      musicVolume: screenShareVolume === 0 ? 0 : 0.6,
       backgroundMediaVolume, focusedShareVolume, focusedMediaBackground: 'reduce', participantShareVolumes: { A: 0, B: 0.4 },
     });
   });
@@ -92,12 +92,12 @@ describe('audioPreferences', () => {
   it('新账号默认背景 25%、聚焦 50%，已保存的旧值或静音不变', () => {
     const storage = memoryStorage();
     expect(loadAudioPreferences('new-user', storage)).toMatchObject({
-      musicVolume: 0.5, backgroundMediaVolume: 0.25, focusedShareVolume: 0.50, focusedMediaBackground: 'reduce',
+      musicVolume: 0.6, backgroundMediaVolume: 0.25, focusedShareVolume: 0.50, focusedMediaBackground: 'reduce',
     });
     for (const [backgroundMediaVolume, focusedShareVolume] of [[0.10, 0.20], [0, 0]]) {
       const saved = { backgroundMediaVolume, focusedShareVolume };
       storage.setItem('lycansync.audio-preferences.v1.old-user', JSON.stringify(saved));
-      expect(loadAudioPreferences('old-user', storage)).toMatchObject({ ...saved, musicVolume: backgroundMediaVolume === 0 ? 0 : 0.5 });
+      expect(loadAudioPreferences('old-user', storage)).toMatchObject({ ...saved, musicVolume: backgroundMediaVolume === 0 ? 0 : 0.6 });
     }
   });
 
@@ -106,7 +106,7 @@ describe('audioPreferences', () => {
     expect(loadAudioPreferences('local-user', storage)).toMatchObject({
       inputGain: 0.8,
       outputVolume: 1.2,
-      musicVolume: 0.5, backgroundMediaVolume: 0.25, focusedShareVolume: 0.50, focusedMediaBackground: 'reduce',
+      musicVolume: 0.6, backgroundMediaVolume: 0.25, focusedShareVolume: 0.50, focusedMediaBackground: 'reduce',
       voiceVolumeBalance: true,
       echoCancellation: true,
       noiseSuppression: true,

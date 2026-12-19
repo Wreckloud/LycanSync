@@ -35,13 +35,13 @@ it('媒体按钮的滚轮、方向键和滑块沿用该路的 2.5 个百分点�
   expect(emit).toHaveBeenLastCalledWith('change', 0.525);
 });
 
-it('展开的滑块按各路步长响应滚轮，语音仍以 5 个百分点调整', () => {
+it.each(['music', 'share'])('%s 滑块按各路步长响应滚轮，语音仍以 5 个百分点调整', kind => {
   const emit = vi.fn();
   const control = mountHandlers('./MemberAudioControls.vue', {}, '{ wheel }', emit);
-  control.wheel('media', 0.5, { ...wheelEvent(), deltaY: 1 });
+  control.wheel(kind, 0.5, { ...wheelEvent(), deltaY: 1 });
   expect(emit).not.toHaveBeenCalled();
-  control.wheel('media', 0.5, { ...wheelEvent(), deltaY: 23 });
-  expect(emit).toHaveBeenLastCalledWith('changeMedia', 0.475);
+  control.wheel(kind, 0.5, { ...wheelEvent(), deltaY: 23 });
+  expect(emit).toHaveBeenLastCalledWith('changeMedia', 0.475, kind);
   control.wheel('voice', 1, wheelEvent());
   expect(emit).toHaveBeenLastCalledWith('changeVoice', 0.95);
 });

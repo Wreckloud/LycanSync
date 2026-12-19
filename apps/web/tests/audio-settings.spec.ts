@@ -89,7 +89,7 @@ createApp({ setup() {
     await expect(sharedVolumeToggle).toHaveAttribute('aria-expanded', 'true');
     await sharedVolume.fill('0.4');
     const music = page.getByRole('slider', { name: '伴奏音量', exact: true });
-    await expect(music).toHaveValue('0.5');
+    await expect(music).toHaveValue('0.6');
     await music.fill('0.63');
     const background = page.getByRole('slider', { name: '共享背景音量', exact: true });
     await expect(background).toHaveValue('0.17');
