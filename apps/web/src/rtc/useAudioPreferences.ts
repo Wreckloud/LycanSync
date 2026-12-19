@@ -1,6 +1,6 @@
 import { onScopeDispose, reactive, ref } from 'vue';
 import { loadAudioPreferences, normalizeAudioVolume, normalizeMediaVolume, PARTICIPANT_SHARE_VOLUME_STEP, saveAudioPreferences, SHARE_VOLUME_MAX,
-  type AudioPreferences, type AudioProcessingSettings, type FocusedMediaBackground } from './audioPreferences';
+  type AudioPreferences, type AudioProcessingSettings, type FocusedMediaBackground, type MediaKind } from './audioPreferences';
 
 const SAVE_DELAY_MS = 150;
 
@@ -18,6 +18,7 @@ export function useAudioPreferences(userId: string,
   const outputDeviceId = ref(stored.outputDeviceId);
   const inputGain = ref(stored.inputGain);
   const outputVolume = ref(stored.outputVolume);
+  const musicVolume = ref(stored.musicVolume);
   const backgroundMediaVolume = ref(stored.backgroundMediaVolume);
   const focusedShareVolume = ref(stored.focusedShareVolume);
   const focusedMediaBackground = ref(stored.focusedMediaBackground);
@@ -31,8 +32,14 @@ export function useAudioPreferences(userId: string,
   });
   const participantVolumes = reactive(new Map(Object.entries(stored.participantVolumes)));
   const participantLastAudibleVolumes = new Map(Object.entries(stored.participantLastAudibleVolumes));
-  const participantShareVolumes = reactive(new Map(Object.entries(stored.participantShareVolumes)));
-  const participantLastAudibleShareVolumes = new Map(Object.entries(stored.participantLastAudibleShareVolumes));
+  const mediaVolumes = {
+    share: reactive(new Map(Object.entries(stored.participantShareVolumes))),
+    music: reactive(new Map(Object.entries(stored.participantMusicVolumes))),
+  };
+  const lastAudibleMediaVolumes = {
+    share: new Map(Object.entries(stored.participantLastAudibleShareVolumes)),
+    music: new Map(Object.entries(stored.participantLastAudibleMusicVolumes)),
+  };
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
   let dirty = false;
 
@@ -42,6 +49,7 @@ export function useAudioPreferences(userId: string,
       outputDeviceId: outputDeviceId.value,
       inputGain: inputGain.value,
       outputVolume: outputVolume.value,
+      musicVolume: musicVolume.value,
       backgroundMediaVolume: backgroundMediaVolume.value,
       focusedShareVolume: focusedShareVolume.value,
       focusedMediaBackground: focusedMediaBackground.value,
@@ -50,8 +58,10 @@ export function useAudioPreferences(userId: string,
       ...processing,
       participantVolumes: Object.fromEntries(participantVolumes),
       participantLastAudibleVolumes: Object.fromEntries(participantLastAudibleVolumes),
-      participantShareVolumes: Object.fromEntries(participantShareVolumes),
-      participantLastAudibleShareVolumes: Object.fromEntries(participantLastAudibleShareVolumes),
+      participantShareVolumes: Object.fromEntries(mediaVolumes.share),
+      participantLastAudibleShareVolumes: Object.fromEntries(lastAudibleMediaVolumes.share),
+      participantMusicVolumes: Object.fromEntries(mediaVolumes.music),
+      participantLastAudibleMusicVolumes: Object.fromEntries(lastAudibleMediaVolumes.music),
     };
   }
 
@@ -98,22 +108,22 @@ export function useAudioPreferences(userId: string,
       previous > 0 ? 0 : participantLastAudibleVolumes.get(identity) ?? 1);
   }
 
-  function participantShareVolume(identity: string) {
-    return participantShareVolumes.get(identity) ?? 1;
+  function participantMediaVolume(identity: string, kind: MediaKind) {
+    return mediaVolumes[kind].get(identity) ?? 1;
   }
 
-  function setParticipantShareVolume(identity: string, value: number) {
+  function setParticipantMediaVolume(identity: string, kind: MediaKind, value: number) {
     const current = normalizeAudioVolume(value, SHARE_VOLUME_MAX, PARTICIPANT_SHARE_VOLUME_STEP);
-    if (current === participantShareVolume(identity)) return false;
-    participantShareVolumes.set(identity, current);
-    if (current > 0) participantLastAudibleShareVolumes.set(identity, current);
+    if (current === participantMediaVolume(identity, kind)) return false;
+    mediaVolumes[kind].set(identity, current);
+    if (current > 0) lastAudibleMediaVolumes[kind].set(identity, current);
     scheduleSave();
     return true;
   }
 
-  function toggleParticipantShareVolume(identity: string) {
-    setParticipantShareVolume(identity, participantShareVolume(identity) > 0
-      ? 0 : participantLastAudibleShareVolumes.get(identity) || 1);
+  function toggleParticipantMediaVolume(identity: string, kind: MediaKind) {
+    setParticipantMediaVolume(identity, kind, participantMediaVolume(identity, kind) > 0
+      ? 0 : lastAudibleMediaVolumes[kind].get(identity) || 1);
   }
 
   function setInputGain(value: number) {
@@ -144,8 +154,8 @@ export function useAudioPreferences(userId: string,
     return true;
   }
 
-  function setMediaVolume(kind: 'background' | 'focused', value: number) {
-    const volume = kind === 'background' ? backgroundMediaVolume : focusedShareVolume;
+  function setMediaVolume(kind: 'music' | 'background' | 'focused', value: number) {
+    const volume = { music: musicVolume, background: backgroundMediaVolume, focused: focusedShareVolume }[kind];
     const next = normalizeMediaVolume(value, volume.value);
     if (next === volume.value) return;
     volume.value = next;
@@ -192,6 +202,7 @@ export function useAudioPreferences(userId: string,
     setOutputDeviceId,
     inputGain,
     outputVolume,
+    musicVolume,
     backgroundMediaVolume,
     focusedShareVolume,
     focusedMediaBackground,
@@ -203,9 +214,9 @@ export function useAudioPreferences(userId: string,
     mutedParticipantIdentities,
     setParticipantVolume,
     toggleParticipantVolume,
-    participantShareVolume,
-    setParticipantShareVolume,
-    toggleParticipantShareVolume,
+    participantMediaVolume,
+    setParticipantMediaVolume,
+    toggleParticipantMediaVolume,
     setInputGain,
     setOutputVolume,
     setMediaVolume,

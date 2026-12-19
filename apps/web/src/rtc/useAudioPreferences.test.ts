@@ -119,25 +119,49 @@ describe('useAudioPreferences', () => {
     scope.stop();
   });
 
-  it('重开后按账号和成员恢复共享音量与静音状态，并与同一成员的人声独立', () => {
+  it('拆分后静音共享再重开，不再把静音复制给伴奏', () => {
+    const storage = memoryStorage();
+    const scope = effectScope();
+    const preferences = scope.run(() => useAudioPreferences('listener', storage))!;
+    preferences.setMediaVolume('background', 0);
+    preferences.toggleParticipantMediaVolume('friend', 'share');
+    scope.stop();
+    const next = effectScope();
+    const restored = next.run(() => useAudioPreferences('listener', storage))!;
+    expect(restored.musicVolume.value).toBe(0.5);
+    expect(restored.participantMediaVolume('friend', 'music')).toBe(1);
+    expect(restored.participantMediaVolume('friend', 'share')).toBe(0);
+    next.stop();
+  });
+
+  it('重开后按账号和成员分别恢复伴奏、共享和人声音量与静音状态', () => {
     vi.useFakeTimers();
     const storage = memoryStorage();
     const scope = effectScope();
     const preferences = scope.run(() => useAudioPreferences('listener', storage))!;
     preferences.setParticipantVolume('user-a', 1.4);
-    preferences.setParticipantShareVolume('user-a', 0.425);
-    preferences.setParticipantShareVolume('user-b', 0.725);
-    preferences.toggleParticipantShareVolume('user-a');
+    preferences.setParticipantMediaVolume('user-a', 'share', 0.425);
+    preferences.setParticipantMediaVolume('user-b', 'share', 0.725);
+    preferences.toggleParticipantMediaVolume('user-a', 'share');
+    expect(preferences.participantMediaVolume('user-a', 'music')).toBe(1);
+    preferences.setMediaVolume('music', 0.63);
+    preferences.setParticipantMediaVolume('user-a', 'music', 0.8);
+    preferences.toggleParticipantMediaVolume('user-a', 'music');
     scope.stop();
 
     const next = effectScope();
     const restored = next.run(() => useAudioPreferences('listener', storage))!;
     const otherAccount = next.run(() => useAudioPreferences('other', storage))!;
-    expect(restored.participantShareVolume('user-a')).toBe(0);
-    expect(restored.participantShareVolume('user-b')).toBe(0.725);
-    expect(otherAccount.participantShareVolume('user-a')).toBe(1);
-    restored.toggleParticipantShareVolume('user-a');
-    expect(restored.participantShareVolume('user-a')).toBe(0.425);
+    expect(restored.participantMediaVolume('user-a', 'share')).toBe(0);
+    expect(restored.participantMediaVolume('user-b', 'share')).toBe(0.725);
+    expect(otherAccount.participantMediaVolume('user-a', 'share')).toBe(1);
+    restored.toggleParticipantMediaVolume('user-a', 'share');
+    expect(restored.participantMediaVolume('user-a', 'share')).toBe(0.425);
+    expect(restored.musicVolume.value).toBe(0.63);
+    expect(restored.participantMediaVolume('user-a', 'music')).toBe(0);
+    expect(otherAccount.participantMediaVolume('user-a', 'music')).toBe(1);
+    restored.toggleParticipantMediaVolume('user-a', 'music');
+    expect(restored.participantMediaVolume('user-a', 'music')).toBe(0.8);
     expect(restored.participantVolume('user-a')).toBe(1.4);
     next.stop();
   });

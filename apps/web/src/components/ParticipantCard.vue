@@ -4,6 +4,7 @@ import { Circle, Fullscreen, HeadphoneOff, Headphones, MicOff } from '@lucide/vu
 import { Track, VideoQuality, type Participant, type RemoteTrackPublication } from 'livekit-client';
 import ViewingConnectionStatus from './ViewingConnectionStatus.vue';
 import type { MediaDiagnosticsSnapshot } from '../diagnostics/mediaDiagnostics';
+import type { MediaKind } from '../rtc/audioPreferences';
 import MemberAudioControls from './MemberAudioControls.vue';
 import VoiceLevelMic from './VoiceLevelMic.vue';
 import { observeLocalScreenPreview } from '../rtc/localScreenPreview';
@@ -34,9 +35,7 @@ const props = withDefaults(defineProps<{
   pauseRemotePreview?: boolean;
   focused?: boolean;
   watchingElsewhere?: boolean;
-  shareAudio?: boolean;
-  shareVolume?: number;
-  shareAudioListening?: boolean;
+  mediaAudio?: { kind: MediaKind; volume: number };
   playbackVolume?: number;
   remoteControlAvailable?: boolean;
   remoteControlPending?: boolean;
@@ -47,11 +46,11 @@ const props = withDefaults(defineProps<{
   showFullscreen?: boolean;
   viewQuality?: VideoQuality;
   viewQualityUnderLimit?: VideoQuality;
-}>(), { variant: 'card', playbackVolume: 1, shareVolume: 1, showFullscreen: true, viewActive: true, previewMounted: true });
+}>(), { variant: 'card', playbackVolume: 1, showFullscreen: true, viewActive: true, previewMounted: true });
 const emit = defineEmits<{
   select: [];
-  toggleShareAudio: [];
-  changeShareVolume: [volume: number];
+  toggleMediaAudio: [kind: MediaKind];
+  changeMediaVolume: [volume: number, kind: MediaKind];
   changeVoiceVolume: [volume: number];
   notice: [message: string];
   toggleAudio: [];
@@ -421,9 +420,9 @@ onBeforeUnmount(() => {
         :aria-label="media.microphone ? '关闭自己的麦克风' : '开启自己的麦克风'" @click="emit('toggleMicrophone')">
         <VoiceLevelMic v-if="media.microphone" :size="14" :level="speaking ? 1 : 0" :steps="1" /><MicOff v-else :size="14" />
       </button>
-      <MemberAudioControls v-else-if="variant === 'card'" :name="media.name" :share-audio="Boolean(shareAudio && shareAudioListening)"
-        :share-volume="shareVolume" :voice="{ volume: playbackVolume, label: remoteAudioLabel, speaking }"
-        @toggle-media="emit('toggleShareAudio')" @change-media="emit('changeShareVolume', $event)"
+      <MemberAudioControls v-else-if="variant === 'card'" :name="media.name" :media="mediaAudio"
+        :voice="{ volume: playbackVolume, label: remoteAudioLabel, speaking }"
+        @toggle-media="emit('toggleMediaAudio', $event)" @change-media="(volume, kind) => emit('changeMediaVolume', volume, kind)"
         @toggle-voice="emit('toggleAudio')" @change-voice="emit('changeVoiceVolume', $event)" />
       <button v-if="variant === 'card' && isLocal" type="button" class="participant-state participant-state-button"
         :class="{ 'is-off': isListening === false }"

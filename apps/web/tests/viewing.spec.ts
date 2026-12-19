@@ -100,6 +100,7 @@ export function useRtcRoom(options) {
   const screenSources = new Map();
   const visibility = {}, quality = {}, reports = {};
   const shareAudioTracks = new Map();
+  const musicIds = new Set();
   let shareAudioContext;
   const makeParticipant = (identity, name, isLocal = false) => {
     const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 180;
@@ -126,7 +127,9 @@ export function useRtcRoom(options) {
       return new Map(share ? [['share-audio-' + identity, { ...share, source: Track.Source.ScreenShareAudio, isMuted: false }]] : []);
     },
     getTrackPublication(source) {
-      if (source === 'screen_share_audio' && this.isScreenShareEnabled && shareAudioTracks.has(identity)) return { track: shareAudioTracks.get(identity) };
+      if (source === 'screen_share_audio' && (this.isScreenShareEnabled || musicIds.has(identity)) && shareAudioTracks.has(identity)) {
+        return { track: shareAudioTracks.get(identity), trackName: musicIds.has(identity) ? 'application-audio:netease' : 'share' };
+      }
       if (source === 'microphone' && !isLocal && this.isMicrophoneEnabled) return { track: audio };
       return source === 'screen_share' && this.isScreenShareEnabled ? publication : undefined;
     }
@@ -143,11 +146,14 @@ export function useRtcRoom(options) {
   const friends = ['A','B','C','D','E','F','G','H'].map((id) => makeParticipant(id, '成员' + id));
   window.__viewingTest = {
     holdMicrophoneStart: false,
-    addShareAudio(ids) {
+    addShareAudio(ids, music = false) {
       shareAudioContext ??= new AudioContext();
       for (const id of ids) {
+        shareAudioTracks.get(id)?.mediaStreamTrack.stop();
+        if (music) musicIds.add(id);
+        else musicIds.delete(id);
         const silent = shareAudioContext.createMediaStreamDestination().stream.getAudioTracks()[0];
-        shareAudioTracks.set(id, new RemoteAudioTrack(silent, 'share-audio-' + id, { getStats: async () => new Map() }));
+        shareAudioTracks.set(id, new RemoteAudioTrack(silent, (music ? 'music-' : 'share-audio-') + id, { getStats: async () => new Map() }));
       }
       participants.value = [...participants.value];
       revision.value++;
@@ -864,15 +870,59 @@ test('成员卡片的两路音量向上展开，同距离拖动保持相同比�
   }
 });
 
-test('未设置媒体音量时，背景默认 25%，聚焦默认 50% 并降低其他声音', async ({ page }, testInfo) => {
+test('未设置媒体音量时，伴奏和聚焦默认 50%，共享背景默认 25%', async ({ page }, testInfo) => {
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '语音与音频', exact: true }).click();
   await page.getByRole('button', { name: '展开媒体声音' }).click();
   const media = page.locator('.media-sound-settings');
-  await expect(media.getByRole('slider', { name: '背景音量' })).toHaveAttribute('aria-valuetext', '25%');
+  await expect(media.getByRole('slider', { name: '伴奏音量' })).toHaveAttribute('aria-valuetext', '50%');
+  await expect(media.getByRole('slider', { name: '共享背景音量' })).toHaveAttribute('aria-valuetext', '25%');
   await expect(media.getByRole('slider', { name: '聚焦画面音量' })).toHaveAttribute('aria-valuetext', '50%');
   await expect(media.getByRole('combobox', { name: '聚焦时的背景声音' })).toHaveValue('reduce');
   await media.screenshot({ path: testInfo.outputPath('media-defaults.png'), animations: 'disabled' });
+});
+
+test('同一成员切换伴奏和共享时只显示当前音量，各自记住调节和静音', async ({ page }) => {
+  const switchAudio = (music: boolean) => page.evaluate(isMusic =>
+    (window as unknown as { __viewingTest: { addShareAudio(ids: string[], music: boolean): void } }).__viewingTest.addShareAudio(['A'], isMusic), music);
+  const gain = () => page.evaluate(() =>
+    (window as unknown as { __viewingTest: { shareVolumes(): Record<string, number> } }).__viewingTest.shareVolumes().A);
+  const card = page.getByTestId('participant-card').filter({ hasText: '成员A' });
+  const music = card.getByRole('button', { name: '静音这路伴奏' });
+  const share = card.getByRole('button', { name: '静音这路共享声音' });
+  await switchAudio(true);
+  await expect.poll(gain).toBeCloseTo(0.5);
+  await expect(share).toHaveCount(0);
+  await music.press('ArrowDown');
+  await expect.poll(gain).toBeCloseTo(0.4875);
+  await music.click();
+  await expect.poll(gain).toBe(0);
+  await sharing(page, ['A']);
+  await switchAudio(false);
+  await expect.poll(gain).toBeCloseTo(0.25);
+  await share.press('ArrowDown');
+  await expect.poll(gain).toBeCloseTo(0.24375);
+  await share.hover();
+  await page.mouse.down();
+  await switchAudio(true);
+  await expect(share).toHaveCount(0);
+  await page.mouse.move(10, 10);
+  await page.mouse.up();
+  await expect.poll(gain).toBe(0);
+  await card.getByRole('button', { name: '恢复这路伴奏' }).click();
+  await expect.poll(gain).toBeCloseTo(0.4875);
+  await switchAudio(false);
+  await expect.poll(gain).toBeCloseTo(0.24375);
+
+  await switchAudio(true);
+  await sharing(page, ['B']);
+  await page.evaluate(() => (window as unknown as { __viewingTest: { addShareAudio(ids: string[]): void } }).__viewingTest.addShareAudio(['B']));
+  const mixedMusic = 0.5 * 0.975 * 1.8 / (1 + 0.975);
+  await expect.poll(gain).toBeCloseTo(mixedMusic, 6);
+  await page.getByRole('button', { name: '观看成员B的共享画面', exact: true }).click();
+  await expect.poll(gain).toBeCloseTo(mixedMusic / 4, 6);
+  await page.getByRole('button', { name: '收起共享画面', exact: true }).click();
+  await expect.poll(gain).toBeCloseTo(mixedMusic, 6);
 });
 
 test('聊天和网格混合背景声音，聚焦和独立窗口降低其他媒体声音', async ({ page }, testInfo) => {

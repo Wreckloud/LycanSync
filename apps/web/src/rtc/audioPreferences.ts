@@ -6,12 +6,14 @@ export interface AudioProcessingSettings {
 }
 
 export type FocusedMediaBackground = 'reduce' | 'mute' | 'keep';
+export type MediaKind = 'music' | 'share';
 
 export interface AudioPreferences extends AudioProcessingSettings {
   inputDeviceId: string;
   outputDeviceId: string;
   inputGain: number;
   outputVolume: number;
+  musicVolume: number;
   backgroundMediaVolume: number;
   focusedShareVolume: number;
   focusedMediaBackground: FocusedMediaBackground;
@@ -21,6 +23,8 @@ export interface AudioPreferences extends AudioProcessingSettings {
   participantLastAudibleVolumes: Record<string, number>;
   participantShareVolumes: Record<string, number>;
   participantLastAudibleShareVolumes: Record<string, number>;
+  participantMusicVolumes: Record<string, number>;
+  participantLastAudibleMusicVolumes: Record<string, number>;
 }
 
 export const AUDIO_VOLUME_MAX = 2;
@@ -34,6 +38,7 @@ export const DEFAULT_AUDIO_PREFERENCES: AudioPreferences = {
   outputDeviceId: 'default',
   inputGain: 1,
   outputVolume: 1,
+  musicVolume: 0.50,
   backgroundMediaVolume: 0.25,
   focusedShareVolume: 0.50,
   focusedMediaBackground: 'reduce',
@@ -47,6 +52,8 @@ export const DEFAULT_AUDIO_PREFERENCES: AudioPreferences = {
   participantLastAudibleVolumes: {},
   participantShareVolumes: {},
   participantLastAudibleShareVolumes: {},
+  participantMusicVolumes: {},
+  participantLastAudibleMusicVolumes: {},
 };
 
 const STORAGE_PREFIX = 'lycansync.audio-preferences.v1.';
@@ -89,6 +96,8 @@ function defaultAudioPreferences(): AudioPreferences {
     participantLastAudibleVolumes: {},
     participantShareVolumes: {},
     participantLastAudibleShareVolumes: {},
+    participantMusicVolumes: {},
+    participantLastAudibleMusicVolumes: {},
   };
 }
 
@@ -104,6 +113,15 @@ export function loadAudioPreferences(userId: string, storage: Pick<Storage, 'get
     const value = storage.getItem(STORAGE_PREFIX + userId);
     if (!value) return defaultAudioPreferences();
     const stored = JSON.parse(value) as StoredAudioPreferences;
+    const backgroundMediaVolume = loadMediaVolume(stored, 'backgroundMediaVolume');
+    const participantShareVolumes = readVolumeMap(stored.participantShareVolumes, SHARE_VOLUME_MAX, PARTICIPANT_SHARE_VOLUME_STEP);
+    // 旧版共用媒体音量，拆分时伴奏只继承静音，之后两路独立保存。
+    const musicVolume = stored.musicVolume === undefined
+      ? (backgroundMediaVolume === 0 ? 0 : DEFAULT_AUDIO_PREFERENCES.musicVolume)
+      : normalizeMediaVolume(stored.musicVolume, DEFAULT_AUDIO_PREFERENCES.musicVolume);
+    const participantMusicVolumes = stored.participantMusicVolumes === undefined
+      ? Object.fromEntries(Object.entries(participantShareVolumes).filter(([, volume]) => volume === 0))
+      : readVolumeMap(stored.participantMusicVolumes, SHARE_VOLUME_MAX, PARTICIPANT_SHARE_VOLUME_STEP);
     return {
       inputDeviceId: typeof stored.inputDeviceId === 'string' && stored.inputDeviceId.length > 0
         && stored.inputDeviceId.length <= 1024 && !/[\u0000-\u001f\u007f]/.test(stored.inputDeviceId)
@@ -113,7 +131,8 @@ export function loadAudioPreferences(userId: string, storage: Pick<Storage, 'get
         ? stored.outputDeviceId : 'default',
       inputGain: normalizeAudioVolume(stored.inputGain ?? 1),
       outputVolume: normalizeAudioVolume(stored.outputVolume ?? 1),
-      backgroundMediaVolume: loadMediaVolume(stored, 'backgroundMediaVolume'),
+      musicVolume,
+      backgroundMediaVolume,
       focusedShareVolume: loadMediaVolume(stored, 'focusedShareVolume'),
       focusedMediaBackground: stored.focusedMediaBackground === 'mute' || stored.focusedMediaBackground === 'keep'
         ? stored.focusedMediaBackground : DEFAULT_AUDIO_PREFERENCES.focusedMediaBackground,
@@ -125,8 +144,10 @@ export function loadAudioPreferences(userId: string, storage: Pick<Storage, 'get
       voiceEnhancement: stored.voiceEnhancement !== false,
       participantVolumes: readVolumeMap(stored.participantVolumes),
       participantLastAudibleVolumes: readVolumeMap(stored.participantLastAudibleVolumes),
-      participantShareVolumes: readVolumeMap(stored.participantShareVolumes, SHARE_VOLUME_MAX, PARTICIPANT_SHARE_VOLUME_STEP),
+      participantShareVolumes,
       participantLastAudibleShareVolumes: readVolumeMap(stored.participantLastAudibleShareVolumes, SHARE_VOLUME_MAX, PARTICIPANT_SHARE_VOLUME_STEP),
+      participantMusicVolumes,
+      participantLastAudibleMusicVolumes: readVolumeMap(stored.participantLastAudibleMusicVolumes, SHARE_VOLUME_MAX, PARTICIPANT_SHARE_VOLUME_STEP),
     };
   } catch {
     return defaultAudioPreferences();

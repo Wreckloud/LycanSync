@@ -63,7 +63,7 @@ import { readScreenShareViewing } from './rtc/screenShareViewing';
 import { useScreenShareSelection } from './rtc/useScreenShareSelection';
 import { useRoomSummary } from './rtc/useRoomSummary';
 import { requestRoomOccupancies } from './rtc/roomSummaryApi';
-import { AUDIO_VOLUME_MAX } from './rtc/audioPreferences';
+import { AUDIO_VOLUME_MAX, type MediaKind } from './rtc/audioPreferences';
 import { mediaPlaybackGains } from './rtc/mediaPlaybackMix';
 import { setRemotePlaybackVolume } from './rtc/remotePlaybackVolume';
 import { useAudioPreferences, type AudioVolumeChange } from './rtc/useAudioPreferences';
@@ -115,7 +115,7 @@ const ROOM_OCCUPANCY_REFRESH_INTERVAL_MS = 5_000;
 const ROOM_OCCUPANCY_MAX_AGE_MS = 30_000;
 const RECENT_GROUP_DETAILS = 2;
 const audioPreferences = useAudioPreferences(props.user.id);
-const { inputGain, outputVolume, backgroundMediaVolume, focusedShareVolume, focusedMediaBackground, voiceVolumeBalance } = audioPreferences;
+const { inputGain, outputVolume, musicVolume, backgroundMediaVolume, focusedShareVolume, focusedMediaBackground, voiceVolumeBalance } = audioPreferences;
 const audioProcessing = audioPreferences.processing;
 const callSoundPreferences = useCallSoundPreferences(props.user.id);
 const desktop = window.lycanDesktop;
@@ -1191,14 +1191,21 @@ const remoteAudioTracks = computed(() => rtc.participants
   .flatMap(participant => [...participant.audioTrackPublications.values()].flatMap(publication => {
     const { track, source } = publication;
     if (!(track instanceof RemoteAudioTrack) || (source !== Track.Source.Microphone && source !== Track.Source.ScreenShareAudio)) return [];
-    return [{ participantIdentity: participant.identity, source, track,
-      music: Boolean(applicationAudioName(publication)), muted: publication.isMuted }];
+    return [{ participantIdentity: participant.identity, source, track, publication }];
   })));
+const remoteMediaTracks = computed(() => remoteAudioTracks.value
+  .filter(item => item.source === Track.Source.ScreenShareAudio)
+  .map(({ participantIdentity, track, publication }) => {
+    const kind: MediaKind = applicationAudioName(publication) ? 'music' : 'share';
+    return { participantIdentity, track, kind, muted: publication.isMuted, volume: mediaVolume(participantIdentity, kind) };
+  }));
+const memberMedia = computed(() => new Map(remoteMediaTracks.value.map(item => [item.participantIdentity, item])));
 const mediaTrackVolumes = computed(() => {
-  const tracks = remoteAudioTracks.value.filter(item => item.source === Track.Source.ScreenShareAudio);
-  const gains = mediaPlaybackGains(tracks.map(item => ({ ...item, volume: shareVolume(item.participantIdentity) })), {
+  const tracks = remoteMediaTracks.value;
+  const gains = mediaPlaybackGains(tracks, {
     focusIdentity: viewingWindows.value?.audioFocusIdentity,
     outputVolume: outputVolume.value,
+    musicVolume: musicVolume.value,
     backgroundVolume: backgroundMediaVolume.value,
     focusedVolume: focusedShareVolume.value,
     focusedBackground: focusedMediaBackground.value,
@@ -1459,19 +1466,19 @@ function updateOutputVolume(volume: number) {
 function remotePlaybackVolume(identity: string) {
   return Math.min(AUDIO_VOLUME_MAX, participantVolume(identity) * outputVolume.value);
 }
-function shareVolume(identity: string) {
-  return audioPreferences.participantShareVolume(accountIdentity(identity));
+function mediaVolume(identity: string, kind: MediaKind = 'share') {
+  return audioPreferences.participantMediaVolume(accountIdentity(identity), kind);
 }
-function updateSharedVolume(identity: string, value: number) {
-  audioPreferences.setParticipantShareVolume(accountIdentity(identity), value);
+function updateMediaVolume(identity: string, value: number, kind: MediaKind = 'share') {
+  audioPreferences.setParticipantMediaVolume(accountIdentity(identity), kind, value);
 }
 
 function requestParticipantControl(identity: string) {
   void rtc.requestRemoteControl(identity);
 }
 
-function toggleSharedAudio(identity: string) {
-  audioPreferences.toggleParticipantShareVolume(accountIdentity(identity));
+function toggleMediaAudio(identity: string, kind: MediaKind = 'share') {
+  audioPreferences.toggleParticipantMediaVolume(accountIdentity(identity), kind);
 }
 
 async function openChatFromNotice(groupId: string) {
@@ -1860,10 +1867,10 @@ function participantListening(participant: Participant) {
       :recording-elapsed="recording.state.value.phase === 'recording' ? recording.elapsed.value : undefined"
       :inline-target="viewingTarget" :inline-visible="mainWindowVisible && !settingsPresented"
       :avatar="participantAvatar"
-      :share-volume="shareVolume" @change-share-volume="updateSharedVolume"
+      :share-volume="mediaVolume" @change-share-volume="updateMediaVolume"
       :control-placeholder="remoteControlPlaceholder"
       :input-blocked="viewerInputBlocked"
-      @notice="viewerNotice = $event" @toggle-share-audio="toggleSharedAudio" @request-control="requestParticipantControl">
+      @notice="viewerNotice = $event" @toggle-share-audio="toggleMediaAudio" @request-control="requestParticipantControl">
       <template #control="{ identity }">
         <button v-if="identity !== localParticipant?.identity && remoteControlCanRequest(identity)" type="button"
           class="viewing-control-action" :title="controlActionLabel(identity)" :class="{ 'is-engaged': remoteControlIsActive(identity) || remoteControlIsPending(identity) }"
@@ -1885,10 +1892,10 @@ function participantListening(participant: Participant) {
           :local-speaking="participant === localParticipant && localSpeaking"
           :private-control="remoteControlPlaceholder(participant.identity)"
           :playback-volume="participantVolume(participant.identity)"
-          :share-audio="remoteAudioTracks.some(item => item.participantIdentity === participant.identity && item.source === Track.Source.ScreenShareAudio)"
-          :share-volume="shareVolume(participant.identity)" :share-audio-listening="listening"
-          @change-share-volume="updateSharedVolume(participant.identity, $event)" @change-voice-volume="updateParticipantVolume(participant.identity, $event)"
-          @toggle-share-audio="toggleSharedAudio(participant.identity)" @select="viewerNotice = ''; select(participant.identity)"
+          :media-audio="listening ? memberMedia.get(participant.identity) : undefined"
+          @change-media-volume="(volume, kind) => updateMediaVolume(participant.identity, volume, kind)"
+          @change-voice-volume="updateParticipantVolume(participant.identity, $event)"
+          @toggle-media-audio="toggleMediaAudio(participant.identity, $event)" @select="viewerNotice = ''; select(participant.identity)"
           @toggle-audio="toggleParticipantAudio(participant.identity)"
           @toggle-microphone="toggleMicrophone('microphoneCard')" @toggle-listening="toggleListening('listeningCard')">
           <template #accompaniment="{ screen }">

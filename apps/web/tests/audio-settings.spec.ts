@@ -88,7 +88,10 @@ createApp({ setup() {
     expect(await sharedVolumeToggle.evaluate(el => Boolean(el.previousElementSibling?.querySelector('input[type="range"]')))).toBe(true);
     await expect(sharedVolumeToggle).toHaveAttribute('aria-expanded', 'true');
     await sharedVolume.fill('0.4');
-    const background = page.getByRole('slider', { name: '背景音量', exact: true });
+    const music = page.getByRole('slider', { name: '伴奏音量', exact: true });
+    await expect(music).toHaveValue('0.5');
+    await music.fill('0.63');
+    const background = page.getByRole('slider', { name: '共享背景音量', exact: true });
     await expect(background).toHaveValue('0.17');
     const policy = page.getByRole('combobox', { name: '聚焦时的背景声音', exact: true });
     await expect(policy).toHaveValue('reduce');
@@ -129,7 +132,7 @@ createApp({ setup() {
     }
     await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem(
       'lycansync.audio-preferences.v1.audio-settings-test')!))).toMatchObject({ inputGain: 1.4, outputVolume: 0.8,
-        backgroundMediaVolume: 0.17, focusedShareVolume: 0.34, focusedMediaBackground: 'keep' });
+        musicVolume: 0.63, backgroundMediaVolume: 0.17, focusedShareVolume: 0.34, focusedMediaBackground: 'keep' });
     if (desktop) {
       const projectLink = page.getByRole('link', { name: 'RNNoise', exact: true });
       await expect(projectLink).toHaveAttribute('href', 'https://github.com/xiph/rnnoise');
@@ -218,6 +221,7 @@ createApp({ setup() {
     await expect(sharedVolume).toBeHidden();
     await expect(sharedVolumeToggle).toContainText('展开媒体声音');
     await sharedVolumeToggle.click();
+    await expect(music).toHaveValue('0.63');
     await expect(sharedVolume).toHaveValue('0.34');
     await expect(background).toHaveValue('0.17');
     await expect(policy).toHaveValue('keep');

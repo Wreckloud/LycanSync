@@ -26,7 +26,7 @@ describe('audioPreferences', () => {
       outputDeviceId: 'default',
       inputGain: 1.25,
       outputVolume: 0.8,
-      backgroundMediaVolume: 0.13, focusedShareVolume: 0.65, focusedMediaBackground: 'keep',
+      musicVolume: 0.62, backgroundMediaVolume: 0.13, focusedShareVolume: 0.65, focusedMediaBackground: 'keep',
       voiceVolumeBalance: true,
       lowLatency: false,
       echoCancellation: true,
@@ -35,6 +35,8 @@ describe('audioPreferences', () => {
       voiceEnhancement: false,
       participantVolumes: { 'user-remote': 0 },
       participantLastAudibleVolumes: { 'user-remote': 1.4 },
+      participantMusicVolumes: { 'user-remote': 0 },
+      participantLastAudibleMusicVolumes: { 'user-remote': 0.75 },
       participantShareVolumes: { 'user-remote': 0.25 },
       participantLastAudibleShareVolumes: { 'user-remote': 0.25 },
     }, storage)).toBe(true);
@@ -44,7 +46,7 @@ describe('audioPreferences', () => {
       outputDeviceId: 'default',
       inputGain: 1.25,
       outputVolume: 0.8,
-      backgroundMediaVolume: 0.13, focusedShareVolume: 0.65, focusedMediaBackground: 'keep',
+      musicVolume: 0.62, backgroundMediaVolume: 0.13, focusedShareVolume: 0.65, focusedMediaBackground: 'keep',
       voiceVolumeBalance: true,
       lowLatency: false,
       echoCancellation: true,
@@ -53,6 +55,8 @@ describe('audioPreferences', () => {
       voiceEnhancement: false,
       participantVolumes: { 'user-remote': 0 },
       participantLastAudibleVolumes: { 'user-remote': 1.4 },
+      participantMusicVolumes: { 'user-remote': 0 },
+      participantLastAudibleMusicVolumes: { 'user-remote': 0.75 },
       participantShareVolumes: { 'user-remote': 0.25 },
       participantLastAudibleShareVolumes: { 'user-remote': 0.25 },
     });
@@ -77,7 +81,10 @@ describe('audioPreferences', () => {
 
   it.each([[0, 0, 0], [0.05, 0.01, 0.03], [0.35, 0.1, 0.2], [0.6, 0.17, 0.34]])('迁移旧共享音量 %s 并保留成员设置', (screenShareVolume, backgroundMediaVolume, focusedShareVolume) => {
     const storage = { getItem: () => JSON.stringify({ screenShareVolume, participantShareVolumes: { A: 0, B: 0.4 } }) };
-    expect(loadAudioPreferences('old-user', storage)).toMatchObject({
+    const loaded = loadAudioPreferences('old-user', storage);
+    expect(loaded.participantMusicVolumes).toEqual({ A: 0 });
+    expect(loaded).toMatchObject({
+      musicVolume: screenShareVolume === 0 ? 0 : 0.5,
       backgroundMediaVolume, focusedShareVolume, focusedMediaBackground: 'reduce', participantShareVolumes: { A: 0, B: 0.4 },
     });
   });
@@ -85,12 +92,12 @@ describe('audioPreferences', () => {
   it('新账号默认背景 25%、聚焦 50%，已保存的旧值或静音不变', () => {
     const storage = memoryStorage();
     expect(loadAudioPreferences('new-user', storage)).toMatchObject({
-      backgroundMediaVolume: 0.25, focusedShareVolume: 0.50, focusedMediaBackground: 'reduce',
+      musicVolume: 0.5, backgroundMediaVolume: 0.25, focusedShareVolume: 0.50, focusedMediaBackground: 'reduce',
     });
     for (const [backgroundMediaVolume, focusedShareVolume] of [[0.10, 0.20], [0, 0]]) {
       const saved = { backgroundMediaVolume, focusedShareVolume };
       storage.setItem('lycansync.audio-preferences.v1.old-user', JSON.stringify(saved));
-      expect(loadAudioPreferences('old-user', storage)).toMatchObject(saved);
+      expect(loadAudioPreferences('old-user', storage)).toMatchObject({ ...saved, musicVolume: backgroundMediaVolume === 0 ? 0 : 0.5 });
     }
   });
 
@@ -99,7 +106,7 @@ describe('audioPreferences', () => {
     expect(loadAudioPreferences('local-user', storage)).toMatchObject({
       inputGain: 0.8,
       outputVolume: 1.2,
-      backgroundMediaVolume: 0.25, focusedShareVolume: 0.50, focusedMediaBackground: 'reduce',
+      musicVolume: 0.5, backgroundMediaVolume: 0.25, focusedShareVolume: 0.50, focusedMediaBackground: 'reduce',
       voiceVolumeBalance: true,
       echoCancellation: true,
       noiseSuppression: true,

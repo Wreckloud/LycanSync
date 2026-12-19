@@ -1,22 +1,32 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { MicOff, Volume2, VolumeX } from '@lucide/vue';
-import { AUDIO_VOLUME_MAX, AUDIO_VOLUME_STEP, PARTICIPANT_SHARE_VOLUME_STEP, SHARE_VOLUME_MAX } from '../rtc/audioPreferences';
+import { AUDIO_VOLUME_MAX, AUDIO_VOLUME_STEP, PARTICIPANT_SHARE_VOLUME_STEP, SHARE_VOLUME_MAX, type MediaKind } from '../rtc/audioPreferences';
 import MemberVolumeButton from './MemberVolumeButton.vue';
 import VoiceLevelMic from './VoiceLevelMic.vue';
 import { useOutsidePress } from './useOutsidePress';
 import { createVolumeWheel } from './volumeWheel';
 
-type Channel = 'media' | 'voice';
-const props = defineProps<{ name: string; shareAudio: boolean; shareVolume: number; voice?: { volume: number; label: string; speaking: boolean } }>();
-const emit = defineEmits<{ toggleMedia: []; toggleVoice: []; changeMedia: [volume: number]; changeVoice: [volume: number] }>();
+type Channel = MediaKind | 'voice';
+const props = defineProps<{
+  name: string;
+  media?: { kind: MediaKind; volume: number };
+  voice?: { volume: number; label: string; speaking: boolean };
+}>();
+const emit = defineEmits<{
+  toggleMedia: [kind: MediaKind];
+  toggleVoice: [];
+  changeMedia: [volume: number, kind: MediaKind];
+  changeVoice: [volume: number];
+}>();
 const ranges = {
-  media: { max: SHARE_VOLUME_MAX, step: PARTICIPANT_SHARE_VOLUME_STEP, name: '媒体' },
+  share: { max: SHARE_VOLUME_MAX, step: PARTICIPANT_SHARE_VOLUME_STEP, name: '媒体' },
+  music: { max: SHARE_VOLUME_MAX, step: PARTICIPANT_SHARE_VOLUME_STEP, name: '伴奏' },
   voice: { max: AUDIO_VOLUME_MAX, step: AUDIO_VOLUME_STEP, name: '语音' },
 };
 const channels = computed(() => [
-  ...(props.shareAudio ? [{ channel: 'media' as const, volume: props.shareVolume,
-    label: props.shareVolume === 0 ? '恢复这路共享声音' : '静音这路共享声音' }] : []),
+  ...(props.media ? [{ channel: props.media.kind, volume: props.media.volume,
+    label: (props.media.volume === 0 ? '恢复' : '静音') + (props.media.kind === 'music' ? '这路伴奏' : '这路共享声音') }] : []),
   ...(props.voice ? [{ channel: 'voice' as const, ...props.voice }] : []),
 ]);
 const active = ref<Channel>();
@@ -93,13 +103,13 @@ function closeWithKeyboard(event: KeyboardEvent) {
 function setVolume(channel: Channel, volume: number) {
   animatedVolume.value = undefined;
   if (channel === 'voice') emit('changeVoice', volume);
-  else emit('changeMedia', volume);
+  else emit('changeMedia', volume, channel);
 }
 
 function toggleVolume(channel: Channel) {
   animatedVolume.value = channel;
   if (channel === 'voice') emit('toggleVoice');
-  else emit('toggleMedia');
+  else emit('toggleMedia', channel);
 }
 
 function wheel(channel: Channel, volume: number, event: WheelEvent) {

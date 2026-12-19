@@ -36,8 +36,10 @@ const outputVolume = computed(() => props.preferences.outputVolume.value);
 const shareVolumeOpen = ref(false);
 const shareVolumeId = useId();
 const mediaVolumes = computed(() => [
-  { key: 'background', label: '背景音量', volume: props.preferences.backgroundMediaVolume.value,
-    description: '调整共享声音和伴奏的背景音量。多路声音叠加过响时会自动调低。' },
+  { key: 'music', label: '伴奏音量', volume: props.preferences.musicVolume.value,
+    description: '调节其他成员通过「播放伴奏」分享的声音。' },
+  { key: 'background', label: '共享背景音量', volume: props.preferences.backgroundMediaVolume.value,
+    description: '调节未聚焦的共享画面声音。' },
   { key: 'focused', label: '聚焦画面音量', volume: props.preferences.focusedShareVolume.value,
     description: '聚焦有声画面时，单独调整该画面的声音。' },
 ] as const);
@@ -165,7 +167,7 @@ function updateInputGain(gain: number) {
       <div>
         <ExpandSection :open="shareVolumeOpen" :id="shareVolumeId">
           <div class="media-sound-settings">
-            <p>调节你听到的共享画面声音和伴奏。</p>
+            <p>这些设置只影响你听到的声音。多路同时播放时会自动调低背景音量。</p>
             <div v-for="item in mediaVolumes" :key="item.key" class="settings-range-row">
               <div class="media-sound-copy">
                 <label :for="`${shareVolumeId}-${item.key}`">{{ item.label }}</label>
@@ -182,7 +184,7 @@ function updateInputGain(gain: number) {
             <div class="settings-range-row">
               <div class="media-sound-copy">
                 <label :for="`${shareVolumeId}-policy`">聚焦时的背景声音</label>
-                <small :id="`${shareVolumeId}-policy-help`">聚焦有声画面时生效。选「降低」会把背景音量调到原来的四分之一。</small>
+                <small :id="`${shareVolumeId}-policy-help`">聚焦有声画面时，选「降低」会把伴奏和其他共享声音降到原来的四分之一。</small>
               </div>
               <select :id="`${shareVolumeId}-policy`" :value="preferences.focusedMediaBackground.value" :aria-describedby="`${shareVolumeId}-policy-help`"
                 @change="preferences.setFocusedMediaBackground(($event.target as HTMLSelectElement).value as FocusedMediaBackground)">

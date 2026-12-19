@@ -136,7 +136,7 @@ onScopeDispose(close);
         </div>
         <div class="participant-meta">
           <strong class="participant-name">林间</strong>
-          <MemberAudioControls v-if="mode === 'vertical'" name="林间" :share-audio="sharing" :share-volume="volume.share"
+          <MemberAudioControls v-if="mode === 'vertical'" name="林间" :media="sharing ? { kind: 'share', volume: volume.share } : undefined"
             :voice="{ volume: volume.voice, label: volume.voice ? '静音成员语音' : '恢复成员语音', speaking: false }"
             @toggle-media="toggleMute('share')" @change-media="setVolume('share', $event)"
             @toggle-voice="toggleMute('voice')" @change-voice="setVolume('voice', $event)" />

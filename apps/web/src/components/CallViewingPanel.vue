@@ -746,7 +746,8 @@ onScopeDispose(() => {
                   :owner="share.participant.identity" :sid="drawingTarget.sid"
                   @toggle="drawing = !drawing" />
                 <MemberAudioControls v-if="focus && listening && share.participant !== room?.localParticipant && screenAudioPublication(share.participant)?.track"
-                  :name="share.participant.name || share.participant.identity" share-audio :share-volume="shareVolume(share.participant.identity)"
+                  :name="share.participant.name || share.participant.identity"
+                  :media="{ kind: 'share', volume: shareVolume(share.participant.identity) }"
                   @toggle-media="emit('toggleShareAudio', share.participant.identity)" @change-media="emit('changeShareVolume', share.participant.identity, $event)" />
                 <button v-if="mini" type="button" aria-label="放大观看窗口" title="放大观看窗口" @click="toggleWatchingSize"><Maximize2 :size="15" /></button>
                 <button v-else type="button" :aria-label="focus ? '查看全部共享画面' : '返回聚焦画面'"
