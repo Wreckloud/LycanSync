@@ -288,7 +288,7 @@ const startupUpdate = createStartupUpdate({
   updaterCachePath: runtimeLayout.updaterCachePath,
   settingsPath: resolve(app.getPath('userData'), 'update-settings.json'),
   onChange: (state) => { if (!mainWindow?.isDestroyed()) mainWindow?.webContents.send('update:state', state); },
-  onTiming: (stage, durationMs) => writeMediaDiagnostic({ stage, durationMs }),
+  onTiming: (stage, durationMs, details) => writeMediaDiagnostic({ stage, durationMs, ...details }),
   beforeInstall: async (intent) => {
     if (closing || (startupReady && intent !== 'manual')) throw new Error('当前不能安装更新');
     if (pendingAccessLink) {

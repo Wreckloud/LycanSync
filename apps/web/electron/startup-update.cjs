@@ -134,26 +134,28 @@ function createStartupUpdate({ enabled, version, createUpdater, onChange, before
     return updater;
   }
 
-  function recordTiming(stage, startedAt) {
+  function recordTiming(stage, startedAt, details) {
     const durationMs = Math.round(performance.now() - startedAt);
     // 更新状态只等待 SDK 和安装收尾，日志队列独立完成写入。
-    void Promise.resolve().then(() => onTiming(stage, durationMs))
+    void Promise.resolve().then(() => onTiming(stage, durationMs, details))
       .catch(() => console.warn('无法记录更新阶段耗时', stage));
   }
 
   async function checkAndInstall(current) {
     const active = () => !finished && current === generation;
+    const checkingAt = performance.now();
     try {
-      getUpdater();
-      updater.on('download-progress', progress);
       publish({ phase: 'checking', error: false, percent: undefined, message: '正在检查更新…' });
-      const checkingAt = performance.now();
-      checkTimer = setTimeout(() => complete('更新检查超时，仍可使用当前版本。下次打开时重试。', true), checkTimeoutMs);
+      getUpdater().on('download-progress', progress);
+      checkTimer = setTimeout(() => {
+        recordTiming('updateCheck', checkingAt, { outcome: 'timeout' });
+        complete('更新检查超时，仍可使用当前版本。下次打开时重试。', true);
+      }, checkTimeoutMs);
       const result = await updater.checkForUpdates();
       if (!active()) return;
       clearTimeout(checkTimer);
-      recordTiming('updateCheck', checkingAt);
       if (!result) throw new Error('更新检查没有返回结果');
+      recordTiming('updateCheck', checkingAt, { outcome: 'success' });
       if (!result.isUpdateAvailable) {
         complete('当前已是最新版本');
         return;
@@ -178,7 +180,18 @@ function createStartupUpdate({ enabled, version, createUpdater, onChange, before
       updater.autoRunAppAfterInstall = true;
       // 应用内升级沿用安装位置与设置，静默替换后重开；首次手动安装仍显示向导。
       updater.quitAndInstall(true, true);
-    } catch (error) { if (active()) fail(error); }
+    } catch (error) {
+      if (!active()) return;
+      if (state.phase === 'checking') {
+        // SDK 异常可能包含更新地址或响应正文，只保留可识别的传输结果。
+        const networkError = error?.message?.match?.(/\bnet::ERR_[A-Z0-9_]{1,64}\b/)?.[0];
+        const httpStatus = error?.statusCode;
+        recordTiming('updateCheck', checkingAt, networkError ? { outcome: 'networkError', networkError }
+          : Number.isInteger(httpStatus) && httpStatus >= 400 && httpStatus <= 599
+            ? { outcome: 'httpError', httpStatus } : { outcome: 'failed' });
+      }
+      fail(error);
+    }
   }
 
   async function checkVersion() {

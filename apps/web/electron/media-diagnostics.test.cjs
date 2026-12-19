@@ -540,6 +540,10 @@ test('自动启动与共享事件导出保留有效字段，附加正文和未�
     for (const processUptimeMs of [-1, 1.5, 'private-uptime', null, Number.MAX_SAFE_INTEGER + 1]) {
       await write({ stage: 'loginReady', processUptimeMs });
     }
+    await write({ stage: 'updateCheck', durationMs: 10001, outcome: 'timeout' });
+    await write({ stage: 'updateCheck', outcome: 'networkError', networkError: 'net::ERR_CONNECTION_RESET' });
+    await write({ stage: 'updateCheck', outcome: 'httpError', httpStatus: 503, message: 'private' });
+    await write({ stage: 'updateCheck', outcome: 'private', networkError: 'private', httpStatus: 600 });
     const events = await readDiagnosticEvents(path, 0, Date.now());
     assert.equal(events[0].appVersion, '0.1.10');
     assert.equal(events[0].durationMs, 88);
@@ -550,6 +554,10 @@ test('自动启动与共享事件导出保留有效字段，附加正文和未�
     assert.equal(events[2].code, undefined);
     assert.ok(events.slice(3, 6).every(event => event.processUptimeMs === 5000));
     assert.ok(events.slice(6).every(event => event.processUptimeMs === undefined));
+    assert.deepEqual(events.slice(-4).map(e => [e.outcome, e.durationMs, e.networkError, e.httpStatus]), [
+      ['timeout', 10001, undefined, undefined], ['networkError', undefined, 'net::ERR_CONNECTION_RESET', undefined],
+      ['httpError', undefined, undefined, 503], [undefined, undefined, undefined, undefined],
+    ]);
     assert.doesNotMatch(JSON.stringify(events), /private/);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });

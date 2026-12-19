@@ -462,14 +462,38 @@ test('下载完成并通过 SDK 校验后才准备退出，静默安装并重新
 });
 
 test('检查超时允许使用旧版，迟到的新版结果不下载或安装', async () => {
-  const f = fixture({ checkTimeoutMs: 10 });
+  const timings = [];
+  const f = fixture({ checkTimeoutMs: 10, onTiming: (stage, durationMs, details) => timings.push({ stage, durationMs, ...details }) });
   const state = await f.startup.start();
   assert.equal(state.error, true);
   assert.match(state.message, /超时/);
   f.available();
   await flush();
+  assert.equal(timings.length, 1);
+  assert.equal(timings[0].stage, 'updateCheck');
+  assert.equal(timings[0].outcome, 'timeout');
+  assert.ok(timings[0].durationMs >= 0);
   assert.equal(f.counts().downloadCount, 0);
   assert.equal(f.installs.length, 0);
+});
+
+test('更新检查只记录耗时和传输结果，不写地址或异常正文', async () => {
+  for (const [error, expected] of [
+    [null, { outcome: 'success' }],
+    [new Error('net::ERR_NAME_NOT_RESOLVED https://private.test'), { outcome: 'networkError', networkError: 'net::ERR_NAME_NOT_RESOLVED' }],
+    [{ statusCode: 503, message: 'private body' }, { outcome: 'httpError', httpStatus: 503 }],
+    [new Error('private'), { outcome: 'failed' }],
+  ]) {
+    const timings = [];
+    const f = fixture({ onTiming: (stage, durationMs, details) => timings.push({ stage, durationMs, ...details }) });
+    const started = f.startup.start();
+    if (error) f.checks.reject(error);
+    else f.checks.resolve({ isUpdateAvailable: false });
+    await started;
+    await flush();
+    assert.ok(timings[0].durationMs >= 0);
+    assert.deepEqual(timings, [{ stage: 'updateCheck', durationMs: timings[0].durationMs, ...expected }]);
+  }
 });
 
 test('检查或下载失败明确报告，不安装；迟到的错误不会覆写已结束状态', async () => {

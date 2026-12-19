@@ -264,6 +264,11 @@ async function readDiagnosticEvents(path, startedAt, endedAt) {
             && Number.isSafeInteger(entry.processUptimeMs) && entry.processUptimeMs >= 0) {
           details.processUptimeMs = entry.processUptimeMs;
         }
+        if (stage === 'updateCheck') {
+          if (['success', 'timeout', 'networkError', 'httpError', 'failed'].includes(entry.outcome)) details.outcome = entry.outcome;
+          if (typeof entry.networkError === 'string' && /^net::ERR_[A-Z0-9_]{1,64}$/.test(entry.networkError)) details.networkError = entry.networkError;
+          if (Number.isInteger(entry.httpStatus) && entry.httpStatus >= 400 && entry.httpStatus <= 599) details.httpStatus = entry.httpStatus;
+        }
         if (stage === 'screenAudioStartup') {
           if (['published', 'failed'].includes(entry.outcome)) audioTiming.outcome = entry.outcome;
           if (['capture', 'graph', 'publish'].includes(entry.phase)) audioTiming.phase = entry.phase;
