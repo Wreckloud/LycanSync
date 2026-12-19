@@ -37,7 +37,9 @@ function setup() {
     clearRequest: null, checkingLink: ref(false), serverLoginRequired: ref(false), removeConfirm: ref(false), removing: ref(false), submitting: ref(false), ready: ref(true), accessOffer: ref(null),
     recoveryOpen: ref(false), onboarding: ref(false), error: ref(''), logoutTarget: ref<{ id: string; impact: string } | null>(null), logoutBusy: ref(false),
     logoutInProgress: false, initializationRequest: null, ApiRequestError, Error, CustomEvent, AbortSignal, AbortController,
+    performance, TypeError, reconnecting: ref(false),
     desktop: { returnToAccountEntry: vi.fn(async () => {}), clearSession: vi.fn<() => Promise<{ cleanupFailed: boolean } | void>>(async () => {}),
+      reportStartupTiming: vi.fn(),
       getAutoLogin: vi.fn(async () => ({ enabled: true, manualEntryRequired: false })), setAutoLogin: vi.fn(async (_id: string, enabled: boolean) => enabled) },
     authenticatedFetch: vi.fn(async () => Response.json({ id: 'member', nickname: '服务端昵称', avatar: '', administrator: false })),
     sendPresenceHeartbeat: vi.fn(async (): Promise<void> => undefined), setBrowserSession: vi.fn() };
@@ -245,6 +247,69 @@ it('文件删除失败保持确认框并允许重试', async () => {
   expect(f.context.removeConfirm.value).toBe(true);
   expect(f.context.error.value).toContain('读写权限');
   expect(f.context.removing.value).toBe(false);
+});
+
+it('启动读取登录方式超时只补一次，成功后继续原来的自动登录', async () => {
+  const f = setup();
+  f.context.user.value = null;
+  f.context.authRequest.mockRejectedValueOnce(new DOMException('signal timed out', 'TimeoutError'));
+  await f.initialize(true);
+  expect(f.context.authRequest).toHaveBeenCalledTimes(2);
+  expect(f.context.authenticatedFetch).toHaveBeenCalledOnce();
+  expect(f.context.user.value).toMatchObject({ id: 'member' });
+  expect(f.context.error.value).toBe('');
+  expect(f.context.desktop.reportStartupTiming.mock.calls.map(([stage, , details]) =>
+    [stage, details.trigger, details.outcome])).toEqual([
+    ['loginOptions', 'startup', 'timeout'], ['loginOptions', 'retry', 'success'], ['loginSession', 'startup', 'success'],
+  ]);
+});
+
+it('恢复账号时只有该请求重试，代理超时和页面超时共用一次机会', async () => {
+  const f = setup();
+  f.context.user.value = null;
+  f.context.authenticatedFetch.mockResolvedValueOnce(new Response(null, { status: 504 }))
+    .mockRejectedValueOnce(new DOMException('signal timed out', 'TimeoutError'));
+  await f.initialize(true);
+  expect(f.context.authRequest).toHaveBeenCalledOnce();
+  expect(f.context.authenticatedFetch).toHaveBeenCalledTimes(2);
+  expect(f.context.error.value).toBe('连接服务器超时，请重新连接。');
+  expect(f.context.reconnecting.value).toBe(false);
+  expect(f.context.user.value).toBeNull();
+  await f.initialize();
+  expect(f.context.error.value).toBe('');
+  expect(f.context.user.value).toBeNull();
+  expect(f.context.entryUser.value?.id).toBe('member');
+});
+
+it('首次补读成功后恢复账号超时不再补读，手动重连也只请求一次', async () => {
+  const f = setup();
+  f.context.authRequest.mockRejectedValueOnce(new ApiRequestError(504, 'TIMEOUT', 'private'));
+  f.context.authenticatedFetch.mockRejectedValue(new DOMException('signal timed out', 'TimeoutError'));
+  await f.initialize(true);
+  expect(f.context.authenticatedFetch).toHaveBeenCalledOnce();
+  await f.initialize();
+  expect(f.context.authRequest).toHaveBeenCalledTimes(3);
+  expect(f.context.authenticatedFetch).toHaveBeenCalledTimes(2);
+  expect(f.context.error.value).toBe('连接服务器超时，请重新连接。');
+});
+
+it('失效账号和非超时错误不重试，取消的请求不记录为连接失败', async () => {
+  const f = setup();
+  f.context.authenticatedFetch.mockResolvedValueOnce(new Response(null, { status: 401 }));
+  await f.initialize(true);
+  expect(f.context.authenticatedFetch).toHaveBeenCalledOnce();
+  expect(f.context.error.value).toBe('');
+  f.context.authRequest.mockRejectedValueOnce(new ApiRequestError(403, 'DENIED', '无权访问'));
+  await f.initialize(true);
+  expect(f.context.error.value).toBe('无权访问');
+  f.context.desktop.reportStartupTiming.mockClear();
+  f.context.authRequest.mockRejectedValueOnce(new DOMException('signal timed out', 'TimeoutError'));
+  const previous = f.initialize(true);
+  await f.initialize();
+  await previous;
+  expect(f.context.authRequest).toHaveBeenCalledTimes(4);
+  expect(f.context.desktop.reportStartupTiming).toHaveBeenCalledTimes(2);
+  expect(f.context.error.value).toBe('');
 });
 
 it.each([true, false])('启动时遵循自动登录 %s，重连绝不自动进入', async enabled => {

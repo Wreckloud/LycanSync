@@ -844,17 +844,41 @@ test('已解压的响应不沿用压缩字节长度，仍按流交付完整内�
   }
 });
 
+test('仅登录读取将代理超时明确返回 504，写操作和凭据读取异常不触发重试', async () => {
+  for (const error of [new DOMException('signal timed out', 'TimeoutError'), new Error('net::ERR_TIMED_OUT')]) {
+    const { serve } = proxyFixture({ net: { fetch: async () => { throw error; } } });
+    for (const path of ['options', 'me']) {
+      const response = await serve(new Request('lycan://app/api/auth/' + path));
+      assert.equal(response.status, 504);
+      assert.deepEqual(await response.json(), { message: '连接服务器超时，请重新连接。' });
+    }
+    assert.equal((await serve(new Request('lycan://app/api/auth/me', { method: 'PUT', body: '{}' }))).status, 502);
+    assert.equal((await serve(new Request('lycan://app/api/groups'))).status, 502);
+    const local = proxyFixture({ loadSession: async () => { throw error; } });
+    assert.equal((await local.serve(new Request('lycan://app/api/auth/options'))).status, 502);
+  }
+});
+
 test('凭据读取失败与网络连接失败有不同反馈，不透传路径或凭据', async () => {
-  const loadFailure = proxyFixture({ loadSession: async () => { throw new Error('private/session.bin'); } });
+  const entries = [];
+  const writeMediaDiagnostic = entry => entries.push(JSON.parse(JSON.stringify(entry)));
+  const loadFailure = proxyFixture({ writeMediaDiagnostic, loadSession: async () => { throw new Error('private/session.bin'); } });
   const unreadable = await loadFailure.serve(new Request('lycan://app/api/auth/me'));
   assert.equal(unreadable.status, 502);
   assert.deepEqual(await unreadable.json(), { message: '无法读取本机登录信息，请清除后重新登录。' });
   assert.equal(loadFailure.forwarded.length, 0);
 
-  const networkFailure = proxyFixture({ net: { fetch: async () => { throw new Error('private-transport-detail'); } } });
+  const networkFailure = proxyFixture({ writeMediaDiagnostic, net: { fetch: async () => { throw new Error('private-transport-detail'); } } });
   const disconnected = await networkFailure.serve(new Request('lycan://app/api/auth/me'));
   assert.equal(disconnected.status, 502);
   assert.deepEqual(await disconnected.json(), { message: '无法连接服务器，请检查网络和服务器状态。' });
+  networkFailure.context.net.fetch = async () => { throw new Error('net::ERR_NAME_NOT_RESOLVED'); };
+  await networkFailure.serve(new Request('lycan://app/api/auth/options'));
+  assert.deepEqual(entries, [
+    { stage: 'loginProxyFailure', requestKind: 'session', outcome: 'localError' },
+    { stage: 'loginProxyFailure', requestKind: 'session', outcome: 'networkError' },
+    { stage: 'loginProxyFailure', requestKind: 'options', outcome: 'networkError', networkError: 'net::ERR_NAME_NOT_RESOLVED' },
+  ]);
 });
 
 test('兑换响应完整且本机保存成功后才返回资料，会话原文不进入页面', async () => {

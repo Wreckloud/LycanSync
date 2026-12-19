@@ -19,6 +19,7 @@ import CacheSettings from './components/settings/CacheSettings.vue';
 import type { AccessOffer, EntryOffer } from './auth/accountAccess';
 import { groupInvitationUrl } from './group/groupInvitation';
 import {
+  ApiRequestError,
   authRequest,
   authenticatedFetch,
   setBrowserSession,
@@ -53,6 +54,7 @@ let clearRequest: AbortController | null = null;
 const logoutTarget = ref<{ id: string; impact: string } | null>(null);
 const logoutBusy = ref(false);
 const ready = ref(false);
+const reconnecting = ref(false);
 const qqAvailable = ref(false);
 const initialized = ref<boolean | null>(null);
 const recoveryOpen = ref(false);
@@ -161,7 +163,35 @@ async function initialize(automatic = false) {
   initializationRequest?.abort();
   const request = new AbortController();
   initializationRequest = request;
+  reconnecting.value = !!desktop && !automatic && !!error.value && !entryUser.value;
   error.value = '';
+  // 整次桌面启动只补读一次，保留已取得的登录方式，不重放任何写操作。
+  let canRetry = automatic && !!desktop;
+  async function readLogin<T>(stage: 'loginOptions' | 'loginSession', read: () => Promise<T>, retry = false): Promise<T> {
+    const startedAt = performance.now();
+    const trigger = retry ? 'retry' : automatic ? 'startup' : 'manual';
+    try {
+      const result = await read();
+      if (!request.signal.aborted) desktop?.reportStartupTiming?.(stage, performance.now() - startedAt,
+        { trigger, outcome: result === null ? 'noSession' : 'success' });
+      return result;
+    } catch (reason) {
+      if (request.signal.aborted || !desktop) throw reason;
+      const httpStatus = reason instanceof ApiRequestError ? reason.status : undefined;
+      const timeout = httpStatus === 504 || (reason instanceof Error && reason.name === 'TimeoutError');
+      desktop.reportStartupTiming?.(stage, performance.now() - startedAt, {
+        trigger, httpStatus, outcome: timeout ? 'timeout' : httpStatus ? 'httpError' : reason instanceof TypeError ? 'networkError' : 'failed',
+      });
+      if (timeout && canRetry) {
+        canRetry = false;
+        reconnecting.value = true;
+        return readLogin(stage, read, true);
+      }
+      if (timeout) throw new Error('连接服务器超时，请重新连接。');
+      if (reason instanceof TypeError) throw new Error('无法连接服务器，请检查网络后重试。');
+      throw reason;
+    }
+  }
   try {
     setMultiDeviceEnabled(false);
     if (androidChat) {
@@ -175,7 +205,8 @@ async function initialize(automatic = false) {
         manualEntryRequired.value = !!token && androidSession.requiresLogin();
       }
     }
-    const options = await authRequest<{ multiDevice?: boolean; mode: 'invite'; qqAvailable?: boolean; initialized?: boolean }>('options', 'GET', undefined, request.signal);
+    const options = await readLogin('loginOptions', () =>
+      authRequest<{ multiDevice?: boolean; mode: 'invite'; qqAvailable?: boolean; initialized?: boolean }>('options', 'GET', undefined, request.signal));
     if (request.signal.aborted) return;
     if (options.mode !== 'invite') throw new Error('服务器尚未启用邀请登录，请联系服主。');
     if (androidChat && options.initialized !== true) throw new Error('服务器尚未激活，请联系服主。');
@@ -183,13 +214,18 @@ async function initialize(automatic = false) {
     qqAvailable.value = Boolean(options.qqAvailable && (!androidChat || androidQq));
     initialized.value = typeof options.initialized === 'boolean' ? options.initialized : null;
     // 只让服务器确认账号和有效期，不缓存上次的身份或权限。
-    const response = await authenticatedFetch('/api/auth/me', {
-      signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]),
+    const restoredUser = await readLogin('loginSession', async (): Promise<AuthUser | null> => {
+      const response = await authenticatedFetch('/api/auth/me', {
+        signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]),
+      });
+      if (request.signal.aborted || response.status === 401) return null;
+      if (!response.ok) throw new ApiRequestError(response.status, 'SESSION_RESTORE_FAILED', '无法恢复登录，请稍后重试。');
+      const account: AuthUser = await response.json();
+      if (!account?.id) throw new Error('无法恢复登录，请稍后重试。');
+      return account;
     });
     if (request.signal.aborted) return;
-    if (response.ok) {
-      const restoredUser: AuthUser = await response.json();
-      if (request.signal.aborted) return;
+    if (restoredUser) {
       qq.cancel();
       entryUser.value = restoredUser;
       const previousPreference = autoLogin.value;
@@ -204,8 +240,7 @@ async function initialize(automatic = false) {
         if (automatic && preference.enabled && !preference.manualEntryRequired && !accessOffer.value) { user.value = restoredUser; entryUser.value = null; }
       }
     }
-    else if (response.status === 401) entryUser.value = null;
-    else throw new Error('无法恢复登录，请稍后重试。');
+    else entryUser.value = null;
   } catch (exception) {
     if (!request.signal.aborted) {
       error.value = androidChat && exception instanceof TypeError
@@ -215,6 +250,7 @@ async function initialize(automatic = false) {
   } finally {
     if (initializationRequest === request) {
       initializationRequest = null;
+      reconnecting.value = false;
       if (!disposed) ready.value = true;
     }
   }
@@ -554,7 +590,8 @@ onMounted(async () => {
         <h1>一起开黑，一起看</h1>
         <p>登录 LycanSync，继续和朋友一起玩。</p>
         <p v-if="groupInvitation">登录本服账号后，可以确认加入邀请中的群组。</p>
-        <p v-if="!ready">正在连接服务器…</p>
+        <p v-if="reconnecting" role="status">正在重新连接服务器…</p>
+        <p v-else-if="!ready">正在连接服务器…</p>
         <template v-else-if="ready">
           <div v-if="entryUser" class="account-preview" data-identity="account">
             <img v-if="entryUser.avatar" :src="entryUser.avatar" alt="账号头像" referrerpolicy="no-referrer" data-identity-avatar />
@@ -569,14 +606,14 @@ onMounted(async () => {
               <p v-else-if="initialized === true && multiDeviceEnabled()">已有账号可用已登录的设备确认登录。首次加入请使用邀请链接。</p>
               <p v-else-if="initialized === true && qqAvailable">已绑定 QQ 的账号可直接登录。首次注册请先打开邀请链接。</p>
               <p v-else-if="initialized === true">使用服主分享的邀请链接即可加入。更换设备或需要重新登录时，请向服主获取新的恢复链接。</p>
-              <p v-else-if="!androidChat">暂时无法确认服务器是否已激活，请重新连接。</p>
+              <p v-else-if="!androidChat && !error">暂时无法确认服务器是否已激活，请重新连接。</p>
             </div>
           </template>
-          <div v-if="error && !removeConfirm" class="button-actions">
-            <button :disabled="submitting || logoutBusy || removing || qq.busy.value" @click="initialize()">重新连接</button>
-          </div>
         </template>
         <p v-if="error && !removeConfirm && !logoutTarget" role="alert" class="auth-error">{{ error }}</p>
+        <div v-if="ready && error && !removeConfirm && !logoutTarget" class="button-actions">
+          <button :disabled="submitting || logoutBusy || removing || qq.busy.value" @click="initialize()">重新连接</button>
+        </div>
         <section v-if="ready" class="auth-server-settings">
           <template v-if="!entryUser && !storedOnDevice">
             <ManualAccessLink v-if="androidChat && initialized && !multiDeviceEnabled()" v-model:checking="checkingLink"

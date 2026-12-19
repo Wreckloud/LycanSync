@@ -57,7 +57,7 @@ if (devRendererUrl && (devRendererUrl.protocol !== 'http:' || devRendererUrl.hos
   throw new Error('开发前端必须使用本机 http://127.0.0.1 地址。');
 }
 const apiRoutePolicies = new Map([
-  ['GET /api/auth/options', { public: true }],
+  ['GET /api/auth/options', { public: true, loginRead: true }],
   ['POST /api/auth/access/preview', { public: true }],
   ['POST /api/auth/access/redeem', { public: true, savesSession: true }],
   ['GET /api/auth/account', {}],
@@ -101,7 +101,7 @@ const apiRoutePolicies = new Map([
   ['GET /api/auth/server-management/groups', {}],
   ['GET /api/auth/server-management/members', {}],
   ['GET /api/system/initialization', { public: true }],
-  ['GET /api/auth/me', {}],
+  ['GET /api/auth/me', { loginRead: true }],
   ['GET /api/auth/session', {}],
   ['PUT /api/auth/me', { maxBodyBytes: 3 * 1024 * 1024 }],
   ['POST /api/auth/logout', { clearsSession: true }],
@@ -803,6 +803,7 @@ async function serveApplication(request, managedDownload = false) {
     const tokenRequest = request.method === 'POST' && url.pathname === '/api/rtc/token'
       ? { startedAt: performance.now() } : null;
     let failureMessage = '无法读取请求内容，请重试。';
+    let loginSignal;
     let ownsLogin = false;
     let loginRevision;
     try {
@@ -868,6 +869,7 @@ async function serveApplication(request, managedDownload = false) {
           AbortSignal.timeout(routePolicy.reportTransfer || chatFileRead ? 30 * 60_000
             : routePolicy.longPolling ? 52_000 : 15000)]),
       };
+      if (routePolicy.loginRead) loginSignal = options.signal;
       const response = streamingUpload ? await uploadChatFile(net, transport, target, options)
         : await transport.fetch(target, options);
       if (tokenRequest) {
@@ -924,7 +926,19 @@ async function serveApplication(request, managedDownload = false) {
           ? { 'X-Lycan-Session-Expired': currentSessionUnauthorized ? 'true' : 'false' } : {}),
         'Cache-Control': 'no-store',
       } });
-    } catch {
+    } catch (error) {
+      // 主进程和页面都有超时限制，先到的代理超时也要让登录页识别。
+      if (loginSignal && !request.signal.aborted && (loginSignal.reason?.name === 'TimeoutError'
+          || error?.name === 'TimeoutError' || /^net::ERR_(CONNECTION_)?TIMED_OUT$/.test(error?.message))) {
+        return Response.json({ message: '连接服务器超时，请重新连接。' }, { status: 504, headers: { 'Cache-Control': 'no-store' } });
+      }
+      // 页面只能看到 502，区分本机读取失败、网络错误与服务器直接返回的 502。
+      if (routePolicy.loginRead && !request.signal.aborted) {
+        const networkError = loginSignal && typeof error?.message === 'string'
+          ? error.message.match(/^net::ERR_[A-Z0-9_]{1,64}$/)?.[0] : undefined;
+        void writeMediaDiagnostic({ stage: 'loginProxyFailure', requestKind: url.pathname === '/api/auth/me' ? 'session' : 'options',
+          outcome: loginSignal ? 'networkError' : 'localError', networkError });
+      }
       if (ownsLogin && loginRevision !== sessionRevision) return Response.json({ detail: '登录流程已变化，请重新确认。' }, { status: 409 });
       return Response.json({ message: failureMessage }, { status: 502, headers: { 'Cache-Control': 'no-store' } });
     } finally {
@@ -1153,9 +1167,20 @@ ipcMain.handle('update:restart', async (event) => {
   const result = await startupUpdate.install();
   if (result.error) throw new Error('更新未完成，请重试或重新打开应用。');
 });
-ipcMain.on('app:startup-timing', (event, stage, durationMs) => {
-  if (!trustedSender(event) || !['loginDataReady', 'loginReady'].includes(stage) || startupUiTimings.has(stage)
-      || typeof durationMs !== 'number' || !Number.isFinite(durationMs) || durationMs < 0 || durationMs > 300_000) return;
+ipcMain.on('app:startup-timing', (event, stage, durationMs, details) => {
+  if (!trustedSender(event) || !Number.isFinite(durationMs) || durationMs < 0 || durationMs > 300_000) return;
+  if (stage === 'loginOptions' || stage === 'loginSession') {
+    const { trigger, outcome, httpStatus } = details ?? {};
+    if (!['startup', 'retry', 'manual'].includes(trigger)
+        || !['success', 'noSession', 'timeout', 'networkError', 'httpError', 'failed'].includes(outcome)) return;
+    const key = stage + ':' + trigger + ':' + outcome;
+    if (startupUiTimings.has(key)) return;
+    startupUiTimings.add(key);
+    void writeMediaDiagnostic({ stage, durationMs: Math.round(durationMs), trigger, outcome,
+      ...(Number.isInteger(httpStatus) && httpStatus >= 400 && httpStatus <= 599 ? { httpStatus } : {}) });
+    return;
+  }
+  if (!['loginDataReady', 'loginReady'].includes(stage) || startupUiTimings.has(stage)) return;
   startupUiTimings.add(stage);
   void writeMediaDiagnostic({ stage, durationMs: Math.round(durationMs), processUptimeMs: Math.round(process.uptime() * 1000) });
 });

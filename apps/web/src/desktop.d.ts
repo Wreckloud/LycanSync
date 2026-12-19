@@ -210,6 +210,11 @@ interface Window {
     restartForUpdate(): Promise<void>;
     skipStartupUpdate(): Promise<void>;
     reportStartupTiming(stage: 'loginDataReady' | 'loginReady', durationMs: number): void;
+    reportStartupTiming(stage: 'loginOptions' | 'loginSession', durationMs: number, details: {
+      trigger: 'startup' | 'retry' | 'manual';
+      outcome: 'success' | 'noSession' | 'timeout' | 'networkError' | 'httpError' | 'failed';
+      httpStatus?: number;
+    }): void;
     reportVoiceJoinTiming(timing: { durationMs: number; preflightMs: number; tokenMs: number; connectMs: number; roomReadyMs: number;
       microphoneMs: number; listeningMs: number; microphoneEnabled: boolean }): void;
     reportCapturePickerTiming(stage: 'screenPickerSourcesReady' | 'screenPickerPreviewReady' | 'screenPickerVisibleReady' | 'screenPickerSelectionReady' | 'screenPickerClosed', durationMs: number,

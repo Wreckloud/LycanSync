@@ -38,7 +38,8 @@ function setup() {
   };
   // 执行正式恢复、兑换接入和销毁回调；HTTP 返回顺序由测试控制。
   const app = runInNewContext(`${compiled}\n({ initialize, acceptSession, expired })`, {
-    ...state, Error, AbortController, AbortSignal, onScopeDispose: (callback: () => void) => { dispose = callback; },
+    ...state, Error, AbortController, AbortSignal, performance, reconnecting: ref(false),
+    onScopeDispose: (callback: () => void) => { dispose = callback; },
   }) as {
     initialize(): Promise<void>; acceptSession(result: { user: AuthUser; sessionToken: string }): void; expired(): void;
   };

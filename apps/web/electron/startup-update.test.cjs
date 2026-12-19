@@ -417,7 +417,7 @@ test('安装计时只接受当前版本及有界数字，不带入其他安装�
   }
 });
 
-test('登录计时仅接受可信页面的两个固定阶段，每次启动每阶段最多一条', () => {
+test('登录计时只接受可信页面的已知字段，连接重试与首次读取分开记录', () => {
   const main = readFileSync(join(__dirname, 'main.cjs'), 'utf8');
   const start = main.indexOf("ipcMain.on('app:startup-timing'");
   const end = main.indexOf("ipcMain.handle('update:skip'", start);
@@ -435,9 +435,19 @@ test('登录计时仅接受可信页面的两个固定阶段，每次启动每�
   timing({ trusted: true }, 'loginDataReady', 150.4);
   timing({ trusted: true }, 'loginReady', 1000);
   timing({ trusted: true }, 'loginReady', 1001);
+  timing({ trusted: false }, 'loginOptions', 100, { trigger: 'startup', outcome: 'timeout' });
+  timing({ trusted: true }, 'loginOptions', 100, { trigger: 'startup', outcome: 'private' });
+  timing({ trusted: true }, 'loginOptions', 100, { trigger: 'private', outcome: 'timeout' });
+  timing({ trusted: true }, 'loginOptions', 15000, { trigger: 'startup', outcome: 'timeout', httpStatus: 504, message: 'private' });
+  timing({ trusted: true }, 'loginOptions', 15001, { trigger: 'startup', outcome: 'timeout' });
+  timing({ trusted: true }, 'loginOptions', 84.6, { trigger: 'retry', outcome: 'success', httpStatus: 'private' });
+  timing({ trusted: true }, 'loginSession', 32, { trigger: 'manual', outcome: 'noSession' });
   assert.deepEqual(entries.map(entry => JSON.parse(entry)), [
     { stage: 'loginDataReady', durationMs: 150, processUptimeMs: 1235 },
     { stage: 'loginReady', durationMs: 1000, processUptimeMs: 1235 },
+    { stage: 'loginOptions', durationMs: 15000, trigger: 'startup', outcome: 'timeout', httpStatus: 504 },
+    { stage: 'loginOptions', durationMs: 85, trigger: 'retry', outcome: 'success' },
+    { stage: 'loginSession', durationMs: 32, trigger: 'manual', outcome: 'noSession' },
   ]);
 });
 

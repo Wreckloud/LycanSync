@@ -1,5 +1,43 @@
 import { expect, test, type Page } from '@playwright/test';
 
+test('桌面启动连续超时后只显示连接提示，手动重连恢复账号卡片', async ({ page }, testInfo) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'lycanDesktop', { value: {
+      getAutoLogin: async () => ({ enabled: true, manualEntryRequired: false }),
+      getAccessLink: async () => null, onAccessLink: () => () => {},
+      getUpdateState: async () => ({ phase: 'ready' }), runStartupUpdate: async () => ({ phase: 'ready' }),
+      onUpdateState: () => () => {}, onClose: () => () => {}, onMaximizedChange: () => () => {},
+      isMaximized: async () => false,
+      getServerSettings: async () => ({ apiUrl: 'https://test.invalid', editable: true }),
+    } });
+  });
+  let attempts = 0;
+  let finishRetry!: () => void;
+  const retry = new Promise<void>(resolve => { finishRetry = resolve; });
+  await page.route(url => url.pathname.startsWith('/api/'), route => route.fulfill({ status: 503 }));
+  await page.route('**/api/auth/options', async route => {
+    attempts++;
+    if (attempts === 2) await retry;
+    await route.fulfill(attempts <= 2 ? { status: 504, json: { message: 'signal timed out' } }
+      : { json: { mode: 'invite', initialized: true } });
+  });
+  await page.route('**/api/auth/me', route => route.fulfill({ json: { id: 'member', nickname: '测试账号', avatar: '' } }));
+  await page.goto('/');
+  const card = page.locator('.auth-card');
+  try {
+    await expect(card.getByRole('status')).toHaveText('正在重新连接服务器…');
+    await card.screenshot({ path: testInfo.outputPath('login-retry.png'), animations: 'disabled' });
+  } finally { finishRetry(); }
+  await expect(card.getByRole('alert')).toHaveText('连接服务器超时，请重新连接。');
+  await expect(card).not.toContainText(/激活|signal timed out/);
+  expect(attempts).toBe(2);
+  await card.screenshot({ path: testInfo.outputPath('login-timeout.png'), animations: 'disabled' });
+  await card.getByRole('button', { name: '重新连接' }).click();
+  await expect(card.getByText('测试账号')).toBeVisible();
+  await expect(card.getByRole('alert')).toHaveCount(0);
+  expect(attempts).toBe(3);
+});
+
 async function entry(page: Page, administrator = true, bound = false, qqAvailable = false) {
   const calls: string[] = [];
   await page.route(url => url.pathname.startsWith('/api/'), route => route.fulfill({ status: 503, json: { detail: '未提供的测试接口' } }));
