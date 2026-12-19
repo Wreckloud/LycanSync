@@ -55,7 +55,7 @@ body { height: auto; min-width: 320px; overflow: auto; }
 .preview-activity { max-width: 250px; }
 .preview-group-heading { min-height: 42px; }
 .preview-group-heading h1 { margin: 0; font-size: 22px; line-height: 32px; }
-.preview-call-stage.callbar { position: relative; min-height: 64px; padding: 12px; border: 1px solid var(--border-soft); border-radius: 6px; }
+.preview-call-stage.callbar { position: relative; justify-content: flex-end; min-height: 64px; padding: 12px; border: 1px solid var(--border-soft); border-radius: 6px; }
 .preview-member-strip { display: flex; gap: 12px; width: max-content; padding: 4px 0; }
 .preview-member { display: grid; justify-items: center; gap: 6px; width: 140px; padding: 14px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); font-size: 13px; }
 .preview-member > span { display: grid; place-items: center; width: 70px; height: 60px; color: var(--muted); }
