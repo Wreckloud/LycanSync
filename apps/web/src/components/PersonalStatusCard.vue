@@ -73,11 +73,11 @@ function openRecordings() {
           </div>
           <InlineFeedback :message="presenceError" />
         </div>
-        <button type="button" @click="selectSettings('account')"><Pencil :size="15" />编辑个人资料</button>
-        <button v-if="hasRecordings" type="button" @click="openRecordings"><Film :size="15" />录像管理</button>
-        <button type="button" @click="selectSettings('shortcuts')"><Keyboard :size="15" />快捷键</button>
-        <div class="personal-menu-session">
-          <button type="button" @click="logout"><LogOut :size="15" />退出登录</button>
+        <button type="button" class="menu-action" @click="selectSettings('account')"><Pencil :size="15" />编辑个人资料</button>
+        <button v-if="hasRecordings" type="button" class="menu-action" @click="openRecordings"><Film :size="15" />录像管理</button>
+        <button type="button" class="menu-action" @click="selectSettings('shortcuts')"><Keyboard :size="15" />快捷键</button>
+        <div class="menu-session">
+          <button type="button" class="menu-action is-danger" @click="logout"><LogOut :size="15" />退出登录</button>
         </div>
       </div>
     </ProfilePopover>
@@ -92,8 +92,6 @@ function openRecordings() {
 .personal-menu-actions { display: grid; padding-top: 4px; border-top: 1px solid var(--border-soft); }
 .personal-presence-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 38px; font-size: 13px; color: var(--muted); }
 .personal-presence-label { display: flex; align-items: center; gap: 8px; }
-.personal-menu-actions > button, .personal-menu-session > button { display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; height: 32px; padding: 7px 0; border: 0; background: transparent; color: var(--muted); font-size: 13px; line-height: 18px; text-align: left; }
-.personal-menu-actions > button:hover:not(:disabled), .personal-menu-session > button:hover:not(:disabled) { color: var(--text); }
-.personal-menu-session { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--border-soft); }
-.personal-menu-session button { color: var(--danger); }
+/* 扩展悬停底色，图标仍对齐上方的在线状态。 */
+.personal-menu-actions .menu-action { margin-inline: calc(-1 * var(--menu-row-inset)); width: calc(100% + 2 * var(--menu-row-inset)); }
 </style>

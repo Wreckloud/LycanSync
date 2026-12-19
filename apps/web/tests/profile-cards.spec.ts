@@ -608,6 +608,11 @@ test('个人面板固定在个人栏上方，切换状态不移动，窄窗可�
   await expect(statusTrigger.getByRole('button', { name: '在线', exact: true })).toHaveAttribute('aria-pressed', 'true');
   expect(await menu.boundingBox()).toEqual(original);
   await page.setViewportSize({ width: 440, height: 320 });
+  // 切入窄布局时成员栏会收起，个人菜单随入口一起关闭。
+  await expect(menu).toHaveCount(0);
+  await page.getByRole('button', { name: '群成员和设置' }).click();
+  await trigger.click();
+  await expect(menu).toHaveCSS('opacity', '1');
   await expect.poll(async () => {
     const bounds = await menu.boundingBox();
     return Boolean(bounds && bounds.x >= 7 && bounds.y >= 7
