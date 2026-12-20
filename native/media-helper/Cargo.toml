@@ -8,6 +8,7 @@ publish = false
 shared-texture-smoke = []
 
 [dependencies]
+lycansync-window-source = { path = "../window-source" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

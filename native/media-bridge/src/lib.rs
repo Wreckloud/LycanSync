@@ -332,24 +332,16 @@ mod windows_bridge {
         param: windows::Win32::Foundation::LPARAM,
     ) -> windows::core::BOOL {
         use windows::Win32::UI::WindowsAndMessaging::{
-            GW_OWNER, GWL_EXSTYLE, GetWindow, GetWindowLongPtrW, GetWindowTextW,
-            GetWindowThreadProcessId, IsWindowVisible, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            GW_OWNER, GetWindow, GetWindowThreadProcessId,
         };
         let titles = unsafe { &mut *(param.0 as *mut HashMap<u32, String>) };
         let mut pid = 0;
         unsafe { GetWindowThreadProcessId(window, Some(&mut pid)) };
         if let std::collections::hash_map::Entry::Vacant(title) = titles.entry(pid)
-            && unsafe { IsWindowVisible(window) }.as_bool()
             && unsafe { GetWindow(window, GW_OWNER) }.is_err()
-            && unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) }
-                & ((WS_EX_TOOLWINDOW.0 | WS_EX_NOACTIVATE.0) as isize)
-                == 0
+            && let Some(source) = lycansync_window_source::selectable_window(window)
         {
-            let mut text = [0u16; 256];
-            let length = unsafe { GetWindowTextW(window, &mut text) };
-            if length > 0 {
-                title.insert(String::from_utf16_lossy(&text[..length as usize]));
-            }
+            title.insert(source.title);
         }
         true.into()
     }

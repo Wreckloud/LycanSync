@@ -1,9 +1,9 @@
 //! 来源注册表用 revision 管理可见 ID，并保存后续采集所需的目标身份。
 
 use crate::protocol::{ErrorCode, VideoSource, VideoSourceKind};
+use lycansync_window_source::clean_title;
 
 pub const MAX_VIDEO_SOURCES: usize = 128;
-pub const MAX_TITLE_BYTES: usize = 128;
 
 #[derive(Clone)]
 pub(super) enum CaptureTarget {
@@ -182,17 +182,6 @@ fn same_target(left: &CaptureTarget, right: &CaptureTarget) -> bool {
     }
 }
 
-pub fn clean_title(title: &str) -> String {
-    let mut cleaned = String::with_capacity(title.len().min(MAX_TITLE_BYTES));
-    for character in title.chars().filter(|character| !character.is_control()) {
-        if cleaned.len() + character.len_utf8() > MAX_TITLE_BYTES {
-            break;
-        }
-        cleaned.push(character);
-    }
-    cleaned
-}
-
 #[derive(Default)]
 pub(super) struct DiscoveryRuntime {
     #[cfg(target_os = "windows")]
@@ -262,11 +251,9 @@ pub(super) mod windows;
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        CaptureTarget, DiscoveredSource, MAX_TITLE_BYTES, MAX_VIDEO_SOURCES, SourceRegistry,
-        clean_title,
-    };
+    use super::{CaptureTarget, DiscoveredSource, MAX_VIDEO_SOURCES, SourceRegistry, clean_title};
     use crate::protocol::{OutboundEvent, PROTOCOL_VERSION, VideoSource, VideoSourceKind};
+    use lycansync_window_source::MAX_TITLE_BYTES;
 
     fn discovered(kind: VideoSourceKind, title: &str) -> DiscoveredSource {
         discovered_target(kind, title, 1)

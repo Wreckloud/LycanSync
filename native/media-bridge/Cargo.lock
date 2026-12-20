@@ -137,9 +137,17 @@ dependencies = [
 name = "lycansync-shared-texture-bridge"
 version = "0.1.0"
 dependencies = [
+ "lycansync-window-source",
  "napi",
  "napi-build",
  "napi-derive",
+ "windows",
+]
+
+[[package]]
+name = "lycansync-window-source"
+version = "0.1.0"
+dependencies = [
  "windows",
 ]
 

@@ -4,14 +4,13 @@ use super::{CaptureTarget, DiscoveredSource, MAX_VIDEO_SOURCES, clean_title};
 use crate::protocol::{
     AnnotationWindow, Capability, ErrorCode, MonitorBounds, VideoSource, VideoSourceKind,
 };
+use lycansync_window_source::{is_cloaked, selectable_window};
 use std::collections::HashMap;
 use std::sync::Arc;
 use windows::Win32::Foundation::{
     CloseHandle, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, POINT, RECT,
 };
-use windows::Win32::Graphics::Dwm::{
-    DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
-};
+use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     ClientToScreen, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORENUMPROC,
     MONITORINFOEXW,
@@ -29,10 +28,9 @@ use windows::Win32::UI::HiDpi::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GCW_ATOM, GW_HWNDPREV, GWL_EXSTYLE, GWL_STYLE, GetClassLongPtrW, GetClassNameW,
-    GetClientRect, GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowPlacement,
-    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
-    MONITORINFOF_PRIMARY, WINDOWPLACEMENT, WNDENUMPROC, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_MAXIMIZE, WS_MINIMIZE,
+    GetClientRect, GetForegroundWindow, GetWindow, GetWindowLongPtrW, GetWindowRect,
+    GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, MONITORINFOF_PRIMARY,
+    WNDENUMPROC, WS_MAXIMIZE, WS_MINIMIZE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
@@ -229,12 +227,11 @@ unsafe extern "system" fn enumerate_window(window: HWND, parameter: LPARAM) -> B
     if context.sources.len() >= MAX_CALLBACK_SOURCES {
         return BOOL(1);
     }
-    if !unsafe { IsWindowVisible(window) }.as_bool() {
+    let Some(source) = selectable_window(window) else {
         return BOOL(1);
-    }
+    };
     let mut process_id = 0;
     unsafe { GetWindowThreadProcessId(window, Some(&mut process_id)) };
-    let extended_style = unsafe { GetWindowLongPtrW(window, GWL_EXSTYLE) };
     // 只在本次快照内缓存，同进程多窗口不重复查路径，避免跨快照复用旧 PID。
     let excluded = *context
         .excluded_processes
@@ -248,56 +245,21 @@ unsafe extern "system" fn enumerate_window(window: HWND, parameter: LPARAM) -> B
                 is_client_executable(&path, context.client_executable.as_deref())
             })
         });
-    if excluded
-        || is_helper_window_style(extended_style)
-        || is_shell_window(window)
-        || is_cloaked(window)
-    {
-        return BOOL(1);
-    }
-    let mut title_buffer = [0u16; 1024];
-    let title_length = unsafe { GetWindowTextW(window, &mut title_buffer) };
-    if title_length <= 0 {
-        return BOOL(1);
-    }
-    let title = clean_title(&String::from_utf16_lossy(
-        &title_buffer[..title_length as usize],
-    ));
-    if title.is_empty() {
+    if excluded {
         return BOOL(1);
     }
     let Some(identity) = window_identity(window, context.observer) else {
         return BOOL(1);
     };
-    let minimized = unsafe { IsIconic(window) }.as_bool();
-    let mut rect = RECT::default();
-    if minimized {
-        // 最小化时当前矩形可能为空；选择器使用还原尺寸，真实共享仍以首帧为准。
-        let mut placement = WINDOWPLACEMENT {
-            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
-            ..Default::default()
-        };
-        if unsafe { GetWindowPlacement(window, &mut placement) }.is_err() {
-            return BOOL(1);
-        }
-        rect = placement.rcNormalPosition;
-    } else if unsafe { GetWindowRect(window, &mut rect) }.is_err() {
-        return BOOL(1);
-    }
-    let width = rect.right.saturating_sub(rect.left);
-    let height = rect.bottom.saturating_sub(rect.top);
-    if width <= 0 || height <= 0 {
-        return BOOL(1);
-    }
     context.sources.push(DiscoveredSource {
         source: VideoSource {
             source_id: String::new(),
             kind: VideoSourceKind::Window,
-            title,
-            width: width as u32,
-            height: height as u32,
+            title: source.title,
+            width: source.width,
+            height: source.height,
             primary: false,
-            minimized,
+            minimized: source.minimized,
             window_id: Some((window.0 as usize).to_string()),
             monitor_origin: None,
         },
@@ -339,31 +301,6 @@ unsafe extern "system" fn find_monitor(
         return BOOL(1);
     }
     BOOL(1)
-}
-
-fn is_shell_window(window: HWND) -> bool {
-    let mut class_name = [0u16; 256];
-    let length = unsafe { GetClassNameW(window, &mut class_name) };
-    if length <= 0 {
-        return false;
-    }
-    matches!(
-        String::from_utf16_lossy(&class_name[..length as usize]).as_str(),
-        "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
-    )
-}
-fn is_cloaked(window: HWND) -> bool {
-    let mut cloaked = 0u32;
-    unsafe {
-        DwmGetWindowAttribute(
-            window,
-            DWMWA_CLOAKED,
-            &mut cloaked as *mut u32 as *mut _,
-            std::mem::size_of_val(&cloaked) as u32,
-        )
-    }
-    .map(|_| cloaked != 0)
-    .unwrap_or(true)
 }
 
 fn window_identity(window: HWND, observer: &mut WindowObserver) -> Option<WindowIdentity> {
@@ -617,11 +554,6 @@ fn process_executable(process_id: u32) -> Option<String> {
     (queried.is_ok() && closed.is_ok()).then(|| String::from_utf16_lossy(&path[..length as usize]))
 }
 
-fn is_helper_window_style(extended_style: isize) -> bool {
-    let helper_style_bits = WS_EX_TOOLWINDOW.0 as isize | WS_EX_NOACTIVATE.0 as isize;
-    extended_style & helper_style_bits != 0
-}
-
 fn parent_process_id() -> Option<u32> {
     let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }.ok()?;
     if snapshot == INVALID_HANDLE_VALUE {
@@ -705,9 +637,8 @@ fn read_window_fingerprint(window: HWND) -> Option<WindowFingerprint> {
 #[cfg(test)]
 mod tests {
     use super::{
-        WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_MAXIMIZE, WS_MINIMIZE, is_client_executable,
-        is_helper_window_style, prefers_game_window_capture, should_exclude_window,
-        stable_window_style,
+        WS_MAXIMIZE, WS_MINIMIZE, is_client_executable, prefers_game_window_capture,
+        should_exclude_window, stable_window_style,
     };
 
     #[test]
@@ -779,14 +710,5 @@ mod tests {
             Some(r"D:\app\electron.exe")
         ));
         assert!(!is_client_executable(r"D:\Programs\msedge.exe", None));
-    }
-
-    #[test]
-    fn classifies_tool_and_non_activatable_windows_as_helpers() {
-        assert!(is_helper_window_style(WS_EX_TOOLWINDOW.0 as isize));
-        assert!(is_helper_window_style(WS_EX_NOACTIVATE.0 as isize));
-        assert!(!is_helper_window_style(0));
-        // 分层和置顶样式本身不用于判定窗口是否为辅助窗口。
-        assert!(!is_helper_window_style(0x0008_0000 | 0x0000_0008));
     }
 }
