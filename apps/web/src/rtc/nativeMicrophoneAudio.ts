@@ -121,18 +121,12 @@ export class NativeMicrophoneAudioSession {
       if (this.stopped) throw new Error('microphoneSessionStopped');
       this.track = this.createLocalTrack(destination.stream.getAudioTracks()[0], this.context);
       this.nativeStartCommand = this.desktop.startNativeMicrophone(sessionId, settings, this.inputDeviceId, this.pushToTalk);
-      try { await this.nativeStartCommand; }
-      catch (error) {
-        // 主进程拒绝了新会话，仍在使用设备的是另一个会话。
-        if (error instanceof Error && /(?:^|: )microphoneCaptureAlreadyRunning$/.test(error.message)) {
-          this.nativeStartCommand = undefined;
-        }
-        throw error;
-      }
+      await this.nativeStartCommand;
       this.started = true;
       this.setTransmission(this.pushToTalk, false);
       if (this.stopped) throw new Error('microphoneSessionStopped');
     } catch (error) {
+      if (captureAlreadyRunning(error)) this.nativeStartCommand = undefined;
       try {
         await this.stop('startFailure');
       } catch (cleanupError) {
@@ -156,7 +150,7 @@ export class NativeMicrophoneAudioSession {
       this.removeErrorListener = undefined;
       // 先请求宿主停止，再关闭音频线程。两边并行释放，不等待设备启动或进程退出。
       const nativeStop = this.nativeStartCommand && this.sessionId
-        ? stopCapture(this.desktop, this.sessionId, source, this.onStopPending) : undefined;
+        ? stopCapture(this.desktop, this.sessionId, source, this.nativeStartCommand, this.onStopPending) : undefined;
       this.started = false;
       // stopped 已使迟到回调失效。能否重开取决于采集、轨道和音频上下文是否都已停止。
       for (const release of [removeErrors, () => node?.port.close(), () => node?.disconnect()]) {
@@ -199,15 +193,24 @@ export class NativeMicrophoneAudioSession {
   }
 }
 
+function captureAlreadyRunning(error: unknown) {
+  return error instanceof Error && /(?:^|: )microphoneCaptureAlreadyRunning$/.test(error.message);
+}
+
 async function stopCapture(desktop: NativeMicrophoneDesktopBridge, sessionId: string, source: MicrophoneStopSource,
-  onStopPending: NativeMicrophoneOptions['onStopPending']) {
+  startCommand: Promise<unknown>, onStopPending: NativeMicrophoneOptions['onStopPending']) {
   async function confirm() {
     try {
       await desktop.stopNativeMicrophone(sessionId, source);
       return true;
     } catch (error) {
-      // Electron 给异常加上调用前缀。只有宿主超时可以复核，其他清理错误仍需上报。
-      if (onStopPending && error instanceof Error && /(?:^|: )microphoneCaptureStopFailed$/.test(error.message)) return false;
+      if (!(error instanceof Error)) throw error;
+      if (/(?:^|: )microphoneCaptureSessionMismatch$/.test(error.message)) {
+        // 取消可能早于启动回复。确认本次申请被拒后，就没有本次采集需要释放。
+        const refused = await startCommand.then(() => false, captureAlreadyRunning);
+        if (refused) return true;
+      }
+      if (onStopPending && /(?:^|: )microphoneCaptureStopFailed$/.test(error.message)) return false;
       throw error;
     }
   }

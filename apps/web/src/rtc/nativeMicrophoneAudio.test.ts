@@ -209,6 +209,32 @@ describe('NativeMicrophoneAudioSession cleanup failures', () => {
     expect(h.close).toHaveBeenCalledOnce();
   });
 
+  it.each([true, false])('取消先于启动回复，只有明确未取得设备才能忽略会话不匹配（被占用=%s）', async busy => {
+    const h = cleanupHarness();
+    const reply = deferred<void>();
+    h.started.mockImplementation(async () => {
+      await reply.promise;
+      if (busy) throw new Error('Error: microphoneCaptureAlreadyRunning');
+      return h.format;
+    });
+    h.stopped.mockRejectedValue(new Error('Error: microphoneCaptureSessionMismatch'));
+    const starting = h.start().catch((error: Error) => error);
+    await vi.waitFor(() => expect(h.started).toHaveBeenCalledOnce());
+    const stopping = h.session.stop('test');
+    const result = stopping.catch((error: Error) => error);
+    await vi.waitFor(() => expect(h.stopped).toHaveBeenCalledOnce());
+    reply.resolve();
+    if (busy) {
+      expect(await result).toBeUndefined();
+      expect(await starting).toMatchObject({ message: 'Error: microphoneCaptureAlreadyRunning' });
+    } else {
+      expect(await result).toMatchObject({ message: 'Error: microphoneCaptureSessionMismatch' });
+      expect(await starting).toBeInstanceOf(AggregateError);
+    }
+    expect(h.track.stop).toHaveBeenCalledOnce();
+    expect(h.close).toHaveBeenCalledOnce();
+  });
+
   it('requests native stop before pending startup completes and still waits for cleanup acknowledgement', async () => {
     const harness = cleanupHarness();
     const nativeReady = deferred<typeof harness.format>();
