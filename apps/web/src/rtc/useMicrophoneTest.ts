@@ -33,6 +33,12 @@ interface TestSession {
 
 const SETTINGS_NOTICE = '停止并重新试听后，部分声音处理设置才会生效。';
 const CLEANUP_NOTICE = '停止麦克风试听时发生问题，请重启应用后再试。';
+const STOP_PENDING = '麦克风试听仍在关闭，请稍后重试。';
+class MicrophoneTestStopPending extends Error {}
+
+export function microphoneTestStopMessage(error: unknown) {
+  return error instanceof MicrophoneTestStopPending ? STOP_PENDING : CLEANUP_NOTICE;
+}
 
 function captureMessage(error: unknown, desktop: boolean) {
   if (error instanceof Error) {
@@ -42,6 +48,7 @@ function captureMessage(error: unknown, desktop: boolean) {
     }
     if (error.name === 'NotReadableError') return '无法使用麦克风，请检查录音权限或是否被其他程序占用。';
     if (error.message === 'microphoneProcessingFailed') return '麦克风声音处理失败，请重新试听。';
+    if (/(?:^|: )microphoneCaptureAlreadyRunning$/.test(error.message)) return '麦克风仍被占用，请稍后重新试听。';
     if (error.message === 'platformUnsupported') return '当前系统不支持此麦克风采集方式。';
   }
   return desktop ? '无法开始试听，请检查所选麦克风和 Windows 录音权限。'
@@ -56,48 +63,64 @@ export function useMicrophoneTest(options: MicrophoneTestOptions) {
   let session: TestSession | undefined;
   let cleanup: Promise<void> = Promise.resolve();
   let cleanupFailed = false;
+  let confirmStop: (() => Promise<boolean>) | undefined;
   const preferences = options.preferences;
+
+  async function checkPreviousStop() {
+    if (confirmStop && !await confirmStop()) return false;
+    confirmStop = undefined;
+    return true;
+  }
 
   function stop(): Promise<void> {
     const previous = session;
-    if (!previous) return cleanup;
+    if (!previous && (!confirmStop || cleanupFailed || state.value !== 'idle')) return cleanup;
     // 先撤销启动资格，迟到的采集结果只释放，不能重新开始播放。
     session = undefined;
     state.value = 'stopping';
     inputLevelPercent.value = 0;
-    if (previous.meterTimer !== undefined) clearInterval(previous.meterTimer);
-    previous.outputBinding?.release();
-    const playbackStop = Promise.resolve().then(() => previous.loopback.stop());
-    const nativeStop = Promise.resolve().then(() => previous.native?.stop('test'));
-    // 停止可能先于启动完成；先观察拒绝，后面仍统一等待并报告。
-    void playbackStop.catch(() => {});
-    void nativeStop.catch(() => {});
-    cleanup = (async () => {
-      await previous.starting;
-      const results = await Promise.allSettled([
-        playbackStop,
-        nativeStop,
-        Promise.resolve().then(() => previous.removeEndedListener?.()),
-        Promise.resolve().then(() => previous.meter?.disconnect()),
-        Promise.resolve().then(async () => {
-          // 处理器不拥有浏览器原始采集；两者都释放，不停止借来的通话音轨。
-          try { await previous.processor?.destroy(); }
-          finally { previous.browserTrack?.stop(); }
-        }),
-        Promise.resolve().then(() => previous.context.state !== 'closed' ? previous.context.close() : undefined),
-      ]);
-      const errors = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
-        .map((result) => result.reason);
-      if (errors.length) throw new AggregateError(errors, CLEANUP_NOTICE);
-    })().catch((error) => {
+    const task = previous ? releaseSession(previous) : checkPreviousStop();
+    cleanup = task.catch(error => {
       cleanupFailed = true;
       notice.value = CLEANUP_NOTICE;
       console.error('麦克风试听清理未完成', error);
       throw error;
+    }).then(() => {
+      // 只有页面资源已释放且原生宿主还在退出时，才允许下次操作单独复核。
+      if (confirmStop) {
+        notice.value = STOP_PENDING;
+        throw new MicrophoneTestStopPending(STOP_PENDING);
+      }
+      if (notice.value === STOP_PENDING) notice.value = '';
     }).finally(() => { state.value = 'idle'; });
     // 切栏和销毁不等待 UI；入房及开麦调用方仍等待同一个清理结果。
     void cleanup.catch(() => {});
     return cleanup;
+  }
+
+  async function releaseSession(previous: TestSession) {
+    if (previous.meterTimer !== undefined) clearInterval(previous.meterTimer);
+    // 先请求停止，不能等设备启动完成。迟到的浏览器采集由下面的分支释放。
+    const stopping = Promise.allSettled([
+      Promise.resolve().then(() => previous.loopback.stop()),
+      Promise.resolve().then(() => previous.native?.stop('test')),
+    ]);
+    for (const release of [previous.outputBinding?.release, previous.removeEndedListener, previous.meter?.disconnect]) {
+      try { release?.(); }
+      catch (error) { console.warn('麦克风试听监听或电平计清理失败', error); }
+    }
+    await previous.starting;
+    const local = await Promise.allSettled([
+      Promise.resolve().then(async () => {
+        // 处理器不拥有浏览器原始采集；两者都释放，不停止借来的通话音轨。
+        try { await previous.processor?.destroy(); }
+        finally { previous.browserTrack?.stop(); }
+      }),
+      Promise.resolve().then(() => previous.context.state !== 'closed' ? previous.context.close() : undefined),
+    ]);
+    const errors = [...await stopping, ...local].filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+      .map(result => result.reason);
+    if (errors.length) throw new AggregateError(errors, CLEANUP_NOTICE);
   }
 
   async function start() {
@@ -137,10 +160,16 @@ export function useMicrophoneTest(options: MicrophoneTestOptions) {
       if (current.outputBinding) await Promise.all([current.outputBinding.ready, current.context.resume()]);
       else await current.context.resume();
       if (session !== current) return;
+      if (confirmStop) {
+        const confirmed = await checkPreviousStop();
+        if (session !== current) return;
+        if (!confirmed) { void stop(); return; }
+      }
       if (!current.borrowed) {
         if (options.desktop) {
           current.native = new NativeMicrophoneAudioSession(options.desktop, {
             deviceId: preferences.inputDeviceId.value,
+            onStopPending: confirm => { confirmStop = confirm; },
             onError: (code) => {
               if (session !== current) return;
               notice.value = captureMessage(new Error(code), true);

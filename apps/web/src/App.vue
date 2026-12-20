@@ -47,7 +47,7 @@ import { currentVoiceSession, type VoiceSession } from './rtc/tokenApi';
 import { multiDeviceEnabled } from './auth/multiDevice';
 import { screenAnnotationsKey } from './rtc/screenAnnotations';
 import { readDesktopAnnotationPreference, readScreenAnnotationPreference, saveDesktopAnnotationPreference, saveScreenAnnotationPreference } from './settings/screenSharePreferences';
-import { useMicrophoneTest } from './rtc/useMicrophoneTest';
+import { microphoneTestStopMessage, useMicrophoneTest } from './rtc/useMicrophoneTest';
 import { useLocalVoiceActivity } from './rtc/useLocalVoiceActivity';
 import { useMicrophoneDevices } from './rtc/useMicrophoneDevices';
 import { useAudioOutput } from './rtc/useAudioOutput';
@@ -981,7 +981,7 @@ async function closeSettings() {
   await nextTick();
   settingsReturnFocus.value?.focus();
   try { await stopped; }
-  catch { if (!appDisposed) viewerNotice.value = '停止麦克风试听时发生问题，请重启应用后再试。'; }
+  catch (error) { if (!appDisposed) viewerNotice.value = microphoneTestStopMessage(error); }
 }
 
 async function finishSettingsLeave() {

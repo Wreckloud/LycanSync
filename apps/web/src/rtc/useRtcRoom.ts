@@ -13,6 +13,7 @@ import { DEFAULT_AUDIO_PREFERENCES, normalizeAudioVolume, unappliedCaptureProces
   type AudioProcessingSettings } from './audioPreferences';
 import { ENTRANCE_SOUND_MAX_BYTES, ENTRANCE_SOUND_TOPIC, isSupportedEntranceSoundType } from './entranceSound';
 import { MicrophoneAudioProcessor } from './microphoneAudioProcessor';
+import { microphoneTestStopMessage } from './useMicrophoneTest';
 import { NativeScreenVideoSession } from './nativeScreenVideo';
 import type { ScreenSharePreferences } from '../settings/screenSharePreferences';
 import { screenAudioPublication, type ApplicationAudioSource } from './applicationAudio';
@@ -518,11 +519,11 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       if (options?.events?.beforeMicrophoneChange) {
         joinStage.value = 'microphone';
         try { await options.events.beforeMicrophoneChange(); }
-        catch {
+        catch (error) {
           if (request.signal.aborted) return false;
           request.abort();
           status.value = 'idle';
-          notice.value = '停止麦克风试听时发生问题，请重启应用后再加入语音。';
+          notice.value = microphoneTestStopMessage(error);
           return false;
         }
       }
@@ -1149,8 +1150,8 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     try {
       if (options?.events?.beforeMicrophoneChange) {
         try { await options.events.beforeMicrophoneChange(); }
-        catch {
-          if (isCurrentTask()) notice.value = '停止麦克风试听时发生问题，请重启应用后再使用麦克风。';
+        catch (error) {
+          if (isCurrentTask()) notice.value = microphoneTestStopMessage(error);
           // 可选试听的清理失败不能阻止用户关麦；只拦住新采集。
           if (enabled || !isCurrentTask()) return;
         }

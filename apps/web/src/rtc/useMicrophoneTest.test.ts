@@ -2,14 +2,16 @@ import { effectScope, nextTick, ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AudioPresets, Track } from 'livekit-client';
 import { useAudioPreferences } from './useAudioPreferences';
-import { useMicrophoneTest } from './useMicrophoneTest';
+import { microphoneTestStopMessage, useMicrophoneTest } from './useMicrophoneTest';
 import type { NativeMicrophoneDesktopBridge } from './nativeMicrophoneAudio';
 
 const mocks = vi.hoisted(() => ({
   inputRms: 0.25,
   createTrack: vi.fn(), nativeStart: vi.fn(), nativeStop: vi.fn(), nativeConfigure: vi.fn(),
   playbackStart: vi.fn(), playbackStop: vi.fn(), setVolume: vi.fn(),
+  disconnectMeter: vi.fn(),
   nativeError: undefined as ((code: string) => void) | undefined,
+  stopPending: undefined as ((confirm: () => Promise<boolean>) => void) | undefined,
   playbackStopped: undefined as (() => void) | undefined,
   processors: [] as Array<{ init: ReturnType<typeof vi.fn>; destroy: ReturnType<typeof vi.fn>;
     setInputGain: ReturnType<typeof vi.fn>; setVoiceEnhancement: ReturnType<typeof vi.fn> }>,
@@ -34,7 +36,10 @@ vi.mock('./nativeMicrophoneAudio', () => ({
     private stopping?: Promise<void>;
     private stopped = false;
     track = { mediaStreamTrack: { readyState: 'live' } };
-    constructor(_desktop: unknown, options: { onError: (code: string) => void }) { mocks.nativeError = options.onError; }
+    constructor(_desktop: unknown, options: { onError: (code: string) => void; onStopPending?: typeof mocks.stopPending }) {
+      mocks.nativeError = options.onError;
+      mocks.stopPending = options.onStopPending;
+    }
     async start(_id: string, settings: unknown) {
       this.starting = mocks.nativeStart(settings);
       await this.starting;
@@ -124,7 +129,7 @@ beforeEach(() => {
     state = 'running';
     resume = vi.fn(async () => {});
     close = vi.fn(async () => { this.state = 'closed'; });
-    createMediaStreamSource = () => ({ connect: vi.fn(), disconnect: vi.fn() });
+    createMediaStreamSource = () => ({ connect: vi.fn(), disconnect: mocks.disconnectMeter });
     createAnalyser = () => ({ fftSize: 512, getFloatTimeDomainData: (samples: Float32Array) => {
       for (let index = 0; index < samples.length; index++) {
         samples[index] = Math.SQRT2 * mocks.inputRms * Math.sin(2 * Math.PI * index / 32);
@@ -310,6 +315,62 @@ describe('独立麦克风测试', () => {
     expect(test.state.value).toBe('listening');
     await test.stop();
     scope.stop();
+  });
+
+  it('试听电平计断开失败不阻止释放麦克风或再次试听', async () => {
+    const { test, scope } = setup(true);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    mocks.disconnectMeter.mockImplementationOnce(() => { throw new Error('meter disconnect failed'); });
+    try {
+      await test.start();
+      await test.stop();
+      expect(warn).toHaveBeenCalledOnce();
+      expect(mocks.nativeStop).toHaveBeenCalledOnce();
+      await test.start();
+      expect(test.state.value).toBe('listening');
+    } finally { scope.stop(); warn.mockRestore(); }
+  });
+
+  it('试听停止超时后，入房和开麦可共用复核，确认退出前不再启动', async () => {
+    const { test, scope } = setup(true);
+    const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+    mocks.nativeStop.mockImplementationOnce(() => mocks.stopPending!(confirm));
+    try {
+      await test.start();
+      await expect(test.stop().catch(microphoneTestStopMessage)).resolves.toContain('稍后重试');
+      expect(test.notice.value).not.toContain('重启');
+      const retry = test.stop();
+      expect(test.stop()).toBe(retry);
+      await expect(retry).rejects.toThrow('稍后重试');
+      expect(confirm).toHaveBeenCalledOnce();
+      expect(mocks.nativeStart).toHaveBeenCalledOnce();
+      await test.stop();
+      expect(test.notice.value).toBe('');
+      expect(mocks.nativeStop).toHaveBeenCalledOnce();
+      expect(mocks.playbackStop).toHaveBeenCalledOnce();
+      await test.start();
+      expect(test.state.value).toBe('listening');
+      expect(mocks.nativeStart).toHaveBeenCalledTimes(2);
+    } finally { scope.stop(); }
+  });
+
+  it.each([false, true])('直接重新试听先确认旧进程退出，期间取消不能打开新设备（取消=%s）', async cancel => {
+    const { test, scope } = setup(true);
+    const confirmed = deferred<boolean>();
+    const confirm = vi.fn(() => confirmed.promise);
+    mocks.nativeStop.mockImplementationOnce(() => mocks.stopPending!(confirm));
+    try {
+      await test.start();
+      await expect(test.stop()).rejects.toThrow('稍后重试');
+      const retry = test.start();
+      await vi.waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+      expect(mocks.nativeStart).toHaveBeenCalledOnce();
+      const stopping = cancel ? test.stop() : undefined;
+      confirmed.resolve(true);
+      await Promise.all([retry, stopping]);
+      expect(mocks.nativeStart).toHaveBeenCalledTimes(cancel ? 1 : 2);
+      expect(test.state.value).toBe(cancel ? 'idle' : 'listening');
+    } finally { scope.stop(); }
   });
 
   it('清理失败保留错误并拒绝下一次采集，调用方不能越过停止确认', async () => {
