@@ -37,7 +37,7 @@ function setup(automaticDefault = false, participants: Participant[] = []) {
   const room = shallowRef<Room | null>({} as Room);
   const settings = { quality: 'standard', customQuality: { resolution: 1080, fps: 60 } as CustomScreenShareQuality,
     inputGain: 1, outputVolume: 1, screenShareVolume: 1,
-    voiceVolumeBalance: false, lowLatency: true,
+    voiceVolumeBalance: false,
     noiseSuppression: true, autoGainControl: true, voiceEnhancement: true, echoCancellation: false,
     viewerCount: 1 };
   const exportDiagnosticReport = vi.fn(async (_text: string) => ({ saved: true }));
@@ -714,30 +714,16 @@ it('报告只导出诊断字段，摘要包含各阶段证据和编码网络统�
   expect(result.samples[0].streams[0].layers[0]).toMatchObject({ receiveLossPercent: null, jitterBufferMs: null, packetSendDelayMs: null });
 });
 
-it('通话中切换低延迟只划分接收段，跨模式的音视频区间不算入新样本', async () => {
-  const { report, settings, exportDiagnosticReport } = setup();
-  collect.mockImplementation(async () => {
-    const next = snapshot();
-    const playoutPreference = settings.lowLatency ? 0 : 'auto';
-    next.streams.push({ ...next.streams[0], direction: '接收', playoutPreference });
-    next.audio.push({ identity: 'friend', direction: '接收', source: 'microphone', playoutPreference,
-      channels: 1, sampleRate: 48000, jitterMs: 2, packetsLost: 0,
-      quality: { intervalMs: 2000, receivedPackets: 100, lostPackets: 0, lossPercent: 0, discardedPackets: 0,
-        concealedSamples: 0, silentConcealedSamples: 0, concealmentEvents: 0, concealmentPercent: 0,
-        jitterBufferMs: 30, jitterBufferMinimumMs: 15, jitterBufferTargetMs: 20 } });
-    return next;
+it('接收语音导出实际缓冲、最低缓冲、目标缓冲和补音比例', () => {
+  const sample = snapshot();
+  sample.audio.push({ identity: 'friend', direction: '接收', source: 'microphone',
+    channels: 1, sampleRate: 48000, jitterMs: 2, packetsLost: 0,
+    quality: { intervalMs: 2000, receivedPackets: 100, lostPackets: 0, lossPercent: 0, discardedPackets: 0,
+      concealedSamples: 960, silentConcealedSamples: 0, concealmentEvents: 1, concealmentPercent: 1,
+      jitterBufferMs: 30, jitterBufferMinimumMs: 15, jitterBufferTargetMs: 20 } });
+  expect(diagnosticReportSample(sample, new Map()).audio[0].quality).toMatchObject({
+    jitterBufferMs: 30, jitterBufferMinimumMs: 15, jitterBufferTargetMs: 20, concealmentPercent: 1,
   });
-  report.start(); await vi.advanceTimersByTimeAsync(2000);
-  settings.lowLatency = false;
-  await vi.advanceTimersByTimeAsync(4000);
-  report.stop(); await report.save('');
-  const { samples, summary } = JSON.parse(exportDiagnosticReport.mock.calls[0][0]);
-  expect(samples[1].streams[1].playoutPreference).toBe(0);
-  expect(samples[2].streams[0].segmentReason).toBe('continuation');
-  expect(samples[2].streams[1]).toMatchObject({ segmentReason: 'latency-mode-change', playoutPreference: 'auto', layers: [{ jitterBufferMs: null }] });
-  expect(samples[2].audio[0].quality).toBeNull();
-  expect(samples[3].audio[0]).toMatchObject({ playoutPreference: 'auto', quality: { jitterBufferMinimumMs: 15, jitterBufferTargetMs: 20 } });
-  expect(summary.segments).toMatchObject([{}, { lowLatency: true }, { lowLatency: false }]);
 });
 
 it('接收帧时序和缓冲目标不跨画质边界，导出不包含原始时间戳', async () => {

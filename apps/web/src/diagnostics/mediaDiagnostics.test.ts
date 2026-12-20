@@ -60,7 +60,7 @@ it('旧房间的轨道不回包时仍读取本机进程并在下一周期记录�
   const report = scope.run(() => useDiagnosticReport({ room: () => room.value, automaticDefault: false,
     participants: () => (room.value === old.room ? old : next).participants.slice(0, 1),
     settings: () => ({ quality: 'standard', customQuality: { resolution: 1080, fps: 60 }, inputGain: 1, outputVolume: 1,
-      screenShareVolume: 1, voiceVolumeBalance: false, lowLatency: true, noiseSuppression: true, autoGainControl: true,
+      screenShareVolume: 1, voiceVolumeBalance: false, noiseSuppression: true, autoGainControl: true,
       voiceEnhancement: true, echoCancellation: false, viewerCount: 1 }) }))!;
   try {
     report.setViewing(true);
@@ -436,7 +436,6 @@ it('语音补偿区间在统计失败、静音和轨道移除后重新建立，�
     packetsReceived: 100, packetsLost: 0, packetsDiscarded: 5, totalSamplesReceived: 48000, concealedSamples: 0,
     transportId: 'audio-transport' };
   const track = { mediaStreamTrack: { id: 'voice-track', getSettings: () => ({}) },
-    receiver: { jitterBufferTarget: 0 as number | null },
     getRTCStatsReport: vi.fn(async () => new Map<string, object>([['audio', stats],
       ['audio-transport', { type: 'transport', selectedCandidatePairId: 'audio-pair' }],
       ['audio-pair', { type: 'candidate-pair', state: 'succeeded', remoteCandidateId: 'audio-remote' }],
@@ -447,11 +446,9 @@ it('语音补偿区间在统计失败、静音和轨道移除后重新建立，�
   const sampler = createMediaDiagnosticsSampler();
   const initial = (await sampler.collect(room, [remote])).audio[0];
   expect(initial.iceProtocol).toBe('tcp');
-  expect(initial.playoutPreference).toBe(0);
-  track.receiver.jitterBufferTarget = null;
   expect(initial.quality?.lossPercent).toBeNull();
   stats = { ...stats, timestamp: 3000, packetsReceived: 190, packetsLost: 10, packetsDiscarded: 8, totalSamplesReceived: 144000, concealedSamples: 4800 };
-  expect((await sampler.collect(room, [remote])).audio[0]).toMatchObject({ playoutPreference: 'auto',
+  expect((await sampler.collect(room, [remote])).audio[0]).toMatchObject({
     quality: { lossPercent: 10, concealmentPercent: 5, discardedPackets: 3 } });
   stats = { ...stats, timestamp: 4000, packetsReceived: 235 };
   track.getRTCStatsReport.mockResolvedValueOnce(new Map([

@@ -19,15 +19,13 @@ test('共享指令到画面响应及音画偏差', async ({}, testInfo) => {
       if (message.text().startsWith('continuity:')) console.info(message.text());
     });
     await page.waitForFunction(() => 'livekit' in window);
-    const result = await page.evaluate(async ({ url, publisherToken, receiverToken, options, seconds, lowLatency }) => {
+    const result = await page.evaluate(async ({ url, publisherToken, receiverToken, options, seconds }) => {
       const sdk = (window as unknown as { livekit: typeof import('livekit-client') }).livekit;
-      const { startLowLatency } = await import('/lowLatency.js' as string) as typeof import('../../src/rtc/lowLatency');
       const { observeScreenShareView } = await import('/screenShareViewing.js' as string) as typeof import('../../src/rtc/screenShareViewing');
       const { screenShareQuality, screenShareThumbnailPreset } = await import('/screenShareQuality.js' as string) as typeof import('../../src/rtc/screenShareQuality');
       const quality = screenShareQuality('highFrameRate');
       const publisher = new sdk.Room({ adaptiveStream: false, dynacast: true });
       const receiver = new sdk.Room({ adaptiveStream: false });
-      const restore = lowLatency ? startLowLatency(receiver) : undefined;
       const canvas = document.createElement('canvas');
       canvas.width = quality.width;
       canvas.height = quality.height;
@@ -127,8 +125,7 @@ test('共享指令到画面响应及音画偏差', async ({}, testInfo) => {
         const [stats, soundStats, outbound] = await Promise.all([
           remoteTrack?.getRTCStatsReport(), remoteSound?.getRTCStatsReport(), track.sender?.getStats(),
         ]);
-        const row: ContinuitySample = { at: performance.now(), drawn, displayed,
-          videoTargetMs: remoteTrack?.receiver?.jitterBufferTarget, audioTargetMs: remoteSound?.receiver?.jitterBufferTarget };
+        const row: ContinuitySample = { at: performance.now(), drawn, displayed };
         stats?.forEach(stat => {
           if (stat.type === 'inbound-rtp' && stat.kind === 'video') Object.assign(row, {
             decoded: stat.framesDecoded, received: stat.framesReceived, width: stat.frameWidth, height: stat.frameHeight,
@@ -197,11 +194,10 @@ test('共享指令到画面响应及音画偏差', async ({}, testInfo) => {
           await wait(Math.max(0, start + i * 2000 - performance.now()));
           await sample();
         }
-        return { lowLatency, timeOrigin: performance.timeOrigin, markers, samples };
+        return { timeOrigin: performance.timeOrigin, markers, samples };
       } finally {
         clearInterval(timer);
         view?.stop();
-        restore?.();
         remoteTrack?.detach(remote.video);
         remoteSound?.detach(sink);
         local.stop();
@@ -212,7 +208,7 @@ test('共享指令到画面响应及音画偏差', async ({}, testInfo) => {
         for (const t of [...stream.getTracks(), ...sound.stream.getTracks()]) t.stop();
       }
     }, { url: server.livekitUrl, options: server.connectOptions, publisherToken: server.publisherToken, receiverToken: server.receiverToken,
-      seconds, lowLatency: process.env.LYCANSYNC_BENCHMARK_LOW_LATENCY !== '0' });
+      seconds });
     const report = testInfo.outputPath('continuity.json');
     const summary = summarizeContinuity(result.markers, result.samples);
     writeFileSync(report, JSON.stringify({ ...result, summary }, null, 2));

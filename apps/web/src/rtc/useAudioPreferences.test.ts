@@ -14,6 +14,20 @@ function memoryStorage() {
 afterEach(() => vi.useRealTimers());
 
 describe('useAudioPreferences', () => {
+  it('加载旧设置时保留设备和音量，下次保存时移除废弃字段', () => {
+    const storage = memoryStorage();
+    const key = 'lycansync.audio-preferences.v1.local-user';
+    storage.values.set(key, JSON.stringify({ lowLatency: false, inputDeviceId: 'mic', outputVolume: 0.8 }));
+    const scope = effectScope();
+    const preferences = scope.run(() => useAudioPreferences('local-user', storage))!;
+    expect(storage.setItem).not.toHaveBeenCalled();
+    preferences.setInputGain(1.4);
+    scope.stop();
+    const saved = JSON.parse(storage.values.get(key)!);
+    expect(saved).toMatchObject({ inputDeviceId: 'mic', outputVolume: 0.8, inputGain: 1.4 });
+    expect(saved).not.toHaveProperty('lowLatency');
+  });
+
   it('保存失败保留当前音量并显示错误，重试保存最新状态后清除错误且不再重复写入', () => {
     vi.useFakeTimers();
     const storage = memoryStorage();
@@ -47,15 +61,12 @@ describe('useAudioPreferences', () => {
     expect(preferences.processing).toEqual(disabled);
     expect(preferences.inputGain.value).toBe(1.4);
     expect(preferences.voiceVolumeBalance.value).toBe(true);
-    expect(preferences.lowLatency.value).toBe(true);
-    preferences.setLowLatency(false);
     vi.advanceTimersByTime(150);
     expect(storage.setItem).toHaveBeenCalledTimes(1);
     scope.stop();
     const next = effectScope();
     const restored = next.run(() => useAudioPreferences('local-user', storage))!;
     expect(restored.processing).toEqual(disabled);
-    expect(restored.lowLatency.value).toBe(false);
     expect(restored.setProcessing({ echoCancellation: true, noiseSuppression: true,
       autoGainControl: true, voiceEnhancement: true })).toBe(true);
     next.stop();

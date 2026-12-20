@@ -51,11 +51,11 @@ export async function startEncodingBenchmarkServer(interactive = false) {
   }
   const sdk = readFileSync(resolve('node_modules/livekit-client/dist/livekit-client.esm.mjs'));
   // 测试直接加载生产需求合并及编码更新函数，不复制另一套实现。
-  const modules = new Map(['screenShareViewing', 'screenShareQuality', 'screenShareEncoding', 'lowLatency', 'applicationAudio'].map((name) => {
+  const modules = new Map(['screenShareViewing', 'screenShareQuality', 'screenShareEncoding'].map((name) => {
     const source = readFileSync(resolve(`src/rtc/${name}.ts`), 'utf8');
     const script = transpileModule(source, { compilerOptions: { module: ModuleKind.ESNext, target: ScriptTarget.ES2022 } })
       .outputText.replace(/(['"])livekit-client\1/g, "'/livekit.js'")
-      .replace(/(['"])\.\/(screenShareQuality|applicationAudio)\1/g, "'/$2.js'");
+      .replace(/(['"])\.\/screenShareQuality\1/g, "'/screenShareQuality.js'");
     return [`/${name}.js`, script];
   }));
   const server = createServer((req, res) => {

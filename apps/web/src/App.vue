@@ -212,7 +212,6 @@ async function changeScreenShareAudio(enabled: boolean) {
   return true;
 }
 const rtc = reactive(useRtcRoom({
-  lowLatency: () => audioPreferences.lowLatency.value,
   inputDeviceId: audioPreferences.inputDeviceId.value,
   screenShareQuality: captureQuality.value,
   customScreenShareQuality: captureCustomQuality.value,
@@ -921,15 +920,13 @@ watch(recording.noticeEvent, event => {
 watch(audioOutput.notice, message => {
   if (message && (!settingsOpen.value || settingsSection.value !== 'audio')) showAppNotice(message, 'audioOutput');
 }, { flush: 'sync' });
-const audioPreferenceFeedbackVisible = computed(() => settingsOpen.value
-  && (settingsSection.value === 'audio' || settingsSection.value === 'experimental'));
 watch(audioPreferences.persistenceError, message => {
-  if (message && !audioPreferenceFeedbackVisible.value) showAppNotice(message, 'audioPreferences');
+  if (message && (!settingsOpen.value || settingsSection.value !== 'audio')) showAppNotice(message, 'audioPreferences');
   else if (!message && appNotice.value?.source === 'audioPreferences') dismissAppNotice();
 });
 watch([settingsOpen, settingsSection], () => {
-  if (settingsOpen.value && ((settingsSection.value === 'audio' && appNotice.value?.source === 'audioOutput')
-      || (audioPreferenceFeedbackVisible.value && appNotice.value?.source === 'audioPreferences')
+  if (settingsOpen.value && ((settingsSection.value === 'audio'
+      && (appNotice.value?.source === 'audioOutput' || appNotice.value?.source === 'audioPreferences'))
       || (settingsSection.value === 'recording' && appNotice.value?.source === 'recording' && !appNotice.value.kind))) {
     dismissAppNotice();
   }
@@ -1550,7 +1547,6 @@ const diagnosticReport = useDiagnosticReport({
       || transferringFiles(),
   },
   settings: () => ({ quality: rtc.currentScreenShareQuality, customQuality: rtc.currentCustomScreenShareQuality,
-    lowLatency: audioPreferences.lowLatency.value,
     inputGain: inputGain.value, outputVolume: outputVolume.value,
     screenShareVolume: focusedShareVolume.value, voiceVolumeBalance: voiceVolumeBalance.value,
     ...audioProcessing, viewerCount: viewingWindows.value?.count ?? 0 }),

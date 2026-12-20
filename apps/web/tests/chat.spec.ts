@@ -1211,7 +1211,7 @@ test('贴纸先加入草稿，和文件按顺序发送，引用跟随正文或�
   await peer.close();
 });
 
-test('聊天操作固定靠右，调整实验性低延迟模式保留草稿和附件', async ({ page }, testInfo) => {
+test('聊天操作固定靠右，进出设置保留草稿和附件', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1024, height: 640 });
   await openComposer(page);
   const button = (name: string) => page.getByRole('button', { name, exact: true });
@@ -1219,25 +1219,14 @@ test('聊天操作固定靠右，调整实验性低延迟模式保留草稿和�
   const input = page.getByRole('textbox', { name: '消息内容' });
   const add = button('添加文件');
   const send = button('发送消息');
-  const lowLatency = page.getByRole('checkbox', { name: '低延迟模式' });
   const sticker = button('贴纸');
-  const openExperiments = async () => {
-    await button('设置').click();
-    await button('实验性功能').click();
-  };
 
   await expect(send).toBeDisabled();
   await input.fill('周末一起玩吗？');
   expect((await sticker.boundingBox())!.x).toBeGreaterThan((await input.boundingBox())!.x);
   const iconColor = await add.evaluate(button => getComputedStyle(button).color);
   await composer.screenshot({ path: testInfo.outputPath('default.png'), animations: 'disabled' });
-  await openExperiments();
-  await expect(lowLatency).toBeChecked();
-  await expect(page.getByRole('checkbox', { name: /聊天操作靠右|聊天贴纸/ })).toHaveCount(0);
-  await page.locator('.settings-view').screenshot({ path: testInfo.outputPath('experiments.png'), animations: 'disabled' });
-  await lowLatency.uncheck();
-  await expect.poll(() => page.evaluate(id => JSON.parse(localStorage.getItem(
-    'lycansync.audio-preferences.v1.' + id) ?? '{}').lowLatency, user.id)).toBe(false);
+  await button('设置').click();
   await button('返回应用').click();
   await expect(input).toHaveValue('周末一起玩吗？');
   await expect(add).toHaveCSS('color', iconColor);
@@ -1271,9 +1260,8 @@ test('聊天操作固定靠右，调整实验性低延迟模式保留草稿和�
   await expect(composer.locator('.composer-attachment-name')).toHaveText('路线.txt');
   await page.mouse.move(10, 10);
   await composer.screenshot({ path: testInfo.outputPath('multiline.png'), animations: 'disabled' });
-  await openExperiments();
-  await expect(lowLatency).not.toBeChecked();
-  await lowLatency.check();
+  await button('设置').click();
+  await button('语音与音频').click();
   await button('返回应用').click();
   await expect(sticker).toBeVisible();
   await expect(input).toHaveValue('这是路线\n周六见');

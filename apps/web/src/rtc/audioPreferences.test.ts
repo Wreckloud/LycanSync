@@ -28,7 +28,6 @@ describe('audioPreferences', () => {
       outputVolume: 0.8,
       musicVolume: 0.62, backgroundMediaVolume: 0.13, focusedShareVolume: 0.65, focusedMediaBackground: 'keep',
       voiceVolumeBalance: true,
-      lowLatency: false,
       echoCancellation: true,
       noiseSuppression: false,
       autoGainControl: true,
@@ -48,7 +47,6 @@ describe('audioPreferences', () => {
       outputVolume: 0.8,
       musicVolume: 0.62, backgroundMediaVolume: 0.13, focusedShareVolume: 0.65, focusedMediaBackground: 'keep',
       voiceVolumeBalance: true,
-      lowLatency: false,
       echoCancellation: true,
       noiseSuppression: false,
       autoGainControl: true,
@@ -61,7 +59,6 @@ describe('audioPreferences', () => {
       participantLastAudibleShareVolumes: { 'user-remote': 0.25 },
     });
     expect(loadAudioPreferences('other-user', storage).outputVolume).toBe(1);
-    expect(loadAudioPreferences('other-user', storage).lowLatency).toBe(true);
   });
 
   it('损坏的本地设置回退到安全默认值', () => {

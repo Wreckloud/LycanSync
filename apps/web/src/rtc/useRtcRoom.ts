@@ -27,7 +27,6 @@ import { DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY, DEFAULT_SCREEN_SHARE_QUALITY, reco
 import { syncScreenShareViewing } from './screenShareViewing';
 import { startRoomLatency } from './roomLatency';
 import type { FileTrafficState } from '../../electron/chat-pacing.mjs';
-import { startLowLatency } from './lowLatency';
 import { startScreenShareReceiveProtection } from './screenShareReceiveProtection';
 
 type RoomStatus = 'idle' | 'joining' | 'connected' | 'reconnecting';
@@ -87,7 +86,6 @@ interface RoomTrackRegistry {
 }
 
 interface RtcRoomOptions {
-  lowLatency?: () => boolean;
   inputDeviceId?: string;
   screenShareQuality?: ScreenShareQualityId;
   customScreenShareQuality?: CustomScreenShareQuality;
@@ -177,10 +175,6 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   }, { flush: 'sync' });
   watch(() => status.value === 'connected' ? room.value : null, (current, _, onCleanup) => {
     if (current) onCleanup(startRoomLatency(current, options?.events?.fileTraffic));
-  }, { flush: 'sync' });
-  watch(() => status.value === 'connected' && (options?.lowLatency?.() ?? DEFAULT_AUDIO_PREFERENCES.lowLatency)
-    ? room.value : null, (current, _, onCleanup) => {
-    if (current) onCleanup(startLowLatency(current));
   }, { flush: 'sync' });
   watch(() => {
     const current = room.value;

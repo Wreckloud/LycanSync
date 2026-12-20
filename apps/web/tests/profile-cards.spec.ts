@@ -959,7 +959,7 @@ test('桌面设置的各栏目显示图标，窄栏保持图文对齐', async ({
   await page.goto('/');
   await page.getByRole('button', { name: '设置', exact: true }).click();
   const sidebar = page.getByRole('navigation', { name: '设置栏目' });
-  const sections = ['账号设置', '语音与音频', '音效', '快捷键', '共享与录制', '屏幕覆盖', '客户端', '实验性功能', '服主管理'];
+  const sections = ['账号设置', '语音与音频', '音效', '快捷键', '共享与录制', '屏幕覆盖', '客户端', '服主管理'];
   await expect(sidebar.getByRole('button')).toHaveText(sections);
   await expect(sidebar.locator('button > svg[aria-hidden="true"][width="16"][height="16"]')).toHaveCount(sections.length);
   await expect(sidebar.getByRole('button', { name: '服主管理', exact: true }).locator('svg.lucide-server')).toHaveCount(1);
@@ -968,7 +968,8 @@ test('桌面设置的各栏目显示图标，窄栏保持图文对齐', async ({
   await page.setViewportSize({ width: 520, height: 820 });
   await sidebar.getByRole('button', { name: '屏幕覆盖', exact: true }).press('Enter');
   await expect(sidebar.getByRole('button', { name: '屏幕覆盖', exact: true })).toHaveAttribute('aria-current', 'page');
-  await expect(sidebar).toHaveCSS('width', '132px');
+  await expect(sidebar.locator('.settings-navigation')).toHaveCSS('flex-direction', 'row');
+  await expect(sidebar.getByRole('button', { name: '屏幕覆盖', exact: true })).toBeInViewport();
   expect(await sidebar.getByRole('button').evaluateAll(buttons => buttons.every(button => button.scrollWidth <= button.clientWidth))).toBe(true);
   await sidebar.screenshot({ path: testInfo.outputPath('settings-icons-narrow.png'), animations: 'disabled' });
 });

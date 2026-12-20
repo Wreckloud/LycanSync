@@ -103,10 +103,6 @@ it('关闭只移除展示，旧错误不挡成功，同文案的新操作重新�
     settingsOpen.value = true;
     await nextTick();
     expect(state.appNotice.value).toBeNull();
-    settingsSection.value = 'experimental';
-    audioPreferences.persistenceError.value = '低延迟设置未能保存。';
-    await nextTick();
-    expect(state.appNotice.value).toBeNull();
     settingsOpen.value = false;
     audioPreferences.persistenceError.value = '';
     await nextTick();

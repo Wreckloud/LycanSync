@@ -22,8 +22,6 @@ export interface ContinuitySample {
   audioPackets?: number;
   energy?: number;
   concealed?: number;
-  videoTargetMs?: number | null;
-  audioTargetMs?: number | null;
   freeze?: number;
   encoded?: number;
   encodeSeconds?: number;

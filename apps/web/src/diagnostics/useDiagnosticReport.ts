@@ -17,7 +17,6 @@ const AUTOMATIC_DIAGNOSTICS_KEY = 'lycansync.automatic-diagnostics';
 type DiagnosticSettings = { quality: string; customQuality?: CustomScreenShareQuality;
   inputGain: number; outputVolume: number; screenShareVolume: number;
   voiceVolumeBalance: boolean;
-  lowLatency: boolean;
   noiseSuppression: boolean; autoGainControl: boolean; voiceEnhancement: boolean; echoCancellation: boolean;
   viewerCount: number };
 type ReportSettings = DiagnosticSettings & { bitrateMode: 'recommended' | 'manual' | null;
@@ -191,7 +190,6 @@ function summarizeSegments(samples: DiagnosticSample[], clientVersion: string, d
     if (first.stream.direction === '发送' && !evidence[3].available) warnings.add('没有有效的新接收报告，不能据此判断发送网络正常或异常。');
     return {
       segmentId, member: first.stream.member, direction: first.stream.direction,
-      ...(first.stream.direction === '接收' && { lowLatency: first.sample.requestedSettings.lowLatency }),
       clientVersion, captureMode: first.stream.direction === '发送'
         ? native?.captureBackend ?? (desktop ? '桌面采集方式未取得' : '浏览器屏幕采集') : null,
       quality: first.stream.direction === '发送' ? first.sample.requestedSettings.quality : null,
@@ -288,7 +286,6 @@ export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, alias
       playbackFrames: numeric(stream.playbackFrames), playbackFps: numeric(stream.playbackFps),
       playbackIntervalMs: numeric(stream.playbackIntervalMs),
       playbackDrops: numeric(stream.playbackDrops),
-      ...(stream.direction === '接收' && { playoutPreference: stream.playoutPreference === 'auto' ? 'auto' : numeric(stream.playoutPreference) }),
       frameTiming: stream.direction === '接收' && stream.frameTiming ? {
         received: numeric(stream.frameTiming.received), captured: numeric(stream.frameTiming.captured),
         receiveToDisplayMs: numeric(stream.frameTiming.receiveToDisplayMs),
@@ -361,7 +358,6 @@ export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, alias
       ...(audio.source === 'microphone' && audio.microphoneReference && /^[0-9a-f]{24}$/.test(audio.microphoneReference)
         ? { microphoneReference: audio.microphoneReference } : {}),
       ...(audio.statsSampledAt ? { statsSampledAt: audio.statsSampledAt } : {}),
-      ...(audio.direction === '接收' && { playoutPreference: audio.playoutPreference === 'auto' ? 'auto' : numeric(audio.playoutPreference) }),
       sampleRate: numeric(audio.sampleRate), channels: numeric(audio.channels), packetsLost: numeric(audio.packetsLost),
       iceProtocol: audio.iceProtocol === 'udp' || audio.iceProtocol === 'tcp' ? audio.iceProtocol : null,
       uplink: audio.uplink && { intervalMs: numeric(audio.uplink.intervalMs), sentPackets: numeric(audio.uplink.sentPackets),
@@ -626,12 +622,6 @@ export function useDiagnosticReport(options: {
         const monotonicNow = performance.now();
         const currentSampleIndex = sampleSequence++;
         const exported = diagnosticReportSample(snapshot, aliases);
-        // 在采样期间切换时，该区间跨越两种播放策略，下一轮重新建立接收基线。
-        const latencyChanged = requestedSettings.lowLatency !== options.settings().lowLatency
-          || (samples.length > 0 && samples.at(-1)?.requestedSettings.lowLatency !== requestedSettings.lowLatency);
-        if (latencyChanged) {
-          for (const audio of exported.audio) if (audio.direction === '接收') audio.quality = null;
-        }
         const reportStreams = exported.streams.map((stream, index) => {
           const observed = snapshot.streams[index];
           const streamKey = `${stream.member}:${stream.direction}`;
@@ -671,7 +661,6 @@ export function useDiagnosticReport(options: {
           if (previousSegment) {
             if (currentSampleIndex - previousSegment.lastSampleIndex > 1) segmentReason = 'sampling-gap';
             else if (previousSegment.sessionKey !== observed.sessionKey) segmentReason = 'source-change';
-            else if (stream.direction === '接收' && latencyChanged) segmentReason = 'latency-mode-change';
             else if (previousSegment.viewingRevision !== (observed.viewing?.revision ?? null)) segmentReason = 'viewing-change';
             else if (previousSegment.quality !== quality) segmentReason = 'quality-change';
             else if (previousSegment.dimensions !== dimensions) segmentReason = 'dimensions-change';
@@ -851,7 +840,6 @@ export function useDiagnosticReport(options: {
         microphoneReference: '96-bit-hash-of-ephemeral-microphone-publication; matches-sender-and-receivers-of-that-publication',
         remoteParticipantCount: 'room-members-not-viewers',
         network: { roundTripMs: 'new-rtcp-receiver-report-client-to-sfu-not-end-to-end',
-          playoutPreference: 'receiver-readback-ms-or-auto; null-if-unavailable; zero-is-a-request-not-measured-delay',
           transportRoundTripMs: 'selected-ice-candidate-pair-currentRoundTripTime-new-responsesReceived-client-to-sfu-not-end-to-end',
           iceProtocol: 'selected-ice-pair-remote-candidate-protocol',
           receiverReportedLossPercent: 'new-rtcp-report-fractionLost-not-local-sample-interval',

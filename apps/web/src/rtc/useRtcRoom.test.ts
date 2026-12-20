@@ -577,51 +577,6 @@ describe('room media lifecycle', () => {
     } finally { await rtc.leave(); scope.stop(); }
   });
 
-  it('低延迟跟随当前房间和订阅，关闭或离房恢复原目标，不改变伴奏和发送设置', async () => {
-    configureNativeMicrophoneDesktop();
-    const scope = effectScope();
-    const enabled = ref(true);
-    const rtc = scope.run(() => useRtcRoom({ lowLatency: () => enabled.value, inputGain: 1,
-      processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: true } }))!;
-    const mic = { receiver: { jitterBufferTarget: null } };
-    const video = { receiver: { jitterBufferTarget: 45 } };
-    const shared = { receiver: { jitterBufferTarget: null } };
-    const music = { receiver: { jitterBufferTarget: 80 } };
-    const friend = addRemoteParticipant('friend');
-    const publications = [
-      { source: Track.Source.Microphone, track: mic },
-      { source: Track.Source.ScreenShare, track: video },
-    ];
-    Object.assign(friend, { getTrackPublication: (source: string) => publications.find(item => item.source === source) });
-    try {
-      await rtc.join('voice');
-      const room = mockRoom();
-      expect(mic.receiver.jitterBufferTarget).toBe(0);
-      expect(video.receiver.jitterBufferTarget).toBe(0);
-      room.emit('trackSubscribed', music, { source: Track.Source.ScreenShareAudio, trackName: 'application-audio:vlc' });
-      room.emit('trackSubscribed', shared, { source: Track.Source.ScreenShareAudio });
-      expect(music.receiver.jitterBufferTarget).toBe(80);
-      expect(shared.receiver.jitterBufferTarget).toBe(0);
-      room.emit('trackUnsubscribed', shared);
-      expect(shared.receiver.jitterBufferTarget).toBeNull();
-      enabled.value = false;
-      expect(mic.receiver.jitterBufferTarget).toBeNull();
-      expect(video.receiver.jitterBufferTarget).toBe(45);
-      enabled.value = true;
-      room.emit('connectionStateChanged', 'reconnecting');
-      expect(video.receiver.jitterBufferTarget).toBe(45);
-      room.emit('connectionStateChanged', 'connected');
-      expect(video.receiver.jitterBufferTarget).toBe(0);
-      const replacement = { receiver: mic.receiver };
-      room.emit('trackSubscribed', replacement, { source: Track.Source.Microphone });
-      room.emit('trackUnsubscribed', mic);
-      expect(replacement.receiver.jitterBufferTarget).toBe(0);
-      await rtc.leave();
-      expect(video.receiver.jitterBufferTarget).toBe(45);
-      expect(replacement.receiver.jitterBufferTarget).toBeNull();
-    } finally { scope.stop(); }
-  });
-
   it('通话保护只消费本机采样，重连优先保护，离房后旧反馈不能重新限速', async () => {
     configureNativeMicrophoneDesktop();
     vi.useFakeTimers();
