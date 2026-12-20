@@ -1,0 +1,73 @@
+#include "screen_audio_pcm.h"
+#include <windows.h>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <thread>
+
+using Clock = std::chrono::steady_clock;
+using namespace std::chrono_literals;
+@SCREEN_AUDIO_PIPE@
+
+void require(bool passed, const char *reason) {
+  if (!passed) { std::fprintf(stderr, "%s\n", reason); std::exit(1); }
+}
+
+void test_write(const std::string &scenario) {
+  const auto name = L"\\\\.\\pipe\\lycansync-test-screen-audio-" + std::to_wstring(GetCurrentProcessId());
+  const auto reader = CreateNamedPipeW(name.c_str(), PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+      PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS, 1, 4096, 4096, 0, nullptr);
+  require(reader != INVALID_HANDLE_VALUE, "create reader");
+  const auto writer = CreateFileW(name.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+  require(writer != INVALID_HANDLE_VALUE, "connect writer");
+  const auto stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  const auto completed = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+  require(stop && completed, "create events");
+
+  // 4096 字节只能放下一包。读端不取第一包时，第二次写入必须等待。
+  ScreenAudioPacket packet;
+  packet.samples.fill(1);
+  require(write_packet(writer, stop, completed, packet), "first write");
+  packet.samples.fill(2);
+  auto read_packet = [&](float sequence) {
+    ScreenAudioPacket received;
+    DWORD bytes = 0;
+    require(ReadFile(reader, &received, sizeof(received), &bytes, nullptr) && bytes == sizeof(received)
+        && received.samples.front() == sequence, "missing or out-of-order packet");
+  };
+  bool delivered = false;
+  const auto start = Clock::now();
+  std::thread pending([&] {
+    delivered = write_packet(writer, stop, completed, packet);
+    // Windows 可能确认断开前已提交的包。和实际写入循环一样，用下一包确认断管。
+    if (scenario == "disconnect" && delivered) delivered = write_packet(writer, stop, completed, packet);
+  });
+  if (scenario == "resume") {
+    std::this_thread::sleep_for(4200ms);
+    read_packet(1);
+  } else if (scenario != "timeout") {
+    std::this_thread::sleep_for(200ms);
+    if (scenario == "stop") SetEvent(stop);
+    else require(DisconnectNamedPipe(reader), "disconnect reader");
+  }
+  pending.join();
+  const auto elapsed = Clock::now() - start;
+  if (scenario == "resume") {
+    require(delivered, "temporary stall terminated capture");
+    read_packet(2);
+  } else if (scenario == "timeout") {
+    require(!delivered && elapsed >= 4900ms && elapsed < 6s, "unexpected write deadline");
+  } else {
+    require(!delivered && elapsed < 1s, "stop or disconnect did not interrupt write");
+  }
+  std::printf("%s elapsed=%lldms\n", scenario.c_str(), std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
+  CloseHandle(completed);
+  CloseHandle(stop);
+  CloseHandle(writer);
+  CloseHandle(reader);
+}
+
+int main() {
+  for (const auto scenario : {"resume", "stop", "disconnect", "timeout"}) test_write(scenario);
+}

@@ -61,7 +61,8 @@ bool write_packet(HANDLE pipe, HANDLE stop, HANDLE completed, const ScreenAudioP
   DWORD written = 0;
   if (!WriteFile(pipe, &packet, sizeof(packet), &written, &operation) && GetLastError() != ERROR_IO_PENDING) return false;
   const HANDLE signals[] = {stop, completed};
-  const auto ready = WaitForMultipleObjects(2, signals, FALSE, 1000);
+  // 与共享画面一样容忍读端短暂停顿。只等本次写入，主动停止仍由 stop 唤醒。
+  const auto ready = WaitForMultipleObjects(2, signals, FALSE, 5000);
   if (ready != WAIT_OBJECT_0 + 1) {
     CancelIoEx(pipe, &operation);
     // OVERLAPPED 与包位于本线程栈上，必须等取消完成才能释放。
