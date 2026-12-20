@@ -4,6 +4,7 @@
 #include <chrono>
 #include <iostream>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -99,6 +100,8 @@ struct Host {
   std::string session_id = "test-session";
   std::array<TextureSlot, 3> slots;
   bool textures_initialized = false;
+  bool suspended = false, recording_suspended = false;
+  std::optional<std::chrono::steady_clock::time_point> mutex_wait_started;
 } g_host;
 struct Video { unsigned base_width, output_width, base_height, output_height, fps_num; } video{};
 struct Audio {
@@ -119,6 +122,7 @@ unsigned closed_handles = 0;
 void CloseHandle(HANDLE handle) { check(handle != nullptr, "empty texture handle closed"); ++closed_handles; }
 void obs_enter_graphics() { events.emplace_back("textures"); }
 void obs_leave_graphics() {}
+@WINDOW_SUSPENSION@
 @TEXTURE_DESTRUCTION@
 void obs_wait_for_destroy_queue() { events.emplace_back("drain"); }
 constexpr int OBS_VIDEO_SUCCESS = 0;
@@ -129,6 +133,22 @@ int capture_cleanup(RecordingOutput &recording, bool keep_host, bool monitor_uns
     const char *window_fallback_error = nullptr) {
 @CAPTURE_CLEANUP@
 
+void verify_window_suspension() {
+  auto &slot = g_host.slots[0];
+  slot.gpu_pending = true;
+  const auto query_started = std::chrono::steady_clock::now();
+  slot.gpu_pending_since = query_started;
+  // 恢复后还没交付首帧就再次最小化，暂停通知会去重，等待起点仍须清除。
+  for (int i = 0; i < 2; ++i) {
+    g_host.mutex_wait_started = query_started - std::chrono::seconds(6);
+    set_window_capture_suspended(true);
+    check(!g_host.mutex_wait_started, "mutex wait retained across window suspension");
+    check(slot.gpu_pending && slot.gpu_pending_since == query_started,
+        "suspension changed an outstanding GPU query");
+  }
+  set_window_capture_suspended(false);
+}
+
 void verify_texture_reset() {
   for (auto &slot : g_host.slots) {
     slot.shared_handle = &slot;
@@ -137,7 +157,9 @@ void verify_texture_reset() {
     slot.gpu_pending_since = std::chrono::steady_clock::now();
   }
   g_host.textures_initialized = true;
+  g_host.mutex_wait_started = std::chrono::steady_clock::now();
   destroy_textures();
+  check(!g_host.mutex_wait_started, "mutex wait retained after texture destruction");
   check(closed_handles == g_host.slots.size(), "shared texture handles retained");
   check(!g_host.textures_initialized, "texture initialization retained");
   for (const auto &slot : g_host.slots) {
@@ -214,13 +236,14 @@ void verify_voice_failure() {
 
 int main() {
   try {
+    verify_window_suspension();
     verify_texture_reset();
     verify_cleanup(true, false, false);
     verify_cleanup(true, false, true);
     verify_cleanup(true, true, true);
     verify_cleanup(true, true, false);
     verify_voice_failure();
-    std::cout << "texture reset and recording shutdown: 5 scenarios passed\n";
+    std::cout << "window suspension, texture reset and recording shutdown checks passed\n";
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n'; return 1;
   }

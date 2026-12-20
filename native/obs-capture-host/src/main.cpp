@@ -397,6 +397,8 @@ void release_busy_slot(size_t slot_index) {
 }
 
 void set_window_capture_suspended(bool suspended) {
+  // 暂停期间没有尝试获取纹理。恢复首帧前再次暂停时也要中断计时。
+  if (suspended) g_host.mutex_wait_started.reset();
   if (g_host.suspended == suspended) return;
   g_host.suspended = suspended;
   if (suspended) g_host.recording_suspended = true;
@@ -826,6 +828,7 @@ void destroy_textures() {
     slot = TextureSlot{};
   }
   obs_leave_graphics();
+  g_host.mutex_wait_started.reset();
   g_host.textures_initialized = false;
 }
 
