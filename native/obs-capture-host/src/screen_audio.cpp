@@ -230,7 +230,11 @@ void ScreenAudioHost::run(const std::shared_ptr<Session> &session, bool system_m
     obs_source_add_audio_capture_callback(source, Session::capture, session.get());
     callback_added = true;
     bool started = false;
+    bool more_packets = false;
+    const HANDLE signals[] = {session->stop, session->ready};
     while (!stopped()) {
+      // 空队列先等新包，避免每次写完立即重查来源。静音时仍每 20ms 检查一次。
+      if (started && !more_packets && WaitForMultipleObjects(2, signals, FALSE, 20) == WAIT_OBJECT_0) break;
       SourceStatus status;
       if (!read_source_status(source, status)) { failure = "screenShareAudioStartFailed"; break; }
       if (window_ && !window_video_target_valid(target_)) { failure = "screenShareAudioTargetUnavailable"; break; }
@@ -243,7 +247,6 @@ void ScreenAudioHost::run(const std::shared_ptr<Session> &session, bool system_m
           session->statistics.sample_rate = status.sample_rate;
           session->statistics.channels = status.channels;
         }
-        session->statistics.dropped_chunks = session->queue.dropped();
       }
       if (status.state == 2) { failure = started ? "screenShareAudioFailed" : "screenShareAudioStartFailed"; break; }
       if (!started && status.state == 1) {
@@ -257,16 +260,15 @@ void ScreenAudioHost::run(const std::shared_ptr<Session> &session, bool system_m
         const auto capture_ready_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - capture_started).count();
         emit_("audioStarted", session->id, "", {plugin_load_ms, static_cast<uint64_t>(capture_ready_ms)});
       }
-      if (!started && std::chrono::steady_clock::now() >= deadline) { failure = "screenShareAudioStartTimedOut"; break; }
+      if (!started) {
+        if (std::chrono::steady_clock::now() >= deadline) { failure = "screenShareAudioStartTimedOut"; break; }
+        WaitForSingleObject(session->stop, 20);
+        continue;
+      }
       ScreenAudioPacket packet;
-      if (started && session->queue.pop(packet)) {
-        if (!write_packet(pipe, session->stop, completed, packet)) {
-          if (!stopped()) failure = "screenShareAudioPipeFailed";
-          break;
-        }
-      } else {
-        const HANDLE signals[] = {session->stop, session->ready};
-        WaitForMultipleObjects(2, signals, FALSE, 20);
+      if (session->queue.pop(packet, more_packets) && !write_packet(pipe, session->stop, completed, packet)) {
+        if (!stopped()) failure = "screenShareAudioPipeFailed";
+        break;
       }
     }
   } while (false);
@@ -296,7 +298,6 @@ void ScreenAudioHost::run(const std::shared_ptr<Session> &session, bool system_m
   {
     const std::lock_guard<std::mutex> lock(session->mutex);
     session->statistics.state = "idle";
-    session->statistics.dropped_chunks = session->queue.dropped();
     session->done = true;
   }
   emit_("audioStopped", session->id, "", {});
@@ -304,8 +305,13 @@ void ScreenAudioHost::run(const std::shared_ptr<Session> &session, bool system_m
 
 ScreenAudioSnapshot ScreenAudioHost::snapshot() const {
   if (!session_) return {};
-  const std::lock_guard<std::mutex> lock(session_->mutex);
-  return session_->statistics;
+  ScreenAudioSnapshot result;
+  {
+    const std::lock_guard<std::mutex> lock(session_->mutex);
+    result = session_->statistics;
+  }
+  result.dropped_chunks = session_->queue.dropped();
+  return result;
 }
 
 bool ScreenAudioHost::recording(bool enabled) {

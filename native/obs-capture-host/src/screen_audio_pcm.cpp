@@ -35,8 +35,9 @@ bool ScreenAudioPcmQueue::push(const float *left, const float *right, uint32_t f
   return queued;
 }
 
-bool ScreenAudioPcmQueue::pop(ScreenAudioPacket &packet) {
+bool ScreenAudioPcmQueue::pop(ScreenAudioPacket &packet, bool &more_packets) {
   const std::lock_guard<std::mutex> lock(mutex_);
+  more_packets = size_ > 1;
   if (!accepting_ || !size_) return false;
   packet = packets_[head_];
   head_ = (head_ + 1) % packets_.size();

@@ -16,7 +16,7 @@ public:
   bool start();
   void stop();
   bool push(const float *left, const float *right, uint32_t frames, bool muted);
-  bool pop(ScreenAudioPacket &packet);
+  bool pop(ScreenAudioPacket &packet, bool &more_packets);
   uint64_t dropped() const;
 
 private:
