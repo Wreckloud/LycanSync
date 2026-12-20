@@ -418,7 +418,7 @@ const obsCaptureHost = new ObsCaptureHostManager({
       'obsGameBindingUnavailable', 'obsGameTargetMismatch', 'obsWindowBindingUnavailable', 'obsWindowTargetMismatch',
       'obsWindowCaptureStartFailed', 'obsWindowRuntimeUnavailable', 'obsWindowSourceUnavailable',
       'captureAccessUnavailable', 'captureAccessCaptureFailed',
-      'sharedTextureGpuWaitFailed', 'sharedTextureGpuStalled', 'sharedTextureReleaseFailed', 'sharedTextureAcquireFailed',
+      'sharedTextureGpuWaitFailed', 'sharedTextureReleaseFailed', 'sharedTextureAcquireFailed',
       'dxgiMonitorUnavailable', 'dxgiAdapterMismatch', 'dxgiCaptureUnsupported'].includes(error.message)
       ? error.message : 'obsCaptureHostFailed';
     return nativeVideo.notifyFailure(video, code);

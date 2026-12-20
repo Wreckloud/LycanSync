@@ -23,7 +23,8 @@ const knownCodes = new Set([
   'obsWindowCaptureStopped', 'obsWindowSourceUnavailable', 'obsDisplaySourceUnavailable', 'obsGameSourceUnavailable',
   'obsVideoInitFailed', 'obsStartupFailed', 'dxgiMonitorUnavailable', 'dxgiAdapterMismatch', 'dxgiCaptureUnsupported',
   'sharedTextureUnavailable', 'sharedTextureDeviceUnavailable', 'sharedTextureAcquireFailed', 'sharedTextureGpuWaitFailed',
-  'sharedTextureGpuStalled', 'sharedTextureReleaseFailed', 'sharedTextureTransferTimedOut', 'sharedTextureTransferFailed',
+  'sharedTextureGpuStalled', // 升级后仍需恢复旧版未提交的共享故障。
+  'sharedTextureReleaseFailed', 'sharedTextureTransferTimedOut', 'sharedTextureTransferFailed',
   'sharedTextureImportFailed', 'sharedTextureReceiverFailed', 'sharedTextureReleaseTimedOut',
   'captureSettingsUnsupported', 'captureBorderUnsupported', 'captureBorderAccessDenied', 'captureAccessUnavailable',
   'captureAccessCaptureFailed',

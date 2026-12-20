@@ -92,7 +92,6 @@ constexpr size_t kTextureSlotCount = 3;
 // 重设画布会等待上一帧的休眠结束；空画布用 200ms 周期限制启动等待。
 constexpr uint32_t kIdleFrameRate = 5;
 constexpr auto kGpuFenceTimeout = std::chrono::milliseconds(250);
-constexpr auto kGpuStallTimeout = std::chrono::seconds(5);
 constexpr auto kWindowFallbackTimeout = std::chrono::seconds(5);
 
 struct TextureSlot {
@@ -102,7 +101,6 @@ struct TextureSlot {
   HANDLE shared_handle = nullptr;
   bool busy = false;
   bool gpu_pending = false;
-  std::chrono::steady_clock::time_point gpu_pending_since;
 };
 
 struct HostState {
@@ -127,7 +125,6 @@ struct HostState {
   bool window_fallback_allowed = false;
   bool gpu_wait_reported = false;
   size_t next_slot = 0;
-  std::optional<std::chrono::steady_clock::time_point> mutex_wait_started;
   WindowVideoTarget window_target;
   bool window_fallback_requested = false;
   std::optional<std::chrono::steady_clock::time_point> window_fallback_ready_by;
@@ -375,18 +372,16 @@ bool retire_pending_gpu_copies(ID3D11DeviceContext *context, ID3D11Device *devic
   for (auto &slot : g_host.slots) {
     if (!slot.gpu_pending) continue;
     const HRESULT result = context->GetData(slot.gpu_ready.Get(), nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH);
-    if (result == S_OK) slot.gpu_pending = false;
-    else if (result != S_FALSE) {
+    // 未完成的复制只占用自己的槽，后续渲染回调继续检查。
+    if (result == S_FALSE) continue;
+    if (result != S_OK) {
       gpu_operation_succeeded(result, "gpuQuery");
       gpu_operation_succeeded(device->GetDeviceRemovedReason(), "gpuDevice");
       g_host.texture_setup_failed = true;
       write_event("sharedTextureGpuWaitFailed");
       return false;
-    } else if (std::chrono::steady_clock::now() - slot.gpu_pending_since >= kGpuStallTimeout) {
-      g_host.texture_setup_failed = true;
-      write_event("sharedTextureGpuStalled");
-      return false;
     }
+    slot.gpu_pending = false;
   }
   return true;
 }
@@ -397,8 +392,6 @@ void release_busy_slot(size_t slot_index) {
 }
 
 void set_window_capture_suspended(bool suspended) {
-  // 暂停期间没有尝试获取纹理。恢复首帧前再次暂停时也要中断计时。
-  if (suspended) g_host.mutex_wait_started.reset();
   if (g_host.suspended == suspended) return;
   g_host.suspended = suspended;
   if (suspended) g_host.recording_suspended = true;
@@ -538,14 +531,8 @@ void render_shared_frame(void *parameter) {
   }
   const HRESULT acquired = slot.keyed_mutex->AcquireSync(0, 0);
   if (acquired == WAIT_TIMEOUT) {
+    // 零等待获取失败只说明此槽仍忙，下一帧会轮换尝试其他槽。
     release_busy_slot(slot_index);
-    const auto now = std::chrono::steady_clock::now();
-    if (!g_host.mutex_wait_started) g_host.mutex_wait_started = now;
-    if (now - *g_host.mutex_wait_started >= kGpuStallTimeout) {
-      g_host.texture_setup_failed = true;
-      write_event("sharedTextureGpuStalled");
-      return;
-    }
     record_gpu_wait_timeout();
     return;
   }
@@ -555,7 +542,6 @@ void render_shared_frame(void *parameter) {
     write_event("sharedTextureAcquireFailed");
     return;
   }
-  g_host.mutex_wait_started.reset();
   // 直接复制 OBS 已渲染的主纹理；wrap_obj 不会把外部纹理变成可绘制目标。
   const auto copy_started = std::chrono::steady_clock::now();
   context->CopyResource(slot.d3d_texture.Get(), source);
@@ -572,7 +558,6 @@ void render_shared_frame(void *parameter) {
   if (gpu_ready == S_FALSE) {
     // 该帧未交付；查询完成前保留此槽，不能重写纹理或覆盖仍在执行的查询。
     slot.gpu_pending = true;
-    slot.gpu_pending_since = std::chrono::steady_clock::now();
     release_busy_slot(slot_index);
     record_gpu_wait_timeout();
     return;
@@ -824,11 +809,10 @@ void destroy_textures() {
   obs_enter_graphics();
   for (auto &slot : g_host.slots) {
     if (slot.shared_handle) CloseHandle(slot.shared_handle);
-    // 新纹理不能继承旧查询的等待状态或超时起点。
+    // 新纹理不能继承旧查询的等待状态。
     slot = TextureSlot{};
   }
   obs_leave_graphics();
-  g_host.mutex_wait_started.reset();
   g_host.textures_initialized = false;
 }
 

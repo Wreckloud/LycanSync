@@ -4,7 +4,6 @@
 #include <chrono>
 #include <iostream>
 #include <mutex>
-#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -18,6 +17,7 @@ using HANDLE = void *;
 namespace Microsoft::WRL {
 template<typename T> struct ComPtr {
   bool present = false;
+  T *Get() { return nullptr; }
   void Reset() { present = false; }
 };
 }
@@ -101,7 +101,7 @@ struct Host {
   std::array<TextureSlot, 3> slots;
   bool textures_initialized = false;
   bool suspended = false, recording_suspended = false;
-  std::optional<std::chrono::steady_clock::time_point> mutex_wait_started;
+  bool texture_setup_failed = false;
 } g_host;
 struct Video { unsigned base_width, output_width, base_height, output_height, fps_num; } video{};
 struct Audio {
@@ -129,24 +129,38 @@ constexpr int OBS_VIDEO_SUCCESS = 0;
 int obs_reset_video(Video *) { events.emplace_back("idle"); return OBS_VIDEO_SUCCESS; }
 void write_event(std::string_view event) { events.emplace_back(event); }
 
+using HRESULT = int;
+constexpr int S_OK = 0, S_FALSE = 1, D3D11_ASYNC_GETDATA_DONOTFLUSH = 1;
+struct ID3D11DeviceContext {
+  int result = S_FALSE;
+  int GetData(ID3D11Query *, void *, unsigned, unsigned) { return result; }
+};
+struct ID3D11Device { int GetDeviceRemovedReason() { return S_OK; } };
+bool gpu_operation_succeeded(int result, const char *) { return result == S_OK; }
+@RETIRE_GPU_COPIES@
+
 int capture_cleanup(RecordingOutput &recording, bool keep_host, bool monitor_unsupported = false,
     const char *window_fallback_error = nullptr) {
 @CAPTURE_CLEANUP@
 
-void verify_window_suspension() {
+void verify_deferred_copy() {
   auto &slot = g_host.slots[0];
   slot.gpu_pending = true;
-  const auto query_started = std::chrono::steady_clock::now();
-  slot.gpu_pending_since = query_started;
-  // 恢复后还没交付首帧就再次最小化，暂停通知会去重，等待起点仍须清除。
-  for (int i = 0; i < 2; ++i) {
-    g_host.mutex_wait_started = query_started - std::chrono::seconds(6);
-    set_window_capture_suspended(true);
-    check(!g_host.mutex_wait_started, "mutex wait retained across window suspension");
-    check(slot.gpu_pending && slot.gpu_pending_since == query_started,
-        "suspension changed an outstanding GPU query");
-  }
+  set_window_capture_suspended(true);
   set_window_capture_suspended(false);
+  ID3D11DeviceContext context;
+  ID3D11Device device;
+  for (int i = 0; i < 600; ++i) {
+    check(retire_pending_gpu_copies(&context, &device) && slot.gpu_pending && !g_host.texture_setup_failed,
+        "pending copy ended capture or allowed premature reuse");
+  }
+  context.result = S_OK;
+  check(retire_pending_gpu_copies(&context, &device) && !slot.gpu_pending, "completed slot not reusable");
+  slot.gpu_pending = true;
+  context.result = -1;
+  check(!retire_pending_gpu_copies(&context, &device) && g_host.texture_setup_failed &&
+      events.back() == "sharedTextureGpuWaitFailed", "GPU error ignored");
+  g_host.texture_setup_failed = false;
 }
 
 void verify_texture_reset() {
@@ -154,19 +168,15 @@ void verify_texture_reset() {
     slot.shared_handle = &slot;
     slot.d3d_texture.present = slot.keyed_mutex.present = slot.gpu_ready.present = true;
     slot.gpu_pending = true;
-    slot.gpu_pending_since = std::chrono::steady_clock::now();
   }
   g_host.textures_initialized = true;
-  g_host.mutex_wait_started = std::chrono::steady_clock::now();
   destroy_textures();
-  check(!g_host.mutex_wait_started, "mutex wait retained after texture destruction");
   check(closed_handles == g_host.slots.size(), "shared texture handles retained");
   check(!g_host.textures_initialized, "texture initialization retained");
   for (const auto &slot : g_host.slots) {
     check(!slot.shared_handle && !slot.d3d_texture.present && !slot.keyed_mutex.present && !slot.gpu_ready.present,
         "texture resources retained");
     check(!slot.busy && !slot.gpu_pending, "stale GPU completion state retained after texture destruction");
-    check(slot.gpu_pending_since == std::chrono::steady_clock::time_point{}, "stale GPU wait time retained");
   }
   destroy_textures();
   check(closed_handles == g_host.slots.size(), "shared texture handle closed twice");
@@ -236,7 +246,7 @@ void verify_voice_failure() {
 
 int main() {
   try {
-    verify_window_suspension();
+    verify_deferred_copy();
     verify_texture_reset();
     verify_cleanup(true, false, false);
     verify_cleanup(true, false, true);

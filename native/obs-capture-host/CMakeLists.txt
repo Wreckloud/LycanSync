@@ -194,6 +194,7 @@ extract_cleanup_code(RECORDING_DESTRUCTOR src/recording.cpp "RecordingOutput::~R
 extract_cleanup_code(RECORDING_POLL src/recording.cpp "void RecordingOutput::poll()" "uint64_t RecordingOutput::bytes()")
 extract_cleanup_code(RECORDING_SHUTDOWN src/recording.cpp "void RecordingOutput::stop()" "void RecordingOutput::release_pipeline()")
 extract_cleanup_code(TEXTURE_SLOT_TYPE src/main.cpp "struct TextureSlot {" "\nstruct HostState {")
+extract_cleanup_code(RETIRE_GPU_COPIES src/main.cpp "bool retire_pending_gpu_copies(" "void release_busy_slot(")
 extract_cleanup_code(WINDOW_SUSPENSION src/main.cpp "void set_window_capture_suspended(" "bool window_delivery_allowed(")
 extract_cleanup_code(TEXTURE_DESTRUCTION src/main.cpp "void destroy_textures() {" "\n}  // namespace")
 extract_cleanup_code(CAPTURE_CLEANUP src/main.cpp "  const bool recording_stopped = recording.shutdown();" "\nint wmain(")

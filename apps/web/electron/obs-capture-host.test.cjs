@@ -474,8 +474,8 @@ test('采集证据仅接受当前会话固定阶段和字段，每阶段一次�
   assert.deepEqual(failures, []);
 });
 
-test('GPU 短暂延迟只记录一次证据，真实持续卡死和设备错误仍结束共享', async (context) => {
-  for (const code of ['sharedTextureGpuStalled', 'sharedTextureGpuWaitFailed', 'sharedTextureReleaseFailed']) {
+test('GPU 等待只记录一次证据，查询和互斥操作失败仍结束共享', async (context) => {
+  for (const code of ['sharedTextureAcquireFailed', 'sharedTextureGpuWaitFailed', 'sharedTextureReleaseFailed']) {
     const { manager, ready, emit, captureDiagnostics, failures } = fixture(context);
     await ready();
     const delayed = { event: 'captureEvidence', stage: 'gpuDelayed', captureMethod: 'dxgi',

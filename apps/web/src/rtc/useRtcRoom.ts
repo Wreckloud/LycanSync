@@ -131,7 +131,7 @@ function captureErrorMessage(error: unknown, source: MediaSource): string {
       if (code === 'obsWindowBindingUnavailable' || code === 'obsWindowTargetMismatch') {
         return '无法确认所选窗口，已停止共享。请重新选择后重试。';
       }
-      if (code && ['sharedTextureGpuWaitFailed', 'sharedTextureGpuStalled', 'sharedTextureReleaseFailed', 'sharedTextureAcquireFailed'].includes(code)) {
+      if (code && ['sharedTextureGpuWaitFailed', 'sharedTextureReleaseFailed', 'sharedTextureAcquireFailed'].includes(code)) {
         return '显卡处理画面时发生问题，本次共享已停止。';
       }
       if (code && ['obsWindowCaptureStartFailed', 'obsWindowRuntimeUnavailable', 'obsWindowSourceUnavailable'].includes(code)) {
