@@ -4,6 +4,7 @@ import { parse } from '@vue/compiler-sfc';
 import ts from 'typescript';
 import { ref } from 'vue';
 import { expect, it, vi } from 'vitest';
+import { microphoneTestStopMessage } from './rtc/useMicrophoneTest';
 
 const script = parse(readFileSync(new URL('./App.vue', import.meta.url), 'utf8')).descriptor.scriptSetup!.content;
 const source = ts.createSourceFile('App.ts', script, ts.ScriptTarget.Latest, true);
@@ -15,7 +16,7 @@ function setup() {
   let reject!: (error: Error) => void;
   const stopped = new Promise<void>((complete, fail) => { resolve = complete; reject = fail; });
   const focus = vi.fn();
-  const state = { microphoneTest: { stop: vi.fn(() => stopped) }, settingsOpen: ref(true),
+  const state = { microphoneTest: { stop: vi.fn(() => stopped) }, microphoneTestStopMessage, settingsOpen: ref(true),
     settingsReturnFocus: ref({ focus }), viewerNotice: ref(''), appDisposed: false, nextTick: async () => {} };
   const closeSettings = runInNewContext(`${compiled}\ncloseSettings`, state) as () => Promise<void>;
   return { state, focus, closeSettings, resolve, reject };
