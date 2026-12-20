@@ -402,12 +402,15 @@ class ObsCaptureHostManager {
     if (event.event === 'diagnostics') {
       const request = state.pendingDiagnostics;
       if (!request || event.requestId !== request.id) return;
-      if (this.state !== state || event.sessionId !== state.videoSessionId || !validCounters(event)
-          || !validAudioDiagnostics(event.screenShareAudio)) {
+      if (this.state !== state || event.sessionId !== state.videoSessionId) {
         failState(state, new Error('obsCaptureDiagnosticsInvalid'));
         return;
       }
       // 统计格式错误只结束本次读取，不让诊断功能中断仍可用的共享。
+      if (!validCounters(event) || !validAudioDiagnostics(event.screenShareAudio)) {
+        request.finish(new Error('obsCaptureDiagnosticsInvalid'));
+        return;
+      }
       if (!validObsRender(event.obsRender)) {
         request.finish(new Error('obsRenderDiagnosticsInvalid'));
         return;

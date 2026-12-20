@@ -839,6 +839,33 @@ test('OBS 声音启动超时会请求清理，停止未确认时保留阻挡且�
   assert.equal(manager.state.audio, undefined);
 });
 
+test('错误的画面或声音计数只拒绝当次统计，后续共享可继续采样', async context => {
+  const { manager, ready, emit, failures, killCount } = fixture(context);
+  await ready();
+  const reply = { event: 'diagnostics', sessionId, renderedFrames: 5, bridgeFrames: 4, bridgeDroppedFrames: 1 };
+  const badFrames = assert.rejects(manager.getDiagnostics(sessionId), /obsCaptureDiagnosticsInvalid/);
+  emit({ ...reply, requestId: '1', renderedFrames: 3 });
+  await badFrames;
+  assert.equal(killCount(), 0);
+  const badAudio = assert.rejects(manager.getDiagnostics(sessionId), /obsCaptureDiagnosticsInvalid/);
+  emit({ ...reply, requestId: '2', screenShareAudio: { ...idleAudio, silentPackets: 1 } });
+  await badAudio;
+  assert.equal(killCount(), 0);
+  assert.deepEqual(failures, []);
+  const next = manager.getDiagnostics(sessionId);
+  emit({ ...reply, requestId: '3' });
+  assert.equal((await next).bridgeFrames, 4);
+});
+
+test('统计响应的会话不匹配仍终止异常宿主', async context => {
+  const { manager, ready, emit, killCount } = fixture(context);
+  await ready();
+  const rejected = assert.rejects(manager.getDiagnostics(sessionId), /obsCaptureDiagnosticsInvalid/);
+  emit({ event: 'diagnostics', requestId: '1', sessionId: 'other', renderedFrames: 5, bridgeFrames: 4, bridgeDroppedFrames: 1 });
+  await rejected;
+  assert.equal(killCount(), 1);
+});
+
 test('OBS 声音诊断保留原始来源采样率，不能把多声道源计数冒充 48k 双声道交付', async (context) => {
   const { manager, ready, emit } = fixture(context);
   await ready();
@@ -850,10 +877,6 @@ test('OBS 声音诊断保留原始来源采样率，不能把多声道源计数�
   assert.equal(source.sampleRate, 44_100);
   assert.equal(source.channels, 6);
   assert.equal(source.framesReceived, 44_100);
-  const rejected = assert.rejects(manager.getDiagnostics(sessionId), /DiagnosticsInvalid/);
-  emit({ event: 'diagnostics', requestId: '2', sessionId, renderedFrames: 60, bridgeFrames: 3, bridgeDroppedFrames: 57,
-    screenShareAudio: { ...idleAudio, packetsReceived: 1, silentPackets: 2 } });
-  await rejected;
 });
 
 test('OBS 宿主退出使声音启动失败，退出本身确认了待清理的声音资源已释放', async (context) => {

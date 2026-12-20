@@ -165,11 +165,15 @@ class ObsAudioHostManager {
       } else if (event.event === 'configured' && state.requests.get(event.requestId)?.kind === 'configure') {
         const request = state.requests.get(event.requestId);
         clearTimeout(request.timer); state.requests.delete(event.requestId); request.resolve({ changed: true });
-      } else if (event.event === 'statistics' && state.requests.get(event.requestId)?.kind === 'statistics'
-          && [event.framesReceived, event.droppedChunks, event.sourceFrames].every(value => Number.isSafeInteger(value) && value >= 0)
-          && [0, 1, 2].includes(event.sourceState) && typeof event.pushToTalk === 'boolean' && typeof event.transmissionAllowed === 'boolean') {
+      } else if (event.event === 'statistics' && state.requests.get(event.requestId)?.kind === 'statistics') {
         const request = state.requests.get(event.requestId);
         clearTimeout(request.timer); state.requests.delete(event.requestId);
+        // 统计值不控制麦克风开关，拒绝无效样本即可，不能打断通话。
+        if (![event.framesReceived, event.droppedChunks, event.sourceFrames].every(value => Number.isSafeInteger(value) && value >= 0)
+            || ![0, 1, 2].includes(event.sourceState) || typeof event.pushToTalk !== 'boolean' || typeof event.transmissionAllowed !== 'boolean') {
+          request.reject(new Error('microphoneStatisticsInvalid'));
+          continue;
+        }
         request.resolve({ framesReceived: event.framesReceived, droppedChunks: event.droppedChunks,
           sourceState: event.sourceState, sourceFrames: event.sourceFrames,
           pushToTalk: event.pushToTalk, transmissionAllowed: event.transmissionAllowed,

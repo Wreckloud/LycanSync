@@ -308,6 +308,20 @@ test('诊断超时和迟到统计不会结束语音，配置超时则撤销不�
   assert.equal(failures.length, 1);
 });
 
+test('已匹配的麦克风统计计数无效时拒绝本次读取，保留语音和后续采样', async context => {
+  const mode = { statisticsHang: true };
+  const { manager, children, failures, started } = fixture(context, mode);
+  await started();
+  const rejected = assert.rejects(manager.getDiagnostics('voice-session'), /microphoneStatisticsInvalid/);
+  children[0].send({ event: 'statistics', requestId: 1, framesReceived: -1, droppedChunks: 0,
+    sourceState: 1, sourceFrames: 480, pushToTalk: false, transmissionAllowed: true });
+  await rejected;
+  assert.deepEqual(failures, []);
+  mode.statisticsHang = false;
+  assert.equal((await manager.getDiagnostics('voice-session')).framesReceived, 960);
+  assert.equal(children[0].kills, 0);
+});
+
 test('非法协议、伪造格式和错误响应类型不会当作成功', async context => {
   for (const value of [null, [], { ...ready, channels: 2 }, { event: 'failed', code: 'private/path' }]) {
     const { children, start } = fixture(context);
