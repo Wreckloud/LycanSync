@@ -573,7 +573,7 @@ function mediaBridgePath() {
 }
 
 function loadNativeMediaBridge() {
-  if (process.platform !== 'win32' || !sharedTexture?.importSharedTexture || !sharedTexture?.sendSharedTexture) {
+  if (process.platform !== 'win32' || !sharedTexture?.subtle?.importSharedTexture) {
     throw new Error('nativeVideoBridgeUnavailable');
   }
   const path = mediaBridgePath();

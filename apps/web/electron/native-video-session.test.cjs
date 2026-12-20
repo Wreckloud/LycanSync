@@ -127,22 +127,26 @@ test('停止等待消费者和槽位确认，最后确认到达后立即停止�
   const { sessionId } = await f.start();
   const video = sandbox.nativeVideo.current;
   const host = sandbox.obsCaptureHost.state;
-  let releaseReferences, acknowledgeSlot;
+  let releaseReferences, acknowledgeSlot, confirmRenderer;
   Object.assign(host, { alive: true, child: { pid: 1234 }, releaseSharedTextureSlot: () => new Promise(resolve => { acknowledgeSlot = resolve; }) });
   sandbox.nativeMediaBridge.openSpawnedMediaHelper = () => ({ release() {}, duplicateSharedTexture: () => ({
     withImportHandle: callback => callback('test-handle'), release() {},
   }) });
-  sandbox.sharedTexture.importSharedTexture = options => { releaseReferences = options.allReferencesReleased; return { release() {} }; };
-  sandbox.sharedTexture.sendSharedTexture = async () => {};
+  sandbox.sharedTexture.subtle = { importSharedTexture: () => ({
+    startTransferSharedTexture: () => ({}), release: done => { releaseReferences = done; },
+  }) };
+  video.renderer.mainFrame = { ipc: { once: (_, callback) => { confirmRenderer = callback; } }, send() {} };
+  context.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
   sandbox.nativeVideo.receiveFrame(host, { sessionId, slotIndex: 0, pixelFormat: 'bgra',
     contentSize: { width: 1280, height: 720 }, codedSize: { width: 1280, height: 720 } });
   await flush();
   calls.length = 0;
   sandbox.mainWindow.webContents.send = channel => calls.push({ action: channel });
-  context.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
   const stopping = sandbox.nativeVideo.stop(sessionId);
   try {
     assert.deepEqual(calls.map(call => call.action), ['media:native-video-stopping']);
+    assert.equal(video.imported.size, 1);
+    confirmRenderer();
     assert.equal(video.imported.size, 1);
     releaseReferences();
     assert.equal(video.imported.size, 0);
@@ -159,13 +163,40 @@ test('停止等待消费者和槽位确认，最后确认到达后立即停止�
   }
 });
 
+test('交付已经超时不再多等 1.2 秒，宿主退出前禁止复用来源', async context => {
+  const f = gameRoutingFixture(async () => false);
+  const { sandbox, calls } = f;
+  await f.start();
+  const video = sandbox.nativeVideo.current;
+  video.imported.add(0);
+  let confirmExit;
+  sandbox.obsCaptureHost.shutdown = async (force, reason) => {
+    assert.equal(force, true);
+    assert.equal(reason, 'textureTimeout');
+    await new Promise(resolve => { confirmExit = resolve; });
+    sandbox.obsCaptureHost.state = undefined;
+  };
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  const stopping = sandbox.nativeVideo.notifyFailure(video, 'sharedTextureTransferTimedOut');
+  await flush();
+  assert.equal(typeof confirmExit, 'function');
+  await assert.rejects(f.start(), /AlreadyRunning/);
+  assert.equal(calls.some(call => call.action === 'release'), false);
+  confirmExit();
+  await stopping;
+  assert.equal(sandbox.nativeVideo.current, undefined);
+  await f.start();
+  assert.notEqual(sandbox.nativeVideo.current.sessionId, video.sessionId);
+  await sandbox.nativeVideo.stop(sandbox.nativeVideo.current.sessionId);
+});
+
 test('纹理释放超时只在宿主退出和身份释放确认后允许重开', async context => {
   for (const failure of [undefined, 'shutdown', 'identity']) {
     const f = gameRoutingFixture(async () => false);
     const { sandbox, calls } = f;
     const { sessionId } = await f.start();
     const video = sandbox.nativeVideo.current;
-    video.imported.set(0, { release: () => {} });
+    video.imported.add(0);
     calls.length = 0;
     const events = [];
     sandbox.writeMediaDiagnostic = async entry => events.push(entry);

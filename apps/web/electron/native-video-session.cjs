@@ -27,7 +27,6 @@ function createNativeVideoSession({ host: obsCaptureHost, mediaHelper, getSource
         code: video.lastError,
       });
     }
-    nativeVideoTextures.releaseImports(video);
     return stopNativeVideo(video.sessionId, code === 'captureTargetClosed' && Boolean(video.gameFollowId)).catch((error) => {
       recordVideoFailure('stopAfterFailure', error);
       console.error(`native video stop after capture failure failed: ${error.message}`);
@@ -105,7 +104,7 @@ function createNativeVideoSession({ host: obsCaptureHost, mediaHelper, getSource
     const video = { sessionId, sourceId, sourceKind: source.kind, starting: true,
       textureTransfers: 0, totalTextureTransferMs: 0,
       startedAt: performance.now(),
-      imported: new Map(), pendingSlotReleases: new Set(), stopping: false, failureNotified: false };
+      imported: new Set(), pendingSlotReleases: new Set(), stopping: false, failureNotified: false };
     nativeVideoSession = video;
     void writeMediaDiagnostic({ stage: 'screenVideoStartRequested', sourceKind: source.kind,
       width: resolution?.width, height: resolution?.height, maxFps,
@@ -245,8 +244,8 @@ function createNativeVideoSession({ host: obsCaptureHost, mediaHelper, getSource
     if (nativeScreenAudio.sessionId === sessionId) {
       await nativeScreenAudio.stop(sessionId).catch(() => {});
     }
-    nativeVideoTextures.releaseImports(video);
-    await nativeVideoTextures.waitForRelease(video);
+    // 超时帧已经撤销回执监听，继续等也无法确认，直接走下方的宿主退出流程。
+    if (video.lastError !== 'sharedTextureTransferTimedOut') await nativeVideoTextures.waitForRelease(video);
     return controlFailure;
   }
 

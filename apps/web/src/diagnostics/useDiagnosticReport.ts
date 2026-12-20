@@ -832,7 +832,7 @@ export function useDiagnosticReport(options: {
         native: { scope: 'current-or-last-capture-snapshot', stateDeterminesWhetherCaptureIsRunning: true },
         nativeInterval: { scope: 'running-helper-samples', counters: ['framesReceived', 'framesProcessed'],
           averageGpuCopyMs: 'successful-bridge-frames-copy-through-gpu-fence',
-          averageTextureTransferMs: 'electron-import-through-transfer-acknowledgement' },
+          averageTextureTransferMs: 'electron-import-through-renderer-gpu-release-acknowledgement' },
         obsRender: { scope: 'running-configuration-only', warmupMs: 2000,
           intervalFps: '(delta-totalFrames-minus-delta-laggedFrames)/native-monotonic-seconds',
           averages: 'OBS approximately-one-second-rolling-render-loop; not-source-or-encoder-latency' },

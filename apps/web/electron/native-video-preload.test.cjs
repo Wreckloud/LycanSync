@@ -7,7 +7,7 @@ const { runInNewContext } = require('node:vm');
 function fixture() {
   const listeners = new Map(), bridges = new Map();
   const canvases = [], copies = [], posts = [], errors = [], invocations = [];
-  let receive;
+  const receipts = [];
   const options = { contextMissing: false, drawFails: false, copyFails: false, postFails: false,
     invoke: async () => ({ changed: true }) };
   class Canvas {
@@ -35,34 +35,37 @@ function fixture() {
     close() { this.closed++; }
   }
   runInNewContext(readFileSync(join(__dirname, 'preload.cjs'), 'utf8'), {
-    process: { platform: 'win32' },
+    process: { platform: 'win32' }, performance,
     OffscreenCanvas: Canvas, VideoFrame: CopiedFrame,
     window: { postMessage: (...args) => { if (options.postFails) throw new Error('postFailed'); posts.push(args); } },
     require: () => ({
       contextBridge: { exposeInMainWorld: (name, bridge) => bridges.set(name, bridge) },
-      sharedTexture: { setSharedTextureReceiver: (callback) => { receive = callback; } },
+      sharedTexture: { subtle: { finishTransferSharedTexture: transfer => transfer } },
       ipcRenderer: {
         on: (name, callback) => listeners.set(name, callback),
-        send: (...args) => errors.push(args),
+        send: (...args) => args[0] === 'media:native-video:released:receipt' ? receipts.push(args) : errors.push(args),
         invoke: (...args) => { invocations.push(args); return options.invoke(...args); },
       },
     }),
   });
-  async function deliver(sessionId = 'session-a', token = 'native-screen-frame', size = { width: 1920, height: 1080 }) {
+  async function deliver(sessionId = 'session-a', size = { width: 1920, height: 1080 }, expiresAt = Infinity) {
     const frame = { displayWidth: 2048, displayHeight: 1152, visibleRect: size, timestamp: 123456, closed: 0,
       close() { this.closed++; } };
     const imported = { reads: 0, releases: 0,
-      getVideoFrame() { this.reads++; return frame; }, release() { this.releases++; } };
-    await receive({ importedSharedTexture: imported }, token, sessionId);
+      getVideoFrame() { this.reads++; return frame; }, release(done) { this.releases++; this.finish = done; } };
+    listeners.get('media:native-video:frame')({}, sessionId, imported, 'receipt', expiresAt);
     return { frame, imported };
   }
-  return { deliver, options, canvases, copies, posts, errors, listeners, invocations, bridge: bridges.get('lycanDesktop') };
+  return { deliver, receipts, options, canvases, copies, posts, errors, listeners, invocations, bridge: bridges.get('lycanDesktop') };
 }
 
 test('共享纹理先复制为独立画面帧，保留内容尺寸和时间戳，只转交副本', async () => {
   const f = fixture();
   const { frame, imported } = await f.deliver();
   assert.equal(frame.closed, 1);
+  assert.equal(f.receipts.length, 0);
+  imported.finish();
+  assert.equal(f.receipts.length, 1);
   assert.equal(imported.releases, 1);
   assert.deepEqual([f.canvases[0].width, f.canvases[0].height], [1920, 1080]);
   assert.equal(f.canvases[0].draw[0], frame);
@@ -70,23 +73,23 @@ test('共享纹理先复制为独立画面帧，保留内容尺寸和时间戳�
   assert.equal(f.posts[0][2][0], f.copies[0]);
   assert.equal(f.copies[0].timestamp, frame.timestamp);
   assert.equal(f.copies[0].closed, 0, '已转交的副本由页面持有');
-  await f.deliver('session-a', 'native-screen-frame', { width: 1280, height: 720 });
+  await f.deliver('session-a', { width: 1280, height: 720 });
   assert.equal(f.canvases.length, 1, '同一会话复用一份画布，不逐帧分配画布');
   assert.deepEqual([f.canvases[0].width, f.canvases[0].height], [1280, 720]);
 });
 
-test('无效标记不读取或复制纹理，但仍归还导入引用', async () => {
+test('过期的交付不再导入已失效的纹理', async () => {
   const f = fixture();
-  const { frame, imported } = await f.deliver('session-a', 'unexpected');
+  const { frame, imported } = await f.deliver('session-a', undefined, 0);
   assert.equal(imported.reads, 0);
-  assert.equal(imported.releases, 1);
+  assert.equal(imported.releases, 0);
   assert.equal(frame.closed, 0);
   assert.equal(f.canvases.length, 0);
 });
 
 test('共享画面整帧覆盖，复用或调整画布后透明区和补边不叠加旧帧', async () => {
   const f = fixture();
-  const deliver = (width, height) => f.deliver('session-a', 'native-screen-frame', { width, height });
+  const deliver = (width, height) => f.deliver('session-a', { width, height });
   await deliver(1920, 1062);
   const canvas = f.canvases[0];
   assert.equal(canvas.drawMode, 'copy');

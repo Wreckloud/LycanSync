@@ -101,12 +101,15 @@ function copyNativeVideoFrame(frame, sessionId) {
   return new VideoFrame(nativeVideoSurface.canvas, { timestamp: frame.timestamp });
 }
 
-sharedTexture?.setSharedTextureReceiver(async ({ importedSharedTexture }, token, sessionId) => {
+ipcRenderer.on('media:native-video:frame', (_event, sessionId, transfer, transferId, expiresAt) => {
+  // 超时的消息可能仍在页面队列里，此时主进程已不再持有原纹理。
+  if (performance.timeOrigin + performance.now() >= expiresAt) return;
+  let importedSharedTexture;
   let frame;
   let copiedFrame;
   try {
-    if (token !== 'native-screen-frame' || typeof sessionId !== 'string' || !sessionId
-        || sessionId === stoppedNativeVideoSessionId || sessionId === suspendedNativeVideoSessionId) return;
+    importedSharedTexture = sharedTexture.subtle.finishTransferSharedTexture(transfer);
+    if (sessionId === stoppedNativeVideoSessionId || sessionId === suspendedNativeVideoSessionId) return;
     frame = importedSharedTexture.getVideoFrame();
     copiedFrame = copyNativeVideoFrame(frame, sessionId);
     window.postMessage({ type: 'lycan-native-screen-frame', sessionId, frame: copiedFrame }, '*', [copiedFrame]);
@@ -119,7 +122,8 @@ sharedTexture?.setSharedTextureReceiver(async ({ importedSharedTexture }, token,
   } finally {
     copiedFrame?.close();
     frame?.close();
-    importedSharedTexture.release();
+    // GPU 用完输入纹理后再确认。页面只持有独立副本。
+    importedSharedTexture?.release(() => ipcRenderer.send('media:native-video:released:' + transferId));
   }
 });
 
