@@ -268,6 +268,17 @@ const diagnosticStartedAt = Date.now();
 const diagnosticStartedMonotonicAt = performance.now();
 const sourceTimingRecordedAt = new Map();
 let diagnosticExportPending = false;
+// 只计主线程同步调用本身，避免把异步等待或设备、窗口信息写入慢调用记录。
+function measureMainSync(stage, read) {
+  const start = performance.now();
+  try {
+    return read();
+  } finally {
+    const elapsed = performance.now() - start;
+    if (elapsed >= 1_000) void writeMediaDiagnostic({ stage, durationMs: Math.round(elapsed) });
+  }
+}
+
 const readProcessMetrics = createProcessMetricsReader((pid, executablePath) => {
   nativeMediaBridge ??= loadNativeMediaBridge();
   return nativeMediaBridge.openSpawnedMediaHelper(pid, executablePath);
@@ -442,7 +453,8 @@ const nativeMicrophone = createNativeMicrophone({ host: obsAudioHost, getWindow:
   isClosing: () => closing, writeDiagnostic: writeMediaDiagnostic });
 
 const applicationSources = createApplicationAudioSources(
-  executables => (nativeMediaBridge ??= loadNativeMediaBridge()).listApplicationAudioProcesses(executables),
+  executables => measureMainSync('applicationAudioEnumerationDelayed',
+    () => (nativeMediaBridge ??= loadNativeMediaBridge()).listApplicationAudioProcesses(executables)),
   (pid, creation) => (nativeMediaBridge ??= loadNativeMediaBridge()).isApplicationAudioProcessRunning(pid, creation),
 );
 const applicationHost = new ObsCaptureHostManager({
@@ -1346,12 +1358,13 @@ ipcMain.handle('chat:download', async (event, id, path, name, size, copyToClipbo
 });
 ipcMain.handle('diagnostics:process-metrics', (event) => {
   if (!trustedSender(event)) throw new Error('请求来源无效');
-  return readProcessMetrics(app.getAppMetrics(), [
+  const metrics = measureMainSync('electronMetricsDelayed', () => app.getAppMetrics());
+  return measureMainSync('processMetricsDelayed', () => readProcessMetrics(metrics, [
     { role: 'obs', children: [obsCaptureHost.state, applicationHost.state].filter(Boolean).map(state => state.child), executablePath: obsHostSettings.executablePath },
     { role: 'obs-audio', children: obsAudioHost.state ? [obsAudioHost.state.child] : [], executablePath: obsAudioSettings.executablePath },
     { role: 'media', children: [...mediaHelper.children].map((state) => state.child), executablePath: mediaHelperPath() },
     { role: 'activity', children: activityMonitor.diagnosticProcesses(), executablePath: activityHelperPath() },
-  ], process.platform === 'win32');
+  ], process.platform === 'win32'));
 });
 ipcMain.handle('diagnostics:checkpoint', async (event, text) => {
   if (!trustedSender(event) || allowQuitAfterMediaHelper) throw new Error('当前不能保存诊断。');
@@ -1364,7 +1377,8 @@ ipcMain.handle('diagnostics:checkpoint', async (event, text) => {
     const bytes = await savedDiagnosticReports.checkpoint(text, { server: backend.origin, startedAt: diagnosticStartedAt, endedAt,
       logPath: resolve(app.getPath('userData'), 'screen-share-error.log'),
       environment: { appVersion: app.getVersion(), electronVersion: process.versions.electron,
-        platform: process.platform, arch: process.arch, osVersion: osRelease(), gpuFeatures: app.getGPUFeatureStatus(), gpuUtilization: null },
+        platform: process.platform, arch: process.arch, osVersion: osRelease(),
+        gpuFeatures: measureMainSync('gpuFeatureStatusDelayed', () => app.getGPUFeatureStatus()), gpuUtilization: null },
       persistence: { savedAt: new Date().toISOString(), checkpointIntervalMs: 15_000,
         storage: 'installation-data-directory', unexpectedExitMayLoseLastInterval: true } });
     return generation === diagnosticReportsGeneration ? bytes : null;
@@ -1491,10 +1505,10 @@ ipcMain.handle('diagnostics:open-inbox', async event => {
 });
 ipcMain.handle('presence:system-idle-state', (event) => {
   if (!trustedSender(event)) throw new Error('请求来源无效');
-  return activityMonitor.systemIdleState({
+  return measureMainSync('systemIdleQueryDelayed', () => activityMonitor.systemIdleState({
     state: powerMonitor.getSystemIdleState(300),
     idleSeconds: powerMonitor.getSystemIdleTime(),
-  });
+  }));
 });
 ipcMain.handle('settings:auto-start:get', (event) => {
   if (!trustedSender(event)) throw new Error('请求来源无效');
@@ -1863,8 +1877,10 @@ ipcMain.handle('media:microphone-echo-output', (event, selector) => {
 });
 ipcMain.handle('media:microphone-devices', (event) => {
   if (!trustedSender(event) || closing || process.platform !== 'win32') throw new Error('请求参数无效');
-  nativeMediaBridge ??= loadNativeMediaBridge();
-  return nativeMediaBridge.listMicrophoneDevices();
+  return measureMainSync('microphoneEnumerationDelayed', () => {
+    nativeMediaBridge ??= loadNativeMediaBridge();
+    return nativeMediaBridge.listMicrophoneDevices();
+  });
 });
 ipcMain.handle('media:native-microphone:start', (event, sessionId, settings, deviceId, pushToTalk) => {
   if (!trustedSender(event) || closing || typeof sessionId !== 'string' || sessionId.length > 128

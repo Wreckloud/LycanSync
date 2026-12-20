@@ -4,20 +4,25 @@ const { randomUUID } = require('node:crypto');
 const TEXTURE_TRANSFER_TIMEOUT_MS = 5_000;
 const SLOW_TEXTURE_MS = 50;
 
-function recordTextureStep(video, stage, startedAt) {
-  const at = performance.now();
-  if (at - startedAt >= SLOW_TEXTURE_MS) {
-    const step = { stage, at, durationMs: Math.round(at - startedAt) };
-    // 回执等待包含渲染端和调度时间，不能算成主线程同步执行。
-    if (stage === 'ack') video.lastSlowTextureAck = step;
-    else video.lastSlowTextureSync = step;
-  }
-  return at;
-}
+const syncDelayStages = { import: 'textureImportDelayed', submit: 'textureSubmitDelayed', release: 'textureReleaseDelayed' };
 
 function createNativeVideoTextures({ getVideo, getBridge, getWindow, sharedTexture,
   writeDiagnostic: writeMediaDiagnostic, recordFailure: recordVideoFailure, notifyFailure: notifyNativeVideoError }) {
   const helperProcessBridges = new WeakMap();
+
+  function recordTextureStep(video, stage, startedAt) {
+    const at = performance.now();
+    const elapsed = at - startedAt;
+    if (elapsed < SLOW_TEXTURE_MS) return at;
+    const step = { stage, at, durationMs: Math.round(elapsed) };
+    // 回执等待包含渲染端和调度时间，不能算成主线程同步执行。
+    if (stage === 'ack') video.lastSlowTextureAck = step;
+    else {
+      video.lastSlowTextureSync = step;
+      if (elapsed >= 1_000) void writeMediaDiagnostic({ stage: syncDelayStages[stage], durationMs: step.durationMs });
+    }
+    return at;
+  }
 
   function releaseHelperProcessBridge(state) {
     const bridge = helperProcessBridges.get(state);

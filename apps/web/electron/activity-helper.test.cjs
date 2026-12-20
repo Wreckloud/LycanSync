@@ -173,6 +173,7 @@ test('闲置 IPC 实际合并输入快照，来源校验仍在系统读取之前
     ipcMain: { handle: (_, callback) => { handler = callback; } },
     trustedSender: event => event.trusted,
     activityMonitor: f.monitor,
+    measureMainSync: (_stage, read) => read(),
     powerMonitor: {
       getSystemIdleState: threshold => { reads++; assert.equal(threshold, 300); return 'idle'; },
       getSystemIdleTime: () => 600,

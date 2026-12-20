@@ -303,7 +303,11 @@ test('诊断IPC只读取现存的四类子进程，不接受页面指定PID和�
   const start = main.indexOf("ipcMain.handle('diagnostics:process-metrics'");
   const end = main.indexOf("ipcMain.handle('diagnostics:checkpoint'", start);
   let handler, captured;
+  let clock = 0;
+  const slowCalls = [];
   const scope = {
+    performance: { now: () => clock },
+    writeMediaDiagnostic: entry => slowCalls.push({ ...entry }),
     ipcMain: { handle: (_name, callback) => { handler = callback; } }, trustedSender: (event) => event.trusted,
     app: { getAppMetrics: () => ['electron'] }, obsCaptureHost: { state: { child: 'obs-child' } },
     applicationHost: { state: { child: 'music-child' } },
@@ -313,6 +317,7 @@ test('诊断IPC只读取现存的四类子进程，不接受页面指定PID和�
     activityHelperPath: () => 'activity.exe', process: { platform: 'win32' },
     readProcessMetrics: (...args) => { captured = JSON.parse(JSON.stringify(args)); return 'result'; },
   };
+  runInNewContext(main.slice(main.indexOf('function measureMainSync('), main.indexOf('const readProcessMetrics =')), scope);
   runInNewContext(main.slice(start, end), scope);
   assert.throws(() => handler({ trusted: false }, 12345), /无效/);
   assert.equal(handler({ trusted: true }, 12345), 'result');
@@ -322,6 +327,14 @@ test('诊断IPC只读取现存的四类子进程，不接受页面指定PID和�
     { role: 'media', children: ['media-child'], executablePath: 'media.exe' },
     { role: 'activity', children: ['activity-child'], executablePath: 'activity.exe' },
   ], true]);
+  assert.deepEqual(slowCalls, []);
+  scope.app.getAppMetrics = () => { clock += 6_690; return ['private-process']; };
+  scope.readProcessMetrics = () => { clock += 1_000; throw new Error('private-error'); };
+  assert.throws(() => handler({ trusted: true }), /private-error/);
+  assert.deepEqual(slowCalls, [
+    { stage: 'electronMetricsDelayed', durationMs: 6690 },
+    { stage: 'processMetricsDelayed', durationMs: 1000 },
+  ]);
 });
 
 test('启动计时只接受当前可信采集会话和固定阶段，每阶段只记录一次', () => {

@@ -201,6 +201,7 @@ function ipcFixture() {
     backend: { origin: 'https://one.test' }, diagnosticScope, withoutMemberDetails,
     trustedSender: event => event.trusted, parseDiagnosticReport, validateReportText, compactSavedSamples, hasScreenActivity,
     writeMediaDiagnostic: Object.assign(async entry => failures.push(entry), { flush: async () => {} }),
+    measureMainSync: (_stage, read) => read(),
     Date, JSON, Error, resolve, mainWindow: {}, sessionRevision: 1, AbortController, diagnosticFileTask: undefined,
     diagnosticCopies: { async submit(json, check) { check(); const path = '/managed/report.json'; await state.writeFile(path, json); return path; } },
     process: { platform: 'win32', arch: 'x64', versions: { electron: 'current-electron' } }, osRelease: () => 'current-os',

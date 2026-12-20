@@ -76,6 +76,20 @@ test('慢回执单独计时，不能把异步等待归给同步导入、提交�
   }
 });
 
+test('纹理同步调用阻塞超过一秒时只记录对应阶段，不依赖麦克风在采集', async context => {
+  let clock = 0;
+  context.mock.method(performance, 'now', () => clock);
+  for (const [stage, expected] of [['import', 'textureImportDelayed'], ['submit', 'textureSubmitDelayed'],
+    ['release', 'textureReleaseDelayed']]) {
+    const f = textureTransferFixture(step => { if (stage === step) clock += 1_500; });
+    f.complete();
+    await flush();
+    assert.deepEqual(f.events.filter(event => event.stage.endsWith('Delayed')), [{ stage: expected, durationMs: 1500 }]);
+    assert.deepEqual(f.failures, []);
+    assert.equal(f.releases.length, 1);
+  }
+});
+
 test('在途纹理不能提前释放或复用，交付完成后仅归还一次', async () => {
   const f = textureTransferFixture();
   assert.equal(f.video.imported.size, 1);
