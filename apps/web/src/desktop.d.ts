@@ -89,11 +89,11 @@ interface ObsRenderDiagnostics {
 }
 
 interface NativeCaptureDiagnostics {
-  helperVersion: string;
+  helperVersion: string | null;
   captureBackend: 'obsLibobs' | null;
   state: 'idle' | 'starting' | 'running' | 'stopping';
   sessionId: string | null;
-  available: boolean;
+  available: boolean | null;
   sourceKind: 'monitor' | 'window' | null;
   frameWidth: number | null;
   frameHeight: number | null;

@@ -1898,7 +1898,8 @@ ipcMain.on('media:native-video:receiver-error', (event, failure) => {
 });
 ipcMain.handle('media:diagnostics', async (event) => {
   if (!trustedSender(event) || closing) throw new Error('请求来源无效');
-  const diagnostics = await mediaHelper.getDiagnostics();
+  // 来源识别进程不提供采集计数。轮询它会在只开麦时拉起进程，查询超时还会撤销正在共享的来源。
+  const diagnostics = {};
   const video = nativeVideo.current;
   if (video) {
     const obsDiagnostics = await obsCaptureHost.getDiagnostics(video.sessionId);
@@ -1916,7 +1917,8 @@ ipcMain.handle('media:diagnostics', async (event) => {
     });
   } else {
     Object.assign(diagnostics, {
-      available: true, captureBackend: null, sourceKind: null, frameWidth: null, frameHeight: null, framesReceived: null,
+      state: 'idle', sessionId: null, helperVersion: null, available: null,
+      captureBackend: null, sourceKind: null, frameWidth: null, frameHeight: null, framesReceived: null,
       framesProcessed: null, obsBridgeDroppedFrames: null, obsRender: null, captureSuspended: null,
       screenShareAudio: { state: 'idle', sessionId: null, sourceKind: null, sampleRate: null, channels: null,
         packetsReceived: null, framesReceived: null, silentPackets: null, droppedAudioChunks: null, lastError: null },

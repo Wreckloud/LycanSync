@@ -1806,7 +1806,7 @@ test('正式诊断入口使用宿主响应的版本及计数，不读取缓存�
   const requested = [];
   const sandbox = { recording: { active: undefined, snapshot: () => ({ phase: 'idle', holdingResources: false }), withVideoChange: operation => operation() }, ipcMain: { handle: (_name, callback) => { handler = callback; } },
     trustedSender: () => true, closing: false,
-    mediaHelper: { getDiagnostics: async () => ({ helperVersion: 'rust', state: 'idle', sessionId: null }) },
+    mediaHelper: { getDiagnostics: () => assert.fail('媒体采样不能启动或等待来源识别进程') },
     nativeVideo: { current: { sessionId, sourceKind: 'monitor', helperState: { alive: true } } },
     obsCaptureHost: { getDiagnostics: async (id) => {
       requested.push(id);
@@ -1837,9 +1837,11 @@ test('正式诊断入口使用宿主响应的版本及计数，不读取缓存�
   assert.equal((await handler({})).captureSuspended, false);
   sandbox.nativeVideo.current = null;
   const idle = await handler({});
-  assert.equal(idle.helperVersion, 'rust');
+  assert.equal(idle.helperVersion, null);
   assert.equal(idle.state, 'idle');
-  assert.equal(idle.available, true);
+  assert.equal(idle.sessionId, null);
+  assert.equal(idle.available, null);
+  assert.equal(idle.microphoneCaptureDroppedChunks, 0);
   assert.equal(idle.framesReceived, null);
   assert.equal(idle.obsRender, null);
   assert.deepEqual(JSON.parse(JSON.stringify(idle.screenShareAudio)), {
