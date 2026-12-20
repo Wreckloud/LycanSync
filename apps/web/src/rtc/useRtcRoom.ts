@@ -110,6 +110,7 @@ function captureErrorMessage(error: unknown, source: MediaSource): string {
     if (error.name === 'NotReadableError') return `无法使用${label}，请检查系统权限或是否被其他程序占用。`;
     const code = error.message.match(/(?:^|: )([a-z][A-Za-z0-9]{0,63})$/)?.[1];
     if (source === Track.Source.Microphone && window.lycanDesktop) {
+      if (code === 'microphoneCaptureAlreadyRunning') return '麦克风仍被占用，请稍后再开麦。';
       if (code === 'microphoneCaptureStartTimedOut') return '麦克风启动超时。你仍可收听，想发言时可重新开麦或换一个输入设备。';
       if (code === 'microphoneDeviceUnavailable') return '所选麦克风不可用，请检查设备连接或 Windows 录音权限。';
       if (code === 'microphoneProcessingFailed') return '麦克风声音处理失败，请重新开启麦克风。';
@@ -195,7 +196,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   const microphoneIntent = ref(false);
   const microphoneEnabled = ref(false);
   const microphoneTracks = new Map<LocalTrack, MediaStreamTrack>();
-  const microphoneMutes = new WeakMap<LocalTrack, Promise<LocalTrack>>();
+  const microphoneMutes = new WeakMap<LocalTrack, Promise<LocalTrack | void>>();
   let microphoneVersion = 0;
   let microphoneInputDeviceId = options?.inputDeviceId ?? 'default';
   let microphoneDeviceChanging = false;
@@ -337,8 +338,9 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     if (track.sender?.track) track.sender.track.enabled = false;
   }
 
-  function microphoneCleanupFailed(currentRoom: Room) {
-    return microphoneCaptureCleanupFailed || roomsWithMicrophoneCleanupFailure.has(currentRoom);
+  function microphoneCleanupNotice(currentRoom: Room) {
+    if (microphoneCaptureCleanupFailed) return MICROPHONE_STOP_NOTICE;
+    return roomsWithMicrophoneCleanupFailure.has(currentRoom) ? '麦克风已停止发送，未能撤销旧音轨。请重新加入语音。' : '';
   }
 
   function forbidMicrophone(source: MicrophoneStopSource) {
@@ -356,15 +358,8 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       retireRoomTrack(currentRoom, track);
       // 同步禁发后再通知 SDK 静音，防止重连将仍挂在发布列表中的轨道自动重启。
       if (!microphoneMutes.has(track)) {
-        const muted = track.mute();
-        microphoneMutes.set(track, muted);
-        void muted.catch((error) => {
-          roomsWithMicrophoneCleanupFailure.add(currentRoom);
-          reportNativeAudioCleanupFailure(error);
-          if (activeRoom.value === currentRoom) {
-            notice.value = MICROPHONE_STOP_NOTICE;
-          }
-        });
+        // 即使静音通知失败，之后撤轨并停止采集成功也足以确认关麦。
+        microphoneMutes.set(track, track.mute().catch(error => console.warn('麦克风静音通知失败', error)));
       }
     }
     // 原生会话自己等待迟到启动并回收；停止采集不等待试听或发布请求。
@@ -390,12 +385,13 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         const wantsMicrophone = listening.value && microphoneIntent.value && !microphoneDeviceChanging;
         if (wantsMicrophone && status.value === 'reconnecting') return;
         const enabled = wantsMicrophone && status.value === 'connected';
-        if (enabled && microphoneCleanupFailed(currentRoom)) {
-          notice.value = MICROPHONE_STOP_NOTICE;
+        const blocked = microphoneCleanupNotice(currentRoom);
+        if (enabled && blocked) {
+          notice.value = blocked;
           return;
         }
         await applyMicrophoneEnabled(enabled);
-        if (confirmMicrophoneStop && activeRoom.value === currentRoom && !microphoneCleanupFailed(currentRoom)) {
+        if (confirmMicrophoneStop && activeRoom.value === currentRoom && !microphoneCleanupNotice(currentRoom)) {
           microphoneIntent.value = false;
           notice.value = MICROPHONE_STOP_PENDING;
           return;
@@ -1287,13 +1283,14 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     } catch (error) {
       if (enabled) {
         published = false;
-        if (isCurrentTask()) forbidMicrophone('publishFailure');
+        if (isCurrentTask()) {
+          forbidMicrophone('publishFailure');
+          notice.value = captureErrorMessage(error, source);
+        }
       } else {
         roomsWithMicrophoneCleanupFailure.add(currentRoom);
         reportNativeAudioCleanupFailure(error);
-        if (activeRoom.value === currentRoom) notice.value = MICROPHONE_STOP_NOTICE;
       }
-      if (isCurrentTask()) notice.value = enabled ? captureErrorMessage(error, source) : MICROPHONE_STOP_NOTICE;
     } finally {
       // 禁发先于异步清理；旧房间的轨道只由本任务所属房间回收。
       const releaseTracks = !published || !isCurrentTask();
@@ -1328,15 +1325,15 @@ export function useRtcRoom(options?: RtcRoomOptions) {
           microphoneCaptureCleanupFailed = true;
           reportNativeAudioCleanupFailure(error);
         });
-        const cleanup = await Promise.allSettled([
+        await Promise.all([
           ...unpublishing, nativeStop, ...capturedTracks.map((track) => microphoneMutes.get(track)),
         ]);
-        if (cleanup.some((result) => result.status === 'rejected')) roomsWithMicrophoneCleanupFailure.add(currentRoom);
         const processorToRelease = microphoneProcessorForTask ?? microphoneProcessorAtStart;
         if (processorToRelease && microphoneProcessor === processorToRelease) microphoneProcessor = null;
         if (nativeMicrophone && nativeMicrophoneSession === nativeMicrophone) nativeMicrophoneSession = null;
-        if (microphoneCleanupFailed(currentRoom) && activeRoom.value === currentRoom) {
-          notice.value = MICROPHONE_STOP_NOTICE;
+        const blocked = microphoneCleanupNotice(currentRoom);
+        if (blocked && activeRoom.value === currentRoom) {
+          notice.value = blocked;
           forbidMicrophone('cleanup');
         }
       }
@@ -1754,7 +1751,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         try {
           await currentRoom.localParticipant.setAttributes({ 'lycansync.listening': String(applied) });
         } catch {
-          if (activeRoom.value === currentRoom && !microphoneCleanupFailed(currentRoom)) {
+          if (activeRoom.value === currentRoom && !microphoneCleanupNotice(currentRoom)) {
             notice.value = '未能通知其他成员你的收听状态。';
           }
         }

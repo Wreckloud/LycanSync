@@ -172,16 +172,41 @@ describe('NativeMicrophoneAudioSession cleanup failures', () => {
     expect(harness.stopped).toHaveBeenCalledOnce();
   });
 
-  it('continues cleanup after a synchronous Worklet port close failure', async () => {
+  it.each(['listener', 'port', 'node'] as const)('已停止采集、音轨和上下文后，%s 清理失败只报告一次', async failure => {
     const harness = cleanupHarness();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     await harness.start();
-    const error = new Error('port close failed');
-    harness.port.close.mockImplementation(() => { throw error; });
-    await expect(harness.session.stop()).rejects.toBe(error);
+    const release = { listener: harness.removeErrors, port: harness.port.close, node: harness.disconnect }[failure];
+    release.mockImplementation(() => { throw new Error(failure); });
+    await harness.session.stop();
+    harness.reportError();
+    await harness.session.stop();
+    expect(warn).toHaveBeenCalledOnce();
+    expect(harness.onError).not.toHaveBeenCalled();
     expect(harness.disconnect).toHaveBeenCalledOnce();
     expect(harness.track.stop).toHaveBeenCalledOnce();
     expect(harness.close).toHaveBeenCalledOnce();
     expect(harness.stopped).toHaveBeenCalledOnce();
+  });
+
+  it('辅助清理失败不能掩盖原生停止失败', async () => {
+    const h = cleanupHarness();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await h.start();
+    h.port.close.mockImplementation(() => { throw new Error('port failed'); });
+    h.stopped.mockRejectedValue(new Error('native stop failed'));
+    await expect(h.session.stop()).rejects.toThrow('native stop failed');
+  });
+
+  it('原生明确拒绝重复采集时只清理页面资源，不向另一个会话发送停止', async () => {
+    const h = cleanupHarness();
+    h.started.mockRejectedValue(new Error('Error: microphoneCaptureAlreadyRunning'));
+    h.stopped.mockRejectedValue(new Error('microphoneCaptureSessionMismatch'));
+    await expect(h.start()).rejects.toThrow('microphoneCaptureAlreadyRunning');
+    await h.session.stop();
+    expect(h.stopped).not.toHaveBeenCalled();
+    expect(h.track.stop).toHaveBeenCalledOnce();
+    expect(h.close).toHaveBeenCalledOnce();
   });
 
   it('requests native stop before pending startup completes and still waits for cleanup acknowledgement', async () => {

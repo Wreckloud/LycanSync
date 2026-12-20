@@ -121,7 +121,14 @@ export class NativeMicrophoneAudioSession {
       if (this.stopped) throw new Error('microphoneSessionStopped');
       this.track = this.createLocalTrack(destination.stream.getAudioTracks()[0], this.context);
       this.nativeStartCommand = this.desktop.startNativeMicrophone(sessionId, settings, this.inputDeviceId, this.pushToTalk);
-      await this.nativeStartCommand;
+      try { await this.nativeStartCommand; }
+      catch (error) {
+        // 主进程拒绝了新会话，仍在使用设备的是另一个会话。
+        if (error instanceof Error && /(?:^|: )microphoneCaptureAlreadyRunning$/.test(error.message)) {
+          this.nativeStartCommand = undefined;
+        }
+        throw error;
+      }
       this.started = true;
       this.setTransmission(this.pushToTalk, false);
       if (this.stopped) throw new Error('microphoneSessionStopped');
@@ -151,10 +158,12 @@ export class NativeMicrophoneAudioSession {
       const nativeStop = this.nativeStartCommand && this.sessionId
         ? stopCapture(this.desktop, this.sessionId, source, this.onStopPending) : undefined;
       this.started = false;
+      // stopped 已使迟到回调失效。能否重开取决于采集、轨道和音频上下文是否都已停止。
+      for (const release of [removeErrors, () => node?.port.close(), () => node?.disconnect()]) {
+        try { release?.(); }
+        catch (error) { console.warn('麦克风监听或节点清理失败', error); }
+      }
       const cleanups = [
-        Promise.resolve().then(() => removeErrors?.()),
-        Promise.resolve().then(() => node?.port.close()),
-        Promise.resolve().then(() => node?.disconnect()),
         Promise.resolve().then(() => this.track?.stop()),
         Promise.resolve().then(() => context && context.state !== 'closed' ? context.close() : undefined),
         nativeStop,

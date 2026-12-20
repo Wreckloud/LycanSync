@@ -1731,7 +1731,7 @@ describe('room media lifecycle', () => {
     } finally { await rtc.leave(); scope.stop(); }
   });
 
-  it.each(['unpublish', 'native', 'mute'] as const)('停止 %s 失败仍禁发，恢复不会另建采集', async (failure) => {
+  it.each(['unpublish', 'native'] as const)('停止 %s 失败仍禁发，按清理范围提示恢复方式', async (failure) => {
     configureNativeMicrophoneDesktop();
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     const scope = effectScope();
@@ -1739,18 +1739,48 @@ describe('room media lifecycle', () => {
     try {
       await rtc.join('failed-stop');
       const track = rtc.room.value!.localParticipant.getTrackPublication(Track.Source.Microphone)!.track!;
-      if (failure === 'mute') vi.mocked(track.mute).mockRejectedValueOnce(new Error('mute failed'));
-      else (failure === 'native' ? rtcMocks.microphoneStopped : rtcMocks.unpublishing)
+      (failure === 'native' ? rtcMocks.microphoneStopped : rtcMocks.unpublishing)
         .mockRejectedValueOnce(new Error('stop failed'));
       await rtc.updateListeningState(false);
-      expect(rtc.notice.value).toContain('发生问题');
+      const action = failure === 'native' ? '重启应用' : '重新加入语音';
+      expect(rtc.notice.value).toContain(action);
       expect(track.mediaStreamTrack.enabled).toBe(false);
       expect(rtc.microphoneEnabled.value).toBe(false);
       expect(rtcMocks.microphoneStopped).toHaveBeenCalledOnce();
       await rtc.updateListeningState(true);
       expect(rtcMocks.microphoneStarted).toHaveBeenCalledOnce();
       expect(rtc.microphoneEnabled.value).toBe(false);
-      expect(rtc.notice.value).toContain('发生问题');
+      expect(rtc.notice.value).toContain(action);
+      await rtc.leave();
+      await rtc.join('retry');
+      expect(rtc.microphoneEnabled.value).toBe(failure === 'unpublish');
+    } finally { await rtc.leave(); scope.stop(); log.mockRestore(); }
+  });
+
+  it.each(['停听', '手动闭麦', '切换设备'] as const)('静音请求失败但已撤轨并释放设备，%s 后仍按用户意愿开麦', async action => {
+    configureNativeMicrophoneDesktop();
+    const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom())!;
+    try {
+      await rtc.join('mute-rejected');
+      const track = rtc.room.value!.localParticipant.getTrackPublication(Track.Source.Microphone)!.track!;
+      vi.mocked(track.mute).mockRejectedValueOnce(new Error('mute failed'));
+      if (action === '切换设备') await rtc.setMicrophoneDeviceId('second');
+      else {
+        if (action === '手动闭麦') await rtc.toggleMedia(Track.Source.Microphone);
+        await rtc.updateListeningState(false);
+        expect(rtc.microphoneEnabled.value).toBe(false);
+        await rtc.updateListeningState(true);
+      }
+      expect(track.mediaStreamTrack.enabled).toBe(false);
+      expect(rtc.microphoneEnabled.value).toBe(action !== '手动闭麦');
+      if (action === '手动闭麦') await rtc.toggleMedia(Track.Source.Microphone);
+      expect(rtc.microphoneEnabled.value).toBe(true);
+      expect(rtcMocks.microphoneStarted).toHaveBeenCalledTimes(2);
+      expect(rtcMocks.microphoneStopped).toHaveBeenCalledOnce();
+      expect(log).toHaveBeenCalledOnce();
+      expect(rtc.notice.value).toBe('');
     } finally { await rtc.leave(); scope.stop(); log.mockRestore(); }
   });
 
