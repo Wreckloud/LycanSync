@@ -77,6 +77,22 @@ describe('麦克风设备选择', () => {
     } finally { f.scope.stop(); }
   });
 
+  it.each([false, true])('枚举期间设备又变化时，只按最新列表判断是否拔出（拔出=%s）', async unplugged => {
+    const f = fixture('mic-one');
+    try {
+      await f.control.refresh();
+      const missing = [f.available[1]!];
+      f.desktop.listMicrophoneDevices.mockResolvedValueOnce(missing)
+        .mockResolvedValueOnce(unplugged ? missing : f.available);
+      const refresh = f.control.refresh();
+      f.media.dispatchEvent(new Event('devicechange'));
+      await refresh;
+      expect(f.inputLost).toHaveBeenCalledTimes(unplugged ? 1 : 0);
+      expect(f.stopTest).toHaveBeenCalledTimes(unplugged ? 1 : 0);
+      expect(f.control.notice.value.includes('已停止发声')).toBe(unplugged);
+    } finally { f.scope.stop(); }
+  });
+
   it('默认设备变化交由当前默认采集处理，枚举失败不推断设备拔出', async () => {
     const f = fixture();
     await f.control.refresh();
