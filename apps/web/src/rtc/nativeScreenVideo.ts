@@ -601,14 +601,17 @@ export class NativeScreenVideoSession {
       this.restoreTimer = setTimeout(() => this.fail('nativeVideoFirstFrameTimeout'), this.firstFrameTimeoutMs);
     }
     // 轨道静音状态会随发布信息送到后来加入的观看者，暂停期间不给视频轨道补画面。
-    const update = (suspended ? this.track.mute() : this.track.unmute()).then(() => {
-      if (suspended && this.suspended && !this.stopped) {
+    const change = suspended ? this.track.mute() : this.track.unmute();
+    const update = change.then(() => true, () => false).then(applied => {
+      // 快速切回窗口时，旧的暂停结果不能结束共享或提前放行待写帧。
+      if (this.suspensionUpdate !== update) return;
+      this.suspensionUpdate = undefined;
+      if (this.stopped) return;
+      if (!applied) return this.fail('nativeVideoSuspensionFailed');
+      if (suspended) {
         this.startupResolve?.();
         this.startupResolve = undefined;
       }
-    }).catch(() => this.fail('nativeVideoSuspensionFailed')).finally(() => {
-      if (this.suspensionUpdate !== update) return;
-      this.suspensionUpdate = undefined;
       this.flushPendingFrame();
     });
     this.suspensionUpdate = update;

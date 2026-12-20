@@ -48,6 +48,7 @@ describe('NativeScreenVideoSession', () => {
   function gameFollowFixture(options: { holdSwitch?: boolean; holdCleanup?: boolean; rejectSwitch?: boolean } = {}) {
     const target = installWindowMessageTarget();
     let reportError!: (failure: { sessionId: string; code: string }) => void;
+    let reportSuspension!: (status: { sessionId: string; suspended: boolean }) => void;
     let nextSource: string | null = 'window:1:0';
     let nextSession = 1;
     const switched = deferred<{ sessionId: string; changed: boolean; gameFollowId: string }>();
@@ -62,7 +63,7 @@ describe('NativeScreenVideoSession', () => {
       startNativeVideo: vi.fn(async () => ({ sessionId: 'capture-1', changed: true, gameFollowId: 'league-1' })),
       stopNativeVideo: vi.fn(async () => ({ changed: true })), configureNativeVideo: vi.fn(),
       onNativeVideoError: callback => { reportError = callback; return () => {}; },
-      onNativeVideoSuspended: () => () => {},
+      onNativeVideoSuspended: callback => { reportSuspension = callback; return () => {}; },
       findNativeGameSource: vi.fn(async () => ({ sourceId: nextSource })),
       endNativeGameFollow: vi.fn(async () => {}),
       switchNativeGameVideo: vi.fn(async () => {
@@ -85,9 +86,43 @@ describe('NativeScreenVideoSession', () => {
     };
     return { session, desktop, generator, target, frames, track, onError, changing, changed, start, switched, cleanup,
       next: (id: string | null) => { nextSource = id; },
+      suspend: (suspended: boolean) => reportSuspension({ sessionId: 'capture-1', suspended }),
       frame: (id: string) => dispatchFrame(target, createFrame(), id),
       closeTarget: (id: string) => reportError({ sessionId: id, code: 'captureTargetClosed' }) };
   }
+
+  it('快速恢复后旧暂停失败不结束共享，待写帧仍等当前恢复完成', async () => {
+    vi.useFakeTimers();
+    const f = gameFollowFixture();
+    await f.start();
+    const pause = deferred<void>();
+    const resume = deferred<void>();
+    f.track.mute.mockReturnValueOnce(pause.promise);
+    f.track.unmute.mockReturnValueOnce(resume.promise);
+    f.suspend(true);
+    f.suspend(false);
+    f.frame('capture-1');
+    pause.reject(new Error('superseded'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.onError).not.toHaveBeenCalled();
+    expect(f.frames).toHaveLength(1);
+    resume.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.frames).toHaveLength(2);
+    expect(f.desktop.stopNativeVideo).not.toHaveBeenCalled();
+    await f.session.stop();
+  });
+
+  it('当前暂停失败仍停止共享并释放原生会话', async () => {
+    vi.useFakeTimers();
+    const f = gameFollowFixture();
+    await f.start();
+    f.track.mute.mockRejectedValueOnce(new Error('mute failed'));
+    f.suspend(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.onError).toHaveBeenCalledExactlyOnceWith('nativeVideoSuspensionFailed');
+    expect(f.desktop.stopNativeVideo).toHaveBeenCalledExactlyOnceWith('capture-1');
+  });
 
   it('大厅与对局切换保留同一轨道，新首帧到达后才恢复声音，旧来源关闭不终止共享', async () => {
     vi.useFakeTimers();
