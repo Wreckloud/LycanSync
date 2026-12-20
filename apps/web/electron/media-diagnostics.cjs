@@ -238,6 +238,11 @@ async function readDiagnosticEvents(path, startedAt, endedAt) {
         if (['auto', 'game', 'window', 'bitblt', 'wgc'].includes(entry.requestedMethod)) details.requestedMethod = entry.requestedMethod;
         if (typeof entry.borderAllowed === 'boolean') details.borderAllowed = entry.borderAllowed;
         if (typeof entry.clientArea === 'boolean') details.clientArea = entry.clientArea;
+        if (stage === 'screenTextureDelayed') {
+          for (const key of ['rendererQueueMs', 'rendererCopyMs', 'rendererReleaseMs', 'mainAckMs']) {
+            if (Number.isSafeInteger(entry[key]) && entry[key] >= 0) details[key] = entry[key];
+          }
+        }
         if (stage === 'sendTexture') {
           for (const key of ['rendererAlive', 'rendererLoading', 'backgroundThrottling', 'windowMinimized', 'windowVisible']) {
             if (typeof entry[key] === 'boolean') details[key] = entry[key];

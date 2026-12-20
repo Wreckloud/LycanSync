@@ -116,7 +116,11 @@ function createNativeVideoTextures({ getVideo, getBridge, getWindow, sharedTextu
       const expiresAt = performance.timeOrigin + performance.now() + TEXTURE_TRANSFER_TIMEOUT_MS;
       target.send('media:native-video:frame', video.sessionId, transfer, transferId, expiresAt);
       const submittedAt = recordTextureStep(video, 'submit', importedAt);
-      const timer = setTimeout(() => {
+      // 主进程阻塞恢复时，计时器可能抢在已到的 IPC 前执行。让出一次事件循环，仍按页面释放时间判定期限。
+      let timer = setTimeout(() => {
+        timer = setTimeout(onTimeout, 0);
+      }, TEXTURE_TRANSFER_TIMEOUT_MS);
+      function onTimeout() {
         ipc.removeListener(reply, onReleased);
         // 未确认接收端用完，槽位保持占用，让停止流程销毁宿主而非复用这张纹理。
         imported.release();
@@ -125,21 +129,32 @@ function createNativeVideoTextures({ getVideo, getBridge, getWindow, sharedTextu
         const mainWindow = getWindow();
         const rendererAlive = !video.renderer.isDestroyed();
         recordVideoFailure('sendTexture', new Error(code), frame, { code, rendererAlive,
+          durationMs: Math.round(performance.now() - submittedAt),
           ...(rendererAlive ? { rendererLoading: video.renderer.isLoadingMainFrame(),
             backgroundThrottling: video.renderer.getBackgroundThrottling() } : {}),
           ...(mainWindow && !mainWindow.isDestroyed() ? { windowMinimized: mainWindow.isMinimized(),
             windowVisible: mainWindow.isVisible() } : {}),
           importedCount: video.imported.size, pendingReleaseCount: video.pendingSlotReleases.size });
         notifyNativeVideoError(video, code);
-      }, TEXTURE_TRANSFER_TIMEOUT_MS);
-      function onReleased() {
+      }
+      function onReleased(_event, receivedAt, copiedAt, releasedAt) {
         clearTimeout(timer);
+        if (!Number.isFinite(releasedAt) || releasedAt >= expiresAt) return onTimeout();
         const at = recordTextureStep(video, 'ack', submittedAt);
         imported.release(releaseSlot);
         recordTextureStep(video, 'release', at);
         if (video.stopping || getVideo() !== video) return;
         video.textureTransfers++;
         video.totalTextureTransferMs += at - transferStarted;
+        // 三个槽位可能同时积压，同一段停顿只记一次，正常帧不写日志。
+        if (at - submittedAt >= 1_000 && (video.lastTextureDelayAt == null || video.lastTextureDelayAt < submittedAt)) {
+          video.lastTextureDelayAt = at;
+          void writeMediaDiagnostic({ stage: 'screenTextureDelayed', durationMs: Math.round(at - submittedAt),
+            rendererQueueMs: Math.max(0, Math.round(receivedAt - (performance.timeOrigin + submittedAt))),
+            rendererCopyMs: Math.round(copiedAt - receivedAt),
+            rendererReleaseMs: Math.round(releasedAt - copiedAt),
+            mainAckMs: Math.max(0, Math.round(performance.timeOrigin + at - releasedAt)) });
+        }
         if (!video.textureDelivered) {
           video.textureDelivered = true;
           void writeMediaDiagnostic({ stage: 'screenTextureDelivered', durationMs: Math.round(at - video.startedAt) });

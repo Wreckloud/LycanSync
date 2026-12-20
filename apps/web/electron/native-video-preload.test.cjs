@@ -66,6 +66,8 @@ test('共享纹理先复制为独立画面帧，保留内容尺寸和时间戳�
   assert.equal(f.receipts.length, 0);
   imported.finish();
   assert.equal(f.receipts.length, 1);
+  const [, receivedAt, copiedAt, releasedAt] = f.receipts[0];
+  assert.ok(performance.timeOrigin <= receivedAt && receivedAt <= copiedAt && copiedAt <= releasedAt);
   assert.equal(imported.releases, 1);
   assert.deepEqual([f.canvases[0].width, f.canvases[0].height], [1920, 1080]);
   assert.equal(f.canvases[0].draw[0], frame);

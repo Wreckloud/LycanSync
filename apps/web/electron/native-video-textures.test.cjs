@@ -53,7 +53,10 @@ function textureTransferFixture(onStep = () => {}) {
   textures.receiveFrame(state, frame);
   return { sandbox, textures, state, frame, video, imported, events, failures, releases,
     hostCounts: () => ({ opened: openedHosts, released: releasedHosts }),
-    replies, ipc, complete: (reply = replies.at(-1)) => ipc.emit(reply),
+    replies, ipc, complete: (reply = replies.at(-1)) => {
+      const now = performance.timeOrigin + performance.now();
+      return ipc.emit(reply, {}, now, now, now);
+    },
     mainReleases: () => mainReleases };
 }
 
@@ -106,6 +109,45 @@ test('三个槽位都在等页面，5 秒内恢复后各归还一次，旧回执
   assert.equal(f.mainReleases(), 4);
   assert.equal(f.ipc.eventNames().length, 0);
   assert.deepEqual(f.failures, []);
+});
+
+test('主进程恢复时先处理排队的按时回执，同一次阻塞只记一次分段耗时', async context => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  let clock = 0;
+  context.mock.method(performance, 'now', () => clock);
+  const f = textureTransferFixture();
+  f.textures.receiveFrame(f.state, { ...f.frame, slotIndex: 1 });
+  const start = performance.timeOrigin;
+  // 恢复时超时任务先到，IPC 次之。页面已在第 6 毫秒释放纹理。
+  setTimeout(() => {
+    for (const reply of f.replies) f.ipc.emit(reply, {}, start + 1, start + 3, start + 6);
+  }, 5_000);
+  clock = 6_690;
+  context.mock.timers.tick(6_690);
+  await flush();
+  assert.deepEqual(f.failures, []);
+  assert.equal(f.video.textureTransfers, 2);
+  assert.equal(f.releases.length, 2);
+  assert.equal(f.ipc.eventNames().length, 0);
+  assert.deepEqual(f.events.filter(e => e.stage === 'screenTextureDelayed'), [
+    { stage: 'screenTextureDelayed', durationMs: 6690, rendererQueueMs: 1, rendererCopyMs: 2,
+      rendererReleaseMs: 3, mainAckMs: 6684 },
+  ]);
+});
+
+test('页面到期限才释放时，即使回执先于超时任务也不能续传', context => {
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  let clock = 0;
+  context.mock.method(performance, 'now', () => clock);
+  const f = textureTransferFixture();
+  const start = performance.timeOrigin;
+  clock = 5_000;
+  f.ipc.emit(f.replies[0], {}, start, start + 2, start + 5_000);
+  context.mock.timers.tick(6_000);
+  assert.deepEqual(f.failures, ['sharedTextureTransferTimedOut']);
+  assert.equal(f.events.find(e => e.stage === 'sendTexture').durationMs, 5_000);
+  assert.equal(f.mainReleases(), 1);
+  assert.deepEqual(f.releases, []);
 });
 
 test('5 秒仍未确认时停止，不复用未确认的槽位，也不处理迟到回执', context => {

@@ -211,6 +211,16 @@ test('纹理交付故障只导出页面与窗口状态，不导出 URL、标题�
     backgroundThrottling: false, windowMinimized: true, windowVisible: false, importedCount: 2, pendingReleaseCount: 1 }]);
 });
 
+test('慢纹理只导出各阶段非负耗时，不包含传输标识和原始时间戳', async context => {
+  const directory = await mkdtemp(join(tmpdir(), 'lycan-transfer-diagnostics-'));
+  context.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'events.jsonl');
+  const event = { time: new Date().toISOString(), stage: 'screenTextureDelayed', durationMs: 1500,
+    rendererQueueMs: 1498, rendererCopyMs: 2, rendererReleaseMs: 0 };
+  await writeFile(path, JSON.stringify({ ...event, mainAckMs: -1, transferId: 'private-id', receivedAt: Date.now() }));
+  assert.deepEqual(await readDiagnosticEvents(path, 0, Date.now()), [{ ...event, hresults: [] }]);
+});
+
 test('快照保存失败只导出固定的存储错误，不导出路径或未知错误正文', async (context) => {
   const directory = await mkdtemp(join(tmpdir(), 'lycan-storage-diagnostics-'));
   context.after(() => rm(directory, { recursive: true, force: true }));

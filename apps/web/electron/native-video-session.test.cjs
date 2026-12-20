@@ -146,7 +146,8 @@ test('停止等待消费者和槽位确认，最后确认到达后立即停止�
   try {
     assert.deepEqual(calls.map(call => call.action), ['media:native-video-stopping']);
     assert.equal(video.imported.size, 1);
-    confirmRenderer();
+    const now = performance.timeOrigin + performance.now();
+    confirmRenderer({}, now, now, now);
     assert.equal(video.imported.size, 1);
     releaseReferences();
     assert.equal(video.imported.size, 0);

@@ -103,7 +103,8 @@ function copyNativeVideoFrame(frame, sessionId) {
 
 ipcRenderer.on('media:native-video:frame', (_event, sessionId, transfer, transferId, expiresAt) => {
   // 超时的消息可能仍在页面队列里，此时主进程已不再持有原纹理。
-  if (performance.timeOrigin + performance.now() >= expiresAt) return;
+  const receivedAt = performance.timeOrigin + performance.now();
+  if (receivedAt >= expiresAt) return;
   let importedSharedTexture;
   let frame;
   let copiedFrame;
@@ -123,7 +124,9 @@ ipcRenderer.on('media:native-video:frame', (_event, sessionId, transfer, transfe
     copiedFrame?.close();
     frame?.close();
     // GPU 用完输入纹理后再确认。页面只持有独立副本。
-    importedSharedTexture?.release(() => ipcRenderer.send('media:native-video:released:' + transferId));
+    const copiedAt = performance.timeOrigin + performance.now();
+    importedSharedTexture?.release(() => ipcRenderer.send('media:native-video:released:' + transferId,
+      receivedAt, copiedAt, performance.timeOrigin + performance.now()));
   }
 });
 
