@@ -484,7 +484,7 @@ describe('room media lifecycle', () => {
     } finally { await rtc.leave(); scope.stop(); }
   });
 
-  it('多设备完整重连时预先撤下话筒和共享，重新授权后保持关闭，纯信令恢复不打断采集', async () => {
+  it('纯信令恢复不打断采集，完整重连等原通话重新授权后只恢复原先开着的麦克风', async () => {
     configureNativeScreenDesktop({ screenAudio: true });
     const scope = effectScope();
     const rtc = scope.run(() => useRtcRoom({ inputGain: 1,
@@ -506,12 +506,53 @@ describe('room media lifecycle', () => {
       expect(rtcMocks.nativeStops).toHaveBeenCalledOnce();
       expect(rtcMocks.nativeAudioStops).toHaveBeenCalledOnce();
       Object.assign(room.localParticipant, { sid: 'PA_new' });
+      const activated = deferred<void>();
+      rtcMocks.updateVoice.mockReturnValueOnce(activated.promise);
       room.emit('connectionStateChanged', 'connected');
-      await vi.waitFor(() => expect(rtc.status.value).toBe('connected'));
+      await vi.waitFor(() => expect(rtcMocks.updateVoice).toHaveBeenCalledTimes(2));
       expect(rtcMocks.updateVoice).toHaveBeenLastCalledWith('activate', rtcMocks.token.mock.calls[0]![2].operationId, 'PA_new');
+      expect(rtcMocks.microphoneStarted).toHaveBeenCalledOnce();
+      activated.resolve();
+      await vi.waitFor(() => expect(rtc.microphoneEnabled.value).toBe(true));
       expect(rtcMocks.token).toHaveBeenCalledOnce();
-      expect(room.localParticipant.audioTrackPublications.size).toBe(0);
+      expect(rtcMocks.microphoneStarted).toHaveBeenCalledTimes(2);
+      expect(room.localParticipant.audioTrackPublications.size).toBe(1);
+      expect(room.localParticipant.getTrackPublication(Track.Source.ScreenShare)).toBeUndefined();
+      expect(room.localParticipant.getTrackPublication(Track.Source.ScreenShareAudio)).toBeUndefined();
     } finally { await rtc.leave(); scope.stop(); }
+  });
+
+  it.each(['已闭麦', '等待授权时闭麦', '被接管', '停止超时', '停止收听'] as const)('完整重连后不擅自采集（%s）', async scenario => {
+    configureNativeMicrophoneDesktop();
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom())!;
+    const authorized = deferred<void>();
+    rtcMocks.updateVoice.mockResolvedValue(undefined);
+    try {
+      await rtc.join('reconnect', undefined, 0, otherDevice);
+      if (scenario === '已闭麦') await rtc.toggleMedia(Track.Source.Microphone);
+      if (scenario === '停止收听') await rtc.updateListeningState(false);
+      const confirm = vi.fn(async () => true);
+      if (scenario === '停止超时') rtcMocks.microphoneStopped.mockImplementationOnce(async () => rtcMocks.microphoneStopPending(confirm));
+      const room = mockRoom();
+      room.emit('connectionStateChanged', 'reconnecting');
+      rtcMocks.updateVoice.mockReturnValueOnce(authorized.promise);
+      Object.assign(room.localParticipant, { sid: 'PA_new' });
+      room.emit('connectionStateChanged', 'connected');
+      await vi.waitFor(() => expect(rtcMocks.updateVoice).toHaveBeenCalledTimes(2));
+      if (scenario === '等待授权时闭麦') await rtc.setMediaEnabled(Track.Source.Microphone, false);
+      if (scenario === '被接管') authorized.reject(new Error('revoked'));
+      else authorized.resolve();
+      await vi.waitFor(() => expect(rtc.status.value).toBe(scenario === '被接管' ? 'idle' : 'connected'));
+      expect(rtcMocks.token).toHaveBeenCalledOnce();
+      expect(rtcMocks.microphoneStarted).toHaveBeenCalledOnce();
+      expect(rtc.microphoneEnabled.value).toBe(false);
+      expect(confirm).not.toHaveBeenCalled();
+      if (scenario === '停止收听') {
+        await rtc.updateListeningState(true);
+        expect(rtc.microphoneEnabled.value).toBe(true);
+      }
+    } finally { authorized.resolve(); await rtc.leave(); scope.stop(); }
   });
 
   it('接管确认后旧端停止话筒和同源共享，不误报移出群也不重新签发凭据', async () => {

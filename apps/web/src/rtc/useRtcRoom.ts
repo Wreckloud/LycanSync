@@ -383,7 +383,6 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       do {
         appliedVersion = microphoneVersion;
         const wantsMicrophone = listening.value && microphoneIntent.value && !microphoneDeviceChanging;
-        if (wantsMicrophone && status.value === 'reconnecting') return;
         const enabled = wantsMicrophone && status.value === 'connected';
         const blocked = microphoneCleanupNotice(currentRoom);
         if (enabled && blocked) {
@@ -755,7 +754,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
               if (!current()) return;
               activeSid = currentRoom.localParticipant.sid;
               stoppingCapture = undefined;
-              notice.value = '语音已恢复，麦克风和共享已关闭。';
+              notice.value = microphoneCleanupNotice(currentRoom) || (confirmMicrophoneStop ? MICROPHONE_STOP_PENDING : '语音已恢复。');
             } catch {
               if (current()) {
                 void leave(false, 'reconnect');
@@ -794,12 +793,14 @@ export function useRtcRoom(options?: RtcRoomOptions) {
           remoteControl.connectionReconnecting(currentRoom);
           annotations.reset();
           if (operation && connectionState === ConnectionState.Reconnecting && !stoppingCapture) {
-            // 完整重连时 SDK 先尝试重新发布，再发出 Connected。提前撤轨，纯信令恢复则保留采集。
-            resumeInterruptedMicrophone = false;
+            // 完整重连先停旧采集，保留用户意愿。只有原通话重新授权后才能发布新轨道。
+            resumeInterruptedMicrophone ||= microphoneEnabled.value;
+            microphoneVersion++;
+            const microphoneStop = forbidMicrophone('reconnect');
             // 让 SDK 在当前任务中拆除旧 PeerConnection，避免撤轨重新触发旧连接协商。
             stoppingCapture = new Promise<void>(resolve => setTimeout(resolve, 0)).then(() => {
               if (activeRoom.value !== currentRoom || leaveTask) return [];
-              return Promise.allSettled([stopApplicationAudio(), setMicrophoneEnabled(false, 'reconnect'),
+              return Promise.allSettled([stopApplicationAudio(), microphoneStop, synchronizeMicrophone(),
                 setMediaEnabled(Track.Source.ScreenShare, false)]);
             });
           }
