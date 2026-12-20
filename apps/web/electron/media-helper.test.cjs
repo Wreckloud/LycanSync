@@ -258,13 +258,41 @@ test('缩略图检查超时保留正在共享的来源，迟到回包释放一�
     assert.equal((await inspectThumbnail()).kind, 'window');
     assert.equal(manager.videoCapture?.sessionId, 'active-share');
     assert.deepEqual(failures, []);
-
-    child.mode.reserveVideoTimeout = true;
-    await assert.rejects(manager.inspectVideoSource(window.sourceId), /mediaHelperTimeout:inspectVideoSource/);
-    await waitUntil(() => child.closed);
-    assert.equal(manager.videoCapture, undefined);
-    assert.equal(child.killCount, 1);
   } finally { await manager.shutdown(); }
+});
+
+test('切换来源的查询超时不撤销现有共享，不积压重试，迟到结果不能替用户确认', async t => {
+  for (const [command, mode] of [['capabilities', 'capabilitiesTimeout'], ['listVideoSources', 'holdVideoSources'],
+    ['inspectVideoSource', 'reserveVideoTimeout']]) {
+    await t.test(command, async () => {
+      const failures = [];
+      const { manager, children } = createManager({ windowSources: true }, {
+        requestTimeoutMs: 40, onHelperFailure: (_state, reason) => failures.push(reason),
+      });
+      try {
+        const { sources } = await manager.listVideoSources();
+        const child = children[0];
+        await manager.reserveVideo('active-share', sources[0].sourceId);
+        const query = () => command === 'capabilities' ? manager.getCapabilities()
+          : command === 'listVideoSources' ? manager.listVideoSources() : manager.inspectVideoSource(sources[1].sourceId);
+        child.mode[mode] = true;
+        await assert.rejects(query(), /mediaHelperTimeout/);
+        assert.equal(manager.videoCapture?.sessionId, 'active-share');
+        assert.deepEqual(failures, []);
+        const late = child.requests.at(-1);
+        await assert.rejects(query(), /mediaHelperTimeout/);
+        assert.equal(child.requests.at(-1), late);
+        child.mode[mode] = false;
+        child.handleCommand(late);
+        assert.equal(child.killCount, 0);
+        if (command === 'listVideoSources') assert.equal(manager.videoSourceSnapshot, undefined);
+        await query();
+        assert.equal(manager.videoCapture?.sessionId, 'active-share');
+        assert.equal(manager.state.pending.size, 0);
+        assert.deepEqual(await manager.stopVideo('active-share'), { changed: true });
+      } finally { await manager.shutdown(); }
+    });
+  }
 });
 
 test('未返回的缩略图检查不阻止空闲回收', async () => {

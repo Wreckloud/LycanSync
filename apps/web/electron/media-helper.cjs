@@ -428,13 +428,22 @@ class MediaHelperManager {
     if (thumbnail && [...state.pending.values()].filter(pending => pending.thumbnail).length >= MAX_THUMBNAIL_INSPECTIONS) {
       return Promise.reject(new Error('mediaHelperThumbnailInspectionBusy'));
     }
+    const sourceQuery = command === 'capabilities' || command === 'listVideoSources' || command === 'inspectVideoSource';
+    if (sourceQuery && !thumbnail) {
+      // 同类查询已超时且尚未回包时，不让选择器刷新或游戏轮询不断追加请求。
+      for (const pending of state.pending.values()) {
+        if (pending.timedOut && !pending.thumbnail && pending.command === command) {
+          return Promise.reject(new Error(`mediaHelperTimeout:${command}`));
+        }
+      }
+    }
     const requestId = this.createRequestId();
     return new Promise((resolve, reject) => {
       const pending = { expectedEvent, command, resolve, reject, thumbnail, timedOut: false, timer: undefined };
       pending.timer = timeoutMs === null ? undefined : setTimeout(() => {
         const error = new Error(`mediaHelperTimeout:${command}`);
-        if (thumbnail) {
-          // 预览超时只结束调用方的等待，保留有界的请求编号以接收迟到回包。
+        if (thumbnail || (sourceQuery && this.videoCapture?.state === state)) {
+          // 查询不改变已绑定的来源。保留编号接收迟到回包，预留、远控和停止超时仍须回收进程。
           pending.timedOut = true;
           reject(error);
           if (this.canCloseWhenIdle(state)) this.scheduleIdleShutdown(state);

@@ -14,7 +14,7 @@ test('新增主进程模块同时进入安装包白名单与安装包读取校�
   assert.ok(packaging.includes("'electron/league-capture.cjs'"));
 });
 
-function fixture() {
+function fixture(options = {}) {
   let state = { alive: true, closed: false };
   let next = 0;
   let inspections = 0;
@@ -26,6 +26,7 @@ function fixture() {
   const follow = createLeagueCaptureFollow({ discoveryState: () => state, createId: () => `follow-${++next}`,
     listSources: async () => {
       enumerations++;
+      if (options.listError) throw options.listError;
       return { sources: [...windows.keys()].map(sourceId => ({ kind: 'window', sourceId })) };
     },
     inspectSource: async sourceId => {
@@ -105,6 +106,17 @@ test('多个对局窗口并存时等待，候选唯一后只选择同一安装�
   assert.deepEqual(await f.follow.findSource(f.id), { sourceId: null });
   assert.deepEqual(await f.follow.findSource(f.id), { sourceId: null });
   f.windows.delete('window:2:1');
+  assert.deepEqual(await f.follow.findSource(f.id), { sourceId: 'window:2:0' });
+});
+
+test('跟随期间枚举暂时失败不切换、不结束共享，恢复后重新核对候选', async () => {
+  const options = { listError: new Error('mediaHelperTimeout:listVideoSources') };
+  const f = fixture(options);
+  f.windows.set('window:2:0', target('2', 'D:\\Games\\League\\Game\\League of Legends.exe'));
+  assert.deepEqual(await f.follow.findSource(f.id), { sourceId: null });
+  options.listError = new Error('mediaHelper:sourceDiscoveryFailed');
+  assert.deepEqual(await f.follow.findSource(f.id), { sourceId: null });
+  options.listError = undefined;
   assert.deepEqual(await f.follow.findSource(f.id), { sourceId: 'window:2:0' });
 });
 

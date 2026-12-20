@@ -73,7 +73,17 @@ function createLeagueCaptureFollow({ listSources, inspectSource, discoveryState,
         const currentLive = () => follow.sourceId === sourceId && follow.target === target && sameWindow(target, inspected);
         // 已确认的对局优先于其他窗口，只有它结束后才需要重新查找候选。
         if (currentLive() && leagueCaptureApplication(target.executable)?.phase === 'match') return { sourceId };
-        const snapshot = await listSources();
+        let snapshot;
+        try {
+          snapshot = await listSources();
+        } catch (error) {
+          requireFollow(id);
+          // 沿用已有轮询和窗口关闭期限，缺少候选时不启动任何新采集。
+          if (error.message === 'mediaHelperTimeout:listVideoSources' || error.message === 'mediaHelper:sourceDiscoveryFailed') {
+            return { sourceId: null };
+          }
+          throw error;
+        }
         if (requireFollow(id) !== follow) throw new Error('nativeGameFollowUnavailable');
         const windows = snapshot.sources.filter(source => source.kind === 'window' && !source.minimized);
         const ids = new Set(windows.map(source => source.sourceId));

@@ -622,7 +622,8 @@ const activityMonitor = createActivityHelper({ enabled: process.platform === 'wi
   } });
 
 const leagueCaptureFollow = createLeagueCaptureFollow({
-  discoveryState: () => mediaHelper.videoSourceSnapshot?.state,
+  // 枚举失败使候选列表失效，正在跟随的授权仍绑定原进程。
+  discoveryState: () => mediaHelper.state,
   inspectSource: sourceId => mediaHelper.inspectVideoSource(sourceId),
   listSources: async () => {
     const snapshot = await mediaHelper.listVideoSources();
