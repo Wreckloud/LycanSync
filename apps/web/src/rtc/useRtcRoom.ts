@@ -594,12 +594,6 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       };
       const refresh = () => {
         if (activeRoom.value !== currentRoom) return;
-        const microphone = currentRoom.localParticipant.getTrackPublication(Track.Source.Microphone);
-        if (microphoneEnabled.value && microphone?.isMuted) {
-          // 退出已静音的发布，避免手动开麦时误把旧轨道当成正常采集。
-          void setMicrophoneEnabled(false, 'trackMuted');
-          notice.value = '麦克风已停止发送。你可以重新开麦。';
-        }
         revision.value++;
         participants.value = [currentRoom.localParticipant, ...currentRoom.remoteParticipants.values()];
         screenShareActive.value = Boolean(currentRoom.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track);
@@ -608,10 +602,19 @@ export function useRtcRoom(options?: RtcRoomOptions) {
 
       [
         RoomEvent.TrackSubscribed,
-        RoomEvent.TrackMuted, RoomEvent.TrackUnmuted,
+        RoomEvent.TrackUnmuted,
         RoomEvent.ParticipantAttributesChanged, RoomEvent.ConnectionQualityChanged,
         RoomEvent.AudioPlaybackStatusChanged,
       ].forEach((event) => currentRoom.on(event, refresh));
+      currentRoom.on(RoomEvent.TrackMuted, publication => {
+        // 只有当前本机麦克风的静音事件能结束它，成员刷新和旧轨道事件不能代替关麦。
+        if (activeRoom.value === currentRoom && microphoneEnabled.value && publication.source === Track.Source.Microphone
+          && publication === currentRoom.localParticipant.getTrackPublication(Track.Source.Microphone) && publication.isMuted) {
+          void setMicrophoneEnabled(false, 'trackMuted');
+          notice.value = '麦克风已停止发送。你可以重新开麦。';
+        }
+        refresh();
+      });
       // SDK 先发取消订阅事件，再清空 publication.track；同步重读会缓存旧播放轨道。
       currentRoom.on(RoomEvent.TrackUnsubscribed, () => queueMicrotask(refresh));
       currentRoom.on(RoomEvent.TrackSubscribed, (_track, publication, participant) => {

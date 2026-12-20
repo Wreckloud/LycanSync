@@ -2014,6 +2014,26 @@ describe('room media lifecycle', () => {
     } finally { await rtc.leave(); scope.stop(); }
   });
 
+  it('刷新成员和收到其他轨道的静音事件不能代替本机麦克风的静音通知', async () => {
+    configureNativeMicrophoneDesktop();
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom())!;
+    try {
+      await rtc.join('unrelated-refresh');
+      const room = mockRoom();
+      const publication = room.localParticipant.getTrackPublication(Track.Source.Microphone)!;
+      const muted = vi.fn(() => true);
+      Object.defineProperty(publication, 'isMuted', { get: muted });
+      room.emit('participantAttributesChanged');
+      room.emit('audioPlaybackStatusChanged');
+      room.emit('trackMuted', { ...publication, trackSid: 'old', isMuted: true });
+      expect(rtc.microphoneEnabled.value).toBe(true);
+      expect(rtc.microphoneIntent.value).toBe(true);
+      expect(rtcMocks.microphoneStopped).not.toHaveBeenCalled();
+      expect(muted).not.toHaveBeenCalled();
+    } finally { await rtc.leave(); scope.stop(); }
+  });
+
   it('SDK 使麦克风静音后撤销旧发布，立即重开也要等旧设备释放', async () => {
     configureNativeMicrophoneDesktop();
     const scope = effectScope();
