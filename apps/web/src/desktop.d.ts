@@ -312,10 +312,7 @@ interface Window {
         pluginLoadMs?: number; captureReadyMs?: number; graphReadyMs?: number; publishMs?: number } | { code: string }): void;
     listApplicationAudioSources(): Promise<import('./rtc/applicationAudio').ApplicationAudioSource[]>;
     startApplicationAudio(sourceId: string, publicationId: string): ReturnType<import('./rtc/nativeScreenAudio').NativeScreenAudioDesktopBridge['startNativeScreenAudio']>;
-    startNativeScreenAudio(sourceId: string, captureSessionId: string, publicationId: string): Promise<{
-      sampleRate: number; channels: 2; bitsPerSample: 32; nominalChunkMs: 10;
-      pluginLoadMs: number; captureReadyMs: number;
-    }>;
+    startNativeScreenAudio: import('./rtc/nativeScreenAudio').NativeScreenAudioDesktopBridge['startNativeScreenAudio'];
     stopNativeScreenAudio(publicationId: string): Promise<{ changed: boolean }>;
     onNativeScreenAudioChunk(callback: (chunk: NativeScreenAudioChunk) => void): () => void;
     acknowledgeNativeScreenAudioChunk(sessionId: string, sequence: number, droppedChunks: number): void;

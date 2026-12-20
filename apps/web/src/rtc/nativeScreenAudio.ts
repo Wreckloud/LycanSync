@@ -8,8 +8,8 @@ export interface NativeScreenAudioDesktopBridge {
     channels: 2;
     bitsPerSample: 32;
     nominalChunkMs: 10;
-    pluginLoadMs: number;
-    captureReadyMs: number;
+    pluginLoadMs?: number;
+    captureReadyMs?: number;
   }>;
   stopNativeScreenAudio(publicationId: string): Promise<{ changed: boolean }>;
   onNativeScreenAudioChunk(callback: (chunk: NativeScreenAudioChunk) => void): () => void;
@@ -36,7 +36,7 @@ interface NativeScreenAudioOptions {
 /** 将有界 WASAPI PCM 队列接入共享声音音轨，不连接本机扬声器。 */
 export class NativeScreenAudioSession {
   track?: LocalAudioTrack;
-  startupTiming?: { pluginLoadMs: number; captureReadyMs: number; graphReadyMs?: number };
+  startupTiming?: { pluginLoadMs?: number; captureReadyMs?: number; graphReadyMs?: number };
 
   private context?: AudioContext;
   private node?: AudioWorkletNode;

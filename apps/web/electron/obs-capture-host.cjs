@@ -236,10 +236,6 @@ class ObsCaptureHostManager {
         'recordingHardwareEncoderUnavailable', 'recordingEncoderStartFailed', 'recordingAudioEncoderUnavailable',
         'recordingOutputUnavailable', 'recordingApplicationAudioUnavailable', 'recordingVoiceUnavailable', 'recordingDiskFull', 'recordingWriteFailed'];
       if ((event.code !== undefined && !codes.includes(event.code))
-          || event.encoder !== undefined && !['nvenc', 'qsv', 'amf', 'unknown'].includes(event.encoder)
-          || event.configuredRateControl !== undefined && !['CQP', 'ICQ', 'unknown'].includes(event.configuredRateControl)
-          || event.configuredLookahead !== undefined && typeof event.configuredLookahead !== 'boolean'
-          || event.configuredFrameRate !== undefined && ![30, 60, 120].includes(event.configuredFrameRate)
           || (event.event === 'recordingStarted' && [event.width, event.height].some(value => value !== undefined
             && (!Number.isInteger(value) || value < 1 || value > 16384)))
           || (event.event === 'recordingStopped' && (!Number.isSafeInteger(event.outputFrames) || event.outputFrames < 0))) {
@@ -247,8 +243,12 @@ class ObsCaptureHostManager {
       }
       if (event.event === 'recordingStarted') {
         clearTimeout(recording.startTimer);
-        recording.resolveStart({ changed: true, width: event.width, height: event.height, frameRate: event.configuredFrameRate,
-          encoder: event.encoder, configuredRateControl: event.configuredRateControl, configuredLookahead: event.configuredLookahead });
+        // 编码器自报的配置仅供诊断，不决定录像是否已经启动。
+        recording.resolveStart({ changed: true, width: event.width, height: event.height,
+          frameRate: [30, 60, 120].includes(event.configuredFrameRate) ? event.configuredFrameRate : undefined,
+          encoder: ['nvenc', 'qsv', 'amf', 'unknown'].includes(event.encoder) ? event.encoder : undefined,
+          configuredRateControl: ['CQP', 'ICQ', 'unknown'].includes(event.configuredRateControl) ? event.configuredRateControl : undefined,
+          configuredLookahead: typeof event.configuredLookahead === 'boolean' ? event.configuredLookahead : undefined });
       } else {
         clearTimeout(recording.startTimer); clearTimeout(recording.stopTimer);
         recording.rejectStart(new Error(event.code || 'recordingStopped'));
@@ -279,21 +279,17 @@ class ObsCaptureHostManager {
       return;
     }
     if (event.event === 'capturePreparation') {
-      if (event.sessionId === state.lastStoppedSessionId && event.sessionId !== state.videoSessionId) return;
+      // 准备进度只写诊断。实际启动由 captureStarted 和启动计时器确认。
+      if (this.state !== state || state.stopRequested || !state.videoSessionId || event.sessionId !== state.videoSessionId) return;
       const stages = { graphicsStarting: 'obsGraphicsStarting', graphicsReady: 'obsGraphicsReady',
         sourceStarting: 'obsSourceStarting', gameHookPreparation: 'obsGameHookPreparation', gameHookAttempt: 'obsGameHookAttempt',
         gameHookRetry: 'obsGameHookRetry', gameHookReconnect: 'obsGameHookReconnect', gameHookPipeFailed: 'obsGameHookPipeFailed',
         gameHookSignalled: 'obsGameHookSignalled' };
-      if (this.state !== state || event.sessionId !== state.videoSessionId
-          || !Object.hasOwn(stages, event.stage)
+      if (typeof event.stage !== 'string' || !Object.hasOwn(stages, event.stage) || state.evidenceStages.has(event.stage)
           || (stages[event.stage].startsWith('obsGameHook') && state.captureKind !== 'game')
           || (event.stage === 'gameHookPreparation' ? event.bits !== 32 && event.bits !== 64 : event.bits !== undefined)
           || (event.durationMs !== undefined && (event.stage !== 'sourceStarting'
-            || !Number.isInteger(event.durationMs) || event.durationMs < 0 || event.durationMs > START_TIMEOUT_MS))) {
-        failState(state, new Error('obsCaptureProtocolEventInvalid'));
-        return;
-      }
-      if (state.stopRequested || state.evidenceStages.has(event.stage)) return;
+            || !Number.isInteger(event.durationMs) || event.durationMs < 0 || event.durationMs > START_TIMEOUT_MS))) return;
       state.evidenceStages.add(event.stage);
       this.onCaptureDiagnostic(state, { stage: stages[event.stage],
         ...(event.durationMs !== undefined ? { durationMs: event.durationMs } : {}),
@@ -347,13 +343,16 @@ class ObsCaptureHostManager {
       } else if (event.event === 'audioFailed') {
         this.failAudio(state, audio, new Error(validAudioCode(event.code) ? event.code : 'screenShareAudioFailed'));
       } else if (!audio.stopping && !state.stopRequested) {
-        if (event.sampleRate !== 48_000 || event.channels !== 2 || event.bitsPerSample !== 32 || event.nominalChunkMs !== 10
-            || ![event.pluginLoadMs, event.captureReadyMs].every(value => Number.isFinite(value) && value >= 0 && value <= 300_000)) {
+        if (event.sampleRate !== 48_000 || event.channels !== 2 || event.bitsPerSample !== 32 || event.nominalChunkMs !== 10) {
           this.failAudio(state, audio, new Error('screenShareAudioFormatUnsupported'));
         } else if (audio.finishStart) {
+          const format = { sampleRate: 48_000, channels: 2, bitsPerSample: 32, nominalChunkMs: 10 };
+          for (const key of ['pluginLoadMs', 'captureReadyMs']) {
+            const value = event[key];
+            if (Number.isFinite(value) && value >= 0 && value <= 300_000) format[key] = value;
+          }
           audio.started = true;
-          audio.finishStart(undefined, { sampleRate: 48_000, channels: 2, bitsPerSample: 32, nominalChunkMs: 10,
-            pluginLoadMs: event.pluginLoadMs, captureReadyMs: event.captureReadyMs });
+          audio.finishStart(undefined, format);
         }
       }
       return;

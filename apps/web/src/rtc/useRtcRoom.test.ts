@@ -123,7 +123,7 @@ vi.mock('./nativeScreenVideo', () => ({
 vi.mock('./nativeScreenAudio', () => ({
   NativeScreenAudioSession: class NativeScreenAudioSession {
     track = { stop: vi.fn() };
-    startupTiming?: { pluginLoadMs: number; captureReadyMs: number; graphReadyMs: number };
+    startupTiming?: import('./nativeScreenAudio').NativeScreenAudioSession['startupTiming'];
     private sessionId = '';
     private stopPromise?: Promise<void>;
     constructor(private readonly desktop: Window['lycanDesktop'], options: { onError?: (code: string) => void }) {

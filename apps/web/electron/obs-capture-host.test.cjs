@@ -120,6 +120,21 @@ test('录像输出只接受当前会话，文件路径用有界协议传递，�
   assert.equal(f.manager.state.recording, undefined);
 });
 
+test('录像编码诊断异常不终止录像和共享，仍按真实帧数结束', async context => {
+  const f = fixture(context);
+  await f.ready();
+  const starting = f.manager.startRecording(sessionId, sessionId, 'C:\\recordings\\test.mkv', false);
+  f.emit({ event: 'recordingStarted', recordingId: sessionId, encoder: 'unexpected', configuredFrameRate: -1,
+    configuredRateControl: 'unexpected', configuredLookahead: 'unexpected' });
+  assert.deepEqual(await starting, { changed: true, width: undefined, height: undefined, frameRate: undefined,
+    encoder: undefined, configuredRateControl: undefined, configuredLookahead: undefined });
+  const stopping = f.manager.stopRecording(sessionId, sessionId);
+  f.emit({ event: 'recordingStopped', recordingId: sessionId, outputFrames: 23 });
+  assert.equal((await stopping).outputFrames, 23);
+  assert.equal(f.killCount(), 0);
+  assert.deepEqual(f.failures, []);
+});
+
 test('原生来源暂不可录制只拒绝对应输出，不杀共享宿主且允许重试', async context => {
   for (const kind of ['recording']) {
     await context.test(kind, async childContext => {
@@ -490,6 +505,18 @@ test('启动前阶段区分图形准备与来源创建，每阶段一次，不�
   assert.equal(captureDiagnostics.length, 4);
 });
 
+test('准备阶段的计时异常只丢弃该条诊断，正常启动仍可完成', async context => {
+  const f = fixture(context);
+  const started = f.start();
+  await flush();
+  f.emit({ event: 'capturePreparation', stage: 'sourceStarting', durationMs: 10001 });
+  f.emit({ event: 'capturePreparation', stage: 'sourceStarting', durationMs: 48 });
+  f.emit({ event: 'captureStarted', helperVersion: '32.2.2' });
+  await started;
+  assert.deepEqual(f.captureDiagnostics, [{ stage: 'obsSourceStarting', durationMs: 48 }]);
+  assert.equal(f.killCount(), 0);
+});
+
 test('无效显卡索引或伪造采集方法不能通过宿主协议', async (context) => {
   for (const event of [{ event: 'adapterRequired', adapterIndex: 64 },
     { event: 'captureEvidence', stage: 'configured', captureMethod: 'wgc-window', adapterIndex: 0, sourceWidth: 0, sourceHeight: 0 }]) {
@@ -805,14 +832,16 @@ test('OBS 声音失败及格式错误只结束声音，原生确认清理后才�
   }
 });
 
-test('OBS 启动确认只接收有界数字计时，非法计时不影响视频会话', async (context) => {
+test('声音启动计时异常只省略对应字段，不停止有效的音视频', async (context) => {
   for (const timing of [undefined, -1, Infinity, 'slow', 300001]) {
-    const { manager, ready, emit, failures, killCount } = fixture(context);
+    const { manager, ready, emit, failures, audioFailures, killCount } = fixture(context);
     await ready();
-    const rejected = assert.rejects(manager.startScreenAudio(sessionId, audioId, 'process'), /FormatUnsupported/);
+    const started = manager.startScreenAudio(sessionId, audioId, 'process');
     emit({ event: 'audioStarted', sessionId, audioId, ...audioFormat, captureReadyMs: timing });
-    await rejected;
-    emit({ event: 'audioStopped', sessionId, audioId });
+    const { captureReadyMs, ...expected } = audioFormat;
+    assert.deepEqual(await started, expected);
+    assert.equal(manager.state.audio.started, true);
+    assert.deepEqual(audioFailures, []);
     assert.deepEqual(failures, []);
     assert.equal(killCount(), 0);
   }
