@@ -153,14 +153,14 @@ watch(() => [props.active, props.rtc.screenShareActive], ([active]) => {
           <input type="checkbox" aria-label="共享声音" :checked="sharedAudio" :disabled="shareBusy || audioMode === 'unavailable' || rtc.screenShareAudioRestricted" @change="toggleAudio" />
         </div>
         <InlineFeedback :message="audioError" />
-        <label class="settings-toggle">
+        <div class="settings-toggle">
           <span><strong>允许观看者绘制</strong><small>能看到你共享画面的成员可以直接使用画笔。设置会用于当前和之后的共享。</small></span>
           <input type="checkbox" aria-label="允许观看者绘制" :checked="allowScreenAnnotations" @change="toggleScreenAnnotations" />
-        </label>
-        <label v-if="desktop" class="settings-toggle">
+        </div>
+        <div v-if="desktop" class="settings-toggle">
           <span><strong>在本机桌面显示笔迹</strong><small>桌面笔迹可能出现在录屏和即时回放里。关闭后，LycanSync 内仍会显示笔迹。单独共享窗口时，需要能准确定位到窗口。</small></span>
           <input type="checkbox" aria-label="在本机桌面显示笔迹" :checked="showDesktopAnnotations" @change="toggleDesktopAnnotations" />
-        </label>
+        </div>
         <div v-if="desktop" class="settings-toggle">
           <span><strong>隐藏共享画面中的光标</strong><small>开启后，下次共享时朋友看不到你的指针。</small></span>
           <input type="checkbox" aria-label="隐藏共享画面中的光标" :checked="hideCursor" @change="toggleCursor" />

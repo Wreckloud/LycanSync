@@ -256,9 +256,9 @@ onScopeDispose(() => {
         <template v-else><p>对方将无法访问本群，语音、共享和远控也会断开。邀请码会更换，其他成员不受影响。</p></template>
       </div>
       <div v-else-if="mode === 'invitationSettings'" class="management-body">
-        <label class="settings-toggle"><span><strong>允许群成员邀请朋友进群</strong><small>仅限已有本服账号。关闭后，之前分享的入群链接会失效。</small></span>
+        <div class="settings-toggle"><span><strong>允许群成员邀请朋友进群</strong><small>仅限已有本服账号。关闭后，之前分享的入群链接会失效。</small></span>
           <input type="checkbox" aria-label="允许群成员邀请朋友进群" :checked="group.membersCanInvite ?? false" :disabled="busy" @change="updateMemberInvitations" />
-        </label>
+        </div>
         <GroupAccountInvitations :group-id="group.id" @notice="emit('notice', $event)" />
       </div>
       <div v-else-if="mode === 'invite'" class="management-body">

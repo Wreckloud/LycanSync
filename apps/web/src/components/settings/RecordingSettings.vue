@@ -46,11 +46,11 @@ async function changeVideo(key: 'videoHeight' | 'videoFps', event: Event) {
     <section class="settings-block">
       <h2>共享录制</h2>
       <p>录制当前共享的窗口或屏幕，录像保存在本机。</p>
-      <label v-if="desktop" class="settings-toggle">
+      <div v-if="desktop" class="settings-toggle">
         <span><strong>自动录制</strong><small>每次开始共享自己的画面时，自动开始本地录制。</small></span>
         <input v-if="recording.settings.value" type="checkbox" aria-label="自动录制" :checked="recording.settings.value.autoRecord"
           :disabled="recording.active.value || recording.busy.value" @change="toggle('autoRecord', $event)" />
-      </label>
+      </div>
       <h3>录制内容</h3>
       <div v-if="desktop" class="settings-toggle-group">
         <div v-for="item in ([{ key: 'applicationAudio', title: '应用声音', detail: '窗口共享时录入所选应用，整屏共享时录入其他应用的声音。' },

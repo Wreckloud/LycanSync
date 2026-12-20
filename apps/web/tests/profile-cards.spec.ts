@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
+import { expectPassiveToggleRow } from './settings-toggle';
 
 async function selectPersonalPresence(menu: Locator, label: string) {
   await menu.getByRole('group', { name: '在线状态', exact: true }).getByRole('button', { name: label, exact: true }).click();
@@ -1121,10 +1122,15 @@ test('共享与录制入口合并设置，默认画质与共享偏好重开后�
   await page.screenshot({ path: testInfo.outputPath('sharing-and-recording.png') });
   const autoRecord = page.getByRole('checkbox', { name: '自动录制', exact: true });
   await expect(autoRecord).not.toBeChecked();
+  await expectPassiveToggleRow(page.getByRole('checkbox', { name: '允许观看者绘制', exact: true }));
+  await expectPassiveToggleRow(page.getByRole('checkbox', { name: '在本机桌面显示笔迹', exact: true }));
+  await expectPassiveToggleRow(autoRecord);
   await page.locator('.settings-block').filter({ has: page.getByRole('heading', { name: '共享录制', exact: true }) })
     .screenshot({ path: testInfo.outputPath('automatic-recording.png') });
   await autoRecord.check();
   await expect(autoRecord).toBeChecked();
+  await autoRecord.press('Space');
+  await expect(autoRecord).not.toBeChecked();
   await page.locator('.recording-file-settings').screenshot({ path: testInfo.outputPath('recording-file-settings.png') });
   expect(await page.evaluate(() => localStorage.getItem('test.libraryReads'))).toBeNull();
   const managerButton = page.getByRole('button', { name: '打开本地录像管理器', exact: true });

@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import type { AccessLinkRecord, AccessLinkRevocationReason } from '../src/auth/accountAccess';
 import type { ManagedGroup, ManagedMember, ManagementEvent, SuspensionReason } from '../src/settings/serverManagement';
+import { expectPassiveToggleRow } from './settings-toggle';
 
 test.beforeEach(async ({ page }) => {
   // 未提供模拟的业务请求明确失败，不能落到 Vite 的真实服务器代理。
@@ -133,6 +134,7 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
   await expect(settings.getByRole('button', { name: '返回邀请', exact: true })).toHaveCount(0);
   const memberPolicy = settings.getByRole('checkbox', { name: '允许群成员邀请朋友进群' });
   await expect(memberPolicy).not.toBeChecked();
+  await expectPassiveToggleRow(memberPolicy);
   await memberPolicy.click();
   await expect(memberPolicy).toBeChecked();
   await settings.getByRole('button', { name: '生成新人邀请链接' }).click();
@@ -239,6 +241,7 @@ test('服主可开通建群、停用恢复群组、确认解散及封禁解封',
   await page.getByRole('button', { name: '服主管理', exact: true }).click();
   const creation = page.getByRole('checkbox', { name: '允许普通成员创建群聊' });
   await expect(creation).not.toBeChecked();
+  await expectPassiveToggleRow(creation);
   await creation.evaluate(input => {
     input.addEventListener('transitionend', event => {
       if (event instanceof TransitionEvent && event.pseudoElement === '::after' && event.propertyName === 'transform' && event.elapsedTime > 0) {
@@ -751,6 +754,7 @@ test('服主直接打开收件文件夹，成员可手动上传最新日志或�
   await expect(page.getByText('允许服主请求日志')).toHaveCount(0);
   const automatic = page.getByRole('checkbox', { name: /自动发送诊断摘要/ });
   await expect(automatic).toBeChecked();
+  await expectPassiveToggleRow(automatic);
   await page.locator('.diagnostic-report-settings').screenshot({ path: testInfo.outputPath('log-upload-settings.png'), animations: 'disabled' });
   await automatic.uncheck();
   await expect(automatic).not.toBeChecked();
