@@ -308,12 +308,13 @@
   padding: 10px; border: 1px solid var(--border); border-radius: var(--control-radius);
   background: var(--panel-raised); color: var(--text); pointer-events: auto;
 }
-.watching-settings-panel label { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; }
+.watching-settings-panel label, .watching-enhanced-pin { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; }
 .watching-settings-panel strong { color: var(--accent); font-variant-numeric: tabular-nums; }
 .watching-settings-panel input[type=range] { width: 100%; margin: 0; accent-color: var(--accent); }
-.watching-enhanced-pin { margin-top: 6px; cursor: pointer; }
+.watching-enhanced-pin { margin-top: 6px; }
 .watching-enhanced-pin small { display: block; color: var(--muted); font-size: 11px; }
-.watching-enhanced-pin input { margin: 0; width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
+.watching-enhanced-pin input { margin: 0; width: 15px; height: 15px; accent-color: var(--accent); }
+.watching-enhanced-pin input:enabled { cursor: pointer; }
 .watching-settings-panel button {
   width: 100%; border-top: 1px solid var(--border); border-radius: 0; background: none; color: var(--muted); margin-top: 8px; padding: 8px 0 0;
 }

@@ -202,8 +202,11 @@ onScopeDispose(() => {
         <ExpandSection :open="missingTalkBinding">
           <button type="button" class="call-shortcut-hint" @click="openShortcutSettings">请先为按键发言设置快捷键<ChevronRight :size="14" /></button>
         </ExpandSection>
-        <label class="call-share-audio"><span>智能声音处理</span><input type="checkbox" :checked="processingEnabled"
-          :indeterminate="processingPartial" :aria-checked="processingPartial ? 'mixed' : !!processingEnabled" :disabled="microphoneBusy" @change="toggleProcessing" /></label>
+        <div class="call-share-audio">
+          <span id="call-processing-label">智能声音处理</span>
+          <input type="checkbox" aria-labelledby="call-processing-label" :checked="processingEnabled" :indeterminate="processingPartial"
+            :aria-checked="processingPartial ? 'mixed' : !!processingEnabled" :disabled="microphoneBusy" @change="toggleProcessing" />
+        </div>
         <InlineFeedback :message="microphoneError" />
         <div class="call-menu-divider" role="separator" />
         <button type="button" class="call-menu-action" @click="openAudioSettings"><Settings :size="15" />{{ settingsSectionTitle('audio') }}<ChevronRight class="call-menu-chevron" :size="14" /></button>
@@ -225,8 +228,11 @@ onScopeDispose(() => {
           <button v-if="memberVolumes?.length" type="button" class="call-menu-action" :aria-expanded="submenu === 'call-member-volume'"
             aria-controls="call-member-volume" @click="toggleSubmenu('call-member-volume')">
             <Volume2 :size="15" />成员音量<ChevronRight class="call-menu-chevron" :size="14" /></button>
-          <label class="call-share-audio"><span>平衡成员语音音量</span><input type="checkbox" :checked="voiceVolumeBalance"
-            @change="emit('voiceVolumeBalance', ($event.target as HTMLInputElement).checked)" /></label>
+          <div class="call-share-audio">
+            <span id="call-voice-balance-label">平衡成员语音音量</span>
+            <input type="checkbox" aria-labelledby="call-voice-balance-label" :checked="voiceVolumeBalance"
+              @change="emit('voiceVolumeBalance', ($event.target as HTMLInputElement).checked)" />
+          </div>
           <div class="call-menu-divider" role="separator" />
           <button type="button" class="call-menu-action" @click="openAudioSettings"><Settings :size="15" />{{ settingsSectionTitle('audio') }}<ChevronRight class="call-menu-chevron" :size="14" /></button>
         </section>
@@ -275,19 +281,28 @@ onScopeDispose(() => {
             aria-controls="call-share-quality" :disabled="shareBusy" @click="toggleSubmenu('call-share-quality')">
             <SlidersHorizontal :size="15" />画质调整<span>{{ SCREEN_SHARE_QUALITIES.find(preset => preset.id === quality)?.label }}</span><ChevronRight class="call-menu-chevron" :size="14" /></button>
           <template v-if="desktop">
-            <label class="call-share-audio"><span>共享音频</span><input type="checkbox" :checked="shareAudio"
-              :disabled="shareBusy || shareAudioRestricted || !audioMode || audioMode === 'unavailable' || (audioMode === 'systemMix' && !sharing)"
-              @change="emit('shareAudio', requestedShareValue($event, shareAudio))" /></label>
+            <div class="call-share-audio">
+              <span id="call-share-audio-label">共享音频</span>
+              <input type="checkbox" aria-labelledby="call-share-audio-label" :checked="shareAudio"
+                :disabled="shareBusy || shareAudioRestricted || !audioMode || audioMode === 'unavailable' || (audioMode === 'systemMix' && !sharing)"
+                @change="emit('shareAudio', requestedShareValue($event, shareAudio))" />
+            </div>
             <small v-if="sharing && shareAudioRestricted" class="call-audio-warning">远控画面不包含电脑声音，语音通话不受影响。</small>
             <small v-else-if="audioMode === 'unavailable'" class="call-audio-warning">当前系统不支持共享音频。</small>
           </template>
           <div class="call-menu-divider" role="separator" />
           <button v-if="$slots.accompaniment" type="button" class="call-menu-action" :aria-expanded="submenu === 'call-accompaniment'"
             aria-controls="call-accompaniment" @click="toggleSubmenu('call-accompaniment')"><Disc3 :size="15" />播放伴奏<ChevronRight class="call-menu-chevron" :size="14" /></button>
-          <label class="call-share-audio"><span>允许观看者绘制</span><input type="checkbox" :checked="allowScreenAnnotations"
-            @change="emit('allowScreenAnnotations', requestedShareValue($event, allowScreenAnnotations))" /></label>
-          <label v-if="desktop" class="call-share-audio"><span>在本机桌面显示笔迹</span><input type="checkbox" :checked="showDesktopAnnotations"
-            @change="emit('showDesktopAnnotations', requestedShareValue($event, showDesktopAnnotations))" /></label>
+          <div class="call-share-audio">
+            <span id="call-annotations-label">允许观看者绘制</span>
+            <input type="checkbox" aria-labelledby="call-annotations-label" :checked="allowScreenAnnotations"
+              @change="emit('allowScreenAnnotations', requestedShareValue($event, allowScreenAnnotations))" />
+          </div>
+          <div v-if="desktop" class="call-share-audio">
+            <span id="call-desktop-ink-label">在本机桌面显示笔迹</span>
+            <input type="checkbox" aria-labelledby="call-desktop-ink-label" :checked="showDesktopAnnotations"
+              @change="emit('showDesktopAnnotations', requestedShareValue($event, showDesktopAnnotations))" />
+          </div>
           <div class="call-menu-divider" role="separator" />
           <button type="button" class="call-menu-action" @click="emit('recordingSettings', opener!); closeMenu()"><Settings :size="15" />{{ settingsSectionTitle('recording') }}<ChevronRight class="call-menu-chevron" :size="14" /></button>
         </section>
@@ -357,12 +372,13 @@ onScopeDispose(() => {
 .call-menu-stack.is-compact .call-submenu { position: relative; right: auto; left: auto; bottom: auto; }
 .call-menu-stack.is-compact .call-submenu.surface-panel-leave-active { position: absolute; left: 0; bottom: 0; }
 .call-quality-options { display: grid; gap: 4px; padding: 0 8px; }
-.call-quality-options label, .call-share-audio { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
-.call-quality-options label { padding: 4px 0; }
+.call-quality-options label, .call-share-audio { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.call-quality-options label { padding: 4px 0; cursor: pointer; }
 .call-quality-options label > span { display: grid; gap: 1px; }
 .call-quality-options small { color: var(--muted); font-size: 11px; }
 .call-share-audio { padding-inline-end: 8px; }
-.call-share-audio:has(input:disabled) { color: var(--muted); cursor: default; }
+.call-share-audio:has(input:disabled) { color: var(--muted); }
+.call-share-audio input:enabled { cursor: pointer; }
 .call-menu-indented { min-width: 0; }
 .call-menu-indented::before { content: ''; flex: 0 0 15px; }
 .call-menu-indented > span { margin-left: 0; overflow: hidden; color: inherit; font-size: inherit; text-overflow: ellipsis; white-space: nowrap; }

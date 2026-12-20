@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { expectPassiveToggleRow } from './settings-toggle';
 import { readFile } from 'node:fs/promises';
 import { gunzipSync } from 'node:zlib';
 
@@ -2032,6 +2033,7 @@ test('观看窗口设置支持滑条预览、进出渐变、重新打开和恢�
   await expect(body).toHaveAttribute('data-faded', 'true');
   const enhanced = viewer.getByRole('checkbox', { name: '增强置顶' });
   await expect(enhanced).not.toBeChecked();
+  await expectPassiveToggleRow(enhanced);
   await enhanced.click();
   await expect(enhanced).toBeChecked();
   await expect(body).toHaveAttribute('data-enhanced', 'true');
@@ -3090,7 +3092,8 @@ test('远控确认只选择显示器与观看范围，画笔设置有单独入�
   await expect(accept).toHaveText('接受并向频道共享');
   await expect(dialog.getByRole('button', { name: '拒绝', exact: true })).toBeFocused();
   await expect(dialog).toHaveCSS('width', '480px');
-  await publicVideo.uncheck();
+  await dialog.getByText('向语音频道其他成员公开画面', { exact: true }).click();
+  await expect(publicVideo).not.toBeChecked();
   await expect(accept).toHaveText(/^接受并仅向.+共享$/);
   await dialog.screenshot({ path: testInfo.outputPath('control-private.png'), animations: 'disabled' });
   await accept.click();

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { expectPassiveToggleRow } from './settings-toggle';
 
 test.beforeEach(async ({ page }) => {
   // 挂载正式菜单，只有设置与媒体边界使用测试状态，不连接设备或服务。
@@ -70,6 +71,7 @@ test('麦克风快捷切换更新勾选，声音处理是一个开关且切换�
   await expect(menu.getByRole('button', { name: '按键说话 F2' })).toHaveAttribute('aria-pressed', 'true');
   const processing = menu.getByRole('checkbox', { name: '智能声音处理' });
   await expect(processing).toBeChecked();
+  await expectPassiveToggleRow(processing);
   await processing.uncheck();
   await expect(processing).not.toBeChecked();
   expect((await menu.boundingBox())!.height).toBe(before.height);
@@ -117,7 +119,8 @@ test('共享菜单复用开始与关闭的位置，闲置时也能预设音频',
   const desktopInk = menu.getByRole('checkbox', { name: '在本机桌面显示笔迹' });
   await expect(drawing).toBeChecked();
   await expect(desktopInk).toBeChecked();
-  const rowHeights = await menu.locator(':scope > label').evaluateAll(rows => rows.map(row => row.clientHeight));
+  for (const toggle of [audio, drawing, desktopInk]) await expectPassiveToggleRow(toggle);
+  const rowHeights = await menu.locator(':scope > .call-share-audio').evaluateAll(rows => rows.map(row => row.clientHeight));
   expect(rowHeights).toHaveLength(3);
   expect(new Set(rowHeights).size).toBe(1);
   await menu.screenshot({ path: testInfo.outputPath('share-drawing-default.png'), animations: 'disabled' });
@@ -148,7 +151,7 @@ test('共享菜单复用开始与关闭的位置，闲置时也能预设音频',
   await opener.click();
   await expect(menu.getByRole('button')).toHaveText(['开始共享', '快速共享 饥荒联机版', '开始共享并录制', '画质调整标准', '播放伴奏', '共享与录制']);
   await expect(menu.getByRole('separator')).toHaveCount(2);
-  const [start, quick, record, settings, audioRow, accompaniment, permission, visibility, footer] = await menu.locator(':scope > button, :scope > label').evaluateAll(rows =>
+  const [start, quick, record, settings, audioRow, accompaniment, permission, visibility, footer] = await menu.locator(':scope > button, :scope > .call-share-audio').evaluateAll(rows =>
     rows.map(row => {
       const text = [...row.childNodes].find(node => node.textContent?.trim()
         && !(node instanceof SVGElement) && !(node instanceof HTMLInputElement))!;
@@ -304,6 +307,9 @@ test('未绑定显示括号标记，收听音量平衡可直接切换', async ({
   await page.getByRole('region', { name: '收听选项', exact: true })
     .screenshot({ path: testInfo.outputPath('listening-menu-arranged.png'), animations: 'disabled' });
   await expect(balance).toBeChecked();
+  await expectPassiveToggleRow(balance);
   await balance.uncheck();
   await expect(balance).not.toBeChecked();
+  await balance.press('Space');
+  await expect(balance).toBeChecked();
 });

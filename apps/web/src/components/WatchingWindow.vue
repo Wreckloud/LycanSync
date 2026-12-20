@@ -149,11 +149,11 @@ function suppressDragClick(event: MouseEvent) {
                 @pointerdown="preview = true" @change="saveOpacity" @pointerup="preview = false"
                 @pointercancel="preview = false" @blur="preview = false" />
             </label>
-            <label class="watching-enhanced-pin">
-              <span>增强置顶<small>置顶时可能遮挡任务栏</small></span>
-              <input type="checkbox" aria-label="增强置顶" :checked="enhancedPin" :disabled="pinPending"
+            <div class="watching-enhanced-pin">
+              <span>增强置顶<small id="enhanced-pin-description">置顶时可能遮挡任务栏</small></span>
+              <input type="checkbox" aria-label="增强置顶" aria-describedby="enhanced-pin-description" :checked="enhancedPin" :disabled="pinPending"
                 @change="changeEnhancedPin" />
-            </label>
+            </div>
             <button type="button" :disabled="pinPending" @click="resetSettings"><RotateCcw :size="13" />恢复默认设置</button>
           </div>
         </Transition>
