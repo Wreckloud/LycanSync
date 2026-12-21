@@ -51,12 +51,16 @@ public class QqIdentityClient {
         avatars.shutdownNow();
     }
 
-    public record Identity(String openId, String nickname, String avatar) { }
+    public record Identity(String openId, String unionId, String nickname, String avatar) {
+        @Override
+        public String toString() { return "Identity[redacted]"; }
+    }
 
     public Identity exchange(String code, QqConfiguration settings) {
         if (!exchanging.tryAcquire()) throw new AuthException(HttpStatus.TOO_MANY_REQUESTS,
                 ApiErrorCode.AUTH_RATE_LIMITED, "授权服务繁忙，请重新登录");
         String openId;
+        String unionId;
         String nickname;
         JsonNode profile;
         try {
@@ -65,11 +69,16 @@ public class QqIdentityClient {
                     + "&redirect_uri=" + encode(settings.callbackUrl()) + "&code=" + encode(code));
             String accessToken = token.path("access_token").asText();
             if (!accessToken.matches("[A-Za-z0-9_-]{16,512}")) throw unavailable();
-            JsonNode identity = read("https://graph.qq.com/oauth2.0/me?fmt=json&access_token=" + encode(accessToken));
+            String identityUrl = "https://graph.qq.com/oauth2.0/me?fmt=json&access_token=" + encode(accessToken);
+            JsonNode identity = read(identityUrl + "&unionid=1");
+            // 自建站可能尚未获准获取 UnionID。仅此错误允许退回原网站身份查询。
+            if ("100048".equals(identity.path("error").asText())) identity = read(identityUrl);
             openId = identity.path("openid").asText();
-            if (!settings.appId().equals(identity.path("client_id").asText()) || !openId.matches("[A-Fa-f0-9]{32}")) {
+            if (identity.has("error") || !settings.appId().equals(identity.path("client_id").asText())
+                    || !openId.matches("[A-Fa-f0-9]{32}")) {
                 throw unavailable();
             }
+            unionId = readUnionId(identity);
             profile = read("https://graph.qq.com/user/get_user_info?access_token=" + encode(accessToken)
                     + "&oauth_consumer_key=" + encode(settings.appId()) + "&openid=" + encode(openId));
             nickname = profile.path("nickname").asText().strip();
@@ -79,7 +88,19 @@ public class QqIdentityClient {
             exchanging.release();
         }
         String imported = importAvatar(profile.path("figureurl_qq_2").asText(""), profile.path("figureurl_qq_1").asText(""));
-        return new Identity(openId.toUpperCase(Locale.ROOT), nickname, imported != null ? imported : DefaultAvatar.value());
+        return new Identity(openId.toUpperCase(Locale.ROOT), unionId, nickname, imported != null ? imported : DefaultAvatar.value());
+    }
+
+    private String readUnionId(JsonNode identity) {
+        if (!identity.has("unionid")) return null;
+        // 腾讯的跨应用标识区分大小写，不能沿用 OpenID 的大写转换。
+        String value = identity.get("unionid").textValue();
+        if (value == null) throw unavailable();
+        int bytes = value.getBytes(StandardCharsets.UTF_8).length;
+        if (bytes < 36 || bytes > 64 || value.codePoints().anyMatch(c -> Character.isWhitespace(c) || Character.isISOControl(c))) {
+            throw unavailable();
+        }
+        return value;
     }
 
     private String importAvatar(String large, String small) {

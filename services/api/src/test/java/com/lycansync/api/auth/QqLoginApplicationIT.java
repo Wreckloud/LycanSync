@@ -91,7 +91,7 @@ class QqLoginApplicationIT {
         assertThat(jdbc.sql("SELECT current_database()").query(String.class).single()).isEqualTo("lycansync_qq_test");
         var activation = links.activation();
         ownerToken = links.redeem(activation.url().substring(activation.url().indexOf("#token=") + 7), AuthSecrets.generate(), null).sessionToken();
-        when(client.exchange(org.mockito.ArgumentMatchers.eq("test-code"), org.mockito.ArgumentMatchers.any())).thenReturn(new QqIdentityClient.Identity(OPEN_ID, "QQ 昵称", DefaultAvatar.value()));
+        when(client.exchange(org.mockito.ArgumentMatchers.eq("test-code"), org.mockito.ArgumentMatchers.any())).thenReturn(new QqIdentityClient.Identity(OPEN_ID, null, "QQ 昵称", DefaultAvatar.value()));
     }
 
     private QqLoginService.Start ready(boolean binding) {

@@ -19,21 +19,29 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 
 /**
- * 验证 QQ 身份导入时的头像选择和解码结果。
+ * 验证 QQ 身份、跨应用标识和头像导入。
  *
  * @author Wreckloud
  * @since 2026-11-21
  */
 class QqIdentityClientTests {
+    private static final URI WEBSITE = URI.create("https://graph.qq.com/oauth2.0/me?fmt=json&access_token=abcdefghijklmnop");
+    private static final URI CROSS_APP = URI.create(WEBSITE + "&unionid=1");
+    private static final String IDENTITY = "\"client_id\":\"12345\",\"openid\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"";
+    private static final String UNION_ID = "Ab9_".repeat(9);
     private static final String LARGE = "https://q.qlogo.cn/large";
     private static final String SMALL = "https://q.qlogo.cn/small";
     private final List<String> downloads = new ArrayList<>();
@@ -71,6 +79,41 @@ class QqIdentityClientTests {
             };
             return body.getBytes(StandardCharsets.UTF_8);
         }).when(client).fetch(any(URI.class), anyInt());
+    }
+
+    @Test
+    void readsUnionIdWithoutExtraRequestOrCaseConversion() throws Exception {
+        mockProfile("", "", "");
+        doReturn(("{" + IDENTITY + ",\"unionid\":\"" + UNION_ID + "\"}").getBytes(StandardCharsets.UTF_8))
+                .when(client).fetch(CROSS_APP, 64 * 1024);
+        var identity = client.exchange("test", settings);
+        assertEquals("A".repeat(32), identity.openId());
+        assertEquals(UNION_ID, identity.unionId());
+        assertEquals("Identity[redacted]", identity.toString());
+        verify(client, never()).fetch(WEBSITE, 64 * 1024);
+    }
+
+    @Test
+    void onlyMissingPermissionRetriesWithOriginalWebsiteQuery() throws Exception {
+        mockProfile("", "", "");
+        doReturn("{\"error\":100048}".getBytes(StandardCharsets.UTF_8)).when(client).fetch(CROSS_APP, 64 * 1024);
+        assertNull(client.exchange("test", settings).unionId());
+        verify(client).fetch(WEBSITE, 64 * 1024);
+        verify(client).fetch(CROSS_APP, 64 * 1024);
+    }
+
+    @Test
+    void invalidIdentityCannotFallBackToAnotherWebsiteQuery() throws Exception {
+        mockProfile("", "", "");
+        for (String body : List.of("{" + IDENTITY + ",\"error\":100016}",
+                "{" + IDENTITY.replace("12345", "98765") + "}",
+                "{" + IDENTITY + ",\"unionid\":123}",
+                "{" + IDENTITY + ",\"unionid\":\"short\"}",
+                "{" + IDENTITY + ",\"unionid\":\"" + "x".repeat(65) + "\"}")) {
+            doReturn(body.getBytes(StandardCharsets.UTF_8)).when(client).fetch(CROSS_APP, 64 * 1024);
+            assertThrows(AuthException.class, () -> client.exchange("test", settings));
+        }
+        verify(client, never()).fetch(WEBSITE, 64 * 1024);
     }
 
     @Test

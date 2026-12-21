@@ -62,7 +62,7 @@ class QqLoginServiceTests {
         settings.setEnabled(true); settings.setAppId("1234567"); settings.setAppKey("test-key");
         settings.setCallbackUrl("https://example.com/api/auth/qq/callback");
         when(access.lockInitialization()).thenReturn(true);
-        when(client.exchange(eq("test-code"), any())).thenReturn(new QqIdentityClient.Identity(OPEN_ID, "来自 QQ 的昵称", DefaultAvatar.value()));
+        when(client.exchange(eq("test-code"), any())).thenReturn(new QqIdentityClient.Identity(OPEN_ID, null, "来自 QQ 的昵称", DefaultAvatar.value()));
         when(identities.insert(anyString(), anyString(), any(), anyString(), any())).thenReturn(1);
         when(sessions.issueSession(any(), anyString())).thenAnswer(invocation -> invocation.getArgument(1));
         when(transactions.execute(any())).thenAnswer(invocation ->
@@ -98,7 +98,7 @@ class QqLoginServiceTests {
         when(client.exchange(eq("test-code"), any())).thenAnswer(call -> {
             qq.resetAuthorization();
             qq.recordAuthorization(qq.revision(), false, NOW);
-            return new QqIdentityClient.Identity(OPEN_ID, "来自 QQ 的昵称", DefaultAvatar.value());
+            return new QqIdentityClient.Identity(OPEN_ID, null, "来自 QQ 的昵称", DefaultAvatar.value());
         });
         ready(old);
         assertThat(qq.lastAuthorization().successful()).isFalse();
@@ -172,7 +172,7 @@ class QqLoginServiceTests {
     @Test
     void importedNicknameFitsCardWithoutSplittingUnicodeOrChangingQqIdentity() {
         for (String original : new String[] { "一二三四五六七八九", "abcdefghijklmnopq", "中文昵称abcdefg😀", "😀".repeat(9) }) {
-            when(client.exchange(eq("test-code"), any())).thenReturn(new QqIdentityClient.Identity(OPEN_ID, original, ""));
+            when(client.exchange(eq("test-code"), any())).thenReturn(new QqIdentityClient.Identity(OPEN_ID, null, original, ""));
             var start = start(false, null); ready(start);
             var response = service.exchange(start.request(), VERIFIER);
             String nickname = response.user().nickname();
