@@ -1322,6 +1322,7 @@ test('Esc 先取消回复、修改和菜单操作，保留聚焦画面和原草�
   await input.fill('原草稿');
   for (const action of ['回复', '修改']) {
     await page.getByText('之前的消息', { exact: true }).hover();
+    if (action === '修改') await page.locator('[data-message-id="own"]').getByRole('button', { name: '更多', exact: true }).click();
     await page.getByRole('button', { name: new RegExp('^' + action + '.*消息$') }).click();
     const cancel = page.getByRole('button', { name: '取消' + action });
     await expect(input).toBeFocused();
