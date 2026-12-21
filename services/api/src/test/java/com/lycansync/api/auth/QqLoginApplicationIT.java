@@ -85,13 +85,19 @@ class QqLoginApplicationIT {
     private String ownerToken;
     private static final String VERIFIER = "v".repeat(43);
     private static final String OPEN_ID = "A".repeat(32);
+    private static final String UNION_ID = "Ab9_".repeat(9);
 
     @BeforeEach
     void setup() {
         assertThat(jdbc.sql("SELECT current_database()").query(String.class).single()).isEqualTo("lycansync_qq_test");
         var activation = links.activation();
         ownerToken = links.redeem(activation.url().substring(activation.url().indexOf("#token=") + 7), AuthSecrets.generate(), null).sessionToken();
-        when(client.exchange(org.mockito.ArgumentMatchers.eq("test-code"), org.mockito.ArgumentMatchers.any())).thenReturn(new QqIdentityClient.Identity(OPEN_ID, null, "QQ 昵称", DefaultAvatar.value()));
+        authorizeAs(OPEN_ID, UNION_ID);
+    }
+
+    private void authorizeAs(String openId, String unionId) {
+        when(client.exchange(org.mockito.ArgumentMatchers.eq("test-code"), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(new QqIdentityClient.Identity(openId, unionId, "QQ 昵称", DefaultAvatar.value()));
     }
 
     private QqLoginService.Start ready(boolean binding) {
@@ -122,7 +128,8 @@ class QqLoginApplicationIT {
         assertThat(first.newAccount()).isTrue();
         assertThat(groups.findGroups(sessions.authenticate(first.sessionToken()))).extracting(view -> view.id()).containsExactly(group.id());
         assertThat(links.preview(token(invite)).status()).isEqualTo("COMPLETED");
-        assertThat(identities.findUserId("1234567", OPEN_ID)).isEqualTo(first.user().id().toString());
+        assertThat(identities.findWebsiteIdentity("1234567", OPEN_ID).userId()).isEqualTo(first.user().id());
+        assertThat(identities.findUserIdByUnionId(UNION_ID)).isEqualTo(first.user().id().toString());
         var second = login.exchange(ready(false).request(), VERIFIER);
         assertThat(second.user().id()).isEqualTo(first.user().id());
         assertThat(second.newAccount()).isFalse();
@@ -135,7 +142,7 @@ class QqLoginApplicationIT {
     void firstQqLoginWithoutAnInviteCannotCreateAnAccount() {
         var flow = ready(false);
         assertThatThrownBy(() -> login.exchange(flow.request(), VERIFIER)).isInstanceOf(AuthException.class).hasMessageContaining("需要邀请");
-        assertThat(identities.findUserId("1234567", OPEN_ID)).isNull();
+        assertThat(identities.findWebsiteIdentity("1234567", OPEN_ID)).isNull();
         assertThat(jdbc.sql("SELECT count(*) FROM app_user").query(Long.class).single()).isEqualTo(1);
     }
 
@@ -147,7 +154,7 @@ class QqLoginApplicationIT {
         var flow = ready(false, token(invite));
         links.revokeGroupInvitation(owner, group.id(), invite.record().id());
         assertThatThrownBy(() -> login.exchange(flow.request(), VERIFIER)).isInstanceOf(AuthException.class).hasMessageContaining("撤销");
-        assertThat(identities.findUserId("1234567", OPEN_ID)).isNull();
+        assertThat(identities.findWebsiteIdentity("1234567", OPEN_ID)).isNull();
     }
 
     @Test
@@ -164,11 +171,13 @@ class QqLoginApplicationIT {
                     .param("id", member.id()).query(Long.class).single()).isZero();
             status.setRollbackOnly();
         });
-        assertThat(identities.findUserId("1234567", OPEN_ID)).isEqualTo(member.id().toString());
+        assertThat(identities.findWebsiteIdentity("1234567", OPEN_ID).userId()).isEqualTo(member.id());
+        assertThat(identities.findUserIdByUnionId(UNION_ID)).isEqualTo(member.id().toString());
         assertThat(sessions.authenticate(first.sessionToken()).id()).isEqualTo(member.id());
 
         accounts.closeAccount(member, member.nickname());
-        assertThat(identities.findUserId("1234567", OPEN_ID)).isNull();
+        assertThat(identities.findWebsiteIdentity("1234567", OPEN_ID)).isNull();
+        assertThat(identities.findUserIdByUnionId(UNION_ID)).isNull();
         assertThatThrownBy(() -> sessions.authenticate(first.sessionToken())).isInstanceOf(AuthException.class);
         assertThatThrownBy(() -> login.exchange(flow.request(), VERIFIER)).isInstanceOf(AuthException.class);
 
@@ -176,7 +185,8 @@ class QqLoginApplicationIT {
         assertThat(replacement.newAccount()).isTrue();
         assertThat(replacement.user().id()).isNotEqualTo(member.id());
         assertThat(replacement.user().administrator()).isFalse();
-        assertThat(identities.findUserId("1234567", OPEN_ID)).isEqualTo(replacement.user().id().toString());
+        assertThat(identities.findWebsiteIdentity("1234567", OPEN_ID).userId()).isEqualTo(replacement.user().id());
+        assertThat(identities.findUserIdByUnionId(UNION_ID)).isEqualTo(replacement.user().id().toString());
         assertThat(jdbc.sql("SELECT nickname FROM app_user WHERE id = :id AND deleted_at IS NOT NULL")
                 .param("id", member.id()).query(String.class).single()).isEqualTo("账号已注销");
     }
@@ -217,14 +227,49 @@ class QqLoginApplicationIT {
             migrationJdbc.sql("INSERT INTO auth_session(token_hash, user_id, expires_at) VALUES (repeat('a', 64), :id, now() + interval '1 day')")
                     .param("id", active).update();
             configuration.target("37").load().migrate();
+            configuration.target("46").load().migrate();
+            assertThat(configuration.target("47").load().migrate().migrationsExecuted).isOne();
             assertThat(migrationJdbc.sql("SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'system_state'")
                     .query(String.class).list()).contains("initialized_at").doesNotContain("owner_recovery_hash", "owner_recovery_user_id");
             assertThat(migrationJdbc.sql("SELECT u.id FROM app_user u JOIN auth_session s ON s.user_id = u.id "
-                            + "JOIN auth_qq_identity q ON q.user_id = u.id WHERE u.administrator AND q.binding_id IS NOT NULL")
+                            + "JOIN auth_qq_identity q ON q.user_id = u.id WHERE u.administrator AND q.binding_id IS NOT NULL AND q.union_id IS NULL")
                     .query(UUID.class).single()).isEqualTo(active);
         } finally {
             migrationJdbc.sql("DROP SCHEMA " + schema + " CASCADE").update();
         }
+    }
+
+    @Test
+    void existingOwnerGainsUnionIdOnlyAfterConfirmationWithoutChangingBinding() {
+        var owner = sessions.authenticate(ownerToken);
+        authorizeAs(OPEN_ID, null);
+        var bound = login.confirmBinding(ready(true).request(), VERIFIER, owner);
+        authorizeAs(OPEN_ID, UNION_ID);
+        var pending = ready(false);
+        assertThat(identities.findUserIdByUnionId(UNION_ID)).isNull();
+        var result = login.exchange(pending.request(), VERIFIER);
+        assertThat(result.user().id()).isEqualTo(owner.id());
+        assertThat(result.user().administrator()).isTrue();
+        assertThat(identities.findUserIdByUnionId(UNION_ID)).isEqualTo(owner.id().toString());
+        assertThat(login.binding(owner)).isEqualTo(bound);
+
+        authorizeAs(OPEN_ID, null);
+        assertThat(login.exchange(ready(false).request(), VERIFIER).user().id()).isEqualTo(owner.id());
+        assertThat(identities.findWebsiteIdentity("1234567", OPEN_ID).unionId()).isEqualTo(UNION_ID);
+    }
+
+    @Test
+    void unionIdCannotOverrideAnotherBindingOrTurnAnInvitationIntoASecondAccount() {
+        var owner = sessions.authenticate(ownerToken);
+        var bound = login.confirmBinding(ready(true).request(), VERIFIER, owner);
+        authorizeAs("B".repeat(32), UNION_ID);
+        var invited = readyWithInvitation();
+        assertThatThrownBy(() -> login.exchange(invited.request(), VERIFIER))
+                .isInstanceOf(AuthException.class).hasMessageContaining("身份与已有绑定不一致");
+        assertThat(identities.findWebsiteIdentity("1234567", "B".repeat(32))).isNull();
+        assertThat(identities.findUserIdByUnionId(UNION_ID)).isEqualTo(owner.id().toString());
+        assertThat(login.binding(owner)).isEqualTo(bound);
+        assertThat(jdbc.sql("SELECT count(*) FROM app_user").query(Long.class).single()).isOne();
     }
 
     @Test
@@ -244,6 +289,7 @@ class QqLoginApplicationIT {
         var member = sessions.authenticate(first.sessionToken());
         var firstRevision = UUID.fromString(login.binding(member).revision());
         assertThat(login.unlinkBinding(member, firstRevision).bound()).isFalse();
+        assertThat(identities.findUserIdByUnionId(UNION_ID)).isNull();
         assertThat(login.unlinkBinding(member, firstRevision).bound()).isFalse();
         assertThat(sessions.authenticate(first.sessionToken()).id()).isEqualTo(member.id());
 

@@ -4,16 +4,23 @@
     <select id="hasOtherApplication" resultType="boolean">
         SELECT EXISTS(SELECT 1 FROM auth_qq_identity WHERE app_id &lt;&gt; #{appId})
     </select>
-    <select id="findUserId" resultType="string">
-        SELECT user_id FROM auth_qq_identity WHERE app_id = #{appId} AND open_id = #{openId}
+    <select id="findWebsiteIdentity" resultType="com.lycansync.api.auth.mapper.QqIdentityMapper$WebsiteIdentity">
+        SELECT user_id, union_id FROM auth_qq_identity WHERE app_id = #{appId} AND open_id = #{openId}
     </select>
+    <select id="findUserIdByUnionId" resultType="string">
+        SELECT user_id FROM auth_qq_identity WHERE union_id = #{unionId}
+    </select>
+    <update id="fillUnionId">
+        UPDATE auth_qq_identity SET union_id = #{unionId}
+        WHERE app_id = #{appId} AND open_id = #{openId} AND user_id = #{userId} AND union_id IS NULL
+    </update>
     <select id="findBinding" resultType="com.lycansync.api.auth.mapper.QqIdentityMapper$Binding">
         SELECT binding_id::text AS id, nickname FROM auth_qq_identity WHERE user_id = #{userId}
     </select>
     <delete id="deleteByUserId">DELETE FROM auth_qq_identity WHERE user_id = #{userId}</delete>
     <insert id="insert">
-        INSERT INTO auth_qq_identity(app_id, open_id, user_id, nickname, created_at)
-        VALUES (#{appId}, #{openId}, #{userId}, #{nickname}, #{at})
+        INSERT INTO auth_qq_identity(app_id, open_id, union_id, user_id, nickname, created_at)
+        VALUES (#{appId}, #{openId}, #{unionId}, #{userId}, #{nickname}, #{at})
         ON CONFLICT DO NOTHING
     </insert>
 </mapper>

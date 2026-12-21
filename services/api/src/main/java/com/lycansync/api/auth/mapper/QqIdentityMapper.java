@@ -15,11 +15,15 @@ import java.util.UUID;
 @Mapper
 public interface QqIdentityMapper {
     record Binding(String id, String nickname) { }
+    record WebsiteIdentity(UUID userId, String unionId) { }
 
     boolean hasOtherApplication(@Param("appId") String appId);
-    String findUserId(@Param("appId") String appId, @Param("openId") String openId);
+    WebsiteIdentity findWebsiteIdentity(@Param("appId") String appId, @Param("openId") String openId);
+    String findUserIdByUnionId(@Param("unionId") String unionId);
+    int fillUnionId(@Param("appId") String appId, @Param("openId") String openId,
+                    @Param("userId") UUID userId, @Param("unionId") String unionId);
     Binding findBinding(@Param("userId") UUID userId);
     int deleteByUserId(@Param("userId") UUID userId);
-    int insert(@Param("appId") String appId, @Param("openId") String openId,
+    int insert(@Param("appId") String appId, @Param("openId") String openId, @Param("unionId") String unionId,
                @Param("userId") UUID userId, @Param("nickname") String nickname, @Param("at") Instant at);
 }

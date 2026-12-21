@@ -27,6 +27,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -45,6 +46,7 @@ class QqLoginServiceTests {
     private static final Instant NOW = Instant.parse("2026-11-03T00:00:00Z");
     private static final String VERIFIER = "v".repeat(43);
     private static final String OPEN_ID = "A".repeat(32);
+    private static final String UNION_ID = "Ab9_".repeat(9);
     private final QqConfigurationMapper configurations = mock(QqConfigurationMapper.class);
     private final QqLoginProperties settings = new QqLoginProperties();
     private final QqIdentityClient client = mock(QqIdentityClient.class);
@@ -63,7 +65,7 @@ class QqLoginServiceTests {
         settings.setCallbackUrl("https://example.com/api/auth/qq/callback");
         when(access.lockInitialization()).thenReturn(true);
         when(client.exchange(eq("test-code"), any())).thenReturn(new QqIdentityClient.Identity(OPEN_ID, null, "来自 QQ 的昵称", DefaultAvatar.value()));
-        when(identities.insert(anyString(), anyString(), any(), anyString(), any())).thenReturn(1);
+        when(identities.insert(anyString(), anyString(), any(), any(), anyString(), any())).thenReturn(1);
         when(sessions.issueSession(any(), anyString())).thenAnswer(invocation -> invocation.getArgument(1));
         when(transactions.execute(any())).thenAnswer(invocation ->
                 ((TransactionCallback<?>) invocation.getArgument(0)).doInTransaction(new SimpleTransactionStatus()));
@@ -149,13 +151,13 @@ class QqLoginServiceTests {
         assertThat(response.newAccount()).isTrue();
         assertThat(response.user().nickname()).isEqualTo("来自 QQ 的昵称");
         assertThat(response.sessionToken()).matches("[A-Za-z0-9_-]{43}");
-        verify(identities).insert(eq("1234567"), eq(OPEN_ID), eq(response.user().id()), anyString(), eq(NOW));
+        verify(identities).insert(eq("1234567"), eq(OPEN_ID), isNull(), eq(response.user().id()), anyString(), eq(NOW));
     }
 
     @Test
     void knownIdentityKeepsExistingProfileAndRetryOnlyReturnsItsOriginalActiveSession() {
         var user = new AuthUser(UUID.randomUUID(), "修改后的昵称", "", true, "自己的签名", NOW);
-        when(identities.findUserId("1234567", OPEN_ID)).thenReturn(user.id().toString());
+        when(identities.findWebsiteIdentity("1234567", OPEN_ID)).thenReturn(new QqIdentityMapper.WebsiteIdentity(user.id(), null));
         when(users.findUserProfile(user.id())).thenReturn(user);
         var start = start(false, null); ready(start);
         var response = service.exchange(start.request(), VERIFIER);
@@ -170,6 +172,69 @@ class QqLoginServiceTests {
     }
 
     @Test
+    void confirmedWebsiteLoginFillsUnionIdOnceAndPreservesOwner() {
+        var owner = new AuthUser(UUID.randomUUID(), "服主", "", true, "", NOW);
+        when(client.exchange(eq("test-code"), any())).thenReturn(new QqIdentityClient.Identity(OPEN_ID, UNION_ID, "昵称", ""));
+        when(identities.findWebsiteIdentity("1234567", OPEN_ID))
+                .thenReturn(new QqIdentityMapper.WebsiteIdentity(owner.id(), null))
+                .thenReturn(new QqIdentityMapper.WebsiteIdentity(owner.id(), UNION_ID));
+        when(identities.fillUnionId("1234567", OPEN_ID, owner.id(), UNION_ID)).thenReturn(1);
+        when(users.findUserProfile(owner.id())).thenReturn(owner);
+        var first = start(false, null);
+        ready(first);
+        assertThatThrownBy(() -> service.exchange(first.request(), "x".repeat(43))).isInstanceOf(AuthException.class);
+        verifyNoInteractions(identities);
+        assertThat(service.exchange(first.request(), VERIFIER).user()).isEqualTo(owner);
+        var second = start(false, null);
+        ready(second);
+        assertThat(service.exchange(second.request(), VERIFIER).user()).isEqualTo(owner);
+        verify(identities).fillUnionId("1234567", OPEN_ID, owner.id(), UNION_ID);
+        verify(identities).findUserIdByUnionId(UNION_ID);
+        verifyNoInteractions(invitations);
+    }
+
+    @Test
+    void registeredUnionIdCannotBeBoundToAnotherAccountWithADifferentOpenId() {
+        when(client.exchange(eq("test-code"), any())).thenReturn(new QqIdentityClient.Identity(OPEN_ID, UNION_ID, "昵称", ""));
+        var login = start(false, null);
+        ready(login);
+        var account = service.exchange(login.request(), VERIFIER);
+        verify(identities).insert("1234567", OPEN_ID, UNION_ID, account.user().id(), "昵称", NOW);
+
+        when(client.exchange(eq("test-code"), any()))
+                .thenReturn(new QqIdentityClient.Identity("B".repeat(32), UNION_ID, "昵称", ""));
+        var owner = new AuthenticatedUser(UUID.randomUUID(), "服主", true, "original-hash");
+        when(users.findSessionUser(owner.sessionHash(), NOW))
+                .thenReturn(new AuthMapper.SessionUser(owner.id(), owner.nickname(), true, NOW.plusSeconds(60)));
+        var binding = start(true, owner);
+        ready(binding);
+        when(identities.findUserIdByUnionId(UNION_ID)).thenReturn(account.user().id().toString());
+        assertThatThrownBy(() -> service.confirmBinding(binding.request(), VERIFIER, owner))
+                .isInstanceOf(AuthException.class).hasMessageContaining("身份与已有绑定不一致");
+        verify(identities, never()).insert(anyString(), anyString(), any(), eq(owner.id()), anyString(), any());
+        verify(identities, never()).fillUnionId(anyString(), anyString(), any(), anyString());
+    }
+
+    @Test
+    void conflictingOrChangedBindingCannotIssueSessionOrRegister() {
+        UUID owner = UUID.randomUUID();
+        when(client.exchange(eq("test-code"), any())).thenReturn(new QqIdentityClient.Identity(OPEN_ID, UNION_ID, "昵称", ""));
+        when(identities.findWebsiteIdentity("1234567", OPEN_ID))
+                .thenReturn(new QqIdentityMapper.WebsiteIdentity(owner, "other".repeat(8)))
+                .thenReturn(null)
+                .thenReturn(new QqIdentityMapper.WebsiteIdentity(owner, null));
+        when(identities.findUserIdByUnionId(UNION_ID)).thenReturn(owner.toString(), null);
+        for (String message : new String[]{"身份与已有绑定不一致", "身份与已有绑定不一致", "绑定已变化"}) {
+            var flow = start(false, null);
+            ready(flow);
+            assertThatThrownBy(() -> service.exchange(flow.request(), VERIFIER))
+                    .isInstanceOf(AuthException.class).hasMessageContaining(message);
+        }
+        verify(identities).fillUnionId("1234567", OPEN_ID, owner, UNION_ID);
+        verifyNoInteractions(users, sessions, invitations);
+    }
+
+    @Test
     void importedNicknameFitsCardWithoutSplittingUnicodeOrChangingQqIdentity() {
         for (String original : new String[] { "一二三四五六七八九", "abcdefghijklmnopq", "中文昵称abcdefg😀", "😀".repeat(9) }) {
             when(client.exchange(eq("test-code"), any())).thenReturn(new QqIdentityClient.Identity(OPEN_ID, null, original, ""));
@@ -179,7 +244,7 @@ class QqLoginServiceTests {
             assertThat(nickname.codePoints().map(value -> value <= 0x7f ? 1 : 2).sum()).isBetween(15, 16);
             assertThat(original).startsWith(nickname);
             assertThat(Character.isHighSurrogate(nickname.charAt(nickname.length() - 1))).isFalse();
-            verify(identities).insert(eq("1234567"), eq(OPEN_ID), eq(response.user().id()), eq(original), eq(NOW));
+            verify(identities).insert(eq("1234567"), eq(OPEN_ID), isNull(), eq(response.user().id()), eq(original), eq(NOW));
         }
     }
 
@@ -192,9 +257,9 @@ class QqLoginServiceTests {
         assertThatThrownBy(() -> service.exchange(start.request(), VERIFIER)).isInstanceOf(AuthException.class);
         assertThatThrownBy(() -> service.confirmBinding(start.request(), VERIFIER,
                 new AuthenticatedUser(owner.id(), owner.nickname(), true, "changed-hash"))).isInstanceOf(AuthException.class);
-        when(identities.findUserId("1234567", OPEN_ID)).thenReturn(UUID.randomUUID().toString());
+        when(identities.findWebsiteIdentity("1234567", OPEN_ID)).thenReturn(new QqIdentityMapper.WebsiteIdentity(UUID.randomUUID(), null));
         assertThatThrownBy(() -> service.confirmBinding(start.request(), VERIFIER, owner)).isInstanceOf(AuthException.class);
-        verify(identities, never()).insert(anyString(), anyString(), any(), anyString(), any());
+        verify(identities, never()).insert(anyString(), anyString(), any(), any(), anyString(), any());
         verifyNoInteractions(sessions);
     }
 
@@ -261,6 +326,6 @@ class QqLoginServiceTests {
         when(access.lockInitialization()).thenAnswer(invocation -> { settings.setEnabled(false); return true; });
         assertThatThrownBy(() -> service.exchange(start.request(), VERIFIER)).isInstanceOf(AuthException.class);
         verifyNoInteractions(sessions);
-        verify(identities, never()).insert(anyString(), anyString(), any(), anyString(), any());
+        verify(identities, never()).insert(anyString(), anyString(), any(), any(), anyString(), any());
     }
 }

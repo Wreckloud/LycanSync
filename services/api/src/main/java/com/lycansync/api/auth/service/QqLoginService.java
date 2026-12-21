@@ -193,7 +193,7 @@ public class QqLoginService {
             QqLoginResponse response = transactions.execute(status -> {
                 requireInitialized();
                 requireCurrentConfiguration(flow);
-                String userId = identities.findUserId(flow.configuration.appId(), flow.identity.openId());
+                UUID userId = confirmWebsiteIdentity(flow);
                 AuthUser user;
                 if (userId == null) {
                     var invitation = invitations.requireRegistrationInvite(flow.invitationHash);
@@ -211,12 +211,13 @@ public class QqLoginService {
                     Instant registeredAt = now();
                     user = new AuthUser(UUID.randomUUID(), nickname, flow.identity.avatar(), false, "", registeredAt);
                     users.insertUser(user, registeredAt);
-                    if (identities.insert(flow.configuration.appId(), flow.identity.openId(), user.id(), flow.identity.nickname(), now()) != 1) {
+                    if (identities.insert(flow.configuration.appId(), flow.identity.openId(), flow.identity.unionId(),
+                            user.id(), flow.identity.nickname(), now()) != 1) {
                         throw invalid("QQ 已关联其他账号，请重新登录");
                     }
                     invitations.completeInvitation(invitation, user, flow.challenge, registeredAt);
                 } else {
-                    user = users.findUserProfile(UUID.fromString(userId));
+                    user = users.findUserProfile(userId);
                     if (user == null) throw invalid("关联账号已不存在，请联系服主");
                 }
                 return new QqLoginResponse(sessions.issueSession(user, token), user, userId == null);
@@ -242,10 +243,10 @@ public class QqLoginService {
                 requireInitialized();
                 requireCurrentSession(user);
                 if (find(request) != flow) throw invalid("绑定已失效，请从设置重新发起");
-                String linked = identities.findUserId(flow.configuration.appId(), flow.identity.openId());
-                if (user.id().toString().equals(linked)) return;
-                if (linked != null || identities.findBinding(user.id()) != null) throw invalid("QQ 或当前账号已有关联，不能覆盖绑定");
-                if (identities.insert(flow.configuration.appId(), flow.identity.openId(), user.id(), flow.identity.nickname(), now()) != 1) {
+                if (confirmWebsiteIdentity(flow) != null) return;
+                if (identities.findBinding(user.id()) != null) throw invalid("当前账号已有关联，不能覆盖绑定");
+                if (identities.insert(flow.configuration.appId(), flow.identity.openId(), flow.identity.unionId(),
+                        user.id(), flow.identity.nickname(), now()) != 1) {
                     throw invalid("QQ 或当前账号已有关联，请重新检查");
                 }
             });
@@ -253,6 +254,26 @@ public class QqLoginService {
             flow.status = "COMPLETED";
             return binding(user);
         }
+    }
+
+    // 登录和绑定都在初始化行锁内确认。网站身份始终按原应用匹配，不能凭 UnionID 改绑。
+    private UUID confirmWebsiteIdentity(Pending flow) {
+        String appId = flow.configuration.appId();
+        String openId = flow.identity.openId();
+        String unionId = flow.identity.unionId();
+        var linked = identities.findWebsiteIdentity(appId, openId);
+        UUID userId = linked == null ? null : linked.userId();
+        if (flow.bindingUser != null && userId != null && !userId.equals(flow.bindingUser.id())) {
+            throw invalid("QQ 已关联其他账号，不能覆盖绑定");
+        }
+        if (unionId == null || (linked != null && unionId.equals(linked.unionId()))) return userId;
+        if ((linked != null && linked.unionId() != null) || identities.findUserIdByUnionId(unionId) != null) {
+            throw invalid("QQ 身份与已有绑定不一致，请联系服主");
+        }
+        if (linked != null && identities.fillUnionId(appId, openId, userId, unionId) != 1) {
+            throw invalid("QQ 绑定已变化，请重新授权");
+        }
+        return userId;
     }
 
     public Binding binding(AuthenticatedUser user) {
