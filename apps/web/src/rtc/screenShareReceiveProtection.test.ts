@@ -50,7 +50,9 @@ it('只有一路卡顿且其他画面仍健康时，不把该流的问题扩大�
   const stalled = { ...healthy, loss: 25, lost: 25, videoStalled: true, framesDecoded: 0 };
   expect(classifyScreenShareReception([stalled, healthy], [healthy])).toBe('unknown');
   expect(classifyScreenShareReception([stalled, healthy], [])).toBe('unknown');
-  expect(classifyScreenShareReception([stalled, healthy], [null])).toBe('bad');
+  expect(classifyScreenShareReception([stalled, healthy], [null])).toBe('unknown');
+  expect(classifyScreenShareReception([stalled, healthy], [{ ...healthy, concealment: null }])).toBe('unknown');
+  expect(classifyScreenShareReception([stalled, healthy], [null, { ...healthy, concealment: 8 }])).toBe('bad');
   expect(classifyScreenShareReception([stalled, healthy], [healthy], false)).toBe('bad');
   expect(classifyScreenShareReception([stalled, healthy], [{ ...healthy, concealment: 8 }])).toBe('bad');
   expect(classifyScreenShareReception([stalled, null], [healthy])).toBe('bad');
@@ -71,8 +73,19 @@ it('恢复接受低帧和少包，但空闲、丢包停顿、冻结与统计缺�
   expect(classifyScreenShareReception([{ ...staticDesktop, packets: null }], [])).toBe('unknown');
   expect(classifyScreenShareReception([{ ...staticDesktop, loss: null }], [])).toBe('unknown');
   expect(classifyScreenShareReception([staticDesktop, null], [])).toBe('unknown');
-  expect(classifyScreenShareReception([staticDesktop], [null])).toBe('unknown');
+  expect(classifyScreenShareReception([staticDesktop], [null])).toBe('audio-gap');
+  expect(classifyScreenShareReception([{ ...staticDesktop, freezeDuration: 0.1 }], [null])).toBe('unknown');
+  expect(classifyScreenShareReception([staticDesktop], [null, { ...healthy, concealment: 8 }])).toBe('unknown');
   expect(classifyScreenShareReception([], [])).toBe('unknown');
+});
+
+it.each([1, 2, 3])('恢复时连续缺失 %i 轮人声统计，最多保留一次漏采和重建基线的进度', gaps => {
+  const policy = createScreenShareReceivePolicy();
+  for (let i = 0; i < 3; i++) policy.observe('bad', false);
+  for (let i = 0; i < 9; i++) expect(policy.observe('good', false)).toBe('reduced');
+  for (let i = 0; i < gaps; i++) expect(policy.observe('audio-gap', false)).toBe('reduced');
+  if (gaps > 2) for (let i = 0; i < 9; i++) expect(policy.observe('good', false)).toBe('reduced');
+  expect(policy.observe('good', false)).toBe('normal');
 });
 
 it('持续异常先暂停次要预览再降一级，恢复时分阶段回到原画质', () => {

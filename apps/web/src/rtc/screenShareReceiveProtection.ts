@@ -64,10 +64,14 @@ export function createScreenShareReceivePolicy() {
   let bad = 0;
   let good = 0;
   let quiet = 0;
+  let audioGaps = 0;
   return {
-    observe(sample: 'bad' | 'good' | 'quiet' | 'unknown', hasSecondaryPreviews: boolean) {
+    observe(sample: 'bad' | 'good' | 'quiet' | 'audio-gap' | 'unknown', hasSecondaryPreviews: boolean) {
       bad = sample === 'bad' ? bad + 1 : 0;
       quiet = sample === 'quiet' ? quiet + 1 : 0;
+      // 人声漏采后下一轮还要重建基线。画面仍正常解码时，这两轮既不累计也不清空恢复进度。
+      audioGaps = sample === 'audio-gap' ? audioGaps + 1 : 0;
+      if (sample === 'audio-gap' && audioGaps <= 2) return stage;
       // 静态画面的空闲窗口可延续恢复观察；约 20 秒没有解码进展后，旧证据失效。
       if (sample === 'good') good++;
       else if (sample === 'quiet' && good && quiet < RECOVERY_WINDOWS) good = Math.min(good + 1, RECOVERY_WINDOWS);
@@ -122,22 +126,24 @@ export function classifyScreenShareReception(video: (MediaSample | null)[], micr
   const audioDamage = microphone.some(sample => sample !== null && sample.concealment !== null && sample.concealment >= 5);
   if (videoLoss.some(sample => sample.videoStalled) || (videoLoss.length && audioDamage)) {
     // 其他画面有正常收包和解码时，单路卡顿不足以暂停全组预览。
-    const isolatedLoss = allTracksSampled && videoLoss.length === 1 && video.length > 1
+    const isolatedLoss = !audioDamage && allTracksSampled && videoLoss.length === 1 && video.length > 1
       && video.every(sample => sample === videoLoss[0] || (sample !== null && sample.loss !== null && sample.loss < 2
         && sample.packets !== null && sample.packets > 0 && sample.framesDecoded !== null && sample.framesDecoded > 0
-        && (sample.freezeDuration === undefined || sample.freezeDuration === 0)))
-      && microphone.every(sample => sample !== null && sample.concealment !== null && sample.concealment < 5);
+        && (sample.freezeDuration === undefined || sample.freezeDuration === 0)));
     return isolatedLoss ? 'unknown' : 'bad';
   }
-  if (!video.length || availableVideo.length !== video.length || microphone.some(sample => sample === null) || audioDamage) return 'unknown';
+  if (!video.length || availableVideo.length !== video.length || audioDamage) return 'unknown';
   // 恢复看真实收包、解码和冻结增量，不把静态桌面的低帧率当成持续拥塞。
   if (!availableVideo.every(sample => sample.packets !== null && sample.lost !== null
     && sample.framesDecoded !== null && (sample.freezeDuration === 0
       || (sample.freezeDuration === undefined && sample.packets > 0 && sample.framesDecoded > 0 && sample.loss !== null))
     && (sample.packets === 0 || (sample.loss !== null && sample.loss < 2))
     && (sample.framesDecoded > 0 || sample.lost === 0))) return 'unknown';
-  return availableVideo.some(sample => sample.packets !== null && sample.packets > 0
-    && sample.framesDecoded !== null && sample.framesDecoded > 0) ? 'good' : 'quiet';
+  const decoding = availableVideo.some(sample => sample.packets !== null && sample.packets > 0
+    && sample.framesDecoded !== null && sample.framesDecoded > 0);
+  // 多人房轮换采样时，新一批需要独立建立恢复依据。
+  if (microphone.includes(null)) return allTracksSampled && decoding ? 'audio-gap' : 'unknown';
+  return decoding ? 'good' : 'quiet';
 }
 
 export function startScreenShareReceiveProtection(room: Room) {
