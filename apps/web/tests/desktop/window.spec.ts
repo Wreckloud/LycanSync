@@ -29,6 +29,8 @@ test('桌面窗口安全边界、真实控件与退出', async () => {
         BrowserWindow.getAllWindows()[0].isContentProtected())).toBe(false);
       expect(await application.evaluate(({ app }) => app.commandLine.getSwitchValue('disable-features')))
         .toContain('WebRtcAllowWgcDesktopCapturer');
+      expect(await application.evaluate(({ app }) => app.commandLine.getSwitchValue('force-fieldtrials')))
+        .toContain('WebRTC-Bwe-LossBasedBweV2/Enabled:false/');
     }
     await expect(page.getByRole('button', { name: '关闭窗口', exact: true })).toBeVisible();
     await expect(page.locator('.brand svg')).toHaveCount(0);

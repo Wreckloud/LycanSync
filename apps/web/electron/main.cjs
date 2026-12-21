@@ -158,6 +158,8 @@ app.setName('LycanSync');
 // 正式视频流由 OBS 采集，此开关不改变其后端，也不关闭 GPU 合成或 WebRTC 编码。
 if (process.platform === 'win32') {
   app.commandLine.appendSwitch('disable-features', 'WebRtcAllowWgcDesktopCapturer,WebRtcAllowWgcScreenCapturer');
+  // Electron 44 的丢包恢复会向小预览持续填充 RTX 流量。沿用 WebRTC 内置的传统丢包估算，保留重传和延迟拥塞控制。
+  app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-Bwe-LossBasedBweV2/Enabled:false/');
 }
 // 运行数据、Chromium 缓存和更新包都放在安装目录；--user-data-dir 仍用于测试隔离。
 const runtimeLayout = (() => {
