@@ -110,8 +110,8 @@ async function resultPage() {
 async function showDownloads(multiDevice) {
   const guide = document.querySelector('.join-guide');
   const windows = { name: 'Windows', file: 'LycanSync-setup.exe' };
-  const version = '0.4.0';
-  const android = { name: 'Android 试用版', file: `LycanSync-${version}-android-preview.apk` };
+  const version = '0.5.0';
+  const android = { name: 'Android 原生内测版', file: `LycanSync-${version}-android-native-trial.apk` };
   // 试用包固定连接此站，不能让自建服用户误把账号配对到另一个服务器。
   const clients = [windows];
   if (multiDevice && location.origin === 'https://lycansync.wreckloud.com') clients.push(android);
@@ -150,7 +150,7 @@ async function showDownloads(multiDevice) {
   }
   if (ready.includes(android)) {
     const hint = document.createElement('p');
-    hint.textContent = `安卓试用版 ${version} 支持聊天和语音，暂不支持观看共享。需 Android 8 及以上，请在电脑「账号设置 → 管理设备」中配对。`;
+    hint.textContent = `安卓原生内测版 ${version} 适用于 Android 8 及以上。可用已绑定的 QQ 登录，加入语音后观看朋友的共享画面。文字聊天请用电脑版。与旧试用版可同时安装，请打开「LycanSync 原生内测」。`;
     guide.before(hint);
   }
 }

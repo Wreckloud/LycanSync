@@ -32,6 +32,9 @@ for (const [userAgent, primary] of [['Android 12', 'Android'], ['Windows NT 10.0
       await expect(page.locator('a[download]')).toHaveCount(2);
       expect(calls).toHaveLength(2);
       expect(calls.every(call => call.startsWith('HEAD '))).toBe(true);
+      const android = page.getByRole('link', { name: '下载 Android 原生内测版' });
+      await expect(android).toHaveAttribute('href', '/downloads/LycanSync-0.5.0-android-native-trial.apk');
+      await expect(page.getByText(/加入语音后观看朋友的共享画面/)).toBeVisible();
       const recommended = page.locator('a.primary[download]');
       if (primary) {
         await expect(recommended).toHaveText(new RegExp(primary));
