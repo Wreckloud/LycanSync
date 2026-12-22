@@ -395,7 +395,7 @@ export class NativeScreenVideoSession {
         const bitrate = limits.encodings[limits.encodings.length - 1].maxBitrate!;
         // SDK 对 ScreenShare 单独读取 screenShareEncoding，不能写入摄像头编码字段。
         this.track.publishOptions.screenShareEncoding = {
-          maxBitrate: bitrate, maxFramerate: quality.fps, priority: 'high',
+          maxBitrate: bitrate, maxFramerate: quality.fps, priority: 'medium',
         };
         this.track.publishOptions.degradationPreference = screenShareDegradationPreference(id, custom);
         this.track.publishOptions.screenShareSimulcastLayers = screenShareLowerLayers(dimensions,

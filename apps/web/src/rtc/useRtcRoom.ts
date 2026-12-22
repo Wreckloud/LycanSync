@@ -32,6 +32,8 @@ import { startScreenShareReceiveProtection } from './screenShareReceiveProtectio
 type RoomStatus = 'idle' | 'joining' | 'connected' | 'reconnecting';
 type MediaSource = Track.Source.Microphone | Track.Source.ScreenShare;
 const SCREEN_SHARE_PRESET = screenShareVideoPreset(DEFAULT_SCREEN_SHARE_QUALITY);
+// 麦克风沿用 LiveKit 的 high，共享画面、共享声音和伴奏让出发送优先级。
+const SCREEN_AUDIO_OPTIONS = { source: Track.Source.ScreenShareAudio, audioPreset: { ...AudioPresets.music, priority: 'medium' } } as const;
 const ENTRANCE_SOUND_RECEIVE_TIMEOUT_MS = 8_000;
 const PROCESSING_RESTART_NOTICE = '重新开启麦克风后，部分声音处理设置才会生效。';
 const PROCESSING_UNSUPPORTED_NOTICE = '这项声音处理设置需要重新开启麦克风后生效。';
@@ -439,7 +441,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       const registry = tracksByRoom.get(currentRoom);
       await currentRoom.localParticipant.publishTrack(track, {
         source: Track.Source.ScreenShareAudio, name: 'application-audio:' + source.application,
-        forceStereo: true, audioPreset: AudioPresets.musicHighQualityStereo, dtx: false,
+        forceStereo: true, audioPreset: { ...AudioPresets.musicHighQualityStereo, priority: 'medium' }, dtx: false,
       });
       active.published = track;
       if (active.cancelled || activeRoom.value !== currentRoom) return;
@@ -555,8 +557,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         publishDefaults: {
           // 每次发布按来源尺寸和画质指定 H.264 分层。
           videoCodec: 'h264',
-          // 游戏共享不应在同一连接的其他媒体竞争时被优先降级。
-          screenShareEncoding: { ...SCREEN_SHARE_PRESET.encoding, priority: 'high' },
+          screenShareEncoding: SCREEN_SHARE_PRESET.encoding,
           simulcast: true,
           screenShareSimulcastLayers: [screenShareThumbnailPreset()],
         },
@@ -1602,14 +1603,14 @@ export function useRtcRoom(options?: RtcRoomOptions) {
           const degradationPreference = screenShareDegradationPreference(selectedQuality, selectedCustomQuality);
           return participant.publishTrack(track, {
             source: Track.Source.ScreenShare,
-            screenShareEncoding: { ...sharePreset.encoding, priority: 'high' },
+            screenShareEncoding: sharePreset.encoding,
             videoCodec: 'h264', simulcast: true,
             screenShareSimulcastLayers: screenShareLowerLayers(dimensions ?? sharePreset, middle, sharePreset.encoding.maxBitrate, degradationPreference),
             // 降级偏好只作用于本次共享，不改变房间其他视频的策略。
             degradationPreference,
           });
         }
-        return participant.publishTrack(track);
+        return participant.publishTrack(track, SCREEN_AUDIO_OPTIONS);
       }));
       const failedPublish = publishResults.find((result): result is PromiseRejectedResult => result.status === 'rejected');
       if (failedPublish) throw failedPublish.reason;
@@ -2018,7 +2019,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       if (!isCurrentTask() || nativeScreenAudioSession !== session) return false;
       const roomTracks = tracksByRoom.get(currentRoom);
       publishStartedAt = performance.now();
-      await participant.publishTrack(audioTrack, { source: Track.Source.ScreenShareAudio });
+      await participant.publishTrack(audioTrack, SCREEN_AUDIO_OPTIONS);
       audioStartupEndedAt = performance.now();
       publishMs = audioStartupEndedAt - publishStartedAt;
       if (!isCurrentTask() || nativeScreenAudioSession !== session) return false;

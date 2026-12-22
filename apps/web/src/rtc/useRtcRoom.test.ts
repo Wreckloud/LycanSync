@@ -187,7 +187,7 @@ vi.mock('./nativeMicrophoneAudio', () => ({
   },
 }));
 
-vi.mock('livekit-client', () => {
+vi.mock('livekit-client', async () => {
   const source = { Microphone: 'microphone', ScreenShare: 'screen_share', ScreenShareAudio: 'screen_share_audio' };
   const events = {
     TrackSubscribed: 'trackSubscribed', TrackUnsubscribed: 'trackUnsubscribed', TrackMuted: 'trackMuted',
@@ -272,18 +272,9 @@ vi.mock('livekit-client', () => {
     async startAudio() {}
     removeAllListeners() { this.handlers.clear(); }
   }
-  class MockVideoPreset {
-    get width() { return this.resolution.width; }
-    get height() { return this.resolution.height; }
-    resolution: { width: number; height: number };
-    encoding: { maxBitrate: number; maxFramerate: number };
-    constructor(width: number, height: number, bitrate: number, fps: number) {
-      this.resolution = { width, height };
-      this.encoding = { maxBitrate: bitrate, maxFramerate: fps };
-    }
-  }
+  const { AudioPresets, VideoPreset } = await vi.importActual<typeof import('livekit-client')>('livekit-client');
   return {
-    AudioPresets: { musicHighQualityStereo: { maxBitrate: 128000 } },
+    AudioPresets, VideoPreset,
     ConnectionState: { Connected: 'connected', Reconnecting: 'reconnecting', SignalReconnecting: 'signalReconnecting' },
     DisconnectReason: { DUPLICATE_IDENTITY: 'duplicateIdentity', PARTICIPANT_REMOVED: 'participantRemoved' },
     LocalAudioTrack: class LocalAudioTrack {},
@@ -291,7 +282,6 @@ vi.mock('livekit-client', () => {
     RoomEvent: events,
     Track: { Source: source },
     TrackEvent: { Muted: 'muted', Unmuted: 'unmuted' },
-    VideoPreset: MockVideoPreset,
     VideoQuality: { LOW: 0, MEDIUM: 1, HIGH: 2 },
   };
 });
@@ -703,6 +693,7 @@ describe('room media lifecycle', () => {
       expect(rtc.applicationAudioSource.value).toEqual(musicSource);
       expect(rtcMocks.published).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
         source: Track.Source.ScreenShareAudio, name: 'application-audio:vlc', forceStereo: true,
+        audioPreset: { maxBitrate: 128000, priority: 'medium' },
       }));
       await rtc.setMediaEnabled(Track.Source.ScreenShare, false);
       expect(rtc.applicationAudioSource.value).toEqual(musicSource);
@@ -935,6 +926,9 @@ describe('room media lifecycle', () => {
       const originalAudio = participant.getTrackPublication(Track.Source.ScreenShareAudio);
       expect(video).toBeDefined();
       expect(originalAudio).toBeDefined();
+      expect(rtcMocks.published).toHaveBeenCalledWith(expect.anything(), {
+        source: Track.Source.ScreenShareAudio, audioPreset: { maxBitrate: 48000, priority: 'medium' },
+      });
       rtcMocks.nativeAudioStarts.mockRejectedValueOnce(new Error('applicationAudioSourceExpired'));
       expect(await rtc.startApplicationAudio(musicSource)).toBe(false);
       expect(participant.getTrackPublication(Track.Source.ScreenShareAudio)).toBe(originalAudio);
@@ -2538,10 +2532,10 @@ describe('room media lifecycle', () => {
           : { width: quality === 'economy' ? 1280 : 1920, height: quality === 'economy' ? 720 : 1080 });
       expect(rtcMocks.published).toHaveBeenCalledWith(expect.anything(), {
         source: Track.Source.ScreenShare,
-        screenShareEncoding: expect.objectContaining({ maxFramerate: fps, maxBitrate: bitrate, priority: 'high' }),
+        screenShareEncoding: expect.objectContaining({ maxFramerate: fps, maxBitrate: bitrate, priority: 'medium' }),
         videoCodec: 'h264', simulcast: true,
         screenShareSimulcastLayers: [expect.objectContaining({ width: 301, height: 451,
-          encoding: expect.objectContaining({ maxBitrate: 1_000_000, maxFramerate: 30 }) })],
+          encoding: expect.objectContaining({ maxBitrate: 1_000_000, maxFramerate: 30, priority: 'medium' }) })],
         degradationPreference: degradation,
       });
     } finally {

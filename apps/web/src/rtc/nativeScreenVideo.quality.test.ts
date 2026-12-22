@@ -71,7 +71,7 @@ it('游戏档切到等效自定义档时跳过发送器写入，仍更新重发�
     expect(sender.getParameters()).toEqual(previous);
     expect(session.track).toBe(track);
     expect(track.publishOptions.screenShareEncoding).not.toBe(previousPublishEncoding);
-    expect(track.publishOptions.screenShareEncoding).toEqual({ maxBitrate: 18_000_000, maxFramerate: 60, priority: 'high' });
+    expect(track.publishOptions.screenShareEncoding).toEqual({ maxBitrate: 18_000_000, maxFramerate: 60, priority: 'medium' });
   } finally { await session.stop(); }
 });
 
@@ -392,7 +392,7 @@ it('SDK 重发布读取更新后的屏幕编码和降级策略，不恢复初始
     await LocalParticipant.prototype.republishAllTracks.call(participant as never, undefined, false);
     expect(participant.unpublishTrack).toHaveBeenCalledWith(track, false);
     expect(participant.publishOrRepublishTrack).toHaveBeenCalledWith(track, expect.objectContaining({
-      screenShareEncoding: { maxBitrate: 8_000_000, maxFramerate: 30, priority: 'high' },
+      screenShareEncoding: { maxBitrate: 8_000_000, maxFramerate: 30, priority: 'medium' },
       degradationPreference: 'maintain-resolution',
     }), true);
     expect(publication.options).not.toHaveProperty('videoEncoding');
