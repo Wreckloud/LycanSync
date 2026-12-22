@@ -119,7 +119,7 @@ test('双层真实订阅切换、无人观看暂停、恢复及运行中画质�
       const quality = screenShareQuality('highFrameRate');
       await publisher.localParticipant.publishTrack(localTrack, {
         source: sdk.Track.Source.ScreenShare, videoCodec: 'h264', simulcast: true,
-        screenShareEncoding: { maxBitrate: quality.bitrate, maxFramerate: quality.fps, priority: 'high' },
+        screenShareEncoding: { maxBitrate: quality.bitrate, maxFramerate: quality.fps, priority: 'medium' },
         screenShareSimulcastLayers: [screenShareThumbnailPreset()], degradationPreference: 'maintain-framerate',
       });
     }, { url: server.livekitUrl, options: server.connectOptions, publisherToken: server.publisherToken, receiverToken: server.receiverToken });
@@ -146,7 +146,7 @@ test('双层真实订阅切换、无人观看暂停、恢复及运行中画质�
     await page.evaluate(() => (window as unknown as ScenarioWindow).viewing.configure());
     const changed = await sample();
     expect(changed.encodings.map(({ maxFramerate, maxBitrate }) => ({ maxFramerate, maxBitrate }))).toEqual([
-      { maxFramerate: 30, maxBitrate: 1_000_000 }, { maxFramerate: 30, maxBitrate: 8_000_000 },
+      { maxFramerate: 15, maxBitrate: 500_000 }, { maxFramerate: 30, maxBitrate: 8_000_000 },
     ]);
     const reportPath = testInfo.outputPath('viewing-flow.json');
     writeFileSync(reportPath, JSON.stringify({ room: server.room, low, high, hidden, resumed, progress, changed }, null, 2));

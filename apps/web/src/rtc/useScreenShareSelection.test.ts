@@ -124,15 +124,15 @@ it.each(['lycansync.screen-share-quality', 'lycansync.capture-source-type'])('%s
   expect(f.setItem).not.toHaveBeenCalled();
 });
 
-it('确认极致档时保留已保存的自定义手动码率', async () => {
+it('确认高帧率档时保留已保存的自定义手动码率', async () => {
   const customQuality = { resolution: 1080, fps: 30, bitrateMbps: 6 };
   const f = setup('process', stored => stored.set('lycansync.screen-share-quality', JSON.stringify({ quality: 'custom', customQuality })));
   const waiting = f.open();
   await vi.waitFor(() => expect(f.state.captureAudioCapabilityReady.value).toBe(true));
-  f.state.captureQuality.value = 'extreme';
+  f.state.captureQuality.value = 'highFrameRate';
   f.app.selectCaptureSource('window:test');
-  expect(await waiting).toMatchObject({ quality: 'extreme', customQuality });
-  expect(JSON.parse(f.stored.get('lycansync.screen-share-quality')!)).toEqual({ quality: 'extreme', customQuality });
+  expect(await waiting).toMatchObject({ quality: 'highFrameRate', customQuality });
+  expect(JSON.parse(f.stored.get('lycansync.screen-share-quality')!)).toEqual({ quality: 'highFrameRate', customQuality });
 });
 
 it('关闭重开等待旧枚举结束，迟到来源不覆盖新选择器', async () => {

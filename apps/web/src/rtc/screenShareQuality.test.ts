@@ -15,20 +15,19 @@ it('按实际横竖画面选择整数倍缩略层，保留常规档位和无法�
   }
 });
 
-it('画质保留四个预设，自定义固定在最后，帧率最高 120', () => {
-  expect(SCREEN_SHARE_QUALITIES.map((quality) => quality.id)).toEqual(['extreme', 'highFrameRate', 'standard', 'economy', 'custom']);
+it('画质保留三个预设，自定义固定在最后，帧率最高 120', () => {
+  expect(SCREEN_SHARE_QUALITIES.map((quality) => quality.id)).toEqual(['economy', 'standard', 'highFrameRate', 'custom']);
   expect(SCREEN_SHARE_FRAME_RATES).toEqual([120, 60, 30]);
   expect(SCREEN_SHARE_RESOLUTIONS).toEqual([1440, 1080, 720]);
 });
 
-it('极致档按实际像素取推荐，采集尺寸保持 1440p120', () => {
-  const extreme = screenShareQuality('extreme');
-  expect(extreme).toMatchObject({ width: 2560, height: 1440, fps: 120, bitrate: 36_000_000 });
-  expect(screenShareQuality('extreme', undefined, { width: 1920, height: 1080 }).bitrate).toBe(20_000_000);
-  expect(screenShareQuality('extreme', undefined, { width: 1280, height: 720 }).bitrate).toBe(8_000_000);
-  expect(screenShareVideoPreset('extreme', undefined, { width: 1080, height: 1920 }).encoding)
-    .toMatchObject({ maxBitrate: 20_000_000, maxFramerate: 120 });
-});
+it.each(['extreme', JSON.stringify({ quality: 'extreme', customQuality: { resolution: 720, fps: 30, bitrateMbps: 1 } })])(
+  '旧极致档保留 1440p 120 帧，按实际画面推荐码率，不提前写回', stored => {
+    const setItem = vi.fn();
+    vi.stubGlobal('localStorage', { getItem: () => stored, setItem });
+    expect(readScreenShareQuality()).toEqual({ quality: 'custom', customQuality: { resolution: 1440, fps: 120 } });
+    expect(setItem).not.toHaveBeenCalled();
+  });
 
 it('推荐上限按实际像素分档，保留竖屏、档位上限、未知首帧和手填码率的语义', () => {
   const custom = { resolution: 1440, fps: 60 } as const;
@@ -43,22 +42,21 @@ it('推荐上限按实际像素分档，保留竖屏、档位上限、未知首�
   expect(screenShareQuality('custom', { resolution: 720, fps: 120 }).bitrate).toBe(8_000_000);
 });
 
-it('同为 1080p60 时，游戏与文档给弱网观看者不同的中层预算', () => {
+it('1080p 高帧率与标准档给弱网观看者不同的中层预算', () => {
   const dimensions = { width: 1920, height: 1080 };
-  expect(screenShareLowerLayers(dimensions, true, 10_000_000, 'maintain-resolution')[1]).toMatchObject({
+  expect(screenShareLowerLayers(dimensions, true, 6_000_000, 'maintain-resolution')[1]).toMatchObject({
     width: 1280, height: 720, encoding: { maxBitrate: 2_000_000, maxFramerate: 30 },
   });
-  expect(screenShareLowerLayers(dimensions, true, 18_000_000, 'maintain-framerate')[1]).toMatchObject({
+  expect(screenShareLowerLayers(dimensions, true, 12_000_000, 'maintain-framerate')[1]).toMatchObject({
     width: 960, height: 540, encoding: { maxBitrate: 1_500_000, maxFramerate: 30 },
   });
-  expect(screenShareLowerLayers({ width: 1920, height: 1062 }, true, 18_000_000, 'maintain-framerate')[1])
+  expect(screenShareLowerLayers({ width: 1920, height: 1062 }, true, 12_000_000, 'maintain-framerate')[1])
     .toMatchObject({ width: 1280, height: 708 });
 });
 
-it('首次发布只为可整除缩放的高清标准画面增加中层，游戏沿用双层', () => {
+it('首次发布只为可整除缩放的高清标准画面增加中层，高帧率沿用双层', () => {
   const full = { width: 1920, height: 1080 };
   expect(canPublishScreenShareMiddleLayer('standard', full)).toBe(true);
-  expect(canPublishScreenShareMiddleLayer('extreme', full)).toBe(false);
   expect(canPublishScreenShareMiddleLayer('highFrameRate', full)).toBe(false);
   expect(canPublishScreenShareMiddleLayer('economy', full)).toBe(false);
   expect(canPublishScreenShareMiddleLayer('custom', full)).toBe(false);
@@ -67,10 +65,9 @@ it('首次发布只为可整除缩放的高清标准画面增加中层，游戏�
   }
 });
 
-it('标准、稳定和自定义 30 FPS 保留细节，游戏和极致保持帧率', () => {
+it('30 FPS 保留细节，高帧率优先保持流畅', () => {
   expect(screenShareDegradationPreference('standard')).toBe('maintain-resolution');
   expect(screenShareDegradationPreference('highFrameRate')).toBe('maintain-framerate');
-  expect(screenShareDegradationPreference('extreme')).toBe('maintain-framerate');
   expect(screenShareDegradationPreference('custom')).toBe('maintain-framerate');
   expect(screenShareDegradationPreference('custom', { resolution: 1080, fps: 30 })).toBe('maintain-resolution');
   expect(screenShareDegradationPreference('custom', { resolution: 1440, fps: 120 })).toBe('maintain-framerate');
@@ -81,7 +78,7 @@ it('标准、稳定和自定义 30 FPS 保留细节，游戏和极致保持帧�
 it('restores only known presets and remembers the confirmed selection', () => {
   let stored: string | null = null;
   vi.stubGlobal('localStorage', { getItem: () => stored, setItem: (_key: string, value: string) => { stored = value; } });
-  expect(readScreenShareQuality()).toEqual({ quality: 'highFrameRate', customQuality: { resolution: 1080, fps: 60 } });
+  expect(readScreenShareQuality()).toEqual({ quality: 'standard', customQuality: { resolution: 1080, fps: 60 } });
   stored = 'standard';
   expect(readScreenShareQuality()).toEqual({ quality: 'standard', customQuality: { resolution: 1080, fps: 60 } });
   stored = 'text';
@@ -94,14 +91,12 @@ it('restores only known presets and remembers the confirmed selection', () => {
   expect(screenShareVideoPreset(readScreenShareQuality().quality).encoding.maxFramerate).toBe(60);
   expect(() => saveScreenShareQuality('unknown' as never)).toThrow('invalidScreenShareQuality');
   expect(JSON.parse(stored!)).toEqual({ quality: 'highFrameRate', customQuality: custom });
-  saveScreenShareQuality('extreme', custom);
-  expect(readScreenShareQuality()).toEqual({ quality: 'extreme', customQuality: custom });
   stored = 'removedPreset';
   expect(() => readScreenShareQuality()).toThrow('invalidScreenShareQualityPreference');
 });
 
 it('keeps capture resolution, encoder framerate and bitrate consistent for each preset', () => {
-  for (const id of ['economy', 'standard', 'highFrameRate', 'extreme', 'custom'] as const) {
+  for (const id of ['economy', 'standard', 'highFrameRate', 'custom'] as const) {
     const quality = screenShareQuality(id);
     const preset = screenShareVideoPreset(id);
     expect(preset.width).toBe(quality.width);
@@ -163,11 +158,11 @@ it.each([['custom', 30], ['standard', 60], ['custom', 180]])('旧 360p 配置在
 });
 
 it('固定模式有各自的主画面预算，保留同尺寸自定义的推荐码率和手动上限', () => {
-  for (const id of ['extreme', 'highFrameRate', 'standard', 'economy'] as const) {
+  for (const id of ['highFrameRate', 'standard', 'economy'] as const) {
     const preset = screenShareQuality(id);
     const custom = { resolution: preset.height, fps: preset.fps };
-    expect(preset.bitrate).toBe({ extreme: 36_000_000, highFrameRate: 18_000_000, standard: 10_000_000, economy: 2_000_000 }[id]);
-    expect(screenShareQuality('custom', custom).bitrate).toBe({ extreme: 36_000_000, highFrameRate: 12_000_000, standard: 12_000_000, economy: 3_000_000 }[id]);
+    expect(preset.bitrate).toBe({ highFrameRate: 12_000_000, standard: 6_000_000, economy: 2_500_000 }[id]);
+    expect(screenShareQuality('custom', custom).bitrate).toBe({ highFrameRate: 12_000_000, standard: 8_000_000, economy: 3_000_000 }[id]);
     expect(screenShareQuality(id, { ...custom, bitrateMbps: 6 }).bitrate).toBe(preset.bitrate);
   }
 });

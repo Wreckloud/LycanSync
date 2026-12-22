@@ -44,7 +44,7 @@ createApp({ setup() {
 
 test('共享默认画质、自定义参数与光标保存后恢复', async ({ page }, testInfo) => {
   const presets = page.getByRole('group', { name: '共享画质' });
-  await expect(presets.getByRole('button', { name: '游戏', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(presets.getByRole('button', { name: '标准', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await presets.getByRole('button', { name: '自定义', exact: true }).click();
   await page.getByLabel('分辨率上限').selectOption('1440');
   await page.getByLabel('目标帧率').selectOption('120');
@@ -66,8 +66,8 @@ test('共享默认画质、自定义参数与光标保存后恢复', async ({ pa
 
 test('共享中切换失败保持实际状态，重试可恢复，重复点击当前画质不报错', async ({ page }) => {
   await page.evaluate(() => { window.shareSettingsTest.rtc.screenShareActive = true; window.shareSettingsTest.rejectChange = true; });
-  const current = page.getByRole('button', { name: '游戏', exact: true });
-  const economy = page.getByRole('button', { name: '稳定', exact: true });
+  const current = page.getByRole('button', { name: '标准', exact: true });
+  const economy = page.getByRole('button', { name: '省流', exact: true });
   await current.click();
   await expect(page.getByRole('alert')).toHaveCount(0);
   await economy.click();

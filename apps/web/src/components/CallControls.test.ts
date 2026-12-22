@@ -182,9 +182,9 @@ it('共享音频位于一级菜单，画质调整子菜单最后一项为自定�
     expect(html).toMatch(/id="call-share-quality" class="call-control-menu call-submenu"/);
     expect(html).toMatch(/共享音频[\s\S]+aria-label="画质调整"/);
     expect(html.match(/共享音频/g)).toHaveLength(1);
-    expect(html.indexOf('value="highFrameRate"')).toBeLessThan(html.indexOf('value="standard"'));
-    expect(html.indexOf('value="standard"')).toBeLessThan(html.indexOf('value="economy"'));
-    expect(html.indexOf('value="economy"')).toBeLessThan(html.indexOf('value="custom"'));
+    expect(html.indexOf('value="economy"')).toBeLessThan(html.indexOf('value="standard"'));
+    expect(html.indexOf('value="standard"')).toBeLessThan(html.indexOf('value="highFrameRate"'));
+    expect(html.indexOf('value="highFrameRate"')).toBeLessThan(html.indexOf('value="custom"'));
     expect(html).not.toContain('180 FPS');
 });
 

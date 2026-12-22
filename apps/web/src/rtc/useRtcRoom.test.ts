@@ -1147,8 +1147,8 @@ describe('room media lifecycle', () => {
       const session = rtcMocks.nativeVideoInstances[0] as { switchGameSource(sourceId: string, sessionId: string): Promise<void> };
       await session.switchGameSource('window:2:0', 'game-capture');
       expect(rtcMocks.nativeAudioStarts).toHaveBeenLastCalledWith('window:2:0', 'game-capture', expect.any(String));
-      expect(rtc.currentScreenShareQuality.value).toBe('highFrameRate');
-      expect(await rtc.setScreenShareQuality('extreme')).toBe(true);
+      expect(rtc.currentScreenShareQuality.value).toBe('standard');
+      expect(await rtc.setScreenShareQuality('highFrameRate')).toBe(true);
       expect(rtc.screenShareActive.value).toBe(true);
       expect(mockRoom().localParticipant.getTrackPublication(Track.Source.ScreenShareAudio)).toBeUndefined();
       await rtc.leave();
@@ -2510,10 +2510,9 @@ describe('room media lifecycle', () => {
   });
 
   it.each([
-    { quality: 'economy', fps: 30, bitrate: 2_000_000, degradation: 'maintain-resolution' },
-    { quality: 'standard', fps: 60, bitrate: 10_000_000, degradation: 'maintain-resolution' },
-    { quality: 'extreme', fps: 120, bitrate: 8_000_000, degradation: 'maintain-framerate' },
-    { quality: 'highFrameRate', fps: 60, bitrate: 18_000_000, degradation: 'maintain-framerate' },
+    { quality: 'economy', fps: 30, bitrate: 2_500_000, degradation: 'maintain-resolution' },
+    { quality: 'standard', fps: 30, bitrate: 6_000_000, degradation: 'maintain-resolution' },
+    { quality: 'highFrameRate', fps: 60, bitrate: 12_000_000, degradation: 'maintain-framerate' },
     { quality: 'custom', fps: 60, bitrate: 5_000_000, degradation: 'maintain-framerate' },
   ] as const)('passes the $quality selection to native capture and publication', async ({ quality, fps, bitrate, degradation }) => {
     configureNativeScreenDesktop();
@@ -2528,8 +2527,7 @@ describe('room media lifecycle', () => {
       expect(await rtc.join('quality-room')).toBe(true);
       await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
       expect(rtcMocks.nativeStarts).toHaveBeenCalledWith('window:test:0', fps, { hideCursor: false, hideBorder: false },
-        quality === 'extreme' ? { width: 2560, height: 1440 }
-          : { width: quality === 'economy' ? 1280 : 1920, height: quality === 'economy' ? 720 : 1080 });
+        { width: quality === 'economy' ? 1280 : 1920, height: quality === 'economy' ? 720 : 1080 });
       expect(rtcMocks.published).toHaveBeenCalledWith(expect.anything(), {
         source: Track.Source.ScreenShare,
         screenShareEncoding: expect.objectContaining({ maxFramerate: fps, maxBitrate: bitrate, priority: 'medium' }),
@@ -3268,7 +3266,7 @@ describe('room media lifecycle', () => {
       expect(rtc.screenShareActive.value).toBe(false);
       await rtc.exitRemoteControl();
       expect(rtcMocks.nativeStarts).toHaveBeenCalledTimes(2);
-      expect(rtcMocks.nativeStarts).toHaveBeenLastCalledWith('window:test:0', 60, captureSettings,
+      expect(rtcMocks.nativeStarts).toHaveBeenLastCalledWith('window:test:0', 30, captureSettings,
         { width: 1920, height: 1080 });
       expect(rtc.screenShareActive.value).toBe(true);
       await rtc.requestRemoteControl('owner-a');
@@ -4035,7 +4033,7 @@ describe('room media lifecycle', () => {
       expect(rtc.microphoneEnabled.value).toBe(true);
       rtcMocks.published.mockClear();
       rtcMocks.published.mockImplementationOnce(() => {
-        expect(rtcMocks.nativeStarts).toHaveBeenCalledWith('monitor:1:0', 60, { hideCursor: false, hideBorder: false }, { width: 1920, height: 1080 });
+        expect(rtcMocks.nativeStarts).toHaveBeenCalledWith('monitor:1:0', 30, { hideCursor: false, hideBorder: false }, { width: 1920, height: 1080 });
       });
       await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
       expect(rtcMocks.published).toHaveBeenCalledOnce();
@@ -4501,7 +4499,7 @@ describe('room media lifecycle', () => {
       await rtc.join('group-2');
       rtcMocks.published.mockClear();
       await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
-      expect(rtcMocks.nativeStarts).toHaveBeenCalledExactlyOnceWith('monitor:1:0', 60,
+      expect(rtcMocks.nativeStarts).toHaveBeenCalledExactlyOnceWith('monitor:1:0', 30,
         { hideBorder: false, hideCursor: false }, { width: 1920, height: 1080 });
       expect(rtc.notice.value).toBe('当前显示环境无法共享整个屏幕，请选择要共享的窗口。');
       expect(rtc.microphoneEnabled.value).toBe(true);
@@ -4622,7 +4620,7 @@ describe('room media lifecycle', () => {
       await oldTask;
 
       expect(rtcMocks.nativeStarts).toHaveBeenCalledOnce();
-      expect(rtcMocks.nativeStarts).toHaveBeenCalledWith('window:room-b:0', 60, { hideCursor: false, hideBorder: false }, { width: 1920, height: 1080 });
+      expect(rtcMocks.nativeStarts).toHaveBeenCalledWith('window:room-b:0', 30, { hideCursor: false, hideBorder: false }, { width: 1920, height: 1080 });
       expect(rtc.screenShareActive.value).toBe(true);
       expect(roomB.localParticipant.getTrackPublication(Track.Source.ScreenShare)).toBeTruthy();
       expect(roomBVideo.track.stop).not.toHaveBeenCalled();

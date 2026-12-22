@@ -1,21 +1,19 @@
 import { VideoPreset } from 'livekit-client';
 
-// 极致和自定义的推荐码率按输出像素数和所选帧率分档。
+// 自定义的推荐码率按输出像素数和所选帧率分档。
 const RECOMMENDED_BITRATES = {
   720: { 30: 3_000_000, 60: 5_000_000, 120: 8_000_000 },
   1080: { 30: 8_000_000, 60: 12_000_000, 120: 20_000_000 },
   1440: { 30: 12_000_000, 60: 20_000_000, 120: 36_000_000 },
 } as const;
 
-const EXTREME_QUALITY = { resolution: 1440, fps: 120 } as const;
-export const DEFAULT_SCREEN_SHARE_QUALITY = 'highFrameRate';
+export const DEFAULT_SCREEN_SHARE_QUALITY = 'standard';
 
 export const SCREEN_SHARE_QUALITIES = [
-  { id: 'extreme', guidance: '适合高刷新率游戏，对电脑性能和网络要求较高。', label: '极致', description: '1440p · 120 FPS · 上限 36 Mbps', width: 2560, height: EXTREME_QUALITY.resolution, fps: EXTREME_QUALITY.fps, bitrate: RECOMMENDED_BITRATES[1440][120] },
-  { id: 'highFrameRate', guidance: '适合射击、竞速等快速运动的游戏，优先保持转视角时的流畅度。', label: '游戏', description: '1080p · 60 FPS · 上限 18 Mbps', width: 1920, height: 1080, fps: 60, bitrate: 18_000_000 },
-  { id: 'standard', guidance: '适合日常共享、绘画和文档，优先保留文字与笔画细节。', label: '标准', description: '1080p · 60 FPS · 上限 10 Mbps', width: 1920, height: 1080, fps: 60, bitrate: 10_000_000 },
-  { id: 'economy', guidance: '适合带宽有限或波动时共享，以较低帧率保留画面细节。', label: '稳定', description: '720p · 30 FPS · 上限 2 Mbps', width: 1280, height: 720, fps: 30, bitrate: 2_000_000 },
-  { id: 'custom', guidance: '分享小字或绘画时可选 30 FPS，优先保留细节。60 和 120 FPS 优先保持流畅。', label: '自定义', description: '自行选择分辨率和帧率', width: 1920, height: 1080, fps: 60, bitrate: RECOMMENDED_BITRATES[1080][60] },
+  { id: 'economy', guidance: '多人同时共享或网络不稳时，减少带宽占用。', label: '省流', description: '720p · 30 FPS · 上限 2.5 Mbps', width: 1280, height: 720, fps: 30, bitrate: 2_500_000 },
+  { id: 'standard', guidance: '适合日常共享，优先保留文字和画面细节。', label: '标准', description: '1080p · 30 FPS · 上限 6 Mbps', width: 1920, height: 1080, fps: 30, bitrate: 6_000_000 },
+  { id: 'highFrameRate', guidance: '适合快速移动的画面，转动视角更流畅，需要更多带宽。', label: '高帧率', description: '1080p · 60 FPS · 上限 12 Mbps', width: 1920, height: 1080, fps: 60, bitrate: 12_000_000 },
+  { id: 'custom', guidance: '30 FPS 优先保留细节，60 或 120 FPS 优先保持流畅。', label: '自定义', description: '自行设置分辨率、帧率和码率', width: 1920, height: 1080, fps: 60, bitrate: RECOMMENDED_BITRATES[1080][60] },
 ] as const;
 
 export type ScreenShareQualityId = typeof SCREEN_SHARE_QUALITIES[number]['id'];
@@ -48,7 +46,6 @@ export function validateCustomScreenShareQuality(value: CustomScreenShareQuality
 }
 
 export function recommendedScreenShareQuality(id: ScreenShareQualityId, custom = DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY): CustomScreenShareQuality | undefined {
-  if (id === 'extreme') return EXTREME_QUALITY;
   return id === 'custom' && custom.bitrateMbps === undefined ? custom : undefined;
 }
 
@@ -67,7 +64,6 @@ export function screenShareQuality(id: ScreenShareQualityId, custom = DEFAULT_CU
   frame?: { width: number; height: number }) {
   const quality = SCREEN_SHARE_QUALITIES.find((quality) => quality.id === id);
   if (!quality) throw new Error('invalidScreenShareQuality');
-  if (id === 'extreme' && frame) return { ...quality, bitrate: screenShareBitrate(EXTREME_QUALITY, frame) };
   if (id === 'custom') {
     const { resolution, fps } = validateCustomScreenShareQuality(custom);
     const bitrate = screenShareBitrate(custom, frame);
@@ -84,9 +80,7 @@ export function screenShareVideoPreset(id: ScreenShareQualityId, custom = DEFAUL
 }
 
 export function screenShareDegradationPreference(id: ScreenShareQualityId, custom?: CustomScreenShareQuality): RTCDegradationPreference {
-  const profile = screenShareQuality(id, custom);
-  if (id === 'standard' || id === 'economy' || (id === 'custom' && profile.fps === 30)) return 'maintain-resolution';
-  return 'maintain-framerate';
+  return screenShareQuality(id, custom).fps === 30 ? 'maintain-resolution' : 'maintain-framerate';
 }
 
 export function screenShareContentHint(id: ScreenShareQualityId, custom?: CustomScreenShareQuality) {
@@ -99,7 +93,7 @@ export function canPublishScreenShareMiddleLayer(id: ScreenShareQualityId, dimen
   if (!dimensions || id !== 'standard') return false;
   const { width, height } = dimensions;
   const shortSide = Math.min(width, height);
-  // 标准档增加中层前，预览的 1/3 和热切游戏后的 1/2 都须能精确缩成偶数像素。
+  // 标准档增加中层前，预览的 1/3 和热切高帧率后的 1/2 都须能精确缩成偶数像素。
   return shortSide >= 960 && shortSide <= 1080 && width % 12 === 0 && height % 12 === 0;
 }
 
@@ -125,7 +119,7 @@ export function screenShareLowerLayers(dimensions: { width: number; height: numb
     return [thumbnail];
   }
   const { width, height } = dimensions;
-  // 标准优先保留 720p；已协商三层时热切游戏，用半尺寸给快速运动留余量。
+  // 标准优先保留 720p；已协商三层时热切高帧率，用半尺寸给快速运动留余量。
   const motion = preference === 'maintain-framerate';
   const motionHalfSize = motion && width % 4 === 0 && height % 4 === 0;
   const shortSide = Math.min(width, height);
@@ -147,8 +141,9 @@ export function readScreenShareQuality(): { quality: ScreenShareQualityId; custo
   if (!stored || SCREEN_SHARE_QUALITIES.some(quality => quality.id === stored)) {
     return { quality: stored ? stored as ScreenShareQualityId : DEFAULT_SCREEN_SHARE_QUALITY, customQuality: { ...DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY } };
   }
-  let preference: { quality?: ScreenShareQualityId; customQuality?: Omit<CustomScreenShareQuality, 'resolution' | 'fps'> & { resolution: number; fps: number } };
-  try { preference = JSON.parse(stored); } catch { throw new Error('invalidScreenShareQualityPreference'); }
+  let preference: { quality?: ScreenShareQualityId | 'extreme'; customQuality?: Omit<CustomScreenShareQuality, 'resolution' | 'fps'> & { resolution: number; fps: number } };
+  try { preference = stored === 'extreme' ? { quality: stored } : JSON.parse(stored); } catch { throw new Error('invalidScreenShareQualityPreference'); }
+  if (preference?.quality === 'extreme') return { quality: 'custom', customQuality: { resolution: 1440, fps: 120 } };
   if (!preference || !SCREEN_SHARE_QUALITIES.some(quality => quality.id === preference.quality)) {
     throw new Error('invalidScreenShareQualityPreference');
   }

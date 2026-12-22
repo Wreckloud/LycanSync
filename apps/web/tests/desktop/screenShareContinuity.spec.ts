@@ -179,7 +179,7 @@ test('共享指令到画面响应及音画偏差', async ({}, testInfo) => {
         await publisher.connect(url, publisherToken, options);
         await publisher.localParticipant.publishTrack(track, {
           source: sdk.Track.Source.ScreenShare, videoCodec: 'h264', simulcast: true,
-          screenShareEncoding: { maxBitrate: quality.bitrate, maxFramerate: quality.fps, priority: 'high' },
+          screenShareEncoding: { maxBitrate: quality.bitrate, maxFramerate: quality.fps, priority: 'medium' },
           screenShareSimulcastLayers: [screenShareThumbnailPreset()], degradationPreference: 'maintain-framerate',
         });
         await publisher.localParticipant.publishTrack(sound.stream.getAudioTracks()[0], { source: sdk.Track.Source.ScreenShareAudio });
