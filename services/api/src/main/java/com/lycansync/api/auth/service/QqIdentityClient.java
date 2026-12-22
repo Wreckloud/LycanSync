@@ -28,7 +28,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
 /**
- * 仅访问 QQ 官方身份接口，授权令牌不落库、不进入日志或客户端。
+ * 仅访问 QQ 官方身份接口，授权令牌不落库、不记录、不回传。
  *
  * @author Wreckloud
  * @since 2026-11-03
@@ -56,9 +56,26 @@ public class QqIdentityClient {
         public String toString() { return "Identity[redacted]"; }
     }
 
-    public Identity exchange(String code, QqConfiguration settings) {
+    private void acquireExchange() {
         if (!exchanging.tryAcquire()) throw new AuthException(HttpStatus.TOO_MANY_REQUESTS,
                 ApiErrorCode.AUTH_RATE_LIMITED, "授权服务繁忙，请重新登录");
+    }
+
+    public String androidUnionId(String accessToken, String androidAppId) {
+        acquireExchange();
+        try {
+            // 移动应用的 OpenID 不能用于查找网站绑定，也不需要再拉取头像和昵称。
+            JsonNode identity = verifiedIdentity(accessToken, androidAppId, false);
+            String unionId = readUnionId(identity);
+            if (unionId == null) throw unavailable();
+            return unionId;
+        } finally {
+            exchanging.release();
+        }
+    }
+
+    public Identity exchange(String code, QqConfiguration settings) {
+        acquireExchange();
         String openId;
         String unionId;
         String nickname;
@@ -68,16 +85,8 @@ public class QqIdentityClient {
                     + encode(settings.appId()) + "&client_secret=" + encode(settings.appKey())
                     + "&redirect_uri=" + encode(settings.callbackUrl()) + "&code=" + encode(code));
             String accessToken = token.path("access_token").asText();
-            if (!accessToken.matches("[A-Za-z0-9_-]{16,512}")) throw unavailable();
-            String identityUrl = "https://graph.qq.com/oauth2.0/me?fmt=json&access_token=" + encode(accessToken);
-            JsonNode identity = read(identityUrl + "&unionid=1");
-            // 自建站可能尚未获准获取 UnionID。仅此错误允许退回原网站身份查询。
-            if ("100048".equals(identity.path("error").asText())) identity = read(identityUrl);
+            JsonNode identity = verifiedIdentity(accessToken, settings.appId(), true);
             openId = identity.path("openid").asText();
-            if (identity.has("error") || !settings.appId().equals(identity.path("client_id").asText())
-                    || !openId.matches("[A-Fa-f0-9]{32}")) {
-                throw unavailable();
-            }
             unionId = readUnionId(identity);
             profile = read("https://graph.qq.com/user/get_user_info?access_token=" + encode(accessToken)
                     + "&oauth_consumer_key=" + encode(settings.appId()) + "&openid=" + encode(openId));
@@ -89,6 +98,17 @@ public class QqIdentityClient {
         }
         String imported = importAvatar(profile.path("figureurl_qq_2").asText(""), profile.path("figureurl_qq_1").asText(""));
         return new Identity(openId.toUpperCase(Locale.ROOT), unionId, nickname, imported != null ? imported : DefaultAvatar.value());
+    }
+
+    private JsonNode verifiedIdentity(String accessToken, String appId, boolean website) {
+        if (accessToken == null || !accessToken.matches("[A-Za-z0-9_-]{16,512}")) throw unavailable();
+        String identityUrl = "https://graph.qq.com/oauth2.0/me?fmt=json&access_token=" + encode(accessToken);
+        JsonNode identity = read(identityUrl + "&unionid=1");
+        // 仅网站可在缺少 UnionID 权限时继续按原 OpenID 登录。
+        if (website && "100048".equals(identity.path("error").asText())) identity = read(identityUrl);
+        if (identity.has("error") || !appId.equals(identity.path("client_id").asText())
+                || !identity.path("openid").asText().matches("[A-Fa-f0-9]{32}")) throw unavailable();
+        return identity;
     }
 
     private String readUnionId(JsonNode identity) {

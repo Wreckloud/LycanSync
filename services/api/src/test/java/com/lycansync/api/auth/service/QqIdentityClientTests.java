@@ -82,6 +82,30 @@ class QqIdentityClientTests {
     }
 
     @Test
+    void androidOnlyQueriesVerifiedCrossAppIdentity() throws Exception {
+        doReturn(("{" + IDENTITY + ",\"unionid\":\"" + UNION_ID + "\"}").getBytes(StandardCharsets.UTF_8))
+                .when(client).fetch(any(URI.class), anyInt());
+        assertEquals(UNION_ID, client.androidUnionId("abcdefghijklmnop", "12345"));
+        verify(client).fetch(CROSS_APP, 64 * 1024);
+        verify(client).fetch(any(URI.class), anyInt());
+        assertThrows(AuthException.class, () -> client.androidUnionId("abcdefghijklmnop", "98765"));
+    }
+
+    @Test
+    void androidCannotUseWebsiteFallbackOrUnverifiedIdentity() throws Exception {
+        assertThrows(AuthException.class, () -> client.androidUnionId("invalid", "12345"));
+        verify(client, never()).fetch(any(URI.class), anyInt());
+        for (String body : List.of("{\"error\":100048}", "{" + IDENTITY + "}",
+                "{" + IDENTITY + ",\"unionid\":null}",
+                "{" + IDENTITY + ",\"unionid\":\"short\"}",
+                "{" + IDENTITY.replace("aaaa", "zzzz") + ",\"unionid\":\"" + UNION_ID + "\"}")) {
+            doReturn(body.getBytes(StandardCharsets.UTF_8)).when(client).fetch(any(URI.class), anyInt());
+            assertThrows(AuthException.class, () -> client.androidUnionId("abcdefghijklmnop", "12345"));
+        }
+        verify(client, never()).fetch(WEBSITE, 64 * 1024);
+    }
+
+    @Test
     void readsUnionIdWithoutExtraRequestOrCaseConversion() throws Exception {
         mockProfile("", "", "");
         doReturn(("{" + IDENTITY + ",\"unionid\":\"" + UNION_ID + "\"}").getBytes(StandardCharsets.UTF_8))
@@ -131,6 +155,7 @@ class QqIdentityClientTests {
             assertTrue(started.await(2, TimeUnit.SECONDS));
             var busy = assertThrows(AuthException.class, () -> client.exchange("test", settings));
             assertEquals("授权服务繁忙，请重新登录", busy.getMessage());
+            assertThrows(AuthException.class, () -> client.androidUnionId("abcdefghijklmnop", "12345"));
         } finally {
             release.countDown();
             callers.shutdown();
