@@ -11,7 +11,7 @@ async function createSession(dualLayer = false) {
     transactionId: 'quality-test', codecs: [], headerExtensions: [], rtcp: {},
     degradationPreference: 'maintain-framerate',
     encodings: dualLayer ? [
-      { rid: 'q', active: true, maxBitrate: 500_000, maxFramerate: 15, scaleResolutionDownBy: 3 },
+      { rid: 'q', active: true, maxBitrate: 500_000, maxFramerate: 30, scaleResolutionDownBy: 4 },
       { rid: 'h', active: true, maxBitrate: 12_000_000, maxFramerate: 60, scaleResolutionDownBy: 1 },
     ] : [{ active: true, maxBitrate: 12_000_000, maxFramerate: 60 }],
   };
@@ -57,7 +57,7 @@ async function createSession(dualLayer = false) {
   return { session, desktop, sender, track, onError, writes, sendFrame };
 }
 
-it('高帧率切到等效自定义档时跳过发送器写入，仍更新重发布参数', async () => {
+it('高码率切到等效自定义档时跳过发送器写入，仍更新重发布参数', async () => {
   const { session, desktop, sender, track } = await createSession(true);
   try {
     await session.configureQuality('highFrameRate');
@@ -80,7 +80,7 @@ it('四档预设和自定义依次切换只更新同一轨道的发送参数及�
   try {
     for (const [quality, fps, width, height] of [
       ['highFrameRate', 60, 1920, 1080], ['custom', 30, 1920, 1080],
-      ['standard', 30, 1920, 1080], ['economy', 30, 1280, 720],
+      ['standard', 60, 1920, 1080], ['economy', 30, 1280, 720],
     ] as const) {
       await session.configureQuality(quality, { resolution: 1080, fps: 30 });
       if (quality === 'highFrameRate') expect(desktop.configureNativeVideo).not.toHaveBeenCalled();
@@ -107,7 +107,7 @@ it('1440p120 传到原生并接收真实尺寸，保留同一轨道及 SDK 的�
     await session.configureQuality('custom', { resolution: 1440, fps: 120 });
     expect(desktop.configureNativeVideo).toHaveBeenLastCalledWith('quality-session', 120, { width: 2560, height: 1440 });
     expect(sender.getParameters().encodings).toEqual([
-      { rid: 'q', active: false, maxBitrate: 500_000, maxFramerate: 15, scaleResolutionDownBy: 4 },
+      { rid: 'q', active: false, maxBitrate: 500_000, maxFramerate: 30, scaleResolutionDownBy: 5 },
       { rid: 'h', active: true, maxBitrate: 36_000_000, maxFramerate: 120, scaleResolutionDownBy: 1 },
     ]);
     await sendFrame(2560, 1440);
@@ -139,7 +139,7 @@ it.each([false, true])('按实际画面恢复推荐码率，单层和双层都�
   } finally { await session.stop(); }
 });
 
-it('自定义 120 帧随实际尺寸调整码率，切回高帧率后采用固定预算', async () => {
+it('自定义 120 帧随实际尺寸调整码率，切回高码率后采用固定预算', async () => {
   const { session, sender, track, sendFrame } = await createSession(true);
   try {
     await session.configureQuality('custom', { resolution: 1440, fps: 120 });
@@ -152,7 +152,7 @@ it('自定义 120 帧随实际尺寸调整码率，切回高帧率后采用固�
     }
     await session.configureQuality('highFrameRate');
     await sendFrame(1280, 720);
-    await vi.waitFor(() => expect(sender.getParameters().encodings[0].scaleResolutionDownBy).toBe(2));
+    await vi.waitFor(() => expect(sender.getParameters().encodings[0].scaleResolutionDownBy).toBe(3));
     expect(sender.getParameters().encodings.at(-1)).toMatchObject({ maxBitrate: 12_000_000, maxFramerate: 60 });
   } finally { await session.stop(); }
 });
@@ -234,12 +234,12 @@ it('双层切换同时更新主层与缩略层，保持 RID、暂停状态和采
     await sender.setParameters(parameters);
     await session.configureQuality('economy');
     expect(sender.getParameters().encodings).toEqual([
-      { rid: 'q', active: false, maxBitrate: 500_000, maxFramerate: 15, scaleResolutionDownBy: 2 },
+      { rid: 'q', active: false, maxBitrate: 500_000, maxFramerate: 30, scaleResolutionDownBy: 3 },
       { rid: 'h', active: true, maxBitrate: 2_500_000, maxFramerate: 30, scaleResolutionDownBy: 1 },
     ]);
     await session.configureQuality('highFrameRate');
     expect(sender.getParameters().encodings).toEqual([
-      { rid: 'q', active: false, maxBitrate: 500_000, maxFramerate: 15, scaleResolutionDownBy: 3 },
+      { rid: 'q', active: false, maxBitrate: 500_000, maxFramerate: 30, scaleResolutionDownBy: 4 },
       { rid: 'h', active: true, maxBitrate: 12_000_000, maxFramerate: 60, scaleResolutionDownBy: 1 },
     ]);
     expect(track.publishOptions.screenShareEncoding.maxFramerate).toBe(60);
@@ -248,7 +248,7 @@ it('双层切换同时更新主层与缩略层，保持 RID、暂停状态和采
   } finally { await session.stop(); }
 });
 
-it('三层热切稳定档后中层小于主画面，保持 SDK 暂停状态与轨道身份', async () => {
+it('三层热切省流档后中层小于主画面，保持 SDK 暂停状态与轨道身份', async () => {
   const { session, sender, track } = await createSession(true);
   try {
     const parameters = sender.getParameters();
@@ -257,7 +257,7 @@ it('三层热切稳定档后中层小于主画面，保持 SDK 暂停状态与�
     await sender.setParameters(parameters);
     await session.configureQuality('economy');
     expect(sender.getParameters().encodings).toMatchObject([
-      { rid: 'q', scaleResolutionDownBy: 4, maxBitrate: 500_000 },
+      { rid: 'q', scaleResolutionDownBy: 3, maxBitrate: 500_000 },
       { rid: 'h', active: false, scaleResolutionDownBy: 2, maxBitrate: 1_250_000 },
       { rid: 'f', scaleResolutionDownBy: 1, maxBitrate: 2_500_000, maxFramerate: 30 },
     ]);
@@ -276,7 +276,7 @@ it('双层失败回滚恢复每层码率、帧率和缩放，保留最新 dynaca
     });
     await expect(session.configureQuality('economy')).rejects.toThrow('native rejected');
     expect(sender.getParameters().encodings).toEqual([
-      { rid: 'q', active: true, maxBitrate: 500_000, maxFramerate: 15, scaleResolutionDownBy: 3 },
+      { rid: 'q', active: true, maxBitrate: 500_000, maxFramerate: 30, scaleResolutionDownBy: 4 },
       { rid: 'h', active: false, maxBitrate: 12_000_000, maxFramerate: 60, scaleResolutionDownBy: 1 },
     ]);
     expect(track.publishOptions.screenShareEncoding.maxFramerate).toBe(60);

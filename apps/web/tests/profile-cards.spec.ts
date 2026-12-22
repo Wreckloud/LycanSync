@@ -1100,14 +1100,14 @@ test('共享与录制入口合并设置，默认画质与共享偏好重开后�
   await expect(presets.getByRole('button', { name: '标准', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await presets.getByRole('button', { name: '省流', exact: true }).click();
   await expect(page.locator('.share-quality-description')).toContainText('720p · 30 FPS · 上限 2.5 Mbps');
-  await presets.getByRole('button', { name: '高帧率', exact: true }).click();
+  await presets.getByRole('button', { name: '高码率', exact: true }).click();
   await expect(page.locator('.share-quality-description')).toContainText('1080p · 60 FPS · 上限 12 Mbps');
   await expect(page.getByRole('checkbox', { name: '共享声音', exact: true })).toHaveCount(0);
   await page.getByRole('checkbox', { name: /隐藏共享画面中的光标/ }).check();
   await page.getByRole('button', { name: '返回应用', exact: true }).click();
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '共享与录制', exact: true }).click();
-  await expect(presets.getByRole('button', { name: '高帧率', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(presets.getByRole('button', { name: '高码率', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('checkbox', { name: '共享声音', exact: true })).toHaveCount(0);
   await expect(page.getByRole('checkbox', { name: /隐藏共享画面中的光标/ })).toBeChecked();
   await expect(page.getByRole('heading', { name: '录制内容', exact: true })).toBeVisible();

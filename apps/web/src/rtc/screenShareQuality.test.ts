@@ -7,10 +7,10 @@ afterEach(() => vi.unstubAllGlobals());
 it('按实际横竖画面选择整数倍缩略层，保留常规档位和无法精确表示的短边预算', () => {
   for (const [width, height, expectedWidth, expectedHeight] of [
     [602, 902, 301, 451], [902, 602, 451, 301], [1920, 1062, 640, 354],
-    [1920, 1080, 640, 360], [1280, 720, 640, 360], [1920, 1060, 640, 360],
+    [1920, 1080, 480, 270], [1280, 720, 427, 240], [1920, 1060, 480, 265],
   ]) {
     expect(screenShareThumbnailPreset({ width, height })).toMatchObject({
-      width: expectedWidth, height: expectedHeight, encoding: { maxBitrate: 500_000, maxFramerate: 15 },
+      width: expectedWidth, height: expectedHeight, encoding: { maxBitrate: 500_000, maxFramerate: 30 },
     });
   }
 });
@@ -42,9 +42,9 @@ it('推荐上限按实际像素分档，保留竖屏、档位上限、未知首�
   expect(screenShareQuality('custom', { resolution: 720, fps: 120 }).bitrate).toBe(8_000_000);
 });
 
-it('1080p 高帧率与标准档给弱网观看者不同的中层预算', () => {
+it('1080p 高码率与标准档给弱网观看者不同的中层预算', () => {
   const dimensions = { width: 1920, height: 1080 };
-  expect(screenShareLowerLayers(dimensions, true, 6_000_000, 'maintain-resolution')[1]).toMatchObject({
+  expect(screenShareLowerLayers(dimensions, true, 8_000_000, 'maintain-resolution')[1]).toMatchObject({
     width: 1280, height: 720, encoding: { maxBitrate: 2_000_000, maxFramerate: 30 },
   });
   expect(screenShareLowerLayers(dimensions, true, 12_000_000, 'maintain-framerate')[1]).toMatchObject({
@@ -54,7 +54,7 @@ it('1080p 高帧率与标准档给弱网观看者不同的中层预算', () => {
     .toMatchObject({ width: 1280, height: 708 });
 });
 
-it('首次发布只为可整除缩放的高清标准画面增加中层，高帧率沿用双层', () => {
+it('首次发布只为可整除缩放的高清标准画面增加中层，高码率沿用双层', () => {
   const full = { width: 1920, height: 1080 };
   expect(canPublishScreenShareMiddleLayer('standard', full)).toBe(true);
   expect(canPublishScreenShareMiddleLayer('highFrameRate', full)).toBe(false);
@@ -65,7 +65,7 @@ it('首次发布只为可整除缩放的高清标准画面增加中层，高帧�
   }
 });
 
-it('30 FPS 保留细节，高帧率优先保持流畅', () => {
+it('标准档与 30 FPS 保留细节，高码率优先保持流畅', () => {
   expect(screenShareDegradationPreference('standard')).toBe('maintain-resolution');
   expect(screenShareDegradationPreference('highFrameRate')).toBe('maintain-framerate');
   expect(screenShareDegradationPreference('custom')).toBe('maintain-framerate');
@@ -161,8 +161,8 @@ it('固定模式有各自的主画面预算，保留同尺寸自定义的推荐�
   for (const id of ['highFrameRate', 'standard', 'economy'] as const) {
     const preset = screenShareQuality(id);
     const custom = { resolution: preset.height, fps: preset.fps };
-    expect(preset.bitrate).toBe({ highFrameRate: 12_000_000, standard: 6_000_000, economy: 2_500_000 }[id]);
-    expect(screenShareQuality('custom', custom).bitrate).toBe({ highFrameRate: 12_000_000, standard: 8_000_000, economy: 3_000_000 }[id]);
+    expect(preset.bitrate).toBe({ highFrameRate: 12_000_000, standard: 8_000_000, economy: 2_500_000 }[id]);
+    expect(screenShareQuality('custom', custom).bitrate).toBe({ highFrameRate: 12_000_000, standard: 12_000_000, economy: 3_000_000 }[id]);
     expect(screenShareQuality(id, { ...custom, bitrateMbps: 6 }).bitrate).toBe(preset.bitrate);
   }
 });

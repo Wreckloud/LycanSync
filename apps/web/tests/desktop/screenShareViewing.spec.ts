@@ -125,7 +125,7 @@ test('双层真实订阅切换、无人观看暂停、恢复及运行中画质�
     }, { url: server.livekitUrl, options: server.connectOptions, publisherToken: server.publisherToken, receiverToken: server.receiverToken });
     const sample = () => page.evaluate(() => (window as unknown as ScenarioWindow).viewing.sample());
     const active = async () => (await sample()).encodings.map((encoding) => encoding.active);
-    await expect.poll(sample, { timeout: 30_000 }).toMatchObject({ width: 640, height: 360 });
+    await expect.poll(sample, { timeout: 30_000 }).toMatchObject({ width: 480, height: 270 });
     await expect.poll(active).toEqual([true, false]);
     const low = await sample();
     await page.evaluate(() => (window as unknown as ScenarioWindow).viewing.high());
@@ -146,7 +146,7 @@ test('双层真实订阅切换、无人观看暂停、恢复及运行中画质�
     await page.evaluate(() => (window as unknown as ScenarioWindow).viewing.configure());
     const changed = await sample();
     expect(changed.encodings.map(({ maxFramerate, maxBitrate }) => ({ maxFramerate, maxBitrate }))).toEqual([
-      { maxFramerate: 15, maxBitrate: 500_000 }, { maxFramerate: 30, maxBitrate: 8_000_000 },
+      { maxFramerate: 30, maxBitrate: 500_000 }, { maxFramerate: 30, maxBitrate: 8_000_000 },
     ]);
     const reportPath = testInfo.outputPath('viewing-flow.json');
     writeFileSync(reportPath, JSON.stringify({ room: server.room, low, high, hidden, resumed, progress, changed }, null, 2));

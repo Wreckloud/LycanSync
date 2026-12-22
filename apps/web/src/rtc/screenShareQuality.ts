@@ -11,8 +11,8 @@ export const DEFAULT_SCREEN_SHARE_QUALITY = 'standard';
 
 export const SCREEN_SHARE_QUALITIES = [
   { id: 'economy', guidance: '多人同时共享或网络不稳时，减少带宽占用。', label: '省流', description: '720p · 30 FPS · 上限 2.5 Mbps', width: 1280, height: 720, fps: 30, bitrate: 2_500_000 },
-  { id: 'standard', guidance: '适合日常共享，优先保留文字和画面细节。', label: '标准', description: '1080p · 30 FPS · 上限 6 Mbps', width: 1920, height: 1080, fps: 30, bitrate: 6_000_000 },
-  { id: 'highFrameRate', guidance: '适合快速移动的画面，转动视角更流畅，需要更多带宽。', label: '高帧率', description: '1080p · 60 FPS · 上限 12 Mbps', width: 1920, height: 1080, fps: 60, bitrate: 12_000_000 },
+  { id: 'standard', guidance: '适合日常共享，优先保留文字和画面细节。', label: '标准', description: '1080p · 60 FPS · 上限 8 Mbps', width: 1920, height: 1080, fps: 60, bitrate: 8_000_000 },
+  { id: 'highFrameRate', guidance: '快速移动时优先保持流畅，画面细节更丰富，需要更多带宽。', label: '高码率', description: '1080p · 60 FPS · 上限 12 Mbps', width: 1920, height: 1080, fps: 60, bitrate: 12_000_000 },
   { id: 'custom', guidance: '30 FPS 优先保留细节，60 或 120 FPS 优先保持流畅。', label: '自定义', description: '自行设置分辨率、帧率和码率', width: 1920, height: 1080, fps: 60, bitrate: RECOMMENDED_BITRATES[1080][60] },
 ] as const;
 
@@ -80,7 +80,7 @@ export function screenShareVideoPreset(id: ScreenShareQualityId, custom = DEFAUL
 }
 
 export function screenShareDegradationPreference(id: ScreenShareQualityId, custom?: CustomScreenShareQuality): RTCDegradationPreference {
-  return screenShareQuality(id, custom).fps === 30 ? 'maintain-resolution' : 'maintain-framerate';
+  return id === 'standard' || screenShareQuality(id, custom).fps === 30 ? 'maintain-resolution' : 'maintain-framerate';
 }
 
 export function screenShareContentHint(id: ScreenShareQualityId, custom?: CustomScreenShareQuality) {
@@ -93,22 +93,23 @@ export function canPublishScreenShareMiddleLayer(id: ScreenShareQualityId, dimen
   if (!dimensions || id !== 'standard') return false;
   const { width, height } = dimensions;
   const shortSide = Math.min(width, height);
-  // 标准档增加中层前，预览的 1/3 和热切高帧率后的 1/2 都须能精确缩成偶数像素。
+  // 标准档中层按 2/3 缩放，热切高码率时改为 1/2，保留两种缩放需要的对齐。
   return shortSide >= 960 && shortSide <= 1080 && width % 12 === 0 && height % 12 === 0;
 }
 
 export function screenShareThumbnailPreset(dimensions?: { width: number; height: number }) {
-  let width = 640, height = 360;
+  let width = 480, height = 270;
   if (dimensions) {
     const shortSide = Math.min(dimensions.width, dimensions.height);
-    const divisor = Math.round(shortSide / height);
+    const nearest = Math.max(2, Math.round(shortSide / height));
+    const divisor = shortSide % nearest === 0 ? nearest : Math.floor(shortSide / height);
     // LiveKit 按预设短边计算缩放比；分数倍缩放可能让 H.264 主层也退回软编。
     if (divisor > 1 && shortSide % divisor === 0) {
       width = Math.round(dimensions.width / divisor);
       height = Math.round(dimensions.height / divisor);
     }
   }
-  return new VideoPreset(width, height, 500_000, 15, 'medium');
+  return new VideoPreset(width, height, 500_000, SCREEN_SHARE_LOWER_LAYER_FPS, 'medium');
 }
 
 export function screenShareLowerLayers(dimensions: { width: number; height: number }, middle: boolean, mainBitrate: number,
@@ -119,7 +120,7 @@ export function screenShareLowerLayers(dimensions: { width: number; height: numb
     return [thumbnail];
   }
   const { width, height } = dimensions;
-  // 标准优先保留 720p；已协商三层时热切高帧率，用半尺寸给快速运动留余量。
+  // 标准优先保留 720p；已协商三层时热切高码率，用半尺寸给快速运动留余量。
   const motion = preference === 'maintain-framerate';
   const motionHalfSize = motion && width % 4 === 0 && height % 4 === 0;
   const shortSide = Math.min(width, height);

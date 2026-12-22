@@ -155,9 +155,10 @@ const groupFileMediaPath = /^\/api\/groups\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-
 const groupFilePreviewPath = /^\/api\/groups\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/files\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/preview$/i;
 app.setName('LycanSync');
 // 整屏缩略图由 Chromium 截取；窗口预览按需在限时进程中生成，避免遍历无关窗口。
-// 正式视频流由 OBS 采集，此开关不改变其后端，也不关闭 GPU 合成或 WebRTC 编码。
+// 正式视频流由 OBS 采集，不使用 Chromium 的桌面采集器。
 if (process.platform === 'win32') {
-  app.commandLine.appendSwitch('disable-features', 'WebRtcAllowWgcDesktopCapturer,WebRtcAllowWgcScreenCapturer');
+  // Electron 44 默认让 360p 以下的预览走软编，高运动画面下 270p 可能只发关键帧。允许使用可用的硬编。
+  app.commandLine.appendSwitch('disable-features', 'WebRtcAllowWgcDesktopCapturer,WebRtcAllowWgcScreenCapturer,ForceSoftwareForRtcLowResolutions');
   // Electron 44 的丢包恢复会向小预览持续填充 RTX 流量。沿用 WebRTC 内置的传统丢包估算，保留重传和延迟拥塞控制。
   app.commandLine.appendSwitch('force-fieldtrials', 'WebRTC-Bwe-LossBasedBweV2/Enabled:false/');
 }

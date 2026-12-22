@@ -124,7 +124,7 @@ it.each(['lycansync.screen-share-quality', 'lycansync.capture-source-type'])('%s
   expect(f.setItem).not.toHaveBeenCalled();
 });
 
-it('确认高帧率档时保留已保存的自定义手动码率', async () => {
+it('确认高码率档时保留已保存的自定义手动码率', async () => {
   const customQuality = { resolution: 1080, fps: 30, bitrateMbps: 6 };
   const f = setup('process', stored => stored.set('lycansync.screen-share-quality', JSON.stringify({ quality: 'custom', customQuality })));
   const waiting = f.open();
