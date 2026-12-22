@@ -11,7 +11,7 @@ async function createSession(dualLayer = false) {
     transactionId: 'quality-test', codecs: [], headerExtensions: [], rtcp: {},
     degradationPreference: 'maintain-framerate',
     encodings: dualLayer ? [
-      { rid: 'q', active: true, maxBitrate: 1_000_000, maxFramerate: 30, scaleResolutionDownBy: 3 },
+      { rid: 'q', active: true, maxBitrate: 500_000, maxFramerate: 15, scaleResolutionDownBy: 3 },
       { rid: 'h', active: true, maxBitrate: 12_000_000, maxFramerate: 60, scaleResolutionDownBy: 1 },
     ] : [{ active: true, maxBitrate: 12_000_000, maxFramerate: 60 }],
   };
@@ -107,7 +107,7 @@ it('1440p120 传到原生并接收真实尺寸，保留同一轨道及 SDK 的�
     await session.configureQuality('custom', { resolution: 1440, fps: 120 });
     expect(desktop.configureNativeVideo).toHaveBeenLastCalledWith('quality-session', 120, { width: 2560, height: 1440 });
     expect(sender.getParameters().encodings).toEqual([
-      { rid: 'q', active: false, maxBitrate: 1_000_000, maxFramerate: 30, scaleResolutionDownBy: 4 },
+      { rid: 'q', active: false, maxBitrate: 500_000, maxFramerate: 15, scaleResolutionDownBy: 4 },
       { rid: 'h', active: true, maxBitrate: 36_000_000, maxFramerate: 120, scaleResolutionDownBy: 1 },
     ]);
     await sendFrame(2560, 1440);
@@ -178,10 +178,10 @@ it('从三层标准档热切推荐后，缩小来源也同步重发布的低层�
     await sendFrame(1280, 720);
     await vi.waitFor(() => {
       expect(sender.getParameters().encodings).toMatchObject([
-        { maxBitrate: 750_000 }, { maxBitrate: 1_500_000, active: false }, { maxBitrate: 3_000_000 },
+        { maxBitrate: 500_000 }, { maxBitrate: 1_500_000, active: false }, { maxBitrate: 3_000_000 },
       ]);
       expect(track.publishOptions).toMatchObject({ screenShareSimulcastLayers: [
-        { encoding: { maxBitrate: 750_000 } }, { encoding: { maxBitrate: 1_500_000 } },
+        { encoding: { maxBitrate: 500_000 } }, { encoding: { maxBitrate: 1_500_000 } },
       ] });
     }, { timeout: 2000 });
   } finally { await session.stop(); }
@@ -234,12 +234,12 @@ it('双层切换同时更新主层与缩略层，保持 RID、暂停状态和采
     await sender.setParameters(parameters);
     await session.configureQuality('economy');
     expect(sender.getParameters().encodings).toEqual([
-      { rid: 'q', active: false, maxBitrate: 1_000_000, maxFramerate: 30, scaleResolutionDownBy: 2 },
+      { rid: 'q', active: false, maxBitrate: 500_000, maxFramerate: 15, scaleResolutionDownBy: 2 },
       { rid: 'h', active: true, maxBitrate: 2_000_000, maxFramerate: 30, scaleResolutionDownBy: 1 },
     ]);
     await session.configureQuality('highFrameRate');
     expect(sender.getParameters().encodings).toEqual([
-      { rid: 'q', active: false, maxBitrate: 1_000_000, maxFramerate: 30, scaleResolutionDownBy: 3 },
+      { rid: 'q', active: false, maxBitrate: 500_000, maxFramerate: 15, scaleResolutionDownBy: 3 },
       { rid: 'h', active: true, maxBitrate: 18_000_000, maxFramerate: 60, scaleResolutionDownBy: 1 },
     ]);
     expect(track.publishOptions.screenShareEncoding.maxFramerate).toBe(60);
@@ -276,7 +276,7 @@ it('双层失败回滚恢复每层码率、帧率和缩放，保留最新 dynaca
     });
     await expect(session.configureQuality('economy')).rejects.toThrow('native rejected');
     expect(sender.getParameters().encodings).toEqual([
-      { rid: 'q', active: true, maxBitrate: 1_000_000, maxFramerate: 30, scaleResolutionDownBy: 3 },
+      { rid: 'q', active: true, maxBitrate: 500_000, maxFramerate: 15, scaleResolutionDownBy: 3 },
       { rid: 'h', active: false, maxBitrate: 12_000_000, maxFramerate: 60, scaleResolutionDownBy: 1 },
     ]);
     expect(track.publishOptions.screenShareEncoding.maxFramerate).toBe(60);
@@ -425,7 +425,7 @@ it('仅改手动码率或恢复推荐只更新同一 sender，不重置原生采
     await sender.setParameters(parameters);
     await session.configureQuality('custom', { resolution: 1080, fps: 60, bitrateMbps: 6 });
     expect(sender.getParameters().encodings[1].maxBitrate).toBe(6_000_000);
-    expect(sender.getParameters().encodings[0]).toMatchObject({ active: false, maxBitrate: 1_000_000 });
+    expect(sender.getParameters().encodings[0]).toMatchObject({ active: false, maxBitrate: 500_000 });
     expect(track.publishOptions.screenShareEncoding.maxBitrate).toBe(6_000_000);
     expect(desktop.configureNativeVideo).not.toHaveBeenCalled();
     sender.setParameters.mockRejectedValueOnce(new Error('bitrate rejected'));

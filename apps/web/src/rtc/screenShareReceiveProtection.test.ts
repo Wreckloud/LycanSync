@@ -367,6 +367,36 @@ it.each(['关闭旧窗口', '旧发布离房', '同一发布换轨'] as const)('
   }
 });
 
+it('纯卡片拥塞时只留一路可见预览，网络稳定后恢复其余预览', async () => {
+  const f = receiving();
+  try {
+    f.main.primary = false;
+    await f.tick();
+    for (let i = 0; i < 3; i++) await f.tick({ packets: 80, lost: 20, frames: 4 });
+    expect(f.main.paused).toBe(false);
+    expect(f.preview.paused).toBe(true);
+    for (let i = 0; i < 10; i++) await f.tick({ frames: 30 });
+    expect(f.preview.paused).toBe(false);
+  } finally { f.stop(); }
+});
+
+it('保留的预览消失时改收另一张卡片，放大观看时优先保留主画面', async () => {
+  const f = receiving();
+  try {
+    f.main.primary = false;
+    await f.tick();
+    for (let i = 0; i < 3; i++) await f.tick({ packets: 80, lost: 20, frames: 4 });
+    f.main.visible = false;
+    await f.tick();
+    expect(f.preview.paused).toBe(false);
+    f.main.visible = true;
+    f.preview.primary = true;
+    await f.tick();
+    expect(f.main.paused).toBe(true);
+    expect(f.preview.paused).toBe(false);
+  } finally { f.stop(); }
+});
+
 it('所有画面隐藏时每轮只检查一次成员，保留降档上限并解除预览暂停', async () => {
   const f = receiving();
   try {

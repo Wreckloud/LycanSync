@@ -10,7 +10,7 @@ it('按实际横竖画面选择整数倍缩略层，保留常规档位和无法�
     [1920, 1080, 640, 360], [1280, 720, 640, 360], [1920, 1060, 640, 360],
   ]) {
     expect(screenShareThumbnailPreset({ width, height })).toMatchObject({
-      width: expectedWidth, height: expectedHeight, encoding: { maxBitrate: 1_000_000, maxFramerate: 30 },
+      width: expectedWidth, height: expectedHeight, encoding: { maxBitrate: 500_000, maxFramerate: 15 },
     });
   }
 });

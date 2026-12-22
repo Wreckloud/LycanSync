@@ -114,7 +114,7 @@ export function screenShareThumbnailPreset(dimensions?: { width: number; height:
       height = Math.round(dimensions.height / divisor);
     }
   }
-  return new VideoPreset(width, height, 1_000_000, SCREEN_SHARE_LOWER_LAYER_FPS, 'medium');
+  return new VideoPreset(width, height, 500_000, 15, 'medium');
 }
 
 export function screenShareLowerLayers(dimensions: { width: number; height: number }, middle: boolean, mainBitrate: number,
@@ -135,7 +135,7 @@ export function screenShareLowerLayers(dimensions: { width: number; height: numb
   const mid = new VideoPreset(width / divisor, height / divisor, midRate, SCREEN_SHARE_LOWER_LAYER_FPS);
   // 热切档保留已协商的 RID 数量，小画面需要拉开预览和中层，避免编码两份相同的画面。
   const preview = Math.min(thumbnail.width, thumbnail.height) < Math.min(mid.width, mid.height)
-    ? thumbnail : new VideoPreset(width / 4, height / 4, thumbnail.encoding.maxBitrate, SCREEN_SHARE_LOWER_LAYER_FPS, 'medium');
+    ? thumbnail : new VideoPreset(width / 4, height / 4, thumbnail.encoding.maxBitrate, thumbnail.encoding.maxFramerate, 'medium');
   preview.encoding.maxBitrate = Math.min(preview.encoding.maxBitrate, Math.floor(midRate / 2));
   return [preview, mid];
 }

@@ -2535,7 +2535,7 @@ describe('room media lifecycle', () => {
         screenShareEncoding: expect.objectContaining({ maxFramerate: fps, maxBitrate: bitrate, priority: 'medium' }),
         videoCodec: 'h264', simulcast: true,
         screenShareSimulcastLayers: [expect.objectContaining({ width: 301, height: 451,
-          encoding: expect.objectContaining({ maxBitrate: 1_000_000, maxFramerate: 30, priority: 'medium' }) })],
+          encoding: expect.objectContaining({ maxBitrate: 500_000, maxFramerate: 15, priority: 'medium' }) })],
         degradationPreference: degradation,
       });
     } finally {
@@ -2544,7 +2544,7 @@ describe('room media lifecycle', () => {
     }
   });
 
-  it.each([[0.5, 250_000], [1, 500_000], [2, 1_000_000], [6, 1_000_000]])(
+  it.each([[0.5, 250_000], [1, 500_000], [2, 500_000], [6, 500_000]])(
     '首次发布自定义 %s Mbps 时预览层上限为 %i bps', async (bitrateMbps, previewBitrate) => {
     configureNativeScreenDesktop();
     const customQuality = { resolution: 1440, fps: 120, bitrateMbps } as const;

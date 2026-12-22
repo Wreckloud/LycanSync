@@ -331,9 +331,12 @@ export function startScreenShareReceiveProtection(room: Room) {
       const allTracksSampled = video.length === videoShares.length && audio.length === microphones.length;
       const stage = policy.observe(classifyScreenShareReception(video.map(({ sample }) => sample),
         audio.map(({ sample }) => sample), allTracksSampled), hasSecondary);
+      // 只有卡片时保留一路可见预览，为语音让出带宽，也保留判断网络恢复的收包依据。
+      const keepPreview = !hasPrimary && shares.find(({ preview, publication }) =>
+        preview && publication.track && !publication.isMuted)?.publication;
       const next = new Set<RemoteTrackPublication>();
       for (const { publication, primary, preview } of shares) {
-        const pause = stage !== 'normal' && hasPrimary && preview && !primary;
+        const pause = stage !== 'normal' && preview && !primary && publication !== keepPreview;
         // 隐藏期间不收视频，但仍保留上限，避免重新可见时先抢一轮高清流量。
         const limit = stage === 'reduced' ? reducedQuality(publication) : undefined;
         if (pause || limit !== undefined) {
