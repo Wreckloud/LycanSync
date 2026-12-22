@@ -1,7 +1,7 @@
 /**
  * 仅本机隔离验收，需要 Docker 固定镜像、Chrome、Node 和 apps/web 依赖。
  * 在仓库根目录执行
- * mvn -o -f services/api/pom.xml "-Dlycansync.test.voice-browser=true" "-Dlycansync.test.livekit-image=lycansync-livekit:1.13.11-0d762b4-share-recovery-r3" "-Dtest=LocalRtcRoomSummaryServiceTests" "-Dit.test=VoiceSessionBrowserIT" verify
+ * mvn -o -f services/api/pom.xml "-Dlycansync.test.voice-browser=true" "-Dlycansync.test.livekit-image=lycansync-livekit:1.13.11-0d762b4-share-recovery-r4" "-Dtest=LocalRtcRoomSummaryServiceTests" "-Dit.test=VoiceSessionBrowserIT" verify
  * 仅使用回环 TCP 49271、UDP 49272 和随机 Web 端口。禁止用真实会话运行。
  */
 import { chromium, expect } from '@playwright/test';

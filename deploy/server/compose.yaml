@@ -21,7 +21,7 @@ services:
         max-size: 10m
         max-file: "3"
   livekit:
-    image: lycansync-livekit:1.13.11-0d762b4-share-recovery-r3
+    image: lycansync-livekit:1.13.11-0d762b4-share-recovery-r4
     build: ./livekit
     restart: unless-stopped
     environment:

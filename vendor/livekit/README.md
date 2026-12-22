@@ -11,6 +11,10 @@
 
 在 r3 中，低码率预览中断数秒后仍可能只请求重传旧包。转发服务在已有重传队列里检查同批首次请求。只有 H.264 屏幕共享曾有更高层，订阅上限、当前层和目标层都在最低层，且连续至少 64 个包跨越至少一秒的媒体时间，才向该层请求关键帧。保留原重传行为和上游限频，同一订阅五秒内最多补一次。短缺口、同一大帧、重复请求、切层、暂停和已关闭的订阅不触发。服务端按实际订阅层识别，主动请求最低层的主画面也可能符合条件。同层其他观众会收到这张关键帧。
 
+在 r4 中，接收端反馈带宽的多层屏幕共享沿用原升档目标，单轮填充探测的计划时长最多 600 毫秒。即使填充发不够，分配器也会在满一秒后的周期检查结束该轮，照常等反馈结算。首次重试沿用默认 3 秒。同一轨道、同一空间层之间连续探测且估计容量没有上升时，后续起点至少隔 6 秒。原有拥塞退避仍可让等待更久。估计容量上升、目标变化、暂停恢复和连接回稳均不沿用这项额外等待。保留上游的摄像头、发送端估计和媒体探测策略。
+
+离线模拟连续 120 秒无明确结果，基础画面约 450 kbps，下一层按 12 Mbps 计算。旧版、只限计划时长、r4 请求的填充约 172、39、20 MB。下一层为 1.5 Mbps 时 r4 约 1.85 MB。模拟统计的是探测器请求字节，不含媒体、重传和协议开销。弱网转好后可能比只限时多等约 3 秒才再次尝试，实际升档还取决于反馈和关键帧。上线前对照同一路限速与解除限速，检查探测字节、实际切层时间和语音丢包。
+
 `provenance.json` 固定源码归档、服务端补丁、SDK 安装包、SDK ESM 和 Linux amd64 服务端的 SHA-256。SDK 安装包纳入 Git，npm lock 同时锁定其完整性。服务端二进制放在忽略的 `release/livekit/livekit-server`，部署打包时验证补丁和二进制，ZIP 收入二进制及来源记录。
 
 ## 重建
@@ -26,11 +30,11 @@ export GOTOOLCHAIN=local GOMAXPROCS=1 GOMEMLIMIT=850MiB
 test "$(go env GOVERSION)" = go1.27.3
 git -c core.autocrlf=false apply --whitespace=error-all --check "$rtc_patch"
 git -c core.autocrlf=false apply --whitespace=error-all "$rtc_patch"
-go test -mod=readonly ./pkg/sfu ./pkg/sfu/streamallocator -run '^(TestForwarder|TestCheaperScreenShareRecheck|TestScreenSharePreview)'
+go test -mod=readonly ./pkg/sfu ./pkg/sfu/streamallocator -run '^(TestForwarder|TestCheaperScreenShareRecheck|TestScreenSharePreview|TestScreenProbe)'
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -p=1 -trimpath -buildvcs=false -o livekit-server ./cmd/server
 sha256sum livekit-server
 ```
 
 保留默认模块校验数据库；不得修改 go.mod/go.sum 以绕过校验。将匹配的二进制放入上述 release 路径，再运行 `deploy/package-server.ps1`。部署包的 `livekit/` 包含固定 Alpine 基础镜像的 Dockerfile、校验过的二进制、上游许可证与 provenance。运行 `docker compose build livekit` 构建配套镜像；不要沿用旧 VM override 中的 1.13.6 镜像。
 
-验收覆盖重复共享、录制、即时回放、换源、重连、离房及 30 分钟多人显示；不代表真实麦克风、外网弱网或所有游戏场景已验收。
+历史验收覆盖重复共享、录制、即时回放、换源、重连、离房及 30 分钟多人显示；不代表真实麦克风、外网弱网或所有游戏场景已验收。

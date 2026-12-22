@@ -1,5 +1,5 @@
 diff --git a/pkg/sfu/streamallocator/streamallocator.go b/pkg/sfu/streamallocator/streamallocator.go
-index 31d58f10..acc881e7 100644
+index 31d58f10..e89beba6 100644
 --- a/pkg/sfu/streamallocator/streamallocator.go
 +++ b/pkg/sfu/streamallocator/streamallocator.go
 @@ -52,7 +52,10 @@ const (
@@ -14,7 +14,11 @@ index 31d58f10..acc881e7 100644
  
  	cPingLong  = cRTTPullInterval / 2
  	cPingShort = 100 * time.Millisecond
-@@ -250,7 +253,9 @@ type StreamAllocator struct {
+@@ -247,10 +250,13 @@ type StreamAllocator struct {
+ 	activeProbeClusterId   ccutils.ProbeClusterId
+ 	activeProbeGoalReached bool
+ 	activeProbeCongesting  bool
++	screenProbe            screenProbeWindow
  
  	eventsQueue *utils.TypedOpsQueue[Event]
  
@@ -25,7 +29,7 @@ index 31d58f10..acc881e7 100644
  
  	pingGeneration atomic.Uint32
  
-@@ -296,6 +301,9 @@ func (s *StreamAllocator) Stop() {
+@@ -296,6 +302,9 @@ func (s *StreamAllocator) Stop() {
  
  	// wait for eventsQueue to be done
  	<-s.eventsQueue.Stop()
@@ -35,7 +39,21 @@ index 31d58f10..acc881e7 100644
  
  	s.maybeStopProbe()
  }
-@@ -855,6 +863,16 @@ func (s *StreamAllocator) handleSignalSetChannelCapacity(event Event) {
+@@ -735,7 +744,12 @@ func (s *StreamAllocator) handleSignalPeriodicPing(Event) {
+ 	}
+ 
+ 	if s.activeProbeClusterId != ccutils.ProbeClusterIdInvalid {
+-		if !s.activeProbeCongesting && !s.activeProbeGoalReached && s.params.BWE.ProbeClusterIsGoalReached() {
++		// The prober repeats its last bucket until the byte goal is met.
++		// End a stalled screen probe through the normal BWE settle path.
++		if s.screenProbe.clusterID == s.activeProbeClusterId && time.Since(s.screenProbe.last) >= time.Second &&
++			s.prober.GetActiveClusterId() == s.activeProbeClusterId {
++			s.maybeStopProbe()
++		} else if !s.activeProbeCongesting && !s.activeProbeGoalReached && s.params.BWE.ProbeClusterIsGoalReached() {
+ 			s.params.Logger.Debugw(
+ 				"stream allocator: probe goal reached",
+ 				"activeProbeClusterId", s.activeProbeClusterId,
+@@ -855,6 +869,16 @@ func (s *StreamAllocator) handleSignalSetChannelCapacity(event Event) {
  
  func (s *StreamAllocator) handleSignalCongestionStateChange(event Event) {
  	cscd := event.congestionStateChangeData
@@ -52,7 +70,15 @@ index 31d58f10..acc881e7 100644
  	if cscd.toState != bwe.CongestionStateNone {
  		// end/abort any running probe if channel is not clear
  		s.maybeStopProbe()
-@@ -1099,6 +1117,48 @@ func (s *StreamAllocator) maybeStopProbe() {
+@@ -911,6 +935,7 @@ func (s *StreamAllocator) setState(state streamAllocatorState) {
+ 		s.params.BWE.Reset()
+ 
+ 		s.activeProbeClusterId = ccutils.ProbeClusterIdInvalid
++		s.screenProbe = screenProbeWindow{}
+ 		go s.ping(s.pingGeneration.Inc(), cPingLong)
+ 	} else {
+ 		go s.ping(s.pingGeneration.Inc(), cPingShort)
+@@ -1099,6 +1124,48 @@ func (s *StreamAllocator) maybeStopProbe() {
  	s.prober.Reset(pci)
  }
  
@@ -101,7 +127,7 @@ index 31d58f10..acc881e7 100644
  func (s *StreamAllocator) maybeBoostDeficientTracks() {
  	availableChannelCapacity := s.getAvailableHeadroom(false)
  	if availableChannelCapacity <= 0 {
-@@ -1113,11 +1173,12 @@ func (s *StreamAllocator) maybeBoostDeficientTracks() {
+@@ -1113,11 +1180,12 @@ func (s *StreamAllocator) maybeBoostDeficientTracks() {
  
  	update := NewStreamStateUpdate()
  
@@ -115,7 +141,7 @@ index 31d58f10..acc881e7 100644
  			if !boosted {
  				if idx == len(sortedTracks)-1 {
  					// all tracks tried
-@@ -1339,7 +1400,7 @@ func (s *StreamAllocator) maybeProbe() {
+@@ -1339,7 +1407,7 @@ func (s *StreamAllocator) maybeProbe() {
  func (s *StreamAllocator) maybeProbeWithMedia() {
  	// boost deficient track farthest from desired layer
  	for _, track := range s.getMaxDistanceSortedDeficientVideoTracks() {
@@ -124,6 +150,72 @@ index 31d58f10..acc881e7 100644
  		if !boosted {
  			continue
  		}
+@@ -1353,6 +1421,35 @@ func (s *StreamAllocator) maybeProbeWithMedia() {
+ 	}
+ }
+ 
++// Screen shares can have a very large step from thumbnail to full resolution.
++// Limit time spent sending padding, not the bitrate needed to prove the step.
++type screenProbeWindow struct {
++	trackID   livekit.TrackID
++	from, to  int32
++	capacity  int64
++	last      time.Time
++	interval  time.Duration
++	clusterID ccutils.ProbeClusterId
++}
++
++func (p *screenProbeWindow) duration(now time.Time, id livekit.TrackID, transition sfu.VideoTransition, capacity int64, requested time.Duration) time.Duration {
++	// Keep the first retry prompt. Back off only while stuck on the same
++	// spatial step; never add delay to a paused track or a rising estimate.
++	same := p.trackID == id && p.from == transition.From.Spatial && p.to == transition.To.Spatial
++	interval := 3 * time.Second
++	if same && capacity <= p.capacity && transition.From.Spatial >= 0 {
++		if now.Sub(p.last) < p.interval {
++			return 0
++		}
++		interval = 6 * time.Second
++	}
++	*p = screenProbeWindow{
++		trackID: id, from: transition.From.Spatial, to: transition.To.Spatial,
++		capacity: capacity, last: now, interval: interval,
++	}
++	return min(requested, 600*time.Millisecond)
++}
++
+ func (s *StreamAllocator) maybeProbeWithPadding() {
+ 	// use deficient track farthest from desired layer to find how much to probe
+ 	for _, track := range s.getMaxDistanceSortedDeficientVideoTracks() {
+@@ -1361,6 +1458,15 @@ func (s *StreamAllocator) maybeProbeWithPadding() {
+ 			continue
+ 		}
+ 
++		duration := s.params.BWE.ProbeDuration()
++		screen := track.source == livekit.TrackSource_SCREEN_SHARE && s.params.BWE.Type() == bwe.BWETypeRemote
++		if screen {
++			duration = s.screenProbe.duration(time.Now(), track.ID(), transition, s.committedChannelCapacity, duration)
++			if duration == 0 {
++				return
++			}
++		}
++
+ 		// overshoot a bit to account for noise (in measurement/estimate etc)
+ 		desiredIncreaseBps := max((transition.BandwidthDelta*s.params.Config.ProbeOveragePct)/100, s.params.Config.ProbeMinBps)
+ 		expectedBandwidthUsage := s.getExpectedBandwidthUsage()
+@@ -1370,9 +1476,12 @@ func (s *StreamAllocator) maybeProbeWithPadding() {
+ 				AvailableBandwidthBps: int(s.committedChannelCapacity),
+ 				ExpectedUsageBps:      int(expectedBandwidthUsage),
+ 				DesiredBps:            int(expectedBandwidthUsage + desiredIncreaseBps),
+-				Duration:              s.params.BWE.ProbeDuration(),
++				Duration:              duration,
+ 			},
+ 		)
++		if screen {
++			s.screenProbe.clusterID = pci.Id
++		}
+ 		s.params.Logger.Debugw(
+ 			"stream allocator: adding probe",
+ 			"probeClusterInfo", pci,
 diff --git a/pkg/sfu/streamallocator/track.go b/pkg/sfu/streamallocator/track.go
 index a094aa50..726565ad 100644
 --- a/pkg/sfu/streamallocator/track.go
@@ -697,4 +789,108 @@ index 00000000..40dd7e64
 +	require.False(t, s.canPreferCheaperHigh(), "a new clear state starts a fresh hold")
 +	s.handleSignalCongestionStateChange(Event{congestionStateChangeData: congestionStateChangeData{toState: bwe.CongestionStateEarlyWarning}})
 +	require.Nil(t, s.cheaperHighRecheck, "new congestion cancels the remaining scans")
++}
+diff --git a/pkg/sfu/streamallocator/screen_probe_test.go b/pkg/sfu/streamallocator/screen_probe_test.go
+new file mode 100644
+index 00000000..0d92df98
+--- /dev/null
++++ b/pkg/sfu/streamallocator/screen_probe_test.go
+@@ -0,0 +1,98 @@
++package streamallocator
++
++import (
++	"github.com/livekit/livekit-server/pkg/sfu/bwe/remotebwe"
++	"github.com/livekit/livekit-server/pkg/sfu/ccutils"
++	"github.com/livekit/livekit-server/pkg/sfu/pacer"
++	"github.com/livekit/protocol/logger"
++	"testing"
++	"testing/synctest"
++	"time"
++
++	"github.com/livekit/livekit-server/pkg/sfu"
++	"github.com/livekit/livekit-server/pkg/sfu/buffer"
++	"github.com/stretchr/testify/require"
++)
++
++func TestScreenProbeBudget(t *testing.T) {
++	var window screenProbeWindow
++	step := sfu.VideoTransition{From: buffer.VideoLayer{Spatial: 0}, To: buffer.VideoLayer{Spatial: 1}}
++	start := time.Now()
++	probe := func(seconds int, capacity int64) time.Duration {
++		return window.duration(start.Add(time.Duration(seconds)*time.Second), "screen", step, capacity, 20*time.Second)
++	}
++	const burst = 600 * time.Millisecond
++	require.Equal(t, burst, probe(0, 500000))
++	require.Equal(t, burst, probe(3, 500000))
++	require.Zero(t, probe(6, 500000))
++	require.Equal(t, burst, probe(9, 500000))
++	require.Zero(t, probe(14, 500000))
++	require.Equal(t, burst, probe(15, 500000))
++	require.Equal(t, burst, probe(18, 2000000))
++	step.From.Spatial, step.To.Spatial = 1, 2
++	require.Equal(t, burst, probe(27, 2000000))
++	require.Equal(t, burst, probe(30, 2000000))
++	require.Equal(t, 200*time.Millisecond, window.duration(start.Add(33*time.Second), "other", step, 2000000, 200*time.Millisecond))
++	step.From.Spatial = -1
++	for _, seconds := range []int{36, 39, 42} {
++		require.Equal(t, burst, probe(seconds, 2000000))
++	}
++}
++
++type stalledScreenProbe struct {
++	pacer.Pacer
++	observer *pacer.ProbeObserver
++}
++
++func (p *stalledScreenProbe) OnProbeClusterSwitch(ccutils.ProbeClusterInfo) {}
++func (p *stalledScreenProbe) OnSendProbe(int)                               {}
++func (p *stalledScreenProbe) StartProbeCluster(c ccutils.ProbeClusterInfo) {
++	p.observer.StartProbeCluster(c)
++}
++func (p *stalledScreenProbe) EndProbeCluster(id ccutils.ProbeClusterId) ccutils.ProbeClusterInfo {
++	return p.observer.EndProbeCluster(id)
++}
++
++func TestScreenProbeStopAndSettle(t *testing.T) {
++	for _, recovered := range []bool{false, true} {
++		synctest.Test(t, func(t *testing.T) {
++			log := logger.GetLogger()
++			p := &stalledScreenProbe{observer: pacer.NewProbeObserver(log)}
++			remote := remotebwe.NewRemoteBWE(remotebwe.RemoteBWEParams{Config: remotebwe.DefaultRemoteBWEConfig, Logger: log})
++			s := &StreamAllocator{
++				params: StreamAllocatorParams{Logger: log, BWE: remote, Pacer: p},
++				prober: ccutils.NewProber(ccutils.ProberParams{Listener: p, Logger: log}),
++			}
++			c := s.prober.AddCluster(ccutils.ProbeClusterModeUniform, ccutils.ProbeClusterGoal{ExpectedUsageBps: 450000, DesiredBps: 14310000, Duration: 600 * time.Millisecond})
++			synctest.Wait()
++			s.screenProbe = screenProbeWindow{clusterID: c.Id, last: time.Now()}
++			s.handleSignalProbeClusterSwitch(Event{probeClusterInfo: c})
++			for i := 1; i <= 10; i++ {
++				time.Sleep(100 * time.Millisecond)
++				if recovered {
++					remote.HandleREMB(16000000+int64(i), 450000, 100, 0)
++				}
++				s.handleSignalPeriodicPing(Event{})
++				if s.prober.GetActiveClusterId() == ccutils.ProbeClusterIdInvalid {
++					if recovered {
++						require.Less(t, i, 10)
++					} else {
++						require.Equal(t, 10, i)
++					}
++					break
++				}
++			}
++			require.Equal(t, ccutils.ProbeClusterIdInvalid, s.prober.GetActiveClusterId())
++			_, _, done := remote.ProbeClusterFinalize()
++			require.False(t, done)
++			time.Sleep(5 * time.Second)
++			signal, _, done := remote.ProbeClusterFinalize()
++			require.True(t, done)
++			if recovered {
++				require.Equal(t, ccutils.ProbeSignalNotCongesting, signal)
++			} else {
++				require.Equal(t, ccutils.ProbeSignalInconclusive, signal)
++			}
++		})
++	}
 +}

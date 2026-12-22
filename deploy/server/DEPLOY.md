@@ -30,7 +30,7 @@ python3 install.py
 
 ## 2. 配置并启动
 
-配套固定 LiveKit 客户端提交 `1ca3298` 与服务端提交 `0d762b4`（协议 19），包含重复共享停止后的资源回收修复。服务端另应用 H.264 屏幕共享恢复补丁。部署包的 `livekit/` 包含经 SHA-256 校验的 Linux amd64 二进制、Dockerfile、来源记录与许可证，Compose 直接组装镜像。旧本机覆盖文件如果固定了其他 LiveKit 镜像，需同步移除覆盖或更新为 `lycansync-livekit:1.13.11-0d762b4-share-recovery-r3`。源码和重建方法见仓库 `vendor/livekit/README.md`。
+配套固定 LiveKit 客户端提交 `1ca3298` 与服务端提交 `0d762b4`（协议 19），包含重复共享停止后的资源回收修复。服务端另应用 H.264 屏幕共享恢复补丁。部署包的 `livekit/` 包含经 SHA-256 校验的 Linux amd64 二进制、Dockerfile、来源记录与许可证，Compose 直接组装镜像。旧本机覆盖文件如果固定了其他 LiveKit 镜像，需同步移除覆盖或更新为 `lycansync-livekit:1.13.11-0d762b4-share-recovery-r4`。源码和重建方法见仓库 `vendor/livekit/README.md`。
 
 只更新媒体服务时，先保留现行镜像与配置，运行 `docker compose build livekit`。确认语音房无人后，运行 `docker compose up -d --no-deps livekit`，再检查健康、入房与共享。涉及 API 配套升级时，同步备份并更新 API，验收后再发布所需客户端版本。
 
@@ -319,7 +319,7 @@ python3 maintenance/maintain-releases.py /opt/lycansync-invite --apply
 
 后台按账号顺序轮转，每轮最多检查 50 条，耗时达到 5 秒后不再启动下一条，已在执行的请求受各自超时限制。异常按批汇总，最多每 5 分钟告警一次。排查时核对 `rtc_voice_session` 中的 `GRANTING` 和 `STOPPING`，禁止按扫描顺序推断授权结果。
 
-隔离信令回归使用 `LocalRtcApplicationIT` 和 `VoiceSessionApplicationIT`，指定 `-Dlycansync.test.livekit-image=lycansync-livekit:1.13.11-0d762b4-share-recovery-r3`。放行前仍需在同群和跨群核对第三端实际收发、断网恢复、采集停止、远控释放和关联录像可播放。
+隔离信令回归使用 `LocalRtcApplicationIT` 和 `VoiceSessionApplicationIT`，指定 `-Dlycansync.test.livekit-image=lycansync-livekit:1.13.11-0d762b4-share-recovery-r4`。放行前仍需在同群和跨群核对第三端实际收发、断网恢复、采集停止、远控释放和关联录像可播放。
 
 ## 3. 仅内网 VMware 测试
 
