@@ -53,13 +53,16 @@ public class AccessLinkController {
     @Value("${lycansync.multi-device.enabled:false}")
     private boolean multiDevice;
 
-    public record LoginOptions(String mode, String serverName, boolean qqAvailable, boolean initialized, boolean multiDevice) { }
+    public record LoginOptions(String mode, String serverName, boolean qqAvailable, boolean initialized,
+                               boolean multiDevice, String qqAndroidAppId) { }
 
     @GetMapping("/options")
     @SecurityRequirements
     @Operation(summary = "获取服务器支持的登录方式")
     public ResponseEntity<LoginOptions> options() {
-        return noStore(new LoginOptions(settings.getMode(), settings.getServerName(), qq.isEnabled(), lifecycle.state().initialized(), multiDevice));
+        var methods = qq.loginMethods();
+        return noStore(new LoginOptions(settings.getMode(), settings.getServerName(), methods.website(),
+                lifecycle.state().initialized(), multiDevice, methods.androidAppId()));
     }
 
     @PostMapping("/access/preview")

@@ -50,9 +50,21 @@ public class QqConfigurationService {
                 defaults.getAppKey(), defaults.getCallbackUrl()) : saved;
     }
 
-    public boolean isEnabled() {
+    public record LoginMethods(boolean website, String androidAppId) { }
+
+    public LoginMethods loginMethods() {
         QqConfiguration configuration = current();
         // QQ 配置不完整只关闭可选入口，服主仍可登录并修正配置。
-        return configuration.enabled() && configuration.validationError().isEmpty();
+        boolean enabled = configuration.enabled() && configuration.validationError().isEmpty();
+        return new LoginMethods(enabled, enabled ? androidAppId(configuration) : "");
+    }
+
+    String androidAppId(QqConfiguration website) {
+        String id = defaults.getAndroidAppId();
+        return id.matches("[0-9]{5,20}") && !id.equals(website.appId()) ? id : "";
+    }
+
+    public boolean isEnabled() {
+        return loginMethods().website();
     }
 }

@@ -57,7 +57,8 @@ public class AuthConfiguration {
                                 "/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html", "/error",
                                 "/internal/rtc/access", "/internal/rtc/events").permitAll()
                         .requestMatchers("/", "/account", "/privacy", "/terms", "/qq/result", "/site.css", "/site.js", "/qq-login.png", "/site-icon.png",
-                                "/api/auth/qq/start", "/api/auth/qq/authorize", "/api/auth/qq/callback", "/api/auth/qq/result", "/api/auth/qq/exchange").permitAll()
+                                "/api/auth/qq/start", "/api/auth/qq/authorize", "/api/auth/qq/callback", "/api/auth/qq/result",
+                                "/api/auth/qq/exchange", "/api/auth/qq/android").permitAll()
                         .requestMatchers("/api/**").authenticated()
                         .anyRequest().denyAll())
                 .exceptionHandling(errors -> errors

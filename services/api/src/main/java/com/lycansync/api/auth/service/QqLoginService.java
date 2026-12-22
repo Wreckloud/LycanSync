@@ -25,7 +25,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * 有界、短期的 QQ 授权任务；回调验证身份，原发起端确认后才登录或绑定。
+ * 浏览器授权任务经确认后登录或绑定，手机 QQ 仅登录已有绑定。
  *
  * @author Wreckloud
  * @since 2026-11-03
@@ -77,6 +77,26 @@ public class QqLoginService {
             this.expires = expires;
             this.invitationHash = invitationHash;
         }
+    }
+
+    public QqLoginResponse androidLogin(String accessToken, AuthenticatedUser currentUser) {
+        if (currentUser != null) throw invalid("请先退出当前账号，再登录其他账号");
+        QqConfiguration website = requireEnabled();
+        String appId = settings.androidAppId(website);
+        if (appId.isEmpty()) throw new AuthException(HttpStatus.SERVICE_UNAVAILABLE,
+                ApiErrorCode.AUTH_SERVICE_UNAVAILABLE, "此服务器尚未开启手机 QQ 授权，请使用网页登录");
+        String unionId = client.androidUnionId(accessToken, appId);
+        // 腾讯请求不占用事务。与解绑共用锁，授权期间已解除的绑定不能再换取会话。
+        return transactions.execute(status -> {
+            requireInitialized();
+            requireCurrentConfiguration(website);
+            String userId = identities.findLinkedUserId(website.appId(), unionId);
+            if (userId == null) throw new AuthException(HttpStatus.CONFLICT, ApiErrorCode.QQ_WEBSITE_LOGIN_REQUIRED,
+                    "还没有匹配到已绑定的账号，请先用同一个 QQ 完成一次网页登录");
+            AuthUser user = users.findUserProfile(UUID.fromString(userId));
+            if (user == null) throw invalid("关联账号已不存在，请联系服主");
+            return new QqLoginResponse(sessions.issueSession(user, AuthSecrets.generate()), user, false);
+        });
     }
 
     public Start start(String challenge, boolean desktop, boolean binding, AuthenticatedUser user) {
@@ -192,7 +212,7 @@ public class QqLoginService {
             requireReady(flow);
             QqLoginResponse response = transactions.execute(status -> {
                 requireInitialized();
-                requireCurrentConfiguration(flow);
+                requireCurrentConfiguration(flow.configuration);
                 UUID userId = confirmWebsiteIdentity(flow);
                 AuthUser user;
                 if (userId == null) {
@@ -314,7 +334,7 @@ public class QqLoginService {
         String key = AuthSecrets.hash(request);
         Pending flow = pendingFlow(key);
         // 配置查询不占用全局锁，查询期间解绑或过期的任务不能继续。
-        requireCurrentConfiguration(flow);
+        requireCurrentConfiguration(flow.configuration);
         if (pendingFlow(key) != flow) throw invalid("登录请求已过期，请重新发起授权");
         return flow;
     }
@@ -357,8 +377,8 @@ public class QqLoginService {
         return configuration;
     }
 
-    private void requireCurrentConfiguration(Pending flow) {
-        if (!flow.configuration.equals(requireEnabled())) throw invalid("QQ 登录配置已更新，请重新发起授权");
+    private void requireCurrentConfiguration(QqConfiguration configuration) {
+        if (!configuration.equals(requireEnabled())) throw invalid("QQ 登录配置已更新，请重新发起授权");
     }
 
     private Instant now() { return Instant.now(systemClock); }

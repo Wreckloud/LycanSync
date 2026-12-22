@@ -41,6 +41,7 @@ lycansync:
   qq:
     enabled: ${QQ_ENABLED:false}
     app-id: ${QQ_APP_ID:}
+    android-app-id: ${QQ_ANDROID_APP_ID:}
     app-key: ${QQ_APP_KEY:}
     callback-url: ${QQ_CALLBACK_URL:}
   audio:
