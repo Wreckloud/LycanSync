@@ -237,6 +237,7 @@ export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, alias
   };
   const native = snapshot.native;
   const stall = native?.microphoneDelivery?.mainStallContext;
+  const echo = native?.microphoneCapture?.echoMetrics;
   const recordingPhase = native?.recording && ['idle', 'starting', 'recording', 'stopping', 'saved', 'failed'].includes(native.recording.phase)
     ? native.recording.phase : null;
   return {
@@ -433,6 +434,11 @@ export function diagnosticReportSample(snapshot: MediaDiagnosticsSnapshot, alias
         framesReceived: numeric(native.microphoneCapture.framesReceived),
         pushToTalk: typeof native.microphoneCapture.pushToTalk === 'boolean' ? native.microphoneCapture.pushToTalk : null,
         transmissionAllowed: typeof native.microphoneCapture.transmissionAllowed === 'boolean' ? native.microphoneCapture.transmissionAllowed : null,
+        echoMetrics: echo ? {
+          enabled: typeof echo.enabled === 'boolean' ? echo.enabled : null,
+          active: typeof echo.active === 'boolean' ? echo.active : null,
+          referenceFrames: numeric(echo.referenceFrames), resets: numeric(echo.resets), delayMs: numeric(echo.delayMs),
+        } : null,
         processingMetrics: native.microphoneCapture.processingMetrics ? {
           samples: numeric(native.microphoneCapture.processingMetrics.samples),
           limitedSamples: numeric(native.microphoneCapture.processingMetrics.limitedSamples),

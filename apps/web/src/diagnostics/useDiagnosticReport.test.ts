@@ -1203,6 +1203,8 @@ it('OBS 摘要分开记录宿主、页面和编码帧率，纹理桥丢帧只取
     requestedFrameRate: 120, captureFrameRate: 30, deliveryFrameRate: 30, frameRateAdjustmentFailed: false };
   const next = structuredClone(first);
   Object.assign(next.native!, { framesReceived: 320, framesProcessed: 270, obsBridgeDroppedFrames: 50 });
+  const echoMetrics = { enabled: true, active: false, referenceFrames: 48000, resets: 3, delayMs: 0 };
+  Object.assign(next.native!.microphoneCapture!, { echoMetrics: { ...echoMetrics, deviceId: 'private-output' } });
   Object.assign(next.native!.obsRender!, { elapsedMs: 4000, totalFrames: 240, laggedFrames: 4, averageRenderMs: 2 });
   next.obsRenderInterval = { elapsedMs: 2000, totalFrames: 120, laggedFrames: 4, renderedFps: 58, laggedPercent: 3.33 };
   next.nativeInterval = { elapsedMs: 2000, framesReceived: 120, framesProcessed: 90, receivedFps: 60, processedFps: 45,
@@ -1222,7 +1224,9 @@ it('OBS 摘要分开记录宿主、页面和编码帧率，纹理桥丢帧只取
   expect(result.schemaVersion).toBe(15);
   expect(result.summary.segments).toHaveLength(1);
   expect(result.samples[0].native).toMatchObject({ helperVersion: '32.2.2', captureBackend: 'obsLibobs' });
-  expect(result.samples[0].native.microphoneCapture).toEqual({ sourceState: 1, sourceFrames: 48000, framesReceived: 47040, pushToTalk: true, transmissionAllowed: false, processingMetrics: null });
+  expect(result.samples[0].native.microphoneCapture).toEqual({ sourceState: 1, sourceFrames: 48000, framesReceived: 47040,
+    pushToTalk: true, transmissionAllowed: false, echoMetrics: null, processingMetrics: null });
+  expect(result.samples[1].native.microphoneCapture.echoMetrics).toEqual(echoMetrics);
   expect(result.samples[0].native.microphoneDelivery).toMatchObject({ lastMainStallMs: 1100,
     mainStallWindowMs: 1350, mainStallThreadCpuMs: 0,
     lastDropAgeMs: 18, lastDropPipeGapMs: 9, lastDropBatchChunks: 1, lastDropAckWaitMs: 320,
