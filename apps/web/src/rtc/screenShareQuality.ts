@@ -89,11 +89,11 @@ export function screenShareContentHint(id: ScreenShareQualityId, custom?: Custom
 
 export const SCREEN_SHARE_LOWER_LAYER_FPS = 30;
 
-export function canPublishScreenShareMiddleLayer(id: ScreenShareQualityId, dimensions?: { width: number; height: number }) {
-  if (!dimensions || id !== 'standard') return false;
+function canPublishScreenShareMiddleLayer(id: ScreenShareQualityId, dimensions?: { width: number; height: number }) {
+  if (!dimensions || (id !== 'standard' && id !== 'highFrameRate')) return false;
   const { width, height } = dimensions;
   const shortSide = Math.min(width, height);
-  // 标准档中层按 2/3 缩放，热切高码率时改为 1/2，保留两种缩放需要的对齐。
+  // 首次发布决定层数。标准与高码率互切时，两种缩放都需要对齐。
   return shortSide >= 960 && shortSide <= 1080 && width % 12 === 0 && height % 12 === 0;
 }
 
@@ -120,7 +120,7 @@ export function screenShareLowerLayers(dimensions: { width: number; height: numb
     return [thumbnail];
   }
   const { width, height } = dimensions;
-  // 标准优先保留 720p；已协商三层时热切高码率，用半尺寸给快速运动留余量。
+  // 标准优先保留 720p，高码率用半尺寸给快速运动留余量。
   const motion = preference === 'maintain-framerate';
   const motionHalfSize = motion && width % 4 === 0 && height % 4 === 0;
   const shortSide = Math.min(width, height);
@@ -133,6 +133,22 @@ export function screenShareLowerLayers(dimensions: { width: number; height: numb
     ? thumbnail : new VideoPreset(width / 4, height / 4, thumbnail.encoding.maxBitrate, thumbnail.encoding.maxFramerate, 'medium');
   preview.encoding.maxBitrate = Math.min(preview.encoding.maxBitrate, Math.floor(midRate / 2));
   return [preview, mid];
+}
+
+export function screenSharePublishOptions(id: ScreenShareQualityId, source: {
+  custom?: CustomScreenShareQuality;
+  nativeFrame?: { width: number; height: number };
+  trackDimensions?: { width: number; height: number };
+}) {
+  const preset = screenShareVideoPreset(id, source.custom, source.nativeFrame);
+  const dimensions = source.nativeFrame ?? source.trackDimensions;
+  const middle = canPublishScreenShareMiddleLayer(id, dimensions);
+  const degradationPreference = screenShareDegradationPreference(id, source.custom);
+  return {
+    screenShareEncoding: preset.encoding,
+    screenShareSimulcastLayers: screenShareLowerLayers(dimensions ?? preset, middle, preset.encoding.maxBitrate, degradationPreference),
+    degradationPreference,
+  };
 }
 
 export function readScreenShareQuality(): { quality: ScreenShareQualityId; customQuality: CustomScreenShareQuality } {

@@ -22,7 +22,7 @@ test('共享指令到画面响应及音画偏差', async ({}, testInfo) => {
     const result = await page.evaluate(async ({ url, publisherToken, receiverToken, options, seconds }) => {
       const sdk = (window as unknown as { livekit: typeof import('livekit-client') }).livekit;
       const { observeScreenShareView } = await import('/screenShareViewing.js' as string) as typeof import('../../src/rtc/screenShareViewing');
-      const { screenShareQuality, screenShareThumbnailPreset } = await import('/screenShareQuality.js' as string) as typeof import('../../src/rtc/screenShareQuality');
+      const { screenShareQuality, screenSharePublishOptions } = await import('/screenShareQuality.js' as string) as typeof import('../../src/rtc/screenShareQuality');
       const quality = screenShareQuality('highFrameRate');
       const publisher = new sdk.Room({ adaptiveStream: false, dynacast: true });
       const receiver = new sdk.Room({ adaptiveStream: false });
@@ -179,8 +179,7 @@ test('共享指令到画面响应及音画偏差', async ({}, testInfo) => {
         await publisher.connect(url, publisherToken, options);
         await publisher.localParticipant.publishTrack(track, {
           source: sdk.Track.Source.ScreenShare, videoCodec: 'h264', simulcast: true,
-          screenShareEncoding: { maxBitrate: quality.bitrate, maxFramerate: quality.fps, priority: 'medium' },
-          screenShareSimulcastLayers: [screenShareThumbnailPreset()], degradationPreference: 'maintain-framerate',
+          ...screenSharePublishOptions('highFrameRate', { trackDimensions: canvas }),
         });
         await publisher.localParticipant.publishTrack(sound.stream.getAudioTracks()[0], { source: sdk.Track.Source.ScreenShareAudio });
         await wait(4000);

@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { SCREEN_SHARE_QUALITIES, SCREEN_SHARE_RESOLUTIONS, SCREEN_SHARE_FRAME_RATES,
-  canPublishScreenShareMiddleLayer, readScreenShareQuality, saveScreenShareQuality, screenShareDegradationPreference, screenShareLowerLayers, screenShareQuality, screenShareThumbnailPreset, screenShareVideoPreset } from './screenShareQuality';
+  readScreenShareQuality, saveScreenShareQuality, screenShareDegradationPreference, screenShareLowerLayers, screenSharePublishOptions, screenShareQuality, screenShareThumbnailPreset, screenShareVideoPreset } from './screenShareQuality';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -54,14 +54,31 @@ it('1080p 高码率与标准档给弱网观看者不同的中层预算', () => {
     .toMatchObject({ width: 1280, height: 708 });
 });
 
-it('首次发布只为可整除缩放的高清标准画面增加中层，高码率沿用双层', () => {
+it('高码率首次发布保留 1080p60，按实际横竖画面增加半尺寸中层', () => {
   const full = { width: 1920, height: 1080 };
-  expect(canPublishScreenShareMiddleLayer('standard', full)).toBe(true);
-  expect(canPublishScreenShareMiddleLayer('highFrameRate', full)).toBe(false);
-  expect(canPublishScreenShareMiddleLayer('economy', full)).toBe(false);
-  expect(canPublishScreenShareMiddleLayer('custom', full)).toBe(false);
-  for (const dimensions of [undefined, { width: 1920, height: 1062 }, { width: 1280, height: 720 }]) {
-    expect(canPublishScreenShareMiddleLayer('standard', dimensions)).toBe(false);
+  expect(screenSharePublishOptions('highFrameRate', { nativeFrame: full })).toMatchObject({
+    degradationPreference: 'maintain-framerate',
+    screenShareEncoding: { maxBitrate: 12_000_000, maxFramerate: 60 },
+    screenShareSimulcastLayers: [
+      { width: 480, height: 270, encoding: { maxBitrate: 500_000, maxFramerate: 30 } },
+      { width: 960, height: 540, encoding: { maxBitrate: 1_500_000, maxFramerate: 30 } },
+    ],
+  });
+  const portrait = screenSharePublishOptions('highFrameRate', { trackDimensions: { width: 1080, height: 1920 } });
+  expect(portrait.screenShareSimulcastLayers[1]).toMatchObject({ width: 540, height: 960 });
+});
+
+it('仅为对齐的标准和高码率画面增加中层，尺寸未知时不按预设猜测', () => {
+  const full = { width: 1920, height: 1080 };
+  expect(screenSharePublishOptions('standard', { nativeFrame: full }).screenShareSimulcastLayers[1]).toMatchObject({ width: 1280, height: 720 });
+  for (const id of ['economy', 'custom'] as const) {
+    expect(screenSharePublishOptions(id, { nativeFrame: full }).screenShareSimulcastLayers).toHaveLength(1);
+  }
+  for (const id of ['standard', 'highFrameRate'] as const) {
+    expect(screenSharePublishOptions(id, {}).screenShareSimulcastLayers).toHaveLength(1);
+    for (const nativeFrame of [{ width: 1920, height: 1062 }, { width: 1280, height: 720 }, { width: 2560, height: 1440 }]) {
+      expect(screenSharePublishOptions(id, { nativeFrame, trackDimensions: full }).screenShareSimulcastLayers).toHaveLength(1);
+    }
   }
 });
 

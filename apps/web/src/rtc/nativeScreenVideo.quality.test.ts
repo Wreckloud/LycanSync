@@ -248,6 +248,23 @@ it('双层切换同时更新主层与缩略层，保持 RID、暂停状态和采
   } finally { await session.stop(); }
 });
 
+it('三层在高码率与标准间往返时更新中层和重发布参数，保留暂停状态', async () => {
+  const { session, sender, track } = await createSession(true);
+  try {
+    const parameters = sender.getParameters();
+    parameters.encodings.push({ ...parameters.encodings[1], rid: 'f' });
+    parameters.encodings[1] = { rid: 'h', active: false, maxBitrate: 1_500_000, maxFramerate: 30, scaleResolutionDownBy: 2 };
+    await sender.setParameters(parameters);
+    await session.configureQuality('standard');
+    expect(sender.getParameters().encodings[1]).toMatchObject({ rid: 'h', active: false, maxBitrate: 2_000_000, scaleResolutionDownBy: 1.5 });
+    await session.configureQuality('highFrameRate');
+    expect(sender.getParameters().encodings).toEqual(parameters.encodings);
+    expect(track.publishOptions).toMatchObject({ screenShareSimulcastLayers: [
+      { width: 480, height: 270 }, { width: 960, height: 540, encoding: { maxBitrate: 1_500_000 } },
+    ] });
+  } finally { await session.stop(); }
+});
+
 it('三层热切省流档后中层小于主画面，保持 SDK 暂停状态与轨道身份', async () => {
   const { session, sender, track } = await createSession(true);
   try {

@@ -23,7 +23,7 @@ import { nativeScreenAudioMode, resolveNativeScreenAudioCapability, type NativeS
 import { REMOTE_CONTROL_TOPIC, type RemoteControlInput } from './remoteControl';
 import { RemoteControlSession, type RemoteControlShare } from './remoteControlSession';
 import { SCREEN_ANNOTATIONS_TOPIC, useScreenAnnotations, type AnnotationOverlayPath } from './screenAnnotations';
-import { DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY, DEFAULT_SCREEN_SHARE_QUALITY, recommendedScreenShareQuality, validateCustomScreenShareQuality, canPublishScreenShareMiddleLayer, screenShareContentHint, screenShareDegradationPreference, screenShareLowerLayers, screenShareQuality, screenShareThumbnailPreset, screenShareVideoPreset, type CustomScreenShareQuality, type ScreenShareQualityId } from './screenShareQuality';
+import { DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY, DEFAULT_SCREEN_SHARE_QUALITY, recommendedScreenShareQuality, validateCustomScreenShareQuality, screenShareContentHint, screenSharePublishOptions, screenShareQuality, screenShareThumbnailPreset, screenShareVideoPreset, type CustomScreenShareQuality, type ScreenShareQualityId } from './screenShareQuality';
 import { syncScreenShareViewing } from './screenShareViewing';
 import { startRoomLatency } from './roomLatency';
 import type { FileTrafficState } from '../../electron/chat-pacing.mjs';
@@ -1597,17 +1597,12 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       const publishResults = await Promise.allSettled(capturedTracks.map((track) => {
         if (track.source === Track.Source.ScreenShare || (nativeVideo && track === nativeVideo.track)) {
           const nativeFrame = nativeVideo?.frameDimensions;
-          const sharePreset = screenShareVideoPreset(selectedQuality, selectedCustomQuality, nativeFrame);
-          const dimensions = nativeFrame ?? track.dimensions;
-          const middle = canPublishScreenShareMiddleLayer(selectedQuality, dimensions);
-          const degradationPreference = screenShareDegradationPreference(selectedQuality, selectedCustomQuality);
           return participant.publishTrack(track, {
             source: Track.Source.ScreenShare,
-            screenShareEncoding: sharePreset.encoding,
             videoCodec: 'h264', simulcast: true,
-            screenShareSimulcastLayers: screenShareLowerLayers(dimensions ?? sharePreset, middle, sharePreset.encoding.maxBitrate, degradationPreference),
-            // 降级偏好只作用于本次共享，不改变房间其他视频的策略。
-            degradationPreference,
+            ...screenSharePublishOptions(selectedQuality, {
+              custom: selectedCustomQuality, nativeFrame, trackDimensions: nativeFrame ? undefined : track.dimensions,
+            }),
           });
         }
         return participant.publishTrack(track, SCREEN_AUDIO_OPTIONS);
