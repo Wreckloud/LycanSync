@@ -236,6 +236,7 @@ const composerViewport = ref<HTMLElement | null>(null);
 const composerContent = ref<HTMLElement | null>(null);
 const resizeMessageInput = useComposerHeight(messageInput, composerViewport, composerContent);
 const MESSAGE_GROUP_MAX_GAP_MS = 5 * 60_000;
+const CONVERSATION_BREAK_MS = 30 * 60_000;
 let calendarTimer: ReturnType<typeof setTimeout> | null = null;
 let disposed = false;
 
@@ -901,17 +902,16 @@ function refreshCalendar() {
   calendarTimer = setTimeout(refreshCalendar, midnight.getTime() - now.getTime() + 100);
 }
 
-function startsNewDate(message: ChatMessage, index: number) {
-  return index === 0 || localDateKey(messages.value[index - 1].createdAt) !== localDateKey(message.createdAt);
-}
-
-function startsNewMessageGroup(message: ChatMessage, index: number) {
-  if (startsNewDate(message, index)) return true;
-  const previous = messages.value[index - 1];
+// 日期和系统提示已分隔对话，翻页或删除后按相邻的可见消息重新判断。
+const messageBreaks = computed(() => messages.value.map((message, index, rows) => {
+  const previous = rows[index - 1];
+  if (!previous || localDateKey(previous.createdAt) !== localDateKey(message.createdAt)) return 'date';
+  if (isChatSystemNotice(previous) || isChatSystemNotice(message)) return 'group';
   const gap = Date.parse(message.createdAt) - Date.parse(previous.createdAt);
-  return isChatSystemNotice(previous) || previous.senderUserId !== message.senderUserId
-    || gap < 0 || gap > MESSAGE_GROUP_MAX_GAP_MS;
-}
+  if (gap >= CONVERSATION_BREAK_MS) return 'pause';
+  if (previous.senderUserId !== message.senderUserId || gap < 0 || gap > MESSAGE_GROUP_MAX_GAP_MS) return 'group';
+  return 'continuation';
+}));
 
 function refreshOnActivation() {
   if (document.visibilityState === 'hidden') return;
@@ -998,19 +998,21 @@ onScopeDispose(() => {
         </div>
         <p v-else-if="initialLoaded && !messages.length" class="chat-initial-state is-empty" role="status">还没有消息</p>
         <template v-for="(message, index) in messages" :key="message.id">
-          <div v-if="startsNewDate(message, index)" class="chat-date-divider"><time :datetime="message.createdAt">{{ formatMessageDateDivider(message.createdAt) }}</time></div>
+          <div v-if="messageBreaks[index] === 'date'" class="chat-date-divider"><time :datetime="message.createdAt">{{ formatMessageDateDivider(message.createdAt) }}</time></div>
           <article v-if="isChatSystemNotice(message)" class="chat-message chat-system-notice" :id="`chat-message-${message.id}`" :data-message-id="message.id" tabindex="-1">
             <span>{{ message.content }}</span>
           </article>
           <article v-else class="chat-message" :id="`chat-message-${message.id}`" :data-message-id="message.id"
-            :data-transfer-status="message.attachment?.transferStatus" tabindex="-1" :class="{ 'is-editing': editing?.id === message.id, 'is-own': message.senderUserId === user.id, 'is-text': message.type === 'TEXT', 'is-grouped': !startsNewMessageGroup(message, index) }">
-            <template v-if="startsNewMessageGroup(message, index)">
+            :data-transfer-status="message.attachment?.transferStatus" tabindex="-1"
+            :class="{ 'is-editing': editing?.id === message.id, 'is-own': message.senderUserId === user.id, 'is-text': message.type === 'TEXT',
+              'is-grouped': messageBreaks[index] === 'continuation', 'after-pause': messageBreaks[index] === 'pause' }">
+            <template v-if="messageBreaks[index] !== 'continuation'">
               <img v-if="senderAvatar(message)" class="chat-message-avatar" :src="senderAvatar(message)" alt="" />
               <span v-else class="chat-message-avatar chat-message-initial">{{ senderName(message).slice(0, 1) }}</span>
             </template>
             <span v-else class="chat-message-avatar-placeholder" aria-hidden="true" />
             <div class="chat-message-body">
-              <div v-if="startsNewMessageGroup(message, index)" class="chat-message-meta">
+              <div v-if="messageBreaks[index] !== 'continuation'" class="chat-message-meta">
                 <button v-if="message.senderDeletedAt" type="button" class="chat-historical-sender"
                   @click="showHistoricalProfile(message, $event.currentTarget as HTMLElement)">{{ senderName(message) }}</button>
                 <strong v-else>{{ senderName(message) }}</strong>

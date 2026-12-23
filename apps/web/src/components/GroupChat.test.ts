@@ -84,7 +84,7 @@ function setup(cache: AccountCache | null = null) {
   // 真实组件的任务、监听和销毁；只替换网络、DOM 与图片边界，不启动浏览器或传输文件。
   const chat = scope.run(() => runInNewContext(`${compiled}\n({ ...synchronization, ...scroll, handleVisibilityChange, submit, addSticker, enqueueFiles, attachmentKind, pendingPreview,
     text, attachmentErrors, syncError, retrySync, pendingAttachments, removePendingAttachment, canSend, initialLoadingHint, historyLoadingHint, refreshCalendar, calendarNow, senderName, senderAvatar, messageInput,
-    setScrollPreference: value => { Object.assign(scrollPreference, value); } })`, {
+    messageBreaks, setScrollPreference: value => { Object.assign(scrollPreference, value); } })`, {
     computed, reactive, ref, watch, nextTick, onScopeDispose, useLoadingHint, useComposerHeight: () => () => {}, onMounted: () => {}, defineProps: () => props, defineEmits: () => emit,
     inject: (key: symbol) => key === CHAT_TRANSFERS ? transfers : cache,
     CHAT_TRANSFERS, ACCOUNT_CACHE: Symbol(), uploadLimits,
@@ -99,6 +99,7 @@ function setup(cache: AccountCache | null = null) {
     attachmentKind(item: unknown): string | undefined;
     pendingPreview: { value: unknown };
     senderName(message: ChatMessage): string; senderAvatar(message: ChatMessage): string;
+    messageBreaks: { value: string[] };
     messageInput: { value: unknown };
     refresh: () => Promise<number | null>; pollMessages: () => Promise<void>; refreshOnReconnect(): void;
     submit: (restoreFocus?: boolean) => Promise<void>;
@@ -121,6 +122,24 @@ function setup(cache: AccountCache | null = null) {
   };
   return { scope, props, chat, findMessages, sendMessage, sendFile, fetchMedia, document, emit, transfers, uploadLimits, compressChatImage, chatUploadImageThumbnail };
 }
+
+it('同日满半小时才分段，保留五分钟连续发言，系统提示与跨日不叠加留白', () => {
+  const { scope, chat } = setup();
+  const at = (time: string) => ({ ...message(time), createdAt: '2026-10-14T' + time });
+  try {
+    chat.messages.value = [
+      at('09:00:00'), at('09:05:00'), at('09:10:01'), at('09:40:00'), at('10:10:00'),
+      { ...at('10:15:00'), deleted: true }, { ...at('10:40:00'), senderUserId: 'peer' },
+      { ...at('11:20:00'), type: 'MEMBER_JOINED' }, at('12:00:00'),
+      { ...message('tomorrow'), createdAt: '2026-10-15T09:00:00' },
+    ];
+    expect(chat.messageBreaks.value).toEqual([
+      'date', 'continuation', 'group', 'group', 'pause', 'pause', 'group', 'group', 'date',
+    ]);
+    chat.messages.value.unshift(at('08:30:00'));
+    expect(chat.messageBreaks.value.slice(0, 3)).toEqual(['date', 'pause', 'continuation']);
+  } finally { scope.stop(); }
+});
 
 it.each([false, true])('只随文件登记发送已经生成的封面，后发文字保持顺序（就绪 %s）', async ready => {
   const f = setup();

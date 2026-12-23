@@ -80,6 +80,7 @@
   background: color-mix(in srgb, var(--accent) 9%, transparent);
   box-shadow: -2px 0 var(--accent);
 }
+.chat-message.after-pause { margin-top: 20px; }
 .chat-message.is-grouped { margin-top: -9px; }
 .chat-message.is-own.is-text + .chat-message.is-grouped:not(.is-text) { margin-top: -3px; }
 .chat-message.is-text + .chat-message.is-grouped.is-text { margin-top: calc(0px - var(--chat-message-gap)); }
