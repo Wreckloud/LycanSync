@@ -74,7 +74,7 @@ describe('NativeScreenVideoSession', () => {
     };
     const generator = { writable: new WritableStream<VideoFrame>({ write: frame => { frames.push(frame); } }), stop: vi.fn() };
     const session = new NativeScreenVideoSession(desktop, { maxFps: 60,
-      captureSettings: { hideBorder: true, hideCursor: false, followGame: 'league' },
+      captureSettings: { hideBorder: true, hideCursor: false },
       createGenerator: () => generator as never, createLocalTrack: () => track as never,
       onError, onGameSourceChanging: changing, onGameSourceChanged: changed });
     const start = async () => {

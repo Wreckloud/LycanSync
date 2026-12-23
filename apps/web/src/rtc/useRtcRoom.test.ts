@@ -1100,7 +1100,7 @@ describe('room media lifecycle', () => {
   it('游戏自动跟随只切换共享声音来源，保留视频发布和麦克风，手动关声音后不自动重开', async () => {
     configureNativeScreenDesktop({ screenAudio: true });
     rtcMocks.selectedSources.mockResolvedValue({ sourceId: 'window:1:0', shareAudio: true,
-      captureSettings: { hideCursor: false, hideBorder: true, followGame: 'league' } });
+      captureSettings: { hideCursor: false, hideBorder: true } });
     const scope = effectScope();
     const rtc = scope.run(() => useRtcRoom({ inputGain: 1,
       processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: false },
@@ -1133,7 +1133,7 @@ describe('room media lifecycle', () => {
   it('联盟切换完成不等待声音重新就绪，等待声音时仍可调整画质', async () => {
     configureNativeScreenDesktop({ screenAudio: true });
     rtcMocks.selectedSources.mockResolvedValue({ sourceId: 'window:1:0', shareAudio: true,
-      captureSettings: { hideCursor: false, hideBorder: true, followGame: 'league' } });
+      captureSettings: { hideCursor: false, hideBorder: true } });
     const scope = effectScope();
     const rtc = scope.run(() => useRtcRoom({ inputGain: 1,
       processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: false },

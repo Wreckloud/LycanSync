@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onScopeDispose, ref, useId, watch } from 'vue';
+import { computed, nextTick, onMounted, onScopeDispose, ref, useId } from 'vue';
 import { ChevronRight, Monitor } from '@lucide/vue';
 import { DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY, SCREEN_SHARE_QUALITIES, screenShareQuality, type CustomScreenShareQuality, type ScreenShareQualityId } from '../rtc/screenShareQuality';
 import SegmentedControl from './SegmentedControl.vue';
@@ -31,12 +31,13 @@ const sourcesElement = ref<HTMLDivElement | null>(null);
 const captureSettings = ref<ScreenSharePreferences>({ hideCursor: false, hideBorder: false, windowMethod: 'auto' });
 const borderSupport = ref<boolean>();
 const settingsError = ref('');
-const followGame = ref(false);
-watch(() => props.selectedId, () => { followGame.value = false; });
 const sources = computed(() => props.sources.filter((source) => source.type === props.sourceType));
 const quality = computed(() => screenShareQuality(props.quality, props.customQuality));
 const borderNotice = computed(() => {
-  if (props.sourceType !== 'window' || captureSettings.value.windowMethod === 'game') return '';
+  if (props.sourceType !== 'window') return '';
+  if (captureSettings.value.windowMethod === 'game') {
+    return props.followGameAvailable ? '大厅使用窗口采集，可能显示系统边框。' : '';
+  }
   if (borderSupport.value === false) return captureSettings.value.windowMethod === 'window'
     ? '共享此窗口时，Windows 会显示系统边框。'
     : '自动模式下，部分窗口支持无框采集，其他窗口可能会显示系统边框。';
@@ -86,10 +87,8 @@ onScopeDispose(() => {
 
 function confirm() {
   if (!canConfirm.value) return;
-  // 选择器已说明可能出现系统边框；点击开始只确认本次所选窗口，不保存长期许可。
+  // 边框和采集方式仅对本次共享生效。
   emit('confirm', { ...captureSettings.value,
-    ...(followGame.value && props.followGameAvailable && props.sourceType === 'window'
-      && (captureSettings.value.windowMethod ?? 'auto') === 'auto' ? { followGame: 'league' as const } : {}),
     windowMethod: props.sourceType === 'window' ? captureSettings.value.windowMethod : 'auto',
     hideBorder: props.sourceType !== 'window' || captureSettings.value.windowMethod === 'game' }, pictureOnly.value);
 }
@@ -143,7 +142,7 @@ defineExpose({ sourcesElement });
         <div class="capture-quality">
           <div id="capture-quality-description" class="capture-quality-description" role="tabpanel"
             :aria-labelledby="`capture-quality-${quality.id}`"><strong>{{ quality.description }}</strong><span>{{ quality.guidance }}</span>
-            <p v-if="borderNotice" class="capture-border-notice">{{ borderNotice }}</p></div>
+            <p v-if="borderNotice" class="capture-notice">{{ borderNotice }}</p></div>
           <SegmentedControl class="capture-quality-tabs" :model-value="quality.id" :options="SCREEN_SHARE_QUALITIES"
             label="共享画质" tabs id-prefix="capture-quality" controls="capture-quality-description"
             @update:model-value="emit('update:quality', $event)" />
@@ -171,10 +170,9 @@ defineExpose({ sourcesElement });
             <ChevronRight :size="12" aria-hidden="true" class="disclosure-arrow" :class="{ 'is-open': advancedOpen }" />高级选项
           </button>
         </div>
-        <label v-if="followGameAvailable && sourceType === 'window' && (captureSettings.windowMethod ?? 'auto') === 'auto'"
-          class="capture-audio-option capture-game-follow">
-          <input v-model="followGame" type="checkbox" />跟随英雄联盟大厅与对局（包括大厅聊天画面）
-        </label>
+        <p v-if="followGameAvailable && sourceType === 'window'" class="capture-notice">
+          英雄联盟会自动切换大厅和对局，大厅聊天也会共享。
+        </p>
         <footer class="card-actions">
           <button type="button" class="settings-button" @click="emit('close')">取消</button>
           <InlineFeedback class="card-feedback" :message="error || settingsError || (audioFailed ? '无法检查共享音频，本次可仅共享画面。' : '')"
@@ -196,7 +194,7 @@ defineExpose({ sourcesElement });
 .capture-content { display: flex; flex-direction: column; max-height: calc(100dvh - 34px); overflow-y: auto; padding: 24px; }
 .capture-header, .capture-tabs, .capture-quality, .card-actions { flex-shrink: 0; }
 .capture-dialog :deep(.inline-feedback) { flex-shrink: 0; }
-.capture-border-notice { margin: 0; color: var(--muted); font-size: 12px; line-height: 18px; }
+.capture-notice { margin: 0; color: var(--muted); font-size: 12px; line-height: 18px; }
 .capture-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .capture-header h2 { margin: 0; font-size: 22px; line-height: 32px; }
 .capture-header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
@@ -213,7 +211,6 @@ defineExpose({ sourcesElement });
 .capture-source-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 20px; }
 .capture-source-selected { position: absolute; right: 6px; bottom: 6px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; background: var(--accent); color: white; }
 .capture-audio-option { display: flex; align-items: center; flex-shrink: 0; gap: 8px; font-size: 13px; line-height: 20px; }
-.capture-game-follow { margin: 12px 0; }
 .capture-audio-option input { margin: 0; }
 .capture-advanced { margin: 4px 0; font-size: 13px; line-height: 20px; }
 .capture-advanced-content { display: grid; gap: 8px; padding-top: 8px; }
