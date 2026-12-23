@@ -1197,12 +1197,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
           if (!isCurrentTask() || !confirmed) return;
           confirmMicrophoneStop = undefined;
         }
-        const nativeSettings: NativeMicrophoneSettings = {
-          inputGain: microphoneInputGain,
-          noiseSuppression: microphoneProcessing.noiseSuppression,
-          autoGainControl: microphoneProcessing.autoGainControl,
-          voiceEnhancement: microphoneProcessing.voiceEnhancement, echoCancellation: microphoneProcessing.echoCancellation,
-        };
+        const nativeSettings: NativeMicrophoneSettings = { ...microphoneProcessing, inputGain: microphoneInputGain };
         nativeMicrophone = new NativeMicrophoneAudioSession(desktop, {
           deviceId: microphoneInputDeviceId,
           pushToTalk: microphonePushToTalk,
@@ -1783,46 +1778,28 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     if (requestRoom && activeRoom.value === requestRoom) await synchronizeMicrophone();
   }
 
+  async function configureNativeMicrophone(session: NativeMicrophoneAudioSession) {
+    const requestRoom = activeRoom.value;
+    try {
+      await session.configure({ ...microphoneProcessing, inputGain: microphoneInputGain });
+    } catch {
+      if (requestRoom && activeRoom.value === requestRoom && nativeMicrophoneSession === session) {
+        notice.value = '麦克风设置未能应用。';
+      }
+    }
+  }
+
   function setMicrophoneInputGain(value: number) {
     microphoneInputGain = normalizeAudioVolume(value);
     microphoneProcessor?.setInputGain(microphoneInputGain);
-    const requestRoom = activeRoom.value;
-    const requestSession = nativeMicrophoneSession;
-    if (requestSession) {
-      void requestSession.configure({
-        inputGain: microphoneInputGain,
-        noiseSuppression: microphoneProcessing.noiseSuppression,
-        autoGainControl: microphoneProcessing.autoGainControl,
-        voiceEnhancement: microphoneProcessing.voiceEnhancement, echoCancellation: microphoneProcessing.echoCancellation,
-      }).catch(() => {
-        if (requestRoom && activeRoom.value === requestRoom && nativeMicrophoneSession === requestSession) {
-          notice.value = '麦克风设置未能应用。';
-        }
-      });
-    }
+    if (nativeMicrophoneSession) void configureNativeMicrophone(nativeMicrophoneSession);
   }
 
   async function setMicrophoneProcessing(settings: AudioProcessingSettings) {
     microphoneProcessing = { ...settings };
     microphoneProcessor?.setVoiceEnhancement(settings.voiceEnhancement);
-    const requestRoom = activeRoom.value;
-    const requestSession = nativeMicrophoneSession;
-    if (requestSession) {
-      try {
-        await requestSession.configure({
-          inputGain: microphoneInputGain,
-          noiseSuppression: settings.noiseSuppression,
-          autoGainControl: settings.autoGainControl,
-          voiceEnhancement: settings.voiceEnhancement, echoCancellation: settings.echoCancellation,
-        });
-      } catch {
-        if (requestRoom && activeRoom.value === requestRoom && nativeMicrophoneSession === requestSession) {
-          notice.value = '麦克风设置未能应用。';
-        }
-      }
-      return;
-    }
-    const trackRoom = requestRoom;
+    if (nativeMicrophoneSession) return configureNativeMicrophone(nativeMicrophoneSession);
+    const trackRoom = activeRoom.value;
     const track = trackRoom?.localParticipant.getTrackPublication(Track.Source.Microphone)?.track;
     if (!(track instanceof LocalAudioTrack)) return;
     const mediaTrack = track.mediaStreamTrack;

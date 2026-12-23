@@ -176,12 +176,7 @@ export function useMicrophoneTest(options: MicrophoneTestOptions) {
               void stop();
             },
           });
-          const track = await current.native.start(crypto.randomUUID(), {
-            inputGain: preferences.inputGain.value,
-            noiseSuppression: preferences.processing.noiseSuppression,
-            autoGainControl: preferences.processing.autoGainControl,
-            voiceEnhancement: preferences.processing.voiceEnhancement, echoCancellation: preferences.processing.echoCancellation,
-          });
+          const track = await current.native.start(crypto.randomUUID(), { ...preferences.processing, inputGain: preferences.inputGain.value });
           current.sourceTrack = track.mediaStreamTrack;
         } else {
           current.browserTrack = await createLocalAudioTrack({
@@ -235,9 +230,7 @@ export function useMicrophoneTest(options: MicrophoneTestOptions) {
     const settings = { ...preferences.processing };
     try {
       if (current.native) {
-        await current.native.configure({ inputGain: preferences.inputGain.value,
-          noiseSuppression: settings.noiseSuppression, autoGainControl: settings.autoGainControl,
-          voiceEnhancement: settings.voiceEnhancement, echoCancellation: settings.echoCancellation });
+        await current.native.configure({ ...settings, inputGain: preferences.inputGain.value });
       } else if (current.browserTrack) {
         current.processor?.setInputGain(preferences.inputGain.value);
         current.processor?.setVoiceEnhancement(settings.voiceEnhancement);

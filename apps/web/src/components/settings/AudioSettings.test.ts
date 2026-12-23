@@ -14,7 +14,7 @@ async function renderAudioSettings(testState: 'idle' | 'listening' | 'stopping' 
     return await renderToString(createSSRApp(AudioSettings, {
       desktop, preferences, active: true, inputLevelPercent: 0,
       rtc: { status: 'idle', busySources: busy ? [Track.Source.Microphone] : [],
-        setMicrophoneProcessing: async () => {}, setMicrophoneInputGain: () => {} } satisfies InstanceType<typeof AudioSettings>['$props']['rtc'],
+        setMicrophoneInputGain: () => {} } satisfies InstanceType<typeof AudioSettings>['$props']['rtc'],
       audioOutput: { devices: { value: [] }, notice: { value: '' }, available: { value: true }, changing: { value: false }, supported: true, refresh: async () => {}, select: async () => {} },
       microphoneDevices: { devices: [], notice: '', changing: false, loading: false, refresh: async () => {}, select: async () => {} },
       microphoneTest: { state: testState, notice: '测试错误', inputLevelPercent: 45,
@@ -24,11 +24,12 @@ async function renderAudioSettings(testState: 'idle' | 'listening' | 'stopping' 
 }
 
 describe('语音设置的本机试听入口', () => {
-  it('统一处理开关按平台展示支持范围，试听排在处理之前', async () => {
+  it('独立显示回声消除，试听排在处理之前', async () => {
     const desktop = await renderAudioSettings();
     expect(desktop).toMatch(/aria-label="智能声音处理"[^>]*checked[^>]*aria-checked="true"/);
     expect(desktop).not.toContain('桌面版暂不支持回声消除');
-    expect(desktop).toContain('减少噪声和回声');
+    expect(desktop).toMatch(/aria-label="回声消除"[^>]*checked/);
+    expect(desktop).toContain('外放时建议开启');
     expect(desktop).toContain('https://github.com/xiph/rnnoise');
     expect(desktop).not.toMatch(/<strong[^>]*>自动增益<\/strong>/);
     expect([...desktop.matchAll(/<h2[^>]*>([^<]+)<\/h2>/g)].map(match => match[1]))
@@ -43,10 +44,12 @@ describe('语音设置的本机试听入口', () => {
     const partial = await renderAudioSettings('idle', false, true, { noiseSuppression: false });
     expect(partial).toContain('aria-checked="mixed"');
     expect(partial).toContain('当前沿用之前的单项设置');
-    const desktop = await renderAudioSettings('idle', false, true, { echoCancellation: false });
-    expect(desktop).toContain('aria-checked="mixed"');
-    const browser = await renderAudioSettings('idle', false, false, { echoCancellation: false });
-    expect(browser).toContain('aria-checked="mixed"');
+    for (const desktop of [true, false]) {
+      const html = await renderAudioSettings('idle', false, desktop, { echoCancellation: false });
+      expect(html).toMatch(/aria-label="智能声音处理"[^>]*aria-checked="true"/);
+      expect(html).not.toMatch(/aria-label="回声消除"[^>]*checked/);
+      expect(html).not.toContain('aria-checked="mixed"');
+    }
   });
 
   it('没有房间也能开始试听，没有旧的先入房提示', async () => {

@@ -26,6 +26,7 @@ createApp({ setup() {
     recordingElapsed:'03:24',
     shortcutsSupported:true, shortcutsReady:true, ...state,
     onVoiceMode:mode => {state.voiceMode=mode;}, onProcessing:enabled => {state.processingEnabled=enabled;},
+    onEchoCancellation:enabled => {state.echoCancellation=enabled;},
     onInputGain:value => {state.inputGain=value;}, onOutputVolume:value => {state.outputVolume=value;},
     onVoiceVolumeBalance:enabled => {state.voiceVolumeBalance=enabled;},
     onShareAudio:enabled => {state.shareAudio=enabled;},
@@ -60,7 +61,7 @@ test('快捷菜单重置只撤回本次调整，收起后以保留的音量为�
   await expect(slider).toHaveValue('1.2');
 });
 
-test('麦克风快捷切换更新勾选，声音处理是一个开关且切换不改变菜单高度', async ({ page }, testInfo) => {
+test('麦克风快捷菜单独立切换回声消除和智能声音处理，切换不改变菜单高度', async ({ page }, testInfo) => {
   const opener = page.getByRole('button', { name: '麦克风选项', exact: true });
   await opener.click();
   const menu = page.getByRole('region', { name: '麦克风选项', exact: true });
@@ -70,10 +71,17 @@ test('麦克风快捷切换更新勾选，声音处理是一个开关且切换�
   await menu.getByRole('button', { name: '按键说话 F2' }).click();
   await expect(menu.getByRole('button', { name: '按键说话 F2' })).toHaveAttribute('aria-pressed', 'true');
   const processing = menu.getByRole('checkbox', { name: '智能声音处理' });
+  const echo = menu.getByRole('checkbox', { name: '回声消除' });
+  await echo.check();
   await expect(processing).toBeChecked();
+  await echo.uncheck();
+  await expect(processing).toBeChecked();
+  await menu.screenshot({ path: testInfo.outputPath('headset-menu.png') });
+  await echo.check();
   await expectPassiveToggleRow(processing);
   await processing.uncheck();
   await expect(processing).not.toBeChecked();
+  await expect(echo).toBeChecked();
   expect((await menu.boundingBox())!.height).toBe(before.height);
   await expect(menu).toHaveCSS('opacity', '1');
   await page.screenshot({ path: testInfo.outputPath('microphone-menu.png') });

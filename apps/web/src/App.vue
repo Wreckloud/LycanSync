@@ -1440,15 +1440,7 @@ function updateInputGain(volume: number) {
   if (audioPreferences.setInputGain(volume)) rtc.setMicrophoneInputGain(inputGain.value);
 }
 
-const supportedMicrophoneProcessing = computed(() => [audioPreferences.processing.noiseSuppression,
-  audioPreferences.processing.autoGainControl, audioPreferences.processing.voiceEnhancement,
-  audioPreferences.processing.echoCancellation]);
-const microphoneProcessingEnabled = computed(() => supportedMicrophoneProcessing.value.every(Boolean));
-const microphoneProcessingPartial = computed(() => !microphoneProcessingEnabled.value && supportedMicrophoneProcessing.value.some(Boolean));
-function updateMicrophoneProcessing(enabled: boolean) {
-  if (audioPreferences.setProcessing({ echoCancellation: enabled, noiseSuppression: enabled,
-    autoGainControl: enabled, voiceEnhancement: enabled })) void rtc.setMicrophoneProcessing(audioPreferences.processing);
-}
+watch(audioProcessing, settings => { void rtc.setMicrophoneProcessing(settings); });
 function updateVoiceMode(mode: VoiceMode, opener: HTMLElement) {
   if (mode === 'pushToTalk' && !audioShortcuts.bindings.pushToTalk) {
     void openSettings('shortcuts', opener);
@@ -1748,8 +1740,9 @@ function participantListening(participant: Participant) {
                       :game-name="currentGame?.name" @share-game="shareCurrentGame" @share-and-record="shareAndRecord"
                       :voice-mode="audioShortcuts.voiceMode" :push-to-talk-binding="audioShortcuts.bindings.pushToTalk"
                       :shortcuts-ready="audioShortcuts.ready" :shortcuts-busy="audioShortcuts.busy" :shortcuts-supported="audioShortcuts.supported"
-                      :processing-enabled="microphoneProcessingEnabled" :processing-partial="microphoneProcessingPartial" :microphone-error="audioShortcuts.error"
-                      @voice-mode="updateVoiceMode" @processing="updateMicrophoneProcessing"
+                      :processing-enabled="audioPreferences.processingEnabled.value" :processing-partial="audioPreferences.processingPartial.value"
+                      :echo-cancellation="audioProcessing.echoCancellation" @echo-cancellation="audioPreferences.setEchoCancellation"
+                      :microphone-error="audioShortcuts.error" @voice-mode="updateVoiceMode" @processing="audioPreferences.setSmartProcessing"
                       :sharing="rtc.screenShareActive" :share-limit-reached="screenShareLimitReached" :choosing-source="Boolean(captureRequest) || quickShareWaiting"
                       :waiting-for-game="quickShareWaiting"
                       :share-busy="rtc.busySources.includes(Track.Source.ScreenShare) || rtc.screenShareQualityBusy || rtc.screenShareSourceBusy"

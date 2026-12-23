@@ -217,7 +217,12 @@ test('未共享时显示群成员头像，停止共享后恢复头像', async ({
   const quickVolumeSettings = page.getByRole('region', { name: '麦克风选项', exact: true });
   await expect(quickVolumeSettings.getByRole('slider')).toHaveCount(1);
   await expect(quickVolumeSettings.getByRole('meter')).toHaveCount(1);
-  await expect(quickVolumeSettings.getByRole('checkbox')).toHaveCount(1);
+  await expect(quickVolumeSettings.getByRole('checkbox')).toHaveCount(2);
+  await quickVolumeSettings.getByRole('checkbox', { name: '回声消除' }).uncheck();
+  await expect.poll(() => page.evaluate(() => window.__rtcTest.tracks
+    .find((track) => track.kind === 'audio')?.getConstraints())).toMatchObject({
+    echoCancellation: false, noiseSuppression: true, autoGainControl: true,
+  });
   await expect(quickVolumeSettings.getByRole('checkbox', { name: '智能声音处理', exact: true })).toBeChecked();
   await expect(page.getByRole('button', { name: '媒体诊断' })).toHaveCount(0);
   const peerCountBeforeSettings = await page.evaluate(() => window.__rtcTest.peers.length);
@@ -228,6 +233,8 @@ test('未共享时显示群成员头像，停止共享后恢复头像', async ({
   await expect(settingsPage).not.toHaveAttribute('aria-modal', 'true');
   const audioSettingsSection = page.locator('.audio-settings');
   await expect(audioSettingsSection).toBeVisible();
+  const echo = audioSettingsSection.getByRole('checkbox', { name: '回声消除' });
+  await expect(echo).not.toBeChecked();
   await expect(audioSettingsSection.getByRole('checkbox', { name: '智能声音处理' })).toBeChecked();
   await expect(audioSettingsSection.getByRole('meter', { name: '麦克风输入等级' })).toBeVisible();
   const inputGainSlider = audioSettingsSection.getByRole('slider', { name: '麦克风输入音量' });
@@ -240,6 +247,11 @@ test('未共享时显示群成员头像，停止共享后恢复头像', async ({
     echoCancellation: false, noiseSuppression: false, autoGainControl: false,
   });
   await audioSettingsSection.getByRole('checkbox', { name: '智能声音处理' }).check();
+  await expect.poll(() => page.evaluate(() => window.__rtcTest.tracks
+    .find((track) => track.kind === 'audio')?.getConstraints())).toMatchObject({
+    echoCancellation: false, noiseSuppression: true, autoGainControl: true,
+  });
+  await echo.check();
   await expect.poll(() => page.evaluate(() => window.__rtcTest.tracks
     .find((track) => track.kind === 'audio')?.getConstraints())).toMatchObject({
     echoCancellation: true, noiseSuppression: true, autoGainControl: true,

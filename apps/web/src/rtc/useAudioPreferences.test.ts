@@ -48,17 +48,15 @@ describe('useAudioPreferences', () => {
     expect(storage.setItem).toHaveBeenCalledTimes(2);
   });
 
-  it('统一切换处理设置并保存，保留输入音量、成员平衡和原有存储字段', () => {
+  it('回声消除和智能声音处理独立保存，不改变输入音量和成员平衡', () => {
     vi.useFakeTimers();
     const storage = memoryStorage();
     const scope = effectScope();
     const preferences = scope.run(() => useAudioPreferences('local-user', storage))!;
     preferences.setInputGain(1.4);
-    const disabled = { echoCancellation: false, noiseSuppression: false,
-      autoGainControl: false, voiceEnhancement: false };
-    expect(preferences.setProcessing(disabled)).toBe(true);
-    expect(preferences.setProcessing(disabled)).toBe(false);
-    expect(preferences.processing).toEqual(disabled);
+    preferences.setEchoCancellation(false);
+    expect(preferences.processingEnabled.value).toBe(true);
+    expect(preferences.processingPartial.value).toBe(false);
     expect(preferences.inputGain.value).toBe(1.4);
     expect(preferences.voiceVolumeBalance.value).toBe(true);
     vi.advanceTimersByTime(150);
@@ -66,12 +64,16 @@ describe('useAudioPreferences', () => {
     scope.stop();
     const next = effectScope();
     const restored = next.run(() => useAudioPreferences('local-user', storage))!;
-    expect(restored.processing).toEqual(disabled);
-    expect(restored.setProcessing({ echoCancellation: true, noiseSuppression: true,
-      autoGainControl: true, voiceEnhancement: true })).toBe(true);
+    expect(restored.processing).toEqual({ echoCancellation: false, noiseSuppression: true,
+      autoGainControl: true, voiceEnhancement: true });
+    restored.setSmartProcessing(false);
+    expect(restored.processing.echoCancellation).toBe(false);
+    restored.setEchoCancellation(true);
+    expect(restored.processingEnabled.value).toBe(false);
+    expect(restored.processingPartial.value).toBe(false);
     next.stop();
     expect(JSON.parse([...storage.values.values()][0])).toMatchObject({
-      echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: true,
+      echoCancellation: true, noiseSuppression: false, autoGainControl: false, voiceEnhancement: false,
       inputGain: 1.4, voiceVolumeBalance: true,
     });
   });

@@ -3997,7 +3997,13 @@ describe('room media lifecycle', () => {
       });
       expect(rtcMocks.published).toHaveBeenCalledWith(expect.anything(), { source: Track.Source.Microphone });
       expect(rtcMocks.microphoneStarted.mock.calls[0][2]).toBe('mic-one');
+      const headset = { echoCancellation: false, noiseSuppression: true, autoGainControl: true, voiceEnhancement: true };
+      await rtc.setMicrophoneProcessing(headset);
+      expect(rtcMocks.microphoneConfigured).toHaveBeenLastCalledWith(expect.any(String), { inputGain: 0.8, ...headset });
+      expect(rtcMocks.microphoneStarted).toHaveBeenCalledOnce();
+      expect(rtcMocks.microphoneStopped).not.toHaveBeenCalled();
       await rtc.setMicrophoneDeviceId('mic-two');
+      expect(rtcMocks.microphoneStarted.mock.calls.at(-1)?.[1]).toEqual({ inputGain: 0.8, ...headset });
       expect(rtcMocks.microphoneStopped).toHaveBeenCalledOnce();
       expect(rtcMocks.microphoneStarted.mock.calls.at(-1)?.[2]).toBe('mic-two');
       expect(rtc.microphoneEnabled.value).toBe(true);

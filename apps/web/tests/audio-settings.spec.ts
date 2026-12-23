@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 
 for (const desktop of [true, false]) {
-  test(`${desktop ? '桌面' : '浏览器'}声音处理保留旧选择，统一切换并记住偏好`, async ({ page }, testInfo) => {
+  test(`${desktop ? '桌面' : '浏览器'}声音处理保留旧选择，独立切换回声消除并记住偏好`, async ({ page }, testInfo) => {
     // 独立挂载真实设置组件；不创建媒体轨道或连接语音服务器。
     await page.route('**/src/main.ts*', async route => {
       const original = await (await route.fetch()).text();
@@ -20,21 +20,18 @@ if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({
 }));
 createApp({ setup() {
   const preferences = useAudioPreferences('audio-settings-test');
-  const applied = ref([]);
   const active = ref(true);
   const shown = ref(true);
   const refreshes = ref({ input: 0, output: 0 });
   return () => h('main', { style: 'padding:24px' }, [shown.value && h(AudioSettings, {
     desktop: ${desktop}, preferences, active: active.value, inputLevelPercent: 0,
-    rtc: { status: 'idle', busySources: [], setMicrophoneInputGain: async () => {}, setMicrophoneProcessing: async settings => {
-      applied.value.push({ ...settings });
-    } },
+    rtc: { status: 'idle', busySources: [], setMicrophoneInputGain: async () => {} },
     microphoneTest: { state: 'idle', notice: '', inputLevelPercent: 0, stop: async () => {} },
     microphoneDevices: { devices: [], notice: '', changing: false, loading: false,
       refresh: async () => { refreshes.value.input++; } },
     audioOutput: { devices: ref([]), notice: ref(''), changing: ref(false), supported: true,
       refresh: async () => { refreshes.value.output++; } },
-  }), h('output', { 'data-testid': 'applied-processing' }, JSON.stringify(applied.value)),
+  }), h('output', { 'data-testid': 'processing' }, JSON.stringify(preferences.processing)),
     h('output', { 'data-testid': 'device-refreshes' }, JSON.stringify(refreshes.value)),
     h('button', { onClick: () => { active.value = !active.value; } }, '切换测试页'),
     h('button', { onClick: () => { shown.value = false; } }, '卸载测试页')]);
@@ -46,29 +43,34 @@ createApp({ setup() {
     const toggle = page.getByRole('checkbox', { name: '智能声音处理', exact: true });
     await expect(toggle).toHaveJSProperty('indeterminate', true);
     await expect(toggle).toHaveAttribute('aria-checked', 'mixed');
-    await expect(page.getByTestId('applied-processing')).toHaveText('[]');
-    await expect(page.getByText('当前沿用之前的单项设置。开启后应用完整的声音处理。')).toBeVisible();
-    await expect(page.getByRole('checkbox')).toHaveCount(2);
+    const echo = page.getByRole('checkbox', { name: '回声消除', exact: true });
+    await expect(echo).not.toBeChecked();
+    await expect(page.getByText('当前沿用之前的单项设置。', { exact: false })).toBeVisible();
+    await expect(page.getByRole('checkbox')).toHaveCount(3);
     await expect(page.getByText('桌面版暂不支持回声消除，建议使用耳机通话。')).toHaveCount(0);
     if (!desktop) await expect(page.getByText('声音处理由浏览器提供。')).toBeVisible();
 
-    const enabled = { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: true };
-    const disabled = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, voiceEnhancement: false };
+    const state = page.getByTestId('processing');
+    const enabled = { echoCancellation: false, noiseSuppression: true, autoGainControl: true, voiceEnhancement: true };
+    const disabled = { echoCancellation: true, noiseSuppression: false, autoGainControl: false, voiceEnhancement: false };
     const processingRow = page.locator('.settings-toggle').filter({ has: toggle });
     await processingRow.locator('strong').click();
-    await expect(page.getByTestId('applied-processing')).toHaveText('[]');
+    await expect(toggle).toHaveJSProperty('indeterminate', true);
     const hitArea = (await toggle.boundingBox())!;
     expect(hitArea.width).toBe(44);
     expect(hitArea.height).toBe(28);
     await page.mouse.click(hitArea.x - 12, hitArea.y + 14);
-    await expect(page.getByTestId('applied-processing')).toHaveText('[]');
+    await expect(toggle).toHaveJSProperty('indeterminate', true);
     // 可见开关外侧的 4px 留白仍可操作，更远处的说明与空白不能切换。
     await page.mouse.click(hitArea.x + 2, hitArea.y + 14);
     await expect(toggle).toHaveJSProperty('indeterminate', false);
-    await expect(page.getByTestId('applied-processing')).toHaveText(JSON.stringify([enabled]));
+    await expect(state).toHaveText(JSON.stringify(enabled));
+    await processingRow.locator('..').screenshot({ path: testInfo.outputPath('headset-processing.png') });
+    await echo.check();
+    await expect(toggle).toBeChecked();
     await toggle.focus();
     await page.keyboard.press('Space');
-    await expect(page.getByTestId('applied-processing')).toHaveText(JSON.stringify([enabled, disabled]));
+    await expect(state).toHaveText(JSON.stringify(disabled));
     await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem(
       'lycansync.audio-preferences.v1.audio-settings-test')!))).toMatchObject({
       ...disabled, inputGain: 1.4, outputVolume: 0.8, backgroundMediaVolume: 0.17, focusedShareVolume: 0.34,
@@ -76,7 +78,8 @@ createApp({ setup() {
     await page.reload();
     await expect(toggle).not.toBeChecked();
     await expect(toggle).toHaveJSProperty('indeterminate', false);
-    await expect(page.getByTestId('applied-processing')).toHaveText('[]');
+    await expect(echo).toBeChecked();
+    await expect(state).toHaveText(JSON.stringify(disabled));
     const sharedVolume = page.getByRole('slider', { name: '聚焦画面音量', exact: true });
     const sharedVolumeToggle = page.locator('.disclosure-trigger').filter({ hasText: /展开媒体声音|收起媒体声音/ });
     await expect(sharedVolume).toBeHidden();

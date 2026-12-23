@@ -27,7 +27,7 @@ const props = withDefaults(defineProps<{
   recordingActive?: boolean; recordingBusy?: boolean; recordingElapsed?: string;
   customQuality?: CustomScreenShareQuality;
   voiceMode?: VoiceMode; pushToTalkBinding?: string; shortcutsReady?: boolean; shortcutsBusy?: boolean; shortcutsSupported?: boolean;
-  processingEnabled?: boolean; processingPartial?: boolean; microphoneError?: string;
+  processingEnabled?: boolean; processingPartial?: boolean; echoCancellation?: boolean; microphoneError?: string;
   gameName?: string; voiceVolumeBalance?: boolean;
 }>(), { customQuality: () => ({ ...DEFAULT_CUSTOM_SCREEN_SHARE_QUALITY }) });
 const emit = defineEmits<{
@@ -36,6 +36,7 @@ const emit = defineEmits<{
   quality: [quality: ScreenShareQualityId, customQuality?: CustomScreenShareQuality]; inputGain: [volume: number]; outputVolume: [volume: number];
   settings: [opener: HTMLElement]; recording: []; recordingSettings: [opener: HTMLElement];
   voiceMode: [mode: VoiceMode, opener: HTMLElement]; processing: [enabled: boolean];
+  echoCancellation: [enabled: boolean];
   shareGame: []; shareAndRecord: []; voiceVolumeBalance: [enabled: boolean];
   memberVolume: [identity: string, volume: number];
 }>();
@@ -114,13 +115,6 @@ function openShortcutSettings() {
   const returnFocus = opener;
   closeMenu();
   if (returnFocus) emit('voiceMode', 'pushToTalk', returnFocus);
-}
-
-function toggleProcessing(event: Event) {
-  const input = event.target as HTMLInputElement;
-  const enabled = input.checked;
-  input.checked = !!props.processingEnabled;
-  emit('processing', enabled);
 }
 
 function toggleShare() { closeMenu(true); emit('share'); }
@@ -205,7 +199,13 @@ onScopeDispose(() => {
         <div class="call-share-audio">
           <span id="call-processing-label">智能声音处理</span>
           <input type="checkbox" aria-labelledby="call-processing-label" :checked="processingEnabled" :indeterminate="processingPartial"
-            :aria-checked="processingPartial ? 'mixed' : !!processingEnabled" :disabled="microphoneBusy" @change="toggleProcessing" />
+            :aria-checked="processingPartial ? 'mixed' : !!processingEnabled" :disabled="microphoneBusy"
+            @change="emit('processing', ($event.target as HTMLInputElement).checked)" />
+        </div>
+        <div class="call-share-audio">
+          <span id="call-echo-label">回声消除</span>
+          <input type="checkbox" aria-labelledby="call-echo-label" :checked="echoCancellation" :disabled="microphoneBusy"
+            @change="emit('echoCancellation', ($event.target as HTMLInputElement).checked)" />
         </div>
         <InlineFeedback :message="microphoneError" />
         <div class="call-menu-divider" role="separator" />

@@ -1,4 +1,4 @@
-import { onScopeDispose, reactive, ref } from 'vue';
+import { computed, onScopeDispose, reactive, ref } from 'vue';
 import { loadAudioPreferences, normalizeAudioVolume, normalizeMediaVolume, PARTICIPANT_SHARE_VOLUME_STEP, saveAudioPreferences, SHARE_VOLUME_MAX,
   type AudioPreferences, type AudioProcessingSettings, type FocusedMediaBackground, type MediaKind } from './audioPreferences';
 
@@ -29,6 +29,9 @@ export function useAudioPreferences(userId: string,
     autoGainControl: stored.autoGainControl,
     voiceEnhancement: stored.voiceEnhancement,
   });
+  const smartOptions = computed(() => [processing.noiseSuppression, processing.autoGainControl, processing.voiceEnhancement]);
+  const processingEnabled = computed(() => smartOptions.value.every(Boolean));
+  const processingPartial = computed(() => !processingEnabled.value && smartOptions.value.some(Boolean));
   const participantVolumes = reactive(new Map(Object.entries(stored.participantVolumes)));
   const participantLastAudibleVolumes = new Map(Object.entries(stored.participantLastAudibleVolumes));
   const mediaVolumes = {
@@ -166,14 +169,18 @@ export function useAudioPreferences(userId: string,
     scheduleSave();
   }
 
-  function setProcessing(settings: AudioProcessingSettings) {
-    if (processing.echoCancellation === settings.echoCancellation
-      && processing.noiseSuppression === settings.noiseSuppression
-      && processing.autoGainControl === settings.autoGainControl
-      && processing.voiceEnhancement === settings.voiceEnhancement) return false;
-    Object.assign(processing, settings);
+  function setSmartProcessing(enabled: boolean) {
+    if (smartOptions.value.every(option => option === enabled)) return;
+    processing.noiseSuppression = enabled;
+    processing.autoGainControl = enabled;
+    processing.voiceEnhancement = enabled;
     scheduleSave();
-    return true;
+  }
+
+  function setEchoCancellation(enabled: boolean) {
+    if (processing.echoCancellation === enabled) return;
+    processing.echoCancellation = enabled;
+    scheduleSave();
   }
 
   function setVoiceVolumeBalance(enabled: boolean) {
@@ -200,6 +207,8 @@ export function useAudioPreferences(userId: string,
     focusedMediaBackground,
     voiceVolumeBalance,
     processing,
+    processingEnabled,
+    processingPartial,
     participantVolume,
     mutedParticipantIdentities,
     setParticipantVolume,
@@ -212,6 +221,7 @@ export function useAudioPreferences(userId: string,
     setMediaVolume,
     setFocusedMediaBackground,
     setVoiceVolumeBalance,
-    setProcessing,
+    setSmartProcessing,
+    setEchoCancellation,
   };
 }

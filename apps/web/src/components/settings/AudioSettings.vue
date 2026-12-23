@@ -18,19 +18,14 @@ const props = defineProps<{
   desktop: boolean;
   preferences: ReturnType<typeof useAudioPreferences>;
   rtc: Pick<UnwrapNestedRefs<ReturnType<typeof useRtcRoom>>,
-    'status' | 'busySources' | 'setMicrophoneProcessing' | 'setMicrophoneInputGain'>;
+    'status' | 'busySources' | 'setMicrophoneInputGain'>;
   microphoneTest: UnwrapNestedRefs<ReturnType<typeof useMicrophoneTest>>;
   microphoneDevices: UnwrapNestedRefs<ReturnType<typeof useMicrophoneDevices>>;
   audioOutput: ReturnType<typeof useAudioOutput>;
   inputLevelPercent: number;
   active: boolean;
 }>();
-const processing = computed(() => props.preferences.processing);
-const supportedProcessing = computed(() => [processing.value.noiseSuppression,
-  processing.value.autoGainControl, processing.value.voiceEnhancement,
-  processing.value.echoCancellation]);
-const processingEnabled = computed(() => supportedProcessing.value.every(Boolean));
-const processingPartial = computed(() => !processingEnabled.value && supportedProcessing.value.some(Boolean));
+const { processingEnabled, processingPartial } = props.preferences;
 const inputGain = computed(() => props.preferences.inputGain.value);
 const outputVolume = computed(() => props.preferences.outputVolume.value);
 const shareVolumeOpen = ref(false);
@@ -66,14 +61,6 @@ onUnmounted(() => window.removeEventListener('focus', refreshDevices));
 function toggleTest() {
   if (props.microphoneTest.state === 'idle') void props.microphoneTest.start();
   else void props.microphoneTest.stop();
-}
-
-function updateProcessing(event: Event) {
-  const enabled = (event.target as HTMLInputElement).checked;
-  if (props.preferences.setProcessing({ echoCancellation: enabled, noiseSuppression: enabled,
-    autoGainControl: enabled, voiceEnhancement: enabled })) {
-    void props.rtc.setMicrophoneProcessing(props.preferences.processing);
-  }
 }
 
 function updateInputGain(gain: number) {
@@ -131,11 +118,16 @@ function updateInputGain(gain: number) {
     <section class="settings-block">
       <h2>声音处理</h2>
       <div class="settings-toggle">
-        <span><strong>智能声音处理</strong><small>减少噪声和回声，让说话的音量更平稳。</small></span>
+        <span><strong>智能声音处理</strong><small>减少背景噪声，让说话的音量更平稳。</small></span>
         <input type="checkbox" aria-label="智能声音处理" :checked="processingEnabled" :indeterminate="processingPartial"
-          :aria-checked="processingPartial ? 'mixed' : processingEnabled" @change="updateProcessing" />
+          :aria-checked="processingPartial ? 'mixed' : processingEnabled" @change="preferences.setSmartProcessing(($event.target as HTMLInputElement).checked)" />
       </div>
-      <p v-if="processingPartial">当前沿用之前的单项设置。开启后应用完整的声音处理。</p>
+      <p v-if="processingPartial">当前沿用之前的单项设置。开启后将同时启用降噪、自动增益和人声增强。</p>
+      <div class="settings-toggle">
+        <span><strong>回声消除</strong><small>外放时建议开启。戴耳机说话断续时，可以尝试关闭。</small></span>
+        <input type="checkbox" aria-label="回声消除" :checked="preferences.processing.echoCancellation"
+          @change="preferences.setEchoCancellation(($event.target as HTMLInputElement).checked)" />
+      </div>
       <ProjectAttribution v-if="desktop">降噪由 <a href="https://github.com/xiph/rnnoise" target="_blank" rel="noopener noreferrer">RNNoise</a> 提供，回声消除与音量处理使用 <a href="https://github.com/dignifiedquire/sonora" target="_blank" rel="noopener noreferrer">Sonora</a>。</ProjectAttribution>
       <p v-if="!desktop">声音处理由浏览器提供。</p>
     </section>

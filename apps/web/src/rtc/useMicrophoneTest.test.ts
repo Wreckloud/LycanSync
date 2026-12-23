@@ -183,10 +183,14 @@ describe('独立麦克风测试', () => {
     expect(mocks.nativeStart).toHaveBeenCalledWith({ inputGain: 0.5, noiseSuppression: true, autoGainControl: true, voiceEnhancement: true, echoCancellation: true });
     expect(mocks.createTrack).not.toHaveBeenCalled();
     preferences.setInputGain(1.5);
-    preferences.setProcessing({ ...preferences.processing, noiseSuppression: false });
+    preferences.setEchoCancellation(false);
     preferences.setOutputVolume(0.5);
     await nextTick();
-    expect(mocks.nativeConfigure).toHaveBeenLastCalledWith({ inputGain: 1.5, noiseSuppression: false, autoGainControl: true, voiceEnhancement: true, echoCancellation: true });
+    expect(mocks.nativeConfigure).toHaveBeenLastCalledWith({ inputGain: 1.5, noiseSuppression: true, autoGainControl: true, voiceEnhancement: true, echoCancellation: false });
+    preferences.setSmartProcessing(false);
+    await nextTick();
+    expect(mocks.nativeConfigure).toHaveBeenLastCalledWith({ inputGain: 1.5, noiseSuppression: false, autoGainControl: false, voiceEnhancement: false, echoCancellation: false });
+    expect(mocks.nativeStart).toHaveBeenCalledOnce();
     expect(mocks.setVolume).toHaveBeenLastCalledWith(0.5);
     await test.stop();
     expect(mocks.nativeStop).toHaveBeenCalledOnce();
