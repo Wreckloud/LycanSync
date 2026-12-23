@@ -4,7 +4,8 @@ import MobileVoicePanel from './components/MobileVoicePanel.vue';
 import MobileBar from './components/MobileBar.vue';
 import './styles/mobile.css';
 import { applicationAudioName, screenAudioPublication } from './rtc/applicationAudio';
-import { computed, nextTick, onMounted, onScopeDispose, provide, reactive, ref, shallowReactive, shallowRef, toRaw, watch } from 'vue';
+import { voiceGroupsKey } from './preview/voiceGroups';
+import { computed, inject, nextTick, onMounted, onScopeDispose, provide, reactive, ref, shallowReactive, shallowRef, toRaw, watch } from 'vue';
 import { useChatActivity } from './chat/useChatActivity';
 import { ACCOUNT_CACHE, createAccountCache, pruneContentCacheOnLogin } from './cache/localCache';
 import { useNotice } from './feedback/useNotice';
@@ -86,6 +87,7 @@ import GroupMembersPanel from './components/GroupMembersPanel.vue';
 import { useDiagnosticReport } from './diagnostics/useDiagnosticReport';
 import { useVoiceOverlay } from './overlay/useVoiceOverlay';
 
+const voiceGroups = inject(voiceGroupsKey, null);
 const props = defineProps<{
   user: AuthUser;
   windowMaximized: boolean;
@@ -1727,7 +1729,7 @@ function participantListening(participant: Participant) {
                         <small v-else-if="!callbarLeaving && connected && rtc.screenShareStarting">正在启动屏幕共享…</small>
                         <small v-else-if="!callbarLeaving && preparingMicrophone">正在准备麦克风…</small>
                         <small v-else-if="callbarJoinDetail">{{ callbarJoinDetail }}</small>
-                        <small v-else>{{ callbarGroup?.name }}{{ joinedGroup && selectedGroupId !== joinedGroup.id && selectedGroup ? ' · 正在浏览 ' + selectedGroup.name : '' }}</small>
+                        <small v-else>{{ callbarGroup?.name }}{{ voiceGroups && voiceGroups.groups.length > 1 ? ' · ' + voiceGroups.current?.name : '' }}{{ joinedGroup && selectedGroupId !== joinedGroup.id && selectedGroup ? ' · 正在浏览 ' + selectedGroup.name : '' }}</small>
                       </span>
                     </div>
                     <IconButton v-if="joinedGroup && selectedGroupId !== joinedGroup.id" label="返回当前通话群组" @click="previewGroup(joinedGroup.id)"><CornerUpLeft :size="17" /></IconButton>
@@ -1852,7 +1854,7 @@ function participantListening(participant: Participant) {
       @choose="chooseCaptureSource" @refresh-thumbnails="refreshVisibleSourceThumbnails" @preview-loaded="reportRenderedPreviews"
       @close="selectCaptureSource(null)" @confirm="(settings, pictureOnly) => selectCaptureSource(selectedCaptureSourceId, settings, pictureOnly)" />
     </DialogTransition>
-    <ScreenShareWindows v-if="!androidChat" ref="viewingWindows" :snapshot="diagnosticReport.latest.value" :rtc="rtc" :group-name="joinedGroup?.name ?? ''"
+    <ScreenShareWindows v-if="!androidChat" :groups="voiceGroups" ref="viewingWindows" :snapshot="diagnosticReport.latest.value" :rtc="rtc" :group-name="joinedGroup?.name ?? ''"
       :recording-elapsed="recording.state.value.phase === 'recording' ? recording.elapsed.value : undefined"
       :inline-target="viewingTarget" :inline-visible="mainWindowVisible && !settingsPresented"
       :avatar="participantAvatar"
@@ -1868,8 +1870,8 @@ function participantListening(participant: Participant) {
           {{ controlActionLabel(identity) }}
         </button>
       </template>
-      <template #default="{ select, visible, previewsMounted, focusedIdentity, watchingElsewhere }">
-        <div v-for="participant in rtc.participants" :key="participant.identity" class="member-card" :data-scroll-key="participant.identity">
+      <template #default="{ select, visible, previewsMounted, focusedIdentity, watchingElsewhere, participants }">
+        <div v-for="participant in participants" :key="participant.identity" class="member-card" :data-scroll-key="participant.identity">
         <ParticipantCard :participant="participant"
           :focused="focusedIdentity === participant.identity" :watching-elsewhere="watchingElsewhere"
           :view-active="visible" :snapshot="diagnosticReport.latest.value"

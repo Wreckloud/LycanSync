@@ -4,6 +4,25 @@ import { RoomEvent, type Participant, type Room } from 'livekit-client';
 import { expect, it } from 'vitest';
 import { useScreenShareLayout } from './useScreenShareLayout';
 
+it('预览其他分组时保留观看高度，空组回到卡片，原地加入不打断聚焦', () => {
+  const f = fixture();
+  try {
+    f.view.select('A');
+    f.view.height.value = 390;
+    f.participants.value = f.participants.value.slice(1);
+    f.view.refreshGroup(true);
+    expect(f.view.mode.value).toBe('grid');
+    expect(f.view.height.value).toBe(390);
+    expect(f.view.displayed.value.map(share => share.participant.identity)).toEqual(['B', 'C']);
+    f.view.select('B');
+    f.view.refreshGroup(false);
+    expect(f.view.focusedShare.value?.participant.identity).toBe('B');
+    f.participants.value = [];
+    f.view.refreshGroup(true);
+    expect(f.view.mode.value).toBe('collapsed');
+  } finally { f.scope.stop(); }
+});
+
 function fixture() {
   const room = shallowRef(new EventEmitter() as unknown as Room);
   const participants = shallowRef(['A', 'B', 'C'].map(identity => ({ identity, isScreenShareEnabled: true,
