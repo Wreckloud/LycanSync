@@ -583,6 +583,8 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       // TODO: 根据异地实测调整共享画质，并记录连接类型、RTT、丢包和码率以排查代理影响。
       unassignedPlaybackContext ??= new AudioContext();
       joiningRoom = markRaw(new Room({
+        // 分组切换会重新协商音频订阅，收发分离避免打断本机的共享编码。
+        singlePeerConnection: false,
         // 小预览与独立观看按可见用途合并需求，不因观看路数自动限制主画面质量。
         adaptiveStream: false,
         dynacast: true,
