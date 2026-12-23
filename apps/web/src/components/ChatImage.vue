@@ -1,13 +1,11 @@
 <script setup lang="ts">
 import { computed, inject, onMounted, onScopeDispose, ref, watch } from 'vue';
-import { chatMediaFrameStyle, CHAT_IMAGE_CACHE_LIMIT, CHAT_STICKER_SIZE } from '../chat/chatMedia';
+import { chatMediaFrameStyle, CHAT_IMAGE_CACHE_LIMIT } from '../chat/chatMedia';
 import { ACCOUNT_CACHE } from '../cache/localCache';
 import { Download } from '@lucide/vue';
 import ChatMediaProgress from './ChatMediaProgress.vue';
 import { fetchAttachment, fetchChatThumbnail, fetchFilePreview } from '../chat/chatApi';
 import { ApiRequestError } from '../auth/authApi';
-
-declare const __CHAT_STICKER_DIGESTS__: Record<string, string[] | undefined>;
 
 const props = defineProps<{ groupId: string; attachmentId: string; width: number; height: number; byteSize: number; alt: string; fileContentType?: string }>();
 const emit = defineEmits<{ preview: [blob: Blob, thumbnail?: boolean]; unpreviewable: [] }>();
@@ -15,15 +13,9 @@ const cache = inject(ACCOUNT_CACHE, null);
 const frame = ref<HTMLElement | null>(null);
 const source = ref('');
 const thumbnail = ref(false);
-const sticker = ref(false);
 const error = ref('');
 const loaded = ref<number | null>(null);
-const stickerDigests = computed(() => props.fileContentType ? undefined
-  : __CHAT_STICKER_DIGESTS__[`${props.width}x${props.height}:${props.byteSize}`]);
-// 读取前先按贴纸预留方框；原图指纹不匹配时仍按普通图片展示和预览。
-const stickerFrame = computed(() => sticker.value || (!source.value && !!stickerDigests.value));
-const frameStyle = computed(() => stickerFrame.value
-  ? chatMediaFrameStyle(CHAT_STICKER_SIZE, CHAT_STICKER_SIZE) : chatMediaFrameStyle(props.width, props.height));
+const frameStyle = computed(() => chatMediaFrameStyle(props.width, props.height));
 const cacheId = computed(() => props.fileContentType ? `file:${props.attachmentId}` : props.attachmentId);
 let activeUrl = '';
 let activeBlob: Blob | undefined;
@@ -46,7 +38,6 @@ function clearSource() {
   activeBlob = undefined;
   source.value = '';
   thumbnail.value = false;
-  sticker.value = false;
 }
 
 async function load(skipCache = false, previewOnly = false) {
@@ -66,9 +57,7 @@ async function load(skipCache = false, previewOnly = false) {
     const originalKey = cacheId.value;
     let cached = cache && !skipCache ? await cache.read<Blob>('image', groupId, originalKey) : null;
     if (!current()) return;
-    // 缩略图会重新编码，只有尺寸与字节数都匹配内置素材时才用原图核验。
-    const digests = stickerDigests.value;
-    const isThumbnail = !(cached instanceof Blob) && previewOnly && !digests;
+    const isThumbnail = !(cached instanceof Blob) && previewOnly;
     if (isThumbnail && cache && !skipCache) {
       cached = await cache.read<Blob>('image', groupId, `thumb:${originalKey}`);
       if (!current()) return;
@@ -90,17 +79,10 @@ async function load(skipCache = false, previewOnly = false) {
       }
     }
     if (!current() || !(blob instanceof Blob)) return;
-    let isSticker = false;
-    if (digests && blob.size === props.byteSize) {
-      const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
-      if (!current()) return;
-      isSticker = digests.includes(btoa(String.fromCharCode(...new Uint8Array(digest))));
-    }
     previewState.value = 'ready';
     transientFailures = 0;
     clearSource();
     cachedSource = cached instanceof Blob;
-    sticker.value = isSticker;
     thumbnail.value = isThumbnail;
     activeUrl = URL.createObjectURL(blob);
     activeBlob = blob;
@@ -221,10 +203,9 @@ onScopeDispose(() => {
 </script>
 
 <template>
-  <div ref="frame" class="chat-image-frame" :class="{ 'is-sticker': stickerFrame }" :style="frameStyle">
+  <div ref="frame" class="chat-image-frame" :style="frameStyle">
     <span v-if="!source" class="chat-media-placeholder" aria-hidden="true" />
-    <img v-if="sticker" class="chat-image" :src="source" :alt="alt" draggable="false" @error="imageFailed(($event.currentTarget as HTMLImageElement).src)" />
-    <button v-else-if="source || canLoadOriginal" type="button" class="chat-image-open" :aria-label="source ? '查看图片' : originalAction"
+    <button v-if="source || canLoadOriginal" type="button" class="chat-image-open" :aria-label="source ? '查看图片' : originalAction"
       :disabled="loaded !== null || !!error" @click="openImage">
       <img v-if="source" :key="source" class="chat-image" :src="source" :alt="alt" @error="imageFailed(($event.currentTarget as HTMLImageElement).src)" />
       <span v-else class="chat-media-play chat-image-download"

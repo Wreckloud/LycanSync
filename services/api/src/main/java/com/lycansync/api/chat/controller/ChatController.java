@@ -62,7 +62,7 @@ import java.util.UUID;
 @RestController
 @RequestMapping("/api/groups/{groupId}")
 @RequiredArgsConstructor
-@Tag(name = "群聊", description = "群成员可发送和读取本群文字、图片和文件")
+@Tag(name = "群聊", description = "群成员可发送和读取本群文字、贴纸、图片和文件")
 public class ChatController {
 
     private final ChatService chatService;
@@ -173,7 +173,7 @@ public class ChatController {
     }
 
     @PostMapping(value = "/messages", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    @Operation(summary = "发送群聊消息", description = "一条消息可包含文本和一张 PNG/JPEG 图片。同一发送者重试已完成的消息时，核对类型、文字和引用后返回原回执，不替换图片。")
+    @Operation(summary = "发送群聊消息", description = "可发送文字、附带可选说明的 PNG/JPEG 图片或独立的内置贴纸。同一发送者重试已完成的消息时，核对类型、文字和引用后返回原回执，不替换图片。")
     @ApiResponses({
             @ApiResponse(responseCode = "201", description = "发送成功"),
             @ApiResponse(responseCode = "409", description = "图片上传已取消、过期或已重试"),
@@ -185,6 +185,8 @@ public class ChatController {
             @PathVariable @Parameter(description = "群组 ID") UUID groupId,
             @RequestParam(value = "content", required = false) @Parameter(description = "消息文字") String content,
             @RequestPart(value = "image", required = false) @Parameter(description = "PNG 或 JPEG 图片") MultipartFile image,
+            @RequestParam(value = "stickerId", required = false)
+            @Parameter(description = "内置贴纸 ID，不能与文字、图片或上传 ID 同传") String stickerId,
             @RequestParam(value = "messageId", required = false)
             @Parameter(description = "消息重试时保持不变的 ID") UUID messageId,
             @RequestParam(required = false) @Parameter(description = "已登记图片本次上传的 ID") UUID attemptId,
@@ -192,7 +194,7 @@ public class ChatController {
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
         return ResponseEntity.status(201).cacheControl(CacheControl.noStore())
-                .body(chatService.sendMessage(groupId, user, content, image, messageId, replyToMessageId, attemptId));
+                .body(chatService.sendMessage(groupId, user, content, image, messageId, replyToMessageId, attemptId, stickerId));
     }
 
     @PostMapping(value = "/files", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)

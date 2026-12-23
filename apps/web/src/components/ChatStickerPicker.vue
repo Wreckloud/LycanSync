@@ -1,15 +1,11 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { Sticker } from '@lucide/vue';
+import { stickers, type ChatSticker } from '../chat/chatStickers';
 import { useOutsidePress } from './useOutsidePress';
 
 defineProps<{ disabled: boolean }>();
-const emit = defineEmits<{ select: [source: string, name: string] }>();
-const stickers = [
-  ['ok', '收到'], ['laugh', '大笑'], ['cheer', '欢呼'], ['heart', '比心'],
-  ['confused', '疑惑'], ['shocked', '震惊'], ['peek', '探头'], ['facepalm', '捂脸'],
-  ['speechless', '无语'], ['sad', '委屈'], ['angry', '生气'], ['rest', '躺平'],
-].map(([id, name]) => ({ name, source: '/stickers/' + id + '.png' }));
+const emit = defineEmits<{ select: [sticker: ChatSticker] }>();
 const root = ref<HTMLElement | null>(null);
 const trigger = ref<HTMLButtonElement | null>(null);
 const open = ref(false);
@@ -38,9 +34,9 @@ useOutsidePress(() => open.value ? root.value : null, close);
       @click="open = !open"><Sticker :size="16" /></button>
     <Transition name="surface-panel" @before-leave="($event as HTMLElement).inert = true">
       <div v-if="open" class="sticker-menu" role="group" aria-label="选择贴纸">
-        <button v-for="{ source, name } in stickers" :key="source" type="button" class="sticker-item" :aria-label="'添加贴纸：' + name"
-          :disabled="disabled" @click="close(); emit('select', source, name)">
-          <img :src="source" :alt="name" width="56" height="56" draggable="false" />
+        <button v-for="sticker in stickers" :key="sticker.id" type="button" class="sticker-item" :aria-label="'添加贴纸：' + sticker.name"
+          :disabled="disabled" @click="close(); emit('select', sticker)">
+          <img :src="sticker.source" :alt="sticker.name" width="56" height="56" draggable="false" />
         </button>
       </div>
     </Transition>

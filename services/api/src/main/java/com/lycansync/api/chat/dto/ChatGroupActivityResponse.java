@@ -44,7 +44,7 @@ public record ChatGroupActivityResponse(UUID groupId, long cursor,
     public record MessagePreview(@Schema(description = "消息 ID") UUID messageId,
                                  @Schema(description = "发送者昵称") String senderNickname,
                                  @Schema(description = "消息类型") ChatMessageType type,
-                                 @Schema(description = "正文或配文，超过 120 个字符时截短并标记省略") String content,
+                                 @Schema(description = "正文、配文或内置贴纸 ID，超过 120 个字符时截短并标记省略") String content,
                                  @Schema(description = "文件名") String fileName) {
         public MessagePreview {
             if (content != null && content.codePointCount(0, content.length()) > 120) {

@@ -79,7 +79,7 @@
         SET content = '', reply_to_message_id = NULL,
             deletion_sequence = #{sequenceNumber}
         WHERE m.group_id = #{groupId} AND m.id = #{messageId} AND m.sender_user_id = #{senderId}
-          AND m.deletion_sequence IS NULL AND m.type IN ('TEXT', 'IMAGE', 'FILE')
+          AND m.deletion_sequence IS NULL AND m.type IN ('TEXT', 'IMAGE', 'FILE', 'STICKER')
           AND NOT EXISTS (SELECT 1 FROM chat_file_delivery d WHERE d.message_id = m.id)
     </update>
     <select id="isOwnDeletedMessage" resultType="boolean">
@@ -195,7 +195,7 @@
         FROM chat_message m
         JOIN app_user users ON users.id = m.sender_user_id
         LEFT JOIN chat_file_attachment file_attachment ON file_attachment.message_id = m.id
-        WHERE m.group_id = #{groupId} AND m.deletion_sequence IS NULL AND m.type IN ('TEXT', 'IMAGE', 'FILE')
+        WHERE m.group_id = #{groupId} AND m.deletion_sequence IS NULL AND m.type IN ('TEXT', 'IMAGE', 'FILE', 'STICKER')
           AND (m.type &lt;&gt; 'FILE' OR file_attachment.id IS NOT NULL)
           AND NOT EXISTS (SELECT 1 FROM chat_file_delivery d WHERE d.message_id = m.id)
           AND m.id IN
@@ -217,7 +217,7 @@
         LEFT JOIN chat_attachment attachment ON attachment.message_id = message.id AND message.deletion_sequence IS NULL
         LEFT JOIN chat_file_delivery delivery ON delivery.message_id = message.id
         WHERE message.group_id = #{groupId} AND message.id = #{messageId}
-          AND message.sender_user_id = #{senderUserId} AND message.type IN ('IMAGE', 'TEXT')
+          AND message.sender_user_id = #{senderUserId} AND message.type IN ('IMAGE', 'TEXT', 'STICKER')
     </select>
     <sql id="messageProjection">
         SELECT m.id, m.sequence_number, m.sender_user_id, users.nickname AS sender_nickname,
@@ -281,7 +281,7 @@
                 AND session.expires_at > clock_timestamp()
             LEFT JOIN chat_message preview ON preview.group_id = g.id
                 AND COALESCE(preview.delivery_sequence, preview.sequence_number) = unread.latest
-                AND preview.deletion_sequence IS NULL AND preview.type IN ('TEXT', 'IMAGE', 'FILE')
+                AND preview.deletion_sequence IS NULL AND preview.type IN ('TEXT', 'IMAGE', 'FILE', 'STICKER')
             LEFT JOIN app_user sender ON sender.id = preview.sender_user_id
             LEFT JOIN chat_file_attachment attachment ON attachment.message_id = preview.id
         </if>
@@ -308,7 +308,7 @@
     </select>
     <sql id="readablePeerMessage">
         m.sender_user_id != membership.user_id AND m.deletion_sequence IS NULL
-        AND m.type IN ('TEXT', 'IMAGE', 'FILE')
+        AND m.type IN ('TEXT', 'IMAGE', 'FILE', 'STICKER')
         AND NOT EXISTS (SELECT 1 FROM chat_file_delivery d WHERE d.message_id = m.id)
     </sql>
     <sql id="activityChanged">

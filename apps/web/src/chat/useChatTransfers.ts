@@ -3,11 +3,12 @@ import { declareFile, downloadFile, sendFile, sendMessage, stopFile, type ChatAt
 import { cachedRecordingJpeg } from '../recording/recordingThumbnails';
 import { ApiRequestError, type AuthUser } from '../auth/authApi';
 
+type DraftSticker = { id: string; kind: 'STICKER'; stickerId: string };
+
 export type DraftAttachment = {
   id: string;
   previewUrl: string;
   previewSize?: { width: number; height: number };
-  stickerName?: string;
   thumbnail?: string;
   backgroundImage?: boolean;
 } & (
@@ -191,7 +192,8 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
         job.controller.signal.throwIfAborted();
         if (!needsDeclaration(item)) {
           job.state = 'sending';
-          complete(job, await sendMessage(groupId, message.content, item?.file, job.controller.signal, message.id,
+          const content = message.type === 'STICKER' ? { stickerId: message.content } : message.content;
+          complete(job, await sendMessage(groupId, content, item?.file, job.controller.signal, message.id,
             bytes => { job.progress = bytes; }, message.replyTo?.id));
           return;
         }
@@ -208,12 +210,12 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
     void registration.finally(() => { if (declarations.get(groupId) === registration) declarations.delete(groupId); });
   }
 
-  function enqueue(groupId: string, draft: string | DraftAttachment, replyTo?: ChatReply) {
-    const item = typeof draft === 'string' ? undefined : draft;
-    const content = typeof draft === 'string' ? draft : '';
-    const id = item?.id ?? crypto.randomUUID();
+  function enqueue(groupId: string, draft: string | DraftSticker | DraftAttachment, replyTo?: ChatReply) {
+    const item = typeof draft !== 'string' && draft.kind !== 'STICKER' ? draft : undefined;
+    const content = typeof draft === 'string' ? draft : draft.kind === 'STICKER' ? draft.stickerId : '';
+    const id = typeof draft === 'string' ? crypto.randomUUID() : draft.id;
     const message: ChatMessage = { id, senderUserId: user.id, senderNickname: user.nickname,
-      type: item?.kind ?? 'TEXT', content, replyTo, createdAt: new Date().toISOString(), attachment: item ? {
+      type: typeof draft === 'string' ? 'TEXT' : draft.kind, content, replyTo, createdAt: new Date().toISOString(), attachment: item ? {
         id, fileName: item.file.name, byteSize: item.file.size, contentType: 'application/octet-stream', transferStatus: 'PENDING',
       } : null };
     const job = shallowReactive<Outgoing>({ groupId, message, item, progress: 0, error: '', attemptId: crypto.randomUUID(),

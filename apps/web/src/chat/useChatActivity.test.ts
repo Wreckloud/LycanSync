@@ -134,6 +134,8 @@ it('确认整屏立即收起旧提醒，换源间隙收到的在途正文不传�
 it('通知摘要只展示一行，按字符截短，旧服务和不完整附件仅显示数量', () => {
   const base = { messageId: 'new', senderNickname: '小狼' };
   expect(chatNotificationText()).toBeUndefined();
+  expect(chatNotificationText({ ...base, type: 'STICKER', content: 'laugh' })).toBe('小狼：[大笑]');
+  expect(chatNotificationText({ ...base, type: 'STICKER', content: 'missing' })).toBe('小狼：[未知贴纸]');
   expect(chatNotificationText({ ...base, type: 'FILE' })).toBeUndefined();
   expect(chatNotificationText({ ...base, type: 'IMAGE', content: '看\n这里' })).toBe('小狼：[图片] 看 这里');
   expect(chatNotificationText({ ...base, type: 'IMAGE' })).toBe('小狼：[图片]');

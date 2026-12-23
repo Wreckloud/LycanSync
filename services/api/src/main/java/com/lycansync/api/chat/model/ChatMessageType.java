@@ -10,6 +10,7 @@ public enum ChatMessageType {
 
     TEXT,
     IMAGE,
+    STICKER,
     FILE,
     MEMBER_JOINED,
     OWNER_CHANGED,

@@ -1,9 +1,10 @@
+import { stickerLabel } from './chatStickers';
 import { chatFileFormat } from './chatMedia';
 
 export interface ChatMessagePreview {
   messageId: string;
   senderNickname: string;
-  type: 'TEXT' | 'IMAGE' | 'FILE';
+  type: 'TEXT' | 'STICKER' | 'IMAGE' | 'FILE';
   content?: string;
   fileName?: string;
 }
@@ -19,6 +20,7 @@ export function chatNotificationText(preview?: ChatMessagePreview) {
   const { type, content, fileName } = preview;
   let text: string;
   if (type === 'TEXT') text = content ?? '';
+  else if (type === 'STICKER') text = stickerLabel(content);
   else if (type === 'IMAGE') text = '[图片] ' + (content ?? '');
   else if (type === 'FILE' && fileName) {
     const label = chatFileFormat(fileName)?.kind === 'video' ? '[视频]' : '[文件] ' + fileName;

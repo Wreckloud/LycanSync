@@ -14,7 +14,8 @@ import type { AccountCache } from '../cache/localCache';
 import { formatFullMessageTime, formatMessageDateDivider, localDateKey } from '../chat/messageTime';
 import { useLoadingHint } from './useLoadingHint';
 import { useBackdropDismiss } from './useBackdropDismiss';
-import { CHAT_STICKER_SIZE, chatMediaFormat, formatAttachmentSize, isEmptyChatImage } from '../chat/chatMedia';
+import { stickers, type ChatSticker } from '../chat/chatStickers';
+import { chatMediaFormat, formatAttachmentSize, isEmptyChatImage } from '../chat/chatMedia';
 import defaultAvatar from '../../../../services/api/src/main/resources/account/default.png';
 
 vi.mock('../chat/chatApi', async importOriginal => ({ ...await importOriginal<typeof import('../chat/chatApi')>(),
@@ -60,7 +61,7 @@ function setup(cache: AccountCache | null = null) {
   const findMessages = vi.fn(async (_groupId: string, _cursor?: unknown, _signal?: AbortSignal): Promise<ChatMessagePage> =>
     ({ messages: [], hasMore: false }));
   vi.mocked(requestMessages).mockImplementation(findMessages);
-  const sendMessage = vi.fn(async (_groupId: string, _text: string, _image?: File, _signal?: AbortSignal, _id?: string) => message('sent'));
+  const sendMessage = vi.fn(async (_groupId: string, _text: string | { stickerId: string }, _image?: File, _signal?: AbortSignal, _id?: string) => message('sent'));
   const sendFile = vi.fn(async (_groupId: string, _file: File, id: string, _signal: AbortSignal) => message(id));
   vi.mocked(requestMessage).mockImplementation(sendMessage);
   vi.mocked(requestFile).mockImplementation((groupId, file, _attempt, signal, _progress, id) =>
@@ -89,12 +90,12 @@ function setup(cache: AccountCache | null = null) {
     CHAT_TRANSFERS, ACCOUNT_CACHE: Symbol(), uploadLimits,
     sendMessage, sendFile, File, compressChatImage, chatUploadImageThumbnail, defaultAvatar,
     formatFullMessageTime, formatMessageDateDivider, localDateKey,
-    AbortController, ReadableStream, crypto, fetch: fetchMedia, setTimeout, clearTimeout, Error, Date, CHAT_STICKER_SIZE, chatMediaFormat, formatAttachmentSize, isEmptyChatImage,
+    AbortController, ReadableStream, crypto, fetch: fetchMedia, setTimeout, clearTimeout, Error, Date, chatMediaFormat, formatAttachmentSize, isEmptyChatImage,
     document, window, scrollPreference, useChatScroll, useChatMessageActions, useGroupMessages, useBackdropDismiss, isChatSystemNotice,
     URL: { revokeObjectURL: vi.fn(), createObjectURL: vi.fn(() => 'blob:preview') },
   })) as {
     enqueueFiles(files: File[], compress: boolean): Promise<void>;
-    addSticker(source: string, name: string): Promise<void>;
+    addSticker(sticker: ChatSticker): void;
     attachmentKind(item: unknown): string | undefined;
     pendingPreview: { value: unknown };
     senderName(message: ChatMessage): string; senderAvatar(message: ChatMessage): string;
@@ -801,42 +802,22 @@ it('午夜更新日历基准，后台取消日历任务，销毁后不残留计�
   } finally { scope.stop(); vi.useRealTimers(); }
 });
 
-it('贴纸读取慢时保留添加顺序，等待所有附件就绪后才能发送', async () => {
+it('重复选择贴纸只排入独立消息，不读取图片或请求上传额度', async () => {
   const f = setup();
-  const first = deferred<Response>();
-  const png = () => new Response(readFileSync(new URL('../../public/stickers/ok.png', import.meta.url)), { headers: { 'Content-Type': 'image/png' } });
-  f.fetchMedia.mockReturnValueOnce(first.promise).mockResolvedValueOnce(png());
   try {
-    const loading = f.chat.addSticker('/stickers/ok.png', '收到');
-    await f.chat.enqueueFiles([new File(['1'], '路线.txt')], false);
-    await f.chat.addSticker('/stickers/ok.png', '收到');
-    expect(f.chat.canSend.value).toBe(false);
-    await f.chat.submit();
-    expect(f.transfers.outgoing.size).toBe(0);
-    first.resolve(png());
-    await loading;
-    expect(f.chat.canSend.value).toBe(true);
+    const sticker = stickers.find(item => item.id === 'laugh')!;
+    f.chat.addSticker(sticker);
+    f.chat.addSticker(sticker);
     const items = f.chat.pendingAttachments.value;
-    expect(items.map(item => item.file.name)).toEqual(['收到.png', '路线.txt', '收到.png']);
-    expect(items[0].id).not.toBe(items[2].id);
-    expect(f.compressChatImage).not.toHaveBeenCalled();
-  } finally { f.scope.stop(); }
-});
-
-it.each(['移除', '切群'])('贴纸读取期间%s，迟到的结果不会恢复附件或提示失败', async action => {
-  const f = setup();
-  const response = deferred<Response>();
-  f.fetchMedia.mockReturnValueOnce(response.promise);
-  try {
-    const loading = f.chat.addSticker('/stickers/ok.png', '收到');
-    if (action === '移除') f.chat.removePendingAttachment(f.chat.pendingAttachments.value[0].id);
-    else f.scope.stop();
-    expect(f.fetchMedia.mock.calls[0]![1].signal!.aborted).toBe(true);
-    response.resolve(new Response(null, { status: 404 }));
-    await loading;
-    expect(f.chat.pendingAttachments.value).toHaveLength(0);
-    expect(f.chat.attachmentErrors.value).toEqual([]);
+    expect(items[0].id).not.toBe(items[1].id);
+    expect(f.chat.canSend.value).toBe(true);
+    await f.chat.submit();
+    await vi.waitFor(() => expect(f.sendMessage).toHaveBeenCalledTimes(2));
+    expect(f.sendMessage.mock.calls.map(([, content, image, , id]) => ({ content, image, id }))).toEqual(
+      items.map(item => ({ content: { stickerId: 'laugh' }, image: undefined, id: item.id })));
+    expect(f.fetchMedia).not.toHaveBeenCalled();
     expect(f.uploadLimits).not.toHaveBeenCalled();
+    expect(f.compressChatImage).not.toHaveBeenCalled();
   } finally { f.scope.stop(); }
 });
 

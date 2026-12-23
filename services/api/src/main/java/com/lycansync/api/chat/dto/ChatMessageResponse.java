@@ -18,7 +18,7 @@ public record ChatMessageResponse(
         @Schema(description = "发送者用户 ID") UUID senderUserId,
         @Schema(description = "发送者昵称") String senderNickname,
         @Schema(description = "消息类型") ChatMessageType type,
-        @Schema(description = "文本内容、图片说明或系统记录文案") String content,
+        @Schema(description = "文本内容、图片说明、内置贴纸 ID 或系统记录文案") String content,
         @Schema(description = "发送时间") Instant createdAt,
         @Schema(description = "图片或文件附件；纯文本时为空") ChatAttachmentResponse attachment,
         @Schema(description = "发送者保留的头像") String senderAvatar,

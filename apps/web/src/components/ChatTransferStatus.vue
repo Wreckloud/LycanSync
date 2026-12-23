@@ -53,7 +53,7 @@ const statusText = computed(() => {
       :percent="percent" :label="awaitingConfirmation ? statusText : '文件上传进度'" />
   </ChatFileCard>
   <template v-else-if="visual && message.attachment">
-    <ChatFileMedia class="chat-transfer-media" :class="{ 'chat-transfer-image': message.type === 'IMAGE', 'is-sticker': job?.item?.stickerName }"
+    <ChatFileMedia class="chat-transfer-media" :class="{ 'chat-transfer-image': message.type === 'IMAGE' }"
       :group-id="groupId" :attachment="message.attachment" pending
       :local-preview="job?.item?.previewUrl" :preview-size="job?.item?.previewSize">
       <button v-if="job?.state === 'failed'" type="button" class="chat-inline-image chat-media-retry-overlay" aria-label="重试上传" @click="$emit('retry', job)">

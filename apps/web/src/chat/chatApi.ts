@@ -2,7 +2,7 @@ import { fetchFileDownload, fileDownloads, fileUploads } from '../../electron/ch
 import { authenticatedFetch, readApiError } from '../auth/authApi';
 import { nextPresenceWaitRequest } from '../group/groupApi';
 
-export type ChatMessageType = 'TEXT' | 'IMAGE' | 'FILE' | 'MEMBER_JOINED' | 'OWNER_CHANGED' | 'GROUP_RENAMED';
+export type ChatMessageType = 'TEXT' | 'STICKER' | 'IMAGE' | 'FILE' | 'MEMBER_JOINED' | 'OWNER_CHANGED' | 'GROUP_RENAMED';
 
 export function isChatSystemNotice(message: ChatMessage) {
   return message.type === 'MEMBER_JOINED' || message.type === 'OWNER_CHANGED' || message.type === 'GROUP_RENAMED';
@@ -118,10 +118,11 @@ function trackBytes(stream: ReadableStream<Uint8Array<ArrayBuffer>>, progress: (
   }));
 }
 
-export async function sendMessage(groupId: string, content: string, image?: File, signal?: AbortSignal,
+export async function sendMessage(groupId: string, content: string | { stickerId: string }, image?: File, signal?: AbortSignal,
   messageId?: string, progress?: (bytes: number) => void, replyToMessageId?: string, attemptId?: string): Promise<ChatMessage> {
   const body = new FormData();
-  if (content) body.append('content', content);
+  if (typeof content !== 'string') body.append('stickerId', content.stickerId);
+  else if (content) body.append('content', content);
   if (image) body.append('image', image, image.name);
   if (messageId) body.append('messageId', messageId);
   if (attemptId) body.append('attemptId', attemptId);

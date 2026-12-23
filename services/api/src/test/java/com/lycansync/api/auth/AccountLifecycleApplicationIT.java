@@ -67,7 +67,7 @@ class AccountLifecycleApplicationIT {
         var member = sessions.authenticate(joined.sessionToken());
         var group = groups.createGroup(owner, new CreateGroupRequest("历史保留测试", "", ""));
         groups.addMember(group.id(), owner, member.id());
-        var message = chat.sendMessage(group.id(), owner, "保留这条消息", null, null, null, null);
+        var message = chat.sendMessage(group.id(), owner, "保留这条消息", null, null, null, null, null);
         groups.transferOwner(group.id(), owner, member.id());
         jdbc.sql("UPDATE system_state SET transfer_target_user_id = :id, transfer_expires_at = now() + interval '24 hours' WHERE id = 1")
                 .param("id", member.id()).update();

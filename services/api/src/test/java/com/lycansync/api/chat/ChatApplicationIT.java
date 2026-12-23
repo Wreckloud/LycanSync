@@ -150,6 +150,48 @@ class ChatApplicationIT {
     }
 
     @Test
+    void stickersAreStandaloneMessagesWithRepliesAndUnreadActivity() throws Exception {
+        String owner = localAuth.register(new LocalRegistrationRequest("StickerOwner", PASSWORD)).sessionToken();
+        String member = localAuth.register(new LocalRegistrationRequest("StickerMember", PASSWORD)).sessionToken();
+        String group = createGroup(owner);
+        addFriend(group, owner, member);
+        String messages = "/api/groups/" + group + "/messages";
+        String id = UUID.randomUUID().toString();
+        var before = unreadActivity(member);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            mvc.perform(multipart(messages).param("stickerId", "laugh").param("messageId", id)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                    .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(id))
+                    .andExpect(jsonPath("$.type").value("STICKER")).andExpect(jsonPath("$.content").value("laugh"))
+                    .andExpect(jsonPath("$.attachment").doesNotExist());
+        }
+        mvc.perform(asyncDispatch(waitForActivity(member, before))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].unreadCount").value(1))
+                .andExpect(jsonPath("$[0].preview.type").value("STICKER"))
+                .andExpect(jsonPath("$[0].preview.content").value("laugh"));
+        mvc.perform(multipart(messages).param("stickerId", "rest").param("messageId", id)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)).andExpect(status().isBadRequest());
+        mvc.perform(multipart(messages + "/" + id + "/edit").param("version", "0").param("content", "改为文字")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)).andExpect(status().isNotFound());
+        mvc.perform(multipart(messages).param("stickerId", "laugh").param("attemptId", UUID.randomUUID().toString())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)).andExpect(status().isBadRequest());
+        mvc.perform(multipart(messages).param("stickerId", "missing")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)).andExpect(status().isBadRequest());
+        mvc.perform(multipart(messages).param("stickerId", "laugh").param("content", "文字")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)).andExpect(status().isBadRequest());
+        mvc.perform(multipart(messages).file(new MockMultipartFile("image", "sample.png", "image/png", PNG))
+                .param("stickerId", "laugh").header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                .andExpect(status().isBadRequest());
+        mvc.perform(multipart(messages).param("content", "[大笑]").param("replyToMessageId", id)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + member))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.type").value("TEXT"))
+                .andExpect(jsonPath("$.replyTo.type").value("STICKER")).andExpect(jsonPath("$.replyTo.preview").value("laugh"));
+        mvc.perform(delete(messages + "/" + id).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                .andExpect(status().isNoContent());
+        assertThat(unreadActivity(member).path("unreadCount").asLong()).isZero();
+    }
+
+    @Test
     void editReplacesAnImageWithoutMovingTheMessageOrBreakingItsReplies() throws Exception {
         String owner = localAuth.register(new LocalRegistrationRequest("EditOwner", PASSWORD)).sessionToken();
         String member = localAuth.register(new LocalRegistrationRequest("EditMember", PASSWORD)).sessionToken();

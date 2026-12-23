@@ -685,7 +685,7 @@ test('自己的消息可切到右侧，连续文字、引用、贴纸和文件�
     { ...chatMessage(4), ...friend, content: '好，把路线也发一下吧。' },
     { ...chatMessage(5), content: '从北门出发，沿着河一直走到木桥。\n过桥后往左，在营地集合。', replyTo: {
       id: question.id, available: true, senderNickname: friend.senderNickname, type: 'TEXT', preview: question.content, fileName: null } },
-    imageMessage(6, 'sticker', 96, 96),
+    { ...chatMessage(6), type: 'STICKER', content: 'cheer' },
     { ...fileMessage('A07', 'route', '周末小队路线图.pdf'), createdAt: chatMessage(7).createdAt },
   ];
   await page.route('**/api/groups**', route => {
@@ -695,9 +695,6 @@ test('自己的消息可切到右侧，连续文字、引用、贴纸和文件�
     if (pathname.endsWith('/messages')) return route.fulfill({ json: {
       messages: searchParams.has('afterMessageId') ? [] : messages, hasMore: false, deletionCursor: 0, replySupported: true,
     } });
-    if (pathname.endsWith('/attachments/sticker/thumbnail')) return route.fulfill({
-      contentType: 'image/png', body: readFileSync('public/stickers/cheer.png'),
-    });
     return route.fulfill({ status: 404 });
   });
   await mockTransferPresences(page);
@@ -714,8 +711,8 @@ test('自己的消息可切到右侧，连续文字、引用、贴纸和文件�
     await button('设置').click();
     await button('客户端').click();
   };
-  await expect(list.locator('.chat-image')).toBeVisible();
-  await expect.poll(() => list.locator('.chat-image').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await expect(list.locator('.chat-sticker')).toBeVisible();
+  await expect.poll(() => list.locator('.chat-sticker').evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
   await expect(list.locator('.chat-message.is-own').first()).toHaveCSS('flex-direction', 'row');
   await text.hover();
   const actions = list.locator('#chat-message-A02 .chat-message-actions');
@@ -778,12 +775,12 @@ test('自己的消息可切到右侧，连续文字、引用、贴纸和文件�
     expect(await list.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     const avatar = (await list.locator('.is-own .chat-message-avatar').first().boundingBox())!;
     const edge = avatar.x - 9;
-    for (const part of ['.chat-message-content', '.chat-reply-link', '.chat-image-frame', '.chat-file-card']) {
+    for (const part of ['.chat-message-content', '.chat-reply-link', '.chat-sticker', '.chat-file-card']) {
       const ends = await list.locator('.is-own ' + part).evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().right));
       expect(ends.length).toBeGreaterThan(0);
       for (const end of ends) expect(end).toBeCloseTo(edge, 0);
     }
-    expect((await list.locator('.chat-image-frame').boundingBox())!.width).toBe(96);
+    expect((await list.locator('.chat-sticker').boundingBox())!.width).toBe(96);
     expect((await list.locator('.chat-message-avatar').first().boundingBox())!.x).toBeLessThan(avatar.x);
   }
   await text.hover();
@@ -1000,8 +997,6 @@ test('贴纸先加入草稿，和文件按顺序发送，引用跟随正文或�
   await peer.route('**/api/rtc/room-occupancies', route => route.fulfill({ json: [] }));
   await page.bringToFront();
   const posts: ChatMessage[] = [chatMessage(1)];
-  const images = new Map<string, Buffer>();
-  const attempts = new Map<string, string>();
   const order: [string, string | null][] = [];
   for (const tab of [page, peer]) {
     await mockChatShell(tab);
@@ -1011,19 +1006,12 @@ test('贴纸先加入草稿，和文件按顺序发送，引用跟随正文或�
       const { pathname, searchParams } = new URL(request.url());
       if (pathname === '/api/groups') return route.fulfill({ json: [group] });
       if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
-      if (pathname.includes('/attachments/')) {
-        const id = pathname.split('/').at(pathname.endsWith('/thumbnail') ? -2 : -1)!;
-        return route.fulfill({ body: images.get(id)!, contentType: 'image/png' });
-      }
       if (pathname.includes('/files/transfers/') && request.method() === 'POST') {
-        const id = pathname.split('/').at(-1)!;
         const body = request.postDataJSON();
         const name = Buffer.from(body.encodedName, 'base64url').toString('utf8');
-        order.push([body.image ? '贴纸' : name, body.replyToMessageId ?? null]);
-        if (!body.image) return mockFileDeclaration(route);
-        attempts.set(id, body.attemptId);
-        return route.fulfill({ json: { ...imageMessage(2, id), id, attachment: { id, fileName: '图片.png',
-          contentType: 'application/octet-stream', byteSize: body.byteSize, transferStatus: 'PENDING' } } });
+        expect(body.image).toBeFalsy();
+        order.push([name, body.replyToMessageId ?? null]);
+        return mockFileDeclaration(route);
       }
       if (pathname.endsWith('/files') && request.method() === 'POST') {
         const headers = await request.allHeaders();
@@ -1042,20 +1030,12 @@ test('贴纸先加入草稿，和文件按顺序发送，引用跟随正文或�
         }).formData();
         const id = String(form.get('messageId'));
         const reply = form.get('replyToMessageId') as string | null;
-        if (form.has('content')) {
-          expect(form.has('image')).toBe(false);
-          const post = { ...chatMessage(posts.length + 1), id, content: String(form.get('content')) };
-          order.push([post.content, reply]);
-          posts.push(post);
-          return route.fulfill({ status: 201, json: post });
-        }
-        expect(form.get('attemptId')).toBe(attempts.get(id) ?? null);
-        if (!attempts.has(id)) order.push(['贴纸', reply]);
-        const file = form.get('image') as File;
-        expect(file.type).toBe('image/png');
-        images.set(id, Buffer.from(await file.arrayBuffer()));
-        const post = { ...imageMessage(posts.length + 1, id, 96, 96), id };
-        post.attachment!.byteSize = file.size;
+        expect(form.has('image')).toBe(false);
+        expect(form.has('attemptId')).toBe(false);
+        expect(form.has('content')).toBe(!form.has('stickerId'));
+        const post: ChatMessage = { ...chatMessage(posts.length + 1), id,
+          type: form.has('stickerId') ? 'STICKER' : 'TEXT', content: String(form.get('stickerId') ?? form.get('content')) };
+        order.push([post.content, reply]);
         posts.push(post);
         return route.fulfill({ status: 201, json: post });
       }
@@ -1094,13 +1074,6 @@ test('贴纸先加入草稿，和文件按顺序发送，引用跟随正文或�
   await expect(menu).toBeHidden();
   await page.setViewportSize({ width: 1080, height: 700 });
   await input.fill('稍等，我还没写完');
-  await button('贴纸').click();
-  await menu.getByAltText('大笑').evaluate((img: HTMLImageElement) => img.decode());
-  await page.route('**/stickers/laugh.png', route => route.fulfill({ status: 404 }), { times: 1 });
-  await button('添加贴纸：大笑').click();
-  await expect(page.getByRole('alert').filter({ hasText: '贴纸加载失败' })).toBeVisible();
-  await expect(input).toHaveValue('稍等，我还没写完');
-  expect(images.size).toBe(0);
   await reply();
   await addSticker('比心');
   await addSticker('收到');
@@ -1122,9 +1095,8 @@ test('贴纸先加入草稿，和文件按顺序发送，引用跟随正文或�
   expect(order).toEqual([]);
   await input.fill('  ');
   await input.press('Enter');
-  await expect(page.locator('.chat-image')).toHaveCount(1);
-  expect(order).toEqual([['贴纸', 'A01']]);
-  expect([...images.values()][0]).toEqual(readFileSync('public/stickers/ok.png'));
+  await expect(page.locator('.chat-sticker')).toHaveCount(1);
+  await expect.poll(() => order).toEqual([['ok', 'A01']]);
   await expect(button('取消回复')).toHaveCount(0);
   await expect(page.locator('.composer-sticker')).toHaveCount(0);
   await page.route('**/api/chat/upload-limits', route => route.fulfill({ json: {
@@ -1153,14 +1125,13 @@ test('贴纸先加入草稿，和文件按顺序发送，引用跟随正文或�
   await page.locator('.chat-panel').screenshot({ path: testInfo.outputPath('stickers-draft.png'), animations: 'disabled' });
   expect(order).toHaveLength(1);
   await send.click();
-  await expect.poll(() => order).toEqual([['贴纸', 'A01'], ['贴纸', null], ['路线.txt', null], ['贴纸', null], ['稍等，我还没写完', 'A01']]);
-  await expect(page.locator('.chat-image')).toHaveCount(3);
+  await expect.poll(() => order).toEqual([['ok', 'A01'], ['peek', null], ['路线.txt', null], ['heart', null], ['稍等，我还没写完', 'A01']]);
+  await expect(page.locator('.chat-sticker')).toHaveCount(3);
   await expect(page.locator('.composer-attachment')).toHaveCount(0);
   await expect(input).toHaveValue('');
-  expect([...attempts.keys()].map(id => images.get(id))).toEqual([readFileSync('public/stickers/peek.png'), readFileSync('public/stickers/heart.png')]);
   await peer.goto('/');
-  await expect(peer.locator('.chat-image')).toHaveCount(3);
-  await expect(peer.locator('.chat-image').last()).toHaveCSS('width', '96px');
+  await expect(peer.locator('.chat-sticker')).toHaveCount(3);
+  await expect(peer.locator('.chat-sticker').last()).toHaveCSS('width', '96px');
   await expect(peer.getByRole('button', { name: '贴纸', exact: true })).toBeVisible();
   await page.bringToFront();
   await page.setViewportSize({ width: 680, height: 560 });
@@ -2061,80 +2032,66 @@ test('空频道恢复后更新历史分页状态，带游标轮询不清除它',
   expect(beforeCursors).toEqual(['A31']);
 });
 
-test('切群时等待贴纸预览不闪加载原图按钮', async ({ page }, testInfo) => {
+test('内置贴纸使用本地图片，支持复制与回复，不提供放大和修改', async ({ page }, testInfo) => {
+  await page.addInitScript(() => localStorage.setItem('lycansync.own-messages-right.v1', 'true'));
+  await page.setViewportSize({ width: 930, height: 1160 });
   await mockChatShell(page);
-  const other = { ...group, id: 'f45d69f7-ea7d-4a4f-b0bb-b17d91b78dc2', name: '第二群组' };
-  const png = readFileSync('public/stickers/facepalm.png');
-  const sticker = imageMessage(1, 'sticker', png.readUInt32BE(16), png.readUInt32BE(20));
-  sticker.attachment!.byteSize = png.length;
-  let release!: () => void;
-  const pending = new Promise<void>(resolve => { release = resolve; });
-  let thumbnails = 0;
-  await page.route('**/api/groups**', async route => {
+  const me = { ...user, nickname: '维克罗德',
+    avatar: 'data:image/png;base64,' + readFileSync('../../services/api/src/main/resources/account/default.png').toString('base64') };
+  await page.route('**/api/auth/me', route => route.fulfill({ json: me }));
+  const messages: ChatMessage[] = [];
+  const time = new Date();
+  time.setHours(20, 53, 0, 0);
+  for (const [index, [text, id]] of [
+    ['刚才那局居然赢了！', 'shocked'], ['你不是说最后一把吗？', 'confused'], ['我说的是赢了就睡。', 'laugh'],
+    ['那我先躺了。', 'rest'], ['你怎么又开了一局……', 'speechless'],
+  ].entries()) {
+    const sender = index % 2 ? { senderUserId: 'friend', senderNickname: '归芒' } : { senderUserId: me.id, senderNickname: me.nickname };
+    const createdAt = new Date(+time + index * 30000).toISOString();
+    messages.push({ ...chatMessage(index * 2 + 1), ...sender, createdAt, content: text! },
+      { ...chatMessage(index * 2 + 2), ...sender, createdAt, type: 'STICKER', content: id! });
+  }
+  await page.route('**/api/groups**', route => {
     const { pathname, searchParams } = new URL(route.request().url());
-    if (pathname === '/api/groups') return route.fulfill({ json: [group, other] });
-    if (pathname.endsWith('/attachments/sticker/thumbnail')) thumbnails++;
-    if (pathname.endsWith('/attachments/sticker')) {
-      await pending;
-      return route.fulfill({ contentType: 'image/png', body: png });
-    }
-    for (const current of [group, other]) {
-      if (pathname === `/api/groups/${current.id}`) return route.fulfill({ json: current });
-      if (pathname === `/api/groups/${current.id}/messages`) {
-        const messages = current === group ? [sticker] : [chatMessage(1, 'B')];
-        return route.fulfill({ json: { messages: searchParams.has('afterMessageId') ? [] : messages, hasMore: false } });
-      }
-    }
+    if (pathname === '/api/groups') return route.fulfill({ json: [group] });
+    if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
+    if (pathname.endsWith('/messages')) return route.fulfill({ json: {
+      messages: searchParams.has('afterMessageId') ? [] : messages, hasMore: false, replySupported: true, editCursor: 0, deletionCursor: 0,
+    } });
     return route.fulfill({ status: 404 });
   });
   await mockTransferPresences(page);
-  const requested = page.waitForRequest(request => request.url().endsWith('/attachments/sticker'));
   await page.goto('/');
-  await requested;
+  const stickers = page.locator('.chat-sticker');
+  await expect(stickers).toHaveCount(5);
+  await stickers.evaluateAll(nodes => Promise.all(nodes.map(img => (img as HTMLImageElement).decode())));
   await expect(page.locator('.app-loading')).toBeHidden();
-  const frame = page.locator('.chat-image-frame');
-  await expect(frame.locator('.chat-media-placeholder')).toBeVisible();
-  await expect(frame).toHaveCSS('width', '96px');
-  await expect(frame).toHaveCSS('height', '96px');
-  await expect(frame.locator('button')).toHaveCount(0);
-  const article = page.locator('[data-message-id="A01"]');
-  await expect(frame).toBeInViewport({ ratio: 1 });
-  await article.screenshot({ path: testInfo.outputPath('waiting.png'), animations: 'disabled' });
-  release();
-  const preview = frame.getByRole('img');
-  await expect(preview).toHaveJSProperty('naturalWidth', sticker.attachment!.width);
-  await expect(frame).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await expect(frame).toHaveCSS('border-radius', '0px');
-  // 快速命中缓存时也要捕获两次断言之间短暂出现过的按钮。
-  await page.evaluate(() => {
-    new MutationObserver(() => {
-      if (document.querySelector('.chat-image-download')) document.body.dataset.arrowFlashed = 'true';
-    }).observe(document.body, { childList: true, subtree: true });
-  });
-  for (let i = 0; i < 2; i++) {
-    await page.getByRole('button', { name: /第二群组，单击预览/ }).click();
-    await expect(page.locator('[data-message-id="B01"]')).toBeVisible();
-    await page.getByRole('button', { name: /周末开黑，单击预览/ }).click();
-    await expect(preview).toHaveJSProperty('naturalWidth', sticker.attachment!.width);
-    await expect(preview).toHaveCSS('width', '96px');
-    await expect(preview).toHaveCSS('height', '96px');
-  }
-  expect(await page.locator('body').getAttribute('data-arrow-flashed')).toBeNull();
-  expect(thumbnails).toBe(0);
-  await expect(frame.locator('button')).toHaveCount(0);
-  await preview.click();
+  await page.locator('.chat-panel').screenshot({ path: testInfo.outputPath('wolf-chat.png'), animations: 'disabled' });
+  const row = page.locator('#chat-message-A06');
+  await row.getByAltText('[大笑]').click();
   await expect(page.locator('.chat-photo-viewer')).toHaveCount(0);
-  await article.screenshot({ path: testInfo.outputPath('ready.png'), animations: 'disabled' });
+  await expect(row.locator('.chat-edit-action')).toHaveCount(0);
+  await expect(row.locator('.chat-delete-action')).toHaveCount(1);
+  await page.evaluate(() => {
+    Object.assign(window, { lycanDesktop: { copyChatImage: async (png: ArrayBuffer) => {
+      document.body.dataset.copied = btoa(String.fromCharCode(...new Uint8Array(png)));
+    } } });
+  });
+  await row.getByRole('button', { name: '复制图片' }).click();
+  await expect.poll(() => page.evaluate(() => document.body.dataset.copied)).toBe(readFileSync('public/stickers/laugh.png').toString('base64'));
+  await row.locator('.chat-reply-action').click();
+  await expect(page.locator('.composer')).toContainText('[大笑]');
+  await page.getByRole('button', { name: '贴纸', exact: true }).click();
+  await expect(page.locator('.sticker-menu')).toBeVisible();
+  await page.mouse.move(5, 5);
+  await page.locator('.chat-panel').screenshot({ path: testInfo.outputPath('wolf-menu.png'), animations: 'disabled' });
 });
 
-test('和贴纸尺寸、字节数都相同的普通图片仍能查看原图', async ({ page }) => {
+test('旧贴纸按普通图片显示，可以点开查看原图', async ({ page }) => {
   await mockChatShell(page);
-  const original = readFileSync('public/stickers/facepalm.png');
-  const size = original.length;
-  const photo = imageMessage(1, 'photo', original.readUInt32BE(16), original.readUInt32BE(20));
-  photo.attachment!.byteSize = size;
-  const png = Buffer.alloc(size);
-  readFileSync('public/stickers/angry.png').copy(png);
+  const png = readFileSync('public/stickers/facepalm.png');
+  const photo = imageMessage(1, 'photo', png.readUInt32BE(16), png.readUInt32BE(20));
+  photo.attachment!.byteSize = png.length;
   await page.route('**/api/groups**', route => {
     const { pathname, searchParams } = new URL(route.request().url());
     if (pathname === '/api/groups') return route.fulfill({ json: [group] });
@@ -2142,7 +2099,7 @@ test('和贴纸尺寸、字节数都相同的普通图片仍能查看原图', as
     if (pathname.endsWith('/messages')) return route.fulfill({ json: {
       messages: searchParams.has('afterMessageId') ? [] : [photo], hasMore: false,
     } });
-    if (pathname.endsWith('/attachments/photo')) return route.fulfill({ contentType: 'image/png', body: png });
+    if (pathname.includes('/attachments/photo')) return route.fulfill({ contentType: 'image/png', body: png });
     return route.fulfill({ status: 404 });
   });
   await mockTransferPresences(page);
@@ -3014,7 +2971,7 @@ for (const side of ['左', '右']) test(`图片后台上传时后图和文字先
           const id = pathname.split('/').at(-1)!;
           const body = request.postDataJSON();
           expect(body.image).toBe(true);
-          expect(body.imageSize).toEqual(posts.length === 2 ? { width: 96, height: 96 } : { width: 640, height: 180 });
+          expect(body.imageSize).toEqual({ width: 640, height: 180 });
           const fileName = Buffer.from(body.encodedName, 'base64url').toString('utf8');
           expect(fileName).toMatch(/^图片\.(png|jpg)$/);
           attempts.set(id, body.attemptId);
@@ -3057,12 +3014,9 @@ for (const side of ['左', '右']) test(`图片后台上传时后图和文字先
       await expect(tab.getByLabel('消息内容')).toBeVisible();
     }
     await page.bringToFront();
-    await dropChatImages(page, 2);
-    await expect(page.locator('.composer-attachment-name')).toHaveCount(2);
+    await dropChatImages(page, 3);
+    await expect(page.locator('.composer-attachment-name')).toHaveCount(3);
     await expect(page.locator('.app-content')).not.toHaveAttribute('inert');
-    await page.getByRole('button', { name: '贴纸', exact: true }).click();
-    await page.getByRole('button', { name: '添加贴纸：捂脸' }).click();
-    await expect(page.getByRole('button', { name: '预览贴纸：捂脸' })).toBeEnabled();
     await page.getByLabel('消息内容').fill(caption);
     await expect(page.getByLabel('消息内容')).toHaveValue(caption);
     await page.getByRole('button', { name: '发送消息' }).click();
@@ -3080,12 +3034,11 @@ for (const side of ['左', '右']) test(`图片后台上传时后图和文字先
       await expect(rows.nth(2).locator('.chat-media-progress')).toBeVisible();
       const bounds = await frames(tab);
       expect(bounds[0]).toEqual(bounds[1]);
-      expect(bounds[2]).toEqual([96, 96]);
+      expect(bounds[2]).toEqual(bounds[1]);
       pendingFrames.set(tab, bounds);
     }
     const uploading = page.locator('.chat-transfer-image .chat-inline-media');
     await expect(uploading).toHaveCount(2);
-    await expect(page.locator('.chat-transfer-image.is-sticker .chat-inline-media')).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     for (const media of await uploading.all()) {
       const region = (await media.boundingBox())!;
       const cancel = (await media.getByRole('button', { name: '取消发送' }).boundingBox())!;
@@ -3103,10 +3056,7 @@ for (const side of ['左', '右']) test(`图片后台上传时后图和文字先
       await expect(tab.locator('.chat-image-frame')).toHaveCount(3, { timeout: 8000 });
       expect(await frames(tab)).toEqual(pendingFrames.get(tab));
       await expect(tab.locator('.chat-image').last()).toBeVisible();
-      const sticker = tab.locator('.chat-message').nth(2).locator('.chat-image-frame');
-      await expect(sticker.locator('button')).toHaveCount(0);
-      await sticker.locator('img').click();
-      await expect(tab.locator('.chat-photo-viewer')).toHaveCount(0);
+      await expect(tab.locator('.chat-image-open')).toHaveCount(3);
       expect(await tab.locator('.chat-message').evaluateAll(items => items.map(item => item.getAttribute('data-message-id')))).toEqual(order);
     }
     await peer.screenshot({ path: testInfo.outputPath('image-ready.png'), animations: 'disabled',

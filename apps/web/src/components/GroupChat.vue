@@ -29,7 +29,8 @@ import { findGroupMemberProfile, type GroupMemberProfile } from '../group/groupA
 import ChatFileMedia from './ChatFileMedia.vue';
 import ChatMediaViewer from './ChatMediaViewer.vue';
 import RecordingThumbnail from './settings/RecordingThumbnail.vue';
-import { CHAT_STICKER_SIZE, chatMediaFormat, formatAttachmentSize, isEmptyChatImage } from '../chat/chatMedia';
+import { findSticker, stickerLabel, type ChatSticker } from '../chat/chatStickers';
+import { chatMediaFormat, formatAttachmentSize, isEmptyChatImage } from '../chat/chatMedia';
 import DialogTransition from './DialogTransition.vue';
 import InlineFeedback from './InlineFeedback.vue';
 import { keepDialogFocus } from './dialogFocus';
@@ -42,15 +43,13 @@ type PendingAttachment = DraftAttachment & {
   imageRequest?: AbortController;
   originalSizeError?: string;
 };
-type LoadingSticker = {
-  id: string; stickerName: string; previewUrl: string; imageRequest: AbortController; preparing: true; file?: never;
-};
-type ComposerAttachment = PendingAttachment | LoadingSticker;
+type PendingSticker = { id: string; kind: 'STICKER'; sticker: ChatSticker; previewUrl: string };
+type ComposerAttachment = PendingAttachment | PendingSticker;
 const props = defineProps<{ group: GroupSummary; members: GroupMember[]; user: AuthUser;
   syncError?: string; syncRetrying?: boolean; recordingAttachment?: RecordingLibraryEntry; switchingGroup?: boolean;
   readState?: UnreadSnapshot; reading?: boolean }>();
 const emit = defineEmits<{ initialLoad: [groupId: string]; groupAccessLost: [groupId: string]; retrySync: []; recordingConsumed: [] }>();
-const pendingPreview = ref<PendingAttachment | null>(null);
+const pendingPreview = ref<{ id: string; previewUrl: string; attachment: ReturnType<typeof attachmentInfo> } | null>(null);
 const cache = inject(ACCOUNT_CACHE, null);
 const viewedMedia = ref<ChatMessage | null>(null);
 const viewedMediaBlob = ref<Blob>();
@@ -106,7 +105,7 @@ const attachmentRows = computed(() => {
   const rows: { key: string; items: ComposerAttachment[] }[] = [];
   const stickers: ComposerAttachment[] = [];
   for (const item of pendingAttachments.value) {
-    if (item.stickerName) {
+    if (item.kind === 'STICKER') {
       if (!stickers.length) rows.push({ key: 'stickers', items: stickers });
       stickers.push(item);
     } else {
@@ -126,7 +125,7 @@ const keptAttachment = computed(() => !removedAttachment.value && !pendingAttach
   ? editing.value?.attachment : undefined);
 let parkedDraft: { content: string; reply: ChatReply | undefined; attachments: ComposerAttachment[] } | undefined;
 const selection = new AbortController();
-const preparing = computed(() => pendingAttachments.value.some(item => item.preparing));
+const preparing = computed(() => pendingAttachments.value.some(item => item.kind !== 'STICKER' && item.preparing));
 const messageActionError = ref('');
 let attachmentCopy: AbortController | undefined;
 let copyingMessageId: string | undefined;
@@ -138,14 +137,19 @@ let deleteRequest: AbortController | undefined;
 const deleteBackdropEvents = useBackdropDismiss(closeDelete);
 
 function attachmentCopyTarget(message: ChatMessage) {
-  if (message.type === 'TEXT' || !message.attachment) return;
+  if (message.type === 'STICKER') return findSticker(message.content) ? '图片' : undefined;
+  if (!message.attachment) return;
   const kind = message.type === 'IMAGE' ? 'image' : chatMediaFormat(message.attachment)?.kind;
   if (kind === 'image') return '图片';
   if (kind === 'video' && window.lycanDesktop?.copyChatVideo) return '视频文件';
 }
 
+function canEdit(message: ChatMessage) {
+  return editSupported.value && message.type !== 'STICKER';
+}
+
 function hasMoreActions(message: ChatMessage) {
-  return message.senderUserId === props.user.id && !props.group.suspendedAt && (editSupported.value || deletionSupported.value);
+  return message.senderUserId === props.user.id && !props.group.suspendedAt && (canEdit(message) || deletionSupported.value);
 }
 
 // 传输中还不能操作，按完成后可用的按钮数占位，避免回执改变正文宽度。
@@ -160,21 +164,34 @@ function beginCopy() {
   attachmentCopy?.abort();
 }
 
+async function readStickerPng(sticker: ChatSticker, signal: AbortSignal) {
+  const response = await fetch(sticker.source, { signal });
+  if (!response.ok) throw new Error('贴纸加载失败');
+  const png = await response.blob();
+  if (!png.size || png.type !== 'image/png') throw new Error('贴纸图片无效');
+  return png;
+}
+
 async function writeAttachment(message: ChatMessage, lifetime: AbortSignal) {
-  const attachment = message.attachment!;
   const controller = attachmentCopy = new AbortController();
   copyingMessageId = message.id;
   const signal = AbortSignal.any([lifetime, controller.signal]);
   try {
     if (attachmentCopyTarget(message) === '视频文件') {
-      await copyChatVideo(props.group.id, attachment, signal);
+      await copyChatVideo(props.group.id, message.attachment!, signal);
       return;
     }
-    const groupId = props.group.id;
-    const imageMessage = message.type === 'IMAGE';
-    const format = chatMediaFormat(attachment);
-    const originalKey = imageMessage ? attachment.id : `file:${attachment.id}`;
     const original = async () => {
+      if (message.type === 'STICKER') {
+        const sticker = findSticker(message.content);
+        if (!sticker) throw new Error('未知贴纸');
+        return readStickerPng(sticker, signal);
+      }
+      const groupId = props.group.id;
+      const attachment = message.attachment!;
+      const imageMessage = message.type === 'IMAGE';
+      const format = chatMediaFormat(attachment);
+      const originalKey = imageMessage ? attachment.id : `file:${attachment.id}`;
       try {
         const blob = await cache?.read<Blob>('image', groupId, originalKey)
           ?? await (imageMessage ? fetchAttachment : fetchFilePreview)(groupId, attachment.id, signal);
@@ -192,7 +209,7 @@ async function writeAttachment(message: ChatMessage, lifetime: AbortSignal) {
       } else await navigator.clipboard.write([new ClipboardItem({ 'image/png': original() })]);
     } catch (error) {
       signal.throwIfAborted();
-      throw new Error('复制图片失败，请重试或下载原图。', { cause: error });
+      throw new Error(message.type === 'STICKER' ? '复制贴纸失败，请重试。' : '复制图片失败，请重试或下载原图。', { cause: error });
     }
   } finally {
     if (attachmentCopy === controller) {
@@ -326,7 +343,7 @@ async function confirmDelete() {
 }
 
 function startEdit(message: ChatMessage) {
-  if (editing.value || saving.value || props.group.suspendedAt || !editSupported.value) return;
+  if (editing.value || saving.value || props.group.suspendedAt || !canEdit(message)) return;
   if (preparing.value) { messageActionError.value = '附件准备完成后即可修改消息。'; return; }
   parkedDraft = { content: text.value, reply: replying.value, attachments: pendingAttachments.value };
   replyTarget.value = undefined;
@@ -376,7 +393,7 @@ async function saveEdit(original: ChatMessage) {
     return;
   }
   const item = pendingAttachments.value[0];
-  if (item && (!item.file || item.recordingId !== undefined)) return;
+  if (item && (item.kind === 'STICKER' || item.recordingId !== undefined)) return;
   if (!text.value.trim() && !item && !keptAttachment.value) {
     openDelete(original);
     return;
@@ -388,7 +405,7 @@ async function saveEdit(original: ChatMessage) {
   saving.value = true;
   editError.value = '';
   try {
-    const replacement = item && item.file && item.recordingId === undefined
+    const replacement = item
       ? { file: item.file, kind: item.sendOriginal ? 'FILE' as const : item.kind } : undefined;
     const updated = await editMessage(props.group.id, original, text.value, removedAttachment.value, replacement, selection.signal);
     if (disposed || editing.value !== original) return;
@@ -430,14 +447,14 @@ function scheduleAttachmentErrorDismissal() {
   }
 }
 
-function rejectAttachment(item: ComposerAttachment, message: string) {
+function rejectAttachment(item: PendingAttachment, message: string) {
   removePendingAttachment(item.id);
   attachmentErrors.value.push(message);
   scheduleAttachmentErrorDismissal();
 }
 
 function revokePreview(item: ComposerAttachment) {
-  item.imageRequest?.abort();
+  if (item.kind !== 'STICKER') item.imageRequest?.abort();
   if (pendingPreview.value?.id === item.id) pendingPreview.value = null;
   if (item.previewUrl.startsWith('blob:')) URL.revokeObjectURL(item.previewUrl);
 }
@@ -474,40 +491,15 @@ function removePendingAttachment(id: string) {
 let limitsRequest: ReturnType<typeof uploadLimits> | undefined;
 let imagePreparation = Promise.resolve();
 
-async function addSticker(source: string, name: string) {
-  if (props.group.suspendedAt || saving.value) return;
+function addSticker(sticker: ChatSticker) {
+  if (props.group.suspendedAt || saving.value || editing.value) return;
   clearAttachmentErrors();
+  pendingAttachments.value.push({ id: crypto.randomUUID(), kind: 'STICKER', sticker, previewUrl: sticker.source });
   messageInput.value?.focus({ preventScroll: true });
-  if (editing.value) clearPendingAttachments();
-  // 先按点选顺序占位，读取期间仍可移除或继续添加其他附件。
-  const loading = reactive<LoadingSticker>({ id: crypto.randomUUID(), stickerName: name, previewUrl: source,
-    imageRequest: new AbortController(), preparing: true });
-  pendingAttachments.value.push(loading);
-  let image: Blob | undefined;
-  try {
-    const response = await fetch(source, { signal: loading.imageRequest.signal });
-    if (response.ok) image = await response.blob();
-  } catch {
-    if (loading.imageRequest.signal.aborted) return;
-  }
-  const index = pendingAttachments.value.indexOf(loading);
-  if (index < 0) return;
-  if (!image) {
-    rejectAttachment(loading, '贴纸加载失败，请重试。');
-    return;
-  }
-  if (!image.size || image.type !== 'image/png') {
-    rejectAttachment(loading, '贴纸图片无效，无法添加。');
-    return;
-  }
-  const item = reactive<PendingAttachment>({ id: loading.id, kind: 'IMAGE', stickerName: name,
-    file: new File([image], name + '.png', { type: image.type }), previewUrl: source, preparing: true,
-    previewSize: { width: CHAT_STICKER_SIZE, height: CHAT_STICKER_SIZE } });
-  await prepareAttachment(item, index);
 }
 
-async function prepareAttachment(item: PendingAttachment, index = pendingAttachments.value.length) {
-  pendingAttachments.value[index] = item;
+async function prepareAttachment(item: PendingAttachment) {
+  pendingAttachments.value.push(item);
   try {
     limitsRequest ??= uploadLimits(selection.signal).finally(() => { limitsRequest = undefined; });
     const { maxFileBytes, imageTransferSupported } = await limitsRequest;
@@ -600,7 +592,24 @@ function attachmentInfo(item: PendingAttachment) {
     contentType: 'type' in item.file ? item.file.type : 'video/x-matroska' };
 }
 function attachmentKind(item: ComposerAttachment) {
-  return item.file ? chatMediaFormat(attachmentInfo(item))?.kind : 'image';
+  return item.kind === 'STICKER' ? 'image' : chatMediaFormat(attachmentInfo(item))?.kind;
+}
+
+async function previewDraft(item: ComposerAttachment) {
+  const { id, previewUrl } = item;
+  if (item.kind !== 'STICKER') {
+    pendingPreview.value = { id, previewUrl, attachment: attachmentInfo(item) };
+    return;
+  }
+  try {
+    const png = await readStickerPng(item.sticker, selection.signal);
+    if (!pendingAttachments.value.includes(item)) return;
+    pendingPreview.value = { id, previewUrl, attachment: {
+      id, fileName: item.sticker.name + '.png', byteSize: png.size, contentType: png.type,
+    } };
+  } catch {
+    if (pendingAttachments.value.includes(item)) messageActionError.value = '贴纸预览失败，请重试。';
+  }
 }
 watch(() => props.recordingAttachment, async entry => {
   if (!entry) return;
@@ -666,7 +675,6 @@ async function submit(restoreFocus = false) {
     return;
   }
   const queued = pendingAttachments.value;
-  if (!queued.every(item => item.file !== undefined)) return;
   const content = text.value;
   const hasContent = content.trim().length > 0;
   const groupId = props.group.id;
@@ -679,13 +687,18 @@ async function submit(restoreFocus = false) {
   clearAttachmentErrors();
   messageActionError.value = '';
   queued.forEach((draft, index) => {
+    const reply = !hasContent && index === 0 ? replyTo : undefined;
+    if (draft.kind === 'STICKER') {
+      transfers.enqueue(groupId, { id: draft.id, kind: draft.kind, stickerId: draft.sticker.id }, reply);
+      return;
+    }
     draft.imageRequest?.abort();
     const attachment: DraftAttachment = draft.recordingId !== undefined
       ? { id: draft.id, recordingId: draft.recordingId, kind: 'FILE', file: draft.file, previewUrl: draft.previewUrl }
       : { id: draft.id, kind: draft.sendOriginal ? 'FILE' : draft.kind, file: draft.file, previewUrl: draft.previewUrl,
           previewSize: !draft.sendOriginal && draft.kind === 'IMAGE' ? draft.previewSize : undefined,
-          stickerName: draft.stickerName, thumbnail: draft.thumbnail, backgroundImage: !draft.sendOriginal && draft.backgroundImage };
-    transfers.enqueue(groupId, attachment, !hasContent && index === 0 ? replyTo : undefined);
+          thumbnail: draft.thumbnail, backgroundImage: !draft.sendOriginal && draft.backgroundImage };
+    transfers.enqueue(groupId, attachment, reply);
   });
   if (hasContent) transfers.enqueue(groupId, content, replyTo);
   await nextTick();
@@ -710,6 +723,7 @@ function senderAvatar(message: ChatMessage) {
 function replySummary(reply: ChatReply) {
   if (!reply.available) return '原消息已不可用';
   if (reply.type === 'TEXT' && reply.preview) return reply.preview;
+  if (reply.type === 'STICKER') return stickerLabel(reply.preview);
   if (reply.type === 'IMAGE') return '图片';
   if (reply.fileName) return `文件 · ${reply.fileName}`;
   return '文件';
@@ -717,7 +731,8 @@ function replySummary(reply: ChatReply) {
 
 function draftReply(message: ChatMessage): ChatReply {
   return { id: message.id, available: true, senderNickname: senderName(message), type: message.type,
-    preview: message.type === 'TEXT' ? Array.from(message.content.trim().replace(/\s+/g, ' ')).slice(0, 120).join('') : null,
+    preview: message.type === 'STICKER' ? message.content
+      : message.type === 'TEXT' ? Array.from(message.content.trim().replace(/\s+/g, ' ')).slice(0, 120).join('') : null,
     fileName: message.attachment?.fileName ?? null, editedAt: message.editedAt, editSequence: message.editSequence };
 }
 
@@ -852,7 +867,7 @@ function copyChatSelection(event: ClipboardEvent) {
   }
   const entries = messages.value.filter(message => selectedIds.has(message.id)).map(message => {
     const lines = [senderName(message) + '  ' + formatFullMessageTime(message.createdAt)];
-    if (message.content) lines.push(message.content);
+    if (message.content) lines.push(message.type === 'STICKER' ? stickerLabel(message.content) : message.content);
     if (message.attachment) {
       const kind = message.type === 'IMAGE' ? 'image' : chatMediaFormat(message.attachment)?.kind;
       const label = kind ? { image: '图片', video: '视频', audio: '音频' }[kind] : '文件';
@@ -998,7 +1013,12 @@ onScopeDispose(() => {
                   <span>{{ replySummary(message.replyTo) }}{{ message.replyTo.editedAt && Date.parse(message.replyTo.editedAt) > Date.parse(message.createdAt) ? ' · 原消息已修改' : '' }}</span><ChevronRight v-if="message.replyTo.available" :size="12" />
                 </button>
                 <!-- 旧附件消息可能带配文，新配文会作为独立文字消息发送。 -->
-                <MarkdownText v-if="message.content" class="chat-message-content" :content="message.content"
+                <template v-if="message.type === 'STICKER'">
+                  <img v-if="findSticker(message.content)" class="chat-sticker" :src="findSticker(message.content)?.source"
+                    :alt="stickerLabel(message.content)" draggable="false" />
+                  <span v-else>{{ stickerLabel(message.content) }}</span>
+                </template>
+                <MarkdownText v-else-if="message.content" class="chat-message-content" :content="message.content"
                   @link-error="messageActionError = '无法打开默认浏览器。'" />
                 <ChatMessageTime v-if="message.editedAt" :value="message.editedAt" :now="calendarNow" edited />
                 <ChatTransferStatus v-if="transfers.outgoing.has(message.id) || message.attachment?.transferStatus"
@@ -1027,7 +1047,7 @@ onScopeDispose(() => {
                   <Ellipsis :size="16" />
                 </button>
                 <div :id="`chat-more-${message.id}`" class="chat-more-menu">
-                  <button v-if="editSupported" type="button"
+                  <button v-if="canEdit(message)" type="button"
                     class="chat-message-action chat-edit-action" aria-label="修改消息" title="修改" :disabled="!!editing" @click="startEdit(message)">
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                       stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1087,26 +1107,26 @@ onScopeDispose(() => {
               </div>
               <component v-for="row in attachmentRows" :key="row.key" :is="row.key === 'stickers' ? HorizontalScroll : 'div'"
                 v-bind="row.key === 'stickers' ? { label: '待发送贴纸', centerKey: row.items.at(-1)?.id } : {}">
-                <div v-for="item in row.items" :key="item.id" class="composer-attachment" :class="{ 'composer-sticker': item.stickerName }"
-                  :data-scroll-key="item.stickerName ? item.id : undefined">
+                <div v-for="item in row.items" :key="item.id" class="composer-attachment" :class="{ 'composer-sticker': item.kind === 'STICKER' }"
+                  :data-scroll-key="item.kind === 'STICKER' ? item.id : undefined">
                   <button type="button" class="composer-attachment-preview"
-                    :aria-label="item.stickerName ? '预览贴纸：' + item.stickerName : '预览 ' + item.file?.name"
-                    :disabled="item.stickerName ? item.preparing : !attachmentKind(item) || !item.previewUrl"
-                    @click="item.file && (pendingPreview = item)">
+                    :aria-label="item.kind === 'STICKER' ? '预览贴纸：' + item.sticker.name : '预览 ' + item.file.name"
+                    :disabled="!attachmentKind(item) || !item.previewUrl"
+                    @click="previewDraft(item)">
                     <RecordingThumbnail v-if="attachmentKind(item) === 'video'" class="composer-video-cover" :source="item.previewUrl" :disabled="!item.previewUrl" hide-unavailable />
                     <img v-else-if="attachmentKind(item) === 'image' && item.previewUrl" :key="item.previewUrl" :src="item.previewUrl" alt=""
-                      :draggable="item.stickerName ? false : undefined" @error="($event.target as HTMLImageElement).hidden = true" />
-                    <span class="composer-attachment-name">{{ item.stickerName ?? item.file?.name }}</span>
+                      :draggable="item.kind === 'STICKER' ? false : undefined" @error="($event.target as HTMLImageElement).hidden = true" />
+                    <span class="composer-attachment-name">{{ item.kind === 'STICKER' ? item.sticker.name : item.file.name }}</span>
                   </button>
-                  <template v-if="item.file && !item.stickerName">
+                  <template v-if="item.kind !== 'STICKER'">
                     <small>{{ formatAttachmentSize(item.file.size) }}</small>
                     <label v-if="item.optimizedImage" class="composer-original">
                       <input type="checkbox" :disabled="saving" :checked="item.sendOriginal" @change="selectOriginal(item, $event)" />发送原文件
                     </label>
                   </template>
-                  <button type="button" :aria-label="item.stickerName ? '移除贴纸：' + item.stickerName : '移除 ' + item.file?.name"
+                  <button type="button" :aria-label="item.kind === 'STICKER' ? '移除贴纸：' + item.sticker.name : '移除 ' + item.file.name"
                     :disabled="saving" @click="clearAttachmentErrors(); removePendingAttachment(item.id)"><X :size="13" /></button>
-                  <span v-if="item.file && item.originalSizeError" class="composer-attachment-error" role="alert">{{ item.originalSizeError }}</span>
+                  <span v-if="item.kind !== 'STICKER' && item.originalSizeError" class="composer-attachment-error" role="alert">{{ item.originalSizeError }}</span>
                 </div>
               </component>
             </div>
@@ -1119,7 +1139,7 @@ onScopeDispose(() => {
             <textarea ref="messageInput" v-model="text" aria-label="消息内容" maxlength="2000" rows="1" spellcheck="false" autocorrect="off" placeholder="发送消息" :readonly="saving" @input="resizeMessageInput" @keydown="handleKeydown" @paste="handlePaste" />
           </div>
         </div>
-        <ChatStickerPicker :disabled="saving" @select="addSticker" />
+        <ChatStickerPicker :disabled="saving || !!editing" @select="addSticker" />
         <button type="button" aria-label="添加文件" :disabled="saving" @click="fileInput?.click()"><Plus :size="16" /></button>
         <button type="submit" :aria-label="editing ? '保存修改' : '发送消息'" :disabled="!canSend" :aria-busy="preparing || saving" :title="attachmentPreparingHint ? '正在准备附件…' : undefined">
           <LoaderCircle v-if="attachmentPreparingHint || saving" class="chat-pending-icon" :size="15" aria-hidden="true" />
@@ -1149,7 +1169,7 @@ onScopeDispose(() => {
       :loading="historicalLoading" :error="historicalError" :voice-seconds="historicalProfile?.sharedVoiceSeconds ?? null"
       @close="closeHistoricalProfile" @retry="historicalSender && historicalAnchor && showHistoricalProfile(historicalSender, historicalAnchor)" />
     <DialogTransition>
-      <ChatMediaViewer v-if="pendingPreview" :key="pendingPreview.id" :group-id="group.id" :attachment="attachmentInfo(pendingPreview)"
+      <ChatMediaViewer v-if="pendingPreview" :key="pendingPreview.id" :group-id="group.id" :attachment="pendingPreview.attachment"
         :image-message="false" :local-source="pendingPreview.previewUrl" @close="pendingPreview = null" />
     </DialogTransition>
     <DialogTransition :defer-open="videoPercent !== null">

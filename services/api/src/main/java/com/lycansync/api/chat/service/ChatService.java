@@ -31,6 +31,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -42,6 +43,8 @@ import java.util.UUID;
 @Service
 public class ChatService {
 
+    private static final Set<String> STICKER_IDS = Set.of("ok", "laugh", "cheer", "heart", "confused", "shocked",
+            "peek", "facepalm", "speechless", "sad", "angry", "rest");
     private static final int PAGE_SIZE = 30;
     private static final Duration REEDIT_WINDOW = Duration.ofMinutes(5);
     private static final Duration REEDIT_DRAFT_WINDOW = Duration.ofMinutes(30);
@@ -254,12 +257,21 @@ public class ChatService {
 
     @Transactional
     public ChatMessageResponse sendMessage(UUID groupId, AuthenticatedUser user, String content, MultipartFile image,
-                                           UUID requestedId, UUID replyToMessageId, UUID attemptId) {
+                                           UUID requestedId, UUID replyToMessageId, UUID attemptId, String stickerId) {
         groupService.requireWritable(groupId, user);
-        String text = normalizeContent(content);
-        if (text.isEmpty() && image == null) throw invalid("请输入消息内容或选择一张图片");
-        if (attemptId != null && (requestedId == null || image == null)) throw invalid("图片上传缺少消息 ID 或图片");
-        ChatMessageType type = image == null ? ChatMessageType.TEXT : ChatMessageType.IMAGE;
+        ChatMessageType type;
+        String text;
+        if (stickerId != null) {
+            if (!STICKER_IDS.contains(stickerId)) throw invalid("未知贴纸");
+            if (content != null || image != null || attemptId != null) throw invalid("贴纸必须单独发送");
+            type = ChatMessageType.STICKER;
+            text = stickerId;
+        } else {
+            text = normalizeContent(content);
+            if (text.isEmpty() && image == null) throw invalid("请输入消息内容或选择一张图片");
+            if (attemptId != null && (requestedId == null || image == null)) throw invalid("图片上传缺少消息 ID 或图片");
+            type = image == null ? ChatMessageType.TEXT : ChatMessageType.IMAGE;
+        }
         ChatImageValidator.ValidatedImage validatedImage = image == null ? null
                 : prepareImage(groupId, requestedId, attemptId, image);
 

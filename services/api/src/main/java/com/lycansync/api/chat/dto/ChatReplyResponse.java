@@ -19,7 +19,7 @@ public record ChatReplyResponse(
         @Schema(description = "原消息是否仍可查看") boolean available,
         @Schema(description = "原消息发送者的当前公开昵称") String senderNickname,
         @Schema(description = "原消息的类型") ChatMessageType type,
-        @Schema(description = "截短后的文本摘要") String preview,
+        @Schema(description = "截短后的文本摘要或内置贴纸 ID") String preview,
         @Schema(description = "原文件名称") String fileName,
         @Schema(description = "原消息最后修改时间") Instant editedAt,
         @Schema(description = "原消息修改序号") Long editSequence) {
