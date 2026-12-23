@@ -10,12 +10,13 @@ const props = defineProps<{
   blocked: boolean;
   covered: boolean;
   members: AndroidVoiceMember[];
+  locked?: boolean;
   name: (identity: string, fallback: string) => string;
   avatar: (identity: string) => string;
 }>();
 
 const focus = defineModel<string>('focus');
-const screens = computed(() => props.members.filter(person => person.screen));
+const screens = computed(() => props.locked ? [] : props.members.filter(person => person.screen));
 const focused = computed(() => screens.value.find(person => person.screen === focus.value));
 // 收起会停止订阅。只允许恢复用户明确点过、仍在发布的同一路画面。
 const previousScreen = ref(focus.value);
@@ -137,14 +138,14 @@ function finish(event: PointerEvent) {
     <div ref="strip" class="mobile-cards">
       <article v-for="person in members" :key="person.identity" class="participant-card" :class="{ 'is-speaking': person.speaking }">
         <div class="participant-media">
-          <button v-if="person.screen" type="button" class="watch-share" :aria-label="'观看' + name(person.identity, person.name) + '的共享画面'"
+          <button v-if="person.screen && !locked" type="button" class="watch-share" :aria-label="'观看' + name(person.identity, person.name) + '的共享画面'"
             @click="select(person.screen)"><MonitorPlay :size="22" />{{ focus === person.screen ? '观看中' : '观看画面' }}</button>
           <Avatar v-else :src="avatar(person.identity)" class="large-avatar" placeholder-class="profile-avatar-placeholder" />
         </div>
         <div class="participant-meta">
           <strong>{{ name(person.identity, person.name) }}</strong>
-          <AudioLines v-if="person.speaking" class="speaking" :size="16" aria-label="正在说话" />
-          <Mic v-else-if="person.mic" :size="15" aria-label="麦克风已开" /><MicOff v-else :size="15" aria-label="麦克风已关" />
+          <AudioLines v-if="!locked && person.speaking" class="speaking" :size="16" aria-label="正在说话" />
+          <Mic v-else-if="!locked && person.mic" :size="15" aria-label="麦克风已开" /><MicOff v-else-if="!locked" :size="15" aria-label="麦克风已关" />
         </div>
       </article>
     </div>
@@ -152,7 +153,7 @@ function finish(event: PointerEvent) {
   <button type="button" class="mobile-grip" :aria-label="gripLabel" :aria-expanded="!folded"
     @pointerdown="start" @pointermove="move" @pointerup="finish" @pointercancel="finish" @lostpointercapture="finish"
     @click="!$event.detail && tap()">
-    <span v-if="folded"><AudioLines :size="16" />语音中 · {{ members.length }}</span>
+    <span v-if="folded"><AudioLines :size="16" />语音中</span>
     <svg viewBox="0 0 22 10" aria-hidden="true">
       <path :d="direction > 0 ? 'M2 3 L11 7 L20 3' : direction < 0 ? 'M2 7 L11 3 L20 7' : 'M2 5 L11 5 L20 5'" />
     </svg>

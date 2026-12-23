@@ -68,6 +68,7 @@ enum ChatOrigin {
             return Source.BLOCKED;
         }
         if (path.startsWith("/api/rtc/")) {
+            if (path.equals("/api/rtc/voice-groups") && "POST".equals(method)) return Source.API;
             boolean summary = path.equals("/api/rtc/room-summary") || path.equals("/api/rtc/room-occupancies")
                     || path.equals("/api/rtc/voice-time");
             return read && summary ? Source.API : Source.BLOCKED;

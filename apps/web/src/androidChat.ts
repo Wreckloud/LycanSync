@@ -43,6 +43,8 @@ export interface AndroidVoiceMember {
 }
 
 export interface AndroidVoiceState {
+  participantSid?: string;
+  voiceGroups?: string;
   members: AndroidVoiceMember[];
   screenFailed?: boolean;
   groupId: string | null;

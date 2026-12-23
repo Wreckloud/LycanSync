@@ -11,7 +11,7 @@ import { useScreenShareWindows, type ControlWindow } from '../viewing/useScreenS
 import { useScreenShareLayout } from '../viewing/useScreenShareLayout';
 import ScreenShareViewer from './ScreenShareViewer.vue';
 import VoiceGroupTabs from './VoiceGroupTabs.vue';
-import type { VoiceGroups } from '../preview/voiceGroups';
+import type { VoiceGroups } from '../rtc/voiceGroups';
 import CallViewingPanel from './CallViewingPanel.vue';
 import WatchingWindow from './WatchingWindow.vue';
 import HorizontalScroll from './HorizontalScroll.vue';
@@ -95,9 +95,9 @@ watch([() => view.mode, inlineExpanded], ([mode, open], [previous, wasOpen]) => 
   replacingMembers.value = wasOpen && open && previous === 'focus' && mode === 'grid' && view.focused === null;
 });
 // 只在跨组预览时把聚焦切成网格，原地加入不能再打断正在看的画面。
-watch([() => props.groups?.selected, () => props.groups?.joined, () => props.groups?.locked],
+watch([() => props.groups?.selected, () => props.groups?.joined, () => props.groups?.locked, () => props.groups?.version],
   ([selected], [previous]) => {
-    if (!props.groups || detached.value) return;
+    if (!props.groups) return;
     const wasWatching = inlineExpanded.value || resumeGrid;
     if (selected !== previous && inlineExpanded.value && view.mode === 'focus' && view.membersVisible) {
       // 成员行收起后释放的高度留给网格，手柄仍在原位。

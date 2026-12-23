@@ -21,6 +21,7 @@ export interface PreparedControlShare {
 interface RemoteControlSessionOptions {
   currentRoom(): Room | null;
   isCurrentRoom(room: Room): boolean;
+  canWatch(owner: string, viewer: string): boolean;
   currentShare(): RemoteControlShare | null;
   desktop(): Window['lycanDesktop'];
   suspendController(room: Room, current: () => boolean): Promise<() => Promise<void>>;
@@ -153,7 +154,7 @@ export class RemoteControlSession {
       this.presentations.value = presentations;
     } else if (message.type === 'request') {
       if (this.request.value?.identity === identity && this.request.value.requestId === message.requestId) return;
-      if (!this.options.desktop() || this.busy()) {
+      if (!this.options.desktop() || this.busy() || !this.options.canWatch(room.localParticipant.identity, identity)) {
         void this.send(room, identity, { type: 'reject', requestId: message.requestId }).catch(() => {});
         return;
       }
@@ -225,7 +226,7 @@ export class RemoteControlSession {
   async requestControl(identity: string) {
     const room = this.options.currentRoom();
     if (!room || !this.options.isCurrentRoom(room) || !room.remoteParticipants.has(identity)
-        || !this.available.value[identity]) return false;
+        || !this.available.value[identity] || !this.options.canWatch(identity, room.localParticipant.identity)) return false;
     if (this.busy()) {
       this.options.setNotice('请先结束当前远程控制或申请，再发起新的申请。');
       return false;
@@ -539,6 +540,16 @@ export class RemoteControlSession {
       if (this.owner.value) await this.revokeOwnerControl(room);
     }
     this.broadcast(room);
+  }
+
+  syncVisibility(room: Room) {
+    const self = room.localParticipant.identity;
+    const request = this.request.value, owner = this.owner.value;
+    const pending = this.pending.value, active = this.active.value;
+    if (request && !this.options.canWatch(self, request.identity)) void this.reject();
+    if (owner && !this.options.canWatch(self, owner.identity)) void this.revokeOwner();
+    if (pending && !this.options.canWatch(pending.identity, self)) void this.cancelPending();
+    if (active && !this.options.canWatch(active.identity, self)) void this.exitControl();
   }
 
   participantDisconnected(room: Room, identity: string) {

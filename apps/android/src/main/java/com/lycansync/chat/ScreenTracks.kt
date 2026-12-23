@@ -21,17 +21,19 @@ internal class ScreenTracks {
         return true
     }
 
-    fun refresh(people: Collection<RemoteParticipant>): Map<String, VideoTrack> {
+    fun refresh(people: Collection<RemoteParticipant>, groups: VoiceGroups = VoiceGroups()): Map<String, VideoTrack> {
         if (selected.isEmpty() && subscribed.isEmpty()) return emptyMap()
         val next = mutableSetOf<RemoteTrackPublication>()
         val videos = mutableMapOf<String, VideoTrack>()
         for (person in people) {
+            val identity = person.identity?.value ?: continue
+            if (!groups.canWatch(identity)) continue
             val screen = screen(person) ?: continue
             if (screen.sid !in selected) continue
             next.add(screen)
             val video = screen.track as? VideoTrack ?: continue
             videos[screen.sid] = video
-            if (screen.sid == sound) audio(person)?.let { next.add(it) }
+            if (screen.sid == sound && groups.same(identity)) audio(person)?.let { next.add(it) }
         }
         // 取消的发布仍可能在 SDK 队列里，迟到的订阅不能重新挂上渲染器。
         (subscribed - next).forEach { it.setSubscribed(false) }

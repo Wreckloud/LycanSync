@@ -39,11 +39,12 @@ function fixture() {
       return { share, restore: targetRestore };
     });
     const notice = vi.fn();
-    const session = new RemoteControlSession({ currentRoom: () => current ? room : null,
+    const canWatch = vi.fn((_owner: string, _viewer: string) => true);
+    const session = new RemoteControlSession({ canWatch, currentRoom: () => current ? room : null,
       isCurrentRoom: candidate => current && candidate === room, currentShare: () => share,
       desktop: () => desktop as unknown as Window['lycanDesktop'], suspendController: suspend,
       prepareTarget: prepare, setNotice: notice });
-    return { room, session, desktop, suspend, prepare, notice, controllerRestore, targetRestore,
+    return { room, session, canWatch, desktop, suspend, prepare, notice, controllerRestore, targetRestore,
       leave() { current = false; session.clearRoomState(); },
       receive(from: string, message: RemoteControlMessage) { session.handleData(room, from, encodeRemoteControlMessage(message)); } };
   }
@@ -59,6 +60,23 @@ function fixture() {
 afterEach(() => vi.useRealTimers());
 
 describe('远控协商与资源归属', () => {
+  it('共享改成组内可见时撤销组外远控并拒绝新的申请', async () => {
+    const f = fixture();
+    try {
+      await vi.waitFor(() => expect(f.a.session.available.value.target).toBe(true));
+      await f.a.session.requestControl('target');
+      await vi.waitFor(() => expect(f.b.session.request.value).not.toBeNull());
+      expect(await f.b.session.allow('monitor:primary', true)).toBe(true);
+      f.b.canWatch.mockReturnValue(false);
+      f.b.session.syncVisibility(f.b.room);
+      await vi.waitFor(() => expect(f.b.desktop.revokeNativeRemoteControl).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(f.a.session.active.value).toBeNull());
+      f.b.receive('other', { type: 'request', requestId: 'hidden' });
+      expect(f.b.session.request.value).toBeNull();
+      f.a.canWatch.mockReturnValue(false);
+      expect(await f.a.session.requestControl('target')).toBe(false);
+    } finally { f.stop(); }
+  });
   it('本机在授权回执之前停止时，迟到的回执不能使对方获得控制', async () => {
     const f = fixture();
     const authorized = deferred<{ changed: boolean }>();

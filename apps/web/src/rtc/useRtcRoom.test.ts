@@ -194,7 +194,7 @@ vi.mock('livekit-client', async () => {
     TrackUnmuted: 'trackUnmuted', ParticipantAttributesChanged: 'participantAttributesChanged',
     AudioPlaybackStatusChanged: 'audioPlaybackStatusChanged', ParticipantConnected: 'participantConnected',
     ParticipantDisconnected: 'participantDisconnected', TrackPublished: 'trackPublished',
-    LocalTrackPublished: 'localTrackPublished', TrackUnpublished: 'trackUnpublished',
+    RoomMetadataChanged: 'roomMetadataChanged', LocalTrackPublished: 'localTrackPublished', TrackUnpublished: 'trackUnpublished',
     LocalTrackUnpublished: 'localTrackUnpublished', ActiveSpeakersChanged: 'activeSpeakersChanged',
     ConnectionStateChanged: 'connectionStateChanged', Disconnected: 'disconnected', DataReceived: 'dataReceived',
   };
@@ -227,6 +227,7 @@ vi.mock('livekit-client', async () => {
       publishTrack: async (track: { stop(): void }, options?: { source: string; name?: string }) => {
         await rtcMocks.published(track, options);
         const publication = { trackSid: `track-${++this.publicationSequence}`, track, trackName: options?.name ?? '', source: options?.source ?? source.Microphone };
+        Object.assign(track, { source: publication.source });
         const key = this.publications.has(publication.source) ? publication.trackSid : publication.source;
         this.publications.set(key, publication);
         this.emit(events.LocalTrackPublished, publication);
@@ -326,7 +327,7 @@ async function waitForSharedAudio() {
 function addRemoteParticipant(identity: string, withScreenShare = false) {
   const publications = new Map<string, unknown>();
   if (withScreenShare) publications.set(Track.Source.ScreenShare, { source: Track.Source.ScreenShare });
-  const participant = { identity, name: identity, getTrackPublication: (source: string) => publications.get(source) };
+  const participant = { identity, name: identity, audioTrackPublications: new Map(), getTrackPublication: (source: string) => publications.get(source) };
   rtcMocks.initialRemoteParticipants.push(participant);
   const room = rtcMocks.rooms.at(-1) as { remoteParticipants: Map<string, { identity: string }> } | undefined;
   room?.remoteParticipants.set(identity, participant);
@@ -1056,7 +1057,7 @@ describe('room media lifecycle', () => {
     configureNativeMicrophoneDesktop();
     const track = { sid: 'remote-microphone' };
     const publication = { track: track as typeof track | undefined };
-    rtcMocks.initialRemoteParticipants.push({ identity: 'remote', getTrackPublication: () => publication });
+    rtcMocks.initialRemoteParticipants.push({ audioTrackPublications: new Map(), identity: 'remote', getTrackPublication: () => publication });
     const scope = effectScope();
     const rtc = scope.run(() => useRtcRoom())!;
     const tracks = scope.run(() => {
@@ -2565,6 +2566,49 @@ describe('room media lifecycle', () => {
     } finally { await rtc.leave(); scope.stop(); }
   });
 
+  it('分组切换只调整收发权限，保留画面、游戏声采集和个人静音', async () => {
+    configureNativeScreenDesktop({ screenAudio: true });
+    const friend = addRemoteParticipant('alice');
+    function audio(source: string) {
+      const publication = { source, isDesired: true, setSubscribed(desired: boolean) { this.isDesired = desired; } };
+      friend.audioTrackPublications.set(source, publication);
+      return publication;
+    }
+    const mic = audio(Track.Source.Microphone);
+    const game = audio(Track.Source.ScreenShareAudio);
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom({ inputGain: 1,
+      processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: false },
+      events: { selectNativeScreenSource: rtcMocks.selectedSources } }))!;
+    try {
+      expect(await rtc.join('teams')).toBe(true);
+      await rtc.setMediaEnabled(Track.Source.ScreenShare, true);
+      await waitForSharedAudio();
+      const room = mockRoom();
+      const allowed = () => (rtcMocks.subscriptionPermissions.at(-1)?.permissions[0] as { allowedTrackSids: string[] }).allowedTrackSids;
+      const original = allowed();
+      expect(original).toHaveLength(3);
+      const sync = (version: number, restricted: boolean, membership: Record<string, number>) =>
+        room.emit('roomMetadataChanged', JSON.stringify({ version, groups: [{ id: 1, name: 'A', restricted }], membership }));
+      sync(1, false, { alice: 1 });
+      expect(allowed()).toEqual(['track-2']);
+      expect([mic.isDesired, game.isDesired]).toEqual([false, false]);
+      rtc.voiceGroups.value!.selected = 1;
+      expect(allowed()).toEqual(['track-2']);
+      expect(rtc.voiceGroups.value!.joined).toBe(0);
+      rtc.setRemoteAudioSubscribed('alice', false);
+      sync(2, true, { alice: 1, local: 1 });
+      expect(allowed()).toEqual(original);
+      expect([mic.isDesired, game.isDesired]).toEqual([false, true]);
+      sync(3, true, { local: 1 });
+      expect(allowed()).toEqual([]);
+      expect(game.isDesired).toBe(false);
+      expect(rtcMocks.nativeStarts).toHaveBeenCalledOnce();
+      expect(rtcMocks.nativeStops).not.toHaveBeenCalled();
+      expect(rtcMocks.nativeAudioStops).not.toHaveBeenCalled();
+    } finally { await rtc.leave(); scope.stop(); }
+  });
+
   it('开关麦克风和画面时，每次授权变化只同步一次，关麦先于异步撤轨生效', async () => {
     configureNativeScreenDesktop();
     addRemoteParticipant('alice');
@@ -2588,7 +2632,7 @@ describe('room media lifecycle', () => {
   });
 
   it('keeps subscription permissions denied until actual public track SIDs are published', async () => {
-    rtcMocks.initialRemoteParticipants.push({ identity: 'alice', getTrackPublication: () => undefined });
+    rtcMocks.initialRemoteParticipants.push({ audioTrackPublications: new Map(), identity: 'alice', getTrackPublication: () => undefined });
     configureNativeScreenDesktop({ screenAudio: true });
     const scope = effectScope();
     const rtc = scope.run(() => useRtcRoom({
@@ -2659,7 +2703,7 @@ describe('room media lifecycle', () => {
       expect(republishedShareSids[0].allowedTrackSids).toEqual(['microphone-republished', 'track-3', 'track-republished']);
 
       const participant = { identity: 'bob', getTrackPublication: () => undefined };
-      room.remoteParticipants.set('bob', participant);
+      room.remoteParticipants.set('bob', Object.assign(participant, { audioTrackPublications: new Map() }));
       room.emit('participantConnected', participant);
       const withNewMember = [...rtcMocks.subscriptionPermissions].at(-1)?.permissions as Array<{
         participantIdentity: string; allowedTrackSids: string[];
@@ -2695,7 +2739,7 @@ describe('room media lifecycle', () => {
   });
 
   it('revokes microphone eligibility before an error-triggered unpublish can finish', async () => {
-    rtcMocks.initialRemoteParticipants.push({ identity: 'alice', getTrackPublication: () => undefined });
+    rtcMocks.initialRemoteParticipants.push({ audioTrackPublications: new Map(), identity: 'alice', getTrackPublication: () => undefined });
     configureNativeMicrophoneDesktop();
     const scope = effectScope();
     const rtc = scope.run(() => useRtcRoom({
@@ -2731,7 +2775,7 @@ describe('room media lifecycle', () => {
 
   it.each([Track.Source.Microphone, Track.Source.ScreenShare] as const)(
     'revokes %s eligibility before a user-requested unpublish finishes', async (source) => {
-      rtcMocks.initialRemoteParticipants.push({ identity: 'alice', getTrackPublication: () => undefined });
+      rtcMocks.initialRemoteParticipants.push({ audioTrackPublications: new Map(), identity: 'alice', getTrackPublication: () => undefined });
       configureNativeScreenDesktop({ screenAudio: true });
       const scope = effectScope();
       const rtc = scope.run(() => useRtcRoom({
@@ -2778,7 +2822,7 @@ describe('room media lifecycle', () => {
   );
 
   it('revokes a failed screen publication before native device cleanup waits', async () => {
-    rtcMocks.initialRemoteParticipants.push({ identity: 'alice', getTrackPublication: () => undefined });
+    rtcMocks.initialRemoteParticipants.push({ audioTrackPublications: new Map(), identity: 'alice', getTrackPublication: () => undefined });
     configureNativeScreenDesktop();
     const pendingNativeStop = deferred<void>();
     const scope = effectScope();

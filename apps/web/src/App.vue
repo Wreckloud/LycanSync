@@ -4,8 +4,9 @@ import MobileVoicePanel from './components/MobileVoicePanel.vue';
 import MobileBar from './components/MobileBar.vue';
 import './styles/mobile.css';
 import { applicationAudioName, screenAudioPublication } from './rtc/applicationAudio';
-import { voiceGroupsKey } from './preview/voiceGroups';
-import { computed, inject, nextTick, onMounted, onScopeDispose, provide, reactive, ref, shallowReactive, shallowRef, toRaw, watch } from 'vue';
+import { createVoiceGroups, type VoiceGroups } from './rtc/voiceGroups';
+import VoiceGroupTabs from './components/VoiceGroupTabs.vue';
+import { computed, nextTick, onMounted, onScopeDispose, provide, reactive, ref, shallowReactive, shallowRef, toRaw, watch } from 'vue';
 import { useChatActivity } from './chat/useChatActivity';
 import { ACCOUNT_CACHE, createAccountCache, pruneContentCacheOnLogin } from './cache/localCache';
 import { useNotice } from './feedback/useNotice';
@@ -87,7 +88,6 @@ import GroupMembersPanel from './components/GroupMembersPanel.vue';
 import { useDiagnosticReport } from './diagnostics/useDiagnosticReport';
 import { useVoiceOverlay } from './overlay/useVoiceOverlay';
 
-const voiceGroups = inject(voiceGroupsKey, null);
 const props = defineProps<{
   user: AuthUser;
   windowMaximized: boolean;
@@ -999,7 +999,16 @@ const selectedGroup = computed(() => groups.value.find((group) => group.id === s
 const { railGroups, moveGroup } = useGroupOrder(groups, props.serverOrigin, props.user.id, message => showAppNotice(message, 'group'));
 const joinedGroup = computed(() => groups.value.find((group) => group.id === joinedGroupId.value) ?? null);
 // 安卓所有媒体使用前台服务的同一间房。切群可保留观看选择，但不能跨通话或换源恢复。
+const mobileGroups = shallowRef<VoiceGroups | null>(null);
+const voiceGroups = computed(() => androidChat ? mobileGroups.value : rtc.voiceGroups);
+watch(() => voiceGroups.value?.error, message => { if (message) showAppNotice(message, 'rtc'); });
 const nativeCall = shallowRef<AndroidVoiceState | null>(null);
+const mobileMembers = computed(() => {
+  const rooms = mobileGroups.value;
+  const members = nativeCall.value?.members ?? [];
+  return rooms ? members.filter(person => (rooms.membership[person.identity] ?? 0) === rooms.selected) : members;
+});
+watch(() => mobileGroups.value?.selected, () => { mobileFocus.value = undefined; });
 if (androidVoice) {
   const update = (event: Event) => {
     const state = (event as CustomEvent<AndroidVoiceState>).detail;
@@ -1009,6 +1018,17 @@ if (androidVoice) {
       mobileFocus.value = undefined;
     } else if (mobileFocus.value && !state.members.some(person => person.screen === mobileFocus.value)) {
       mobileFocus.value = undefined;
+    }
+    const self = state.phase === 'connected' && state.members.find(person => person.self);
+    if (!self || !state.groupId || !state.participantSid) {
+      mobileGroups.value = null;
+    } else {
+      if (!mobileGroups.value || nativeCall.value?.participantSid !== state.participantSid) {
+        mobileGroups.value = createVoiceGroups(self.identity, state.groupId, () => nativeCall.value?.participantSid ?? '');
+      }
+      if (state.voiceGroups !== nativeCall.value?.voiceGroups || !mobileGroups.value.version) {
+        mobileGroups.value.sync(state.voiceGroups);
+      }
     }
     nativeCall.value = state.phase === 'idle' ? null : state;
     if (!nativeCall.value) {
@@ -1185,8 +1205,11 @@ watch(callbarLeaving, (leaving, _, onCleanup) => {
   }, CALLBAR_EXIT_DURATION_MS);
   onCleanup(() => clearTimeout(timer));
 });
+function audible(identity: string) {
+  return rtc.voiceGroups?.sameGroup(identity) ?? false;
+}
 const remoteAudioTracks = computed(() => rtc.participants
-  .filter((participant) => participant !== localParticipant.value)
+  .filter(participant => participant !== localParticipant.value && audible(participant.identity))
   .flatMap(participant => [...participant.audioTrackPublications.values()].flatMap(publication => {
     const { track, source } = publication;
     if (!(track instanceof RemoteAudioTrack) || (source !== Track.Source.Microphone && source !== Track.Source.ScreenShareAudio)) return [];
@@ -1415,6 +1438,7 @@ const { level: localMicrophoneLevel, speaking: localSpeaking } = useLocalVoiceAc
 });
 const localInputLevelPercent = computed(() => Math.round(normalizeVoiceLevel(localMicrophoneLevel.value) * 100));
 const voiceOverlay = useVoiceOverlay({
+  audible,
   legacyUserId: props.user.id, room: () => rtc.room, revision: () => rtc.revision,
   status: () => rtc.status, microphone: () => rtc.microphoneEnabled, listening: () => rtc.listening,
   localSpeaking: () => localSpeaking.value, avatar: participantAvatar, bridge: window.lycanVoiceOverlay,
@@ -1455,6 +1479,7 @@ function updateOutputVolume(volume: number) {
   audioPreferences.setOutputVolume(volume);
 }
 function remotePlaybackVolume(identity: string) {
+  if (!audible(identity)) return 0;
   return Math.min(AUDIO_VOLUME_MAX, participantVolume(identity) * outputVolume.value);
 }
 function mediaVolume(identity: string, kind: MediaKind = 'share') {
@@ -1673,9 +1698,10 @@ function participantListening(participant: Participant) {
           <section v-else-if="nativeHere && nativeCall" key="native" ref="viewingTarget" class="voice-panel mobile-panel"
             :inert="!!drawer" aria-label="当前语音成员">
             <MobileVoicePanel ref="mobilePanel" v-model:focus="mobileFocus" v-model:wanted="mobileHeight"
-              v-model:muted="mobileMuted" :group-id="nativeCall.groupId!" :members="nativeCall.members"
+              v-model:muted="mobileMuted" :group-id="nativeCall.groupId!" :members="mobileMembers" :locked="mobileGroups?.locked"
               :covered="!!drawer" :blocked="profileCardsBlocked || personalMenuOpen || settingsPresented"
               :name="previewParticipantName" :avatar="previewParticipantAvatar" />
+            <VoiceGroupTabs v-if="mobileGroups" :rooms="mobileGroups" :replacing-members="false" :will-collapse="() => false" />
           </section>
           <section v-else-if="!showingJoinedGroup && previewCount > 0" key="preview" ref="voicePreviewTarget" class="voice-panel voice-preview" aria-label="当前语音成员预览">
             <div class="voice-preview-content">
