@@ -605,6 +605,44 @@ test('回复引用按聊天宽度展开，同一行优先显示完整昵称', as
   expect(longWide!.quoteHeight).toBe(shortNarrow!.quoteHeight);
 });
 
+test('查找引用一次最多翻三页，继续时从上次位置找，失败不自动翻页', async ({ page }) => {
+  await mockChatShell(page);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const records = Array.from({ length: 150 }, (_, i) => chatMessage(i + 1));
+  const target = records[15];
+  records[149].replyTo = { id: target.id, available: true, senderNickname: user.nickname,
+    type: target.type, preview: target.content, fileName: null };
+  const cursors: string[] = [];
+  await page.route('**/api/groups**', route => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    if (pathname === '/api/groups') return route.fulfill({ json: [group] });
+    if (pathname.endsWith(groupId)) return route.fulfill({ json: group });
+    if (!pathname.endsWith('/messages')) return route.fulfill({ status: 404 });
+    if (searchParams.has('afterMessageId')) return route.fulfill({ json: { messages: [], hasMore: false, replySupported: true } });
+    const before = searchParams.get('beforeMessageId');
+    if (before) {
+      cursors.push(before);
+      if (cursors.length === 1) return route.fulfill({ status: 503, json: { detail: '暂时无法读取历史' } });
+    }
+    const end = before ? records.findIndex(row => row.id === before) : records.length;
+    return route.fulfill({ json: { messages: records.slice(Math.max(0, end - 30), end), hasMore: end > 30, replySupported: true } });
+  });
+  await mockTransferPresences(page);
+  await page.goto('/');
+  const link = page.locator('.chat-reply-link');
+  const notice = page.locator('.chat-reply-notice');
+  await link.click();
+  await expect(notice).toContainText('暂时无法读取历史');
+  expect(cursors).toEqual(['A121']);
+  await link.click();
+  await expect(notice).toContainText('再点一次继续查找');
+  expect(cursors).toEqual(['A121', 'A121', 'A91', 'A61']);
+  await link.click();
+  await expect(page.locator('[data-message-id="A16"]')).toBeFocused();
+  await expect(notice).toHaveCount(0);
+  expect(cursors.at(-1)).toBe('A31');
+});
+
 test('群聊回复保留原文和目标，失败重试后仍可跳到原消息', async ({ page }, testInfo) => {
   await mockChatShell(page);
   await page.setViewportSize({ width: 650, height: 760 });

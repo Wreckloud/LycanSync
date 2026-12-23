@@ -237,6 +237,8 @@ const composerContent = ref<HTMLElement | null>(null);
 const resizeMessageInput = useComposerHeight(messageInput, composerViewport, composerContent);
 const MESSAGE_GROUP_MAX_GAP_MS = 5 * 60_000;
 const CONVERSATION_BREAK_MS = 30 * 60_000;
+// 首条未读和引用共用单次翻页上限，避免一次拉取很久以前的全部记录。
+const HISTORY_JUMP_PAGE_LIMIT = 3;
 let calendarTimer: ReturnType<typeof setTimeout> | null = null;
 let disposed = false;
 
@@ -258,8 +260,7 @@ watch([() => props.readState, () => props.reading, synchronized, confirmed, view
 
 async function locateUnread(id: string) {
   replyNotice.value = '';
-  // 每次最多翻三页，避免多年未上线的账号一次渲染全部历史。
-  for (let page = 0; page < 3 && !disposed && hasMore.value && !loadingOlder.value; page++) {
+  for (let page = 0; page < HISTORY_JUMP_PAGE_LIMIT && !disposed && hasMore.value && !loadingOlder.value; page++) {
     if (props.readState?.unreadMessageIds[0] !== id || confirmed.value.some(message => message.id === id)) return;
     await loadOlder();
     if (historyError.value) { replyNotice.value = historyError.value; return; }
@@ -761,14 +762,20 @@ async function jumpToReply(reply: ChatReply) {
   findingReply.value = true;
   try {
     let target = await scroll.jumpToMessage(reply.id, true);
-    if (!target && hasMore.value && !loadingOlder.value) {
+    for (let page = 0; !target && hasMore.value && page < HISTORY_JUMP_PAGE_LIMIT; page++) {
+      if (loadingOlder.value) {
+        replyNotice.value = '正在读取更早消息，请稍后再点一次。';
+        return;
+      }
       await loadOlder();
-      if (disposed) return;
+      if (disposed || document.visibilityState === 'hidden' || isDeleted(reply.id)) return;
+      if (historyError.value) { replyNotice.value = historyError.value; return; }
       target = await scroll.jumpToMessage(reply.id, true);
     }
     if (disposed) return;
     if (!target) {
-      replyNotice.value = historyError.value || '原消息不在当前已加载的记录中。';
+      replyNotice.value = hasMore.value && !isDeleted(reply.id)
+        ? '原消息还在更早的记录中，再点一次继续查找。' : '原消息已不可用。';
       return;
     }
     target.focus({ preventScroll: true });
