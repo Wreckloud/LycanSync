@@ -125,10 +125,9 @@ onScopeDispose(() => clearTimeout(pending));
       <div v-for="(group, index) in rooms.groups" :key="group.id" class="voice-tab"
         :class="{ 'is-selected': rooms.selected === group.id }" :style="{ '--order': rooms.groups.length - index }"
         @contextmenu.prevent="group.id && group.id === rooms.joined && toggleMenu($event)">
-        <button type="button" class="voice-tab-select" :aria-pressed="rooms.selected === group.id"
+        <button type="button" class="voice-tab-select" :aria-current="rooms.joined === group.id" :aria-pressed="rooms.selected === group.id"
           :title="group.name + (group.restricted ? ' · 仅组内可看' : '') + (rooms.joined === group.id ? ' · 正在通话' : ' · 单击预览，双击加入')"
           @click="select(group.id)" @dblclick="join(group.id)" @keydown.enter.prevent="join(group.id)">
-          <i v-if="rooms.joined === group.id" aria-label="正在通话" />
           <span>{{ group.name }}</span>
         </button>
         <button v-if="group.id && group.id === rooms.joined" type="button" class="voice-tab-menu-trigger"
@@ -138,16 +137,16 @@ onScopeDispose(() => clearTimeout(pending));
       </div>
     </div>
     <button type="button" class="voice-tab-add" title="创建分组" aria-label="创建分组" @click="open('CREATE')">
-      <Plus :size="15" aria-hidden="true" />
+      <Plus :size="15" aria-hidden="true" /><span v-if="rooms.groups.length === 1">分组</span>
     </button>
     <button v-if="rooms.selected !== rooms.joined" type="button" class="voice-tab-join" @click="join(rooms.selected)">
-      {{ rooms.selected ? '加入分组' : '返回默认组' }}
+      加入分组
     </button>
   </div>
   <Teleport to="body">
     <Transition name="group-menu">
       <div v-if="anchor" ref="menu" class="voice-tab-menu menu-list" tabindex="-1" aria-label="当前分组操作" @keydown.esc.stop="closeMenu">
-        <button type="button" @click="join(0)"><LogOut :size="15" aria-hidden="true" />返回默认组</button>
+        <button type="button" @click="join(0)"><LogOut :size="15" aria-hidden="true" />退出分组</button>
         <button type="button" @click="open('EDIT')"><Settings :size="15" aria-hidden="true" />分组设置</button>
         <div class="menu-session">
           <button type="button" class="is-danger" @click="open('DISBAND')"><Trash2 :size="15" aria-hidden="true" />解散分组</button>
@@ -159,10 +158,10 @@ onScopeDispose(() => clearTimeout(pending));
         <form class="dialog-panel voice-tab-dialog" role="dialog" aria-modal="true" aria-labelledby="voice-tabs-title"
           @submit.prevent="save" @keydown="keepDialogFocus">
           <h2 id="voice-tabs-title">{{ editor === 'DISBAND' ? '解散「' + rooms.current?.name + '」？' : editor === 'EDIT' ? '分组设置' : '创建分组' }}</h2>
-          <p v-if="editor === 'DISBAND'">组内成员会一起回到默认语音。{{ rooms.current?.restricted ? '共享画面也会变成公开。' : '' }}</p>
+          <p v-if="editor === 'DISBAND'">组内成员会一起回到分组1。{{ rooms.current?.restricted ? '共享画面也会变成公开。' : '' }}</p>
           <template v-else>
             <label for="voice-tab-name">分组名称（最多 3 个字）</label>
-            <input id="voice-tab-name" ref="input" v-model="name" maxlength="3" placeholder="留空自动命名，如分组1" @input="rooms.error = ''" />
+            <input id="voice-tab-name" ref="input" v-model="name" maxlength="3" placeholder="留空自动命名，如分组2" @input="rooms.error = ''" />
             <label>仅组内可看<input v-model="restricted" type="checkbox" /></label>
             <p>{{ restricted ? '组外只显示头像和昵称，群内朋友可以直接加入。' : '其他组可以看画面，加入后才能听到人声和游戏声。' }}</p>
           </template>
@@ -229,7 +228,14 @@ onScopeDispose(() => clearTimeout(pending));
 .voice-tabs button:hover { color: var(--text); }
 .voice-tab-add, .voice-tab-menu-trigger { display: grid; place-items: center; }
 .voice-tabs .voice-tab-add { flex: 0 0 24px; height: 25px; margin-top: -1px; }
-.voice-tabs.is-solo .voice-tab-add { height: 16px; margin-top: 0; }
+.voice-tabs.is-solo .voice-tab-add {
+  flex-basis: auto;
+  grid-auto-flow: column;
+  gap: 2px;
+  height: 16px;
+  margin-top: 0;
+  line-height: 16px;
+}
 .voice-tabs .voice-tab-join { margin-left: auto; color: var(--good); animation: group-content-reveal var(--motion-surface-duration) ease; }
 .voice-tab-list {
   display: flex;
@@ -290,6 +296,7 @@ onScopeDispose(() => clearTimeout(pending));
 .voice-tab:not(.is-selected):hover { --tab-fill: var(--panel-raised); }
 .voice-tab-list .voice-tab.is-selected { --tab-fill: var(--tab-face); z-index: 100; }
 .voice-tab.is-selected .voice-tab-select { color: var(--text); }
+.voice-tab-select[aria-current="true"] { color: var(--text); font-weight: 700; }
 .voice-tab.is-selected::after { top: 0; }
 .viewing-fold-strip.is-under-focus ~ .voice-tabs .voice-tab.is-selected::after {
   box-shadow: inset 0 0 0 30px transparent;
@@ -299,7 +306,6 @@ onScopeDispose(() => clearTimeout(pending));
   box-shadow: inset 0 0 0 30px var(--media-toolbar-tint);
   transition-delay: 0s;
 }
-.voice-tab i { width: 5px; height: 5px; background: var(--good); border-radius: 50%; position: absolute; left: 11px; }
 .voice-tab-dialog { --dialog-width: 390px; display: grid; gap: 12px; }
 .voice-tab-dialog label { display: flex; justify-content: space-between; align-items: center; font-size: 13px; }
 .voice-tab-dialog p { color: var(--muted); margin: 0; font-size: 13px; line-height: 1.6; }

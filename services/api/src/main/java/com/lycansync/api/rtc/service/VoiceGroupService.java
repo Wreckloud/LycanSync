@@ -84,13 +84,13 @@ public class VoiceGroupService {
                 }
                 var taken = teams.stream().filter(team -> team.id() != id).map(Team::name).collect(Collectors.toSet());
                 if (name.isEmpty()) {
-                    int number = 1;
+                    int number = 2;
                     do {
                         name = (number < 10 ? "分组" : "组") + number;
                         number++;
                     } while (taken.contains(name));
                 }
-                if (name.equals("默认") || taken.contains(name)) {
+                if (name.equals("分组1") || taken.contains(name)) {
                     throw conflict("已经有同名分组。");
                 }
                 Team next = new Team(create ? state.version() + 1 : id, name, request.restricted());

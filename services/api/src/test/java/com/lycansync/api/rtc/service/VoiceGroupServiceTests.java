@@ -39,19 +39,20 @@ class VoiceGroupServiceTests {
 
     @Test
     void blankNamesUseTheFirstAvailableNumber() {
-        change("a", CREATE, 0, "分组2");
+        assertThatThrownBy(() -> change("a", CREATE, 0, "分组1")).isInstanceOf(AuthException.class);
+        change("a", CREATE, 0, "分组3");
         change("b", CREATE, 0, "  ");
         change("c", CREATE, 0, null);
-        assertThat(state.groups()).extracting(VoiceGroupState.Team::name).containsExactly("分组2", "分组1", "分组3");
+        assertThat(state.groups()).extracting(VoiceGroupState.Team::name).containsExactly("分组3", "分组2", "分组4");
         change("b", JOIN, 0, null);
         change("c", EDIT, 3, "");
-        assertThat(state.groups()).extracting(VoiceGroupState.Team::name).containsExactly("分组2", "分组1");
+        assertThat(state.groups()).extracting(VoiceGroupState.Team::name).containsExactly("分组3", "分组2");
     }
 
     @Test
     void autoNamesStayShortForTenGroups() {
-        for (int i = 1; i <= 10; i++) change("p" + i, CREATE, 0, null);
-        assertThat(state.groups().get(9).name()).isEqualTo("组10");
+        for (int i = 1; i <= 9; i++) change("p" + i, CREATE, 0, null);
+        assertThat(state.groups().get(8).name()).isEqualTo("组10");
     }
 
     @Test

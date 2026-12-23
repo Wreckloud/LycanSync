@@ -13,6 +13,7 @@ function fixture() {
 
 it('默认只显示本组，切换预览不迁移本人的共享或声音', () => {
   const rooms = fixture();
+  expect(rooms.current).toEqual({ id: 0, name: '分组1', restricted: false });
   expect(rooms.visible('A')).toBe(false);
   rooms.selected = 1;
   expect(rooms.visible('A')).toBe(true);

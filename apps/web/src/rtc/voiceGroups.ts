@@ -5,7 +5,7 @@ interface Team { id: number; name: string; restricted: boolean }
 interface Snapshot { version: number; groups: Team[]; membership: Record<string, number> }
 type Action = 'CREATE' | 'JOIN' | 'EDIT' | 'DISBAND';
 
-const lobby: Team = { id: 0, name: '默认', restricted: false };
+const lobby: Team = { id: 0, name: '分组1', restricted: false };
 
 export function createVoiceGroups(self: string, groupId: string, participantSid: () => string) {
   const snapshot = shallowRef<Snapshot>({ version: 0, groups: [], membership: {} });
