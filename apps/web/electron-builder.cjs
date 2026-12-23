@@ -92,6 +92,7 @@ module.exports = {
     allowToChangeInstallationDirectory: true,
     runAfterFinish: true,
     installerLanguages: ['zh_CN'],
+    installerSidebar: 'electron/installer-sidebar.bmp',
     include: 'electron/installer.nsh',
     createDesktopShortcut: true,
     artifactName: 'LycanSync-${version}-windows-x64-setup.${ext}',
