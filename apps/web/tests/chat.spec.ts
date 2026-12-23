@@ -1381,7 +1381,13 @@ for (const width of [390, 680]) for (const side of ['左', '右']) test(`同一�
       }
       else {
         expect(hint.x).toBeGreaterThan(body.textRight);
-        expect(hint.x + hint.width).toBeCloseTo(body.x + body.width, 0);
+        if (width > 600) {
+          const copy = (await page.locator('.chat-copy-action').nth(index).boundingBox())!;
+          expect(hint.x).toBeGreaterThan(body.x + body.width);
+          expect(hint.x + hint.width).toBeLessThanOrEqual(copy.x);
+        } else {
+          expect(hint.x + hint.width).toBeCloseTo(body.x + body.width, 0);
+        }
       }
       expect(hint.y + hint.height).toBeCloseTo(body.y + body.height - 4, 0);
       if (index) expect(body.y - bodies[index - 1].y - bodies[index - 1].height).toBe(titleGap);

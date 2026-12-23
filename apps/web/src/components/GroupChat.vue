@@ -1005,6 +1005,7 @@ onScopeDispose(() => {
           <article v-else class="chat-message" :id="`chat-message-${message.id}`" :data-message-id="message.id"
             :data-transfer-status="message.attachment?.transferStatus" tabindex="-1"
             :class="{ 'is-editing': editing?.id === message.id, 'is-own': message.senderUserId === user.id, 'is-text': message.type === 'TEXT',
+              'has-text-actions': message.type === 'TEXT' && replySupported && hasMoreActions(message),
               'is-grouped': messageBreaks[index] === 'continuation', 'after-pause': messageBreaks[index] === 'pause' }">
             <template v-if="messageBreaks[index] !== 'continuation'">
               <img v-if="senderAvatar(message)" class="chat-message-avatar" :src="senderAvatar(message)" alt="" />

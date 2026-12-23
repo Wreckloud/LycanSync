@@ -163,9 +163,16 @@
 .chat-message-main { position: relative; display: flow-root; }
 .chat-message-content { margin: 4px 0 0; }
 .chat-message-content.is-plain, .chat-message-content :is(p, li) { white-space: pre-wrap; }
-/* 给自己的文字留出固定的行尾状态位置，发送确认时正文无需重新换行。 */
+/* 窄屏操作浮在消息上方，旧服务也可能只有两个按钮，仍需给发送状态留位。 */
 .chat-message.is-own.is-text .chat-message-content:where(:not(:has(+ .chat-edited))) { padding-inline-end: 40px; }
 .chat-send-pending { position: absolute; inset-block-end: 4px; inset-inline-end: 0; color: var(--subtle); font-size: 11px; line-height: 12px; white-space: nowrap; user-select: none; pointer-events: none; }
+@media (width > 600px) {
+  /* 发送时复制仍可用，状态借用回复和更多预留的两个按钮位置。 */
+  .message-list:not(.own-on-right) .has-text-actions {
+    .chat-message-content { padding-inline-end: 0; }
+    .chat-send-pending { inset-inline: calc(100% + 9px) auto; }
+  }
+}
 
 /* 只改变自己消息的横向排布，保持正文阅读方向和时间顺序。 */
 .own-on-right .chat-message.is-own {
