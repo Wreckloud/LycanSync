@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 /**
  * 群内临时语音分组，复用群行锁串行更新房间元数据。
@@ -78,10 +79,18 @@ public class VoiceGroupService {
                 boolean create = request.action() == VoiceGroupRequest.Action.CREATE;
                 if (create ? id != 0 : !own) throw conflict("请先加入要修改的分组。");
                 String name = request.name() == null ? "" : request.name().strip();
-                if (name.isEmpty() || name.chars().anyMatch(Character::isISOControl) || request.restricted() == null) {
-                    throw conflict("请填写分组名称和可见范围。");
+                if (name.chars().anyMatch(Character::isISOControl) || request.restricted() == null) {
+                    throw conflict("请检查分组名称和可见范围。");
                 }
-                if (name.equals("默认") || teams.stream().anyMatch(team -> team.id() != id && team.name().equals(name))) {
+                var taken = teams.stream().filter(team -> team.id() != id).map(Team::name).collect(Collectors.toSet());
+                if (name.isEmpty()) {
+                    int number = 1;
+                    do {
+                        name = (number < 10 ? "分组" : "组") + number;
+                        number++;
+                    } while (taken.contains(name));
+                }
+                if (name.equals("默认") || taken.contains(name)) {
                     throw conflict("已经有同名分组。");
                 }
                 Team next = new Team(create ? state.version() + 1 : id, name, request.restricted());

@@ -38,6 +38,23 @@ class VoiceGroupServiceTests {
     }
 
     @Test
+    void blankNamesUseTheFirstAvailableNumber() {
+        change("a", CREATE, 0, "分组2");
+        change("b", CREATE, 0, "  ");
+        change("c", CREATE, 0, null);
+        assertThat(state.groups()).extracting(VoiceGroupState.Team::name).containsExactly("分组2", "分组1", "分组3");
+        change("b", JOIN, 0, null);
+        change("c", EDIT, 3, "");
+        assertThat(state.groups()).extracting(VoiceGroupState.Team::name).containsExactly("分组2", "分组1");
+    }
+
+    @Test
+    void autoNamesStayShortForTenGroups() {
+        for (int i = 1; i <= 10; i++) change("p" + i, CREATE, 0, null);
+        assertThat(state.groups().get(9).name()).isEqualTo("组10");
+    }
+
+    @Test
     void membersManageTheirOwnTeamAndDisbandTogether() throws Exception {
         change("a", CREATE, 0, "怪猎");
         var json = new ObjectMapper();
