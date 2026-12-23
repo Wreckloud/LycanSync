@@ -144,5 +144,8 @@
     <select id="lockRtcGroup" resultType="string" useCache="false" flushCache="true">
         SELECT id::text FROM chat_group WHERE rtc_room_key = #{roomKey} AND suspended_at IS NULL FOR SHARE
     </select>
+    <select id="lockVoiceGroups" resultType="string" useCache="false" flushCache="true">
+        SELECT id::text FROM chat_group WHERE rtc_room_key = #{roomKey} FOR UPDATE
+    </select>
     <delete id="deleteGroup">DELETE FROM chat_group WHERE id = #{groupId}</delete>
 </mapper>

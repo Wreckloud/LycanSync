@@ -41,15 +41,17 @@ public class GroupRtcAdmissionService {
     private final SharedVoiceTimeService sharedTime;
     private final VoiceSessionService sessions;
     private final LocalRtcTokenService tokens;
+    private final VoiceGroupService voiceGroups;
 
     public GroupRtcAdmissionService(GroupMapper groups, LiveKitProperties properties, GroupRtcAccessService rtcAccess,
                                     SharedVoiceTimeService sharedTime, VoiceSessionService sessions,
-                                    LocalRtcTokenService tokens) {
+                                    LocalRtcTokenService tokens, VoiceGroupService voiceGroups) {
         this.groups = groups;
         this.rtcAccess = rtcAccess;
         this.sharedTime = sharedTime;
         this.sessions = sessions;
         this.tokens = tokens;
+        this.voiceGroups = voiceGroups;
         this.verifier = JWT.require(Algorithm.HMAC256(properties.getApiSecret()))
                 .withIssuer(properties.getApiKey()).withClaimPresence("exp").build();
         this.webhooks = new WebhookReceiver(properties.getApiKey(), properties.getApiSecret());
@@ -74,6 +76,10 @@ public class GroupRtcAdmissionService {
             if ("participant_left".equals(event.getEvent()) && !participantSid.isBlank()) {
                 UUID authorizedUser = identity.contains(":") && SharedVoiceTimeService.mediaAllowed(participant)
                         ? GroupRtcRooms.userId(identity) : null;
+                if (!event.getRoom().getMetadata().isBlank()) {
+                    String room = event.getRoom().getName();
+                    voiceGroups.left(identifier(room, GroupRtcRooms.ROOM_PREFIX), room, roomSid, identity);
+                }
                 sharedTime.left(roomSid, participantSid, authorizedUser, at);
                 sessions.left(roomSid, participantSid, at);
                 return;

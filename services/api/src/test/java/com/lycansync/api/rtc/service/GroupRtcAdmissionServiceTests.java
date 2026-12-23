@@ -42,7 +42,7 @@ class GroupRtcAdmissionServiceTests {
     private final LiveKitProperties properties = new LiveKitProperties(
             "wss://localhost:8443", "http://localhost:7990", "test-key", SECRET);
     private final GroupRtcAdmissionService admission = new GroupRtcAdmissionService(groups, properties, rtc, sharedTime,
-            sessions, new LocalRtcTokenService(properties, mock(GroupService.class), Clock.systemUTC()));
+            sessions, new LocalRtcTokenService(properties, mock(GroupService.class), Clock.systemUTC()), mock(VoiceGroupService.class));
 
     @Test
     void acceptsCurrentMemberUsingQueryOrBearerCredential() {
