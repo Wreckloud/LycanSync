@@ -183,6 +183,10 @@ onScopeDispose(() => clearTimeout(pending));
 .voice-panel:has(> .voice-tabs:not(.is-solo)) {
   --tab-depth: 25px;
   padding-bottom: calc(16px + var(--tab-depth));
+
+  /* 卡片和网格已在切组时淡入，首帧到达后不再从透明开始。 */
+  & .viewing-member-strip video.is-video-ready { animation: none; }
+  & .viewing-tile video.is-video-ready { transition: none; }
 }
 .voice-panel:has(> .voice-tabs:not(.is-solo)) > :is(.viewing-fold, .viewing-fold-strip) { bottom: var(--tab-depth); }
 .voice-panel:has(> .voice-tabs:not(.is-solo)):has(.viewing-fold[aria-expanded="false"]) { padding-bottom: var(--tab-depth); }
