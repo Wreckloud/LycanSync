@@ -32,6 +32,9 @@ services:
           tcp_port: 7991
           udp_port: 7992
           use_external_ip: false
+          # 聚焦时高清层可能刚恢复，首个关键帧请求过早时允许更快重试。
+          pli_throttle:
+            high_quality: 200ms
           node_ip: ${MEDIA_ADVERTISE_IP:?请填写客户端能访问的服务器 IP}
         room:
           # 普通 Baseline 需要显式格式；保留默认格式供其他客户端协商。
