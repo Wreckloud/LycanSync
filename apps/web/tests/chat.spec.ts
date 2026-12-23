@@ -2032,7 +2032,8 @@ test('空频道恢复后更新历史分页状态，带游标轮询不清除它',
   expect(beforeCursors).toEqual(['A31']);
 });
 
-test('内置贴纸使用本地图片，支持复制与回复，不提供放大和修改', async ({ page }, testInfo) => {
+test('内置贴纸使用本地图片，支持复制与回复，不提供放大和修改', async ({ page, context }, testInfo) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   await page.addInitScript(() => localStorage.setItem('lycansync.own-messages-right.v1', 'true'));
   await page.setViewportSize({ width: 930, height: 1160 });
   await mockChatShell(page);
@@ -2072,13 +2073,36 @@ test('内置贴纸使用本地图片，支持复制与回复，不提供放大�
   await expect(page.locator('.chat-photo-viewer')).toHaveCount(0);
   await expect(row.locator('.chat-edit-action')).toHaveCount(0);
   await expect(row.locator('.chat-delete-action')).toHaveCount(1);
-  await page.evaluate(() => {
-    Object.assign(window, { lycanDesktop: { copyChatImage: async (png: ArrayBuffer) => {
-      document.body.dataset.copied = btoa(String.fromCharCode(...new Uint8Array(png)));
-    } } });
-  });
   await row.getByRole('button', { name: '复制图片' }).click();
-  await expect.poll(() => page.evaluate(() => document.body.dataset.copied)).toBe(readFileSync('public/stickers/laugh.png').toString('base64'));
+  await expect(row.getByRole('button', { name: '已复制图片' })).toBeVisible();
+  const input = page.getByLabel('消息内容');
+  await input.fill('出发');
+  await input.press('Control+v');
+  await expect(page.getByRole('button', { name: '预览贴纸：大笑' })).toBeVisible();
+  await expect(input).toHaveValue('出发');
+  await expect(page.locator('.composer-attachment')).toHaveCount(1);
+  await page.getByRole('button', { name: '移除贴纸：大笑' }).click();
+  const textRow = page.locator('#chat-message-A05');
+  await textRow.hover();
+  await textRow.locator('.chat-more-action').click();
+  await textRow.getByRole('button', { name: '修改消息' }).click();
+  await input.press('Control+v');
+  await expect(page.locator('.chat-edit-error')).toContainText('请先完成或取消修改');
+  await expect(page.locator('.composer-attachment')).toHaveCount(0);
+  await page.getByRole('button', { name: '取消修改' }).click();
+  await expect(input).toHaveValue('出发');
+  await expect(page.locator('.chat-edit-error')).toHaveCount(0);
+  // 其他程序只保留 PNG 时，同一张图仍应作为普通图片粘贴。
+  await page.evaluate(async () => {
+    const [item] = await navigator.clipboard.read();
+    const png = await item.getType('image/png');
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+  });
+  await input.press('Control+v');
+  await expect(page.locator('.composer-attachment:not(.composer-sticker) img')).toBeVisible();
+  await page.locator('.composer-attachment button[aria-label^="移除 "]').click();
+  await input.clear();
+  await row.hover();
   await row.locator('.chat-reply-action').click();
   await expect(page.locator('.composer')).toContainText('[大笑]');
   await page.getByRole('button', { name: '贴纸', exact: true }).click();

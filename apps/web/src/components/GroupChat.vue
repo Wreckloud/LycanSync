@@ -29,7 +29,8 @@ import { findGroupMemberProfile, type GroupMemberProfile } from '../group/groupA
 import ChatFileMedia from './ChatFileMedia.vue';
 import ChatMediaViewer from './ChatMediaViewer.vue';
 import RecordingThumbnail from './settings/RecordingThumbnail.vue';
-import { findSticker, stickerLabel, type ChatSticker } from '../chat/chatStickers';
+import { findSticker, pastedSticker, stickerLabel, type ChatSticker } from '../chat/chatStickers';
+import { blobToDataUrl } from '../profile/avatarImage';
 import { chatMediaFormat, formatAttachmentSize, isEmptyChatImage } from '../chat/chatMedia';
 import DialogTransition from './DialogTransition.vue';
 import InlineFeedback from './InlineFeedback.vue';
@@ -205,8 +206,16 @@ async function writeAttachment(message: ChatMessage, lifetime: AbortSignal) {
       if (window.lycanDesktop?.copyChatImage) {
         const png = await (await original()).arrayBuffer();
         signal.throwIfAborted();
-        await window.lycanDesktop.copyChatImage(png);
-      } else await navigator.clipboard.write([new ClipboardItem({ 'image/png': original() })]);
+        await window.lycanDesktop.copyChatImage(png, message.type === 'STICKER' ? message.content : undefined);
+      } else {
+        const png = original();
+        const formats: Record<string, Promise<Blob>> = { 'image/png': png };
+        if (message.type === 'STICKER') {
+          formats['text/html'] = png.then(blobToDataUrl).then(source =>
+            new Blob([`<img data-lycansync-sticker="${message.content}" src="${source}">`], { type: 'text/html' }));
+        }
+        await navigator.clipboard.write([new ClipboardItem(formats)]);
+      }
     } catch (error) {
       signal.throwIfAborted();
       throw new Error(message.type === 'STICKER' ? '复制贴纸失败，请重试。' : '复制图片失败，请重试或下载原图。', { cause: error });
@@ -636,11 +645,13 @@ function chooseFiles(event: Event) {
 }
 
 function handlePaste(event: ClipboardEvent) {
-  const files = [...event.clipboardData?.files ?? []];
-  if (files.length) {
-    event.preventDefault();
-    void enqueueFiles(files, true);
-  }
+  const clipboard = event.clipboardData;
+  if (!clipboard?.files.length) return;
+  event.preventDefault();
+  const sticker = pastedSticker(clipboard);
+  if (!sticker) void enqueueFiles([...clipboard.files], true);
+  else if (editing.value) editError.value = '请先完成或取消修改，再粘贴贴纸。';
+  else addSticker(sticker);
 }
 
 function handleDrop(event: DragEvent) {

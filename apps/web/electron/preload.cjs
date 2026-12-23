@@ -142,7 +142,7 @@ ipcRenderer.on('media:native-video-suspended', (_event, status) => {
 // 只暴露固定操作，不向页面开放 Node.js 或任意 IPC 通道。
 contextBridge.exposeInMainWorld('lycanDesktop', {
   copyText: (text) => ipcRenderer.invoke('clipboard:write-text', text),
-  copyChatImage: png => ipcRenderer.invoke('clipboard:write-chat-image', png),
+  copyChatImage: (png, stickerId) => ipcRenderer.invoke('clipboard:write-chat-image', png, stickerId),
   ...(process.platform === 'win32' ? { copyChatVideo: (id, path, name, size) => ipcRenderer.invoke('chat:download', id, path, name, size, true) } : {}),
   runStartupUpdate: () => ipcRenderer.invoke('update:startup'),
   getUpdateState: () => ipcRenderer.invoke('update:state:get'),

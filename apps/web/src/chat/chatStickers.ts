@@ -13,3 +13,10 @@ export function findSticker(id?: string | null) {
 export function stickerLabel(id?: string | null) {
   return '[' + (findSticker(id)?.name ?? '未知贴纸') + ']';
 }
+
+// Chromium 的粘贴事件不提供自定义 MIME。富文本和 PNG 都是同一张图片，只有本地目录中的 ID 能还原为贴纸。
+export function pastedSticker(clipboard: DataTransfer) {
+  if (clipboard.files.length !== 1 || clipboard.files[0].type !== 'image/png') return;
+  const match = /<img\s+data-lycansync-sticker="([a-z]{1,32})"\s+src="data:image\/png;base64,/.exec(clipboard.getData('text/html'));
+  if (match) return findSticker(match[1]);
+}

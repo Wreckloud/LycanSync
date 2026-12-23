@@ -1146,14 +1146,19 @@ ipcMain.handle('clipboard:write-text', async (event, text) => {
   clipboardVideoDownload?.abort();
   await commitClipboard(() => clipboard.writeText(text));
 });
-ipcMain.handle('clipboard:write-chat-image', async (event, png) => {
+ipcMain.handle('clipboard:write-chat-image', async (event, png, stickerId) => {
   if (!trustedSender(event) || closing || !sessionToken || !(png instanceof ArrayBuffer)
       || png.byteLength < 24 || png.byteLength > 161 * 1024 * 1024) throw new Error('复制图片请求无效。');
   const bytes = Buffer.from(png);
   if (bytes.toString('hex', 0, 8) !== '89504e470d0a1a0a' || bytes.toString('ascii', 12, 16) !== 'IHDR'
       || bytes.readUInt32BE(16) * bytes.readUInt32BE(20) > 40_000_000) throw new Error('复制图片格式无效。');
+  const formats = { 'image/png': new Blob([bytes], { type: 'image/png' }) };
+  if (stickerId !== undefined) {
+    if (typeof stickerId !== 'string' || !/^[a-z]{1,32}$/.test(stickerId)) throw new Error('贴纸 ID 无效');
+    formats['text/html'] = `<img data-lycansync-sticker="${stickerId}" src="data:image/png;base64,${bytes.toString('base64')}">`;
+  }
   clipboardVideoDownload?.abort();
-  await commitClipboard(() => clipboard.write([new ClipboardItem({ 'image/png': new Blob([bytes], { type: 'image/png' }) })]));
+  await commitClipboard(() => clipboard.write([new ClipboardItem(formats)]));
 });
 ipcMain.handle('update:startup', async (event) => {
   if (!trustedSender(event) || closing) throw new Error('当前不能检查更新');

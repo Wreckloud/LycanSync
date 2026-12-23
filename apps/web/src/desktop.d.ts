@@ -202,7 +202,7 @@ interface Window {
     onMonitorAnnotationVisibility(callback: (sessionId: string, visible: boolean) => void): () => void;
     updateScreenAnnotationOverlay(sessionId: string, paths: import('./rtc/screenAnnotations').AnnotationOverlayPath[]): void;
     copyText(text: string): Promise<void>;
-    copyChatImage(png: ArrayBuffer): Promise<void>;
+    copyChatImage(png: ArrayBuffer, stickerId?: string): Promise<void>;
     runStartupUpdate(): Promise<StartupUpdateState>;
     getUpdateState(): Promise<StartupUpdateState>;
     setAutoUpdate(enabled: boolean): Promise<StartupUpdateState>;
