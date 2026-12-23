@@ -1937,6 +1937,22 @@ test('空缓存进入十万序号群聊只取最近一页，连续上翻十页�
   }
   expect(pages).toEqual(Array.from({ length: 11 }, (_, i) => 100000 - 30 * i));
   await expect(composer).toHaveValue('保留输入');
+  const inputFrameMs = await composer.evaluate(async input => {
+    const field = input as HTMLTextAreaElement;
+    const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+    const intervals: number[] = [];
+    for (const char of '继续输入几句话') {
+      await frame();
+      const start = performance.now();
+      field.value += char;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      await frame();
+      intervals.push(performance.now() - start);
+    }
+    return intervals.sort((a, b) => a - b)[Math.floor(intervals.length / 2)];
+  });
+  await expect(composer).toHaveValue('保留输入继续输入几句话');
+  await expect(page.getByRole('button', { name: '发送消息' })).toBeEnabled();
   const frames = await page.evaluate(async () => {
     const frame = () => new Promise<number>(done => requestAnimationFrame(done));
     let last = await frame();
@@ -1947,7 +1963,7 @@ test('空缓存进入十万序号群聊只取最近一页，连续上翻十页�
     }
     return intervals.sort((a, b) => a - b)[28];
   });
-  console.log('合成聊天首屏与上翻', { firstBytes, openedAt, rows: await rows.count(), scrollP95Ms: frames });
+  console.log('合成聊天首屏与上翻', { firstBytes, openedAt, rows: await rows.count(), inputFrameMs, scrollP95Ms: frames });
 });
 
 test('触顶只取一页旧消息，与新消息轮询并行，去重并保持阅读位置', async ({ page }) => {

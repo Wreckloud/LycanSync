@@ -20,6 +20,7 @@ import ChatMessageTime from './ChatMessageTime.vue';
 import type { GroupMember, GroupSummary } from '../group/groupApi';
 import ChatTransferStatus from './ChatTransferStatus.vue';
 import ChatImage from './ChatImage.vue';
+import ChatComposerShell from './ChatComposerShell.vue';
 import ChatStickerPicker from './ChatStickerPicker.vue';
 import HorizontalScroll from './HorizontalScroll.vue';
 import ChatCopyButton from './ChatCopyButton.vue';
@@ -1099,75 +1100,72 @@ onScopeDispose(() => {
         </Transition>
       </div>
     </div>
-    <div class="composer-shell">
-      <p v-if="group.suspendedAt" class="chat-suspended" role="status">{{ group.suspensionReason === 'SERVICE_ENDED' ? '群组服务已到期' : '群组已由服主停用' }}，目前仅可查看历史消息。</p>
-      <form v-else class="composer" @submit.prevent="submit()">
-        <input ref="fileInput" type="file" hidden :multiple="!editing" @change="chooseFiles" />
-        <div ref="composerViewport" class="composer-content">
-          <div ref="composerContent">
-            <div v-if="editing" class="chat-reply-quote chat-reply-draft">
-              <strong>修改消息</strong>
-              <span>{{ editing.content || editing.attachment?.fileName || '图片' }}</span>
-              <button type="button" class="chat-reply-dismiss" aria-label="取消修改" title="取消修改（Esc）"
-                :disabled="saving" @click="leaveEdit"><X :size="14" /></button>
-            </div>
-            <p v-if="editError" class="chat-edit-error" role="alert">{{ editError }}</p>
-            <div v-if="replying" class="chat-reply-quote chat-reply-draft">
-              <strong>回复 {{ replying.senderNickname }}</strong><span>{{ replySummary(replying) }}</span>
-              <button type="button" class="chat-reply-dismiss" aria-label="取消回复" :disabled="saving" @click="replyTarget = undefined"><X :size="14" /></button>
-            </div>
-            <div v-if="pendingAttachments.length || keptAttachment" class="composer-attachments">
-              <div v-if="keptAttachment" class="composer-attachment">
-                <img v-if="editThumbnail" :src="editThumbnail" alt="" class="composer-edit-thumbnail" />
-                <span class="composer-attachment-name">{{ keptAttachment.fileName || '图片' }}</span>
-                <small>{{ formatAttachmentSize(keptAttachment.byteSize) }}</small>
-                <button type="button" class="chat-edit-replace" :disabled="saving" @click="fileInput?.click()">
-                  {{ editing?.type === 'IMAGE' ? '换图' : '替换' }}
-                </button>
-                <button type="button" aria-label="移除原附件" :disabled="saving" @click="removedAttachment = true"><X :size="13" /></button>
-              </div>
-              <component v-for="row in attachmentRows" :key="row.key" :is="row.key === 'stickers' ? HorizontalScroll : 'div'"
-                v-bind="row.key === 'stickers' ? { label: '待发送贴纸', centerKey: row.items.at(-1)?.id } : {}">
-                <div v-for="item in row.items" :key="item.id" class="composer-attachment" :class="{ 'composer-sticker': item.kind === 'STICKER' }"
-                  :data-scroll-key="item.kind === 'STICKER' ? item.id : undefined">
-                  <button type="button" class="composer-attachment-preview"
-                    :aria-label="item.kind === 'STICKER' ? '预览贴纸：' + item.sticker.name : '预览 ' + item.file.name"
-                    :disabled="!attachmentKind(item) || !item.previewUrl"
-                    @click="previewDraft(item)">
-                    <RecordingThumbnail v-if="attachmentKind(item) === 'video'" class="composer-video-cover" :source="item.previewUrl" :disabled="!item.previewUrl" hide-unavailable />
-                    <img v-else-if="attachmentKind(item) === 'image' && item.previewUrl" :key="item.previewUrl" :src="item.previewUrl" alt=""
-                      :draggable="item.kind === 'STICKER' ? false : undefined" @error="($event.target as HTMLImageElement).hidden = true" />
-                    <span class="composer-attachment-name">{{ item.kind === 'STICKER' ? item.sticker.name : item.file.name }}</span>
-                  </button>
-                  <template v-if="item.kind !== 'STICKER'">
-                    <small>{{ formatAttachmentSize(item.file.size) }}</small>
-                    <label v-if="item.optimizedImage" class="composer-original">
-                      <input type="checkbox" :disabled="saving" :checked="item.sendOriginal" @change="selectOriginal(item, $event)" />发送原文件
-                    </label>
-                  </template>
-                  <button type="button" :aria-label="item.kind === 'STICKER' ? '移除贴纸：' + item.sticker.name : '移除 ' + item.file.name"
-                    :disabled="saving" @click="clearAttachmentErrors(); removePendingAttachment(item.id)"><X :size="13" /></button>
-                  <span v-if="item.kind !== 'STICKER' && item.originalSizeError" class="composer-attachment-error" role="alert">{{ item.originalSizeError }}</span>
-                </div>
-              </component>
-            </div>
-            <div v-if="attachmentErrors.length" class="composer-attachment composer-add-error">
-              <div role="alert">
-                <div v-for="(message, index) in attachmentErrors" :key="index">{{ message }}</div>
-              </div>
-              <button type="button" aria-label="关闭添加失败提示" @click="clearAttachmentErrors"><X :size="13" /></button>
-            </div>
-            <textarea ref="messageInput" v-model="text" aria-label="消息内容" maxlength="2000" rows="1" spellcheck="false" autocorrect="off" placeholder="发送消息" :readonly="saving" @input="resizeMessageInput" @keydown="handleKeydown" @paste="handlePaste" />
+    <ChatComposerShell :group="group" @submit="submit()">
+      <input ref="fileInput" type="file" hidden :multiple="!editing" @change="chooseFiles" />
+      <div ref="composerViewport" class="composer-content">
+        <div ref="composerContent">
+          <div v-if="editing" class="chat-reply-quote chat-reply-draft">
+            <strong>修改消息</strong>
+            <span>{{ editing.content || editing.attachment?.fileName || '图片' }}</span>
+            <button type="button" class="chat-reply-dismiss" aria-label="取消修改" title="取消修改（Esc）"
+              :disabled="saving" @click="leaveEdit"><X :size="14" /></button>
           </div>
+          <p v-if="editError" class="chat-edit-error" role="alert">{{ editError }}</p>
+          <div v-if="replying" class="chat-reply-quote chat-reply-draft">
+            <strong>回复 {{ replying.senderNickname }}</strong><span>{{ replySummary(replying) }}</span>
+            <button type="button" class="chat-reply-dismiss" aria-label="取消回复" :disabled="saving" @click="replyTarget = undefined"><X :size="14" /></button>
+          </div>
+          <div v-if="pendingAttachments.length || keptAttachment" class="composer-attachments">
+            <div v-if="keptAttachment" class="composer-attachment">
+              <img v-if="editThumbnail" :src="editThumbnail" alt="" class="composer-edit-thumbnail" />
+              <span class="composer-attachment-name">{{ keptAttachment.fileName || '图片' }}</span>
+              <small>{{ formatAttachmentSize(keptAttachment.byteSize) }}</small>
+              <button type="button" class="chat-edit-replace" :disabled="saving" @click="fileInput?.click()">
+                {{ editing?.type === 'IMAGE' ? '换图' : '替换' }}
+              </button>
+              <button type="button" aria-label="移除原附件" :disabled="saving" @click="removedAttachment = true"><X :size="13" /></button>
+            </div>
+            <component v-for="row in attachmentRows" :key="row.key" :is="row.key === 'stickers' ? HorizontalScroll : 'div'"
+              v-bind="row.key === 'stickers' ? { label: '待发送贴纸', centerKey: row.items.at(-1)?.id } : {}">
+              <div v-for="item in row.items" :key="item.id" class="composer-attachment" :class="{ 'composer-sticker': item.kind === 'STICKER' }"
+                :data-scroll-key="item.kind === 'STICKER' ? item.id : undefined">
+                <button type="button" class="composer-attachment-preview"
+                  :aria-label="item.kind === 'STICKER' ? '预览贴纸：' + item.sticker.name : '预览 ' + item.file.name"
+                  :disabled="!attachmentKind(item) || !item.previewUrl"
+                  @click="previewDraft(item)">
+                  <RecordingThumbnail v-if="attachmentKind(item) === 'video'" class="composer-video-cover" :source="item.previewUrl" :disabled="!item.previewUrl" hide-unavailable />
+                  <img v-else-if="attachmentKind(item) === 'image' && item.previewUrl" :key="item.previewUrl" :src="item.previewUrl" alt=""
+                    :draggable="item.kind === 'STICKER' ? false : undefined" @error="($event.target as HTMLImageElement).hidden = true" />
+                  <span class="composer-attachment-name">{{ item.kind === 'STICKER' ? item.sticker.name : item.file.name }}</span>
+                </button>
+                <template v-if="item.kind !== 'STICKER'">
+                  <small>{{ formatAttachmentSize(item.file.size) }}</small>
+                  <label v-if="item.optimizedImage" class="composer-original">
+                    <input type="checkbox" :disabled="saving" :checked="item.sendOriginal" @change="selectOriginal(item, $event)" />发送原文件
+                  </label>
+                </template>
+                <button type="button" :aria-label="item.kind === 'STICKER' ? '移除贴纸：' + item.sticker.name : '移除 ' + item.file.name"
+                  :disabled="saving" @click="clearAttachmentErrors(); removePendingAttachment(item.id)"><X :size="13" /></button>
+                <span v-if="item.kind !== 'STICKER' && item.originalSizeError" class="composer-attachment-error" role="alert">{{ item.originalSizeError }}</span>
+              </div>
+            </component>
+          </div>
+          <div v-if="attachmentErrors.length" class="composer-attachment composer-add-error">
+            <div role="alert">
+              <div v-for="(message, index) in attachmentErrors" :key="index">{{ message }}</div>
+            </div>
+            <button type="button" aria-label="关闭添加失败提示" @click="clearAttachmentErrors"><X :size="13" /></button>
+          </div>
+          <textarea ref="messageInput" v-model="text" aria-label="消息内容" maxlength="2000" rows="1" spellcheck="false" autocorrect="off" placeholder="发送消息" :readonly="saving" @input="resizeMessageInput" @keydown="handleKeydown" @paste="handlePaste" />
         </div>
-        <ChatStickerPicker :disabled="saving || !!editing" @select="addSticker" />
-        <button type="button" aria-label="添加文件" :disabled="saving" @click="fileInput?.click()"><Plus :size="16" /></button>
-        <button type="submit" :aria-label="editing ? '保存修改' : '发送消息'" :disabled="!canSend" :aria-busy="preparing || saving" :title="attachmentPreparingHint ? '正在准备附件…' : undefined">
-          <LoaderCircle v-if="attachmentPreparingHint || saving" class="chat-pending-icon" :size="15" aria-hidden="true" />
-          <Send v-else :size="15" />
-        </button>
-      </form>
-    </div>
+      </div>
+      <ChatStickerPicker :disabled="saving || !!editing" @select="addSticker" />
+      <button type="button" aria-label="添加文件" :disabled="saving" @click="fileInput?.click()"><Plus :size="16" /></button>
+      <button type="submit" :aria-label="editing ? '保存修改' : '发送消息'" :disabled="!canSend" :aria-busy="preparing || saving" :title="attachmentPreparingHint ? '正在准备附件…' : undefined">
+        <LoaderCircle v-if="attachmentPreparingHint || saving" class="chat-pending-icon" :size="15" aria-hidden="true" />
+        <Send v-else :size="15" />
+      </button>
+    </ChatComposerShell>
     <DialogTransition :focus-fallback="messageInput ?? undefined">
       <div v-if="deleteTarget" class="dialog-backdrop" v-on="deleteBackdropEvents" @keydown.esc.stop="closeDelete">
         <section class="dialog-panel dialog-confirm" role="dialog" aria-modal="true"
