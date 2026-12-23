@@ -332,10 +332,14 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     const groups = voiceGroups.value;
     if (!currentRoom || !groups || status.value !== 'connected') return;
     updateTrackSubscriptionPermissions(currentRoom);
+    // LiveKit 会让新订阅等待正在处理的退订，先在同一轮发出同组订阅。
+    const outside: RemoteParticipant[] = [];
     for (const participant of currentRoom.remoteParticipants.values()) {
-      applyRemoteAudioSubscription(participant);
+      if (groups.sameGroup(participant.identity)) applyRemoteAudioSubscription(participant);
+      else outside.push(participant);
       if (!groups.canWatch(participant.identity, groups.self)) annotations.forgetPeer(participant.identity);
     }
+    outside.forEach(applyRemoteAudioSubscription);
     remoteControl.syncVisibility(currentRoom);
   }, { flush: 'sync' });
 

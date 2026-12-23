@@ -2569,13 +2569,19 @@ describe('room media lifecycle', () => {
   it('分组切换只调整收发权限，保留画面、游戏声采集和个人静音', async () => {
     configureNativeScreenDesktop({ screenAudio: true });
     const friend = addRemoteParticipant('alice');
-    function audio(source: string) {
-      const publication = { source, isDesired: true, setSubscribed(desired: boolean) { this.isDesired = desired; } };
-      friend.audioTrackPublications.set(source, publication);
+    const other = addRemoteParticipant('bob');
+    const changes: boolean[] = [];
+    function audio(source: string, owner = friend) {
+      const publication = { source, isDesired: true, setSubscribed(desired: boolean) {
+        this.isDesired = desired;
+        changes.push(desired);
+      } };
+      owner.audioTrackPublications.set(source, publication);
       return publication;
     }
     const mic = audio(Track.Source.Microphone);
     const game = audio(Track.Source.ScreenShareAudio);
+    audio(Track.Source.Microphone, other);
     const scope = effectScope();
     const rtc = scope.run(() => useRtcRoom({ inputGain: 1,
       processing: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, voiceEnhancement: false },
@@ -2597,10 +2603,14 @@ describe('room media lifecycle', () => {
       expect(allowed()).toEqual(['track-2']);
       expect(rtc.voiceGroups.value!.joined).toBe(0);
       rtc.setRemoteAudioSubscribed('alice', false);
+      changes.length = 0;
       sync(2, true, { alice: 1, local: 1 });
+      expect(changes).toEqual([true, false]);
       expect(allowed()).toEqual(original);
       expect([mic.isDesired, game.isDesired]).toEqual([false, true]);
-      sync(3, true, { local: 1 });
+      changes.length = 0;
+      sync(3, true, { local: 1, bob: 1 });
+      expect(changes).toEqual([true, false]);
       expect(allowed()).toEqual([]);
       expect(game.isDesired).toBe(false);
       expect(rtcMocks.nativeStarts).toHaveBeenCalledOnce();
