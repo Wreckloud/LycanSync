@@ -88,7 +88,12 @@ watch([() => props.rtc.room, detached], () => {
   stageHidden.value = false;
   resumeGrid = false;
 });
-watch(() => view.mode, mode => { if (mode === 'collapsed') stageHidden.value = false; });
+const replacingMembers = ref(false);
+watch([() => view.mode, inlineExpanded], ([mode, open], [previous, wasOpen]) => {
+  if (mode === 'collapsed') stageHidden.value = false;
+  // 只有从聚焦直接换组才交接成员行高度。手柄重新展开时应走原动画。
+  replacingMembers.value = wasOpen && open && previous === 'focus' && mode === 'grid' && view.focused === null;
+});
 // 只在跨组预览时把聚焦切成网格，原地加入不能再打断正在看的画面。
 watch([() => props.groups?.selected, () => props.groups?.joined, () => props.groups?.locked],
   ([selected], [previous]) => {
@@ -205,7 +210,7 @@ defineExpose({ closeAll, disarmAll: windows.disarmAll, count, inlineExpanded, in
         <HorizontalScroll v-else label="语音成员" :center-key="watching ? undefined : focusedIdentity"><TransitionGroup name="member-card" tag="div" class="viewing-member-strip" appear @before-leave="($event as HTMLElement).inert = true"><slot :participants="visibleParticipants" :select="select" :visible="inlineVisible && !folded" :previews-mounted="previewsMounted" :focused-identity="stageHidden ? undefined : focusedIdentity" :watching-elsewhere="!!watching" /></TransitionGroup></HorizontalScroll>
       </template>
     </CallViewingPanel>
-    <VoiceGroupTabs v-if="groups && !detached && !view.expanded" :rooms="groups" :group-grid="view.mode === 'grid' && view.focused === null"
+    <VoiceGroupTabs v-if="groups && !detached && !view.expanded" :rooms="groups" :replacing-members="replacingMembers"
       :will-collapse="id => inlineExpanded && !rtc.participants.some(member => member.isScreenShareEnabled && groups?.visible(member.identity, id))" />
   </Teleport>
   <Teleport v-if="watching?.target" :to="watching.target">

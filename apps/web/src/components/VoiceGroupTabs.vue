@@ -5,7 +5,7 @@ import DialogTransition from './DialogTransition.vue';
 import { keepDialogFocus } from './dialogFocus';
 import { useBackdropDismiss } from './useBackdropDismiss';
 
-const props = defineProps<{ rooms: VoiceGroups; groupGrid: boolean; willCollapse: (id: number) => boolean }>();
+const props = defineProps<{ rooms: VoiceGroups; replacingMembers: boolean; willCollapse: (id: number) => boolean }>();
 const editor = ref<'create' | 'edit' | 'disband'>();
 const name = ref('');
 const restricted = ref(false);
@@ -78,7 +78,7 @@ onScopeDispose(() => clearTimeout(pending));
 </script>
 
 <template>
-  <div class="voice-tabs" :class="{ 'is-solo': rooms.groups.length === 1, 'is-group-grid': groupGrid }">
+  <div class="voice-tabs" :class="{ 'is-solo': rooms.groups.length === 1, 'is-replacing-members': replacingMembers }">
     <div v-if="rooms.groups.length > 1" class="voice-tab-list" @wheel="scrollTabs">
       <button v-for="(group, index) in rooms.groups" :key="group.id" type="button" class="voice-tab"
         :aria-pressed="rooms.selected === group.id" :style="{ '--order': rooms.groups.length - index }"
@@ -144,7 +144,7 @@ onScopeDispose(() => clearTimeout(pending));
 }
 .voice-tabs.is-solo { background: transparent; pointer-events: none; }
 /* 从带成员行的聚焦切到另一组，网格一次接过原来的全部空间。 */
-.voice-panel:has(> .is-group-grid) .call-viewing-panel:has(> .layout-reveal-leave-active) {
+.voice-panel:has(> .is-replacing-members) .call-viewing-panel:has(> .layout-reveal-leave-active) {
   & > .layout-reveal-leave-active { display: none; }
   & > .viewing-stage { transition: none; }
 }
