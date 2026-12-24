@@ -141,7 +141,12 @@ Function CleanCommittedBackup
   ; 只清理程序清单。文件仍被占用时保留 committed，下次只需继续清理。
   !insertmacro LycanApplicationEntries LycanCleanBackupEntry
   Delete "$lycanBackupRoot\state"
+  ; 文件刚释放时 Windows 仍可能短暂占用目录。只重试移除空目录，不递归删除。
   RMDir "$lycanBackupRoot"
+  ${If} ${FileExists} "$lycanBackupRoot"
+    Sleep 100
+    RMDir "$lycanBackupRoot"
+  ${EndIf}
 FunctionEnd
 
 Function RestoreApplicationReplacement
