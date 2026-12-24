@@ -58,6 +58,8 @@ public class AuthConfiguration {
                                 "/internal/rtc/access", "/internal/rtc/events").permitAll()
                         .requestMatchers("/", "/account", "/privacy", "/terms", "/qq/result", "/site.css", "/site.js", "/qq-login.png", "/site-icon.png",
                                 "/api/auth/qq/start", "/api/auth/qq/authorize", "/api/auth/qq/callback", "/api/auth/qq/result", "/api/auth/qq/exchange").permitAll()
+                        // 浏览器升级请求无法附加 Bearer。只允许建立连接，首帧验证会话后才能订阅本群。
+                        .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/chat/stream").permitAll()
                         .requestMatchers("/api/**").authenticated()
                         .anyRequest().denyAll())
                 .exceptionHandling(errors -> errors

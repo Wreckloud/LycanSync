@@ -1,5 +1,5 @@
 import { nextTick, onScopeDispose, ref } from 'vue';
-import { ApiRequestError } from '../auth/authApi';
+import { ApiRequestError, subscribeChat } from '../auth/authApi';
 import { multiDeviceEnabled } from '../auth/multiDevice';
 import type { AccountCache } from '../cache/localCache';
 import { fileStates, findMessages, isChatSystemNotice, type ChatMessage, type ChatMessagePage, type ChatProgress } from './chatApi';
@@ -90,6 +90,11 @@ export function useGroupMessages({ getGroupId, getUserId, getMembers = () => emp
   let historyRequest: AbortController | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let progress: ChatProgress | undefined;
+  let streamSupported = false;
+  let unsubscribe: (() => void) | undefined;
+  let streamRetryAt = 0;
+  let streamRevision = 0;
+  let streamFailures = 0;
   let retryingGap = false;
   let pendingCache: MessageCacheSnapshot | undefined;
   let latestFetchedMessageId: string | undefined;
@@ -325,6 +330,7 @@ export function useGroupMessages({ getGroupId, getUserId, getMembers = () => emp
     const updates = rows.filter(row => !row.deleted && (row.changeSequence ?? 0) > (row.sequenceNumber ?? 0));
     applyEdits(updates);
     progress = { membershipId, syncCursor };
+    streamSupported = page.streamSupported === true;
     latestFetchedMessageId = undefined;
     restoringFromCache = false;
     initialLoaded.value = true;
@@ -525,6 +531,7 @@ export function useGroupMessages({ getGroupId, getUserId, getMembers = () => emp
     messages.value = [];
     cachedHistory = null;
     pendingCache = undefined;
+    stopStream();
     progress = undefined;
     latestFetchedMessageId = undefined;
     restoringFromCache = false;
@@ -535,6 +542,8 @@ export function useGroupMessages({ getGroupId, getUserId, getMembers = () => emp
   function revokeAccess(groupId: string) {
     // 本实例只服务本次群成员关系，撤权后重连也不能恢复旧请求。
     disposed = true;
+    if (cacheWriteTimer) clearTimeout(cacheWriteTimer);
+    cacheWriteTimer = null;
     clearRefreshTimer();
     clearTimeout(stateTimer);
     stateRequest?.abort();
@@ -602,46 +611,84 @@ export function useGroupMessages({ getGroupId, getUserId, getMembers = () => emp
     timer = setTimeout(() => void pollMessages(), messagePollDelay(consecutiveEmptyPolls));
   }
 
-  async function pollMessages() {
+  function stopStream() {
+    streamRevision++;
+    unsubscribe?.();
+    unsubscribe = undefined;
+  }
+
+  function startStream() {
+    if (!progress || !streamSupported || streamRetryAt > Date.now()) return false;
+    const groupId = getGroupId();
+    const revision = ++streamRevision;
+    const receive = (page: ChatMessagePage | null) => {
+      if (disposed || revision !== streamRevision || getGroupId() !== groupId) return;
+      if (page && progress && page.membershipId === progress.membershipId && page.fromSequence != null) {
+        streamFailures = 0;
+        if (page.syncCursor != null && page.syncCursor <= progress.syncCursor) return;
+        if (!page.moreChanges && applySyncPage(page) !== null) return;
+      }
+      // 无法确认连续性时只从本机已确认位置恢复，不能采信断开连接所见的最大序号。
+      stopStream();
+      streamFailures = Math.min(streamFailures + 1, 4);
+      streamRetryAt = Date.now() + Math.min(30_000, 2_500 * 2 ** streamFailures) + Math.random() * 1_000;
+      void pollMessages(true);
+    };
+    try {
+      unsubscribe = subscribeChat(groupId, progress, receive);
+    } catch {
+      // 代理不支持升级时继续使用经过同样鉴权的 HTTP 等待。
+      streamRetryAt = Date.now() + 30_000;
+    }
+    return !!unsubscribe;
+  }
+
+  async function pollMessages(immediate = false) {
     clearRefreshTimer();
+    if (disposed || unsubscribe) return;
     const initial = !initialLoadNotified;
     const startedAt = Date.now();
     void refreshFileStates();
     // 断线后的第一次补查立即返回，空群也能及时结束错误提示。
-    const added = await refresh(!initial && !pollError.value && (progress !== undefined || synchronized.value));
+    const added = await refresh(!immediate && !initial && !pollError.value && (progress !== undefined || synchronized.value));
     if (added === null || disposed || document.visibilityState === 'hidden') return;
+    if (!pollError.value && startStream()) return;
     consecutiveEmptyPolls = pollError.value ? consecutiveEmptyPolls + 1 : 0;
     // 正常空响应已在服务器等待；异常提前返回时限速，避免代理或旧服务造成空转。
-    if (pollError.value || (!initial && added === 0 && Date.now() - startedAt < 1_000)) scheduleRefresh();
+    if (pollError.value || (!initial && !immediate && added === 0 && Date.now() - startedAt < 1_000)) scheduleRefresh();
     else timer = setTimeout(() => void pollMessages(), 0);
   }
 
   function retryRefresh() {
     if (refreshing.value || disposed) return;
     consecutiveEmptyPolls = 0;
-    return pollMessages();
+    stopStream();
+    return pollMessages(true);
   }
 
   function refreshOnReconnect() {
     if (disposed) return;
     void senders.refresh();
+    stopStream();
+    streamRetryAt = 0;
     // 登记过的图片可能已经在消息游标之前，重连时也要核对附件状态。
     nextStateCheck = 0;
     if (document.visibilityState === 'hidden') return;
     consecutiveEmptyPolls = 0;
-    void pollMessages();
+    void pollMessages(true);
   }
 
   function refreshOnActivation() {
     if (document.visibilityState === 'hidden') return;
     if (pollRequest && !pollRequest.signal.aborted) return;
     consecutiveEmptyPolls = 0;
-    void pollMessages();
+    void pollMessages(true);
   }
 
   function handleVisibilityChange() {
     if (document.visibilityState === 'hidden') {
       clearRefreshTimer();
+      stopStream();
       pollRequest?.abort();
       cancelHistoryLoad();
       return;
@@ -657,6 +704,7 @@ export function useGroupMessages({ getGroupId, getUserId, getMembers = () => emp
 
   onScopeDispose(() => {
     disposed = true;
+    stopStream();
     stateRequest?.abort();
     clearTimeout(stateTimer);
     if (cacheWriteTimer) {

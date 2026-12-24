@@ -1,3 +1,5 @@
+import { connectChatStream } from '../../electron/chat-stream.mjs';
+import type { ChatMessagePage, ChatProgress } from '../chat/chatApi';
 import { androidVoice } from '../androidChat';
 
 export interface AuthUser {
@@ -68,6 +70,15 @@ const publicApiPaths = new Set([
   '/api/auth/qq/exchange',
   '/api/system/initialization',
 ]);
+
+export function subscribeChat(groupId: string, progress: ChatProgress, receive: (page: ChatMessagePage | null) => void) {
+  if (window.lycanDesktop) return window.lycanDesktop.subscribeChat?.(groupId, progress, receive);
+  const token = browserSession;
+  if (!token || !['http:', 'https:'].includes(window.location.protocol)) return;
+  return connectChatStream(window.location.origin, token, groupId, progress, page => {
+    if (browserSession === token) receive(page);
+  });
+}
 
 export function setBrowserSession(token: string | null) {
   if (token !== null && !/^[A-Za-z0-9_-]{43}$/.test(token)) throw new Error('登录未完成。');

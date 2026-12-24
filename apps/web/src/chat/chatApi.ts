@@ -61,6 +61,7 @@ export interface ChatMessagePage {
   hasMore: boolean;
   replySupported?: boolean;
   senderProfiles?: boolean;
+  streamSupported?: boolean;
   deletionCursor?: number | null;
   deletedMessageIds?: string[];
   editCursor?: number | null;

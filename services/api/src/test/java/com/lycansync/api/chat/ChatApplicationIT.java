@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -37,6 +38,9 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.WebSocket;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
@@ -51,10 +55,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -80,7 +86,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * @since 2026-09-14
  */
 @Testcontainers
-@SpringBootTest(properties = "lycansync.multi-device.enabled=true")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = {"server.address=127.0.0.1", "lycansync.multi-device.enabled=true"})
 @AutoConfigureMockMvc
 // 数据库容器按测试类关闭，避免缓存上下文的定时任务继续访问已销毁的数据库。
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
@@ -108,6 +115,9 @@ class ChatApplicationIT {
         registry.add("lycansync.chat.files.max-file-size", () -> MAX_FILE_SIZE);
         registry.add("lycansync.chat.files.max-storage-size", () -> MAX_FILE_STORAGE_SIZE);
     }
+
+    @LocalServerPort
+    private int serverPort;
 
     @Autowired
     private LocalAuthService localAuth;
@@ -146,6 +156,74 @@ class ChatApplicationIT {
             try (var paths = Files.walk(FILE_STORAGE)) {
                 for (Path path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
             }
+        }
+    }
+
+    @Test
+    void streamDeliversCommittedBodiesAndClosesOnRemoval() throws Exception {
+        String owner = localAuth.register(new LocalRegistrationRequest("FlowOwner", PASSWORD)).sessionToken();
+        String member = localAuth.register(new LocalRegistrationRequest("FlowMember", PASSWORD)).sessionToken();
+        String group = createGroup(owner);
+        addFriend(group, owner, member);
+        String path = "/api/groups/" + group + "/messages";
+        String header = "Bearer " + owner;
+        var start = objectMapper.readTree(mvc.perform(get(path).param("sync", "true")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + member)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray());
+        var frames = new LinkedBlockingQueue<String>();
+        var socket = HttpClient.newHttpClient().newWebSocketBuilder()
+                .buildAsync(URI.create("ws://127.0.0.1:" + serverPort + "/api/chat/stream"), new WebSocket.Listener() {
+                    final StringBuilder text = new StringBuilder();
+                    @Override
+                    public CompletionStage<?> onText(WebSocket ws, CharSequence content, boolean last) {
+                        text.append(content);
+                        if (last) {
+                            frames.add(text.toString());
+                            text.setLength(0);
+                            ws.sendText("ack", true);
+                        }
+                        ws.request(1);
+                        return null;
+                    }
+                    @Override
+                    public CompletionStage<?> onClose(WebSocket ws, int code, String reason) {
+                        frames.add("closed");
+                        return null;
+                    }
+                }).get(5, TimeUnit.SECONDS);
+        try {
+            socket.sendText(objectMapper.writeValueAsString(Map.of("token", member, "groupId", group,
+                    "membershipId", start.get("membershipId"), "syncCursor", start.get("syncCursor"))), true).join();
+            assertThat(objectMapper.readTree(frames.poll(5, TimeUnit.SECONDS)).get("fromSequence")).isEqualTo(start.get("syncCursor"));
+            String id = UUID.randomUUID().toString();
+            mvc.perform(multipart(path).param("messageId", id).param("content", "原文")
+                    .header(HttpHeaders.AUTHORIZATION, header)).andExpect(status().isCreated());
+            assertThat(nextChange(frames).get("content").asText()).isEqualTo("原文");
+            mvc.perform(multipart(path + "/" + id + "/edit").param("version", "0").param("content", "改后")
+                    .header(HttpHeaders.AUTHORIZATION, header)).andExpect(status().isOk());
+            assertThat(nextChange(frames).get("content").asText()).isEqualTo("改后");
+            mvc.perform(delete(path + "/" + id).header(HttpHeaders.AUTHORIZATION, header)).andExpect(status().isNoContent());
+            assertThat(nextChange(frames).get("deleted").asBoolean()).isTrue();
+            UUID peerId = authService.authenticate(member).id();
+            mvc.perform(delete("/api/groups/" + group + "/members/" + peerId)
+                    .header(HttpHeaders.AUTHORIZATION, header)).andExpect(status().isNoContent());
+            String frame;
+            do {
+                frame = frames.poll(5, TimeUnit.SECONDS);
+                assertThat(frame).isNotNull();
+                if (!"closed".equals(frame)) assertThat(objectMapper.readTree(frame).get("messages").size()).isZero();
+            } while (!"closed".equals(frame));
+        } finally {
+            socket.abort();
+        }
+    }
+
+    private JsonNode nextChange(LinkedBlockingQueue<String> frames) throws Exception {
+        while (true) {
+            String frame = frames.poll(5, TimeUnit.SECONDS);
+            assertThat(frame).isNotNull().isNotEqualTo("closed");
+            var messages = objectMapper.readTree(frame).get("messages");
+            if (!messages.isEmpty()) return messages.get(0);
         }
     }
 

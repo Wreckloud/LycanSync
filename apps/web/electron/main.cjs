@@ -20,6 +20,7 @@ const { createDiagnosticCopies } = require('./diagnostic-copies.cjs');
 const { createSaveDirectories } = require('./save-directories.cjs');
 const { createRecording } = require('./recording.cjs');
 const { saveChatDownload } = require('./chat-download.cjs');
+const { connectChatStream } = require('./chat-stream.mjs');
 const { updateFileTraffic, fetchFileDownload } = require('./chat-pacing.mjs');
 const { uploadChatFile } = require('./chat-upload.cjs');
 const { createChatVideoClipboard } = require('./chat-clipboard.cjs');
@@ -685,6 +686,7 @@ async function saveSession(token, accountId) {
 }
 
 async function clearSession({ releaseUi = true } = {}) {
+  stopChatStream();
   cancelChatDownloads();
   desktopTray.setRemoteRequest(null);
   desktopTray.dismissChatNotice(null);
@@ -1136,7 +1138,9 @@ if (!app.requestSingleInstanceLock()) {
     mainWindow.on('maximize', () => mainWindow?.webContents.send('window:maximized-changed', true));
     mainWindow.on('unmaximize', () => mainWindow?.webContents.send('window:maximized-changed', false));
     mainWindow.on('query-session-end', () => desktopTray.prepareToQuit());
-    mainWindow.on('closed', () => { cancelChatDownloads(); clearTimeout(closeTimer); mainWindow = undefined; });
+    mainWindow.webContents.on('did-start-loading', () => stopChatStream());
+    mainWindow.webContents.on('render-process-gone', () => stopChatStream());
+    mainWindow.on('closed', () => { stopChatStream(); cancelChatDownloads(); clearTimeout(closeTimer); mainWindow = undefined; });
     mainWindow.loadURL(APP_ORIGIN + '/');
   });
 }
@@ -1229,6 +1233,38 @@ ipcMain.on('media:remote-control:request-notice', (event, requestId) => {
   desktopTray.setRemoteRequest(requestId);
 });
 const chatNoticeGroupId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+let chatStream;
+function stopChatStream() {
+  const current = chatStream;
+  chatStream = undefined;
+  current?.stop?.();
+}
+
+ipcMain.on('chat:subscribe', async (event, id, groupId, progress) => {
+  if (closing || !trustedSender(event) || typeof id !== 'string' || id.length > 64
+    || typeof groupId !== 'string' || !groupMessagePath.test('/api/groups/' + groupId + '/messages')
+    || typeof progress?.membershipId !== 'string' || !groupMessagePath.test('/api/groups/' + progress.membershipId + '/messages')
+    || !Number.isSafeInteger(progress.syncCursor) || progress.syncCursor < 0) return;
+  stopChatStream();
+  const revision = sessionRevision;
+  const current = chatStream = { id };
+  const active = () => chatStream === current && revision === sessionRevision && !closing && trustedSender(event);
+  const receive = page => {
+    if (active()) event.sender.send('chat:page', id, page);
+  };
+  try {
+    const token = await loadSession();
+    if (!active()) return;
+    if (!token) { receive(null); return; }
+    current.stop = connectChatStream(backend.origin, token, groupId, progress, receive);
+  } catch {
+    receive(null);
+  }
+});
+ipcMain.on('chat:unsubscribe', (event, id) => {
+  if (trustedSender(event) && chatStream?.id === id) stopChatStream();
+});
+
 ipcMain.on('chat:notice:show', (event, groupId, groupName, count, preview, hideOnMonitor) => {
   if (!trustedSender(event) || closing || !sessionToken || typeof groupId !== 'string' || !chatNoticeGroupId.test(groupId)
       || typeof groupName !== 'string' || groupName.length > 160 || !Number.isSafeInteger(count) || count < 1

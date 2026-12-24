@@ -40,6 +40,10 @@ public record ChatMessagePageResponse(
         this(messages, hasMore, true, null, List.of());
     }
 
+    @JsonProperty("streamSupported")
+    @Schema(description = "支持订阅当前群的消息流")
+    public boolean streamSupported() { return syncCursor != null; }
+
     @JsonProperty("senderProfiles")
     @Schema(description = "支持按发送者批量读取头像")
     public boolean senderProfiles() { return true; }

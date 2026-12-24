@@ -15,6 +15,18 @@ test('同账号三端独立配对、收发、已读与隐身同步、离线补�
   expect(added.ok()).toBe(true);
   const other = await browser.newContext({ baseURL: testInfo.project.use.baseURL });
   const second = await other.newPage();
+  const streamedIds = new Set<string>();
+  let queries = 0;
+  second.on('websocket', socket => {
+    if (new URL(socket.url()).pathname !== '/api/chat/stream') return;
+    socket.on('framereceived', frame => {
+      const page = JSON.parse(String(frame.payload));
+      for (const message of page.messages) streamedIds.add(message.id);
+    });
+  });
+  second.on('request', req => {
+    if (req.method() === 'GET' && new URL(req.url()).pathname.endsWith('/messages')) queries++;
+  });
   const clientIds = new Map<Page, string>();
   const calls: string[] = [];
   async function send(client: Page, text: string) {
@@ -66,11 +78,14 @@ test('同账号三端独立配对、收发、已读与隐身同步、离线补�
     await expect(second.getByLabel('消息内容')).toBeVisible();
     await page.reload();
     await expect(page.locator('.chat-panel article').first()).toBeVisible();
+    const beforeDelivery = queries;
     await send(page, '今晚八点在西门集合');
     const original = page.locator('.chat-message').filter({ hasText: '今晚八点在西门集合' });
     const id = await original.getAttribute('data-message-id');
     const row = (client: Page) => client.locator(`[data-message-id="${id}"]`);
     await row(second).hover();
+    expect(streamedIds.has(id!)).toBe(true);
+    expect(queries).toBe(beforeDelivery);
     await row(second).locator('.chat-reply-action').click();
     await send(second, '收到，八点见。');
     await expect(page.locator('.chat-reply-link')).toContainText('西门');

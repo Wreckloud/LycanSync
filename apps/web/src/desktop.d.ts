@@ -199,6 +199,8 @@ interface Window {
     onPaths(callback: (paths: (import('./rtc/screenAnnotations').AnnotationOverlayPath | string)[]) => void): void;
   };
   lycanDesktop?: {
+    subscribeChat?(groupId: string, progress: import('./chat/chatApi').ChatProgress,
+      receive: (page: import('./chat/chatApi').ChatMessagePage | null) => void): () => void;
     onMonitorAnnotationVisibility(callback: (sessionId: string, visible: boolean) => void): () => void;
     updateScreenAnnotationOverlay(sessionId: string, paths: import('./rtc/screenAnnotations').AnnotationOverlayPath[]): void;
     copyText(text: string): Promise<void>;

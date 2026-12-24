@@ -502,3 +502,33 @@ it('缺页或乱序不能越过连续进度，重试从上次确认处开始', a
   expect(vi.mocked(findMessages).mock.calls.at(-1)?.[1]).toMatchObject({ syncCursor: 10 });
   expect(f.messages.messages.value.map(row => row.id)).toEqual(['10', '11', '12']);
 });
+
+it('正文直推不追加查询，消息与回执只显示一次，缺页立即 HTTP 补齐，切群后丢弃旧帧', async () => {
+  vi.useFakeTimers();
+  let receive!: (page: ChatMessagePage | null) => void;
+  const disconnect = vi.fn();
+  const subscribeChat = vi.fn((_id: string, _progress: unknown, callback: typeof receive) => {
+    receive = callback;
+    return disconnect;
+  });
+  vi.stubGlobal('window', { lycanDesktop: { subscribeChat } });
+  const f = setup();
+  vi.mocked(findMessages).mockResolvedValueOnce({ ...changes(null, 1, [ordered(1)]), streamSupported: true })
+    .mockResolvedValueOnce({ ...changes(2, 4, [ordered(3), ordered(4)]), streamSupported: true });
+  await f.messages.pollMessages();
+  expect(subscribeChat).toHaveBeenCalledTimes(1);
+  f.messages.appendMessages([ordered(2)]);
+  receive({ ...changes(1, 2, [ordered(2)]), streamSupported: true });
+  receive(changes(1, 2, [ordered(2)]));
+  expect(findMessages).toHaveBeenCalledTimes(1);
+  expect(f.messages.messages.value.map(row => row.id)).toEqual(['1', '2']);
+  receive(changes(3, 4, [ordered(4)]));
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(disconnect).toHaveBeenCalledTimes(1);
+  expect(vi.mocked(findMessages).mock.calls.at(-1)?.[1]).toMatchObject({ syncCursor: 2 });
+  expect(f.messages.messages.value.map(row => row.id)).toEqual(['1', '2', '3', '4']);
+  f.scope.stop();
+  receive(changes(4, 5, [ordered(5)]));
+  expect(f.messages.messages.value).toHaveLength(4);
+});
