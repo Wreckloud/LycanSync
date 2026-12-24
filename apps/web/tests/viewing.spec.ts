@@ -474,6 +474,27 @@ test('右侧栏收起后仍能使用语音面板、麦克风和共享预览', as
   await expect(callbar.getByText('语音已连接')).toBeVisible();
 });
 
+test('放大共享画面后，贴纸面板浮在观看区上方且每张贴纸都能点到', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await sharing(page, ['A']);
+  await page.getByRole('button', { name: '观看成员A的共享画面' }).click();
+  await page.getByRole('button', { name: '放大聚焦画面' }).click();
+  await page.getByRole('button', { name: '贴纸', exact: true }).click();
+  const menu = page.getByRole('group', { name: '选择贴纸' });
+  const panel = (await page.locator('.voice-panel').boundingBox())!;
+  expect((await menu.boundingBox())!.y).toBeLessThan(panel.y + panel.height);
+  await page.screenshot({ path: testInfo.outputPath('sticker-over-share.png'), animations: 'disabled' });
+  const covered = await menu.getByRole('button').evaluateAll(buttons => buttons.filter(button => {
+    const { x, y, width, height } = button.getBoundingClientRect();
+    return !button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  }).map(button => button.getAttribute('aria-label')));
+  expect(covered).toEqual([]);
+  await menu.getByRole('button', { name: '添加贴纸：收到' }).click();
+  await expect(menu).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '移除贴纸：收到' })).toBeVisible();
+});
+
 test('观看端打开已暂停的共享时本地显示提示，并在同一轨道恢复真实画面', async ({ page }, testInfo) => {
   const sourcePaused = (paused: boolean) => page.evaluate((value) => {
     (window as unknown as { __viewingTest: { sharePaused(id: string, paused: boolean): void } }).__viewingTest.sharePaused('A', value);

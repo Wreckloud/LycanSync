@@ -48,7 +48,7 @@ useOutsidePress(() => open.value ? root.value : null, close);
   position: absolute;
   right: 0;
   bottom: calc(100% + 6px);
-  z-index: 1;
+  z-index: 3; /* 高于覆盖聊天的语音和共享面板。 */
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   width: min(100%, 272px);
