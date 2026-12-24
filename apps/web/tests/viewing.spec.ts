@@ -3112,15 +3112,29 @@ test('常驻成员栏保留搜索与王冠，语音覆盖聊天顶部，个人�
   const original = await input.elementHandle();
   for (const width of [1440, 960, 640, 420, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    const differences = await directory.evaluate(element => {
+    if (width === 420) {
+      await page.getByRole('button', { name: '群成员和设置' }).click();
+      await expect(directory.getByRole('img', { name: '群主' })).toBeInViewport();
+      await expect(page.getByRole('button', { name: '设置', exact: true })).toBeInViewport();
+      const members = await directory.boundingBox();
+      const personal = await page.locator('[aria-label="个人状态与设置"]').boundingBox();
+      expect(members!.x).toBeCloseTo(personal!.x, 0);
+      expect(members!.width).toBeCloseTo(personal!.width, 0);
+      await page.getByRole('button', { name: '返回群聊' }).click();
+      await expect(input).toHaveValue('保留这条草稿');
+      await expect(input).toBeInViewport();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      continue;
+    }
+    await expect.poll(() => directory.evaluate(element => {
       const members = element.getBoundingClientRect();
       const voice = document.querySelector('[aria-label="当前语音成员"]')!.getBoundingClientRect();
       const chat = document.querySelector('[aria-label="观看测试群聊"]')!.getBoundingClientRect();
       const personal = document.querySelector('[aria-label="个人状态与设置"]')!.getBoundingClientRect();
-      return [members.top - voice.bottom, voice.top - chat.top, members.left - chat.right,
+      const differences = [members.top - voice.bottom, voice.top - chat.top, members.left - chat.right,
         members.left - personal.left, members.width - personal.width, voice.right - members.right];
-    });
-    for (const difference of differences) expect(Math.abs(difference)).toBeLessThanOrEqual(1);
+      return Math.max(...differences.map(Math.abs));
+    })).toBeLessThanOrEqual(1);
     await expect(input).toBeInViewport();
     await expect(page.getByRole('button', { name: '设置', exact: true })).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

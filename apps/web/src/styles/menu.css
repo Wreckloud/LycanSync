@@ -26,6 +26,8 @@
   border: 0; border-radius: 4px; background: transparent; color: var(--text);
   font-size: 13px; line-height: 20px; text-align: left; cursor: pointer;
   & > svg { flex: none; }
-  &:is(:hover, :focus-visible):not(:disabled) { background: var(--panel-soft); }
+  &:is(:hover, :focus-visible):not(:disabled, [aria-selected]) { background: var(--panel-soft); }
+  &[aria-selected] { transition: none; }
+  &[aria-selected="true"] { background: var(--border); }
   &:is(.is-danger, .chat-delete-action) { color: var(--danger); }
 }

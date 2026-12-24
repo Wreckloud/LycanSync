@@ -843,7 +843,7 @@ const chatNoticeTarget = ref<{ groupId: string; messageId: string }>();
 watch(selectedGroupId, id => {
   if (chatNoticeTarget.value?.groupId !== id) chatNoticeTarget.value = undefined;
 });
-const { unread: unreadGroups, snapshots: chatSnapshots, priorities: chatPriorities, forgetGroup: forgetChatActivity,
+const { unread: unreadGroups, snapshots: chatSnapshots, forgetGroup: forgetChatActivity,
   notifications: groupNotifications, setNotificationMode } = useChatActivity({ desktop,
   monitorSharePending: () => rtc.monitorSharePending,
   playMessageSound: callSounds.messageReceived,
@@ -1530,7 +1530,7 @@ async function openChatFromNotice(groupId: string, messageId?: string) {
 
 function groupUnreadLabel(groupId: string) {
   const count = unreadGroups.get(groupId);
-  return count ? `${count} 条新消息未读${chatPriorities.has(groupId) ? '，有人 @ 或回复了你' : ''}` : '';
+  return count ? `${count} 条新消息未读` : '';
 }
 
 const touchPointer = window.matchMedia('(pointer: coarse)');
@@ -1662,7 +1662,6 @@ function participantListening(participant: Participant) {
       :data-drawer="drawer" @keydown.esc="returnToChat" @touchstart.passive="startSwipe" @touchend.passive="finishSwipe" :inert="editorOpen || !!management">
       <button v-if="androidChat && drawer" class="mobile-shade" type="button" aria-label="返回群聊" @click="returnToChat" />
       <GroupRail :expanded="androidChat && compactLayout" :inert="androidChat && (compactLayout ? drawer !== 'groups' : !!drawer)" :groups="railGroups" :selected-id="selectedGroupId" :joined-id="nativeCall?.groupId ?? joinedGroupId" :unread="unreadGroups"
-        :priorities="chatPriorities"
         :label="groupRailLabel" :detail="groupRailDetail"
         :blocked="settingsOpen || editorOpen || !!management || !mainWindowVisible || initialLoading || !!rtc.remoteControlRequest || !!interactionBlocked"
         @move="moveGroup" @preview="previewGroup" @join="requestJoin" @create="returnToChat(); openEditor()" />

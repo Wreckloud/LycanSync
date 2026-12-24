@@ -5,7 +5,7 @@ import { useChatReadProgress } from './useChatReadProgress';
 export function useChatScroll(loadOlder: () => void, reading?: {
   getSnapshot: () => UnreadSnapshot | undefined;
   canRead: () => boolean;
-  locate: (id: string) => Promise<void>;
+  locate: () => Promise<void>;
 }) {
   const atBottom = ref(true);
   const followingScroll = ref(false);
@@ -169,12 +169,7 @@ export function useChatScroll(loadOlder: () => void, reading?: {
   }
 
   async function jumpToMessages() {
-    const target = reading?.getSnapshot()?.unreadMessageIds[0];
-    if (target && reading) {
-      await reading.locate(target);
-      if (!disposed && target === reading.getSnapshot()?.unreadMessageIds[0]) await jumpToMessage(target, true);
-      return;
-    }
+    if (reading?.getSnapshot()?.unreadCount) return reading.locate();
     const firstUnread = unreadMessageIds.value[0];
     if (!firstUnread) { await scrollToBottom('smooth', true); return; }
     await jumpToMessage(firstUnread);

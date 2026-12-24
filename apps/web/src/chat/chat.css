@@ -263,11 +263,16 @@ button.chat-file-summary { cursor: pointer; }
 .chat-file-card > button:not(.chat-file-summary):hover, .composer-attachment > button:not(.composer-attachment-preview):enabled:hover { background: var(--panel); color: var(--text); }
 .chat-file-error { color: var(--danger) !important; }
 
-.composer-shell { position: relative; min-width: 0; }
-.chat-mentions.menu-list { position: absolute; z-index: 5; bottom: calc(100% + 6px); left: 0; width: min(248px, 100%); min-width: 0; max-height: min(224px, 36vh); overflow-y: auto; overscroll-behavior: contain; }
-.chat-mentions button { min-width: 0; }
-.chat-mentions button[aria-selected="true"] { background: var(--panel-soft); }
-.chat-mentions img, .chat-mentions svg, .mention-all { width: 22px; height: 22px; flex: none; border-radius: 50%; text-align: center; }
+.composer-shell { --composer-inset: 14px; position: relative; min-width: 0; }
+.chat-mentions.menu-list {
+  --menu-row-padding: 4px var(--menu-row-inset);
+  position: absolute; z-index: 5; bottom: calc(100% + 4px); left: calc(var(--composer-inset) + 1px);
+  width: min(220px, 100% - var(--composer-inset) - 1px); min-width: 0; max-height: min(250px, 40dvh);
+  grid-template-columns: minmax(0, 1fr); gap: 2px; overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: var(--subtle) transparent;
+}
+.chat-mentions.menu-list button { min-width: 0; min-height: calc(var(--menu-row-height) - 4px); }
+.chat-mentions img, .chat-mentions .group-member-initial { width: 20px; height: 20px; flex: none; border-radius: 50%; object-fit: cover; font-size: 11px; }
 .mention-name { overflow: hidden; text-overflow: ellipsis; }
 .chat-suspended { margin: 0; padding: 12px; color: var(--muted); font-size: 13px; }
 .chat-error {
@@ -293,7 +298,7 @@ button.chat-file-summary { cursor: pointer; }
   display: grid;
   grid-template-columns: minmax(0, 1fr) 36px 32px 36px;
   align-items: end;
-  padding-left: 14px;
+  padding-left: var(--composer-inset);
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 5px;

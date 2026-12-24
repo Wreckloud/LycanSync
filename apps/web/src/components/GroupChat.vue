@@ -253,7 +253,7 @@ const scroll = useChatScroll(() => { void loadOlder(); }, {
   getSnapshot: () => props.readState,
   canRead: (): boolean => !!props.reading && synchronized.value && document.hasFocus()
     && document.visibilityState === 'visible' && !viewedMedia.value && !deleteTarget.value && !pendingPreview.value,
-  locate: locateUnread,
+  locate: () => jumpToRecord(),
 });
 const { showMessageJump, messageJumpLabel, jumpToMessages, onScroll, onScrollEnd, onWheel, cancelScrollFollow } = scroll;
 const synchronization = useGroupMessages({ getGroupId: () => props.group.id, getUserId: () => props.user.id, cache, scroll,
@@ -265,17 +265,6 @@ watch([() => props.readState, () => props.reading, synchronized, confirmed, view
   if (props.readState) scroll.updateReadMessages();
 }, { flush: 'post' });
 
-async function locateUnread(id: string) {
-  replyNotice.value = '';
-  for (let page = 0; page < HISTORY_JUMP_PAGE_LIMIT && !disposed && hasMore.value && !loadingOlder.value; page++) {
-    if (props.readState?.unreadMessageIds[0] !== id || confirmed.value.some(message => message.id === id)) return;
-    await loadOlder();
-    if (historyError.value) { replyNotice.value = historyError.value; return; }
-  }
-  if (!disposed && hasMore.value && !confirmed.value.some(message => message.id === id)) {
-    replyNotice.value = '首条未读还在更早的记录中，再点一次继续查找。';
-  }
-}
 const messages = computed(() => {
   // 同步和翻页仍需已删除的消息 ID，日期、分组和复制只使用可见消息。
   const visible = confirmed.value.filter(message => !message.deleted);
@@ -771,28 +760,33 @@ function startReply(message: ChatMessage) {
 watch([() => props.noticeTarget, synchronized, () => props.reading, findingReply], ([target, ready, reading, busy]) => {
   if (!target || !ready || !reading || busy) return;
   emit('noticeConsumed');
-  if (!isDeleted(target.messageId)) void jumpToReply({ id: target.messageId, available: true });
+  if (!isDeleted(target.messageId)) void jumpToRecord(target.messageId);
 }, { flush: 'post' });
 
-async function jumpToReply(reply: Pick<ChatReply, 'id' | 'available'>) {
-  if (!reply.available || findingReply.value) return;
+const unreadTarget = computed(() => props.readState?.priorityMessageId ?? props.readState?.unreadMessageIds[0]);
+
+async function jumpToRecord(messageId?: string) {
+  const id = messageId ?? unreadTarget.value;
+  if (!id || findingReply.value) return;
   replyNotice.value = '';
   findingReply.value = true;
   try {
-    let target = await scroll.jumpToMessage(reply.id, true);
+    let target = await scroll.jumpToMessage(id, true);
     for (let page = 0; !target && hasMore.value && page < HISTORY_JUMP_PAGE_LIMIT; page++) {
       if (loadingOlder.value) {
         replyNotice.value = '正在读取更早消息，请稍后再点一次。';
         return;
       }
       await loadOlder();
-      if (disposed || document.visibilityState === 'hidden' || isDeleted(reply.id)) return;
+      if (disposed || document.visibilityState === 'hidden' || isDeleted(id)) return;
+      // 翻页期间另一台设备可能已经读完，不能把当前页面拉回过期的未读位置。
+      if (!messageId && id !== unreadTarget.value) return;
       if (historyError.value) { replyNotice.value = historyError.value; return; }
-      target = await scroll.jumpToMessage(reply.id, true);
+      target = await scroll.jumpToMessage(id, true);
     }
     if (disposed) return;
     if (!target) {
-      replyNotice.value = hasMore.value && !isDeleted(reply.id)
+      replyNotice.value = hasMore.value && !isDeleted(id)
         ? '原消息还在更早的记录中，再点一次继续查找。' : '原消息已不可用。';
       return;
     }
@@ -1047,7 +1041,7 @@ onScopeDispose(() => {
               <div class="chat-message-main">
                 <button v-if="message.replyTo" type="button" class="chat-reply-quote chat-reply-link"
                   :aria-label="message.replyTo.available ? `跳到${message.replyTo.senderNickname}的原消息` : '原消息已不可用'"
-                  :disabled="!message.replyTo.available" @click="jumpToReply(message.replyTo)">
+                  :disabled="!message.replyTo.available" @click="jumpToRecord(message.replyTo.id)">
                   <strong v-if="message.replyTo.available">{{ message.replyTo.senderNickname }}</strong>
                   <span>{{ replySummary(message.replyTo) }}{{ message.replyTo.editedAt && Date.parse(message.replyTo.editedAt) > Date.parse(message.createdAt) ? ' · 原消息已修改' : '' }}</span><ChevronRight v-if="message.replyTo.available" :size="12" />
                 </button>
@@ -1110,11 +1104,8 @@ onScopeDispose(() => {
           <button type="button" class="chat-retry" aria-label="关闭提示" @click="messageActionError ? messageActionError = '' : replyNotice = ''"><X :size="14" /></button>
         </div>
         <Transition name="surface-panel">
-          <button v-if="showMessageJump && (messages.length || hasMore)" type="button" class="chat-jump"
-            :aria-label="readState?.priorityMessageId ? '定位 @ 和回复，' + messageJumpLabel : messageJumpLabel"
-            @click="readState?.priorityMessageId ? jumpToReply({ id: readState.priorityMessageId, available: true }) : jumpToMessages()">
-            <span v-if="readState?.priorityMessageId">@</span>
-            <MessageSquareText v-else-if="readState?.unreadCount" :size="13" /><ArrowDown v-else :size="13" />
+          <button v-if="showMessageJump && (messages.length || hasMore)" type="button" class="chat-jump" :aria-label="messageJumpLabel" @click="jumpToMessages">
+            <MessageSquareText v-if="readState?.unreadCount" :size="13" /><ArrowDown v-else :size="13" />
             <span>{{ messageJumpLabel }}</span>
           </button>
         </Transition>
@@ -1125,9 +1116,8 @@ onScopeDispose(() => {
         <div v-if="mentionOptions.length" id="chat-mentions" class="chat-mentions menu-list" role="listbox" aria-label="选择要提及的成员">
           <button v-for="(member, index) in mentionOptions" :id="'chat-mention-' + index" :key="member.userId"
             type="button" role="option" tabindex="-1" :aria-selected="activeMention === index"
-            @pointerdown.prevent @click="mentions.choose(member)">
-            <span v-if="member.userId === 'all'" class="mention-all">@</span>
-            <Avatar v-else :src="member.avatar" :icon-size="18" />
+            @pointermove="activeMention = index" @pointerdown.prevent @click="mentions.choose(member)">
+            <Avatar :src="member.avatar" :fallback-name="member.userId === 'all' ? '@' : member.nickname" />
             <span class="mention-name">{{ member.nickname }}</span>
           </button>
         </div>

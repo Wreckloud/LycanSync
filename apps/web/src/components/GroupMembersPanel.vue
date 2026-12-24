@@ -2,6 +2,7 @@
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue';
 import { Crown, Search, X } from '@lucide/vue';
 import ActivityStatus from './ActivityStatus.vue';
+import Avatar from './Avatar.vue';
 import ProfilePopover from './ProfilePopover.vue';
 import { findGroupMemberProfile, type GroupMember, type GroupPresence } from '../group/groupApi';
 import type { AuthUser } from '../auth/authApi';
@@ -169,8 +170,7 @@ async function toggleSearch() {
         @keydown.enter.prevent="showProfile(member, $event.currentTarget as HTMLElement)"
         @keydown.space.prevent="showProfile(member, $event.currentTarget as HTMLElement)">
         <span class="group-member-avatar" :aria-label="statusLabel(member)">
-          <img v-if="member.userId === user.id ? user.avatar : member.avatar" :src="member.userId === user.id ? user.avatar : member.avatar" alt="" />
-          <span v-else class="group-member-initial">{{ member.nickname.slice(0, 1) }}</span>
+          <Avatar :src="member.userId === user.id ? user.avatar : member.avatar" :fallback-name="member.userId === user.id ? user.nickname : member.nickname" />
           <span v-if="status(member) === 'ONLINE' || status(member) === 'AWAY'" class="status-dot" :class="status(member)" />
         </span>
         <span class="group-member-info">

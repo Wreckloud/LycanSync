@@ -1654,15 +1654,15 @@ for (const priority of [false, true]) test(priority ? '优先定位提及，已�
   await page.goto('/');
   const badge = page.locator('.group-unread-badge');
   const list = page.locator('.message-list');
-  await expect(badge).toHaveText(priority ? '@' : '65');
+  await expect(badge).toHaveText('65');
   await expect(page.getByText('第 65 条消息', { exact: true })).toBeInViewport();
   await expect(list.locator('[data-message-id]')).toHaveCount(30);
   if (priority) {
     await page.screenshot({ path: testInfo.outputPath('priority.png'), animations: 'disabled' });
-    await page.getByRole('button', { name: '定位 @ 和回复，65 条新消息' }).click();
+    await page.getByRole('button', { name: '65 条新消息', exact: true }).click();
     await expect(page.getByText(target.content, { exact: true })).toBeInViewport();
+    await expect.poll(() => prioritySeen).toEqual([target.id]);
     await expect(badge).toHaveText('65');
-    expect(prioritySeen).toEqual([target.id]);
     await page.screenshot({ path: testInfo.outputPath('priority-seen.png'), animations: 'disabled' });
   }
   expect(read).toEqual([]);
@@ -1683,7 +1683,11 @@ test('提及选择绑定成员，普通文本不提醒，只有群主可选择�
   await mockChatShell(page);
   await page.setViewportSize({ width: 920, height: 640 });
   const peer = { ...group.members[0], nickname: '归芒', userId: '591bb045-4405-4c8a-86c8-a97cf9f4576b', role: 'MEMBER' };
-  const current = { ...group, memberCount: 3, members: [...group.members, peer, { ...peer, nickname: '小鹿', userId: '3696f12c-c490-4cf1-9c5c-a4085dc9456a' }] };
+  const avatar = 'data:image/png;base64,' + readFileSync('src/preview/assets/stardew.png').toString('base64');
+  const defaultAvatar = 'data:image/png;base64,' + readFileSync('../../services/api/src/main/resources/account/default.png').toString('base64');
+  const current = { ...group, memberCount: 4, members: [{ ...group.members[0] }, { ...peer, avatar },
+    { ...peer, nickname: '小鹿', avatar: defaultAvatar, userId: '3696f12c-c490-4cf1-9c5c-a4085dc9456a' },
+    { ...peer, nickname: '云可心', userId: 'a0b0bc85-aa19-4120-b128-6349300230eb' }] };
   const posted: string[] = [];
   await page.route('**/api/chat/activity', route => {
     if (route.request().postDataJSON().cursors) return;
@@ -1694,7 +1698,8 @@ test('提及选择绑定成员，普通文本不提醒，只有群主可选择�
     if (pathname === '/api/groups') return route.fulfill({ json: [current] });
     if (pathname.endsWith(groupId)) return route.fulfill({ json: current });
     if (pathname.endsWith('/presences')) return route.fulfill({ json: [] });
-    if (pathname.endsWith('/presence-changes') || searchParams.has('afterMessageId')) return;
+    if (pathname.endsWith('/presence-changes') || searchParams.has('wait')) return;
+    if (searchParams.has('afterMessageId')) return route.fulfill({ json: { messages: [], hasMore: false } });
     if (pathname.endsWith('/messages')) {
       if (route.request().method() === 'POST') {
         const body = route.request().postDataBuffer()!.toString();
@@ -1710,7 +1715,16 @@ test('提及选择绑定成员，普通文本不提醒，只有群主可选择�
   const input = page.getByRole('textbox', { name: '消息内容' });
   await expect(page.getByText('今晚几点上线？')).toBeVisible();
   await input.fill('@');
-  await expect(page.getByRole('option')).toHaveText(['归芒', '小鹿', '@所有人']);
+  const picker = page.getByRole('listbox', { name: '选择要提及的成员' });
+  const options = picker.getByRole('option');
+  await expect(picker.locator('.mention-name')).toHaveText(['归芒', '小鹿', '云可心', '所有人']);
+  expect(await picker.evaluate(el => el.scrollHeight === el.clientHeight)).toBe(true);
+  await options.nth(1).hover();
+  await expect(picker.getByRole('option', { selected: true })).toHaveAccessibleName('小鹿');
+  await input.press('ArrowUp');
+  await expect(picker.getByRole('option', { selected: true })).toHaveAccessibleName('归芒');
+  expect(await options.evaluateAll(rows => rows.filter(row => getComputedStyle(row).backgroundColor !== 'rgba(0, 0, 0, 0)').length)).toBe(1);
+  await picker.screenshot({ path: testInfo.outputPath('picker-four.png'), animations: 'disabled' });
   await page.screenshot({ path: testInfo.outputPath('mention-picker.png'), animations: 'disabled' });
   await input.press('Enter');
   await expect(input).toHaveValue('@归芒 ');
@@ -1728,10 +1742,27 @@ test('提及选择绑定成员，普通文本不提醒，只有群主可选择�
   await expect.poll(() => posted.length).toBe(3);
   expect(posted[2]).toContain('name="mentionAll"');
   current.role = 'MEMBER';
+  current.members[0].role = 'MEMBER';
+  current.members[1].role = 'OWNER';
+  const names = ['青禾', '橘子汽水', 'Sunny', '雪落无声', '夏末', '想一个很长很长很长很长很长很长很长的名字'];
+  current.members.push(...Array.from({ length: 70 }, (_, i) => ({ ...peer, userId: 'member-' + i,
+    nickname: names[i] ?? '朋友 ' + (i + 1), avatar: i % 2 ? avatar : '' })));
+  current.memberCount = current.members.length;
   await page.reload();
   await expect(page.getByText('今晚几点上线？')).toBeVisible();
   await input.fill('@');
-  await expect(page.getByRole('option')).toHaveText(['归芒', '小鹿']);
+  await expect(options).toHaveCount(73);
+  await expect(page.locator('.chat-retry')).toHaveCount(0);
+  await expect(picker.getByRole('option', { name: '所有人' })).toHaveCount(0);
+  await options.nth(4).hover();
+  expect(await picker.evaluate(el => el.scrollHeight > el.clientHeight && el.scrollWidth === el.clientWidth)).toBe(true);
+  await picker.screenshot({ path: testInfo.outputPath('picker-long.png'), animations: 'disabled' });
+  await page.screenshot({ path: testInfo.outputPath('mention-long.png'), animations: 'disabled' });
+  for (let i = 0; i < 6; i++) await input.press('ArrowDown');
+  await expect(options.nth(10)).toBeInViewport();
+  await input.fill('@小鹿');
+  await expect(options).toHaveCount(1);
+  await input.fill('@');
   await input.press('Escape');
   await expect(page.getByRole('listbox')).toHaveCount(0);
   await expect(input).toHaveValue('@');

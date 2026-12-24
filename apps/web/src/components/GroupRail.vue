@@ -9,7 +9,6 @@ const props = defineProps<{
   selectedId: string | null;
   joinedId: string | null;
   unread: ReadonlyMap<string, number>;
-  priorities?: ReadonlyMap<string, string>;
   label: (group: GroupSummary) => string;
   detail: (groupId: string) => string | undefined;
   blocked: boolean;
@@ -32,7 +31,6 @@ let suppressClick = false;
 let suppressDoubleClick = false;
 
 function unreadBadge(id: string) {
-  if (props.priorities?.has(id)) return '@';
   const count = props.unread.get(id);
   return count !== undefined && count > 99 ? '99+' : count;
 }
