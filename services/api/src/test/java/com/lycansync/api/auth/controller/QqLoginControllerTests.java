@@ -2,6 +2,7 @@ package com.lycansync.api.auth.controller;
 
 import com.lycansync.api.auth.config.AuthConfiguration;
 import com.lycansync.api.auth.config.AccountAccessProperties;
+import com.lycansync.api.auth.dto.QqLoginResponse;
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.auth.service.AuthService;
 import com.lycansync.api.auth.service.QqLoginService;
@@ -44,6 +45,20 @@ class QqLoginControllerTests {
     @MockitoBean private AuthService sessions;
     private static final String REQUEST = "r".repeat(43);
     private static final String PROOF = "p".repeat(43);
+
+    @Test
+    void androidLoginRequiresAGrantAndOnlyReturnsTheLocalSession() throws Exception {
+        mvc.perform(post("/api/auth/qq/android").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"unionId\":\"client-supplied\"}")).andExpect(status().isBadRequest());
+        verifyNoInteractions(login);
+        when(login.androidLogin(PROOF, null)).thenReturn(new QqLoginResponse(REQUEST, null, false));
+        mvc.perform(post("/api/auth/qq/android").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"accessToken\":\"" + PROOF + "\"}")).andExpect(status().isOk())
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.sessionToken").value(REQUEST))
+                .andExpect(jsonPath("$.accessToken").doesNotExist());
+        verify(login).androidLogin(PROOF, null);
+    }
 
     @Test
     void homepageHasOfficialLoginAndPrivacyWithoutLoadingDesktop() throws Exception {

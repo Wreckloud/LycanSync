@@ -20,6 +20,7 @@ public interface QqIdentityMapper {
     boolean hasOtherApplication(@Param("appId") String appId);
     WebsiteIdentity findWebsiteIdentity(@Param("appId") String appId, @Param("openId") String openId);
     String findUserIdByUnionId(@Param("unionId") String unionId);
+    String findLinkedUserId(@Param("appId") String appId, @Param("unionId") String unionId);
     int fillUnionId(@Param("appId") String appId, @Param("openId") String openId,
                     @Param("userId") UUID userId, @Param("unionId") String unionId);
     Binding findBinding(@Param("userId") UUID userId);

@@ -106,6 +106,14 @@ sudo python3 install.py --owner-login
 
 首次保存前沿用 `QQ_ENABLED`、`QQ_APP_ID`、`QQ_APP_KEY`、`QQ_CALLBACK_URL`。保存后立即以数据库 `auth_qq_configuration` 为准，数据库与备份含密钥，需按凭据保护。已存密钥不会回传，同一应用留空可保留密钥。修改配置后需重新发起授权。已有绑定时不能更换 App ID，关闭登录保留绑定。新账号首次使用 QQ 注册仍需有效邀请，已有账号需主动绑定。独立官网见[部署说明](../qq-site/DEPLOY.md)。
 
+### Android 原生 QQ 登录（可选）
+
+默认留空 `QQ_ANDROID_APP_ID`，沿用浏览器授权。启用前先确认网站与移动应用属于同一开发者、均已获得 [UnionID 权限](https://wiki.connect.qq.com/unionid介绍/)，且安装包的应用 ID、包名及签名与移动应用登记一致。在私有 `.env` 中单独填写移动应用的公开 App ID，保留网站 App ID、密钥和回调地址。移动 App ID 仅由部署配置提供，无需提供移动应用密钥。
+
+重建 API 后核对 `GET /api/auth/options` 的 `qqAvailable` 和 `qqAndroidAppId`。网站登录关闭、配置不完整、移动 ID 为空、格式错误或与网站 ID 相同时，移动 ID 返回空字符串。客户端仅在该 ID 与安装包内登记值相符时使用原生授权。
+
+用已绑定的测试账号通过网站 QQ 登录一次，再从手机授权，核对用户 ID 和原有权限。手机向固定 HTTPS 站点的 `POST /api/auth/qq/android` 提交令牌，禁止记录请求体。未匹配到网站绑定时返回 `QQ_WEBSITE_LOGIN_REQUIRED`，仅引导用户用同一 QQ 完成网页登录。无绑定的用户仍需登录原账号后主动绑定。关闭原生入口只需清空移动 ID 并重建 API，已有会话、网站绑定和注册策略保持不变。
+
 ### 将已有 Windows 客户端更新到新版本
 
 **发版时使用的凭据。** Git 推送使用有仓库写权限的账号，HTTPS 远端可由 Git Credential Manager 在需要时打开浏览器授权。SSH 和 SCP 共用发布账号的 SSH 密钥，私钥若已加密，解锁时输入的是本机私钥口令。Linux 的 `sudo` 如需密码，在自己的 SSH 终端交互输入发布账号的系统密码。把账号、私钥加密备份、相应口令和云控制台恢复方式存入自己的密码管理器，运维交接记录对应条目名。桌面静态发布无需读取数据库密码或 LiveKit 密钥。

@@ -32,7 +32,7 @@ import java.util.Arrays;
 import java.util.UUID;
 
 /**
- * 系统浏览器 QQ 授权入口，原始 QQ 令牌不返回页面。
+ * 浏览器和 Android QQ 授权入口，原始 QQ 令牌不返回客户端。
  *
  * @author Wreckloud
  * @since 2026-11-03
@@ -51,6 +51,19 @@ public class QqLoginController {
     public record ExchangeRequest(@Pattern(regexp = "[A-Za-z0-9_-]{43}") String request,
                                   @Pattern(regexp = "[A-Za-z0-9_-]{43}") String verifier) { }
     public record UnlinkRequest(@Schema(description = "用户确认解除的 QQ 绑定版本") @NotNull UUID revision) { }
+
+    @Schema(description = "手机 QQ 授权结果，身份由服务端向腾讯核实")
+    public record AndroidRequest(@NotNull @Pattern(regexp = "[A-Za-z0-9_-]{16,512}") String accessToken) {
+        @Override
+        public String toString() { return "AndroidRequest[redacted]"; }
+    }
+
+    @PostMapping("/android")
+    @Operation(summary = "使用手机 QQ 授权登录已关联的账号")
+    public ResponseEntity<QqLoginResponse> android(@Valid @RequestBody AndroidRequest request,
+                                                   @AuthenticationPrincipal AuthenticatedUser user) {
+        return noStore(login.androidLogin(request.accessToken(), user));
+    }
 
     @PostMapping("/start")
     @Operation(summary = "创建 QQ 登录或绑定请求")

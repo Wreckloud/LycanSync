@@ -18,6 +18,7 @@ import org.springframework.stereotype.Component;
 public class QqLoginProperties {
     private boolean enabled;
     private String appId = "";
+    private String androidAppId = "";
     private String appKey = "";
     private String callbackUrl = "";
 }

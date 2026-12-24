@@ -52,6 +52,7 @@ import static org.mockito.Mockito.when;
 @Testcontainers
 @ActiveProfiles("test-fixtures")
 @SpringBootTest(properties = {"lycansync.qq.enabled=true", "lycansync.qq.app-id=1234567",
+        "lycansync.qq.android-app-id=7654321",
         "lycansync.qq.app-key=test-only-key", "lycansync.qq.callback-url=https://example.com/api/auth/qq/callback",
         "lycansync.account.public-url=https://example.com"})
 @Transactional
@@ -237,6 +238,24 @@ class QqLoginApplicationIT {
         } finally {
             migrationJdbc.sql("DROP SCHEMA " + schema + " CASCADE").update();
         }
+    }
+
+    @Test
+    void androidLoginRequiresTheExistingWebsiteLinkAndStopsAfterUnlink() {
+        var owner = sessions.authenticate(ownerToken);
+        when(client.androidUnionId(VERIFIER, "7654321")).thenReturn(UNION_ID);
+        authorizeAs(OPEN_ID, null);
+        var bound = login.confirmBinding(ready(true).request(), VERIFIER, owner);
+        assertThatThrownBy(() -> login.androidLogin(VERIFIER, null)).hasMessageContaining("网页登录");
+        authorizeAs(OPEN_ID, UNION_ID);
+        login.exchange(ready(false).request(), VERIFIER);
+        assertThat(identities.findLinkedUserId("9999999", UNION_ID)).isNull();
+        var result = login.androidLogin(VERIFIER, null);
+        var current = sessions.authenticate(result.sessionToken());
+        assertThat(current.id()).isEqualTo(owner.id());
+        assertThat(result.user().administrator()).isTrue();
+        login.unlinkBinding(current, UUID.fromString(bound.revision()));
+        assertThatThrownBy(() -> login.androidLogin(VERIFIER, null)).hasMessageContaining("网页登录");
     }
 
     @Test

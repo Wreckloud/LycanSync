@@ -5,6 +5,7 @@ import com.lycansync.api.auth.config.AuthConfiguration;
 import com.lycansync.api.auth.service.QqConfigurationService;
 import com.lycansync.api.auth.dto.ProfileUpdateRequest;
 import com.lycansync.api.auth.exception.AuthException;
+import com.lycansync.api.auth.mapper.AccountLifecycleMapper;
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.auth.model.AuthUser;
 import com.lycansync.api.auth.service.AccessLinkService;
@@ -69,6 +70,15 @@ class AuthControllerTests {
 
     @MockitoBean
     private com.lycansync.api.auth.service.AccountLifecycleService lifecycle;
+
+    @Test
+    void loginOptionsIncludeTheConfiguredAndroidAppId() throws Exception {
+        when(lifecycle.state()).thenReturn(new AccountLifecycleMapper.State(true, USER_ID, null, null));
+        when(qqLoginProperties.loginMethods()).thenReturn(new QqConfigurationService.LoginMethods(true, "7654321"));
+        mvc.perform(get("/api/auth/options")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.qqAvailable").value(true))
+                .andExpect(jsonPath("$.qqAndroidAppId").value("7654321"));
+    }
 
     @Test
     void shouldRequireSessionAndAcceptTransferWithoutPassword() throws Exception {

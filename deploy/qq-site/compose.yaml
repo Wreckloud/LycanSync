@@ -35,6 +35,7 @@ services:
       LYCANSYNC_ACCOUNT_TRUST_PROXY: "true"
       QQ_ENABLED: "true"
       QQ_APP_ID: ${QQ_APP_ID:?请填写私有 .env}
+      QQ_ANDROID_APP_ID: ${QQ_ANDROID_APP_ID:-}
       QQ_APP_KEY: ${QQ_APP_KEY:?请填写私有 .env}
       QQ_CALLBACK_URL: https://${SERVER_DOMAIN:?请填写私有 .env 中的 SERVER_DOMAIN}/api/auth/qq/callback
       SITE_ICP_NUMBER: ${SITE_ICP_NUMBER:-}

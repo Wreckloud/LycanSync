@@ -76,6 +76,85 @@ class QqLoginServiceTests {
     }
 
     @Test
+    void androidUsesOnlyTheConfiguredMobileAppAndLinkedWebsiteAccount() {
+        settings.setAndroidAppId("7654321");
+        assertThat(qq.loginMethods().androidAppId()).isEqualTo("7654321");
+        var owner = new AuthUser(UUID.randomUUID(), "服主", "", true, "", NOW);
+        when(client.androidUnionId(VERIFIER, "7654321")).thenReturn(UNION_ID);
+        when(identities.findLinkedUserId("1234567", UNION_ID)).thenReturn(owner.id().toString());
+        when(users.findUserProfile(owner.id())).thenReturn(owner);
+        var response = service.androidLogin(VERIFIER, null);
+        assertThat(response.user()).isEqualTo(owner);
+        assertThat(response.newAccount()).isFalse();
+        assertThat(response.sessionToken()).isNotEqualTo(VERIFIER).hasSize(43);
+        verify(sessions).issueSession(owner, response.sessionToken());
+        verifyNoInteractions(invitations);
+    }
+
+    @Test
+    void disabledMisconfiguredOrAlreadySignedInCannotStartAndroidLogin() {
+        for (String id : new String[]{"", "invalid", settings.getAppId()}) {
+            settings.setAndroidAppId(id);
+            assertThat(qq.loginMethods().androidAppId()).isEmpty();
+            assertThatThrownBy(() -> service.androidLogin(VERIFIER, null)).isInstanceOf(AuthException.class);
+        }
+        settings.setAndroidAppId("7654321");
+        var user = new AuthenticatedUser(UUID.randomUUID(), "用户", false);
+        assertThatThrownBy(() -> service.androidLogin(VERIFIER, user)).hasMessageContaining("退出当前账号");
+        settings.setEnabled(false);
+        assertThat(qq.loginMethods().androidAppId()).isEmpty();
+        assertThatThrownBy(() -> service.androidLogin(VERIFIER, null)).isInstanceOf(AuthException.class);
+        verifyNoInteractions(client, sessions, identities, transactions);
+    }
+
+    @Test
+    void failedVerificationNeverStartsALoginTransaction() {
+        settings.setAndroidAppId("7654321");
+        var failure = new AuthException(HttpStatus.BAD_GATEWAY, ApiErrorCode.AUTH_SERVICE_UNAVAILABLE, "授权已过期");
+        when(client.androidUnionId(VERIFIER, "7654321")).thenThrow(failure);
+        assertThatThrownBy(() -> service.androidLogin(VERIFIER, null)).isSameAs(failure);
+        verifyNoInteractions(transactions, identities, users, sessions);
+    }
+
+    @Test
+    void androidLoginCannotBypassActivationOrAccountRestrictions() {
+        settings.setAndroidAppId("7654321");
+        when(client.androidUnionId(VERIFIER, "7654321")).thenReturn(UNION_ID);
+        when(access.lockInitialization()).thenReturn(false, true);
+        assertThatThrownBy(() -> service.androidLogin(VERIFIER, null)).hasMessageContaining("首次激活");
+        verifyNoInteractions(identities, users, sessions);
+
+        var member = new AuthUser(UUID.randomUUID(), "成员", "", false, "", NOW);
+        when(identities.findLinkedUserId("1234567", UNION_ID)).thenReturn(member.id().toString());
+        when(users.findUserProfile(member.id())).thenReturn(member);
+        var denied = new AuthException(HttpStatus.FORBIDDEN, ApiErrorCode.ACCESS_DENIED, "账号已封禁");
+        when(sessions.issueSession(eq(member), anyString())).thenThrow(denied);
+        assertThatThrownBy(() -> service.androidLogin(VERIFIER, null)).isSameAs(denied);
+    }
+
+    @Test
+    void missingLinkRequiresWebsiteLoginWithoutCreatingAnAccount() {
+        settings.setAndroidAppId("7654321");
+        when(client.androidUnionId(VERIFIER, "7654321")).thenReturn(UNION_ID);
+        assertThatThrownBy(() -> service.androidLogin(VERIFIER, null)).isInstanceOfSatisfying(AuthException.class,
+                error -> assertThat(error.getCode()).isEqualTo(ApiErrorCode.QQ_WEBSITE_LOGIN_REQUIRED));
+        verify(access).lockInitialization();
+        verify(identities).findLinkedUserId("1234567", UNION_ID);
+        verifyNoInteractions(invitations, users, sessions);
+    }
+
+    @Test
+    void websiteConfigurationChangedWhileVerifyingAndroidGrantStopsLogin() {
+        settings.setAndroidAppId("7654321");
+        when(client.androidUnionId(VERIFIER, "7654321")).thenAnswer(call -> {
+            settings.setAppId("8888888");
+            return UNION_ID;
+        });
+        assertThatThrownBy(() -> service.androidLogin(VERIFIER, null)).hasMessageContaining("配置已更新");
+        verifyNoInteractions(identities, users, sessions);
+    }
+
+    @Test
     void onlyCompletedIdentityExchangeUpdatesTheLastAuthorization() {
         assertThat(qq.lastAuthorization()).isNull();
         ready(start(false, null));

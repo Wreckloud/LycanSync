@@ -10,6 +10,9 @@
     <select id="findUserIdByUnionId" resultType="string">
         SELECT user_id FROM auth_qq_identity WHERE union_id = #{unionId}
     </select>
+    <select id="findLinkedUserId" resultType="string">
+        SELECT user_id FROM auth_qq_identity WHERE app_id = #{appId} AND union_id = #{unionId}
+    </select>
     <update id="fillUnionId">
         UPDATE auth_qq_identity SET union_id = #{unionId}
         WHERE app_id = #{appId} AND open_id = #{openId} AND user_id = #{userId} AND union_id IS NULL
