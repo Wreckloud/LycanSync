@@ -6,6 +6,8 @@ import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.auth.service.AccessLinkService;
 import com.lycansync.api.auth.service.AuthSecrets;
 import com.lycansync.api.auth.service.AuthService;
+import com.lycansync.api.auth.service.ProfileService;
+import com.lycansync.api.group.dto.UpdateGroupRequest;
 import com.lycansync.api.chat.service.ChatService;
 import com.lycansync.api.group.dto.CreateGroupRequest;
 import com.lycansync.api.group.dto.ServerManagement;
@@ -60,6 +62,7 @@ class ServerManagementApplicationIT {
 
     @Autowired private AccessLinkService links;
     @Autowired private AuthService sessions;
+    @Autowired private ProfileService profiles;
     @Autowired private GroupService groups;
     @Autowired private GroupMapper groupMapper;
     @Autowired private ChatService chat;
@@ -175,6 +178,9 @@ class ServerManagementApplicationIT {
         assertThatThrownBy(() -> links.joinGroup(invitee, code)).isInstanceOf(AuthException.class);
         assertThatThrownBy(() -> groups.lockMemberRoomKey(group.id(), member)).isInstanceOf(GroupException.class);
         assertThat(groupMapper.lockRtcGroup(room)).isNull();
+        groups.requireDownload(group.id(), member);
+        assertThat(groups.updateGroup(group.id(), member, new UpdateGroupRequest(null, "到期后说明", null)).description())
+                .isEqualTo("到期后说明");
         management.resume(owner, group.id());
         assertThat(groups.findGroup(group.id(), member).suspendedAt()).isNull();
         assertThat(groups.lockMemberRoomKey(group.id(), member)).isEqualTo(room);
@@ -184,6 +190,55 @@ class ServerManagementApplicationIT {
         assertThat(jdbc.sql("SELECT count(*) FROM chat_message WHERE group_id = :id").param("id", group.id()).query(Long.class).single()).isZero();
         assertThat(management.events(owner, group.id())).extracting(ServerManagement.Event::action)
                 .containsExactly("DISSOLVE_GROUP", "RESUME_GROUP", "SUSPEND_GROUP");
+    }
+
+    @Test
+    void restrictionPreservesReadingAndOtherMembersAndRequiresConfirmedHandover() {
+        String token = invite();
+        var leader = sessions.authenticate(token);
+        var peer = sessions.authenticate(invite());
+        var group = groups.createGroup(owner, new CreateGroupRequest("联机", "", ""));
+        var other = groups.createGroup(owner, new CreateGroupRequest("另一群", "", ""));
+        var id = group.id();
+        links.joinGroup(leader, token(links.createGroupInvitation(owner, id, null)));
+        links.joinGroup(peer, token(links.createGroupInvitation(owner, id, null)));
+        groups.transferOwner(id, owner, leader.id());
+        String revoked = token(links.createGroupInvitation(leader, id, null));
+        var handover = new ServerManagement.Handover(leader.id(), peer.id(), "联机");
+        var restriction = new ServerManagement.Restriction("暂时限制发言", true);
+        assertThatThrownBy(() -> management.handover(owner, id, handover)).isInstanceOf(GroupException.class);
+        assertThatThrownBy(() -> management.setRestriction(peer, leader.id(), restriction)).isInstanceOf(GroupException.class);
+        management.setRestriction(owner, leader.id(), restriction);
+        var current = sessions.authenticate(token);
+        assertThat(current.restrictionReason()).isEqualTo(restriction.reason());
+        assertThat(current.downloadsBlocked()).isTrue();
+        assertThatThrownBy(() -> groups.requireDownload(id, leader)).isInstanceOf(GroupException.class);
+        assertThatThrownBy(() -> chat.sendMessage(id, leader, "在途", null, null, null, null, null)).isInstanceOf(GroupException.class);
+        assertThatThrownBy(() -> groups.createGroup(leader, new CreateGroupRequest("新群", "", ""))).isInstanceOf(GroupException.class);
+        assertThatThrownBy(() -> groups.updateGroup(id, leader, new UpdateGroupRequest("覆盖", null, null))).isInstanceOf(GroupException.class);
+        assertThatThrownBy(() -> groups.lockMemberRoomKey(id, leader)).isInstanceOf(GroupException.class);
+        assertThatThrownBy(() -> groups.transferOwner(id, leader, peer.id())).isInstanceOf(GroupException.class);
+        assertThatThrownBy(() -> links.createGroupInvitation(leader, id, null)).isInstanceOf(AuthException.class);
+        String otherCode = token(links.createGroupInvitation(owner, other.id(), null));
+        assertThatThrownBy(() -> links.joinGroup(leader, otherCode)).isInstanceOf(AuthException.class);
+        chat.sendMessage(id, peer, "照常聊天", null, null, null, null, null);
+        assertThat(chat.findMessages(id, current, null, null).messages()).isNotEmpty();
+        profiles.appeal(current, "请复核");
+        profiles.appeal(current, "补充说明");
+        assertThat(management.members(owner, leader.id().toString(), 0).items().get(0).appeal()).isEqualTo("补充说明");
+        management.handover(owner, id, handover);
+        assertThatThrownBy(() -> management.handover(owner, id, handover)).isInstanceOf(GroupException.class);
+        assertThatThrownBy(() -> groups.transferOwner(id, peer, leader.id())).isInstanceOf(GroupException.class);
+        groups.removeMember(id, current, current.id());
+        management.setRestriction(owner, leader.id(), null);
+        assertThat(sessions.authenticate(token).restrictionReason()).isNull();
+        assertThatThrownBy(() -> profiles.appeal(current, "过期")).isInstanceOf(AuthException.class);
+        assertThatThrownBy(() -> links.joinGroup(leader, revoked)).isInstanceOf(AuthException.class);
+        links.joinGroup(leader, otherCode);
+        management.setRestriction(owner, leader.id(), new ServerManagement.Restriction("只读", false));
+        groups.requireDownload(other.id(), current);
+        management.setBan(owner, leader.id(), true);
+        assertThatThrownBy(() -> sessions.authenticate(token)).isInstanceOf(AuthException.class);
     }
 
     @Test

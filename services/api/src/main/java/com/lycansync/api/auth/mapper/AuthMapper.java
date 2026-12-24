@@ -29,7 +29,10 @@ public interface AuthMapper {
      * @author Wreckloud
      * @since 2026-12-15
      */
-    record SessionUser(UUID id, String nickname, boolean administrator, Instant expiresAt) { }
+    record SessionUser(UUID id, String nickname, boolean administrator, Instant expiresAt,
+                       String restrictionReason, boolean downloadsBlocked) { }
+
+    int appeal(@Param("id") UUID id, @Param("message") String message);
 
     long countLocalCredentials();
 

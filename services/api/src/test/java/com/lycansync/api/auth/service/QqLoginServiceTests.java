@@ -244,7 +244,7 @@ class QqLoginServiceTests {
         assertThat(response.newAccount()).isFalse();
         assertThatThrownBy(() -> service.exchange(start.request(), VERIFIER)).isInstanceOf(AuthException.class);
         when(users.findSessionUser(AuthSecrets.hash(response.sessionToken()), NOW))
-                .thenReturn(new AuthMapper.SessionUser(user.id(), user.nickname(), true, NOW.plusSeconds(60)));
+                .thenReturn(new AuthMapper.SessionUser(user.id(), user.nickname(), true, NOW.plusSeconds(60), null, false));
         assertThat(service.exchange(start.request(), VERIFIER)).isEqualTo(response);
         verify(sessions, times(1)).issueSession(any(), anyString());
         verify(users, never()).insertUser(any(), any());
@@ -284,7 +284,7 @@ class QqLoginServiceTests {
                 .thenReturn(new QqIdentityClient.Identity("B".repeat(32), UNION_ID, "昵称", ""));
         var owner = new AuthenticatedUser(UUID.randomUUID(), "服主", true, "original-hash");
         when(users.findSessionUser(owner.sessionHash(), NOW))
-                .thenReturn(new AuthMapper.SessionUser(owner.id(), owner.nickname(), true, NOW.plusSeconds(60)));
+                .thenReturn(new AuthMapper.SessionUser(owner.id(), owner.nickname(), true, NOW.plusSeconds(60), null, false));
         var binding = start(true, owner);
         ready(binding);
         when(identities.findUserIdByUnionId(UNION_ID)).thenReturn(account.user().id().toString());
@@ -331,7 +331,7 @@ class QqLoginServiceTests {
     void bindingRequiresSameOriginalAccountAndSessionAndNeverOverwritesAnotherIdentity() {
         var owner = new AuthenticatedUser(UUID.randomUUID(), "服主", true, "original-hash");
         when(users.findSessionUser(owner.sessionHash(), NOW))
-                .thenReturn(new AuthMapper.SessionUser(owner.id(), owner.nickname(), owner.administrator(), NOW.plusSeconds(60)));
+                .thenReturn(new AuthMapper.SessionUser(owner.id(), owner.nickname(), owner.administrator(), NOW.plusSeconds(60), null, false));
         var start = start(true, owner); ready(start);
         assertThatThrownBy(() -> service.exchange(start.request(), VERIFIER)).isInstanceOf(AuthException.class);
         assertThatThrownBy(() -> service.confirmBinding(start.request(), VERIFIER,

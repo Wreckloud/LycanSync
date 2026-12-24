@@ -86,6 +86,7 @@ class GroupServiceTests {
         var queries = inOrder(mapper);
         queries.verify(mapper).lockRtcGroupForIssuance(groupId);
         queries.verify(mapper).memberExists(groupId, user.id());
+        queries.verify(mapper).restricted(user.id());
         queries.verifyNoMoreInteractions();
     }
 

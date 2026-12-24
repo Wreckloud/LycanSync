@@ -65,6 +65,8 @@ test('0.9 管理和邀请接口按实际方法转发，保留本服会话及响�
     ['GET', `${server}/groups?offset=20`], ['GET', `${server}/members?search=member`],
     ['GET', `${server}/events/${id}`],
     ['PUT', `${server}/groups/${id}/suspension`], ['DELETE', `${server}/groups/${id}/suspension`],
+    ['PUT', '/api/auth/appeal'], ['PUT', `${server}/groups/${id}/handover`],
+    ['PUT', `${server}/members/${id}/restriction`], ['DELETE', `${server}/members/${id}/restriction`],
     ['GET', '/api/groups/creation'], ['PUT', `${server}/members/${id}/group-slots`],
     ['DELETE', `${server}/groups/${id}`], ['PUT', `${server}/members/${id}/ban`], ['DELETE', `${server}/members/${id}/ban`],
     ['GET', `/api/auth/access/links/${linkId}/details`],

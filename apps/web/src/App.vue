@@ -1277,6 +1277,10 @@ watch([listening, remoteAudioTracks], ([enabled, tracks]) => {
   if (!enabled) tracks.forEach((item) => setRemotePlaybackVolume(item.track, 0, { immediate: true }));
 }, { flush: 'sync' });
 async function joinGroup(groupId: string, previous?: VoiceSession) {
+  if (props.user.restrictionReason) {
+    showAppNotice('账号已限制使用，可在账号设置查看原因或申诉。', 'rtc');
+    return;
+  }
   if (groups.value.some(group => group.id === groupId && group.suspendedAt)) {
     showAppNotice('群组已停用，暂时无法加入语音。', 'rtc');
     return;
@@ -1397,6 +1401,10 @@ function rememberLeavingMembers(groupId: string) {
   voicePreview.remember(groupId, { participantCount: participants.length, participants });
   roomOccupancies.value[groupId] = { participantCount: participants.length, observedAt: Date.now() };
 }
+
+watch(() => props.user.restrictionReason, reason => {
+  if (reason && (joinedGroupId.value || joiningGroupId.value)) leaveVoice();
+});
 
 function leaveVoice() {
   cancelQuickShare();
@@ -1704,14 +1712,14 @@ function participantListening(participant: Participant) {
               </IconButton>
               <IconButton v-if="!androidChat" class="group-voice-action" :label="showingJoinedGroup && viewingWindows?.detached ? '收回画面' : joinedGroupId === selectedGroup.id ? '离开当前群组语音' : '加入当前群组语音'"
                 :class="{ 'is-danger': joinedGroupId === selectedGroup.id && !viewingWindows?.detached }"
-                :disabled="!!selectedGroup.suspendedAt || joiningGroupId !== null || showingJoinedGroup && viewingWindows?.returning"
+                :disabled="!!user.restrictionReason || !!selectedGroup.suspendedAt || joiningGroupId !== null || showingJoinedGroup && viewingWindows?.returning"
                 @click="showingJoinedGroup && viewingWindows?.detached ? viewingWindows.returnWatching() : joinedGroupId === selectedGroup.id ? leaveVoice() : requestJoin(selectedGroup.id)">
                 <template v-if="showingJoinedGroup && viewingWindows?.detached"><CornerUpLeft :size="18" /><span>收回</span></template>
                 <template v-else-if="joinedGroupId === selectedGroup.id"><LogOut :size="18" /><span>离开</span></template>
                 <template v-else><Headphones :size="18" /><span>加入</span></template>
               </IconButton>
               <IconButton v-else-if="androidVoice && multiDeviceEnabled() && selectedGroup.id !== nativeCall?.groupId"
-                class="group-voice-action" label="加入当前群组语音" :disabled="!!selectedGroup.suspendedAt"
+                class="group-voice-action" label="加入当前群组语音" :disabled="!!user.restrictionReason || !!selectedGroup.suspendedAt"
                 @click="joinNative(selectedGroup.id)"><Headphones :size="18" /><span>加入</span></IconButton>
             </header>
           </div>
@@ -1860,7 +1868,7 @@ function participantListening(participant: Participant) {
         <aside v-else class="members-directory members-directory-empty" aria-label="群组成员" />
         <MobileBar v-if="androidChat" :compact="compactLayout" :drawer="drawer" :unread="unreadGroups.size > 0"
           :group="selectedGroup" :call="nativeCall" :call-name="callbarGroup?.name" :count="previewCount"
-          :can-join="!!androidVoice && multiDeviceEnabled() && !!selectedGroup && !selectedGroup.suspendedAt"
+          :can-join="!!androidVoice && multiDeviceEnabled() && !!selectedGroup && !user.restrictionReason && !selectedGroup.suspendedAt"
           @drawer="drawer = $event" @preview="previewGroup" @join="returnToChat(); joinNative($event)" />
         <div v-if="settingsPresented" class="personal-card-space" aria-hidden="true" />
         <Teleport to="body" :disabled="!settingsPresented">

@@ -90,7 +90,7 @@ public class GroupRtcAdmissionService {
         UUID userId = userId(identity);
         String groupId = groups.lockRtcGroup(roomKey);
         // 入房是外部异步操作：复核网关放行后、真正入房前发生的撤权，不轮询或重建房间。
-        if (groupId == null || !groups.memberExists(UUID.fromString(groupId), userId)
+        if (groupId == null || !groups.memberExists(UUID.fromString(groupId), userId) || groups.restricted(userId)
                 || (sessions.enabled() && !sessions.authorized(userId, roomKey, identity))) {
             // 迟到事件只移除当时那次加入，不能按账号移除新的连接。
             rtcAccess.removeIdentity(roomKey, identity);
@@ -123,7 +123,7 @@ public class GroupRtcAdmissionService {
             throw invalidToken();
         }
         String groupId = groups.lockRtcGroup(roomKey);
-        if (groupId == null || !groups.memberExists(UUID.fromString(groupId), userId)) {
+        if (groupId == null || !groups.memberExists(UUID.fromString(groupId), userId) || groups.restricted(userId)) {
             throw new AuthException(HttpStatus.FORBIDDEN, ApiErrorCode.ACCESS_DENIED,
                     "你已不在此群，无法连接语音");
         }

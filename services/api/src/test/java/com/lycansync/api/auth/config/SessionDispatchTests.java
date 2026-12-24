@@ -67,7 +67,7 @@ class SessionDispatchTests {
     void setUp() {
         reset(mapper);
         when(mapper.findSessionUser(anyString(), eq(NOW)))
-                .thenReturn(new SessionUser(userId, "测试成员", false, RENEW_BEFORE));
+                .thenReturn(new SessionUser(userId, "测试成员", false, RENEW_BEFORE, null, false));
         mvc = MockMvcBuilders.webAppContextSetup(context)
                 .addFilters(context.getBean("springSecurityFilterChain", Filter.class)).build();
     }
@@ -82,8 +82,8 @@ class SessionDispatchTests {
     @Test
     void shouldRenewOnceAndReadNewExpiryOnDispatch() throws Exception {
         when(mapper.findSessionUser(anyString(), eq(NOW)))
-                .thenReturn(new SessionUser(userId, "测试成员", false, RENEW_BEFORE.minusSeconds(1)))
-                .thenReturn(new SessionUser(userId, "测试成员", false, EXPIRES));
+                .thenReturn(new SessionUser(userId, "测试成员", false, RENEW_BEFORE.minusSeconds(1), null, false))
+                .thenReturn(new SessionUser(userId, "测试成员", false, EXPIRES, null, false));
         mvc.perform(asyncDispatch(startRequest())).andExpect(status().isOk());
         verify(mapper, times(2)).findSessionUser(anyString(), eq(NOW));
         verify(mapper).extendSession(anyString(), eq(NOW), eq(RENEW_BEFORE), eq(EXPIRES));
@@ -104,7 +104,7 @@ class SessionDispatchTests {
     @Test
     void shouldReportDatabaseFailureWhenRenewalIsDue() throws Exception {
         when(mapper.findSessionUser(anyString(), eq(NOW)))
-                .thenReturn(new SessionUser(userId, "测试成员", false, RENEW_BEFORE.minusSeconds(1)));
+                .thenReturn(new SessionUser(userId, "测试成员", false, RENEW_BEFORE.minusSeconds(1), null, false));
         when(mapper.extendSession(anyString(), eq(NOW), eq(RENEW_BEFORE), eq(EXPIRES)))
                 .thenThrow(new TransientDataAccessResourceException("test"));
         mvc.perform(get("/api/audit/wait").header("Authorization", AUTHORIZATION))

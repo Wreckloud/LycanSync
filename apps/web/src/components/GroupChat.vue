@@ -52,6 +52,7 @@ type ComposerAttachment = PendingAttachment | PendingSticker;
 const props = defineProps<{ group: GroupSummary; members: GroupMember[]; user: AuthUser;
   syncError?: string; syncRetrying?: boolean; recordingAttachment?: RecordingLibraryEntry; switchingGroup?: boolean;
   readState?: UnreadSnapshot; reading?: boolean; mentionsEnabled?: boolean; noticeTarget?: { messageId: string } }>();
+const readOnly = computed(() => !!props.group.suspendedAt || !!props.user.restrictionReason);
 const emit = defineEmits<{ initialLoad: [groupId: string]; groupAccessLost: [groupId: string]; retrySync: []; recordingConsumed: []; noticeConsumed: [] }>();
 const pendingPreview = ref<{ id: string; previewUrl: string; attachment: ReturnType<typeof attachmentInfo> } | null>(null);
 const cache = inject(ACCOUNT_CACHE, null);
@@ -153,7 +154,7 @@ function canEdit(message: ChatMessage) {
 }
 
 function hasMoreActions(message: ChatMessage) {
-  return message.senderUserId === props.user.id && !props.group.suspendedAt && (canEdit(message) || deletionSupported.value);
+  return message.senderUserId === props.user.id && !readOnly.value && (canEdit(message) || deletionSupported.value);
 }
 
 // 传输中还不能操作，按完成后可用的按钮数占位，避免回执改变正文宽度。
@@ -331,7 +332,7 @@ function closeDelete() {
 
 async function confirmDelete() {
   const id = deleteTarget.value;
-  if (!id || deleting.value || props.group.suspendedAt) return;
+  if (!id || deleting.value || readOnly.value) return;
   const request = deleteRequest = new AbortController();
   deleting.value = true;
   deleteError.value = '';
@@ -350,7 +351,7 @@ async function confirmDelete() {
 }
 
 function startEdit(message: ChatMessage) {
-  if (editing.value || saving.value || props.group.suspendedAt || !canEdit(message)) return;
+  if (editing.value || saving.value || readOnly.value || !canEdit(message)) return;
   if (preparing.value) { messageActionError.value = '附件准备完成后即可修改消息。'; return; }
   parkedDraft = { content: text.value, reply: replying.value, attachments: pendingAttachments.value };
   replyTarget.value = undefined;
@@ -435,7 +436,7 @@ function retrySync() {
 const initialLoadingHint = useLoadingHint(() => !initialLoaded.value && !messages.value.length && !pollError.value);
 const historyLoadingHint = useLoadingHint(() => loadingOlder.value);
 const attachmentPreparingHint = useLoadingHint(() => preparing.value);
-const canSend = computed(() => !props.group.suspendedAt && !preparing.value && !saving.value
+const canSend = computed(() => !readOnly.value && !preparing.value && !saving.value
   && (text.value.trim().length > 0 || pendingAttachments.value.length > 0 || !!editing.value));
 
 function sizeError(file: Pick<File, 'name' | 'size'>, limit: number) {
@@ -499,7 +500,7 @@ let limitsRequest: ReturnType<typeof uploadLimits> | undefined;
 let imagePreparation = Promise.resolve();
 
 function addSticker(sticker: ChatSticker) {
-  if (props.group.suspendedAt || saving.value || editing.value) return;
+  if (readOnly.value || saving.value || editing.value) return;
   clearAttachmentErrors();
   pendingAttachments.value.push({ id: crypto.randomUUID(), kind: 'STICKER', sticker, previewUrl: sticker.source });
   messageInput.value?.focus({ preventScroll: true });
@@ -550,7 +551,7 @@ async function prepareAttachment(item: PendingAttachment) {
 }
 
 async function enqueueFiles(files: File[], sendAsImageMessage: boolean) {
-  if (props.group.suspendedAt || saving.value) return;
+  if (readOnly.value || saving.value) return;
   if (!files.length) return;
   clearAttachmentErrors();
   if (editing.value) {
@@ -751,7 +752,7 @@ function draftReply(message: ChatMessage): ChatReply {
 }
 
 function startReply(message: ChatMessage) {
-  if (props.group.suspendedAt || saving.value) return;
+  if (readOnly.value || saving.value) return;
   replyTarget.value = draftReply(message);
   replyNotice.value = '';
   messageInput.value?.focus({ preventScroll: true });
@@ -1111,7 +1112,7 @@ onScopeDispose(() => {
         </Transition>
       </div>
     </div>
-    <ChatComposerShell :group="group" @submit="submit()">
+    <ChatComposerShell :group="group" :restricted="!!user.restrictionReason" @submit="submit()">
       <template #suggestions>
         <div v-if="mentionOptions.length" id="chat-mentions" class="chat-mentions menu-list" role="listbox" aria-label="选择要提及的成员">
           <button v-for="(member, index) in mentionOptions" :id="'chat-mention-' + index" :key="member.userId"

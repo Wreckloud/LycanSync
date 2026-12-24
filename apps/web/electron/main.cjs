@@ -106,6 +106,7 @@ const apiRoutePolicies = new Map([
   ['GET /api/system/initialization', { public: true }],
   ['GET /api/auth/me', { loginRead: true }],
   ['GET /api/auth/session', {}],
+  ['PUT /api/auth/appeal', {}],
   ['PUT /api/auth/me', { maxBodyBytes: 3 * 1024 * 1024 }],
   ['POST /api/auth/logout', { clearsSession: true }],
   ['POST /api/rtc/token', {}],
@@ -135,10 +136,10 @@ const managementRoutePatterns = new Map([
   ['GET', new RegExp(`^(?:${serverManagementRoute}/events/${routeUuid}|/api/auth/access/links/${routeUuid}/details`
     + `|/api/auth/access/links/invite/${routeUuid}/status`
     + `|${groupInvitationRoute}/account-invitations(?:/${routeUuid}/url)?)$`, 'i')],
-  ['PUT', new RegExp(`^(?:${serverManagementRoute}/(?:groups/${routeUuid}/suspension|members/${routeUuid}/(?:ban|group-slots))`
+  ['PUT', new RegExp(`^(?:${serverManagementRoute}/(?:groups/${routeUuid}/(?:suspension|handover)|members/${routeUuid}/(?:ban|restriction|group-slots))`
     + `|${groupInvitationRoute}/(?:member-invitations|member-profile-editing))$`, 'i')],
   ['POST', new RegExp(`^${groupInvitationRoute}/account-invitations$`, 'i')],
-  ['DELETE', new RegExp(`^(?:${serverManagementRoute}/(?:groups/${routeUuid}/suspension|members/${routeUuid}/ban)`
+  ['DELETE', new RegExp(`^(?:${serverManagementRoute}/(?:groups/${routeUuid}/suspension|members/${routeUuid}/(?:ban|restriction))`
     + `|${groupInvitationRoute}/account-invitations/${routeUuid})$`, 'i')],
 ]);
 const groupPath = /^\/api\/groups\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

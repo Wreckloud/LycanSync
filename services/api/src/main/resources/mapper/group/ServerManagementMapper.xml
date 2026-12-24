@@ -8,7 +8,8 @@
         g.id, g.name, g.avatar, u.nickname AS owner_nickname, u.avatar AS owner_avatar,
         (SELECT COUNT(*) FROM group_member gm JOIN app_user member ON member.id = gm.user_id
             WHERE gm.group_id = g.id AND member.deleted_at IS NULL) AS member_count,
-        g.created_at, g.suspended_at, g.suspension_reason
+        g.created_at, g.suspended_at, g.suspension_reason,
+        CASE WHEN u.restriction_reason IS NOT NULL OR u.banned_at IS NOT NULL THEN u.id END AS restricted_owner_id
         FROM chat_group g JOIN app_user u ON u.id = g.owner_user_id
     </sql>
     <select id="groups" resultType="com.lycansync.api.group.dto.ServerManagement$Group">
@@ -25,7 +26,8 @@
     </update>
     <sql id="memberFields">
         id, nickname, avatar, administrator, created_at, banned_at, deleted_at, free_group_slots,
-        (SELECT count(*) FROM chat_group g WHERE g.owner_user_id = app_user.id AND g.uses_group_slot) AS used_group_slots
+        (SELECT count(*) FROM chat_group g WHERE g.owner_user_id = app_user.id AND g.uses_group_slot) AS used_group_slots,
+        restriction_reason, downloads_blocked, appeal
     </sql>
     <select id="members" resultType="com.lycansync.api.group.dto.ServerManagement$Member">
         SELECT <include refid="memberFields"/> FROM app_user
@@ -42,7 +44,10 @@
     <update id="resume">
         UPDATE chat_group SET suspended_at = NULL, suspension_reason = NULL, updated_at = #{now} WHERE id = #{id}
     </update>
-    <update id="ban">UPDATE app_user SET banned_at = #{now} WHERE id = #{id}</update>
+    <update id="restrict">
+        UPDATE app_user SET restriction_reason = #{reason}, downloads_blocked = #{blocked}, appeal = NULL WHERE id = #{id}
+    </update>
+    <update id="ban">UPDATE app_user SET restriction_reason = NULL, downloads_blocked = FALSE, appeal = NULL, banned_at = #{now} WHERE id = #{id}</update>
     <update id="unban">UPDATE app_user SET banned_at = NULL WHERE id = #{id}</update>
     <insert id="appendEvent">
         INSERT INTO server_management_event(actor_id, target_id, action, reason, created_at)

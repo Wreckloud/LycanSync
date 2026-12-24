@@ -19,6 +19,8 @@ import com.lycansync.api.rtc.service.VoiceSessionService;
 import io.livekit.server.RoomServiceClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.TestPropertySource;
@@ -47,6 +49,7 @@ import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -374,8 +377,9 @@ class VoiceSessionApplicationIT extends RtcApplicationFixture {
         } finally { connection.abort(); }
     }
 
-    @Test
-    void removingMemberDuringGrantBlocksLateActivationWithoutDisconnectingOwner() throws Exception {
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void revokingMemberDuringGrantBlocksLateActivationWithoutDisconnectingOwner(boolean restriction) throws Exception {
         UUID group = createGroup();
         var member = new AuthUser(UUID.randomUUID(), "待移出成员", "", false, "", Instant.now());
         authMapper.insertUser(member, Instant.now());
@@ -396,8 +400,21 @@ class VoiceSessionApplicationIT extends RtcApplicationFixture {
                 var joined = listener.joinResponse.get(10, TimeUnit.SECONDS);
                 sessions.grant(sessions.find(member.id()), joined.getParticipant().getSid(), Instant.now());
                 var pending = sessions.find(member.id());
-                mockMvc.perform(delete("/api/groups/{id}/members/{userId}", group, member.id())
-                                .header("Authorization", "Bearer " + sessionToken)).andExpect(status().isNoContent());
+                if (restriction) {
+                    jdbc.sql("UPDATE system_state SET initialized_at = now() WHERE id = 1").update();
+                    jdbc.sql("UPDATE app_user SET administrator = true WHERE id = ?").param(userId).update();
+                    try {
+                        mockMvc.perform(put("/api/auth/server-management/members/{id}/restriction", member.id())
+                                        .contentType("application/json").content("{\"reason\":\"只读\",\"downloadsBlocked\":false}")
+                                        .header("Authorization", "Bearer " + sessionToken)).andExpect(status().isNoContent());
+                    } finally {
+                        jdbc.sql("UPDATE app_user SET administrator = false WHERE id = ?").param(userId).update();
+                        jdbc.sql("UPDATE system_state SET initialized_at = NULL WHERE id = 1").update();
+                    }
+                } else {
+                    mockMvc.perform(delete("/api/groups/{id}/members/{userId}", group, member.id())
+                                    .header("Authorization", "Bearer " + sessionToken)).andExpect(status().isNoContent());
+                }
                 listener.leftRoom.get(10, TimeUnit.SECONDS);
                 assertThat(sessions.find(member.id()).cancelled()).isTrue();
                 assertThat(sessions.activate(pending, joined.getRoom().getSid(), Instant.now())).isZero();

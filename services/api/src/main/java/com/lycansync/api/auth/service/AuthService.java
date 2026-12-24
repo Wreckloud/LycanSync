@@ -54,7 +54,7 @@ public class AuthService {
         if (user.expiresAt().isBefore(renewBefore)) {
             mapper.extendSession(hash, now, renewBefore, expires);
         }
-        return new AuthenticatedUser(user.id(), user.nickname(), user.administrator(), hash);
+        return new AuthenticatedUser(user.id(), user.nickname(), user.administrator(), hash, user.restrictionReason(), user.downloadsBlocked());
     }
 
     @Transactional

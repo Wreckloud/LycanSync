@@ -66,12 +66,17 @@ public class ProfileService {
         } catch (AvatarImageProcessor.InvalidAvatarException exception) {
             throw invalid(exception.getMessage());
         }
+        if (user.restrictionReason() != null) throw invalid("账号已限制使用，暂时无法修改资料。");
         if (mapper.updateProfile(user.id(), nickname, avatar, signature) != 1) {
             throw new AuthException(HttpStatus.NOT_FOUND, ApiErrorCode.ACCOUNT_NOT_FOUND, "账号不存在");
         }
         groupMapper.findGroupIdsByMember(user.id()).stream().map(UUID::fromString)
                 .forEach(groupId -> events.publishEvent(new GroupDetailsChangedEvent(groupId)));
         return findProfile(user);
+    }
+
+    public void appeal(AuthenticatedUser user, String message) {
+        if (mapper.appeal(user.id(), message.strip()) == 0) throw invalid("账号限制已解除，无需申诉。");
     }
 
     private AuthException invalid(String message) {

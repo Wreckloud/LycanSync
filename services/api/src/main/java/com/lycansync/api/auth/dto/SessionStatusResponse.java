@@ -19,6 +19,10 @@ public record SessionStatusResponse(
         String nickname,
 
         @Schema(description = "是否为管理员", example = "false")
-        boolean administrator
+        boolean administrator,
+        @Schema(description = "本人的使用限制原因，正常时为空")
+        String restrictionReason,
+        @Schema(description = "是否暂停文件下载")
+        boolean downloadsBlocked
 ) {
 }

@@ -64,7 +64,7 @@ defineExpose({ finishEditing, cropping });
 </script>
 
 <template>
-  <section class="settings-section profile-settings">
+  <section class="settings-section profile-settings" :inert="!!user.restrictionReason">
     <div class="profile-details">
       <div class="profile-identity">
         <div class="profile-avatar-area"><button type="button" class="profile-avatar-preview" aria-label="修改头像" :aria-busy="savingAvatar" :disabled="busy || picking" @click="avatar ? editAvatar(avatar) : avatarInput?.click()">

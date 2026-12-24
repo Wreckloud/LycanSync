@@ -183,6 +183,7 @@ public class AccessLinkService {
             if (groups.lockOwner(groupId) == null || !groups.activeUser(user.id())) throw notFound();
             // 最后一次成功的响应丢失时，仍能回到已经加入的群。
             if (groups.memberExists(groupId, user.id())) return groupId;
+            if (groups.restricted(user.id())) throw invalid("账号已限制使用，无法加入新群。");
             if (!"PENDING".equals(linkStatus(link, now()))) throw invalid("邀请已用完、过期或撤销，请索取新链接");
             if (!validGroupInvitation(link, groups.invitationGroup(groupId))) throw invalid("邀请已失效，请联系邀请人");
             joinAndRecord(link, user.id(), null, now());
@@ -447,6 +448,7 @@ public class AccessLinkService {
         if (lock && (groups.lockAccountState() == null || groups.lockOwner(groupId) == null)) throw notFound();
         var group = groups.invitationGroup(groupId);
         if (group == null || !groups.memberExists(groupId, user.id())) throw notFound();
+        if (groups.restricted(user.id())) throw invalid("账号已限制使用，无法管理邀请。");
         if (!user.id().equals(group.ownerId()) && !groups.membersCanInvite(groupId)) {
             throw new AuthException(HttpStatus.FORBIDDEN, ApiErrorCode.ACCESS_DENIED, "群主已关闭成员邀请");
         }
@@ -465,6 +467,7 @@ public class AccessLinkService {
 
     private boolean validGroupInvitation(AccessLink link, GroupMapper.InvitationGroup group) {
         return group != null && !group.suspended() && groups.memberExists(link.inviteGroupId(), link.creatorId())
+                && !groups.restricted(link.creatorId())
                 && (group.ownerId().equals(link.creatorId()) || groups.membersCanInvite(link.inviteGroupId()))
                 && (!link.registrationAllowed() || canInviteForGroup(group.ownerId()));
     }

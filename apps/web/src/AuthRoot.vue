@@ -342,8 +342,10 @@ async function verifyCurrentSession() {
     // 保存资料或重新登录后账号对象已更换，旧心跳不能覆盖新的资料与身份展示。
     if (disposed || user.value !== requestUser) return;
     if (requestUser.id === session.id
-        && (requestUser.nickname !== session.nickname || requestUser.administrator !== session.administrator)) {
-      user.value = { ...requestUser, nickname: session.nickname, administrator: session.administrator };
+        && (requestUser.nickname !== session.nickname || requestUser.administrator !== session.administrator
+          || requestUser.restrictionReason !== session.restrictionReason || requestUser.downloadsBlocked !== session.downloadsBlocked)) {
+      user.value = { ...requestUser, nickname: session.nickname, administrator: session.administrator,
+        restrictionReason: session.restrictionReason, downloadsBlocked: session.downloadsBlocked };
     }
   } catch {
     // 网络异常由下一次心跳重试；401 会由 authenticatedFetch 统一退出登录。
@@ -368,7 +370,10 @@ async function saveProfile(profile: ProfileUpdate) {
 watch(() => user.value?.id ?? null, (currentUserId) => {
   if (!logoutBusy.value && logoutTarget.value?.id !== currentUserId) logoutTarget.value = null;
   // 有效会话直接进入应用；打开邀请不能切换身份或遮住已有通话。
-  if (currentUserId) accessOffer.value = null;
+  if (currentUserId) {
+    accessOffer.value = null;
+    void verifyCurrentSession();
+  }
   if (sessionHeartbeat !== null) window.clearInterval(sessionHeartbeat);
   sessionHeartbeat = currentUserId ? window.setInterval(() => {
     // 原登录被撤销或过期时，即使正在语音中也会及时收到 401 并退出。

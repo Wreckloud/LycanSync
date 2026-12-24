@@ -71,6 +71,7 @@ public class GroupService {
     }
 
     public ServerManagement.CreationAccess creationAccess(AuthenticatedUser user) {
+        if (mapper.restricted(user.id())) return new ServerManagement.CreationAccess(false, 0, mapper.usedGroupSlots(user.id()));
         boolean unlimited = membersCanCreateGroups() || mapper.serverOwner(user.id());
         return new ServerManagement.CreationAccess(unlimited, mapper.freeGroupSlots(user.id()), mapper.usedGroupSlots(user.id()));
     }
@@ -134,6 +135,7 @@ public class GroupService {
         if (group == null) throw missing();
         // 签发可并行；获取共享锁后再读资格，让已开始的撤权先完成。
         requireMember(groupId, user);
+        requireUnrestricted(user);
         requireOpen(group.suspended());
         return UUID.fromString(group.roomKey());
     }
@@ -145,21 +147,31 @@ public class GroupService {
 
     public void requireWritable(UUID groupId, AuthenticatedUser user) {
         requireMember(groupId, user);
+        if (user.restrictionReason() != null) throw restricted();
         requireOpen(groupId);
     }
 
     public void lockChatWriteAccess(UUID groupId, AuthenticatedUser user) {
-        requireOpen(lockChatSessionAndCheckSuspension(groupId, user));
+        var access = lockChatSession(groupId, user);
+        if (access.restricted()) throw restricted();
+        requireOpen(access.suspended());
     }
 
-    public boolean lockChatSessionAndCheckSuspension(UUID groupId, AuthenticatedUser user) {
+    public GroupMapper.ChatAccess lockChatSession(UUID groupId, AuthenticatedUser user) {
         requireMember(groupId, user);
         // 文件传输和图片解码期间允许撤销设备。仅在最终写入事务内锁住本次会话，防止检查后被删除。
-        Boolean suspended = mapper.lockChatSession(groupId, user.id(), user.sessionHash());
-        if (suspended == null) {
+        var access = mapper.lockChatSession(groupId, user.id(), user.sessionHash());
+        if (access == null) {
             throw new AuthException(HttpStatus.UNAUTHORIZED, ApiErrorCode.INVALID_SESSION, "登录已过期，请重新登录");
         }
-        return suspended;
+        return access;
+    }
+
+    public void requireDownload(UUID groupId, AuthenticatedUser user) {
+        requireMember(groupId, user);
+        if (mapper.downloadBlocked(user.id())) {
+            throw new GroupException(HttpStatus.FORBIDDEN, ApiErrorCode.ACCESS_DENIED, "账号已暂停下载附件，可向服主申诉。");
+        }
     }
 
     public boolean membersCanCreateGroups() {
@@ -225,7 +237,8 @@ public class GroupService {
 
     @Transactional
     public void removeMember(UUID groupId, AuthenticatedUser user, UUID memberId) {
-        lockAccountState(user);
+        if (user.id().equals(memberId)) lockActiveAccount(user);
+        else lockAccountState(user);
         String owner = mapper.lockOwner(groupId);
         if (owner == null) throw missing();
         requireMember(groupId, user);
@@ -244,7 +257,12 @@ public class GroupService {
     public GroupDetailResponse transferOwner(UUID groupId, AuthenticatedUser user, UUID memberId) {
         lockAccountState(user);
         requireOwner(groupId, user);
-        if (user.id().equals(memberId) || !mapper.memberExists(groupId, memberId)) {
+        transferToMember(groupId, user.id(), memberId);
+        return findGroup(groupId, user);
+    }
+
+    void transferToMember(UUID groupId, UUID current, UUID memberId) {
+        if (current.equals(memberId) || !mapper.memberExists(groupId, memberId) || mapper.restricted(memberId)) {
             throw invalid("请选择群内的其他成员");
         }
         Instant now = Instant.now(systemClock);
@@ -252,7 +270,6 @@ public class GroupService {
         mapper.revokeGroupAccountInvitations(groupId, now);
         chatNotices.ownerChanged(groupId, memberId, now);
         changed(groupId, false);
-        return findGroup(groupId, user);
     }
 
     @Transactional
@@ -296,6 +313,19 @@ public class GroupService {
     }
 
     private void lockAccountState(AuthenticatedUser user) {
+        lockActiveAccount(user);
+        requireUnrestricted(user);
+    }
+
+    private void requireUnrestricted(AuthenticatedUser user) {
+        if (mapper.restricted(user.id())) throw restricted();
+    }
+
+    private GroupException restricted() {
+        return new GroupException(HttpStatus.FORBIDDEN, ApiErrorCode.ACCESS_DENIED, "账号已限制使用，可查看历史或向服主申诉。");
+    }
+
+    private void lockActiveAccount(AuthenticatedUser user) {
         // 共享账号屏障阻止并发注销；群内变更再取群行锁，不串行其他群的操作。
         if (mapper.lockAccountState() == null) throw new IllegalStateException("服务器状态记录缺失");
         if (!mapper.activeUser(user.id())) throw denied();

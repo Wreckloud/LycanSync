@@ -8,6 +8,7 @@ export interface ManagedGroup {
   id: string;
   name: string;
   avatar: string;
+  restrictedOwnerId?: string | null;
   ownerNickname: string;
   ownerAvatar: string;
   memberCount: number;
@@ -24,6 +25,9 @@ export interface ManagedMember {
   createdAt: string;
   freeGroupSlots: number;
   usedGroupSlots: number;
+  restrictionReason?: string | null;
+  downloadsBlocked?: boolean;
+  appeal?: string | null;
   bannedAt: string | null;
   deletedAt: string | null;
 }

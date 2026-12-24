@@ -21,11 +21,14 @@ import java.util.UUID;
 @Mapper
 public interface GroupMapper {
     Long lockAccountState();
+    boolean restricted(@Param("userId") UUID userId);
+    boolean downloadBlocked(@Param("userId") UUID userId);
     boolean activeUser(@Param("userId") UUID userId);
     boolean serverOwner(@Param("userId") UUID userId);
     Boolean membersCanCreateGroups();
     boolean suspended(@Param("groupId") UUID groupId);
-    Boolean lockChatSession(@Param("groupId") UUID groupId, @Param("userId") UUID userId,
+    record ChatAccess(boolean suspended, boolean restricted) { }
+    ChatAccess lockChatSession(@Param("groupId") UUID groupId, @Param("userId") UUID userId,
                             @Param("sessionHash") String sessionHash);
     record InvitationGroup(String name, UUID ownerId, boolean suspended) { }
     InvitationGroup invitationGroup(@Param("groupId") UUID groupId);

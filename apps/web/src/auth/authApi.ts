@@ -2,7 +2,12 @@ import { connectChatStream } from '../../electron/chat-stream.mjs';
 import type { ChatMessagePage, ChatProgress } from '../chat/chatApi';
 import { androidVoice } from '../androidChat';
 
-export interface AuthUser {
+interface AccountRestriction {
+  restrictionReason?: string | null;
+  downloadsBlocked?: boolean;
+}
+
+export interface AuthUser extends AccountRestriction {
   id: string;
   nickname: string;
   avatar: string;
@@ -18,7 +23,7 @@ export interface ProfileUpdate {
   signature?: string;
 }
 
-export interface AuthSessionStatus {
+export interface AuthSessionStatus extends AccountRestriction {
   id: string;
   nickname: string;
   administrator: boolean;

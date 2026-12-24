@@ -111,6 +111,53 @@ public class ServerManagementService {
     }
 
     @Transactional
+    public void handover(AuthenticatedUser actor, UUID id, ServerManagement.Handover request) {
+        var group = lockGroup(actor, id);
+        if (!request.ownerId().equals(group.restrictedOwnerId()) || !group.name().equals(request.confirmation())) {
+            throw invalid("请核对群名和当前群主的限制状态。");
+        }
+        groupService.transferToMember(id, request.ownerId(), request.memberId());
+        append(actor, id, "HANDOVER_GROUP", request.memberId().toString());
+    }
+
+    @Transactional
+    public void setRestriction(AuthenticatedUser actor, UUID id, ServerManagement.Restriction request) {
+        lockServer(actor);
+        var member = management.member(id);
+        if (member == null || member.administrator() || member.deletedAt() != null || member.bannedAt() != null) {
+            throw invalid("仅可限制未封禁的普通账号。");
+        }
+        if (request == null) {
+            if (member.restrictionReason() == null) return;
+            management.restrict(id, null, false);
+            append(actor, id, "RESTORE_MEMBER", null);
+        } else {
+            String reason = request.reason().strip();
+            if (member.restrictionReason() != null) {
+                if (reason.equals(member.restrictionReason()) && member.downloadsBlocked() == request.downloadsBlocked()) return;
+                throw invalid("账号已被限制，请核对当前状态。");
+            }
+            stopParticipation(id);
+            management.restrict(id, reason, request.downloadsBlocked());
+            append(actor, id, request.downloadsBlocked() ? "RESTRICT_DOWNLOADS" : "RESTRICT_MEMBER", reason);
+        }
+    }
+
+    private void stopParticipation(UUID id) {
+        var roomKeys = new ArrayList<UUID>();
+        // 顺序锁定相关群，等已进入写入阶段的消息和入房请求结束，再撤销账号资格。
+        for (UUID groupId : groups.findGroupIdsByMember(id).stream().map(UUID::fromString).sorted().toList()) {
+            if (groups.lockOwner(groupId) != null) {
+                roomKeys.add(UUID.fromString(groups.findRtcRoomKey(groupId)));
+            }
+        }
+        rtc.removeParticipantFromRooms(roomKeys, id, Duration.ofSeconds(10));
+        accessLinks.revokeGroupInvitesByCreator(id, Instant.now(clock));
+        var state = accounts.state();
+        if (state != null && id.equals(state.transferTargetId())) accounts.clearTransfer();
+    }
+
+    @Transactional
     public void setBan(AuthenticatedUser actor, UUID id, boolean banned) {
         lockServer(actor);
         var member = management.member(id);
@@ -119,20 +166,10 @@ public class ServerManagementService {
         if ((member.bannedAt() != null) == banned) return;
 
         if (banned) {
-            var roomKeys = new ArrayList<UUID>();
-            // 顺序锁定相关群，等已进入写入阶段的消息和入房请求结束，再撤销账号资格。
-            for (UUID groupId : groups.findGroupIdsByMember(id).stream().map(UUID::fromString).sorted().toList()) {
-                if (groups.lockOwner(groupId) != null) {
-                    roomKeys.add(UUID.fromString(groups.findRtcRoomKey(groupId)));
-                }
-            }
-            rtc.removeParticipantFromRooms(roomKeys, id, Duration.ofSeconds(10));
+            stopParticipation(id);
             management.ban(id, Instant.now(clock));
             accounts.revokeSessions(id);
             events.publishEvent(new SessionsRevokedEvent(id));
-            accessLinks.revokeGroupInvitesByCreator(id, Instant.now(clock));
-            var state = accounts.state();
-            if (state != null && id.equals(state.transferTargetId())) accounts.clearTransfer();
         } else {
             management.unban(id);
         }

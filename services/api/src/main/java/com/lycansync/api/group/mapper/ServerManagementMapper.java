@@ -23,6 +23,7 @@ public interface ServerManagementMapper {
     ServerManagement.Member member(@Param("id") UUID id);
     void suspend(@Param("id") UUID id, @Param("now") Instant now, @Param("reason") ServerManagement.SuspensionReason reason);
     void resume(@Param("id") UUID id, @Param("now") Instant now);
+    void restrict(@Param("id") UUID id, @Param("reason") String reason, @Param("blocked") boolean blocked);
     void ban(@Param("id") UUID id, @Param("now") Instant now);
     void unban(@Param("id") UUID id);
     void appendEvent(@Param("actor") UUID actor, @Param("target") UUID target, @Param("action") String action,

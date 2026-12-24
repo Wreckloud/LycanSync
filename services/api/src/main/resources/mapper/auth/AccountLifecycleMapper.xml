@@ -14,10 +14,10 @@
         UPDATE app_user SET administrator = FALSE WHERE id = #{userId} AND administrator = TRUE AND deleted_at IS NULL
     </update>
     <update id="promoteOwner">
-        UPDATE app_user SET administrator = TRUE WHERE id = #{userId} AND administrator = FALSE AND deleted_at IS NULL
+        UPDATE app_user SET administrator = TRUE WHERE restriction_reason IS NULL AND banned_at IS NULL AND id = #{userId} AND administrator = FALSE AND deleted_at IS NULL
     </update>
     <update id="closeAccount">
-        UPDATE app_user SET deleted_at = #{now}, nickname = '账号已注销', avatar = '', signature = ''
+        UPDATE app_user SET deleted_at = #{now}, restriction_reason = NULL, downloads_blocked = FALSE, appeal = NULL, nickname = '账号已注销', avatar = '', signature = ''
         WHERE id = #{userId} AND administrator = FALSE AND deleted_at IS NULL
     </update>
     <delete id="revokeSessions">DELETE FROM auth_session WHERE user_id = #{userId}</delete>

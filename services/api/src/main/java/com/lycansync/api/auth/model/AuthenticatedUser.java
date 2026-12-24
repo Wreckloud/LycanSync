@@ -11,7 +11,12 @@ import java.util.UUID;
  * @since 2026-09-10
  */
 public record AuthenticatedUser(UUID id, String nickname, boolean administrator,
-                                @JsonIgnore String sessionHash) {
+                                @JsonIgnore String sessionHash,
+                                @JsonIgnore String restrictionReason, @JsonIgnore boolean downloadsBlocked) {
+
+    public AuthenticatedUser(UUID id, String nickname, boolean administrator, String sessionHash) {
+        this(id, nickname, administrator, sessionHash, null, false);
+    }
 
     public AuthenticatedUser(UUID id, String nickname, boolean administrator) {
         this(id, nickname, administrator, null);

@@ -381,7 +381,7 @@ class AccessLinkServiceTests {
         when(links.lockByHash(anyString())).thenReturn(pending, completed);
         when(users.findUserProfile(member.id())).thenReturn(member);
         when(links.redemptionKeyHash(pending.id())).thenReturn(AuthSecrets.hash(KEY));
-        when(users.findSessionUser(anyString(), eq(NOW))).thenReturn(new AuthMapper.SessionUser(member.id(), "朋友", false, NOW.plusSeconds(60)));
+        when(users.findSessionUser(anyString(), eq(NOW))).thenReturn(new AuthMapper.SessionUser(member.id(), "朋友", false, NOW.plusSeconds(60), null, false));
         var first = service.redeem(TOKEN, KEY, null);
         var retry = service.redeem(TOKEN, KEY, null);
         assertThat(retry.sessionToken()).isEqualTo(first.sessionToken());

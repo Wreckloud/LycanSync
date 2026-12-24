@@ -260,7 +260,7 @@ test('服主可开通建群、停用恢复群组、确认解散及封禁解封',
   const timestamp = '2026-12-06T11:00:00Z';
   const avatar = `data:image/png;base64,${readFileSync(new URL('../src/preview/assets/stardew.png', import.meta.url), 'base64')}`;
   const groups: ManagedGroup[] = [
-    { id: 'friends', name: '周末联机', avatar, ownerNickname: '风铃', ownerAvatar: '', memberCount: 8, createdAt: timestamp, suspendedAt: null, suspensionReason: null },
+    { id: 'friends', name: '周末联机', avatar, restrictedOwnerId: 'member', ownerNickname: '风铃', ownerAvatar: '', memberCount: 8, createdAt: timestamp, suspendedAt: null, suspensionReason: null },
     { id: 'drawing', name: '一起画画', avatar: '', ownerNickname: '小满', ownerAvatar: '', memberCount: 5, createdAt: timestamp, suspendedAt: timestamp, suspensionReason: 'SERVICE_ENDED' },
   ];
   const members: ManagedMember[] = [
@@ -295,7 +295,11 @@ test('服主可开通建群、停用恢复群组、确认解散及封禁解封',
     }
     if (resource === 'groups') {
       const group = groups.find(item => item.id === id)!;
-      if (detail === 'suspension') {
+      if (detail === 'handover') {
+        expect(request.postDataJSON()).toEqual({ ownerId: 'member', memberId: 'next', confirmation: group.name });
+        group.ownerNickname = '小鹿';
+        group.restrictedOwnerId = null;
+      } else if (detail === 'suspension') {
         const suspended = request.method() === 'PUT';
         group.suspendedAt = suspended ? timestamp : null;
         group.suspensionReason = suspended ? request.postDataJSON().reason as SuspensionReason : null;
@@ -306,6 +310,14 @@ test('服主可开通建群、停用恢复群组、确认解散及封禁解封',
       }
     } else {
       const member = members.find(item => item.id === id)!;
+      if (detail === 'restriction') {
+        const restricted = request.method() === 'PUT';
+        if (restricted) expect(request.postDataJSON()).toEqual({ reason: '等待复核', downloadsBlocked: true });
+        member.restrictionReason = restricted ? '等待复核' : null;
+        member.downloadsBlocked = restricted;
+        member.appeal = restricted ? '请复核我的情况。' : null;
+        return route.fulfill({ status: 204 });
+      }
       if (detail === 'group-slots') {
         expect(request.postDataJSON()).toEqual({ expected: 0, available: 2 });
         member.freeGroupSlots = 2;
@@ -356,6 +368,12 @@ test('服主可开通建群、停用恢复群组、确认解散及封禁解封',
   await groupDialog.getByRole('button', { name: '恢复群组', exact: true }).click();
   await groupDialog.getByRole('button', { name: '确认恢复群组' }).click();
   await expect(groupDialog.getByText('群组已恢复。')).toBeVisible();
+  await groupDialog.getByRole('button', { name: '交接群主', exact: true }).click();
+  await groupDialog.getByLabel('接任成员账号 ID').fill('next');
+  await expect(groupDialog.getByRole('button', { name: '确认交接群主' })).toBeDisabled();
+  await groupDialog.getByLabel('输入完整群名确认').fill('周末联机');
+  await groupDialog.getByRole('button', { name: '确认交接群主' }).click();
+  await expect(groupDialog.getByText(/群主 小鹿/)).toBeVisible();
   await groupDialog.getByRole('button', { name: '解散群聊', exact: true }).click();
   const confirm = groupDialog.getByRole('button', { name: '确认解散群聊' });
   await expect(confirm).toBeDisabled();
@@ -393,6 +411,16 @@ test('服主可开通建群、停用恢复群组、确认解散及封禁解封',
   await memberDialog.screenshot({ path: testInfo.outputPath('member-slots.png'), animations: 'disabled' });
   await memberDialog.getByRole('button', { name: '确认调整额度' }).click();
   await expect(memberDialog.getByText('建群额度 · 可用 2 · 已用 0')).toBeVisible();
+  await memberDialog.getByRole('button', { name: '限制使用', exact: true }).click();
+  await memberDialog.getByLabel('限制原因').fill('等待复核');
+  await memberDialog.getByLabel('同时暂停附件下载').check();
+  await memberDialog.screenshot({ path: testInfo.outputPath('restrict.png'), animations: 'disabled' });
+  await memberDialog.getByRole('button', { name: '确认限制使用' }).click();
+  await expect(memberDialog.getByText('申诉 · 请复核我的情况。')).toBeVisible();
+  await memberDialog.screenshot({ path: testInfo.outputPath('review-appeal.png'), animations: 'disabled' });
+  await memberDialog.getByRole('button', { name: '解除限制', exact: true }).click();
+  await memberDialog.getByRole('button', { name: '确认解除限制' }).click();
+  await expect(memberDialog.getByText('待看申诉')).toHaveCount(0);
   await memberDialog.getByRole('button', { name: '封禁本服账号', exact: true }).click();
   await memberDialog.getByRole('button', { name: '确认封禁本服账号' }).click();
   await expect(memberDialog.getByText('已封禁', { exact: true })).toBeVisible();
@@ -455,6 +483,27 @@ test('邀请模式不展示测试密码注册入口', async ({ page }) => {
   await expect(page.getByText('使用服主分享的邀请链接即可加入。', { exact: false })).toBeVisible();
   await expect(page.getByLabel('用户名', { exact: true })).toHaveCount(0);
   await expect(page.getByLabel('密码', { exact: true })).toHaveCount(0);
+});
+
+test('账号受限仍可查看说明和提交申诉', async ({ page }, testInfo) => {
+  const user = { id: 'member', nickname: '风铃', avatar: '', administrator: false };
+  await page.route('**/api/auth/options', route => route.fulfill({ json: { initialized: true, mode: 'invite' } }));
+  await page.route('**/api/auth/me', route => route.fulfill({ json: user }));
+  await page.route('**/api/auth/session', route => route.fulfill({ json: { ...user, restrictionReason: '等待复核', downloadsBlocked: true } }));
+  await page.route('**/api/groups', route => route.fulfill({ json: [] }));
+  await page.route('**/api/auth/account', route => route.fulfill({ json: { administrator: false, ownedGroups: [] } }));
+  await page.route('**/api/auth/appeal', route => {
+    expect(route.request().method()).toBe('PUT');
+    expect(route.request().postDataJSON()).toEqual({ message: '请复核我的情况。' });
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await expect(page.getByText('限制原因 · 等待复核')).toBeVisible();
+  await page.getByLabel('申诉说明').fill('请复核我的情况。');
+  await page.locator('form').filter({ hasText: '提交申诉' }).screenshot({ path: testInfo.outputPath('appeal.png'), animations: 'disabled' });
+  await page.getByRole('button', { name: '提交申诉' }).click();
+  await expect(page.getByText('已提交给服主。')).toBeVisible();
 });
 
 test('QQ 关闭时保留已有绑定，慢刷新和暂时失败保留已确认昵称', async ({ page }, testInfo) => {

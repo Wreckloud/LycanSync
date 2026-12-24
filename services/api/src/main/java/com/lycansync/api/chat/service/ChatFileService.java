@@ -246,7 +246,7 @@ public class ChatFileService {
     @Transactional
     public void stop(UUID groupId, AuthenticatedUser user, UUID id, UUID attempt) {
         // 已停用的群仍可取消在途传输。
-        groupService.lockChatSessionAndCheckSuspension(groupId, user);
+        groupService.lockChatSession(groupId, user);
         mapper.stopDelivery(groupId, user.id(), id, attempt);
     }
 
@@ -272,7 +272,7 @@ public class ChatFileService {
     }
 
     public ChatFileMetadata findMetadata(UUID groupId, UUID attachmentId, AuthenticatedUser user) {
-        groupService.requireMember(groupId, user);
+        groupService.requireDownload(groupId, user);
         ChatFileMetadata metadata = mapper.findFileMetadata(groupId, attachmentId);
         if (metadata == null) {
             throw new GroupException(HttpStatus.NOT_FOUND, ApiErrorCode.CHAT_ATTACHMENT_NOT_FOUND, "消息文件不存在");

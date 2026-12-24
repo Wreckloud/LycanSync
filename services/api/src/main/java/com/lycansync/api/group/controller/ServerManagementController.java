@@ -118,6 +118,32 @@ public class ServerManagementController {
         return ResponseEntity.noContent().build();
     }
 
+    @PutMapping("/members/{id}/restriction")
+    @Operation(summary = "限制使用，保留登录与历史阅读")
+    public ResponseEntity<Void> restrict(@AuthenticationPrincipal AuthenticatedUser user,
+            @Parameter(description = "账号 ID") @PathVariable UUID id,
+            @Valid @RequestBody ServerManagement.Restriction request) {
+        management.setRestriction(user, id, request);
+        return ResponseEntity.noContent().build();
+    }
+
+    @DeleteMapping("/members/{id}/restriction")
+    @Operation(summary = "解除使用限制")
+    public ResponseEntity<Void> restore(@AuthenticationPrincipal AuthenticatedUser user,
+            @Parameter(description = "账号 ID") @PathVariable UUID id) {
+        management.setRestriction(user, id, null);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PutMapping("/groups/{id}/handover")
+    @Operation(summary = "确认受限或封禁群主的群组交接", description = "仅可交给群内未受限的其他成员")
+    public ResponseEntity<Void> handover(@AuthenticationPrincipal AuthenticatedUser user,
+            @Parameter(description = "群组 ID") @PathVariable UUID id,
+            @Valid @RequestBody ServerManagement.Handover request) {
+        management.handover(user, id, request);
+        return ResponseEntity.noContent().build();
+    }
+
     @PutMapping("/members/{id}/ban")
     @Operation(summary = "封禁本服账号", description = "结束登录和语音，保留账号资料、聊天和群内资格")
     public ResponseEntity<Void> ban(@AuthenticationPrincipal AuthenticatedUser user,

@@ -1,5 +1,6 @@
 package com.lycansync.api.auth.controller;
 
+import com.lycansync.api.auth.dto.AppealRequest;
 import com.lycansync.api.auth.dto.ProfileUpdateRequest;
 import com.lycansync.api.auth.dto.SessionStatusResponse;
 import com.lycansync.api.auth.model.AuthenticatedUser;
@@ -42,12 +43,20 @@ public class AuthController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(profileService.findProfile(user));
     }
 
+    @PutMapping("/appeal")
+    @Operation(summary = "向服主提交申诉", description = "仅保留本次限制的最新一条留言")
+    public ResponseEntity<Void> appeal(@AuthenticationPrincipal AuthenticatedUser user, @Valid @RequestBody AppealRequest request) {
+        profileService.appeal(user, request.message());
+        return ResponseEntity.noContent().build();
+    }
+
     @GetMapping("/session")
     @Operation(summary = "检查当前登录会话", description = "返回不包含头像的轻量会话状态")
     public ResponseEntity<SessionStatusResponse> session(@AuthenticationPrincipal AuthenticatedUser user) {
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
-                .body(new SessionStatusResponse(user.id(), user.nickname(), user.administrator()));
+                .body(new SessionStatusResponse(user.id(), user.nickname(), user.administrator(),
+                        user.restrictionReason(), user.downloadsBlocked()));
     }
 
     @PutMapping("/me")

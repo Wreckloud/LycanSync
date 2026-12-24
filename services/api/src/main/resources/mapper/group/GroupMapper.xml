@@ -4,6 +4,12 @@
     <select id="lockAccountState" resultType="long" useCache="false" flushCache="true">
         SELECT id FROM system_state WHERE id = 1 FOR SHARE
     </select>
+    <select id="restricted" resultType="boolean" useCache="false" flushCache="true">
+        SELECT EXISTS (SELECT 1 FROM app_user WHERE id = #{userId} AND restriction_reason IS NOT NULL)
+    </select>
+    <select id="downloadBlocked" resultType="boolean" useCache="false" flushCache="true">
+        SELECT EXISTS (SELECT 1 FROM app_user WHERE id = #{userId} AND downloads_blocked)
+    </select>
     <select id="activeUser" resultType="boolean" useCache="false">
         SELECT EXISTS(SELECT 1 FROM app_user WHERE id = #{userId} AND deleted_at IS NULL AND banned_at IS NULL)
     </select>
@@ -16,10 +22,11 @@
     <select id="suspended" resultType="boolean" useCache="false">
         SELECT EXISTS(SELECT 1 FROM chat_group WHERE id = #{groupId} AND suspended_at IS NOT NULL)
     </select>
-    <select id="lockChatSession" resultType="boolean" useCache="false" flushCache="true">
-        SELECT g.suspended_at IS NOT NULL FROM chat_group g CROSS JOIN auth_session s
+    <select id="lockChatSession" resultType="com.lycansync.api.group.mapper.GroupMapper$ChatAccess" useCache="false" flushCache="true">
+        SELECT g.suspended_at IS NOT NULL AS suspended, u.restriction_reason IS NOT NULL AS restricted
+        FROM chat_group g CROSS JOIN auth_session s JOIN app_user u ON u.id = s.user_id
         WHERE g.id = #{groupId} AND s.user_id = #{userId} AND s.token_hash = #{sessionHash}
-            AND s.expires_at > clock_timestamp()
+            AND s.expires_at > clock_timestamp() AND u.banned_at IS NULL AND u.deleted_at IS NULL
         FOR KEY SHARE OF s
     </select>
     <select id="invitationGroup" resultType="com.lycansync.api.group.mapper.GroupMapper$InvitationGroup" useCache="false">
@@ -140,7 +147,7 @@
         INSERT INTO group_member(group_id, user_id, joined_at, read_sequence)
         SELECT g.id, u.id, #{now}, g.next_message_sequence - 1
         FROM app_user u CROSS JOIN chat_group g
-        WHERE g.id = #{groupId} AND u.id = #{userId} AND u.deleted_at IS NULL AND u.banned_at IS NULL
+        WHERE g.id = #{groupId} AND u.id = #{userId} AND u.deleted_at IS NULL AND u.banned_at IS NULL AND u.restriction_reason IS NULL
         ON CONFLICT (group_id, user_id) DO NOTHING
     </insert>
     <delete id="removeMember">DELETE FROM group_member WHERE group_id = #{groupId} AND user_id = #{userId}</delete>

@@ -13,6 +13,7 @@ import type { useAudioOutput } from '../rtc/useAudioOutput';
 import type { useDiagnosticReport } from '../diagnostics/useDiagnosticReport';
 import type { useActivityMappings } from '../settings/useActivityMappings';
 import type { useVoiceOverlay } from '../overlay/useVoiceOverlay';
+import AccountAppeal from './settings/AccountAppeal.vue';
 import AccountSettings from './settings/AccountSettings.vue';
 import OwnerSettings from './settings/OwnerSettings.vue';
 import ActivitySettings from './settings/ActivitySettings.vue';
@@ -197,6 +198,7 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
             :active="activeSection === 'members'" :leaving="leaving" />
         </div>
         <div v-show="activeSection === 'account'" class="settings-account-page">
+          <AccountAppeal v-if="user.restrictionReason" :key="user.id" :reason="user.restrictionReason" :blocked="user.downloadsBlocked" />
           <ProfileSettings ref="profileSettings" :user="user" :save-profile="saveProfile" />
           <ActivitySettings ref="activitySettings" :user="user" :status="presenceStatus" :desktop="desktop" :activity="activity" :show-activity="showActivity" :show-last-online="showLastOnline"
             :public-activity="publicActivity" :presence-mode="presenceMode" :presence-ready="presenceReady" :presence-syncing="presenceSyncing" :presence-error="presenceError"
