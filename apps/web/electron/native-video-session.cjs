@@ -86,9 +86,6 @@ function createNativeVideoSession({ host: obsCaptureHost, mediaHelper, getSource
     if (platform !== 'win32') throw new Error('platformUnsupported');
     if (![30, 60, 120].includes(maxFps)
         || typeof sourceId !== 'string' || sourceId.length > 128) throw new Error('invalidVideoStart');
-    if (settings?.followGame && (settings.followGame !== 'league' || !['auto', undefined].includes(settings.windowMethod))) {
-      throw new Error('nativeGameFollowTargetInvalid');
-    }
     if (nativeVideoSession?.retryCaptureStop) {
       const selectedState = mediaHelper.videoSourceSnapshot?.state;
       await stopNativeVideo(nativeVideoSession.sessionId);
@@ -123,12 +120,11 @@ function createNativeVideoSession({ host: obsCaptureHost, mediaHelper, getSource
       video.executable = target.executable;
       video.monitorBounds = target.kind === 'monitor' ? target.monitorBounds : undefined;
       if (isClosing() || video.stopping || nativeVideoSession !== video) throw new Error('nativeVideoSessionStopped');
-      if (settings?.followGame !== undefined && settings.followGame !== 'league') throw new Error('nativeGameFollowTargetInvalid');
-      if (settings?.followGame === 'league') {
-        if (gameFollowId) leagueCaptureFollow.bind(gameFollowId, sourceId, target);
-        else gameFollowId = leagueCaptureFollow.begin(sourceId, target);
-        video.gameFollowId = gameFollowId;
-      } else if (gameFollowId) throw new Error('nativeGameFollowTargetInvalid');
+      // 快速共享不经过选择器预检，两个入口都以实际预留的窗口为准。
+      const league = target.kind === 'window' ? leagueCaptureApplication(target.executable) : null;
+      if (gameFollowId) leagueCaptureFollow.bind(gameFollowId, sourceId, target);
+      else if (league) gameFollowId = leagueCaptureFollow.begin(sourceId, target);
+      video.gameFollowId = gameFollowId;
       const preparation = nativeVideoPreparation;
       if (preparation?.sourceId === sourceId) nativeVideoPreparation = undefined;
       const prepared = preparation?.sourceId === sourceId && preparation.state === video.targetState
@@ -145,6 +141,10 @@ function createNativeVideoSession({ host: obsCaptureHost, mediaHelper, getSource
         ...(target.kind === 'window' ? { requiresWindowCapture: target.requiresWindowCapture,
           requiresElevation: target.requiresElevation === true } : {}) });
       if (target.kind === 'window') {
+        // 对局可强制游戏采集，返回大厅时仍需采集普通窗口。
+        if (league?.phase === 'lobby' && settings?.windowMethod === 'game') {
+          settings = { ...settings, windowMethod: 'window', hideBorder: false };
+        }
         const method = settings?.windowMethod ?? 'auto';
         let game = method === 'game' || (method === 'auto' && !target.requiresWindowCapture
           && (preparationReused ? prepared.game : await isCaptureGame(target.executable)));
@@ -304,7 +304,7 @@ function createNativeVideoSession({ host: obsCaptureHost, mediaHelper, getSource
     const leagueCaptureFollow = getGameFollow();
     const follow = leagueCaptureFollow.require(gameFollowId);
     if (![30, 60, 120].includes(maxFps) || !settings || typeof settings.hideCursor !== 'boolean'
-        || typeof settings.hideBorder !== 'boolean' || !['auto', undefined].includes(settings.windowMethod)
+        || typeof settings.hideBorder !== 'boolean' || !['auto', 'game', 'window', undefined].includes(settings.windowMethod)
         || !resolution || ![720, 1080, 1440].includes(resolution.height) || resolution.width !== resolution.height * 16 / 9) {
       throw new Error('nativeGameFollowTargetInvalid');
     }
@@ -329,7 +329,7 @@ function createNativeVideoSession({ host: obsCaptureHost, mediaHelper, getSource
       }
       if (isClosing() || leagueCaptureFollow.require(gameFollowId) !== follow) throw new Error('nativeGameFollowUnavailable');
       void writeMediaDiagnostic({ stage: 'gameFollowSourceSwitch' });
-      const started = await startNativeVideo(sourceId, maxFps, { ...settings, followGame: 'league' }, resolution, gameFollowId);
+      const started = await startNativeVideo(sourceId, maxFps, settings, resolution, gameFollowId);
       void writeMediaDiagnostic({ stage: 'gameFollowSourceSwitched', durationMs: Math.round(performance.now() - startedAt) });
       return started;
     } catch (error) {

@@ -4,6 +4,8 @@ import MobileVoicePanel from './components/MobileVoicePanel.vue';
 import MobileBar from './components/MobileBar.vue';
 import './styles/mobile.css';
 import { applicationAudioName, screenAudioPublication } from './rtc/applicationAudio';
+import { createVoiceGroups, type VoiceGroups } from './rtc/voiceGroups';
+import VoiceGroupTabs from './components/VoiceGroupTabs.vue';
 import { computed, nextTick, onMounted, onScopeDispose, provide, reactive, ref, shallowReactive, shallowRef, toRaw, watch } from 'vue';
 import { useChatActivity } from './chat/useChatActivity';
 import { ACCOUNT_CACHE, createAccountCache, pruneContentCacheOnLogin } from './cache/localCache';
@@ -1005,7 +1007,16 @@ const selectedGroup = computed(() => groups.value.find((group) => group.id === s
 const { railGroups, moveGroup } = useGroupOrder(groups, props.serverOrigin, props.user.id, message => showAppNotice(message, 'group'));
 const joinedGroup = computed(() => groups.value.find((group) => group.id === joinedGroupId.value) ?? null);
 // 安卓所有媒体使用前台服务的同一间房。切群可保留观看选择，但不能跨通话或换源恢复。
+const mobileGroups = shallowRef<VoiceGroups | null>(null);
+const voiceGroups = computed(() => androidChat ? mobileGroups.value : rtc.voiceGroups);
+watch(() => voiceGroups.value?.error, message => { if (message) showAppNotice(message, 'rtc'); });
 const nativeCall = shallowRef<AndroidVoiceState | null>(null);
+const mobileMembers = computed(() => {
+  const rooms = mobileGroups.value;
+  const members = nativeCall.value?.members ?? [];
+  return rooms ? members.filter(person => (rooms.membership[person.identity] ?? 0) === rooms.selected) : members;
+});
+watch(() => mobileGroups.value?.selected, () => { mobileFocus.value = undefined; });
 if (androidVoice) {
   const update = (event: Event) => {
     const state = (event as CustomEvent<AndroidVoiceState>).detail;
@@ -1015,6 +1026,17 @@ if (androidVoice) {
       mobileFocus.value = undefined;
     } else if (mobileFocus.value && !state.members.some(person => person.screen === mobileFocus.value)) {
       mobileFocus.value = undefined;
+    }
+    const self = state.phase === 'connected' && state.members.find(person => person.self);
+    if (!self || !state.groupId || !state.participantSid) {
+      mobileGroups.value = null;
+    } else {
+      if (!mobileGroups.value || nativeCall.value?.participantSid !== state.participantSid) {
+        mobileGroups.value = createVoiceGroups(self.identity, state.groupId, () => nativeCall.value?.participantSid ?? '');
+      }
+      if (state.voiceGroups !== nativeCall.value?.voiceGroups || !mobileGroups.value.version) {
+        mobileGroups.value.sync(state.voiceGroups);
+      }
     }
     nativeCall.value = state.phase === 'idle' ? null : state;
     if (!nativeCall.value) {
@@ -1191,8 +1213,11 @@ watch(callbarLeaving, (leaving, _, onCleanup) => {
   }, CALLBAR_EXIT_DURATION_MS);
   onCleanup(() => clearTimeout(timer));
 });
+function audible(identity: string) {
+  return rtc.voiceGroups?.sameGroup(identity) ?? false;
+}
 const remoteAudioTracks = computed(() => rtc.participants
-  .filter((participant) => participant !== localParticipant.value)
+  .filter(participant => participant !== localParticipant.value && audible(participant.identity))
   .flatMap(participant => [...participant.audioTrackPublications.values()].flatMap(publication => {
     const { track, source } = publication;
     if (!(track instanceof RemoteAudioTrack) || (source !== Track.Source.Microphone && source !== Track.Source.ScreenShareAudio)) return [];
@@ -1421,6 +1446,7 @@ const { level: localMicrophoneLevel, speaking: localSpeaking } = useLocalVoiceAc
 });
 const localInputLevelPercent = computed(() => Math.round(normalizeVoiceLevel(localMicrophoneLevel.value) * 100));
 const voiceOverlay = useVoiceOverlay({
+  audible,
   legacyUserId: props.user.id, room: () => rtc.room, revision: () => rtc.revision,
   status: () => rtc.status, microphone: () => rtc.microphoneEnabled, listening: () => rtc.listening,
   localSpeaking: () => localSpeaking.value, avatar: participantAvatar, bridge: window.lycanVoiceOverlay,
@@ -1461,6 +1487,7 @@ function updateOutputVolume(volume: number) {
   audioPreferences.setOutputVolume(volume);
 }
 function remotePlaybackVolume(identity: string) {
+  if (!audible(identity)) return 0;
   return Math.min(AUDIO_VOLUME_MAX, participantVolume(identity) * outputVolume.value);
 }
 function mediaVolume(identity: string, kind: MediaKind = 'share') {
@@ -1679,9 +1706,10 @@ function participantListening(participant: Participant) {
           <section v-else-if="nativeHere && nativeCall" key="native" ref="viewingTarget" class="voice-panel mobile-panel"
             :inert="!!drawer" aria-label="当前语音成员">
             <MobileVoicePanel ref="mobilePanel" v-model:focus="mobileFocus" v-model:wanted="mobileHeight"
-              v-model:muted="mobileMuted" :group-id="nativeCall.groupId!" :members="nativeCall.members"
+              v-model:muted="mobileMuted" :group-id="nativeCall.groupId!" :members="mobileMembers" :locked="mobileGroups?.locked"
               :covered="!!drawer" :blocked="profileCardsBlocked || personalMenuOpen || settingsPresented"
               :name="previewParticipantName" :avatar="previewParticipantAvatar" />
+            <VoiceGroupTabs v-if="mobileGroups" :rooms="mobileGroups" :replacing-members="false" :will-collapse="() => false" />
           </section>
           <section v-else-if="!showingJoinedGroup && previewCount > 0" key="preview" ref="voicePreviewTarget" class="voice-panel voice-preview" aria-label="当前语音成员预览">
             <div class="voice-preview-content">
@@ -1735,7 +1763,7 @@ function participantListening(participant: Participant) {
                         <small v-else-if="!callbarLeaving && connected && rtc.screenShareStarting">正在启动屏幕共享…</small>
                         <small v-else-if="!callbarLeaving && preparingMicrophone">正在准备麦克风…</small>
                         <small v-else-if="callbarJoinDetail">{{ callbarJoinDetail }}</small>
-                        <small v-else>{{ callbarGroup?.name }}{{ joinedGroup && selectedGroupId !== joinedGroup.id && selectedGroup ? ' · 正在浏览 ' + selectedGroup.name : '' }}</small>
+                        <small v-else>{{ callbarGroup?.name }}{{ voiceGroups && voiceGroups.groups.length > 1 ? ' · ' + voiceGroups.current?.name : '' }}{{ joinedGroup && selectedGroupId !== joinedGroup.id && selectedGroup ? ' · 正在浏览 ' + selectedGroup.name : '' }}</small>
                       </span>
                     </div>
                     <IconButton v-if="joinedGroup && selectedGroupId !== joinedGroup.id" label="返回当前通话群组" @click="previewGroup(joinedGroup.id)"><CornerUpLeft :size="17" /></IconButton>
@@ -1860,7 +1888,7 @@ function participantListening(participant: Participant) {
       @choose="chooseCaptureSource" @refresh-thumbnails="refreshVisibleSourceThumbnails" @preview-loaded="reportRenderedPreviews"
       @close="selectCaptureSource(null)" @confirm="(settings, pictureOnly) => selectCaptureSource(selectedCaptureSourceId, settings, pictureOnly)" />
     </DialogTransition>
-    <ScreenShareWindows v-if="!androidChat" ref="viewingWindows" :snapshot="diagnosticReport.latest.value" :rtc="rtc" :group-name="joinedGroup?.name ?? ''"
+    <ScreenShareWindows v-if="!androidChat" :groups="voiceGroups" ref="viewingWindows" :snapshot="diagnosticReport.latest.value" :rtc="rtc" :group-name="joinedGroup?.name ?? ''"
       :recording-elapsed="recording.state.value.phase === 'recording' ? recording.elapsed.value : undefined"
       :inline-target="viewingTarget" :inline-visible="mainWindowVisible && !settingsPresented"
       :avatar="participantAvatar"
@@ -1876,8 +1904,8 @@ function participantListening(participant: Participant) {
           {{ controlActionLabel(identity) }}
         </button>
       </template>
-      <template #default="{ select, visible, previewsMounted, focusedIdentity, watchingElsewhere }">
-        <div v-for="participant in rtc.participants" :key="participant.identity" class="member-card" :data-scroll-key="participant.identity">
+      <template #default="{ select, visible, previewsMounted, focusedIdentity, watchingElsewhere, participants }">
+        <div v-for="participant in participants" :key="participant.identity" class="member-card" :data-scroll-key="participant.identity">
         <ParticipantCard :participant="participant"
           :focused="focusedIdentity === participant.identity" :watching-elsewhere="watchingElsewhere"
           :view-active="visible" :snapshot="diagnosticReport.latest.value"

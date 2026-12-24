@@ -5,11 +5,14 @@ function leagueCaptureApplication(executable) {
   if (typeof executable !== 'string' || !win32.isAbsolute(executable)) return null;
   const path = win32.normalize(executable).toLowerCase();
   const name = win32.basename(path);
+  const directory = win32.dirname(path);
+  const folder = win32.basename(directory);
   if (name === 'leagueclient.exe' || name === 'leagueclientux.exe') {
-    return { root: win32.dirname(path), phase: 'lobby' };
+    // 大厅既可能在安装根目录，也可能在与 Game 同级的 LeagueClient 目录。
+    return { root: folder === 'leagueclient' ? win32.dirname(directory) : directory, phase: 'lobby' };
   }
-  if (name === 'league of legends.exe' && win32.basename(win32.dirname(path)) === 'game') {
-    return { root: win32.dirname(win32.dirname(path)), phase: 'match' };
+  if (name === 'league of legends.exe' && folder === 'game') {
+    return { root: win32.dirname(directory), phase: 'match' };
   }
   return null;
 }

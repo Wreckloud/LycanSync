@@ -21,7 +21,7 @@ function fixture(options = {}) {
   let enumerations = 0;
   const windows = new Map();
   const minimized = new Map();
-  const lobby = target('1', 'D:\\Games\\League\\LeagueClientUx.exe');
+  const lobby = target('1', options.lobbyPath ?? 'D:\\Games\\League\\LeagueClientUx.exe');
   windows.set('window:1:0', lobby);
   const follow = createLeagueCaptureFollow({ discoveryState: () => state, createId: () => `follow-${++next}`,
     listSources: async () => {
@@ -40,8 +40,10 @@ function fixture(options = {}) {
     restart: () => { state = { alive: true, closed: false }; } };
 }
 
-test('只识别大厅及其 Game 子目录中的对局，不扩大到 Riot、WeGame 或任意同名游戏', () => {
+test('只识别联盟大厅和 Game 目录中的对局，不扩大到 Riot、WeGame 或任意同名游戏', () => {
   assert.deepEqual(leagueCaptureApplication('D:/Games/League/LeagueClientUx.exe'), { root: 'd:\\games\\league', phase: 'lobby' });
+  assert.deepEqual(leagueCaptureApplication('D:/Games/League/LEAGUECLIENT/LeagueClient.exe'), { root: 'd:\\games\\league', phase: 'lobby' });
+  assert.deepEqual(leagueCaptureApplication('D:/Games/Other/LeagueClient.exe'), { root: 'd:\\games\\other', phase: 'lobby' });
   assert.deepEqual(leagueCaptureApplication('d:\\GAMES\\League\\Game\\League of Legends.exe'), { root: 'd:\\games\\league', phase: 'match' });
   for (const executable of ['C:\\Riot\\RiotClientServices.exe', 'C:\\WeGame.exe',
     'D:\\Games\\League of Legends.exe', 'LeagueClient.exe', null]) assert.equal(leagueCaptureApplication(executable), null);
@@ -58,6 +60,23 @@ test('同一安装的对局优先，大厅一直存在也能切换；对局退�
   f.windows.delete('window:2:0');
   assert.deepEqual(await f.follow.findSource(f.id), { sourceId: 'window:1:0' });
   assert.throws(() => f.follow.bind(f.id, 'window:2:1', f.windows.get('window:2:1')), /TargetInvalid/);
+});
+
+test('大厅位于 LeagueClient 子目录时，最小化后跟随同级 Game 对局，结束后返回大厅', async () => {
+  const f = fixture({ lobbyPath: 'D:/Games/英雄联盟/LeagueClient/LeagueClientUx.exe' });
+  f.windows.delete('window:1:0');
+  f.minimized.set('window:1:0', f.lobby);
+  const match = target('2', 'd:/games/英雄联盟/Game/League of Legends.exe');
+  const other = target('3', 'D:/Games/其他安装/Game/League of Legends.exe');
+  f.windows.set('window:2:0', match);
+  f.windows.set('window:3:0', other);
+  assert.deepEqual(await f.follow.findSource(f.id), { sourceId: 'window:2:0' });
+  assert.throws(() => f.follow.bind(f.id, 'window:3:0', other), /TargetInvalid/);
+  f.follow.bind(f.id, 'window:2:0', match);
+  f.windows.delete('window:2:0');
+  f.minimized.clear();
+  f.windows.set('window:1:0', f.lobby);
+  assert.deepEqual(await f.follow.findSource(f.id), { sourceId: 'window:1:0' });
 });
 
 test('同一窗口恢复后来源 ID 改变不重采，同名新实例必须重新绑定', async () => {

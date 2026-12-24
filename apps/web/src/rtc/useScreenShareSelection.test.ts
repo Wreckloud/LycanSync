@@ -318,7 +318,7 @@ describe('快速共享游戏窗口', () => {
 it('高级采集设置只用于本次确认，不保存长期边框授权', async () => {
   const f = setup();
   const pending = f.open(); await flush();
-  const settings = { hideCursor: true, hideBorder: true, windowMethod: 'game' as const, followGame: 'league' as const };
+  const settings = { hideCursor: true, hideBorder: true, windowMethod: 'game' as const };
   f.app.selectCaptureSource('window:test', settings);
   expect((await pending)?.captureSettings).toEqual(settings);
   expect(f.setItem.mock.calls.some(([key]) => key === 'lycansync.screen-share')).toBe(false);

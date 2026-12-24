@@ -150,12 +150,14 @@ class VoiceCallTest {
     @Test
     fun participantArrivingWithMicrophoneDoesNotNeedAnotherPublishEvent() = checkCall(false) {
         val friend = mock(RemoteParticipant::class.java)
+        `when`(friend.identity).thenReturn(Participant.Identity("friend"))
         val voice = mock(RemoteTrackPublication::class.java)
         val screen = mock(RemoteTrackPublication::class.java)
         `when`(voice.source).thenReturn(Track.Source.MICROPHONE)
         `when`(screen.source).thenReturn(Track.Source.SCREEN_SHARE)
         `when`(friend.trackPublications).thenReturn(mapOf("voice" to voice, "screen" to screen))
         allowMedia()
+        `when`(room.remoteParticipants).thenReturn(mapOf(Participant.Identity("friend") to friend))
         events.emit(RoomEvent.ParticipantConnected(room, friend))
         yield()
         verify(voice).setSubscribed(true)
@@ -169,6 +171,7 @@ class VoiceCallTest {
     @Test
     fun listeningOnlySubscribesToMicrophonesAndRevocationStopsTheRoom() = checkCall(false) {
         val friend = mock(RemoteParticipant::class.java)
+        `when`(friend.identity).thenReturn(Participant.Identity("friend"))
         val voice = mock(RemoteTrackPublication::class.java)
         val screen = mock(RemoteTrackPublication::class.java)
         val sound = mock(RemoteTrackPublication::class.java)

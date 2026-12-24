@@ -28,7 +28,7 @@ export type AnnotationStrokeDetails = { part: number; width: AnnotationWidth; mo
 export type AnnotationTarget = { author: string; id: string };
 type Permit = { sid: string; key: string };
 type DisplayPermit = Permit & { inkInVideo?: boolean };
-type AnnotationShare = { sid: string; onlyViewer?: string };
+type AnnotationShare = { sid: string; scope?: number; onlyViewer?: string };
 type Phase = Exclude<AnnotationDelivery, 'local'>;
 type StrokePacket = { id: string; points: AnnotationPoint[]; color?: string; phase?: Phase } & Partial<Omit<AnnotationStrokeDetails, 'key'>>;
 type RelayPacket = StrokePacket & { author: string; remainingHoldMs?: number };
@@ -57,6 +57,7 @@ type UndoableOperation = { id: string } & (
 interface AnnotationOptions {
   room(): Room | null;
   localShare(): AnnotationShare | null;
+  canView?(owner: string, viewer: string): boolean;
   avatar?: () => string;
   avatarFor?: (identity: string) => string | undefined;
 }
@@ -107,7 +108,7 @@ function decodeMessage(payload: Uint8Array): Message | null {
   } catch { return null; }
 }
 
-export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: AnnotationOptions) {
+export function useScreenAnnotations({ room, localShare, avatar, avatarFor, canView }: AnnotationOptions) {
   const brush = useAnnotationBrush(avatar);
   const ownPermit = shallowRef<(DisplayPermit & AnnotationShare & { owner: string }) | null>(null);
   const permits = shallowRef(new Map<string, DisplayPermit & { canUndo?: boolean }>());
@@ -217,14 +218,15 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
   }
 
   function viewers(currentRoom: Room, share: AnnotationShare) {
-    return [...currentRoom.remoteParticipants.keys()].filter(identity => !share.onlyViewer || share.onlyViewer === identity);
+    return [...currentRoom.remoteParticipants.keys()].filter(identity =>
+      (!share.onlyViewer || share.onlyViewer === identity) && canView?.(currentRoom.localParticipant.identity, identity) !== false);
   }
 
   function updateLocalShare() {
     const previous = ownPermit.value;
     const currentRoom = room();
     const share = localShare();
-    if (previous?.sid === share?.sid && previous?.onlyViewer === share?.onlyViewer) return;
+    if (previous?.sid === share?.sid && previous?.onlyViewer === share?.onlyViewer && previous?.scope === share?.scope) return;
     ownPermit.value = null;
     if (previous) {
       histories.clear();
@@ -256,6 +258,7 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
     const currentRoom = room();
     const share = localShare();
     if (!currentRoom || share?.sid !== requestedSid
+        || canView?.(currentRoom.localParticipant.identity, identity) === false
         || (share.onlyViewer && identity !== share.onlyViewer) || !currentRoom.remoteParticipants.has(identity)) return;
     const permit = ownPermit.value;
     const key = permit?.sid === share.sid && permit.onlyViewer === share.onlyViewer ? permit.key : null;
@@ -536,6 +539,7 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
     if (!message) return;
     if (message.type === 'query') { disclose(identity, message.sid, message.sync === true); return; }
     if (message.type === 'permit') {
+      if (canView?.(identity, currentRoom.localParticipant.identity) === false) return;
       if (sender.getTrackPublication(Track.Source.ScreenShare)?.trackSid !== message.sid) return;
       const previous = permits.value.get(identity);
       if (previous?.sid === message.sid && previous.key === message.key) {
@@ -568,6 +572,7 @@ export function useScreenAnnotations({ room, localShare, avatar, avatarFor }: An
     const share = localShare();
     const permit = ownPermit.value;
     if (!share || share.sid !== message.sid || permit?.sid !== message.sid || permit.onlyViewer !== share.onlyViewer || permit.key !== message.key
+        || canView?.(currentRoom.localParticipant.identity, identity) === false
         || (share.onlyViewer && share.onlyViewer !== identity)) return;
     // 连续擦除可能一次扫过整板。只转发实际删掉的本人笔迹，不让预览限频丢掉已在本地生效的删除。
     if (message.type === 'erase') {

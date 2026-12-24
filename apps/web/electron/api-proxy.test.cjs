@@ -514,6 +514,7 @@ test('多设备管理、已读、在线和通话接口仅向本服转发主进�
     ['POST', '/api/auth/devices/preview'], ['POST', '/api/auth/devices/approve'],
     ['POST', '/api/chat/activity/read'], ['GET', '/api/presence/state'], ['POST', '/api/presence/device'],
     ['POST', '/api/presence/privacy'], ['GET', '/api/rtc/voice-session'],
+    ['POST', '/api/rtc/voice-groups'],
     ['POST', '/api/rtc/voice-session/activate'], ['POST', '/api/rtc/voice-session/leave'],
   ];
   const anonymous = proxyFixture({ loadSession: async () => undefined });

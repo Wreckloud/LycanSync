@@ -2,6 +2,9 @@ package com.lycansync.api.rtc.controller;
 
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.rtc.dto.LocalRtcTokenRequest;
+import com.lycansync.api.rtc.dto.VoiceGroupRequest;
+import com.lycansync.api.rtc.dto.VoiceGroupState;
+import com.lycansync.api.rtc.service.VoiceGroupService;
 import com.lycansync.api.rtc.dto.RtcRoomOccupancyResponse;
 import com.lycansync.api.rtc.dto.RtcRoomSummaryResponse;
 import com.lycansync.api.rtc.dto.RtcTokenResponse;
@@ -59,6 +62,14 @@ public class LocalRtcController {
     private final LocalRtcRoomSummaryService localRtcRoomSummaryService;
     private final SharedVoiceTimeService sharedVoiceTimeService;
     private final VoiceSessionService voiceSessions;
+    private final VoiceGroupService voiceGroups;
+
+    @PostMapping("/voice-groups")
+    @Operation(summary = "创建、加入、修改或解散当前通话内的临时分组")
+    public VoiceGroupState changeVoiceGroup(@Valid @RequestBody VoiceGroupRequest request,
+                                            @AuthenticationPrincipal AuthenticatedUser user) {
+        return voiceGroups.change(user, request);
+    }
 
     @GetMapping("/voice-session")
     @Operation(summary = "查看本账号的语音归属，不申请入房")

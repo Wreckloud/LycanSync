@@ -54,6 +54,7 @@ function gameRoutingFixture(classify, startFailure, requiresWindowCapture = fals
 test('先预留窗口身份再分类启动，停止先确认宿主再释放身份', async () => {
   const f = gameRoutingFixture(async () => { f.calls.push({ action: 'classify' }); return false; });
   const started = await f.start();
+  assert.equal(started.gameFollowId, undefined);
   const video = f.sandbox.nativeVideo.current;
   assert.equal(video.targetState, f.sandbox.mediaHelper.videoSourceSnapshot.state);
   assert.equal(video.sourceKind, 'window');
@@ -284,6 +285,7 @@ test('宿主已属于其他会话时，旧会话清理不释放新来源', async
 
 async function switchingFixture() {
   const f = gameRoutingFixture(async () => true);
+  f.target.executable = 'D:/Games/League/LeagueClient/LeagueClientUx.exe';
   const follow = {};
   let active = true;
   const { sandbox, calls } = f;
@@ -296,7 +298,7 @@ async function switchingFixture() {
     bind: id => { assert.equal(id, 'league'); calls.push({ action: 'bind' }); },
     end: () => { active = false; },
   };
-  const initial = await f.start({ hideCursor: false, hideBorder: true, followGame: 'league' });
+  const initial = await f.start({ hideCursor: false, hideBorder: true });
   calls.length = 0;
   return { ...f, initial, cancel: () => { active = false; },
     switch: () => sandbox.nativeVideo.switchGame('league', 'window:2:0', 60,
@@ -311,7 +313,7 @@ test('跟随切换先确认旧会话停止，再以同一授权启动新窗口',
   assert.equal(f.calls[0].id, f.initial.sessionId);
   assert.deepEqual(f.calls.map(call => call.action), ['stop', 'release', 'reserve', 'bind', 'start']);
   assert.equal(f.calls.at(-1).sourceId, 'window:2:0');
-  assert.equal(f.calls.at(-1).settings.followGame, 'league');
+  assert.equal(f.sandbox.nativeVideo.current.gameFollowId, f.initial.gameFollowId);
   await f.sandbox.nativeVideo.stop(started.sessionId);
 });
 
@@ -342,18 +344,55 @@ test('来源改变、其他共享占用和非法参数在停止旧共享前拒�
   }
 });
 
-test('对局候选消失后保留身份仍有效的大厅，身份更换时不报告保留成功', async () => {
+function leagueRoutingFixture() {
   const { createLeagueCaptureFollow } = require('./league-capture.cjs');
-  const f = gameRoutingFixture(async () => true);
-  const lobby = 'window:7:0', match = 'window:8:0';
-  f.target.executable = 'D:/Games/League/LeagueClientUx.exe';
-  const sources = new Map([[lobby, f.target]]);
+  const f = gameRoutingFixture(async executable => executable.endsWith('League of Legends.exe'));
+  const sources = f.sandbox.nativeVideoSourcesById;
+  const reserve = f.sandbox.mediaHelper.reserveVideo;
+  f.sandbox.mediaHelper.reserveVideo = async (id, sourceId) => {
+    await reserve(id);
+    return { ...sources.get(sourceId) };
+  };
   f.sandbox.leagueCaptureFollow = createLeagueCaptureFollow({
     discoveryState: () => f.sandbox.mediaHelper.videoSourceSnapshot.state,
     listSources: async () => ({ sources: [...sources.keys()].map(sourceId => ({ kind: 'window', sourceId })) }),
     inspectSource: async sourceId => sources.get(sourceId),
   });
-  const initial = await f.start({ hideCursor: false, hideBorder: true, followGame: 'league' });
+  return { ...f, sources };
+}
+
+for (const windowMethod of ['auto', 'game', 'window']) {
+  test(`从对局直接共享，无需预检即可回大厅再进下一局（${windowMethod}）`, async () => {
+    const { sandbox, target, calls, sources, start } = leagueRoutingFixture();
+    const match = 'window:7:0', lobby = 'window:8:0', next = 'window:9:0';
+    const game = { ...target, executable: 'D:/Games/League/Game/League of Legends.exe' };
+    sources.set(match, game);
+    sources.set(lobby, { ...target, windowId: '8', executable: 'D:/Games/League/LeagueClient/LeagueClientUx.exe' });
+    const settings = { hideCursor: false, hideBorder: windowMethod === 'game', windowMethod };
+    const { gameFollowId } = await start(settings);
+    assert.ok(gameFollowId);
+    const change = sourceId => sandbox.nativeVideo.switchGame(gameFollowId, sourceId, 60, settings, { width: 1920, height: 1080 });
+    sources.delete(match);
+    assert.equal((await change(lobby)).gameFollowId, gameFollowId);
+    sources.set(next, { ...game, windowId: '9', processId: 321 });
+    const started = await change(next);
+    assert.equal(started.gameFollowId, gameFollowId);
+    const kind = windowMethod === 'window' ? 'window' : 'game';
+    assert.deepEqual(calls.filter(c => c.action === 'start').map(c => [c.sourceId, c.target.kind]),
+      [[match, kind], [lobby, 'window'], [next, kind]]);
+    await sandbox.nativeVideo.stop(started.sessionId);
+    assert.throws(() => sandbox.leagueCaptureFollow.require(gameFollowId), /nativeGameFollowUnavailable/);
+  });
+}
+
+test('对局候选消失后保留身份仍有效的大厅，身份更换时不报告保留成功', async () => {
+  const f = leagueRoutingFixture();
+  const lobby = 'window:7:0', match = 'window:8:0';
+  f.target.executable = 'D:/Games/League/LeagueClientUx.exe';
+  const { sources } = f;
+  sources.set(lobby, f.target);
+  assert.deepEqual(await f.sandbox.nativeVideo.prepare(lobby), { prepared: true, followGame: 'league' });
+  const initial = await f.start({ hideCursor: false, hideBorder: true, windowMethod: 'auto' });
   const switchMatch = () => f.sandbox.nativeVideo.switchGame(initial.gameFollowId, match, 60,
     { hideCursor: false, hideBorder: true }, { width: 1920, height: 1080 });
   try {

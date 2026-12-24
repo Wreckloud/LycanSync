@@ -68,7 +68,7 @@ export function setNativeScreenRecordingDemand(track: MediaStreamTrack, required
 /** 持有页面侧视频帧队列及一个 helper 采集会话，负责停止与帧释放。 */
 export class NativeScreenVideoSession {
   readonly track: LocalVideoTrack;
-  private readonly captureSettings?: ScreenSharePreferences;
+  private readonly captureSettings: ScreenSharePreferences;
 
   get captureSessionId() { return this.sessionId; }
   get frameDimensions() {
@@ -157,7 +157,7 @@ export class NativeScreenVideoSession {
     this.maxFps = options.maxFps;
     this.recommendedQuality = options.recommendedQuality;
     this.deliveryFrameRate = options.maxFps;
-    this.captureSettings = options.captureSettings ? { ...options.captureSettings } : undefined;
+    this.captureSettings = options.captureSettings ? { ...options.captureSettings } : readScreenSharePreferences();
     this.captureFrameRate = options.maxFps;
     this.isCurrentCapture = options.isCurrentCapture;
     this.canReduceFrameRate = options.canReduceFrameRate;
@@ -268,9 +268,6 @@ export class NativeScreenVideoSession {
 
   private async startCapture(sourceId: string, discoveryId?: string): Promise<LocalVideoTrack> {
     this.startedAt = this.now();
-    const settings = this.captureSettings ?? readScreenSharePreferences();
-    if (settings.followGame && (!this.desktop.findNativeGameSource || !this.desktop.switchNativeGameVideo
-        || !this.desktop.endNativeGameFollow)) throw new Error('nativeGameFollowUnavailable');
     const ready = new Promise<void>((resolve, reject) => {
       this.startupResolve = resolve;
       this.startupReject = reject;
@@ -298,7 +295,7 @@ export class NativeScreenVideoSession {
         this.pendingSuspension = status;
       }
     });
-    this.startCommand = this.desktop.startNativeVideo(sourceId, this.maxFps, settings, this.resolution, discoveryId);
+    this.startCommand = this.desktop.startNativeVideo(sourceId, this.maxFps, this.captureSettings, this.resolution, discoveryId);
     try {
       const started = await this.startCommand;
       if (started.changed !== true || typeof started.sessionId !== 'string' || !started.sessionId) {
@@ -306,8 +303,9 @@ export class NativeScreenVideoSession {
       }
       this.sessionId = started.sessionId;
       this.sourceId = sourceId;
+      if (started.gameFollowId && (!this.desktop.findNativeGameSource || !this.desktop.switchNativeGameVideo
+          || !this.desktop.endNativeGameFollow)) throw new Error('nativeGameFollowUnavailable');
       this.gameFollowId = started.gameFollowId;
-      if (settings.followGame && !this.gameFollowId) throw new Error('nativeGameFollowUnavailable');
       const pendingFailure = this.pendingHelperFailure;
       this.pendingHelperFailure = undefined;
       if (pendingFailure?.sessionId === this.sessionId) throw new Error(pendingFailure.code);
@@ -460,9 +458,9 @@ export class NativeScreenVideoSession {
         // 启动超时由主进程统一控制；页面不能先超时并永久留下已在回收的会话。
         const started = await startCommand;
         if (typeof started.sessionId === 'string' && started.sessionId) this.sessionId ??= started.sessionId;
-        if (started.gameFollowId && started.gameFollowId !== endedGameFollowId) {
+        if (started.gameFollowId && started.gameFollowId !== endedGameFollowId && this.desktop.endNativeGameFollow) {
           this.gameFollowId = started.gameFollowId;
-          endFollow = this.desktop.endNativeGameFollow!(started.gameFollowId);
+          endFollow = this.desktop.endNativeGameFollow(started.gameFollowId);
           void endFollow.catch(() => {});
         }
       } catch {
@@ -727,7 +725,7 @@ export class NativeScreenVideoSession {
       this.pendingHelperFailure = undefined;
       this.pendingSuspension = undefined;
       const switchCommand = this.desktop.switchNativeGameVideo!(id, next.sourceId, this.maxFps,
-        this.captureSettings!, this.resolution);
+        this.captureSettings, this.resolution);
       this.startCommand = switchCommand;
       const started = await switchCommand.catch(error => {
         // 切换在停止旧来源之前也可能被拒绝；保留旧标识让最终清理仍能找到它。

@@ -1,4 +1,4 @@
-import { computed, createSSRApp, ref } from 'vue';
+import { computed, createSSRApp, reactive, ref } from 'vue';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { parse } from '@vue/compiler-sfc';
@@ -28,11 +28,12 @@ describe('共享选择器的声音范围说明', () => {
     expect(html.match(/<button[^>]*>仅共享画面/)?.[0]).not.toContain('disabled');
     expect(html.match(/<input[^>]*aria-label="共享音频"[^>]*>/)?.[0]).toContain('disabled');
   });
-  it('仅识别到联盟时展示跟随选项，说明大厅内容范围且默认不勾选', async () => {
-    expect(await renderPicker('process')).not.toContain('跟随英雄联盟');
+  it('仅识别到联盟时提示自动切换和大厅聊天范围，无需勾选', async () => {
+    const ordinary = await renderPicker('process');
+    expect(ordinary).not.toContain('大厅聊天');
     const html = await renderPicker('process', true, false, true);
-    expect(html).toContain('跟随英雄联盟大厅与对局（包括大厅聊天画面）');
-    expect(html.match(/<input[^>]*>跟随英雄联盟/)?.[0]).not.toContain('checked');
+    expect(html).toContain('英雄联盟会自动切换大厅和对局，大厅聊天也会共享。');
+    expect(html.match(/type="checkbox"/g)).toEqual(ordinary.match(/type="checkbox"/g));
   });
 
   it('开始共享只确认本次所选来源，普通窗口允许系统边框，游戏和整屏不扩大范围', () => {
@@ -41,14 +42,12 @@ describe('共享选择器的声音范围说明', () => {
     const statement = source.statements.find(statement => ts.isFunctionDeclaration(statement) && statement.name?.text === 'confirm')!;
     const compiled = ts.transpile(statement.getText(source), { target: ts.ScriptTarget.ES2022 });
     const captureSettings = ref<ScreenSharePreferences>({ hideCursor: true, hideBorder: true, windowMethod: 'auto' });
-    const emit = vi.fn(), canConfirm = ref(false), followGame = ref(false), pictureOnly = ref(false);
+    const emit = vi.fn(), canConfirm = ref(false), pictureOnly = ref(false);
     const props = { sourceType: 'window', followGameAvailable: true };
-    const confirm = runInNewContext(compiled + '; confirm', { captureSettings, emit, canConfirm, props, followGame, pictureOnly }) as () => void;
+    const confirm = runInNewContext(compiled + '; confirm', { captureSettings, emit, canConfirm, props, pictureOnly }) as () => void;
     confirm(); expect(emit).not.toHaveBeenCalled();
     canConfirm.value = true; confirm();
     expect(emit).toHaveBeenLastCalledWith('confirm', { hideCursor: true, hideBorder: false, windowMethod: 'auto' }, false);
-    followGame.value = true; confirm();
-    expect(emit).toHaveBeenLastCalledWith('confirm', { hideCursor: true, hideBorder: false, windowMethod: 'auto', followGame: 'league' }, false);
     captureSettings.value.windowMethod = 'game'; confirm();
     expect(emit).toHaveBeenLastCalledWith('confirm', { hideCursor: true, hideBorder: true, windowMethod: 'game' }, false);
     props.sourceType = 'screen'; pictureOnly.value = true; confirm();
@@ -71,13 +70,15 @@ describe('共享选择器的声音范围说明', () => {
     const source = ts.createSourceFile('Picker.ts', script, ts.ScriptTarget.Latest, true);
     const statement = source.statements.find(statement => ts.isVariableStatement(statement) && statement.declarationList.declarations.some(d => ts.isIdentifier(d.name) && d.name.text === 'borderNotice'))!;
     const compiled = ts.transpile(statement.getText(source), { target: ts.ScriptTarget.ES2022 });
-    const props = { sourceType: 'window' }, captureSettings = ref({ windowMethod: 'auto' }), borderSupport = ref<boolean>();
+    const props = reactive({ sourceType: 'window', followGameAvailable: false });
+    const captureSettings = ref({ windowMethod: 'auto' }), borderSupport = ref<boolean>();
     const notice = runInNewContext(compiled + '; borderNotice', { computed, props, captureSettings, borderSupport }) as { value: string };
     expect(notice.value).toContain('仍可能显示');
     borderSupport.value = false; expect(notice.value).toContain('部分窗口支持无框采集');
     captureSettings.value.windowMethod = 'window'; expect(notice.value).toContain('Windows 会显示系统边框');
     borderSupport.value = true; expect(notice.value).toContain('仍可能显示');
     captureSettings.value.windowMethod = 'game'; expect(notice.value).toBe('');
+    props.followGameAvailable = true; expect(notice.value).toContain('大厅使用窗口采集');
     props.sourceType = 'screen'; expect(notice.value).toBe('');
   });
   it.each([false, true])('系统混音勾选 %s 时都说明全部声音范围', async (checked) => {
@@ -88,7 +89,7 @@ describe('共享选择器的声音范围说明', () => {
 
   it('系统混音和边框说明分别可见，边框不进入会滚动的反馈槽', async () => {
     const html = await renderPicker('systemMix', true, true);
-    expect(html).toMatch(/<p class="capture-border-notice"[^>]*>[^<]*系统边框[^<]*<\/p>/);
+    expect(html).toMatch(/<p class="capture-notice"[^>]*>[^<]*系统边框[^<]*<\/p>/);
     const footer = html.slice(html.indexOf('<footer'));
     const feedback = footer.slice(footer.indexOf('class="inline-feedback'), footer.indexOf('class="capture-confirm'));
     expect(feedback).toContain('全部电脑声音');

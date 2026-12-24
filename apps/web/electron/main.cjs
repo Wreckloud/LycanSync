@@ -107,6 +107,7 @@ const apiRoutePolicies = new Map([
   ['PUT /api/auth/me', { maxBodyBytes: 3 * 1024 * 1024 }],
   ['POST /api/auth/logout', { clearsSession: true }],
   ['POST /api/rtc/token', {}],
+  ['POST /api/rtc/voice-groups', { requiresSession: true }],
   ['GET /api/rtc/voice-session', { requiresSession: true }],
   ['POST /api/rtc/voice-session/activate', { requiresSession: true }],
   ['POST /api/rtc/voice-session/leave', { requiresSession: true }],

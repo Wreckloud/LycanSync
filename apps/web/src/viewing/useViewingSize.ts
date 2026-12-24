@@ -107,7 +107,8 @@ export function useViewingSize(panel: Ref<HTMLElement | null>, options: ViewingS
       const memberHeight = options.detached() ? memberPanel?.offsetHeight ?? 0
         : memberPanel?.parentElement?.scrollHeight ?? memberPanel?.offsetHeight ?? 0;
       const handleHeight = overlay?.querySelector<HTMLElement>('.viewing-fold')?.offsetHeight ?? 0;
-      maximumHeight.value = Math.max(0, Math.floor(availableHeight - memberHeight - handleHeight));
+      const tabsHeight = overlay?.querySelector<HTMLElement>('.voice-tabs:not(.is-solo)')?.offsetHeight ?? 0;
+      maximumHeight.value = Math.max(0, Math.floor(availableHeight - memberHeight - handleHeight - tabsHeight));
       const preferredHeight = options.preferredHeight();
       const requestedHeight = options.expanded() || options.detached() || preferredHeight === 'max' ? maximumHeight.value : preferredHeight ?? 480;
       height.value = Math.max(minimumHeight.value, Math.min(maximumHeight.value, requestedHeight));

@@ -5,6 +5,8 @@ import io.livekit.android.ConnectOptions
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room
+import io.livekit.android.room.participant.Participant
+import io.livekit.android.room.participant.ParticipantTrackPermission
 import io.livekit.android.room.participant.RemoteParticipant
 import io.livekit.android.room.track.LocalTrackPublication
 import io.livekit.android.room.track.RemoteTrackPublication
@@ -52,6 +54,10 @@ internal class VoiceCall(
     private var cleanup: Job? = null
     private val closed get() = !lifetime.isActive
 
+    val participantSid get() = activeSid
+    var metadata = ""
+        private set
+    private var groups = VoiceGroups()
     private val screens = ScreenTracks()
     data class Member(val identity: String, val name: String, val speaking: Boolean, val mic: Boolean,
                       val self: Boolean, val screen: String?, val audio: Boolean)
@@ -64,7 +70,7 @@ internal class VoiceCall(
     private fun refreshVideos() {
         val active = !closed && activeSid != null && authorized()
         val people = if (active) room.remoteParticipants.values else emptyList()
-        videosChanged(room, screens.refresh(people))
+        videosChanged(room, screens.refresh(people, groups))
     }
 
     private fun stopViewing() {
@@ -77,10 +83,10 @@ internal class VoiceCall(
         return (room.remoteParticipants.values + local).mapNotNull { person ->
             val identity = person.identity?.value ?: return@mapNotNull null
             val remote = person as? RemoteParticipant
-            val screen = remote?.let(ScreenTracks::screen)
-            Member(identity, person.name.orEmpty(), person.isSpeaking,
+            val screen = remote?.takeIf { groups.canWatch(identity) }?.let(ScreenTracks::screen)
+            Member(identity, person.name.orEmpty(), groups.same(identity) && person.isSpeaking,
                 if (person === local) microphone else person.isMicrophoneEnabled, person === local, screen?.sid,
-                screen != null && ScreenTracks.audio(remote) != null)
+                screen != null && groups.same(identity) && ScreenTracks.audio(remote) != null)
         }
     }
 
@@ -109,9 +115,9 @@ internal class VoiceCall(
                         connectionChanged.trySend(Unit)
                         if (activeSid != null && !authorized()) stop("语音授权已失效，请重新加入。")
                     }
-                    // 新成员可能已带着轨道进入，不能只等后续发布事件。
-                    is RoomEvent.ParticipantConnected -> subscribeMicrophones(event.participant)
-                    is RoomEvent.TrackPublished -> subscribe(event.publication as? RemoteTrackPublication)
+                    is RoomEvent.RoomMetadataChanged, is RoomEvent.ParticipantConnected,
+                    is RoomEvent.ParticipantDisconnected -> if (activeSid != null) syncGroups()
+                    is RoomEvent.TrackPublished -> subscribe(event.participant, event.publication as? RemoteTrackPublication)
                     is RoomEvent.Reconnecting -> reconnecting()
                     // 激活需要继续收权限事件，不能在事件循环里等待激活完成。
                     is RoomEvent.Reconnected -> launch { authorize(false) }
@@ -123,7 +129,7 @@ internal class VoiceCall(
                     stopViewing()
                     screenFailed()
                 }
-                val tracksChanged = event is RoomEvent.TrackSubscriptionPermissionChanged ||
+                val tracksChanged = event is RoomEvent.RoomMetadataChanged || event is RoomEvent.TrackSubscriptionPermissionChanged ||
                     event is RoomEvent.TrackSubscribed || event is RoomEvent.TrackUnsubscribed ||
                     event is RoomEvent.ParticipantConnected || event is RoomEvent.ParticipantDisconnected ||
                     event is RoomEvent.TrackPublished || event is RoomEvent.TrackUnpublished ||
@@ -163,20 +169,36 @@ internal class VoiceCall(
             return
         }
         activeSid = sid
-        room.remoteParticipants.values.forEach(::subscribeMicrophones)
+        syncGroups()
+        if (closed) return
         changed("connected", false, "")
         if (openMicrophone) microphone(true)
     }
 
-    private fun subscribeMicrophones(participant: RemoteParticipant) {
-        participant.trackPublications.values.forEach { subscribe(it as? RemoteTrackPublication) }
+    private fun syncGroups() {
+        val self = local.identity?.value ?: return
+        metadata = room.metadata.orEmpty()
+        groups = try {
+            VoiceGroups.read(metadata, self)
+        } catch (failure: org.json.JSONException) {
+            stop("无法确认分组，已退出语音。请重新加入。")
+            return
+        }
+        // 手机上的本地发布只有麦克风。先限制听众，再按归属订阅远端声音。
+        val people = room.remoteParticipants.values
+        local.setTrackSubscriptionPermissions(false, people.mapNotNull { person ->
+            val identity = person.identity?.value ?: return@mapNotNull null
+            if (groups.same(identity)) ParticipantTrackPermission(participantIdentity = identity, allTracksAllowed = true) else null
+        })
+        for (person in people) {
+            person.trackPublications.values.forEach { subscribe(person, it as? RemoteTrackPublication) }
+        }
     }
 
-    private fun subscribe(track: RemoteTrackPublication?) {
-        // 语音不需要拉取未点开的画面和共享声音。
-        if (track?.source == Track.Source.MICROPHONE && !track.isDesired && activeSid != null && authorized()) {
-            track.setSubscribed(true)
-        }
+    private fun subscribe(person: Participant, track: RemoteTrackPublication?) {
+        if (track?.source != Track.Source.MICROPHONE || activeSid == null || !authorized()) return
+        val desired = person.identity?.value?.let(groups::same) == true
+        if (track.isDesired != desired) track.setSubscribed(desired)
     }
 
     fun microphone(enabled: Boolean) {

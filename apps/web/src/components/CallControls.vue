@@ -272,7 +272,8 @@ onScopeDispose(() => {
           <button v-if="desktop && sharing" type="button" class="call-menu-action" :disabled="shareBusy || recordingBusy || shareAudioRestricted"
             @click="closeMenu(true); emit('changeSource')"><MonitorUp :size="15" />更改共享画面…</button>
           <button v-if="desktop && !sharing && gameName" type="button" class="call-menu-action call-menu-indented" :disabled="shareBusy || shareLimitReached"
-            :title="`快速共享 ${gameName}`" @click="closeMenu(true); emit('shareGame')"><span>快速共享 {{ gameName }}</span></button>
+            :title="gameName === '英雄联盟' ? '自动切换大厅和对局，大厅聊天也会共享。' : `快速共享 ${gameName}`"
+            @click="closeMenu(true); emit('shareGame')"><span>快速共享 {{ gameName }}</span></button>
           <button v-if="desktop" type="button" class="call-menu-action call-menu-indented" :disabled="recordingBusy || shareBusy || shareAudioRestricted || (!sharing && shareLimitReached)"
             @click="closeMenu(true); sharing ? emit('recording') : emit('shareAndRecord')">
             {{ recordingActive ? `停止录制 · ${recordingElapsed}` : sharing ? '开始录制' : '开始共享并录制' }}

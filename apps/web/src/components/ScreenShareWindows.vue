@@ -10,11 +10,14 @@ import type { useRtcRoom } from '../rtc/useRtcRoom';
 import { useScreenShareWindows, type ControlWindow } from '../viewing/useScreenShareWindows';
 import { useScreenShareLayout } from '../viewing/useScreenShareLayout';
 import ScreenShareViewer from './ScreenShareViewer.vue';
+import VoiceGroupTabs from './VoiceGroupTabs.vue';
+import type { VoiceGroups } from '../rtc/voiceGroups';
 import CallViewingPanel from './CallViewingPanel.vue';
 import WatchingWindow from './WatchingWindow.vue';
 import HorizontalScroll from './HorizontalScroll.vue';
 
 const props = defineProps<{
+  groups?: VoiceGroups | null;
   rtc: UnwrapNestedRefs<ReturnType<typeof useRtcRoom>>;
   inlineTarget: HTMLElement | null;
   inlineVisible: boolean;
@@ -27,8 +30,12 @@ const props = defineProps<{
   controlPlaceholder: (identity: string) => string;
 }>();
 const emit = defineEmits<{ notice: [message: string]; toggleShareAudio: [identity: string]; changeShareVolume: [identity: string, volume: number]; requestControl: [identity: string] }>();
+const visibleParticipants = computed(() => {
+  const groups = props.groups;
+  return groups ? props.rtc.participants.filter(participant => groups.visible(participant.identity)) : props.rtc.participants;
+});
 const view = reactive(useScreenShareLayout({
-  room: () => props.rtc.room, participants: () => props.rtc.participants,
+  room: () => props.rtc.room, participants: () => visibleParticipants.value,
   revision: () => props.rtc.revision, status: () => props.rtc.status,
   session: identity => props.rtc.remoteControlShares[identity]?.shareSessionId,
   timings: () => props.rtc.shareTimings,
@@ -75,8 +82,31 @@ const watchingCardsOnly = computed(() => watchingPanel.value?.cardsOnly ?? false
 const resizing = computed(() => inlinePanel.value?.resizing ?? false);
 const headerReveal = computed(() => inlinePanel.value?.memberBlend ?? 0);
 const inlineExpanded = computed(() => inlineWatching.value && !folded.value && !stageHidden.value);
-watch([() => props.rtc.room, detached], () => { folded.value = false; stageHidden.value = false; });
-watch(() => view.mode, mode => { if (mode === 'collapsed') stageHidden.value = false; });
+let resumeGrid = false;
+watch([() => props.rtc.room, detached], () => {
+  folded.value = false;
+  stageHidden.value = false;
+  resumeGrid = false;
+});
+const replacingMembers = ref(false);
+watch([() => view.mode, inlineExpanded], ([mode, open], [previous, wasOpen]) => {
+  if (mode === 'collapsed') stageHidden.value = false;
+  // 只有从聚焦直接换组才交接成员行高度。手柄重新展开时应走原动画。
+  replacingMembers.value = wasOpen && open && previous === 'focus' && mode === 'grid' && view.focused === null;
+});
+// 只在跨组预览时把聚焦切成网格，原地加入不能再打断正在看的画面。
+watch([() => props.groups?.selected, () => props.groups?.joined, () => props.groups?.locked, () => props.groups?.version],
+  ([selected], [previous]) => {
+    if (!props.groups) return;
+    const wasWatching = inlineExpanded.value || resumeGrid;
+    if (selected !== previous && inlineExpanded.value && view.mode === 'focus' && view.membersVisible) {
+      // 成员行收起后释放的高度留给网格，手柄仍在原位。
+      const panel = props.inlineTarget?.querySelector<HTMLElement>('.call-viewing-panel');
+      if (panel) view.height = panel.getBoundingClientRect().height;
+    }
+    view.refreshGroup(wasWatching && (selected !== previous || resumeGrid));
+    resumeGrid = wasWatching && view.shares.length === 0;
+  });
 const returning = ref(false);
 let returnTimer: ReturnType<typeof setTimeout> | undefined;
 const focusedIdentity = computed(() => view.mode === 'focus' ? view.focusedShare?.participant.identity : undefined);
@@ -167,9 +197,21 @@ defineExpose({ closeAll, disarmAll: windows.disarmAll, count, inlineExpanded, in
       @detach="detachWatching" @notice="emit('notice', $event)">
       <template #control="{ identity }"><slot name="control" :identity="identity" /></template>
       <template #default="{ previewsMounted }">
-        <HorizontalScroll label="语音成员" :center-key="watching ? undefined : focusedIdentity"><TransitionGroup name="member-card" tag="div" class="viewing-member-strip" appear @before-leave="($event as HTMLElement).inert = true"><slot :select="select" :visible="inlineVisible && !folded" :previews-mounted="previewsMounted" :focused-identity="stageHidden ? undefined : focusedIdentity" :watching-elsewhere="!!watching" /></TransitionGroup></HorizontalScroll>
+        <div v-if="groups?.locked" class="voice-preview-list" aria-label="仅组内可看">
+          <span class="private-preview-label">仅组内可看</span>
+          <template v-for="participant in rtc.participants" :key="participant.identity">
+            <span v-if="groups.membership[participant.identity] === groups.selected" class="voice-preview-member">
+              <img v-if="avatar(participant.identity)" :src="avatar(participant.identity)" alt="" />
+              <i v-else>{{ participant.name?.slice(0, 1) }}</i>
+              <strong>{{ participant.name }}</strong>
+            </span>
+          </template>
+        </div>
+        <HorizontalScroll v-else label="语音成员" :center-key="watching ? undefined : focusedIdentity"><TransitionGroup name="member-card" tag="div" class="viewing-member-strip" appear @before-leave="($event as HTMLElement).inert = true"><slot :participants="visibleParticipants" :select="select" :visible="inlineVisible && !folded" :previews-mounted="previewsMounted" :focused-identity="stageHidden ? undefined : focusedIdentity" :watching-elsewhere="!!watching" /></TransitionGroup></HorizontalScroll>
       </template>
     </CallViewingPanel>
+    <VoiceGroupTabs v-if="groups && !detached && !view.expanded" :rooms="groups" :replacing-members="replacingMembers"
+      :will-collapse="id => inlineExpanded && !rtc.participants.some(member => member.isScreenShareEnabled && groups?.visible(member.identity, id))" />
   </Teleport>
   <Teleport v-if="watching?.target" :to="watching.target">
     <WatchingWindow :viewer-window="watching.window" :group-name="groupName">
@@ -180,7 +222,7 @@ defineExpose({ closeAll, disarmAll: windows.disarmAll, count, inlineExpanded, in
         @return="returnWatching" @notice="emit('notice', $event)">
         <template #control="{ identity }"><slot name="control" :identity="identity" /></template>
         <template #default="{ previewsMounted }">
-          <HorizontalScroll label="语音成员" :center-key="watchingCardsOnly ? undefined : focusedIdentity"><TransitionGroup name="member-card" tag="div" class="viewing-member-strip" @before-leave="($event as HTMLElement).inert = true"><slot :select="selectWatching" :visible="true" :previews-mounted="previewsMounted" :focused-identity="watchingCardsOnly ? undefined : focusedIdentity" :watching-elsewhere="false" /></TransitionGroup></HorizontalScroll>
+          <HorizontalScroll label="语音成员" :center-key="watchingCardsOnly ? undefined : focusedIdentity"><TransitionGroup name="member-card" tag="div" class="viewing-member-strip" @before-leave="($event as HTMLElement).inert = true"><slot :participants="visibleParticipants" :select="selectWatching" :visible="true" :previews-mounted="previewsMounted" :focused-identity="watchingCardsOnly ? undefined : focusedIdentity" :watching-elsewhere="false" /></TransitionGroup></HorizontalScroll>
         </template>
       </CallViewingPanel>
     </WatchingWindow>

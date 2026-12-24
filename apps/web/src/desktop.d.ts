@@ -290,7 +290,7 @@ interface Window {
     cancelNativeVideoSourceThumbnails(pickerId: string): void;
     getScreenShareSupport(): Promise<{ hideCursor: boolean; hideBorder: boolean }>;
     startNativeVideo(sourceId: string, maxFps: number, settings: { hideCursor: boolean; hideBorder: boolean;
-      windowMethod?: 'auto' | 'game' | 'window'; followGame?: 'league' }, resolution: { width: number; height: number }, discoveryId?: string): Promise<{ sessionId: string; changed: boolean; gameFollowId?: string }>;
+      windowMethod?: 'auto' | 'game' | 'window' }, resolution: { width: number; height: number }, discoveryId?: string): Promise<{ sessionId: string; changed: boolean; gameFollowId?: string }>;
     findNativeGameSource(id: string): Promise<{ sourceId: string | null }>;
     switchNativeGameVideo(id: string, sourceId: string, maxFps: number, settings: import('./settings/screenSharePreferences').ScreenSharePreferences,
       resolution: { width: number; height: number }): Promise<{ sessionId: string; changed: boolean; gameFollowId?: string; suspended?: boolean }>;

@@ -136,10 +136,11 @@ class VoiceService : Service() {
     }
 
     private var lastMembers = emptyList<VoiceCall.Member>()
+    private var lastMetadata = ""
 
     private fun updateMembers() {
         val next = call?.members().orEmpty()
-        if (lastMembers == next) return
+        if (lastMembers == next && lastMetadata == call?.metadata) return
         lastMembers = next
         sync()
     }
@@ -159,7 +160,9 @@ class VoiceService : Service() {
                 .put("speaking", member.speaking).put("mic", member.mic).put("self", member.self)
                 .put("screen", member.screen).put("audio", member.audio))
         }
-        send(JSONObject().put("members", people).put("screenFailed", screenFailed)
+        lastMetadata = call?.metadata.orEmpty()
+        send(JSONObject().put("participantSid", call?.participantSid).put("voiceGroups", lastMetadata)
+            .put("members", people).put("screenFailed", screenFailed)
             .put("phase", phase).put("groupId", group?.toString() ?: JSONObject.NULL)
             .put("microphone", microphone).put("notice", notice).toString())
     }

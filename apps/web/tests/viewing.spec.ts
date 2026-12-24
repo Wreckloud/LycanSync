@@ -73,6 +73,7 @@ test.beforeEach(async ({ page }, testInfo) => {
 import { ref, shallowRef, markRaw } from ${JSON.stringify(vuePath)};
 import { LocalVideoTrack, RemoteAudioTrack, RemoteVideoTrack, RemoteTrackPublication, Track, TrackEvent, RoomEvent } from ${JSON.stringify(livekitPath)};
 import { useScreenAnnotations } from '/src/rtc/screenAnnotations.ts';
+import { createVoiceGroups } from '/src/rtc/voiceGroups.ts';
 import { startRoomLatency } from '/src/rtc/roomLatency.ts';
 export function useRtcRoom(options) {
   const revision = ref(0), status = ref('idle'), room = shallowRef(null), participants = shallowRef([]);
@@ -280,6 +281,7 @@ export function useRtcRoom(options) {
     for (const { video, source } of screenSources.values()) { video.stop(); source.stop(); }
   }, { once: true });
   return { revision, status, room, participants, notice: ref(''), busySources,
+    voiceGroups: createVoiceGroups(local.identity, 'viewing-group-0', () => 'PA_viewing'),
     async startApplicationAudio() { throw new Error('此观看测试未模拟应用声音采集'); },
     async stopApplicationAudio() {},
     get screenShareActive() { void revision.value; return local.isScreenShareEnabled; },

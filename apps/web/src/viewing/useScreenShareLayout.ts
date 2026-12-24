@@ -52,6 +52,14 @@ export function useScreenShareLayout(options: LayoutOptions) {
     mode.value = 'grid';
   }
 
+  function refreshGroup(showGrid: boolean) {
+    if (showGrid) {
+      focused.value = null;
+      mode.value = 'grid';
+    }
+    sync();
+  }
+
   function collapse() {
     expanded.value = false;
     focused.value = null;
@@ -97,5 +105,5 @@ export function useScreenShareLayout(options: LayoutOptions) {
   watch(options.revision, sync, { flush: 'sync' });
   if (options.timings) watch(options.timings, sync);
   onScopeDispose(reset);
-  return { mode, shares, focused, focusedShare, displayed, membersVisible, height, expanded, select, grid, collapse, reset };
+  return { mode, shares, focused, focusedShare, displayed, membersVisible, height, expanded, select, grid, refreshGroup, collapse, reset };
 }

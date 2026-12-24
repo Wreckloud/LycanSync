@@ -25,6 +25,7 @@ export function useVoiceOverlay(options: {
   microphone: () => boolean;
   listening: () => boolean;
   localSpeaking: () => boolean;
+  audible?: (identity: string) => boolean;
   avatar: (identity: string) => string;
   bridge?: VoiceOverlayBridge;
   storage?: Pick<Storage, 'getItem' | 'setItem'>;
@@ -56,7 +57,8 @@ export function useVoiceOverlay(options: {
     const status: VoiceOverlaySnapshot['status'] = rtcStatus === 'connected' || rtcStatus === 'reconnecting' ? rtcStatus : 'hidden';
     // 入房过程中 SDK 已创建本地成员，但尚未分配身份。
     const room = status === 'hidden' ? null : options.room();
-    const members: Participant[] = room ? [room.localParticipant, ...room.remoteParticipants.values()] : [];
+    const members: Participant[] = room
+      ? [room.localParticipant, ...[...room.remoteParticipants.values()].filter(member => options.audible?.(member.identity) !== false)] : [];
     const portraits = members.map(({ identity }) => ({ identity, avatar: options.avatar(identity) }));
     return { room, status, members, portraits };
   }

@@ -1,4 +1,5 @@
 import { computed, markRaw, onScopeDispose, ref, shallowRef, watch } from 'vue';
+import { createVoiceGroups, type VoiceGroups } from './voiceGroups';
 import { useNotice } from '../feedback/useNotice';
 import type { ScreenShareOutcome } from '../diagnostics/screenShareFailure';
 import {
@@ -159,6 +160,7 @@ function reportNativeAudioCleanupFailure(error: unknown) {
 export function useRtcRoom(options?: RtcRoomOptions) {
   const revision = ref(0);
   const speakerRevision = ref(0);
+  const voiceGroups = shallowRef<VoiceGroups | null>(null);
   const activeRoom = shallowRef<Room | null>(null);
   const pendingJoin = shallowRef<AbortController | null>(null);
   let voiceOperation: string | undefined;
@@ -247,7 +249,9 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   }
   let music: ApplicationAudioPublication | undefined;
   let nativeScreenAudioSession: NativeScreenAudioSession | null = null;
+  const canWatch = (owner: string, viewer: string) => voiceGroups.value?.canWatch(owner, viewer) ?? false;
   const remoteControl = new RemoteControlSession({
+    canWatch,
     currentRoom: () => activeRoom.value,
     isCurrentRoom: (candidate) => activeRoom.value === candidate && status.value === 'connected',
     currentShare: () => screenShareResource?.remoteShare ?? null,
@@ -270,11 +274,13 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     const publication = currentRoom.localParticipant.getTrackPublication(Track.Source.ScreenShare);
     const registry = tracksByRoom.get(currentRoom);
     if (!publication?.track || !registry || registry.publishedSids.get(publication.track) !== publication.trackSid) return null;
-    return { sid: publication.trackSid, onlyViewer: registry.controllers.get(publication.track) };
+    return { sid: publication.trackSid, scope: voiceGroups.value?.current?.restricted ? voiceGroups.value.joined : 0,
+      onlyViewer: registry.controllers.get(publication.track) };
   }
   const annotations = markRaw(useScreenAnnotations({
     room: () => status.value === 'connected' ? activeRoom.value : null,
     localShare: annotationShare,
+    canView: canWatch,
     avatar: options?.annotationAvatar,
     avatarFor: options?.annotationAvatarFor,
   }));
@@ -306,12 +312,45 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     if (sessionId) desktop.updateScreenAnnotationOverlay(sessionId, paths);
   }, { flush: 'sync' });
 
+  function sameGroup(identity: string) {
+    return voiceGroups.value?.sameGroup(identity) ?? false;
+  }
+
+  function applyRemoteAudioSubscription(participant: RemoteParticipant) {
+    const same = sameGroup(participant.identity);
+    for (const publication of participant.audioTrackPublications.values()) {
+      const subscribed = same && (publication.source !== Track.Source.Microphone
+        || remoteAudioSubscriptions.get(accountIdentity(participant.identity)) !== false);
+      if (publication.isDesired !== subscribed) publication.setSubscribed(subscribed);
+    }
+  }
+
+  // 浏览页签不参与音频订阅或本机发布权限，只有房间确认的归属变更才更新它们。
+  watch(() => voiceGroups.value?.version, (_, previous) => {
+    if (previous === undefined) return;
+    const currentRoom = activeRoom.value;
+    const groups = voiceGroups.value;
+    if (!currentRoom || !groups || status.value !== 'connected') return;
+    updateTrackSubscriptionPermissions(currentRoom);
+    // LiveKit 会让新订阅等待正在处理的退订，先在同一轮发出同组订阅。
+    const outside: RemoteParticipant[] = [];
+    for (const participant of currentRoom.remoteParticipants.values()) {
+      if (groups.sameGroup(participant.identity)) applyRemoteAudioSubscription(participant);
+      else outside.push(participant);
+      if (!groups.canWatch(participant.identity, groups.self)) annotations.forgetPeer(participant.identity);
+    }
+    outside.forEach(applyRemoteAudioSubscription);
+    remoteControl.syncVisibility(currentRoom);
+  }, { flush: 'sync' });
+
   function updateTrackSubscriptionPermissions(currentRoom: Room) {
     if (activeRoom.value !== currentRoom) return;
     const registry = tracksByRoom.get(currentRoom);
     const permissions: ParticipantTrackPermission[] = [...currentRoom.remoteParticipants.keys()].map(
       (participantIdentity) => ({ participantIdentity, allowAll: false,
         allowedTrackSids: [...(registry?.publishedSids.entries() ?? [])]
+          .filter(([track]) => sameGroup(participantIdentity) || (track.source === Track.Source.ScreenShare
+            && canWatch(currentRoom.localParticipant.identity, participantIdentity)))
           .filter(([track]) => !registry?.controllers.has(track) || registry.controllers.get(track) === participantIdentity)
           .map(([, sid]) => sid) }),
     );
@@ -544,6 +583,8 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       // TODO: 根据异地实测调整共享画质，并记录连接类型、RTT、丢包和码率以排查代理影响。
       unassignedPlaybackContext ??= new AudioContext();
       joiningRoom = markRaw(new Room({
+        // 分组切换会重新协商音频订阅，收发分离避免打断本机的共享编码。
+        singlePeerConnection: false,
         // 小预览与独立观看按可见用途合并需求，不因观看路数自动限制主画面质量。
         adaptiveStream: false,
         dynacast: true,
@@ -580,13 +621,15 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         }
       });
       // 3. SDK 实例保持原样；事件更新数组与版本，驱动 Vue 重读成员和轨道状态。
-      const applyRemoteAudioSubscription = (participant: RemoteParticipant) => {
-        const subscribed = remoteAudioSubscriptions.get(accountIdentity(participant.identity));
-        const publication = participant.getTrackPublication(Track.Source.Microphone);
-        if (subscribed !== undefined && publication && publication.isDesired !== subscribed) {
-          publication.setSubscribed(subscribed);
+      function syncGroups(metadata?: string) {
+        if (activeRoom.value !== currentRoom || !voiceGroups.value) return;
+        try { voiceGroups.value.sync(metadata); }
+        catch {
+          void leave();
+          notice.value = '无法确认分组，已退出语音。请重新加入。';
         }
-      };
+      }
+      currentRoom.on(RoomEvent.RoomMetadataChanged, syncGroups);
       const refresh = () => {
         if (activeRoom.value !== currentRoom) return;
         revision.value++;
@@ -622,7 +665,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       });
       currentRoom.on(RoomEvent.ParticipantConnected, (participant) => {
         updateTrackSubscriptionPermissions(currentRoom);
-        if (remoteEventsEnabled) options?.events?.participantJoined?.(participant.identity);
+        if (remoteEventsEnabled && sameGroup(participant.identity)) options?.events?.participantJoined?.(participant.identity);
         if (remoteEventsEnabled) remoteControl.announceParticipant(currentRoom, participant.identity);
         refresh();
       });
@@ -631,12 +674,12 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         updateTrackSubscriptionPermissions(currentRoom);
         remoteControl.participantDisconnected(currentRoom, participant.identity);
         if (activeRoom.value === currentRoom) annotations.forgetPeer(participant.identity);
-        if (remoteEventsEnabled) options?.events?.participantLeft?.(participant.identity);
+        if (remoteEventsEnabled && sameGroup(participant.identity)) options?.events?.participantLeft?.(participant.identity);
         refresh();
       });
       currentRoom.on(RoomEvent.TrackPublished, (publication, participant) => {
         applyRemoteAudioSubscription(participant);
-        if (remoteEventsEnabled && publication.source === Track.Source.ScreenShare) {
+        if (remoteEventsEnabled && participant && sameGroup(participant.identity) && publication.source === Track.Source.ScreenShare) {
           options?.events?.screenShareStarted?.();
         }
         refresh();
@@ -674,7 +717,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
           remoteControl.trackUnpublished(currentRoom, participant.identity, publication.trackSid);
           if (activeRoom.value === currentRoom) annotations.forgetPeer(participant.identity, publication.trackSid);
         }
-        if (remoteEventsEnabled && publication.source === Track.Source.ScreenShare) {
+        if (remoteEventsEnabled && participant && sameGroup(participant.identity) && publication.source === Track.Source.ScreenShare) {
           options?.events?.screenShareStopped?.();
         }
         refresh();
@@ -695,7 +738,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         const identity = participantInfo.identity;
         const participant = currentRoom.remoteParticipants.get(identity);
         const isCurrentParticipant = () => activeRoom.value === currentRoom
-          && currentRoom.remoteParticipants.get(identity) === participant;
+          && sameGroup(identity) && currentRoom.remoteParticipants.get(identity) === participant;
         if (!participant || !isCurrentParticipant() || !remoteEventsEnabled || receivedEntranceSounds.has(identity)
           || !isSupportedEntranceSoundType(reader.info.mimeType)
           || typeof reader.info.size !== 'number' || reader.info.size <= 0
@@ -740,6 +783,11 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         if (connectionState === ConnectionState.Connected) {
           if (operation && !activeSid) return;
           const reconnected = status.value === 'reconnecting';
+          if (reconnected) {
+            syncGroups(currentRoom.metadata);
+            if (activeRoom.value !== currentRoom) return;
+            currentRoom.remoteParticipants.forEach(applyRemoteAudioSubscription);
+          }
           if (operation && reconnected && stoppingCapture) {
             // 完整重连只复核原操作，绝不重新请求接管。旧连接的采集和远控不转移。
             const version = ++reconnectVersion;
@@ -838,6 +886,9 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         await currentRoom.disconnect();
         return false;
       }
+      const groups = createVoiceGroups(currentRoom.localParticipant.identity, groupId, () => currentRoom.localParticipant.sid);
+      groups.sync(currentRoom.metadata);
+      voiceGroups.value = groups;
       currentRoom.remoteParticipants.forEach(applyRemoteAudioSubscription);
       updateTrackSubscriptionPermissions(currentRoom);
       refresh();
@@ -925,6 +976,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
       }
     }
     activeRoom.value = null;
+    voiceGroups.value = null;
     const currentPlaybackContext = playbackContext.value;
     playbackContext.value = null;
     const roomTracks = currentRoom ? tracksByRoom.get(currentRoom) : undefined;
@@ -1826,7 +1878,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     const currentRoom = activeRoom.value;
     if (!currentRoom || currentRoom.state !== ConnectionState.Connected
       || !isSupportedEntranceSoundType(file.type) || file.size <= 0 || file.size > ENTRANCE_SOUND_MAX_BYTES) return false;
-    const destinationIdentities = [...currentRoom.remoteParticipants.keys()];
+    const destinationIdentities = [...currentRoom.remoteParticipants.keys()].filter(sameGroup);
     if (!destinationIdentities.length) return true;
     try {
       await currentRoom.localParticipant.sendFile(file, {
@@ -1844,9 +1896,8 @@ export function useRtcRoom(options?: RtcRoomOptions) {
 
   function setRemoteAudioSubscribed(identity: string, subscribed: boolean) {
     remoteAudioSubscriptions.set(accountIdentity(identity), subscribed);
-    const publication = activeRoom.value?.remoteParticipants.get(identity)
-      ?.getTrackPublication(Track.Source.Microphone);
-    if (publication && publication.isDesired !== subscribed) publication.setSubscribed(subscribed);
+    const participant = activeRoom.value?.remoteParticipants.get(identity);
+    if (participant) applyRemoteAudioSubscription(participant);
   }
 
   async function toggleMedia(source: MediaSource, stopSource: MicrophoneStopSource = 'microphoneButton') {
@@ -2069,7 +2120,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     }
   }
 
-  return { revision, speakerRevision, room, playbackContext, status, joinStage, participants, notice, noticeEvent, needsAudioPlayback, busySources, screenShareActive,
+  return { revision, speakerRevision, voiceGroups, room, playbackContext, status, joinStage, participants, notice, noticeEvent, needsAudioPlayback, busySources, screenShareActive,
     screenShareStarting, monitorSharePending, startApplicationAudio, stopApplicationAudio, applicationAudioSource, applicationAudioBusy,
     listening, microphoneIntent, microphoneEnabled,
     currentScreenShareQuality, currentCustomScreenShareQuality, screenShareQualityBusy, setScreenShareQuality,

@@ -65,6 +65,8 @@ public final class ChatOriginCheck {
         check(HOME + "api/groups/1/messages", "POST", false, API);
         check(HOME + "api/rtc/room-summary?groupId=1", "GET", false, API);
         check(HOME + "api/rtc/room-occupancies", "GET", false, API);
+        check(HOME + "api/rtc/voice-groups", "POST", false, API);
+        check(HOME + "api/rtc/voice-groups", "GET", false, BLOCKED);
         check(HOME + "api/rtc/voice-time", "GET", false, API);
         check(HOME + "api/rtc/room-summary", "POST", false, BLOCKED);
         for (String path : new String[]{"token", "voice-session", "voice-session/activate", "voice-session/leave"}) {

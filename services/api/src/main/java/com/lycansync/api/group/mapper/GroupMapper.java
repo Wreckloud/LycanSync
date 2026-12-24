@@ -73,5 +73,6 @@ public interface GroupMapper {
     LockedRtcGroup lockRtcGroupForIssuance(@Param("groupId") UUID groupId);
     List<String> findRtcRoomKeys();
     String lockRtcGroup(@Param("roomKey") UUID roomKey);
+    String lockVoiceGroups(@Param("roomKey") UUID roomKey);
     int deleteGroup(@Param("groupId") UUID groupId);
 }
