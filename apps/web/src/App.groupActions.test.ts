@@ -205,7 +205,8 @@ it('旧编辑结果不覆盖新窗口或群资料，请求仍绑定原群标识'
   const pending = deferred<GroupDetail>();
   state.updateGroup.mockReturnValueOnce(pending.promise);
   const saving = app.createGroupFromDialog('修改名称', '', '');
-  expect(state.updateGroup).toHaveBeenCalledWith('one', '修改名称', '', '');
+  expect(state.updateGroup).toHaveBeenCalledWith(expect.objectContaining({ id: 'one', name: 'one', description: '', avatar: '' }),
+    '修改名称', '', '');
   app.closeGroupEditor();
   app.openEditor();
   pending.resolve({ ...detail('one'), name: '旧修改' });

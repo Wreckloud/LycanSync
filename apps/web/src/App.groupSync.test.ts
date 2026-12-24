@@ -163,6 +163,22 @@ it('列表和详情同时失败时独立恢复，列表恢复不会重复发出�
   await vi.waitFor(() => expect(f.groupError.value).toBe(''));
 });
 
+it('列表已收回编辑权时丢弃迟到的授权详情，补读最新成员资料', async () => {
+  const f = setup();
+  let finish!: (result: GroupDetail) => void;
+  const revoked = { ...detail, membersCanEditProfile: false, updatedAt: '2026-12-08T00:00:01Z' };
+  f.findGroup.mockReturnValueOnce(new Promise(resolve => { finish = resolve; })).mockResolvedValueOnce(revoked);
+  f.findGroups.mockResolvedValueOnce([revoked]);
+  const reading = f.loadGroup(detail.id);
+  await f.refreshGroups(false, false);
+  finish({ ...detail, membersCanEditProfile: true });
+  await reading;
+  expect(f.groups.value[0].membersCanEditProfile).toBe(false);
+  expect(f.selectedGroupDetail.value?.membersCanEditProfile).toBe(false);
+  expect(f.findGroup).toHaveBeenCalledTimes(2);
+  expect(f.accountCache.write).toHaveBeenCalledOnce();
+});
+
 it('成员弹窗只重试群详情，群列表错误继续保留', async () => {
   const f = setup();
   f.findGroup.mockRejectedValueOnce(new Error('群详情暂时不可用'));

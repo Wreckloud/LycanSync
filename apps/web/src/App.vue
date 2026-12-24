@@ -472,7 +472,7 @@ function matchesGroupSummary(detail: GroupDetail, summary: GroupSummary | null |
     && detail.role === summary.role && (detail.suspendedAt ?? null) === (summary.suspendedAt ?? null);
 }
 
-async function loadGroup(groupId: string, { preferCache = false, invalidatePending = false, memberRemoved = false } = {}) {
+async function loadGroup(groupId: string, { preferCache = false, invalidatePending = false, memberRemoved = false } = {}): Promise<void> {
   const cacheRevision = accountCache.revision;
   // 切换预览时，正在加入或已连接的群仍需要这份成员资料。
   for (const [id, pending] of detailRequests) {
@@ -499,6 +499,7 @@ async function loadGroup(groupId: string, { preferCache = false, invalidatePendi
 
   const request = new AbortController();
   detailRequests.set(groupId, request);
+  const initialSummary = groups.value.find(group => group.id === groupId);
   if (previewing && !selectedGroupDetail.value) void accountCache.read<GroupDetail>('members', groupId).then(cached => {
     if (request.signal.aborted) return;
     const valid = cached?.id === groupId && Array.isArray(cached.members)
@@ -516,6 +517,11 @@ async function loadGroup(groupId: string, { preferCache = false, invalidatePendi
           || (management.value.mode === 'invite' && management.value.group.role === 'OWNER')));
     if (request.signal.aborted) return;
     const summary = groups.value.find(group => group.id === groupId);
+    // 列表和详情可同时重试。仅在返回的详情与期间更新的列表冲突时，才需要重新核对。
+    if (summary && summary !== initialSummary && !matchesGroupSummary(detail, summary)
+        && Date.parse(summary.updatedAt) >= Date.parse(detail.updatedAt)) {
+      return loadGroup(groupId, { invalidatePending: true, memberRemoved });
+    }
     if (summary && Date.parse(summary.updatedAt) > Date.parse(detail.updatedAt)) return;
     if (accountCache.revision === cacheRevision) rememberGroupDetail(detail);
     if (summary && (!matchesGroupSummary(detail, summary) || detail.suspensionReason !== summary.suspensionReason
@@ -600,7 +606,7 @@ async function refreshGroups(refreshDetail = true, refreshOccupancy = true, scop
       const selectedSummary = result.find((group) => group.id === selectedGroupId.value);
       const detail = selectedGroupDetail.value;
       if (refreshDetail || detail?.id !== selectedGroupId.value || !matchesGroupSummary(detail, selectedSummary)) {
-        void loadGroup(selectedGroupId.value, { preferCache: !refreshDetail, invalidatePending: result !== previous });
+        void loadGroup(selectedGroupId.value, { preferCache: !refreshDetail });
       }
     } else selectedGroupDetail.value = null;
   } catch (error) {

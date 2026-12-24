@@ -88,7 +88,7 @@ function setup(withDetails = true) {
     selectedGroupId: ref<string | null>('one'), selectedGroupDetail: ref<GroupDetail | null>(withDetails ? detail('one') : null),
     selectedGroup: ref<GroupDetail | null>(detail('one')),
     accountCache: { revision: 0, read: vi.fn(async (): Promise<GroupDetail | null> => null), write: vi.fn(), revokeGroup: vi.fn() },
-    nativeCall: ref(null), voicePreview: { forget: vi.fn() },
+    nativeCall: ref(null), voicePreview: { forget: vi.fn() }, editingGroup: ref<GroupDetail | null>(null), closeGroupEditor: vi.fn(),
     joinedGroupId: ref<string | null>('one'), joiningGroupId: ref<string | null>(null),
     joinedGroupDetail: ref<GroupDetail | null>(withDetails ? detail('one') : null), management: ref<{ group: GroupDetail } | null>(null),
     groupDetailFailure: ref<{ groupId: string; message: string } | null>(null),
@@ -181,6 +181,7 @@ it('当前群详情确认群已不存在后退出语音，立即切到其他群�
   state.recentGroupDetails.set('two', { detail: detail('two'), revision: 0, needsRefresh: false });
   state.selectedGroup.value = detail('two');
   state.management.value = { group: detail('one') };
+  state.editingGroup.value = detail('one');
   const reading = load('one');
   request.reject(new ApiRequestError(404, 'GROUP_NOT_FOUND', '该群已不存在'));
   await reading;
@@ -189,6 +190,7 @@ it('当前群详情确认群已不存在后退出语音，立即切到其他群�
   expect(state.selectedGroupId.value).toBe('two');
   expect(state.selectedGroupDetail.value?.id).toBe('two');
   expect(state.management.value).toBeNull();
+  expect(state.closeGroupEditor).toHaveBeenCalledOnce();
   expect(state.groupLoading.value).toBe(false);
   expect(state.leaveVoice).toHaveBeenCalledOnce();
 });
