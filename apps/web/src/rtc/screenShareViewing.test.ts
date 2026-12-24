@@ -55,6 +55,55 @@ it('刷新沿用当前画质，关闭观看窗或取消刷新时只恢复仍可�
   } finally { vi.useRealTimers(); }
 });
 
+it('双路网格和两人语音同时丢包时先降档，交替聚焦不突破上限，恢复后只提升当前画面', async () => {
+  vi.useFakeTimers();
+  const streams = ['a', 'b'].map(id => {
+    const { publication, element } = viewing([VideoQuality.LOW, VideoQuality.MEDIUM, VideoQuality.HIGH]);
+    const view = observeScreenShareView(publication, element(), VideoQuality.MEDIUM, true, undefined, VideoQuality.LOW);
+    const video = { type: 'inbound-rtp', id, kind: 'video', timestamp: 0, packetsReceived: 0, packetsLost: 0,
+      framesReceived: 0, framesDecoded: 0, totalFreezesDuration: 0 };
+    const audio = { type: 'inbound-rtp', id, kind: 'audio', timestamp: 0, packetsReceived: 0, packetsLost: 0 };
+    publication.track = { getRTCStatsReport: async () => new Map([[id, { ...video }]]) } as never;
+    const microphone = { isEnabled: true, isMuted: false, track: { getRTCStatsReport: async () => new Map([[id, { ...audio }]]) } };
+    const participant = { getTrackPublication: (source: Track.Source) => source === Track.Source.Microphone ? microphone : publication };
+    return { id, participant, publication, view, audio, video };
+  });
+  const stop = startScreenShareReceiveProtection({ state: ConnectionState.Connected,
+    remoteParticipants: new Map(streams.map(s => [s.id, s.participant])) } as unknown as Room);
+  async function tick(loss: boolean) {
+    for (const { audio, video } of streams) {
+      for (const stat of [audio, video]) {
+        const lost = loss ? (stat === audio ? 10 : 30) : 0;
+        stat.timestamp += 2000;
+        stat.packetsReceived += 100 - lost;
+        stat.packetsLost += lost;
+      }
+      video.framesDecoded += loss ? 4 : 120;
+      video.framesReceived = video.framesDecoded;
+    }
+    await vi.advanceTimersByTimeAsync(2000);
+  }
+  const qualities = () => streams.map(s => readScreenShareViewing(s.publication)?.requestedQuality);
+  try {
+    await tick(false);
+    await tick(true);
+    expect(qualities()).toEqual(['medium', 'medium']);
+    await tick(true);
+    expect(qualities()).toEqual(['low', 'low']);
+    streams[0].view.setQuality(VideoQuality.HIGH);
+    expect(qualities()).toEqual(['medium', 'low']);
+    streams[0].view.setQuality(VideoQuality.MEDIUM, VideoQuality.LOW);
+    streams[1].view.setQuality(VideoQuality.HIGH);
+    expect(qualities()).toEqual(['low', 'medium']);
+    for (let i = 0; i < 10; i++) await tick(false);
+    expect(qualities()).toEqual(['medium', 'high']);
+  } finally {
+    stop();
+    for (const stream of streams) stream.view.stop();
+    vi.useRealTimers();
+  }
+});
+
 it('低层卡片连续丢包触发保护时，保留原恢复观察，后打开的主画面仍遵守上限', async () => {
   vi.useFakeTimers();
   const main = viewing();
