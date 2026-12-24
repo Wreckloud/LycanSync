@@ -241,16 +241,14 @@ test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, tes
       if (event.target !== element || event.propertyName !== 'opacity') return;
       const transitions = element.getAnimations().filter(animation => animation instanceof CSSTransition);
       const fade = transitions.find(animation => animation.transitionProperty === 'opacity')!;
-      const slide = transitions.find(animation => animation.transitionProperty === 'transform')!;
       const fadeFrames = (fade.effect as KeyframeEffect).getKeyframes();
-      const slideEnd = (slide.effect as KeyframeEffect).getKeyframes().at(-1)!.transform;
       const sidebar = element.closest('.settings-view')!.querySelector('.settings-sidebar')!;
       resolve({ duration: fade.effect!.getTiming().duration, opacity: fadeFrames.map(frame => frame.opacity),
-        offset: new DOMMatrixReadOnly(String(slideEnd)).m41, inert: element.inert, sidebarVisible: sidebar.getClientRects().length > 0 });
+        properties: transitions.map(animation => animation.transitionProperty), inert: element.inert, sidebarVisible: sidebar.getClientRects().length > 0 });
     });
     element.querySelector<HTMLButtonElement>('.document-back')!.click();
   }));
-  expect(returnMotion).toEqual({ duration: 120, opacity: ['1', '0'], offset: 4, inert: true, sidebarVisible: true });
+  expect(returnMotion).toEqual({ duration: 120, opacity: ['1', '0'], properties: ['opacity'], inert: true, sidebarVisible: true });
   const departing = settings.locator('.settings-about.settings-page-leave-active');
   await expect(departing).toHaveCount(0);
   await expect(about).toBeFocused();
@@ -268,7 +266,10 @@ test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, tes
   await expect(reader.getByRole('button', { name: /目录/ })).toBeHidden();
   const narrowBody = await documentScroll.boundingBox();
   expect(narrowBody!.width).toBe(600);
-  expect(narrowBody!.y + narrowBody!.height).toBe(780);
+  // 窄窗也为常驻身份卡保留底部空间，正文不能延伸到名片下方。
+  const narrowFooter = (await footer.boundingBox())!;
+  expect(narrowBody!.y + narrowBody!.height).toBe(narrowFooter.y);
+  expect(narrowFooter.y + narrowFooter.height).toBe(780);
   await page.screenshot({ path: testInfo.outputPath('about-narrow.png'), animations: 'disabled' });
   await page.setViewportSize({ width: 920, height: 640 });
   await expect(outline).toBeVisible();
@@ -290,6 +291,7 @@ test('关于阅读页宽窄布局、外链和返回原位', async ({ page }, tes
   await returnToChat.click();
   await expect(settings).toHaveCount(0);
   await expect(page.getByRole('region', { name: '周末开黑群聊' })).toBeVisible();
+  await page.getByRole('button', { name: '群成员和设置' }).click();
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await expect(settings.getByRole('heading', { name: '账号设置', exact: true })).toBeVisible();
   await expect(reader).toHaveCount(0);

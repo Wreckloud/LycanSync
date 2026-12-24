@@ -58,15 +58,20 @@ const pendingPreview = ref<{ id: string; previewUrl: string; attachment: ReturnT
 const cache = inject(ACCOUNT_CACHE, null);
 const viewedMedia = ref<ChatMessage | null>(null);
 const viewedMediaBlob = ref<Blob>();
+const imageOrigin = ref<HTMLImageElement>();
 const previewIsThumbnail = ref(false);
 const videoPercent = ref<number | null>(null);
 function closeMedia() {
   viewedMedia.value = null;
   viewedMediaBlob.value = undefined;
+  imageOrigin.value = undefined;
   videoPercent.value = null;
 }
 function previewMedia(message: ChatMessage, blob?: Blob, thumbnail = false) {
   if (videoPercent.value !== null && viewedMedia.value?.id === message.id) { closeMedia(); return; }
+  imageOrigin.value = message.type === 'IMAGE'
+    ? document.getElementById('chat-message-' + message.id)?.querySelector<HTMLImageElement>('.chat-image') ?? undefined
+    : undefined;
   viewedMediaBlob.value = blob;
   previewIsThumbnail.value = thumbnail;
   viewedMedia.value = message;
@@ -1217,7 +1222,7 @@ onScopeDispose(() => {
     </DialogTransition>
     <DialogTransition :defer-open="videoPercent !== null">
       <ChatMediaViewer v-if="viewedMedia?.attachment" :key="viewedMedia.id" :group-id="group.id" :attachment="viewedMedia.attachment"
-        :image-message="viewedMedia.type === 'IMAGE'" :preview-blob="viewedMediaBlob" :thumbnail="previewIsThumbnail" :inline-loading="videoPercent !== null"
+        :image-message="viewedMedia.type === 'IMAGE'" :image-origin="imageOrigin" :preview-blob="viewedMediaBlob" :thumbnail="previewIsThumbnail" :inline-loading="videoPercent !== null"
         @progress="percent => { if (videoPercent !== null) videoPercent = percent; }" @ready="videoPercent = null" @close="closeMedia" />
     </DialogTransition>
   </section>

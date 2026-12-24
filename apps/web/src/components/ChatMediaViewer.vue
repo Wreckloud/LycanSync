@@ -10,8 +10,9 @@ import { useBackdropDismiss } from './useBackdropDismiss';
 import { keepDialogFocus } from './dialogFocus';
 import MediaVideoSurface from './MediaVideoSurface.vue';
 import ChatImageSurface from './ChatImageSurface.vue';
+import { animateFromBounds } from '../styles/motion';
 
-const props = defineProps<{ groupId: string; attachment: ChatAttachment; imageMessage: boolean; previewBlob?: Blob; thumbnail?: boolean; localSource?: string; inlineLoading?: boolean }>();
+const props = defineProps<{ groupId: string; attachment: ChatAttachment; imageMessage: boolean; imageOrigin?: HTMLImageElement; previewBlob?: Blob; thumbnail?: boolean; localSource?: string; inlineLoading?: boolean }>();
 const emit = defineEmits<{ close: []; progress: [percent: number]; ready: [] }>();
 const format = computed(() => chatMediaFormat(props.attachment));
 const title = computed(() => props.attachment.fileName || '图片');
@@ -137,7 +138,32 @@ function release() {
   source.value = '';
 }
 
+function moveImage(opening: boolean) {
+  const origin = props.imageOrigin;
+  const image = dialog.value?.querySelector<HTMLImageElement>('.pswp__img:not(.pswp__img--placeholder)');
+  const item = image?.closest<HTMLElement>('.pswp__item');
+  if (!origin?.isConnected || !origin.naturalWidth || !image || !item) return;
+  const from = origin.getBoundingClientRect();
+  const list = origin.closest('.message-list')?.getBoundingClientRect();
+  if (!list || from.bottom <= list.top || from.top >= list.bottom) return;
+  const to = image.getBoundingClientRect();
+  if (opening) {
+    animateFromBounds(item, from, '--motion-surface-duration', to);
+    return;
+  }
+
+  // 查看器立即释放原图。只在退场遮罩内复用聊天中仍可见的缩略图。
+  const preview = origin.cloneNode(false) as HTMLImageElement;
+  preview.className = 'chat-image-return';
+  preview.alt = '';
+  Object.assign(preview.style, { left: from.left + 'px', top: from.top + 'px', width: from.width + 'px', height: from.height + 'px' });
+  dialog.value!.after(preview);
+  if (!animateFromBounds(preview, to, '--motion-surface-duration')) preview.remove();
+}
+
 function close() {
+  if (disposed) return;
+  if (props.imageOrigin) moveImage(false);
   disposed = true;
   request?.abort();
   conversionRequest?.abort();
@@ -336,7 +362,7 @@ onScopeDispose(() => {
       </header>
       <div v-if="!videoInterrupted" class="chat-media-stage" :aria-busy="loading">
         <ChatImageSurface v-if="source && format?.kind === 'image' && !previewFailed" :source="source" :title="title" :downloadable="!localSource"
-          :thumbnail-of="thumbnail ? attachment : undefined"
+          :thumbnail-of="thumbnail ? attachment : undefined" @presented="moveImage(true)"
           :original-label="thumbnail && !autoLoadOriginal ? '查看原图 · ' + formatAttachmentSize(attachment.byteSize) : undefined" :original="original"
           :percent="originalPercent" :original-failed="originalFailed" @original-request="loadOriginal()" @close="close" @download="download" @error="playbackFailed" />
         <MediaVideoSurface v-else-if="source && format?.kind === 'video'" :key="source" :source="source" :downloadable="!localSource" :downloading="downloading"
@@ -385,6 +411,7 @@ onScopeDispose(() => {
 </template>
 
 <style scoped>
+.chat-image-backdrop :deep(.chat-image-return) { position: fixed; z-index: 1; pointer-events: none; object-fit: contain; }
 .chat-image-backdrop { background: rgb(8 10 12 / 97%); }
 .chat-media-viewer { display: flex; flex-direction: column; width: min(1100px, calc(100vw - 48px)); height: min(780px, calc(100dvh - 48px)); min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
 .chat-media-viewer header { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--border); }

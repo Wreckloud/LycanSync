@@ -93,6 +93,7 @@ const accountSettings = ref<InstanceType<typeof AccountSettings> | null>(null);
 const activitySettings = ref<InstanceType<typeof ActivitySettings> | null>(null);
 const clientSettings = ref<InstanceType<typeof ClientSettings> | null>(null);
 const activeSection = ref(props.section);
+const sectionOffset = ref(0);
 const indexHeading = ref<HTMLElement>();
 const leaving = ref(false);
 const sectionTitle = computed(() => activeSection.value ? settingsSectionTitle(activeSection.value) : '');
@@ -104,6 +105,8 @@ const interactionBlocked = computed(() => Boolean(props.blocked || profileSettin
 
 watch(() => props.section, (section) => { activeSection.value = section; });
 watch(activeSection, async (section, previous) => {
+  const index = (id: typeof section) => visibleSections.value.findIndex(item => item.id === id);
+  sectionOffset.value = previous && section ? 6 * Math.sign(index(section) - index(previous)) : 0;
   if (previous && settingsContent.value) sectionScrollTops.set(previous, settingsContent.value.scrollTop);
   aboutEntry.value = null;
   await nextTick();
@@ -191,7 +194,7 @@ defineExpose({ selectSection, closeSettings, requestLogout, interactionBlocked, 
           <h1 ref="heading" tabindex="-1">{{ sectionTitle }}</h1>
         </div>
       </header>
-      <div ref="settingsContent" class="settings-content">
+      <div ref="settingsContent" class="settings-content" :style="{ '--section-offset': sectionOffset + 'px' }">
         <p v-if="activeSection && sectionDescription" :key="activeSection" class="settings-intro settings-page-intro">{{ sectionDescription }}</p>
         <div v-if="user.administrator" v-show="activeSection === 'members'" class="owner-settings-page">
           <OwnerSettings :key="user.id" :user-id="user.id" @notice="emit('notice', $event)" @qq-settings-saved="accountSettings?.bindingChanged()"

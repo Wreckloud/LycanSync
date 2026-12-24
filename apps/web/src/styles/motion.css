@@ -17,7 +17,9 @@
 .group-content-ready { animation: group-content-reveal var(--motion-surface-duration) var(--motion-ease); }
 @keyframes group-content-reveal { from { opacity: .82; } to { opacity: 1; } }
 .settings-content > * { animation: settings-section-reveal var(--motion-surface-duration) var(--motion-ease); }
-@keyframes settings-section-reveal { from { opacity: .82; } to { opacity: 1; } }
+@keyframes settings-section-reveal { from { opacity: .82; translate: 0 var(--section-offset, 0px); } to { opacity: 1; translate: 0; } }
+.is-switching-group .message-list { animation: group-messages-in var(--motion-layout-duration) var(--motion-ease); }
+@keyframes group-messages-in { from { translate: 0 var(--group-offset); } to { translate: 0; } }
 
 /* 从按钮所在的一边揭开，文字、滑杆和头像始终保持原尺寸。 */
 .surface-down-enter-active, .surface-down-leave-active, .is-menu-open {
@@ -78,8 +80,10 @@
 .settings-view, .settings-about { clip-path: inset(0); }
 .settings-page-enter-active { transition: clip-path var(--motion-expand-duration) ease-in-out; }
 .settings-page-enter-from { clip-path: inset(0 0 0 100%); }
-.settings-page-leave-active { pointer-events: none; transition: opacity var(--motion-surface-duration) var(--motion-ease), transform var(--motion-surface-duration) var(--motion-ease); }
-.settings-page-leave-to { opacity: 0; transform: translateX(4px); }
+.settings-page-enter-active > .settings-main { animation: settings-main-in var(--motion-expand-duration) var(--motion-ease); }
+@keyframes settings-main-in { from { translate: 22px 0; } to { translate: 0; } }
+.settings-page-leave-active { pointer-events: none; transition: opacity var(--motion-surface-duration) var(--motion-ease); }
+.settings-page-leave-to { opacity: 0; }
 .app-loading { position: fixed; z-index: 4; inset: var(--titlebar-height) 0 0; display: flex; align-items: center; justify-content: center; gap: 10px; background: var(--panel); color: var(--muted); font-size: 13px; }
 .app-loading-identity { display: grid; justify-items: center; gap: 12px; min-width: 0; }
 .app-loading-identity > img, .app-loading-avatar { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; object-fit: cover; background: var(--panel-raised); }

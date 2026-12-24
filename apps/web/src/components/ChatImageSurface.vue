@@ -12,7 +12,7 @@ const props = defineProps<{
   originalLabel?: string; original?: { url: string; width: number; height: number };
   percent?: number; originalFailed?: boolean;
 }>();
-const emit = defineEmits<{ close: []; download: []; originalRequest: []; error: [] }>();
+const emit = defineEmits<{ presented: []; close: []; download: []; originalRequest: []; error: [] }>();
 const host = ref<HTMLElement | null>(null);
 let viewer: PhotoSwipe | undefined;
 let disposed = false;
@@ -68,6 +68,7 @@ onMounted(async () => {
     viewer.on('destroy', () => { if (!disposed) emit('close'); });
     viewer.on('bindEvents', () => viewer?.element?.focus({ preventScroll: true }));
     viewer.init();
+    emit('presented');
   } catch { if (!disposed) emit('error'); }
 });
 onScopeDispose(() => { disposed = true; viewer?.destroy(); image.removeAttribute('src'); });

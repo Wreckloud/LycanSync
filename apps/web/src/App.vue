@@ -1035,6 +1035,13 @@ async function finishSettingsLeave() {
 
 const selectedGroup = computed(() => groups.value.find((group) => group.id === selectedGroupId.value) ?? null);
 const { railGroups, moveGroup } = useGroupOrder(groups, props.serverOrigin, props.user.id, message => showAppNotice(message, 'group'));
+const groupOffset = ref(0);
+watch(selectedGroupId, (next, previous) => {
+  const index = (id: string | null) => railGroups.value.findIndex(group => group.id === id);
+  const from = index(previous);
+  const to = index(next);
+  groupOffset.value = from < 0 || to < 0 ? 0 : 8 * Math.sign(to - from);
+});
 const joinedGroup = computed(() => groups.value.find((group) => group.id === joinedGroupId.value) ?? null);
 // 安卓所有媒体使用前台服务的同一间房。切群可保留观看选择，但不能跨通话或换源恢复。
 const mobileGroups = shallowRef<VoiceGroups | null>(null);
@@ -1767,7 +1774,8 @@ function participantListening(participant: Participant) {
             </div>
           </section>
         </Transition>
-        <div class="group-conversation" :class="{ 'member-sidebar-collapsed': hideMemberSidebar }">
+        <div class="group-conversation" :class="{ 'member-sidebar-collapsed': hideMemberSidebar, 'is-switching-group': groupOffset }"
+          :style="{ '--group-offset': groupOffset + 'px' }">
           <div class="conversation-main" :inert="!!drawer" :class="{ 'is-covered': !androidChat && membersOpen }">
             <GroupChat v-if="selectedGroup" :key="selectedGroup.id" :group="selectedGroup"
               :mentions-enabled="groupNotifications.has(selectedGroup.id)"
