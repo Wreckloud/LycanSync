@@ -12,6 +12,7 @@ import com.lycansync.api.chat.service.ChatFileQuotaService;
 import com.lycansync.api.chat.service.ChatFileService;
 import com.lycansync.api.chat.service.ChatFileStorageCleanup;
 import com.lycansync.api.chat.service.ChatFileStorageCoordinator;
+import com.lycansync.api.chat.service.ChatStreamService;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -146,6 +147,9 @@ class ChatApplicationIT {
     @Autowired
     private ChatFileService fileService;
 
+    @Autowired
+    private ChatStreamService streams;
+
     @BeforeEach
     void resetDatabase() throws IOException {
         jdbc.sql("TRUNCATE diagnostic_automatic_upload, diagnostic_report, rtc_voice_time, system_state, auth_qq_identity, auth_access_link, user_presence, chat_attachment, chat_file_delivery, chat_file_attachment, chat_file_upload_reservation, "
@@ -204,6 +208,21 @@ class ChatApplicationIT {
             assertThat(nextChange(frames).get("content").asText()).isEqualTo("改后");
             mvc.perform(delete(path + "/" + id).header(HttpHeaders.AUTHORIZATION, header)).andExpect(status().isNoContent());
             assertThat(nextChange(frames).get("deleted").asBoolean()).isTrue();
+            String newcomer = localAuth.register(new LocalRegistrationRequest("NewPeer", PASSWORD)).sessionToken();
+            addFriend(group, owner, newcomer);
+            assertThat(nextChange(frames).get("type").asText()).isEqualTo("MEMBER_JOINED");
+            // 模拟写入已提交、通知未发出的最后一条消息。此后没有任何人发言。
+            UUID tail = UUID.randomUUID();
+            jdbc.sql("""
+                    WITH position AS (
+                        UPDATE chat_group SET next_message_sequence = next_message_sequence + 1 WHERE id = ?
+                        RETURNING id, owner_user_id, next_message_sequence - 1 AS sequence
+                    )
+                    INSERT INTO chat_message (id, group_id, sender_user_id, type, content, created_at, sequence_number)
+                    SELECT ?, id, owner_user_id, 'TEXT', '最后一条', now(), sequence FROM position
+                    """).param(UUID.fromString(group)).param(tail).update();
+            streams.heartbeat();
+            assertThat(nextChange(frames).get("id").asText()).isEqualTo(tail.toString());
             UUID peerId = authService.authenticate(member).id();
             mvc.perform(delete("/api/groups/" + group + "/members/" + peerId)
                     .header(HttpHeaders.AUTHORIZATION, header)).andExpect(status().isNoContent());
