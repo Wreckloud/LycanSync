@@ -54,7 +54,7 @@ export function screenShareEncodingLimits(id: ScreenShareQualityId, current: Scr
   const scale = Math.min(1, quality.width / dimensions.width, quality.height / dimensions.height);
   const scaled = { width: Math.round(dimensions.width * scale), height: Math.round(dimensions.height * scale) };
   const degradationPreference = screenShareDegradationPreference(id, custom);
-  const layers = screenShareLowerLayers(scaled, current.encodings.length === 3, quality.bitrate, degradationPreference);
+  const layers = screenShareLowerLayers(scaled, current.encodings.length === 3, quality.bitrate, degradationPreference, quality.fps);
   return {
     degradationPreference,
     encodings: current.encodings.map((encoding, index) => {

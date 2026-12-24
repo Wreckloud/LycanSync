@@ -60,6 +60,26 @@ async function fixture(maxFps = 120, lowLayerActive = true) {
     retire: () => { current = false; } };
 }
 
+it('120 帧共享只看网格时降至 60 帧，只剩卡片时降至 30 帧，恢复观看立即升帧', async () => {
+  const f = await fixture();
+  try {
+    const layers = f.parameters().encodings;
+    layers.push({ ...layers[1], rid: 'f', active: false });
+    layers[1].maxFramerate = 60;
+    for (let i = 0; i < 7; i++) await f.frame();
+    expect(f.session.readDiagnostics().captureFrameRate).toBe(60);
+    layers[1].active = false;
+    for (let i = 0; i < 7; i++) await f.frame();
+    expect(f.session.readDiagnostics().captureFrameRate).toBe(30);
+    layers[1].active = true;
+    await f.frame();
+    expect(f.session.readDiagnostics().captureFrameRate).toBe(60);
+    layers[2].active = true;
+    await f.frame();
+    expect(f.session.readDiagnostics().captureFrameRate).toBe(120);
+  } finally { await f.session.stop(); }
+});
+
 it('三层中只看中层时按 30 帧采集，聚焦恢复主层后回到 60 帧', async () => {
   const f = await fixture(60);
   try {

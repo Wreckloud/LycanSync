@@ -87,10 +87,10 @@ export function screenShareContentHint(id: ScreenShareQualityId, custom?: Custom
   return screenShareDegradationPreference(id, custom) === 'maintain-resolution' ? 'detail' : 'motion';
 }
 
-export const SCREEN_SHARE_LOWER_LAYER_FPS = 30;
+export const SCREEN_SHARE_PREVIEW_FPS = 30;
 
-function canPublishScreenShareMiddleLayer(id: ScreenShareQualityId, dimensions?: { width: number; height: number }) {
-  if (!dimensions || (id !== 'standard' && id !== 'highFrameRate')) return false;
+function canPublishScreenShareMiddleLayer(dimensions: { width: number; height: number } | undefined, bitrate: number, fps: number) {
+  if (!dimensions || fps < 60 || bitrate < 8_000_000) return false;
   const { width, height } = dimensions;
   const shortSide = Math.min(width, height);
   // 首次发布决定层数。标准与高码率互切时，两种缩放都需要对齐。
@@ -109,11 +109,11 @@ export function screenShareThumbnailPreset(dimensions?: { width: number; height:
       height = Math.round(dimensions.height / divisor);
     }
   }
-  return new VideoPreset(width, height, 500_000, SCREEN_SHARE_LOWER_LAYER_FPS, 'medium');
+  return new VideoPreset(width, height, 500_000, SCREEN_SHARE_PREVIEW_FPS, 'medium');
 }
 
 export function screenShareLowerLayers(dimensions: { width: number; height: number }, middle: boolean, mainBitrate: number,
-  preference?: RTCDegradationPreference) {
+  preference: RTCDegradationPreference | undefined, mainFps: number) {
   const thumbnail = screenShareThumbnailPreset(dimensions);
   if (!middle) {
     thumbnail.encoding.maxBitrate = Math.min(thumbnail.encoding.maxBitrate, Math.floor(mainBitrate / 2));
@@ -126,8 +126,11 @@ export function screenShareLowerLayers(dimensions: { width: number; height: numb
   const shortSide = Math.min(width, height);
   const twoThirds = shortSide >= 960 && shortSide <= 1080 && width % 3 === 0 && height % 3 === 0;
   const divisor = twoThirds && !motionHalfSize ? 1.5 : 2;
-  const midRate = Math.min(motion ? 1_500_000 : 2_000_000, Math.floor(mainBitrate / 2));
-  const mid = new VideoPreset(width / divisor, height / divisor, midRate, SCREEN_SHARE_LOWER_LAYER_FPS);
+  const midFps = Math.min(60, mainFps);
+  // 网格优先保留游戏帧率，沿用 30 帧档的低带宽上限。
+  const budget = midFps === 60 ? (motion ? 2_000_000 : 3_000_000) : (motion ? 1_500_000 : 2_000_000);
+  const midRate = Math.min(budget, Math.floor(mainBitrate / 2));
+  const mid = new VideoPreset(width / divisor, height / divisor, midRate, midFps);
   // 热切档保留已协商的 RID 数量，小画面需要拉开预览和中层，避免编码两份相同的画面。
   const preview = Math.min(thumbnail.width, thumbnail.height) < Math.min(mid.width, mid.height)
     ? thumbnail : new VideoPreset(width / 4, height / 4, thumbnail.encoding.maxBitrate, thumbnail.encoding.maxFramerate, 'medium');
@@ -142,11 +145,11 @@ export function screenSharePublishOptions(id: ScreenShareQualityId, source: {
 }) {
   const preset = screenShareVideoPreset(id, source.custom, source.nativeFrame);
   const dimensions = source.nativeFrame ?? source.trackDimensions;
-  const middle = canPublishScreenShareMiddleLayer(id, dimensions);
+  const middle = canPublishScreenShareMiddleLayer(dimensions, preset.encoding.maxBitrate, preset.encoding.maxFramerate!);
   const degradationPreference = screenShareDegradationPreference(id, source.custom);
   return {
     screenShareEncoding: preset.encoding,
-    screenShareSimulcastLayers: screenShareLowerLayers(dimensions ?? preset, middle, preset.encoding.maxBitrate, degradationPreference),
+    screenShareSimulcastLayers: screenShareLowerLayers(dimensions ?? preset, middle, preset.encoding.maxBitrate, degradationPreference, preset.encoding.maxFramerate!),
     degradationPreference,
   };
 }

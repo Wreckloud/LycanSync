@@ -253,14 +253,14 @@ it('三层在高码率与标准间往返时更新中层和重发布参数，保�
   try {
     const parameters = sender.getParameters();
     parameters.encodings.push({ ...parameters.encodings[1], rid: 'f' });
-    parameters.encodings[1] = { rid: 'h', active: false, maxBitrate: 1_500_000, maxFramerate: 30, scaleResolutionDownBy: 2 };
+    parameters.encodings[1] = { rid: 'h', active: false, maxBitrate: 2_000_000, maxFramerate: 60, scaleResolutionDownBy: 2 };
     await sender.setParameters(parameters);
     await session.configureQuality('standard');
-    expect(sender.getParameters().encodings[1]).toMatchObject({ rid: 'h', active: false, maxBitrate: 2_000_000, scaleResolutionDownBy: 1.5 });
+    expect(sender.getParameters().encodings[1]).toMatchObject({ rid: 'h', active: false, maxBitrate: 3_000_000, scaleResolutionDownBy: 1.5 });
     await session.configureQuality('highFrameRate');
     expect(sender.getParameters().encodings).toEqual(parameters.encodings);
     expect(track.publishOptions).toMatchObject({ screenShareSimulcastLayers: [
-      { width: 480, height: 270 }, { width: 960, height: 540, encoding: { maxBitrate: 1_500_000 } },
+      { width: 480, height: 270 }, { width: 960, height: 540, encoding: { maxBitrate: 2_000_000 } },
     ] });
   } finally { await session.stop(); }
 });

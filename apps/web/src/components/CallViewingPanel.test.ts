@@ -65,7 +65,7 @@ it.each([[800, 300, VideoQuality.LOW], [2000, 700, VideoQuality.MEDIUM]])(
       expect(f.qualityForShare({ key: 1, participant: withMiddleLayer })).toBe(VideoQuality.MEDIUM);
       expect(f.qualityForShare({ key: 1, participant: withTwoLayers })).toBe(gridQuality);
       expect(f.qualityForShare({ key: 1, participant: { getTrackPublication: () => undefined } })).toBe(gridQuality);
-      expect(f.qualityForShare({ key: 2, participant: withMiddleLayer })).toBe(gridQuality);
+      expect(f.qualityForShare({ key: 2, participant: withMiddleLayer })).toBe(VideoQuality.MEDIUM);
       f.view.mode = 'focus';
       expect(f.qualityForShare({ key: 1, participant: withMiddleLayer })).toBe(VideoQuality.HIGH);
       expect(f.qualityForShare({ key: 1, participant: withTwoLayers })).toBe(VideoQuality.HIGH);

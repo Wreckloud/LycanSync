@@ -499,7 +499,6 @@ const narrowGrid = computed(() => !focus.value && !singleStage.value && sizing.v
 function qualityForShare(share: ViewedShare) {
   if (focus.value || singleStage.value) return VideoQuality.HIGH;
   if (!narrowGrid.value) return VideoQuality.MEDIUM;
-  if (share.key !== props.view.focused) return VideoQuality.LOW;
   const layers = share.participant.getTrackPublication(Track.Source.ScreenShare)?.trackInfo?.layers;
   // 双层共享的主层也可能标为 MEDIUM，只有同时发布 HIGH 才能在窄网格保留中层。
   return layers?.some(layer => layer.quality === VideoQuality.HIGH)

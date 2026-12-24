@@ -44,13 +44,13 @@ it('推荐上限按实际像素分档，保留竖屏、档位上限、未知首�
 
 it('1080p 高码率与标准档给弱网观看者不同的中层预算', () => {
   const dimensions = { width: 1920, height: 1080 };
-  expect(screenShareLowerLayers(dimensions, true, 8_000_000, 'maintain-resolution')[1]).toMatchObject({
-    width: 1280, height: 720, encoding: { maxBitrate: 2_000_000, maxFramerate: 30 },
+  expect(screenShareLowerLayers(dimensions, true, 8_000_000, 'maintain-resolution', 60)[1]).toMatchObject({
+    width: 1280, height: 720, encoding: { maxBitrate: 3_000_000, maxFramerate: 60 },
   });
-  expect(screenShareLowerLayers(dimensions, true, 12_000_000, 'maintain-framerate')[1]).toMatchObject({
-    width: 960, height: 540, encoding: { maxBitrate: 1_500_000, maxFramerate: 30 },
+  expect(screenShareLowerLayers(dimensions, true, 12_000_000, 'maintain-framerate', 60)[1]).toMatchObject({
+    width: 960, height: 540, encoding: { maxBitrate: 2_000_000, maxFramerate: 60 },
   });
-  expect(screenShareLowerLayers({ width: 1920, height: 1062 }, true, 12_000_000, 'maintain-framerate')[1])
+  expect(screenShareLowerLayers({ width: 1920, height: 1062 }, true, 12_000_000, 'maintain-framerate', 60)[1])
     .toMatchObject({ width: 1280, height: 708 });
 });
 
@@ -61,18 +61,22 @@ it('高码率首次发布保留 1080p60，按实际横竖画面增加半尺寸�
     screenShareEncoding: { maxBitrate: 12_000_000, maxFramerate: 60 },
     screenShareSimulcastLayers: [
       { width: 480, height: 270, encoding: { maxBitrate: 500_000, maxFramerate: 30 } },
-      { width: 960, height: 540, encoding: { maxBitrate: 1_500_000, maxFramerate: 30 } },
+      { width: 960, height: 540, encoding: { maxBitrate: 2_000_000, maxFramerate: 60 } },
     ],
   });
   const portrait = screenSharePublishOptions('highFrameRate', { trackDimensions: { width: 1080, height: 1920 } });
   expect(portrait.screenShareSimulcastLayers[1]).toMatchObject({ width: 540, height: 960 });
 });
 
-it('仅为对齐的标准和高码率画面增加中层，尺寸未知时不按预设猜测', () => {
+it('只为尺寸对齐且预算足够的高帧画面增加中层，尺寸未知时不按预设猜测', () => {
   const full = { width: 1920, height: 1080 };
   expect(screenSharePublishOptions('standard', { nativeFrame: full }).screenShareSimulcastLayers[1]).toMatchObject({ width: 1280, height: 720 });
-  for (const id of ['economy', 'custom'] as const) {
-    expect(screenSharePublishOptions(id, { nativeFrame: full }).screenShareSimulcastLayers).toHaveLength(1);
+  expect(screenSharePublishOptions('economy', { nativeFrame: full }).screenShareSimulcastLayers).toHaveLength(1);
+  const custom = { resolution: 1080, fps: 120 } as const;
+  expect(screenSharePublishOptions('custom', { nativeFrame: full, custom }).screenShareSimulcastLayers[1])
+    .toMatchObject({ encoding: { maxFramerate: 60 } });
+  for (const settings of [{ ...custom, fps: 30 } as const, { ...custom, bitrateMbps: 2 }]) {
+    expect(screenSharePublishOptions('custom', { nativeFrame: full, custom: settings }).screenShareSimulcastLayers).toHaveLength(1);
   }
   for (const id of ['standard', 'highFrameRate'] as const) {
     expect(screenSharePublishOptions(id, {}).screenShareSimulcastLayers).toHaveLength(1);

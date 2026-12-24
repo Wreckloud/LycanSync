@@ -1,6 +1,6 @@
 import { readScreenSharePreferences, type ScreenSharePreferences } from '../settings/screenSharePreferences';
 import { LocalVideoTrack } from 'livekit-client';
-import { recommendedScreenShareQuality, SCREEN_SHARE_LOWER_LAYER_FPS, screenShareContentHint, screenShareDegradationPreference, screenShareLowerLayers, screenShareQuality, type CustomScreenShareQuality, type ScreenShareQualityId } from './screenShareQuality';
+import { recommendedScreenShareQuality, SCREEN_SHARE_PREVIEW_FPS, screenShareContentHint, screenShareDegradationPreference, screenShareLowerLayers, screenShareQuality, type CustomScreenShareQuality, type ScreenShareQualityId } from './screenShareQuality';
 import { applyScreenShareEncoding, hasScreenShareSimulcast, readScreenShareEncoding, screenShareEncodingLimits } from './screenShareEncoding';
 
 export interface NativeVideoDesktopBridge {
@@ -217,7 +217,7 @@ export class NativeScreenVideoSession {
     const now = this.now();
     if (!immediate && now - this.lastDemandCheck < DEMAND_CHECK_INTERVAL_MS) return;
     this.lastDemandCheck = now;
-    let lowerLayersOnly = false;
+    let demandFps = this.maxFps;
     try {
       const sender = this.track.sender;
       if (sender !== this.lastDemandSender) {
@@ -226,15 +226,19 @@ export class NativeScreenVideoSession {
       }
       this.lastDemandSender = sender;
       const encodings = sender?.getParameters().encodings;
-      // 主层明确暂停后，预览和中层最多需要 30 帧；层状态未知时保留用户目标。
-      lowerLayersOnly = this.canReduceFrameRate() && this.highQualityPreviews.size === 0
-        && !!encodings && hasScreenShareSimulcast(encodings) && typeof encodings[0].active === 'boolean'
-        && encodings.at(-1)?.active === false;
+      // 主层暂停时仍可能有人在网格看高帧中层。只剩卡片或无人观看时才按预览帧率采集。
+      if (this.canReduceFrameRate() && this.highQualityPreviews.size === 0
+        && encodings && hasScreenShareSimulcast(encodings) && typeof encodings[0].active === 'boolean'
+        && encodings.at(-1)?.active === false) {
+        const middle = encodings.length === 3 ? encodings[1] : undefined;
+        demandFps = Math.min(this.maxFps, middle && middle.active !== false
+          ? middle.maxFramerate ?? this.maxFps : SCREEN_SHARE_PREVIEW_FPS);
+      }
     } catch { /* sender 不可读视为未知，按用户目标恢复，不降低采集规格。 */ }
-    if (!lowerLayersOnly) this.lowerLayerDemandSince = undefined;
+    if (demandFps >= this.captureFrameRate) this.lowerLayerDemandSince = undefined;
     else this.lowerLayerDemandSince ??= now;
-    const frameRate = lowerLayersOnly && now - this.lowerLayerDemandSince! >= LOWER_LAYER_DEMAND_DELAY_MS
-      ? Math.min(this.maxFps, SCREEN_SHARE_LOWER_LAYER_FPS) : this.maxFps;
+    const frameRate = this.lowerLayerDemandSince !== undefined && now - this.lowerLayerDemandSince < LOWER_LAYER_DEMAND_DELAY_MS
+      ? this.deliveryFrameRate : demandFps;
     // 本地输出运行时保持 OBS 渲染配置，单独减少网页交付，不能因观看需求改变而清空回放。
     const captureFrameRate = this.recordingRequired ? this.maxFps : frameRate;
     const deliveryOnly = captureFrameRate === this.captureFrameRate;
@@ -397,7 +401,7 @@ export class NativeScreenVideoSession {
         };
         this.track.publishOptions.degradationPreference = screenShareDegradationPreference(id, custom);
         this.track.publishOptions.screenShareSimulcastLayers = screenShareLowerLayers(dimensions,
-          previousLimits.encodings.length === 3, bitrate, this.track.publishOptions.degradationPreference);
+          previousLimits.encodings.length === 3, bitrate, this.track.publishOptions.degradationPreference, quality.fps);
       }
     } catch (error) {
       if (!this.stopped) {
@@ -640,7 +644,7 @@ export class NativeScreenVideoSession {
     const bitrate = this.recommendedQuality ? screenShareQuality('custom', this.recommendedQuality, dimensions).bitrate : main.maxBitrate;
     if (!bitrate) return;
     const layers = encodings.length > 1
-      ? screenShareLowerLayers(dimensions, encodings.length === 3, bitrate, options.degradationPreference) : [];
+      ? screenShareLowerLayers(dimensions, encodings.length === 3, bitrate, options.degradationPreference, this.maxFps) : [];
     let changed = main.maxBitrate !== bitrate;
     if (changed) main.maxBitrate = bitrate;
     layers.forEach((layer, index) => {
