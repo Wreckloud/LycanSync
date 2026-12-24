@@ -351,7 +351,8 @@ async function sharing(page: Page, ids: string[]) {
   await page.evaluate((identities) => (window as unknown as { __viewingTest: { sharing(ids: string[]): void } }).__viewingTest.sharing(identities), ids);
 }
 
-test('直接创建分组时不弹窗，连点只发送一次，失败后可在原组重试', async ({ page }) => {
+test('直接创建分组时不弹窗，连点只发送一次，失败后可在原组重试', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
   const requests: unknown[] = [];
   let release!: () => void;
   const pending = new Promise<void>(resolve => { release = resolve; });
@@ -378,6 +379,14 @@ test('直接创建分组时不弹窗，连点只发送一次，失败后可在�
   await add.click();
   await expect(page.getByRole('button', { name: '分组2', exact: true })).toHaveAttribute('aria-current', 'true');
   expect(requests).toHaveLength(2);
+
+  const bar = page.getByTestId('callbar');
+  const detail = bar.getByRole('status').locator('small');
+  await expect(detail).toHaveText('观看测试 · 分组2');
+  await page.getByRole('button', { name: /^另一群组，/ }).click();
+  await expect(detail.getByRole('button')).toHaveText('观看测试');
+  await expect(detail).toHaveText('观看测试 · 分组2');
+  await bar.screenshot({ path: testInfo.outputPath('call-group-team.png'), animations: 'disabled' });
 });
 
 test('开麦立即提示准备中，底栏与成员卡保留闭麦图标', async ({ page }, testInfo) => {
@@ -753,22 +762,22 @@ test('浏览其他群时只点底栏通话群名返回，当前群名保持普�
   const other = page.getByRole('button', { name: /^另一群组，/ });
   await expect(back).toHaveCount(0);
   await other.click();
-  await expect(status).toContainText('观看测试 · 正在浏览 另一群组');
+  await expect(status.locator('small')).toHaveText('观看测试');
   await page.mouse.move(500, 400);
   await bar.screenshot({ path: testInfo.outputPath('call-group-return.png'), animations: 'disabled' });
   await expect(back).toHaveCount(1);
   await expect(back).toHaveText('观看测试');
   await back.hover();
-  const hint = page.getByRole('tooltip', { name: '返回当前通话群组' });
-  await expect(hint).toBeVisible();
-  const tip = (await hint.boundingBox())!;
-  expect(tip.y + tip.height).toBeLessThanOrEqual((await status.boundingBox())!.y);
+  // 越过悬停提示的 300ms 延时，避免刚移入就检查导致误判。
+  await page.waitForTimeout(450);
+  await expect(page.getByRole('tooltip', { name: '返回当前通话群组' })).toHaveCount(0);
+  await expect(back).not.toHaveAttribute('title');
   const bounds = (await bar.boundingBox())!;
   await page.screenshot({ path: testInfo.outputPath('call-group-hover.png'), animations: 'disabled',
     clip: { ...bounds, y: bounds.y - 32, height: bounds.height + 32 } });
   await back.click();
   await expect(back).toHaveCount(0);
-  await expect(status).not.toContainText('正在浏览');
+  await expect(status.locator('small')).toHaveText('观看测试');
   await expect(bar).toContainText('语音已连接');
   await page.setViewportSize({ width: 420, height: 820 });
   await other.click();

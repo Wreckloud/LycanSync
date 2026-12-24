@@ -346,7 +346,7 @@ test('通话中单击其他群只预览，双击时要求确认切换', async ({
   await expect(page.getByTestId('callbar')).toHaveCSS('animation-name', 'none');
   await page.getByRole('button', { name: /周末车队，单击预览，双击加入语音/ }).click();
   await expect(page.getByRole('heading', { name: '周末车队' })).toBeVisible();
-  await expect(page.getByTestId('callbar').getByRole('status')).toContainText('开黑小队 · 正在浏览 周末车队');
+  await expect(page.getByTestId('callbar').getByRole('status').locator('small')).toHaveText('开黑小队');
   await expect(page.getByRole('button', { name: '返回当前通话群组' })).toBeEnabled();
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('button', { name: '返回应用', exact: true }).click();

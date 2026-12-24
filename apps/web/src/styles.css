@@ -692,8 +692,7 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
 .call-state strong { color: var(--good); font-size: 13px; }
 .call-state strong.is-waiting { color: var(--muted); }
 .call-state small { margin-top: 2px; color: var(--muted); font-size: 12px; }
-.call-group-hint { max-width: 100%; }
-.call-group-return { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0; border: 0; background: none; cursor: pointer; }
+.call-group-return { max-width: 100%; vertical-align: top; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0; border: 0; background: none; cursor: pointer; }
 .call-group-return:is(:hover, :focus-visible) { color: var(--text); }
 .call-group-return:focus-visible { text-decoration: underline; }
 

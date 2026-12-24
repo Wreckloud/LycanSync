@@ -22,7 +22,6 @@ import ParticipantCard from './components/ParticipantCard.vue';
 import CallControls from './components/CallControls.vue';
 import PersonalStatusCard from './components/PersonalStatusCard.vue';
 import RemoteAudio from './components/RemoteAudio.vue';
-import HoverHint from './components/HoverHint.vue';
 import IconButton from './components/IconButton.vue';
 import SidebarToggle from './components/SidebarToggle.vue';
 import GroupRail from './components/GroupRail.vue';
@@ -1803,13 +1802,10 @@ function participantListening(participant: Participant) {
                         <small v-else-if="!callbarLeaving && preparingMicrophone">正在准备麦克风…</small>
                         <small v-else-if="callbarJoinDetail">{{ callbarJoinDetail }}</small>
                         <small v-else>
-                          <HoverHint v-if="joinedGroup && !showingJoinedGroup && !callbarLeaving" class="call-group-hint" text="返回当前通话群组" :gap="24">
-                            <button type="button" class="call-group-return" :aria-label="'返回当前通话群组：' + joinedGroup.name"
-                              @click="previewGroup(joinedGroup.id)">{{ joinedGroup.name }}</button>
-                          </HoverHint>
+                          <button v-if="joinedGroup && !showingJoinedGroup && !callbarLeaving" type="button" class="call-group-return"
+                            :aria-label="'返回当前通话群组：' + joinedGroup.name" @click="previewGroup(joinedGroup.id)">{{ joinedGroup.name }}</button>
                           <template v-else>{{ callbarGroup?.name }}</template>
                           <template v-if="voiceGroups && voiceGroups.groups.length > 1"> · {{ voiceGroups.current?.name }}</template>
-                          <template v-if="joinedGroup && !showingJoinedGroup && selectedGroup"> · 正在浏览 {{ selectedGroup.name }}</template>
                         </small>
                       </span>
                     </div>
