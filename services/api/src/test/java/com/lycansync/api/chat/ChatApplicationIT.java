@@ -150,6 +150,45 @@ class ChatApplicationIT {
     }
 
     @Test
+    void syncPagesKeepCreationOrderAcrossEditsAndDeletions() throws Exception {
+        String token = localAuth.register(new LocalRegistrationRequest("SyncOwner", PASSWORD)).sessionToken();
+        String url = "/api/groups/" + createGroup(token) + "/messages";
+        String header = "Bearer " + token;
+        JsonNode page = objectMapper.readTree(mvc.perform(get(url).param("sync", "true")
+                .header(HttpHeaders.AUTHORIZATION, header)).andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+        String membership = page.get("membershipId").asText();
+        long start = page.get("syncCursor").longValue();
+        List<String> ids = new ArrayList<>();
+        for (int i = 0; i < 65; i++) {
+            String id = UUID.randomUUID().toString();
+            ids.add(id);
+            mvc.perform(multipart(url).param("messageId", id).param("content", "消息" + i)
+                    .header(HttpHeaders.AUTHORIZATION, header)).andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.sequenceNumber").value(start + i + 1));
+        }
+        mvc.perform(multipart(url + "/" + ids.get(0) + "/edit").param("content", "改过")
+                .param("version", "0").header(HttpHeaders.AUTHORIZATION, header)).andExpect(status().isOk());
+        mvc.perform(delete(url + "/" + ids.get(4)).header(HttpHeaders.AUTHORIZATION, header)).andExpect(status().isNoContent());
+        Map<String, JsonNode> received = new java.util.LinkedHashMap<>();
+        int count = 0;
+        long cursor = start;
+        do {
+            page = objectMapper.readTree(mvc.perform(get(url).param("sync", "true").param("membershipId", membership)
+                    .param("afterSequence", String.valueOf(cursor)).header(HttpHeaders.AUTHORIZATION, header))
+                    .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+            assertThat(page.get("fromSequence").longValue()).isEqualTo(cursor);
+            cursor = page.get("syncCursor").longValue();
+            if (++count == 1) assertThat(cursor).isEqualTo(start + 30);
+            for (var row : page.get("messages")) received.put(row.get("id").asText(), row);
+            assertThat(count).isLessThanOrEqualTo(3);
+        } while (page.get("moreChanges").asBoolean());
+        assertThat(cursor).isEqualTo(start + 67);
+        assertThat(received.keySet()).containsExactlyElementsOf(ids);
+        assertThat(received.get(ids.get(0)).get("content").asText()).isEqualTo("改过");
+        assertThat(received.get(ids.get(4)).get("deleted").asBoolean()).isTrue();
+    }
+
+    @Test
     void compactMessagesResolveOnlySendersFromReadableHistory() throws Exception {
         String owner = localAuth.register(new LocalRegistrationRequest("SenderOwner", PASSWORD)).sessionToken();
         String peer = localAuth.register(new LocalRegistrationRequest("SenderPeer", PASSWORD)).sessionToken();

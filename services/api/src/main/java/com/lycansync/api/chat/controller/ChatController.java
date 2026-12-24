@@ -83,6 +83,31 @@ public class ChatController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(chatService.findSenders(groupId, user, ids, versions));
     }
 
+    @GetMapping(value = "/messages", params = {"sync=true", "wait=true"})
+    @Operation(summary = "等待群聊变更", description = "按连续进度等待，成员关系改变时返回新的最近页")
+    public DeferredResult<ChatMessagePageResponse> waitForChanges(
+            @PathVariable @Parameter(description = "群组 ID") UUID groupId,
+            @RequestParam @Parameter(description = "本次入群身份") UUID membershipId,
+            @RequestParam @PositiveOrZero @Parameter(description = "上次收齐的群序号") long afterSequence,
+            @RequestParam @Parameter(description = "客户端标识") UUID clientId,
+            @RequestParam @Positive @Parameter(description = "递增请求序号") long requestId,
+            @AuthenticationPrincipal AuthenticatedUser user
+    ) {
+        return chatMessageWaitService.awaitChanges(groupId, user, clientId, requestId, membershipId, afterSequence);
+    }
+
+    @GetMapping(value = "/messages", params = "sync=true")
+    @Operation(summary = "读取群聊快照或补齐连续变更")
+    public ResponseEntity<ChatMessagePageResponse> synchronize(
+            @PathVariable @Parameter(description = "群组 ID") UUID groupId,
+            @RequestParam(required = false) @Parameter(description = "本次入群身份") UUID membershipId,
+            @RequestParam(required = false) @PositiveOrZero @Parameter(description = "上次收齐的群序号") Long afterSequence,
+            @AuthenticationPrincipal AuthenticatedUser user
+    ) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(chatService.synchronize(groupId, user, membershipId, afterSequence));
+    }
+
     @GetMapping(value = "/messages", params = "wait=true")
     @Operation(summary = "等待群聊新消息", description = "无新消息时最多等待 25 秒；返回前重新核对成员资格")
     public DeferredResult<ChatMessagePageResponse> waitForMessages(

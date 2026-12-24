@@ -2,7 +2,7 @@ import { nextTick, onScopeDispose, ref } from 'vue';
 import { ApiRequestError } from '../auth/authApi';
 import { multiDeviceEnabled } from '../auth/multiDevice';
 import type { AccountCache } from '../cache/localCache';
-import { fileStates, findMessages, isChatSystemNotice, type ChatMessage } from './chatApi';
+import { fileStates, findMessages, isChatSystemNotice, type ChatMessage, type ChatMessagePage, type ChatProgress } from './chatApi';
 import { useChatSenders } from './useChatSenders';
 import { messagePollDelay } from './messagePolling';
 import type { useChatScroll } from './useChatScroll';
@@ -10,7 +10,7 @@ import type { useChatScroll } from './useChatScroll';
 type MessageScroll = Pick<ReturnType<typeof useChatScroll>, 'list' | 'atBottom' | 'followingScroll' | 'unreadMessageIds'
   | 'scrollToBottom' | 'updateReadMessages' | 'preserveHistoryPosition' | 'finishHistoryLoad' | 'resetReadingPosition'>;
 type CachedMessage = ChatMessage & { avatarFrom?: number };
-type MessageCacheSnapshot = { messages: CachedMessage[]; hasMore: boolean; deletionCursor?: number; editCursor?: number };
+type MessageCacheSnapshot = { progress?: ChatProgress; messages: CachedMessage[]; hasMore: boolean; deletionCursor?: number; editCursor?: number };
 
 const emptyMembers = new Map<string, { avatar: string }>();
 const MESSAGE_PAGE_SIZE = 30;
@@ -89,6 +89,9 @@ export function useGroupMessages({ getGroupId, getUserId, getMembers = () => emp
   let pollRequest: AbortController | null = null;
   let historyRequest: AbortController | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let progress: ChatProgress | undefined;
+  let retryingGap = false;
+  let pendingCache: MessageCacheSnapshot | undefined;
   let latestFetchedMessageId: string | undefined;
   let consecutiveEmptyPolls = 0;
   let disposed = false;
@@ -109,7 +112,10 @@ export function useGroupMessages({ getGroupId, getUserId, getMembers = () => emp
 
   // 回复本身与被引用的原消息可以分别修改，迟到的回复回执不能把引用退回旧版本。
   function preserveNewerReply(incoming: ChatMessage, current: ChatMessage | undefined): ChatMessage {
+    if (current && (current.deleted || (current.changeSequence ?? 0) > (incoming.changeSequence ?? 0)
+        || (current.editSequence ?? 0) > (incoming.editSequence ?? 0))) return current;
     const reply = current?.replyTo;
+    if (reply && !reply.available && incoming.replyTo?.id === reply.id) return { ...incoming, replyTo: reply };
     if (reply?.available && incoming.replyTo?.available && reply.id === incoming.replyTo.id
         && (reply.editSequence ?? 0) > (incoming.replyTo.editSequence ?? 0)) {
       return { ...incoming, replyTo: reply };
@@ -120,7 +126,8 @@ export function useGroupMessages({ getGroupId, getUserId, getMembers = () => emp
   function mergeEdit(message: ChatMessage, edits: Map<string, ChatMessage>): ChatMessage {
     if (message.deleted) return message;
     const update = edits.get(message.id);
-    if (update && !isDeleted(message.id) && (update.editSequence ?? 0) > (message.editSequence ?? 0)) {
+    if (update && !isDeleted(message.id) && ((update.changeSequence ?? 0) > (message.changeSequence ?? 0)
+        || (update.editSequence ?? 0) > (message.editSequence ?? 0))) {
       if (message.attachment?.id !== update.attachment?.id) discardAttachment(message);
       message = preserveNewerReply(redactDeleted(update), message);
     }
@@ -134,10 +141,13 @@ export function useGroupMessages({ getGroupId, getUserId, getMembers = () => emp
   }
 
   function applyEdits(updates: ChatMessage[]) {
-    if (!updates.length) return;
+    if (disposed || !updates.length) return;
     const edits = new Map(updates.map(message => [message.id, message]));
     if (historyRequest) for (const [id, message] of edits) {
-      if ((historyEdits.get(id)?.editSequence ?? 0) < (message.editSequence ?? 0)) historyEdits.set(id, message);
+      const previous = historyEdits.get(id);
+      if ((previous?.changeSequence ?? previous?.editSequence ?? 0) < (message.changeSequence ?? message.editSequence ?? 0)) {
+        historyEdits.set(id, message);
+      }
     }
     messages.value = messages.value.map(message => mergeEdit(message, edits));
     if (cachedHistory) cachedHistory.messages = cachedHistory.messages.map(message => mergeEdit(message, edits));
@@ -156,7 +166,7 @@ export function useGroupMessages({ getGroupId, getUserId, getMembers = () => emp
   }
 
   function applyDeletions(ids: string[]) {
-    if (!ids.some(id => !isDeleted(id))) return;
+    if (disposed || !ids.some(id => !isDeleted(id))) return;
     ids.forEach(id => deletedIds.add(id));
     messages.value = messages.value.map(redactDeleted);
     if (cachedHistory) cachedHistory.messages = cachedHistory.messages.map(redactDeleted);
@@ -165,7 +175,8 @@ export function useGroupMessages({ getGroupId, getUserId, getMembers = () => emp
   }
 
   function preparePage(incoming: ChatMessage[]) {
-    applyDeletions(incoming.filter(message => message.deleted).map(message => message.id));
+    applyDeletions(incoming.flatMap(message => message.deleted ? [message.id]
+      : message.replyTo && !message.replyTo.available ? [message.replyTo.id] : []));
     senders.observe(incoming);
     return incoming.map(message => redactDeleted(closedSender(message)));
   }
@@ -202,7 +213,7 @@ export function useGroupMessages({ getGroupId, getUserId, getMembers = () => emp
       }
     } catch (reason) {
       if (!controller.signal.aborted && !disposed && groupId === getGroupId()) {
-        if (reason instanceof ApiRequestError && reason.status === 404 && reason.code === 'GROUP_NOT_FOUND') {
+        if (isGroupAccessLost(reason)) {
           revokeAccess(groupId);
           return;
         }
@@ -216,6 +227,7 @@ export function useGroupMessages({ getGroupId, getUserId, getMembers = () => emp
   }
 
   function appendMessages(incoming: ChatMessage[], forceScroll = false, behavior: ScrollBehavior = 'smooth') {
+    if (disposed) return 0;
     const known = new Set(messages.value.map((message) => message.id));
     const added = preparePage(incoming).filter((message) => {
       if (known.has(message.id)) return false;
@@ -223,14 +235,22 @@ export function useGroupMessages({ getGroupId, getUserId, getMembers = () => emp
       return true;
     });
     if (!added.length) return 0;
-    messages.value = [...messages.value, ...added];
+    messages.value = [...messages.value, ...added].sort(displayOrder);
     if (forceScroll || atBottom.value || followingScroll.value) void scrollToBottom(behavior, forceScroll);
     return added.length;
   }
 
+  function displayOrder(a: ChatMessage, b: ChatMessage) {
+    return (a.sequenceNumber ?? Number.MAX_SAFE_INTEGER) - (b.sequenceNumber ?? Number.MAX_SAFE_INTEGER);
+  }
+
   function writeMessageCache() {
-    if (cache?.revision !== cacheWriteRevision) return;
-    const confirmedEnd = latestFetchedMessageId ? messages.value.findIndex(message => message.id === latestFetchedMessageId) + 1 : 0;
+    if (pendingCache || cache?.revision !== cacheWriteRevision) return;
+    // 本机回执可能越过尚未收到的消息，不能把这些尾部记录当作连续历史写入缓存。
+    const confirmedThrough = progress?.syncCursor;
+    const confirmedEnd = confirmedThrough !== undefined
+      ? messages.value.filter(row => (row.sequenceNumber ?? Infinity) <= confirmedThrough).length
+      : latestFetchedMessageId ? messages.value.findIndex(message => message.id === latestFetchedMessageId) + 1 : 0;
     if (!confirmedEnd && (!initialLoaded.value || messages.value.length)) return;
     const historyRoom = Math.max(0, MESSAGE_CACHE_LIMIT - confirmedEnd);
     const retainedHistory = historyRoom && cachedHistory ? cachedHistory.messages.slice(-historyRoom) : [];
@@ -238,7 +258,7 @@ export function useGroupMessages({ getGroupId, getUserId, getMembers = () => emp
     void cache?.write('messages', getGroupId(), {
       messages: [...retainedHistory, ...recent].map(({ senderAvatar, ...message }) => message),
       hasMore: (cachedHistory?.hasMore ?? hasMore.value) || confirmedEnd + (cachedHistory?.messages.length ?? 0) > MESSAGE_CACHE_LIMIT,
-      deletionCursor, editCursor,
+      deletionCursor, editCursor, progress,
     });
   }
 
@@ -247,6 +267,84 @@ export function useGroupMessages({ getGroupId, getUserId, getMembers = () => emp
     cacheWriteRevision = cache.revision;
     // 连续消息合并落盘，切群时再补最后一份快照。
     cacheWriteTimer = setTimeout(() => { cacheWriteTimer = null; writeMessageCache(); }, 1_000);
+  }
+
+  function restoreHistory(cached: MessageCacheSnapshot, restored: ChatMessage[]) {
+    // 只渲染最近一页，其余消息保留在快照，向上翻页时仍按服务端游标读取。
+    const recent = restored.slice(-MESSAGE_PAGE_SIZE);
+    if (restored.length > recent.length) {
+      cachedHistory = { messages: restored.slice(0, -MESSAGE_PAGE_SIZE), hasMore: Boolean(cached.hasMore) };
+    }
+    const cachedIds = new Set(recent.map(message => message.id));
+    const arriving = new Map(messages.value.map(row => [row.id, row]));
+    messages.value = [...preparePage(recent).map(row => preserveNewerReply(row, arriving.get(row.id))),
+      ...messages.value.filter(message => !cachedIds.has(message.id))].sort(displayOrder);
+    hasMore.value = Boolean(cached.hasMore) || restored.length > recent.length;
+    latestFetchedMessageId = recent.at(-1)?.id;
+    restoringFromCache = Boolean(latestFetchedMessageId);
+    if (Number.isSafeInteger(cached.editCursor)) editCursor = cached.editCursor;
+    if (Number.isSafeInteger(cached.deletionCursor)) deletionCursor = cached.deletionCursor;
+    initialLoaded.value = true;
+    void scrollToBottom('auto', true);
+  }
+
+  // HTTP 补齐和推送共用这条入口。只有接在当前进度上的完整页才有权推进游标。
+  function applySyncPage(page: ChatMessagePage): number | null {
+    const { membershipId, syncCursor, fromSequence } = page;
+    if (disposed || !membershipId || syncCursor == null || !Number.isSafeInteger(syncCursor)) return null;
+    const snapshot = fromSequence == null;
+    if (!snapshot && (progress?.membershipId !== membershipId || progress.syncCursor !== fromSequence
+        || syncCursor < fromSequence || (page.moreChanges && syncCursor === fromSequence))) return null;
+    if (page.messages.some(row => !Number.isSafeInteger(row.sequenceNumber)
+        || !Number.isSafeInteger(row.changeSequence))) return null;
+    retryingGap = false;
+    if (pendingCache && !snapshot) restoreHistory(pendingCache, pendingCache.messages);
+    pendingCache = undefined;
+    if (snapshot) {
+      cancelHistoryLoad();
+      if (progress) {
+        resetMessageHistory();
+        void cache?.discard('messages', getGroupId());
+      }
+      cachedHistory = null;
+      hasMore.value = page.hasMore;
+    }
+    const current = new Map(messages.value.map(row => [row.id, row]));
+    if (snapshot) messages.value = messages.value.filter(row => (row.sequenceNumber ?? 0) > syncCursor);
+    if (page.senderProfiles) senders.enable(messages.value);
+    const rows = preparePage(page.messages);
+    const added: ChatMessage[] = [];
+    const seen = new Set<string>();
+    for (const row of rows) {
+      if (seen.has(row.id)) continue;
+      seen.add(row.id);
+      if (!snapshot && (current.has(row.id) || (row.sequenceNumber ?? 0) <= fromSequence)) continue;
+      added.push(preserveNewerReply(row, current.get(row.id)));
+    }
+    if (added.length) messages.value = [...messages.value, ...added].sort(displayOrder);
+    const updates = rows.filter(row => !row.deleted && (row.changeSequence ?? 0) > (row.sequenceNumber ?? 0));
+    applyEdits(updates);
+    progress = { membershipId, syncCursor };
+    latestFetchedMessageId = undefined;
+    restoringFromCache = false;
+    initialLoaded.value = true;
+    synchronized.value = !page.moreChanges;
+    replySupported.value = page.replySupported === true;
+    editSupported.value = deletionSupported.value = true;
+    pollError.value = '';
+    if (snapshot || rows.length) saveMessageCache();
+    if (!snapshot && !multiDeviceEnabled()) {
+      unreadMessageIds.value.push(...added.filter(row => !row.deleted && !isChatSystemNotice(row) && row.senderUserId !== getUserId())
+        .map(row => row.id));
+    }
+    if (rows.some(row => row.attachment?.transferStatus === 'PENDING') || (!initialLoadNotified && !snapshot)) {
+      nextStateCheck = 0;
+      void refreshFileStates();
+    }
+    if (snapshot || (added.length && (atBottom.value || followingScroll.value))) {
+      void scrollToBottom(snapshot ? 'auto' : 'smooth', snapshot);
+    } else if (added.length) void nextTick(() => { if (!disposed) updateReadMessages(); });
+    return rows.length;
   }
 
   async function refresh(wait = false) {
@@ -266,27 +364,42 @@ export function useGroupMessages({ getGroupId, getUserId, getMembers = () => emp
         if (controller.signal.aborted || disposed || pollRequest !== controller) return null;
         const restored = cached && restoreCachedMessages(cached.messages);
         if (cached && restored) {
-          // 只渲染最近一页，其余消息保留在快照，向上翻页时仍按服务端游标读取。
-          const recent = restored.slice(-MESSAGE_PAGE_SIZE);
-          if (restored.length > recent.length) {
-            cachedHistory = { messages: restored.slice(0, -MESSAGE_PAGE_SIZE), hasMore: Boolean(cached.hasMore) };
+          if (cached.progress?.membershipId && Number.isSafeInteger(cached.progress.syncCursor)
+              && restored.every(row => Number.isSafeInteger(row.sequenceNumber) && Number.isSafeInteger(row.changeSequence))) {
+            progress = cached.progress;
           }
-          const cachedIds = new Set(recent.map(message => message.id));
-          messages.value = [...recent, ...messages.value.filter(message => !cachedIds.has(message.id))];
-          hasMore.value = Boolean(cached.hasMore) || restored.length > recent.length;
-          latestFetchedMessageId = recent.at(-1)?.id;
-          restoringFromCache = Boolean(latestFetchedMessageId);
-          if (Number.isSafeInteger(cached.editCursor)) editCursor = cached.editCursor;
-          if (Number.isSafeInteger(cached.deletionCursor)) deletionCursor = cached.deletionCursor;
-          initialLoaded.value = true;
-          void scrollToBottom('auto', true);
+          // 新版缓存需先验证本次成员关系，旧服务器沿用原有的离线预览。
+          if (progress) pendingCache = { ...cached, messages: restored };
+          else restoreHistory(cached, restored);
         } else if (cached) { void cache?.discard('messages', groupId); }
       }
       // 只有查询结果能推进轮询游标；本机发送成功不代表游标之前的其他消息已经读完。
       let latestId = latestFetchedMessageId;
-      let page = await findMessages(groupId, latestId ? { afterMessageId: latestId } : undefined, controller.signal, wait,
+      let page = progress ? await findMessages(groupId, progress, controller.signal, wait)
+        : await findMessages(groupId, latestId ? { afterMessageId: latestId } : undefined, controller.signal, wait,
         latestId ? deletionCursor ?? 0 : undefined, latestId ? editCursor ?? 0 : undefined);
       if (controller.signal.aborted || disposed || pollRequest !== controller || getGroupId() !== groupId) return null;
+      if (page.syncCursor != null) {
+        let total = 0;
+        while (true) {
+          const count = applySyncPage(page);
+          if (count === null) {
+            // 单次乱序保留已确认位置重试；持续不匹配（例如服务端回退）再重新请求快照。
+            if (retryingGap || page.syncCursor == null) resetMessageHistory();
+            retryingGap = true;
+            throw new Error('消息进度不连续，正在重新同步。');
+          }
+          total += count;
+          if (!page.moreChanges) return total;
+          page = await findMessages(groupId, progress, controller.signal);
+          if (controller.signal.aborted || disposed || pollRequest !== controller || getGroupId() !== groupId) return null;
+        }
+      }
+      if (progress) {
+        // 服务端回退到旧版本时，重新建立旧协议的三个游标。
+        resetMessageHistory();
+        latestId = undefined;
+      }
       const catchingUp = restoringFromCache && page.messages.length >= MESSAGE_PAGE_SIZE;
       if (catchingUp && latestId && (!multiDeviceEnabled() || messages.value.length + page.messages.length > MESSAGE_CACHE_LIMIT)) {
         // 多端按页追赶至缓存上限，更早未读仍能从未读入口定位。旧端保持只恢复最近一页。
@@ -396,6 +509,9 @@ export function useGroupMessages({ getGroupId, getUserId, getMembers = () => emp
   function resetMessageHistory() {
     // 未完成的历史请求不能重新填回失效的消息快照。
     cancelHistoryLoad();
+    stateRequest?.abort();
+    clearTimeout(stateTimer);
+    nextStateCheck = 0;
     hasMore.value = false;
     replySupported.value = false;
     editSupported.value = false;
@@ -408,6 +524,8 @@ export function useGroupMessages({ getGroupId, getUserId, getMembers = () => emp
     scroll.resetReadingPosition();
     messages.value = [];
     cachedHistory = null;
+    pendingCache = undefined;
+    progress = undefined;
     latestFetchedMessageId = undefined;
     restoringFromCache = false;
     initialLoaded.value = false;
@@ -490,7 +608,7 @@ export function useGroupMessages({ getGroupId, getUserId, getMembers = () => emp
     const startedAt = Date.now();
     void refreshFileStates();
     // 断线后的第一次补查立即返回，空群也能及时结束错误提示。
-    const added = await refresh(!initial && !pollError.value);
+    const added = await refresh(!initial && !pollError.value && (progress !== undefined || synchronized.value));
     if (added === null || disposed || document.visibilityState === 'hidden') return;
     consecutiveEmptyPolls = pollError.value ? consecutiveEmptyPolls + 1 : 0;
     // 正常空响应已在服务器等待；异常提前返回时限速，避免代理或旧服务造成空转。

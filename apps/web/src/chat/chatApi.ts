@@ -19,6 +19,8 @@ export interface ChatAttachment {
 }
 
 export interface ChatMessage {
+  sequenceNumber?: number;
+  changeSequence?: number;
   id: string;
   senderUserId: string;
   senderNickname: string;
@@ -45,7 +47,16 @@ export interface ChatReply {
   fileName: string | null;
 }
 
+export interface ChatProgress {
+  membershipId: string;
+  syncCursor: number;
+}
+
 export interface ChatMessagePage {
+  membershipId?: string | null;
+  syncCursor?: number | null;
+  fromSequence?: number | null;
+  moreChanges?: boolean;
   messages: ChatMessage[];
   hasMore: boolean;
   replySupported?: boolean;
@@ -76,13 +87,19 @@ export async function findChatSenders(groupId: string, ids: string[], versions: 
 }
 
 export async function findMessages(groupId: string,
-  cursor?: { beforeMessageId: string; afterMessageId?: never } | { afterMessageId: string; beforeMessageId?: never },
+  cursor?: { beforeMessageId: string; afterMessageId?: never } | { afterMessageId: string; beforeMessageId?: never }
+    | (ChatProgress & { beforeMessageId?: never; afterMessageId?: never }),
   signal?: AbortSignal, wait = false, afterDeletion?: number, afterEdit?: number): Promise<ChatMessagePage> {
   const search = new URLSearchParams();
   if (cursor?.beforeMessageId) search.set('beforeMessageId', cursor.beforeMessageId);
   if (cursor?.afterMessageId) search.set('afterMessageId', cursor.afterMessageId);
   if (afterDeletion !== undefined) search.set('afterDeletion', String(afterDeletion));
   if (afterEdit !== undefined) search.set('afterEdit', String(afterEdit));
+  if (cursor && 'syncCursor' in cursor) {
+    search.set('sync', 'true');
+    search.set('membershipId', cursor.membershipId);
+    search.set('afterSequence', String(cursor.syncCursor));
+  } else if (!wait && !cursor?.beforeMessageId) search.set('sync', 'true');
   const waiter = wait ? nextPresenceWaitRequest() : null;
   if (waiter) {
     search.set('wait', 'true');

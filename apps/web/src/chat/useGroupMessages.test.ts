@@ -428,3 +428,77 @@ it('成员名单后到或切群时放弃头像请求，即使服务端晚回也�
   await vi.advanceTimersByTimeAsync(1);
   expect(f.messages.senderProfiles.size).toBe(0);
 });
+
+function ordered(sequenceNumber: number, changeSequence = sequenceNumber): ChatMessage {
+  return { ...message(String(sequenceNumber)), sequenceNumber, changeSequence };
+}
+
+function changes(fromSequence: number | null, syncCursor: number, rows: ChatMessage[], moreChanges = false): ChatMessagePage {
+  return { membershipId: 'epoch', fromSequence, syncCursor, messages: rows, hasMore: true, moreChanges };
+}
+
+it('离线后立即连续补三页，忽略抢先回执的位置，删除和编辑按版本合并', async () => {
+  const f = setup();
+  const start = ordered(1);
+  const reply = { ...ordered(2), replyTo: { id: '1', available: true, senderNickname: '朋友',
+    type: start.type, preview: '1', fileName: null } };
+  vi.mocked(findMessages).mockResolvedValueOnce(changes(null, 2, [start, reply]))
+    .mockResolvedValueOnce(changes(2, 32, Array.from({ length: 30 }, (_, i) => ordered(i + 3)), true))
+    .mockResolvedValueOnce(changes(32, 62, Array.from({ length: 30 }, (_, i) => ordered(i + 33)), true))
+    .mockResolvedValueOnce(changes(62, 65, [{ ...ordered(1, 63), deleted: true, content: '' },
+      { ...ordered(3, 64), content: '改后', editSequence: 64 }, ordered(65)]));
+  await f.messages.refresh();
+  f.messages.appendMessages([ordered(65), ordered(65)]);
+  await f.messages.refresh();
+  expect(vi.mocked(findMessages).mock.calls.slice(1).map(call => call[1])).toEqual([2, 32, 62].map(syncCursor => ({ membershipId: 'epoch', syncCursor })));
+  expect(f.messages.messages.value.map(row => row.sequenceNumber)).toEqual([...Array.from({ length: 62 }, (_, i) => i + 1), 65]);
+  expect(f.messages.messages.value[1].replyTo?.available).toBe(false);
+  expect(f.messages.preserveNewerReply(reply, f.messages.messages.value[1]).replyTo?.available).toBe(false);
+  expect(f.messages.preserveNewerReply(ordered(3), f.messages.messages.value[2]).content).toBe('改后');
+  expect(f.messages.synchronized.value).toBe(true);
+  f.scope.stop();
+  expect(vi.mocked(f.cache.write).mock.calls[0][2]).toMatchObject({ progress: { membershipId: 'epoch', syncCursor: 65 } });
+});
+
+it('附件登记后继续聊天，交付只替换原位，迟到的状态响应不会覆盖新版', async () => {
+  const f = setup();
+  const file = { id: 'file', byteSize: 5, contentType: 'text/plain' };
+  const pending = { ...ordered(1), type: 'FILE' as const, attachment: { ...file, transferStatus: 'PENDING' as const } };
+  const ready = { ...pending, changeSequence: 3, attachment: file };
+  let finish!: (messages: ChatMessage[]) => void;
+  vi.mocked(fileStates).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  vi.mocked(findMessages).mockResolvedValueOnce(changes(null, 1, [pending]))
+    .mockResolvedValueOnce(changes(1, 2, [ordered(2)]))
+    .mockResolvedValueOnce(changes(2, 3, [ready]));
+  await f.messages.refresh();
+  await f.messages.refresh();
+  await f.messages.refresh();
+  finish([pending]);
+  await Promise.resolve();
+  expect(f.messages.messages.value).toEqual([ready, ordered(2)]);
+});
+
+it('新版缓存等成员关系确认后再显示，重入同一群不沿用上一次身份', async () => {
+  const f = setup();
+  vi.mocked(f.cache.peekMessages!).mockReturnValue({ messages: [ordered(1)], hasMore: true,
+    progress: { membershipId: 'previous', syncCursor: 1 } });
+  vi.mocked(findMessages).mockResolvedValueOnce(changes(null, 42, [ordered(42)]));
+  const request = f.messages.refresh();
+  expect(f.messages.messages.value).toEqual([]);
+  await request;
+  expect(f.messages.messages.value).toEqual([ordered(42)]);
+  expect(f.cache.discard).toHaveBeenCalledWith('messages', 'group');
+});
+
+it('缺页或乱序不能越过连续进度，重试从上次确认处开始', async () => {
+  const f = setup();
+  vi.mocked(findMessages).mockResolvedValueOnce(changes(null, 10, [ordered(10)]))
+    .mockResolvedValueOnce(changes(11, 12, [ordered(12)]))
+    .mockResolvedValueOnce(changes(10, 12, [ordered(11), ordered(12)]));
+  await f.messages.refresh();
+  await f.messages.refresh();
+  expect(f.messages.messages.value).toEqual([ordered(10)]);
+  await f.messages.refresh();
+  expect(vi.mocked(findMessages).mock.calls.at(-1)?.[1]).toMatchObject({ syncCursor: 10 });
+  expect(f.messages.messages.value.map(row => row.id)).toEqual(['10', '11', '12']);
+});

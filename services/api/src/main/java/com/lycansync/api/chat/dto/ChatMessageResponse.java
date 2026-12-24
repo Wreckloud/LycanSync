@@ -26,16 +26,18 @@ public record ChatMessageResponse(
         @Schema(description = "回复的原消息摘要；普通消息为空") ChatReplyResponse replyTo,
         @Schema(description = "消息已对全群删除") boolean deleted,
         @Schema(description = "群内最后一次修改序号，未修改为空") Long editSequence,
-        @Schema(description = "最后修改时间") Instant editedAt) {
+        @Schema(description = "最后修改时间") Instant editedAt,
+        @Schema(description = "消息最初在群中的显示顺序") Long sequenceNumber,
+        @Schema(description = "本条消息最近一次变更的群序号，不代表已收齐此前消息") Long changeSequence) {
     public ChatMessageResponse(UUID id, UUID senderUserId, String senderNickname, ChatMessageType type,
                                String content, Instant createdAt, ChatAttachmentResponse attachment) {
-        this(id, senderUserId, senderNickname, type, content, createdAt, attachment, "", null, null, false, null, null);
+        this(id, senderUserId, senderNickname, type, content, createdAt, attachment, "", null, null, false, null, null, null, null);
     }
 
     public ChatMessageResponse(UUID id, UUID senderUserId, String senderNickname, ChatMessageType type, String content,
                                Instant createdAt, ChatAttachmentResponse attachment, String senderAvatar,
                                Instant senderDeletedAt, ChatReplyResponse replyTo) {
-        this(id, senderUserId, senderNickname, type, content, createdAt, attachment, senderAvatar, senderDeletedAt, replyTo, false, null, null);
+        this(id, senderUserId, senderNickname, type, content, createdAt, attachment, senderAvatar, senderDeletedAt, replyTo, false, null, null, null, null);
     }
 
     public static ChatMessageResponse from(ChatMessageView message, ChatReplyResponse replyTo) {
@@ -51,6 +53,6 @@ public record ChatMessageResponse(
         };
         return new ChatMessageResponse(message.id(), message.senderUserId(), message.senderNickname(), message.type(),
                 content, message.createdAt(), attachment, message.senderAvatar(), message.senderDeletedAt(), replyTo, message.deleted(),
-                message.editSequence(), message.editedAt());
+                message.editSequence(), message.editedAt(), message.sequenceNumber(), message.changeSequence());
     }
 }

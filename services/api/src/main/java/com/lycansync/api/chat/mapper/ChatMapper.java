@@ -71,6 +71,11 @@ public interface ChatMapper {
     List<String> cleanExpiredReedits(@Param("now") Instant now);
     int moveReeditImage(@Param("sourceId") UUID sourceId, @Param("messageId") UUID messageId, @Param("attachmentId") UUID attachmentId);
     int moveReeditFile(@Param("sourceId") UUID sourceId, @Param("messageId") UUID messageId, @Param("attachmentId") UUID attachmentId);
+    record SyncPosition(UUID membershipId, long sequence) { }
+    SyncPosition syncPosition(@Param("groupId") UUID groupId, @Param("userId") UUID userId,
+                              @Param("sessionHash") String sessionHash);
+    List<ChatMessageView> findChanges(@Param("groupId") UUID groupId, @Param("after") long after,
+                                      @Param("limit") int limit, @Param("compact") boolean compact);
     List<ChatSenderResponse> findSenders(@Param("groupId") UUID groupId, @Param("ids") List<UUID> ids);
     ChatMessageView findMessage(@Param("groupId") UUID groupId, @Param("messageId") UUID messageId);
     ChatAttachmentContent findReeditImage(@Param("messageId") UUID messageId);

@@ -1,5 +1,6 @@
 package com.lycansync.api.chat.service;
 
+import com.lycansync.api.auth.exception.AuthException;
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.auth.service.AuthSecrets;
 import com.lycansync.api.chat.dto.ChatAttachmentResponse;
@@ -24,6 +25,8 @@ import com.lycansync.api.group.service.GroupService;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -69,6 +72,36 @@ public class ChatService {
         this.media = media;
         this.replies = replies;
         this.editor = editor;
+    }
+
+    public ChatMapper.SyncPosition syncPosition(UUID groupId, AuthenticatedUser user) {
+        var position = mapper.syncPosition(groupId, user.id(), user.sessionHash());
+        if (position == null) {
+            groupService.requireMember(groupId, user);
+            throw new AuthException(HttpStatus.UNAUTHORIZED, ApiErrorCode.INVALID_SESSION, "登录已过期，请重新登录");
+        }
+        return position;
+    }
+
+    // 提交回调也会读取。独立快照保证成员关系、群进度、消息与引用来自同一已提交状态。
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ, propagation = Propagation.REQUIRES_NEW)
+    public ChatMessagePageResponse synchronize(UUID groupId, AuthenticatedUser user, UUID membershipId, Long after) {
+        var position = syncPosition(groupId, user);
+        boolean initial = after == null || !position.membershipId().equals(membershipId) || after > position.sequence();
+        List<ChatMessageView> rows;
+        if (initial) rows = mapper.findMessages(groupId, null, null, PAGE_SIZE + 1, true);
+        else if (after == position.sequence()) rows = List.of();
+        else rows = mapper.findChanges(groupId, after, PAGE_SIZE + 1, true);
+        boolean more = rows.size() > PAGE_SIZE;
+        long cursor = position.sequence();
+        if (more && initial) rows = rows.subList(1, rows.size());
+        if (more && !initial) {
+            rows = rows.subList(0, PAGE_SIZE);
+            var last = rows.get(PAGE_SIZE - 1);
+            cursor = last.sequenceNumber() > after ? last.sequenceNumber() : last.changeSequence();
+        }
+        return new ChatMessagePageResponse(replies.responses(groupId, rows), initial && more, true, null, List.of(),
+                null, List.of(), position.membershipId(), initial ? null : after, cursor, !initial && more);
     }
 
     public List<ChatSenderResponse> findSenders(UUID groupId, AuthenticatedUser user, List<UUID> ids, List<String> versions) {
@@ -323,7 +356,8 @@ public class ChatService {
 
         ChatAttachmentResponse attachment = validatedImage == null ? null : saveImage(messageId, validatedImage);
         events.publishEvent(new ChatMessageCreatedEvent(groupId));
-        return new ChatMessageResponse(messageId, user.id(), user.nickname(), type, text, now, attachment, "", null, replyTo);
+        return new ChatMessageResponse(messageId, user.id(), user.nickname(), type, text, now, attachment, "", null, replyTo,
+                false, null, null, sequenceNumber, sequenceNumber);
     }
 
     private GroupException imageDeliveryChanged() {

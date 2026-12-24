@@ -14,9 +14,19 @@ public record ChatMessageView(UUID id, UUID senderUserId, String senderNickname,
                               String content, Instant createdAt, UUID attachmentId, String attachmentContentType,
                               Integer attachmentWidth, Integer attachmentHeight, Long attachmentByteSize,
                               String attachmentFileName, String senderAvatar, Instant senderDeletedAt, String transferStatus,
-                              UUID replyToMessageId, boolean deleted, Long editSequence, Instant editedAt) {
+                              UUID replyToMessageId, boolean deleted, Long editSequence, Instant editedAt,
+                              Long sequenceNumber, Long changeSequence) {
     @AutomapConstructor
     public ChatMessageView { }
+    public ChatMessageView(UUID id, UUID senderUserId, String senderNickname, ChatMessageType type,
+                              String content, Instant createdAt, UUID attachmentId, String attachmentContentType,
+                              Integer attachmentWidth, Integer attachmentHeight, Long attachmentByteSize,
+                              String attachmentFileName, String senderAvatar, Instant senderDeletedAt, String transferStatus,
+                              UUID replyToMessageId, boolean deleted, Long editSequence, Instant editedAt) {
+        this(id, senderUserId, senderNickname, type, content, createdAt, attachmentId, attachmentContentType,
+                attachmentWidth, attachmentHeight, attachmentByteSize, attachmentFileName, senderAvatar, senderDeletedAt,
+                transferStatus, replyToMessageId, deleted, editSequence, editedAt, null, null);
+    }
     public ChatMessageView(UUID id, UUID senderUserId, String senderNickname, ChatMessageType type,
                               String content, Instant createdAt, UUID attachmentId, String attachmentContentType,
                               Integer attachmentWidth, Integer attachmentHeight, Long attachmentByteSize,
