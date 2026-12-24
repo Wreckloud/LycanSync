@@ -64,7 +64,7 @@ function select(id: number) {
   const rooms = props.rooms;
   if (id === rooms.selected) return;
   const changingHeight = rooms.locked || props.willCollapse(id) || rooms.groups.some(group => group.id === id && group.restricted && id !== rooms.joined);
-  // 预览收起时标签会离开鼠标，给双击留出时间。同高度切组立即响应。
+  // 空分组和共享收起都会移动标签，给第二次点击留出时间。同高度切组立即响应。
   if (changingHeight) {
     pending = setTimeout(() => {
       if (rooms.groups.some(group => group.id === id)) rooms.selected = id;

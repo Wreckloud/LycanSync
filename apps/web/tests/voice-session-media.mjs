@@ -120,6 +120,7 @@ try {
   await join(first);
   const initial = await verifyAudio(first);
   const sid = await first.evaluate(async () => {
+    window.interruptedMic = window.testRoom.localParticipant.getTrackPublication('microphone').track.mediaStreamTrack;
     const canvas = document.createElement('canvas');
     canvas.width = 320;
     canvas.height = 180;
@@ -135,18 +136,39 @@ try {
   await first.waitForFunction(previous => window.testRoom.localParticipant.sid !== previous
     && window.testRoom.localParticipant.permissions.canPublish, sid);
   await first.getByText('语音已连接', { exact: true }).waitFor();
-  await first.getByText('语音已恢复，麦克风和共享已关闭。', { exact: true }).waitFor();
+  await first.waitForFunction(() => window.testRoom.localParticipant.isMicrophoneEnabled);
   assert.deepEqual(await first.evaluate(() => {
     clearInterval(window.syntheticShare.timer);
-    return [window.republished, window.testRoom.localParticipant.trackPublications.size, window.syntheticShare.track.readyState];
-  }), [[0], 0, 'ended']);
+    const local = window.testRoom.localParticipant;
+    return [window.republished, [...local.trackPublications.values()].map(track => track.source),
+      window.interruptedMic.readyState, window.syntheticShare.track.readyState];
+  }), [[0], ['microphone'], 'ended', 'ended']);
 
-  // 恢复后由本人重新开麦，再验证另一设备接管时旧麦克风也真正停止。
-  await first.getByRole('button', { name: '开启麦克风', exact: true }).click();
-  await first.waitForFunction(() => window.testRoom.localParticipant.isMicrophoneEnabled);
+  // 原通话重新授权后只恢复原先开着的麦克风。另一设备接管时，新轨道也必须停止。
   await first.evaluate(() => {
     window.previousMic = window.testRoom.localParticipant.getTrackPublication('microphone').track.mediaStreamTrack;
   });
+  assert.equal(await verifyAudio(first), initial);
+  await first.getByRole('button', { name: '创建分组', exact: true }).click();
+  await first.getByLabel('仅组内可看').check();
+  await first.getByRole('button', { name: '创建并加入' }).click();
+  const team = observer.getByRole('button', { name: '分组2', exact: true });
+  await team.click();
+  // 单击只预览。双方都不能继续订阅对方的麦克风。
+  for (const page of [first, observer]) {
+    await page.waitForFunction(() => {
+      const [peer] = window.testRoom.remoteParticipants.values();
+      const mic = peer?.getTrackPublication('microphone');
+      return mic && !mic.isSubscribed;
+    });
+  }
+  await observer.screenshot({ path: output + '/voice-groups.png', animations: 'disabled' });
+  await observer.getByRole('button', { name: '加入分组', exact: true }).click();
+  assert.equal(await verifyAudio(first), initial);
+  for (const page of [observer, first]) {
+    await page.getByRole('button', { name: '分组1', exact: true }).dblclick();
+  }
+  await team.waitFor({ state: 'hidden' });
   assert.equal(await verifyAudio(first), initial);
   await join(second);
   assert.notEqual(await verifyAudio(second), initial);

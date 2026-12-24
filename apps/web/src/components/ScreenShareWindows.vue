@@ -211,7 +211,8 @@ defineExpose({ closeAll, disarmAll: windows.disarmAll, count, inlineExpanded, in
       </template>
     </CallViewingPanel>
     <VoiceGroupTabs v-if="groups && !detached && !view.expanded" :rooms="groups" :replacing-members="replacingMembers"
-      :will-collapse="id => inlineExpanded && !rtc.participants.some(member => member.isScreenShareEnabled && groups?.visible(member.identity, id))" />
+      :will-collapse="id => !visibleParticipants.length || !rtc.participants.some(member =>
+        (!inlineExpanded || member.isScreenShareEnabled) && groups?.visible(member.identity, id))" />
   </Teleport>
   <Teleport v-if="watching?.target" :to="watching.target">
     <WatchingWindow :viewer-window="watching.window" :group-name="groupName">
