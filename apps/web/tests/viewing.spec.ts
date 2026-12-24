@@ -745,6 +745,39 @@ test('聚焦和语音预览快速反向切换，面板起止边缘和手柄连�
   expect(finish.handle).toBeCloseTo(finish.after, 0);
 });
 
+test('浏览其他群时只点底栏通话群名返回，当前群名保持普通文字', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 820 });
+  const bar = page.getByTestId('callbar');
+  const status = bar.getByRole('status');
+  const back = bar.getByRole('button', { name: /返回当前通话群组/ });
+  const other = page.getByRole('button', { name: /^另一群组，/ });
+  await expect(back).toHaveCount(0);
+  await other.click();
+  await expect(status).toContainText('观看测试 · 正在浏览 另一群组');
+  await page.mouse.move(500, 400);
+  await bar.screenshot({ path: testInfo.outputPath('call-group-return.png'), animations: 'disabled' });
+  await expect(back).toHaveCount(1);
+  await expect(back).toHaveText('观看测试');
+  await back.hover();
+  const hint = page.getByRole('tooltip', { name: '返回当前通话群组' });
+  await expect(hint).toBeVisible();
+  const tip = (await hint.boundingBox())!;
+  expect(tip.y + tip.height).toBeLessThanOrEqual((await status.boundingBox())!.y);
+  const bounds = (await bar.boundingBox())!;
+  await page.screenshot({ path: testInfo.outputPath('call-group-hover.png'), animations: 'disabled',
+    clip: { ...bounds, y: bounds.y - 32, height: bounds.height + 32 } });
+  await back.click();
+  await expect(back).toHaveCount(0);
+  await expect(status).not.toContainText('正在浏览');
+  await expect(bar).toContainText('语音已连接');
+  await page.setViewportSize({ width: 420, height: 820 });
+  await other.click();
+  await back.focus();
+  await page.keyboard.press('Enter');
+  await expect(back).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^观看测试，/ })).toHaveClass(/is-selected/);
+});
+
 test('本机切群只保留取消与切换，沿用确认时的闭麦和收听选择', { tag: '@voice-switch' }, async ({ page }, testInfo) => {
   const bar = page.getByTestId('callbar');
   const other = page.getByRole('button', { name: /^另一群组，/ });
@@ -4566,7 +4599,7 @@ test('聚焦共享后浏览其他群组仍显示标题，返回通话群组保�
   await expect(page.locator('.group-header-region')).toHaveCSS('visibility', 'visible');
   await expect(page.locator('.group-header-region')).toContainText('另一群组');
   await expect(page.locator('.group-header-region')).not.toHaveAttribute('inert');
-  await page.getByRole('button', { name: '返回当前通话群组', exact: true }).click();
+  await page.getByRole('button', { name: '返回当前通话群组：观看测试', exact: true }).click();
   await expect(page.locator('.group-header-region')).toHaveCSS('visibility', 'hidden');
   await expect(page.locator('.viewing-tile')).toHaveCount(1);
 });

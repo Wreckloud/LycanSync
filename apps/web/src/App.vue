@@ -22,6 +22,7 @@ import ParticipantCard from './components/ParticipantCard.vue';
 import CallControls from './components/CallControls.vue';
 import PersonalStatusCard from './components/PersonalStatusCard.vue';
 import RemoteAudio from './components/RemoteAudio.vue';
+import HoverHint from './components/HoverHint.vue';
 import IconButton from './components/IconButton.vue';
 import SidebarToggle from './components/SidebarToggle.vue';
 import GroupRail from './components/GroupRail.vue';
@@ -1801,10 +1802,17 @@ function participantListening(participant: Participant) {
                         <small v-else-if="!callbarLeaving && connected && rtc.screenShareStarting">正在启动屏幕共享…</small>
                         <small v-else-if="!callbarLeaving && preparingMicrophone">正在准备麦克风…</small>
                         <small v-else-if="callbarJoinDetail">{{ callbarJoinDetail }}</small>
-                        <small v-else>{{ callbarGroup?.name }}{{ voiceGroups && voiceGroups.groups.length > 1 ? ' · ' + voiceGroups.current?.name : '' }}{{ joinedGroup && selectedGroupId !== joinedGroup.id && selectedGroup ? ' · 正在浏览 ' + selectedGroup.name : '' }}</small>
+                        <small v-else>
+                          <HoverHint v-if="joinedGroup && !showingJoinedGroup && !callbarLeaving" class="call-group-hint" text="返回当前通话群组" :gap="24">
+                            <button type="button" class="call-group-return" :aria-label="'返回当前通话群组：' + joinedGroup.name"
+                              @click="previewGroup(joinedGroup.id)">{{ joinedGroup.name }}</button>
+                          </HoverHint>
+                          <template v-else>{{ callbarGroup?.name }}</template>
+                          <template v-if="voiceGroups && voiceGroups.groups.length > 1"> · {{ voiceGroups.current?.name }}</template>
+                          <template v-if="joinedGroup && !showingJoinedGroup && selectedGroup"> · 正在浏览 {{ selectedGroup.name }}</template>
+                        </small>
                       </span>
                     </div>
-                    <IconButton v-if="joinedGroup && selectedGroupId !== joinedGroup.id" label="返回当前通话群组" @click="previewGroup(joinedGroup.id)"><CornerUpLeft :size="17" /></IconButton>
                     <CallControls :connected="connected" :desktop="Boolean(desktop)"
                       :microphone-enabled="rtc.microphoneEnabled" :microphone-intent="rtc.microphoneIntent" :microphone-busy="microphoneBusy"
                       :microphone-level="localMicrophoneLevel" :microphone-transmitting="microphoneTransmitting" :input-level-percent="localInputLevelPercent"
