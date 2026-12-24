@@ -216,7 +216,12 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
   await expect(manage).toHaveCount(0);
   await invitationSettings.click();
   await expect(settings.getByRole('button', { name: '退出群聊' })).toBeVisible();
-  await expect(settings.getByText(/转让群主|解散群聊|成员权限/)).toHaveCount(0);
+  await expect(settings.getByText(/转让群主|解散群聊/)).toHaveCount(0);
+  await expect(settings.getByText('仅群主可修改')).toBeVisible();
+  await expect(memberPolicy).toBeChecked();
+  await expect(memberPolicy).toBeDisabled();
+  await expect(editPolicy).not.toBeChecked();
+  await expect(editPolicy).toBeDisabled();
   await settings.screenshot({ path: testInfo.outputPath('member-settings.png'), animations: 'disabled' });
   await settings.getByRole('button', { name: '关闭' }).click();
   await menu.click();

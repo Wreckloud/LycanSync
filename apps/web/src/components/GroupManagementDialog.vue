@@ -129,6 +129,7 @@ async function updatePermission(event: Event, permission: 'membersCanInvite' | '
   const input = event.target as HTMLInputElement;
   const enabled = input.checked;
   input.checked = !!props.group[permission];
+  if (props.group.role !== 'OWNER' || input.disabled) return;
   const save = permission === 'membersCanInvite' ? setGroupMemberInvitations : setGroupMemberProfileEditing;
   await action(async () => {
     const updated = await save(props.group.id, enabled);
@@ -285,21 +286,23 @@ onScopeDispose(() => {
         <template v-else><p>对方将无法访问本群，语音、共享和远控也会断开。邀请码会更换，其他成员不受影响。</p></template>
       </div>
       <div v-else-if="mode === 'settings'" class="management-body group-settings">
-        <template v-if="group.role === 'OWNER'">
-          <strong>成员权限</strong>
-          <div class="settings-toggle"><span><strong>允许群成员邀请朋友进群</strong><small>仅限已有本服账号。关闭后，之前分享的入群链接会失效。</small></span>
-            <input type="checkbox" aria-label="允许群成员邀请朋友进群" :checked="group.membersCanInvite ?? false" :disabled="busy || !!group.suspendedAt" @change="updatePermission($event, 'membersCanInvite')" />
-          </div>
-          <div v-if="group.membersCanEditProfile !== undefined" class="settings-toggle">
-            <span><strong>编辑群组资料</strong><small>允许普通成员修改群名、头像和描述。</small></span>
-            <input type="checkbox" aria-label="编辑群组资料" :checked="group.membersCanEditProfile" :disabled="busy" @change="updatePermission($event, 'membersCanEditProfile')" />
-          </div>
-          <div class="management-section">
+        <div class="permission-heading"><strong>成员权限</strong><small v-if="group.role !== 'OWNER'">仅群主可修改</small></div>
+        <div class="settings-toggle"><span><strong>允许群成员邀请朋友进群</strong><small>{{ group.suspendedAt ? '群组已停用，暂时无法邀请成员。' : '仅限已有本服账号。关闭后，之前分享的入群链接会失效。' }}</small></span>
+          <input v-if="group.membersCanInvite !== undefined" type="checkbox" aria-label="允许群成员邀请朋友进群" :checked="group.membersCanInvite" :disabled="group.role !== 'OWNER' || busy || !!group.suspendedAt" @change="updatePermission($event, 'membersCanInvite')" />
+          <small v-else>暂不可用</small>
+        </div>
+        <div class="settings-toggle">
+          <span><strong>编辑群组资料</strong><small>允许普通成员修改群名、头像和描述。</small></span>
+          <input v-if="group.membersCanEditProfile !== undefined" type="checkbox" aria-label="编辑群组资料" :checked="group.membersCanEditProfile" :disabled="group.role !== 'OWNER' || busy" @change="updatePermission($event, 'membersCanEditProfile')" />
+          <small v-else>暂不可用</small>
+        </div>
+        <div class="management-section">
+          <template v-if="group.role === 'OWNER'">
             <button type="button" class="menu-action" :disabled="busy" @click="emit('navigate', 'transfer')"><ArrowRightLeft :size="15"/>转让群主<ChevronRight :size="15"/></button>
             <button type="button" class="menu-action is-danger" :disabled="busy" @click="emit('navigate', 'dissolve')"><Trash2 :size="15"/>解散群聊<ChevronRight :size="15"/></button>
-          </div>
-        </template>
-        <button v-else type="button" class="menu-action is-danger" :disabled="busy" @click="emit('navigate', 'leave')"><LogOut :size="15" />退出群聊<ChevronRight :size="15" /></button>
+          </template>
+          <button v-else type="button" class="menu-action is-danger" :disabled="busy" @click="emit('navigate', 'leave')"><LogOut :size="15" />退出群聊<ChevronRight :size="15" /></button>
+        </div>
       </div>
       <div v-else-if="mode === 'invite'" class="management-body">
         <div class="management-code"><label for="group-invite-code">入群链接</label>
@@ -349,6 +352,9 @@ h2 { margin: 0; font-size: 22px; line-height: 32px; }
 header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
 .management-body { display: grid; gap: 12px; margin: 20px 0; }
 .management-body.group-settings, .management-body:has(.invite-members, .candidates) { margin-bottom: 0; }
+.permission-heading { display: flex; align-items: center; justify-content: space-between; }
+.permission-heading small, .settings-toggle > small { flex: none; color: var(--muted); font-size: 12px; }
+.group-settings .settings-toggle input:disabled { opacity: .65; cursor: default; }
 .management-body .menu-action { padding-inline: 0; font-size: 14px; }
 .management-body .menu-action svg:last-child { margin-left: auto; }
 .management-body > p { margin: 0; color: var(--muted); }
