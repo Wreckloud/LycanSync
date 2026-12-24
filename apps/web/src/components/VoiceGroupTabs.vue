@@ -282,11 +282,7 @@ onScopeDispose(() => clearTimeout(pending));
   max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: transform var(--motion-surface-duration) var(--motion-ease);
 }
-.voice-tab.is-selected span { animation: voice-tab-settle var(--motion-expand-duration) var(--motion-ease); }
-@keyframes voice-tab-settle { from { opacity: .6; transform: translateY(-2px); } }
-.voice-tab-select:active span { transform: translateY(1px); }
 .voice-tab .voice-tab-menu-trigger { position: absolute; right: 7px; top: 0; width: 19px; }
 .voice-tab-menu-trigger svg { transition: transform var(--motion-feedback-duration) ease; }
 .voice-tab-menu-trigger[aria-expanded="true"] svg { transform: rotate(180deg); }
