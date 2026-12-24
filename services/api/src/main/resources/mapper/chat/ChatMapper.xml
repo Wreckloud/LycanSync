@@ -219,6 +219,14 @@
         WHERE message.group_id = #{groupId} AND message.id = #{messageId}
           AND message.sender_user_id = #{senderUserId} AND message.type IN ('IMAGE', 'TEXT', 'STICKER')
     </select>
+    <select id="findSenders" resultType="com.lycansync.api.chat.dto.ChatSenderResponse">
+        SELECT u.id AS user_id, u.deleted_at, encode(sha256(convert_to(u.avatar, 'UTF8')), 'hex') AS version, u.avatar
+        FROM app_user u WHERE u.id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id,typeHandler=org.apache.ibatis.type.ObjectTypeHandler}
+        </foreach>
+        AND EXISTS (SELECT 1 FROM chat_message m WHERE m.group_id = #{groupId} AND m.sender_user_id = u.id)
+    </select>
     <sql id="messageProjection">
         SELECT m.id, m.sequence_number, m.sender_user_id, users.nickname AS sender_nickname,
                    m.type, m.content, m.created_at,
@@ -227,7 +235,11 @@
                    COALESCE(attachment.width, delivery.image_width) AS attachment_width,
                    COALESCE(attachment.height, delivery.image_height) AS attachment_height,
                    COALESCE(attachment.byte_size, file_attachment.byte_size, delivery.byte_size) AS attachment_byte_size,
-                   COALESCE(file_attachment.file_name, delivery.file_name) AS attachment_file_name, users.avatar AS sender_avatar, users.deleted_at AS sender_deleted_at,
+                   COALESCE(file_attachment.file_name, delivery.file_name) AS attachment_file_name,
+                   <choose>
+                       <when test="_parameter.containsKey('compact') and compact">NULL::text</when>
+                       <otherwise>users.avatar</otherwise>
+                   </choose> AS sender_avatar, users.deleted_at AS sender_deleted_at,
                    CASE WHEN delivery.pending_until > now() THEN 'PENDING'
                         WHEN delivery.message_id IS NOT NULL THEN 'FAILED' END AS transfer_status, m.reply_to_message_id,
                    m.deletion_sequence IS NOT NULL AS deleted, m.edit_sequence, m.edited_at

@@ -3,15 +3,16 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ApiRequestError } from '../auth/authApi';
 import { setMultiDeviceEnabled } from '../auth/multiDevice';
 import type { AccountCache } from '../cache/localCache';
-import { fileStates, findMessages, type ChatMessage, type ChatMessagePage } from './chatApi';
+import { fileStates, findChatSenders, findMessages, type ChatMessage, type ChatMessagePage } from './chatApi';
 import { useGroupMessages } from './useGroupMessages';
 
 vi.mock('./chatApi', async importOriginal => ({ ...await importOriginal<typeof import('./chatApi')>(),
-  findMessages: vi.fn(), fileStates: vi.fn() }));
+  findMessages: vi.fn(), findChatSenders: vi.fn(), fileStates: vi.fn() }));
 const scopes: ReturnType<typeof effectScope>[] = [];
 afterEach(() => {
   scopes.splice(0).forEach(scope => scope.stop());
   setMultiDeviceEnabled(false);
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
@@ -21,7 +22,7 @@ function message(id: string): ChatMessage {
     createdAt: '2026-11-11T12:00:00Z', attachment: null };
 }
 
-function setup() {
+function setup(getMembers?: () => Map<string, { avatar: string }>) {
   vi.stubGlobal('document', { visibilityState: 'visible' });
   const scope = effectScope(); scopes.push(scope);
   const cache: AccountCache = { revision: 0, peekMessages: vi.fn().mockReturnValue(null), read: vi.fn().mockResolvedValue(null), write: vi.fn(),
@@ -35,7 +36,7 @@ function setup() {
   const initialLoad = vi.fn();
   const accessLost = vi.fn();
   const messages = scope.run(() => useGroupMessages({ getGroupId: () => 'group', getUserId: () => 'self',
-    cache, scroll, onInitialLoad: initialLoad, onGroupAccessLost: accessLost }))!;
+    cache, scroll, getMembers, onInitialLoad: initialLoad, onGroupAccessLost: accessLost }))!;
   return { scope, cache, scroll, messages, initialLoad, accessLost };
 }
 
@@ -171,23 +172,23 @@ it('已切走的聊天忽略迟到的权限失败', async () => {
   expect(f.accessLost).not.toHaveBeenCalled();
 });
 
-it('重复头像在快照内只存一次，切群恢复保留换头像前后的原值与空头像', async () => {
+it('快照只存文字和附件元数据，旧服务端的历史头像不再跨登录恢复', async () => {
   const first = setup();
   const page = ['old', 'old', 'new', 'new', ''].map((senderAvatar, i) => ({ ...message(String(i)), senderAvatar }));
   vi.mocked(findMessages).mockResolvedValueOnce({ messages: page, hasMore: false });
   await first.messages.refresh();
   first.scope.stop();
   const snapshot = JSON.parse(JSON.stringify(vi.mocked(first.cache.write).mock.calls[0][2]));
-  expect(snapshot.messages).toEqual([page[0], { ...message('1'), avatarFrom: 0 }, page[2], { ...message('3'), avatarFrom: 2 }, page[4]]);
+  expect(snapshot.messages).toEqual(page.map(row => message(row.id)));
   const second = setup();
   vi.mocked(second.cache.peekMessages!).mockReturnValue(snapshot);
   vi.mocked(findMessages).mockResolvedValueOnce({ messages: [], hasMore: false });
   const refresh = second.messages.refresh();
-  expect(second.messages.messages.value).toEqual(page);
+  expect(second.messages.messages.value).toEqual(snapshot.messages);
   await refresh;
 });
 
-it('从旧快照追加消息并淘汰头像原值后，新快照仍能独立恢复最近页', async () => {
+it('旧快照内嵌头像和引用不再渲染，新快照淘汰旧消息后仍能独立恢复最近页', async () => {
   const first = setup();
   const page = Array.from({ length: 501 }, (_, i) => ({ ...message(String(i)), senderAvatar: 'avatar' }));
   vi.mocked(first.cache.read).mockResolvedValueOnce({ messages: page.slice(0, 500), hasMore: false });
@@ -196,13 +197,13 @@ it('从旧快照追加消息并淘汰头像原值后，新快照仍能独立恢�
   first.scope.stop();
   const snapshot = JSON.parse(JSON.stringify(vi.mocked(first.cache.write).mock.calls[0][2]));
   expect(snapshot.messages).toHaveLength(500);
-  expect(snapshot.messages[0]).toEqual(page[1]);
-  expect(snapshot.messages.at(-1)).toEqual({ ...message('500'), avatarFrom: 0 });
+  expect(snapshot.messages[0]).toEqual(message('1'));
+  expect(snapshot.messages.at(-1)).toEqual(message('500'));
   const second = setup();
   vi.mocked(second.cache.read).mockResolvedValueOnce(snapshot);
   vi.mocked(findMessages).mockResolvedValueOnce({ messages: [], hasMore: false });
   await second.messages.refresh();
-  expect(second.messages.messages.value).toEqual(page.slice(-30));
+  expect(second.messages.messages.value).toEqual(page.slice(-30).map(row => message(row.id)));
 });
 
 it.each([-1, 0, 1, 2])('拒绝越界或跨发送者的头像引用 %i，从服务端读取最近页', async avatarFrom => {
@@ -380,4 +381,50 @@ it('系统记录随消息游标推进，但不会计入未读', async () => {
   await f.messages.refresh();
   expect(vi.mocked(findMessages).mock.calls.at(-1)![1]).toEqual({ afterMessageId: 'last' });
   expect(f.scroll.unreadMessageIds.value).toEqual(['unread']);
+});
+
+it('复用成员，退群后只查一次，换图和注销覆盖同一人的全部历史，迟到页不能恢复头像', async () => {
+  vi.useFakeTimers();
+  const members = ref(new Map([['friend', { avatar: 'member' }]]));
+  const f = setup(() => members.value);
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: [message('1'), message('2')], hasMore: true, senderProfiles: true });
+  await f.messages.refresh();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(findChatSenders).not.toHaveBeenCalled();
+  const sender = { userId: 'friend', version: '1', deletedAt: null, avatar: 'old' };
+  vi.mocked(findChatSenders).mockResolvedValueOnce([sender])
+    .mockResolvedValueOnce([{ ...sender, version: '2', avatar: 'new' }])
+    .mockResolvedValueOnce([{ ...sender, version: 'default', avatar: null, deletedAt: '2026-12-24T00:00:00Z' }]);
+  members.value = new Map();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(findChatSenders).toHaveBeenCalledTimes(1);
+  expect(f.messages.senderProfiles.get('friend')?.avatar).toBe('old');
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(vi.mocked(findChatSenders).mock.calls[1].slice(0, 3)).toEqual(['group', ['friend'], ['1']]);
+  expect(f.messages.senderProfiles.get('friend')?.avatar).toBe('new');
+  await vi.advanceTimersByTimeAsync(60_000);
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: [{ ...message('0'), senderAvatar: 'old' }], hasMore: false });
+  await f.messages.loadOlder();
+  expect(f.messages.messages.value).toHaveLength(3);
+  expect(f.messages.messages.value.every(row => row.senderDeletedAt && !row.senderAvatar)).toBe(true);
+});
+
+it('成员名单后到或切群时放弃头像请求，即使服务端晚回也不写入', async () => {
+  vi.useFakeTimers();
+  const members = ref(new Map<string, { avatar: string }>());
+  const f = setup(() => members.value);
+  let finish!: () => void;
+  vi.mocked(findChatSenders).mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve([{ userId: 'friend', version: '1', avatar: 'stale', deletedAt: null }]);
+  }));
+  vi.mocked(findMessages).mockResolvedValueOnce({ messages: [message('1')], hasMore: false, senderProfiles: true });
+  await f.messages.refresh();
+  await vi.advanceTimersByTimeAsync(100);
+  members.value = new Map([['friend', { avatar: 'current' }]]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(vi.mocked(findChatSenders).mock.calls[0][3].aborted).toBe(true);
+  f.scope.stop();
+  finish();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(f.messages.senderProfiles.size).toBe(0);
 });

@@ -2,8 +2,9 @@ package com.lycansync.api.chat.mapper;
 
 import com.lycansync.api.chat.dto.ChatGroupActivityResponse;
 import com.lycansync.api.chat.dto.ChatImageSize;
-import com.lycansync.api.chat.dto.ChatUploadLimits;
 import com.lycansync.api.chat.dto.ChatReplyResponse;
+import com.lycansync.api.chat.dto.ChatSenderResponse;
+import com.lycansync.api.chat.dto.ChatUploadLimits;
 import com.lycansync.api.chat.model.ChatAttachment;
 import com.lycansync.api.chat.model.ChatAttachmentContent;
 import com.lycansync.api.chat.model.ChatFileAttachment;
@@ -42,7 +43,11 @@ public interface ChatMapper {
     int stopDelivery(@Param("groupId") UUID groupId, @Param("senderId") UUID senderId,
                      @Param("messageId") UUID messageId, @Param("attemptId") UUID attemptId);
     int finishDelivery(@Param("messageId") UUID messageId, @Param("attemptId") UUID attemptId);
-    List<ChatMessageView> findDeliveries(@Param("groupId") UUID groupId, @Param("ids") List<UUID> ids);
+    default List<ChatMessageView> findDeliveries(UUID groupId, List<UUID> ids) {
+        return findDeliveries(groupId, ids, false);
+    }
+    List<ChatMessageView> findDeliveries(@Param("groupId") UUID groupId, @Param("ids") List<UUID> ids,
+                                         @Param("compact") boolean compact);
 
     Long lockGroupForMessageSend(@Param("groupId") UUID groupId);
     Long allocateMessageSequence(@Param("groupId") UUID groupId);
@@ -66,13 +71,14 @@ public interface ChatMapper {
     List<String> cleanExpiredReedits(@Param("now") Instant now);
     int moveReeditImage(@Param("sourceId") UUID sourceId, @Param("messageId") UUID messageId, @Param("attachmentId") UUID attachmentId);
     int moveReeditFile(@Param("sourceId") UUID sourceId, @Param("messageId") UUID messageId, @Param("attachmentId") UUID attachmentId);
+    List<ChatSenderResponse> findSenders(@Param("groupId") UUID groupId, @Param("ids") List<UUID> ids);
     ChatMessageView findMessage(@Param("groupId") UUID groupId, @Param("messageId") UUID messageId);
     ChatAttachmentContent findReeditImage(@Param("messageId") UUID messageId);
     ChatFileMetadata findReeditFile(@Param("messageId") UUID messageId);
     boolean wasFileUploadDeleted(@Param("groupId") UUID groupId, @Param("senderId") UUID senderId, @Param("uploadId") UUID uploadId);
     long latestEditSequence(@Param("groupId") UUID groupId);
     List<ChatMessageView> findMessageEdits(@Param("groupId") UUID groupId,
-                                            @Param("afterEdit") long afterEdit, @Param("limit") int limit);
+                                            @Param("afterEdit") long afterEdit, @Param("limit") int limit, @Param("compact") boolean compact);
     int editMessage(@Param("groupId") UUID groupId, @Param("messageId") UUID messageId,
                     @Param("senderId") UUID senderId, @Param("version") long version, @Param("content") String content,
                     @Param("type") String type, @Param("sequence") long sequence, @Param("now") Instant now);
@@ -83,7 +89,7 @@ public interface ChatMapper {
     ChatMessageView findSubmittedMessage(@Param("groupId") UUID groupId, @Param("messageId") UUID messageId,
                                      @Param("senderUserId") UUID senderUserId);
     List<ChatMessageView> findMessages(@Param("groupId") UUID groupId, @Param("beforeMessageId") UUID beforeMessageId,
-                                       @Param("afterMessageId") UUID afterMessageId, @Param("limit") int limit);
+                                       @Param("afterMessageId") UUID afterMessageId, @Param("limit") int limit, @Param("compact") boolean compact);
     List<ChatGroupActivityResponse> findGroupActivity(@Param("userId") UUID userId, @Param("cursors") Map<UUID, Long> cursors,
                                                       @Param("previewSessionHash") String previewSessionHash);
     List<ChatGroupActivityResponse> findUnreadActivity(@Param("userId") UUID userId, @Param("cursors") Map<UUID, Long> cursors,

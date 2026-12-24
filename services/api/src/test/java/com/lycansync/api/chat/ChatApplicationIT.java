@@ -150,6 +150,38 @@ class ChatApplicationIT {
     }
 
     @Test
+    void compactMessagesResolveOnlySendersFromReadableHistory() throws Exception {
+        String owner = localAuth.register(new LocalRegistrationRequest("SenderOwner", PASSWORD)).sessionToken();
+        String peer = localAuth.register(new LocalRegistrationRequest("SenderPeer", PASSWORD)).sessionToken();
+        String other = localAuth.register(new LocalRegistrationRequest("OtherPeer", PASSWORD)).sessionToken();
+        String group = createGroup(owner);
+        addFriend(group, owner, peer);
+        UUID id = authService.authenticate(peer).id();
+        String path = "/api/groups/" + group + "/messages";
+        String avatar = "data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(PNG);
+        jdbc.sql("UPDATE app_user SET avatar = ? WHERE id = ?").param(avatar).param(id).update();
+        mvc.perform(multipart(path).param("content", "晚点见").header(HttpHeaders.AUTHORIZATION, "Bearer " + peer))
+                .andExpect(status().isCreated());
+        mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                .andExpect(jsonPath("$.messages[-1].senderAvatar").value(avatar));
+        mvc.perform(get(path).param("compact", "true").header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                .andExpect(jsonPath("$.messages[-1].senderAvatar").isEmpty());
+        jdbc.sql("DELETE FROM group_member WHERE user_id = ?").param(id).update();
+        String senders = path + "/senders?ids=" + id;
+        mvc.perform(get(senders).header(HttpHeaders.AUTHORIZATION, "Bearer " + peer)).andExpect(status().isNotFound());
+        var result = mvc.perform(get(senders + "," + authService.authenticate(other).id())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].avatar").value(avatar)).andReturn();
+        String version = objectMapper.readTree(result.getResponse().getContentAsByteArray()).get(0).get("version").asText();
+        mvc.perform(get(senders + "&versions=" + version).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                .andExpect(jsonPath("$[0].avatar").isEmpty());
+        jdbc.sql("UPDATE app_user SET avatar = '', nickname = '账号已注销', deleted_at = now() WHERE id = ?").param(id).update();
+        mvc.perform(get(senders + "&versions=" + version).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                .andExpect(jsonPath("$[0].version").value("default")).andExpect(jsonPath("$[0].deletedAt").isNotEmpty())
+                .andExpect(jsonPath("$[0].avatar").isEmpty());
+    }
+
+    @Test
     void stickersAreStandaloneMessagesWithRepliesAndUnreadActivity() throws Exception {
         String owner = localAuth.register(new LocalRegistrationRequest("StickerOwner", PASSWORD)).sessionToken();
         String member = localAuth.register(new LocalRegistrationRequest("StickerMember", PASSWORD)).sessionToken();

@@ -238,9 +238,9 @@ public class ChatFileService {
         return existing == null ? ChatMessageResponse.from(delivery, replyTo) : replies.response(groupId, delivery);
     }
 
-    public List<ChatMessageResponse> deliveries(UUID groupId, AuthenticatedUser user, List<UUID> ids) {
+    public List<ChatMessageResponse> deliveries(UUID groupId, AuthenticatedUser user, List<UUID> ids, boolean compact) {
         groupService.requireMember(groupId, user);
-        return replies.responses(groupId, mapper.findDeliveries(groupId, ids));
+        return replies.responses(groupId, mapper.findDeliveries(groupId, ids, compact));
     }
 
     @Transactional

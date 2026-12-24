@@ -29,6 +29,10 @@ public record ChatMessagePageResponse(
         this(messages, hasMore, true, null, List.of());
     }
 
+    @JsonProperty("senderProfiles")
+    @Schema(description = "支持按发送者批量读取头像")
+    public boolean senderProfiles() { return true; }
+
     @JsonProperty("reeditSupported")
     @Schema(description = "当前服务器支持同一登录会话重新编辑")
     public boolean reeditSupported() { return true; }

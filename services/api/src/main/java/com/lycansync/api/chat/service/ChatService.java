@@ -5,8 +5,9 @@ import com.lycansync.api.auth.service.AuthSecrets;
 import com.lycansync.api.chat.dto.ChatAttachmentResponse;
 import com.lycansync.api.chat.dto.ChatMessagePageResponse;
 import com.lycansync.api.chat.dto.ChatMessageResponse;
-import com.lycansync.api.chat.dto.ChatReplyResponse;
 import com.lycansync.api.chat.dto.ChatReeditDraft;
+import com.lycansync.api.chat.dto.ChatReplyResponse;
+import com.lycansync.api.chat.dto.ChatSenderResponse;
 import com.lycansync.api.chat.event.ChatMessageCreatedEvent;
 import com.lycansync.api.chat.event.ChatMessageDeletedEvent;
 import com.lycansync.api.chat.mapper.ChatMapper;
@@ -70,6 +71,14 @@ public class ChatService {
         this.editor = editor;
     }
 
+    public List<ChatSenderResponse> findSenders(UUID groupId, AuthenticatedUser user, List<UUID> ids, List<String> versions) {
+        groupService.requireMember(groupId, user);
+        if (versions != null && versions.size() != ids.size()) throw invalid("头像版本与发送者数量不一致");
+        return mapper.findSenders(groupId, ids).stream()
+                .map(sender -> sender.forClient(versions == null ? null : versions.get(ids.indexOf(sender.userId()))))
+                .toList();
+    }
+
     public ChatMessagePageResponse findMessages(
             UUID groupId, AuthenticatedUser user, UUID beforeMessageId, UUID afterMessageId
     ) {
@@ -84,6 +93,11 @@ public class ChatService {
 
     public ChatMessagePageResponse findMessages(UUID groupId, AuthenticatedUser user, UUID beforeMessageId,
                                                  UUID afterMessageId, Long afterDeletion, Long afterEdit) {
+        return findMessages(groupId, user, beforeMessageId, afterMessageId, afterDeletion, afterEdit, false);
+    }
+
+    public ChatMessagePageResponse findMessages(UUID groupId, AuthenticatedUser user, UUID beforeMessageId,
+                                                 UUID afterMessageId, Long afterDeletion, Long afterEdit, boolean compact) {
         groupService.requireMember(groupId, user);
         if (beforeMessageId != null && afterMessageId != null) throw invalid("不能同时使用前后消息游标");
         if ((beforeMessageId != null && !mapper.messageExists(groupId, beforeMessageId))
@@ -100,9 +114,9 @@ public class ChatService {
         // 修改不改变原消息位置。独立读取修改序号，避免新消息先返回时漏掉旧消息的修改。
         Long editCursor = beforeMessageId == null && afterEdit == null ? Long.valueOf(mapper.latestEditSequence(groupId)) : afterEdit;
         List<ChatMessageView> edits = beforeMessageId == null && afterEdit != null
-                ? mapper.findMessageEdits(groupId, afterEdit, PAGE_SIZE) : List.of();
+                ? mapper.findMessageEdits(groupId, afterEdit, PAGE_SIZE, compact) : List.of();
         if (!edits.isEmpty()) editCursor = edits.get(edits.size() - 1).editSequence();
-        List<ChatMessageView> messages = mapper.findMessages(groupId, beforeMessageId, afterMessageId, PAGE_SIZE + 1);
+        List<ChatMessageView> messages = mapper.findMessages(groupId, beforeMessageId, afterMessageId, PAGE_SIZE + 1, compact);
         boolean hasMore = afterMessageId == null && messages.size() > PAGE_SIZE;
         if (hasMore) messages = messages.subList(1, messages.size());
         return new ChatMessagePageResponse(replies.responses(groupId, messages), hasMore, true,

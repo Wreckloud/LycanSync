@@ -13,7 +13,7 @@ it('等待新消息沿用增量游标与固定路径，历史读取不进入长�
   expect(url.searchParams.get('wait')).toBe('true');
   expect(Number(url.searchParams.get('requestId'))).toBeGreaterThan(0);
   await findMessages('group', { beforeMessageId: 'older' });
-  expect(vi.mocked(authenticatedFetch).mock.calls[1][0]).toBe('/api/groups/group/messages?beforeMessageId=older');
+  expect(vi.mocked(authenticatedFetch).mock.calls[1][0]).toBe('/api/groups/group/messages?beforeMessageId=older&compact=true');
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 

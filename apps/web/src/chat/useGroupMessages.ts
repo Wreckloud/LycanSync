@@ -3,6 +3,7 @@ import { ApiRequestError } from '../auth/authApi';
 import { multiDeviceEnabled } from '../auth/multiDevice';
 import type { AccountCache } from '../cache/localCache';
 import { fileStates, findMessages, isChatSystemNotice, type ChatMessage } from './chatApi';
+import { useChatSenders } from './useChatSenders';
 import { messagePollDelay } from './messagePolling';
 import type { useChatScroll } from './useChatScroll';
 
@@ -11,23 +12,10 @@ type MessageScroll = Pick<ReturnType<typeof useChatScroll>, 'list' | 'atBottom' 
 type CachedMessage = ChatMessage & { avatarFrom?: number };
 type MessageCacheSnapshot = { messages: CachedMessage[]; hasMore: boolean; deletionCursor?: number; editCursor?: number };
 
+const emptyMembers = new Map<string, { avatar: string }>();
 const MESSAGE_PAGE_SIZE = 30;
 const MESSAGE_CACHE_LIMIT = 500;
 const ACTIVE_TRANSFER_CHECK_MS = 2500;
-
-// 每条消息都带完整头像。截取快照后再建立引用，避免淘汰旧消息时丢失头像。
-function compactMessageAvatars(messages: ChatMessage[]): CachedMessage[] {
-  const previous = new Map<string, number>();
-  return messages.map((message, index) => {
-    if (!message.senderAvatar) return message;
-    const avatarFrom = previous.get(message.senderUserId);
-    if (avatarFrom !== undefined && messages[avatarFrom].senderAvatar === message.senderAvatar) {
-      return { ...message, senderAvatar: undefined, avatarFrom };
-    }
-    previous.set(message.senderUserId, index);
-    return message;
-  });
-}
 
 function restoreCachedMessages(messages: CachedMessage[]): ChatMessage[] | null {
   if (!Array.isArray(messages) || messages.length > MESSAGE_CACHE_LIMIT) return null;
@@ -36,16 +24,12 @@ function restoreCachedMessages(messages: CachedMessage[]): ChatMessage[] | null 
     if (!message || typeof message.id !== 'string' || typeof message.content !== 'string'
         || typeof message.senderUserId !== 'string' || typeof message.senderNickname !== 'string'
         || typeof message.createdAt !== 'string' || !Number.isFinite(Date.parse(message.createdAt))) return null;
-    // 旧快照直接保存头像。新引用只能指向本快照中同一发送者的更早原值。
-    if (message.avatarFrom === undefined) {
-      restored.push(message);
-      continue;
-    }
-    const { avatarFrom, ...fields } = message;
-    if (!Number.isInteger(avatarFrom) || avatarFrom < 0 || avatarFrom >= restored.length || fields.senderAvatar !== undefined) return null;
-    const source = messages[avatarFrom];
-    if (source.senderUserId !== message.senderUserId || typeof source.senderAvatar !== 'string' || !source.senderAvatar) return null;
-    restored.push({ ...fields, senderAvatar: source.senderAvatar });
+    // 兼容旧快照的内嵌头像与下标引用，只保留消息，避免离线期间注销的头像重新出现。
+    const { avatarFrom, senderAvatar, ...fields } = message;
+    if (avatarFrom !== undefined && (!Number.isInteger(avatarFrom) || avatarFrom < 0 || avatarFrom >= restored.length
+        || senderAvatar !== undefined || messages[avatarFrom].senderUserId !== fields.senderUserId
+        || !messages[avatarFrom].senderAvatar)) return null;
+    restored.push(fields);
   }
   return restored;
 }
@@ -56,9 +40,10 @@ function isGroupAccessLost(reason: unknown) {
 }
 
 // 随按群 ID 创建的 GroupChat 销毁，独占该群的请求、游标与缓存写入计时器。
-export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onInitialLoad, onGroupAccessLost }: {
+export function useGroupMessages({ getGroupId, getUserId, getMembers = () => emptyMembers, cache, scroll, onInitialLoad, onGroupAccessLost }: {
   getGroupId: () => string;
   getUserId: () => string;
+  getMembers?: () => ReadonlyMap<string, { avatar: string }>;
   cache: AccountCache | null;
   scroll: MessageScroll;
   onInitialLoad: (groupId: string) => void;
@@ -87,7 +72,20 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
   // 历史请求在途时可能被修改通知超越，仅在这一页返回前保留差异。
   const historyEdits = new Map<string, ChatMessage>();
   const deletedIds = new Set<string>();
-  const senderAvatars = new Map<string, string>();
+  const senders = useChatSenders(getGroupId(), getUserId(), getMembers, () => {
+    messages.value = messages.value.map(closedSender);
+    if (cachedHistory) cachedHistory.messages = cachedHistory.messages.map(closedSender);
+    saveMessageCache();
+  }, reason => {
+    if (isGroupAccessLost(reason)) revokeAccess(getGroupId());
+    else pollError.value = '暂时无法更新聊天头像，稍后自动重试。';
+  });
+
+  function closedSender(message: ChatMessage): ChatMessage {
+    const deletedAt = senders.profiles.get(message.senderUserId)?.deletedAt;
+    return deletedAt ? { ...message, senderAvatar: undefined, senderDeletedAt: deletedAt, senderNickname: '账号已注销' } : message;
+  }
+
   let pollRequest: AbortController | null = null;
   let historyRequest: AbortController | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -168,15 +166,8 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
 
   function preparePage(incoming: ChatMessage[]) {
     applyDeletions(incoming.filter(message => message.deleted).map(message => message.id));
-    return incoming.map(message => {
-      const visible = redactDeleted(message);
-      if (!visible.senderAvatar) return visible;
-      // 跨页和单条轮询也复用相同字符串，换头像后保留每条消息收到的实际内容。
-      const avatar = senderAvatars.get(visible.senderUserId);
-      if (avatar === visible.senderAvatar) return { ...visible, senderAvatar: avatar };
-      senderAvatars.set(visible.senderUserId, visible.senderAvatar);
-      return visible;
-    });
+    senders.observe(incoming);
+    return incoming.map(message => redactDeleted(closedSender(message)));
   }
 
   let stateTimer: ReturnType<typeof setTimeout> | undefined;
@@ -245,7 +236,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
     const retainedHistory = historyRoom && cachedHistory ? cachedHistory.messages.slice(-historyRoom) : [];
     const recent = messages.value.slice(Math.max(0, confirmedEnd - MESSAGE_CACHE_LIMIT), confirmedEnd);
     void cache?.write('messages', getGroupId(), {
-      messages: compactMessageAvatars([...retainedHistory, ...recent]),
+      messages: [...retainedHistory, ...recent].map(({ senderAvatar, ...message }) => message),
       hasMore: (cachedHistory?.hasMore ?? hasMore.value) || confirmedEnd + (cachedHistory?.messages.length ?? 0) > MESSAGE_CACHE_LIMIT,
       deletionCursor, editCursor,
     });
@@ -312,6 +303,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
       synchronized.value = true;
       pollError.value = '';
       replySupported.value = page.replySupported === true;
+      if (page.senderProfiles) senders.enable(messages.value);
       if (typeof page.editCursor === 'number') {
         editSupported.value = true;
         if (editCursor !== page.editCursor) saveMessageCache();
@@ -411,7 +403,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
     deletionCursor = undefined;
     editCursor = undefined;
     deletedIds.clear();
-    senderAvatars.clear();
+    senders.reset();
     historyError.value = '';
     scroll.resetReadingPosition();
     messages.value = [];
@@ -514,6 +506,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
 
   function refreshOnReconnect() {
     if (disposed) return;
+    void senders.refresh();
     // 登记过的图片可能已经在消息游标之前，重连时也要核对附件状态。
     nextStateCheck = 0;
     if (document.visibilityState === 'hidden') return;
@@ -535,6 +528,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
       cancelHistoryLoad();
       return;
     }
+    void senders.refresh();
     refreshOnActivation();
   }
 
@@ -559,7 +553,7 @@ export function useGroupMessages({ getGroupId, getUserId, cache, scroll, onIniti
     clearRefreshTimer();
   });
 
-  return { messages, pollError, historyError, initialLoaded, synchronized, refreshing, loadingOlder, hasMore, replySupported,
+  return { messages, senderProfiles: senders.profiles, pollError, historyError, initialLoaded, synchronized, refreshing, loadingOlder, hasMore, replySupported,
     deletionSupported, editSupported, applyEdits, applyDeletions, isDeleted, redactDeleted, preserveNewerReply, refresh, loadOlder, appendMessages, pollMessages,
     retryRefresh, refreshAfterSend, refreshOnActivation, refreshOnReconnect, handleVisibilityChange };
 }

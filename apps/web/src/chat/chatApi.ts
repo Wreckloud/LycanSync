@@ -22,7 +22,7 @@ export interface ChatMessage {
   id: string;
   senderUserId: string;
   senderNickname: string;
-  senderAvatar?: string;
+  senderAvatar?: string | null;
   senderDeletedAt?: string | null;
   type: ChatMessageType;
   content: string;
@@ -49,6 +49,7 @@ export interface ChatMessagePage {
   messages: ChatMessage[];
   hasMore: boolean;
   replySupported?: boolean;
+  senderProfiles?: boolean;
   deletionCursor?: number | null;
   deletedMessageIds?: string[];
   editCursor?: number | null;
@@ -57,6 +58,21 @@ export interface ChatMessagePage {
 
 function messagePath(groupId: string) {
   return '/api/groups/' + encodeURIComponent(groupId) + '/messages';
+}
+
+export interface ChatSender {
+  userId: string;
+  deletedAt: string | null;
+  version: string;
+  avatar: string | null;
+}
+
+export async function findChatSenders(groupId: string, ids: string[], versions: string[], signal: AbortSignal): Promise<ChatSender[]> {
+  const response = await authenticatedFetch(messagePath(groupId) + '/senders?ids=' + ids.join(',') + '&versions=' + versions.join(','), {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]), cache: 'no-store',
+  });
+  if (!response.ok) throw await readApiError(response);
+  return response.json();
 }
 
 export async function findMessages(groupId: string,
@@ -73,8 +89,8 @@ export async function findMessages(groupId: string,
     search.set('clientId', waiter.clientId);
     search.set('requestId', String(waiter.requestId));
   }
-  const query = search.toString();
-  const response = await authenticatedFetch(messagePath(groupId) + (query ? '?' + query : ''), {
+  search.set('compact', 'true');
+  const response = await authenticatedFetch(messagePath(groupId) + '?' + search, {
     headers: { Accept: 'application/json' },
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(wait ? 35_000 : 15_000)]) : AbortSignal.timeout(wait ? 35_000 : 15_000),
   });
@@ -181,7 +197,7 @@ export async function stopFile(groupId: string, id: string, attemptId: string, s
 }
 
 export async function fileStates(groupId: string, ids: string[], signal: AbortSignal): Promise<ChatMessage[]> {
-  const response = await authenticatedFetch(transferPath(groupId) + '?ids=' + ids.join(','), { signal: timedRequest(signal), cache: 'no-store' });
+  const response = await authenticatedFetch(transferPath(groupId) + '?compact=true&ids=' + ids.join(','), { signal: timedRequest(signal), cache: 'no-store' });
   if (!response.ok) throw await readApiError(response);
   return response.json();
 }

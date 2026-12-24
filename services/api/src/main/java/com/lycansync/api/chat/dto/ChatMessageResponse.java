@@ -21,7 +21,7 @@ public record ChatMessageResponse(
         @Schema(description = "文本内容、图片说明、内置贴纸 ID 或系统记录文案") String content,
         @Schema(description = "发送时间") Instant createdAt,
         @Schema(description = "图片或文件附件；纯文本时为空") ChatAttachmentResponse attachment,
-        @Schema(description = "发送者保留的头像") String senderAvatar,
+        @Schema(description = "发送者头像；精简查询为空") String senderAvatar,
         @Schema(description = "发送者注销时间；昵称统一为账号已注销、头像清空，历史消息保留") Instant senderDeletedAt,
         @Schema(description = "回复的原消息摘要；普通消息为空") ChatReplyResponse replyTo,
         @Schema(description = "消息已对全群删除") boolean deleted,

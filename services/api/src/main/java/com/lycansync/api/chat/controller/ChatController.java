@@ -5,6 +5,7 @@ import com.lycansync.api.chat.dto.ChatImageSize;
 import com.lycansync.api.chat.dto.ChatMessagePageResponse;
 import com.lycansync.api.chat.dto.ChatMessageResponse;
 import com.lycansync.api.chat.dto.ChatReeditDraft;
+import com.lycansync.api.chat.dto.ChatSenderResponse;
 import com.lycansync.api.chat.dto.ChatVideoPreviewResponse;
 import com.lycansync.api.chat.model.ChatAttachmentContent;
 import com.lycansync.api.chat.model.ChatFileMetadata;
@@ -71,6 +72,17 @@ public class ChatController {
     private final ChatVideoPreviewService videoPreviews;
     private final ChatMessageWaitService chatMessageWaitService;
 
+    @GetMapping("/messages/senders")
+    @Operation(summary = "查询本群历史发送者头像", description = "按发送者去重，已离群仍可查，已注销只返回默认头像标记")
+    public ResponseEntity<List<ChatSenderResponse>> senders(
+            @PathVariable @Parameter(description = "群组 ID") UUID groupId,
+            @RequestParam @Size(min = 1, max = 50) @Parameter(description = "发送者 ID 列表") List<UUID> ids,
+            @RequestParam(required = false) @Parameter(description = "按 ID 顺序的头像版本，未知传 -") List<String> versions,
+            @AuthenticationPrincipal AuthenticatedUser user
+    ) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(chatService.findSenders(groupId, user, ids, versions));
+    }
+
     @GetMapping(value = "/messages", params = "wait=true")
     @Operation(summary = "等待群聊新消息", description = "无新消息时最多等待 25 秒；返回前重新核对成员资格")
     public DeferredResult<ChatMessagePageResponse> waitForMessages(
@@ -78,10 +90,13 @@ public class ChatController {
             @RequestParam(required = false) @Parameter(description = "已确认的最新消息游标") UUID afterMessageId,
             @RequestParam(required = false) @PositiveOrZero @Parameter(description = "已确认的删除游标") Long afterDeletion,
             @RequestParam(required = false) @PositiveOrZero @Parameter(description = "已确认的修改游标") Long afterEdit,
+            @RequestParam(defaultValue = "false") @Parameter(description = "省略逐条头像，按发送者查询") boolean compact,
             @RequestParam @Parameter(description = "当前客户端标识") UUID clientId,
             @RequestParam @Positive @Parameter(description = "递增请求序号") long requestId,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
+        if (compact) return chatMessageWaitService.await(groupId, user, afterMessageId, clientId, requestId,
+                afterDeletion, afterEdit, true);
         if (afterEdit != null) return chatMessageWaitService.await(groupId, user, afterMessageId, clientId, requestId,
                 afterDeletion, afterEdit);
         return afterDeletion == null ? chatMessageWaitService.await(groupId, user, afterMessageId, clientId, requestId)
@@ -96,10 +111,12 @@ public class ChatController {
             @RequestParam(required = false) @Parameter(description = "查询更新消息的游标") UUID afterMessageId,
             @RequestParam(required = false) @PositiveOrZero @Parameter(description = "已确认的删除游标") Long afterDeletion,
             @RequestParam(required = false) @PositiveOrZero @Parameter(description = "已确认的修改游标") Long afterEdit,
+            @RequestParam(defaultValue = "false") @Parameter(description = "省略逐条头像，按发送者查询") boolean compact,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(afterEdit != null ? chatService.findMessages(groupId, user, beforeMessageId, afterMessageId, afterDeletion, afterEdit)
+                .body(compact ? chatService.findMessages(groupId, user, beforeMessageId, afterMessageId, afterDeletion, afterEdit, true)
+                        : afterEdit != null ? chatService.findMessages(groupId, user, beforeMessageId, afterMessageId, afterDeletion, afterEdit)
                         : afterDeletion == null ? chatService.findMessages(groupId, user, beforeMessageId, afterMessageId)
                         : chatService.findMessages(groupId, user, beforeMessageId, afterMessageId, afterDeletion));
     }
@@ -249,8 +266,9 @@ public class ChatController {
     @GetMapping("/files/transfers")
     @Operation(summary = "更新文件或图片消息的传输状态")
     public List<ChatMessageResponse> deliveries(@PathVariable UUID groupId, @RequestParam @Size(min = 1, max = 50) List<UUID> ids,
+                                                @RequestParam(defaultValue = "false") @Parameter(description = "省略逐条头像") boolean compact,
                                                 @AuthenticationPrincipal AuthenticatedUser user) {
-        return chatFileService.deliveries(groupId, user, ids);
+        return chatFileService.deliveries(groupId, user, ids, compact);
     }
 
     @DeleteMapping("/files/transfers/{messageId}/{attemptId}")

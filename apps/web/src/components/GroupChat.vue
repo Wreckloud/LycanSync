@@ -252,6 +252,7 @@ const scroll = useChatScroll(() => { void loadOlder(); }, {
 });
 const { showMessageJump, messageJumpLabel, jumpToMessages, onScroll, onScrollEnd, onWheel, cancelScrollFollow } = scroll;
 const synchronization = useGroupMessages({ getGroupId: () => props.group.id, getUserId: () => props.user.id, cache, scroll,
+  getMembers: () => members.value,
   onInitialLoad: groupId => emit('initialLoad', groupId), onGroupAccessLost: groupId => emit('groupAccessLost', groupId) });
 const { messages: confirmed, initialLoaded, synchronized, pollError, historyError, refreshing, loadingOlder, hasMore, replySupported,
   deletionSupported, editSupported, applyEdits, applyDeletions, isDeleted, redactDeleted, appendMessages, loadOlder, retryRefresh } = synchronization;
@@ -730,8 +731,11 @@ function senderName(message: ChatMessage) {
 }
 
 function senderAvatar(message: ChatMessage) {
-  if (message.senderDeletedAt) return defaultAvatar;
-  return message.senderUserId === props.user.id ? props.user.avatar : members.value.get(message.senderUserId)?.avatar ?? message.senderAvatar ?? '';
+  const profile = synchronization.senderProfiles.get(message.senderUserId);
+  if (message.senderDeletedAt || profile?.deletedAt) return defaultAvatar;
+  if (message.senderUserId === props.user.id) return props.user.avatar;
+  return members.value.get(message.senderUserId)?.avatar
+    ?? (profile?.version === 'default' ? defaultAvatar : profile?.avatar ?? message.senderAvatar ?? '');
 }
 
 function replySummary(reply: ChatReply) {
@@ -1183,7 +1187,7 @@ onScopeDispose(() => {
       </div>
     </DialogTransition>
     <ProfilePopover :anchor="historicalAnchor" :profile-key="historicalSender?.senderUserId" placement="left" label="历史成员资料"
-      :nickname="historicalSender?.senderNickname ?? ''" :avatar="historicalSender?.senderAvatar ?? ''"
+      :nickname="historicalSender?.senderNickname ?? ''" :avatar="historicalSender ? senderAvatar(historicalSender) : ''"
       :deleted-at="historicalSender?.senderDeletedAt" :signature="historicalProfile?.signature" status="OFFLINE" status-label="已注销"
       :loading="historicalLoading" :error="historicalError" :voice-seconds="historicalProfile?.sharedVoiceSeconds ?? null"
       @close="closeHistoricalProfile" @retry="historicalSender && historicalAnchor && showHistoricalProfile(historicalSender, historicalAnchor)" />

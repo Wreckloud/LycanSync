@@ -1697,7 +1697,7 @@ function participantListening(participant: Participant) {
               @recording-consumed="recordingShare.pending.value = null"
               :sync-error="groupError || (presenceConnectionLost ? '暂时无法更新成员状态。' : '')"
               :sync-retrying="groupSyncRetrying" @retry-sync="retryGroupSync"
-              :members="selectedGroupDetail?.members ?? []" :user="user" @initial-load="initialChatGroupId = $event"
+              :members="groupLoading || groupDetailError || selectedGroupDetail?.id !== selectedGroup.id ? [] : selectedGroupDetail.members" :user="user" @initial-load="initialChatGroupId = $event"
               @group-access-lost="rejectGroupAccess">
               <template #heading-action="{ preservePosition }">
                 <SidebarToggle v-if="!compactLayout && !(showingJoinedGroup && viewingWindows?.inlineExpanded)" class="member-sidebar-toggle"
