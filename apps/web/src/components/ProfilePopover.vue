@@ -153,10 +153,11 @@ watch(() => [props.anchor, surface.value, props.placement, props.positionAnchor]
       strategy: 'fixed', placement: 'left-start',
       middleware: [offset(20), flip({ padding: 8, crossAxis: false }),
         shift({ padding: 8, crossAxis: true })],
-    }).then(({ x, y }) => {
+    }).then(({ x, y, placement }) => {
       // 换成员、退场和尺寸变化后的旧计算不能覆盖当前卡片。
       if (revision !== generation || currentRequest !== request || props.anchor !== anchor || surface.value !== element) return;
-      position.value = { left: `${x}px`, top: `${y}px`, visibility: 'visible' };
+      position.value = { left: `${x}px`, top: `${y}px`, visibility: 'visible',
+        ...(placement.startsWith('left') ? { '--surface-offset': '4px 0', '--surface-clip': 'inset(0 0 0 14%)' } : {}) };
       focusOnce();
     }).catch(() => {
       if (revision !== generation || currentRequest !== request) return;
@@ -199,7 +200,7 @@ defineExpose({ contains: (target: Node | null) => Boolean(surface.value?.contain
 
 <template>
   <Teleport to="body" :disabled="inline">
-    <Transition :name="placement === 'above' ? 'surface-panel' : 'profile-popover'" @before-enter="setCardActive($event, true)" @before-leave="setCardActive($event, false)">
+    <Transition :name="placement === 'above' ? 'surface-panel' : 'surface-side'" @before-enter="setCardActive($event, true)" @before-leave="setCardActive($event, false)">
       <section v-if="inline || anchor" :key="profileKey" ref="surface" class="profile-popover" :class="{ 'is-personal': placement === 'above', 'is-inline': inline }"
         :role="inline ? 'region' : 'dialog'" :aria-label="label" :style="{ ...(inline ? {} : position), '--profile-tint': tint }"
         @mouseenter="emit('enter')" @mouseleave="emit('leave')">
@@ -242,7 +243,8 @@ defineExpose({ contains: (target: Node | null) => Boolean(surface.value?.contain
 
 <style>
 .profile-popover { position: fixed; z-index: 60; width: min(292px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); overflow-y: auto; scrollbar-gutter: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); text-align: left; }
-.profile-popover { box-sizing: border-box; transition: height var(--motion-layout-duration) var(--motion-ease), opacity var(--motion-surface-duration) var(--motion-ease), transform var(--motion-surface-duration) var(--motion-ease); }
+.profile-popover { box-sizing: border-box; }
+.profile-popover:not(.surface-side-leave-active, .surface-panel-leave-active) { transition: height var(--motion-layout-duration) var(--motion-ease); }
 .profile-popover.is-personal:not(.is-scrollable) .profile-popover-content { position: absolute; right: 0; bottom: 0; left: 0; }
 .profile-popover.is-inline:not(.is-scrollable) .profile-popover-content { position: absolute; top: 50%; right: 0; left: 0; transform: translateY(-50%); }
 .profile-popover:is(.is-personal, .is-inline):not(.is-scrollable) { overflow: hidden; }
@@ -265,7 +267,4 @@ defineExpose({ contains: (target: Node | null) => Boolean(surface.value?.contain
 .profile-popover-activity { padding-top: 8px; border-top: 1px solid var(--border-soft); color: var(--muted); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
 .profile-popover-history { display: grid; gap: 4px; color: var(--muted); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
 .profile-popover-history p { margin: 0; }
-.profile-popover-enter-active, .profile-popover-leave-active { transition: opacity var(--motion-surface-duration) var(--motion-ease), transform var(--motion-surface-duration) var(--motion-ease); }
-.profile-popover-enter-from, .profile-popover-leave-to { opacity: 0; transform: translateX(-4px); }
-.profile-popover-leave-active { pointer-events: none; }
 </style>

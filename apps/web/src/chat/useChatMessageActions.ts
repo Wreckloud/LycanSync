@@ -56,7 +56,9 @@ export function useChatMessageActions(messages: Ref<readonly unknown[]>) {
     const below = (anchor?.bottom ?? event.clientY) + 4;
     const above = (anchor?.top ?? event.clientY) - height - 4;
     menu.style.left = Math.max(8, Math.min(left, innerWidth - width - 8)) + 'px';
-    menu.style.top = Math.max(8, below + height <= innerHeight - 8 ? below : above) + 'px';
+    const opensAbove = below + height > innerHeight - 8;
+    menu.classList.toggle('opens-above', opensAbove);
+    menu.style.top = Math.max(8, opensAbove ? above : below) + 'px';
     const listeners = new AbortController();
     const options = { signal: listeners.signal };
     const dispose = () => {
@@ -68,7 +70,7 @@ export function useChatMessageActions(messages: Ref<readonly unknown[]>) {
         // 点外部或按 Esc 时，beforetoggle 的微任务仍处于打开状态。绘制前再检查，避免误清刚重开的菜单。
         requestAnimationFrame(() => { if (!menu.matches(':popover-open')) menu.removeAttribute('popover'); });
       }
-      menu.classList.remove('is-menu-open');
+      menu.classList.remove('is-menu-open', 'opens-above');
       row.style.removeProperty('--action-space');
       menu.style.removeProperty('left');
       menu.style.removeProperty('top');

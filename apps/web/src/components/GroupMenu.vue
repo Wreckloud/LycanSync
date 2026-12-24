@@ -35,7 +35,7 @@ function choose(action: GroupAction) {
     <button ref="trigger" type="button" class="group-menu-trigger" aria-label="群组菜单" :aria-expanded="open" @click="open = !open">
       <h1>{{ group.name }}</h1><ChevronDown :size="18" :class="{ 'is-open': open }" />
     </button>
-    <Transition name="group-menu">
+    <Transition name="surface-down">
     <div v-if="open" class="group-menu-options menu-list" aria-label="群组操作">
       <button v-if="group.role !== 'OWNER'" type="button" :disabled="!!inviteReason" @click="choose('invite')">
         <UserPlus :size="15" aria-hidden="true" />邀请成员<small v-if="inviteReason">{{ inviteReason }}</small>

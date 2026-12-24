@@ -94,7 +94,7 @@ const teammatePlacement = computed<AnnotationCaptionPlacement | undefined>(previ
 });
 const canErase = (stroke: Stroke) => stroke.author === author.value;
 const canClear = computed(() => strokes.value.some(canErase));
-const menuMotion = computed(() => layout.value === 'focus' ? 'surface-panel' : 'group-menu');
+const menuMotion = computed(() => layout.value === 'focus' ? 'surface-panel' : 'surface-down');
 const expiry = new Map<number, number>();
 let nextStroke = 0;
 let pointerId: number | undefined;

@@ -19,25 +19,37 @@
 .settings-content > * { animation: settings-section-reveal var(--motion-surface-duration) var(--motion-ease); }
 @keyframes settings-section-reveal { from { opacity: .82; } to { opacity: 1; } }
 
-.surface-panel-enter-active, .surface-panel-leave-active,
+/* 从按钮所在的一边揭开，文字、滑杆和头像始终保持原尺寸。 */
+.surface-down-enter-active, .surface-down-leave-active, .is-menu-open {
+  --surface-offset: 0 -4px;
+  --surface-clip: inset(0 0 14%);
+}
+.surface-panel-enter-active, .surface-panel-leave-active, .chat-mentions, .is-menu-open.opens-above {
+  --surface-offset: 0 4px;
+  --surface-clip: inset(14% 0 0);
+}
 .surface-side-enter-active, .surface-side-leave-active {
-  transition: opacity var(--motion-surface-duration) var(--motion-ease), transform var(--motion-surface-duration) var(--motion-ease);
+  --surface-offset: -4px 0;
+  --surface-clip: inset(0 14% 0 0);
 }
-.surface-panel-enter-from, .surface-panel-leave-to { opacity: 0; transform: translateY(4px); }
-.surface-side-enter-from, .surface-side-leave-to { opacity: 0; transform: translateX(-4px); }
-.surface-panel-leave-active, .surface-side-leave-active { pointer-events: none; }
-.group-menu-enter-active, .group-menu-leave-active {
-  transition: opacity var(--motion-surface-duration) var(--motion-ease), transform var(--motion-surface-duration) var(--motion-ease);
+.surface-down-enter-active, .surface-panel-enter-active, .surface-side-enter-active,
+.chat-mentions, .chat-message .is-menu-open {
+  animation: surface-in var(--motion-surface-duration) var(--motion-ease);
 }
-.group-menu-enter-from, .group-menu-leave-to { opacity: 0; transform: translateY(-4px); }
-.group-menu-leave-active { pointer-events: none; }
+@keyframes surface-in {
+  from { opacity: 0; translate: var(--surface-offset); clip-path: var(--surface-clip); }
+  to { opacity: 1; translate: 0; clip-path: inset(0); }
+}
+.surface-down-leave-active, .surface-panel-leave-active, .surface-side-leave-active {
+  pointer-events: none;
+  transition: opacity var(--motion-surface-duration) var(--motion-ease), translate var(--motion-surface-duration) var(--motion-ease);
+}
+.surface-down-leave-to, .surface-panel-leave-to, .surface-side-leave-to { opacity: 0; translate: var(--surface-offset); }
+
 .dialog-enter-active, .dialog-leave-active { animation: none; transition: opacity var(--motion-surface-duration) var(--motion-ease); }
-.dialog-enter-active > :first-child, .dialog-leave-active > :first-child {
-  animation: none;
-  transition: transform var(--motion-surface-duration) var(--motion-ease);
-}
 .dialog-enter-from, .dialog-leave-to { opacity: 0; }
-.dialog-enter-from > :first-child, .dialog-leave-to > :first-child { transform: translateY(4px); }
+.dialog-enter-active > :first-child:not(.media-viewer-shell) { transition: scale var(--motion-surface-duration) var(--motion-ease); }
+.dialog-enter-from > :first-child:not(.media-viewer-shell) { scale: .963; }
 .entry-mode-enter-active { animation: entry-mode-in calc(var(--motion-feedback-duration) + var(--motion-surface-duration)) var(--motion-ease) both; }
 .entry-mode-leave-active { pointer-events: none; transition: opacity var(--motion-feedback-duration) var(--motion-ease); }
 .entry-mode-leave-to { opacity: 0; }

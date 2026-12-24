@@ -499,7 +499,7 @@ test('成员悬浮按需读资料与共同连麦，移入卡片保持，Esc 关�
     const observer = new MutationObserver(records => {
       for (const record of records) {
         const element = record.target as HTMLElement;
-        if (element.matches?.('.profile-popover.profile-popover-enter-active')) {
+        if (element.matches?.('.profile-popover.surface-side-enter-active')) {
           starts.push(element.querySelector('.profile-popover-identity strong')?.textContent ?? '');
         }
       }
@@ -566,11 +566,42 @@ test('签名读取失败可以在卡片重试，旧请求不能覆盖新成员',
   await expect(card).not.toContainText('旧成员的迟到签名');
 });
 
+test('群菜单从上方展开，普通对话框关闭时只淡出并还原焦点', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/');
+  const menu = page.getByRole('button', { name: '群组菜单' });
+  const opening = await menu.evaluate(async (button: HTMLButtonElement) => {
+    button.click();
+    await Promise.resolve();
+    return document.querySelector('.group-menu-options')?.getAnimations()
+      .filter(a => a instanceof CSSAnimation && a.animationName === 'surface-in')
+      .map(a => a.effect!.getTiming().duration);
+  });
+  expect(opening).toEqual([120]);
+  await menu.click();
+  const trigger = page.getByRole('button', { name: '创建群组', exact: true });
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: '加入群组' });
+  await expect(dialog.locator('..')).toHaveCSS('opacity', '1');
+  const motion = await dialog.getByRole('button', { name: '取消' }).evaluate(async (button: HTMLButtonElement) => {
+    const panel = button.closest('[role="dialog"]')!;
+    button.click();
+    await Promise.resolve();
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    return [panel, panel.parentElement!].flatMap(node => node.getAnimations())
+      .filter(a => a instanceof CSSTransition).map(a => [a.transitionProperty, a.effect!.getTiming().duration]);
+  });
+  expect(motion).toEqual([['opacity', 120]]);
+  await expect(trigger).toBeFocused();
+});
+
 test('窄窗口卡片保持在可视区，自己的成员卡不请求补充资料', async ({ page }) => {
   await page.setViewportSize({ width: 440, height: 640 });
   let requests = 0;
   page.on('request', request => { if (request.url().endsWith('/profile')) requests++; });
   await page.goto('/');
+  await page.getByRole('button', { name: '群成员和设置' }).click();
   await page.getByRole('button', { name: `查看 ${user.nickname} 的资料`, exact: true }).click();
   const card = page.getByRole('dialog', { name: '成员资料', exact: true });
   await expect(card).toContainText(user.signature);

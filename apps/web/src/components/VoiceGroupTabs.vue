@@ -153,7 +153,7 @@ onScopeDispose(() => clearTimeout(pending));
     </button>
   </div>
   <Teleport to="body">
-    <Transition name="group-menu">
+    <Transition name="surface-down">
       <div v-if="anchor" ref="menu" class="voice-tab-menu menu-list" tabindex="-1" aria-label="当前分组操作" @keydown.esc.stop="closeMenu">
         <button type="button" @click="join(0)"><LogOut :size="15" aria-hidden="true" />退出分组</button>
         <button type="button" @click="open('EDIT')"><Settings :size="15" aria-hidden="true" />分组设置</button>

@@ -368,6 +368,7 @@ onScopeDispose(() => {
 .call-menu-action > svg { flex-shrink: 0; }
 .call-menu-divider { margin-bottom: -6px; border-top: 1px solid var(--border); }
 .call-menu-stack { position: absolute; z-index: 30; right: 0; bottom: calc(100% + 8px); }
+.call-menu-stack:has(.call-submenu) { clip-path: none !important; }
 .call-menu-primary { position: relative; right: auto; bottom: auto; }
 .call-submenu { left: calc(100% + 8px); bottom: 0; }
 .call-menu-stack.is-compact .call-submenu { position: relative; right: auto; left: auto; bottom: auto; }

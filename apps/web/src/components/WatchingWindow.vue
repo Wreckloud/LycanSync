@@ -142,7 +142,7 @@ function suppressDragClick(event: MouseEvent) {
           :aria-expanded="settingsOpen" @click="notice = ''; settingsOpen = !settingsOpen">
           <span>{{ groupName }}</span><ChevronDown :size="13" />
         </button>
-        <Transition name="group-menu">
+        <Transition name="surface-down">
           <div v-if="settingsOpen" class="watching-settings-panel" role="group" aria-label="观看窗口设置">
             <label>窗口不透明度<strong>{{ opacity }}%</strong>
               <input v-model.number="opacity" type="range" min="40" max="100" step="1" aria-label="窗口不透明度"

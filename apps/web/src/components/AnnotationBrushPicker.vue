@@ -29,7 +29,7 @@ const customOpen = ref(false);
 const draftHue = ref<number>();
 const paletteId = useId();
 const customColorId = useId();
-const menuMotion = computed(() => props.above ? 'surface-panel' : 'group-menu');
+const menuMotion = computed(() => props.above ? 'surface-panel' : 'surface-down');
 const canClear = computed(() => annotations?.canClear(props.owner, props.sid) ?? false);
 const canUndo = computed(() => annotations?.canUndo(props.owner, props.sid) ?? false);
 const toolIcon = computed(() => brush?.tool.value === 'eraser' ? Eraser : Pencil);
