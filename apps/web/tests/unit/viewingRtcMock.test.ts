@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { useRtcRoom } from '../../src/rtc/useRtcRoom';
 import * as roomLatency from '../../src/rtc/roomLatency';
 import * as screenAnnotations from '../../src/rtc/screenAnnotations';
+import * as voiceGroups from '../../src/rtc/voiceGroups';
 
 function viewingRtc() {
   const source = ts.createSourceFile('viewing.spec.ts', readFileSync(new URL('../viewing.spec.ts', import.meta.url), 'utf8'),
@@ -31,6 +32,7 @@ function viewingRtc() {
     exports, require: (name: string) => {
       if (name === 'vue') return vue;
       if (name === '/src/rtc/roomLatency.ts') return roomLatency;
+      if (name === '/src/rtc/voiceGroups.ts') return voiceGroups;
       if (name.includes('screenAnnotations')) return screenAnnotations;
       return sdk;
     },

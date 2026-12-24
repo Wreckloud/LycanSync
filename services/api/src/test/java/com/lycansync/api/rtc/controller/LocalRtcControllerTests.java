@@ -9,10 +9,13 @@ import com.lycansync.api.rtc.dto.RtcParticipantSummaryResponse;
 import com.lycansync.api.rtc.dto.RtcRoomOccupancyResponse;
 import com.lycansync.api.rtc.dto.RtcRoomSummaryResponse;
 import com.lycansync.api.rtc.dto.RtcTokenResponse;
+import com.lycansync.api.rtc.dto.VoiceGroupRequest;
+import com.lycansync.api.rtc.dto.VoiceGroupState;
 import com.lycansync.api.rtc.exception.RtcServiceUnavailableException;
 import com.lycansync.api.rtc.service.LocalRtcRoomSummaryService;
 import com.lycansync.api.rtc.service.LocalRtcTokenService;
 import com.lycansync.api.rtc.service.SharedVoiceTimeService;
+import com.lycansync.api.rtc.service.VoiceGroupService;
 import com.lycansync.api.rtc.service.VoiceSessionService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -30,6 +33,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.hamcrest.Matchers.contains;
@@ -77,6 +81,23 @@ class LocalRtcControllerTests {
 
     @MockitoBean
     private VoiceSessionService voiceSessions;
+
+    @MockitoBean
+    private VoiceGroupService voiceGroups;
+
+    @Test
+    void changeVoiceGroupRequiresSessionAndUsesAuthenticatedCaller() throws Exception {
+        VoiceGroupRequest request = new VoiceGroupRequest(GROUP_ID, "PA_test", VoiceGroupRequest.Action.JOIN, 0L, null, null);
+        when(voiceGroups.change(AUTHENTICATED_USER, request)).thenReturn(new VoiceGroupState(2, List.of(), Map.of()));
+        String body = """
+                {"groupId":"%s","participantSid":"PA_test","action":"JOIN","teamId":0}
+                """.formatted(GROUP_ID);
+        mockMvc.perform(post("/api/rtc/voice-groups").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/rtc/voice-groups").header(HttpHeaders.AUTHORIZATION, AUTHORIZATION)
+                        .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(2));
+    }
 
     @Test
     void ownVoiceTimeUsesAuthenticatedIdentityAndDoesNotCache() throws Exception {
