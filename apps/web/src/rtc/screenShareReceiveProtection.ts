@@ -62,12 +62,14 @@ type ReceiveCounters = NonNullable<Awaited<ReturnType<typeof readInbound>>>;
 export function createScreenShareReceivePolicy() {
   let stage: 'normal' | 'previews-paused' | 'reduced' = 'normal';
   let bad = 0;
+  let sharedLoss = 0;
   let good = 0;
   let quiet = 0;
   let audioGaps = 0;
   return {
-    observe(sample: 'bad' | 'good' | 'quiet' | 'audio-gap' | 'unknown', hasSecondaryPreviews: boolean) {
-      bad = sample === 'bad' ? bad + 1 : 0;
+    observe(sample: ReturnType<typeof classifyScreenShareReception>, hasSecondaryPreviews: boolean) {
+      bad = sample === 'bad' || sample === 'shared-loss' ? bad + 1 : 0;
+      sharedLoss = sample === 'shared-loss' ? sharedLoss + 1 : 0;
       quiet = sample === 'quiet' ? quiet + 1 : 0;
       // 人声漏采后下一轮还要重建基线。画面仍正常解码时，这两轮既不累计也不清空恢复进度。
       audioGaps = sample === 'audio-gap' ? audioGaps + 1 : 0;
@@ -76,9 +78,10 @@ export function createScreenShareReceivePolicy() {
       if (sample === 'good') good++;
       else if (sample === 'quiet' && good && quiet < RECOVERY_WINDOWS) good = Math.min(good + 1, RECOVERY_WINDOWS);
       else good = 0;
-      if (bad >= BAD_WINDOWS && stage !== 'reduced') {
+      if ((bad >= BAD_WINDOWS || sharedLoss >= 2) && stage !== 'reduced') {
         stage = stage === 'normal' && hasSecondaryPreviews ? 'previews-paused' : 'reduced';
         bad = 0;
+        sharedLoss = 0;
       } else if (sample === 'good' && good >= RECOVERY_WINDOWS && stage !== 'normal') {
         stage = stage === 'reduced' && hasSecondaryPreviews ? 'previews-paused' : 'normal';
         good = 0;
@@ -123,7 +126,11 @@ export function classifyScreenShareReception(video: (MediaSample | null)[], micr
     sample.loss !== null && sample.packets !== null && sample.packets >= 20 && sample.lost !== null);
   // 隔离对照中，限速拥塞持续严重掉包；周期性突发丢包下减视频流量无法改善语音。
   const videoLoss = validVideo.filter(sample => sample.lost >= 3 && sample.loss >= SEVERE_LOSS_PERCENT);
-  const audioDamage = microphone.some(sample => sample !== null && sample.concealment !== null && sample.concealment >= 5);
+  // 多路人声和画面同时受损时提前让出带宽，单人上行抖动仍沿用原判断。
+  const multipleVoicesLost = microphone.filter(sample => sample !== null && sample.packets !== null && sample.packets >= 20
+    && sample.lost !== null && sample.lost >= 3 && sample.loss !== null && sample.loss >= 5).length >= 2;
+  if (multipleVoicesLost && videoLoss.some(sample => sample.videoStalled)) return 'shared-loss';
+  const audioDamage = multipleVoicesLost || microphone.some(sample => sample !== null && sample.concealment !== null && sample.concealment >= 5);
   if (videoLoss.some(sample => sample.videoStalled) || (videoLoss.length && audioDamage)) {
     // 其他画面有正常收包和解码时，单路卡顿不足以暂停全组预览。
     const isolatedLoss = !audioDamage && allTracksSampled && videoLoss.length === 1 && video.length > 1
@@ -349,7 +356,10 @@ export function startScreenShareReceiveProtection(room: Room) {
       for (const publication of next) limited.add(publication);
       for (const { primary, publication, track, sample } of video) {
         // 收起主画面后，卡片是唯一的观看入口，沿用同一套恢复条件和全房冷却。
-        if ((primary || !hasPrimary) && sample?.framesDecoded === 0 && sample.lost !== null && sample.lost >= 3
+        // 刚停帧的采样窗里可能还有几帧。观察期间收到任意完整帧即退出，无需先等整窗零帧。
+        if ((primary || !hasPrimary) && sample?.videoStalled && sample.framesDecoded !== null
+          && (sample.framesDecoded === 0 || (sample.packets !== null && sample.packets >= 20))
+          && sample.lost !== null && sample.lost >= 3
           && sample.loss !== null && sample.loss >= SEVERE_LOSS_PERCENT) watchForStalledRecovery(publication, track);
       }
     } finally {

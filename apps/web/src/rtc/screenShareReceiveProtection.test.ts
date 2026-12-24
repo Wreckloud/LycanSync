@@ -417,6 +417,30 @@ it('所有画面隐藏时每轮只检查一次成员，保留降档上限并解�
   } finally { f.stop(); }
 });
 
+it('多人语音与画面连续受损时提前保护，单次尖峰不降档', () => {
+  const policy = createScreenShareReceivePolicy();
+  const picture = { ...healthy, videoStalled: true, loss: 94, lost: 94, framesDecoded: 4 };
+  const voices = [8, 30, 7].map(loss => ({ ...healthy, loss, lost: loss }));
+  const sample = classifyScreenShareReception([picture], voices);
+  expect(policy.observe(sample, false)).toBe('normal');
+  expect(policy.observe('good', false)).toBe('normal');
+  expect(policy.observe(sample, false)).toBe('normal');
+  expect(policy.observe(sample, false)).toBe('reduced');
+  expect(classifyScreenShareReception([picture], [voices[0]!])).toBe('bad');
+  expect(classifyScreenShareReception([healthy], voices)).not.toBe('good');
+});
+
+it.each([false, true])('严重丢包的首窗仍有少数帧时开始观察，随后收到完整帧 %s', async resumed => {
+  const f = receiving();
+  try {
+    await f.tick();
+    await f.tick({ packets: 40, lost: 60, frames: 4 }, {});
+    for (let i = 0; i < 5; i++) await f.recoveryProbe({ receivedFrames: resumed ? 1 : 0 });
+    if (resumed) expect(refresh).not.toHaveBeenCalled();
+    else expect(refresh).toHaveBeenCalledExactlyOnceWith(f.main, expect.any(AbortSignal));
+  } finally { f.stop(); }
+});
+
 it('下行收包恢复但没有收到完整帧时，只刷新受影响的观看轨道一次', async () => {
   const f = receiving();
   try {
