@@ -710,6 +710,7 @@ async function clearSession({ releaseUi = true } = {}) {
 
 function clearAccountSession() {
   if (sessionClearTask) return sessionClearTask;
+  stopChatStream();
   sessionRevision++;
   diagnosticFileTask?.abort();
   sessionClearTask = (async () => {
@@ -1241,7 +1242,7 @@ function stopChatStream() {
 }
 
 ipcMain.on('chat:subscribe', async (event, id, groupId, progress) => {
-  if (closing || !trustedSender(event) || typeof id !== 'string' || id.length > 64
+  if (closing || sessionClearTask || !trustedSender(event) || typeof id !== 'string' || id.length > 64
     || typeof groupId !== 'string' || !groupMessagePath.test('/api/groups/' + groupId + '/messages')
     || typeof progress?.membershipId !== 'string' || !groupMessagePath.test('/api/groups/' + progress.membershipId + '/messages')
     || !Number.isSafeInteger(progress.syncCursor) || progress.syncCursor < 0) return;

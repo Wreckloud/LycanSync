@@ -389,12 +389,15 @@ function sessionFixture(readEncrypted, overrides = {}) {
   const main = readFileSync(join(__dirname, 'main.cjs'), 'utf8');
   const start = main.indexOf('async function loadSession(');
   const end = main.indexOf('function trustedUrl(', start);
+  const stopStart = main.indexOf('function stopChatStream(');
+  const stopEnd = main.indexOf("ipcMain.on('chat:subscribe'", stopStart);
+  assert.ok(stopStart > 0 && stopEnd > stopStart);
   const clearStart = main.indexOf("ipcMain.handle('auth:clear',");
   const clearEnd = main.indexOf('\nipcMain.handle(', clearStart + 1);
   assert.ok(start > 0 && end > start);
   const counts = { reads: 0, decryptions: 0 };
   const context = {
-    sessionToken: undefined, sessionLoaded: false, sessionLoadPromise: undefined,
+    chatStream: undefined, sessionToken: undefined, sessionLoaded: false, sessionLoadPromise: undefined,
     diagnosticFileTask: undefined, sessionRevision: 0, sessionMutationPromise: Promise.resolve(), sessionClearTask: undefined,
     accountCleanupPending: false,
     backend: new URL('https://example.test'), resolve,
@@ -411,7 +414,7 @@ function sessionFixture(readEncrypted, overrides = {}) {
   };
   let clearAccount;
   context.ipcMain = { handle: (_name, callback) => { clearAccount = () => callback({}); } };
-  const methods = runInNewContext(`${main.slice(start, end)}\n${main.slice(clearStart, clearEnd)}\n({ loadSession, saveSession, clearSession })`, context);
+  const methods = runInNewContext(`${main.slice(stopStart, stopEnd)}\n${main.slice(start, end)}\n${main.slice(clearStart, clearEnd)}\n({ loadSession, saveSession, clearSession })`, context);
   return { ...methods, clearAccount, context, counts };
 }
 
@@ -422,15 +425,16 @@ function encryptedTestSession(token = 'a'.repeat(43)) {
 test('清除当前会话同步停止活动检测并清空账号映射，文件清理仍按序完成', async () => {
   const calls = [];
   const f = sessionFixture(async () => undefined, {
+    chatStream: { stop: () => calls.push('stop-chat') },
     desktopTray: { setRemoteRequest: id => calls.push(['remote-request', id]),
       dismissChatNotice: groupId => calls.push(groupId === null ? 'dismiss-notices' : 'unexpected-group') },
     activityMonitor: { stop: () => calls.push('stop'), clearMappings: () => calls.push('clear') },
     unlink: async () => { calls.push('unlink'); },
   });
   const clearing = f.clearSession();
-  assert.deepEqual(calls, [['remote-request', null], 'dismiss-notices', 'stop', 'clear']);
+  assert.deepEqual(calls, ['stop-chat', ['remote-request', null], 'dismiss-notices', 'stop', 'clear']);
   await clearing;
-  assert.deepEqual(calls, [['remote-request', null], 'dismiss-notices', 'stop', 'clear', 'unlink']);
+  assert.deepEqual(calls, ['stop-chat', ['remote-request', null], 'dismiss-notices', 'stop', 'clear', 'unlink']);
 });
 
 test('并发读取会话只读盘和解密一次，后续读取复用已加载状态', async () => {
@@ -1037,15 +1041,18 @@ test('显式移除遇到媒体清理失败仍删除旧凭据和偏好并返回�
 });
 
 test('显式清除进入媒体收尾就失效旧认证，重复IPC共用一次完整清理', async () => {
-  let release, calls = 0, preferencesCleared = 0;
+  let release, calls = 0, stops = 0, preferencesCleared = 0;
   const gate = new Promise(resolve => { release = resolve; });
   const f = sessionFixture(async () => undefined, {
+    chatStream: { stop: () => { stops++; } },
     returnToAccountEntry: async () => { calls++; await gate; },
     loginPreferences: { set: async () => {}, clear: async () => { preferencesCleared++; } },
   });
   const first = f.clearAccount();
   const second = f.clearAccount();
   try {
+    assert.equal(stops, 1);
+    assert.equal(f.context.chatStream, undefined);
     assert.ok(f.context.sessionRevision > 0);
     assert.equal(calls, 1);
     assert.ok(f.context.sessionClearTask);
