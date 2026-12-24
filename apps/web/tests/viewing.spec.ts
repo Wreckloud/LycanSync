@@ -349,6 +349,35 @@ async function sharing(page: Page, ids: string[]) {
   await page.evaluate((identities) => (window as unknown as { __viewingTest: { sharing(ids: string[]): void } }).__viewingTest.sharing(identities), ids);
 }
 
+test('直接创建分组时不弹窗，连点只发送一次，失败后可在原组重试', async ({ page }) => {
+  const requests: unknown[] = [];
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/rtc/voice-groups', async route => {
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 1) {
+      await pending;
+      return route.fulfill({ status: 409, json: { detail: '语音连接已变化，请重新加入。' } });
+    }
+    return route.fulfill({ json: { version: 1, groups: [{ id: 1, name: '分组2', restricted: false }],
+      membership: { 'user-viewing-user': 1 } } });
+  });
+  const add = page.getByRole('button', { name: '创建并加入分组' });
+  await add.dblclick();
+  await expect(add).toBeDisabled();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0]).toEqual({ groupId: 'viewing-group-0', participantSid: 'PA_viewing',
+    action: 'CREATE', teamId: 0, name: '', restricted: false });
+  release();
+  await expect(page.getByText('语音连接已变化，请重新加入。')).toBeVisible();
+  await expect(page.getByTestId('participant-card')).toHaveCount(9);
+  await expect(page.locator('.voice-tab-select')).toHaveCount(0);
+  await add.click();
+  await expect(page.getByRole('button', { name: '分组2', exact: true })).toHaveAttribute('aria-current', 'true');
+  expect(requests).toHaveLength(2);
+});
+
 test('开麦立即提示准备中，底栏与成员卡保留闭麦图标', async ({ page }, testInfo) => {
   const bar = page.getByTestId('callbar');
   await bar.getByRole('button', { name: '关闭麦克风' }).click();

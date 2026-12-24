@@ -7,7 +7,7 @@ import DialogTransition from './DialogTransition.vue';
 import { keepDialogFocus } from './dialogFocus';
 import { useBackdropDismiss } from './useBackdropDismiss';
 
-type Editor = 'CREATE' | 'EDIT' | 'DISBAND';
+type Editor = 'EDIT' | 'DISBAND';
 const props = defineProps<{ rooms: VoiceGroups; replacingMembers: boolean; willCollapse: (id: number) => boolean }>();
 const editor = ref<Editor>();
 const name = ref('');
@@ -85,14 +85,22 @@ function join(id: number) {
   void props.rooms.change('JOIN', id);
 }
 
+function createGroup() {
+  clearTimeout(pending);
+  closeMenu();
+  // 由服务端在当前房间内分配可用的分组编号。
+  void props.rooms.change('CREATE', 0, '', false);
+}
+
 function open(mode: Editor) {
   clearTimeout(pending);
   closeMenu();
-  const group = mode === 'CREATE' ? undefined : props.rooms.current;
+  const group = props.rooms.current;
+  if (!group?.id) return;
   editor.value = mode;
-  name.value = group?.name ?? '';
-  restricted.value = group?.restricted ?? false;
-  editingId = group?.id ?? 0;
+  name.value = group.name;
+  restricted.value = group.restricted;
+  editingId = group.id;
   props.rooms.error = '';
   void nextTick(() => (input.value ?? cancel.value)?.focus());
 }
@@ -136,7 +144,8 @@ onScopeDispose(() => clearTimeout(pending));
         </button>
       </div>
     </div>
-    <button type="button" class="voice-tab-add" title="创建分组" aria-label="创建分组" @click="open('CREATE')">
+    <button type="button" class="voice-tab-add" title="创建并加入分组" aria-label="创建并加入分组"
+      :disabled="rooms.busy" @click="createGroup">
       <Plus :size="15" aria-hidden="true" /><span v-if="rooms.groups.length === 1">分组</span>
     </button>
     <button v-if="rooms.selected !== rooms.joined" type="button" class="voice-tab-join" @click="join(rooms.selected)">
@@ -157,7 +166,7 @@ onScopeDispose(() => clearTimeout(pending));
       <div v-if="editor" class="dialog-backdrop" v-on="backdrop" @keydown.esc.stop="close">
         <form class="dialog-panel voice-tab-dialog" role="dialog" aria-modal="true" aria-labelledby="voice-tabs-title"
           @submit.prevent="save" @keydown="keepDialogFocus">
-          <h2 id="voice-tabs-title">{{ editor === 'DISBAND' ? '解散「' + rooms.current?.name + '」？' : editor === 'EDIT' ? '分组设置' : '创建分组' }}</h2>
+          <h2 id="voice-tabs-title">{{ editor === 'DISBAND' ? '解散「' + rooms.current?.name + '」？' : '分组设置' }}</h2>
           <p v-if="editor === 'DISBAND'">组内成员会一起回到分组1。{{ rooms.current?.restricted ? '共享画面也会变成公开。' : '' }}</p>
           <template v-else>
             <label for="voice-tab-name">分组名称（最多 3 个字）</label>
@@ -169,7 +178,7 @@ onScopeDispose(() => clearTimeout(pending));
           <footer class="card-actions">
             <button ref="cancel" type="button" @click="close">取消</button>
             <button type="submit" :disabled="rooms.busy" class="confirm-button card-actions-end" :class="{ 'is-danger': editor === 'DISBAND' }">
-              {{ editor === 'DISBAND' ? '解散分组' : editor === 'CREATE' ? '创建并加入' : '保存' }}
+              {{ editor === 'DISBAND' ? '解散分组' : '保存' }}
             </button>
           </footer>
         </form>

@@ -149,10 +149,20 @@ try {
     window.previousMic = window.testRoom.localParticipant.getTrackPublication('microphone').track.mediaStreamTrack;
   });
   assert.equal(await verifyAudio(first), initial);
-  await first.getByRole('button', { name: '创建分组', exact: true }).click();
+  await first.getByRole('button', { name: '创建并加入分组' }).click();
+  const created = first.getByRole('button', { name: '分组2', exact: true });
+  await expect(created).toHaveAttribute('aria-current', 'true');
+  await expect(first.getByRole('dialog')).toHaveCount(0);
+  await first.screenshot({ path: output + '/created.png', animations: 'disabled' });
+  await first.getByRole('button', { name: '分组2分组菜单' }).click();
+  await first.getByRole('button', { name: '分组设置' }).click();
+  await expect(first.getByLabel('分组名称（最多 3 个字）')).toHaveValue('分组2');
+  await expect(first.getByLabel('仅组内可看')).not.toBeChecked();
+  await first.getByLabel('分组名称（最多 3 个字）').fill('开黑');
   await first.getByLabel('仅组内可看').check();
-  await first.getByRole('button', { name: '创建并加入' }).click();
-  const team = observer.getByRole('button', { name: '分组2', exact: true });
+  await first.getByRole('button', { name: '保存', exact: true }).click();
+  const team = observer.getByRole('button', { name: '开黑', exact: true });
+  await expect(team).toHaveAttribute('title', /仅组内可看/);
   await team.click();
   // 单击只预览。双方都不能继续订阅对方的麦克风。
   for (const page of [first, observer]) {
@@ -168,7 +178,7 @@ try {
   for (const page of [observer, first]) {
     await page.getByRole('button', { name: '分组1', exact: true }).dblclick();
   }
-  await team.waitFor({ state: 'hidden' });
+  await expect(observer.locator('.voice-tab-select')).toHaveCount(0);
   assert.equal(await verifyAudio(first), initial);
   await join(second);
   assert.notEqual(await verifyAudio(second), initial);
