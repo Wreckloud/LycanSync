@@ -531,7 +531,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
   }
 
   async function join(groupId: string, onConnected?: () => void, startedAt = performance.now(),
-    previous?: VoiceSession, listenOnly = false): Promise<boolean> {
+    previous?: VoiceSession, switchAudio?: { listening: boolean; microphone: boolean }): Promise<boolean> {
     if (pendingJoin.value || activeRoom.value) return false;
 
     // 1. 先申请临时凭证；取消入房时中止请求，过期请求不能建立新连接。
@@ -901,11 +901,14 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         if (video?.track) annotations.query(participant.identity, video.trackSid);
       });
 
-      // 5. 明确加入语音后默认开麦；权限失败只保持关麦，不退出已经建立的语音会话。
-      listening.value = true;
+      // 5. 本机切群沿用之前的选择；首次加入和从其他设备接管仍按本机默认值。
+      listening.value = switchAudio?.listening ?? true;
+      const microphone = !confirmMicrophoneStop && (switchAudio?.microphone ?? true);
+      // 停止收听时不能直接请求开麦，否则会连带恢复收听。
+      if (!listening.value) microphoneIntent.value = microphone;
       const mediaStartedAt = performance.now();
       const mediaReady = Promise.all([
-        (listenOnly || confirmMicrophoneStop ? Promise.resolve() : setMediaEnabled(Track.Source.Microphone, true))
+        (listening.value && microphone ? setMediaEnabled(Track.Source.Microphone, true) : Promise.resolve())
           .then(() => performance.now() - mediaStartedAt),
         synchronizeListeningAttribute(currentRoom).then(() => performance.now() - mediaStartedAt),
       ]);

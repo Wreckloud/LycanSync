@@ -1252,7 +1252,7 @@ const mediaTrackVolumes = computed(() => {
 watch([listening, remoteAudioTracks], ([enabled, tracks]) => {
   if (!enabled) tracks.forEach((item) => setRemotePlaybackVolume(item.track, 0, { immediate: true }));
 }, { flush: 'sync' });
-async function joinGroup(groupId: string, previous?: VoiceSession, listenOnly = false) {
+async function joinGroup(groupId: string, previous?: VoiceSession) {
   if (groups.value.some(group => group.id === groupId && group.suspendedAt)) {
     showAppNotice('群组已停用，暂时无法加入语音。', 'rtc');
     return;
@@ -1268,6 +1268,11 @@ async function joinGroup(groupId: string, previous?: VoiceSession, listenOnly = 
   callbarLeaving.value = false;
   departingGroupId.value = null;
 
+  // 离房会清掉麦克风状态。停止收听时保留暂停前的选择，正常收听时只延续已经开启的麦克风。
+  const switchAudio = joinedGroupId.value === null ? undefined : {
+    listening: rtc.listening,
+    microphone: rtc.listening ? rtc.microphoneEnabled : rtc.microphoneIntent,
+  };
   if (joinedGroupId.value !== null) {
     void callSounds.left();
     rememberLeavingMembers(joinedGroupId.value);
@@ -1301,7 +1306,7 @@ async function joinGroup(groupId: string, previous?: VoiceSession, listenOnly = 
       catch { viewerNotice.value = '本机保存的入场音效已损坏，请在“音效”设置中重新选择。'; }
     }
     void refreshGroups(false);
-  }, startedAt, previous, listenOnly);
+  }, startedAt, previous, switchAudio);
   if (attempt === joinAttempt) joiningGroupId.value = null;
 }
 
@@ -1698,7 +1703,6 @@ function participantListening(participant: Participant) {
                 <span v-if="previousVoice">切换到本机的“{{ pendingSwitchGroup.name }}”语音？{{ previousVoice.currentDevice ? '本机' : previousVoice.deviceName || '其他设备' }}的原通话、共享、远控和关联录像将结束。</span>
                 <span v-else>切换到“{{ pendingSwitchGroup.name }}”？当前共享将停止。</span>
                 <button type="button" @click="pendingSwitchGroupId = null">取消</button>
-                <button v-if="previousVoice" type="button" @click="joinGroup(pendingSwitchGroup.id, previousVoice, true)">仅收听</button>
                 <button type="button" class="confirm-button" @click="joinGroup(pendingSwitchGroup.id, previousVoice)">切换</button>
               </div>
               <div v-else class="group-feedback-bar" role="status">{{ summaryError }}</div>

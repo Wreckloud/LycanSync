@@ -40,7 +40,8 @@ test.beforeEach(async ({ page }, testInfo) => {
     '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12"><rect width="12" height="12" fill="#42cfa3"/></svg>') : user.avatar;
   await page.route(url => url.pathname.startsWith('/api/'), async (route) => {
     const path = new URL(route.request().url()).pathname;
-    if (path === '/api/auth/options') return route.fulfill({ json: { mode: 'invite' } });
+    if (path === '/api/auth/options') return route.fulfill({ json: { mode: 'invite', multiDevice: testInfo.tags.includes('@voice-switch') } });
+    if (path === '/api/rtc/voice-session') return route.fulfill({ json: { state: 'IDLE', version: 0, currentDevice: false } });
     if (path === '/api/auth/me' || path === '/api/auth/session') return route.fulfill({ json: { ...user, avatar } });
     if (path === '/api/presence/heartbeat') return route.fulfill({ status: 204 });
     if (path === '/api/groups') return route.fulfill({ json: groups.map(({ members, ...summary }) => summary) });
@@ -294,10 +295,11 @@ export function useRtcRoom(options) {
     currentScreenShareQuality, currentCustomScreenShareQuality: options?.customScreenShareQuality,
     screenShareQualityBusy: ref(false), screenShareSourceBusy: ref(false),
     currentScreenShareAudioMode: ref('unavailable'),
-    async join(_groupId, onConnected) { room.value = makeRoom();
+    async join(_groupId, onConnected, _startedAt, _previous, audio) { room.value = makeRoom();
       stopLatency = startRoomLatency(room.value);
-      listening.value = true; microphoneIntent.value = true; microphoneEnabled.value = true;
-      local.isMicrophoneEnabled = true;
+      listening.value = audio?.listening ?? true;
+      microphoneIntent.value = audio?.microphone ?? true;
+      local.isMicrophoneEnabled = microphoneEnabled.value = listening.value && microphoneIntent.value;
       participants.value = [local, ...friends]; status.value = 'connected'; revision.value++;
       onConnected?.(); return true; },
     async leave() { stopLatency();
@@ -720,6 +722,27 @@ test('聚焦和语音预览快速反向切换，面板起止边缘和手柄连�
   });
   expect(finish.after).toBeCloseTo(finish.before, 0);
   expect(finish.handle).toBeCloseTo(finish.after, 0);
+});
+
+test('本机切群只保留取消与切换，沿用确认时的闭麦和收听选择', { tag: '@voice-switch' }, async ({ page }, testInfo) => {
+  const bar = page.getByTestId('callbar');
+  const other = page.getByRole('button', { name: /^另一群组，/ });
+  await page.route('**/api/rtc/voice-session', route => route.fulfill({ json: {
+    state: 'ACTIVE', version: 1, groupId: groups[0]!.id, currentDevice: true,
+  } }));
+  await other.dblclick();
+  const confirmation = page.locator('.switch-confirm');
+  await expect(confirmation).toBeVisible();
+  await confirmation.screenshot({ path: testInfo.outputPath('switch-local.png'), animations: 'disabled' });
+  await expect(confirmation.getByRole('button')).toHaveText(['取消', '切换']);
+  await bar.getByRole('button', { name: '关闭麦克风' }).click();
+  await bar.getByRole('button', { name: '停止接收声音' }).click();
+  await confirmation.getByRole('button', { name: '切换', exact: true }).click();
+  await expect(confirmation).toHaveCount(0);
+  await expect(bar).not.toContainText('观看测试');
+  await expect(bar).toContainText('另一群组');
+  await bar.getByRole('button', { name: '开始接收声音' }).click();
+  await expect(bar.getByRole('button', { name: '开启麦克风' })).toBeEnabled();
 });
 
 test('切换语音确认条有进退过渡，取消保留当前通话', async ({ page }, testInfo) => {

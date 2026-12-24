@@ -442,7 +442,7 @@ describe('room media lifecycle', () => {
   const musicSource = { id: 'isolated-player', application: 'vlc', name: 'VLC' };
   const otherDevice = { version: 3, state: 'ACTIVE' as const, currentDevice: false, groupId: 'old', deviceName: '手机' };
 
-  it('接管前先确认本机已就绪，取消不签发凭据，确认仅收听后不采集麦克风', async () => {
+  it('接管前先确认本机已就绪，取消不签发凭据，闭麦切群后重连不采集麦克风', async () => {
     configureNativeMicrophoneDesktop();
     const ready = deferred<void>();
     const scope = effectScope();
@@ -458,7 +458,8 @@ describe('room media lifecycle', () => {
       ready.resolve();
       expect(await pending).toBe(false);
       expect(rtcMocks.token).not.toHaveBeenCalled();
-      expect(await rtc.join('next', undefined, 0, otherDevice, true)).toBe(true);
+      expect(await rtc.join('next', undefined, 0, { ...otherDevice, currentDevice: true },
+        { listening: true, microphone: false })).toBe(true);
       const operation = rtcMocks.token.mock.calls[0]![2];
       expect(operation).toEqual({ version: 3, operationId: expect.any(String) });
       expect(rtcMocks.updateVoice).toHaveBeenCalledWith('activate', operation.operationId, 'PA_initial');
@@ -472,6 +473,27 @@ describe('room media lifecycle', () => {
       expect(rtcMocks.microphoneStarted).not.toHaveBeenCalled();
       await rtc.leave();
       expect(rtcMocks.updateVoice).toHaveBeenCalledWith('leave', operation.operationId);
+    } finally { await rtc.leave(); scope.stop(); }
+  });
+
+  it.each([
+    { listening: true, microphone: true }, { listening: true, microphone: false },
+    { listening: false, microphone: true }, { listening: false, microphone: false },
+  ])('本机切群沿用收听 $listening 和开麦 $microphone，停止收听时不启动采集', async audio => {
+    configureNativeMicrophoneDesktop();
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom())!;
+    try {
+      expect(await rtc.join('next', undefined, 0, undefined, audio)).toBe(true);
+      expect(rtc.listening.value).toBe(audio.listening);
+      expect(rtc.microphoneIntent.value).toBe(audio.microphone);
+      expect(rtc.microphoneEnabled.value).toBe(audio.listening && audio.microphone);
+      expect(rtcMocks.microphoneStarted).toHaveBeenCalledTimes(audio.listening && audio.microphone ? 1 : 0);
+      if (!audio.listening) {
+        await rtc.updateListeningState(true);
+        expect(rtc.microphoneEnabled.value).toBe(audio.microphone);
+        expect(rtcMocks.microphoneStarted).toHaveBeenCalledTimes(audio.microphone ? 1 : 0);
+      }
     } finally { await rtc.leave(); scope.stop(); }
   });
 
