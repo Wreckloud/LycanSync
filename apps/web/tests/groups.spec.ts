@@ -102,7 +102,7 @@ test('成员编辑保留他人改名，打开期间收权后不能保存', async
   const edit = page.getByRole('button', { name: '编辑资料', exact: true });
   const dialog = page.getByRole('dialog', { name: '编辑资料' });
   await menu.click();
-  await expect(page.locator('.group-menu-options button')).toHaveText(['编辑资料', '退出群聊']);
+  await expect(page.locator('.group-menu-options button')).toHaveText(['编辑资料', '群组设置']);
   await edit.click();
   await dialog.screenshot({ path: testInfo.outputPath('edit-profile.png'), animations: 'disabled' });
   await dialog.getByLabel('群组描述（可选）').fill('');
@@ -125,7 +125,12 @@ test('成员编辑保留他人改名，打开期间收权后不能保存', async
   await dialog.screenshot({ path: testInfo.outputPath('permission-revoked.png'), animations: 'disabled' });
   await dialog.getByRole('button', { name: '取消' }).click();
   await menu.click();
-  await expect(page.locator('.group-menu-options button')).toHaveText(['退出群聊']);
+  await expect(page.locator('.group-menu-options button')).toHaveText(['群组设置']);
+  await page.locator('.group-menu-options').screenshot({ path: testInfo.outputPath('member-no-permissions.png'), animations: 'disabled' });
+  await page.getByRole('button', { name: '群组设置', exact: true }).click();
+  const settings = page.getByRole('dialog', { name: '群组设置' });
+  await expect(settings.getByRole('button', { name: '退出群聊' })).toBeVisible();
+  await expect(settings.getByText(/解散群聊|转让群主|成员权限/)).toHaveCount(0);
   expect(saves).toHaveLength(1);
 });
 

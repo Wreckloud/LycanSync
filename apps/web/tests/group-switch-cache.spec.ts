@@ -186,8 +186,11 @@ test('弱网下切回群复用资料与在线状态，后台变更仍能到达',
   await expect(select(first.name)).toHaveCount(0);
 
   await page.getByRole('button', { name: '群组菜单', exact: true }).click();
+  await page.getByRole('button', { name: '群组设置', exact: true }).click();
   await page.getByRole('button', { name: '退出群聊', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button', { name: '退出群聊', exact: true }).click();
+  await page.getByRole('dialog', { name: '退出群聊' }).getByRole('button', { name: '取消' }).click();
+  await page.getByRole('dialog', { name: '群组设置' }).getByRole('button', { name: '退出群聊' }).click();
+  await page.getByRole('dialog', { name: '退出群聊' }).getByRole('button', { name: '退出群聊', exact: true }).click();
   await expect(select(second.name)).toHaveCount(0);
   await expect(rows).toHaveCount(0);
   await expect(page.locator('.voice-preview')).toHaveCount(0);

@@ -513,8 +513,7 @@ async function loadGroup(groupId: string, { preferCache = false, invalidatePendi
   try {
     const detail = await readWithRetry(() => findGroup(groupId, request.signal), () =>
       !request.signal.aborted && management.value?.group.id === groupId
-        && (management.value.mode === 'members' || management.value.mode === 'transfer'
-          || (management.value.mode === 'invite' && management.value.group.role === 'OWNER')));
+        && (management.value.mode === 'members' || management.value.mode === 'transfer'));
     if (request.signal.aborted) return;
     const summary = groups.value.find(group => group.id === groupId);
     // 列表和详情可同时重试。仅在返回的详情与期间更新的列表冲突时，才需要重新核对。
@@ -773,7 +772,7 @@ async function openGroupAction(action: 'edit' | NonNullable<typeof management.va
   const detail = selectedGroupDetail.value;
   management.value = { group: detail?.id === groupId ? { ...detail, ...summary } : summary, mode: action };
   // 首次打开复用当前群的成员请求，窗口可在请求完成前关闭或搜索。
-  const needsMembers = action === 'members' || action === 'transfer' || (action === 'invite' && summary.role === 'OWNER');
+  const needsMembers = action === 'members' || action === 'transfer';
   if (needsMembers && (!management.value.group.members || groupDetailError.value) && !groupLoading.value) {
     if (groupDetailFailure.value?.groupId === groupId) groupDetailFailure.value = null;
     await loadGroup(groupId);
@@ -1857,7 +1856,7 @@ function participantListening(participant: Participant) {
     </DialogTransition>
     <DialogTransition>
     <GroupManagementDialog v-if="management" :group="management.group" :mode="management.mode" :user-id="user.id" :server-origin="serverOrigin"
-      :members-error="managementMembersError"
+      :members-error="managementMembersError" @navigate="openGroupAction"
       @member-removed="onMemberRemoved"
       @notice="showAppNotice($event, 'group', 'success')" @updated="applyGroupDetail" @removed="rejectGroupAccess" @close="management = null" />
     </DialogTransition>

@@ -104,7 +104,10 @@ onScopeDispose(() => { refresh?.abort(); request?.abort(); clearTimeout(timer); 
 
 <template>
   <div class="member-picker" :class="{ 'has-members-error': membersError }">
-    <input v-model="search" type="search" :disabled="disabled" maxlength="100" :aria-label="label ?? '搜索群成员'" placeholder="搜索成员" />
+    <div class="member-picker-search">
+      <input v-model="search" type="search" :disabled="disabled" maxlength="100" :aria-label="label ?? '搜索群成员'" placeholder="搜索成员" />
+      <slot name="search-action" />
+    </div>
     <div ref="list" class="member-picker-list" :aria-label="label ?? '群成员'" :aria-busy="loading || (pendingMembers && !membersError)" @scroll.passive="scrollPosition = ($event.target as HTMLElement).scrollTop">
       <div v-for="member in visibleMembers" :key="member.userId" class="member-picker-row">
         <Avatar :src="member.avatar" :icon-size="36" />
@@ -122,7 +125,8 @@ onScopeDispose(() => { refresh?.abort(); request?.abort(); clearTimeout(timer); 
 .member-picker { display: grid; gap: 12px; min-width: 0; }
 .member-picker.has-members-error { height: 312px; grid-template-rows: 40px minmax(0, 1fr) auto; }
 .member-picker.has-members-error .member-picker-list { height: auto; }
-.member-picker > input { width: 100%; height: 40px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; }
+.member-picker-search { display: flex; gap: 10px; min-width: 0; }
+.member-picker-search input { flex: 1; min-width: 0; height: 40px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; }
 .member-picker-list { height: 260px; overflow-y: auto; overscroll-behavior: contain; }
 .member-picker-row { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 5px 0; }
 .member-picker-row img { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; }

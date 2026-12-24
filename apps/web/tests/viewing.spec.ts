@@ -4612,10 +4612,18 @@ test('邀请窗口通过群变更同步加入和离开，保留搜索与位置�
   });
   await page.getByRole('button', { name: /^另一群组，/ }).click();
   await page.getByRole('button', { name: '群组菜单' }).click();
+  await page.getByRole('button', { name: '管理成员', exact: true }).click();
+  const management = page.getByRole('dialog', { name: '管理成员' });
+  const roster = management.getByLabel('群成员', { exact: true });
+  await expect(roster.locator('.member-picker-row')).toHaveCount(9);
+  await management.screenshot({ path: testInfo.outputPath('owner-members.png'), animations: 'disabled' });
+  await management.getByRole('searchbox').fill('成员');
+  await roster.evaluate(node => { node.scrollTop = 60; });
+  await expect.poll(() => roster.evaluate(node => node.scrollTop)).toBe(60);
   await page.getByRole('button', { name: '邀请成员', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '邀请成员' });
   const search = dialog.getByRole('searchbox');
-  const list = dialog.locator('.member-picker-list');
+  const list = dialog.locator('.candidates .member-picker-list');
   const newcomerRow = list.locator('.member-picker-row').filter({ hasText: '成员新' });
   const leavingRow = list.locator('.member-picker-row').filter({ hasText: '成员H' });
   await expect(newcomerRow.getByRole('button', { name: '添加' })).toBeEnabled();
@@ -4632,6 +4640,10 @@ test('邀请窗口通过群变更同步加入和离开，保留搜索与位置�
   expect(await list.evaluate(node => node.scrollTop)).toBe(top);
   expect(candidateReads).toBe(2);
   await dialog.screenshot({ path: testInfo.outputPath('invite-after.png'), animations: 'disabled' });
+  await dialog.getByRole('button', { name: '返回' }).click();
+  await expect(management.getByRole('searchbox')).toHaveValue('成员');
+  await expect.poll(() => roster.evaluate(node => node.scrollTop)).toBe(60);
+  await expect(roster.getByText('成员新', { exact: true })).toBeVisible();
 });
 
 test('群资料和邀请窗口在网络读取完成前可操作', async ({ page }) => {
@@ -4654,9 +4666,11 @@ test('群资料和邀请窗口在网络读取完成前可操作', async ({ page 
     await dialog.locator('input:not([type=file])').first().fill('草稿');
     await page.keyboard.press('Escape');
     await menu.click();
+    await page.getByRole('button', { name: '管理成员' }).click();
     await page.getByRole('button', { name: '邀请成员' }).click();
-    await expect(dialog.getByPlaceholder('搜索成员')).toBeEnabled();
+    await expect(dialog.getByRole('searchbox', { name: '搜索服务器成员' })).toBeEnabled();
     await expect(dialog.getByRole('button', { name: '复制入群链接', exact: true })).toBeDisabled();
+    await dialog.getByRole('button', { name: '返回' }).click();
     await dialog.getByRole('button', { name: '关闭' }).click();
     await expect(dialog).toHaveCount(0);
   } finally { release(); }
@@ -4735,6 +4749,7 @@ test('群资料和邀请窗口之外的成员管理与转让也可在首次读�
     await expect(dialog.getByText('没有匹配的成员')).toHaveCount(0);
     await dialog.getByRole('button', { name: '关闭' }).click();
     await menu.click();
+    await page.getByRole('button', { name: '群组设置', exact: true }).click();
     await page.getByRole('button', { name: '转让群主', exact: true }).click();
     await dialog.getByPlaceholder('搜索成员').fill('成员A');
     expect(reads).toBe(1);

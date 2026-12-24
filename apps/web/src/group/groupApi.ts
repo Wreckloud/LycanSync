@@ -166,8 +166,8 @@ export const removeGroupMember = (groupId: string, userId: string) =>
   groupRequest<void>(`/${encodeURIComponent(groupId)}/members/${encodeURIComponent(userId)}`, 'DELETE');
 export const transferGroupOwner = (groupId: string, userId: string) =>
   groupRequest<GroupDetail>(`/${encodeURIComponent(groupId)}/owner`, 'POST', { userId });
-export const getGroupInviteCode = (groupId: string, refresh = false) =>
-  groupRequest<{ code: string }>(`/${encodeURIComponent(groupId)}/invite-code${refresh ? '/refresh' : ''}`, 'POST');
+export const getGroupInviteCode = (groupId: string, refresh = false, signal?: AbortSignal) =>
+  groupRequest<{ code: string }>(`/${encodeURIComponent(groupId)}/invite-code${refresh ? '/refresh' : ''}`, 'POST', undefined, signal);
 export const setGroupMemberProfileEditing = (groupId: string, membersCanEditProfile: boolean) =>
   groupRequest<GroupDetail>(`/${encodeURIComponent(groupId)}/member-profile-editing`, 'PUT', { membersCanEditProfile });
 export const setGroupMemberInvitations = (groupId: string, membersCanInvite: boolean) =>
