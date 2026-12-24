@@ -5,7 +5,7 @@ import type { GroupSummary } from '../group/groupApi';
 import { useOutsidePress } from './useOutsidePress';
 
 defineProps<{ group: GroupSummary }>();
-type GroupAction = 'edit' | 'invite' | 'invitationSettings' | 'members' | 'transfer' | 'leave' | 'dissolve';
+type GroupAction = 'edit' | 'invite' | 'settings' | 'members' | 'transfer' | 'leave' | 'dissolve';
 const emit = defineEmits<{ select: [action: GroupAction] }>();
 const root = ref<HTMLElement | null>(null);
 const trigger = ref<HTMLButtonElement | null>(null);
@@ -29,20 +29,17 @@ function choose(action: GroupAction) {
     </button>
     <Transition name="group-menu">
     <div v-if="open" class="group-menu-options menu-list" aria-label="群组操作">
+      <button v-if="group.role === 'OWNER' || group.membersCanInvite" type="button" :disabled="!!group.suspendedAt" @click="choose('invite')"><UserPlus :size="15" aria-hidden="true" />邀请成员</button>
+      <button v-if="group.role === 'OWNER' || (group.membersCanEditProfile && !group.suspendedAt)" type="button" @click="choose('edit')"><Pencil :size="15" aria-hidden="true" />编辑资料</button>
       <template v-if="group.role === 'OWNER'">
-        <button type="button" :disabled="!!group.suspendedAt" @click="choose('invite')"><UserPlus :size="15" aria-hidden="true" />邀请成员</button>
-        <button type="button" :disabled="!!group.suspendedAt" @click="choose('invitationSettings')"><Settings :size="15" aria-hidden="true" />邀请设置</button>
-        <button type="button" @click="choose('edit')"><Pencil :size="15" aria-hidden="true" />编辑群组资料</button>
         <button type="button" @click="choose('members')"><UsersRound :size="15" aria-hidden="true" />管理成员</button>
-        <button type="button" @click="choose('transfer')"><ArrowRightLeft :size="15" aria-hidden="true" />转让群主</button>
+        <button type="button" @click="choose('settings')"><Settings :size="15" aria-hidden="true" />群组设置</button>
         <div class="menu-session">
+          <button type="button" @click="choose('transfer')"><ArrowRightLeft :size="15" aria-hidden="true" />转让群主</button>
           <button type="button" class="is-danger" @click="choose('dissolve')"><Trash2 :size="15" aria-hidden="true" />解散群聊</button>
         </div>
       </template>
-      <template v-else>
-        <button v-if="group.membersCanInvite" type="button" :disabled="!!group.suspendedAt" @click="choose('invite')"><UserPlus :size="15" aria-hidden="true" />邀请成员</button>
-        <button type="button" class="is-danger" @click="choose('leave')"><LogOut :size="15" aria-hidden="true" />退出群聊</button>
-      </template>
+      <button v-else type="button" class="is-danger" @click="choose('leave')"><LogOut :size="15" aria-hidden="true" />退出群聊</button>
     </div>
     </Transition>
   </div>

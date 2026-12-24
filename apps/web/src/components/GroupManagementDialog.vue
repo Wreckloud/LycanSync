@@ -7,12 +7,12 @@ import MemberPicker, { type MemberOption } from './MemberPicker.vue';
 import GroupAccountInvitations from './GroupAccountInvitations.vue';
 import { motionDurationMs } from '../styles/motion';
 import { addGroupMember, dissolveGroup, findGroupCandidates, getGroupInviteCode,
-  removeGroupMember, setGroupMemberInvitations, transferGroupOwner, type GroupDetail, type GroupSummary } from '../group/groupApi';
+  removeGroupMember, setGroupMemberInvitations, setGroupMemberProfileEditing, transferGroupOwner, type GroupDetail, type GroupSummary } from '../group/groupApi';
 import { useBackdropDismiss } from './useBackdropDismiss';
 import { keepDialogFocus } from './dialogFocus';
 import { groupInvitationUrl } from '../group/groupInvitation';
 
-const props = defineProps<{ group: GroupSummary & Partial<Pick<GroupDetail, 'members'>>; userId: string; mode: 'invite' | 'invitationSettings' | 'members' | 'transfer' | 'leave' | 'dissolve' | 'resolve'; remaining?: number; pending?: boolean; membersError?: string; serverOrigin?: string }>();
+const props = defineProps<{ group: GroupSummary & Partial<Pick<GroupDetail, 'members'>>; userId: string; mode: 'invite' | 'settings' | 'members' | 'transfer' | 'leave' | 'dissolve' | 'resolve'; remaining?: number; pending?: boolean; membersError?: string; serverOrigin?: string }>();
 const disposition = ref<'transfer' | 'dissolve' | null>(null);
 const mode = computed(() => props.mode === 'resolve' ? disposition.value ?? 'resolve' : props.mode);
 const emit = defineEmits<{ close: []; updated: [group: GroupDetail]; 'member-removed': [groupId: string, userId: string];
@@ -32,7 +32,7 @@ const showingConfirmation = ref(false);
 const dissolveName = ref('');
 const dissolveNameMatches = computed(() => dissolveName.value === props.group.name);
 const ownerInvitation = computed(() => mode.value === 'invite' && props.group.role === 'OWNER');
-const title = computed(() => ({ invite: '邀请成员', invitationSettings: '邀请设置', members: '管理成员', transfer: '转让群主', leave: '退出群聊', dissolve: '解散群聊', resolve: '处理群组' })[mode.value]);
+const title = computed(() => ({ invite: '邀请成员', settings: '群组设置', members: '管理成员', transfer: '转让群主', leave: '退出群聊', dissolve: '解散群聊', resolve: '处理群组' })[mode.value]);
 const confirming = computed(() => mode.value !== 'resolve' && (showingConfirmation.value && !!confirmation.value || mode.value === 'leave' || mode.value === 'dissolve'));
 const confirmationTitle = computed(() => {
   if (mode.value === 'leave') return `退出「${props.group.name}」？`;
@@ -113,12 +113,13 @@ async function copyInvitation() {
   });
 }
 
-async function updateMemberInvitations(event: Event) {
+async function updatePermission(event: Event, permission: 'membersCanInvite' | 'membersCanEditProfile') {
   const input = event.target as HTMLInputElement;
   const enabled = input.checked;
-  input.checked = !!props.group.membersCanInvite;
+  input.checked = !!props.group[permission];
+  const save = permission === 'membersCanInvite' ? setGroupMemberInvitations : setGroupMemberProfileEditing;
   await action(async () => {
-    const updated = await setGroupMemberInvitations(props.group.id, enabled);
+    const updated = await save(props.group.id, enabled);
     if (disposed) return;
     emit('updated', updated);
   });
@@ -190,7 +191,7 @@ watch(pageKey, async () => {
 });
 watch(() => [props.group.role, props.group.membersCanInvite, props.group.suspendedAt] as const, ([role, allowed, suspended]) => {
   const inviting = mode.value === 'invite';
-  if ((suspended && (inviting || mode.value === 'invitationSettings'))
+  if ((suspended && inviting)
     || (role !== 'OWNER' && mode.value !== 'leave' && !(inviting && allowed))) emit('close');
 });
 
@@ -255,11 +256,15 @@ onScopeDispose(() => {
         </template>
         <template v-else><p>对方将无法访问本群，语音、共享和远控也会断开。邀请码会更换，其他成员不受影响。</p></template>
       </div>
-      <div v-else-if="mode === 'invitationSettings'" class="management-body">
+      <div v-else-if="mode === 'settings'" class="management-body">
         <div class="settings-toggle"><span><strong>允许群成员邀请朋友进群</strong><small>仅限已有本服账号。关闭后，之前分享的入群链接会失效。</small></span>
-          <input type="checkbox" aria-label="允许群成员邀请朋友进群" :checked="group.membersCanInvite ?? false" :disabled="busy" @change="updateMemberInvitations" />
+          <input type="checkbox" aria-label="允许群成员邀请朋友进群" :checked="group.membersCanInvite ?? false" :disabled="busy || !!group.suspendedAt" @change="updatePermission($event, 'membersCanInvite')" />
         </div>
-        <GroupAccountInvitations :group-id="group.id" @notice="emit('notice', $event)" />
+        <div v-if="group.membersCanEditProfile !== undefined" class="settings-toggle">
+          <span><strong>编辑群组资料</strong><small>允许普通成员修改群名、头像和描述。</small></span>
+          <input type="checkbox" aria-label="编辑群组资料" :checked="group.membersCanEditProfile" :disabled="busy" @change="updatePermission($event, 'membersCanEditProfile')" />
+        </div>
+        <GroupAccountInvitations v-if="!group.suspendedAt" :group-id="group.id" @notice="emit('notice', $event)" />
       </div>
       <div v-else-if="mode === 'invite'" class="management-body">
         <MemberPicker v-if="ownerInvitation" v-model:search="search" :load="loadCandidates" :disabled="busy" action="添加" label="搜索服务器成员"

@@ -2,10 +2,11 @@ import { fetchFileDownload, fileDownloads, fileUploads } from '../../electron/ch
 import { authenticatedFetch, readApiError } from '../auth/authApi';
 import { nextPresenceWaitRequest } from '../group/groupApi';
 
-export type ChatMessageType = 'TEXT' | 'STICKER' | 'IMAGE' | 'FILE' | 'MEMBER_JOINED' | 'OWNER_CHANGED' | 'GROUP_RENAMED';
+export type ChatMessageType = 'TEXT' | 'STICKER' | 'IMAGE' | 'FILE' | 'MEMBER_JOINED' | 'OWNER_CHANGED' | 'GROUP_RENAMED' | 'GROUP_EDITED';
 
 export function isChatSystemNotice(message: ChatMessage) {
-  return message.type === 'MEMBER_JOINED' || message.type === 'OWNER_CHANGED' || message.type === 'GROUP_RENAMED';
+  return message.type === 'MEMBER_JOINED' || message.type === 'OWNER_CHANGED'
+    || message.type === 'GROUP_RENAMED' || message.type === 'GROUP_EDITED';
 }
 
 export interface ChatAttachment {

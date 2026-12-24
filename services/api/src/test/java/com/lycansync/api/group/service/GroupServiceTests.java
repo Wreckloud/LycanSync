@@ -4,6 +4,7 @@ import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.chat.service.ChatSystemNoticeService;
 import com.lycansync.api.group.dto.CreateGroupRequest;
 import com.lycansync.api.group.dto.GroupMemberProfileResponse;
+import com.lycansync.api.group.dto.UpdateGroupRequest;
 import com.lycansync.api.group.event.GroupChangedEvent;
 import com.lycansync.api.group.event.GroupDetailsChangedEvent;
 import com.lycansync.api.group.exception.GroupException;
@@ -45,7 +46,7 @@ import static org.mockito.Mockito.when;
 class GroupServiceTests {
 
     @Test
-    void onlyRenamingWritesAChatNoticeAndWakesChatListeners() {
+    void onlyActualProfileChangesWriteOneChatNotice() {
         GroupMapper mapper = mock(GroupMapper.class);
         var events = mock(ApplicationEventPublisher.class);
         var notices = mock(ChatSystemNoticeService.class);
@@ -57,15 +58,16 @@ class GroupServiceTests {
         when(mapper.lockOwner(id)).thenReturn(owner.id().toString());
         when(mapper.memberExists(id, owner.id())).thenReturn(true);
         when(mapper.findGroup(id, owner.id())).thenReturn(new GroupView(id, "小队", "", "",
-                GroupRole.OWNER, 1, null, null, null, null, false));
+                GroupRole.OWNER, 1, null, null, null, null, false, true));
 
-        service.updateGroup(id, owner, new CreateGroupRequest("小队", "新简介", ""));
+        service.updateGroup(id, owner, new UpdateGroupRequest(" 小队 ", null, ""));
         service.setMemberInvitations(id, owner, true);
+        service.setMemberProfileEditing(id, owner, false);
         verify(events, times(2)).publishEvent(new GroupDetailsChangedEvent(id));
         verify(events, never()).publishEvent(any(GroupChangedEvent.class));
 
-        service.updateGroup(id, owner, new CreateGroupRequest("周末小队", "", ""));
-        verify(notices).groupRenamed(eq(id), eq(owner.id()), eq("周末小队"), any());
+        service.updateGroup(id, owner, new UpdateGroupRequest("周末小队", "新简介", null));
+        verify(notices).groupProfileChanged(eq(id), eq(owner.id()), eq("将群名改为“周末小队”，修改了群描述"), any());
         verify(events).publishEvent(new GroupChangedEvent(id, false));
     }
 
@@ -136,7 +138,7 @@ class GroupServiceTests {
         when(mapper.findGroup(any(UUID.class), eq(user.id()))).thenAnswer(invocation -> {
             ChatGroup group = inserted.getValue();
             return new GroupView(group.id(), group.name(), group.description(), group.avatar(),
-                    GroupRole.OWNER, 1, group.createdAt(), group.updatedAt(), null, null, false);
+                    GroupRole.OWNER, 1, group.createdAt(), group.updatedAt(), null, null, false, true);
         });
         when(mapper.findMembers(any(UUID.class))).thenReturn(List.of());
         ByteArrayOutputStream output = new ByteArrayOutputStream();

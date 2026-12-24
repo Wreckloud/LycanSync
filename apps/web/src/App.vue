@@ -357,7 +357,7 @@ watch(initialLoading, loading => { if (!loading) emit('ready'); }, { flush: 'syn
 const editorOpen = ref(false);
 const editingGroup = ref<GroupSummary | null>(null);
 const groupEntryInvitation = ref('');
-const management = ref<{ group: GroupSummary & Partial<Pick<GroupDetail, 'members'>>; mode: 'invite' | 'invitationSettings' | 'members' | 'transfer' | 'leave' | 'dissolve' } | null>(null);
+const management = ref<{ group: GroupSummary & Partial<Pick<GroupDetail, 'members'>>; mode: 'invite' | 'settings' | 'members' | 'transfer' | 'leave' | 'dissolve' } | null>(null);
 const detailRequests = shallowReactive(new Map<string, AbortController>());
 const recentGroupDetails = new Map<string, { detail: GroupDetail; revision: number; needsRefresh: boolean }>();
 const listRequest = shallowRef<AbortController | null>(null);
@@ -460,11 +460,13 @@ function rejectGroupAccess(groupId: string) {
     if (selectedGroupId.value) void loadGroup(selectedGroupId.value, { preferCache: true });
   }
   if (management.value?.group.id === groupId) management.value = null;
+  if (editingGroup.value?.id === groupId) closeGroupEditor();
   if (!leavingGroup) void refreshGroups(false, true, 'remaining');
 }
 
 function matchesGroupSummary(detail: GroupDetail, summary: GroupSummary | null | undefined) {
   return !!summary && detail.memberCount === summary.memberCount && detail.updatedAt === summary.updatedAt
+    && detail.membersCanInvite === summary.membersCanInvite && detail.membersCanEditProfile === summary.membersCanEditProfile
     && detail.role === summary.role && (detail.suspendedAt ?? null) === (summary.suspendedAt ?? null);
 }
 
@@ -511,14 +513,14 @@ async function loadGroup(groupId: string, { preferCache = false, invalidatePendi
         && (management.value.mode === 'members' || management.value.mode === 'transfer'
           || (management.value.mode === 'invite' && management.value.group.role === 'OWNER')));
     if (request.signal.aborted) return;
-    if (accountCache.revision === cacheRevision) rememberGroupDetail(detail);
     const summary = groups.value.find(group => group.id === groupId);
-    const { suspendedAt, suspensionReason, membersCanInvite } = detail;
-    if (summary && (summary.suspendedAt !== suspendedAt || summary.suspensionReason !== suspensionReason
-        || summary.membersCanInvite !== membersCanInvite)) {
-      // 列表校验值只对应服务端返回的原内容，详情更新不能就地改写它。
-      groups.value = groups.value.map(group => group.id === groupId
-        ? { ...group, suspendedAt, suspensionReason, membersCanInvite } : group);
+    if (summary && Date.parse(summary.updatedAt) > Date.parse(detail.updatedAt)) return;
+    if (accountCache.revision === cacheRevision) rememberGroupDetail(detail);
+    if (summary && (!matchesGroupSummary(detail, summary) || detail.suspensionReason !== summary.suspensionReason
+        || summary.name !== detail.name || summary.avatar !== detail.avatar || summary.description !== detail.description)) {
+      // 群变更通知只刷新详情，菜单和标题也要立即使用这份资料。列表中不保留成员数组。
+      const { members, ...updated } = detail;
+      groups.value = groups.value.map(group => group.id === groupId ? updated : group);
     }
     if (detail.suspendedAt && (joinedGroupId.value === groupId || joiningGroupId.value === groupId)) leaveVoice();
     if (joinedGroupId.value === groupId || joiningGroupId.value === groupId) joinedGroupDetail.value = detail;
@@ -596,7 +598,7 @@ async function refreshGroups(refreshDetail = true, refreshOccupancy = true, scop
       const selectedSummary = result.find((group) => group.id === selectedGroupId.value);
       const detail = selectedGroupDetail.value;
       if (refreshDetail || detail?.id !== selectedGroupId.value || !matchesGroupSummary(detail, selectedSummary)) {
-        void loadGroup(selectedGroupId.value, { preferCache: !refreshDetail });
+        void loadGroup(selectedGroupId.value, { preferCache: !refreshDetail, invalidatePending: result !== previous });
       }
     } else selectedGroupDetail.value = null;
   } catch (error) {
@@ -645,7 +647,10 @@ onMounted(() => {
     }
   }, ROOM_OCCUPANCY_REFRESH_INTERVAL_MS);
 });
-watch(selectedGroupId, () => { management.value = null; });
+watch(selectedGroupId, id => {
+  management.value = null;
+  if (editingGroup.value && editingGroup.value.id !== id) closeGroupEditor();
+});
 function handlePresenceNetworkRestored() {
   void updateOwnPresenceStatus();
   void sendHeartbeat();
@@ -691,7 +696,7 @@ watch(() => [props.groupInvitation, editorOpen.value, management.value, props.in
 async function createGroupFromDialog(name: string, description: string, avatar: string) {
   const generation = groupEditorGeneration;
   const editing = editingGroup.value;
-  const detail = editing ? await updateGroup(editing.id, name, description, avatar)
+  const detail = editing ? await updateGroup(editing, name, description, avatar)
     : await createGroup(name, description, avatar);
   // 写入可能已在服务端完成；旧窗口只放弃更新界面，不能关闭新编辑窗口或再次请求群列表。
   if (!editorOpen.value || generation !== groupEditorGeneration) return;
@@ -707,6 +712,8 @@ async function createGroupFromDialog(name: string, description: string, avatar: 
 }
 
 function applyGroupDetail(detail: GroupDetail) {
+  const current = groups.value.find(group => group.id === detail.id);
+  if (current && Date.parse(current.updatedAt) > Date.parse(detail.updatedAt)) return;
   // 保存或管理操作已返回完整资料，同群更早的读取不能再覆盖它。
   detailRequests.get(detail.id)?.abort();
   detailRequests.delete(detail.id);
@@ -750,6 +757,7 @@ async function openGroupAction(action: 'edit' | NonNullable<typeof management.va
   if (!summary || summary.id !== groupId) return;
   if (action === 'edit') {
     groupEditorGeneration++;
+    // 保留编辑起点以判断用户改了哪些字段，授权则跟随当前群的最新状态。
     editingGroup.value = summary;
     editorOpen.value = true;
     return;
@@ -1805,7 +1813,7 @@ function participantListening(participant: Participant) {
       </main>
     </div>
     <DialogTransition>
-    <GroupEntryDialog v-if="editorOpen" :group="editingGroup ?? undefined" :create-group="createGroupFromDialog"
+    <GroupEntryDialog v-if="editorOpen" :group="editingGroup ? selectedGroup ?? undefined : undefined" :create-group="createGroupFromDialog"
       :server-origin="serverOrigin" :invitation="groupEntryInvitation"
       @joined="joinedFromCode" @close="closeGroupEditor" />
     </DialogTransition>

@@ -308,7 +308,8 @@ test('群聊系统记录在两个客户端居中显示，并保留普通消息�
     { ...chatMessage(2), type: 'MEMBER_JOINED', senderUserId: 'peer', content: '归芒加入了群聊' },
     { ...chatMessage(3), type: 'GROUP_RENAMED', content: '群名改为“周末开黑”' },
     { ...chatMessage(4), type: 'OWNER_CHANGED', content: '维克罗德成为了群主' },
-    { ...chatMessage(5), content: '都到齐了，开黑吧。' },
+    { ...chatMessage(5), type: 'GROUP_EDITED', content: '归芒将群名改为“周末联机”，更换了群头像，清空了群描述' },
+    { ...chatMessage(6), content: '都到齐了，开黑吧。' },
   ];
   let records = [first];
   for (const tab of [page, peer]) {
@@ -334,15 +335,15 @@ test('群聊系统记录在两个客户端居中显示，并保留普通消息�
   for (const tab of [page, peer]) {
     await tab.bringToFront();
     const rows = tab.locator('[data-message-id]');
-    await expect(rows).toHaveCount(5);
+    await expect(rows).toHaveCount(6);
     const notices = tab.locator('.chat-system-notice');
-    await expect(notices).toHaveText(changes.slice(0, 3).map(row => row.content));
+    await expect(notices).toHaveText(changes.slice(0, 4).map(row => row.content));
     await expect(notices.getByRole('button')).toHaveCount(0);
     await expect(notices.first()).toHaveCSS('text-align', 'center');
     await expect(rows.last().locator('.chat-message-meta')).toBeVisible();
   }
   const firstRow = peer.locator('[data-message-id="A01"]');
-  const lastRow = peer.locator('[data-message-id="A05"]');
+  const lastRow = peer.locator('[data-message-id="A06"]');
   const top = (await firstRow.boundingBox())!;
   const bottom = (await lastRow.boundingBox())!;
   await peer.screenshot({ path: testInfo.outputPath('group-system-notices.png'), animations: 'disabled',

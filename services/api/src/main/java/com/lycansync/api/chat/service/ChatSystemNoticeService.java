@@ -36,8 +36,8 @@ public class ChatSystemNoticeService {
         append(groupId, ownerId, ChatMessageType.OWNER_CHANGED, "", now);
     }
 
-    public void groupRenamed(UUID groupId, UUID ownerId, String name, Instant now) {
-        append(groupId, ownerId, ChatMessageType.GROUP_RENAMED, name, now);
+    public void groupProfileChanged(UUID groupId, UUID userId, String changes, Instant now) {
+        append(groupId, userId, ChatMessageType.GROUP_EDITED, changes, now);
     }
 
     private void append(UUID groupId, UUID userId, ChatMessageType type, String content, Instant now) {

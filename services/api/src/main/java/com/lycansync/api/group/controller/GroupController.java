@@ -11,6 +11,7 @@ import com.lycansync.api.group.dto.GroupMemberProfileResponse;
 import com.lycansync.api.group.dto.GroupPresenceChangeResponse;
 import com.lycansync.api.group.dto.GroupPresenceResponse;
 import com.lycansync.api.group.dto.GroupSummaryResponse;
+import com.lycansync.api.group.dto.UpdateGroupRequest;
 import com.lycansync.api.group.service.GroupMemberPresenceService;
 import com.lycansync.api.group.service.GroupPresenceChangeService;
 import com.lycansync.api.group.service.GroupService;
@@ -184,10 +185,21 @@ public class GroupController {
     @Schema(description = "服务器成员分页")
     public record CandidatePage(List<GroupCandidateResponse> members, boolean hasMore) { }
 
+    public record ProfileEditingPolicy(@NotNull Boolean membersCanEditProfile) { }
+
+    @PutMapping("/{groupId}/member-profile-editing")
+    @Operation(summary = "群主设置普通成员是否可以编辑群名、头像和描述")
+    public ResponseEntity<GroupDetailResponse> setMemberProfileEditing(
+            @PathVariable @Parameter(description = "群组 ID") UUID groupId,
+            @AuthenticationPrincipal AuthenticatedUser user, @Valid @RequestBody ProfileEditingPolicy policy) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(groupService.setMemberProfileEditing(groupId, user, policy.membersCanEditProfile()));
+    }
+
     @PutMapping("/{groupId}")
-    @Operation(summary = "群主修改群组资料")
+    @Operation(summary = "群主或获授权的成员修改群组资料")
     public ResponseEntity<GroupDetailResponse> updateGroup(@PathVariable @Parameter(description = "群组 ID") UUID groupId,
-            @AuthenticationPrincipal AuthenticatedUser user, @Valid @RequestBody CreateGroupRequest request) {
+            @AuthenticationPrincipal AuthenticatedUser user, @Valid @RequestBody UpdateGroupRequest request) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(groupService.updateGroup(groupId, user, request));
     }
 

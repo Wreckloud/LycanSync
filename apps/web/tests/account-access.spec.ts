@@ -22,6 +22,7 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
   let current = groupOwner;
   let groupOwnersCanInviteNewAccounts = false;
   let membersCanInvite = false;
+  let membersCanEditProfile = true;
   let link: AccessLinkRecord | undefined;
   const url = `https://example.com/join#token=${'a'.repeat(43)}`;
   let copied = '';
@@ -33,7 +34,7 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
   await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: (text: string) =>
     (window as unknown as { recordInvitationClipboard: (value: string) => Promise<void> }).recordInvitationClipboard(text) } }));
   const group = () => ({ id: 'friends', name: '周末联机', description: '', avatar: '', role: current.id === member.id ? 'MEMBER' : 'OWNER',
-    createdAt: date, updatedAt: date, membersCanInvite, memberCount: 2, members: [] });
+    createdAt: date, updatedAt: date, membersCanInvite, membersCanEditProfile, memberCount: 2, members: [] });
   await page.route('**/api/auth/me', route => route.fulfill({ json: current }));
   await page.route('**/api/auth/session', route => route.fulfill({ json: current }));
   await page.route('**/api/auth/options', route => route.fulfill({ json: { initialized: true, mode: 'invite', qqAvailable: false } }));
@@ -56,6 +57,10 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
     return route.fulfill({ json: { ...group(), members: [{ userId: member.id, nickname: member.nickname, avatar: '', role: 'MEMBER', joinedAt: date }] } });
   });
   await page.route('**/api/groups/friends/invite-code', route => route.fulfill({ json: { code: 'SameServerCode00' } }));
+  await page.route('**/api/groups/friends/member-profile-editing', route => {
+    membersCanEditProfile = route.request().postDataJSON().membersCanEditProfile;
+    return route.fulfill({ json: group() });
+  });
   await page.route('**/api/groups/friends/member-invitations', route => {
     membersCanInvite = route.request().postDataJSON().membersCanInvite;
     return route.fulfill({ json: group() });
@@ -86,13 +91,16 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
 
   const menu = page.getByRole('button', { name: '群组菜单' });
   const invite = page.getByRole('button', { name: '邀请成员', exact: true });
-  const invitationSettings = page.getByRole('button', { name: '邀请设置', exact: true });
+  const invitationSettings = page.getByRole('button', { name: '群组设置', exact: true });
   const dialog = page.getByRole('dialog', { name: '邀请成员' });
-  const settings = page.getByRole('dialog', { name: '邀请设置' });
+  const settings = page.getByRole('dialog', { name: '群组设置' });
   await page.goto('/');
   await menu.click();
+  await expect(page.locator('.group-menu-options button')).toHaveText(['邀请成员', '编辑资料', '管理成员', '群组设置', '转让群主', '解散群聊']);
+  await page.locator('.group-menu-options').screenshot({ path: testInfo.outputPath('owner-menu.png'), animations: 'disabled' });
   await invitationSettings.click();
   await expect(settings.getByText(/本群目前不能邀请新账号/)).toBeVisible();
+  await settings.screenshot({ path: testInfo.outputPath('owner-settings.png'), animations: 'disabled' });
   await expect(settings.getByRole('button', { name: '生成新人邀请链接' })).toHaveCount(0);
   await settings.getByRole('button', { name: '关闭' }).click();
   await expect(menu).toBeFocused();
@@ -135,8 +143,15 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
   const memberPolicy = settings.getByRole('checkbox', { name: '允许群成员邀请朋友进群' });
   await expect(memberPolicy).not.toBeChecked();
   await expectPassiveToggleRow(memberPolicy);
+  const editPolicy = settings.getByRole('checkbox', { name: '编辑群组资料' });
+  await expect(editPolicy).toBeChecked();
+  await expectPassiveToggleRow(editPolicy);
+  await editPolicy.click();
+  await expect(editPolicy).not.toBeChecked();
+  await expect(memberPolicy).not.toBeChecked();
   await memberPolicy.click();
   await expect(memberPolicy).toBeChecked();
+  await expect(editPolicy).not.toBeChecked();
   await settings.getByRole('button', { name: '生成新人邀请链接' }).click();
   await expect(settings.getByLabel('新人邀请链接')).toHaveValue(url);
   expect(copied).toBe('');

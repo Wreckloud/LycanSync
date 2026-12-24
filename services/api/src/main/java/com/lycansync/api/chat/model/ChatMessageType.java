@@ -14,5 +14,6 @@ public enum ChatMessageType {
     FILE,
     MEMBER_JOINED,
     OWNER_CHANGED,
-    GROUP_RENAMED
+    GROUP_RENAMED,
+    GROUP_EDITED
 }

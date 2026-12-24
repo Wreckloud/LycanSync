@@ -4594,7 +4594,7 @@ test('群资料和邀请窗口在网络读取完成前可操作', async ({ page 
   try {
     const menu = page.getByRole('button', { name: '群组菜单', exact: true });
     await menu.click();
-    await page.getByRole('button', { name: '编辑群组资料' }).click();
+    await page.getByRole('button', { name: '编辑资料' }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     await dialog.locator('input:not([type=file])').first().fill('草稿');

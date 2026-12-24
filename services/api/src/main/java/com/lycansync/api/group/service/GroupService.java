@@ -12,6 +12,7 @@ import com.lycansync.api.group.dto.GroupCandidateResponse;
 import com.lycansync.api.group.dto.GroupDetailResponse;
 import com.lycansync.api.group.dto.GroupMemberResponse;
 import com.lycansync.api.group.dto.GroupSummaryResponse;
+import com.lycansync.api.group.dto.UpdateGroupRequest;
 import com.lycansync.api.group.event.GroupChangedEvent;
 import com.lycansync.api.group.event.GroupDetailsChangedEvent;
 import com.lycansync.api.group.exception.GroupException;
@@ -31,6 +32,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.StringJoiner;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -81,12 +83,7 @@ public class GroupService {
         // 避免保存只有空白或包含控制字符的名称与描述。
         String name = normalizeName(request.name());
         String description = normalizeDescription(request.description());
-        String avatar = request.avatar() == null ? "" : request.avatar();
-        try {
-            if (!avatar.isEmpty()) avatar = AvatarImageProcessor.normalize(avatar);
-        } catch (AvatarImageProcessor.InvalidAvatarException exception) {
-            throw invalid(exception.getMessage());
-        }
+        String avatar = request.avatar() == null ? "" : normalizeAvatar(request.avatar());
         Instant now = Instant.now(systemClock);
         // 群主角色只有群组上的 owner_user_id 一个来源，成员表只记录入群资格。
         ChatGroup group = new ChatGroup(UUID.randomUUID(), name, description, avatar, user.id(), now, now);
@@ -107,7 +104,7 @@ public class GroupService {
                 .toList();
         return new GroupDetailResponse(
                 group.id(), group.name(), group.description(), group.avatar(), group.role(),
-                group.memberCount(), group.createdAt(), group.updatedAt(), group.suspendedAt(), group.suspensionReason(), group.membersCanInvite(), members);
+                group.memberCount(), group.createdAt(), group.updatedAt(), group.suspendedAt(), group.suspensionReason(), group.membersCanInvite(), group.membersCanEditProfile(), members);
     }
 
     public void requireMember(UUID groupId, AuthenticatedUser user) {
@@ -186,24 +183,46 @@ public class GroupService {
     }
 
     @Transactional
-    public GroupDetailResponse updateGroup(UUID groupId, AuthenticatedUser user, CreateGroupRequest request) {
+    public GroupDetailResponse setMemberProfileEditing(UUID groupId, AuthenticatedUser user, boolean allowed) {
         lockAccountState(user);
         requireOwner(groupId, user);
-        String name = normalizeName(request.name());
-        String description = normalizeDescription(request.description());
-        String avatar = request.avatar() == null ? "" : request.avatar();
-        try {
-            if (!avatar.isEmpty()) avatar = AvatarImageProcessor.normalize(avatar);
-        } catch (AvatarImageProcessor.InvalidAvatarException exception) {
-            throw invalid(exception.getMessage());
-        }
-        String previousName = mapper.findGroup(groupId, user.id()).name();
-        Instant now = Instant.now(systemClock);
-        mapper.updateGroup(groupId, name, description, avatar, now);
-        if (name.equals(previousName)) {
+        if (mapper.findGroup(groupId, user.id()).membersCanEditProfile() != allowed) {
+            mapper.setMembersCanEditProfile(groupId, allowed, Instant.now(systemClock));
             events.publishEvent(new GroupDetailsChangedEvent(groupId));
-        } else {
-            chatNotices.groupRenamed(groupId, user.id(), name, now);
+        }
+        return findGroup(groupId, user);
+    }
+
+    @Transactional
+    public GroupDetailResponse updateGroup(UUID groupId, AuthenticatedUser user, UpdateGroupRequest request) {
+        lockAccountState(user);
+        // 与收权、移出和转让共用群行锁，等待结束后再读当前成员资格和最新资料。
+        if (mapper.lockOwner(groupId) == null) throw missing();
+        var current = mapper.findGroup(groupId, user.id());
+        if (current == null) throw missing();
+        if (current.role() != GroupRole.OWNER) {
+            requireOpen(current.suspendedAt() != null);
+            if (!current.membersCanEditProfile()) {
+                throw new GroupException(HttpStatus.FORBIDDEN, ApiErrorCode.ACCESS_DENIED, "群主已关闭成员编辑权限，无法保存群组资料。");
+            }
+        }
+
+        String name = request.name() == null ? null : normalizeName(request.name());
+        String description = request.description() == null ? null : normalizeDescription(request.description());
+        String avatar = request.avatar();
+        if (avatar != null && !avatar.equals(current.avatar())) avatar = normalizeAvatar(avatar);
+        if (current.name().equals(name)) name = null;
+        if (current.description().equals(description)) description = null;
+        if (current.avatar().equals(avatar)) avatar = null;
+
+        var changes = new StringJoiner("，");
+        if (name != null) changes.add("将群名改为“" + name + "”");
+        if (avatar != null) changes.add(avatar.isEmpty() ? "移除了群头像" : "更换了群头像");
+        if (description != null) changes.add(description.isEmpty() ? "清空了群描述" : "修改了群描述");
+        if (changes.length() > 0) {
+            Instant now = Instant.now(systemClock);
+            mapper.updateGroup(groupId, name, description, avatar, now);
+            chatNotices.groupProfileChanged(groupId, user.id(), changes.toString(), now);
             changed(groupId, false);
         }
         return findGroup(groupId, user);
@@ -365,6 +384,14 @@ public class GroupService {
         return new GroupException(HttpStatus.FORBIDDEN, ApiErrorCode.ACCESS_DENIED, "只有群主可以执行此操作");
     }
 
+    private String normalizeAvatar(String avatar) {
+        try {
+            return avatar.isEmpty() ? "" : AvatarImageProcessor.normalize(avatar);
+        } catch (AvatarImageProcessor.InvalidAvatarException exception) {
+            throw invalid(exception.getMessage());
+        }
+    }
+
     private String normalizeName(String value) {
         String name = value.strip();
         if (name.isBlank() || name.codePoints().anyMatch(Character::isISOControl)) {
@@ -387,7 +414,7 @@ public class GroupService {
     private GroupSummaryResponse toSummary(GroupView group) {
         return new GroupSummaryResponse(
                 group.id(), group.name(), group.description(), group.avatar(), group.role(),
-                group.memberCount(), group.createdAt(), group.updatedAt(), group.suspendedAt(), group.suspensionReason(), group.membersCanInvite());
+                group.memberCount(), group.createdAt(), group.updatedAt(), group.suspendedAt(), group.suspensionReason(), group.membersCanInvite(), group.membersCanEditProfile());
     }
 
     private GroupMemberResponse toMember(GroupMember member) {

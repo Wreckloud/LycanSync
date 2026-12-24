@@ -581,10 +581,10 @@ class ChatApplicationIT {
             mvc.perform(get(messages).param("afterMessageId", initialId).header(HttpHeaders.AUTHORIZATION, "Bearer " + viewer))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.messages[*].type", org.hamcrest.Matchers.contains(
-                            "MEMBER_JOINED", "MEMBER_JOINED", "MEMBER_JOINED", "GROUP_RENAMED", "OWNER_CHANGED")))
+                            "MEMBER_JOINED", "MEMBER_JOINED", "MEMBER_JOINED", "GROUP_EDITED", "OWNER_CHANGED")))
                     .andExpect(jsonPath("$.messages[*].content", org.hamcrest.Matchers.contains(
                             "NoticeMember加入了群聊", "NoticeMember加入了群聊", "NoticeMember加入了群聊",
-                            "群名改为“周末开黑”", "NoticeMember成为了群主")));
+                            "NoticeOwner将群名改为“周末开黑”，修改了群描述", "NoticeMember成为了群主")));
         }
     }
 

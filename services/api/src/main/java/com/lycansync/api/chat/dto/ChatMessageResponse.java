@@ -49,6 +49,7 @@ public record ChatMessageResponse(
             case MEMBER_JOINED -> memberName + "加入了群聊";
             case OWNER_CHANGED -> memberName + "成为了群主";
             case GROUP_RENAMED -> "群名改为“" + message.content() + "”";
+            case GROUP_EDITED -> memberName + message.content();
             default -> message.content();
         };
         return new ChatMessageResponse(message.id(), message.senderUserId(), message.senderNickname(), message.type(),

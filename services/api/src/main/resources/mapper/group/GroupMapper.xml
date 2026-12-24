@@ -31,6 +31,9 @@
     <update id="setMembersCanInvite">
         UPDATE chat_group SET members_can_invite = #{allowed}, updated_at = #{now} WHERE id = #{groupId}
     </update>
+    <update id="setMembersCanEditProfile">
+        UPDATE chat_group SET members_can_edit_profile = #{allowed}, updated_at = #{now} WHERE id = #{groupId}
+    </update>
     <update id="revokeGroupAccountInvitations">
         UPDATE auth_access_link SET revoked_at = #{now}, pending_token = NULL, revocation_reason = 'INVITE_SCOPE_CHANGED'
         WHERE invite_group_id = #{groupId} AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at &gt; #{now}
@@ -44,7 +47,7 @@
         CASE WHEN g.owner_user_id = #{userId} THEN 'OWNER' ELSE 'MEMBER' END AS role,
         (SELECT COUNT(*) FROM group_member gm JOIN app_user u ON u.id = gm.user_id
             WHERE gm.group_id = g.id AND u.deleted_at IS NULL) AS member_count,
-        g.created_at, g.updated_at, g.suspended_at, g.suspension_reason, g.members_can_invite
+        g.created_at, g.updated_at, g.suspended_at, g.suspension_reason, g.members_can_invite, g.members_can_edit_profile
     </sql>
     <select id="findGroups" resultType="com.lycansync.api.group.model.GroupView">
         SELECT <include refid="groupFields"/> FROM chat_group g
@@ -127,7 +130,11 @@
         ORDER BY users.created_at, users.id LIMIT 21 OFFSET #{offset}
     </select>
     <update id="updateGroup">
-        UPDATE chat_group SET name = #{name}, description = #{description}, avatar = #{avatar}, updated_at = #{now}
+        UPDATE chat_group SET
+        <if test="name != null">name = #{name},</if>
+        <if test="description != null">description = #{description},</if>
+        <if test="avatar != null">avatar = #{avatar},</if>
+        updated_at = #{now}
         WHERE id = #{groupId}
     </update>
     <update id="transferOwner">UPDATE chat_group SET owner_user_id = #{userId}, updated_at = #{now} WHERE id = #{groupId}</update>

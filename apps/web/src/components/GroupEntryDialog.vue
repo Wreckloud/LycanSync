@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { ArrowRight, Pencil, UsersRound } from '@lucide/vue';
 import AvatarCropDialog from './AvatarCropDialog.vue';
 import DialogTransition from './DialogTransition.vue';
@@ -27,6 +27,11 @@ const dialog = ref<HTMLFormElement | null>(null);
 const viewport = ref<HTMLElement | null>(null);
 const modeStage = ref<HTMLElement | null>(null);
 const busy = ref(false);
+const editRestriction = computed(() => {
+  if (!props.group || props.group.role === 'OWNER') return '';
+  if (props.group.suspendedAt) return '群组已停用，无法保存群组资料。';
+  return props.group.membersCanEditProfile ? '' : '群主已关闭成员编辑权限，无法保存群组资料。';
+});
 const backdropEvents = useBackdropDismiss(close);
 const error = ref('');
 const { cropSource, picking, pickAvatar, editAvatar, clearCrop } = useAvatarCrop(error);
@@ -41,7 +46,7 @@ function finishCrop(value?: string) {
 }
 
 async function submit() {
-  if (busy.value || picking.value || cropSource.value || (mode.value === 'join' ? !code.value.trim() : !name.value.trim())) return;
+  if (editRestriction.value || busy.value || picking.value || cropSource.value || (mode.value === 'join' ? !code.value.trim() : !name.value.trim())) return;
   busy.value = true;
   error.value = '';
   try {
@@ -116,11 +121,11 @@ onMounted(() => {
 <template>
   <div class="dialog-backdrop" v-on="backdropEvents" @keydown.esc.stop="close">
     <form ref="dialog" class="group-entry" role="dialog" aria-modal="true" tabindex="-1"
-      :aria-label="group ? '编辑群组资料' : mode === 'join' ? '加入群组' : '创建群组'"
+      :aria-label="group ? '编辑资料' : mode === 'join' ? '加入群组' : '创建群组'"
       :inert="!!cropSource" @submit.prevent="submit" @keydown="keepDialogFocus">
       <div ref="viewport" class="entry-viewport">
       <header class="entry-header">
-        <div><h2>{{ group ? '编辑群组资料' : mode === 'join' ? '加入群组' : '创建群组' }}</h2><p>{{ mode === 'join' ? '和熟悉的人相聚' : '让朋友们有个相聚的地方' }}</p></div>
+        <div><h2>{{ group ? '编辑资料' : mode === 'join' ? '加入群组' : '创建群组' }}</h2><p>{{ mode === 'join' ? '和熟悉的人相聚' : '让朋友们有个相聚的地方' }}</p></div>
         <button v-if="!group" type="button" class="card-header-action" :disabled="busy || picking || !!cropSource"
           @click="mode = mode === 'create' ? 'join' : 'create'; error = ''">{{ mode === 'create' ? '加入群聊' : '创建群聊' }}<ArrowRight :size="16" aria-hidden="true" /></button>
       </header>
@@ -131,18 +136,19 @@ onMounted(() => {
         <div class="entry-identity">
           <div class="entry-avatar-area">
             <button type="button" class="group-avatar-preview" aria-label="选择群组头像"
-              :disabled="busy || picking" @click="avatar ? editAvatar(avatar) : avatarInput?.click()">
+              :disabled="busy || picking || !!editRestriction" @click="avatar ? editAvatar(avatar) : avatarInput?.click()">
               <img v-if="avatar" :src="avatar" alt="群组头像预览" />
               <UsersRound v-else :size="32" />
               <span class="entry-avatar-overlay" aria-hidden="true"><Pencil :size="18" /><span>编辑</span></span>
             </button>
             <div class="avatar-actions">
-              <button type="button" class="avatar-action" :disabled="busy || picking" @click="avatarInput?.click()">更换头像</button>
+              <button type="button" class="avatar-action" :disabled="busy || picking || !!editRestriction" @click="avatarInput?.click()">{{ group && avatar ? '更换' : '更换头像' }}</button>
+              <button v-if="group && avatar" type="button" class="avatar-action" aria-label="移除群头像" :disabled="busy || picking || !!editRestriction" @click="avatar = ''">移除</button>
             </div>
           </div>
           <input ref="avatarInput" type="file" hidden aria-label="上传群组头像" accept="image/png,image/jpeg" @change="pickAvatar" />
           <label class="entry-field entry-name">群组名称
-            <input v-model="name" aria-label="群组名称" required maxlength="32" autocomplete="off" :readonly="busy" placeholder="给小队起个名字" />
+            <input v-model="name" aria-label="群组名称" required maxlength="32" autocomplete="off" :readonly="busy || !!editRestriction" placeholder="给小队起个名字" />
           </label>
         </div>
         <div class="entry-description">
@@ -151,7 +157,7 @@ onMounted(() => {
             <span class="entry-count">{{ description.length }} / 200</span>
           </div>
           <textarea id="group-description" v-model="description" aria-label="群组描述（可选）"
-            maxlength="200" rows="3" :readonly="busy" placeholder="常玩的游戏，或想和朋友一起做的事" />
+            maxlength="200" rows="3" :readonly="busy || !!editRestriction" placeholder="常玩的游戏，或想和朋友一起做的事" />
         </div>
       </div>
       <div v-else class="entry-body entry-join-body">
@@ -163,8 +169,8 @@ onMounted(() => {
       </div>
       <footer class="card-actions">
         <button type="button" class="settings-button" :disabled="busy || picking" @click="close">取消</button>
-        <InlineFeedback class="card-feedback" :message="error" :pending="busy ? (group ? '正在保存…' : mode === 'join' ? '正在加入…' : '正在创建…') : picking ? '正在读取图片…' : ''" />
-        <button type="submit" class="confirm-button card-actions-end" :disabled="busy || picking || !!cropSource || (mode === 'join' ? !code.trim() : !name.trim())">{{ group ? '保存修改' : mode === 'join' ? '加入群组' : '创建群组' }}</button>
+        <InlineFeedback class="card-feedback" :message="editRestriction || error" :pending="busy ? (group ? '正在保存…' : mode === 'join' ? '正在加入…' : '正在创建…') : picking ? '正在读取图片…' : ''" />
+        <button type="submit" class="confirm-button card-actions-end" :disabled="!!editRestriction || busy || picking || !!cropSource || (mode === 'join' ? !code.trim() : !name.trim())">{{ group ? '保存修改' : mode === 'join' ? '加入群组' : '创建群组' }}</button>
       </footer>
       </div>
     </form>

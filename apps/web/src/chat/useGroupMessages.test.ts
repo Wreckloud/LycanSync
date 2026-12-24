@@ -369,11 +369,11 @@ it('系统记录随消息游标推进，但不会计入未读', async () => {
   await f.messages.refresh();
   const notices: ChatMessage[] = [
     { ...message('joined'), type: 'MEMBER_JOINED' }, { ...message('renamed'), type: 'GROUP_RENAMED' },
-    { ...message('owner'), type: 'OWNER_CHANGED' },
+    { ...message('owner'), type: 'OWNER_CHANGED' }, { ...message('profile'), type: 'GROUP_EDITED' },
   ];
   vi.mocked(findMessages).mockResolvedValueOnce({ messages: [...notices, message('unread')], hasMore: false });
   await f.messages.refresh();
-  expect(f.messages.messages.value.map(item => item.id)).toEqual(['base', 'joined', 'renamed', 'owner', 'unread']);
+  expect(f.messages.messages.value.map(item => item.id)).toEqual(['base', 'joined', 'renamed', 'owner', 'profile', 'unread']);
   expect(f.scroll.unreadMessageIds.value).toEqual(['unread']);
   vi.mocked(findMessages).mockResolvedValueOnce({ messages: [{ ...message('last'), type: 'MEMBER_JOINED' }], hasMore: false });
   await f.messages.refresh();

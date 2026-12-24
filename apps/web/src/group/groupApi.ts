@@ -16,6 +16,7 @@ export interface GroupSummary {
   suspendedAt?: string | null;
   suspensionReason?: 'SERVICE_ENDED' | 'MODERATION' | null;
   membersCanInvite?: boolean;
+  membersCanEditProfile?: boolean;
 }
 
 export interface GroupMember {
@@ -147,8 +148,15 @@ export const createGroup = (name: string, description: string, avatar: string) =
 
 export interface GroupCandidate { userId: string; nickname: string; avatar: string; joined: boolean }
 export interface GroupCandidatePage { members: GroupCandidate[]; hasMore: boolean }
-export const updateGroup = (groupId: string, name: string, description: string, avatar: string) =>
-  groupRequest<GroupDetail>('/' + encodeURIComponent(groupId), 'PUT', { name, description, avatar });
+export function updateGroup(original: GroupSummary, name: string, description: string, avatar: string) {
+  // 以打开窗口时的资料为基准，空字符串表示主动清空。旧服只支持群主整体保存。
+  const changes = original.membersCanEditProfile === undefined ? { name, description, avatar } : {
+    name: name === original.name ? undefined : name,
+    description: description === original.description ? undefined : description,
+    avatar: avatar === original.avatar ? undefined : avatar,
+  };
+  return groupRequest<GroupDetail>('/' + encodeURIComponent(original.id), 'PUT', changes);
+}
 export const joinGroupByCode = (code: string) => groupRequest<GroupDetail>('/join', 'POST', { code });
 export const findGroupCandidates = (groupId: string, search: string, offset: number, signal?: AbortSignal) =>
   groupRequest<GroupCandidatePage>(`/${encodeURIComponent(groupId)}/candidates?${new URLSearchParams({ search, offset: String(offset) })}`, 'GET', undefined, signal);
@@ -160,6 +168,8 @@ export const transferGroupOwner = (groupId: string, userId: string) =>
   groupRequest<GroupDetail>(`/${encodeURIComponent(groupId)}/owner`, 'POST', { userId });
 export const getGroupInviteCode = (groupId: string, refresh = false) =>
   groupRequest<{ code: string }>(`/${encodeURIComponent(groupId)}/invite-code${refresh ? '/refresh' : ''}`, 'POST');
+export const setGroupMemberProfileEditing = (groupId: string, membersCanEditProfile: boolean) =>
+  groupRequest<GroupDetail>(`/${encodeURIComponent(groupId)}/member-profile-editing`, 'PUT', { membersCanEditProfile });
 export const setGroupMemberInvitations = (groupId: string, membersCanInvite: boolean) =>
   groupRequest<GroupDetail>(`/${encodeURIComponent(groupId)}/member-invitations`, 'PUT', { membersCanInvite });
 export interface GroupAccountInvitation { record: AccessLinkRecord; usedByNickname: string | null }

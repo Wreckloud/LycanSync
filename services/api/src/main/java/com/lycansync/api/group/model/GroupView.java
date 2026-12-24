@@ -20,6 +20,7 @@ public record GroupView(
         Instant updatedAt,
         Instant suspendedAt,
         String suspensionReason,
-        boolean membersCanInvite
+        boolean membersCanInvite,
+        boolean membersCanEditProfile
 ) {
 }

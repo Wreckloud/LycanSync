@@ -132,7 +132,7 @@ const managementRoutePatterns = new Map([
     + `|/api/auth/access/links/invite/${routeUuid}/status`
     + `|${groupInvitationRoute}/account-invitations(?:/policy|/${routeUuid}/url)?)$`, 'i')],
   ['PUT', new RegExp(`^(?:${serverManagementRoute}/(?:groups/${routeUuid}/suspension|members/${routeUuid}/ban)`
-    + `|${groupInvitationRoute}/member-invitations)$`, 'i')],
+    + `|${groupInvitationRoute}/(?:member-invitations|member-profile-editing))$`, 'i')],
   ['POST', new RegExp(`^${groupInvitationRoute}/account-invitations$`, 'i')],
   ['DELETE', new RegExp(`^(?:${serverManagementRoute}/(?:groups/${routeUuid}/suspension|members/${routeUuid}/ban)`
     + `|${groupInvitationRoute}/account-invitations/${routeUuid})$`, 'i')],

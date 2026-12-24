@@ -53,9 +53,9 @@ class GroupControllerTests {
         UUID id = UUID.randomUUID();
         String avatar = "data:image/jpeg;base64," + "a".repeat(353_140);
         var group = new GroupSummaryResponse(id, "小队", "", avatar, GroupRole.MEMBER, 2,
-                Instant.EPOCH, Instant.EPOCH, null, null, false);
+                Instant.EPOCH, Instant.EPOCH, null, null, false, true);
         var changed = new GroupSummaryResponse(id, "小队", "", avatar, GroupRole.MEMBER, 3,
-                Instant.EPOCH, Instant.EPOCH, null, null, false);
+                Instant.EPOCH, Instant.EPOCH, null, null, false, true);
         when(service.findGroups(user)).thenReturn(List.of(group)).thenReturn(List.of(group))
                 .thenReturn(List.of(changed)).thenReturn(List.of());
 

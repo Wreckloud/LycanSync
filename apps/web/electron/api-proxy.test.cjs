@@ -69,7 +69,7 @@ test('0.9 管理和邀请接口按实际方法转发，保留本服会话及响�
     ['GET', `/api/auth/access/links/${linkId}/details`],
     ['GET', '/api/auth/access/recovery-members?search=&offset=0&limit=100'],
     ['GET', `/api/auth/access/links/invite/${linkId}/status`],
-    ['PUT', `${group}/member-invitations`], ['GET', `${group}/account-invitations/policy`],
+    ['PUT', `${group}/member-profile-editing`], ['PUT', `${group}/member-invitations`], ['GET', `${group}/account-invitations/policy`],
     ['GET', `${group}/account-invitations?offset=20`], ['POST', `${group}/account-invitations`],
     ['GET', `${group}/account-invitations/${linkId}/url`], ['DELETE', `${group}/account-invitations/${linkId}`],
   ];
@@ -98,7 +98,7 @@ test('管理和邀请代理仍拒绝未声明的路径、方法及会话', async
     ['POST', '/api/auth/access/recovery-members'],
     ['POST', `/api/auth/access/links/invite/${id}/status`],
     ['GET', '/api/auth/access/links/invite/not-an-id/status'],
-    ['POST', `/api/groups/${id}/member-invitations`],
+    ['POST', `/api/groups/${id}/member-invitations`], ['POST', `/api/groups/${id}/member-profile-editing`],
     ['DELETE', `/api/groups/${id}/account-invitations/policy`],
   ];
   for (const [method, path] of requests) {

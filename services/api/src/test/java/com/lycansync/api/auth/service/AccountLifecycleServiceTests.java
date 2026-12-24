@@ -152,7 +152,7 @@ class AccountLifecycleServiceTests {
     void shouldRequireServerAndGroupOwnershipToBeTransferredBeforeClosure() {
         assertThatThrownBy(() -> service.closeAccount(principal(owner), owner.nickname())).isInstanceOf(AuthException.class);
         UUID groupId = UUID.randomUUID();
-        when(groups.findGroups(member.id())).thenReturn(List.of(new GroupView(groupId, "群组", "", "", GroupRole.OWNER, 1, NOW, NOW, null, null, false)));
+        when(groups.findGroups(member.id())).thenReturn(List.of(new GroupView(groupId, "群组", "", "", GroupRole.OWNER, 1, NOW, NOW, null, null, false, true)));
         assertThatThrownBy(() -> service.closeAccount(principal(member), member.nickname())).isInstanceOf(AuthException.class);
         verify(accounts, never()).closeAccount(any(), any());
         verifyNoInteractions(qqIdentities);
@@ -191,7 +191,7 @@ class AccountLifecycleServiceTests {
     void shouldReleaseQqBindingAndRevokeAccessWhileKeepingHistory() {
         UUID groupId = UUID.randomUUID();
         UUID room = UUID.randomUUID();
-        when(groups.findGroups(member.id())).thenReturn(List.of(new GroupView(groupId, "群组", "", "", GroupRole.MEMBER, 2, NOW, NOW, null, null, false)));
+        when(groups.findGroups(member.id())).thenReturn(List.of(new GroupView(groupId, "群组", "", "", GroupRole.MEMBER, 2, NOW, NOW, null, null, false, true)));
         when(groups.findRtcRoomKey(groupId)).thenReturn(room.toString());
         when(accounts.closeAccount(member.id(), NOW)).thenReturn(1);
         service.closeAccount(principal(member), member.nickname());

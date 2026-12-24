@@ -9,6 +9,7 @@ import com.lycansync.api.auth.service.AuthService;
 import com.lycansync.api.auth.service.LocalAuthService;
 import com.lycansync.api.common.image.AvatarImageProcessor;
 import com.lycansync.api.group.dto.CreateGroupRequest;
+import com.lycansync.api.group.dto.UpdateGroupRequest;
 import com.lycansync.api.group.exception.GroupException;
 import com.lycansync.api.group.mapper.GroupMapper;
 import com.lycansync.api.group.service.GroupService;
@@ -144,6 +145,103 @@ class GroupApplicationIT {
     void resetDatabase() {
         jdbc.sql("TRUNCATE diagnostic_automatic_upload, diagnostic_report, rtc_voice_time, system_state, auth_qq_identity, auth_access_link, user_presence, chat_attachment, chat_file_delivery, chat_file_attachment, chat_file_upload_reservation, chat_message_reedit, chat_message, group_member, chat_group, auth_session, auth_local_credential, app_user").update();
         jdbc.sql("INSERT INTO system_state(id) VALUES (1)").update();
+    }
+
+    @Test
+    void profileChangesRespectIndependentPermissionsAndOnlyAnnounceChangedFields() throws Exception {
+        var owner = authService.authenticate(localAuth.register(new LocalRegistrationRequest("ProfileOwner", PASSWORD)).sessionToken());
+        String token = localAuth.register(new LocalRegistrationRequest("ProfilePeer", PASSWORD)).sessionToken();
+        var member = authService.authenticate(token);
+        var group = groupService.createGroup(owner, new CreateGroupRequest("原名", "原描述", AVATAR));
+        assertThat(group.membersCanEditProfile()).isTrue();
+        assertThat(group.membersCanInvite()).isFalse();
+        UUID id = group.id();
+        groupService.addMember(id, owner, member.id());
+        String path = "/api/groups/" + id;
+        String header = "Bearer " + token;
+        mvc.perform(put(path + "/member-profile-editing").header(HttpHeaders.AUTHORIZATION, header)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"membersCanEditProfile\":false}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, header)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\" 新名 \"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("新名"))
+                .andExpect(jsonPath("$.description").value("原描述")).andExpect(jsonPath("$.avatar").value(group.avatar()));
+        groupService.setMemberInvitations(id, owner, true);
+        String code = groupService.inviteCode(id, member, false);
+        assertThat(groupService.setMemberProfileEditing(id, owner, false).membersCanInvite()).isTrue();
+        assertThat(groupService.inviteCode(id, member, false)).isEqualTo(code);
+        assertThatThrownBy(() -> groupService.inviteCode(id, member, true)).isInstanceOf(GroupException.class);
+        assertThatThrownBy(() -> groupService.findCandidates(id, member, "", 0)).isInstanceOf(GroupException.class);
+        assertThatThrownBy(() -> groupService.addMember(id, member, owner.id())).isInstanceOf(GroupException.class);
+        mvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, header)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"description\":\"越权\"}"))
+                .andExpect(status().isForbidden());
+        groupService.setMemberProfileEditing(id, owner, true);
+        assertThat(groupService.setMemberInvitations(id, owner, false).membersCanEditProfile()).isTrue();
+        assertThat(groupService.inviteCode(id, owner, false)).isNotEqualTo(code);
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, header)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"description\":\"\",\"avatar\":\"\"}"))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("新名"))
+                    .andExpect(jsonPath("$.description").value("")).andExpect(jsonPath("$.avatar").value(""));
+        }
+        mvc.perform(get(path + "/messages").header(HttpHeaders.AUTHORIZATION, header))
+                .andExpect(jsonPath("$.messages.length()").value(3))
+                .andExpect(jsonPath("$.messages[1].content").value("ProfilePeer将群名改为“新名”"))
+                .andExpect(jsonPath("$.messages[2].content").value("ProfilePeer移除了群头像，清空了群描述"));
+        groupService.updateGroup(id, owner, new UpdateGroupRequest(null, "先保存", null));
+        assertThat(groupService.updateGroup(id, member, new UpdateGroupRequest(null, "最后保存", AVATAR)).description())
+                .isEqualTo("最后保存");
+        mvc.perform(get(path + "/messages").header(HttpHeaders.AUTHORIZATION, header))
+                .andExpect(jsonPath("$.messages[4].content").value("ProfilePeer更换了群头像，修改了群描述"));
+        jdbc.sql("UPDATE chat_group SET suspended_at = now(), suspension_reason = 'MODERATION' WHERE id = ?").param(id).update();
+        mvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, header)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"停用时改名\"}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void waitingProfileSaveMergesOtherFieldsAndRechecksPermissionAfterLock() throws Exception {
+        var owner = authService.authenticate(localAuth.register(new LocalRegistrationRequest("EditOwner", PASSWORD)).sessionToken());
+        var member = authService.authenticate(localAuth.register(new LocalRegistrationRequest("EditPeer", PASSWORD)).sessionToken());
+        UUID id = groupService.createGroup(owner, new CreateGroupRequest("原名", "", "")).id();
+        groupService.addMember(id, owner, member.id());
+        var workers = Executors.newFixedThreadPool(2);
+        try {
+            for (boolean revoke : List.of(false, true)) {
+                var held = new CountDownLatch(1);
+                var release = new CountDownLatch(1);
+                var attempted = new CountDownLatch(1);
+                var pid = new AtomicInteger();
+                var first = workers.submit(() -> transactions.executeWithoutResult(status -> {
+                    if (revoke) groupService.setMemberProfileEditing(id, owner, false);
+                    else groupService.updateGroup(id, owner, new UpdateGroupRequest("并发新名", null, null));
+                    held.countDown();
+                    awaitRelease(release);
+                }));
+                assertThat(held.await(5, TimeUnit.SECONDS)).isTrue();
+                var second = workers.submit(() -> transactions.execute(status -> {
+                    pid.set(jdbc.sql("SELECT pg_backend_pid()").query(Integer.class).single());
+                    attempted.countDown();
+                    return groupService.updateGroup(id, member, new UpdateGroupRequest(null, revoke ? "越权" : "保留", null));
+                }));
+                try {
+                    assertThat(attempted.await(5, TimeUnit.SECONDS)).isTrue();
+                    awaitDatabaseLock(pid.get());
+                } finally {
+                    release.countDown();
+                }
+                first.get(5, TimeUnit.SECONDS);
+                if (revoke) assertThatThrownBy(() -> second.get(5, TimeUnit.SECONDS)).hasRootCauseInstanceOf(GroupException.class);
+                else assertThat(second.get(5, TimeUnit.SECONDS).name()).isEqualTo("并发新名");
+            }
+            assertThat(groupService.findGroup(id, owner).description()).isEqualTo("保留");
+            assertThat(jdbc.sql("SELECT count(*) FROM chat_message WHERE group_id = ? AND type = 'GROUP_EDITED'")
+                    .param(id).query(Integer.class).single()).isEqualTo(2);
+        } finally {
+            workers.shutdownNow();
+            assertThat(workers.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
     }
 
     @Test
@@ -882,6 +980,10 @@ class GroupApplicationIT {
         mvc.perform(get("/api/groups/{id}/candidates", groupId).param("search", "Private")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.members.length()").value(2));
+        mvc.perform(put("/api/groups/{id}/member-profile-editing", groupId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"membersCanEditProfile\":false}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.membersCanEditProfile").value(false));
         mvc.perform(post("/api/groups/{id}/owner", groupId).header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":\"" + memberId + "\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("MEMBER"));
@@ -966,10 +1068,15 @@ class GroupApplicationIT {
                 .param(group).param(owner).update();
         isolated.sql("INSERT INTO chat_message(id, group_id, sender_user_id, type, content, created_at, sequence_number) VALUES (?, ?, ?, 'TEXT', '旧消息', now(), 1)")
                 .param(UUID.randomUUID()).param(group).param(owner).update();
+        Flyway.configure().dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
+                .schemas(schema).target("49").load().migrate();
+        isolated.sql("UPDATE chat_group SET members_can_invite = true").update();
         Flyway.configure().dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword()).schemas(schema).load().migrate();
+        assertThat(isolated.sql("SELECT members_can_invite FROM chat_group").query(Boolean.class).single()).isTrue();
         assertThat(isolated.sql("SELECT count(*) FROM app_user").query(Long.class).single()).isEqualTo(2);
         assertThat(isolated.sql("SELECT count(*) FROM chat_message").query(Long.class).single()).isOne();
         assertThat(isolated.sql("SELECT user_id::text FROM group_member").query(String.class).single()).isEqualTo(owner.toString());
+        assertThat(isolated.sql("SELECT members_can_edit_profile FROM chat_group").query(Boolean.class).single()).isTrue();
         assertThat(isolated.sql("SELECT rtc_room_key::text FROM chat_group").query(String.class).single()).isNotEqualTo(group.toString());
     }
 }

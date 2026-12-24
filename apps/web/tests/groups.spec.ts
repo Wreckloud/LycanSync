@@ -67,6 +67,68 @@ for (const touch of [false, true]) test.describe(touch ? '触屏' : '鼠标', ()
   });
 });
 
+test('成员编辑保留他人改名，打开期间收权后不能保存', async ({ page }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const account = { id: userId, nickname: '群成员', avatar: '', administrator: false };
+  const group = { id: groupId, name: '周末联机', description: '晚上见', avatar, role: 'MEMBER', membersCanInvite: false,
+    membersCanEditProfile: true, memberCount: 1, members: [{ userId, nickname: account.nickname, avatar: '', role: 'MEMBER' }],
+    createdAt: '2026-12-06T00:00:00Z', updatedAt: '2026-12-06T00:00:00Z' };
+  const saves: unknown[] = [];
+  let notify: Route | undefined;
+  await page.route('**/api/auth/options', route => route.fulfill({ json: { mode: 'invite', initialized: true } }));
+  await page.route('**/api/auth/me', route => route.fulfill({ json: account }));
+  await page.route('**/api/groups', route => route.fulfill({ json: [group] }));
+  await page.route(`**/api/groups/${groupId}`, route => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON();
+      saves.push(body);
+      Object.assign(group, body);
+    }
+    return route.fulfill({ json: group });
+  });
+  await page.route(`**/api/groups/${groupId}/messages**`, route => route.fulfill({ json: { messages: [], hasMore: false } }));
+  await page.route(`**/api/groups/${groupId}/presences`, route => route.fulfill({ json: [{ userId, status: 'ONLINE' }] }));
+  await page.route(`**/api/groups/${groupId}/presence-changes*`, route => { notify = route; });
+  await page.route('**/api/rtc/room-summary*', route => route.fulfill({ json: { participantCount: 0, participants: [] } }));
+  async function publish(version: number) {
+    await expect.poll(() => !!notify).toBe(true);
+    const pending = notify!;
+    notify = undefined;
+    group.updatedAt = `2026-12-06T00:00:0${version}Z`;
+    await pending.fulfill({ json: { serverInstanceId: groupId, version, detailVersion: version, changed: true } });
+  }
+  await page.goto('/');
+  const menu = page.getByRole('button', { name: '群组菜单' });
+  const edit = page.getByRole('button', { name: '编辑资料', exact: true });
+  const dialog = page.getByRole('dialog', { name: '编辑资料' });
+  await menu.click();
+  await expect(page.locator('.group-menu-options button')).toHaveText(['编辑资料', '退出群聊']);
+  await edit.click();
+  await dialog.screenshot({ path: testInfo.outputPath('edit-profile.png'), animations: 'disabled' });
+  await dialog.getByLabel('群组描述（可选）').fill('');
+  group.name = '另一端的新群名';
+  await publish(1);
+  await expect(page.locator('.group-menu-trigger h1')).toHaveText(group.name);
+  await expect(dialog.getByLabel('群组名称')).toHaveValue('周末联机');
+  await dialog.getByRole('button', { name: '移除群头像' }).click();
+  await dialog.getByRole('button', { name: '保存修改' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(saves).toEqual([{ description: '', avatar: '' }]);
+  await menu.click();
+  await edit.click();
+  await dialog.getByLabel('群组名称').fill('我的草稿');
+  group.membersCanEditProfile = false;
+  await publish(2);
+  await expect(dialog.getByRole('button', { name: '保存修改' })).toBeDisabled();
+  await expect(dialog.getByText('群主已关闭成员编辑权限，无法保存群组资料。')).toBeVisible();
+  await expect(dialog.getByLabel('群组名称')).toHaveValue('我的草稿');
+  await dialog.screenshot({ path: testInfo.outputPath('permission-revoked.png'), animations: 'disabled' });
+  await dialog.getByRole('button', { name: '取消' }).click();
+  await menu.click();
+  await expect(page.locator('.group-menu-options button')).toHaveText(['退出群聊']);
+  expect(saves).toHaveLength(1);
+});
+
 test('普通成员可复制入群链接，收件人确认后才加入本服群组', async ({ page }, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   const account = { id: userId, nickname: '群成员', avatar: '', administrator: false };

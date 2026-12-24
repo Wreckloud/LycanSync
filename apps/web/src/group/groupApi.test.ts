@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { createGroup, findGroups, nextPresenceWaitRequest, waitForGroupPresenceChanges } from './groupApi';
+import { createGroup, findGroups, nextPresenceWaitRequest, updateGroup, waitForGroupPresenceChanges, type GroupSummary } from './groupApi';
 
 describe('group presence change waiting API', () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -19,6 +19,20 @@ describe('group presence change waiting API', () => {
     expect(await findGroups(signal, replaced)).toEqual([{ id: 'two' }]);
     expect(fetchMock.mock.calls.map(([, init]) => init.headers.get('If-None-Match')))
       .toEqual([null, '"first"', null, null]);
+  });
+
+  test('群资料仅发送改动字段，旧服群主仍可提交完整资料', async () => {
+    const original: GroupSummary = { id: 'team', name: '小队', description: '周六', avatar: 'old', role: 'OWNER',
+      memberCount: 2, createdAt: '2026-12-24', updatedAt: '2026-12-24' };
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(original));
+    vi.stubGlobal('fetch', fetchMock);
+    const group = { ...original, membersCanEditProfile: true };
+    await updateGroup(group, '小队', '周六', 'new');
+    await updateGroup(group, '小队', '周六', 'old');
+    await updateGroup(original, '小队', '周六', '');
+    expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([
+      { avatar: 'new' }, {}, { name: '小队', description: '周六', avatar: '' },
+    ]);
   });
 
   test('创建群组的空正文 413 使用统一错误文案，不返回默认群组', async () => {

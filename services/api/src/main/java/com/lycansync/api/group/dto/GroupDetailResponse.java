@@ -26,6 +26,7 @@ public record GroupDetailResponse(
         Instant suspendedAt,
         String suspensionReason,
         boolean membersCanInvite,
+        boolean membersCanEditProfile,
         List<GroupMemberResponse> members
 ) {
 }
