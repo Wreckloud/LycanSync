@@ -7,6 +7,7 @@ import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -41,7 +42,7 @@ public interface ServerManagement {
     @Schema(description = "全服群组列表记录")
     record Group(UUID id, String name, String avatar, String ownerNickname, String ownerAvatar,
                  long memberCount, Instant createdAt, Instant suspendedAt, SuspensionReason suspensionReason,
-                 UUID restrictedOwnerId) { }
+                 UUID restrictedOwnerId, long storedBytes) { }
 
     @Schema(description = "本服账号列表记录")
     record Member(UUID id, String nickname, String avatar, boolean administrator, Instant createdAt,
@@ -49,6 +50,21 @@ public interface ServerManagement {
                   String restrictionReason, boolean downloadsBlocked, String appeal) { }
 
     record Page<T>(List<T> items, boolean hasMore) { }
+
+    @Schema(description = "按北京时间统计的活跃账号和文件原件字节，峰值为空表示没有完整媒体采样")
+    record Daily(LocalDate day, int activeAccounts, long uploadedBytes, long downloadedBytes,
+                 Integer peakVoice, Integer peakShares) { }
+
+    record Totals(long groups, long accounts, long storedBytes) { }
+
+    record Media(int voice, int shares, Instant sampledAt) { }
+
+    @Schema(description = "全服概况，媒体数据缺失时不填零")
+    record Overview(Totals totals, Media media, List<Daily> days, boolean pendingRetry) { }
+
+    @Schema(description = "管理操作，邀请使用与来源按现有记录展示")
+    record Activity(String actor, UUID actorId, String target, UUID targetId, String related, UUID relatedId,
+                    String action, String reason, Instant createdAt) { }
 
     @Schema(description = "最近的服主管理操作")
     record Event(String actorNickname, String action, String reason, Instant createdAt) { }

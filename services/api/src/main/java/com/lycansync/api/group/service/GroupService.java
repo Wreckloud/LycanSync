@@ -14,6 +14,7 @@ import com.lycansync.api.group.dto.ServerManagement;
 import com.lycansync.api.group.dto.UpdateGroupRequest;
 import com.lycansync.api.group.event.GroupChangedEvent;
 import com.lycansync.api.group.event.GroupDetailsChangedEvent;
+import com.lycansync.api.group.event.ManagementAction;
 import com.lycansync.api.group.exception.GroupException;
 import com.lycansync.api.group.mapper.GroupMapper;
 import com.lycansync.api.group.model.ChatGroup;
@@ -93,6 +94,7 @@ public class GroupService {
         ChatGroup group = new ChatGroup(UUID.randomUUID(), name, description, avatar, user.id(), now, now);
         mapper.insertGroup(group, usesSlot);
         mapper.addMember(group.id(), user.id(), now);
+        events.publishEvent(new ManagementAction(user.id(), group.id(), usesSlot ? "CREATE_WITH_SLOT" : "CREATE_GROUP", null));
         changed(group.id(), false);
 
         return findGroup(group.id(), user);
@@ -195,6 +197,7 @@ public class GroupService {
         requireOwner(groupId, user);
         if (mapper.findGroup(groupId, user.id()).membersCanEditProfile() != allowed) {
             mapper.setMembersCanEditProfile(groupId, allowed, Instant.now(systemClock));
+            events.publishEvent(new ManagementAction(user.id(), groupId, allowed ? "ALLOW_GROUP_EDIT" : "DENY_GROUP_EDIT", null));
             events.publishEvent(new GroupDetailsChangedEvent(groupId));
         }
         return findGroup(groupId, user);
@@ -248,6 +251,7 @@ public class GroupService {
         // 持有群行锁时只断开目标成员；连接入口也取这把锁，撤权进行中不能放行重连。
         rtcAccess.removeParticipant(roomKey(groupId), memberId);
         mapper.removeMember(groupId, memberId);
+        events.publishEvent(new ManagementAction(user.id(), groupId, user.id().equals(memberId) ? "LEAVE_GROUP" : "REMOVE_MEMBER", memberId));
         mapper.revokeMemberInvitations(groupId, memberId, Instant.now(systemClock));
         mapper.touchGroup(groupId, Instant.now(systemClock));
         changed(groupId, false);
@@ -258,6 +262,7 @@ public class GroupService {
         lockAccountState(user);
         requireOwner(groupId, user);
         transferToMember(groupId, user.id(), memberId);
+        events.publishEvent(new ManagementAction(user.id(), groupId, "TRANSFER_GROUP", memberId));
         return findGroup(groupId, user);
     }
 
@@ -278,6 +283,7 @@ public class GroupService {
         requireOwner(groupId, user);
         if (mapper.membersCanInvite(groupId) != allowed) {
             mapper.setMembersCanInvite(groupId, allowed, Instant.now(systemClock));
+            events.publishEvent(new ManagementAction(user.id(), groupId, allowed ? "ALLOW_GROUP_INVITE" : "DENY_GROUP_INVITE", null));
             if (!allowed) mapper.revokeMemberInvitations(groupId, null, Instant.now(systemClock));
             events.publishEvent(new GroupDetailsChangedEvent(groupId));
         }
@@ -289,6 +295,7 @@ public class GroupService {
         lockAccountState(user);
         requireOwner(groupId, user);
         deleteGroup(groupId);
+        events.publishEvent(new ManagementAction(user.id(), groupId, "DISSOLVE_GROUP", null));
     }
 
     void deleteGroup(UUID groupId) {

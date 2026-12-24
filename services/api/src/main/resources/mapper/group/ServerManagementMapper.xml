@@ -9,7 +9,11 @@
         (SELECT COUNT(*) FROM group_member gm JOIN app_user member ON member.id = gm.user_id
             WHERE gm.group_id = g.id AND member.deleted_at IS NULL) AS member_count,
         g.created_at, g.suspended_at, g.suspension_reason,
-        CASE WHEN u.restriction_reason IS NOT NULL OR u.banned_at IS NOT NULL THEN u.id END AS restricted_owner_id
+        CASE WHEN u.restriction_reason IS NOT NULL OR u.banned_at IS NOT NULL THEN u.id END AS restricted_owner_id,
+        (SELECT COALESCE(SUM(COALESCE(f.byte_size, i.byte_size)), 0)
+         FROM chat_message m LEFT JOIN chat_file_attachment f ON f.message_id = m.id
+         LEFT JOIN chat_attachment i ON i.message_id = m.id
+         WHERE m.group_id = g.id AND (f.id IS NOT NULL OR i.id IS NOT NULL)) AS stored_bytes
         FROM chat_group g JOIN app_user u ON u.id = g.owner_user_id
     </sql>
     <select id="groups" resultType="com.lycansync.api.group.dto.ServerManagement$Group">
@@ -49,9 +53,30 @@
     </update>
     <update id="ban">UPDATE app_user SET restriction_reason = NULL, downloads_blocked = FALSE, appeal = NULL, banned_at = #{now} WHERE id = #{id}</update>
     <update id="unban">UPDATE app_user SET banned_at = NULL WHERE id = #{id}</update>
+    <select id="totals" resultType="com.lycansync.api.group.dto.ServerManagement$Totals">
+        SELECT (SELECT count(*) FROM chat_group) AS groups,
+               (SELECT count(*) FROM app_user WHERE deleted_at IS NULL) AS accounts,
+               (SELECT used_bytes FROM chat_file_storage_quota WHERE id = 1)
+                   + (SELECT COALESCE(sum(byte_size), 0) FROM chat_attachment) AS stored_bytes
+    </select>
+    <select id="daily" resultType="com.lycansync.api.group.dto.ServerManagement$Daily">
+        SELECT day, active_accounts, uploaded_bytes, downloaded_bytes, peak_voice, peak_shares
+        FROM server_usage_daily ORDER BY day DESC LIMIT 7
+    </select>
+    <select id="history" resultType="com.lycansync.api.group.dto.ServerManagement$Activity">
+        SELECT actor.nickname AS actor, e.actor_id, COALESCE(g.name, account.nickname) AS target, e.target_id,
+               related.nickname AS related, e.related_id, e.action, e.reason, e.created_at
+        FROM (SELECT * FROM server_action_history ORDER BY created_at DESC, action, sort_key DESC
+              LIMIT #{limit} OFFSET #{offset}) e
+        LEFT JOIN app_user actor ON actor.id = e.actor_id
+        LEFT JOIN chat_group g ON g.id = e.target_id
+        LEFT JOIN app_user account ON account.id = e.target_id
+        LEFT JOIN app_user related ON related.id = e.related_id
+        ORDER BY e.created_at DESC, e.action, e.sort_key DESC
+    </select>
     <insert id="appendEvent">
-        INSERT INTO server_management_event(actor_id, target_id, action, reason, created_at)
-        VALUES (#{actor}, #{target}, #{action}, #{reason}, #{now})
+        INSERT INTO server_management_event(actor_id, target_id, action, reason, related_id, created_at)
+        VALUES (#{actor}, #{target}, #{action}, #{reason}, #{related}, #{now})
     </insert>
     <select id="events" resultType="com.lycansync.api.group.dto.ServerManagement$Event">
         SELECT u.nickname AS actor_nickname, e.action, e.reason, e.created_at FROM server_management_event e

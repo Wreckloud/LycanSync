@@ -7,12 +7,14 @@ import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.common.error.ApiErrorCode;
 import com.lycansync.api.group.dto.ServerManagement;
 import com.lycansync.api.group.event.GroupChangedEvent;
+import com.lycansync.api.group.event.ManagementAction;
 import com.lycansync.api.group.exception.GroupException;
 import com.lycansync.api.group.mapper.GroupMapper;
 import com.lycansync.api.group.mapper.ServerManagementMapper;
 import com.lycansync.api.rtc.service.GroupRtcAccessService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,6 +43,24 @@ public class ServerManagementService {
     private final GroupRtcAccessService rtc;
     private final ApplicationEventPublisher events;
     private final Clock clock;
+    private final ServerUsageService usage;
+
+    public ServerManagement.Overview overview(AuthenticatedUser actor) {
+        requireOwner(actor);
+        usage.flush();
+        return new ServerManagement.Overview(management.totals(), usage.latest(), management.daily(), usage.pendingRetry());
+    }
+
+    public ServerManagement.Page<ServerManagement.Activity> history(AuthenticatedUser actor, int offset) {
+        requireOwner(actor);
+        if (offset < 0) throw invalid("分页位置无效");
+        return page(management.history(offset, PAGE_SIZE + 1));
+    }
+
+    @EventListener
+    public void record(ManagementAction action) {
+        management.appendEvent(action.actor(), action.target(), action.action(), null, action.related(), Instant.now(clock));
+    }
 
     public ServerManagement.GroupCreation creationPolicy(AuthenticatedUser actor) {
         requireOwner(actor);
@@ -117,7 +137,7 @@ public class ServerManagementService {
             throw invalid("请核对群名和当前群主的限制状态。");
         }
         groupService.transferToMember(id, request.ownerId(), request.memberId());
-        append(actor, id, "HANDOVER_GROUP", request.memberId().toString());
+        record(new ManagementAction(actor.id(), id, "HANDOVER_GROUP", request.memberId()));
     }
 
     @Transactional
@@ -211,7 +231,7 @@ public class ServerManagementService {
     }
 
     private void append(AuthenticatedUser actor, UUID target, String action, String reason) {
-        management.appendEvent(actor.id(), target, action, reason, Instant.now(clock));
+        management.appendEvent(actor.id(), target, action, reason, null, Instant.now(clock));
     }
 
     private String search(String search, int offset) {

@@ -78,6 +78,19 @@ public class ServerManagementController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(management.members(user, search, offset));
     }
 
+    @GetMapping("/overview")
+    @Operation(summary = "查看全服账号、群组、附件及媒体采样")
+    public ResponseEntity<ServerManagement.Overview> overview(@AuthenticationPrincipal AuthenticatedUser user) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(management.overview(user));
+    }
+
+    @GetMapping("/history")
+    @Operation(summary = "查看管理记录及邀请使用情况")
+    public ResponseEntity<ServerManagement.Page<ServerManagement.Activity>> history(@AuthenticationPrincipal AuthenticatedUser user,
+            @Parameter(description = "分页位置") @RequestParam(defaultValue = "0") int offset) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(management.history(user, offset));
+    }
+
     @GetMapping("/events/{id}")
     @Operation(summary = "读取群组或账号最近的管理操作")
     public ResponseEntity<List<ServerManagement.Event>> events(@AuthenticationPrincipal AuthenticatedUser user,

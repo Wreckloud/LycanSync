@@ -101,6 +101,8 @@ const apiRoutePolicies = new Map([
   ['PUT /api/auth/server-management/creation', {}],
   ['GET /api/auth/server-management/invitations', {}],
   ['PUT /api/auth/server-management/invitations', {}],
+  ['GET /api/auth/server-management/overview', {}],
+  ['GET /api/auth/server-management/history', {}],
   ['GET /api/auth/server-management/groups', {}],
   ['GET /api/auth/server-management/members', {}],
   ['GET /api/system/initialization', { public: true }],

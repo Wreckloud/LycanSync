@@ -396,12 +396,12 @@ public class ChatService {
     }
 
     public ChatAttachmentContent findAttachment(UUID groupId, UUID attachmentId, AuthenticatedUser user) {
-        groupService.requireMember(groupId, user);
+        groupService.requireDownload(groupId, user);
         return requireAttachment(groupId, attachmentId);
     }
 
     public byte[] findAttachmentThumbnail(UUID groupId, UUID attachmentId, AuthenticatedUser user) {
-        groupService.requireMember(groupId, user);
+        groupService.requireDownload(groupId, user);
         if (!mapper.imageAttachmentExists(groupId, attachmentId)) {
             throw new GroupException(HttpStatus.NOT_FOUND, ApiErrorCode.CHAT_ATTACHMENT_NOT_FOUND, "消息图片不存在");
         }

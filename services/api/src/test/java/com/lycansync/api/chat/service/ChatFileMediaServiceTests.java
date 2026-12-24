@@ -94,11 +94,12 @@ class ChatFileMediaServiceTests {
         assertThat(chat.findAttachmentThumbnail(group, attachment, user)).isEqualTo(fileThumbnail);
         assertThat(chat.findAttachmentThumbnail(group, attachment, user)).isEqualTo(fileThumbnail);
         verify(mapper, times(1)).findAttachment(group, attachment);
-        verify(groups, times(2)).requireMember(group, user);
+        verify(groups, times(2)).requireDownload(group, user);
         assertThatThrownBy(() -> chat.findAttachmentThumbnail(UUID.randomUUID(), attachment, user)).isInstanceOf(GroupException.class);
         doThrow(new GroupException(HttpStatus.FORBIDDEN, com.lycansync.api.common.error.ApiErrorCode.INVALID_REQUEST, "已退出群聊"))
-                .when(groups).requireMember(group, user);
+                .when(groups).requireDownload(group, user);
         assertThatThrownBy(() -> chat.findAttachmentThumbnail(group, attachment, user)).isInstanceOf(GroupException.class);
+        assertThatThrownBy(() -> chat.findAttachment(group, attachment, user)).isInstanceOf(GroupException.class);
     }
 
     @Test

@@ -1,6 +1,9 @@
 package com.lycansync.api.rtc.service;
 
 import com.lycansync.api.group.mapper.GroupMapper;
+import com.lycansync.api.group.service.ServerUsageService;
+import livekit.LivekitModels.TrackInfo;
+import livekit.LivekitModels.TrackSource;
 import io.livekit.server.RoomServiceClient;
 import livekit.LivekitModels.ParticipantInfo;
 import livekit.LivekitModels.ParticipantPermission;
@@ -39,8 +42,9 @@ class SharedVoiceTimeTrackerTests {
     private final GroupMapper groups = mock(GroupMapper.class);
     private final SharedVoiceTimeService time = mock(SharedVoiceTimeService.class);
     private final Instant now = Instant.parse("2026-11-02T00:00:30Z");
+    private final ServerUsageService usage = mock(ServerUsageService.class);
     private final SharedVoiceTimeTracker tracker = new SharedVoiceTimeTracker(rooms, groups, time,
-            Clock.fixed(now, ZoneOffset.UTC), mock(VoiceSessionService.class));
+            Clock.fixed(now, ZoneOffset.UTC), mock(VoiceSessionService.class), usage);
 
     @Test
     @SuppressWarnings("unchecked")
@@ -58,7 +62,9 @@ class SharedVoiceTimeTrackerTests {
         when(groups.memberExists(group, user)).thenReturn(true);
         when(rooms.listParticipants(name)).thenReturn(memberCall);
         when(memberCall.execute()).thenReturn(Response.success(List.of(
-                ParticipantInfo.newBuilder().setSid("PA_valid").setIdentity("user-" + user).setState(ParticipantInfo.State.ACTIVE).build(),
+                ParticipantInfo.newBuilder().setSid("PA_valid").setIdentity("user-" + user).setState(ParticipantInfo.State.ACTIVE)
+                        .addTracks(TrackInfo.newBuilder().setSource(TrackSource.SCREEN_SHARE))
+                        .addTracks(TrackInfo.newBuilder().setSource(TrackSource.SCREEN_SHARE_AUDIO)).build(),
                 ParticipantInfo.newBuilder().setSid("PA_pending").setIdentity("user-" + user + ":" + UUID.randomUUID())
                         .setState(ParticipantInfo.State.ACTIVE).build(),
                 ParticipantInfo.newBuilder().setSid("PA_hidden").setIdentity("user-" + user + ":" + UUID.randomUUID())
@@ -67,6 +73,7 @@ class SharedVoiceTimeTrackerTests {
                 ParticipantInfo.newBuilder().setSid("PA_invalid").setIdentity("test-agent").setState(ParticipantInfo.State.ACTIVE).build(),
                 ParticipantInfo.newBuilder().setSid("PA_joining").setIdentity("user-" + user).setState(ParticipantInfo.State.JOINING).build())));
         tracker.confirmConnectedMembers();
+        verify(usage).sample(1, 1);
         verify(time).confirmRooms(List.of("RM_test"), now);
         verify(time).confirmRoom("RM_test", List.of(new SharedVoiceTimeService.ConnectedMember("PA_valid", user)), now);
     }

@@ -15,6 +15,7 @@ import com.lycansync.api.group.exception.GroupException;
 import com.lycansync.api.group.mapper.GroupMapper;
 import com.lycansync.api.group.service.GroupService;
 import com.lycansync.api.group.service.ServerManagementService;
+import com.lycansync.api.group.service.ServerUsageService;
 import com.lycansync.api.rtc.service.GroupRtcAccessService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -68,12 +69,14 @@ class ServerManagementApplicationIT {
     @Autowired private ChatService chat;
     @Autowired private ServerManagementService management;
     @Autowired private JdbcClient jdbc;
+    @Autowired private ServerUsageService usage;
     @MockitoBean private GroupRtcAccessService rtc;
     private AuthenticatedUser owner;
 
     @BeforeEach
     void setup() {
-        jdbc.sql("TRUNCATE server_management_event, diagnostic_automatic_upload, diagnostic_report, rtc_voice_time, system_state, auth_qq_identity, group_invitation_use, auth_access_link, user_presence, chat_attachment, chat_file_delivery, chat_file_attachment, chat_file_upload_reservation, chat_message_reedit, chat_priority_seen, chat_message, group_member, chat_group, auth_session, auth_local_credential, app_user").update();
+        usage.flush();
+        jdbc.sql("TRUNCATE server_active_account, server_usage_daily, server_management_event, diagnostic_automatic_upload, diagnostic_report, rtc_voice_time, system_state, auth_qq_identity, group_invitation_use, auth_access_link, user_presence, chat_attachment, chat_file_delivery, chat_file_attachment, chat_file_upload_reservation, chat_message_reedit, chat_priority_seen, chat_message, group_member, chat_group, auth_session, auth_local_credential, app_user").update();
         jdbc.sql("INSERT INTO system_state(id) VALUES (1)").update();
         var activation = links.redeem(token(links.activation()), AuthSecrets.generate(), null);
         owner = sessions.authenticate(activation.sessionToken());
@@ -189,7 +192,7 @@ class ServerManagementApplicationIT {
         assertThat(management.groups(owner, "", 0).items()).isEmpty();
         assertThat(jdbc.sql("SELECT count(*) FROM chat_message WHERE group_id = :id").param("id", group.id()).query(Long.class).single()).isZero();
         assertThat(management.events(owner, group.id())).extracting(ServerManagement.Event::action)
-                .containsExactly("DISSOLVE_GROUP", "RESUME_GROUP", "SUSPEND_GROUP");
+                .containsExactly("DISSOLVE_GROUP", "RESUME_GROUP", "SUSPEND_GROUP", "CREATE_GROUP");
     }
 
     @Test
@@ -239,6 +242,61 @@ class ServerManagementApplicationIT {
         groups.requireDownload(other.id(), current);
         management.setBan(owner, leader.id(), true);
         assertThatThrownBy(() -> sessions.authenticate(token)).isInstanceOf(AuthException.class);
+    }
+
+    @Test
+    void usageFailureDoesNotBlockChatAndRetriedBatchIsCountedOnce() {
+        var id = groups.createGroup(owner, new CreateGroupRequest("晚间联机", "", "")).id();
+        jdbc.sql("ALTER TABLE server_usage_daily ADD CONSTRAINT test_stats_failure CHECK (downloaded_bytes = 0)").update();
+        try {
+            usage.downloaded(22);
+            usage.flush();
+            assertThat(usage.pendingRetry()).isTrue();
+            chat.sendMessage(id, owner, "统计失败时照常发言", null, null, null, null, null);
+            usage.downloaded(20);
+        } finally {
+            jdbc.sql("ALTER TABLE server_usage_daily DROP CONSTRAINT test_stats_failure").update();
+        }
+        usage.flush();
+        assertThat(usage.pendingRetry()).isFalse();
+        assertThat(management.overview(owner).days().get(0).downloadedBytes()).isEqualTo(42);
+        assertThat(chat.findMessages(id, owner, null, null).messages()).hasSize(1);
+    }
+
+    @Test
+    void historyAndUsageArePrivateAndCountCommittedChanges() {
+        var peer = sessions.authenticate(invite());
+        var group = groups.createGroup(owner, new CreateGroupRequest("私人群组", "", ""));
+        String invitation = token(links.createGroupInvitation(owner, group.id(), null));
+        links.joinGroup(peer, invitation);
+        groups.setMemberInvitations(group.id(), owner, true);
+        var other = links.createGroupInvitation(peer, group.id(), null);
+        groups.setMemberInvitations(group.id(), owner, false);
+        groups.removeMember(group.id(), owner, peer.id());
+        usage.active(owner.id());
+        usage.active(owner.id());
+        usage.active(peer.id());
+        usage.sample(5, 2);
+        usage.sample(3, 1);
+        usage.downloaded(20);
+        assertThatThrownBy(() -> management.history(peer, 0)).isInstanceOf(GroupException.class);
+        assertThatThrownBy(() -> management.overview(peer)).isInstanceOf(GroupException.class);
+        var result = management.overview(owner);
+        assertThat(result.totals().accounts()).isEqualTo(2);
+        assertThat(result.totals().groups()).isEqualTo(1);
+        assertThat(result.media().voice()).isEqualTo(3);
+        assertThat(result.media().shares()).isEqualTo(1);
+        var day = result.days().get(0);
+        assertThat(day.activeAccounts()).isEqualTo(2);
+        assertThat(day.peakVoice()).isEqualTo(5);
+        assertThat(day.peakShares()).isEqualTo(2);
+        usage.downloaded(4);
+        assertThat(management.overview(owner).days().get(0).downloadedBytes()).isEqualTo(24);
+        var history = management.history(owner, 0).items();
+        assertThat(history).extracting(ServerManagement.Activity::action)
+                .contains("CREATE_GROUP", "CREATE_INVITE", "JOIN_GROUP", "ALLOW_GROUP_INVITE", "DENY_GROUP_INVITE", "REMOVE_MEMBER", "REVOKE_INVITE");
+        assertThat(history.toString()).doesNotContain(invitation, token(other));
+        assertThat(management.history(owner, history.size()).items()).isEmpty();
     }
 
     @Test

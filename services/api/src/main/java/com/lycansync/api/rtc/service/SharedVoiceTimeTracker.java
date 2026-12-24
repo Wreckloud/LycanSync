@@ -1,10 +1,12 @@
 package com.lycansync.api.rtc.service;
 
 import com.lycansync.api.group.mapper.GroupMapper;
+import com.lycansync.api.group.service.ServerUsageService;
 import com.lycansync.api.rtc.exception.RtcServiceUnavailableException;
 import io.livekit.server.RoomServiceClient;
 import livekit.LivekitModels.ParticipantInfo;
 import livekit.LivekitModels.Room;
+import livekit.LivekitModels.TrackSource;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Profile;
@@ -38,6 +40,7 @@ public class SharedVoiceTimeTracker {
     private final SharedVoiceTimeService time;
     private final Clock systemClock;
     private final VoiceSessionService sessions;
+    private final ServerUsageService usage;
     private final Set<String> unavailableRoomSids = new HashSet<>();
     private boolean unavailable;
 
@@ -67,9 +70,13 @@ public class SharedVoiceTimeTracker {
         time.confirmRooms(activeRoomSids, observedAt);
         sessions.observedRooms(activeRoomSids, observedAt);
         unavailableRoomSids.retainAll(activeRoomSids);
+        int voice = 0;
+        int shares = 0;
         for (var room : activeRooms) {
             try {
-                confirmRoom(room);
+                var count = confirmRoom(room);
+                voice += count.voice();
+                shares += count.shares();
                 unavailableRoomSids.remove(room.getSid());
             } catch (IOException | RtcServiceUnavailableException | DataAccessException exception) {
                 // 已确认房间仍存在，成员读取失败时保留原记录并继续其他房间。
@@ -79,31 +86,39 @@ public class SharedVoiceTimeTracker {
                 }
             }
         }
+        // 部分房间核对失败时，不能把缺失房间当成无人在线。
+        if (unavailableRoomSids.isEmpty()) usage.sample(voice, shares);
     }
 
-    private void confirmRoom(Room room) throws IOException {
+    private record RoomCount(int voice, int shares) { }
+
+    private RoomCount confirmRoom(Room room) throws IOException {
         String groupId = groups.lockRtcGroup(UUID.fromString(room.getName().substring(GroupRtcRooms.ROOM_PREFIX.length())));
-        if (groupId == null) return;
+        if (groupId == null) return new RoomCount(0, 0);
         Instant checkedAt = Instant.now(systemClock);
         var participants = rooms.listParticipants(room.getName()).execute();
         if (participants.code() == 404) {
             time.confirmRoom(room.getSid(), List.of(), checkedAt);
             sessions.observedMembers(room.getSid(), List.of(), checkedAt);
-            return;
+            return new RoomCount(0, 0);
         }
         if (!participants.isSuccessful() || participants.body() == null) {
             throw new RtcServiceUnavailableException("共同连麦时间的语音成员核对失败");
         }
+        int shares = 0;
         var connected = new ArrayList<SharedVoiceTimeService.ConnectedMember>();
         for (ParticipantInfo participant : participants.body()) {
             UUID userId = GroupRtcRooms.userId(participant.getIdentity());
             if (participant.getState() != ParticipantInfo.State.ACTIVE || participant.getSid().isBlank()
                     || !SharedVoiceTimeService.mediaAllowed(participant) || userId == null) continue;
             if (groups.memberExists(UUID.fromString(groupId), userId)) {
+                if (participant.getTracksList().stream().anyMatch(track ->
+                        track.getSource() == TrackSource.SCREEN_SHARE && !track.getMuted())) shares++;
                 connected.add(new SharedVoiceTimeService.ConnectedMember(participant.getSid(), userId));
             }
         }
         time.confirmRoom(room.getSid(), connected, checkedAt);
         sessions.observedMembers(room.getSid(), participants.body(), checkedAt);
+        return new RoomCount(connected.size(), shares);
     }
 }

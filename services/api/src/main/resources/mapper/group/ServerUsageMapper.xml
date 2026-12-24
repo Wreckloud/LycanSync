@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lycansync.api.group.mapper.ServerUsageMapper">
+    <insert id="active">
+        INSERT INTO server_active_account(day, user_id) VALUES
+        <foreach collection="users" item="user" separator=",">(#{day}, CAST(#{user, typeHandler=org.apache.ibatis.type.ObjectTypeHandler} AS UUID))</foreach>
+        ON CONFLICT DO NOTHING
+    </insert>
+    <insert id="accumulate">
+        INSERT INTO server_usage_daily(day, active_accounts, uploaded_bytes, downloaded_bytes, peak_voice, peak_shares)
+        SELECT #{day}, count(*), #{uploads}, #{downloads}, #{voice}, #{shares}
+        FROM server_active_account WHERE day = #{day}
+        ON CONFLICT(day) DO UPDATE SET
+            active_accounts = GREATEST(server_usage_daily.active_accounts, EXCLUDED.active_accounts),
+            uploaded_bytes = server_usage_daily.uploaded_bytes + EXCLUDED.uploaded_bytes,
+            downloaded_bytes = server_usage_daily.downloaded_bytes + EXCLUDED.downloaded_bytes,
+            peak_voice = GREATEST(server_usage_daily.peak_voice, EXCLUDED.peak_voice),
+            peak_shares = GREATEST(server_usage_daily.peak_shares, EXCLUDED.peak_shares)
+    </insert>
+    <delete id="forgetBefore">DELETE FROM server_active_account WHERE day &lt; #{day}</delete>
+</mapper>

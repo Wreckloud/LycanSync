@@ -235,7 +235,8 @@ class AccessLinkApplicationIT {
 
         var expired = devices.start("新设备");
         var expiredId = devices.preview(owner, expired.code()).pairing().id();
-        jdbc.sql("UPDATE auth_device_pairing SET expires_at = now() WHERE code = ?").param(expired.code()).update();
+        // 设备配对按应用时钟核对，容器时钟的 now() 可能仍在应用时间之后。
+        jdbc.sql("UPDATE auth_device_pairing SET expires_at = TIMESTAMPTZ 'epoch' WHERE code = ?").param(expired.code()).update();
         assertThatThrownBy(() -> devices.preview(owner, expired.code())).isInstanceOf(AuthException.class);
         assertThatThrownBy(() -> devices.approve(owner, expiredId)).isInstanceOf(AuthException.class);
         assertThat(devices.list(owner)).hasSize(1);

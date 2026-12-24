@@ -26,7 +26,10 @@ public interface ServerManagementMapper {
     void restrict(@Param("id") UUID id, @Param("reason") String reason, @Param("blocked") boolean blocked);
     void ban(@Param("id") UUID id, @Param("now") Instant now);
     void unban(@Param("id") UUID id);
+    ServerManagement.Totals totals();
+    List<ServerManagement.Daily> daily();
+    List<ServerManagement.Activity> history(@Param("offset") int offset, @Param("limit") int limit);
     void appendEvent(@Param("actor") UUID actor, @Param("target") UUID target, @Param("action") String action,
-                     @Param("reason") String reason, @Param("now") Instant now);
+                     @Param("reason") String reason, @Param("related") UUID related, @Param("now") Instant now);
     List<ServerManagement.Event> events(@Param("target") UUID target);
 }

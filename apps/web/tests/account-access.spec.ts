@@ -260,7 +260,7 @@ test('服主可开通建群、停用恢复群组、确认解散及封禁解封',
   const timestamp = '2026-12-06T11:00:00Z';
   const avatar = `data:image/png;base64,${readFileSync(new URL('../src/preview/assets/stardew.png', import.meta.url), 'base64')}`;
   const groups: ManagedGroup[] = [
-    { id: 'friends', name: '周末联机', avatar, restrictedOwnerId: 'member', ownerNickname: '风铃', ownerAvatar: '', memberCount: 8, createdAt: timestamp, suspendedAt: null, suspensionReason: null },
+    { id: 'friends', name: '周末联机', avatar, restrictedOwnerId: 'member', storedBytes: 2097152, ownerNickname: '风铃', ownerAvatar: '', memberCount: 8, createdAt: timestamp, suspendedAt: null, suspensionReason: null },
     { id: 'drawing', name: '一起画画', avatar: '', ownerNickname: '小满', ownerAvatar: '', memberCount: 5, createdAt: timestamp, suspendedAt: timestamp, suspensionReason: 'SERVICE_ENDED' },
   ];
   const members: ManagedMember[] = [
@@ -282,6 +282,19 @@ test('服主可开通建群、停用恢复群组、确认解散及封禁解封',
     const request = route.request();
     const url = new URL(request.url());
     const [resource, id, detail] = url.pathname.split('/').slice(4);
+    if (resource === 'overview') return route.fulfill({ json: {
+      totals: { accounts: 18, groups: 2, storedBytes: 128 * 1024 ** 2 }, pendingRetry: false,
+      media: { voice: 4, shares: 1, sampledAt: timestamp },
+      days: [{ day: '2026-12-06', activeAccounts: 13, uploadedBytes: 8388608, downloadedBytes: 87 * 1024 ** 2, peakVoice: 7, peakShares: 2 },
+        { day: '2026-12-05', activeAccounts: 8, uploadedBytes: 0, downloadedBytes: 2097152, peakVoice: null, peakShares: null }],
+    } });
+    if (resource === 'history') return route.fulfill({ json: {
+      items: [
+        { actor: '小鹿', target: '周末联机', targetId: 'friends', action: 'JOIN_GROUP', related: '风铃', relatedId: 'member', createdAt: timestamp },
+        { actor: '风铃', target: '周末联机', targetId: 'friends', action: 'CREATE_INVITE', createdAt: timestamp },
+        { actor: '服主', target: '风铃', targetId: 'member', action: 'SET_GROUP_SLOTS', reason: '0 → 2', createdAt: timestamp },
+      ], hasMore: false,
+    } });
     if (resource === 'creation') {
       if (request.method() === 'PUT') canCreate = request.postDataJSON().membersCanCreateGroups;
       return route.fulfill({ json: { membersCanCreateGroups: canCreate } });
@@ -351,6 +364,17 @@ test('服主可开通建群、停用恢复群组、确认解散及封禁解封',
   await expect(creation).toHaveAttribute('data-slide-ended', 'false');
   await page.locator('.settings-block').filter({ has: creation }).screenshot({ path: testInfo.outputPath('server-management-entry.png'), animations: 'disabled' });
 
+  for (const title of ['运行统计', '管理记录']) {
+    await page.getByRole('button', { name: title, exact: true }).click();
+    const panel = page.getByRole('dialog', { name: title });
+    if (title === '运行统计') {
+      await expect(panel.getByText(/18 个账号/)).toBeVisible();
+      await expect(panel.getByText('87 MiB')).toBeVisible();
+      await expect(panel.getByText('—')).toHaveCount(2);
+    } else await expect(panel.getByText(/邀请人 风铃/)).toBeVisible();
+    await panel.screenshot({ path: testInfo.outputPath(title === '运行统计' ? 'overview.png' : 'history.png'), animations: 'disabled' });
+    await panel.getByRole('button', { name: '关闭' }).click();
+  }
   await page.getByRole('button', { name: '群组管理', exact: true }).click();
   const groupDialog = page.getByRole('dialog', { name: '群组管理' });
   const groupAvatar = groupDialog.locator('.management-group-avatar img');
@@ -413,6 +437,8 @@ test('服主可开通建群、停用恢复群组、确认解散及封禁解封',
   await expect(memberDialog.getByText('建群额度 · 可用 2 · 已用 0')).toBeVisible();
   await memberDialog.getByRole('button', { name: '限制使用', exact: true }).click();
   await memberDialog.getByLabel('限制原因').fill('等待复核');
+  await memberDialog.getByText('同时暂停附件下载', { exact: true }).click();
+  await expect(memberDialog.getByLabel('同时暂停附件下载')).not.toBeChecked();
   await memberDialog.getByLabel('同时暂停附件下载').check();
   await memberDialog.screenshot({ path: testInfo.outputPath('restrict.png'), animations: 'disabled' });
   await memberDialog.getByRole('button', { name: '确认限制使用' }).click();

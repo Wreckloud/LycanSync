@@ -6,6 +6,7 @@ import com.lycansync.api.chat.dto.ChatAttachmentResponse;
 import com.lycansync.api.chat.dto.ChatImageSize;
 import com.lycansync.api.chat.dto.ChatMessageResponse;
 import com.lycansync.api.chat.dto.ChatReplyResponse;
+import com.lycansync.api.chat.event.ChatFileStored;
 import com.lycansync.api.chat.event.ChatMessageCreatedEvent;
 import com.lycansync.api.chat.mapper.ChatMapper;
 import com.lycansync.api.chat.model.ChatFileAttachment;
@@ -323,6 +324,7 @@ public class ChatFileService {
         }
         mapper.insertFileAttachment(new ChatFileAttachment(attachmentId, messageId, uploadId, fileName, byteSize));
         quotaService.complete(uploadId, byteSize);
+        events.publishEvent(new ChatFileStored(byteSize));
         if (replacement != null) return replies.response(groupId, mapper.findMessage(groupId, messageId));
         events.publishEvent(new ChatMessageCreatedEvent(groupId));
         if (declaredMessageId != null) return replies.response(groupId, declaration(groupId, declaredMessageId));

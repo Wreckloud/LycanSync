@@ -18,6 +18,7 @@ import com.lycansync.api.chat.service.ChatStreamService;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import com.lycansync.api.group.service.ServerUsageService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -134,6 +135,7 @@ class ChatApplicationIT {
 
     @Autowired
     private JdbcClient jdbc;
+    @Autowired private ServerUsageService usage;
 
     @Autowired
     private MockMvc mvc;
@@ -756,6 +758,11 @@ class ChatApplicationIT {
         String cursor = reply.path("id").asText();
         mvc.perform(get(attachment + "/thumbnail").header(HttpHeaders.AUTHORIZATION, "Bearer " + member))
                 .andExpect(status().isOk());
+        UUID memberId = authService.authenticate(member).id();
+        jdbc.sql("UPDATE app_user SET restriction_reason = '只读', downloads_blocked = true WHERE id = ?").param(memberId).update();
+        mvc.perform(get(attachment).header(HttpHeaders.AUTHORIZATION, "Bearer " + member)).andExpect(status().isForbidden());
+        mvc.perform(get(attachment + "/thumbnail").header(HttpHeaders.AUTHORIZATION, "Bearer " + member)).andExpect(status().isForbidden());
+        jdbc.sql("UPDATE app_user SET restriction_reason = NULL, downloads_blocked = false WHERE id = ?").param(memberId).update();
         mvc.perform(delete(base + "/messages/" + id).header(HttpHeaders.AUTHORIZATION, "Bearer " + member))
                 .andExpect(status().isNotFound());
 
@@ -1173,6 +1180,8 @@ class ChatApplicationIT {
 
     @Test
     void shouldPersistOriginalFileBytesAndReturnExistingMessageWhenRetried() throws Exception {
+        usage.flush();
+        jdbc.sql("TRUNCATE server_active_account, server_usage_daily").update();
         String token = localAuth.register(new LocalRegistrationRequest("Owner", PASSWORD)).sessionToken();
         String groupId = createGroup(token);
         UUID uploadId = UUID.randomUUID();
@@ -1210,6 +1219,13 @@ class ChatApplicationIT {
         String retried = sendFile(groupId, token, uploadId, "报告.bin", "说明", original)
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         assertThat(objectMapper.readTree(retried).path("id").asText()).isEqualTo(messageId);
+        mvc.perform(get("/api/groups/{groupId}/files/{attachmentId}", groupId, attachmentId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token).header(HttpHeaders.RANGE, "bytes=1-3"))
+                .andExpect(status().isPartialContent());
+        usage.flush();
+        assertThat(jdbc.sql("SELECT uploaded_bytes FROM server_usage_daily").query(Long.class).single()).isEqualTo(7);
+        assertThat(jdbc.sql("SELECT downloaded_bytes FROM server_usage_daily").query(Long.class).single()).isEqualTo(10);
+        assertThat(jdbc.sql("SELECT active_accounts FROM server_usage_daily").query(Integer.class).single()).isEqualTo(1);
         assertThat(jdbc.sql("SELECT count(*) FROM chat_message WHERE type = 'FILE'")
                 .query(Long.class).single()).isEqualTo(1L);
     }

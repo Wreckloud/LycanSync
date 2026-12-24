@@ -11,6 +11,7 @@ import com.lycansync.api.auth.model.AuthUser;
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.common.error.ApiErrorCode;
 import com.lycansync.api.group.event.GroupChangedEvent;
+import com.lycansync.api.group.event.ManagementAction;
 import com.lycansync.api.group.mapper.GroupMapper;
 import com.lycansync.api.group.model.GroupRole;
 import com.lycansync.api.rtc.service.GroupRtcAccessService;
@@ -113,6 +114,7 @@ public class AccountLifecycleService {
                 throw invalid("服主身份发生变化，请重新发起转让");
             }
             accounts.clearTransfer();
+            events.publishEvent(new ManagementAction(user.id(), user.id(), "TRANSFER_SERVER", state.ownerId()));
             accounts.revokePendingLinks(now());
             return users.findUserProfile(user.id());
         });
@@ -137,12 +139,14 @@ public class AccountLifecycleService {
                 if (accounts.closeAccount(user.id(), now()) != 1) throw invalid("账号状态已经变化");
                 qqIdentities.deleteByUserId(user.id());
                 accounts.revokeSessions(user.id());
+                events.publishEvent(new ManagementAction(user.id(), user.id(), "CLOSE_ACCOUNT", null));
                 events.publishEvent(new SessionsRevokedEvent(user.id()));
                 accounts.revokeLinks(user.id(), now());
                 if (user.id().equals(state().transferTargetId())) accounts.clearTransfer();
                 // 清除基础资料但保留消息及成员关系；当前成员资格统一排除已注销账号。
                 for (var group : memberships) {
                     groups.touchGroup(group.id(), now());
+                    events.publishEvent(new ManagementAction(user.id(), group.id(), "LEAVE_GROUP", null));
                     events.publishEvent(new GroupChangedEvent(group.id(), false));
                 }
                 closureBudget(connection, deadline);

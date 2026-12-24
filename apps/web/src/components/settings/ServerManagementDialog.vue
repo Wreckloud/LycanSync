@@ -2,7 +2,9 @@
 import { computed, nextTick, onMounted, onScopeDispose, ref } from 'vue';
 import { ChevronRight, Trash2, UsersRound, X } from '@lucide/vue';
 import { ApiRequestError } from '../../auth/authApi';
-import { managementRequest, suspensionLabels, type ManagedGroup, type ManagedMember, type ManagementEvent, type ManagementPage, type SuspensionReason } from '../../settings/serverManagement';
+import { formatAttachmentSize } from '../../chat/chatMedia';
+import ServerActivityPanel from './ServerActivityPanel.vue';
+import { eventLabel, eventReason, managementTitles, type ManagementMode, managementRequest, suspensionLabels, type ManagedGroup, type ManagedMember, type ManagementEvent, type ManagementPage, type SuspensionReason } from '../../settings/serverManagement';
 import { readWithRetry } from '../../auth/readWithRetry';
 import { useListEnd } from '../useListEnd';
 import Avatar from '../Avatar.vue';
@@ -12,7 +14,7 @@ import { keepDialogFocus } from '../dialogFocus';
 import { useBackdropDismiss } from '../useBackdropDismiss';
 
 type Operation = 'suspend' | 'resume' | 'dissolve' | 'ban' | 'unban' | 'slots' | 'restrict' | 'restore' | 'handover';
-const props = defineProps<{ mode: 'groups' | 'members' }>();
+const props = defineProps<{ mode: ManagementMode }>();
 const emit = defineEmits<{ close: []; denied: [message: string] }>();
 const dialog = ref<HTMLElement>();
 const search = ref('');
@@ -55,11 +57,8 @@ const actionDescription: Record<Operation, string> = {
   ban: '该账号会退出本服和语音。保留账号资料、历史消息和群内资格。',
   unban: '该账号可以重新登录本服。',
 };
-const eventLabel: Record<string, string> = {
-  RESTRICT_MEMBER: '限制使用', RESTRICT_DOWNLOADS: '限制使用和下载', RESTORE_MEMBER: '解除限制', HANDOVER_GROUP: '交接群主',
-  SET_GROUP_SLOTS: '调整建群额度', SUSPEND_GROUP: '停用群组', RESUME_GROUP: '恢复群组', BAN_MEMBER: '封禁账号', UNBAN_MEMBER: '解除封禁' };
 const backdrop = useBackdropDismiss(close);
-const title = computed(() => props.mode === 'groups' ? '群组管理' : '成员管理');
+const title = computed(() => managementTitles[props.mode]);
 
 function close() { if (!busy.value) emit('close'); }
 function escape() { if (!busy.value && operation.value) operation.value = undefined; else close(); }
@@ -208,7 +207,10 @@ async function apply() {
   } finally { busy.value = false; }
 }
 
-onMounted(() => { dialog.value?.focus(); void load(); });
+onMounted(() => {
+  dialog.value?.focus();
+  if (props.mode === 'members' || props.mode === 'groups') void load();
+});
 onScopeDispose(() => { lifetime.abort(); listRequest?.abort(); eventRequest?.abort(); });
 </script>
 
@@ -219,12 +221,13 @@ onScopeDispose(() => { lifetime.abort(); listRequest?.abort(); eventRequest?.abo
         <h2 id="management-title">{{ title }}</h2>
         <button type="button" class="dialog-close" :disabled="busy" @click="close"><X :size="16" aria-hidden="true" />关闭</button>
       </header>
-      <form class="management-search" @submit.prevent="submitSearch">
+      <ServerActivityPanel v-if="mode === 'history' || mode === 'overview'" :mode="mode" @denied="emit('denied', $event)" />
+      <form v-else class="management-search" @submit.prevent="submitSearch">
         <input v-model="search" type="search" :aria-label="mode === 'groups' ? '搜索群组' : '搜索成员'" :placeholder="mode === 'groups' ? '搜索群名或群主' : '搜索昵称或账号 ID'" maxlength="100" :disabled="busy" />
         <button type="submit" class="settings-button" :disabled="busy">搜索</button>
       </form>
       <InlineFeedback :status="notice" />
-      <div ref="list" class="management-list" :aria-busy="loading">
+      <div v-if="mode === 'groups' || mode === 'members'" ref="list" class="management-list" :aria-busy="loading">
         <p v-if="!loading && !listError && !items.length" class="management-meta">{{ query ? '没有找到匹配的记录。' : '暂无记录。' }}</p>
         <article v-for="item in items" :key="item.id" class="management-row">
           <div class="management-heading">
@@ -235,7 +238,7 @@ onScopeDispose(() => { lifetime.abort(); listRequest?.abort(); eventRequest?.abo
             <Avatar v-else class="management-avatar" :src="item.avatar" :icon-size="20" />
             <div class="management-identity">
               <strong :title="name(item)">{{ name(item) }}</strong>
-              <small v-if="'ownerNickname' in item" class="management-meta">群主 {{ item.ownerNickname }} · {{ item.memberCount }} 人</small>
+              <small v-if="'ownerNickname' in item" class="management-meta">群主 {{ item.ownerNickname }} · {{ item.memberCount }} 人<template v-if="item.storedBytes != null"> · {{ formatAttachmentSize(item.storedBytes) }}</template></small>
               <small v-else-if="item.administrator" class="management-meta">服主</small>
             </div>
             <small v-if="'suspendedAt' in item && item.suspendedAt" class="management-status">已停用</small>
@@ -256,7 +259,7 @@ onScopeDispose(() => { lifetime.abort(); listRequest?.abort(); eventRequest?.abo
               </template>
               <InlineFeedback :message="detailsError" :pending="readingHistory ? '正在读取操作记录…' : ''" />
               <ul v-if="history.length" class="management-history" aria-label="最近的管理操作">
-                <li v-for="(event, index) in history" :key="index">{{ event.actorNickname }} {{ date(event.createdAt) }} {{ eventLabel[event.action] }}<template v-if="event.reason"> · {{ suspensionLabels[event.reason as SuspensionReason] ?? event.reason }}</template></li>
+                <li v-for="(event, index) in history" :key="index">{{ event.actorNickname }} {{ date(event.createdAt) }} {{ eventLabel[event.action] }}<template v-if="event.reason"> · {{ eventReason(event.reason) }}</template></li>
               </ul>
               <div v-if="!operation && !staleIds.has(item.id)" class="management-actions" :class="{ 'management-group-actions': 'name' in item }">
                 <template v-if="'name' in item">
@@ -276,7 +279,10 @@ onScopeDispose(() => { lifetime.abort(); listRequest?.abort(); eventRequest?.abo
                 <label v-if="operation === 'slots'" class="settings-field">可用额度<input v-model.number="available" type="number" min="0" step="1" required :disabled="busy" /></label>
                 <template v-if="operation === 'restrict'">
                   <label class="settings-field">限制原因<input v-model="restriction" maxlength="100" required :disabled="busy" /></label>
-                  <label class="settings-toggle">同时暂停附件下载<input v-model="downloadsBlocked" type="checkbox" :disabled="busy" /></label>
+                  <div class="settings-toggle">
+                    <span>同时暂停附件下载</span>
+                    <input v-model="downloadsBlocked" type="checkbox" aria-label="同时暂停附件下载" :disabled="busy" />
+                  </div>
                 </template>
                 <label v-if="operation === 'handover'" class="settings-field">接任成员账号 ID<input v-model="memberId" required maxlength="36" :disabled="busy" /></label>
                 <label v-if="operation === 'dissolve' || operation === 'handover'" class="settings-field">输入完整群名确认<input v-model="confirmation" :disabled="busy" maxlength="100" /></label>

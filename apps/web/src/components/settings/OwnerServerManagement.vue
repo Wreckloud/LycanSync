@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onScopeDispose, ref, watch } from 'vue';
 import { ApiRequestError } from '../../auth/authApi';
-import { managementRequest, type GroupCreationPolicy } from '../../settings/serverManagement';
+import { managementTitles, type ManagementMode, managementRequest, type GroupCreationPolicy } from '../../settings/serverManagement';
 import { useSettingsRead } from '../../settings/useSettingsRead';
 import DialogTransition from '../DialogTransition.vue';
 import InlineFeedback from '../InlineFeedback.vue';
@@ -9,9 +9,7 @@ import ServerManagementDialog from './ServerManagementDialog.vue';
 
 const props = defineProps<{ active: boolean }>();
 const emit = defineEmits<{ denied: [message: string] }>();
-const mode = ref<'groups' | 'members'>();
-const groupsButton = ref<HTMLButtonElement>();
-const membersButton = ref<HTMLButtonElement>();
+const mode = ref<ManagementMode>();
 const trigger = ref<HTMLButtonElement>();
 const saving = ref(false);
 const saveError = ref('');
@@ -25,8 +23,8 @@ const { value: invitationPolicy, loading: readingInvitations } = invitations;
 const invitationSaving = ref(false);
 const invitationError = ref('');
 
-function open(next: 'groups' | 'members') {
-  trigger.value = next === 'groups' ? groupsButton.value : membersButton.value;
+function open(next: ManagementMode, event: MouseEvent) {
+  trigger.value = event.currentTarget as HTMLButtonElement;
   mode.value = next;
 }
 
@@ -94,8 +92,7 @@ onScopeDispose(() => lifetime.abort());
   <section class="settings-block">
     <h2>群组与成员</h2>
     <div class="management-entries">
-      <button ref="groupsButton" type="button" class="settings-button" @click="open('groups')">群组管理</button>
-      <button ref="membersButton" type="button" class="settings-button" @click="open('members')">成员管理</button>
+      <button v-for="(label, key) in managementTitles" :key="key" type="button" class="settings-button" @click="open(key, $event)">{{ label }}</button>
     </div>
     <div class="settings-toggle">
       <span><strong>允许普通成员创建群聊</strong><small>关闭后普通成员需有建群额度。加入群聊不消耗额度。</small></span>
