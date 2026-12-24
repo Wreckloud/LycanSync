@@ -98,6 +98,16 @@ for (const side of ['左', '右']) test(`靠${side}时纯文字修改保留发�
   await expect(row.locator('.chat-edited')).toHaveCount(0);
   const originalBounds = await row.boundingBox();
   await row.screenshot({ path: testInfo.outputPath('time-rest.png'), animations: 'disabled' });
+  const actions = row.locator('.chat-message-actions');
+  for (const dismiss of ['outside', 'escape']) {
+    await row.locator('.chat-message-content').click({ button: 'right' });
+    await expect(actions).toHaveJSProperty('popover', 'auto');
+    if (dismiss === 'outside') await input.click();
+    else await page.keyboard.press('Escape');
+    await expect(actions).toHaveJSProperty('popover', null);
+    await expect(actions).toHaveCSS('border-top-width', '0px');
+    expect(await row.boundingBox()).toEqual(originalBounds);
+  }
   await row.hover();
   await expect(more).toHaveCSS('opacity', '1');
   await expect(row.locator('.chat-message-action:visible')).toHaveClass([
@@ -108,7 +118,14 @@ for (const side of ['左', '右']) test(`靠${side}时纯文字修改保留发�
   await stamp.hover();
   await expect(hint).toHaveText(/年\d+月\d+日周. 20:34:09/);
   expect(await row.boundingBox()).toEqual(originalBounds);
-  await more.click();
+  await more.hover();
+  await page.mouse.down();
+  const opacity = await actions.evaluate(async bar => {
+    await Promise.all(bar.getAnimations({ subtree: true }).map(animation => animation.finished));
+    return [...bar.querySelectorAll(':scope > button')].map(button => getComputedStyle(button).opacity);
+  });
+  await page.mouse.up();
+  expect(opacity).toEqual(['1', '1', '1']);
   await expect(hint).toHaveCount(0);
   await expect(menu.getByRole('button')).toHaveClass([/chat-edit-action/, /chat-delete-action/]);
   await expect(menu).toHaveCSS('box-shadow', 'none');

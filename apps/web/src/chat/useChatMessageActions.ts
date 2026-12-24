@@ -65,7 +65,8 @@ export function useChatMessageActions(messages: Ref<readonly unknown[]>) {
         dialog.close();
         dialog.replaceWith(menu);
       } else {
-        queueMicrotask(() => { if (!menu.matches(':popover-open')) menu.removeAttribute('popover'); });
+        // 点外部或按 Esc 时，beforetoggle 的微任务仍处于打开状态。绘制前再检查，避免误清刚重开的菜单。
+        requestAnimationFrame(() => { if (!menu.matches(':popover-open')) menu.removeAttribute('popover'); });
       }
       menu.classList.remove('is-menu-open');
       row.style.removeProperty('--action-space');

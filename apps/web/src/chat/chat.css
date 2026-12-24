@@ -100,7 +100,7 @@
 .chat-more-menu, .chat-message-actions.is-menu-open > .chat-more-action { display: none; }
 .chat-message-actions.is-menu-open > .chat-more-menu { display: contents; }
 .chat-message:hover .chat-message-action:not(:disabled), .chat-message-action:focus-visible { opacity: 1; pointer-events: auto; }
-.message-list:active .chat-message-action:not(:hover) { opacity: 0; }
+.message-list:active .chat-message-actions:not(:active) .chat-message-action:not(:hover) { opacity: 0; }
 .chat-message-action:is(:hover, :focus-visible), .chat-reply-dismiss:is(:hover, :focus-visible) { color: var(--text); }
 .chat-message.is-holding, .chat-message:has(.is-menu-open) { user-select: none; }
 .chat-action-dialog {
