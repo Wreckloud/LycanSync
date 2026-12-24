@@ -1269,14 +1269,15 @@ ipcMain.on('chat:unsubscribe', (event, id) => {
   if (trustedSender(event) && chatStream?.id === id) stopChatStream();
 });
 
-ipcMain.on('chat:notice:show', (event, groupId, groupName, count, preview, hideOnMonitor) => {
+ipcMain.on('chat:notice:show', (event, groupId, groupName, count, preview, hideOnMonitor, priorityMessageId) => {
   if (!trustedSender(event) || closing || !sessionToken || typeof groupId !== 'string' || !chatNoticeGroupId.test(groupId)
       || typeof groupName !== 'string' || groupName.length > 160 || !Number.isSafeInteger(count) || count < 1
+      || (priorityMessageId !== undefined && (typeof priorityMessageId !== 'string' || !chatNoticeGroupId.test(priorityMessageId)))
       || typeof hideOnMonitor !== 'boolean' || (preview !== undefined && (typeof preview !== 'string' || preview.length > 320))) return;
   const revision = sessionRevision;
-  desktopTray.showChatNotice(groupId, groupName, count, (window, id) => {
-    if (sessionRevision === revision && sessionToken) window.webContents.send('chat:notice:open', id);
-  }, preview, hideOnMonitor);
+  desktopTray.showChatNotice(groupId, groupName, count, (window, id, messageId) => {
+    if (sessionRevision === revision && sessionToken) window.webContents.send('chat:notice:open', id, messageId);
+  }, preview, hideOnMonitor, priorityMessageId);
 });
 ipcMain.on('chat:notice:dismiss', (event, groupId) => {
   if (!trustedSender(event) || (groupId !== null && (typeof groupId !== 'string' || !chatNoticeGroupId.test(groupId)))) return;

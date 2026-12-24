@@ -180,6 +180,30 @@ test('群聊仅在后台无声通知，点击超时横幅对应的通知仍可�
   assert.equal(opened.length, 1);
 });
 
+test('普通消息不覆盖当前提及，通知点击携带原消息 ID，关闭后恢复普通提醒', context => {
+  const f = fixture(context);
+  f.window.focused = false;
+  const opened = [];
+  const open = (_, group, message) => opened.push([group, message]);
+  const send = (group, count, preview, id) => f.manager.showChatNotice(group, '群聊', count, open, preview, false, id);
+  send('A', 1, '小狼：@你 今晚来吗？', 'first');
+  send('B', 1, '小鹿：到了');
+  send('A', 2, '阿云：我也到了');
+  assert.equal(f.remoteNotices.length, 2);
+  assert.ok(!f.remoteNotices[0].closed);
+  f.remoteNotices[0].emit('click');
+  assert.deepEqual(opened, [['A', 'first']]);
+  f.window.focused = false;
+  send('A', 3, undefined, 'second');
+  send('A', 4, undefined, 'third');
+  assert.equal(f.remoteNotices[2].closed, true);
+  f.remoteNotices[2].emit('click');
+  f.remoteNotices[3].emit('close', { reason: 'userCanceled' });
+  send('A', 5, '普通消息');
+  assert.equal(f.remoteNotices[4].options.body, '普通消息');
+  assert.deepEqual(opened, [['A', 'first']]);
+});
+
 test('默认共享整屏也显示消息，启用隐藏后仅在整屏采集期间隐藏', context => {
   const f = fixture(context);
   f.window.focused = false;

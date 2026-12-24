@@ -1768,6 +1768,55 @@ class ChatApplicationIT {
     }
 
     @Test
+    void offlineReplyAndMentionShareOneReminderAndRevocationBlocksLateReceipts() throws Exception {
+        String host = localAuth.register(new LocalRegistrationRequest("MixedHost", PASSWORD)).sessionToken();
+        String desktop = localAuth.register(new LocalRegistrationRequest("MixedReader", PASSWORD)).sessionToken();
+        String phone = localAuth.login(new LocalLoginRequest("MixedReader", PASSWORD)).sessionToken();
+        String group = createGroup(host);
+        addFriend(group, host, desktop);
+        String messages = "/api/groups/" + group + "/messages";
+        var recipient = authService.authenticate(desktop);
+        String original = UUID.randomUUID().toString(), reply = UUID.randomUUID().toString();
+        mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + desktop)
+                .param("messageId", original).param("content", "有人吗")).andExpect(status().isCreated());
+        var offline = unreadActivity(phone);
+        for (int i = 0; i < 32; i++) {
+            mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + host)
+                    .param("content", "离线消息" + i)).andExpect(status().isCreated());
+        }
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + host)
+                    .param("messageId", reply).param("replyToMessageId", original)
+                    .param("content", "@" + recipient.nickname() + " 在").param("mentionUserIds", recipient.id().toString()))
+                    .andExpect(status().isCreated());
+        }
+        var recovered = objectMapper.readTree(mvc.perform(asyncDispatch(waitForActivity(phone, offline)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].preview.messageId").value(reply))
+                .andReturn().getResponse().getContentAsString()).get(0);
+        assertThat(recovered.path("unreadCount").asInt()).isEqualTo(33);
+        assertThat(recovered.path("unreadMessageIds").size()).isEqualTo(30);
+        assertThat(recovered.path("priorityMessageId").asText()).isEqualTo(reply);
+        assertThat(jdbc.sql("SELECT count(*) FROM chat_message WHERE id = :id")
+                .param("id", UUID.fromString(reply)).query(Long.class).single()).isOne();
+
+        var receipt = objectMapper.writeValueAsString(Map.of("groupId", group,
+                "membershipId", recovered.path("membershipId").asText(), "messageId", reply));
+        authService.logout(phone);
+        setNotifications(phone, recovered, "MUTED").andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/chat/activity/priority-seen").contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + phone).content(receipt)).andExpect(status().isUnauthorized());
+        assertThat(unreadActivity(desktop).path("priorityMessageId").asText()).isEqualTo(reply);
+        mvc.perform(delete("/api/groups/{group}/members/{user}", group, recipient.id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + host)).andExpect(status().isNoContent());
+        addFriend(group, host, desktop);
+        mvc.perform(post("/api/chat/activity/priority-seen").contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + desktop).content(receipt)).andExpect(status().isConflict());
+        var rejoined = unreadActivity(desktop);
+        assertThat(rejoined.has("priorityMessageId")).isFalse();
+        assertThat(rejoined.path("unreadCount").asInt()).isZero();
+    }
+
+    @Test
     void notificationSettingsFollowMembershipAndPrioritizeRepliesWithoutAdvancingReadPosition() throws Exception {
         String owner = localAuth.register(new LocalRegistrationRequest("NoticeHost", PASSWORD)).sessionToken();
         String desktop = localAuth.register(new LocalRegistrationRequest("NoticeReader", PASSWORD)).sessionToken();

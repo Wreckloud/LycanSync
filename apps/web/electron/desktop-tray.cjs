@@ -15,6 +15,7 @@ function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, g
   let remoteRequestNotice;
   let remoteControlActive = false;
   const chatNotices = new Map();
+  const priorityNotices = new WeakSet();
   // Windows 在后台创建横幅。即使同群已有更新的通知，旧正文也可能还没显示。
   const pendingChatNotices = new WeakSet();
 
@@ -92,7 +93,9 @@ function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, g
     if (notice && !pendingChatNotices.has(notice)) notice.close();
   }
 
-  function showChatNotice(groupId, groupName, count, openChat, preview, hideOnMonitor) {
+  function showChatNotice(groupId, groupName, count, openChat, preview, hideOnMonitor, priorityMessageId) {
+    // 只保护通知中心仍保留的提醒。用户关闭后，同群普通通知仍按偏好展示。
+    if (!priorityMessageId && priorityNotices.has(chatNotices.get(groupId))) return;
     dismissChatNotice(groupId);
     const window = notificationWindow();
     if (!window) return;
@@ -103,6 +106,7 @@ function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, g
       const notice = new Notification({ title: body ? `${title}（${count} 条未读）` : title,
         body: body || `${count} 条新消息未读`, silent: true });
       chatNotices.set(groupId, notice);
+      if (priorityMessageId) priorityNotices.add(notice);
       const forget = () => {
         if (chatNotices.get(groupId) === notice) chatNotices.delete(groupId);
       };
@@ -125,7 +129,7 @@ function createDesktopTray({ Tray, Menu, Notification, iconPath, settingsPath, g
         if (chatNotices.get(groupId) !== notice || quitting || getWindow() !== window || window.isDestroyed()) return;
         forget();
         show();
-        openChat(window, groupId);
+        openChat(window, groupId, priorityMessageId);
       });
       notice.show();
     } catch {

@@ -58,7 +58,7 @@ it('按最新快照覆盖计数，另一端读过后清理提醒并忽略迟到�
     expect(playMessageSound).not.toHaveBeenCalled();
     responses[1]({ cursor: 2, unreadCount: 2, lastUnreadSequence: 2, unreadMessageIds: ['old', 'new'],
       preview: { messageId: 'new', type: 'TEXT', senderNickname: '小狼', content: '晚上开黑吗？' } });
-    await vi.waitFor(() => expect(showChatNotice).toHaveBeenCalledExactlyOnceWith('group', '群聊', 2, '小狼：晚上开黑吗？', false));
+    await vi.waitFor(() => expect(showChatNotice).toHaveBeenCalledExactlyOnceWith('group', '群聊', 2, '小狼：晚上开黑吗？', false, undefined));
     expect(snapshots.get('group')).not.toHaveProperty('preview');
     reading.value = 'group';
     expect(unread.get('group')).toBe(2);
@@ -77,7 +77,7 @@ it('按最新快照覆盖计数，另一端读过后清理提醒并忽略迟到�
   } finally { scope.stop(); }
 });
 
-it('不同群独立控制提醒，积压不弹窗，回复优先且后续普通消息不重复播放', async () => {
+it('不同群独立控制提醒，积压不弹窗，普通新消息不会重播旧回复', async () => {
   vi.stubGlobal('window', new EventTarget());
   setMultiDeviceEnabled(true);
   const playMessageSound = vi.fn(), showChatNotice = vi.fn(), dismissChatNotice = vi.fn();
@@ -102,8 +102,10 @@ it('不同群独立控制提醒，积压不弹窗，回复优先且后续普通�
     await deliver(2);
     await deliver(3, 3);
     await deliver(4, 3);
-    expect(showChatNotice.mock.calls.map(call => call[0])).toEqual(['ALL', 'ALL', 'PRIORITY']);
-    expect(playMessageSound).toHaveBeenCalledTimes(3);
+    expect(showChatNotice.mock.calls.map(call => [call[0], call[5]])).toEqual([
+      ['ALL', undefined], ['ALL', 'reply'], ['PRIORITY', 'reply'], ['ALL', undefined],
+    ]);
+    expect(playMessageSound).toHaveBeenCalledTimes(4);
     expect([...unread.values()]).toEqual([4, 4, 4]);
     send[4](Response.json([{ groupId: 'PRIORITY', membershipId: 'PRIORITY', cursor: 4,
       notifications: { membershipId: 'PRIORITY', mode: 'MUTED' } }]));
@@ -160,11 +162,11 @@ it('确认整屏立即收起旧提醒，换源间隙收到的在途正文不传�
     pending.value = true;
     expect(dismissChatNotice).toHaveBeenCalledWith(null);
     messages[0]();
-    await vi.waitFor(() => expect(showChatNotice).toHaveBeenCalledWith('group', '群聊', 1, undefined, true));
+    await vi.waitFor(() => expect(showChatNotice).toHaveBeenCalledWith('group', '群聊', 1, undefined, true, undefined));
     expect(playMessageSound).toHaveBeenCalledOnce();
     pending.value = false;
     messages[1]();
-    await vi.waitFor(() => expect(showChatNotice).toHaveBeenLastCalledWith('group', '群聊', 2, '小狼：消息', true));
+    await vi.waitFor(() => expect(showChatNotice).toHaveBeenLastCalledWith('group', '群聊', 2, '小狼：消息', true, undefined));
   } finally { scope.stop(); setHideChatPreviewOnMonitor(false); }
 });
 

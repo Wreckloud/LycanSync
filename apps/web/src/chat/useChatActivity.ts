@@ -81,14 +81,14 @@ export function useChatActivity({ desktop, playMessageSound, monitorSharePending
     void listen();
   }
 
-  function notify(groupId: string, count: number, priority: boolean, preview?: ChatMessagePreview) {
+  function notify(groupId: string, count: number, priorityMessageId?: string, preview?: ChatMessagePreview) {
     if (!desktop || !desktopChatNotificationsEnabled.value) return;
     const mode = notifications.get(groupId)?.mode;
-    if (mode === 'MUTED' || (mode === 'PRIORITY' && !priority)) return;
+    if (mode === 'MUTED' || (mode === 'PRIORITY' && !priorityMessageId)) return;
     playMessageSound();
     const hide = hideChatPreviewOnMonitor.value;
     desktop.showChatNotice(groupId, getGroupName(groupId) ?? '', count,
-      includePreview() && !(hide && monitorSharePending()) ? chatNotificationText(preview) : undefined, hide);
+      includePreview() && !(hide && monitorSharePending()) ? chatNotificationText(preview) : undefined, hide, priorityMessageId);
   }
 
   function applySnapshot(group: UnreadSnapshot, preview?: ChatMessagePreview) {
@@ -108,10 +108,9 @@ export function useChatActivity({ desktop, playMessageSound, monitorSharePending
     }
     if ((lastUnreadSequence ?? 0) > (previous.lastUnreadSequence ?? 0)
         && groupId !== getReadingGroup()) {
-      // 同一批次里后来的普通消息不应盖掉回复，也不能把积压回复反复弹出。
-      if (!group.priorityMessageId || (group.prioritySequence ?? 0) > (previous.lastUnreadSequence ?? 0)) {
-        notify(groupId, unreadCount, !!group.priorityMessageId, preview);
-      }
+      // 服务端优先返回尚未看过的提醒。普通新消息到达时不能把旧提醒当成新正文。
+      const earlier = group.priorityMessageId && (group.prioritySequence ?? 0) <= (previous.lastUnreadSequence ?? 0);
+      notify(groupId, unreadCount, earlier ? undefined : group.priorityMessageId, earlier ? undefined : preview);
     } else if (previous.unreadCount) {
       // 编辑、删除或其他设备已读都可能使之前展示的正文失效。
       desktop?.dismissChatNotice(groupId);
@@ -170,8 +169,7 @@ export function useChatActivity({ desktop, playMessageSound, monitorSharePending
           const count = (unread.get(groupId) ?? 0) + newMessages;
           unread.set(groupId, count);
           if (group.priorityMessageId) priorities.set(groupId, group.priorityMessageId);
-          else if (priorities.has(groupId)) continue;
-          notify(groupId, count, !!group.priorityMessageId, preview);
+          notify(groupId, count, group.priorityMessageId, preview);
         }
         cursors = nextCursors;
       } catch {
@@ -181,7 +179,7 @@ export function useChatActivity({ desktop, playMessageSound, monitorSharePending
     }
   }
 
-  const removeOpenListener = desktop?.onOpenChatNotice(id => openGroup(id, priorities.get(id)));
+  const removeOpenListener = desktop?.onOpenChatNotice(openGroup);
   watch(multiDeviceEnabled, () => {
     cursors = undefined;
     snapshots.clear();
