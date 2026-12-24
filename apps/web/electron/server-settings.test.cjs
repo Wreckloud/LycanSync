@@ -82,7 +82,7 @@ function desktopSettingsFixture() {
     trustedSender: () => context.trusted,
     loadSession: async () => undefined,
     saveServerSettings: async () => { calls.push('save'); },
-    parseAccessLink, parseManualAccessLink,
+    parseAccessLink, parseManualAccessLink, formatAccessLink,
     safeStorage: { isEncryptionAvailable: () => true, encryptString: (value) => Buffer.from(value) },
     mkdir: async () => {}, writeFile: async () => {}, rename: async () => {}, unlink: async () => {},
     accessLinkFile: 'pending-access.bin', randomUUID: () => 'fixture',
@@ -176,7 +176,7 @@ test('旧邀请恢复错误只提示一次，新群邀请优先领取', () => {
   assert.throws(() => take({}), /无法读取邀请链接/);
   assert.equal(take({}), null);
   state.pendingAccessError = true;
-  const group = { server: offer.server, groupCode: 'Group-Only-Code1' };
+  const group = { server: offer.server, groupCode: 'g'.repeat(43) };
   events.get('second-instance')({}, ['synthetic.exe', formatAccessLink(group)]);
   assert.deepEqual(pushed, [['auth:access:offer', group]]);
   assert.deepEqual(take({}), group);

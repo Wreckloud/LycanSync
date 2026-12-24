@@ -56,19 +56,17 @@ describe('浏览器账号入口', () => {
     expect(fetchMock.mock.calls.map(call => call[0])).toEqual(['/api/auth/access/preview', '/api/auth/access/preview']);
   });
 
-  test('普通成员的链接可以打开入群确认，浏览器不调用注册接口', () => {
-    const fetchMock = vi.fn();
-    const group = 'Room-Only-Code01';
-    const { elements, location } = entry(fetchMock, `#group=${group}`);
-    expect(elements.status.textContent).toBe('使用此服务器的账号登录后，即可确认加入。');
-    expect(elements.registration.hidden).toBe(false);
-    expect(elements.server.textContent).toBe('friends.example');
-    expect(elements.instruction.textContent).toBe('');
-    expect(elements.open.disabled).toBe(false);
-    expect(fetchMock).not.toHaveBeenCalled();
-    elements.open.listeners.click();
-    expect(elements.instruction.textContent).toContain('「＋」→「加入群聊」');
-    expect(location.href).toBe(`lycansync://access?server=https%3A%2F%2Ffriends.example#group=${group}`);
+  test('通用群邀请只预览不兑换，保留登录和注册选择', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ kind: 'INVITE', status: 'PENDING',
+      serverName: '朋友的小队', groupName: '周末', groupId: 'g1', registrationAllowed: true }));
+    const state = entry(fetchMock, '#group=' + token);
+    await vi.waitFor(() => expect(state.elements.status.textContent).toContain('新朋友也可以注册'));
+    expect(fetchMock.mock.calls.map(call => call[0])).toEqual(['/api/auth/access/preview']);
+    state.elements.open.listeners.click();
+    expect(state.location.href).toBe('lycansync://access?server=https%3A%2F%2Ffriends.example#group=' + token);
+    await state.changeHash('#group=Room-Only-Code01');
+    expect(state.elements.status.textContent).toContain('旧邀请码已失效');
+    expect(state.elements.open.disabled).toBe(true);
   });
 
   test('只有可用的新人邀请才提示注册后直接进群', async () => {

@@ -1,5 +1,7 @@
 package com.lycansync.api.rtc;
 
+import com.lycansync.api.group.GroupMembershipFixture;
+import org.springframework.context.annotation.Import;
 import com.lycansync.api.auth.mapper.DeviceMapper;
 import com.lycansync.api.auth.model.AuthUser;
 import com.lycansync.api.auth.service.AuthSecrets;
@@ -27,7 +29,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @EnabledIfSystemProperty(named = "lycansync.test.voice-browser", matches = "true")
 @TestPropertySource(properties = {"lycansync.multi-device.enabled=true", "server.address=127.0.0.1",
         "server.shutdown=immediate"})
+@Import(GroupMembershipFixture.class)
 class VoiceSessionBrowserIT extends RtcApplicationFixture {
+    @Autowired
+    private GroupMembershipFixture membership;
+
 
     @Test
     void reconnectAndSwitchWithObserver(@Autowired DeviceMapper devices) throws Exception {
@@ -43,9 +49,7 @@ class VoiceSessionBrowserIT extends RtcApplicationFixture {
                         .contentType("application/json").content("{\"name\":\"同行\"}"))
                 .andExpect(status().isCreated()).andReturn().getResponse();
         var group = objectMapper.readTree(response.getContentAsString()).path("id").asText();
-        mockMvc.perform(post("/api/groups/{id}/members", group).header("Authorization", "Bearer " + sessionToken)
-                        .contentType("application/json").content("{\"userId\":\"" + friend.id() + "\"}"))
-                .andExpect(status().isOk());
+        membership.join(group, friend.id());
         mockMvc.perform(post("/api/groups").header("Authorization", "Bearer " + sessionToken)
                         .contentType("application/json").content("{\"name\":\"远足\"}"))
                 .andExpect(status().isCreated());

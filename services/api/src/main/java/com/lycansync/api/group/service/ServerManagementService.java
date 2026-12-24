@@ -78,6 +78,7 @@ public class ServerManagementService {
         if (group.suspendedAt() != null) return;
         rtc.closeRoom(UUID.fromString(groups.findRtcRoomKey(id)));
         management.suspend(id, Instant.now(clock), reason);
+        groups.revokeGroupAccountInvitations(id, Instant.now(clock));
         append(actor, id, "SUSPEND_GROUP", reason.name());
         events.publishEvent(new GroupChangedEvent(id, false));
     }
@@ -112,7 +113,6 @@ public class ServerManagementService {
             for (UUID groupId : groups.findGroupIdsByMember(id).stream().map(UUID::fromString).sorted().toList()) {
                 if (groups.lockOwner(groupId) != null) {
                     roomKeys.add(UUID.fromString(groups.findRtcRoomKey(groupId)));
-                    if (groups.membersCanInvite(groupId)) groupService.rotateInviteCode(groupId);
                 }
             }
             rtc.removeParticipantFromRooms(roomKeys, id, Duration.ofSeconds(10));

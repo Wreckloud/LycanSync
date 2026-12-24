@@ -14,7 +14,7 @@ function parseAccessLink(value) {
   const [[field, valuePart] = []] = fragment;
   if (!server.startsWith('https://')) throw new Error('邀请中的服务器地址必须使用 HTTPS。');
   if (fragment.size === 1 && field === 'token' && /^[A-Za-z0-9_-]{43}$/.test(valuePart)) return { server, token: valuePart };
-  if (fragment.size === 1 && field === 'group' && /^[A-Za-z0-9_-]{16}$/.test(valuePart)) return { server, groupCode: valuePart };
+  if (fragment.size === 1 && field === 'group' && /^[A-Za-z0-9_-]{43}$/.test(valuePart)) return { server, groupCode: valuePart };
   throw new Error('邀请凭据无效');
 }
 

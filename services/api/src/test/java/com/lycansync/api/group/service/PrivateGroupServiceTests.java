@@ -51,9 +51,9 @@ class PrivateGroupServiceTests {
     @Test
     void serverAdministratorDoesNotInheritGroupOwnership() {
         when(mapper.memberExists(groupId, member.id())).thenReturn(true);
-        assertThatThrownBy(() -> service.inviteCode(groupId, member, true))
+        assertThatThrownBy(() -> service.setMemberInvitations(groupId, member, true))
                 .isInstanceOf(GroupException.class).hasMessage("只有群主可以执行此操作");
-        verify(mapper, never()).updateInviteCode(any(), any());
+        verify(mapper, never()).setMembersCanInvite(any(), eq(true), any());
     }
 
     @Test
@@ -76,7 +76,7 @@ class PrivateGroupServiceTests {
         var order = inOrder(rtc, mapper);
         order.verify(rtc).removeParticipant(roomKey, member.id());
         order.verify(mapper).removeMember(groupId, member.id());
-        verify(mapper).updateInviteCode(eq(groupId), any(String.class));
+        verify(mapper).revokeMemberInvitations(eq(groupId), eq(member.id()), any());
         verify(rtc, never()).closeRoom(any());
     }
 
@@ -93,21 +93,5 @@ class PrivateGroupServiceTests {
         assertThatThrownBy(() -> service.transferOwner(groupId, owner, member.id()))
                 .isInstanceOf(GroupException.class).hasMessage("请选择群内的其他成员");
         verify(mapper, never()).transferOwner(any(), any(), any());
-    }
-
-    @Test
-    void refreshRacingWithJoinRejectsPreviousCodeAfterLock() {
-        String code = "abcdefghijk12345";
-        when(mapper.findGroupByCode(code)).thenReturn(groupId.toString());
-        when(mapper.findInviteCode(groupId)).thenReturn("new-code-value16");
-        assertThatThrownBy(() -> service.joinByCode(member, code))
-                .isInstanceOf(GroupException.class).hasMessage("邀请码无效或已更换，请向群主索取最新邀请码");
-        verify(mapper, never()).addMember(any(), any(), any());
-    }
-
-    @Test
-    void cannotAddAnAccountOutsideCurrentServer() {
-        assertThatThrownBy(() -> service.addMember(groupId, owner, member.id()))
-                .isInstanceOf(GroupException.class).hasMessage("只能添加当前服务器已有的成员");
     }
 }

@@ -37,13 +37,12 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
   let groupOwnersCanInviteNewAccounts = false;
   let membersCanInvite = false;
   let membersCanEditProfile = true;
-  let link: AccessLinkRecord | undefined;
-  const url = `https://example.com/join#token=${'a'.repeat(43)}`;
+  let link: (AccessLinkRecord & { useCount: number; useLimit: number; registrationAllowed: boolean; creatorId: string }) | undefined;
+  const url = `https://example.com/join#group=${'a'.repeat(43)}`;
   let copied = '';
   let generated = 0;
   let accountInvitationReads = 0;
   const historyOffsets: number[] = [];
-  let added = false;
   await page.exposeFunction('recordInvitationClipboard', (text: string) => { copied = text; });
   await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', { value: { writeText: (text: string) =>
     (window as unknown as { recordInvitationClipboard: (value: string) => Promise<void> }).recordInvitationClipboard(text) } }));
@@ -62,15 +61,6 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
   });
   await page.route('**/api/groups', route => route.fulfill({ json: [group()] }));
   await page.route('**/api/groups/friends', route => route.fulfill({ json: group() }));
-  await page.route('**/api/groups/friends/candidates?*', route => route.fulfill({ json: {
-    members: [{ userId: member.id, nickname: member.nickname, avatar: '', joined: added }], hasMore: false,
-  } }));
-  await page.route('**/api/groups/friends/members', route => {
-    expect(route.request().postDataJSON()).toEqual({ userId: member.id });
-    added = true;
-    return route.fulfill({ json: { ...group(), members: [{ userId: member.id, nickname: member.nickname, avatar: '', role: 'MEMBER', joinedAt: date }] } });
-  });
-  await page.route('**/api/groups/friends/invite-code', route => route.fulfill({ json: { code: 'SameServerCode00' } }));
   await page.route('**/api/groups/friends/member-profile-editing', route => {
     membersCanEditProfile = route.request().postDataJSON().membersCanEditProfile;
     return route.fulfill({ json: group() });
@@ -84,9 +74,13 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
     const request = route.request();
     if (request.url().endsWith('/policy')) return route.fulfill({ json: { canInviteNewAccounts: groupOwnersCanInviteNewAccounts } });
     if (request.method() === 'POST') {
-      generated++;
-      link = { id: 'one-use', kind: 'INVITE', inviteGroupId: 'friends', targetId: null, note: '', createdAt: date,
-        expiresAt: new Date(Date.now() + 86_400_000).toISOString(), consumedAt: null, revokedAt: null, resultUserId: null, lastFailure: null };
+      if (!link || link.revokedAt || link.creatorId !== current.id || link.registrationAllowed !== groupOwnersCanInviteNewAccounts
+          || new URL(request.url()).searchParams.has('replace')) {
+        generated++;
+        link = { id: 'invitation-' + generated, useCount: 0, useLimit: 10, creatorId: current.id,
+          registrationAllowed: groupOwnersCanInviteNewAccounts, kind: 'INVITE', inviteGroupId: 'friends', targetId: null, note: '', createdAt: date,
+        expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(), consumedAt: null, revokedAt: null, resultUserId: null, lastFailure: null };
+      }
       return route.fulfill({ json: { record: link, url } });
     }
     if (request.method() === 'DELETE') {
@@ -98,8 +92,8 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
     const offset = Number(new URL(request.url()).searchParams.get('offset'));
     historyOffsets.push(offset);
     if (offset === 20 && historyOffsets.length === 2) return route.fulfill({ status: 503 });
-    const records = Array.from({ length: 40 }, (_, index) => index === 0 ? { record: link, usedByNickname: null }
-      : { record: { ...link, id: String(index), consumedAt: date }, usedByNickname: '朋友' + index });
+    const records = Array.from({ length: 40 }, (_, index) => index === 0 ? { record: link, creatorNickname: current.nickname, usedByNicknames: [] }
+      : { record: { ...link, id: String(index), revokedAt: null, useCount: 1, useLimit: 1, consumedAt: date }, creatorNickname: '风铃', usedByNicknames: ['朋友' + index] });
     return route.fulfill({ json: records.slice(offset, offset + 20) });
   });
 
@@ -110,11 +104,10 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
   const members = page.getByRole('dialog', { name: '管理成员' });
   const dialog = page.getByRole('dialog', { name: '邀请成员' });
   const settings = page.getByRole('dialog', { name: '群组设置' });
-  async function openNewcomers() {
+  async function openInvitation() {
     await menu.click();
     await manage.click();
     await invite.click();
-    await dialog.getByRole('button', { name: '新人邀请与记录' }).click();
   }
   await page.goto('/');
   await menu.click();
@@ -138,8 +131,8 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
   await expect(dissolve.getByLabel('输入群聊名称以确认')).toHaveValue('');
   await page.keyboard.press('Escape');
   await settings.getByRole('button', { name: '关闭' }).click();
-  await openNewcomers();
-  await expect(dialog.getByText(/本群目前不能邀请新账号/)).toBeVisible();
+  await openInvitation();
+  await expect(dialog.getByText(/此链接仅限已有本服账号/)).toBeVisible();
   await expect(dialog.getByRole('button', { name: '生成新人邀请链接' })).toHaveCount(0);
   await dialog.getByRole('button', { name: '返回' }).click();
   await members.getByRole('button', { name: '关闭' }).click();
@@ -162,14 +155,12 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
   await manage.click();
   await invite.click();
   await expect(dialog.locator('header').getByRole('button', { name: '返回', exact: true })).toBeVisible();
-  await expect(dialog.getByRole('searchbox', { name: '搜索服务器成员' })).toBeVisible();
-  await expect(dialog.getByLabel('入群链接')).toHaveValue(/\/join#group=SameServerCode00$/);
-  await expect(dialog.getByText('新人邀请记录', { exact: true })).toHaveCount(0);
-  await expect(dialog.getByRole('button', { name: '添加', exact: true })).toBeEnabled();
+  await expect(dialog.getByRole('searchbox')).toHaveCount(0);
+  await expect(dialog.getByLabel('通用邀请链接')).toHaveValue(url);
+  await expect(dialog.getByText(/新朋友可注册并加入本群/)).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '添加', exact: true })).toHaveCount(0);
   await dialog.screenshot({ path: testInfo.outputPath('group-invitations.png'), animations: 'disabled' });
-  await dialog.getByRole('button', { name: '添加', exact: true }).click();
-  await expect(dialog.getByRole('button', { name: '已加入', exact: true })).toBeDisabled();
-  expect(accountInvitationReads).toBe(readsBeforeInvite);
+  expect(accountInvitationReads).toBe(readsBeforeInvite + 1);
   await page.setViewportSize({ width: 390, height: 740 });
   await dialog.screenshot({ path: testInfo.outputPath('group-invitations-narrow.png'), animations: 'disabled' });
   expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
@@ -198,11 +189,10 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
   await expect(memberPolicy).toBeChecked();
   await expect(editPolicy).not.toBeChecked();
   await settings.getByRole('button', { name: '关闭' }).click();
-  await openNewcomers();
-  await dialog.getByRole('button', { name: '生成新人邀请链接' }).click();
-  await expect(dialog.getByLabel('新人邀请链接')).toHaveValue(url);
+  await openInvitation();
+  await expect(dialog.getByLabel('通用邀请链接')).toHaveValue(url);
   expect(copied).toBe('');
-  await expect(dialog.getByText(/^待使用/)).toBeVisible();
+  expect(generated).toBe(2);
   await dialog.screenshot({ path: testInfo.outputPath('group-invitation-settings-narrow.png'), animations: 'disabled' });
   expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -210,11 +200,15 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
   await dialog.getByRole('button', { name: '返回' }).click();
   await members.getByRole('button', { name: '关闭' }).click();
   await expect(menu).toBeFocused();
-  await openNewcomers();
+  await openInvitation();
   await dialog.getByRole('button', { name: '复制链接' }).click();
   await expect.poll(() => copied).toBe(url);
+  await dialog.getByRole('button', { name: '更换链接' }).click();
+  await expect.poll(() => generated).toBe(3);
   await dialog.getByRole('button', { name: '撤销', exact: true }).click();
   await dialog.getByRole('button', { name: '确认撤销' }).click();
+  await expect(dialog.getByRole('button', { name: '生成邀请链接' })).toBeVisible();
+  await dialog.getByRole('button', { name: '邀请记录' }).click();
   await expect(dialog.getByText(/^已撤销/)).toBeVisible();
   const history = dialog.locator('.group-invitation-history');
   await expect(history.locator('.group-invitation-record')).toHaveCount(20);
@@ -226,7 +220,7 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
   expect(historyOffsets).toEqual([0, 20, 20, 40]);
   await dialog.getByRole('button', { name: '返回' }).click();
   await members.getByRole('button', { name: '关闭' }).click();
-  expect(generated).toBe(1);
+  expect(generated).toBe(3);
 
   current = member;
   await page.reload();
@@ -253,7 +247,7 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
   await settings.getByRole('button', { name: '关闭' }).click();
   await menu.click();
   await invite.click();
-  await expect(dialog.getByLabel('入群链接')).toHaveValue(/\/join#group=SameServerCode00$/);
+  await expect(dialog.getByLabel('通用邀请链接')).toHaveValue(url);
   await expect(dialog.getByRole('button', { name: '生成新人邀请链接' })).toHaveCount(0);
   await expect(dialog.getByRole('checkbox')).toHaveCount(0);
   await expect(dialog.getByRole('searchbox')).toHaveCount(0);

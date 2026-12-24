@@ -1,5 +1,7 @@
 package com.lycansync.api.presence;
 
+import com.lycansync.api.group.GroupMembershipFixture;
+import org.springframework.context.annotation.Import;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lycansync.api.auth.dto.LocalLoginRequest;
 import com.lycansync.api.auth.dto.LocalRegistrationRequest;
@@ -56,7 +58,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = "lycansync.multi-device.enabled=true")
 @AutoConfigureMockMvc
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@Import(GroupMembershipFixture.class)
 class DevicePresenceApplicationIT {
+    @Autowired
+    private GroupMembershipFixture membership;
+
 
     private static final String PASSWORD = "device-test-password";
     private static final PresenceHeartbeatRequest.Activity GAME =
@@ -102,7 +108,7 @@ class DevicePresenceApplicationIT {
         mobile = auth.authenticate(localAuth.login(new LocalLoginRequest(username, PASSWORD)).sessionToken());
         observer = auth.authenticate(localAuth.register(new LocalRegistrationRequest("other" + username, PASSWORD)).sessionToken());
         group = groups.createGroup(desktop, new CreateGroupRequest("好友", null, null)).id();
-        groups.addMember(group, desktop, observer.id());
+        membership.join(group, observer.id());
     }
 
     @Test

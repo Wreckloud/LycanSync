@@ -1,5 +1,7 @@
 package com.lycansync.api.group;
 
+import com.lycansync.api.auth.service.AccessLinkService;
+import org.springframework.context.annotation.Import;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lycansync.api.auth.dto.LocalRegistrationRequest;
 import com.lycansync.api.auth.mapper.AccessLinkMapper;
@@ -82,11 +84,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * @since 2026-09-10
  */
 @Testcontainers
-@SpringBootTest
+@SpringBootTest(properties = "lycansync.account.public-url=https://example.com")
 @AutoConfigureMockMvc
 // 容器随测试类关闭，上下文也应结束，避免旧定时任务继续访问已销毁的数据库。
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@Import(GroupMembershipFixture.class)
 class GroupApplicationIT {
+    @Autowired
+    private GroupMembershipFixture membership;
+
 
     private static final String PASSWORD = "group-test-password";
     private static final String AVATAR = "data:image/png;base64,"
@@ -139,11 +145,19 @@ class GroupApplicationIT {
     private AccessLinkMapper accessLinks;
 
     @Autowired
+    private AccessLinkService invitations;
+
+    private String invitation(UUID groupId, AuthenticatedUser sender) {
+        String url = invitations.createGroupInvitation(sender, groupId, null).url();
+        return url.substring(url.indexOf('#') + 7);
+    }
+
+    @Autowired
     private AccountLifecycleService accounts;
 
     @BeforeEach
     void resetDatabase() {
-        jdbc.sql("TRUNCATE diagnostic_automatic_upload, diagnostic_report, rtc_voice_time, system_state, auth_qq_identity, auth_access_link, user_presence, chat_attachment, chat_file_delivery, chat_file_attachment, chat_file_upload_reservation, chat_message_reedit, chat_priority_seen, chat_message, group_member, chat_group, auth_session, auth_local_credential, app_user").update();
+        jdbc.sql("TRUNCATE diagnostic_automatic_upload, diagnostic_report, rtc_voice_time, system_state, auth_qq_identity, group_invitation_use, auth_access_link, user_presence, chat_attachment, chat_file_delivery, chat_file_attachment, chat_file_upload_reservation, chat_message_reedit, chat_priority_seen, chat_message, group_member, chat_group, auth_session, auth_local_credential, app_user").update();
         jdbc.sql("INSERT INTO system_state(id) VALUES (1)").update();
     }
 
@@ -156,7 +170,7 @@ class GroupApplicationIT {
         assertThat(group.membersCanEditProfile()).isTrue();
         assertThat(group.membersCanInvite()).isFalse();
         UUID id = group.id();
-        groupService.addMember(id, owner, member.id());
+        membership.join(id, member.id());
         String path = "/api/groups/" + id;
         String header = "Bearer " + token;
         mvc.perform(put(path + "/member-profile-editing").header(HttpHeaders.AUTHORIZATION, header)
@@ -167,18 +181,15 @@ class GroupApplicationIT {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.name").value("新名"))
                 .andExpect(jsonPath("$.description").value("原描述")).andExpect(jsonPath("$.avatar").value(group.avatar()));
         groupService.setMemberInvitations(id, owner, true);
-        String code = groupService.inviteCode(id, member, false);
+        String code = invitation(id, member);
         assertThat(groupService.setMemberProfileEditing(id, owner, false).membersCanInvite()).isTrue();
-        assertThat(groupService.inviteCode(id, member, false)).isEqualTo(code);
-        assertThatThrownBy(() -> groupService.inviteCode(id, member, true)).isInstanceOf(GroupException.class);
-        assertThatThrownBy(() -> groupService.findCandidates(id, member, "", 0)).isInstanceOf(GroupException.class);
-        assertThatThrownBy(() -> groupService.addMember(id, member, owner.id())).isInstanceOf(GroupException.class);
+        assertThat(invitation(id, member)).isEqualTo(code);
         mvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, header)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"description\":\"越权\"}"))
                 .andExpect(status().isForbidden());
         groupService.setMemberProfileEditing(id, owner, true);
         assertThat(groupService.setMemberInvitations(id, owner, false).membersCanEditProfile()).isTrue();
-        assertThat(groupService.inviteCode(id, owner, false)).isNotEqualTo(code);
+        assertThat(invitation(id, owner)).isNotEqualTo(code);
         for (int i = 0; i < 2; i++) {
             mvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, header)
                             .contentType(MediaType.APPLICATION_JSON).content("{\"description\":\"\",\"avatar\":\"\"}"))
@@ -205,7 +216,7 @@ class GroupApplicationIT {
         var owner = authService.authenticate(localAuth.register(new LocalRegistrationRequest("EditOwner", PASSWORD)).sessionToken());
         var member = authService.authenticate(localAuth.register(new LocalRegistrationRequest("EditPeer", PASSWORD)).sessionToken());
         UUID id = groupService.createGroup(owner, new CreateGroupRequest("原名", "", "")).id();
-        groupService.addMember(id, owner, member.id());
+        membership.join(id, member.id());
         var workers = Executors.newFixedThreadPool(2);
         try {
             for (boolean revoke : List.of(false, true)) {
@@ -264,7 +275,7 @@ class GroupApplicationIT {
             }));
             assertThat(held.await(5, TimeUnit.SECONDS)).isTrue();
             // 别群应能完成；注销/服主变更的排他屏障仍须等待正在进行的群操作。
-            var otherGroup = workers.submit(() -> groupService.inviteCode(secondGroup, second, true));
+            var otherGroup = workers.submit(() -> invitation(secondGroup, second));
             assertThat(otherGroup.get(5, TimeUnit.SECONDS)).isNotBlank();
             var accountChange = workers.submit(() -> transactions.executeWithoutResult(transaction -> {
                 accountPid.set(jdbc.sql("SELECT pg_backend_pid()").query(Integer.class).single());
@@ -289,7 +300,7 @@ class GroupApplicationIT {
         var owner = authService.authenticate(localAuth.register(new LocalRegistrationRequest("RtcGroupOwner", PASSWORD)).sessionToken());
         var member = authService.authenticate(localAuth.register(new LocalRegistrationRequest("RtcGroupMember", PASSWORD)).sessionToken());
         UUID groupId = groupService.createGroup(owner, new CreateGroupRequest("语音签发测试", "", "")).id();
-        groupService.joinByCode(member, groupService.inviteCode(groupId, owner, true));
+        invitations.joinGroup(member, invitation(groupId, owner));
         var issuing = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         var removing = new CountDownLatch(1);
@@ -468,10 +479,7 @@ class GroupApplicationIT {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"资料测试\",\"description\":\"\"}"))
                 .andExpect(status().isCreated()).andReturn();
         String groupId = objectMapper.readTree(created.getResponse().getContentAsString()).get("id").asText();
-        mvc.perform(post("/api/groups/{groupId}/members", groupId)
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":\"" + friendId + "\"}"))
-                .andExpect(status().isOk());
+        membership.join(groupId, friendId);
         String path = "/api/groups/" + groupId + "/members/" + friendId + "/profile";
         var profile = mvc.perform(get(path).header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
                 .andExpect(status().isOk()).andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
@@ -522,9 +530,7 @@ class GroupApplicationIT {
         mvc.perform(get("/api/groups/{groupId}/messages", groupId).header(HttpHeaders.AUTHORIZATION, "Bearer " + friendToken))
                 .andExpect(status().isNotFound());
         UUID friendId = authService.authenticate(friendToken).id();
-        mvc.perform(post("/api/groups/{groupId}/members", groupId).header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":\"" + friendId + "\"}"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.memberCount").value(2));
+        membership.join(groupId, friendId);
         mvc.perform(get("/api/groups").header(HttpHeaders.AUTHORIZATION, "Bearer " + friendToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value(groupId))
@@ -605,7 +611,7 @@ class GroupApplicationIT {
         var user = authService.authenticate(session.sessionToken());
         var groupOwner = authService.authenticate(owner.sessionToken());
         UUID groupId = groupService.createGroup(groupOwner, new CreateGroupRequest("轻量等待", "", "")).id();
-        groupService.addMember(groupId, groupOwner, user.id());
+        membership.join(groupId, user.id());
         jdbc.sql("""
                 INSERT INTO app_user(id, nickname, avatar, administrator, created_at)
                 SELECT gen_random_uuid(), 'SyntheticMember', repeat('x', 65536), FALSE, now()
@@ -914,7 +920,7 @@ class GroupApplicationIT {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"NewFriend\"}"))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isNotFound());
     }
 
     @Test
@@ -968,18 +974,15 @@ class GroupApplicationIT {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"私密小队\"}"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         String groupId = objectMapper.readTree(groupBody).path("id").asText();
-        String codeBody = mvc.perform(post("/api/groups/{id}/invite-code", groupId)
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
-                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        String originalCode = objectMapper.readTree(codeBody).path("code").asText();
+        String originalCode = invitation(UUID.fromString(groupId), authService.authenticate(ownerToken));
         mvc.perform(post("/api/groups/join").header(HttpHeaders.AUTHORIZATION, "Bearer " + memberToken)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"" + originalCode + "\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("MEMBER"));
-        mvc.perform(post("/api/groups/{id}/invite-code", groupId).header(HttpHeaders.AUTHORIZATION, "Bearer " + memberToken))
+        mvc.perform(post("/api/groups/{id}/account-invitations", groupId).header(HttpHeaders.AUTHORIZATION, "Bearer " + memberToken))
                 .andExpect(status().isForbidden());
         mvc.perform(get("/api/groups/{id}/candidates", groupId).param("search", "Private")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.members.length()").value(2));
+                .andExpect(status().isNotFound());
         mvc.perform(put("/api/groups/{id}/member-profile-editing", groupId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"membersCanEditProfile\":false}"))
@@ -996,7 +999,7 @@ class GroupApplicationIT {
         String outsider = localAuth.register(new LocalRegistrationRequest("PrivateOutsider", PASSWORD)).sessionToken();
         mvc.perform(post("/api/groups/join").header(HttpHeaders.AUTHORIZATION, "Bearer " + outsider)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"" + originalCode + "\"}"))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isConflict());
         String keyBefore = jdbc.sql("SELECT rtc_room_key::text FROM chat_group WHERE id = ?")
                 .param(UUID.fromString(groupId)).query(String.class).single();
         mvc.perform(delete("/api/groups/{id}/members/{userId}", groupId, ownerId)

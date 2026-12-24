@@ -3,15 +3,22 @@ import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { X } from '@lucide/vue';
 import InlineFeedback from './InlineFeedback.vue';
 import { authRequest, type AuthUser } from '../auth/authApi';
-import { redemptionKey, type AccessOffer, type AccessPreview } from '../auth/accountAccess';
-const props = defineProps<{ offer: AccessOffer; currentUser: AuthUser | null; currentServer: string; ownerOnly?: boolean; qqAvailable?: boolean; qqBusy?: boolean; qqFinishing?: boolean; qqError?: string }>();
-const emit = defineEmits<{ cancel: []; joined: [result: { sessionToken?: string; user: AuthUser }, kind: string]; 'qq-login': [token: string] }>();
+import { redemptionKey, type EntryOffer, type AccessPreview } from '../auth/accountAccess';
+const props = defineProps<{ offer: EntryOffer; currentUser: AuthUser | null; currentServer: string; ownerOnly?: boolean; qqAvailable?: boolean; qqBusy?: boolean; qqFinishing?: boolean; qqError?: string }>();
+const emit = defineEmits<{ cancel: []; 'login-existing': []; joined: [result: { sessionToken?: string; user: AuthUser }, kind: string]; 'qq-login': [token: string] }>();
 const preview = ref<AccessPreview | null>(null);
 const error = ref('');
 const busy = ref(false);
 const canRetryRedemption = ref(false);
 const heading = ref<HTMLElement | null>(null);
-const wrongLink = computed(() => props.ownerOnly && preview.value && !['ACTIVATE', 'OWNER_LOGIN'].includes(preview.value.kind));
+const offerToken = computed(() => 'token' in props.offer ? props.offer.token : props.offer.groupCode);
+const groupInvite = computed(() => 'groupCode' in props.offer);
+const registrationAllowed = computed(() => preview.value?.registrationAllowed === true);
+const invalidGroupInvite = computed(() => groupInvite.value && !!preview.value
+  && (preview.value.kind !== 'INVITE' || typeof preview.value.groupId !== 'string' || !preview.value.groupId
+    || typeof preview.value.registrationAllowed !== 'boolean'));
+const wrongLink = computed(() => invalidGroupInvite.value
+  || (props.ownerOnly && preview.value && !['ACTIVATE', 'OWNER_LOGIN'].includes(preview.value.kind)));
 const title = computed(() => {
   const server = preview.value?.serverName ?? 'LycanSync';
   if (props.currentUser || wrongLink.value) return server;
@@ -33,12 +40,17 @@ const action = computed(() => {
     case 'OWNER_LOGIN': return '确认登录';
     case 'ACTIVATE': return '确认激活';
     case 'RECOVERY': return '恢复登录';
-    default: return '确认加入';
+    default: return groupInvite.value ? '注册并加入' : '确认加入';
   }
 });
 const canRedeem = computed(() => !wrongLink.value && (preview.value?.status === 'PENDING'
-  || (preview.value?.status === 'COMPLETED' && canRetryRedemption.value)));
-const closeInHeader = computed(() => !!props.currentUser || props.offer.server === props.currentServer && !canRedeem.value && !error.value);
+  || (preview.value?.status === 'COMPLETED' && canRetryRedemption.value))
+  && (!groupInvite.value || registrationAllowed.value));
+const qqRegister = computed(() => !wrongLink.value && !props.currentUser && props.qqAvailable
+  && preview.value?.kind === 'INVITE' && preview.value.status === 'PENDING'
+  && (!groupInvite.value || registrationAllowed.value));
+const closeInHeader = computed(() => !!props.currentUser
+  || props.offer.server === props.currentServer && !canRedeem.value && !error.value);
 let generation = 0;
 let previewController: AbortController | undefined;
 async function checkLink() {
@@ -51,19 +63,19 @@ async function checkLink() {
   if (props.offer.server !== props.currentServer) return;
   previewController = new AbortController();
   try {
-    const result = await authRequest<AccessPreview>('access/preview', 'POST', { token: props.offer.token },
+    const result = await authRequest<AccessPreview>('access/preview', 'POST', { token: offerToken.value },
       AbortSignal.any([previewController.signal, AbortSignal.timeout(15_000)]));
     if (task !== generation) return;
     preview.value = result;
     if (result.status === 'COMPLETED') {
-      const key = sessionStorage.getItem(`lycan:redeem:${props.offer.token}`);
+      const key = sessionStorage.getItem(`lycan:redeem:${offerToken.value}`);
       canRetryRedemption.value = key !== null && /^[A-Za-z0-9_-]{43}$/.test(key);
     }
   } catch (exception) { if (task === generation) error.value = exception instanceof Error ? exception.message : '链接检查失败'; }
 }
 
 function close() { if (!busy.value && !props.qqFinishing) emit('cancel'); }
-watch(() => [props.offer.token, props.offer.server, props.currentServer], () => { void checkLink(); }, { immediate: true });
+watch(() => [offerToken.value, props.offer.server, props.currentServer], () => { void checkLink(); }, { immediate: true });
 onMounted(() => heading.value?.focus());
 onScopeDispose(() => { generation++; previewController?.abort(); });
 
@@ -71,7 +83,7 @@ async function join() {
   if (busy.value || props.qqBusy || props.currentUser || !canRedeem.value || !preview.value) return;
   busy.value = true;
   error.value = '';
-  const token = props.offer.token;
+  const token = offerToken.value;
   const task = generation;
   const kind = preview.value.kind;
   try {
@@ -90,9 +102,7 @@ async function join() {
 async function switchServer() {
   if (busy.value || props.currentUser) return;
   busy.value = true;
-  const { server, token } = props.offer;
-  // Electron IPC 无法序列化 Vue 的响应式代理。
-  try { await window.lycanDesktop?.prepareAccessLink({ server, token }); }
+  try { await window.lycanDesktop?.prepareAccessLink({ ...props.offer }); }
   catch (exception) {
     error.value = exception instanceof Error
       ? exception.message.replace(/^Error invoking remote method 'auth:access:prepare': Error: /, '')
@@ -116,8 +126,9 @@ async function switchServer() {
         <p>即将连接到 {{ offer.server }} 并重启应用。</p>
       </template>
       <template v-else-if="preview">
-        <p v-if="wrongLink">请返回并粘贴服务器终端生成的服主链接。</p>
+        <p v-if="wrongLink">{{ groupInvite ? '这不是有效的群组邀请，请索取新链接。' : '请返回并粘贴服务器终端生成的服主链接。' }}</p>
         <p v-else-if="!canRedeem && preview.kind === 'OWNER_LOGIN'">登录链接已失效，请在服务器终端重新生成。</p>
+        <p v-else-if="!canRedeem && preview.status === 'PENDING' && groupInvite && !registrationAllowed">此群组邀请只支持已有账号登录加入，不能注册新账号。</p>
         <p v-else-if="!canRedeem">链接已使用、过期或撤销，请联系服主获取新链接。</p>
         <p v-else-if="preview.kind === 'OWNER_LOGIN'">将登录当前服主的原账号。旧设备会退出登录，待确认的服主转让将自动取消。</p>
         <p v-else-if="preview.kind === 'ACTIVATE'">确认后将创建服主账号，你可以邀请和管理成员。</p>
@@ -125,8 +136,10 @@ async function switchServer() {
         <p v-else-if="preview.groupName">注册后会直接加入 {{ preview.serverName }} 的「{{ preview.groupName }}」。</p>
         <p v-else>这是你的专属邀请，使用并加入 LycanSync 吧！</p>
         <p v-if="canRedeem && preview.kind === 'INVITE'">同一通话中的成员手动上传诊断报告时，服主可能看到你的昵称和账号 ID。</p>
-        <button v-if="!wrongLink && qqAvailable && preview.kind === 'INVITE' && preview.status === 'PENDING'" type="button" class="settings-button invitation-qq"
-          :disabled="busy || qqBusy" @click="emit('qq-login', offer.token)">用 QQ 注册</button>
+        <button v-if="groupInvite && !wrongLink && preview.status === 'PENDING'" type="button" class="settings-button invitation-qq"
+          :disabled="busy || qqFinishing" @click="emit('login-existing')">已有账号登录</button>
+        <button v-if="qqRegister" type="button" class="settings-button invitation-qq"
+          :disabled="busy || qqBusy" @click="emit('qq-login', offerToken)">用 QQ 注册</button>
       </template>
       <InlineFeedback v-else-if="!error" pending="正在检查邀请…" />
       <p v-else>暂时无法检查此链接，请重试。</p>

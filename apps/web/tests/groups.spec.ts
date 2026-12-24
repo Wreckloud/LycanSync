@@ -157,7 +157,7 @@ test('普通成员可复制入群链接，收件人确认后才加入本服群�
   const account = { id: userId, nickname: '群成员', avatar: '', administrator: false };
   const invitedGroup = { id: groupId, name: '周末联机', description: '', avatar: '', role: 'MEMBER',
     membersCanInvite: true, memberCount: 2, members: [], createdAt: '2026-12-06T00:00:00Z', updatedAt: '2026-12-06T00:00:00Z' };
-  const code = 'Room-Only-Code01';
+  const code = 'g'.repeat(43);
   let groups = [invitedGroup];
   let copied = '';
   let attempts = 0;
@@ -169,7 +169,11 @@ test('普通成员可复制入群链接，收件人确认后才加入本服群�
   await page.route('**/api/auth/session', route => route.fulfill({ json: account }));
   await page.route('**/api/groups', route => route.fulfill({ json: groups }));
   await page.route(`**/api/groups/${groupId}`, route => route.fulfill({ json: invitedGroup }));
-  await page.route(`**/api/groups/${groupId}/invite-code`, route => route.fulfill({ json: { code } }));
+  await page.route('**/api/groups/*/account-invitations**', route => route.fulfill({ json: {
+    record: { id: 'link', creatorId: userId, useCount: 0, useLimit: 10, registrationAllowed: false,
+      expiresAt: new Date(Date.now() + 604800000).toISOString() },
+    url: new URL(route.request().url()).origin + '/join#group=' + code,
+  } }));
   await page.route(`**/api/groups/${groupId}/messages**`, route => route.fulfill({ json: { messages: [], hasMore: false } }));
   await page.route('**/api/rtc/room-summary*', route => route.fulfill({ json: { participantCount: 0, participants: [] } }));
   await page.route(`**/api/groups/${groupId}/presence-changes*`, holdPresencePoll);
@@ -186,9 +190,9 @@ test('普通成员可复制入群链接，收件人确认后才加入本服群�
   await page.getByRole('button', { name: '群组菜单' }).click();
   await page.getByRole('button', { name: '邀请成员', exact: true }).press('Enter');
   const share = page.getByRole('dialog', { name: '邀请成员' });
-  await expect(share.getByLabel('入群链接')).toHaveValue(link);
+  await expect(share.getByLabel('通用邀请链接')).toHaveValue(link);
   await expect(share.getByRole('button', { name: '生成新人邀请链接' })).toHaveCount(0);
-  await share.getByRole('button', { name: '复制入群链接' }).click();
+  await share.getByRole('button', { name: '复制链接' }).click();
   await expect.poll(() => copied).toBe(link);
   await share.screenshot({ path: testInfo.outputPath('member-group-invitation.png'), animations: 'disabled' });
   const landing = await page.context().newPage();
@@ -196,8 +200,10 @@ test('普通成员可复制入群链接，收件人确认后才加入本服群�
   try {
     await landing.route('**/join', route => route.fulfill({ path: fileURLToPath(new URL('join.html', accountPage)) }));
     await landing.route('**/join.js', route => route.fulfill({ path: fileURLToPath(new URL('join.js', accountPage)) }));
+    await landing.route('**/api/auth/access/preview', route => route.fulfill({ json: { kind: 'INVITE', status: 'PENDING',
+      serverName: '测试服', groupName: invitedGroup.name, groupId, registrationAllowed: false } }));
     await landing.goto(copied);
-    await expect(landing.getByRole('heading', { name: '群组邀请' })).toBeVisible();
+    await expect(landing.getByText(/使用本服已有账号登录后确认加入/)).toBeVisible();
     await expect(landing.getByRole('button', { name: '打开应用' })).toBeEnabled();
     await expect(landing.getByRole('link', { name: '下载 Windows 应用' })).toBeVisible();
     await landing.screenshot({ path: testInfo.outputPath('browser-group-invitation.png'), animations: 'disabled' });

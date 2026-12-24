@@ -133,7 +133,7 @@ const serverGroupDissolution = new RegExp(`^${serverManagementRoute}/groups/${ro
 const managementRoutePatterns = new Map([
   ['GET', new RegExp(`^(?:${serverManagementRoute}/events/${routeUuid}|/api/auth/access/links/${routeUuid}/details`
     + `|/api/auth/access/links/invite/${routeUuid}/status`
-    + `|${groupInvitationRoute}/account-invitations(?:/policy|/${routeUuid}/url)?)$`, 'i')],
+    + `|${groupInvitationRoute}/account-invitations(?:/${routeUuid}/url)?)$`, 'i')],
   ['PUT', new RegExp(`^(?:${serverManagementRoute}/(?:groups/${routeUuid}/suspension|members/${routeUuid}/ban)`
     + `|${groupInvitationRoute}/(?:member-invitations|member-profile-editing))$`, 'i')],
   ['POST', new RegExp(`^${groupInvitationRoute}/account-invitations$`, 'i')],
@@ -141,7 +141,7 @@ const managementRoutePatterns = new Map([
     + `|${groupInvitationRoute}/account-invitations/${routeUuid})$`, 'i')],
 ]);
 const groupPath = /^\/api\/groups\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const groupManagementPath = /^\/api\/groups\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(?:candidates|members|owner|invite-code(?:\/refresh)?)$/i;
+const groupManagementPath = /^\/api\/groups\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/owner$/i;
 const groupMemberPath = /^\/api\/groups\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/members\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const groupMemberProfilePath = /^\/api\/groups\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/members\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/profile$/i;
 const groupPresencePath = /^\/api\/groups\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/presences$/i;
@@ -816,8 +816,7 @@ async function serveApplication(request, managedDownload = false) {
       ?? (request.method === 'PUT' && groupPath.test(url.pathname) ? { maxBodyBytes: 3 * 1024 * 1024 } : undefined)
       ?? (request.method === 'DELETE' && (groupPath.test(url.pathname) || groupMemberPath.test(url.pathname)
         || groupMessageDeletePath.test(url.pathname)) ? {} : undefined)
-      ?? (groupManagementPath.test(url.pathname) && ((request.method === 'GET' && url.pathname.endsWith('/candidates'))
-        || (request.method === 'POST' && !url.pathname.endsWith('/candidates'))) ? {} : undefined)
+      ?? (groupManagementPath.test(url.pathname) && request.method === 'POST' ? {} : undefined)
       // 图片 multipart 保持原有限制，普通文件只按流转发到固定的上传路径。
       ?? (request.method === 'POST' && (groupMessagePath.test(url.pathname) || groupMessageEditPath.test(url.pathname)) ? { maxBodyBytes: 6 * 1024 * 1024 } : undefined)
       ?? (request.method === 'POST' && groupFilePath.test(url.pathname) && url.pathname.endsWith('/files')
@@ -2189,7 +2188,7 @@ ipcMain.handle('auth:access:prepare', async (event, offer) => {
   if (!trustedSender(event) || closing) throw new Error('当前不能打开邀请链接。');
   if (await loadSession()) throw new Error('请先从此设备移除当前账号。');
   if (!trustedSender(event) || closing) throw new Error('当前不能打开邀请链接。');
-  const link = `lycansync://access?server=${encodeURIComponent(offer?.server ?? '')}#token=${offer?.token ?? ''}`;
+  const link = formatAccessLink(offer);
   const validated = parseAccessLink(link);
   if (!safeStorage.isEncryptionAvailable()) throw new Error('系统凭据加密不可用。');
   const encrypted = safeStorage.encryptString(link);

@@ -5,6 +5,7 @@ import { parse } from '@vue/compiler-sfc';
 import ts from 'typescript';
 import { computed, effectScope, nextTick, onScopeDispose, reactive, ref, watch } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
+import { groupCodeFromInput } from './group/groupInvitation';
 import { ApiRequestError } from './auth/authApi';
 import type { GroupDetail } from './group/groupApi';
 
@@ -40,9 +41,11 @@ function deferred<T>() {
 function setup() {
   const scope = effectScope();
   scopes.push(scope);
-  const props = reactive({ groupInvitation: '', interactionBlocked: false });
+  const props = reactive({ groupInvitation: '', interactionBlocked: false, serverOrigin: 'https://friends.example' });
   const emit = vi.fn(() => { props.groupInvitation = ''; });
-  const state = { recentGroupDetails: new Map(), RECENT_GROUP_DETAILS: 2, forgetGroupPresence: vi.fn(),
+  const state = { invitationName: ref(''), initialGroupsLoaded: ref(true), groupCodeFromInput,
+    authRequest: vi.fn(async () => ({ groupId: 'two', groupName: '朋友', status: 'PENDING' })), previewGroup: vi.fn(),
+    recentGroupDetails: new Map(), RECENT_GROUP_DETAILS: 2, forgetGroupPresence: vi.fn(),
     transfers: { revokeGroup: vi.fn() }, forgetChatActivity: vi.fn(), roomOccupancies: ref({}), drawer: ref<string>(),
     selectedGroupId: ref<string | null>('one'), selectedGroupDetail: ref<GroupDetail | null>(detail('one')),
     joiningGroupId: ref<string | null>(null), joinedGroupId: ref<string | null>(null), joinedGroupDetail: ref<GroupDetail | null>(null), groups: ref([detail('one')]),
@@ -70,17 +73,25 @@ function setup() {
   return { state, app, scope, props, emit };
 }
 
+it('已在邀请群内只切换预览，未确认前不发入群请求', async () => {
+  const { state, props } = setup();
+  state.authRequest.mockResolvedValue({ groupId: 'one', groupName: '朋友', status: 'PENDING' });
+  props.groupInvitation = 'https://friends.example/join#group=' + 'b'.repeat(43);
+  await vi.waitFor(() => expect(state.previewGroup).toHaveBeenCalledWith('one'));
+  expect(state.authRequest).toHaveBeenCalledTimes(1);
+  expect(state.editorOpen.value).toBe(false);
+});
+
 it('启动邀请等待现有弹窗关闭，打开待确认的入群框且只领取一次', async () => {
   const { state, app, props, emit } = setup();
   app.openEditor();
-  const invitation = 'https://friends.example/join#group=Room-Only-Code01';
+  const invitation = 'https://friends.example/join#group=' + 'a'.repeat(43);
   props.groupInvitation = invitation;
   await nextTick();
   expect(state.groupEntryInvitation.value).toBe('');
   expect(emit).not.toHaveBeenCalled();
   app.closeGroupEditor();
-  await nextTick();
-  expect(state.editorOpen.value).toBe(true);
+  await vi.waitFor(() => expect(state.editorOpen.value).toBe(true));
   expect(state.groupEntryInvitation.value).toBe(invitation);
   expect(emit).toHaveBeenCalledExactlyOnceWith('groupInvitationOpened');
   app.closeGroupEditor();

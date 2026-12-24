@@ -27,7 +27,15 @@ public interface AccessLinkMapper {
     void setGroupOwnerInvitationsAllowed(@Param("allowed") boolean allowed);
     void revokeDelegatedGroupInvites(@Param("now") Instant now);
     void revokeGroupInvitesByCreator(@Param("creatorId") UUID creatorId, @Param("now") Instant now);
-    List<AccessLink> groupInvitations(@Param("groupId") UUID groupId, @Param("offset") int offset);
+    List<AccessLink> groupInvitations(@Param("groupId") UUID groupId, @Param("creator") UUID creator, @Param("offset") int offset);
+    AccessLink currentGroupInvitation(@Param("groupId") UUID groupId, @Param("creator") UUID creator);
+    record InvitationUse(UUID linkId, String nickname) { }
+    List<InvitationUse> invitationUses(@Param("ids") List<UUID> ids);
+    record RegistrationUse(UUID userId, Instant usedAt) { }
+    RegistrationUse registrationUse(@Param("id") UUID id, @Param("key") String key);
+    int useInvitation(@Param("id") UUID id, @Param("userId") UUID userId, @Param("key") String key, @Param("now") Instant now);
+    void recordUse(@Param("id") UUID id, @Param("number") int number, @Param("userId") UUID userId,
+                   @Param("key") String key, @Param("now") Instant now);
     int updateNote(@Param("id") UUID id, @Param("note") String note);
     AccessLink lockByHash(@Param("hash") String hash);
     AccessLink lockById(@Param("id") UUID id);

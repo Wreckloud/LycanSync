@@ -146,8 +146,6 @@ export async function waitForGroupPresenceChanges(
 export const createGroup = (name: string, description: string, avatar: string) =>
   groupRequest<GroupDetail>('', 'POST', { name, description, avatar });
 
-export interface GroupCandidate { userId: string; nickname: string; avatar: string; joined: boolean }
-export interface GroupCandidatePage { members: GroupCandidate[]; hasMore: boolean }
 export function updateGroup(original: GroupSummary, name: string, description: string, avatar: string) {
   // 以打开窗口时的资料为基准，空字符串表示主动清空。旧服只支持群主整体保存。
   const changes = original.membersCanEditProfile === undefined ? { name, description, avatar } : {
@@ -158,30 +156,33 @@ export function updateGroup(original: GroupSummary, name: string, description: s
   return groupRequest<GroupDetail>('/' + encodeURIComponent(original.id), 'PUT', changes);
 }
 export const joinGroupByCode = (code: string) => groupRequest<GroupDetail>('/join', 'POST', { code });
-export const findGroupCandidates = (groupId: string, search: string, offset: number, signal?: AbortSignal) =>
-  groupRequest<GroupCandidatePage>(`/${encodeURIComponent(groupId)}/candidates?${new URLSearchParams({ search, offset: String(offset) })}`, 'GET', undefined, signal);
-export const addGroupMember = (groupId: string, userId: string) =>
-  groupRequest<GroupDetail>(`/${encodeURIComponent(groupId)}/members`, 'POST', { userId });
 export const removeGroupMember = (groupId: string, userId: string) =>
   groupRequest<void>(`/${encodeURIComponent(groupId)}/members/${encodeURIComponent(userId)}`, 'DELETE');
 export const transferGroupOwner = (groupId: string, userId: string) =>
   groupRequest<GroupDetail>(`/${encodeURIComponent(groupId)}/owner`, 'POST', { userId });
-export const getGroupInviteCode = (groupId: string, refresh = false, signal?: AbortSignal) =>
-  groupRequest<{ code: string }>(`/${encodeURIComponent(groupId)}/invite-code${refresh ? '/refresh' : ''}`, 'POST', undefined, signal);
 export const setGroupMemberProfileEditing = (groupId: string, membersCanEditProfile: boolean) =>
   groupRequest<GroupDetail>(`/${encodeURIComponent(groupId)}/member-profile-editing`, 'PUT', { membersCanEditProfile });
 export const setGroupMemberInvitations = (groupId: string, membersCanInvite: boolean) =>
   groupRequest<GroupDetail>(`/${encodeURIComponent(groupId)}/member-invitations`, 'PUT', { membersCanInvite });
-export interface GroupAccountInvitation { record: AccessLinkRecord; usedByNickname: string | null }
+export interface GroupAccountInvitationRecord extends AccessLinkRecord {
+  creatorId: string;
+  useCount: number;
+  useLimit: number;
+  registrationAllowed: boolean;
+}
+export interface GroupAccountInvitation {
+  record: GroupAccountInvitationRecord;
+  creatorNickname: string;
+  usedByNicknames: string[];
+}
+export interface GroupAccountInvitationLink { record: GroupAccountInvitationRecord; url: string }
 const accountInvitationsPath = (groupId: string) => `/${encodeURIComponent(groupId)}/account-invitations`;
-export const getGroupAccountInvitationPolicy = (groupId: string, signal: AbortSignal) =>
-  groupRequest<{ canInviteNewAccounts: boolean }>(`${accountInvitationsPath(groupId)}/policy`, 'GET', undefined, signal);
 export const listGroupAccountInvitations = (groupId: string, offset: number, signal: AbortSignal) =>
   groupRequest<GroupAccountInvitation[]>(`${accountInvitationsPath(groupId)}?offset=${offset}`, 'GET', undefined, signal);
-export const createGroupAccountInvitation = (groupId: string, signal: AbortSignal) =>
-  groupRequest<{ record: AccessLinkRecord; url: string }>(accountInvitationsPath(groupId), 'POST', undefined, signal);
+export const createGroupAccountInvitation = (groupId: string, signal: AbortSignal, replaceId?: string) =>
+  groupRequest<GroupAccountInvitationLink>(`${accountInvitationsPath(groupId)}${replaceId ? `?replace=${encodeURIComponent(replaceId)}` : ''}`, 'POST', undefined, signal);
 export const readGroupAccountInvitation = (groupId: string, linkId: string, signal: AbortSignal) =>
-  groupRequest<{ record: AccessLinkRecord; url: string }>(`${accountInvitationsPath(groupId)}/${encodeURIComponent(linkId)}/url`, 'GET', undefined, signal);
+  groupRequest<GroupAccountInvitationLink>(`${accountInvitationsPath(groupId)}/${encodeURIComponent(linkId)}/url`, 'GET', undefined, signal);
 export const revokeGroupAccountInvitation = (groupId: string, linkId: string, signal: AbortSignal) =>
   groupRequest<void>(`${accountInvitationsPath(groupId)}/${encodeURIComponent(linkId)}`, 'DELETE', undefined, signal);
 export const dissolveGroup = (groupId: string) => groupRequest<void>('/' + encodeURIComponent(groupId), 'DELETE');

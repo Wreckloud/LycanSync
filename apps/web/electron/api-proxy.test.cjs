@@ -69,7 +69,7 @@ test('0.9 管理和邀请接口按实际方法转发，保留本服会话及响�
     ['GET', `/api/auth/access/links/${linkId}/details`],
     ['GET', '/api/auth/access/recovery-members?search=&offset=0&limit=100'],
     ['GET', `/api/auth/access/links/invite/${linkId}/status`],
-    ['PUT', `${group}/member-profile-editing`], ['PUT', `${group}/member-invitations`], ['GET', `${group}/account-invitations/policy`],
+    ['PUT', `${group}/member-profile-editing`], ['PUT', `${group}/member-invitations`],
     ['GET', `${group}/account-invitations?offset=20`], ['POST', `${group}/account-invitations`],
     ['GET', `${group}/account-invitations/${linkId}/url`], ['DELETE', `${group}/account-invitations/${linkId}`],
   ];
@@ -1183,9 +1183,7 @@ test('群组成员制路由严格限制路径和方法，头像编辑沿用载�
   const memberId = '22222222-2222-4222-8222-222222222222';
   for (const [method, path] of [
     ['POST', '/api/groups/join'], ['PUT', `/api/groups/${groupId}`],
-    ['GET', `/api/groups/${groupId}/candidates?search=demo&offset=0`],
-    ['POST', `/api/groups/${groupId}/members`], ['POST', `/api/groups/${groupId}/owner`],
-    ['POST', `/api/groups/${groupId}/invite-code`], ['POST', `/api/groups/${groupId}/invite-code/refresh`],
+    ['POST', `/api/groups/${groupId}/owner`],
     ['DELETE', `/api/groups/${groupId}/members/${memberId}`], ['DELETE', `/api/groups/${groupId}`],
     ['GET', '/api/rtc/room-occupancies'],
   ]) {
@@ -1193,7 +1191,10 @@ test('群组成员制路由严格限制路径和方法，头像编辑沿用载�
     assert.equal(response.status, 201, `${method} ${path}`);
     assert.equal(forwarded.at(-1).options.headers.Authorization, 'Bearer test-session');
   }
-  for (const [method, path] of [['GET', `/api/groups/${groupId}/invite-code`],
+  for (const [method, path] of [
+    ['GET', `/api/groups/${groupId}/candidates?search=demo&offset=0`],
+    ['POST', `/api/groups/${groupId}/invite-code`], ['POST', `/api/groups/${groupId}/invite-code/refresh`],
+    ['POST', `/api/groups/${groupId}/members`], ['GET', `/api/groups/${groupId}/invite-code`],
     ['POST', `/api/groups/${groupId}/candidates`], ['DELETE', `/api/groups/${groupId}/members/not-a-uuid`]]) {
     assert.equal((await serve(new Request('lycan://app' + path, { method }))).status, 404);
   }

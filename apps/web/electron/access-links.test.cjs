@@ -46,7 +46,7 @@ test('invitation selects only HTTPS server and an exact credential', () => {
 });
 
 test('入群链接可从浏览器或启动参数恢复，凭据不能同时用于注册', () => {
-  const offer = { server: 'https://example.com:8443', groupCode: 'Room-Only-Code01' };
+  const offer = { server: 'https://example.com:8443', groupCode: 'g'.repeat(43) };
   const protocol = formatAccessLink(offer);
   assert.deepEqual(accessLinkFromArguments(['app.exe', protocol]), offer);
   assert.deepEqual(parseManualAccessLink(`${offer.server}/join#group=${offer.groupCode}`), offer);

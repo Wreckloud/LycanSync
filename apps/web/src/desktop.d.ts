@@ -230,7 +230,7 @@ interface Window {
     openQqLogin(url: string): Promise<void>;
     onQqLogin(callback: (request: string) => void): () => void;
     parseAccessLink(value: string): Promise<import('./auth/accountAccess').EntryOffer>;
-    prepareAccessLink(offer: import('./auth/accountAccess').AccessOffer): Promise<void>;
+    prepareAccessLink(offer: import('./auth/accountAccess').EntryOffer): Promise<void>;
     onAccessLink(callback: (offer: import('./auth/accountAccess').EntryOffer) => void): () => void;
     getServerSettings(): Promise<{ apiUrl: string; editable: boolean }>;
     setServerAddress(value: string): Promise<void>;

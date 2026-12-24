@@ -1,5 +1,8 @@
 package com.lycansync.api.rtc;
 
+import com.lycansync.api.group.GroupMembershipFixture;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Import;
 import com.lycansync.api.auth.model.AuthUser;
 import com.lycansync.api.auth.service.AuthSecrets;
 import com.lycansync.api.rtc.dto.RtcTokenResponse;
@@ -34,7 +37,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * @author Wreckloud
  * @since 2026-09-03
  */
+@Import(GroupMembershipFixture.class)
 class LocalRtcApplicationIT extends RtcApplicationFixture {
+    @Autowired
+    private GroupMembershipFixture membership;
+
 
     @Test
     void shouldJoinLiveKitUsingTokenIssuedByHttpEndpoint() throws Exception {
@@ -99,9 +106,7 @@ class LocalRtcApplicationIT extends RtcApplicationFixture {
                 .andExpect(status().isNotFound());
         mockMvc.perform(get("/api/rtc/room-summary").header("Authorization", "Bearer " + friendToken)
                         .queryParam("groupId", groupId)).andExpect(status().isNotFound());
-        mockMvc.perform(post("/api/groups/{id}/members", groupId).header("Authorization", "Bearer " + sessionToken)
-                        .contentType("application/json").content("{\"userId\":\"" + friend.id() + "\"}"))
-                .andExpect(status().isOk());
+        membership.join(groupId, friend.id());
 
         mockMvc.perform(post("/api/rtc/token").header("Authorization", "Bearer " + friendToken)
                         .contentType("application/json").content("{\"groupId\":\"" + groupId + "\"}"))
@@ -156,9 +161,7 @@ class LocalRtcApplicationIT extends RtcApplicationFixture {
         authMapper.insertUser(member, Instant.now());
         String memberToken = AuthSecrets.generate();
         authMapper.insertSession(AuthSecrets.hash(memberToken), member.id(), Instant.now().plusSeconds(600));
-        mockMvc.perform(post("/api/groups/{id}/members", groupId).header("Authorization", "Bearer " + sessionToken)
-                        .contentType("application/json").content("{\"userId\":\"" + member.id() + "\"}"))
-                .andExpect(status().isOk());
+        membership.join(groupId, member.id());
         RtcTokenResponse ownerCredential = roomCredential(groupId);
         String memberBody = mockMvc.perform(post("/api/rtc/token").header("Authorization", "Bearer " + memberToken)
                         .contentType("application/json").content("{\"groupId\":\"" + groupId + "\"}"))
@@ -263,9 +266,7 @@ class LocalRtcApplicationIT extends RtcApplicationFixture {
         authMapper.insertUser(member, Instant.now());
         String memberToken = AuthSecrets.generate();
         authMapper.insertSession(AuthSecrets.hash(memberToken), member.id(), Instant.now().plusSeconds(600));
-        mockMvc.perform(post("/api/groups/{id}/members", groupId).header("Authorization", "Bearer " + sessionToken)
-                        .contentType("application/json").content("{\"userId\":\"" + member.id() + "\"}"))
-                .andExpect(status().isOk());
+        membership.join(groupId, member.id());
         RtcTokenResponse before = roomCredential(groupId);
         JoinResponseListener listener = new JoinResponseListener();
         WebSocket connection = HttpClient.newHttpClient().newWebSocketBuilder()

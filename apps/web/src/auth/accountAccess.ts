@@ -14,7 +14,14 @@ export interface AccessLinkRecord {
   inviteGroupId?: string | null;
 }
 
-export interface AccessPreview { kind: string; status: string; serverName: string; groupName?: string | null }
+export interface AccessPreview {
+  kind: string;
+  status: string;
+  serverName: string;
+  groupName?: string | null;
+  registrationAllowed?: boolean;
+  groupId?: string | null;
+}
 export type AccessLinkRevocationReason = 'MANUAL' | 'REPLACED' | 'ACCOUNT_CLOSED' | 'OWNER_TRANSFERRED' | 'INVITE_SCOPE_CHANGED';
 export interface AccessLinkDetails {
   creatorNickname: string | null;
@@ -24,7 +31,8 @@ export interface AccessLinkDetails {
   revokedBy?: { nickname: string; avatar: string } | null;
 }
 export interface AccessOffer { server: string; token: string }
-export type EntryOffer = AccessOffer | { server: string; groupCode: string };
+export interface GroupInviteOffer { server: string; groupCode: string }
+export type EntryOffer = AccessOffer | GroupInviteOffer;
 
 export function accessLinkStatus(link: AccessLinkRecord, now: number) {
   if (link.consumedAt) return '已完成';

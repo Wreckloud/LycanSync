@@ -104,7 +104,7 @@ onScopeDispose(() => lifetime.abort());
     <InlineFeedback :message="saving ? '' : saveError || error" :pending="saving ? '正在保存…' : ''" />
     <button v-if="error" type="button" class="settings-button" :disabled="loading || saving" @click="refreshCreation">重新读取建群权限</button>
     <label class="settings-field invitation-policy">
-      <span>谁可以邀请新人加入服务器<small>群主发出的链接只能用于加入自己的群。</small></span>
+      <span>谁可以邀请新人加入服务器<small>允许后，群主和获授权的成员可邀请新朋友注册并加入本群。</small></span>
       <select :aria-hidden="!invitationPolicy" aria-label="谁可以邀请新人加入服务器" :value="!invitationPolicy ? '' : invitationPolicy.groupOwnersCanInviteNewAccounts ? 'group-owners' : 'owner'"
         :disabled="!invitationPolicy || readingInvitations || invitationSaving" @change="setInvitations">
         <option value="owner">仅服主</option><option value="group-owners">服主和群主</option>

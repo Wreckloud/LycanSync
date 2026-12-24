@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
-import { ArrowRight, ArrowRightLeft, ChevronDown, ChevronRight, LogOut, Trash2, UserPlus, X } from '@lucide/vue';
+import { ArrowRight, ArrowRightLeft, ChevronRight, LogOut, Trash2, UserPlus, X } from '@lucide/vue';
 import MemberIdentity from './MemberIdentity.vue';
 import SegmentedControl from './SegmentedControl.vue';
 import type { NotificationMode } from '../chat/useChatActivity';
@@ -8,17 +8,16 @@ import InlineFeedback from './InlineFeedback.vue';
 import MemberPicker, { type MemberOption } from './MemberPicker.vue';
 import GroupAccountInvitations from './GroupAccountInvitations.vue';
 import { motionDurationMs } from '../styles/motion';
-import { addGroupMember, dissolveGroup, findGroupCandidates, getGroupInviteCode,
-  removeGroupMember, setGroupMemberInvitations, setGroupMemberProfileEditing, transferGroupOwner, type GroupDetail, type GroupSummary } from '../group/groupApi';
+import { dissolveGroup, removeGroupMember, setGroupMemberInvitations, setGroupMemberProfileEditing,
+  transferGroupOwner, type GroupDetail, type GroupSummary } from '../group/groupApi';
 import { useBackdropDismiss } from './useBackdropDismiss';
 import { keepDialogFocus } from './dialogFocus';
-import { groupInvitationUrl } from '../group/groupInvitation';
 
 const props = defineProps<{
   group: GroupSummary & Partial<Pick<GroupDetail, 'members'>>;
   userId: string;
   mode: 'invite' | 'settings' | 'members' | 'transfer' | 'leave' | 'dissolve' | 'resolve';
-  remaining?: number; pending?: boolean; membersError?: string; serverOrigin?: string;
+  remaining?: number; pending?: boolean; membersError?: string;
   notificationMode?: NotificationMode;
   setNotificationMode?: (groupId: string, mode: NotificationMode) => Promise<void>;
 }>();
@@ -36,13 +35,8 @@ const emit = defineEmits<{ close: []; updated: [group: GroupDetail]; 'member-rem
   removed: [groupId: string]; notice: [message: string]; navigate: [mode: 'settings' | 'transfer' | 'dissolve' | 'leave'] }>();
 const dialog = ref<HTMLElement | null>(null);
 const search = ref('');
-const candidateSearch = ref('');
-const showNewcomers = ref(false);
 const memberScroll = ref(0);
 const listError = computed(() => props.membersError && props.membersError + '请关闭此窗口后重新打开。');
-const code = ref('');
-const invitationUrl = computed(() => code.value && props.serverOrigin ? groupInvitationUrl(props.serverOrigin, code.value) : '');
-const loadingCode = ref(false);
 const error = ref('');
 const busy = ref(false);
 const backdropEvents = useBackdropDismiss(close);
@@ -50,7 +44,7 @@ const confirmation = ref<MemberOption | null>(null);
 const showingConfirmation = ref(false);
 const dissolveName = ref('');
 const dissolveNameMatches = computed(() => dissolveName.value === props.group.name);
-const ownerInvitation = computed(() => invitingFromMembers.value && props.group.role === 'OWNER');
+const returningToMembers = computed(() => props.mode === 'members' && invitingFromMembers.value);
 const title = computed(() => ({ invite: '邀请成员', settings: '群组设置', members: '管理成员', transfer: '转让群主', leave: '退出群聊', dissolve: '解散群聊', resolve: '处理群组' })[mode.value]);
 const confirming = computed(() => mode.value !== 'resolve' && (showingConfirmation.value && !!confirmation.value || mode.value === 'leave' || mode.value === 'dissolve'));
 const confirmationTitle = computed(() => {
@@ -87,15 +81,6 @@ function close() {
   else emit('close');
 }
 
-const joinedIds = computed(() => props.group.members && new Set(props.group.members.map(member => member.userId)));
-function isJoined(member: MemberOption) {
-  // 候选页只在群名单首次到达前提供加入状态，之后以群变更通知带来的名单为准。
-  return joinedIds.value?.has(member.userId) ?? member.joined === true;
-}
-
-function loadCandidates(search: string, offset: number, signal: AbortSignal) {
-  return findGroupCandidates(props.group.id, search, offset, signal);
-}
 function selectMember(member: MemberOption) {
   if (confirmation.value?.userId !== member.userId) transferName.value = '';
   confirmation.value = member; showingConfirmation.value = true; error.value = '';
@@ -108,33 +93,6 @@ async function action(operation: () => Promise<void>) {
   try { await operation(); }
   catch (exception) { if (!disposed) error.value = exception instanceof Error ? exception.message : '操作失败。'; }
   finally { if (!disposed) busy.value = false; }
-}
-
-async function refreshCode() {
-  await action(async () => { const result = await getGroupInviteCode(props.group.id, true); if (!disposed) code.value = result.code; });
-}
-
-async function addMember(member: MemberOption) {
-  // 添加按钮随后变为不可用，先让焦点留在对话框内以便继续操作或按 Esc。
-  dialog.value?.focus({ preventScroll: true });
-  await action(async () => {
-    const result = await addGroupMember(props.group.id, member.userId);
-    if (disposed) return;
-    emit('updated', result);
-  });
-}
-
-async function copyInvitation() {
-  await action(async () => {
-    const result = await getGroupInviteCode(props.group.id);
-    if (disposed) return;
-    code.value = result.code;
-    const url = invitationUrl.value;
-    if (!url) throw new Error('无法读取服务器地址，请重新连接后重试。');
-    if (window.lycanDesktop) await window.lycanDesktop.copyText(url);
-    else await navigator.clipboard.writeText(url);
-    if (!disposed) emit('notice', '入群链接已复制。');
-  });
 }
 
 function updateNotifications(next: NotificationMode) {
@@ -228,27 +186,11 @@ watch(() => props.mode, () => {
   showingConfirmation.value = false;
   dissolveName.value = '';
   transferName.value = '';
+  invitingFromMembers.value = false;
 });
 watch(() => [props.group.role, props.group.membersCanInvite, props.group.suspendedAt] as const, ([role, allowed, suspended], [previousRole]) => {
   if (role !== previousRole || (mode.value === 'invite' && (suspended || (role !== 'OWNER' && !allowed)))) emit('close');
 });
-
-watch(mode, (page, _, onCleanup) => {
-  if (page !== 'invite') return;
-  const request = new AbortController();
-  onCleanup(() => {
-    request.abort();
-    code.value = '';
-    candidateSearch.value = '';
-    showNewcomers.value = false;
-  });
-  loadingCode.value = true;
-  void getGroupInviteCode(props.group.id, false, request.signal).then(result => {
-    if (!request.signal.aborted) code.value = result.code;
-  }).catch(reason => {
-    if (!request.signal.aborted) error.value = reason instanceof Error ? reason.message : '无法读取邀请码。';
-  }).finally(() => { if (!request.signal.aborted) loadingCode.value = false; });
-}, { immediate: true });
 
 onMounted(() => {
   const cancel = dialog.value?.querySelector<HTMLButtonElement>('.card-actions button');
@@ -272,7 +214,7 @@ onScopeDispose(() => {
         </div>
         <button v-if="props.mode === 'resolve' && mode !== 'resolve'" type="button" class="card-header-action" :disabled="busy"
           @click="chooseDisposition(mode === 'transfer' ? 'dissolve' : 'transfer')">{{ mode === 'transfer' ? '解散群聊' : '转让群主' }}<ArrowRight :size="16" aria-hidden="true" /></button>
-        <button v-else-if="closeInHeader" type="button" class="dialog-close" :disabled="busy || pending" @click="close"><X :size="16" aria-hidden="true" /><span>{{ ownerInvitation || props.mode === 'resolve' || mode === 'transfer' ? '返回' : '关闭' }}</span></button>
+        <button v-else-if="closeInHeader" type="button" class="dialog-close" :disabled="busy || pending" @click="close"><X :size="16" aria-hidden="true" /><span>{{ returningToMembers || props.mode === 'resolve' || mode === 'transfer' ? '返回' : '关闭' }}</span></button>
       </header>
       <div ref="stage" class="management-stage">
       <Transition name="entry-mode" @before-leave="retirePage">
@@ -291,16 +233,16 @@ onScopeDispose(() => {
               autocomplete="off" :spellcheck="false" placeholder="输入完整群聊名称" />
           </form>
         </template>
-        <template v-else-if="mode === 'leave'"><p>退出后将结束你在本群的语音、共享和远控。再次加入需要群主添加，或使用当前邀请码。</p></template>
+        <template v-else-if="mode === 'leave'"><p>退出后将结束你在本群的语音、共享和远控。再次加入需要群内成员分享的邀请链接。</p></template>
         <template v-else-if="mode === 'transfer'">
           <MemberIdentity v-if="confirmation" :member="confirmation" />
-          <p>对方将拥有资料、成员和邀请码的管理权限，你将成为普通成员。当前邀请码会更换。</p>
+          <p>对方将拥有资料、成员和邀请链接的管理权限，你将成为普通成员。原有邀请链接将失效。</p>
           <form id="group-transfer-form" class="management-dissolve" @submit.prevent="confirm">
             <label for="group-transfer-name">输入对方昵称以确认</label>
             <input id="group-transfer-name" v-model="transferName" :disabled="busy" maxlength="32" autocomplete="off" :spellcheck="false" placeholder="输入完整昵称" />
           </form>
         </template>
-        <template v-else><p>对方将无法访问本群，语音、共享和远控也会断开。邀请码会更换，其他成员不受影响。</p></template>
+        <template v-else><p>对方将无法访问本群，语音、共享和远控也会断开。对方发出的邀请链接会失效。</p></template>
       </div>
       <div v-else-if="mode === 'settings'" class="management-body group-settings">
         <strong>消息通知</strong>
@@ -309,7 +251,7 @@ onScopeDispose(() => {
         <small class="notification-hint">{{ group.suspendedAt ? '群组已停用，暂时无法设置通知。' :
           !notificationMode ? '暂时无法读取本群通知设置。' : '仅影响你在本群的提醒，未读消息仍会保留。' }}</small>
         <div class="management-section permission-heading"><strong>成员权限</strong><small v-if="group.role !== 'OWNER'">仅群主可修改</small></div>
-        <div class="settings-toggle"><span><strong>允许群成员邀请朋友进群</strong><small>{{ group.suspendedAt ? '群组已停用，暂时无法邀请成员。' : '仅限已有本服账号。关闭后，之前分享的入群链接会失效。' }}</small></span>
+        <div class="settings-toggle"><span><strong>允许群成员邀请朋友进群</strong><small>{{ group.suspendedAt ? '群组已停用，暂时无法邀请成员。' : '授权成员在服主允许时也可邀请新人注册。关闭后，成员发出的链接会失效。' }}</small></span>
           <input v-if="group.membersCanInvite !== undefined" type="checkbox" aria-label="允许群成员邀请朋友进群" :checked="group.membersCanInvite" :disabled="group.role !== 'OWNER' || busy || !!group.suspendedAt" @change="updatePermission($event, 'membersCanInvite')" />
           <small v-else>暂不可用</small>
         </div>
@@ -327,21 +269,8 @@ onScopeDispose(() => {
         </div>
       </div>
       <div v-else-if="mode === 'invite'" class="management-body">
-        <div class="management-code"><label for="group-invite-code">入群链接</label>
-          <div><input id="group-invite-code" :value="invitationUrl" :placeholder="loadingCode ? '正在读取…' : undefined" readonly /><button type="button" :disabled="busy || !invitationUrl" @click="copyInvitation">复制入群链接</button></div>
-          <small>已有本服账号的朋友可打开链接或粘贴到「加入群组」。<button v-if="group.role === 'OWNER'" type="button" :disabled="busy || loadingCode" @click="refreshCode">更换入群链接</button></small>
-        </div>
-        <template v-if="ownerInvitation">
-          <div class="management-section">
-            <button type="button" class="menu-action" :aria-expanded="showNewcomers" @click="showNewcomers = !showNewcomers">新人邀请与记录<ChevronDown :size="15" /></button>
-            <GroupAccountInvitations v-if="showNewcomers" :group-id="group.id" @notice="emit('notice', $event)" />
-          </div>
-          <div class="management-section candidates">
-            <strong>添加本服成员</strong>
-            <MemberPicker v-model:search="candidateSearch" :load="loadCandidates" :disabled="busy" action="添加" label="搜索服务器成员"
-              :is-joined="isJoined" :members-error="listError" @select="addMember" />
-          </div>
-        </template>
+        <GroupAccountInvitations :group-id="group.id" :is-owner="group.role === 'OWNER'"
+          :user-id="userId" @notice="emit('notice', $event)" />
       </div>
       <div v-else class="management-body">
         <MemberPicker v-model:search="search" v-model:scroll-position="memberScroll" :members="group.members"
@@ -373,7 +302,7 @@ onScopeDispose(() => {
 h2 { margin: 0; font-size: 22px; line-height: 32px; }
 header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
 .management-body { display: grid; gap: 12px; margin: 20px 0; }
-.management-body.group-settings, .management-body:has(.invite-members, .candidates) { margin-bottom: 0; }
+.management-body.group-settings, .management-body:has(.invite-members) { margin-bottom: 0; }
 .permission-heading { display: flex; align-items: center; justify-content: space-between; }
 .permission-heading small, .settings-toggle > small { flex: none; color: var(--muted); font-size: 12px; }
 .group-settings .settings-toggle input:disabled { opacity: .65; cursor: default; }
@@ -385,16 +314,8 @@ header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
 .management-body input:not([type="checkbox"]):focus, .management-dissolve input:focus { border-color: var(--subtle); }
 .management-dissolve { display: grid; gap: 6px; margin-top: 16px; }
 .management-dissolve input { min-width: 0; width: 100%; }
-.management-code { display: grid; gap: 6px; }
 .invite-members { flex: none; white-space: nowrap; }
 .management-section { min-width: 0; border-top: 1px solid var(--border); padding-top: 10px; }
-.management-section button[aria-expanded="true"] svg { transform: rotate(180deg); }
-.candidates > strong { display: block; font-weight: 500; margin-bottom: 10px; }
-.candidates :deep(.member-picker-list) { height: 156px; }
-.management-code > div { display: flex; gap: 8px; }
-.management-code input { flex: 1; min-width: 0; font-family: monospace; }
-.management-code small { color: var(--muted); font-size: 13px; }
-.management-code small button { padding: 0 0 0 6px; border: 0; background: transparent; font-size: 12px; color: var(--muted); }
 .management-stage { position: relative; overflow: clip; }
 .management-page { display: flow-root; min-width: 0; }
 .management-page.entry-mode-leave-active { position: absolute; inset: 0 0 auto; }

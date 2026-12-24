@@ -13,7 +13,8 @@ import java.util.UUID;
 public record AccessLink(UUID id, String kind, UUID creatorId, UUID targetId, String note,
                          Instant createdAt, Instant expiresAt, Instant consumedAt, Instant revokedAt,
                          UUID resultUserId, String lastFailure, Instant lastFailureAt,
-                         @JsonIgnore UUID revokedById, @JsonIgnore RevocationReason revocationReason, UUID inviteGroupId) {
+                         @JsonIgnore UUID revokedById, @JsonIgnore RevocationReason revocationReason, UUID inviteGroupId,
+                         int useLimit, int useCount, boolean registrationAllowed) {
     // 仅部署终端能签发没有应用内创建人的恢复链接，普通恢复必须由服主签发。
     public boolean ownerLogin() {
         return "RECOVERY".equals(kind) && creatorId == null;

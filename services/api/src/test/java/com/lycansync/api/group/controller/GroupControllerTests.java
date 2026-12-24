@@ -2,6 +2,7 @@ package com.lycansync.api.group.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lycansync.api.auth.model.AuthenticatedUser;
+import com.lycansync.api.auth.service.AccessLinkService;
 import com.lycansync.api.group.dto.GroupSummaryResponse;
 import com.lycansync.api.group.model.GroupRole;
 import com.lycansync.api.group.service.GroupMemberPresenceService;
@@ -47,8 +48,8 @@ class GroupControllerTests {
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(user, null, List.of()));
         GroupService service = mock(GroupService.class);
         MockMvc mvc = MockMvcBuilders.standaloneSetup(new GroupController(service,
-                mock(GroupMemberPresenceService.class), mock(GroupPresenceChangeService.class),
-                new ObjectMapper().findAndRegisterModules()))
+                mock(AccessLinkService.class), mock(GroupMemberPresenceService.class),
+                mock(GroupPresenceChangeService.class), new ObjectMapper().findAndRegisterModules()))
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).build();
         UUID id = UUID.randomUUID();
         String avatar = "data:image/jpeg;base64," + "a".repeat(353_140);

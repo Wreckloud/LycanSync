@@ -1,5 +1,7 @@
 package com.lycansync.api.auth;
 
+import com.lycansync.api.group.GroupMembershipFixture;
+import org.springframework.context.annotation.Import;
 import com.lycansync.api.auth.dto.LocalLoginRequest;
 import com.lycansync.api.auth.dto.LocalRegistrationRequest;
 import com.lycansync.api.auth.dto.ProfileUpdateRequest;
@@ -49,7 +51,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@Import(GroupMembershipFixture.class)
 class AuthApplicationIT {
+    @Autowired
+    private GroupMembershipFixture membership;
+
 
     private static final String ADMIN_PASSWORD = "administrator-password";
 
@@ -83,7 +89,7 @@ class AuthApplicationIT {
 
     @BeforeEach
     void resetDatabase() {
-        jdbc.sql("TRUNCATE diagnostic_automatic_upload, diagnostic_report, rtc_voice_time, system_state, auth_qq_identity, auth_access_link, user_presence, chat_attachment, chat_file_delivery, chat_file_attachment, chat_file_upload_reservation, chat_message_reedit, chat_priority_seen, chat_message, group_member, chat_group, auth_session, auth_local_credential, app_user").update();
+        jdbc.sql("TRUNCATE diagnostic_automatic_upload, diagnostic_report, rtc_voice_time, system_state, auth_qq_identity, group_invitation_use, auth_access_link, user_presence, chat_attachment, chat_file_delivery, chat_file_attachment, chat_file_upload_reservation, chat_message_reedit, chat_priority_seen, chat_message, group_member, chat_group, auth_session, auth_local_credential, app_user").update();
         jdbc.sql("INSERT INTO system_state(id) VALUES (1)").update();
     }
 
@@ -252,9 +258,7 @@ class AuthApplicationIT {
                     .andExpect(status().isCreated()).andReturn().getResponse();
             String groupId = new ObjectMapper().readTree(response.getContentAsString()).path("id").asText();
             if (!"无权群".equals(name)) {
-                mvc.perform(post("/api/groups/{id}/members", groupId).header("Authorization", "Bearer " + observer)
-                                .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":\"" + reader.id() + "\"}"))
-                        .andExpect(status().isOk());
+                membership.join(groupId, reader.id());
             }
         }
         String second = localAuth.login(new LocalLoginRequest("Reader", ADMIN_PASSWORD)).sessionToken();

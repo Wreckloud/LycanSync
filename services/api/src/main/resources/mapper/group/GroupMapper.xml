@@ -38,6 +38,14 @@
         UPDATE auth_access_link SET revoked_at = #{now}, pending_token = NULL, revocation_reason = 'INVITE_SCOPE_CHANGED'
         WHERE invite_group_id = #{groupId} AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at &gt; #{now}
     </update>
+    <update id="revokeMemberInvitations">
+        UPDATE auth_access_link SET revoked_at = #{now}, pending_token = NULL, revocation_reason = 'INVITE_SCOPE_CHANGED'
+        WHERE invite_group_id = #{groupId} AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at &gt; #{now}
+        <choose>
+            <when test="creator != null">AND creator_id = #{creator}</when>
+            <otherwise>AND creator_id != (SELECT owner_user_id FROM chat_group WHERE id = #{groupId})</otherwise>
+        </choose>
+    </update>
     <insert id="insertGroup">
         INSERT INTO chat_group(id, name, description, avatar, owner_user_id, created_at, updated_at)
         VALUES (#{group.id}, #{group.name}, #{group.description}, #{group.avatar}, #{group.ownerUserId}, #{group.createdAt}, #{group.updatedAt})
@@ -123,12 +131,6 @@
         ON CONFLICT (group_id, user_id) DO NOTHING
     </insert>
     <delete id="removeMember">DELETE FROM group_member WHERE group_id = #{groupId} AND user_id = #{userId}</delete>
-    <select id="findCandidates" resultType="com.lycansync.api.group.dto.GroupCandidateResponse">
-        SELECT users.id AS user_id, users.nickname, users.avatar,
-            EXISTS(SELECT 1 FROM group_member WHERE group_id = #{groupId} AND user_id = users.id) AS joined
-        FROM app_user users WHERE users.deleted_at IS NULL AND users.banned_at IS NULL AND position(lower(#{search}) in lower(users.nickname)) &gt; 0
-        ORDER BY users.created_at, users.id LIMIT 21 OFFSET #{offset}
-    </select>
     <update id="updateGroup">
         UPDATE chat_group SET
         <if test="name != null">name = #{name},</if>
@@ -139,9 +141,6 @@
     </update>
     <update id="transferOwner">UPDATE chat_group SET owner_user_id = #{userId}, updated_at = #{now} WHERE id = #{groupId}</update>
     <update id="touchGroup">UPDATE chat_group SET updated_at = #{now} WHERE id = #{groupId}</update>
-    <select id="findInviteCode" resultType="string">SELECT invite_code FROM chat_group WHERE id = #{groupId}</select>
-    <update id="updateInviteCode">UPDATE chat_group SET invite_code = #{code} WHERE id = #{groupId}</update>
-    <select id="findGroupByCode" resultType="string">SELECT id::text FROM chat_group WHERE invite_code = #{code}</select>
     <select id="findRtcRoomKey" resultType="string" useCache="false">SELECT rtc_room_key::text FROM chat_group WHERE id = #{groupId}</select>
     <select id="lockRtcGroupForIssuance" resultType="com.lycansync.api.group.mapper.GroupMapper$LockedRtcGroup" useCache="false" flushCache="true">
         SELECT rtc_room_key::text AS room_key, suspended_at IS NOT NULL AS suspended

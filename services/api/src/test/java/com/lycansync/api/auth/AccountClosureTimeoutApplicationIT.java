@@ -1,5 +1,7 @@
 package com.lycansync.api.auth;
 
+import com.lycansync.api.group.GroupMembershipFixture;
+import org.springframework.context.annotation.Import;
 import com.lycansync.api.auth.dto.LocalRegistrationRequest;
 import com.lycansync.api.auth.exception.AuthException;
 import com.lycansync.api.auth.service.AccountLifecycleService;
@@ -43,7 +45,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @ActiveProfiles("test-fixtures")
 @SpringBootTest(properties = "lycansync.account.public-url=https://synthetic.invalid")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@Import(GroupMembershipFixture.class)
 class AccountClosureTimeoutApplicationIT {
+    @Autowired
+    private GroupMembershipFixture membership;
+
     @Container
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:18.6-bookworm");
 
@@ -73,7 +79,7 @@ class AccountClosureTimeoutApplicationIT {
         var registration = localAuth.register(new LocalRegistrationRequest("LockMember" + suffix, password));
         var member = sessions.authenticate(registration.sessionToken());
         var group = groups.createGroup(owner, new CreateGroupRequest("持锁注销测试", "", ""));
-        groups.addMember(group.id(), owner, member.id());
+        membership.join(group.id(), member.id());
         var held = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         var workers = Executors.newFixedThreadPool(2);

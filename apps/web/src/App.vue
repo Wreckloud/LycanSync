@@ -76,7 +76,9 @@ import { useGroupPresences } from './group/useGroupPresences';
 import { useOwnPresence } from './presence/useOwnPresence';
 import { PRESENCE_STATUS_LABELS } from './presence/presenceApi';
 import { readWithRetry } from './auth/readWithRetry';
-import { ApiRequestError, joinAndroidVoice, type AuthUser, type ProfileUpdate } from './auth/authApi';
+import { groupCodeFromInput } from './group/groupInvitation';
+import type { AccessPreview } from './auth/accountAccess';
+import { ApiRequestError, authRequest, joinAndroidVoice, type AuthUser, type ProfileUpdate } from './auth/authApi';
 import type { SettingsSectionId } from './settings/settingsSections';
 import { usePresenceVisibility } from './settings/usePresenceVisibility';
 import { useActivityMappings } from './settings/useActivityMappings';
@@ -359,6 +361,7 @@ watch(initialLoading, loading => { if (!loading) emit('ready'); }, { flush: 'syn
 const editorOpen = ref(false);
 const editingGroup = ref<GroupSummary | null>(null);
 const groupEntryInvitation = ref('');
+const invitationName = ref('');
 const management = ref<{ group: GroupSummary & Partial<Pick<GroupDetail, 'members'>>; mode: 'invite' | 'settings' | 'members' | 'transfer' | 'leave' | 'dissolve' } | null>(null);
 const detailRequests = shallowReactive(new Map<string, AbortController>());
 const recentGroupDetails = new Map<string, { detail: GroupDetail; revision: number; needsRefresh: boolean }>();
@@ -690,13 +693,30 @@ function closeGroupEditor() {
   editorOpen.value = false;
   editingGroup.value = null;
   groupEntryInvitation.value = '';
+  invitationName.value = '';
 }
 
-watch(() => [props.groupInvitation, editorOpen.value, management.value, props.interactionBlocked] as const,
-  ([invitation, editing, managing, blocked]) => {
-    if (!invitation || editing || managing || blocked) return;
-    groupEntryInvitation.value = invitation;
-    editorOpen.value = true;
+watch(() => [props.groupInvitation, editorOpen.value, management.value, props.interactionBlocked, initialGroupsLoaded.value] as const,
+  async ([invitation, editing, managing, blocked, loaded], _, onCleanup) => {
+    if (!invitation || editing || managing || blocked || !loaded) return;
+    const request = new AbortController();
+    onCleanup(() => request.abort());
+    try {
+      const token = groupCodeFromInput(invitation, props.serverOrigin);
+      const preview = await authRequest<AccessPreview>('access/preview', 'POST', { token }, request.signal);
+      if (request.signal.aborted) return;
+      if (preview.groupId && groups.value.some(group => group.id === preview.groupId)) {
+        previewGroup(preview.groupId);
+      } else {
+        if (!preview.groupId || preview.status !== 'PENDING') throw new Error('群邀请已失效，请索取新链接。');
+        groupEntryInvitation.value = invitation;
+        invitationName.value = preview.groupName ?? '';
+        editorOpen.value = true;
+      }
+    } catch (cause) {
+      if (request.signal.aborted) return;
+      viewerNotice.value = cause instanceof Error ? cause.message : '群邀请读取失败，请重新打开。';
+    }
     emit('groupInvitationOpened');
   }, { immediate: true });
 
@@ -1860,11 +1880,11 @@ function participantListening(participant: Participant) {
     </div>
     <DialogTransition>
     <GroupEntryDialog v-if="editorOpen" :group="editingGroup ? selectedGroup ?? undefined : undefined" :create-group="createGroupFromDialog"
-      :server-origin="serverOrigin" :invitation="groupEntryInvitation"
+      :server-origin="serverOrigin" :invitation="groupEntryInvitation" :invitation-name="invitationName"
       @joined="joinedFromCode" @close="closeGroupEditor" />
     </DialogTransition>
     <DialogTransition>
-    <GroupManagementDialog v-if="management" :group="management.group" :mode="management.mode" :user-id="user.id" :server-origin="serverOrigin"
+    <GroupManagementDialog v-if="management" :group="management.group" :mode="management.mode" :user-id="user.id"
       :notification-mode="groupNotifications.get(management.group.id)?.mode" :set-notification-mode="setNotificationMode"
       :members-error="managementMembersError" @navigate="openGroupAction"
       @member-removed="onMemberRemoved"

@@ -1,5 +1,7 @@
 package com.lycansync.api.chat;
 
+import com.lycansync.api.group.GroupMembershipFixture;
+import org.springframework.context.annotation.Import;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lycansync.api.auth.dto.LocalLoginRequest;
@@ -92,7 +94,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 // 数据库容器按测试类关闭，避免缓存上下文的定时任务继续访问已销毁的数据库。
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@Import(GroupMembershipFixture.class)
 class ChatApplicationIT {
+    @Autowired
+    private GroupMembershipFixture membership;
+
 
     private static final String PASSWORD = "chat-test-password";
     private static final long MAX_FILE_SIZE = 104_857_600L;
@@ -152,7 +158,7 @@ class ChatApplicationIT {
 
     @BeforeEach
     void resetDatabase() throws IOException {
-        jdbc.sql("TRUNCATE diagnostic_automatic_upload, diagnostic_report, rtc_voice_time, system_state, auth_qq_identity, auth_access_link, user_presence, chat_attachment, chat_file_delivery, chat_file_attachment, chat_file_upload_reservation, "
+        jdbc.sql("TRUNCATE diagnostic_automatic_upload, diagnostic_report, rtc_voice_time, system_state, auth_qq_identity, group_invitation_use, auth_access_link, user_presence, chat_attachment, chat_file_delivery, chat_file_attachment, chat_file_upload_reservation, "
                 + "chat_message_reedit, chat_priority_seen, chat_message, group_member, chat_group, auth_session, auth_local_credential, app_user").update();
         jdbc.sql("UPDATE chat_file_storage_quota SET used_bytes = 0, reserved_bytes = 0, max_file_bytes = NULL, max_storage_bytes = NULL WHERE id = 1").update();
         jdbc.sql("INSERT INTO system_state(id) VALUES (1)").update();
@@ -553,19 +559,18 @@ class ChatApplicationIT {
                         .param("clientId", UUID.randomUUID().toString()).param("requestId", "1")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.request().asyncStarted()).andReturn();
-        var add = post(base + "/members").header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
-                .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":\"" + memberId + "\"}");
-        mvc.perform(add).andExpect(status().isOk());
+        String noticeGroupId = base.substring(base.lastIndexOf('/') + 1);
+        addFriend(noticeGroupId, owner, member);
         var joined = objectMapper.readTree(mvc.perform(asyncDispatch(waiting)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.messages[0].content").value("NoticeMember加入了群聊"))
                 .andReturn().getResponse().getContentAsString()).path("messages").get(0).path("id").asText();
-        mvc.perform(add).andExpect(status().isOk());
+        addFriend(noticeGroupId, owner, member);
         mvc.perform(delete(base + "/members/" + memberId).header(HttpHeaders.AUTHORIZATION, "Bearer " + member))
                 .andExpect(status().isNoContent());
-        mvc.perform(add).andExpect(status().isOk());
+        addFriend(noticeGroupId, owner, member);
         mvc.perform(delete(base + "/members/" + memberId).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
                 .andExpect(status().isNoContent());
-        mvc.perform(add).andExpect(status().isOk());
+        addFriend(noticeGroupId, owner, member);
         for (String name : List.of("周末开黑", " 周末开黑 ")) {
             mvc.perform(put(base).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner).contentType(MediaType.APPLICATION_JSON)
                     .content("{\"name\":\"" + name + "\",\"description\":\"更新简介\"}")).andExpect(status().isOk());
@@ -1959,10 +1964,7 @@ class ChatApplicationIT {
 
     private void addFriend(String groupId, String ownerToken, String friendToken) throws Exception {
         UUID friendId = authService.authenticate(friendToken).id();
-        mvc.perform(post("/api/groups/{groupId}/members", groupId)
-                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken)
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":\"" + friendId + "\"}"))
-                .andExpect(status().isOk());
+        membership.join(groupId, friendId);
     }
 
     private String createGroup(String token) throws Exception {

@@ -25,6 +25,8 @@ const inactiveMessages = {
   EXPIRED: '此链接已过期，请向发送者索取新链接。',
   REVOKED: '此链接已撤销，请联系发送者。',
 };
+const credential = /^[A-Za-z0-9_-]{43}$/;
+const oldGroupCode = /^[A-Za-z0-9_-]{16}$/;
 document.getElementById('server').textContent = location.host;
 
 open.addEventListener('click', () => {
@@ -59,17 +61,14 @@ async function checkLink() {
   const fields = new URLSearchParams(currentFragment.slice(1));
   const token = fields.get('token') ?? '';
   const groupCode = fields.get('group') ?? '';
-  if (fields.size === 1 && /^[A-Za-z0-9_-]{16}$/.test(groupCode)) {
+  if (fields.size === 1 && oldGroupCode.test(groupCode)) {
     title.textContent = '群组邀请';
     document.title = 'LycanSync · 群组邀请';
-    status.textContent = '使用此服务器的账号登录后，即可确认加入。';
-    registration.hidden = false;
-    manualInstruction = '应用没打开？登录后点「＋」→「加入群聊」，粘贴这条链接。';
-    open.disabled = false;
-    retry.disabled = false;
+    status.textContent = '旧邀请码已失效，请索取新链接。';
     return;
   }
-  if (fields.size !== 1 || !/^[A-Za-z0-9_-]{43}$/.test(token)) {
+  const groupInvite = fields.size === 1 && credential.test(groupCode);
+  if (!groupInvite && (fields.size !== 1 || !credential.test(token))) {
     status.textContent = '链接不完整，请从原消息中复制完整链接再试。';
     retry.disabled = false;
     return;
@@ -80,7 +79,7 @@ async function checkLink() {
   try {
     const response = await fetch('/api/auth/access/preview', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      credentials: 'omit', cache: 'no-store', body: JSON.stringify({ token }),
+      credentials: 'omit', cache: 'no-store', body: JSON.stringify({ token: groupInvite ? groupCode : token }),
       signal: AbortSignal.any([request.signal, AbortSignal.timeout(15000)]),
     });
     const result = await response.json().catch(() => { throw new Error('服务器暂时无法检查链接，请稍后重试。'); });
@@ -90,23 +89,34 @@ async function checkLink() {
     if (!result || !Object.hasOwn(kinds, result.kind) || (!pending && !Object.hasOwn(inactiveMessages, result.status)) || typeof result.serverName !== 'string') {
       throw new Error('链接状态无法确认，请稍后重试。');
     }
+    if (groupInvite && (result.kind !== 'INVITE' || typeof result.groupId !== 'string' || !result.groupId
+        || typeof result.registrationAllowed !== 'boolean')) {
+      throw new Error('链接状态无法确认，请稍后重试。');
+    }
     const kind = kinds[result.kind];
-    const groupInvite = result.kind === 'INVITE' && typeof result.groupName === 'string' && result.groupName.length > 0;
-    const label = groupInvite ? '新人邀请' : kind.label;
+    const groupName = typeof result.groupName === 'string' ? result.groupName : '';
+    const label = groupInvite ? '群组邀请' : result.kind === 'INVITE' && groupName ? '新人邀请' : kind.label;
     title.textContent = result.serverName;
     kindLabel.textContent = `· ${label}`;
     document.title = `LycanSync · ${label}`;
     if (pending) {
-      status.textContent = groupInvite
-        ? `注册后直接加入「${result.groupName}」。邀请仅限使用一次。` : kind.message;
-      manualInstruction = `应用没打开？在登录页点「${kind.entry}」，粘贴这条链接。`;
+      if (groupInvite) {
+        status.textContent = result.registrationAllowed
+          ? `登录本服账号后确认加入「${groupName}」，新朋友也可以注册并加入。`
+          : `请使用本服已有账号登录后确认加入「${groupName}」。`;
+        manualInstruction = '应用没打开？在登录页点「更多」，粘贴这条链接。';
+      } else {
+        status.textContent = groupName
+          ? `注册后直接加入「${groupName}」。邀请仅限使用一次。` : kind.message;
+        manualInstruction = `应用没打开？在登录页点「${kind.entry}」，粘贴这条链接。`;
+      }
     } else if (result.kind === 'OWNER_LOGIN') {
       status.textContent = '登录链接已失效，请在服务器终端重新生成。';
     } else if (result.kind === 'ACTIVATE') {
       status.textContent = result.status === 'COMPLETED'
         ? '此激活链接已使用，请使用服主账号登录。' : '激活链接已失效，请在服务器上获取新的激活链接。';
     } else {
-      status.textContent = inactiveMessages[result.status];
+      status.textContent = groupInvite && result.status === 'COMPLETED' ? '邀请次数已用完，请向邀请人索取新链接。' : inactiveMessages[result.status];
     }
     open.disabled = !pending;
     retry.hidden = true;

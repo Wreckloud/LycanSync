@@ -16,7 +16,7 @@ import ManualAccessLink from './components/ManualAccessLink.vue';
 import OwnerRecoveryCard from './components/OwnerRecoveryCard.vue';
 import DeviceLoginCard from './components/DeviceLoginCard.vue';
 import CacheSettings from './components/settings/CacheSettings.vue';
-import type { AccessOffer, EntryOffer } from './auth/accountAccess';
+import type { EntryOffer } from './auth/accountAccess';
 import { groupInvitationUrl } from './group/groupInvitation';
 import {
   ApiRequestError,
@@ -59,7 +59,7 @@ const qqAvailable = ref(false);
 const initialized = ref<boolean | null>(null);
 const recoveryOpen = ref(false);
 const pairingOpen = ref(false);
-const accessOffer = ref<AccessOffer | null>(null);
+const accessOffer = ref<EntryOffer | null>(null);
 const groupInvitation = ref('');
 const onboarding = ref(false);
 const error = ref('');
@@ -87,8 +87,10 @@ let sessionHeartbeatInFlight = false;
 let logoutInProgress = false;
 let initializationRequest: AbortController | null = null;
 const qq = useQqLogin(async result => {
+  const redeemedGroup = accessOffer.value && 'groupCode' in accessOffer.value;
   acceptSession(result);
   accessOffer.value = null;
+  if (redeemedGroup && result.newAccount) groupInvitation.value = '';
   onboarding.value = result.newAccount;
   autoLogin.value = true;
   manualEntryRequired.value = true;
@@ -125,12 +127,13 @@ function expired(event?: Event) {
   if (event && event instanceof CustomEvent && typeof event.detail === 'string') error.value = event.detail;
 }
 function receiveEntryOffer(offer: EntryOffer) {
+  if (accessOffer.value || logoutInProgress || removing.value || pairingOpen.value || qq.busy.value) return;
   if ('groupCode' in offer) {
+    // 保留邀请，登录后仍走原有入群确认；未登录时先预览并允许选择已有账号登录或注册并加入。
     groupInvitation.value = groupInvitationUrl(offer.server, offer.groupCode);
-    return;
   }
   // 当前确认未结束前不切换链接，避免两次兑换的响应互相覆盖。
-  if (!user.value && !entryUser.value && !logoutInProgress && !removing.value && !accessOffer.value && !pairingOpen.value && !qq.busy.value) accessOffer.value = offer;
+  if (!user.value && !entryUser.value) accessOffer.value = offer;
 }
 const removeAccessLink = desktop?.onAccessLink((offer) => {
   if (!('groupCode' in offer)) { receiveEntryOffer(offer); return; }
@@ -237,6 +240,7 @@ async function initialize(automatic = false) {
         autoLogin.value = preference.enabled;
         manualEntryRequired.value = preference.manualEntryRequired;
         entryUser.value = restoredUser;
+        if (accessOffer.value && 'groupCode' in accessOffer.value) accessOffer.value = null;
         if (automatic && preference.enabled && !preference.manualEntryRequired && !accessOffer.value) { user.value = restoredUser; entryUser.value = null; }
       }
     }
@@ -272,8 +276,10 @@ function acceptSession(result: { sessionToken?: string; user: AuthUser }) {
   user.value = null;
 }
 async function completeAccess(result: { sessionToken?: string; user: AuthUser }, kind: string) {
+  const redeemedGroup = accessOffer.value && 'groupCode' in accessOffer.value;
   acceptSession(result);
   accessOffer.value = null;
+  if (redeemedGroup) groupInvitation.value = '';
   recoveryOpen.value = false;
   initialized.value = true;
   onboarding.value = kind === 'ACTIVATE' || kind === 'INVITE';
@@ -579,7 +585,8 @@ onMounted(async () => {
     <main v-else :key="accessOffer ? 'invitation' : recoveryOpen ? 'recovery' : 'account'" class="auth-screen">
       <AccountAccessPrompt v-if="accessOffer && ready" :offer="accessOffer" :current-user="user ?? entryUser" :current-server="serverAddress || pageOrigin"
         :owner-only="recoveryOpen" :qq-available="qqAvailable && !!desktop" :qq-busy="qq.busy.value" :qq-finishing="qq.finishing.value" :qq-error="qq.error.value"
-        @qq-login="qq.start(false, $event)" @cancel="qq.cancel(); accessOffer = null" @joined="completeAccess" />
+        @qq-login="qq.start(false, $event)" @cancel="qq.cancel(); accessOffer = null; groupInvitation = ''"
+        @login-existing="qq.cancel(); accessOffer = null" @joined="completeAccess" />
       <DeviceLoginCard v-else-if="pairingOpen && !entryUser && multiDeviceEnabled()" @cancel="pairingOpen = false"
         @paired="pairingOpen = false; completeAccess($event, 'PAIRING')" />
       <OwnerRecoveryCard v-else-if="recoveryOpen && !entryUser" :activation="initialized === false" :checking="checkingLink" @cancel="recoveryOpen = false">

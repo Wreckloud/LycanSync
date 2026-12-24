@@ -4,8 +4,9 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.auth.service.AuthSecrets;
+import com.lycansync.api.auth.service.AccessLinkService;
+import jakarta.validation.constraints.Pattern;
 import com.lycansync.api.group.dto.CreateGroupRequest;
-import com.lycansync.api.group.dto.GroupCandidateResponse;
 import com.lycansync.api.group.dto.GroupDetailResponse;
 import com.lycansync.api.group.dto.GroupMemberProfileResponse;
 import com.lycansync.api.group.dto.GroupPresenceChangeResponse;
@@ -25,7 +26,6 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
@@ -65,6 +65,7 @@ import java.util.UUID;
 public class GroupController {
 
     private final GroupService groupService;
+    private final AccessLinkService invitations;
     private final GroupMemberPresenceService groupMemberPresenceService;
     private final GroupPresenceChangeService groupPresenceChangeService;
     private final ObjectMapper json;
@@ -175,16 +176,6 @@ public class GroupController {
     @Schema(description = "群内成员选择")
     public record MemberRequest(@NotNull @Schema(description = "当前服务器账号 ID") UUID userId) { }
 
-    @Schema(description = "入群邀请码")
-    public record JoinRequest(@NotNull @Pattern(regexp = "[A-Za-z0-9_-]{16}")
-                              @Schema(description = "群主提供的当前邀请码") String code) { }
-
-    @Schema(description = "群主可见的邀请码")
-    public record InviteCode(String code) { }
-
-    @Schema(description = "服务器成员分页")
-    public record CandidatePage(List<GroupCandidateResponse> members, boolean hasMore) { }
-
     public record ProfileEditingPolicy(@NotNull Boolean membersCanEditProfile) { }
 
     @PutMapping("/{groupId}/member-profile-editing")
@@ -203,26 +194,8 @@ public class GroupController {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(groupService.updateGroup(groupId, user, request));
     }
 
-    @GetMapping("/{groupId}/candidates")
-    @Operation(summary = "群主搜索服务器成员", description = "每页 20 人，仅返回公开资料和入群状态")
-    public ResponseEntity<CandidatePage> candidates(@PathVariable @Parameter(description = "群组 ID") UUID groupId,
-            @AuthenticationPrincipal AuthenticatedUser user,
-            @RequestParam(defaultValue = "") @Size(max = 32) @Parameter(description = "昵称搜索") String search,
-            @RequestParam(defaultValue = "0") @Parameter(description = "分页起始位置") int offset) {
-        List<GroupCandidateResponse> members = groupService.findCandidates(groupId, user, search, offset);
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(new CandidatePage(members.stream().limit(20).toList(), members.size() > 20));
-    }
-
-    @PostMapping("/{groupId}/members")
-    @Operation(summary = "群主直接添加服务器成员", description = "不发起审批，不连接语音，不能创建服务器外账号")
-    public ResponseEntity<GroupDetailResponse> addMember(@PathVariable @Parameter(description = "群组 ID") UUID groupId,
-            @AuthenticationPrincipal AuthenticatedUser user, @Valid @RequestBody MemberRequest request) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(groupService.addMember(groupId, user, request.userId()));
-    }
-
     @DeleteMapping("/{groupId}/members/{userId}")
-    @Operation(summary = "退出群聊或群主移出成员", description = "撤销访问并只断开该成员的语音；移出时同时更换邀请码")
+    @Operation(summary = "退出群聊或群主移出成员", description = "撤销访问并只断开该成员的语音；同时撤销该成员的邀请")
     public ResponseEntity<Void> removeMember(@PathVariable @Parameter(description = "群组 ID") UUID groupId,
             @PathVariable @Parameter(description = "退出或移出的成员 ID") UUID userId,
             @AuthenticationPrincipal AuthenticatedUser user) {
@@ -231,31 +204,21 @@ public class GroupController {
     }
 
     @PostMapping("/{groupId}/owner")
-    @Operation(summary = "转让群主", description = "转给群内成员，原群主变为普通成员，并更换邀请码")
+    @Operation(summary = "转让群主", description = "转给群内成员，原群主变为普通成员，并撤销原有邀请")
     public ResponseEntity<GroupDetailResponse> transfer(@PathVariable @Parameter(description = "群组 ID") UUID groupId,
             @AuthenticationPrincipal AuthenticatedUser user, @Valid @RequestBody MemberRequest request) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(groupService.transferOwner(groupId, user, request.userId()));
     }
 
-    @PostMapping("/{groupId}/invite-code")
-    @Operation(summary = "群主获取邀请码", description = "首次自动生成，后续返回当前码；不进入服务器、不创建账号")
-    public ResponseEntity<InviteCode> inviteCode(@PathVariable @Parameter(description = "群组 ID") UUID groupId,
-            @AuthenticationPrincipal AuthenticatedUser user) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new InviteCode(groupService.inviteCode(groupId, user, false)));
-    }
-
-    @PostMapping("/{groupId}/invite-code/refresh")
-    @Operation(summary = "群主更换邀请码", description = "旧码立即失效，现有成员不受影响")
-    public ResponseEntity<InviteCode> refreshCode(@PathVariable @Parameter(description = "群组 ID") UUID groupId,
-            @AuthenticationPrincipal AuthenticatedUser user) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new InviteCode(groupService.inviteCode(groupId, user, true)));
-    }
+    public record JoinRequest(@NotNull @Pattern(regexp = "[A-Za-z0-9_-]{16}|[A-Za-z0-9_-]{43}")
+                              @Schema(description = "群邀请链接中的凭据") String code) { }
 
     @PostMapping("/join")
-    @Operation(summary = "服务器成员凭邀请码入群", description = "即时加入、不申请、不连接语音")
+    @Operation(summary = "已登录账号确认入群，已在群内不消耗邀请次数")
     public ResponseEntity<GroupDetailResponse> join(@AuthenticationPrincipal AuthenticatedUser user,
             @Valid @RequestBody JoinRequest request) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(groupService.joinByCode(user, request.code()));
+        UUID groupId = invitations.joinGroup(user, request.code());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(groupService.findGroup(groupId, user));
     }
 
     @DeleteMapping("/{groupId}")

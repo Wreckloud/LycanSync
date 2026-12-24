@@ -1,6 +1,5 @@
 package com.lycansync.api.group.mapper;
 
-import com.lycansync.api.group.dto.GroupCandidateResponse;
 import com.lycansync.api.group.dto.GroupMemberProfileResponse;
 import com.lycansync.api.group.model.ChatGroup;
 import com.lycansync.api.group.model.GroupMember;
@@ -35,6 +34,8 @@ public interface GroupMapper {
     void setMembersCanEditProfile(@Param("groupId") UUID groupId, @Param("allowed") boolean allowed, @Param("now") Instant now);
     void revokeGroupAccountInvitations(@Param("groupId") UUID groupId, @Param("now") Instant now);
 
+    void revokeMemberInvitations(@Param("groupId") UUID groupId, @Param("creator") UUID creator, @Param("now") Instant now);
+
     int insertGroup(@Param("group") ChatGroup group);
 
     List<GroupView> findGroups(@Param("userId") UUID userId);
@@ -59,15 +60,10 @@ public interface GroupMapper {
     boolean membershipExists(@Param("groupId") UUID groupId, @Param("userId") UUID userId);
     int addMember(@Param("groupId") UUID groupId, @Param("userId") UUID userId, @Param("now") Instant now);
     int removeMember(@Param("groupId") UUID groupId, @Param("userId") UUID userId);
-    List<GroupCandidateResponse> findCandidates(@Param("groupId") UUID groupId,
-            @Param("search") String search, @Param("offset") int offset);
     int updateGroup(@Param("groupId") UUID groupId, @Param("name") String name,
             @Param("description") String description, @Param("avatar") String avatar, @Param("now") Instant now);
     int transferOwner(@Param("groupId") UUID groupId, @Param("userId") UUID userId, @Param("now") Instant now);
     int touchGroup(@Param("groupId") UUID groupId, @Param("now") Instant now);
-    String findInviteCode(@Param("groupId") UUID groupId);
-    int updateInviteCode(@Param("groupId") UUID groupId, @Param("code") String code);
-    String findGroupByCode(@Param("code") String code);
     String findRtcRoomKey(@Param("groupId") UUID groupId);
     record LockedRtcGroup(String roomKey, boolean suspended) { }
     LockedRtcGroup lockRtcGroupForIssuance(@Param("groupId") UUID groupId);

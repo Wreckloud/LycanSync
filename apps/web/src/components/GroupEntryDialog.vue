@@ -12,7 +12,7 @@ import { keepDialogFocus } from './dialogFocus';
 import { motionDurationMs } from '../styles/motion';
 
 const props = defineProps<{ createGroup: (name: string, description: string, avatar: string) => Promise<void>;
-  serverOrigin: string; group?: GroupSummary; invitation?: string }>();
+  serverOrigin: string; group?: GroupSummary; invitation?: string; invitationName?: string }>();
 const emit = defineEmits<{ close: []; joined: [group: GroupDetail] }>();
 const mode = ref<'create' | 'join'>(props.invitation ? 'join' : 'create');
 let modeAnimation: Animation | undefined;
@@ -125,7 +125,7 @@ onMounted(() => {
       :inert="!!cropSource" @submit.prevent="submit" @keydown="keepDialogFocus">
       <div ref="viewport" class="entry-viewport">
       <header class="entry-header">
-        <div><h2>{{ group ? '编辑资料' : mode === 'join' ? '加入群组' : '创建群组' }}</h2><p>{{ mode === 'join' ? '和熟悉的人相聚' : '让朋友们有个相聚的地方' }}</p></div>
+        <div><h2>{{ group ? '编辑资料' : mode === 'join' ? '加入群组' : '创建群组' }}</h2><p>{{ mode === 'join' ? (invitationName && code === invitation ? '确认加入「' + invitationName + '」' : '和熟悉的人相聚') : '让朋友们有个相聚的地方' }}</p></div>
         <button v-if="!group" type="button" class="card-header-action" :disabled="busy || picking || !!cropSource"
           @click="mode = mode === 'create' ? 'join' : 'create'; error = ''">{{ mode === 'create' ? '加入群聊' : '创建群聊' }}<ArrowRight :size="16" aria-hidden="true" /></button>
       </header>

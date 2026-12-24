@@ -90,6 +90,7 @@ class QqLoginApplicationIT {
 
     @BeforeEach
     void setup() {
+        jdbc.sql("TRUNCATE TABLE group_invitation_use").update();
         assertThat(jdbc.sql("SELECT current_database()").query(String.class).single()).isEqualTo("lycansync_qq_test");
         var activation = links.activation();
         ownerToken = links.redeem(activation.url().substring(activation.url().indexOf("#token=") + 7), AuthSecrets.generate(), null).sessionToken();
@@ -112,10 +113,15 @@ class QqLoginApplicationIT {
         return flow;
     }
 
-    private String token(AccessLinkService.GeneratedLink invite) { return invite.url().split("#token=", 2)[1]; }
+    private String token(AccessLinkService.GeneratedLink invite) {
+        String url = invite.url();
+        return url.contains("#group=") ? url.split("#group=", 2)[1] : url.split("#token=", 2)[1];
+    }
 
     private QqLoginService.Start readyWithInvitation() {
         var invite = links.create(sessions.authenticate(ownerToken), new AccessLinkRequest("INVITE", null, ""));
+        assertThat(invite.url()).contains("/join#token=");
+        assertThat(invite.record().useLimit()).isOne();
         return ready(false, token(invite));
     }
 
@@ -123,12 +129,15 @@ class QqLoginApplicationIT {
     void newQqUserJoinsInvitedGroupAndCanLoginAgainWithoutAnInvite() {
         var owner = sessions.authenticate(ownerToken);
         var group = groups.createGroup(owner, new CreateGroupRequest("邀请指定群", "", ""));
-        var invite = links.createGroupInvitation(owner, group.id());
+        var invite = links.createGroupInvitation(owner, group.id(), null);
+        assertThat(invite.url()).contains("/join#group=");
+        assertThat(invite.record().useLimit()).isEqualTo(10);
         var first = login.exchange(ready(false, token(invite)).request(), VERIFIER);
         assertThat(first.user().administrator()).isFalse();
         assertThat(first.newAccount()).isTrue();
         assertThat(groups.findGroups(sessions.authenticate(first.sessionToken()))).extracting(view -> view.id()).containsExactly(group.id());
-        assertThat(links.preview(token(invite)).status()).isEqualTo("COMPLETED");
+        assertThat(links.preview(token(invite)).status()).isEqualTo("PENDING");
+        assertThat(links.createGroupInvitation(owner, group.id(), null).record().useCount()).isOne();
         assertThat(identities.findWebsiteIdentity("1234567", OPEN_ID).userId()).isEqualTo(first.user().id());
         assertThat(identities.findUserIdByUnionId(UNION_ID)).isEqualTo(first.user().id().toString());
         var second = login.exchange(ready(false).request(), VERIFIER);
@@ -151,7 +160,7 @@ class QqLoginApplicationIT {
     void removedInvitationIsCheckedAgainAfterQqAuthorization() {
         var owner = sessions.authenticate(ownerToken);
         var group = groups.createGroup(owner, new CreateGroupRequest("邀请指定群", "", ""));
-        var invite = links.createGroupInvitation(owner, group.id());
+        var invite = links.createGroupInvitation(owner, group.id(), null);
         var flow = ready(false, token(invite));
         links.revokeGroupInvitation(owner, group.id(), invite.record().id());
         assertThatThrownBy(() -> login.exchange(flow.request(), VERIFIER)).isInstanceOf(AuthException.class).hasMessageContaining("撤销");

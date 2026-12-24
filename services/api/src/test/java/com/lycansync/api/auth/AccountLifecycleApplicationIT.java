@@ -1,5 +1,7 @@
 package com.lycansync.api.auth;
 
+import com.lycansync.api.group.GroupMembershipFixture;
+import org.springframework.context.annotation.Import;
 import com.lycansync.api.auth.dto.AccessLinkRequest;
 import com.lycansync.api.auth.exception.AuthException;
 import com.lycansync.api.auth.service.AccessLinkService;
@@ -35,7 +37,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @Transactional
 // 数据库容器按测试类关闭，避免缓存上下文的定时任务继续访问已销毁的数据库。
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
+@Import(GroupMembershipFixture.class)
 class AccountLifecycleApplicationIT {
+    @Autowired
+    private GroupMembershipFixture membership;
+
     @Container
     static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:18.6-bookworm")
             .withDatabaseName("lycansync_lifecycle_test");
@@ -66,7 +72,7 @@ class AccountLifecycleApplicationIT {
         var joined = links.redeem(token(invitation), AuthSecrets.generate(), null);
         var member = sessions.authenticate(joined.sessionToken());
         var group = groups.createGroup(owner, new CreateGroupRequest("历史保留测试", "", ""));
-        groups.addMember(group.id(), owner, member.id());
+        membership.join(group.id(), member.id());
         var message = chat.sendMessage(group.id(), owner, "保留这条消息", null, null, null, null, null);
         groups.transferOwner(group.id(), owner, member.id());
         jdbc.sql("UPDATE system_state SET transfer_target_user_id = :id, transfer_expires_at = now() + interval '24 hours' WHERE id = 1")

@@ -67,53 +67,125 @@ class AccessLinkServiceTests {
         when(links.consume(any(), any(), anyString(), any())).thenReturn(1);
         when(sessions.recoverSession(any(), anyString())).thenAnswer(invocation -> invocation.getArgument(1));
         when(sessions.issueSession(any(), anyString())).thenAnswer(invocation -> invocation.getArgument(1));
+        when(groups.lockAccountState()).thenReturn(1L);
+        when(groups.lockOwner(any())).thenReturn(owner.id().toString());
         service = new AccessLinkService(links, users, sessions, settings, transactions, Clock.fixed(NOW, ZoneOffset.UTC),
                 lifecycle, groups, mock(ChatSystemNoticeService.class),
                 mock(ApplicationEventPublisher.class));
     }
 
     @Test
-    void shouldListGroupInvitationsWithoutReadingEachAccountProfile() {
+    void shouldListGroupInvitationsWithCreatorAndUsedByNicknamesInBatches() {
         UUID groupId = UUID.randomUUID();
-        UUID missingUserId = UUID.randomUUID();
+        UUID missingCreatorId = UUID.randomUUID();
         when(groups.memberExists(groupId, owner.id())).thenReturn(true);
         when(groups.invitationGroup(groupId)).thenReturn(new GroupMapper.InvitationGroup("联机群", owner.id(), false));
         var page = IntStream.range(0, 20).mapToObj(index ->
-                new AccessLink(UUID.randomUUID(), "INVITE", owner.id(), null, "", NOW.minusSeconds(index),
-                        NOW.plusSeconds(60), NOW, null, index == 19 ? missingUserId : member.id(),
-                        null, null, null, null, groupId)).toList();
-        when(links.groupInvitations(groupId, 20)).thenReturn(page);
-        var usedByIds = List.of(member.id(), missingUserId);
-        when(users.findUserNicknames(usedByIds)).thenReturn(List.of(new AuthMapper.UserNickname(member.id(), member.nickname())));
+                new AccessLink(UUID.randomUUID(), "INVITE", index == 19 ? missingCreatorId : owner.id(), null, "",
+                        NOW.minusSeconds(index), NOW.plusSeconds(60), index < 19 ? NOW : null, null,
+                        index < 19 ? member.id() : null, null, null, null, null, groupId,
+                        10, index < 19 ? 1 : 0, true)).toList();
+        when(links.groupInvitations(groupId, null, 20)).thenReturn(page);
+        var creatorIds = List.of(owner.id(), missingCreatorId);
+        when(users.findUserNicknames(creatorIds))
+                .thenReturn(List.of(new AuthMapper.UserNickname(owner.id(), owner.nickname())));
+        var linkIds = page.stream().map(AccessLink::id).toList();
+        when(links.invitationUses(linkIds)).thenReturn(page.stream().limit(19)
+                .map(link -> new AccessLinkMapper.InvitationUse(link.id(), member.nickname())).toList());
 
         var invitations = service.groupInvitations(owner, groupId, 20);
 
         assertThat(invitations).extracting(AccessLinkService.GroupInvitation::record).containsExactlyElementsOf(page);
-        assertThat(invitations.subList(0, 19)).allMatch(invitation -> member.nickname().equals(invitation.usedByNickname()));
-        assertThat(invitations.get(19).usedByNickname()).isNull();
-        verify(links).groupInvitations(groupId, 20);
-        verify(users).findUserNicknames(usedByIds);
+        assertThat(invitations.subList(0, 19)).allMatch(invitation ->
+                owner.nickname().equals(invitation.creatorNickname())
+                        && List.of(member.nickname()).equals(invitation.usedByNicknames()));
+        assertThat(invitations.get(19).creatorNickname()).isNull();
+        assertThat(invitations.get(19).usedByNicknames()).isEmpty();
+        verify(groups).lockAccountState();
+        verify(groups).lockOwner(groupId);
+        verify(links).groupInvitations(groupId, null, 20);
+        verify(users).findUserNicknames(creatorIds);
+        verify(links).invitationUses(linkIds);
         verify(users, never()).findUserProfile(any());
     }
 
     @Test
-    void shouldSkipUserQueryWhenInvitationsAreUnused() {
+    void shouldBatchCreatorAndUseQueriesEvenWhenInvitationsAreUnused() {
         UUID groupId = UUID.randomUUID();
         when(groups.memberExists(groupId, owner.id())).thenReturn(true);
         when(groups.invitationGroup(groupId)).thenReturn(new GroupMapper.InvitationGroup("联机群", owner.id(), false));
-        var pending = link("INVITE", null, NOW.plusSeconds(60));
-        when(links.groupInvitations(groupId, 0)).thenReturn(List.of(pending));
+        var pending = groupLink(groupId, NOW);
+        when(links.groupInvitations(groupId, null, 0)).thenReturn(List.of(pending));
+        when(users.findUserNicknames(List.of(owner.id())))
+                .thenReturn(List.of(new AuthMapper.UserNickname(owner.id(), owner.nickname())));
+        when(links.invitationUses(List.of(pending.id()))).thenReturn(List.of());
 
         assertThat(service.groupInvitations(owner, groupId, 0))
-                .containsExactly(new AccessLinkService.GroupInvitation(pending, null));
-        verify(users, never()).findUserNicknames(any());
+                .containsExactly(new AccessLinkService.GroupInvitation(pending, owner.nickname(), List.of()));
+        verify(users).findUserNicknames(List.of(owner.id()));
+        verify(links).invitationUses(List.of(pending.id()));
+        verify(users, never()).findUserProfile(any());
+    }
+
+    @Test
+    void shouldOnlyListOwnGroupInvitationsForOrdinaryMembers() {
+        UUID groupId = UUID.randomUUID();
+        var ordinary = new AuthenticatedUser(member.id(), "朋友", false);
+        when(groups.memberExists(groupId, member.id())).thenReturn(true);
+        when(groups.invitationGroup(groupId)).thenReturn(new GroupMapper.InvitationGroup("联机群", owner.id(), false));
+        when(groups.membersCanInvite(groupId)).thenReturn(true);
+        when(links.groupInvitations(groupId, member.id(), 0)).thenReturn(List.of());
+
+        assertThat(service.groupInvitations(ordinary, groupId, 0)).isEmpty();
+        verify(links).groupInvitations(groupId, member.id(), 0);
+        assertThatThrownBy(() -> service.groupInvitations(ordinary, groupId, -1)).isInstanceOf(AuthException.class);
+    }
+
+    @Test
+    void shouldCreateSevenDayTenUseGroupInvitationWithGroupFragment() {
+        UUID groupId = UUID.randomUUID();
+        when(groups.memberExists(groupId, owner.id())).thenReturn(true);
+        when(groups.invitationGroup(groupId)).thenReturn(new GroupMapper.InvitationGroup("联机群", owner.id(), false));
+        when(links.groupOwnerInvitationsAllowed()).thenReturn(true);
+
+        var generated = service.createGroupInvitation(owner, groupId, null);
+
+        assertThat(Duration.between(NOW, generated.record().expiresAt())).isEqualTo(Duration.ofDays(7));
+        assertThat(generated.record().useLimit()).isEqualTo(10);
+        assertThat(generated.record().useCount()).isZero();
+        assertThat(generated.record().registrationAllowed()).isTrue();
+        assertThat(generated.record().inviteGroupId()).isEqualTo(groupId);
+        assertThat(generated.record().note()).isEqualTo("邀请加入「联机群」");
+        assertThat(generated.url()).contains("/join#group=").doesNotContain("#token=");
+        verify(links).insert(eq(generated.record()), anyString(), anyString());
+    }
+
+    @Test
+    void shouldReusePendingGroupInvitationAndRejectStaleReplacement() {
+        UUID groupId = UUID.randomUUID();
+        when(groups.memberExists(groupId, owner.id())).thenReturn(true);
+        when(groups.invitationGroup(groupId)).thenReturn(new GroupMapper.InvitationGroup("联机群", owner.id(), false));
+        when(links.groupOwnerInvitationsAllowed()).thenReturn(true);
+        var pending = groupLink(groupId, NOW.minusSeconds(60));
+        when(links.currentGroupInvitation(groupId, owner.id())).thenReturn(pending);
+        when(links.pendingToken(pending.id())).thenReturn(TOKEN);
+
+        assertThat(service.createGroupInvitation(owner, groupId, null).url()).contains("/join#group=", TOKEN);
+        assertThatThrownBy(() -> service.createGroupInvitation(owner, groupId, UUID.randomUUID()))
+                .isInstanceOf(AuthException.class).hasMessageContaining("邀请已变更");
+        verify(links, never()).insert(any(), anyString(), any());
+
+        when(links.groupOwnerInvitationsAllowed()).thenReturn(false);
+        var replaced = service.createGroupInvitation(owner, groupId, pending.id());
+        assertThat(replaced.record().registrationAllowed()).isFalse();
+        verify(links).revoke(pending.id(), NOW, null, AccessLink.RevocationReason.REPLACED);
     }
 
     @Test
     void shouldReadCurrentAccountDetailsOnlyForOwner() {
         UUID id = UUID.randomUUID();
         AccessLink used = new AccessLink(id, "INVITE", owner.id(), null, "手写备注", NOW.minusSeconds(60),
-                NOW.plusSeconds(60), NOW, null, member.id(), null, null, null, null, null);
+                NOW.plusSeconds(60), NOW, null, member.id(), null, null, null, null, null, 1, 0, true);
         when(links.findById(id)).thenReturn(used);
         when(users.findUserProfile(member.id())).thenReturn(member);
         when(users.findUserProfile(owner.id())).thenReturn(new AuthUser(owner.id(), owner.nickname(), "/avatars/owner", true, "", NOW));
@@ -155,6 +227,10 @@ class AccessLinkServiceTests {
         var generated = service.invitation(owner);
         assertThat(generated.record().kind()).isEqualTo("INVITE");
         assertThat(generated.record().note()).isEmpty();
+        assertThat(generated.record().useLimit()).isOne();
+        assertThat(generated.record().useCount()).isZero();
+        assertThat(generated.record().registrationAllowed()).isTrue();
+        assertThat(generated.url()).contains("/join#token=");
         verify(links).insert(eq(generated.record()), anyString(), anyString());
     }
 
@@ -231,12 +307,17 @@ class AccessLinkServiceTests {
     }
 
     @Test
-    void shouldUseThreeDaysForInvitationAndTwelveHoursForRecovery() {
+    void shouldUseThreeDaysAndSingleUseForOwnerInvitationAndTwelveHoursForRecovery() {
         var invitation = service.create(owner, new AccessLinkRequest("INVITE", null, "朋友一"));
         assertThat(Duration.between(NOW, invitation.record().expiresAt())).isEqualTo(Duration.ofDays(3));
+        assertThat(invitation.record().useLimit()).isOne();
+        assertThat(invitation.record().useCount()).isZero();
+        assertThat(invitation.record().registrationAllowed()).isTrue();
+        assertThat(invitation.url()).contains("/join#token=");
         when(users.findUserProfile(member.id())).thenReturn(member);
         var recovery = service.create(owner, new AccessLinkRequest("RECOVERY", member.id(), ""));
         assertThat(Duration.between(NOW, recovery.record().expiresAt())).isEqualTo(Duration.ofHours(12));
+        assertThat(recovery.record().useLimit()).isOne();
         verify(links).revokeRecovery(eq(member.id()), eq(NOW));
     }
 
@@ -296,7 +377,7 @@ class AccessLinkServiceTests {
     void shouldIssueIdenticalCredentialOnlyForOriginalRetryWithinTwoMinutes() {
         AccessLink pending = link("RECOVERY", null, NOW.plusSeconds(600));
         AccessLink completed = new AccessLink(pending.id(), "RECOVERY", owner.id(), member.id(), "", NOW,
-                pending.expiresAt(), NOW.minusSeconds(60), null, member.id(), null, null, null, null, null);
+                pending.expiresAt(), NOW.minusSeconds(60), null, member.id(), null, null, null, null, null, 1, 0, true);
         when(links.lockByHash(anyString())).thenReturn(pending, completed);
         when(users.findUserProfile(member.id())).thenReturn(member);
         when(links.redemptionKeyHash(pending.id())).thenReturn(AuthSecrets.hash(KEY));
@@ -321,7 +402,7 @@ class AccessLinkServiceTests {
     @Test
     void shouldNotResurrectLoggedOutSessionUsingRetryCredential() {
         AccessLink completed = new AccessLink(UUID.randomUUID(), "INVITE", owner.id(), null, "", NOW.minusSeconds(100),
-                NOW.plusSeconds(600), NOW.minusSeconds(10), null, member.id(), null, null, null, null, null);
+                NOW.plusSeconds(600), NOW.minusSeconds(10), null, member.id(), null, null, null, null, null, 1, 0, true);
         when(links.lockByHash(anyString())).thenReturn(completed);
         when(links.redemptionKeyHash(completed.id())).thenReturn(AuthSecrets.hash(KEY));
         when(users.findUserProfile(member.id())).thenReturn(member);
@@ -332,7 +413,7 @@ class AccessLinkServiceTests {
     @Test
     void shouldRejectOriginalRetryAfterTwoMinuteWindow() {
         AccessLink completed = new AccessLink(UUID.randomUUID(), "INVITE", owner.id(), null, "", NOW.minusSeconds(200),
-                NOW.plusSeconds(600), NOW.minusSeconds(120), null, member.id(), null, null, null, null, null);
+                NOW.plusSeconds(600), NOW.minusSeconds(120), null, member.id(), null, null, null, null, null, 1, 0, true);
         when(links.lockByHash(anyString())).thenReturn(completed);
         assertThatThrownBy(() -> service.redeem(TOKEN, KEY, null)).isInstanceOf(AuthException.class);
         verifyNoInteractions(sessions);
@@ -376,6 +457,13 @@ class AccessLinkServiceTests {
 
     private AccessLink link(String kind, Instant consumed, Instant expires) {
         return new AccessLink(UUID.randomUUID(), kind, owner.id(), "RECOVERY".equals(kind) ? member.id() : null,
-                "", NOW.minusSeconds(100), expires, consumed, null, consumed == null ? null : member.id(), null, null, null, null, null);
+                "", NOW.minusSeconds(100), expires, consumed, null, consumed == null ? null : member.id(),
+                null, null, null, null, null, 1, 0, true);
+    }
+
+    private AccessLink groupLink(UUID groupId, Instant createdAt) {
+        return new AccessLink(UUID.randomUUID(), "INVITE", owner.id(), null, "", createdAt,
+                createdAt.plus(Duration.ofDays(7)), null, null, null, null, null, null, null, groupId,
+                10, 0, true);
     }
 }

@@ -2,13 +2,11 @@ package com.lycansync.api.group.service;
 
 import com.lycansync.api.auth.exception.AuthException;
 import com.lycansync.api.auth.model.AuthenticatedUser;
-import com.lycansync.api.auth.service.AuthSecrets;
 import com.lycansync.api.chat.service.ChatSystemNoticeService;
 import com.lycansync.api.common.error.ApiErrorCode;
 import com.lycansync.api.common.image.AvatarImageProcessor;
 import com.lycansync.api.group.dto.CreateGroupRequest;
 import com.lycansync.api.group.dto.GroupMemberProfileResponse;
-import com.lycansync.api.group.dto.GroupCandidateResponse;
 import com.lycansync.api.group.dto.GroupDetailResponse;
 import com.lycansync.api.group.dto.GroupMemberResponse;
 import com.lycansync.api.group.dto.GroupSummaryResponse;
@@ -34,8 +32,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.StringJoiner;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
 
 /**
  * 私密群组、成员资格及群主管理业务。
@@ -51,7 +47,6 @@ public class GroupService {
     private final ApplicationEventPublisher events;
     private final GroupRtcAccessService rtcAccess;
     private final ChatSystemNoticeService chatNotices;
-    private final ConcurrentMap<UUID, Instant> joinAttempts = new ConcurrentHashMap<>();
     @Value("${lycansync.groups.hosted:false}")
     private boolean hosted;
 
@@ -140,14 +135,6 @@ public class GroupService {
         return roomKey(groupId);
     }
 
-    public List<GroupCandidateResponse> findCandidates(UUID groupId, AuthenticatedUser user, String search, int offset) {
-        if (offset < 0 || search.length() > 32) throw invalid("搜索条件或分页位置无效");
-        GroupView group = mapper.findGroup(groupId, user.id());
-        if (group == null) throw missing();
-        if (group.role() != GroupRole.OWNER) throw denied();
-        return mapper.findCandidates(groupId, search.strip(), offset);
-    }
-
     public void requireWritable(UUID groupId, AuthenticatedUser user) {
         requireMember(groupId, user);
         requireOpen(groupId);
@@ -229,26 +216,6 @@ public class GroupService {
     }
 
     @Transactional
-    public GroupDetailResponse addMember(UUID groupId, AuthenticatedUser user, UUID memberId) {
-        lockAccountState(user);
-        requireOwner(groupId, user);
-        addMember(groupId, memberId);
-        return findGroup(groupId, user);
-    }
-
-    private void addMember(UUID groupId, UUID memberId) {
-        requireOpen(groupId);
-        if (mapper.memberExists(groupId, memberId)) return;
-        Instant now = Instant.now(systemClock);
-        if (mapper.addMember(groupId, memberId, now) != 1) {
-            throw invalid("只能添加当前服务器已有的成员");
-        }
-        mapper.touchGroup(groupId, now);
-        chatNotices.memberJoined(groupId, memberId, now);
-        changed(groupId, false);
-    }
-
-    @Transactional
     public void removeMember(UUID groupId, AuthenticatedUser user, UUID memberId) {
         lockAccountState(user);
         String owner = mapper.lockOwner(groupId);
@@ -260,7 +227,7 @@ public class GroupService {
         // 持有群行锁时只断开目标成员；连接入口也取这把锁，撤权进行中不能放行重连。
         rtcAccess.removeParticipant(roomKey(groupId), memberId);
         mapper.removeMember(groupId, memberId);
-        if (!user.id().equals(memberId) || mapper.membersCanInvite(groupId)) rotateInviteCode(groupId);
+        mapper.revokeMemberInvitations(groupId, memberId, Instant.now(systemClock));
         mapper.touchGroup(groupId, Instant.now(systemClock));
         changed(groupId, false);
     }
@@ -275,26 +242,9 @@ public class GroupService {
         Instant now = Instant.now(systemClock);
         mapper.transferOwner(groupId, memberId, now);
         mapper.revokeGroupAccountInvitations(groupId, now);
-        rotateInviteCode(groupId);
         chatNotices.ownerChanged(groupId, memberId, now);
         changed(groupId, false);
         return findGroup(groupId, user);
-    }
-
-    @Transactional
-    public String inviteCode(UUID groupId, AuthenticatedUser user, boolean refresh) {
-        lockAccountState(user);
-        String owner = mapper.lockOwner(groupId);
-        if (owner == null) throw missing();
-        requireMember(groupId, user);
-        if (!owner.equals(user.id().toString()) && (refresh || !mapper.membersCanInvite(groupId))) throw denied();
-        requireOpen(groupId);
-        String code = mapper.findInviteCode(groupId);
-        if (refresh || code == null) {
-            code = newCode();
-            mapper.updateInviteCode(groupId, code);
-        }
-        return code;
     }
 
     @Transactional
@@ -303,31 +253,9 @@ public class GroupService {
         requireOwner(groupId, user);
         if (mapper.membersCanInvite(groupId) != allowed) {
             mapper.setMembersCanInvite(groupId, allowed, Instant.now(systemClock));
-            if (!allowed) rotateInviteCode(groupId);
+            if (!allowed) mapper.revokeMemberInvitations(groupId, null, Instant.now(systemClock));
             events.publishEvent(new GroupDetailsChangedEvent(groupId));
         }
-        return findGroup(groupId, user);
-    }
-
-    @Transactional
-    public GroupDetailResponse joinByCode(AuthenticatedUser user, String code) {
-        lockAccountState(user);
-        Instant now = Instant.now(systemClock);
-        joinAttempts.entrySet().removeIf(entry -> entry.getValue().isBefore(now.minusSeconds(60)));
-        joinAttempts.compute(user.id(), (id, previous) -> {
-            if (previous != null && previous.isAfter(now.minusSeconds(1))) {
-                throw new GroupException(HttpStatus.TOO_MANY_REQUESTS, ApiErrorCode.AUTH_RATE_LIMITED, "操作太快，请稍后再试");
-            }
-            return now;
-        });
-        String foundGroupId = mapper.findGroupByCode(code.strip());
-        if (foundGroupId == null) throw invalid("邀请码无效或已更换，请向群主索取最新邀请码");
-        UUID groupId = UUID.fromString(foundGroupId);
-        if (mapper.lockOwner(groupId) == null
-                || !code.strip().equals(mapper.findInviteCode(groupId))) {
-            throw invalid("邀请码无效或已更换，请向群主索取最新邀请码");
-        }
-        addMember(groupId, user.id());
         return findGroup(groupId, user);
     }
 
@@ -356,14 +284,6 @@ public class GroupService {
         String key = mapper.findRtcRoomKey(groupId);
         if (key == null) throw missing();
         return UUID.fromString(key);
-    }
-
-    private String newCode() {
-        return AuthSecrets.generate().substring(0, 16);
-    }
-
-    void rotateInviteCode(UUID groupId) {
-        mapper.updateInviteCode(groupId, newCode());
     }
 
     private void lockAccountState(AuthenticatedUser user) {

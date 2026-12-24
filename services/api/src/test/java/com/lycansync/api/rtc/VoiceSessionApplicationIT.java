@@ -1,5 +1,7 @@
 package com.lycansync.api.rtc;
 
+import com.lycansync.api.group.GroupMembershipFixture;
+import org.springframework.context.annotation.Import;
 import com.auth0.jwt.JWT;
 import com.auth0.jwt.algorithms.Algorithm;
 import com.lycansync.api.auth.model.AuthUser;
@@ -55,7 +57,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * @since 2026-12-15
  */
 @TestPropertySource(properties = "lycansync.multi-device.enabled=true")
+@Import(GroupMembershipFixture.class)
 class VoiceSessionApplicationIT extends RtcApplicationFixture {
+    @Autowired
+    private GroupMembershipFixture membership;
+
     @Autowired
     private RoomServiceClient rooms;
     @Autowired
@@ -375,9 +381,7 @@ class VoiceSessionApplicationIT extends RtcApplicationFixture {
         authMapper.insertUser(member, Instant.now());
         String memberToken = AuthSecrets.generate();
         authMapper.insertSession(AuthSecrets.hash(memberToken), member.id(), Instant.now().plusSeconds(600));
-        mockMvc.perform(post("/api/groups/{id}/members", group).header("Authorization", "Bearer " + sessionToken)
-                        .contentType("application/json").content(objectMapper.writeValueAsBytes(Map.of("userId", member.id()))))
-                .andExpect(status().isOk());
+        membership.join(group, member.id());
         String gateway = "ws://" + gatewayAddress();
         var request = new LocalRtcTokenRequest(group, UUID.randomUUID(), 0L);
         var ownerListener = new JoinResponseListener();
