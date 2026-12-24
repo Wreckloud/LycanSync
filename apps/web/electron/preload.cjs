@@ -161,6 +161,10 @@ contextBridge.exposeInMainWorld('lycanDesktop', {
   restartForUpdate: () => ipcRenderer.invoke('update:restart'),
   skipStartupUpdate: () => ipcRenderer.invoke('update:skip'),
   reportStartupTiming: (stage, durationMs, details) => ipcRenderer.send('app:startup-timing', stage, durationMs, details),
+  reportMicrophoneTiming: (timing) => {
+    try { ipcRenderer.send('media:microphone-timing', timing); }
+    catch { console.warn('麦克风耗时记录未送达'); }
+  },
   reportVoiceJoinTiming: (timing) => ipcRenderer.send('media:voice-join-timing', timing),
   reportCapturePickerTiming: (stage, durationMs, details) => ipcRenderer.send('media:screen-picker-timing', stage, durationMs, details),
   onUpdateState: (callback) => {

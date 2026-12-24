@@ -484,6 +484,27 @@ test('信令握手与校验只记录主窗口的网络错误或 HTTP 失败状�
   ]);
 });
 
+test('开关麦摘要仅保留状态和有效耗时，关麦不附带开麦字段', async () => {
+  const main = readFileSync(join(__dirname, 'main.cjs'), 'utf8');
+  const start = main.indexOf("ipcMain.on('media:microphone-timing'");
+  const entries = [];
+  let receive;
+  runInNewContext(main.slice(start, main.indexOf("ipcMain.on('media:voice-join-timing'", start)), {
+    closing: false, trustedSender: event => event.trusted,
+    ipcMain: { on: (_channel, listener) => { receive = listener; } },
+    writeMediaDiagnostic: entry => entries.push(entry),
+  });
+  const timing = { durationMs: 357, microphoneEnabled: true, captureMs: 120, publishMs: 230 };
+  receive({ trusted: false }, timing);
+  receive({ trusted: true }, { ...timing, publishMs: NaN });
+  receive({ trusted: true }, { ...timing, deviceId: 'ignored' });
+  receive({ trusted: true }, { ...timing, durationMs: 27, microphoneEnabled: false });
+  assert.deepEqual(JSON.parse(JSON.stringify(entries)), [
+    { stage: 'microphoneChangeReady', ...timing },
+    { stage: 'microphoneChangeReady', durationMs: 27, microphoneEnabled: false },
+  ]);
+});
+
 test('语音入房摘要校验阶段耗时并保留关麦状态，不记录附加字段', async () => {
   const main = readFileSync(join(__dirname, 'main.cjs'), 'utf8');
   const start = main.indexOf("ipcMain.on('media:voice-join-timing'");

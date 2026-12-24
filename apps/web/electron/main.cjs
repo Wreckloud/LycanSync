@@ -1222,6 +1222,17 @@ ipcMain.handle('update:skip', (event) => {
   if (['idle', 'checking', 'downloading'].includes(startupUpdate.getState().phase)) startupUpdate.cancel();
 });
 
+ipcMain.on('media:microphone-timing', (event, timing) => {
+  if (!trustedSender(event) || closing || typeof timing?.microphoneEnabled !== 'boolean') return;
+  const entry = { stage: 'microphoneChangeReady', microphoneEnabled: timing.microphoneEnabled };
+  for (const key of timing.microphoneEnabled ? ['durationMs', 'captureMs', 'publishMs'] : ['durationMs']) {
+    const duration = timing[key];
+    if (!Number.isFinite(duration) || duration < 0 || duration > 300_000) return;
+    entry[key] = Math.round(duration);
+  }
+  void writeMediaDiagnostic(entry);
+});
+
 ipcMain.on('media:voice-join-timing', (event, timing) => {
   if (!trustedSender(event) || closing || !timing || typeof timing.microphoneEnabled !== 'boolean') return;
   const entry = { stage: 'voiceJoinReady', microphoneEnabled: timing.microphoneEnabled };

@@ -311,8 +311,10 @@ async function readDiagnosticEvents(path, startedAt, endedAt) {
           if (['websocket', 'validate'].includes(entry.requestKind)) details.requestKind = entry.requestKind;
           if (Number.isInteger(entry.httpStatus) && entry.httpStatus >= 400 && entry.httpStatus <= 599) details.httpStatus = entry.httpStatus;
         }
-        if (stage === 'voiceJoinReady') {
-          for (const key of ['preflightMs', 'tokenMs', 'connectMs', 'roomReadyMs', 'microphoneMs', 'listeningMs']) {
+        if (stage === 'voiceJoinReady' || stage === 'microphoneChangeReady') {
+          const fields = stage === 'voiceJoinReady' ? ['preflightMs', 'tokenMs', 'connectMs', 'roomReadyMs', 'microphoneMs', 'listeningMs']
+            : ['captureMs', 'publishMs'];
+          for (const key of fields) {
             if (Number.isFinite(entry[key]) && entry[key] >= 0 && entry[key] <= 300_000) details[key] = entry[key];
           }
           if (typeof entry.microphoneEnabled === 'boolean') details.microphoneEnabled = entry.microphoneEnabled;

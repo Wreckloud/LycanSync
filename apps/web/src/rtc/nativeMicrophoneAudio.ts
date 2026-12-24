@@ -37,6 +37,7 @@ export class NativeMicrophoneAudioSession {
 
   private context?: AudioContext;
   private node?: AudioWorkletNode;
+  private pendingPort?: MessagePort;
   private sessionId?: string;
   private startCommand?: Promise<void>;
   private removeErrorListener?: () => void;
@@ -100,31 +101,35 @@ export class NativeMicrophoneAudioSession {
     }
   }
 
+  private async prepareGraph() {
+    const context = this.createContext(48_000);
+    this.context = context;
+    await Promise.all([context.audioWorklet.addModule(processorUrl), context.resume()]);
+    if (this.stopped) throw new Error('microphoneSessionStopped');
+    this.node = this.createWorkletNode(context);
+    this.setTransmission(this.pushToTalk, false);
+    const destination = context.createMediaStreamDestination();
+    destination.channelCount = 1;
+    destination.channelCountMode = 'explicit';
+    this.node.connect(destination);
+    this.node.onprocessorerror = () => this.fail('microphoneWorkletFailed');
+    this.track = this.createLocalTrack(destination.stream.getAudioTracks()[0], context);
+    this.connectAudioPort();
+  }
+
   private async startGraphAndCapture(sessionId: string, settings: NativeMicrophoneSettings) {
     this.sessionId = sessionId;
     this.removeErrorListener = this.desktop.onNativeMicrophoneError((failure) => {
       if (failure?.sessionId === this.sessionId) this.fail(failure.code);
     });
     try {
-      this.context = this.createContext(48_000);
-      await this.context.audioWorklet.addModule(processorUrl);
-      if (this.stopped) throw new Error('microphoneSessionStopped');
-      this.node = this.createWorkletNode(this.context);
-      this.setTransmission(this.pushToTalk, false);
-      const destination = this.context.createMediaStreamDestination();
-      destination.channelCount = 1;
-      destination.channelCountMode = 'explicit';
-      this.node.connect(destination);
+      // 交付进程可与页面音频线程同时准备。主进程收到 worklet 的 ready 才启动实际采集。
       window.addEventListener('message', this.attachAudioPort);
-      this.node.onprocessorerror = () => this.fail('microphoneWorkletFailed');
-      await this.context.resume();
-      if (this.stopped) throw new Error('microphoneSessionStopped');
-      this.track = this.createLocalTrack(destination.stream.getAudioTracks()[0], this.context);
       this.nativeStartCommand = this.desktop.startNativeMicrophone(sessionId, settings, this.inputDeviceId, this.pushToTalk);
-      await this.nativeStartCommand;
+      await Promise.all([this.nativeStartCommand, this.prepareGraph()]);
+      if (this.stopped) throw new Error('microphoneSessionStopped');
       this.started = true;
       this.setTransmission(this.pushToTalk, false);
-      if (this.stopped) throw new Error('microphoneSessionStopped');
     } catch (error) {
       if (captureAlreadyRunning(error)) this.nativeStartCommand = undefined;
       try {
@@ -143,6 +148,8 @@ export class NativeMicrophoneAudioSession {
       const context = this.context;
       const node = this.node;
       window.removeEventListener('message', this.attachAudioPort);
+      const pendingPort = this.pendingPort;
+      this.pendingPort = undefined;
       if (node) node.onprocessorerror = null;
       const removeErrors = this.removeErrorListener;
       this.context = undefined;
@@ -153,7 +160,7 @@ export class NativeMicrophoneAudioSession {
         ? stopCapture(this.desktop, this.sessionId, source, this.nativeStartCommand, this.onStopPending) : undefined;
       this.started = false;
       // stopped 已使迟到回调失效。能否重开取决于采集、轨道和音频上下文是否都已停止。
-      for (const release of [removeErrors, () => node?.port.close(), () => node?.disconnect()]) {
+      for (const release of [removeErrors, () => pendingPort?.close(), () => node?.port.close(), () => node?.disconnect()]) {
         try { release?.(); }
         catch (error) { console.warn('麦克风监听或节点清理失败', error); }
       }
@@ -173,15 +180,23 @@ export class NativeMicrophoneAudioSession {
 
   private readonly attachAudioPort = (event: MessageEvent) => {
     if (event.source !== window || event.data?.type !== 'lycan-native-microphone-port'
-        || event.data.sessionId !== this.sessionId || event.ports.length !== 1 || this.stopped || !this.node) return;
+        || event.data.sessionId !== this.sessionId || event.ports.length !== 1 || this.stopped) return;
     window.removeEventListener('message', this.attachAudioPort);
+    this.pendingPort = event.ports[0];
+    this.connectAudioPort();
+  };
+
+  private connectAudioPort() {
+    if (!this.node || !this.pendingPort || this.stopped) return;
+    const port = this.pendingPort;
+    this.pendingPort = undefined;
     try {
-      this.node.port.postMessage({ type: 'connect', sessionId: this.sessionId }, [event.ports[0]]);
+      this.node.port.postMessage({ type: 'connect', sessionId: this.sessionId }, [port]);
     } catch {
-      event.ports[0].close();
+      port.close();
       this.fail('microphoneWorkletFailed');
     }
-  };
+  }
 
   private fail(code: string) {
     if (this.stopped) return;

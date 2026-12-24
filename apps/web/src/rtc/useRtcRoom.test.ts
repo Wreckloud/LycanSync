@@ -2888,6 +2888,23 @@ describe('room media lifecycle', () => {
     }
   });
 
+  it('桌面开麦分别记录设备准备和发布耗时，关麦仅记录回收耗时', async () => {
+    configureNativeMicrophoneDesktop();
+    const report = vi.fn();
+    window.lycanDesktop!.reportMicrophoneTiming = report;
+    const scope = effectScope();
+    const rtc = scope.run(() => useRtcRoom())!;
+    try {
+      expect(await rtc.join('microphone-timing')).toBe(true);
+      await rtc.toggleMedia(Track.Source.Microphone);
+      await rtc.toggleMedia(Track.Source.Microphone);
+      expect(report.mock.calls.slice(-2)).toEqual([
+        [{ microphoneEnabled: false, durationMs: expect.any(Number) }],
+        [{ microphoneEnabled: true, durationMs: expect.any(Number), captureMs: expect.any(Number), publishMs: expect.any(Number) }],
+      ]);
+    } finally { await rtc.leave(); scope.stop(); }
+  });
+
   it('times room readiness from the join action and reports media completion separately', async () => {
     configureNativeMicrophoneDesktop();
     const report = vi.fn();

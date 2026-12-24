@@ -33,6 +33,34 @@ function transferPort(sessionId: string, source: EventTarget = window) {
 }
 
 describe('NativeMicrophoneAudioSession', () => {
+  it('音频模块加载与交付进程并行准备，只有音轨就绪后才把先到的端口交给音频线程', async () => {
+    const h = cleanupHarness();
+    const ready = deferred<void>();
+    h.addModule.mockImplementation(() => ready.promise);
+    const starting = h.start();
+    const port = transferPort('session');
+    expect(h.started).toHaveBeenCalledOnce();
+    expect(h.port.postMessage).not.toHaveBeenCalled();
+    ready.resolve();
+    await starting;
+    expect(h.port.postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'connect', sessionId: 'session' }, [port]);
+    await h.session.stop();
+  });
+
+  it('准备期间关麦会关闭先到的端口，迟到的模块不会恢复采集', async () => {
+    const h = cleanupHarness();
+    const ready = deferred<void>();
+    h.addModule.mockImplementation(() => ready.promise);
+    const starting = h.start();
+    const port = Object.assign(transferPort('session'), { close: vi.fn() });
+    await h.session.stop('microphoneButton');
+    ready.resolve();
+    await expect(starting).rejects.toThrow('microphoneSessionStopped');
+    expect(port.close).toHaveBeenCalledOnce();
+    expect(h.port.postMessage).not.toHaveBeenCalled();
+    expect(h.stopped).toHaveBeenCalledExactlyOnceWith('session', 'microphoneButton');
+  });
+
   it('只把当前窗口和本次会话的端口转交一次，停止后撤销监听', async () => {
     const h = cleanupHarness();
     await h.start();
@@ -219,7 +247,8 @@ describe('NativeMicrophoneAudioSession cleanup failures', () => {
     });
     h.stopped.mockRejectedValue(new Error('Error: microphoneCaptureSessionMismatch'));
     const starting = h.start().catch((error: Error) => error);
-    await vi.waitFor(() => expect(h.started).toHaveBeenCalledOnce());
+    // 交付请求现在先于音轨创建。此用例覆盖音轨已存在但采集回复仍在途的取消。
+    await vi.waitFor(() => expect(h.session.track).toBe(h.track));
     const stopping = h.session.stop('test');
     const result = stopping.catch((error: Error) => error);
     await vi.waitFor(() => expect(h.stopped).toHaveBeenCalledOnce());
@@ -270,8 +299,9 @@ describe('NativeMicrophoneAudioSession cleanup failures', () => {
     await expect(harness.start()).rejects.toMatchObject({ name: 'AggregateError', errors: [startupError, cleanupError] });
     expect(harness.removeErrors).toHaveBeenCalledOnce();
     expect(harness.close).toHaveBeenCalledOnce();
-    expect(harness.started).not.toHaveBeenCalled();
-    expect(harness.stopped).not.toHaveBeenCalled();
+    expect(harness.started).toHaveBeenCalledOnce();
+    expect(harness.stopped).toHaveBeenCalledExactlyOnceWith('session', 'startFailure');
+    expect(harness.port.postMessage).not.toHaveBeenCalled();
   });
 
   it('observes failed cleanup after a capture error without reporting an intentional stop as a new capture fault', async () => {

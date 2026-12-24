@@ -1193,6 +1193,8 @@ export function useRtcRoom(options?: RtcRoomOptions) {
     const isCurrentTask = () => activeRoom.value === currentRoom && pendingMedia.value === operations
       && (!enabled || (!nativeInterrupted && version === microphoneVersion));
     const microphoneProcessorAtStart = microphoneProcessor;
+    const startedAt = performance.now();
+    let captureMs = 0;
     busySources.value = [...operations];
     notice.value = '';
     let capturedTracks: LocalTrack[] = [];
@@ -1233,6 +1235,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
           microphoneTracks.delete(existingTrack);
           const failures = stops.filter((result): result is PromiseRejectedResult => result.status === 'rejected');
           if (failures.length) throw new AggregateError(failures.map((result) => result.reason), '麦克风清理未完成');
+          window.lycanDesktop?.reportMicrophoneTiming?.({ microphoneEnabled: false, durationMs: performance.now() - startedAt });
         }
         if (microphoneProcessor === microphoneProcessorAtStart) microphoneProcessor = null;
         return;
@@ -1278,7 +1281,9 @@ export function useRtcRoom(options?: RtcRoomOptions) {
           },
         });
         nativeMicrophoneSession = nativeMicrophone;
+        const captureStart = performance.now();
         capturedTracks = [await nativeMicrophone.start(crypto.randomUUID(), nativeSettings)];
+        captureMs = performance.now() - captureStart;
         capturedTracks.forEach((track) => {
           microphoneTracks.set(track, track.mediaStreamTrack);
           disableMicrophoneTrack(track);
@@ -1316,6 +1321,7 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         if (!nativeMicrophone) pendingBrowserTracks.add(track);
         roomTracks?.eligibleTracks.add(track);
       });
+      const publishStart = performance.now();
       const publishResults = await Promise.allSettled(capturedTracks.map((track) =>
         nativeMicrophone && track === nativeMicrophone.track
           ? participant.publishTrack(track, { source }) : participant.publishTrack(track)));
@@ -1330,6 +1336,11 @@ export function useRtcRoom(options?: RtcRoomOptions) {
         if (track.sender?.track) track.sender.track.enabled = true;
       });
       microphoneEnabled.value = true;
+      if (nativeMicrophone) {
+        const ready = performance.now();
+        window.lycanDesktop?.reportMicrophoneTiming?.({ microphoneEnabled: true, durationMs: ready - startedAt,
+          captureMs, publishMs: ready - publishStart });
+      }
     } catch (error) {
       if (enabled) {
         published = false;
