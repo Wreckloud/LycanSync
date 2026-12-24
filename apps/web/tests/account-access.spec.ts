@@ -697,6 +697,8 @@ test('服主确认解绑 QQ 保留当前登录并提醒终端登录', async ({ p
 });
 
 test('服主权限首次留位，切回保留确认值，合并慢查询并在撤权后清空', async ({ page }) => {
+  // 比较加载前后的占位，避免把设置页入场位移算作布局变化。
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.clock.install();
   const owner = { id: 'owner', nickname: '服主', avatar: '', administrator: true };
   await page.route('**/api/auth/me', route => route.fulfill({ json: owner }));

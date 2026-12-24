@@ -1017,10 +1017,15 @@ test('聊天图标悬浮渐亮，贴纸菜单展开收起时保留焦点与减�
   for (const icon of [trigger, button('添加文件'), send]) await expect(icon).toHaveCSS('opacity', '0.5');
   await page.screenshot({ path: testInfo.outputPath('rest.png'), clip: { ...clip, y: bounds.y - 8, height: 60 } });
   await composer.evaluate(element => {
+    element.addEventListener('animationstart', event => {
+      if ((event.target as HTMLElement).matches('.sticker-menu') && (event as AnimationEvent).animationName === 'surface-in') {
+        element.setAttribute('data-opening', 'true');
+      }
+    });
     element.addEventListener('transitionrun', event => {
       const target = event.target as HTMLElement;
-      if (target.matches('.sticker-menu') && (event as TransitionEvent).propertyName === 'transform') {
-        element.setAttribute(target.inert ? 'data-closing' : 'data-opening', 'true');
+      if (target.matches('.sticker-menu') && target.inert && (event as TransitionEvent).propertyName === 'translate') {
+        element.setAttribute('data-closing', 'true');
       }
     });
   });
@@ -1041,6 +1046,7 @@ test('聊天图标悬浮渐亮，贴纸菜单展开收起时保留焦点与减�
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await trigger.click();
   await expect(menu).toHaveCSS('transition-duration', '0s');
+  await expect(menu).toHaveCSS('animation-name', 'none');
   await expect(trigger).toHaveCSS('transition-duration', '0s');
   await page.getByLabel('消息内容').click();
   await expect(menu).toHaveCount(0);

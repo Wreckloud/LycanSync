@@ -1322,7 +1322,7 @@ test('从缩略图进入聚焦只提升选中的实际订阅，退出后恢复�
   await expect(preview).toHaveCSS('animation-name', 'none');
 });
 
-test('窄网格保留刚聚焦画面的中层，其余画面维持低层', async ({ page }) => {
+test('窄网格同时保留三层共享的中层，双层共享和受限画面维持低层', async ({ page }) => {
   await page.setViewportSize({ width: 1060, height: 820 });
   await sharing(page, ['A', 'B', 'C', 'D']);
   const quality = () => page.evaluate(() =>
@@ -1332,29 +1332,30 @@ test('窄网格保留刚聚焦画面的中层，其余画面维持低层', async
   const stage = page.locator('.viewing-stage');
   await stage.hover();
   await stage.getByRole('button', { name: '查看全部共享画面', exact: true }).click();
-  await expect.poll(quality).toMatchObject({ A: 1, B: 0, C: 0, D: 0 });
+  const grid = { A: 1, B: 1, C: 1, D: 0 };
+  await expect.poll(quality).toMatchObject(grid);
   const limit = (quality?: number) => page.evaluate(quality =>
     (window as unknown as { __viewingTest: { limitShare(id: string, paused: boolean, quality?: number): Promise<void> } })
       .__viewingTest.limitShare('A', false, quality), quality);
   await limit(1);
-  await expect.poll(quality).toMatchObject({ A: 0, B: 0, C: 0, D: 0 });
+  await expect.poll(quality).toMatchObject({ ...grid, A: 0 });
   await stage.getByRole('button', { name: '聚焦成员A', exact: true }).click();
   await expect.poll(quality).toMatchObject({ A: 1 });
   await stage.hover();
   await stage.getByRole('button', { name: '查看全部共享画面', exact: true }).click();
   await expect.poll(quality).toMatchObject({ A: 0 });
   await limit();
-  await expect.poll(quality).toMatchObject({ A: 1, B: 0, C: 0, D: 0 });
+  await expect.poll(quality).toMatchObject(grid);
   await stage.getByRole('button', { name: '聚焦成员B', exact: true }).click();
   await expect.poll(quality).toMatchObject({ B: 2 });
   await stage.hover();
   await stage.getByRole('button', { name: '查看全部共享画面', exact: true }).click();
-  await expect.poll(quality).toMatchObject({ A: 0, B: 1, C: 0, D: 0 });
+  await expect.poll(quality).toMatchObject(grid);
   await stage.getByRole('button', { name: '聚焦成员D', exact: true }).click();
   await expect.poll(quality).toMatchObject({ D: 2 });
   await stage.hover();
   await stage.getByRole('button', { name: '查看全部共享画面', exact: true }).click();
-  await expect.poll(quality).toMatchObject({ A: 0, B: 0, C: 0, D: 0 });
+  await expect.poll(quality).toMatchObject(grid);
 });
 
 test('观看状态使用实际往返延迟，滚轮进网格且网格选中一路后放大', async ({ page }, testInfo) => {
@@ -4700,7 +4701,7 @@ test('连续切群时手柄沿底边续接，折叠状态跟随当前通话', as
     .toBe((await page.locator('.group-header').boundingBox())!.y + (await page.locator('.group-header').boundingBox())!.height);
 });
 
-test('邀请窗口通过群变更同步加入和离开，保留搜索与位置，不重读候选页', async ({ page }, testInfo) => {
+test('从邀请页返回时更新成员变更，保留搜索与位置，不查询群外候选人', async ({ page }, testInfo) => {
   const group = groups[1]!;
   const newcomer = { userId: 'new', nickname: '成员新', avatar: '', role: 'MEMBER' };
   let members = group.members;
@@ -4720,12 +4721,13 @@ test('邀请窗口通过群变更同步加入和离开，保留搜索与位置�
     const version = cursor ? 2 : 1;
     await route.fulfill({ json: { serverInstanceId: 'test', version, detailVersion: version, changed: true } });
   });
-  await page.route('**/api/groups/viewing-group-1/invite-code', route => route.fulfill({ json: { code: 'TEST' } }));
+  await page.route('**/api/groups/viewing-group-1/account-invitations', route => route.fulfill({ json: {
+    url: 'https://example.invalid/join#group=test',
+    record: { id: 'test', useCount: 0, useLimit: 10, expiresAt: new Date(Date.now() + 86_400_000).toISOString(), registrationAllowed: false },
+  } }));
   await page.route('**/api/groups/viewing-group-1/candidates?*', route => {
     candidateReads++;
-    return route.fulfill({ json: { hasMore: false, members: [
-      ...group.members.slice(2).map(member => ({ ...member, joined: true })), { ...newcomer, joined: false },
-    ] } });
+    return route.abort();
   });
   await page.getByRole('button', { name: /^另一群组，/ }).click();
   await page.getByRole('button', { name: '群组菜单' }).click();
@@ -4739,28 +4741,19 @@ test('邀请窗口通过群变更同步加入和离开，保留搜索与位置�
   await expect.poll(() => roster.evaluate(node => node.scrollTop)).toBe(60);
   await page.getByRole('button', { name: '邀请成员', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: '邀请成员' });
-  const search = dialog.getByRole('searchbox');
-  const list = dialog.locator('.candidates .member-picker-list');
-  const newcomerRow = list.locator('.member-picker-row').filter({ hasText: '成员新' });
-  const leavingRow = list.locator('.member-picker-row').filter({ hasText: '成员H' });
-  await expect(newcomerRow.getByRole('button', { name: '添加' })).toBeEnabled();
-  await search.fill('成员');
-  await expect.poll(() => candidateReads).toBe(2);
-  await expect(leavingRow.getByRole('button', { name: '已加入' })).toBeDisabled();
-  const top = await list.evaluate(node => node.scrollTop = node.scrollHeight - node.clientHeight);
-  await dialog.screenshot({ path: testInfo.outputPath('invite-before.png'), animations: 'disabled' });
+  const link = dialog.getByLabel('通用邀请链接');
+  await expect(link).toHaveValue('https://example.invalid/join#group=test');
+  await expect(dialog.getByRole('searchbox')).toHaveCount(0);
+  await dialog.screenshot({ path: testInfo.outputPath('invite.png'), animations: 'disabled' });
   members = [...group.members.filter(member => member.userId !== 'H'), newcomer];
   notify();
-  await expect(newcomerRow.getByRole('button', { name: '已加入' })).toBeDisabled();
-  await expect(leavingRow.getByRole('button', { name: '添加' })).toBeEnabled();
-  await expect(search).toHaveValue('成员');
-  expect(await list.evaluate(node => node.scrollTop)).toBe(top);
-  expect(candidateReads).toBe(2);
-  await dialog.screenshot({ path: testInfo.outputPath('invite-after.png'), animations: 'disabled' });
+  await expect(link).toHaveValue('https://example.invalid/join#group=test');
   await dialog.getByRole('button', { name: '返回' }).click();
   await expect(management.getByRole('searchbox')).toHaveValue('成员');
   await expect.poll(() => roster.evaluate(node => node.scrollTop)).toBe(60);
   await expect(roster.getByText('成员新', { exact: true })).toBeVisible();
+  await expect(roster.getByText('成员H', { exact: true })).toHaveCount(0);
+  expect(candidateReads).toBe(0);
 });
 
 test('群资料和邀请窗口在网络读取完成前可操作', async ({ page }) => {
@@ -4785,8 +4778,8 @@ test('群资料和邀请窗口在网络读取完成前可操作', async ({ page 
     await menu.click();
     await page.getByRole('button', { name: '管理成员' }).click();
     await page.getByRole('button', { name: '邀请成员' }).click();
-    await expect(dialog.getByRole('searchbox', { name: '搜索服务器成员' })).toBeEnabled();
-    await expect(dialog.getByRole('button', { name: '复制入群链接', exact: true })).toBeDisabled();
+    await expect(dialog.getByRole('searchbox')).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: '生成邀请链接', exact: true })).toBeDisabled();
     await dialog.getByRole('button', { name: '返回' }).click();
     await dialog.getByRole('button', { name: '关闭' }).click();
     await expect(dialog).toHaveCount(0);
