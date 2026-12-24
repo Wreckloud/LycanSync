@@ -2,6 +2,8 @@
 import '../chat/chat.css';
 import { computed, inject, nextTick, onMounted, onScopeDispose, reactive, ref, watch } from 'vue';
 import { useChatScroll } from '../chat/useChatScroll';
+import { useChatMentions } from '../chat/useChatMentions';
+import Avatar from './Avatar.vue';
 import { useChatMessageActions } from '../chat/useChatMessageActions';
 import { ownMessagesRight } from '../settings/chatLayoutPreference';
 import type { UnreadSnapshot } from '../chat/useChatActivity';
@@ -49,8 +51,8 @@ type PendingSticker = { id: string; kind: 'STICKER'; sticker: ChatSticker; previ
 type ComposerAttachment = PendingAttachment | PendingSticker;
 const props = defineProps<{ group: GroupSummary; members: GroupMember[]; user: AuthUser;
   syncError?: string; syncRetrying?: boolean; recordingAttachment?: RecordingLibraryEntry; switchingGroup?: boolean;
-  readState?: UnreadSnapshot; reading?: boolean }>();
-const emit = defineEmits<{ initialLoad: [groupId: string]; groupAccessLost: [groupId: string]; retrySync: []; recordingConsumed: [] }>();
+  readState?: UnreadSnapshot; reading?: boolean; mentionsEnabled?: boolean; noticeTarget?: { messageId: string } }>();
+const emit = defineEmits<{ initialLoad: [groupId: string]; groupAccessLost: [groupId: string]; retrySync: []; recordingConsumed: []; noticeConsumed: [] }>();
 const pendingPreview = ref<{ id: string; previewUrl: string; attachment: ReturnType<typeof attachmentInfo> } | null>(null);
 const cache = inject(ACCOUNT_CACHE, null);
 const viewedMedia = ref<ChatMessage | null>(null);
@@ -233,6 +235,9 @@ let attachmentErrorTimer: ReturnType<typeof setTimeout> | undefined;
 const calendarNow = ref(new Date());
 const fileInput = ref<HTMLInputElement | null>(null);
 const messageInput = ref<HTMLTextAreaElement | null>(null);
+const mentions = useChatMentions(text, messageInput, () => props.members, props.user.id,
+  () => props.group.role === 'OWNER', () => !!editing.value);
+const { options: mentionOptions, active: activeMention } = mentions;
 const composerViewport = ref<HTMLElement | null>(null);
 const composerContent = ref<HTMLElement | null>(null);
 const resizeMessageInput = useComposerHeight(messageInput, composerViewport, composerContent);
@@ -665,7 +670,8 @@ function handleDrop(event: DragEvent) {
 }
 
 function handleKeydown(event: KeyboardEvent) {
-  if (event.isComposing) return;
+  if (event.isComposing || mentions.navigate(event)) return;
+  if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) mentions.close();
   if (event.key === 'Escape' && editing.value) {
     event.stopPropagation();
     if (!saving.value) leaveEdit();
@@ -692,6 +698,7 @@ async function submit(restoreFocus = false) {
   const queued = pendingAttachments.value;
   const content = text.value;
   const hasContent = content.trim().length > 0;
+  const targets = mentions.targets();
   const groupId = props.group.id;
   const replyTo = replying.value;
   replyTarget.value = undefined;
@@ -715,7 +722,7 @@ async function submit(restoreFocus = false) {
           thumbnail: draft.thumbnail, backgroundImage: !draft.sendOriginal && draft.backgroundImage };
     transfers.enqueue(groupId, attachment, reply);
   });
-  if (hasContent) transfers.enqueue(groupId, content, replyTo);
+  if (hasContent) transfers.enqueue(groupId, content, replyTo, targets);
   await nextTick();
   if (disposed) return;
   resizeMessageInput();
@@ -761,7 +768,13 @@ function startReply(message: ChatMessage) {
   messageInput.value?.focus({ preventScroll: true });
 }
 
-async function jumpToReply(reply: ChatReply) {
+watch([() => props.noticeTarget, synchronized, () => props.reading, findingReply], ([target, ready, reading, busy]) => {
+  if (!target || !ready || !reading || busy) return;
+  emit('noticeConsumed');
+  if (!isDeleted(target.messageId)) void jumpToReply({ id: target.messageId, available: true });
+}, { flush: 'post' });
+
+async function jumpToReply(reply: Pick<ChatReply, 'id' | 'available'>) {
   if (!reply.available || findingReply.value) return;
   replyNotice.value = '';
   findingReply.value = true;
@@ -1097,14 +1110,28 @@ onScopeDispose(() => {
           <button type="button" class="chat-retry" aria-label="关闭提示" @click="messageActionError ? messageActionError = '' : replyNotice = ''"><X :size="14" /></button>
         </div>
         <Transition name="surface-panel">
-          <button v-if="showMessageJump && (messages.length || hasMore)" type="button" class="chat-jump" :aria-label="messageJumpLabel" @click="jumpToMessages">
-            <MessageSquareText v-if="readState?.unreadCount" :size="13" /><ArrowDown v-else :size="13" />
+          <button v-if="showMessageJump && (messages.length || hasMore)" type="button" class="chat-jump"
+            :aria-label="readState?.priorityMessageId ? '定位 @ 和回复，' + messageJumpLabel : messageJumpLabel"
+            @click="readState?.priorityMessageId ? jumpToReply({ id: readState.priorityMessageId, available: true }) : jumpToMessages()">
+            <span v-if="readState?.priorityMessageId">@</span>
+            <MessageSquareText v-else-if="readState?.unreadCount" :size="13" /><ArrowDown v-else :size="13" />
             <span>{{ messageJumpLabel }}</span>
           </button>
         </Transition>
       </div>
     </div>
     <ChatComposerShell :group="group" @submit="submit()">
+      <template #suggestions>
+        <div v-if="mentionOptions.length" id="chat-mentions" class="chat-mentions menu-list" role="listbox" aria-label="选择要提及的成员">
+          <button v-for="(member, index) in mentionOptions" :id="'chat-mention-' + index" :key="member.userId"
+            type="button" role="option" tabindex="-1" :aria-selected="activeMention === index"
+            @pointerdown.prevent @click="mentions.choose(member)">
+            <span v-if="member.userId === 'all'" class="mention-all">@</span>
+            <Avatar v-else :src="member.avatar" :icon-size="18" />
+            <span class="mention-name">{{ member.nickname }}</span>
+          </button>
+        </div>
+      </template>
       <input ref="fileInput" type="file" hidden :multiple="!editing" @change="chooseFiles" />
       <div ref="composerViewport" class="composer-content">
         <div ref="composerContent">
@@ -1160,7 +1187,9 @@ onScopeDispose(() => {
             </div>
             <button type="button" aria-label="关闭添加失败提示" @click="clearAttachmentErrors"><X :size="13" /></button>
           </div>
-          <textarea ref="messageInput" v-model="text" aria-label="消息内容" maxlength="2000" rows="1" spellcheck="false" autocorrect="off" placeholder="发送消息" :readonly="saving" @input="resizeMessageInput" @keydown="handleKeydown" @paste="handlePaste" />
+          <textarea ref="messageInput" v-model="text" aria-label="消息内容" maxlength="2000" rows="1" spellcheck="false" autocorrect="off" placeholder="发送消息" :readonly="saving"
+            :aria-controls="mentionOptions.length ? 'chat-mentions' : undefined" :aria-activedescendant="mentionOptions.length ? 'chat-mention-' + activeMention : undefined"
+            @input="resizeMessageInput(); if (mentionsEnabled) mentions.search($event)" @blur="mentions.close" @click="mentions.close" @keydown="handleKeydown" @paste="handlePaste" />
         </div>
       </div>
       <ChatStickerPicker :disabled="saving || !!editing" @select="addSticker" />

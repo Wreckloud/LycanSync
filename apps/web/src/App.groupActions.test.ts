@@ -12,7 +12,7 @@ const script = parse(readFileSync(new URL('./App.vue', import.meta.url), 'utf8')
 const sourceFile = ts.createSourceFile('App.ts', script, ts.ScriptTarget.Latest, true);
 const functionNames = ['openEditor', 'closeGroupEditor', 'createGroupFromDialog', 'applyGroupDetail', 'joinedFromCode', 'openGroupAction', 'loadGroup',
   'rememberGroupDetail', 'revokeGroupCache', 'rejectGroupAccess', 'matchesGroupSummary'];
-const declarations = ['groupEditorGeneration', 'groupListError', 'groupDetailFailure', 'groupDetailError', 'groupError'];
+const declarations = ['groupEditorGeneration', 'groupListError', 'groupDetailFailure', 'groupDetailError', 'groupError', 'chatNoticeTarget'];
 const callbacks = sourceFile.statements.filter((statement) => {
   if (ts.isFunctionDeclaration(statement)) return Boolean(statement.name && functionNames.includes(statement.name.text));
   if (ts.isVariableStatement(statement)) return statement.declarationList.declarations

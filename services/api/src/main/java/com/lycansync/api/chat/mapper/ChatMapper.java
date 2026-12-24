@@ -53,6 +53,9 @@ public interface ChatMapper {
     Long lockGroupForMessageSend(@Param("groupId") UUID groupId);
     Long allocateMessageSequence(@Param("groupId") UUID groupId);
     int insertMessage(@Param("message") ChatMessage message);
+    int setMentions(@Param("groupId") UUID groupId, @Param("messageId") UUID messageId,
+                    @Param("senderId") UUID senderId, @Param("userIds") List<UUID> userIds,
+                    @Param("mentionAll") boolean mentionAll);
     int insertAttachment(@Param("attachment") ChatAttachment attachment);
     boolean messageExists(@Param("groupId") UUID groupId, @Param("messageId") UUID messageId);
     boolean messageIdExists(@Param("messageId") UUID messageId);
@@ -106,6 +109,7 @@ public interface ChatMapper {
     ReadPosition lockReadPosition(@Param("userId") UUID userId, @Param("sessionHash") String sessionHash,
                                   @Param("groupId") UUID groupId, @Param("membershipId") UUID membershipId,
                                   @Param("messageId") UUID messageId);
+    int markPrioritySeen(@Param("groupId") UUID groupId, @Param("userId") UUID userId, @Param("messageId") UUID messageId);
     int advanceReadPosition(@Param("groupId") UUID groupId, @Param("userId") UUID userId,
                             @Param("sequence") long sequence);
 

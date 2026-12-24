@@ -1585,7 +1585,7 @@ test('向下返回历史才显示回到最新；新消息定位未读且不丢�
   expect(await original!.evaluate(element => element.isConnected)).toBe(true);
 });
 
-test('多端未读定位到第一条，看到才提交，另一端读完不改变本机位置', async ({ page }, testInfo) => {
+for (const priority of [false, true]) test(priority ? '优先定位提及，已看提醒不跨过普通未读' : '多端未读定位到第一条，看到才提交，另一端读完不改变本机位置', async ({ page }, testInfo) => {
   await mockChatShell(page);
   await page.setViewportSize({ width: 820, height: 600 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -1600,6 +1600,18 @@ test('多端未读定位到第一条，看到才提交，另一端读完不改�
     ...chatMessage(i + 1), senderUserId: 'peer', senderNickname: '归芒', content: '第 ' + (i + 1) + ' 条消息',
   }));
   const membershipId = '971bb045-4405-4c8a-86c8-a97cf9f4576b';
+  const target = messages[23];
+  if (priority) target.content = '@群主 八点一起开黑吗？';
+  const prioritySeen: string[] = [];
+  let acknowledge!: () => void;
+  const seen = new Promise<void>(resolve => { acknowledge = resolve; });
+  await page.route('**/api/chat/activity/priority-seen', route => {
+    const body = route.request().postDataJSON();
+    expect(body).toMatchObject({ groupId, membershipId });
+    prioritySeen.push(body.messageId);
+    acknowledge();
+    return route.fulfill({ status: 204 });
+  });
   let fromOtherDevice!: () => void;
   const otherDevice = new Promise<void>(resolve => { fromOtherDevice = resolve; });
   const read: string[] = [];
@@ -1607,8 +1619,14 @@ test('多端未读定位到第一条，看到才提交，另一端读完不改�
     const body = route.request().postDataJSON();
     if (!body.snapshot) return route.fulfill({ json: [] });
     if (!body.cursors) return route.fulfill({ json: [{ groupId, membershipId, cursor: 65, unreadCount: 65,
+      priorityMessageId: priority ? target.id : undefined, prioritySequence: priority ? 24 : undefined,
       lastUnreadSequence: 65, unreadMessageIds: messages.slice(0, 30).map(message => message.id) }] });
-    if (body.cursors[groupId] === 65) {
+    if (priority && body.cursors[groupId] === 65) {
+      await seen;
+      return route.fulfill({ json: [{ groupId, membershipId, cursor: 66, unreadCount: 65,
+        lastUnreadSequence: 65, unreadMessageIds: messages.slice(0, 30).map(message => message.id) }] });
+    }
+    if (body.cursors[groupId] === (priority ? 66 : 65)) {
       await otherDevice;
       return route.fulfill({ json: [{ groupId, membershipId, cursor: 130, unreadCount: 0, unreadMessageIds: [] }] });
     }
@@ -1636,9 +1654,17 @@ test('多端未读定位到第一条，看到才提交，另一端读完不改�
   await page.goto('/');
   const badge = page.locator('.group-unread-badge');
   const list = page.locator('.message-list');
-  await expect(badge).toHaveText('65');
+  await expect(badge).toHaveText(priority ? '@' : '65');
   await expect(page.getByText('第 65 条消息', { exact: true })).toBeInViewport();
   await expect(list.locator('[data-message-id]')).toHaveCount(30);
+  if (priority) {
+    await page.screenshot({ path: testInfo.outputPath('priority.png'), animations: 'disabled' });
+    await page.getByRole('button', { name: '定位 @ 和回复，65 条新消息' }).click();
+    await expect(page.getByText(target.content, { exact: true })).toBeInViewport();
+    await expect(badge).toHaveText('65');
+    expect(prioritySeen).toEqual([target.id]);
+    await page.screenshot({ path: testInfo.outputPath('priority-seen.png'), animations: 'disabled' });
+  }
   expect(read).toEqual([]);
   await page.screenshot({ path: testInfo.outputPath('unread-jump.png'), animations: 'disabled' });
   await page.getByRole('button', { name: '65 条新消息', exact: true }).click();
@@ -1651,6 +1677,64 @@ test('多端未读定位到第一条，看到才提交，另一端读完不改�
   await expect(page.getByRole('button', { name: '回到最新' })).toBeVisible();
   expect(await list.evaluate(element => element.scrollTop)).toBe(position);
   await page.screenshot({ path: testInfo.outputPath('read-on-another-device.png'), animations: 'disabled' });
+});
+
+test('提及选择绑定成员，普通文本不提醒，只有群主可选择所有人', async ({ page }, testInfo) => {
+  await mockChatShell(page);
+  await page.setViewportSize({ width: 920, height: 640 });
+  const peer = { ...group.members[0], nickname: '归芒', userId: '591bb045-4405-4c8a-86c8-a97cf9f4576b', role: 'MEMBER' };
+  const current = { ...group, memberCount: 3, members: [...group.members, peer, { ...peer, nickname: '小鹿', userId: '3696f12c-c490-4cf1-9c5c-a4085dc9456a' }] };
+  const posted: string[] = [];
+  await page.route('**/api/chat/activity', route => {
+    if (route.request().postDataJSON().cursors) return;
+    return route.fulfill({ json: [{ groupId, cursor: 1, newMessages: 0, notifications: { mode: 'ALL', membershipId: 'me' } }] });
+  });
+  await page.route('**/api/groups**', route => {
+    const { pathname, searchParams } = new URL(route.request().url());
+    if (pathname === '/api/groups') return route.fulfill({ json: [current] });
+    if (pathname.endsWith(groupId)) return route.fulfill({ json: current });
+    if (pathname.endsWith('/presences')) return route.fulfill({ json: [] });
+    if (pathname.endsWith('/presence-changes') || searchParams.has('afterMessageId')) return;
+    if (pathname.endsWith('/messages')) {
+      if (route.request().method() === 'POST') {
+        const body = route.request().postDataBuffer()!.toString();
+        posted.push(body);
+        const field = (name: string) => body.split('name="' + name + '"\r\n\r\n')[1]?.split('\r\n')[0];
+        return route.fulfill({ status: 201, json: { ...chatMessage(posted.length + 1), id: field('messageId'), content: field('content') } });
+      }
+      return route.fulfill({ json: { messages: [{ ...chatMessage(1), senderNickname: peer.nickname, senderUserId: peer.userId, content: '今晚几点上线？' }], hasMore: false } });
+    }
+    return route.fulfill({ status: 404 });
+  });
+  await page.goto('/');
+  const input = page.getByRole('textbox', { name: '消息内容' });
+  await expect(page.getByText('今晚几点上线？')).toBeVisible();
+  await input.fill('@');
+  await expect(page.getByRole('option')).toHaveText(['归芒', '小鹿', '@所有人']);
+  await page.screenshot({ path: testInfo.outputPath('mention-picker.png'), animations: 'disabled' });
+  await input.press('Enter');
+  await expect(input).toHaveValue('@归芒 ');
+  await input.pressSequentially('20:00');
+  await input.press('Enter');
+  await expect.poll(() => posted.length).toBe(1);
+  expect(posted[0]).toContain(peer.userId);
+  await input.fill('@所有人 ');
+  await input.press('Enter');
+  await expect.poll(() => posted.length).toBe(2);
+  expect(posted[1]).not.toContain('name="mentionAll"');
+  await input.fill('@');
+  await page.getByRole('option', { name: '所有人' }).click();
+  await input.press('Enter');
+  await expect.poll(() => posted.length).toBe(3);
+  expect(posted[2]).toContain('name="mentionAll"');
+  current.role = 'MEMBER';
+  await page.reload();
+  await expect(page.getByText('今晚几点上线？')).toBeVisible();
+  await input.fill('@');
+  await expect(page.getByRole('option')).toHaveText(['归芒', '小鹿']);
+  await input.press('Escape');
+  await expect(page.getByRole('listbox')).toHaveCount(0);
+  await expect(input).toHaveValue('@');
 });
 
 test('群头像右上角显示未读数，超过 99 显示 99+，打开群后清除', async ({ page }, testInfo) => {

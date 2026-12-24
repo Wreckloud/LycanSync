@@ -5,6 +5,7 @@ import ts from 'typescript';
 import { computed, effectScope, nextTick, onScopeDispose, reactive, ref, watch } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useChatScroll } from '../chat/useChatScroll';
+import { useChatMentions } from '../chat/useChatMentions';
 import { useChatMessageActions } from '../chat/useChatMessageActions';
 import { useGroupMessages } from '../chat/useGroupMessages';
 import { createChatTransfers, CHAT_TRANSFERS } from '../chat/useChatTransfers';
@@ -91,7 +92,7 @@ function setup(cache: AccountCache | null = null) {
     sendMessage, sendFile, File, compressChatImage, chatUploadImageThumbnail, defaultAvatar,
     formatFullMessageTime, formatMessageDateDivider, localDateKey,
     AbortController, ReadableStream, crypto, fetch: fetchMedia, setTimeout, clearTimeout, Error, Date, chatMediaFormat, formatAttachmentSize, isEmptyChatImage,
-    document, window, scrollPreference, useChatScroll, useChatMessageActions, useGroupMessages, useBackdropDismiss, isChatSystemNotice,
+    document, window, scrollPreference, useChatScroll, useChatMentions, useChatMessageActions, useGroupMessages, useBackdropDismiss, isChatSystemNotice,
     URL: { revokeObjectURL: vi.fn(), createObjectURL: vi.fn(() => 'blob:preview') },
   })) as {
     enqueueFiles(files: File[], compress: boolean): Promise<void>;

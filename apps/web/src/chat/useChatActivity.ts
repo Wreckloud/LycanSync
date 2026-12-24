@@ -33,11 +33,12 @@ export function useChatActivity({ desktop, playMessageSound, monitorSharePending
   monitorSharePending: () => boolean;
   getReadingGroup: () => string | null;
   getGroupName: (groupId: string) => string | undefined;
-  openGroup: (groupId: string) => void;
+  openGroup: (groupId: string, messageId?: string) => void;
 }) {
   const unread = reactive(new Map<string, number>());
   const snapshots = reactive(new Map<string, UnreadSnapshot>());
   const notifications = reactive(new Map<string, Notifications>());
+  const priorities = reactive(new Map<string, string>());
   let request: AbortController | undefined;
   const clientId = crypto.randomUUID();
   let cursors: Record<string, number> | undefined;
@@ -45,6 +46,7 @@ export function useChatActivity({ desktop, playMessageSound, monitorSharePending
   let retry: ReturnType<typeof setTimeout> | undefined;
 
   function markRead(groupId: string | null) {
+    if (groupId) priorities.delete(groupId);
     if (groupId && unread.delete(groupId)) desktop?.dismissChatNotice(groupId);
   }
 
@@ -98,6 +100,8 @@ export function useChatActivity({ desktop, playMessageSound, monitorSharePending
     snapshots.set(groupId, group);
     if (!unreadCount) { markRead(groupId); return; }
     unread.set(groupId, unreadCount);
+    if (group.priorityMessageId) priorities.set(groupId, group.priorityMessageId);
+    else priorities.delete(groupId);
     if (!previous || previous.membershipId !== membershipId) {
       if (previous) desktop?.dismissChatNotice(groupId);
       return;
@@ -165,6 +169,8 @@ export function useChatActivity({ desktop, playMessageSound, monitorSharePending
           if (groupId === getReadingGroup()) continue;
           const count = (unread.get(groupId) ?? 0) + newMessages;
           unread.set(groupId, count);
+          if (group.priorityMessageId) priorities.set(groupId, group.priorityMessageId);
+          else if (priorities.has(groupId)) continue;
           notify(groupId, count, !!group.priorityMessageId, preview);
         }
         cursors = nextCursors;
@@ -175,11 +181,12 @@ export function useChatActivity({ desktop, playMessageSound, monitorSharePending
     }
   }
 
-  const removeOpenListener = desktop?.onOpenChatNotice(openGroup);
+  const removeOpenListener = desktop?.onOpenChatNotice(id => openGroup(id, priorities.get(id)));
   watch(multiDeviceEnabled, () => {
     cursors = undefined;
     snapshots.clear();
     notifications.clear();
+    priorities.clear();
     unread.clear();
     desktop?.dismissChatNotice(null);
     void listen();
@@ -210,5 +217,5 @@ export function useChatActivity({ desktop, playMessageSound, monitorSharePending
     queueMicrotask(() => { if (request === previous) void listen(); });
   }
 
-  return { unread, snapshots, notifications, setNotificationMode, forgetGroup };
+  return { unread, snapshots, priorities, notifications, setNotificationMode, forgetGroup };
 }

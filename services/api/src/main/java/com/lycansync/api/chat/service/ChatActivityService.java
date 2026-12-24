@@ -5,6 +5,7 @@ import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.chat.dto.ChatGroupActivityResponse;
 import com.lycansync.api.chat.event.ChatMessageCreatedEvent;
 import com.lycansync.api.chat.event.ChatMessageDeletedEvent;
+import com.lycansync.api.chat.event.ChatMessageEditedEvent;
 import com.lycansync.api.chat.mapper.ChatMapper;
 import com.lycansync.api.chat.model.ChatNotificationMode;
 import com.lycansync.api.common.error.ApiErrorCode;
@@ -52,6 +53,18 @@ public class ChatActivityService {
             throw new GroupException(HttpStatus.CONFLICT, ApiErrorCode.INVALID_REQUEST, "群组或成员资格已变化，无法修改消息通知。");
         }
         events.publishEvent(new NotificationChanged(user.id()));
+    }
+
+    @Transactional
+    public void confirmPriority(AuthenticatedUser user, UUID groupId, UUID membershipId, UUID messageId) {
+        requireMultiDevice();
+        var position = mapper.lockReadPosition(user.id(), user.sessionHash(), groupId, membershipId, messageId);
+        if (position == null) {
+            throw new GroupException(HttpStatus.CONFLICT, ApiErrorCode.INVALID_REQUEST, "消息或群成员资格已变化，无法确认提醒。");
+        }
+        if (position.messageSequence() > position.currentSequence() && mapper.markPrioritySeen(groupId, user.id(), messageId) == 1) {
+            events.publishEvent(new ReadChanged(user.id()));
+        }
     }
 
     @Transactional
@@ -110,6 +123,11 @@ public class ChatActivityService {
 
     @TransactionalEventListener(phase = AFTER_COMMIT)
     public void messageCreated(ChatMessageCreatedEvent event) {
+        wakeGroup(event.groupId());
+    }
+
+    @TransactionalEventListener(phase = AFTER_COMMIT)
+    public void messageEdited(ChatMessageEditedEvent event) {
         wakeGroup(event.groupId());
     }
 

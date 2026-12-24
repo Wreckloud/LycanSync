@@ -345,7 +345,7 @@ public class GroupService {
         changed(groupId, true);
     }
 
-    private void requireOwner(UUID groupId, AuthenticatedUser user) {
+    public void requireOwner(UUID groupId, AuthenticatedUser user) {
         String owner = mapper.lockOwner(groupId);
         if (owner == null) throw missing();
         requireMember(groupId, user);

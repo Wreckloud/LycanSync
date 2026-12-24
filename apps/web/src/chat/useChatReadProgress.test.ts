@@ -2,6 +2,7 @@ import { effectScope, ref } from 'vue';
 import { afterEach, expect, it, vi } from 'vitest';
 import { authenticatedFetch } from '../auth/authApi';
 import { useChatReadProgress } from './useChatReadProgress';
+import type { UnreadSnapshot } from './useChatActivity';
 
 vi.mock('../auth/authApi', () => ({ authenticatedFetch: vi.fn() }));
 const scopes: ReturnType<typeof effectScope>[] = [];
@@ -14,7 +15,7 @@ afterEach(() => {
 function setup() {
   vi.useFakeTimers();
   vi.mocked(authenticatedFetch).mockResolvedValue(new Response(null, { status: 204 }));
-  const snapshot = ref({ groupId: 'group', membershipId: 'membership', cursor: 7, unreadCount: 3,
+  const snapshot = ref<UnreadSnapshot>({ groupId: 'group', membershipId: 'membership', cursor: 7, unreadCount: 3,
     unreadMessageIds: ['first', 'next', 'last'] });
   const eligible = ref(false);
   const scope = effectScope();
@@ -22,6 +23,29 @@ function setup() {
   const progress = scope.run(() => useChatReadProgress(() => snapshot.value, () => eligible.value))!;
   return { eligible, scope, progress, snapshot };
 }
+
+it('提及在首批未读之外时只确认该条，重连不重复确认，随后才按连续位置提交', async () => {
+  const { progress, eligible, snapshot } = setup();
+  snapshot.value = { ...snapshot.value, priorityMessageId: 'later', unreadCount: 50 };
+  progress.observe(() => true);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(authenticatedFetch).not.toHaveBeenCalled();
+  eligible.value = true;
+  progress.observe(id => id === 'later');
+  await vi.advanceTimersByTimeAsync(500);
+  progress.reconnect();
+  progress.observe(id => id === 'later');
+  await vi.advanceTimersByTimeAsync(500);
+  expect(authenticatedFetch).toHaveBeenCalledExactlyOnceWith('/api/chat/activity/priority-seen', expect.objectContaining({
+    body: JSON.stringify({ groupId: 'group', membershipId: 'membership', messageId: 'later' }),
+  }));
+  snapshot.value = { ...snapshot.value, priorityMessageId: undefined };
+  progress.observe(id => id === 'first');
+  await vi.advanceTimersByTimeAsync(500);
+  expect(authenticatedFetch).toHaveBeenLastCalledWith('/api/chat/activity/read', expect.objectContaining({
+    body: JSON.stringify({ groupId: 'group', membershipId: 'membership', messageId: 'first' }),
+  }));
+});
 
 it('不把后台、未加载和跨过缺口算成已读，只合并前台读到的连续消息', async () => {
   const { progress, eligible } = setup();

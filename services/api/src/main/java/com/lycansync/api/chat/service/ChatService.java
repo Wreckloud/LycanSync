@@ -305,6 +305,13 @@ public class ChatService {
     @Transactional
     public ChatMessageResponse sendMessage(UUID groupId, AuthenticatedUser user, String content, MultipartFile image,
                                            UUID requestedId, UUID replyToMessageId, UUID attemptId, String stickerId) {
+        return sendMessage(groupId, user, content, image, requestedId, replyToMessageId, attemptId, stickerId, List.of(), false);
+    }
+
+    @Transactional
+    public ChatMessageResponse sendMessage(UUID groupId, AuthenticatedUser user, String content, MultipartFile image,
+                                           UUID requestedId, UUID replyToMessageId, UUID attemptId, String stickerId,
+                                           List<UUID> mentionUserIds, boolean mentionAll) {
         groupService.requireWritable(groupId, user);
         ChatMessageType type;
         String text;
@@ -353,6 +360,13 @@ public class ChatService {
         UUID messageId = requestedId == null ? UUID.randomUUID() : requestedId;
         ChatReplyResponse replyTo = replies.requireTarget(groupId, replyToMessageId);
         mapper.insertMessage(new ChatMessage(messageId, groupId, user.id(), type, text, now, sequenceNumber, replyToMessageId));
+        if (mentionAll || !mentionUserIds.isEmpty()) {
+            if (type != ChatMessageType.TEXT) throw invalid("请在文字消息中提及成员");
+            if (mentionAll) groupService.requireOwner(groupId, user);
+            if (mapper.setMentions(groupId, messageId, user.id(), mentionUserIds, mentionAll) != 1) {
+                throw invalid("提及的成员或正文已变化，请重新选择");
+            }
+        }
 
         ChatAttachmentResponse attachment = validatedImage == null ? null : saveImage(messageId, validatedImage);
         events.publishEvent(new ChatMessageCreatedEvent(groupId));

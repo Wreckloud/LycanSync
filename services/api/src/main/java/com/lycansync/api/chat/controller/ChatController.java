@@ -233,10 +233,13 @@ public class ChatController {
             @Parameter(description = "消息重试时保持不变的 ID") UUID messageId,
             @RequestParam(required = false) @Parameter(description = "已登记图片本次上传的 ID") UUID attemptId,
             @RequestParam(required = false) @Parameter(description = "要回复的同群消息 ID") UUID replyToMessageId,
+            @RequestParam(required = false) @Size(max = 100) @Parameter(description = "正文中明确选中的群成员账号 ID") List<@NotNull UUID> mentionUserIds,
+            @RequestParam(defaultValue = "false") @Parameter(description = "群主提及所有人") boolean mentionAll,
             @AuthenticationPrincipal AuthenticatedUser user
     ) {
         return ResponseEntity.status(201).cacheControl(CacheControl.noStore())
-                .body(chatService.sendMessage(groupId, user, content, image, messageId, replyToMessageId, attemptId, stickerId));
+                .body(chatService.sendMessage(groupId, user, content, image, messageId, replyToMessageId, attemptId, stickerId,
+                        mentionUserIds == null ? List.of() : mentionUserIds, mentionAll));
     }
 
     @PostMapping(value = "/files", consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)

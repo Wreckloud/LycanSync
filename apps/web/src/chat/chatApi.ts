@@ -153,8 +153,11 @@ function trackBytes(stream: ReadableStream<Uint8Array<ArrayBuffer>>, progress: (
   }));
 }
 
+export interface ChatMentions { userIds: string[]; all: boolean }
+
 export async function sendMessage(groupId: string, content: string | { stickerId: string }, image?: File, signal?: AbortSignal,
-  messageId?: string, progress?: (bytes: number) => void, replyToMessageId?: string, attemptId?: string): Promise<ChatMessage> {
+  messageId?: string, progress?: (bytes: number) => void, replyToMessageId?: string, attemptId?: string,
+  mentions?: ChatMentions): Promise<ChatMessage> {
   const body = new FormData();
   if (typeof content !== 'string') body.append('stickerId', content.stickerId);
   else if (content) body.append('content', content);
@@ -162,6 +165,8 @@ export async function sendMessage(groupId: string, content: string | { stickerId
   if (messageId) body.append('messageId', messageId);
   if (attemptId) body.append('attemptId', attemptId);
   if (replyToMessageId) body.append('replyToMessageId', replyToMessageId);
+  if (mentions?.all) body.append('mentionAll', 'true');
+  else if (mentions?.userIds.length) body.append('mentionUserIds', mentions.userIds.join(','));
   const response = await authenticatedFetch(messagePath(groupId), {
     method: 'POST', headers: { Accept: 'application/json', ...(image && window.lycanDesktop ? { 'X-Chat-Image': '1' } : {}) }, body,
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000),

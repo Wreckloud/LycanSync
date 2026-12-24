@@ -58,6 +58,13 @@ public class ChatActivityController {
     public record NotificationRequest(@NotNull UUID groupId, @NotNull UUID membershipId, @NotNull ChatNotificationMode mode) {
     }
 
+    @PostMapping("/priority-seen")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "确认已看过一条提及或回复", description = "不跨过尚未读到的普通消息")
+    public void confirmPriority(@Valid @RequestBody ReadRequest request, @AuthenticationPrincipal AuthenticatedUser user) {
+        chatActivityService.confirmPriority(user, request.groupId(), request.membershipId(), request.messageId());
+    }
+
     @PostMapping("/read")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @Operation(summary = "确认本账号阅读进度", description = "仅确认当次入群后实际读到的连续消息，旧进度不回退")

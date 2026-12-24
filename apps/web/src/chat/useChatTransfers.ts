@@ -1,5 +1,5 @@
 import { shallowReactive, type InjectionKey } from 'vue';
-import { declareFile, downloadFile, sendFile, sendMessage, stopFile, type ChatAttachment, type ChatMessage, type ChatReply } from './chatApi';
+import { declareFile, downloadFile, sendFile, sendMessage, stopFile, type ChatAttachment, type ChatMentions, type ChatMessage, type ChatReply } from './chatApi';
 import { cachedRecordingJpeg } from '../recording/recordingThumbnails';
 import { ApiRequestError, type AuthUser } from '../auth/authApi';
 
@@ -20,6 +20,7 @@ export interface Outgoing {
   groupId: string;
   message: ChatMessage;
   item?: DraftAttachment;
+  mentions?: ChatMentions;
   progress: number;
   error: string;
   unconfirmed?: boolean;
@@ -194,7 +195,7 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
           job.state = 'sending';
           const content = message.type === 'STICKER' ? { stickerId: message.content } : message.content;
           complete(job, await sendMessage(groupId, content, item?.file, job.controller.signal, message.id,
-            bytes => { job.progress = bytes; }, message.replyTo?.id));
+            bytes => { job.progress = bytes; }, message.replyTo?.id, undefined, job.mentions));
           return;
         }
         const thumbnail = item.thumbnail ?? cachedRecordingJpeg(item.previewUrl);
@@ -210,7 +211,7 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
     void registration.finally(() => { if (declarations.get(groupId) === registration) declarations.delete(groupId); });
   }
 
-  function enqueue(groupId: string, draft: string | DraftSticker | DraftAttachment, replyTo?: ChatReply) {
+  function enqueue(groupId: string, draft: string | DraftSticker | DraftAttachment, replyTo?: ChatReply, mentions?: ChatMentions) {
     const item = typeof draft !== 'string' && draft.kind !== 'STICKER' ? draft : undefined;
     const content = typeof draft === 'string' ? draft : draft.kind === 'STICKER' ? draft.stickerId : '';
     const id = typeof draft === 'string' ? crypto.randomUUID() : draft.id;
@@ -218,7 +219,7 @@ export function createChatTransfers(user: AuthUser, onSent: (groupId: string) =>
       type: typeof draft === 'string' ? 'TEXT' : draft.kind, content, replyTo, createdAt: new Date().toISOString(), attachment: item ? {
         id, fileName: item.file.name, byteSize: item.file.size, contentType: 'application/octet-stream', transferStatus: 'PENDING',
       } : null };
-    const job = shallowReactive<Outgoing>({ groupId, message, item, progress: 0, error: '', attemptId: crypto.randomUUID(),
+    const job = shallowReactive<Outgoing>({ groupId, message, item, mentions, progress: 0, error: '', attemptId: crypto.randomUUID(),
       state: 'queued', controller: new AbortController() });
     outgoing.set(id, job);
     schedule(job);

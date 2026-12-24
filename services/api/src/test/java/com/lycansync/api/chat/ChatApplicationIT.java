@@ -153,7 +153,7 @@ class ChatApplicationIT {
     @BeforeEach
     void resetDatabase() throws IOException {
         jdbc.sql("TRUNCATE diagnostic_automatic_upload, diagnostic_report, rtc_voice_time, system_state, auth_qq_identity, auth_access_link, user_presence, chat_attachment, chat_file_delivery, chat_file_attachment, chat_file_upload_reservation, "
-                + "chat_message_reedit, chat_message, group_member, chat_group, auth_session, auth_local_credential, app_user").update();
+                + "chat_message_reedit, chat_priority_seen, chat_message, group_member, chat_group, auth_session, auth_local_credential, app_user").update();
         jdbc.sql("UPDATE chat_file_storage_quota SET used_bytes = 0, reserved_bytes = 0, max_file_bytes = NULL, max_storage_bytes = NULL WHERE id = 1").update();
         jdbc.sql("INSERT INTO system_state(id) VALUES (1)").update();
         if (Files.exists(FILE_STORAGE)) {
@@ -1708,6 +1708,63 @@ class ChatApplicationIT {
         try (var files = Files.walk(FILE_STORAGE)) {
             assertThat(files.filter(Files::isRegularFile)).isEmpty();
         }
+    }
+
+    @Test
+    void mentionsRequireCurrentMembersAndOwnerAndSeenDoesNotSkipEarlierMessages() throws Exception {
+        String owner = localAuth.register(new LocalRegistrationRequest("MentionHost", PASSWORD)).sessionToken();
+        String reader = localAuth.register(new LocalRegistrationRequest("MentionReader", PASSWORD)).sessionToken();
+        String mobile = localAuth.login(new LocalLoginRequest("MentionReader", PASSWORD)).sessionToken();
+        String other = localAuth.register(new LocalRegistrationRequest("MentionPeer", PASSWORD)).sessionToken();
+        String group = createGroup(owner);
+        addFriend(group, owner, reader);
+        var user = authService.authenticate(reader);
+        String messages = "/api/groups/" + group + "/messages";
+        String name = "@" + user.nickname();
+        mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + reader)
+                .param("content", "@所有人").param("mentionAll", "true")).andExpect(status().isForbidden());
+        mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
+                .param("content", "@" + authService.authenticate(other).nickname())
+                .param("mentionUserIds", authService.authenticate(other).id().toString())).andExpect(status().isBadRequest());
+        mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
+                .param("content", "没有提及").param("mentionUserIds", user.id().toString())).andExpect(status().isBadRequest());
+        addFriend(group, owner, other);
+        String first = UUID.randomUUID().toString(), id = UUID.randomUUID().toString();
+        mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
+                .param("messageId", first).param("content", name + " 只是文本")).andExpect(status().isCreated());
+        assertThat(unreadActivity(reader).has("priorityMessageId")).isFalse();
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
+                    .param("messageId", id).param("content", name + " 来吗？").param("mentionUserIds", user.id().toString()))
+                    .andExpect(status().isCreated());
+        }
+        var snapshot = unreadActivity(reader);
+        assertThat(snapshot.path("priorityMessageId").asText()).isEqualTo(id);
+        assertThat(snapshot.path("unreadCount").asInt()).isEqualTo(2);
+        assertThat(unreadActivity(other).has("priorityMessageId")).isFalse();
+        var waiting = waitForActivity(mobile, snapshot);
+        var receipt = objectMapper.writeValueAsString(Map.of("groupId", group,
+                "membershipId", snapshot.path("membershipId").asText(), "messageId", id));
+        for (int i = 0; i < 2; i++) {
+            mvc.perform(post("/api/chat/activity/priority-seen").contentType(MediaType.APPLICATION_JSON)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + reader).content(receipt)).andExpect(status().isNoContent());
+        }
+        mvc.perform(asyncDispatch(waiting)).andExpect(status().isOk()).andExpect(jsonPath("$[0].priorityMessageId").doesNotExist())
+                .andExpect(jsonPath("$[0].unreadCount").value(2)).andExpect(jsonPath("$[0].unreadMessageIds[0]").value(first));
+        assertThat(unreadActivity(mobile).path("cursor").asLong()).isEqualTo(snapshot.path("cursor").asLong() + 1);
+        assertThat(jdbc.sql("SELECT count(*) FROM chat_priority_seen").query(Long.class).single()).isOne();
+        confirmRead(mobile, snapshot, id).andExpect(status().isNoContent());
+        assertThat(jdbc.sql("SELECT count(*) FROM chat_priority_seen").query(Long.class).single()).isZero();
+        assertThat(unreadActivity(reader).path("unreadCount").asInt()).isZero();
+        String all = UUID.randomUUID().toString();
+        mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
+                .param("content", "@所有人 集合").param("messageId", all).param("mentionAll", "true")).andExpect(status().isCreated());
+        assertThat(unreadActivity(reader).path("priorityMessageId").asText()).isEqualTo(all);
+        assertThat(unreadActivity(other).path("priorityMessageId").asText()).isEqualTo(all);
+        var edited = waitForActivity(reader, unreadActivity(reader));
+        mvc.perform(multipart(messages + "/" + all + "/edit").header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
+                .param("content", "集合").param("version", "0")).andExpect(status().isOk());
+        mvc.perform(asyncDispatch(edited)).andExpect(status().isOk()).andExpect(jsonPath("$[0].priorityMessageId").doesNotExist());
     }
 
     @Test

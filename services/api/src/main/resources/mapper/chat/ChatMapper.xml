@@ -74,9 +74,34 @@
     <select id="messageIdExists" resultType="boolean">
         SELECT EXISTS (SELECT 1 FROM chat_message WHERE id = #{messageId})
     </select>
+    <update id="setMentions">
+        <choose>
+            <when test="mentionAll">
+                UPDATE chat_message SET mention_targets = jsonb_build_object('all', '@所有人')
+                WHERE id = #{messageId} AND group_id = #{groupId} AND strpos(content, '@所有人') > 0
+            </when>
+            <otherwise>
+                -- 目标由本群有效成员决定，正文必须包含对应昵称。保存原标签以便改名后仍能识别。
+                <bind name="targetCount" value="userIds.size()"/>
+                WITH targets AS (
+                    SELECT jsonb_object_agg(gm.membership_id::text, '@' || u.nickname) AS labels
+                    FROM group_member gm JOIN app_user u ON u.id = gm.user_id
+                    JOIN chat_message m ON m.id = #{messageId} AND m.group_id = gm.group_id
+                    WHERE gm.group_id = #{groupId} AND gm.user_id != #{senderId}
+                      AND u.deleted_at IS NULL AND u.banned_at IS NULL AND strpos(m.content, '@' || u.nickname) > 0
+                      AND gm.user_id IN
+                      <foreach collection="userIds" item="id" open="(" separator="," close=")">
+                          #{id,typeHandler=org.apache.ibatis.type.ObjectTypeHandler}
+                      </foreach>
+                    HAVING COUNT(*) = #{targetCount}
+                )
+                UPDATE chat_message SET mention_targets = targets.labels FROM targets WHERE id = #{messageId}
+            </otherwise>
+        </choose>
+    </update>
     <update id="markMessageDeleted">
         UPDATE chat_message m
-        SET content = '', reply_to_message_id = NULL,
+        SET content = '', reply_to_message_id = NULL, mention_targets = NULL,
             deletion_sequence = #{sequenceNumber}
         WHERE m.group_id = #{groupId} AND m.id = #{messageId} AND m.sender_user_id = #{senderId}
           AND m.deletion_sequence IS NULL AND m.type IN ('TEXT', 'IMAGE', 'FILE', 'STICKER')
@@ -164,6 +189,8 @@
     </select>
     <update id="editMessage">
         UPDATE chat_message SET content = #{content}, type = #{type},
+            mention_targets = (SELECT jsonb_object_agg(key, value) FROM jsonb_each_text(mention_targets)
+                               WHERE strpos(#{content}, value) > 0),
             edit_sequence = #{sequence}, edited_at = #{now}
         WHERE id = #{messageId} AND group_id = #{groupId} AND sender_user_id = #{senderId}
             AND deletion_sequence IS NULL AND COALESCE(edit_sequence, 0) = #{version}
@@ -324,13 +351,21 @@
         <include refid="activityPreview"/>
         WHERE g.suspended_at IS NULL
     </select>
-    <sql id="latestPriority">
-        MAX(COALESCE(m.delivery_sequence, m.sequence_number)) FILTER (WHERE
-            m.reply_to_message_id IS NOT NULL AND EXISTS (
+    <sql id="priorityForMember">
+        (jsonb_exists(m.mention_targets, membership.membership_id::text)
+          OR jsonb_exists(m.mention_targets, 'all')
+          OR (m.reply_to_message_id IS NOT NULL AND EXISTS (
                 SELECT 1 FROM chat_message original WHERE original.id = m.reply_to_message_id
                   AND original.group_id = m.group_id AND original.sender_user_id = membership.user_id
                   AND original.deletion_sequence IS NULL
-            ))
+            )))
+    </sql>
+    <sql id="latestPriority">
+        MAX(COALESCE(m.delivery_sequence, m.sequence_number)) FILTER (WHERE
+            (m.mention_targets IS NOT NULL OR m.reply_to_message_id IS NOT NULL)
+            AND <include refid="priorityForMember"/>
+            AND NOT EXISTS (SELECT 1 FROM chat_priority_seen seen WHERE seen.message_id = m.id
+                AND seen.group_id = m.group_id AND seen.user_id = membership.user_id))
     </sql>
     <sql id="readablePeerMessage">
         m.sender_user_id != membership.user_id AND m.deletion_sequence IS NULL
@@ -340,14 +375,14 @@
     <sql id="activityChanged">
         <choose>
             <when test="cursors != null and !cursors.isEmpty()">
-                baseline.sequence IS DISTINCT FROM g.next_message_sequence - 1 + membership.read_sequence
+                baseline.sequence IS DISTINCT FROM g.next_message_sequence - 1 + membership.read_sequence + membership.priority_revision
             </when>
             <otherwise>TRUE</otherwise>
         </choose>
     </sql>
     <select id="findUnreadActivity" resultType="com.lycansync.api.chat.dto.ChatGroupActivityResponse" useCache="false">
-        -- 群序号和本人阅读位置都只向前，任一变化都会唤醒等待。未变化的群不重新计数。
-        SELECT g.id AS group_id, g.next_message_sequence - 1 + membership.read_sequence AS cursor,
+        -- 消息、连续已读和单条提醒确认各自单调递增。未变化的群不重新计数。
+        SELECT g.id AS group_id, g.next_message_sequence - 1 + membership.read_sequence + membership.priority_revision AS cursor,
                NULL AS new_messages, membership.membership_id, unread.total AS unread_count,
                unread.latest AS last_unread_sequence, unread.ids AS unread_ids, <include refid="activityPreviewColumns"/>
         <include refid="activityGroups"/>
@@ -392,7 +427,24 @@
           AND membership.membership_id = #{membershipId} AND <include refid="readablePeerMessage"/>
         FOR UPDATE OF membership FOR KEY SHARE OF s
     </select>
+    <update id="markPrioritySeen">
+        WITH added AS (
+            INSERT INTO chat_priority_seen (group_id, user_id, message_id)
+            SELECT m.group_id, membership.user_id, m.id
+            FROM chat_message m JOIN group_member membership ON membership.group_id = m.group_id
+            WHERE membership.user_id = #{userId} AND m.group_id = #{groupId} AND m.id = #{messageId}
+              AND <include refid="readablePeerMessage"/> AND <include refid="priorityForMember"/>
+            ON CONFLICT DO NOTHING RETURNING message_id
+        )
+        UPDATE group_member SET priority_revision = priority_revision + 1
+        WHERE group_id = #{groupId} AND user_id = #{userId} AND EXISTS (SELECT 1 FROM added)
+    </update>
     <update id="advanceReadPosition">
+        WITH cleared AS (
+            DELETE FROM chat_priority_seen seen USING chat_message m
+            WHERE seen.group_id = #{groupId} AND seen.user_id = #{userId}
+              AND m.id = seen.message_id AND COALESCE(m.delivery_sequence, m.sequence_number) &lt;= #{sequence}
+        )
         UPDATE group_member SET read_sequence = #{sequence}
         WHERE group_id = #{groupId} AND user_id = #{userId} AND read_sequence &lt; #{sequence}
     </update>

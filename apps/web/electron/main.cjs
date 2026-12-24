@@ -66,6 +66,7 @@ const apiRoutePolicies = new Map([
   ['POST /api/chat/activity', { longPolling: true, maxBodyBytes: 256 * 1024 }],
   ['POST /api/chat/activity/read', { requiresSession: true }],
   ['POST /api/chat/activity/notifications', { requiresSession: true }],
+  ['POST /api/chat/activity/priority-seen', { requiresSession: true }],
   ['GET /api/diagnostics/reports', {}],
   ['POST /api/diagnostics/reports/request', {}],
   ['POST /api/diagnostics/reports', { maxBodyBytes: 8 * 1024 * 1024, reportTransfer: true }],

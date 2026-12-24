@@ -839,13 +839,17 @@ onScopeDispose(() => narrowWindow.removeEventListener('change', syncLayout));
 watch(selectedGroupId, () => { drawer.value = undefined; });
 const readingGroup = computed(() => chatWindowFocused.value && mainWindowVisible.value && !initialLoading.value && !drawer.value
   && !settingsOpen.value && !settingsPresented.value && !props.interactionBlocked ? selectedGroupId.value : null);
-const { unread: unreadGroups, snapshots: chatSnapshots, forgetGroup: forgetChatActivity,
+const chatNoticeTarget = ref<{ groupId: string; messageId: string }>();
+watch(selectedGroupId, id => {
+  if (chatNoticeTarget.value?.groupId !== id) chatNoticeTarget.value = undefined;
+});
+const { unread: unreadGroups, snapshots: chatSnapshots, priorities: chatPriorities, forgetGroup: forgetChatActivity,
   notifications: groupNotifications, setNotificationMode } = useChatActivity({ desktop,
   monitorSharePending: () => rtc.monitorSharePending,
   playMessageSound: callSounds.messageReceived,
   getReadingGroup: () => readingGroup.value,
   getGroupName: groupId => groups.value.find(group => group.id === groupId)?.name,
-  openGroup: groupId => { void openChatFromNotice(groupId); },
+  openGroup: (groupId, messageId) => { void openChatFromNotice(groupId, messageId); },
 });
 const personalMenuOpen = ref(false);
 const memberSidebarCollapsed = ref(false);
@@ -1516,16 +1520,17 @@ function toggleMediaAudio(identity: string, kind: MediaKind = 'share') {
   audioPreferences.toggleParticipantMediaVolume(accountIdentity(identity), kind);
 }
 
-async function openChatFromNotice(groupId: string) {
+async function openChatFromNotice(groupId: string, messageId?: string) {
   if (!groups.value.some(group => group.id === groupId)) await refreshGroups(false, false);
   if (appDisposed || !groups.value.some(group => group.id === groupId && !group.suspendedAt)) return;
   if (settingsOpen.value) void closeSettings();
   previewGroup(groupId);
+  if (messageId && selectedGroupId.value === groupId) chatNoticeTarget.value = { groupId, messageId };
 }
 
 function groupUnreadLabel(groupId: string) {
   const count = unreadGroups.get(groupId);
-  return count ? `${count} 条新消息未读` : '';
+  return count ? `${count} 条新消息未读${chatPriorities.has(groupId) ? '，有人 @ 或回复了你' : ''}` : '';
 }
 
 const touchPointer = window.matchMedia('(pointer: coarse)');
@@ -1657,6 +1662,7 @@ function participantListening(participant: Participant) {
       :data-drawer="drawer" @keydown.esc="returnToChat" @touchstart.passive="startSwipe" @touchend.passive="finishSwipe" :inert="editorOpen || !!management">
       <button v-if="androidChat && drawer" class="mobile-shade" type="button" aria-label="返回群聊" @click="returnToChat" />
       <GroupRail :expanded="androidChat && compactLayout" :inert="androidChat && (compactLayout ? drawer !== 'groups' : !!drawer)" :groups="railGroups" :selected-id="selectedGroupId" :joined-id="nativeCall?.groupId ?? joinedGroupId" :unread="unreadGroups"
+        :priorities="chatPriorities"
         :label="groupRailLabel" :detail="groupRailDetail"
         :blocked="settingsOpen || editorOpen || !!management || !mainWindowVisible || initialLoading || !!rtc.remoteControlRequest || !!interactionBlocked"
         @move="moveGroup" @preview="previewGroup" @join="requestJoin" @create="returnToChat(); openEditor()" />
@@ -1737,6 +1743,9 @@ function participantListening(participant: Participant) {
         <div class="group-conversation" :class="{ 'member-sidebar-collapsed': hideMemberSidebar }">
           <div class="conversation-main" :inert="!!drawer" :class="{ 'is-covered': !androidChat && membersOpen }">
             <GroupChat v-if="selectedGroup" :key="selectedGroup.id" :group="selectedGroup"
+              :mentions-enabled="groupNotifications.has(selectedGroup.id)"
+              :notice-target="chatNoticeTarget?.groupId === selectedGroup.id ? chatNoticeTarget : undefined"
+              @notice-consumed="chatNoticeTarget = undefined"
               :read-state="chatSnapshots.get(selectedGroup.id)" :reading="readingGroup === selectedGroup.id && !profileCardsBlocked"
               :switching-group="!initialLoading"
               :recording-attachment="recordingShare.pending.value?.groupId === selectedGroup.id ? recordingShare.pending.value.entry : undefined"
