@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { motionDurationMs } from '../styles/motion';
+import { animateFromBounds, motionDurationMs } from '../styles/motion';
 import { computed, inject, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
 import type { UnwrapNestedRefs } from 'vue';
 import type { MediaDiagnosticsSnapshot } from '../diagnostics/mediaDiagnostics';
@@ -589,6 +589,48 @@ function trapFocus(event: KeyboardEvent) {
   if (next && panel.value.ownerDocument.activeElement === edge) { next.focus(); event.preventDefault(); }
 }
 
+// 只在同一共享从成员卡进入观看区或返回时衔接画面。视频仍由 ParticipantCard 绑定和释放。
+const canMovePicture = computed(() => props.videoActive && !props.detached && !props.view.expanded && !props.folded
+  && !props.hidden && !props.reconnecting && !resizing.value && !drawing.value);
+const pictureState = [() => props.view.mode, () => props.view.focused, () => props.room, canMovePicture] as const;
+watch(pictureState, async ([mode, key, room, allowed], [previous, oldKey, oldRoom], onCleanup) => {
+  const root = panel.value;
+  if (!root || !allowed || room !== oldRoom || motionPreference?.matches || mode === previous && key === oldKey) return;
+  const moves: { id: string; key: number; from: DOMRect; entering: boolean }[] = [];
+  const tile = (id: number) => root.querySelector<HTMLElement>(`.viewing-tile[data-view-key="${id}"]:not([inert])`);
+  const card = (id: string) => root.querySelector<HTMLElement>(`.member-card[data-scroll-key="${CSS.escape(id)}"]`);
+  for (const share of props.view.shares) {
+    const wasOnStage = previous === 'grid' || previous === 'focus' && share.key === oldKey;
+    const entering = mode === 'grid' || mode === 'focus' && share.key === key;
+    if (entering === wasOnStage) continue;
+    const source = entering ? card(share.participant.identity) : tile(share.key);
+    const from = source?.querySelector('video.is-video-ready')?.getBoundingClientRect();
+    if (from?.width && from.height && from.right > 0 && from.left < root.ownerDocument.documentElement.clientWidth) {
+      moves.push({ id: share.participant.identity, key: share.key, from, entering });
+    }
+  }
+  if (!moves.length) return;
+  let cancelled = false;
+  const animations = new Set<Animation>();
+  onCleanup(() => {
+    cancelled = true;
+    for (const animation of animations) animation.cancel();
+  });
+  await nextTick();
+  if (cancelled || !root.isConnected) return;
+  const duration = previous === mode ? '--motion-expand-duration' : '--motion-layout-duration';
+  for (const { id, key, from, entering } of moves) {
+    const target = entering ? tile(key) : card(id);
+    const video = target?.querySelector<HTMLVideoElement>('.participant-media:not(.is-remote-control) video');
+    if (!video) continue;
+    const animation = animateFromBounds(video, from, duration);
+    if (!animation) continue;
+    animations.add(animation);
+    const release = () => animations.delete(animation);
+    void animation.finished.then(release, release);
+  }
+});
+
 watch(() => props.view.mode, async (mode, previous) => {
   // 小窗切换直接落到目标布局，由画面淡入衔接。
   if (props.detached) return;
@@ -631,7 +673,7 @@ watch(() => props.view.expanded, async () => {
   const element = panel.value;
   const before = element?.getBoundingClientRect();
   const surfaces = element ? [...element.querySelectorAll<HTMLElement>('.viewing-stage, .viewing-tile')]
-    .map(surface => ({ surface, height: surface.getBoundingClientRect().height })) : [];
+    .map(surface => ({ surface, bounds: surface.getBoundingClientRect() })) : [];
   stopPanelMotion();
   const generation = ++panelGeneration;
   if (!element || !before || !props.active) return;
@@ -647,18 +689,30 @@ watch(() => props.view.expanded, async () => {
     return;
   }
   const top = Number.parseFloat(style.top) || 0;
-  // 横向直接采用目标边界，主动展开只衔接顶边和高度，不从左上角斜向缩放。
+  // 外框负责高度，单画面的横向衔接留在内部，避免触发面板自身的尺寸观察器。
   const active = element.animate([
     { top: `${top + before.top - after.top}px`, height: `${before.height}px` },
     { top: `${top}px`, height: `${after.height}px` },
   ], { duration: motionDurationMs(style.getPropertyValue('--motion-layout-duration')),
     easing: style.getPropertyValue('--motion-ease').trim() });
   panelAnimation = active;
-  // 内部画面与外框一起纵向恢复，不能先跳到目标高度，只留下空壳动画。
-  contentAnimations = surfaces.filter(item => item.surface.isConnected).map(item => item.surface.animate([
-    { height: `${item.height}px` }, { height: `${item.surface.getBoundingClientRect().height}px` },
-  ], { duration: motionDurationMs(style.getPropertyValue('--motion-layout-duration')),
-    easing: style.getPropertyValue('--motion-ease').trim() }));
+  const frames = surfaces.filter(item => item.surface.isConnected).map(({ surface, bounds }) => {
+    const end = surface.getBoundingClientRect();
+    const startFrame: Keyframe = { height: `${bounds.height}px` };
+    const endFrame: Keyframe = { height: `${end.height}px` };
+    if (focus.value && Math.abs(bounds.width - end.width) >= 1) {
+      startFrame.width = `${bounds.width}px`;
+      endFrame.width = `${end.width}px`;
+      if (surface === stage.value) {
+        startFrame.left = `${bounds.left - end.left}px`;
+        endFrame.left = '0px';
+      }
+    }
+    return { surface, startFrame, endFrame };
+  });
+  contentAnimations = frames.map(({ surface, startFrame, endFrame }) => surface.animate([startFrame, endFrame],
+    { duration: motionDurationMs(style.getPropertyValue('--motion-layout-duration')),
+      easing: style.getPropertyValue('--motion-ease').trim() }));
   active.finished.then(() => { if (panelAnimation === active) stopPanelMotion(); }, () => {});
 }, { flush: 'pre' });
 onMounted(() => {

@@ -256,6 +256,10 @@
   .viewing-action-buttons { top: 3px; bottom: auto; }
 }
 .viewing-members-panel { padding: 0 16px 15px; }
+.call-viewing-panel:not(.is-detached) .layout-reveal:is(.layout-reveal-enter-active, .layout-reveal-leave-active) .viewing-members-panel {
+  transition: translate var(--motion-layout-duration) var(--motion-ease);
+}
+.call-viewing-panel:not(.is-detached) .layout-reveal:is(.layout-reveal-enter-from, .layout-reveal-leave-to) .viewing-members-panel { translate: 0 -15px; }
 .is-focus-stage + .layout-reveal .viewing-members-panel { padding-top: 12px; }
 
 .viewing-member-strip { position: relative; display: flex; gap: 8px; width: max-content; min-width: 100%; padding: 2px 0; }

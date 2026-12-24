@@ -39,7 +39,8 @@ import { updateFileTraffic } from '../electron/chat-pacing.mjs';
 import { CHAT_TRANSFERS, createChatTransfers } from './chat/useChatTransfers';
 import GroupChat from './components/GroupChat.vue';
 import ScreenSharePicker from './components/ScreenSharePicker.vue';
-import { useInlineViewingMotion } from './viewing/useInlineViewingMotion';
+import { motionDurationMs } from './styles/motion';
+import { useInlineViewingMotion, useVoiceAvatarMotion } from './viewing/useInlineViewingMotion';
 import { observeWindowLayoutRestore } from './viewing/windowLayoutRestore';
 import { createGroup, updateGroup, findGroup, findGroups,
   type GroupDetail, type GroupMember, type GroupSummary } from './group/groupApi';
@@ -113,7 +114,6 @@ const STATUS_LABELS = { idle: '未加入语音', joining: '正在加入语音…
   reconnecting: '正在重连语音…', leaving: '正在退出' };
 const JOIN_STAGE_LABELS = { microphone: '正在结束麦克风试听…',
   credentials: '正在获取入房凭证…', connecting: '正在连接语音服务器…' };
-const CALLBAR_EXIT_DURATION_MS = 180;
 const GROUP_LIST_REFRESH_INTERVAL_MS = 30_000;
 const ROOM_OCCUPANCY_REFRESH_INTERVAL_MS = 5_000;
 const ROOM_OCCUPANCY_MAX_AGE_MS = 30_000;
@@ -1154,6 +1154,7 @@ watch(() => connected.value ? rtc.room : null, (room, _, onCleanup) => {
   onCleanup(() => clearTimeout(timer));
 });
 const showingJoinedGroup = computed(() => joinedGroupId.value !== null && selectedGroupId.value === joinedGroupId.value);
+useVoiceAvatarMotion(voiceSurface, () => showingJoinedGroup.value, () => selectedGroupId.value);
 const nativeHere = computed(() => nativeCall.value?.phase === 'connected' && nativeCall.value.groupId === selectedGroupId.value);
 const voicePreview = useRoomSummary(selectedGroupId, computed(() => !showingJoinedGroup.value && !nativeHere.value),
   (message) => { summaryError.value = message; }, roomSummaryRefreshVersion, (groupId, summary) => {
@@ -1244,11 +1245,18 @@ watch(() => [joinedGroupId.value, joiningGroupId.value, rtc.status, rtc.room], (
 });
 watch(callbarLeaving, (leaving, _, onCleanup) => {
   if (!leaving) return;
-  const timer = setTimeout(() => {
+  const finish = () => {
     callbarLeaving.value = false;
     departingGroupId.value = null;
-  }, CALLBAR_EXIT_DURATION_MS);
-  onCleanup(() => clearTimeout(timer));
+  };
+  const duration = motionDurationMs(getComputedStyle(document.documentElement).getPropertyValue('--motion-callbar-duration'));
+  if (!duration || reducedMotionPreference?.matches) { finish(); return; }
+  const timer = setTimeout(finish, duration);
+  reducedMotionPreference?.addEventListener('change', finish);
+  onCleanup(() => {
+    clearTimeout(timer);
+    reducedMotionPreference?.removeEventListener('change', finish);
+  });
 });
 function audible(identity: string) {
   return rtc.voiceGroups?.sameGroup(identity) ?? false;
@@ -1765,7 +1773,7 @@ function participantListening(participant: Participant) {
             <div class="voice-preview-content">
               <div class="voice-heading"><span><AudioLines :size="15" />语音中</span><small data-testid="room-summary-count">{{ previewCount }} 人</small></div>
               <div class="voice-preview-list">
-                <span v-for="member in roomSummary?.participants" :key="member.participantIdentity" class="voice-preview-member group-content-ready">
+                <span v-for="member in roomSummary?.participants" :key="member.participantIdentity" :data-scroll-key="member.participantIdentity" class="voice-preview-member group-content-ready">
                   <img v-if="previewParticipantAvatar(member.participantIdentity)" :src="previewParticipantAvatar(member.participantIdentity)" alt="" />
                   <i v-else aria-hidden="true">{{ previewParticipantName(member.participantIdentity, member.displayName).slice(0, 1) }}</i>
                   <strong>{{ previewParticipantName(member.participantIdentity, member.displayName) }}</strong>

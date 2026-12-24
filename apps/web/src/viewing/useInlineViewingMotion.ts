@@ -1,6 +1,6 @@
 import { nextTick, onScopeDispose, watch } from 'vue';
 import type { Ref } from 'vue';
-import { motionDurationMs } from '../styles/motion';
+import { animateFromBounds, motionDurationMs } from '../styles/motion';
 
 type SurfaceBounds = Pick<DOMRectReadOnly, 'top' | 'height'>;
 
@@ -185,4 +185,54 @@ export function useInlineViewingMotion(target: Ref<HTMLElement | null>, expanded
     preference?.removeEventListener('change', reduceMotion);
   });
   return { beforeEnter, leave };
+}
+
+// 预览和通话卡片分属两个容器。按成员身份配对，只让屏内头像跨过裁切边界。
+export function useVoiceAvatarMotion(surface: Ref<HTMLElement | null>, joined: () => boolean, group: () => string | null) {
+  watch([joined, group], async ([inside, id], [, previousId], onCleanup) => {
+    const panel = surface.value;
+    if (!panel || id !== previousId || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const from = new Map<string, DOMRect>();
+    const selector = inside ? '.voice-preview-member' : '.member-card';
+    for (const member of panel.querySelectorAll<HTMLElement>(selector)) {
+      const avatar = member.querySelector<HTMLElement>(inside ? 'img, i' : '.large-avatar');
+      const bounds = avatar?.getBoundingClientRect();
+      if (member.dataset.scrollKey && bounds?.width && bounds.right > 0 && bounds.left < innerWidth) {
+        from.set(member.dataset.scrollKey, bounds);
+      }
+    }
+    if (!from.size) return;
+    const moves = new Set<Animation>();
+    let cancelled = false;
+    onCleanup(() => {
+      cancelled = true;
+      for (const motion of moves) motion.cancel();
+    });
+    await nextTick();
+    if (cancelled || !surface.value || surface.value === panel) return;
+    const targets = surface.value.querySelectorAll<HTMLElement>(inside ? '.member-card' : '.voice-preview-member');
+    for (const member of targets) {
+      const start = member.dataset.scrollKey && from.get(member.dataset.scrollKey);
+      const avatar = member.querySelector<HTMLElement>(inside ? '.large-avatar' : 'img, i');
+      if (!start || !avatar) continue;
+      const end = avatar.getBoundingClientRect();
+      if (!end.width || end.right <= 0 || end.left >= innerWidth) continue;
+      const copy = avatar.cloneNode(true) as HTMLElement;
+      copy.className = 'voice-avatar-flight';
+      copy.setAttribute('aria-hidden', 'true');
+      Object.assign(copy.style, { left: end.left + 'px', top: end.top + 'px', width: end.width + 'px', height: end.height + 'px',
+        font: getComputedStyle(avatar).font });
+      document.body.append(copy);
+      const motion = animateFromBounds(copy, start, '--motion-layout-duration');
+      if (!motion) { copy.remove(); continue; }
+      moves.add(motion);
+      avatar.style.visibility = 'hidden';
+      const clear = () => {
+        moves.delete(motion);
+        copy.remove();
+        avatar.style.removeProperty('visibility');
+      };
+      void motion.finished.then(clear, clear);
+    }
+  });
 }

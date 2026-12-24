@@ -1265,6 +1265,44 @@ test('聚焦边缘按网格顺序循环切换并保留观看布局', async ({ pa
   await expect(previous).toHaveCount(0);
 });
 
+test('群菜单与通话菜单从各自按钮展开，Esc 立即退回入口', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  for (const label of ['群组菜单', '麦克风选项', '收听选项', '共享选项']) {
+    const trigger = page.getByRole('button', { name: label, exact: true });
+    const frame = await trigger.evaluate(async (button: HTMLButtonElement) => {
+      button.focus();
+      button.click();
+      await new Promise(requestAnimationFrame);
+      const menu = button.nextElementSibling!;
+      const motion = menu.getAnimations().find(a => a instanceof CSSAnimation && a.animationName === 'surface-in');
+      return { duration: motion?.effect?.getTiming().duration, start: getComputedStyle(menu).getPropertyValue('--surface-offset').trim() };
+    });
+    expect(frame).toEqual({ duration: 120, start: label === '群组菜单' ? '0 -4px' : '0 4px' });
+    await page.keyboard.press('Escape');
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await expect(trigger).toBeFocused();
+  }
+});
+
+test('共享从可见缩略图展开，中途退出不保留旧视频和动画', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await sharing(page, ['A', 'B']);
+  const trigger = page.getByRole('button', { name: '观看成员A的共享画面', exact: true });
+  await expect(trigger.locator('video')).toHaveClass(/is-video-ready/);
+  const result = await trigger.evaluate(async (button: HTMLElement) => {
+    button.click();
+    await new Promise(requestAnimationFrame);
+    const video = document.querySelector('.viewing-tile video')!;
+    const motion = video.getAnimations().find(a => (a.effect as KeyframeEffect).getKeyframes().some(k => k.scale));
+    const duration = motion?.effect?.getTiming().duration;
+    document.querySelector<HTMLButtonElement>('[aria-label="退出观看"]')!.click();
+    await new Promise(requestAnimationFrame);
+    return { duration, connected: video.isConnected, state: motion?.playState };
+  });
+  expect(result).toEqual({ duration: 210, connected: false, state: 'idle' });
+  await expect(trigger).toBeVisible();
+});
+
 test('从缩略图进入聚焦只提升选中的实际订阅，退出后恢复低层', async ({ page }) => {
   await sharing(page, ['A', 'B']);
   const quality = () => page.evaluate(() =>
@@ -4354,6 +4392,8 @@ test('点击展开和切群保留上次观看高度，手动下拉才吸附最�
   await page.getByRole('button', { name: /^另一群组，/ }).click();
   await page.getByRole('button', { name: /^观看测试，/ }).click();
   await expect.poll(height).toBe(maximum - 20);
+  // 切群时观看高度已恢复，外层仍可能在移动。等手柄可命中后再记录鼠标起点。
+  await handle.click({ trial: true });
   const bounds = (await handle.boundingBox())!;
   const x = bounds.x + 10, y = bounds.y + bounds.height / 2;
   await page.mouse.move(x, y);

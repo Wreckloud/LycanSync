@@ -633,13 +633,13 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
 }
 
 /* 只在加入时临时添加，页面恢复显示不会重播入场动画。 */
-.callbar-enter-active { animation: callbar-reveal-in 180ms ease-out; }
+.callbar-enter-active { animation: callbar-reveal-in var(--motion-callbar-duration) ease-out; }
 
 /* 动画改变实际占用高度，聊天输入框随布局移动；不裁切上方的音量弹层。 */
 .callbar-content { min-height: 0; }
 .callbar-enter-active .callbar-content, .callbar-reveal.is-leaving .callbar-content { overflow: hidden; }
-.callbar-enter-active .callbar { animation: callbar-slide-in 180ms ease-out; }
-.callbar-reveal.is-leaving .callbar { animation: callbar-slide-out 180ms ease-in forwards; }
+.callbar-enter-active .callbar { animation: callbar-slide-in var(--motion-callbar-duration) ease-out; }
+.callbar-reveal.is-leaving .callbar { animation: callbar-slide-out var(--motion-callbar-duration) ease-in forwards; }
 @keyframes callbar-slide-in { from { transform: translateY(100%); } to { transform: translateY(0); } }
 @keyframes callbar-slide-out { from { transform: translateY(0); } to { transform: translateY(100%); } }
 
@@ -662,7 +662,7 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
 
 .callbar-reveal.is-leaving {
   pointer-events: none;
-  animation: callbar-reveal-out 180ms ease-in forwards;
+  animation: callbar-reveal-out var(--motion-callbar-duration) ease-in forwards;
 }
 
 @keyframes callbar-reveal-out {
