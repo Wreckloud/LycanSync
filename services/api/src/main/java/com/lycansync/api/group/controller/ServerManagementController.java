@@ -109,6 +109,15 @@ public class ServerManagementController {
         return ResponseEntity.noContent().build();
     }
 
+    @PutMapping("/members/{id}/group-slots")
+    @Operation(summary = "调整账号的空闲建群额度，不回收使用中的群组")
+    public ResponseEntity<Void> changeSlots(@AuthenticationPrincipal AuthenticatedUser user,
+            @Parameter(description = "账号 ID") @PathVariable UUID id,
+            @Valid @RequestBody ServerManagement.SlotChange change) {
+        management.changeSlots(user, id, change);
+        return ResponseEntity.noContent().build();
+    }
+
     @PutMapping("/members/{id}/ban")
     @Operation(summary = "封禁本服账号", description = "结束登录和语音，保留账号资料、聊天和群内资格")
     public ResponseEntity<Void> ban(@AuthenticationPrincipal AuthenticatedUser user,

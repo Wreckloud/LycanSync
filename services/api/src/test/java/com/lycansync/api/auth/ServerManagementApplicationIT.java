@@ -250,6 +250,57 @@ class ServerManagementApplicationIT {
         assertThat(jdbc.sql("SELECT count(*) FROM app_user").query(Integer.class).single()).isEqualTo(accounts + 1);
     }
 
+    @Test
+    void concurrentCreationAndTransferKeepOneSlotWithItsGroup() throws Exception {
+        var leader = sessions.authenticate(invite());
+        var recipient = sessions.authenticate(invite());
+        var free = new ServerManagement.SlotChange(0, 1);
+        assertThatThrownBy(() -> management.changeSlots(recipient, leader.id(), free)).isInstanceOf(GroupException.class);
+        management.changeSlots(owner, leader.id(), free);
+        assertThat(groups.creationAccess(leader).freeGroupSlots()).isOne();
+        var pool = Executors.newFixedThreadPool(2);
+        var start = new CountDownLatch(1);
+        try {
+            java.util.concurrent.Callable<Boolean> create = () -> {
+                start.await();
+                try {
+                    groups.createGroup(leader, new CreateGroupRequest("好友群", "", ""));
+                    return true;
+                } catch (GroupException denied) {
+                    assertThat(denied.getMessage()).contains("建群额度");
+                    return false;
+                }
+            };
+            var first = pool.submit(create);
+            var second = pool.submit(create);
+            start.countDown();
+            assertThat(first.get(10, TimeUnit.SECONDS)).isNotEqualTo(second.get(10, TimeUnit.SECONDS));
+        } finally {
+            pool.shutdownNow();
+        }
+        var id = groups.findGroups(leader).get(0).id();
+        assertThat(groups.creationAccess(leader)).isEqualTo(new ServerManagement.CreationAccess(false, 0, 1));
+        links.joinGroup(recipient, token(links.createGroupInvitation(leader, id, null)));
+        management.suspend(owner, id, ServerManagement.SuspensionReason.SERVICE_ENDED);
+        assertThat(groups.creationAccess(leader).usedGroupSlots()).isOne();
+        groups.transferOwner(id, leader, recipient.id());
+        assertThat(groups.creationAccess(leader)).isEqualTo(new ServerManagement.CreationAccess(false, 0, 0));
+        assertThat(groups.creationAccess(recipient).usedGroupSlots()).isOne();
+        groups.dissolve(id, recipient);
+        assertThat(groups.creationAccess(recipient).freeGroupSlots()).isOne();
+        management.changeSlots(owner, recipient.id(), new ServerManagement.SlotChange(1, 3));
+        assertThatThrownBy(() -> management.changeSlots(owner, recipient.id(), free)).isInstanceOf(GroupException.class);
+        management.changeSlots(owner, recipient.id(), new ServerManagement.SlotChange(3, 1));
+        var fresh = groups.createGroup(recipient, new CreateGroupRequest("新群", "", ""));
+        assertThat(fresh.id()).isNotEqualTo(id);
+        assertThat(fresh.memberCount()).isOne();
+        assertThat(management.events(owner, recipient.id())).anyMatch(event -> "SET_GROUP_SLOTS".equals(event.action()));
+        management.setCreationPolicy(owner, new ServerManagement.GroupCreation(true));
+        var personal = groups.createGroup(recipient, new CreateGroupRequest("自行建群", "", ""));
+        groups.dissolve(personal.id(), recipient);
+        assertThat(groups.creationAccess(recipient).freeGroupSlots()).isZero();
+    }
+
     private String invite() {
         return links.redeem(token(links.create(owner, new AccessLinkRequest("INVITE", null, ""))), AuthSecrets.generate(), null).sessionToken();
     }

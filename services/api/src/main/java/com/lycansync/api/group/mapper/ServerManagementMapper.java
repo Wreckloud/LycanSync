@@ -15,6 +15,7 @@ import java.util.UUID;
  */
 @Mapper
 public interface ServerManagementMapper {
+    void setFreeSlots(@Param("id") UUID id, @Param("available") int available);
     void setGroupCreation(@Param("allowed") boolean allowed);
     List<ServerManagement.Group> groups(@Param("search") String search, @Param("offset") int offset, @Param("limit") int limit);
     ServerManagement.Group group(@Param("id") UUID id);

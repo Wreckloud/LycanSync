@@ -2,6 +2,7 @@ package com.lycansync.api.group.dto;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 
 import java.time.Instant;
@@ -17,6 +18,12 @@ public interface ServerManagement {
     @Schema(description = "普通成员建群权限")
     record GroupCreation(@NotNull Boolean membersCanCreateGroups) { }
 
+    @Schema(description = "本人建群资格与额度占用")
+    record CreationAccess(boolean unlimited, int freeGroupSlots, long usedGroupSlots) { }
+
+    @Schema(description = "调整空闲建群额度，已占用的额度不变")
+    record SlotChange(@NotNull @PositiveOrZero Integer expected, @NotNull @PositiveOrZero Integer available) { }
+
     @Schema(description = "群组停用原因")
     enum SuspensionReason { SERVICE_ENDED, MODERATION }
 
@@ -30,7 +37,7 @@ public interface ServerManagement {
 
     @Schema(description = "本服账号列表记录")
     record Member(UUID id, String nickname, String avatar, boolean administrator, Instant createdAt,
-                  Instant bannedAt, Instant deletedAt) { }
+                  Instant bannedAt, Instant deletedAt, int freeGroupSlots, long usedGroupSlots) { }
 
     record Page<T>(List<T> items, boolean hasMore) { }
 

@@ -36,7 +36,11 @@ public interface GroupMapper {
 
     void revokeMemberInvitations(@Param("groupId") UUID groupId, @Param("creator") UUID creator, @Param("now") Instant now);
 
-    int insertGroup(@Param("group") ChatGroup group);
+    int freeGroupSlots(@Param("id") UUID id);
+    long usedGroupSlots(@Param("id") UUID id);
+    int takeGroupSlot(@Param("id") UUID id);
+    int releaseGroupSlot(@Param("groupId") UUID groupId);
+    int insertGroup(@Param("group") ChatGroup group, @Param("usesSlot") boolean usesSlot);
 
     List<GroupView> findGroups(@Param("userId") UUID userId);
 

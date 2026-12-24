@@ -4,7 +4,7 @@ import { ArrowRight, Pencil, UsersRound } from '@lucide/vue';
 import AvatarCropDialog from './AvatarCropDialog.vue';
 import DialogTransition from './DialogTransition.vue';
 import InlineFeedback from './InlineFeedback.vue';
-import { joinGroupByCode, type GroupDetail, type GroupSummary } from '../group/groupApi';
+import { getGroupCreation, joinGroupByCode, type GroupDetail, type GroupSummary } from '../group/groupApi';
 import { groupCodeFromInput } from '../group/groupInvitation';
 import { useAvatarCrop } from '../profile/useAvatarCrop';
 import { useBackdropDismiss } from './useBackdropDismiss';
@@ -15,6 +15,20 @@ const props = defineProps<{ createGroup: (name: string, description: string, ava
   serverOrigin: string; group?: GroupSummary; invitation?: string; invitationName?: string }>();
 const emit = defineEmits<{ close: []; joined: [group: GroupDetail] }>();
 const mode = ref<'create' | 'join'>(props.invitation ? 'join' : 'create');
+const checking = ref(!props.group && !props.invitation);
+const creation = ref<Awaited<ReturnType<typeof getGroupCreation>>>();
+const canCreate = computed(() => creation.value?.unlimited || !!creation.value?.freeGroupSlots);
+const hint = computed(() => {
+  if (checking.value) return '正在读取建群权限…';
+  if (props.invitationName && code.value === props.invitation) return `确认加入「${props.invitationName}」`;
+  const access = creation.value;
+  if (access && !access.unlimited) {
+    if (!access.freeGroupSlots) return access.usedGroupSlots ? '建群额度已用完，仍可加入群聊。' : '暂无建群额度，仍可加入群聊。';
+    if (mode.value === 'create') return `可用 ${access.freeGroupSlots} 份建群额度，创建将使用 1 份。`;
+  }
+  return mode.value === 'join' ? '和熟悉的人相聚' : '让朋友们有个相聚的地方';
+});
+const request = new AbortController();
 let modeAnimation: Animation | undefined;
 let modePreference: MediaQueryList | undefined;
 let modeGeneration = 0;
@@ -46,7 +60,7 @@ function finishCrop(value?: string) {
 }
 
 async function submit() {
-  if (editRestriction.value || busy.value || picking.value || cropSource.value || (mode.value === 'join' ? !code.value.trim() : !name.value.trim())) return;
+  if (checking.value || editRestriction.value || busy.value || picking.value || cropSource.value || (mode.value === 'join' ? !code.value.trim() : !name.value.trim())) return;
   busy.value = true;
   error.value = '';
   try {
@@ -106,14 +120,26 @@ function stopModeMotion() {
 }
 function reduceModeMotion() { if (modePreference?.matches) stopModeMotion(); }
 onScopeDispose(() => {
+  request.abort();
   modeGeneration++;
   stopModeMotion();
   modePreference?.removeEventListener('change', reduceModeMotion);
 });
-onMounted(() => {
+onMounted(async () => {
   modePreference = window.matchMedia('(prefers-reduced-motion: reduce)');
   modePreference.addEventListener('change', reduceModeMotion);
   dialog.value?.focus({ preventScroll: true });
+  if (!checking.value) return;
+  try {
+    creation.value = await getGroupCreation(request.signal);
+  } catch {
+    if (!request.signal.aborted) error.value = '未能读取建群权限，请重新打开窗口再试。';
+  } finally {
+    if (!request.signal.aborted) {
+      if (!canCreate.value) mode.value = 'join';
+      checking.value = false;
+    }
+  }
 });
 
 </script>
@@ -125,11 +151,11 @@ onMounted(() => {
       :inert="!!cropSource" @submit.prevent="submit" @keydown="keepDialogFocus">
       <div ref="viewport" class="entry-viewport">
       <header class="entry-header">
-        <div><h2>{{ group ? '编辑资料' : mode === 'join' ? '加入群组' : '创建群组' }}</h2><p>{{ mode === 'join' ? (invitationName && code === invitation ? '确认加入「' + invitationName + '」' : '和熟悉的人相聚') : '让朋友们有个相聚的地方' }}</p></div>
-        <button v-if="!group" type="button" class="card-header-action" :disabled="busy || picking || !!cropSource"
+        <div><h2>{{ group ? '编辑资料' : mode === 'join' ? '加入群组' : '创建群组' }}</h2><p>{{ hint }}</p></div>
+        <button v-if="!group" type="button" class="card-header-action" :disabled="!canCreate || busy || picking || !!cropSource"
           @click="mode = mode === 'create' ? 'join' : 'create'; error = ''">{{ mode === 'create' ? '加入群聊' : '创建群聊' }}<ArrowRight :size="16" aria-hidden="true" /></button>
       </header>
-      <div ref="modeStage" class="entry-mode-stage">
+      <div v-if="!checking" ref="modeStage" class="entry-mode-stage">
       <Transition name="entry-mode" @before-leave="retireMode">
       <div :key="mode" class="entry-mode-page">
       <div v-if="mode === 'create'" class="entry-body">

@@ -11,7 +11,7 @@ import InlineFeedback from '../InlineFeedback.vue';
 import { keepDialogFocus } from '../dialogFocus';
 import { useBackdropDismiss } from '../useBackdropDismiss';
 
-type Operation = 'suspend' | 'resume' | 'dissolve' | 'ban' | 'unban';
+type Operation = 'suspend' | 'resume' | 'dissolve' | 'ban' | 'unban' | 'slots';
 const props = defineProps<{ mode: 'groups' | 'members' }>();
 const emit = defineEmits<{ close: []; denied: [message: string] }>();
 const dialog = ref<HTMLElement>();
@@ -33,20 +33,22 @@ const history = ref<ManagementEvent[]>([]);
 const readingHistory = ref(false);
 const operation = ref<Operation>();
 const reason = ref<SuspensionReason>('MODERATION');
+const available = ref(0);
 const confirmation = ref('');
 let listRequest: AbortController | undefined;
 let eventRequest: AbortController | undefined;
 const lifetime = new AbortController();
 const selected = computed(() => items.value.find(item => item.id === selectedId.value));
-const actionLabel: Record<Operation, string> = { suspend: '停用群组', resume: '恢复群组', dissolve: '解散群聊', ban: '封禁本服账号', unban: '解除本服封禁' };
+const actionLabel: Record<Operation, string> = { slots: '调整额度', suspend: '停用群组', resume: '恢复群组', dissolve: '解散群聊', ban: '封禁本服账号', unban: '解除本服封禁' };
 const actionDescription: Record<Operation, string> = {
+  slots: '仅调整空闲额度。转让时额度随群交接，解散后归当时的群主。',
   suspend: '成员仍可查看历史消息。停用期间无法发消息、加入群组或进入语音。',
   resume: '成员可以重新发消息、加入群组和进入语音。',
   dissolve: '解散会结束语音并删除群聊、消息和附件，无法恢复。',
   ban: '该账号会退出本服和语音。保留账号资料、历史消息和群内资格。',
   unban: '该账号可以重新登录本服。',
 };
-const eventLabel: Record<string, string> = { SUSPEND_GROUP: '停用群组', RESUME_GROUP: '恢复群组', BAN_MEMBER: '封禁账号', UNBAN_MEMBER: '解除封禁' };
+const eventLabel: Record<string, string> = { SET_GROUP_SLOTS: '调整建群额度', SUSPEND_GROUP: '停用群组', RESUME_GROUP: '恢复群组', BAN_MEMBER: '封禁账号', UNBAN_MEMBER: '解除封禁' };
 const backdrop = useBackdropDismiss(close);
 const title = computed(() => props.mode === 'groups' ? '群组管理' : '成员管理');
 
@@ -135,6 +137,7 @@ function submitSearch() {
 
 async function start(next: Operation) {
   operation.value = next;
+  if (selected.value && 'nickname' in selected.value) available.value = selected.value.freeGroupSlots;
   confirmation.value = '';
   reason.value = 'MODERATION';
   actionError.value = '';
@@ -155,12 +158,16 @@ async function apply() {
       case 'suspend': await managementRequest(`groups/${id}/suspension`, 'PUT', { reason: reason.value }, lifetime.signal); break;
       case 'resume': await managementRequest(`groups/${id}/suspension`, 'DELETE', undefined, lifetime.signal); break;
       case 'dissolve': await managementRequest(`groups/${id}`, 'DELETE', { confirmation: confirmation.value }, lifetime.signal); break;
+      case 'slots':
+        if ('name' in item) return;
+        await managementRequest(`members/${id}/group-slots`, 'PUT', { expected: item.freeGroupSlots, available: available.value }, lifetime.signal);
+        break;
       case 'ban': await managementRequest(`members/${id}/ban`, 'PUT', undefined, lifetime.signal); break;
       case 'unban': await managementRequest(`members/${id}/ban`, 'DELETE', undefined, lifetime.signal); break;
     }
     if (lifetime.signal.aborted) return;
     operation.value = undefined;
-    notice.value = { suspend: '群组已停用。', resume: '群组已恢复。', dissolve: '群聊已解散。', ban: '账号已封禁。', unban: '账号已解封。' }[action];
+    notice.value = { slots: '建群额度已更新。', suspend: '群组已停用。', resume: '群组已恢复。', dissolve: '群聊已解散。', ban: '账号已封禁。', unban: '账号已解封。' }[action];
     if (action === 'dissolve') {
       listRequest?.abort();
       loading.value = false;
@@ -218,20 +225,25 @@ onScopeDispose(() => { lifetime.abort(); listRequest?.abort(); eventRequest?.abo
               <p v-if="'suspendedAt' in item && item.suspendedAt" class="management-meta">{{ date(item.suspendedAt) }} 停用<span v-if="item.suspensionReason"> · {{ suspensionLabels[item.suspensionReason] }}</span></p>
               <p v-if="'bannedAt' in item && item.bannedAt" class="management-meta">{{ date(item.bannedAt) }} 封禁</p>
               <p v-if="'nickname' in item" class="management-meta management-id">账号 ID {{ item.id }}</p>
+              <p v-if="'nickname' in item && !item.administrator && !item.deletedAt" class="management-meta">建群额度 · 可用 {{ item.freeGroupSlots }} · 已用 {{ item.usedGroupSlots }}</p>
               <InlineFeedback :message="detailsError" :pending="readingHistory ? '正在读取操作记录…' : ''" />
               <ul v-if="history.length" class="management-history" aria-label="最近的管理操作">
-                <li v-for="(event, index) in history" :key="index">{{ event.actorNickname }} {{ date(event.createdAt) }} {{ eventLabel[event.action] }}<template v-if="event.reason"> · {{ suspensionLabels[event.reason] }}</template></li>
+                <li v-for="(event, index) in history" :key="index">{{ event.actorNickname }} {{ date(event.createdAt) }} {{ eventLabel[event.action] }}<template v-if="event.reason"> · {{ suspensionLabels[event.reason as SuspensionReason] ?? event.reason }}</template></li>
               </ul>
               <div v-if="!operation && !staleIds.has(item.id)" class="management-actions" :class="{ 'management-group-actions': 'name' in item }">
                 <template v-if="'name' in item">
                   <button type="button" class="settings-button" @click="start(item.suspendedAt ? 'resume' : 'suspend')">{{ item.suspendedAt ? '恢复群组' : '停用群组' }}</button>
                   <button type="button" class="settings-button management-danger" @click="start('dissolve')"><Trash2 :size="15" aria-hidden="true" />解散群聊</button>
                 </template>
-                <button v-else-if="!item.administrator && !item.deletedAt" type="button" class="settings-button" :class="{ 'management-danger': !item.bannedAt }" @click="start(item.bannedAt ? 'unban' : 'ban')">{{ item.bannedAt ? '解除本服封禁' : '封禁本服账号' }}</button>
+                <template v-else-if="!item.administrator && !item.deletedAt">
+                  <button type="button" class="settings-button" @click="start('slots')">建群额度</button>
+                  <button type="button" class="settings-button" :class="{ 'management-danger': !item.bannedAt }" @click="start(item.bannedAt ? 'unban' : 'ban')">{{ item.bannedAt ? '解除本服封禁' : '封禁本服账号' }}</button>
+                </template>
               </div>
               <form v-else-if="operation" class="management-confirm" @submit.prevent="apply">
                 <strong>{{ actionLabel[operation] }} · {{ name(item) }}</strong>
                 <p class="management-meta">{{ actionDescription[operation] }}</p>
+                <label v-if="operation === 'slots'" class="settings-field">可用额度<input v-model.number="available" type="number" min="0" step="1" required :disabled="busy" /></label>
                 <label v-if="operation === 'dissolve'" class="settings-field">输入完整群名确认<input v-model="confirmation" :disabled="busy" maxlength="100" /></label>
                 <label v-if="operation === 'suspend'" class="settings-field">停用原因<select v-model="reason" :disabled="busy"><option value="SERVICE_ENDED">服务到期</option><option value="MODERATION">管理处理</option></select></label>
                 <InlineFeedback :message="actionError" :pending="busy ? '正在处理…' : ''" />

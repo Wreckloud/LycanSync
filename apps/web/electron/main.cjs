@@ -121,6 +121,7 @@ const apiRoutePolicies = new Map([
   ['POST /api/presence/device', { requiresSession: true }],
   ['POST /api/presence/privacy', { requiresSession: true }],
   ['POST /api/audio/entrance-sound/normalize', { maxBodyBytes: 512 * 1024 }],
+  ['GET /api/groups/creation', {}],
   ['GET /api/groups', {}],
   // 后端接受最多 2 MiB 的裁剪图片，另留 Base64 膨胀、文本与 JSON 的空间。
   ['POST /api/groups', { maxBodyBytes: 3 * 1024 * 1024 }],
@@ -134,7 +135,7 @@ const managementRoutePatterns = new Map([
   ['GET', new RegExp(`^(?:${serverManagementRoute}/events/${routeUuid}|/api/auth/access/links/${routeUuid}/details`
     + `|/api/auth/access/links/invite/${routeUuid}/status`
     + `|${groupInvitationRoute}/account-invitations(?:/${routeUuid}/url)?)$`, 'i')],
-  ['PUT', new RegExp(`^(?:${serverManagementRoute}/(?:groups/${routeUuid}/suspension|members/${routeUuid}/ban)`
+  ['PUT', new RegExp(`^(?:${serverManagementRoute}/(?:groups/${routeUuid}/suspension|members/${routeUuid}/(?:ban|group-slots))`
     + `|${groupInvitationRoute}/(?:member-invitations|member-profile-editing))$`, 'i')],
   ['POST', new RegExp(`^${groupInvitationRoute}/account-invitations$`, 'i')],
   ['DELETE', new RegExp(`^(?:${serverManagementRoute}/(?:groups/${routeUuid}/suspension|members/${routeUuid}/ban)`

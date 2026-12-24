@@ -12,6 +12,7 @@ import com.lycansync.api.group.dto.GroupMemberProfileResponse;
 import com.lycansync.api.group.dto.GroupPresenceChangeResponse;
 import com.lycansync.api.group.dto.GroupPresenceResponse;
 import com.lycansync.api.group.dto.GroupSummaryResponse;
+import com.lycansync.api.group.dto.ServerManagement;
 import com.lycansync.api.group.dto.UpdateGroupRequest;
 import com.lycansync.api.group.service.GroupMemberPresenceService;
 import com.lycansync.api.group.service.GroupPresenceChangeService;
@@ -95,8 +96,14 @@ public class GroupController {
                 .body(groupService.findMemberProfile(groupId, memberUserId, user));
     }
 
+    @GetMapping("/creation")
+    @Operation(summary = "查看自己的建群资格和可用额度")
+    public ResponseEntity<ServerManagement.CreationAccess> creation(@AuthenticationPrincipal AuthenticatedUser user) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(groupService.creationAccess(user));
+    }
+
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
-    @Operation(summary = "创建群组", description = "创建者成为群主，其他账号需添加或凭邀请码加入")
+    @Operation(summary = "创建群组", description = "创建者成为群主，其他账号需使用邀请链接加入")
     @ApiResponses({
             @ApiResponse(responseCode = "201", description = "群组创建成功"),
             @ApiResponse(responseCode = "400", description = "群组资料不符合要求",

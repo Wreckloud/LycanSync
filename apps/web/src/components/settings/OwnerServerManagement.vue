@@ -98,7 +98,7 @@ onScopeDispose(() => lifetime.abort());
       <button ref="membersButton" type="button" class="settings-button" @click="open('members')">成员管理</button>
     </div>
     <div class="settings-toggle">
-      <span><strong>允许普通成员创建群聊</strong><small>关闭后由服主开通群组，成员仍可加入已有群组。</small></span>
+      <span><strong>允许普通成员创建群聊</strong><small>关闭后普通成员需有建群额度。加入群聊不消耗额度。</small></span>
       <input v-if="value" type="checkbox" aria-label="允许普通成员创建群聊" :checked="value.membersCanCreateGroups" :disabled="loading || saving" @change="setCreation" />
     </div>
     <InlineFeedback :message="saving ? '' : saveError || error" :pending="saving ? '正在保存…' : ''" />

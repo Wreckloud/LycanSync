@@ -20,7 +20,13 @@
     <select id="group" resultType="com.lycansync.api.group.dto.ServerManagement$Group">
         SELECT <include refid="groupFields"/> WHERE g.id = #{id}
     </select>
-    <sql id="memberFields">id, nickname, avatar, administrator, created_at, banned_at, deleted_at</sql>
+    <update id="setFreeSlots">
+        UPDATE app_user SET free_group_slots = #{available} WHERE id = #{id}
+    </update>
+    <sql id="memberFields">
+        id, nickname, avatar, administrator, created_at, banned_at, deleted_at, free_group_slots,
+        (SELECT count(*) FROM chat_group g WHERE g.owner_user_id = app_user.id AND g.uses_group_slot) AS used_group_slots
+    </sql>
     <select id="members" resultType="com.lycansync.api.group.dto.ServerManagement$Member">
         SELECT <include refid="memberFields"/> FROM app_user
         WHERE #{search} = '' OR position(lower(#{search}) in lower(nickname)) &gt; 0

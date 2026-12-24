@@ -46,9 +46,22 @@
             <otherwise>AND creator_id != (SELECT owner_user_id FROM chat_group WHERE id = #{groupId})</otherwise>
         </choose>
     </update>
+    <select id="freeGroupSlots" resultType="int">
+        SELECT free_group_slots FROM app_user WHERE id = #{id}
+    </select>
+    <select id="usedGroupSlots" resultType="long">
+        SELECT count(*) FROM chat_group WHERE owner_user_id = #{id} AND uses_group_slot
+    </select>
+    <update id="takeGroupSlot">
+        UPDATE app_user SET free_group_slots = free_group_slots - 1 WHERE id = #{id} AND free_group_slots > 0
+    </update>
+    <update id="releaseGroupSlot">
+        UPDATE app_user u SET free_group_slots = free_group_slots + 1 FROM chat_group g
+        WHERE g.id = #{groupId} AND g.uses_group_slot AND g.owner_user_id = u.id
+    </update>
     <insert id="insertGroup">
-        INSERT INTO chat_group(id, name, description, avatar, owner_user_id, created_at, updated_at)
-        VALUES (#{group.id}, #{group.name}, #{group.description}, #{group.avatar}, #{group.ownerUserId}, #{group.createdAt}, #{group.updatedAt})
+        INSERT INTO chat_group(id, name, description, avatar, owner_user_id, created_at, updated_at, uses_group_slot)
+        VALUES (#{group.id}, #{group.name}, #{group.description}, #{group.avatar}, #{group.ownerUserId}, #{group.createdAt}, #{group.updatedAt}, #{usesSlot})
     </insert>
     <sql id="groupFields">
         g.id, g.name, g.description, g.avatar,

@@ -16,11 +16,14 @@ function holdPresencePoll(route: Route) {
   return new Promise<void>(() => {});
 }
 
+const groupRoute = (url: URL) => url.pathname.startsWith('/api/groups') && url.pathname !== '/api/groups/creation';
+
 test.beforeEach(async ({ page }) => {
   // 未提供模拟的业务请求明确失败，不能落到 Vite 的真实服务器代理。
   await page.route(url => url.pathname.startsWith('/api/'), (route) => route.fulfill({ status: 503, json: { detail: '未提供的测试接口' } }));
   await page.route('**/api/presence/heartbeat', (route) => route.fulfill({ status: 204 }));
   await page.route('**/api/rtc/room-occupancies', (route) => route.fulfill({ json: [] }));
+  await page.route('**/api/groups/creation', route => route.fulfill({ json: { unlimited: true, freeGroupSlots: 0, usedGroupSlots: 0 } }));
 });
 
 for (const touch of [false, true]) test.describe(touch ? '触屏' : '鼠标', () => {
@@ -210,9 +213,21 @@ test('普通成员可复制入群链接，收件人确认后才加入本服群�
   } finally { await landing.close(); }
 
   groups = [];
+  let slots = 2;
+  await page.route('**/api/groups/creation', route => route.fulfill({ json: { unlimited: false, freeGroupSlots: slots, usedGroupSlots: 1 } }));
   await page.reload();
-  await page.getByRole('button', { name: '创建群组' }).click();
-  await page.getByRole('button', { name: '加入群聊', exact: true }).click();
+  const add = page.getByRole('button', { name: '创建群组', exact: true }).first();
+  await add.click();
+  const create = page.getByRole('dialog', { name: '创建群组' });
+  await expect(create.getByText(/可用 2 份建群额度/)).toBeVisible();
+  await create.screenshot({ path: testInfo.outputPath('slots-create.png'), animations: 'disabled' });
+  await page.keyboard.press('Escape');
+  await expect(create).toHaveCount(0);
+  slots = 0;
+  await add.click();
+  await expect(page.getByText(/建群额度已用完/)).toBeVisible();
+  await expect(page.getByRole('button', { name: '创建群聊', exact: true })).toBeDisabled();
+  await page.getByRole('dialog', { name: '加入群组' }).screenshot({ path: testInfo.outputPath('slots-join.png'), animations: 'disabled' });
   const join = page.getByRole('dialog', { name: '加入群组' });
   await join.getByLabel('入群链接或邀请码').fill(`https://other.example/join#group=${code}`);
   await join.getByRole('button', { name: '加入群组' }).click();
@@ -277,7 +292,7 @@ test('创建成功后立即预览新群，列表刷新仍在等待时也不自�
   await page.route('**/api/auth/session', (route) => route.fulfill({ json: user }));
   await page.route('**/api/rtc/token', (route) => { tokenRequests++; return route.fulfill({ status: 503 }); });
   await page.route('**/api/rtc/room-summary*', (route) => route.fulfill({ json: { participantCount: 0, participants: [] } }));
-  await page.route('**/api/groups**', async (route) => {
+  await page.route(groupRoute, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === `/api/groups/${groupId}/presence-changes`) return holdPresencePoll(route);
     if (path === `/api/groups/${groupId}/presences`) return route.fulfill({ json: [{ userId, status: 'ONLINE' }] });
@@ -345,7 +360,7 @@ test('创建群组时可选择头像，群组栏显示裁剪后的图片', async
   await page.route('**/api/auth/me', (route) => route.fulfill({ json: user }));
   await page.route('**/api/auth/session', (route) => route.fulfill({ json: user }));
   await page.route('**/api/rtc/room-summary*', (route) => route.fulfill({ json: { participantCount: 0, participants: [] } }));
-  await page.route('**/api/groups**', (route) => {
+  await page.route(groupRoute, (route) => {
     const path = new URL(route.request().url()).pathname;
     const group = { id: groupId, name: '头像小队', description: '', avatar: createdAvatar, role: 'OWNER',
       memberCount: 1, createdAt: '2026-09-12T00:00:00Z', updatedAt: '2026-09-12T00:00:00Z',
@@ -404,7 +419,7 @@ test('群头像只纵向拖动，让位和取消不切群，松手后按账号�
   await page.route('**/api/auth/session', route => route.fulfill({ json: account }));
   await page.route('**/api/rtc/room-summary*', route => route.fulfill({ json: { participantCount: 0, participants: [] } }));
   await page.route('**/api/rtc/token', route => { tokens.push(route.request().postDataJSON().groupId); return route.fulfill({ status: 403 }); });
-  await page.route('**/api/groups**', route => {
+  await page.route(groupRoute, route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/groups') return route.fulfill({ json: groups });
     if (path.endsWith('/presence-changes')) return holdPresencePoll(route);
@@ -511,7 +526,7 @@ test('群组与成员独立滚动，固定入口不移动，成员搜索只影�
   await page.route('**/api/auth/me', (route) => route.fulfill({ json: user }));
   await page.route('**/api/auth/session', (route) => route.fulfill({ json: user }));
   await page.route('**/api/rtc/room-summary*', (route) => route.fulfill({ json: { participantCount: 0, participants: [] } }));
-  await page.route('**/api/groups**', (route) => {
+  await page.route(groupRoute, (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/groups') return route.fulfill({ json: groups });
     if (path.endsWith('/presence-changes')) return holdPresencePoll(route);
@@ -601,7 +616,7 @@ test('启动、窗口激活和成员变化时自动更新群组，无需刷新�
   await page.route('**/api/auth/me', (route) => route.fulfill({ json: user }));
   await page.route('**/api/auth/session', (route) => route.fulfill({ json: user }));
   await page.route('**/api/rtc/room-summary*', (route) => route.fulfill({ json: { participantCount: 0, participants: [] } }));
-  await page.route('**/api/groups**', (route) => {
+  await page.route(groupRoute, (route) => {
     const path = new URL(route.request().url()).pathname;
     const group = { id: groupId, name: '周末开黑', description: '', avatar: '', role: 'OWNER', memberCount,
       createdAt: '2026-09-12T00:00:00Z', updatedAt: '2026-09-12T00:00:00Z' };
@@ -662,7 +677,7 @@ test('离线成员稳定后置，语音状态不混入活动展示', async ({ pa
   await page.route('**/api/rtc/room-occupancies', (route) => route.fulfill({
     json: [{ groupId, participantCount: 1 }],
   }));
-  await page.route('**/api/groups**', (route) => {
+  await page.route(groupRoute, (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === `/api/groups/${groupId}/presence-changes`) return holdPresencePoll(route);
     if (path === '/api/groups') return route.fulfill({ json: [{ ...group, members: undefined }] });
@@ -741,7 +756,7 @@ test('群成员状态长轮询变化后立即刷新完整快照', async ({ page 
   await page.route('**/api/auth/session', (route) => route.fulfill({ json: user }));
   await page.route('**/api/rtc/room-summary*', (route) => route.fulfill({ json: { participantCount: 0, participants: [] } }));
   await page.route('**/api/rtc/room-occupancies', (route) => route.fulfill({ json: [] }));
-  await page.route('**/api/groups**', async (route) => {
+  await page.route(groupRoute, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/api/groups') return route.fulfill({ json: [{ ...group, members: undefined }] });
     if (path === `/api/groups/${groupId}`) return route.fulfill({ json: group });
@@ -804,7 +819,7 @@ test('成员状态断连时区分未知和离线，重试成功后原地恢复',
   let messageWaits = 0;
   let releaseSnapshot!: () => void;
   const snapshot = new Promise<void>(resolve => { releaseSnapshot = resolve; });
-  await page.route('**/api/groups**', async route => {
+  await page.route(groupRoute, async route => {
     const { pathname: path, searchParams } = new URL(route.request().url());
     if (path === '/api/groups') return route.fulfill({ json: [{ ...group, members: undefined }] });
     if (path === '/api/groups/' + groupId) return route.fulfill({ json: group });

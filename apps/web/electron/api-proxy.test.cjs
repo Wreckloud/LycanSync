@@ -65,6 +65,7 @@ test('0.9 管理和邀请接口按实际方法转发，保留本服会话及响�
     ['GET', `${server}/groups?offset=20`], ['GET', `${server}/members?search=member`],
     ['GET', `${server}/events/${id}`],
     ['PUT', `${server}/groups/${id}/suspension`], ['DELETE', `${server}/groups/${id}/suspension`],
+    ['GET', '/api/groups/creation'], ['PUT', `${server}/members/${id}/group-slots`],
     ['DELETE', `${server}/groups/${id}`], ['PUT', `${server}/members/${id}/ban`], ['DELETE', `${server}/members/${id}/ban`],
     ['GET', `/api/auth/access/links/${linkId}/details`],
     ['GET', '/api/auth/access/recovery-members?search=&offset=0&limit=100'],
@@ -92,6 +93,7 @@ test('管理和邀请代理仍拒绝未声明的路径、方法及会话', async
   const id = 'c2b79fe1-4b3e-4655-ac6b-484cbd7f79a1';
   const requests = [
     ['POST', '/api/auth/server-management/creation'],
+    ['DELETE', `/api/auth/server-management/members/${id}/group-slots`],
     ['GET', '/api/auth/server-management/unlisted'],
     ['PUT', '/api/auth/server-management/groups/not-an-id/suspension'],
     ['DELETE', `/api/auth/access/links/${id}/details`],

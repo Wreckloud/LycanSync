@@ -67,6 +67,17 @@ public class ServerManagementService {
         return page(management.members(search(search, offset), offset, PAGE_SIZE + 1));
     }
 
+    @Transactional
+    public void changeSlots(AuthenticatedUser actor, UUID id, ServerManagement.SlotChange change) {
+        lockServer(actor);
+        var member = management.member(id);
+        if (member == null || member.deletedAt() != null || member.administrator()) throw invalid("无法调整该账号的建群额度");
+        if (member.freeGroupSlots() != change.expected()) throw invalid("额度已变化，请重新打开成员管理后再试。");
+        if (member.freeGroupSlots() == change.available()) return;
+        management.setFreeSlots(id, change.available());
+        append(actor, id, "SET_GROUP_SLOTS", member.freeGroupSlots() + " → " + change.available());
+    }
+
     public List<ServerManagement.Event> events(AuthenticatedUser actor, UUID id) {
         requireOwner(actor);
         return management.events(id);

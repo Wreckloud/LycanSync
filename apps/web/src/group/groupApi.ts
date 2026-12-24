@@ -155,6 +155,8 @@ export function updateGroup(original: GroupSummary, name: string, description: s
   };
   return groupRequest<GroupDetail>('/' + encodeURIComponent(original.id), 'PUT', changes);
 }
+export const getGroupCreation = (signal: AbortSignal) =>
+  groupRequest<{ unlimited: boolean; freeGroupSlots: number; usedGroupSlots: number }>('/creation', 'GET', undefined, signal);
 export const joinGroupByCode = (code: string) => groupRequest<GroupDetail>('/join', 'POST', { code });
 export const removeGroupMember = (groupId: string, userId: string) =>
   groupRequest<void>(`/${encodeURIComponent(groupId)}/members/${encodeURIComponent(userId)}`, 'DELETE');

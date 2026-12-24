@@ -22,12 +22,14 @@ export interface ManagedMember {
   avatar: string;
   administrator: boolean;
   createdAt: string;
+  freeGroupSlots: number;
+  usedGroupSlots: number;
   bannedAt: string | null;
   deletedAt: string | null;
 }
 
 export interface ManagementPage<T> { items: T[]; hasMore: boolean }
-export interface ManagementEvent { actorNickname: string; action: string; createdAt: string; reason?: SuspensionReason | null }
+export interface ManagementEvent { actorNickname: string; action: string; createdAt: string; reason?: string | null }
 
 const prefix = 'server-management/';
 export function managementRequest<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal) {

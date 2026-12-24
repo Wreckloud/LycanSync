@@ -145,13 +145,13 @@ class GroupServiceTests {
         ImageIO.write(new BufferedImage(512, 512, BufferedImage.TYPE_INT_ARGB), "png", output);
         String avatar = "data:image/png;base64," + Base64.getEncoder().encodeToString(output.toByteArray());
         // 插入时捕获真正写入数据库的图片，再让查询返回同一份资料。
-        when(mapper.insertGroup(inserted.capture())).thenReturn(1);
+        when(mapper.insertGroup(inserted.capture(), eq(false))).thenReturn(1);
 
         var result = new GroupService(mapper, Clock.systemUTC(), mock(ApplicationEventPublisher.class),
                 mock(GroupRtcAccessService.class), mock(ChatSystemNoticeService.class))
                 .createGroup(user, new CreateGroupRequest(" 小队 ", " 描述 ", avatar));
 
-        verify(mapper).insertGroup(any(ChatGroup.class));
+        verify(mapper).insertGroup(any(ChatGroup.class), eq(false));
         assertThat(result.avatar()).isEqualTo(inserted.getValue().avatar()).isNotEqualTo(avatar);
         byte[] storedBytes = Base64.getDecoder().decode(result.avatar().substring(result.avatar().indexOf(',') + 1));
         BufferedImage stored = ImageIO.read(new ByteArrayInputStream(storedBytes));
@@ -172,6 +172,6 @@ class GroupServiceTests {
         assertThatThrownBy(() -> service.createGroup(user,
                 new CreateGroupRequest("小队", "", "data:image/png;base64,YWJj")))
                 .isInstanceOf(GroupException.class).hasMessage("头像文件无效");
-        verify(mapper, never()).insertGroup(any());
+        verify(mapper, never()).insertGroup(any(), eq(false));
     }
 }

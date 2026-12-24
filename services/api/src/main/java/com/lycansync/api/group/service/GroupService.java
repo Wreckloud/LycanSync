@@ -10,6 +10,7 @@ import com.lycansync.api.group.dto.GroupMemberProfileResponse;
 import com.lycansync.api.group.dto.GroupDetailResponse;
 import com.lycansync.api.group.dto.GroupMemberResponse;
 import com.lycansync.api.group.dto.GroupSummaryResponse;
+import com.lycansync.api.group.dto.ServerManagement;
 import com.lycansync.api.group.dto.UpdateGroupRequest;
 import com.lycansync.api.group.event.GroupChangedEvent;
 import com.lycansync.api.group.event.GroupDetailsChangedEvent;
@@ -69,11 +70,18 @@ public class GroupService {
         return mapper.findMemberRtcRooms(user.id());
     }
 
+    public ServerManagement.CreationAccess creationAccess(AuthenticatedUser user) {
+        boolean unlimited = membersCanCreateGroups() || mapper.serverOwner(user.id());
+        return new ServerManagement.CreationAccess(unlimited, mapper.freeGroupSlots(user.id()), mapper.usedGroupSlots(user.id()));
+    }
+
     @Transactional
     public GroupDetailResponse createGroup(AuthenticatedUser user, CreateGroupRequest request) {
         lockAccountState(user);
-        if (!membersCanCreateGroups() && !mapper.serverOwner(user.id())) {
-            throw new GroupException(HttpStatus.FORBIDDEN, ApiErrorCode.ACCESS_DENIED, "本服仅由服主开通群组");
+        boolean usesSlot = !membersCanCreateGroups() && !mapper.serverOwner(user.id());
+        // 多台设备可能同时点创建，扣减失败时整次建群回滚。
+        if (usesSlot && mapper.takeGroupSlot(user.id()) != 1) {
+            throw new GroupException(HttpStatus.FORBIDDEN, ApiErrorCode.ACCESS_DENIED, "没有可用建群额度，请联系服主。仍可加入群聊。");
         }
         // 避免保存只有空白或包含控制字符的名称与描述。
         String name = normalizeName(request.name());
@@ -82,7 +90,7 @@ public class GroupService {
         Instant now = Instant.now(systemClock);
         // 群主角色只有群组上的 owner_user_id 一个来源，成员表只记录入群资格。
         ChatGroup group = new ChatGroup(UUID.randomUUID(), name, description, avatar, user.id(), now, now);
-        mapper.insertGroup(group);
+        mapper.insertGroup(group, usesSlot);
         mapper.addMember(group.id(), user.id(), now);
         changed(group.id(), false);
 
@@ -269,6 +277,7 @@ public class GroupService {
     void deleteGroup(UUID groupId) {
         rtcAccess.closeRoom(roomKey(groupId));
         mapper.revokeGroupAccountInvitations(groupId, Instant.now(systemClock));
+        mapper.releaseGroupSlot(groupId);
         mapper.deleteGroup(groupId);
         changed(groupId, true);
     }

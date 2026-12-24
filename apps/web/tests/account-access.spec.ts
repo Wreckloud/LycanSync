@@ -264,9 +264,9 @@ test('服主可开通建群、停用恢复群组、确认解散及封禁解封',
     { id: 'drawing', name: '一起画画', avatar: '', ownerNickname: '小满', ownerAvatar: '', memberCount: 5, createdAt: timestamp, suspendedAt: timestamp, suspensionReason: 'SERVICE_ENDED' },
   ];
   const members: ManagedMember[] = [
-    { ...owner, createdAt: timestamp, bannedAt: null, deletedAt: null },
-    { id: 'member', nickname: '风铃', avatar: '', administrator: false, createdAt: timestamp, bannedAt: null, deletedAt: null },
-    { id: 'closed', nickname: '账号已注销', avatar: '', administrator: false, createdAt: timestamp, bannedAt: null, deletedAt: timestamp },
+    { ...owner, createdAt: timestamp, freeGroupSlots: 0, usedGroupSlots: 0, bannedAt: null, deletedAt: null },
+    { id: 'member', nickname: '风铃', avatar: '', administrator: false, createdAt: timestamp, freeGroupSlots: 0, usedGroupSlots: 0, bannedAt: null, deletedAt: null },
+    { id: 'closed', nickname: '账号已注销', avatar: '', administrator: false, createdAt: timestamp, freeGroupSlots: 0, usedGroupSlots: 0, bannedAt: null, deletedAt: timestamp },
   ];
   const events = new Map<string, ManagementEvent[]>();
   let canCreate = false;
@@ -306,6 +306,11 @@ test('服主可开通建群、停用恢复群组、确认解散及封禁解封',
       }
     } else {
       const member = members.find(item => item.id === id)!;
+      if (detail === 'group-slots') {
+        expect(request.postDataJSON()).toEqual({ expected: 0, available: 2 });
+        member.freeGroupSlots = 2;
+        return route.fulfill({ status: 204 });
+      }
       const banned = request.method() === 'PUT';
       member.bannedAt = banned ? timestamp : null;
       record(id, banned ? 'BAN_MEMBER' : 'UNBAN_MEMBER');
@@ -383,6 +388,11 @@ test('服主可开通建群、停用恢复群组、确认解散及封禁解封',
   await memberDialog.getByRole('button', { name: '展开详情，服主' }).click();
   await expect(memberDialog.getByRole('button', { name: '封禁本服账号' })).toHaveCount(0);
   await memberDialog.getByRole('button', { name: '展开详情，风铃' }).click();
+  await memberDialog.getByRole('button', { name: '建群额度', exact: true }).click();
+  await memberDialog.getByLabel('可用额度').fill('2');
+  await memberDialog.screenshot({ path: testInfo.outputPath('member-slots.png'), animations: 'disabled' });
+  await memberDialog.getByRole('button', { name: '确认调整额度' }).click();
+  await expect(memberDialog.getByText('建群额度 · 可用 2 · 已用 0')).toBeVisible();
   await memberDialog.getByRole('button', { name: '封禁本服账号', exact: true }).click();
   await memberDialog.getByRole('button', { name: '确认封禁本服账号' }).click();
   await expect(memberDialog.getByText('已封禁', { exact: true })).toBeVisible();
