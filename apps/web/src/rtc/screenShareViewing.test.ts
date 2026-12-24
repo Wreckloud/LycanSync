@@ -264,6 +264,22 @@ it('不同窗口合并需求，主窗口隐藏不暂停辅助窗，关窗与迟�
   expect(main.publication.isEnabled).toBe(false);
 });
 
+it('存在隐藏窗口时，同轮从卡片交接到聚焦也只发一次升档，不中断转发', async () => {
+  const main = viewing(), other = viewing();
+  const card = observeScreenShareView(main.publication, main.element(), VideoQuality.LOW);
+  const hidden = observeScreenShareView(main.publication, other.element(), VideoQuality.HIGH, false);
+  main.updates.length = 0;
+  card.stop();
+  const focus = observeScreenShareView(main.publication, main.element(), VideoQuality.HIGH);
+  await Promise.resolve();
+  expect(main.updates).toHaveLength(1);
+  expect(main.updates[0]).toMatchObject({ disabled: false, quality: VideoQuality.HIGH });
+  focus.stop();
+  await Promise.resolve();
+  expect(main.publication.isEnabled).toBe(false);
+  hidden.stop();
+});
+
 it('同轮解绑并恢复到另一个观看位置不暂停轨道，真正关闭后仍暂停', async () => {
   const state = viewing();
   const first = observeScreenShareView(state.publication, state.element(), VideoQuality.HIGH);

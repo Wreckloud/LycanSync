@@ -136,12 +136,15 @@ export function observeScreenShareView(publication: RemoteTrackPublication, elem
     page.removeEventListener('visibilitychange', updateVisibility);
     viewWindow!.removeEventListener('pagehide', stop);
     currentState.demands.delete(demand);
-    // 空需求仍保留暂停原因与变化序号；发布对象释放时由 WeakMap 一并回收。
-    // 布局交接在同一次 Vue 更新中先解绑再挂载；等本轮结束，避免无意义地暂停再恢复远端。
-    if (!currentState.demands.size) queueMicrotask(() => {
-      if (!currentState.demands.size) updateViewing(publication, currentState);
-    });
-    else updateViewing(publication, currentState);
+    // 隐藏窗口也会保留绑定。最后一个可见位置解绑时，等同轮新位置接手再决定是否暂停。
+    if ([...currentState.demands].some(view => isForwarded(view, currentState))) {
+      updateViewing(publication, currentState);
+    } else {
+      const revision = currentState.revision;
+      queueMicrotask(() => {
+        if (currentState.revision === revision) updateViewing(publication, currentState);
+      });
+    }
   }
   return {
     setActive(enabled: boolean) {
