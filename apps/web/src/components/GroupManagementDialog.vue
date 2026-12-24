@@ -2,6 +2,8 @@
 import { computed, nextTick, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { ArrowRight, ArrowRightLeft, ChevronDown, ChevronRight, LogOut, Trash2, UserPlus, X } from '@lucide/vue';
 import MemberIdentity from './MemberIdentity.vue';
+import SegmentedControl from './SegmentedControl.vue';
+import type { NotificationMode } from '../chat/useChatActivity';
 import InlineFeedback from './InlineFeedback.vue';
 import MemberPicker, { type MemberOption } from './MemberPicker.vue';
 import GroupAccountInvitations from './GroupAccountInvitations.vue';
@@ -12,7 +14,17 @@ import { useBackdropDismiss } from './useBackdropDismiss';
 import { keepDialogFocus } from './dialogFocus';
 import { groupInvitationUrl } from '../group/groupInvitation';
 
-const props = defineProps<{ group: GroupSummary & Partial<Pick<GroupDetail, 'members'>>; userId: string; mode: 'invite' | 'settings' | 'members' | 'transfer' | 'leave' | 'dissolve' | 'resolve'; remaining?: number; pending?: boolean; membersError?: string; serverOrigin?: string }>();
+const props = defineProps<{
+  group: GroupSummary & Partial<Pick<GroupDetail, 'members'>>;
+  userId: string;
+  mode: 'invite' | 'settings' | 'members' | 'transfer' | 'leave' | 'dissolve' | 'resolve';
+  remaining?: number; pending?: boolean; membersError?: string; serverOrigin?: string;
+  notificationMode?: NotificationMode;
+  setNotificationMode?: (groupId: string, mode: NotificationMode) => Promise<void>;
+}>();
+const notificationOptions = [
+  { id: 'ALL', label: '所有消息' }, { id: 'PRIORITY', label: '仅 @ 和回复' }, { id: 'MUTED', label: '免打扰' },
+] as const;
 const disposition = ref<'transfer' | 'dissolve' | null>(null);
 const invitingFromMembers = ref(false);
 const mode = computed(() => {
@@ -123,6 +135,11 @@ async function copyInvitation() {
     else await navigator.clipboard.writeText(url);
     if (!disposed) emit('notice', '入群链接已复制。');
   });
+}
+
+function updateNotifications(next: NotificationMode) {
+  const save = props.setNotificationMode;
+  if (save && props.notificationMode && next !== props.notificationMode) void action(() => save(props.group.id, next));
 }
 
 async function updatePermission(event: Event, permission: 'membersCanInvite' | 'membersCanEditProfile') {
@@ -286,7 +303,12 @@ onScopeDispose(() => {
         <template v-else><p>对方将无法访问本群，语音、共享和远控也会断开。邀请码会更换，其他成员不受影响。</p></template>
       </div>
       <div v-else-if="mode === 'settings'" class="management-body group-settings">
-        <div class="permission-heading"><strong>成员权限</strong><small v-if="group.role !== 'OWNER'">仅群主可修改</small></div>
+        <strong>消息通知</strong>
+        <SegmentedControl label="消息通知" :model-value="notificationMode" :options="notificationOptions"
+          :disabled="busy || !notificationMode || !setNotificationMode || !!group.suspendedAt" @update:model-value="updateNotifications" />
+        <small class="notification-hint">{{ group.suspendedAt ? '群组已停用，暂时无法设置通知。' :
+          !notificationMode ? '暂时无法读取本群通知设置。' : '仅影响你在本群的提醒，未读消息仍会保留。' }}</small>
+        <div class="management-section permission-heading"><strong>成员权限</strong><small v-if="group.role !== 'OWNER'">仅群主可修改</small></div>
         <div class="settings-toggle"><span><strong>允许群成员邀请朋友进群</strong><small>{{ group.suspendedAt ? '群组已停用，暂时无法邀请成员。' : '仅限已有本服账号。关闭后，之前分享的入群链接会失效。' }}</small></span>
           <input v-if="group.membersCanInvite !== undefined" type="checkbox" aria-label="允许群成员邀请朋友进群" :checked="group.membersCanInvite" :disabled="group.role !== 'OWNER' || busy || !!group.suspendedAt" @change="updatePermission($event, 'membersCanInvite')" />
           <small v-else>暂不可用</small>
@@ -355,6 +377,7 @@ header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
 .permission-heading { display: flex; align-items: center; justify-content: space-between; }
 .permission-heading small, .settings-toggle > small { flex: none; color: var(--muted); font-size: 12px; }
 .group-settings .settings-toggle input:disabled { opacity: .65; cursor: default; }
+.notification-hint { margin-top: -6px; color: var(--muted); font-size: 12px; }
 .management-body .menu-action { padding-inline: 0; font-size: 14px; }
 .management-body .menu-action svg:last-child { margin-left: auto; }
 .management-body > p { margin: 0; color: var(--muted); }

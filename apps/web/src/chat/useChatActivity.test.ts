@@ -77,6 +77,43 @@ it('按最新快照覆盖计数，另一端读过后清理提醒并忽略迟到�
   } finally { scope.stop(); }
 });
 
+it('不同群独立控制提醒，积压不弹窗，回复优先且后续普通消息不重复播放', async () => {
+  vi.stubGlobal('window', new EventTarget());
+  setMultiDeviceEnabled(true);
+  const playMessageSound = vi.fn(), showChatNotice = vi.fn(), dismissChatNotice = vi.fn();
+  const desktop = { showChatNotice, dismissChatNotice, onOpenChatNotice: () => () => {} } as unknown as Window['lycanDesktop'];
+  const scope = effectScope();
+  const { unread, notifications } = scope.run(() => useChatActivity({ desktop, playMessageSound, monitorSharePending: () => false,
+    getReadingGroup: () => null, getGroupName: id => id, openGroup: vi.fn() }))!;
+  const send: Array<(result: Response) => void> = [];
+  vi.mocked(authenticatedFetch).mockImplementation(() => new Promise(resolve => send.push(resolve)));
+  async function deliver(cursor: number, priority?: number) {
+    send[cursor - 1](Response.json(['ALL', 'PRIORITY', 'MUTED'].map(mode => ({
+      groupId: mode, membershipId: mode, notifications: { mode, membershipId: mode }, cursor,
+      unreadCount: cursor, lastUnreadSequence: cursor, unreadMessageIds: ['first'],
+      priorityMessageId: priority ? 'reply' : undefined, prioritySequence: priority,
+    }))));
+    await vi.waitFor(() => expect(send).toHaveLength(cursor + 1));
+  }
+  try {
+    hooks.mount();
+    await deliver(1);
+    expect(showChatNotice).not.toHaveBeenCalled();
+    await deliver(2);
+    await deliver(3, 3);
+    await deliver(4, 3);
+    expect(showChatNotice.mock.calls.map(call => call[0])).toEqual(['ALL', 'ALL', 'PRIORITY']);
+    expect(playMessageSound).toHaveBeenCalledTimes(3);
+    expect([...unread.values()]).toEqual([4, 4, 4]);
+    send[4](Response.json([{ groupId: 'PRIORITY', membershipId: 'PRIORITY', cursor: 4,
+      notifications: { membershipId: 'PRIORITY', mode: 'MUTED' } }]));
+    await vi.waitFor(() => expect(notifications.get('PRIORITY')?.mode).toBe('MUTED'));
+    expect(dismissChatNotice).toHaveBeenCalledWith('PRIORITY');
+    expect(unread.get('PRIORITY')).toBe(4);
+    expect(notifications.has('ALL')).toBe(false);
+  } finally { scope.stop(); }
+});
+
 it('只提醒没在读的群，关闭桌面通知后未读数继续累加且不响', async () => {
   vi.stubGlobal('window', new EventTarget());
   vi.stubGlobal('localStorage', { setItem: vi.fn() });

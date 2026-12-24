@@ -2,6 +2,7 @@ package com.lycansync.api.chat.controller;
 
 import com.lycansync.api.auth.model.AuthenticatedUser;
 import com.lycansync.api.chat.dto.ChatGroupActivityResponse;
+import com.lycansync.api.chat.model.ChatNotificationMode;
 import com.lycansync.api.chat.service.ChatActivityService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -44,6 +45,17 @@ public class ChatActivityController {
                                                                           @AuthenticationPrincipal AuthenticatedUser user) {
         return chatActivityService.await(user.id(), request.clientId(), request.requestId(), request.cursors(),
                 request.snapshot(), request.includePreview() ? user.sessionHash() : null);
+    }
+
+    @PostMapping("/notifications")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(summary = "修改本人在当前群的消息通知", description = "只影响本人本次入群的通知范围，不改变阅读进度")
+    public void setNotifications(@Valid @RequestBody NotificationRequest request, @AuthenticationPrincipal AuthenticatedUser user) {
+        chatActivityService.setNotifications(user, request.groupId(), request.membershipId(), request.mode());
+    }
+
+    @Schema(description = "本人的入群标识和通知范围，分别对应所有消息、仅提及和回复、免打扰")
+    public record NotificationRequest(@NotNull UUID groupId, @NotNull UUID membershipId, @NotNull ChatNotificationMode mode) {
     }
 
     @PostMapping("/read")

@@ -274,6 +274,8 @@
         </if>
     </sql>
     <sql id="activityPreviewColumns">
+        membership.membership_id AS notification_membership_id, membership.notification_mode AS mode,
+        priority.id AS priority_message_id, unread.priority_sequence,
         <choose>
             <when test="previewSessionHash != null">
                 preview.id AS message_id,
@@ -287,12 +289,15 @@
         </choose>
     </sql>
     <sql id="activityPreview">
+        LEFT JOIN chat_message priority ON priority.group_id = g.id
+            AND COALESCE(priority.delivery_sequence, priority.sequence_number) = unread.priority_sequence
+            AND priority.deletion_sequence IS NULL AND priority.type IN ('TEXT', 'IMAGE', 'FILE', 'STICKER')
         <if test="previewSessionHash != null">
             -- 等待期间可能已移除设备，返回正文前再核对原会话。
             JOIN auth_session session ON session.user_id = u.id AND session.token_hash = #{previewSessionHash}
                 AND session.expires_at > clock_timestamp()
             LEFT JOIN chat_message preview ON preview.group_id = g.id
-                AND COALESCE(preview.delivery_sequence, preview.sequence_number) = unread.latest
+                AND COALESCE(preview.delivery_sequence, preview.sequence_number) = COALESCE(unread.priority_sequence, unread.latest)
                 AND preview.deletion_sequence IS NULL AND preview.type IN ('TEXT', 'IMAGE', 'FILE', 'STICKER')
             LEFT JOIN app_user sender ON sender.id = preview.sender_user_id
             LEFT JOIN chat_file_attachment attachment ON attachment.message_id = preview.id
@@ -306,18 +311,27 @@
         <choose>
             <when test="cursors != null and !cursors.isEmpty()">
                 CROSS JOIN LATERAL (
-                    SELECT COUNT(*) AS total, MAX(COALESCE(m.delivery_sequence, m.sequence_number)) AS latest
+                    SELECT COUNT(*) AS total, MAX(COALESCE(m.delivery_sequence, m.sequence_number)) AS latest,
+                           <include refid="latestPriority"/> AS priority_sequence
                     FROM chat_message m
                     WHERE baseline.sequence &lt; g.next_message_sequence - 1
                       AND m.group_id = g.id AND COALESCE(m.delivery_sequence, m.sequence_number) > baseline.sequence
                       AND <include refid="readablePeerMessage"/>
                 ) unread
             </when>
-            <otherwise>CROSS JOIN (SELECT 0::bigint AS total, NULL::bigint AS latest) unread</otherwise>
+            <otherwise>CROSS JOIN (SELECT 0::bigint AS total, NULL::bigint AS latest, NULL::bigint AS priority_sequence) unread</otherwise>
         </choose>
         <include refid="activityPreview"/>
         WHERE g.suspended_at IS NULL
     </select>
+    <sql id="latestPriority">
+        MAX(COALESCE(m.delivery_sequence, m.sequence_number)) FILTER (WHERE
+            m.reply_to_message_id IS NOT NULL AND EXISTS (
+                SELECT 1 FROM chat_message original WHERE original.id = m.reply_to_message_id
+                  AND original.group_id = m.group_id AND original.sender_user_id = membership.user_id
+                  AND original.deletion_sequence IS NULL
+            ))
+    </sql>
     <sql id="readablePeerMessage">
         m.sender_user_id != membership.user_id AND m.deletion_sequence IS NULL
         AND m.type IN ('TEXT', 'IMAGE', 'FILE', 'STICKER')
@@ -339,10 +353,12 @@
         <include refid="activityGroups"/>
         LEFT JOIN LATERAL (
             SELECT COALESCE(MAX(page.total), 0) AS total, MAX(page.latest) AS latest,
+                   MAX(page.priority_sequence) AS priority_sequence,
                    string_agg(page.id::text, ',' ORDER BY page.position) AS ids
             FROM (
                 SELECT m.id, COALESCE(m.delivery_sequence, m.sequence_number) AS position,
-                       COUNT(*) OVER () AS total, MAX(COALESCE(m.delivery_sequence, m.sequence_number)) OVER () AS latest
+                       COUNT(*) OVER () AS total, MAX(COALESCE(m.delivery_sequence, m.sequence_number)) OVER () AS latest,
+                       <include refid="latestPriority"/> OVER () AS priority_sequence
                 FROM chat_message m
                 WHERE <include refid="activityChanged"/>
                   AND m.group_id = g.id AND COALESCE(m.delivery_sequence, m.sequence_number) > membership.read_sequence
@@ -353,6 +369,18 @@
         <include refid="activityPreview"/>
         WHERE g.suspended_at IS NULL
     </select>
+    <update id="setNotificationMode">
+        UPDATE group_member membership SET notification_mode = #{mode}
+        WHERE membership.user_id = #{userId} AND membership.group_id = #{groupId}
+          AND membership.membership_id = #{membershipId}
+          AND EXISTS (
+              SELECT 1 FROM auth_session s
+              JOIN app_user u ON u.id = s.user_id AND u.deleted_at IS NULL AND u.banned_at IS NULL
+              JOIN chat_group g ON g.id = #{groupId} AND g.suspended_at IS NULL
+              WHERE s.user_id = #{userId} AND s.token_hash = #{sessionHash} AND s.expires_at > clock_timestamp()
+              FOR KEY SHARE OF s
+          )
+    </update>
     <select id="lockReadPosition" resultType="com.lycansync.api.chat.mapper.ChatMapper$ReadPosition" useCache="false" flushCache="true">
         SELECT membership.read_sequence, COALESCE(m.delivery_sequence, m.sequence_number) AS message_sequence
         FROM group_member membership

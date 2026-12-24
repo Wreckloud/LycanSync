@@ -8,7 +8,11 @@ interface GroupActivity {
   groupId: string;
   cursor: number;
   newMessages: number;
+  priorityMessageId?: string;
 }
+
+export type NotificationMode = 'ALL' | 'PRIORITY' | 'MUTED';
+interface Notifications { membershipId: string; mode: NotificationMode }
 
 export interface UnreadSnapshot {
   groupId: string;
@@ -17,9 +21,11 @@ export interface UnreadSnapshot {
   unreadCount: number;
   unreadMessageIds: string[];
   lastUnreadSequence?: number;
+  priorityMessageId?: string;
+  prioritySequence?: number;
 }
 
-type ActivityResponse = (GroupActivity | UnreadSnapshot) & { preview?: ChatMessagePreview };
+type ActivityResponse = (GroupActivity | UnreadSnapshot) & { preview?: ChatMessagePreview; notifications?: Notifications };
 
 export function useChatActivity({ desktop, playMessageSound, monitorSharePending, getReadingGroup, getGroupName, openGroup }: {
   desktop: Window['lycanDesktop'];
@@ -31,6 +37,7 @@ export function useChatActivity({ desktop, playMessageSound, monitorSharePending
 }) {
   const unread = reactive(new Map<string, number>());
   const snapshots = reactive(new Map<string, UnreadSnapshot>());
+  const notifications = reactive(new Map<string, Notifications>());
   let request: AbortController | undefined;
   const clientId = crypto.randomUUID();
   let cursors: Record<string, number> | undefined;
@@ -53,8 +60,29 @@ export function useChatActivity({ desktop, playMessageSound, monitorSharePending
     if (request) void listen();
   }, { flush: 'sync' });
 
-  function notify(groupId: string, count: number, preview?: ChatMessagePreview) {
+  async function setNotificationMode(groupId: string, mode: NotificationMode) {
+    const preference = notifications.get(groupId);
+    if (!preference || preference.mode === mode) return;
+    const { membershipId } = preference;
+    const response = await authenticatedFetch('/api/chat/activity/notifications', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ groupId, membershipId, mode }), signal: AbortSignal.timeout(15_000),
+    }).catch(() => { throw new Error('未能确认通知设置，请检查网络后重试。'); });
+    if (!response.ok) throw new Error(response.status === 409
+      ? '群组或成员资格已变化，无法修改消息通知。' : '消息通知未保存，请稍后重试。');
+    // 同账号的活动响应可能早于保存回执。已刷新过的设置以服务端为准。
+    if (!request || notifications.get(groupId)?.membershipId !== membershipId) return;
+    if (notifications.get(groupId) === preference) {
+      notifications.set(groupId, { membershipId, mode });
+      desktop?.dismissChatNotice(groupId);
+    }
+    void listen();
+  }
+
+  function notify(groupId: string, count: number, priority: boolean, preview?: ChatMessagePreview) {
     if (!desktop || !desktopChatNotificationsEnabled.value) return;
+    const mode = notifications.get(groupId)?.mode;
+    if (mode === 'MUTED' || (mode === 'PRIORITY' && !priority)) return;
     playMessageSound();
     const hide = hideChatPreviewOnMonitor.value;
     desktop.showChatNotice(groupId, getGroupName(groupId) ?? '', count,
@@ -76,7 +104,10 @@ export function useChatActivity({ desktop, playMessageSound, monitorSharePending
     }
     if ((lastUnreadSequence ?? 0) > (previous.lastUnreadSequence ?? 0)
         && groupId !== getReadingGroup()) {
-      notify(groupId, unreadCount, preview);
+      // 同一批次里后来的普通消息不应盖掉回复，也不能把积压回复反复弹出。
+      if (!group.priorityMessageId || (group.prioritySequence ?? 0) > (previous.lastUnreadSequence ?? 0)) {
+        notify(groupId, unreadCount, !!group.priorityMessageId, preview);
+      }
     } else if (previous.unreadCount) {
       // 编辑、删除或其他设备已读都可能使之前展示的正文失效。
       desktop?.dismissChatNotice(groupId);
@@ -107,8 +138,17 @@ export function useChatActivity({ desktop, playMessageSound, monitorSharePending
         for (const groupId of snapshots.keys()) {
           if (!Object.hasOwn(nextCursors, groupId)) snapshots.delete(groupId);
         }
+        for (const groupId of notifications.keys()) {
+          if (!Object.hasOwn(nextCursors, groupId)) notifications.delete(groupId);
+        }
         // 摘要只用于本次通知，不写入阅读快照或聊天缓存。
-        for (const { preview, ...group } of activity) {
+        for (const { preview, notifications: preference, ...group } of activity) {
+          const prior = notifications.get(group.groupId);
+          if (prior?.mode !== preference?.mode || prior?.membershipId !== preference?.membershipId) {
+            if (prior) desktop?.dismissChatNotice(group.groupId);
+            if (preference) notifications.set(group.groupId, preference);
+            else notifications.delete(group.groupId);
+          }
           if ('membershipId' in group) {
             if (snapshot) {
               applySnapshot(group, preview);
@@ -125,7 +165,7 @@ export function useChatActivity({ desktop, playMessageSound, monitorSharePending
           if (groupId === getReadingGroup()) continue;
           const count = (unread.get(groupId) ?? 0) + newMessages;
           unread.set(groupId, count);
-          notify(groupId, count, preview);
+          notify(groupId, count, !!group.priorityMessageId, preview);
         }
         cursors = nextCursors;
       } catch {
@@ -139,6 +179,7 @@ export function useChatActivity({ desktop, playMessageSound, monitorSharePending
   watch(multiDeviceEnabled, () => {
     cursors = undefined;
     snapshots.clear();
+    notifications.clear();
     unread.clear();
     desktop?.dismissChatNotice(null);
     void listen();
@@ -159,6 +200,7 @@ export function useChatActivity({ desktop, playMessageSound, monitorSharePending
   function forgetGroup(groupId: string) {
     markRead(groupId);
     snapshots.delete(groupId);
+    notifications.delete(groupId);
     // 首份快照返回前还没有游标，它仍可能包含刚退出的群。
     if (cursors) delete cursors[groupId];
     const previous = request;
@@ -168,5 +210,5 @@ export function useChatActivity({ desktop, playMessageSound, monitorSharePending
     queueMicrotask(() => { if (request === previous) void listen(); });
   }
 
-  return { unread, snapshots, forgetGroup };
+  return { unread, snapshots, notifications, setNotificationMode, forgetGroup };
 }

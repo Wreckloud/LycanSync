@@ -14,6 +14,7 @@ import com.lycansync.api.chat.model.ChatMessage;
 import com.lycansync.api.chat.model.ChatMessageDeletion;
 import com.lycansync.api.chat.model.ChatMessageReedit;
 import com.lycansync.api.chat.model.ChatMessageView;
+import com.lycansync.api.chat.model.ChatNotificationMode;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
@@ -99,6 +100,9 @@ public interface ChatMapper {
                                                       @Param("previewSessionHash") String previewSessionHash);
     List<ChatGroupActivityResponse> findUnreadActivity(@Param("userId") UUID userId, @Param("cursors") Map<UUID, Long> cursors,
                                                        @Param("previewSessionHash") String previewSessionHash);
+    int setNotificationMode(@Param("userId") UUID userId, @Param("sessionHash") String sessionHash,
+                            @Param("groupId") UUID groupId, @Param("membershipId") UUID membershipId,
+                            @Param("mode") ChatNotificationMode mode);
     ReadPosition lockReadPosition(@Param("userId") UUID userId, @Param("sessionHash") String sessionHash,
                                   @Param("groupId") UUID groupId, @Param("membershipId") UUID membershipId,
                                   @Param("messageId") UUID messageId);

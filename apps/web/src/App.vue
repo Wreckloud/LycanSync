@@ -839,7 +839,8 @@ onScopeDispose(() => narrowWindow.removeEventListener('change', syncLayout));
 watch(selectedGroupId, () => { drawer.value = undefined; });
 const readingGroup = computed(() => chatWindowFocused.value && mainWindowVisible.value && !initialLoading.value && !drawer.value
   && !settingsOpen.value && !settingsPresented.value && !props.interactionBlocked ? selectedGroupId.value : null);
-const { unread: unreadGroups, snapshots: chatSnapshots, forgetGroup: forgetChatActivity } = useChatActivity({ desktop,
+const { unread: unreadGroups, snapshots: chatSnapshots, forgetGroup: forgetChatActivity,
+  notifications: groupNotifications, setNotificationMode } = useChatActivity({ desktop,
   monitorSharePending: () => rtc.monitorSharePending,
   playMessageSound: callSounds.messageReceived,
   getReadingGroup: () => readingGroup.value,
@@ -1856,6 +1857,7 @@ function participantListening(participant: Participant) {
     </DialogTransition>
     <DialogTransition>
     <GroupManagementDialog v-if="management" :group="management.group" :mode="management.mode" :user-id="user.id" :server-origin="serverOrigin"
+      :notification-mode="groupNotifications.get(management.group.id)?.mode" :set-notification-mode="setNotificationMode"
       :members-error="managementMembersError" @navigate="openGroupAction"
       @member-removed="onMemberRemoved"
       @notice="showAppNotice($event, 'group', 'success')" @updated="applyGroupDetail" @removed="rejectGroupAccess" @close="management = null" />

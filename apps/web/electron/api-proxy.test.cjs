@@ -512,7 +512,8 @@ test('多设备管理、已读、在线和通话接口仅向本服转发主进�
   const routes = [
     ['GET', '/api/auth/devices'], ['POST', '/api/auth/devices/remove'], ['POST', '/api/auth/devices/remove-others'],
     ['POST', '/api/auth/devices/preview'], ['POST', '/api/auth/devices/approve'],
-    ['POST', '/api/chat/activity/read'], ['GET', '/api/presence/state'], ['POST', '/api/presence/device'],
+    ['POST', '/api/chat/activity/read'], ['POST', '/api/chat/activity/notifications'],
+    ['GET', '/api/presence/state'], ['POST', '/api/presence/device'],
     ['POST', '/api/presence/privacy'], ['GET', '/api/rtc/voice-session'],
     ['POST', '/api/rtc/voice-groups'],
     ['POST', '/api/rtc/voice-session/activate'], ['POST', '/api/rtc/voice-session/leave'],

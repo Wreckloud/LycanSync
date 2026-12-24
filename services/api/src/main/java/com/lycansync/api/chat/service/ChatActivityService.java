@@ -6,6 +6,7 @@ import com.lycansync.api.chat.dto.ChatGroupActivityResponse;
 import com.lycansync.api.chat.event.ChatMessageCreatedEvent;
 import com.lycansync.api.chat.event.ChatMessageDeletedEvent;
 import com.lycansync.api.chat.mapper.ChatMapper;
+import com.lycansync.api.chat.model.ChatNotificationMode;
 import com.lycansync.api.common.error.ApiErrorCode;
 import com.lycansync.api.group.event.GroupChangedEvent;
 import com.lycansync.api.group.exception.GroupException;
@@ -43,6 +44,14 @@ public class ChatActivityService {
         this.mapper = mapper;
         this.events = events;
         this.multiDevice = multiDevice;
+    }
+
+    @Transactional
+    public void setNotifications(AuthenticatedUser user, UUID groupId, UUID membershipId, ChatNotificationMode mode) {
+        if (mapper.setNotificationMode(user.id(), user.sessionHash(), groupId, membershipId, mode) != 1) {
+            throw new GroupException(HttpStatus.CONFLICT, ApiErrorCode.INVALID_REQUEST, "群组或成员资格已变化，无法修改消息通知。");
+        }
+        events.publishEvent(new NotificationChanged(user.id()));
     }
 
     @Transactional
@@ -123,9 +132,19 @@ public class ChatActivityService {
     }
 
     @TransactionalEventListener(phase = AFTER_COMMIT)
+    public void notificationChanged(NotificationChanged event) {
+        // 通知偏好不推进消息游标，只让本账号正在等待的设备刷新设置。
+        refreshUser(event.userId());
+    }
+
+    @TransactionalEventListener(phase = AFTER_COMMIT)
     public void sessionsRevoked(SessionsRevokedEvent event) {
+        refreshUser(event.userId());
+    }
+
+    private void refreshUser(UUID userId) {
         waiters.forEach((key, waiter) -> {
-            if (key.userId().equals(event.userId())) complete(key, waiter, true);
+            if (key.userId().equals(userId)) complete(key, waiter, true);
         });
     }
 
@@ -165,6 +184,9 @@ public class ChatActivityService {
      * @since 2026-12-15
      */
     record ReadChanged(UUID userId) {
+    }
+
+    record NotificationChanged(UUID userId) {
     }
 
     private record Waiter(long requestId, Map<UUID, Long> cursors, boolean snapshot, String previewSessionHash,

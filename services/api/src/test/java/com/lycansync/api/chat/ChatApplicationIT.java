@@ -1481,6 +1481,8 @@ class ChatApplicationIT {
                     .isInstanceOf(DataIntegrityViolationException.class);
             assertThat(migrationJdbc.queryForObject("SELECT read_sequence FROM group_member WHERE group_id = ?",
                     Long.class, firstGroupId)).isEqualTo(3);
+            assertThat(migrationJdbc.queryForObject("SELECT notification_mode FROM group_member WHERE group_id = ?",
+                    String.class, firstGroupId)).isEqualTo("ALL");
             assertThat(org.assertj.core.api.Assertions.catchThrowable(() -> migrationJdbc.update(
                     "INSERT INTO chat_message (id, group_id, sender_user_id, type, content, created_at, sequence_number) "
                             + "SELECT ?, group_id, sender_user_id, type, content, created_at, sequence_number "
@@ -1655,6 +1657,8 @@ class ChatApplicationIT {
                 .content(objectMapper.writeValueAsString(Map.of("clientId", clientId, "requestId", 1)))).andReturn();
         var baseline = objectMapper.readTree(mvc.perform(asyncDispatch(initial)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0].groupId").value(groupId))
+                .andExpect(jsonPath("$[0].membershipId").doesNotExist())
+                .andExpect(jsonPath("$[0].notifications.mode").value("PRIORITY"))
                 .andExpect(jsonPath("$[0].newMessages").value(0)).andExpect(jsonPath("$[0].preview").doesNotExist())
                 .andReturn().getResponse().getContentAsString());
         long cursor = baseline.get(0).path("cursor").asLong();
@@ -1704,6 +1708,57 @@ class ChatApplicationIT {
         try (var files = Files.walk(FILE_STORAGE)) {
             assertThat(files.filter(Files::isRegularFile)).isEmpty();
         }
+    }
+
+    @Test
+    void notificationSettingsFollowMembershipAndPrioritizeRepliesWithoutAdvancingReadPosition() throws Exception {
+        String owner = localAuth.register(new LocalRegistrationRequest("NoticeHost", PASSWORD)).sessionToken();
+        String desktop = localAuth.register(new LocalRegistrationRequest("NoticeReader", PASSWORD)).sessionToken();
+        String mobile = localAuth.login(new LocalLoginRequest("NoticeReader", PASSWORD)).sessionToken();
+        String group = createGroup(owner);
+        addFriend(group, owner, desktop);
+        String messages = "/api/groups/" + group + "/messages";
+        var initial = unreadActivity(desktop);
+        assertThat(initial.at("/notifications/mode").asText()).isEqualTo("PRIORITY");
+        var waiting = waitForActivity(mobile, initial);
+        setNotifications(desktop, initial, "MUTED").andExpect(status().isNoContent());
+        mvc.perform(asyncDispatch(waiting)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].notifications.mode").value("MUTED"))
+                .andExpect(jsonPath("$[0].cursor").value(initial.get("cursor").asInt()));
+        assertThat(unreadActivity(owner).at("/notifications/mode").asText()).isEqualTo("PRIORITY");
+        setNotifications(owner, initial, "ALL").andExpect(status().isConflict());
+        setNotifications(mobile, initial, "ALL").andExpect(status().isNoContent());
+        assertThat(unreadActivity(desktop).at("/notifications/mode").asText()).isEqualTo("ALL");
+
+        String original = UUID.randomUUID().toString();
+        String reply = UUID.randomUUID().toString();
+        mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + desktop)
+                .param("messageId", original).param("content", "几点？")).andExpect(status().isCreated());
+        mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
+                .param("messageId", reply).param("replyToMessageId", original).param("content", "八点")).andExpect(status().isCreated());
+        mvc.perform(multipart(messages).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)
+                .param("content", "后续普通消息")).andExpect(status().isCreated());
+        mvc.perform(asyncDispatch(waitForActivity(mobile, initial))).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].unreadCount").value(2))
+                .andExpect(jsonPath("$[0].priorityMessageId").value(reply))
+                .andExpect(jsonPath("$[0].preview.messageId").value(reply));
+        mvc.perform(delete(messages + "/" + reply).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
+                .andExpect(status().isNoContent());
+        var afterDelete = unreadActivity(desktop);
+        assertThat(afterDelete.has("priorityMessageId")).isFalse();
+        assertThat(afterDelete.path("unreadCount").asLong()).isOne();
+        mvc.perform(delete("/api/groups/{group}/members/{user}", group, authService.authenticate(mobile).id())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)).andExpect(status().isNoContent());
+        addFriend(group, owner, mobile);
+        setNotifications(desktop, initial, "MUTED").andExpect(status().isConflict());
+        assertThat(unreadActivity(mobile).at("/notifications/mode").asText()).isEqualTo("PRIORITY");
+    }
+
+    private ResultActions setNotifications(String token, JsonNode snapshot, String mode) throws Exception {
+        return mvc.perform(post("/api/chat/activity/notifications").contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .content(objectMapper.writeValueAsString(Map.of("groupId", snapshot.path("groupId").asText(),
+                        "membershipId", snapshot.at("/notifications/membershipId").asText(), "mode", mode))));
     }
 
     @Test

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.lycansync.api.chat.model.ChatMessageType;
+import com.lycansync.api.chat.model.ChatNotificationMode;
 import io.swagger.v3.oas.annotations.media.Schema;
 import org.apache.ibatis.annotations.AutomapConstructor;
 
@@ -25,13 +26,23 @@ public record ChatGroupActivityResponse(UUID groupId, long cursor,
                                         @Schema(description = "未读总数，游标未变时省略") Long unreadCount,
                                         @Schema(description = "最新一条未读的交付序号") Long lastUnreadSequence,
                                         @JsonIgnore String unreadIds,
+                                        @Schema(description = "本人当前群的通知偏好") Notifications notifications,
+                                        @Schema(description = "最近一条优先未读的消息 ID") UUID priorityMessageId,
+                                        @Schema(description = "最近一条优先未读的交付序号") Long prioritySequence,
                                         @Schema(description = "设备请求时提供的最新可读消息摘要") MessagePreview preview) {
     @AutomapConstructor
     public ChatGroupActivityResponse(UUID groupId, long cursor, Long newMessages, UUID membershipId, Long unreadCount,
-                                     Long lastUnreadSequence, String unreadIds, UUID messageId, String senderNickname,
+                                     Long lastUnreadSequence, String unreadIds, UUID notificationMembershipId,
+                                     ChatNotificationMode mode, UUID priorityMessageId, Long prioritySequence,
+                                     UUID messageId, String senderNickname,
                                      ChatMessageType type, String content, String fileName) {
         this(groupId, cursor, newMessages, membershipId, unreadCount, lastUnreadSequence, unreadIds,
+                new Notifications(notificationMembershipId, mode), priorityMessageId, prioritySequence,
                 messageId == null ? null : new MessagePreview(messageId, senderNickname, type, content, fileName));
+    }
+
+    // 旧版增量客户端用顶层 membershipId 区分多端快照，不能给增量加同名字段。
+    public record Notifications(UUID membershipId, ChatNotificationMode mode) {
     }
 
     /**

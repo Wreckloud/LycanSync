@@ -6,6 +6,7 @@ import com.lycansync.api.chat.dto.ChatGroupActivityResponse;
 import com.lycansync.api.chat.event.ChatMessageCreatedEvent;
 import com.lycansync.api.chat.mapper.ChatMapper;
 import com.lycansync.api.chat.model.ChatMessageType;
+import com.lycansync.api.chat.model.ChatNotificationMode;
 import com.lycansync.api.group.event.GroupChangedEvent;
 import org.apache.ibatis.builder.xml.XMLMapperBuilder;
 import org.apache.ibatis.session.Configuration;
@@ -40,10 +41,14 @@ class ChatActivityServiceTests {
     private final UUID otherGroup = UUID.randomUUID();
     private final Map<UUID, Long> cursors = Map.of(firstGroup, 3L, otherGroup, 7L);
     private final List<ChatGroupActivityResponse> baseline = List.of(
-            new ChatGroupActivityResponse(firstGroup, 3, 0L, null, null, null, null, null),
-            new ChatGroupActivityResponse(otherGroup, 7, 0L, null, null, null, null, null));
+            delta(firstGroup, 3, 0), delta(otherGroup, 7, 0));
     private final List<ChatGroupActivityResponse> incoming = List.of(
-            baseline.get(0), new ChatGroupActivityResponse(otherGroup, 9, 2L, null, null, null, null, null));
+            baseline.get(0), delta(otherGroup, 9, 2));
+
+    private ChatGroupActivityResponse delta(UUID groupId, long cursor, long count) {
+        return new ChatGroupActivityResponse(groupId, cursor, count, null, null, null, null,
+                new ChatGroupActivityResponse.Notifications(userId, ChatNotificationMode.ALL), null, null, null);
+    }
 
     @Test
     void unsupportedServerRejectsSnapshotRequestsAndReadWrites() {
@@ -90,7 +95,7 @@ class ChatActivityServiceTests {
         assertThat(json.valueToTree(baseline.get(0)).has("preview")).isFalse();
         var messageId = UUID.randomUUID();
         var response = new ChatGroupActivityResponse(firstGroup, 5, null, UUID.randomUUID(), 1L, 5L,
-                messageId.toString(), messageId, "小狼", ChatMessageType.TEXT, "🐺".repeat(121), null);
+                messageId.toString(), UUID.randomUUID(), ChatNotificationMode.ALL, null, null, messageId, "小狼", ChatMessageType.TEXT, "🐺".repeat(121), null);
         var body = json.valueToTree(response);
         assertThat(body.has("unreadIds")).isFalse();
         assertThat(body.path("preview").path("content").asText()).isEqualTo("🐺".repeat(119) + "…");

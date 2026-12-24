@@ -20,6 +20,20 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
   const groupOwner = { id: 'group-owner', nickname: '群主', avatar: '', administrator: false };
   const member = { id: 'member', nickname: '风铃', avatar: '', administrator: false };
   let current = groupOwner;
+  const notificationModes = new Map([[groupOwner.id, 'ALL'], [member.id, 'PRIORITY']]);
+  await page.route('**/api/chat/activity', route => {
+    if (route.request().postDataJSON().cursors) return;
+    return route.fulfill({ json: [{ groupId: 'friends', cursor: 1, newMessages: 0,
+      notifications: { membershipId: current.id + '-membership', mode: notificationModes.get(current.id) } }] });
+  });
+  await page.route('**/api/chat/activity/notifications', route => {
+    const { mode, membershipId, groupId } = route.request().postDataJSON();
+    expect(membershipId).toBe(current.id + '-membership');
+    expect(groupId).toBe('friends');
+    if (mode === 'ALL') return route.fulfill({ status: 409 });
+    notificationModes.set(current.id, mode);
+    return route.fulfill({ status: 204 });
+  });
   let groupOwnersCanInviteNewAccounts = false;
   let membersCanInvite = false;
   let membersCanEditProfile = true;
@@ -109,6 +123,8 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
   await invitationSettings.click();
   await expect(settings.getByRole('button', { name: '解散群聊' })).toBeVisible();
   await expect(settings.getByRole('button', { name: '退出群聊' })).toHaveCount(0);
+  const options = settings.getByRole('group', { name: '消息通知' });
+  await expect(options.getByRole('button', { name: '所有消息' })).toHaveAttribute('aria-pressed', 'true');
   await settings.screenshot({ path: testInfo.outputPath('owner-settings.png'), animations: 'disabled' });
   expect(accountInvitationReads).toBe(0);
   await settings.getByRole('button', { name: '解散群聊' }).click();
@@ -168,6 +184,8 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
   await expect(settings.getByRole('searchbox')).toHaveCount(0);
   await expect(settings.getByRole('button', { name: '返回邀请', exact: true })).toHaveCount(0);
   const memberPolicy = settings.getByRole('checkbox', { name: '允许群成员邀请朋友进群' });
+  await settings.screenshot({ path: testInfo.outputPath('notifications-narrow.png'), animations: 'disabled' });
+  expect(await settings.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await expect(memberPolicy).not.toBeChecked();
   await expectPassiveToggleRow(memberPolicy);
   const editPolicy = settings.getByRole('checkbox', { name: '编辑群组资料' });
@@ -222,7 +240,16 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
   await expect(memberPolicy).toBeDisabled();
   await expect(editPolicy).not.toBeChecked();
   await expect(editPolicy).toBeDisabled();
+  await expect(options.getByRole('button', { name: '仅 @ 和回复' })).toHaveAttribute('aria-pressed', 'true');
   await settings.screenshot({ path: testInfo.outputPath('member-settings.png'), animations: 'disabled' });
+  const muted = options.getByRole('button', { name: '免打扰' });
+  await muted.click();
+  await expect(muted).toHaveAttribute('aria-pressed', 'true');
+  await options.getByRole('button', { name: '所有消息' }).click();
+  await expect(settings.getByText('群组或成员资格已变化，无法修改消息通知。')).toBeVisible();
+  await expect(muted).toHaveAttribute('aria-pressed', 'true');
+  expect(notificationModes.get(groupOwner.id)).toBe('ALL');
+  expect(notificationModes.get(member.id)).toBe('MUTED');
   await settings.getByRole('button', { name: '关闭' }).click();
   await menu.click();
   await invite.click();
