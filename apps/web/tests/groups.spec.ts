@@ -110,7 +110,7 @@ test('成员编辑保留他人改名，打开期间收权后不能保存', async
   await expect(actions.first()).toBeDisabled();
   await expect(actions.first()).toHaveAttribute('title', '群主已关闭');
   await expect(edit).not.toHaveAttribute('title');
-  const menuWidth = () => page.locator('.group-menu-options').evaluate(el => el.offsetWidth);
+  const menuWidth = () => page.locator('.group-menu-options').evaluate(el => el.getBoundingClientRect().width);
   const width = await menuWidth();
   await page.locator('.group-menu-options').screenshot({ path: testInfo.outputPath('member-invite-disabled.png'), animations: 'disabled' });
   await edit.click();
