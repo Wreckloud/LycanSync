@@ -76,7 +76,7 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
   gap: 12px;
   padding-left: 15px;
   border-bottom: 1px solid var(--border);
-  background: #0d1116;
+  background: var(--panel-sidebar);
   user-select: none;
 }
 
@@ -145,7 +145,7 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
   gap: 10px;
   padding: var(--rail-edge-space) 0;
   border-right: 1px solid var(--border);
-  background: #0d1116;
+  background: var(--panel-sidebar);
 }
 
 .group-list {
@@ -200,12 +200,6 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
   transition: border-color var(--motion-feedback-duration) ease, color var(--motion-feedback-duration) ease, background-color var(--motion-feedback-duration) ease;
 }
 
-.group-button:hover:not(:disabled), .group-button.is-selected {
-  color: var(--text);
-  border-color: #376fb4;
-  background: #162439;
-}
-
 .group-button.is-selected { border-width: 2px; }
 
 .group-selection-marker {
@@ -225,7 +219,7 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
   right: var(--group-badge-offset);
   display: grid;
   place-items: center;
-  border: 2px solid #0d1116;
+  border: 2px solid var(--panel-sidebar);
   border-radius: 999px;
   color: white;
   box-shadow: 0 1px 4px #0008;
@@ -308,17 +302,18 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
   cursor: pointer;
 }
 
+.group-button:hover:not(:disabled), .group-button.is-selected,
 .icon-button:hover:not(:disabled), .icon-button.is-active {
   color: var(--text);
-  border-color: #376fb4;
-  background: #162439;
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
 }
 
 .icon-button.is-off { color: var(--danger); }
 .icon-button.is-danger:hover:not(:disabled) {
   color: var(--danger);
-  border-color: #71383b;
-  background: #2a1b20;
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
 }
 
 .icon-button:disabled { opacity: .35; }
@@ -437,7 +432,7 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
 }
 
 .participant-media, .share-pause-placeholder {
-  background: radial-gradient(circle at 50% 45%, #171f28 0, #0a0e13 70%);
+  background: radial-gradient(circle at 50% 45%, var(--voice-center) 0, var(--voice-edge) 70%);
 }
 
 .participant-media video {
@@ -474,17 +469,17 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
   bottom: calc(var(--avatar-size, 32px) * -.0625);
   width: calc(var(--avatar-size, 32px) * .375);
   height: calc(var(--avatar-size, 32px) * .375);
-  border: calc(var(--avatar-size, 32px) * .0625) solid #0d1116;
+  border: calc(var(--avatar-size, 32px) * .0625) solid var(--panel-sidebar);
   border-radius: 50%;
   background: var(--muted);
 }
-.status-dot.ONLINE { background: #3ba55d; }
-.status-dot.AWAY { background: #f59e0b; }
+.status-dot.ONLINE { background: var(--online); }
+.status-dot.AWAY { background: var(--away); }
 .group-member-info { display: grid; align-content: center; flex: 1; min-width: 0; }
 .group-member-name { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 15px; line-height: 20px; }
 .group-member-name > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .group-member-role { flex-shrink: 0; color: var(--warning); }
-.member-activity { display: flex; align-items: center; gap: 3px; min-width: 0; overflow: hidden; color: #43b6da; font-size: 12px; line-height: 16px; white-space: nowrap; }
+.member-activity { display: flex; align-items: center; gap: 3px; min-width: 0; overflow: hidden; color: var(--activity); font-size: 12px; line-height: 16px; white-space: nowrap; }
 .activity-prefix { flex-shrink: 0; }
 .activity-viewport { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .activity-content { display: inline; white-space: nowrap; vertical-align: top; }
@@ -502,9 +497,9 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
 }
 .group-member-row.is-unsynced { color: var(--muted); }
 .is-unsynced .group-member-avatar > :is(img, .group-member-initial) { filter: grayscale(1); opacity: .72; }
-.group-member-row.is-offline { color: #6b727b; }
+.group-member-row.is-offline { color: var(--offline); }
 .group-member-row.is-offline .group-member-avatar { filter: grayscale(1); opacity: .48; }
-.group-member-row.is-offline .group-member-role { color: #626a74; }
+.group-member-row.is-offline .group-member-role { color: var(--offline-role); }
 .group-hint { color: var(--muted); }
 .group-empty { display: grid; flex: 1; min-height: 0; place-items: center; align-content: center; padding: 24px; color: var(--muted); text-align: center; }
 .group-empty-hint { margin: 0; color: color-mix(in srgb, var(--muted) 45%, var(--panel)); font-size: 14px; }
@@ -578,7 +573,7 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
 }
 
 .viewer-action:hover:not(:disabled) {
-  border-color: #376fb4;
+  border-color: var(--accent-border);
   color: var(--text);
 }
 .viewer-action.remote-control-action { width: auto; height: auto; padding: 4px 7px; font-size: 11px; line-height: 1.2; white-space: nowrap; }
@@ -704,12 +699,10 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
 .personal-avatar { --avatar-size: 32px; position: relative; width: var(--avatar-size); height: var(--avatar-size); }
 .personal-avatar .profile-avatar, .profile-avatar-placeholder { display: block; width: var(--avatar-size); height: var(--avatar-size); border-radius: 50%; object-fit: cover; }
 .profile-avatar-placeholder { display: grid; place-items: center; background: var(--panel-soft); color: var(--muted); }
-.personal-avatar .status-dot { border-color: #0d1116; }
 .personal-copy { min-width: 0; display: grid; grid-template-rows: 20px 16px; line-height: 16px; }
 .personal-copy strong, .personal-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .personal-copy strong { font-size: 15px; line-height: 20px; font-weight: 600; }
 .personal-copy small { color: var(--muted); font-size: 12px; }
-.personal-copy .member-activity { color: #43b6da; }
 .personal-card .icon-button { width: 28px; height: 28px; padding: 0; border: 0; background: transparent; }
 .personal-card .icon-button:is(:hover, :focus-visible):not(:disabled) { background: transparent; color: var(--text); }
 .personal-card .icon-button:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
