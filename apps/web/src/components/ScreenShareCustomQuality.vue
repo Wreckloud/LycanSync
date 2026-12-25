@@ -5,8 +5,9 @@ import { SCREEN_SHARE_RESOLUTIONS, SCREEN_SHARE_FRAME_RATES, SCREEN_SHARE_BITRAT
   SCREEN_SHARE_BITRATE_STEP_MBPS, screenShareQuality, validateCustomScreenShareQuality, type CustomScreenShareQuality } from '../rtc/screenShareQuality';
 import InlineFeedback from './InlineFeedback.vue';
 import ExpandSection from './ExpandSection.vue';
+import { pendingControl } from './pendingControl';
 
-const props = defineProps<{ modelValue: CustomScreenShareQuality; disabled?: boolean }>();
+const props = defineProps<{ modelValue: CustomScreenShareQuality; busy?: boolean }>();
 const emit = defineEmits<{ 'update:modelValue': [quality: CustomScreenShareQuality] }>();
 const recommendedMbps = computed(() => screenShareQuality('custom', {
   resolution: props.modelValue.resolution, fps: props.modelValue.fps,
@@ -20,11 +21,11 @@ function update(field: 'resolution' | 'fps', event: Event) {
   const select = event.target as HTMLSelectElement;
   const value = Number(select.value);
   select.value = String(props.modelValue[field]);
-  if (!props.disabled) emit('update:modelValue', { ...props.modelValue, [field]: value });
+  if (!props.busy) emit('update:modelValue', { ...props.modelValue, [field]: value });
 }
 
 function applyBitrate() {
-  if (props.disabled) return;
+  if (props.busy) return;
   let quality: CustomScreenShareQuality;
   try { quality = validateCustomScreenShareQuality({ ...props.modelValue, bitrateMbps: Number(bitrateDraft.value) }); }
   catch {
@@ -36,7 +37,7 @@ function applyBitrate() {
 }
 
 function resetBitrate() {
-  if (props.disabled) return;
+  if (props.busy) return;
   bitrateDraft.value = String(props.modelValue.bitrateMbps ?? recommendedMbps.value);
   bitrateError.value = '';
   if (props.modelValue.bitrateMbps !== undefined) {
@@ -53,10 +54,10 @@ watch(() => [props.modelValue.resolution, props.modelValue.fps, props.modelValue
 <template>
   <div class="custom-share-quality">
     <div class="custom-share-selects">
-      <label>分辨率上限<select :value="modelValue.resolution" :disabled="disabled" @change="update('resolution', $event)">
+      <label>分辨率上限<select :value="modelValue.resolution" v-bind="pendingControl(busy)" @change="update('resolution', $event)">
         <option v-for="resolution in SCREEN_SHARE_RESOLUTIONS" :key="resolution" :value="resolution">{{ resolution === 1440 ? '1440p（2K）' : `${resolution}p` }}</option>
       </select></label>
-      <label>目标帧率<select :value="modelValue.fps" :disabled="disabled" @change="update('fps', $event)">
+      <label>目标帧率<select :value="modelValue.fps" v-bind="pendingControl(busy)" @change="update('fps', $event)">
         <option v-for="fps in SCREEN_SHARE_FRAME_RATES" :key="fps" :value="fps">{{ fps }} FPS</option>
       </select></label>
     </div>
@@ -65,10 +66,10 @@ watch(() => [props.modelValue.resolution, props.modelValue.fps, props.modelValue
       <div class="custom-share-bitrate-controls">
         <label>主画面码率上限<span class="custom-share-bitrate-input">
           <input v-model="bitrateDraft" type="number" :min="SCREEN_SHARE_BITRATE_MIN_MBPS" :max="SCREEN_SHARE_BITRATE_MAX_MBPS"
-            :step="SCREEN_SHARE_BITRATE_STEP_MBPS" :disabled="disabled" @keydown.enter.prevent.stop="applyBitrate" />Mbps
+            :step="SCREEN_SHARE_BITRATE_STEP_MBPS" v-bind="pendingControl(busy)" @keydown.enter.prevent.stop="applyBitrate" />Mbps
         </span></label>
-        <button type="button" class="settings-button" :disabled="disabled || Number(bitrateDraft) === modelValue.bitrateMbps" @click="applyBitrate">应用</button>
-        <button type="button" class="settings-button" :disabled="disabled || (modelValue.bitrateMbps === undefined && Number(bitrateDraft) === recommendedMbps)"
+        <button type="button" class="settings-button" v-bind="pendingControl(busy, Number(bitrateDraft) === modelValue.bitrateMbps)" @click="applyBitrate">应用</button>
+        <button type="button" class="settings-button" v-bind="pendingControl(busy, modelValue.bitrateMbps === undefined && Number(bitrateDraft) === recommendedMbps)"
           @click="resetBitrate">恢复推荐</button>
       </div>
       <InlineFeedback :message="bitrateError" :status="`推荐上限 ${recommendedMbps} Mbps，实际用量会变化；预览画面和声音另计。`" />

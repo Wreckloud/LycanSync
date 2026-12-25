@@ -48,8 +48,6 @@ button.settings-control { width: auto; min-width: 74px; }
 .settings-section button { font-size: 13px; }
 .settings-section button:not(:disabled):hover { background: var(--panel); border-color: var(--muted); }
 .settings-section button:disabled { opacity: .45; }
-/* 保存时仍阻止重复点击，但不让短暂禁用造成文字明暗闪烁。 */
-.settings-section .segmented-control[aria-busy='true'] > button:disabled { opacity: 1; }
 @media (max-width: 760px) {
   .settings-row { grid-template-columns: minmax(0, 1fr); }
   .settings-range-row { grid-template-columns: minmax(0, 1fr); gap: 9px; }

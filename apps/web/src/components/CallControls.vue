@@ -191,7 +191,7 @@ onScopeDispose(() => {
             <i v-for="segment in levelSegments" :key="segment" :class="{ 'is-active': segment * 100 / levelSegments.length <= inputLevelPercent }" />
           </div>
         </div>
-        <VoiceModeSwitch :model-value="voiceMode ?? 'voice'" :binding="pushToTalkBinding" :disabled="shortcutsBusy || !shortcutsReady"
+        <VoiceModeSwitch :model-value="voiceMode ?? 'voice'" :binding="pushToTalkBinding" :busy="shortcutsBusy" :disabled="!shortcutsReady"
           :push-to-talk-disabled="!shortcutsSupported" @update:model-value="changeVoiceMode" />
         <ExpandSection :open="missingTalkBinding">
           <button type="button" class="call-shortcut-hint" @click="openShortcutSettings">请先为按键发言设置快捷键<ChevronRight :size="14" /></button>
@@ -322,7 +322,7 @@ onScopeDispose(() => {
               </label>
             </div>
             <ExpandSection :open="quality === 'custom'">
-              <ScreenShareCustomQuality :model-value="customQuality" :disabled="shareBusy"
+              <ScreenShareCustomQuality :model-value="customQuality" :busy="shareBusy"
                 @update:model-value="emit('quality', 'custom', $event)" />
             </ExpandSection>
           </section>

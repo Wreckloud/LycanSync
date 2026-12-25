@@ -25,8 +25,13 @@ test('覆盖设置：默认关闭、模式与缩放保存，切栏及卸载结�
   await enable.check();
   const modes = page.getByRole('group', { name: '成员显示' });
   const speaking = modes.getByRole('button', { name: '只显示正在说话的人' });
+  await expect(speaking).toBeEnabled();
+  const neighbors = page.locator('.overlay-settings select, .overlay-settings .settings-button');
+  const brightness = () => neighbors.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).opacity));
+  const before = await brightness();
   await speaking.click();
   await expect(speaking).toBeDisabled();
+  expect(await brightness()).toEqual(before);
   await expect(speaking).toHaveCSS('opacity', '1');
   await expect(speaking).toHaveAttribute('aria-pressed', 'true');
   await speaking.press('ArrowLeft');

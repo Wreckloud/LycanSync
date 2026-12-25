@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { RotateCcw } from '@lucide/vue';
 import { ref, watch } from 'vue';
+import { pendingControl } from './pendingControl';
 
-const props = withDefaults(defineProps<{ value: number; label: string; disabled?: boolean; active?: boolean; ready?: boolean }>(), {
+const props = withDefaults(defineProps<{ value: number; label: string; disabled?: boolean; busy?: boolean; active?: boolean; ready?: boolean }>(), {
   active: true, ready: true,
 });
 defineEmits<{ reset: [value: number] }>();
@@ -16,7 +17,7 @@ watch([() => props.active, () => props.ready, () => props.value], ([active, read
 <template>
   <span class="range-value">
     <button type="button" class="range-reset" :class="{ 'is-hidden': !active || !ready || value === initialValue }" :aria-label="label"
-      title="恢复本次调整前的值" :disabled="disabled || !active || !ready || value === initialValue"
+      title="恢复本次调整前的值" v-bind="pendingControl(busy, disabled || !active || !ready || value === initialValue)"
       @click.stop.prevent="$emit('reset', initialValue)"><RotateCcw :size="14" aria-hidden="true" /></button>
     <strong><slot /></strong>
   </span>

@@ -4,6 +4,7 @@ import type { useVoiceOverlay } from '../../overlay/useVoiceOverlay';
 import InlineFeedback from '../InlineFeedback.vue';
 import RangeValue from '../RangeValue.vue';
 import SegmentedControl from '../SegmentedControl.vue';
+import { pendingControl } from '../pendingControl';
 
 const props = defineProps<{ overlay: ReturnType<typeof useVoiceOverlay>; active: boolean }>();
 const memberModes = [{ id: 'all', label: '显示全部通话成员' }, { id: 'speaking', label: '只显示正在说话的人' }] as const;
@@ -35,7 +36,7 @@ onScopeDispose(() => { void props.overlay.edit(false); });
         <span class="overlay-setting-copy">成员显示<small id="overlay-member-description">选择显示全部通话成员，或只在成员说话时显示。</small></span>
         <SegmentedControl :model-value="overlay.settings.value.mode" :options="memberModes" label="成员显示"
           aria-describedby="overlay-member-description"
-          :disabled="!overlay.ready.value || overlay.busy.value" :aria-busy="overlay.ready.value && overlay.busy.value"
+          :disabled="!overlay.ready.value" :busy="overlay.busy.value"
           @update:model-value="overlay.configure({ mode: $event })" />
       </div>
       <div class="settings-toggle">
@@ -49,17 +50,17 @@ onScopeDispose(() => { void props.overlay.edit(false); });
     <section class="settings-block">
       <h2>位置与大小</h2>
       <label class="settings-range-row"><span class="overlay-setting-copy">显示器<small id="overlay-display-description">默认在加入语音或开始编辑时选用主窗口所在的屏幕，也可指定屏幕。</small></span><select aria-label="覆盖显示器" aria-describedby="overlay-display-description"
-        :value="overlay.settings.value.displayId ?? ''" :disabled="!overlay.ready.value || overlay.busy.value"
+        :value="overlay.settings.value.displayId ?? ''" v-bind="pendingControl(overlay.busy.value, !overlay.ready.value)"
         @change="overlay.configure({ displayId: ($event.target as HTMLSelectElement).value === '' ? null : Number(($event.target as HTMLSelectElement).value) })">
         <option value="">主窗口所在屏幕（默认）</option><option v-for="display in overlay.displays.value" :key="display.id" :value="display.id">{{ display.label }}</option>
         <option v-if="overlay.settings.value.displayId !== null && !overlay.displays.value.some((display) => display.id === overlay.settings.value.displayId)" :value="overlay.settings.value.displayId">原显示器已断开（临时使用主屏）</option>
       </select></label>
-      <div class="settings-range-row"><span><label for="settings-overlay-scale">整体大小</label><RangeValue :value="overlay.settings.value.scale" :active="active" :ready="overlay.ready.value" label="重置覆盖整体大小" :disabled="!overlay.ready.value || overlay.busy.value" @reset="overlay.configure({ scale: $event })">{{ overlay.settings.value.scale }}%</RangeValue></span><input id="settings-overlay-scale" type="range" min="75" max="150" step="5"
-        :value="overlay.settings.value.scale" :disabled="!overlay.ready.value || overlay.busy.value" aria-label="覆盖整体大小"
+      <div class="settings-range-row"><span><label for="settings-overlay-scale">整体大小</label><RangeValue :value="overlay.settings.value.scale" :active="active" :ready="overlay.ready.value" label="重置覆盖整体大小" :busy="overlay.busy.value" @reset="overlay.configure({ scale: $event })">{{ overlay.settings.value.scale }}%</RangeValue></span><input id="settings-overlay-scale" type="range" min="75" max="150" step="5"
+        :value="overlay.settings.value.scale" v-bind="pendingControl(overlay.busy.value, !overlay.ready.value)" aria-label="覆盖整体大小"
         @change="overlay.configure({ scale: Number(($event.target as HTMLInputElement).value) })" /></div>
       <div class="settings-toggle">
         <span><strong>编辑覆盖位置</strong><small>拖动覆盖面板的任意位置，松手即可保存。未加入语音时显示测试成员。</small></span>
-        <button class="settings-button settings-control" type="button" :disabled="!overlay.ready.value || !overlay.settings.value.enabled || overlay.busy.value"
+        <button class="settings-button settings-control" type="button" v-bind="pendingControl(overlay.busy.value, !overlay.ready.value || !overlay.settings.value.enabled)"
           @click="overlay.edit(!overlay.editing.value)">{{ overlay.editing.value ? '完成编辑' : '编辑位置' }}</button>
       </div>
     </section>

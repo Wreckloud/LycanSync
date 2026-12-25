@@ -224,7 +224,7 @@ onMounted(() => dialog.value?.focus());
         <button v-if="error && !generatedRecord && !endedInvitation" type="button" :disabled="locked || refreshing" @click="prepareInvitation">重试</button>
       </div>
       <div v-else class="access-body">
-        <SegmentedControl :model-value="filter" :options="filters" :disabled="locked" tabs label="链接分类" id-prefix="access-filter" controls="access-records" @update:model-value="changeFilter" />
+        <SegmentedControl :model-value="filter" :options="filters" :busy="locked" tabs label="链接分类" id-prefix="access-filter" controls="access-records" @update:model-value="changeFilter" />
         <div id="access-records" ref="records" @scrollend="checkVisibleRecords" class="access-records" role="tabpanel" :aria-labelledby="`access-filter-${filter}`" :aria-busy="!recordsLoaded && refreshing">
           <p v-if="recordsLoaded && !links.length && !recordsError">暂无{{ filter === 'PENDING' ? '待使用的链接' : '记录' }}</p>
           <article v-for="link in links" :key="link.id" class="access-record" :data-link-id="link.id">

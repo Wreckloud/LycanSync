@@ -138,10 +138,10 @@ watch(() => [props.active, props.rtc.screenShareActive], ([active]) => {
       <template v-if="desktop">
         <p>调整当前及下次共享的画质。录像画质可单独设置。</p>
         <SegmentedControl :model-value="quality" :options="SCREEN_SHARE_QUALITIES" label="共享画质"
-          :disabled="shareBusy" :aria-busy="shareBusy" @update:model-value="selectQuality" />
+          :busy="shareBusy" @update:model-value="selectQuality" />
         <p class="share-quality-description"><strong>{{ selectedQuality.description }}</strong><span>{{ selectedQuality.guidance }}</span></p>
         <ExpandSection :open="quality === 'custom'">
-          <ScreenShareCustomQuality :model-value="customQuality" :disabled="shareBusy" @update:model-value="selectQuality('custom', $event)" />
+          <ScreenShareCustomQuality :model-value="customQuality" :busy="shareBusy" @update:model-value="selectQuality('custom', $event)" />
         </ExpandSection>
         <InlineFeedback :message="qualityError" />
       </template>

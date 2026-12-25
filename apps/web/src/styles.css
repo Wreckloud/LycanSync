@@ -44,6 +44,7 @@ button:where(:not([class]), .confirm-button, .settings-button, .account-row butt
 }
 :where(button:not([class]), .confirm-button, .settings-button):hover:not(:disabled) { border-color: var(--muted); }
 :where(button):disabled { opacity: .5; }
+:root :is(button, input, select):disabled[data-pending] { opacity: 1; cursor: default; }
 .button-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--button-gap); }
 :is(button, input, textarea, select, [tabindex]):focus { outline: none; }
 button:where(:not([class]), .confirm-button, .settings-button, .account-row button, .sound-actions button):focus-visible:not(:disabled) {

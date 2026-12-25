@@ -90,6 +90,32 @@ test('麦克风快捷菜单独立切换回声消除和智能声音处理，切�
   await expect(opener).toBeFocused();
 });
 
+test('发言模式保存时亮度不变，真正不可用的选项仍置灰', async ({ page }, testInfo) => {
+  await page.getByRole('button', { name: '麦克风选项', exact: true }).click();
+  const mode = page.getByRole('group', { name: '发言模式' });
+  const free = mode.getByRole('button', { name: '自由发言' });
+  const hold = mode.getByRole('button', { name: '按键说话 F2' });
+  const setState = (busy: boolean, supported: boolean) => page.evaluate(({ busy, supported }) => {
+    const state = (window as unknown as { quickControlsTest: { shortcutsBusy: boolean; shortcutsSupported: boolean } }).quickControlsTest;
+    state.shortcutsBusy = busy;
+    state.shortcutsSupported = supported;
+  }, { busy, supported });
+  await free.focus();
+  await setState(true, true);
+  await expect(hold).toBeDisabled();
+  await mode.screenshot({ path: testInfo.outputPath('voice-mode-saving.png'), animations: 'disabled' });
+  expect(await mode.locator('button').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).opacity))).toEqual(['1', '1']);
+  await page.keyboard.press('ArrowRight');
+  await expect(free).toBeFocused();
+  await hold.evaluate(button => (button as HTMLButtonElement).click());
+  await expect(free).toHaveAttribute('aria-pressed', 'true');
+  await setState(true, false);
+  await expect(hold).toHaveCSS('opacity', '0.45');
+  await setState(false, false);
+  await expect(hold).toBeDisabled();
+  await expect(free).toBeEnabled();
+});
+
 test('发言模式滑块双向过渡，减少动画时立即切换', async ({ page }) => {
   await page.getByRole('button', { name: '麦克风选项', exact: true }).click();
   const mode = page.getByRole('group', { name: '发言模式' });

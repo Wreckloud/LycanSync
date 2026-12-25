@@ -3,14 +3,15 @@ import { computed, ref } from 'vue';
 
 const props = defineProps<{
   modelValue?: T; options: readonly { id: T; label: string; disabled?: boolean; title?: string }[];
-  label: string; disabled?: boolean; tabs?: boolean; idPrefix?: string; controls?: string;
+  label: string; disabled?: boolean; busy?: boolean; tabs?: boolean; idPrefix?: string; controls?: string;
 }>();
 const emit = defineEmits<{ 'update:modelValue': [value: T] }>();
 const root = ref<HTMLElement | null>(null);
 const selected = computed(() => props.options.findIndex(option => option.id === props.modelValue));
 
+// 保存时用 aria-disabled 保留焦点，键盘和点击都需要主动拦截。
 function navigate(event: KeyboardEvent, index: number) {
-  if (props.disabled) return;
+  if (props.disabled || props.busy) return;
   const enabled = props.options.map((option, position) => option.disabled ? -1 : position).filter(position => position >= 0);
   if (!enabled.length) return;
   const current = enabled.indexOf(index);
@@ -29,14 +30,15 @@ function navigate(event: KeyboardEvent, index: number) {
 
 <template>
   <div ref="root" class="segmented-control" :role="tabs ? 'tablist' : 'group'" :aria-label="label"
+    :aria-busy="busy || undefined"
     :style="{ '--segment-count': options.length, '--segment-index': selected }">
     <span v-if="selected >= 0" class="segmented-slider" aria-hidden="true" />
     <button v-for="(option, index) in options" :key="option.id" type="button"
       :id="idPrefix ? `${idPrefix}-${option.id}` : undefined" :role="tabs ? 'tab' : undefined"
       :aria-selected="tabs ? modelValue === option.id : undefined" :aria-pressed="tabs ? undefined : modelValue === option.id"
       :aria-controls="controls" :tabindex="tabs && selected >= 0 && selected !== index ? -1 : undefined"
-      :disabled="disabled || option.disabled" :title="option.title"
-      @click="emit('update:modelValue', option.id)" @keydown="navigate($event, index)">
+      :disabled="disabled || option.disabled" :aria-disabled="busy || undefined" :title="option.title"
+      @click="!busy && emit('update:modelValue', option.id)" @keydown="navigate($event, index)">
       <slot :option="option">{{ option.label }}</slot>
     </button>
   </div>

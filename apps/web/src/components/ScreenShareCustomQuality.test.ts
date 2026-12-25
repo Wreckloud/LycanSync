@@ -16,7 +16,7 @@ const compiled = ts.transpile(source.statements.filter(statement => !ts.isImport
 
 function setup(quality: CustomScreenShareQuality = { resolution: 1080, fps: 60 }) {
   const scope = effectScope();
-  const props = reactive({ modelValue: quality, disabled: false });
+  const props = reactive({ modelValue: quality, busy: false });
   const emit = vi.fn();
   // 运行正式组件的回调和监听，不创建浏览器、房间或设备。
   const controls = scope.run(() => runInNewContext(`${compiled}\n({ update, applyBitrate, resetBitrate, bitrateDraft, bitrateError })`, {
@@ -93,7 +93,7 @@ it.each(['', '0', '0.75', '51', 'Infinity'])('非法输入 %s 留在局部错误
 it('忙碌时提交和恢复推荐均不能触发新操作', () => {
   const { scope, props, controls, emit } = setup({ resolution: 1080, fps: 60, bitrateMbps: 6 });
   try {
-    props.disabled = true;
+    props.busy = true;
     controls.bitrateDraft.value = '10';
     controls.applyBitrate();
     controls.resetBitrate();

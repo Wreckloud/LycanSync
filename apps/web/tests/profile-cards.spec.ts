@@ -877,6 +877,9 @@ test('快捷键录入松开后保存，冲突保持原设置，取消不会丢�
       begin: async () => 'mock-owner',
       readHold: async () => false, onHold: () => () => {},
       configure: async (_owner, bindings, pushToTalk) => {
+        if (pushToTalk && sessionStorage.getItem('hold-voice-mode')) {
+          await new Promise<void>(resolve => window.addEventListener('finish-voice-mode', () => resolve(), { once: true }));
+        }
         if (bindings.microphone === 'Ctrl+K' || (pushToTalk && sessionStorage.getItem('reject-voice-mode'))) throw new Error('occupied');
       },
       activate: async () => {}, capture: async () => {}, end: async () => {}, onAction: () => () => {}, onError: () => () => {},
@@ -934,8 +937,20 @@ test('快捷键录入松开后保存，冲突保持原设置，取消不会丢�
   await expect(page.getByRole('button', { name: '自由发言', exact: true })).toHaveAttribute('aria-pressed', 'true');
   expect(await page.evaluate(id => JSON.parse(localStorage.getItem(`lycansync.audio-shortcuts.v1.${id}`)!).voiceMode, user.id)).toBe('voice');
   await page.locator('.shortcut-settings').screenshot({ path: test.info().outputPath('voice-mode-rejected.png') });
-  await page.evaluate(() => sessionStorage.removeItem('reject-voice-mode'));
+  await page.evaluate(() => {
+    sessionStorage.removeItem('reject-voice-mode');
+    sessionStorage.setItem('hold-voice-mode', 'yes');
+  });
+  const brightness = () => page.locator('.shortcut-settings button').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).opacity));
+  const beforeSave = await brightness();
   await page.getByRole('group', { name: '发言模式', exact: true }).getByRole('button', { name: /^按键说话/ }).click();
+  await expect(recorder).toBeDisabled();
+  await page.locator('.shortcut-settings').screenshot({ path: testInfo.outputPath('shortcuts-saving.png'), animations: 'disabled' });
+  expect(await brightness()).toEqual(beforeSave);
+  await page.evaluate(() => {
+    sessionStorage.removeItem('hold-voice-mode');
+    window.dispatchEvent(new Event('finish-voice-mode'));
+  });
   await expect(page.getByRole('group', { name: '发言模式', exact: true }).getByRole('button', { name: /^按键说话/ })).toHaveAttribute('aria-pressed', 'true');
   await page.reload();
   await page.getByRole('button', { name: '设置', exact: true }).click();

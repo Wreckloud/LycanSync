@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 declare global {
   interface Window {
     shareSettingsTest: { active: boolean; sharedAudio: boolean; rejectChange: boolean;
-      rtc: { screenShareActive: boolean; currentScreenShareAudioMode: string; notice: string } };
+      rtc: { screenShareActive: boolean; screenShareQualityBusy: boolean; currentScreenShareAudioMode: string; notice: string } };
   }
 }
 
@@ -57,6 +57,15 @@ test('共享默认画质、自定义参数与光标保存后恢复', async ({ pa
   await expect(presets.getByRole('button', { name: '自定义', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByLabel('分辨率上限')).toHaveValue('1440');
   await expect(page.getByLabel('目标帧率')).toHaveValue('120');
+  await page.getByRole('button', { name: '码率设置' }).click();
+  await expect(page.getByRole('button', { name: '恢复推荐' })).toBeVisible();
+  const controls = page.locator('.segmented-control button, .custom-share-quality :is(select, input, button)');
+  const brightness = () => controls.evaluateAll(nodes => nodes.map(node => getComputedStyle(node).opacity));
+  const beforeSave = await brightness();
+  await page.evaluate(() => { window.shareSettingsTest.rtc.screenShareQualityBusy = true; });
+  await expect(page.getByLabel('目标帧率')).toBeDisabled();
+  expect(await brightness()).toEqual(beforeSave);
+  await page.evaluate(() => { window.shareSettingsTest.rtc.screenShareQualityBusy = false; });
   await expect(page.getByRole('button', { name: '码率设置' })).toContainText('25 Mbps');
   await expect(cursor).toBeChecked();
   await page.setViewportSize({ width: 800, height: 720 });

@@ -2,6 +2,7 @@
 import { onScopeDispose, ref, watch, type UnwrapNestedRefs } from 'vue';
 import InlineFeedback from '../InlineFeedback.vue';
 import VoiceModeSwitch from '../VoiceModeSwitch.vue';
+import { pendingControl } from '../pendingControl';
 import { shortcutFromKey, type AudioShortcutAction, type VoiceMode, type useAudioShortcuts } from '../../settings/useAudioShortcuts';
 
 const props = defineProps<{ active: boolean; shortcuts: UnwrapNestedRefs<ReturnType<typeof useAudioShortcuts>> }>();
@@ -50,7 +51,7 @@ onScopeDispose(() => { void props.shortcuts.cancelCapture(); });
     <section class="settings-block">
       <div class="voice-mode-row">
         <h2>发言模式</h2>
-        <VoiceModeSwitch :model-value="shortcuts.voiceMode" :binding="shortcuts.bindings.pushToTalk" :disabled="shortcuts.busy" :aria-busy="shortcuts.busy"
+        <VoiceModeSwitch :model-value="shortcuts.voiceMode" :binding="shortcuts.bindings.pushToTalk" :busy="shortcuts.busy"
           :push-to-talk-disabled="!shortcuts.supported || !shortcuts.ready" @update:model-value="chooseVoiceMode" />
       </div>
       <small>设置快捷键并开启麦克风，按住说话，松开静音。</small>
@@ -61,13 +62,13 @@ onScopeDispose(() => { void props.shortcuts.cancelCapture(); });
         <span>{{ action.label }}</span>
         <div class="settings-actions settings-control shortcut-controls">
           <button type="button" class="settings-button shortcut-binding" :aria-label="`设置${action.label}快捷键`" :aria-pressed="shortcuts.capturing === action.id"
-            :disabled="!shortcuts.supported || !shortcuts.ready || (shortcuts.busy && shortcuts.capturing !== action.id)"
+            v-bind="pendingControl(shortcuts.busy && shortcuts.capturing !== action.id, !shortcuts.supported || !shortcuts.ready)"
             @click="shortcuts.startCapture(action.id)" @blur="shortcuts.cancelCapture()"
             @keydown="shortcuts.capturing === action.id && (keyDown($event), $event.preventDefault(), $event.stopPropagation())"
             @keyup="shortcuts.capturing === action.id && (keyUp(action.id, $event), $event.preventDefault(), $event.stopPropagation())">
             {{ shortcuts.capturing === action.id ? draft || '按下按键，Esc 取消' : shortcuts.bindings[action.id] || '未设置' }}
           </button>
-          <button type="button" :disabled="!shortcuts.supported || shortcuts.busy || !shortcuts.bindings[action.id]"
+          <button type="button" v-bind="pendingControl(shortcuts.busy, !shortcuts.supported || !shortcuts.bindings[action.id])"
             :aria-label="`清除${action.label}快捷键`" @click="shortcuts.setBinding(action.id, '')">清除</button>
         </div>
       </div>
