@@ -254,6 +254,25 @@ test('跳过启动后手动发现新版只报告版本，不下载、安装或�
   assert.equal(f.installs.length, 0);
 });
 
+test('手动查询只转发新版纯文本日志，再次检查清除旧版本、日志和安装意图', async () => {
+  const f = fixture();
+  f.startup.cancel();
+  f.updater.checkForUpdates = async () => ({ isUpdateAvailable: true,
+    updateInfo: { version: '0.0.4', releaseNotes: '新功能\n修复问题' } });
+  assert.equal((await f.startup.checkOnly()).releaseNotes, '新功能\n修复问题');
+  const install = f.startup.install();
+  f.startup.cancel();
+  await install;
+  f.updater.checkForUpdates = async () => ({ isUpdateAvailable: false });
+  const current = await f.startup.checkOnly();
+  assert.equal(current.intent, undefined);
+  assert.equal(current.releaseNotes, undefined);
+  assert.equal(current.nextVersion, undefined);
+  f.updater.checkForUpdates = async () => ({ isUpdateAvailable: true,
+    updateInfo: { version: '0.0.5', releaseNotes: [{ note: '不支持的格式' }] } });
+  assert.equal((await f.startup.checkOnly()).releaseNotes, undefined);
+});
+
 test('手动检查并发共用任务，结束后可以再次检查', async () => {
   const f = fixture();
   f.startup.cancel();

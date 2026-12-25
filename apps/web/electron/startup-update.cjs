@@ -196,7 +196,9 @@ function createStartupUpdate({ enabled, version, createUpdater, onChange, before
 
   async function checkVersion() {
     let timeout;
-    publish({ phase: 'checking', message: '正在检查更新…', error: false, nextVersion: undefined, percent: undefined });
+    // 上次手动安装可能已取消，单纯查版本不能再次打开安装进度窗口。
+    publish({ phase: 'checking', intent: undefined, message: '正在检查更新…', error: false,
+      nextVersion: undefined, releaseNotes: undefined, percent: undefined });
     try {
       const result = await Promise.race([
         getUpdater().checkForUpdates(),
@@ -204,7 +206,9 @@ function createStartupUpdate({ enabled, version, createUpdater, onChange, before
       ]);
       if (!result) throw new Error('更新检查没有返回结果');
       const nextVersion = result.isUpdateAvailable ? result.updateInfo.version : undefined;
-      publish({ phase: 'ready', nextVersion, message: nextVersion
+      const releaseNotes = nextVersion && typeof result.updateInfo.releaseNotes === 'string'
+        ? result.updateInfo.releaseNotes : undefined;
+      publish({ phase: 'ready', nextVersion, releaseNotes, message: nextVersion
         ? `发现新版本 ${nextVersion}，可立即更新。` : '当前已是最新版本' });
     } catch (error) {
       console.error('客户端手动检查更新失败', error?.code ?? error?.name ?? 'Error');

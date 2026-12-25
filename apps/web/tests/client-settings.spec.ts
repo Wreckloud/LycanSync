@@ -1,4 +1,7 @@
 import { expect, test } from '@playwright/test';
+import notes from '../release-notes.json' with { type: 'json' };
+
+const nextVersion = notes.version.replace(/\d+$/, patch => String(Number(patch) + 1));
 
 test('客户端按应用、系统、聊天布局、日志、缓存排列，诊断选项可收起且不改变系统偏好', async ({ page }, testInfo) => {
   await page.route(url => url.pathname.startsWith('/api/'), route => route.abort());
@@ -14,6 +17,7 @@ import '/src/settings/settings.css';
 const calls = ref([]);
 let updateListener;
 let offerUpdate = false;
+let failNext = false;
 let autoUpdate = true;
 let finishTraySave;
 let finishReading;
@@ -36,17 +40,27 @@ window.lycanDesktop = {
   setCloseToTray: enabled => new Promise(resolve => {
     finishTraySave = () => resolve({ supported:true, enabled, error:'' });
   }),
-  getUpdateState: async () => { await reading; return { phase:'ready', version:'0.4.19', supported:true, autoUpdate, message:'' }; },
+  getUpdateState: async () => { await reading; return { phase:'ready', version:'${notes.version}', supported:true, autoUpdate, message:'' }; },
   setAutoUpdate: async enabled => {
     autoUpdate = enabled;
     calls.value.push('autoUpdate:'+enabled);
-    return { phase:'ready', version:'0.4.19', supported:true, autoUpdate, message:'' };
+    return { phase:'ready', version:'${notes.version}', supported:true, autoUpdate, message:'' };
   },
   onUpdateState: callback => { updateListener = callback; return () => { updateListener = undefined; }; },
-  checkUpdates: async () => { calls.value.push('check'); return { phase:'ready', version:'0.4.19', supported:true, autoUpdate,
-    nextVersion:offerUpdate ? '0.4.20' : undefined, message:'当前已是最新版本。' }; },
+  checkUpdates: async () => {
+    calls.value.push('check');
+    const state = { phase:'ready', version:'${notes.version}', supported:true, autoUpdate };
+    if (failNext) {
+      failNext = false;
+      return { ...state, error:true, message:'无法检查更新，请检查网络后重试。' };
+    }
+    return offerUpdate ? { ...state, nextVersion:'${nextVersion}', message:'发现新版本',
+      releaseNotes:'狼王的 12 张贴纸全部到齐了。\\n鼠标停在贴纸上，就能看到它的名字。\\n点击左下角的语音状态，就能回到通话所在的群。' }
+      : { ...state, message:'当前已是最新版本' };
+  },
   restartForUpdate: () => {
-    updateListener({ phase:'installing', version:'0.4.19', supported:true, message:'正在安装更新，完成后将自动打开 LycanSync…' });
+    calls.value.push('install');
+    updateListener({ phase:'installing', version:'${notes.version}', supported:true, message:'正在安装更新，完成后将自动打开 LycanSync…' });
     return new Promise(() => {});
   },
   openExternal: async url => { calls.value.push(url); },
@@ -69,6 +83,7 @@ createApp({ setup() {
     h('button',{onClick:()=>{active.value=!active.value;}},'切换测试页'),
     h('button',{onClick:()=>finishReading()},'完成系统设置读取'),
     h('button',{onClick:()=>finishTraySave()},'完成托盘保存'),
+    h('button',{onClick:()=>{failNext=true;}},'模拟检查失败'),
     h('button',{onClick:()=>{offerUpdate=true;}},'模拟发现新版'),
     h('output',{'data-testid':'calls'},calls.value.join('|')),
   ]);
@@ -81,7 +96,7 @@ createApp({ setup() {
   await expect(page.locator('.client-settings')).not.toContainText('—');
   await page.getByRole('button', { name: '完成系统设置读取' }).click();
   await expect(preferences).toHaveCount(3);
-  await expect(page.locator('.app-details strong')).toHaveText('LycanSync · 0.4.19');
+  await expect(page.locator('.app-details strong')).toHaveText(`LycanSync · ${notes.version}`);
   const authorLink = page.getByRole('link', { name: 'Wreckloud', exact: true });
   await expect(authorLink).toHaveAttribute('href', 'https://space.bilibili.com/177822535');
   const authorIcon = await authorLink.evaluate(link => getComputedStyle(link, '::before').maskImage);
@@ -93,13 +108,13 @@ createApp({ setup() {
     .screenshot({ path: testInfo.outputPath('app-brand.png') });
   const autoUpdates = page.getByRole('checkbox', { name: '自动更新', exact: true });
   await expect(autoUpdates).toBeChecked();
-  await expect(page.getByTestId('calls')).toHaveText('check');
+  await expect(page.getByTestId('calls')).toHaveText('');
   await autoUpdates.uncheck();
-  await expect(page.getByTestId('calls')).toHaveText('check|autoUpdate:false');
+  await expect(page.getByTestId('calls')).toHaveText('autoUpdate:false');
   await page.getByRole('button', { name: '切换测试页', exact: true }).click();
   await page.getByRole('button', { name: '切换测试页', exact: true }).click();
   await expect(autoUpdates).not.toBeChecked();
-  await expect(page.getByTestId('calls')).toHaveText('check|autoUpdate:false');
+  await expect(page.getByTestId('calls')).toHaveText('autoUpdate:false');
   await expect(page.getByRole('checkbox', { name: '开机自动启动', exact: true })).not.toBeChecked();
   const closeToTray = page.getByRole('checkbox', { name: '关闭时收起到托盘', exact: true });
   await expect(closeToTray).toBeChecked();
@@ -129,8 +144,24 @@ createApp({ setup() {
   await expect(page.getByTestId('calls')).not.toContainText('upload');
   await page.getByRole('button', { name: '上传最新日志', exact: true }).click();
   await expect(page.getByTestId('calls')).toContainText('upload');
-  await page.getByRole('button', { name: '检查更新', exact: true }).click();
-  await expect(page.getByText('当前已是最新版本。', { exact: true })).toBeVisible();
+  const check = page.getByRole('button', { name: '检查更新', exact: true });
+  const update = page.getByRole('dialog', { name: '检查更新' });
+  await check.click();
+  await expect(update).toContainText('正在检查更新…');
+  await update.screenshot({ path: testInfo.outputPath('checking.png'), animations: 'disabled' });
+  await expect(update).toContainText('当前已是最新版本');
+  await expect(update).toContainText(notes.changes[0]);
+  await update.screenshot({ path: testInfo.outputPath('latest.png'), animations: 'disabled' });
+  await page.keyboard.press('Escape');
+  await expect(check).toBeFocused();
+  await page.getByRole('button', { name: '模拟检查失败' }).click();
+  await check.click();
+  await expect(update.getByRole('alert')).toContainText('无法检查更新');
+  await update.screenshot({ path: testInfo.outputPath('failed.png'), animations: 'disabled' });
+  await update.getByRole('button', { name: '重新检查' }).click();
+  await expect(update).toContainText('当前已是最新版本');
+  await update.getByRole('button', { name: '关闭' }).click();
+  await expect(update).toBeHidden();
   const dialog = page.getByRole('dialog', { name: '诊断报告' });
   await expect(dialog).toBeHidden();
   await page.getByRole('button', { name: '展开诊断选项', exact: true }).click();
@@ -206,7 +237,11 @@ createApp({ setup() {
   await expect(page.getByTestId('calls')).toContainText('open:about');
   await page.getByRole('button', { name: '模拟发现新版' }).click();
   await page.getByRole('button', { name: '检查更新', exact: true }).click();
-  await page.getByRole('dialog', { name: '更新 LycanSync 到 0.4.20？' }).screenshot({ path: testInfo.outputPath('update-confirm.png'), animations: 'disabled' });
+  await expect(update).toContainText(`发现新版本 ${nextVersion}`);
+  await expect(update).toContainText('狼王的 12 张贴纸');
+  await expect(page.getByTestId('calls')).not.toContainText('install');
+  await update.screenshot({ path: testInfo.outputPath('update-confirm.png'), animations: 'disabled' });
   await page.getByRole('button', { name: '立即更新', exact: true }).click();
-  await expect(page.getByText('正在安装更新，完成后将自动打开 LycanSync…', { exact: true })).toBeVisible();
+  await expect(update).toBeHidden();
+  await expect(page.getByTestId('calls')).toContainText('install');
 });

@@ -1,5 +1,5 @@
 import { effectScope, nextTick, ref } from 'vue';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useClientUpdate } from './useClientUpdate';
 
 function deferred<T>() {
@@ -26,24 +26,53 @@ async function setup(initial = current) {
   const update = scope.run(() => useClientUpdate(bridge, () => active.value))!;
   await nextTick();
   await nextTick();
-  const initialChecks = bridge.checkUpdates.mock.calls.length;
-  bridge.checkUpdates.mockClear();
   bridge.checkUpdates.mockResolvedValue(available);
-  return { scope, active, bridge, update, notify: (state: StartupUpdateState) => listener(state), removeListener, initialChecks };
+  return { scope, active, bridge, update, notify: (state: StartupUpdateState) => listener(state), removeListener };
 }
 
-describe('设置页确认重启更新', () => {
-  it('每次进入自动查询一次，只刷新状态不弹重启确认，不后台轮询', async () => {
-    const { scope, active, bridge, update, initialChecks } = await setup();
-    expect(initialChecks).toBe(1);
-    expect(bridge.getUpdateState).toHaveBeenCalledOnce();
+describe('设置页手动检查更新', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('进入和切回设置只读本地状态，不访问更新源', async () => {
+    const { scope, active, bridge, update } = await setup();
     active.value = false; await nextTick();
-    active.value = true; await nextTick(); await nextTick();
+    active.value = true; await nextTick();
+    expect(bridge.getUpdateState).toHaveBeenCalledOnce();
+    expect(bridge.checkUpdates).not.toHaveBeenCalled();
+    expect(update.dialogOpen.value).toBe(false);
+    scope.stop();
+  });
+
+  it('立即打开并检查，快响应在 800ms 后展示，不因双击重复请求', async () => {
+    const { scope, bridge, update } = await setup({ ...current, autoUpdate: false });
+    const first = update.check();
+    expect(update.dialogOpen.value).toBe(true);
     expect(bridge.checkUpdates).toHaveBeenCalledOnce();
-    expect(update.state.value?.nextVersion).toBe('0.0.10');
-    expect(update.confirmationVersion.value).toBe('');
-    await nextTick();
+    await first;
+    vi.advanceTimersByTime(799);
+    await update.check();
+    await update.restart();
+    expect(update.checking.value).toBe(true);
     expect(bridge.checkUpdates).toHaveBeenCalledOnce();
+    expect(bridge.restartForUpdate).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(update.checking.value).toBe(false);
+    scope.stop();
+  });
+
+  it('慢请求关闭后仍可接收状态，迟到结果不重开、不执行更新', async () => {
+    const { scope, bridge, update } = await setup();
+    const delayed = deferred<StartupUpdateState>();
+    bridge.checkUpdates.mockReturnValueOnce(delayed.promise);
+    const request = update.check();
+    vi.advanceTimersByTime(1000);
+    expect(update.checking.value).toBe(true);
+    update.cancel();
+    delayed.resolve(available);
+    await request;
+    await update.restart();
+    expect(update.dialogOpen.value).toBe(false);
     expect(bridge.restartForUpdate).not.toHaveBeenCalled();
     scope.stop();
   });
@@ -51,25 +80,30 @@ describe('设置页确认重启更新', () => {
   it('发现新版只显示确认，用户确认后才申请重启；重复确认只执行一次', async () => {
     const { scope, update, bridge } = await setup();
     await update.check();
-    expect(update.confirmationVersion.value).toBe('0.0.10');
+    vi.advanceTimersByTime(800);
+    expect(update.dialogOpen.value).toBe(true);
+    expect(update.state.value?.nextVersion).toBe('0.0.10');
     expect(bridge.restartForUpdate).not.toHaveBeenCalled();
     await update.restart();
     await update.restart();
     expect(bridge.restartForUpdate).toHaveBeenCalledOnce();
     expect(update.busy.value).toBe(false);
-    expect(update.confirmationVersion.value).toBe('');
+    expect(update.dialogOpen.value).toBe(false);
     scope.stop();
   });
 
   it('取消继续使用当前版本，不重启；再次检查可以重新确认', async () => {
     const { scope, update, bridge } = await setup();
     await update.check();
+    vi.advanceTimersByTime(800);
     update.cancel();
     await update.restart();
     expect(bridge.restartForUpdate).not.toHaveBeenCalled();
     expect(update.state.value?.nextVersion).toBe('0.0.10');
     await update.check();
-    expect(update.confirmationVersion.value).toBe('0.0.10');
+    vi.advanceTimersByTime(800);
+    expect(update.dialogOpen.value).toBe(true);
+    expect(update.state.value?.nextVersion).toBe('0.0.10');
     scope.stop();
   });
 
@@ -77,12 +111,18 @@ describe('设置页确认重启更新', () => {
     const { scope, update, bridge } = await setup();
     bridge.checkUpdates.mockResolvedValueOnce(current);
     await update.check();
-    expect(update.confirmationVersion.value).toBe('');
+    vi.advanceTimersByTime(800);
+    expect(update.dialogOpen.value).toBe(true);
+    expect(update.state.value?.nextVersion).toBeUndefined();
+    await update.restart();
     bridge.checkUpdates.mockResolvedValueOnce({ ...available, error: true, message: '检查失败' });
     await update.check();
-    expect(update.confirmationVersion.value).toBe('');
+    vi.advanceTimersByTime(800);
+    expect(update.error.value).toBe('检查失败');
+    await update.restart();
     bridge.checkUpdates.mockRejectedValueOnce(new Error('IPC failed'));
     await update.check();
+    vi.advanceTimersByTime(800);
     expect(update.error.value).toContain('无法检查更新');
     expect(bridge.restartForUpdate).not.toHaveBeenCalled();
     scope.stop();
@@ -94,6 +134,7 @@ describe('设置页确认重启更新', () => {
     bridge.checkUpdates.mockReturnValueOnce(delayed.promise);
     const checking = update.check();
     await update.check();
+    vi.advanceTimersByTime(800);
     expect(bridge.checkUpdates).toHaveBeenCalledOnce();
     active.value = false;
     await nextTick();
@@ -101,20 +142,25 @@ describe('设置页确认重启更新', () => {
     await nextTick();
     delayed.resolve(available);
     await checking;
-    expect(update.confirmationVersion.value).toBe('');
+    expect(update.dialogOpen.value).toBe(false);
     scope.stop();
   });
 
   it('更新失败就近报错，重新检查后允许重试', async () => {
     const { scope, update, bridge } = await setup();
     await update.check();
+    vi.advanceTimersByTime(800);
     bridge.restartForUpdate.mockRejectedValueOnce(new Error('restart failed'));
     await update.restart();
     expect(update.error.value).toContain('无法完成更新');
-    expect(update.confirmationVersion.value).toBe('');
+    expect(update.dialogOpen.value).toBe(true);
+    await update.restart();
+    expect(bridge.restartForUpdate).toHaveBeenCalledOnce();
     expect(update.busy.value).toBe(false);
     await update.check();
-    expect(update.confirmationVersion.value).toBe('0.0.10');
+    vi.advanceTimersByTime(800);
+    expect(update.dialogOpen.value).toBe(true);
+    expect(update.state.value?.nextVersion).toBe('0.0.10');
     scope.stop();
   });
 
@@ -127,12 +173,12 @@ describe('设置页确认重启更新', () => {
     delayed.resolve(available);
     await checking;
     notify(available);
-    expect(update.confirmationVersion.value).toBe('');
+    expect(update.dialogOpen.value).toBe(false);
     expect(removeListener).toHaveBeenCalledOnce();
     expect(bridge.restartForUpdate).not.toHaveBeenCalled();
   });
 
-  it('初次读取期间切回客户端复用请求，只为最后一次进入检查更新', async () => {
+  it('初次读取期间切回客户端复用请求，始终不联网检查', async () => {
     const scope = effectScope();
     const active = ref(true);
     const delayed = deferred<StartupUpdateState>();
@@ -146,7 +192,7 @@ describe('设置页确认重启更新', () => {
       expect(update.state.value).toBeUndefined();
       delayed.resolve(current);
       await nextTick();
-      expect(bridge.checkUpdates).toHaveBeenCalledOnce();
+      expect(bridge.checkUpdates).not.toHaveBeenCalled();
       expect(update.state.value).toEqual(current);
     } finally { scope.stop(); }
   });
@@ -171,7 +217,7 @@ describe('设置页确认重启更新', () => {
     const browser = scope.run(() => useClientUpdate(undefined, () => true))!;
     await browser.check();
     await browser.restart();
-    expect(browser.confirmationVersion.value).toBe('');
+    expect(browser.dialogOpen.value).toBe(false);
     scope.stop();
     const setupDesktop = await setup({ ...current, supported: false });
     await setupDesktop.update.check();

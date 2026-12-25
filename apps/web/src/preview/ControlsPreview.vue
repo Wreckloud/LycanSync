@@ -220,6 +220,6 @@ async function showComponent(name: string) {
     <footer v-if="tab !== 'volume' && tab !== 'accompaniment' && tab !== 'annotation'" class="preview-footer"><Monitor :size="15" /> 已确认的圆角、键盘焦点、等待时机与内部整理已应用。开关标题保留原行为，其余新想法仍需单独确认。</footer>
   </main>
   <AppNotice v-if="notice" :key="notice.message" :message="notice.message" :kind="notice.kind" @dismiss="notice = null" />
-  <DialogTransition><UpdateRestartDialog v-if="dialog === 'update'" version="0.5.5" :busy="false" :error="dialogError" @cancel="dialog = null" @confirm="inspectDialog" /></DialogTransition>
+  <DialogTransition><UpdateRestartDialog v-if="dialog === 'update'" version="0.5.4" next-version="0.5.5" :checking="false" :error="dialogError" @retry="dialogError = ''" @cancel="dialog = null" @confirm="inspectDialog" /></DialogTransition>
   <DialogTransition><LogoutConfirmDialog v-if="dialog === 'logout'" impact="退出将结束语音通话。" :busy="false" :error="dialogError" @cancel="dialog = null" @confirm="inspectDialog" /></DialogTransition>
 </template>

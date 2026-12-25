@@ -2,6 +2,7 @@ const { spawnSync } = require('node:child_process');
 const { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } = require('node:fs');
 const { createHash } = require('node:crypto');
 const { resolve, join, normalize } = require('node:path');
+const { parseUpdateInfo } = require('electron-updater/out/providers/Provider');
 const { writeDesktopLicenses } = require('./package-licenses.cjs');
 const { serverUrl } = require('./server-settings.cjs');
 const { updateFeedUrl } = require('./startup-update.cjs');
@@ -108,6 +109,13 @@ for (const file of obsManifest.files) {
 for (const file of ['latest.yml', `LycanSync-${version}-windows-x64-setup.exe.blockmap`]) {
   if (!existsSync(join(outputDirectory, file))) throw new Error(`构建缺少更新产物：${file}`);
 }
+// 用客户端的读取方式回验分发清单，避免发布后发现日志缺失或换行被折叠。
+const manifest = parseUpdateInfo(readFileSync(join(outputDirectory, 'latest.yml'), 'utf8'), 'latest.yml', new URL(updateUrl));
+const notes = require('../release-notes.json');
+if (manifest.version !== version || manifest.releaseNotes !== notes.changes.join('\n')) {
+  throw new Error('更新清单版本或更新内容与本次发布不一致。');
+}
+console.log(`${version} 更新内容\n${manifest.releaseNotes}`);
 writeFileSync(join(outputDirectory, '安装说明.txt'),
   '运行 LycanSync 安装程序即可，运行库由安装程序按需检测安装。\n'
   + `本包默认服务器：${apiUrl}。登录页可修改，选择保存在安装目录的 data 文件夹，升级时保留。\n`

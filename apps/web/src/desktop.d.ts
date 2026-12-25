@@ -159,6 +159,7 @@ interface StartupUpdateState {
   autoUpdate: boolean;
   message: string;
   nextVersion?: string;
+  releaseNotes?: string;
   percent?: number;
   error?: boolean;
 }

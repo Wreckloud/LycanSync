@@ -33,18 +33,10 @@ const autoUpdateError = ref('');
 const desktopBridge = window.lycanDesktop;
 let loaded = false;
 let trayLoaded = false;
-const { state: updateState, error: updateError, busy: updateBusy, confirmationVersion,
+const { state: updateState, error: updateError, busy: updateBusy, checking, dialogOpen: confirmingUpdate,
   check: checkUpdates, cancel: cancelUpdate, restart: restartUpdate } = useClientUpdate(desktopBridge,
   () => props.active && props.desktop);
-const confirmingUpdate = computed(() => Boolean(confirmationVersion.value));
-const updateLoadingHint = useLoadingHint(() => props.active && (updateBusy.value || updateState.value?.phase === 'checking'));
 const traySavingHint = useLoadingHint(() => props.active && trayBusy.value);
-const updateDescription = computed(() => {
-  if (updateState.value && ['downloading', 'preparing', 'installing'].includes(updateState.value.phase)) return updateState.value.message;
-  if (updateBusy.value || updateState.value?.phase === 'checking') return updateLoadingHint.value ? '正在检查更新…' : '查看并安装新版本。';
-  if (!updateError.value && !updateState.value?.error && updateState.value?.message) return updateState.value.message;
-  return '查看并安装新版本。';
-});
 const autoStartDescription = computed(() => {
   if (autoStartSupported.value === undefined) return autoStartError.value ? '尚未确认开机自启支持情况。' : '登录 Windows 后自动启动。';
   return autoStartSupported.value
@@ -166,12 +158,13 @@ async function updateAutoStart(event: Event) {
             <strong>LycanSync · {{ updateState?.version || packageInfo.version }}</strong>
             <button type="button" class="about-entry" @click="emit('openAbout', $event.currentTarget as HTMLButtonElement)">关于</button>
           </div>
-          <small role="status">{{ desktop ? updateDescription : '浏览器版随服务器更新。' }}</small>
+          <small v-if="!desktop">浏览器版随服务器更新。</small>
+          <small v-else-if="updateState?.supported === false">{{ updateState.message }}</small>
           <ProjectAttribution>由 <a href="https://space.bilibili.com/177822535" target="_blank" rel="noopener noreferrer">Wreckloud</a> 设计与维护，GPT / OpenAI Codex 协助开发。应用图标由 <a href="https://space.bilibili.com/303103435" target="_blank" rel="noopener noreferrer">@Airthead</a> 设计。</ProjectAttribution>
         </div>
         <button v-if="desktop" type="button" class="settings-button settings-control" :disabled="updateBusy || !updateState?.supported || updateState.phase === 'checking'" @click="checkUpdates()">检查更新</button>
       </div>
-      <InlineFeedback :message="confirmationVersion ? '' : updateError || (updateState?.error ? updateState.message : '')" />
+      <InlineFeedback :message="!updateState ? updateError : ''" />
       <template v-if="desktop">
         <div class="settings-toggle" :class="{ 'is-disabled': updateState?.supported === false || autoUpdateBusy }">
           <span><strong>自动更新</strong><small>每次打开应用时检查更新，发现新版会自动下载并安装。</small></span>
@@ -181,8 +174,9 @@ async function updateAutoStart(event: Event) {
         <InlineFeedback :message="autoUpdateError" />
       </template>
       <DialogTransition>
-      <UpdateRestartDialog v-if="confirmationVersion" :version="confirmationVersion" :busy="updateBusy" :error="updateError"
-        @cancel="cancelUpdate" @confirm="restartUpdate" />
+        <UpdateRestartDialog v-if="confirmingUpdate && updateState" :version="updateState.version" :checking="checking"
+          :next-version="updateState.nextVersion" :release-notes="updateState.releaseNotes" :error="updateError"
+          @cancel="cancelUpdate" @retry="checkUpdates" @confirm="restartUpdate" />
       </DialogTransition>
     </section>
     <section class="settings-block">

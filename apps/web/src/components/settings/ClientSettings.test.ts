@@ -36,7 +36,7 @@ function setup(active = true) {
   const settings = scope.run(() => runInNewContext(`${compiled}\n({ autoStartDescription,
     autoStartEnabled, autoStartBusy, autoStartError,
     closeToTray, traySupported, trayBusy, trayError, updateCloseToTray,
-    updateAutoStart, checkUpdates, cancelUpdate, confirmingUpdate, updateDescription })`, {
+    updateAutoStart, checkUpdates, cancelUpdate, confirmingUpdate })`, {
     computed, reactive, ref, watch, useClientUpdate, useLoadingHint, Error, window: { lycanDesktop: bridge },
     defineProps: () => props, defineEmits: () => vi.fn(), defineExpose: exposed,
   })) as {
@@ -46,7 +46,6 @@ function setup(active = true) {
     autoStartEnabled: { value: boolean }; autoStartBusy: { value: boolean }; autoStartError: { value: string };
     updateAutoStart: (event: Event) => Promise<void>;
     checkUpdates: () => Promise<void>; cancelUpdate: () => void; confirmingUpdate: { value: boolean };
-    updateDescription: { value: string };
   };
   return { scope, props, settings, autoStart, bridge, exposed };
 }
@@ -138,25 +137,20 @@ it('托盘保存期间保持已确认的关窗行为，失败后允许重试', a
   } finally { f.scope.stop(); }
 });
 
-it('其他设置栏目不查更新，进入客户端栏目只查一次并更新原有小字，不自动弹确认', async () => {
+it('进入客户端设置仅读取本地状态，点击检查才打开弹窗并联网', async () => {
   const { scope, props, settings, bridge } = setup(false);
   try {
-    await nextTick();
     expect(bridge.getUpdateState).not.toHaveBeenCalled();
-    expect(bridge.checkUpdates).not.toHaveBeenCalled();
-    const pending = deferred<StartupUpdateState>();
-    bridge.checkUpdates.mockReturnValueOnce(pending.promise);
     props.active = true;
     await nextTick(); await nextTick();
+    expect(bridge.getUpdateState).toHaveBeenCalledOnce();
+    expect(bridge.checkUpdates).not.toHaveBeenCalled();
+    const request = settings.checkUpdates();
+    expect(settings.confirmingUpdate.value).toBe(true);
     expect(bridge.checkUpdates).toHaveBeenCalledOnce();
-    expect(settings.updateDescription.value).not.toContain('正在检查');
-    pending.resolve({ phase: 'ready', version: '0.0.10', supported: true, autoUpdate: true, message: '当前已是最新版本' });
-    await nextTick();
-    expect(settings.updateDescription.value).toBe('当前已是最新版本');
+    settings.cancelUpdate();
+    await request;
     expect(settings.confirmingUpdate.value).toBe(false);
-    props.active = false;
-    await nextTick(); await nextTick();
-    expect(bridge.checkUpdates).toHaveBeenCalledOnce();
     expect(bridge.restartForUpdate).not.toHaveBeenCalled();
   } finally { scope.stop(); }
 });
@@ -210,7 +204,7 @@ it('开机自启修改不并发，失败恢复原值；重试使用系统实际�
   } finally { scope.stop(); }
 });
 
-it('只有更新确认期间向父页面报告隔离背景，取消后恢复', async () => {
+it('更新弹窗打开期间向父页面报告隔离背景，取消后恢复', async () => {
   const { scope, settings, exposed } = setup();
   try {
     await nextTick();

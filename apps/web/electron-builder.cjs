@@ -1,6 +1,12 @@
 const { join, resolve } = require('node:path');
 const { updateFeedUrl } = require('./electron/startup-update.cjs');
 const { prepareInstallerFiles } = require('./electron/build-nsis.cjs');
+const notes = require('./release-notes.json');
+
+if (notes.version !== require('./package.json').version || !Array.isArray(notes.changes)
+    || !notes.changes.length || !notes.changes.every(line => typeof line === 'string' && line.trim() && !/[\r\n]/.test(line))) {
+  throw new Error('请在 release-notes.json 中填写本次发布的版本号和逐条更新说明。');
+}
 
 const updateUrl = updateFeedUrl(process.env.LYCANSYNC_PACKAGED_UPDATE_URL
   || (process.env.LYCANSYNC_PACKAGED_API_URL ? new URL('/downloads/', process.env.LYCANSYNC_PACKAGED_API_URL).href : ''));
@@ -19,6 +25,7 @@ module.exports = {
   extraMetadata: { main: 'electron/main.cjs' },
   afterPack: context => prepareInstallerFiles(context.appOutDir, context.packager.info.buildResourcesDir),
   publish: { provider: 'generic', url: updateUrl },
+  releaseInfo: { releaseNotes: notes.changes.join('\n') },
   asarUnpack: ['electron/diagnostic-checkpoint.cjs', 'electron/diagnostic-reports.cjs', 'electron/media-diagnostics.cjs'],
   files: [
     'dist/**/*',

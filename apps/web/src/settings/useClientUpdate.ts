@@ -1,4 +1,4 @@
-import { onScopeDispose, ref, watch } from 'vue';
+import { computed, onScopeDispose, ref, watch } from 'vue';
 
 type UpdateBridge = Pick<NonNullable<Window['lycanDesktop']>,
   'getUpdateState' | 'checkUpdates' | 'restartForUpdate' | 'onUpdateState'>;
@@ -8,7 +8,10 @@ export function useClientUpdate(bridge: UpdateBridge | undefined, active: () => 
   const state = ref<StartupUpdateState>();
   const error = ref('');
   const busy = ref(false);
-  const confirmationVersion = ref('');
+  const dialogOpen = ref(false);
+  const holding = ref(false);
+  const checking = computed(() => busy.value || holding.value);
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
   let attempt = 0;
   let stateRevision = 0;
@@ -20,9 +23,8 @@ export function useClientUpdate(bridge: UpdateBridge | undefined, active: () => 
   });
 
   watch(active, async (visible) => {
+    if (!visible || !bridge) { cancel(); return; }
     const opening = ++attempt;
-    confirmationVersion.value = '';
-    if (!visible || !bridge) return;
     if (!state.value) {
       const revision = stateRevision;
       try {
@@ -38,44 +40,51 @@ export function useClientUpdate(bridge: UpdateBridge | undefined, active: () => 
         return;
       } finally { initialRead = undefined; }
     }
-    // 每次进入只查询一次，不后台轮询，也不因自动查询弹出重启确认。
-    if (!disposed && opening === attempt && state.value?.autoUpdate) void check(false);
   }, { immediate: true });
 
-  async function check(confirm = true) {
-    if (!bridge || disposed || !active() || busy.value || !state.value?.supported || state.value.phase === 'checking') return;
-    const checking = ++attempt;
+  async function check() {
+    if (!bridge || disposed || !active() || checking.value || !state.value?.supported || state.value.phase === 'checking') return;
+    const request = ++attempt;
+    dialogOpen.value = true;
     busy.value = true;
     error.value = '';
-    confirmationVersion.value = '';
+    // 请求立即发出，短请求只延后揭示结果，避免检查文字一闪而过。
+    holding.value = true;
+    holdTimer = setTimeout(() => { holding.value = false; }, 800);
     try {
       const next = await bridge.checkUpdates();
       if (disposed) return;
       state.value = next;
-      if (confirm && checking === attempt && active() && next.phase === 'ready' && next.supported && !next.error && next.nextVersion) {
-        confirmationVersion.value = next.nextVersion;
-      }
+      if (request === attempt && next.error) error.value = next.message;
     } catch {
-      if (!disposed) error.value = '无法检查更新，请稍后重试。';
+      if (!disposed && request === attempt) error.value = '无法检查更新，请稍后重试。';
     } finally { if (!disposed) busy.value = false; }
   }
 
-  function cancel() { if (!busy.value) confirmationVersion.value = ''; }
+  function cancel() {
+    ++attempt;
+    clearTimeout(holdTimer);
+    holding.value = false;
+    dialogOpen.value = false;
+    error.value = '';
+  }
 
   async function restart() {
-    if (!bridge || busy.value || !confirmationVersion.value) return;
+    if (!bridge || disposed || !active() || !dialogOpen.value || checking.value || error.value
+      || !state.value?.supported || state.value.phase !== 'ready' || state.value.error || !state.value.nextVersion) return;
+    const installing = ++attempt;
     busy.value = true;
-    error.value = '';
-    confirmationVersion.value = '';
+    dialogOpen.value = false;
     try {
       await bridge.restartForUpdate();
     } catch {
-      if (!disposed) {
+      if (!disposed && installing === attempt && active()) {
+        dialogOpen.value = true;
         error.value = state.value?.error ? state.value.message : '无法完成更新，请稍后重试。';
       }
     } finally { if (!disposed) busy.value = false; }
   }
 
-  onScopeDispose(() => { disposed = true; attempt++; removeListener?.(); });
-  return { state, error, busy, confirmationVersion, check, cancel, restart };
+  onScopeDispose(() => { disposed = true; cancel(); removeListener?.(); });
+  return { state, error, busy, checking, dialogOpen, check, cancel, restart };
 }

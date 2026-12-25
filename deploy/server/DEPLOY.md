@@ -120,6 +120,10 @@ sudo python3 install.py --owner-login
 
 **1. 确认发布范围并提交。** 在源码仓库根目录运行 `git worktree list`、`git status --short --branch`、`git fetch origin` 和 `git log --oneline origin/main..HEAD`。其他窗口若使用独立工作树，分别核对分支和未提交差异。将本次要发布的改动按功能验证、提交并合入发布分支，再检查工作区。若其中有新 API，在发布记录中说明线上后端是否已经支持。只发客户端时，运行中的朋友可以继续通话。
 
+**每次先给用户看更新日志。** 核实公网版本和对应的已发布标签，比较该标签到本次候选的提交和实际差异。由发布助手整理并在聊天里逐条展示草稿，优先写朋友用得上的功能和修复，通常三到五条。避开内部实现、账号信息、未合入或未开放的功能。候选变化时重新核对并展示最终稿。
+
+只维护 `apps/web/release-notes.json` 一份。将 `version` 改为目标版本，`changes` 每项写一行纯文本，无需标题、序号或项目符号。旧版日志随 Git 标签保留。应用内置当前说明，打包时同一份内容写入 `latest.yml` 的 `releaseNotes`，不另传文件。日志版本与应用不符或内容为空时打包会报错。
+
 以下 Windows 示例使用 PowerShell 7.3 或以上，从仓库根目录开始，在同一个窗口执行。填写生产 API 地址和旧版客户端内置的更新目录。先从公网清单确认旧版本，新版本号必须更高。
 
 ```powershell
@@ -135,10 +139,11 @@ $out = Join-Path $root "release/desktop-$version"
 if (Test-Path -LiteralPath $out) { throw '该版本输出目录已存在，请先核对已有发行件' }
 Set-Location (Join-Path $root 'apps/web')
 npm.cmd version $version --no-git-tag-version --ignore-scripts
-git add -- package.json package-lock.json
+Get-Content -Encoding UTF8 -LiteralPath release-notes.json
+git add -- package.json package-lock.json release-notes.json
 git diff --cached --check
 git diff --cached
-git commit --only -m "release: 发布 $version 桌面测试版" -- package.json package-lock.json
+git commit --only -m "release: 发布 $version 桌面测试版" -- package.json package-lock.json release-notes.json
 $releaseCommit = (git rev-parse HEAD).Trim()
 ```
 
@@ -154,7 +159,7 @@ npm.cmd run package:desktop
 npm.cmd run test:installer
 ```
 
-检查 `win-unpacked/resources/app-update.yml` 和 `server-config.json` 中的更新与业务地址。核对清单的版本及安装包名。以下检查输出每个文件名，并将本地发行记录的 SHA-256 留给上传后的复核。
+检查 `win-unpacked/resources/app-update.yml` 和 `server-config.json` 中的更新与业务地址。核对清单的版本、安装包名及更新日志。用隔离前端测试 `tests/client-settings.spec.ts` 的 `latest.png` 给用户看本版内置日志。测试中的新版结果是模拟数据，不作为本次发布内容。以下检查输出每个文件名，并将本地发行记录的 SHA-256 留给上传后的复核。
 
 ```powershell
 $receipt = Join-Path $out "LycanSync-$version-release.json"

@@ -12,6 +12,22 @@ mkdirSync(join(root, 'release/diagnostics'), { recursive: true });
 const templates = resolve(require.resolve('app-builder-lib/package.json'), '../templates/nsis');
 const utilities = readFileSync(join(templates, 'include/installUtil.nsh'), 'utf8');
 
+test('桌面更新清单与内置日志共用同一份说明，版本不匹配时拒绝打包', () => {
+  const configPath = resolve(__dirname, '../electron-builder.cjs');
+  const source = readFileSync(configPath, 'utf8');
+  const localRequire = createRequire(configPath);
+  const notes = localRequire('./release-notes.json');
+  function config(release) {
+    const scope = { module: { exports: {} }, URL, process: { env: { LYCANSYNC_PACKAGED_API_URL: 'https://example.invalid' } },
+      require: name => name === './release-notes.json' ? release : localRequire(name) };
+    runInNewContext(source, scope);
+    return scope.module.exports;
+  }
+  assert.equal(config(notes).releaseInfo.releaseNotes, notes.changes.join('\n'));
+  assert.throws(() => config({ ...notes, version: 'wrong' }), /release-notes.json/);
+  assert.throws(() => config({ ...notes, changes: [' '] }), /release-notes.json/);
+});
+
 test('打包白名单包含每个主进程模块的本地依赖，避免重构后安装版缺失模块', () => {
   const configPath = resolve(__dirname, '../electron-builder.cjs');
   const scope = { module: { exports: {} }, require: createRequire(configPath), URL,
