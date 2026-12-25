@@ -1,14 +1,21 @@
 import { expect, it } from 'vitest';
-import { formatFullMessageTime, formatMessageDateDivider, formatMessageTime, localDateKey } from './messageTime';
+import { formatFullMessageTime, formatMessageClock, formatMessageDivider, formatMessageTime, localDateKey } from './messageTime';
 
 const now = new Date(2026, 9, 30, 0, 5);
 
 it.each([
-  [new Date(2026, 10, 3, 12), '2026年11月3日'],
-  [new Date(2026, 0, 1, 0, 1), '2026年1月1日'],
-  [new Date(2025, 11, 31, 23, 59), '2025年12月31日'],
-])('日期分割线始终显示本地年月日 %s', (date, label) => {
-  expect(formatMessageDateDivider(date.toISOString())).toBe(label);
+  [new Date(2026, 10, 3, 12), '2026年11月3日 12:00'],
+  [new Date(2026, 0, 1, 0, 1), '2026年1月1日 00:01'],
+  [new Date(2025, 11, 31, 23, 59), '2025年12月31日 23:59'],
+])('跨日横线显示本地日期和时间 %s', (date, label) => {
+  expect(formatMessageDivider(date.toISOString(), now, true)).toBe(label);
+});
+
+it('今天和同日停顿显示到分钟，单条消息显示到秒', () => {
+  const value = new Date(2026, 9, 30, 0, 1, 9).toISOString();
+  expect(formatMessageDivider(value, now, true)).toBe('今天 00:01');
+  expect(formatMessageDivider(value, now, false)).toBe('00:01');
+  expect(formatMessageClock(value)).toBe('00:01:09');
 });
 
 it.each([

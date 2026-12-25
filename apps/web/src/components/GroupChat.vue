@@ -17,7 +17,7 @@ import type { AuthUser } from '../auth/authApi';
 import { copyChatVideo, deleteChatMessage, editMessage, fetchAttachment, fetchFilePreview, fetchChatThumbnail, isChatSystemNotice, uploadLimits, type ChatMessage, type ChatReply } from '../chat/chatApi';
 import { CHAT_TRANSFERS, type DraftAttachment } from '../chat/useChatTransfers';
 import { chatImageClipboardPng, chatUploadImageThumbnail, compressChatImage } from '../chat/messageImage';
-import { formatFullMessageTime, formatMessageDateDivider, localDateKey } from '../chat/messageTime';
+import { formatFullMessageTime, formatMessageClock, formatMessageDivider, localDateKey } from '../chat/messageTime';
 import ChatMessageTime from './ChatMessageTime.vue';
 import type { GroupMember, GroupSummary } from '../group/groupApi';
 import ChatTransferStatus from './ChatTransferStatus.vue';
@@ -49,7 +49,7 @@ type PendingAttachment = DraftAttachment & {
 };
 type PendingSticker = { id: string; kind: 'STICKER'; sticker: ChatSticker; previewUrl: string };
 type ComposerAttachment = PendingAttachment | PendingSticker;
-const props = defineProps<{ group: GroupSummary; members: GroupMember[]; user: AuthUser;
+const props = defineProps<{ group: GroupSummary; members: GroupMember[]; user: AuthUser; compact: boolean;
   takePrefetch?: ReturnType<typeof useGroupMessagePrefetch>['take'];
   syncError?: string; syncRetrying?: boolean; recordingAttachment?: RecordingLibraryEntry; switchingGroup?: boolean;
   readState?: UnreadSnapshot; reading?: boolean; mentionsEnabled?: boolean; noticeTarget?: { messageId: string } }>();
@@ -1026,15 +1026,17 @@ onScopeDispose(() => {
         </div>
         <p v-else-if="initialLoaded && !messages.length" class="chat-initial-state is-empty" role="status">还没有消息</p>
         <template v-for="(message, index) in messages" :key="message.id">
-          <div v-if="messageBreaks[index] === 'date'" class="chat-date-divider"><time :datetime="message.createdAt">{{ formatMessageDateDivider(message.createdAt) }}</time></div>
+          <div v-if="messageBreaks[index] === 'date' || messageBreaks[index] === 'pause'"
+            :class="messageBreaks[index] === 'date' ? 'chat-date-divider' : 'chat-time-divider'">
+            <time :datetime="message.createdAt">{{ formatMessageDivider(message.createdAt, calendarNow, messageBreaks[index] === 'date') }}</time>
+          </div>
           <article v-if="isChatSystemNotice(message)" class="chat-message chat-system-notice" :id="`chat-message-${message.id}`" :data-message-id="message.id" tabindex="-1">
             <span>{{ message.content }}</span>
           </article>
           <article v-else class="chat-message" :id="`chat-message-${message.id}`" :data-message-id="message.id"
             :data-transfer-status="message.attachment?.transferStatus" tabindex="-1"
             :class="{ 'is-editing': editing?.id === message.id, 'is-own': message.senderUserId === user.id, 'is-text': message.type === 'TEXT',
-              'has-text-actions': message.type === 'TEXT' && replySupported && hasMoreActions(message),
-              'is-grouped': messageBreaks[index] === 'continuation', 'after-pause': messageBreaks[index] === 'pause' }">
+              'has-status-column': !compact, 'is-grouped': messageBreaks[index] === 'continuation' }">
             <template v-if="messageBreaks[index] !== 'continuation'">
               <img v-if="senderAvatar(message)" class="chat-message-avatar" :src="senderAvatar(message)" alt="" />
               <span v-else class="chat-message-avatar chat-message-initial">{{ senderName(message).slice(0, 1) }}</span>
@@ -1045,7 +1047,7 @@ onScopeDispose(() => {
                 <button v-if="message.senderDeletedAt" type="button" class="chat-historical-sender"
                   @click="showHistoricalProfile(message, $event.currentTarget as HTMLElement)">{{ senderName(message) }}</button>
                 <strong v-else>{{ senderName(message) }}</strong>
-                <ChatMessageTime :value="message.createdAt" :now="calendarNow" />
+                <ChatMessageTime v-if="compact" :value="message.createdAt" :now="calendarNow" />
               </div>
               <div class="chat-message-main">
                 <button v-if="message.replyTo" type="button" class="chat-reply-quote chat-reply-link"
@@ -1063,13 +1065,20 @@ onScopeDispose(() => {
                 <MarkdownText v-else-if="message.content" class="chat-message-content" :content="message.content"
                   @link-error="messageActionError = '无法打开默认浏览器。'" />
                 <ChatMessageTime v-if="message.editedAt" :value="message.editedAt" :now="calendarNow" edited />
-                <ChatTransferStatus v-if="transfers.outgoing.has(message.id) || message.attachment?.transferStatus"
+                <ChatTransferStatus v-if="message.attachment?.transferStatus || ((compact || message.attachment) && transfers.outgoing.has(message.id))"
                   :group-id="group.id" :message="message" :job="transfers.outgoing.get(message.id)" @retry="transfers.retry" @dismiss="transfers.forget" />
                 <ChatImage :key="message.attachment.id" v-else-if="message.type === 'IMAGE' && message.attachment" :group-id="group.id" :attachment-id="message.attachment.id"
                   :width="message.attachment.width ?? 420" :height="message.attachment.height ?? 236" :byte-size="message.attachment.byteSize" :alt="`${senderName(message)} 发送的图片`" @preview="(blob, thumbnail) => previewMedia(message, blob, thumbnail)" />
                 <ChatFileMedia :key="message.attachment.id" v-else-if="message.type === 'FILE' && message.attachment" :group-id="group.id" :attachment="message.attachment"
                   :video-loading="viewedMedia?.id === message.id && videoPercent !== null" :video-percent="videoPercent ?? undefined" @preview="(blob, thumbnail) => previewMedia(message, blob, thumbnail)" />
+                <small v-if="!compact && !message.attachment && transfers.outgoing.get(message.id)?.error"
+                  class="chat-send-error" role="alert">{{ transfers.outgoing.get(message.id)?.error }}</small>
               </div>
+            </div>
+            <div v-if="!compact" class="chat-message-status">
+              <ChatTransferStatus v-if="!message.attachment && transfers.outgoing.has(message.id)" inline-actions
+                :group-id="group.id" :message="message" :job="transfers.outgoing.get(message.id)" @retry="transfers.retry" @dismiss="transfers.forget" />
+              <time v-else :datetime="message.createdAt" :aria-label="formatFullMessageTime(message.createdAt)">{{ formatMessageClock(message.createdAt) }}</time>
             </div>
             <div class="chat-message-actions" :style="{ '--pending-actions': pendingActionCount(message) }">
               <ChatCopyButton v-if="message.type === 'TEXT' && message.content" :text="message.content" @copy-start="beginCopy"

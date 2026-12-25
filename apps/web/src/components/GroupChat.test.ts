@@ -12,7 +12,7 @@ import { createChatTransfers, CHAT_TRANSFERS } from '../chat/useChatTransfers';
 import { declareFile, fileStates, isChatSystemNotice, sendFile as requestFile, sendMessage as requestMessage, findMessages as requestMessages, stopFile } from '../chat/chatApi';
 import type { ChatMessage, ChatMessagePage } from '../chat/chatApi';
 import type { AccountCache } from '../cache/localCache';
-import { formatFullMessageTime, formatMessageDateDivider, localDateKey } from '../chat/messageTime';
+import { formatFullMessageTime, localDateKey } from '../chat/messageTime';
 import { useLoadingHint } from './useLoadingHint';
 import { useBackdropDismiss } from './useBackdropDismiss';
 import { stickers, type ChatSticker } from '../chat/chatStickers';
@@ -90,7 +90,7 @@ function setup(cache: AccountCache | null = null) {
     inject: (key: symbol) => key === CHAT_TRANSFERS ? transfers : cache,
     CHAT_TRANSFERS, ACCOUNT_CACHE: Symbol(), uploadLimits,
     sendMessage, sendFile, File, compressChatImage, chatUploadImageThumbnail, defaultAvatar,
-    formatFullMessageTime, formatMessageDateDivider, localDateKey,
+    formatFullMessageTime, localDateKey,
     AbortController, ReadableStream, crypto, fetch: fetchMedia, setTimeout, clearTimeout, Error, Date, chatMediaFormat, formatAttachmentSize, isEmptyChatImage,
     document, window, scrollPreference, useChatScroll, useChatMentions, useChatMessageActions, useGroupMessages, useBackdropDismiss, isChatSystemNotice,
     URL: { revokeObjectURL: vi.fn(), createObjectURL: vi.fn(() => 'blob:preview') },

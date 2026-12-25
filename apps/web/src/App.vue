@@ -1789,6 +1789,7 @@ function participantListening(participant: Participant) {
           :style="{ '--group-offset': groupOffset + 'px' }">
           <div class="conversation-main" :inert="!!drawer" :class="{ 'is-covered': !androidChat && membersOpen }">
             <GroupChat v-if="selectedGroup" :key="selectedGroup.id" :group="selectedGroup"
+              :compact="compactLayout"
               :take-prefetch="messagePrefetch.take"
               :mentions-enabled="groupNotifications.has(selectedGroup.id)"
               :notice-target="chatNoticeTarget?.groupId === selectedGroup.id ? chatNoticeTarget : undefined"

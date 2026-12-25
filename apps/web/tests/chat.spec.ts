@@ -57,7 +57,7 @@ async function mockChatShell(page: Page) {
   await page.route('**/api/rtc/room-summary*', (route) => route.fulfill({ json: { participantCount: 0, participants: [] } }));
 }
 
-for (const side of ['左', '右']) test(`靠${side}时纯文字修改保留发送时间，单独悬停时间和已修改才显示详情`, async ({ page }, testInfo) => {
+for (const side of ['左', '右']) test(`靠${side}时纯文字修改保留发送时间，时间与工具栏同时显示`, async ({ page }, testInfo) => {
   if (side === '右') await page.addInitScript(() => localStorage.setItem('lycansync.own-messages-right.v1', 'true'));
   await page.setViewportSize({ width: 1040, height: 720 });
   await mockChatShell(page);
@@ -87,13 +87,14 @@ for (const side of ['左', '右']) test(`靠${side}时纯文字修改保留发�
   await page.goto('/');
   const row = page.locator('[data-message-id="A01"]');
   const input = page.getByRole('textbox', { name: '消息内容' });
-  const stamp = row.locator('.chat-message-meta time');
+  const stamp = row.locator('.chat-message-status time');
   const hint = page.getByRole('tooltip');
   const more = row.getByRole('button', { name: '更多', exact: true });
   const edit = row.getByRole('button', { name: '修改消息' });
   const menu = row.locator('.chat-more-menu');
   await input.hover();
-  await expect(stamp).toHaveText('20:34');
+  await expect(stamp).toHaveText('20:34:09');
+  await expect(stamp).toHaveCSS('opacity', '0');
   await expect(stamp).not.toHaveAttribute('title');
   await expect(row.locator('.chat-edited')).toHaveCount(0);
   const originalBounds = await row.boundingBox();
@@ -115,10 +116,15 @@ for (const side of ['左', '右']) test(`靠${side}时纯文字修改保留发�
   ]);
   await expect(hint).toHaveCount(0);
   await row.screenshot({ path: testInfo.outputPath('text-actions.png'), animations: 'disabled' });
-  await stamp.hover();
-  await expect(hint).toHaveText(/年\d+月\d+日周. 20:34:09/);
+  await expect(stamp).toHaveCSS('opacity', '1');
+  await expect(stamp).toHaveAttribute('aria-label', /年\d+月\d+日周. 20:34:09/);
+  const clock = (await stamp.boundingBox())!;
+  const outer = (await more.boundingBox())!;
+  if (side === '左') expect(clock.x).toBeGreaterThanOrEqual(outer.x + outer.width);
+  else expect(clock.x + clock.width).toBeLessThanOrEqual(outer.x);
   expect(await row.boundingBox()).toEqual(originalBounds);
   await more.hover();
+  await expect(stamp).toHaveCSS('opacity', '1');
   await page.mouse.down();
   const opacity = await actions.evaluate(async bar => {
     await Promise.all(bar.getAnimations({ subtree: true }).map(animation => animation.finished));
@@ -173,27 +179,25 @@ for (const side of ['左', '右']) test(`靠${side}时纯文字修改保留发�
   await row.screenshot({ path: testInfo.outputPath('edited-rest.png'), animations: 'disabled' });
   await mark.hover();
   await expect(hint).toHaveText(/^最后修改于 .*20:36:09$/);
-  await expect(stamp).toHaveText('20:34');
+  await expect(stamp).toHaveText('20:34:09');
   expect(await mark.boundingBox()).toEqual(markBounds);
   expect(await row.boundingBox()).toEqual(savedBounds);
   await input.hover();
   await expect(hint).toHaveCount(0);
-  await expect(row.locator('.chat-message-meta time')).toHaveAttribute('datetime', source.createdAt);
+  await expect(stamp).toHaveAttribute('datetime', source.createdAt);
   await expect(input).toHaveValue('');
   await expect(page.locator('.chat-reply-draft')).toContainText(content, { timeout: 2000 });
   await page.setViewportSize({ width: 680, height: 720 });
   const name = row.locator('.chat-message-meta strong');
   const nameBounds = await name.boundingBox();
   await row.hover();
-  await stamp.hover();
-  await expect(hint).toContainText('20:34:09');
+  await expect(stamp).toHaveCSS('opacity', '1');
+  await expect(more).toHaveCSS('opacity', '1');
+  await expect(hint).toHaveCount(0);
   expect(await name.boundingBox()).toEqual(nameBounds);
   expect(nameBounds!.height).toBeLessThan(22);
   expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
-  const tip = (await hint.boundingBox())!;
-  expect(tip.y + tip.height).toBeLessThanOrEqual(nameBounds!.y);
-  await page.screenshot({ path: testInfo.outputPath('narrow-hover.png'), animations: 'disabled',
-    clip: { x: 0, y: tip.y - 8, width: 680, height: nameBounds!.y + 54 - tip.y + 8 } });
+  await row.screenshot({ path: testInfo.outputPath('narrow-hover.png'), animations: 'disabled' });
 });
 
 test('底部修改原消息并换图，保留引用、位置和未发草稿', async ({ page }, testInfo) => {
@@ -309,7 +313,7 @@ test('底部修改原消息并换图，保留引用、位置和未发草稿', as
   await expect(input).toHaveValue('我先进语音等你。');
   await expect(quote).toContainText('原消息已修改');
   await expect(row).toContainText(updated.content);
-  await expect(row.locator('.chat-message-meta time')).toHaveAttribute('datetime', source.createdAt);
+  await expect(row.locator('.chat-message-status time')).toHaveAttribute('datetime', source.createdAt);
   await expect(row.locator('img.chat-image')).toBeVisible();
   expect(await page.locator('[data-message-id]').evaluateAll(rows => rows.map(row => row.getAttribute('data-message-id'))))
     .toEqual(['A01', 'A02', 'A03']);
@@ -555,7 +559,7 @@ test('跨消息复制完整记录和附件说明，单段文字仍按选区复�
     x: selectedRow.x, y: selectedRow.y, width: Math.min(380, selectedRow.width), height: selectedRow.height,
   } });
   await page.locator(last).evaluate(element => {
-    const nextHeader = document.querySelector('[data-message-id="A07"] .chat-message-meta time')!;
+    const nextHeader = document.querySelector('[data-message-id="A07"] .chat-message-meta strong')!;
     const focus = nextHeader.firstChild!;
     window.getSelection()!.setBaseAndExtent(element.firstChild!, 2, focus, focus.textContent!.length);
   });
@@ -792,7 +796,7 @@ test('自己的消息可切到右侧，连续文字、引用、贴纸和文件�
     await text.hover();
     await expect(reply).toHaveCSS('opacity', '1');
     await expect(reply.locator('svg')).toHaveCSS('transform', 'none');
-    const stamp = list.locator('#chat-message-A02 .chat-message-meta time');
+    const stamp = list.locator('#chat-message-A02 .chat-message-status time');
     await expect(stamp).toHaveCSS('opacity', '1');
     await expect(stamp).not.toHaveAttribute('title');
     const mirrored = await actions.evaluate(el => Array.from(el.querySelectorAll(':scope > button'), button =>
@@ -1452,12 +1456,12 @@ for (const width of [390, 680]) for (const side of ['左', '右']) test(`同一�
         if (width > 600) {
           const copy = (await page.locator('.chat-copy-action').nth(index).boundingBox())!;
           expect(hint.x).toBeGreaterThan(body.x + body.width);
-          expect(hint.x + hint.width).toBeLessThanOrEqual(copy.x);
+          expect(hint.x).toBeGreaterThanOrEqual(copy.x + copy.width);
         } else {
           expect(hint.x + hint.width).toBeCloseTo(body.x + body.width, 0);
         }
       }
-      expect(hint.y + hint.height).toBeCloseTo(body.y + body.height - 4, 0);
+      expect(hint.y + hint.height).toBeCloseTo(body.y + body.height - (width > 600 ? 6 : 4), 0);
       if (index) expect(body.y - bodies[index - 1].y - bodies[index - 1].height).toBe(titleGap);
     }
     const screenshot = async (name: string) => {
@@ -1924,7 +1928,7 @@ test('文本消息使用统一 multipart 接口发送，并按日期分组且仅
     if (path.endsWith('/presence-changes')) return new Promise<void>(() => {});
     if (path === `/api/groups/${groupId}/messages` && request.method() === 'GET') {
       if (readFailure) return route.fulfill({ status: 503, json: { detail: '群聊读取暂时失败' } });
-      return route.fulfill({ json: { messages, hasMore: false } });
+      return route.fulfill({ json: { messages, hasMore: false, replySupported: true, editCursor: 0, deletionCursor: 0 } });
     }
     if (path === `/api/groups/${groupId}/messages` && request.method() === 'POST') {
       const headers = await request.allHeaders();
@@ -1959,10 +1963,25 @@ test('文本消息使用统一 multipart 接口发送，并按日期分组且仅
   await expect(composer).toHaveValue('晚上见');
   await composer.press('Enter');
   await expect(page.locator('.chat-message-content').last()).toHaveText('晚上见 https://example.com/docs。');
-  await expect(page.locator('.chat-date-divider')).toHaveText(['2026年9月13日', '2026年9月14日']);
+  await expect(page.locator('.chat-date-divider')).toHaveText(['2026年9月13日 12:00', '2026年9月14日 12:00']);
+  await expect(page.locator('.chat-time-divider')).toHaveText('20:00');
   await expect(page.locator('.chat-message-meta')).toHaveCount(4);
   await expect(page.locator('.chat-message.is-grouped')).toHaveCount(1);
-  await expect(page.locator('.chat-message-meta time').nth(1)).toHaveText('9月14日 周一 12:00');
+  await expect(page.locator('.chat-message-meta time')).toHaveCount(0);
+  await expect(page.locator('.chat-message-status time').nth(1)).toHaveText('12:00:00');
+  const continuation = page.locator('.chat-message.is-grouped');
+  const original = await continuation.boundingBox();
+  await continuation.locator('.chat-message-content').hover();
+  await expect(continuation.locator('.chat-message-status time')).toHaveText('12:02:00');
+  await expect(continuation.locator('.chat-message-status time')).toHaveCSS('opacity', '1');
+  for (const button of ['copy', 'reply', 'more']) {
+    await expect(continuation.locator(`.chat-${button}-action`)).toHaveCSS('opacity', '1');
+  }
+  expect(await continuation.boundingBox()).toEqual(original);
+  const first = (await page.locator('.chat-date-divider').first().boundingBox())!;
+  const last = (await page.locator('.chat-message').last().boundingBox())!;
+  await page.screenshot({ path: testInfo.outputPath('conversation-times.png'), animations: 'disabled',
+    clip: { x: first.x, y: first.y - 8, width: first.width, height: last.y + last.height - first.y + 16 } });
   const link = page.getByRole('link', { name: 'https://example.com/docs' });
   await expect(link).toHaveAttribute('href', 'https://example.com/docs');
   await link.click();

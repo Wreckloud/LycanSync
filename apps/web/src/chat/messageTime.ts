@@ -1,6 +1,9 @@
 const timeFormatter = new Intl.DateTimeFormat('zh-CN', {
   hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
+const clockFormatter = new Intl.DateTimeFormat('zh-CN', {
+  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
 const weekdayFormatter = new Intl.DateTimeFormat('zh-CN', { weekday: 'short' });
 const dateFormatter = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric' });
 const fullFormatter = new Intl.DateTimeFormat('zh-CN', {
@@ -29,8 +32,16 @@ export function formatMessageTime(value: string, now: Date) {
   return { short: `${year}${monthDay} ${weekday} ${time}`, full };
 }
 
-export function formatMessageDateDivider(value: string) {
-  return dateFormatter.format(new Date(value));
+export function formatMessageClock(value: string) {
+  return clockFormatter.format(new Date(value));
+}
+
+export function formatMessageDivider(value: string, now: Date, showDate: boolean) {
+  const date = new Date(value);
+  const time = timeFormatter.format(date);
+  if (!showDate) return time;
+  const label = date.toDateString() === now.toDateString() ? '今天' : dateFormatter.format(date);
+  return label + ' ' + time;
 }
 
 export function formatFullMessageTime(value: string) {

@@ -10,7 +10,7 @@ import type { ChatMessage } from '../chat/chatApi';
 import type { Outgoing } from '../chat/useChatTransfers';
 import { useLoadingHint } from './useLoadingHint';
 
-const props = defineProps<{ groupId: string; message: ChatMessage; job?: Outgoing }>();
+const props = defineProps<{ groupId: string; message: ChatMessage; job?: Outgoing; inlineActions?: boolean }>();
 defineEmits<{ retry: [job: Outgoing]; dismiss: [job: Outgoing] }>();
 const kind = computed(() => props.message.type === 'IMAGE' ? 'image' : props.message.attachment && chatMediaFormat(props.message.attachment)?.kind);
 const visual = computed(() => kind.value === 'video' || kind.value === 'image');
@@ -67,10 +67,10 @@ const statusText = computed(() => {
       </div>
     </ChatFileMedia>
   </template>
-  <div v-if="job?.state === 'failed' && (visual || !message.attachment)" class="chat-transfer-state">
-    <small role="alert">{{ statusText }}</small>
+  <div v-if="job?.state === 'failed' && (visual || !message.attachment)" :class="inlineActions ? 'chat-send-actions' : 'chat-transfer-state'">
+    <small v-if="!inlineActions" role="alert">{{ statusText }}</small>
     <button v-if="!visual" type="button" class="chat-retry" @click="$emit('retry', job)">重试</button>
-    <button type="button" class="chat-retry" @click="$emit('dismiss', job)">关闭</button>
+    <button type="button" class="chat-retry" aria-label="关闭" @click="$emit('dismiss', job)"><X v-if="inlineActions" :size="12" /><template v-else>关闭</template></button>
   </div>
   <small v-else-if="sendingText" class="chat-send-pending" role="status">发送中</small>
 </template>
