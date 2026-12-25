@@ -384,9 +384,11 @@ test('直接创建分组时不弹窗，连点只发送一次，失败后可在�
   const detail = bar.getByRole('status').locator('small');
   await expect(detail).toHaveText('观看测试 · 分组2');
   await page.getByRole('button', { name: /^另一群组，/ }).click();
-  await expect(detail.getByRole('button')).toHaveText('观看测试');
+  await expect(page.getByRole('button', { name: /^另一群组，/ })).toHaveClass(/is-selected/);
   await expect(detail).toHaveText('观看测试 · 分组2');
   await bar.screenshot({ path: testInfo.outputPath('call-group-team.png'), animations: 'disabled' });
+  await detail.click();
+  await expect(page.getByRole('button', { name: /^观看测试，/ })).toHaveClass(/is-selected/);
 });
 
 test('开麦立即提示准备中，底栏与成员卡保留闭麦图标', async ({ page }, testInfo) => {
@@ -754,37 +756,42 @@ test('聚焦和语音预览快速反向切换，面板起止边缘和手柄连�
   expect(finish.handle).toBeCloseTo(finish.after, 0);
 });
 
-test('浏览其他群时只点底栏通话群名返回，当前群名保持普通文字', async ({ page }, testInfo) => {
+test('点击底栏语音状态的图标和两行文字均返回通话群，悬停只改变光标', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 820 });
   const bar = page.getByTestId('callbar');
   const status = bar.getByRole('status');
   const back = bar.getByRole('button', { name: /返回当前通话群组/ });
   const other = page.getByRole('button', { name: /^另一群组，/ });
-  await expect(back).toHaveCount(0);
+  const current = page.getByRole('button', { name: /^观看测试，/ });
+  await expect(back).toBeEnabled();
+  await back.click();
+  await expect(current).toHaveClass(/is-selected/);
   await other.click();
+  await expect(other).toHaveClass(/is-selected/);
   await expect(status.locator('small')).toHaveText('观看测试');
   await page.mouse.move(500, 400);
   await bar.screenshot({ path: testInfo.outputPath('call-group-return.png'), animations: 'disabled' });
-  await expect(back).toHaveCount(1);
-  await expect(back).toHaveText('观看测试');
-  await back.hover();
+  const name = back.locator('small');
+  const color = await name.evaluate(element => getComputedStyle(element).color);
+  await name.hover();
   // 越过悬停提示的 300ms 延时，避免刚移入就检查导致误判。
   await page.waitForTimeout(450);
   await expect(page.getByRole('tooltip', { name: '返回当前通话群组' })).toHaveCount(0);
   await expect(back).not.toHaveAttribute('title');
-  const bounds = (await bar.boundingBox())!;
-  await page.screenshot({ path: testInfo.outputPath('call-group-hover.png'), animations: 'disabled',
-    clip: { ...bounds, y: bounds.y - 32, height: bounds.height + 32 } });
-  await back.click();
-  await expect(back).toHaveCount(0);
-  await expect(status.locator('small')).toHaveText('观看测试');
-  await expect(bar).toContainText('语音已连接');
+  await expect(name).toHaveCSS('color', color);
+  await bar.screenshot({ path: testInfo.outputPath('call-group-hover.png'), animations: 'disabled' });
+  for (const target of ['small', '.voice-connection-tower', 'strong', '.signal-bars', '.latency']) {
+    await expect(back.locator(target)).toHaveCSS('cursor', 'pointer');
+    await back.locator(target).click();
+    await expect(current).toHaveClass(/is-selected/);
+    await expect(bar).toContainText('语音已连接');
+    await other.click();
+    await expect(other).toHaveClass(/is-selected/);
+  }
   await page.setViewportSize({ width: 420, height: 820 });
-  await other.click();
-  await back.focus();
-  await page.keyboard.press('Enter');
-  await expect(back).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /^观看测试，/ })).toHaveClass(/is-selected/);
+  await back.press('Enter');
+  await expect(current).toHaveClass(/is-selected/);
+  await expect(back).toBeEnabled();
 });
 
 test('本机切群只保留取消与切换，沿用确认时的闭麦和收听选择', { tag: '@voice-switch' }, async ({ page }, testInfo) => {

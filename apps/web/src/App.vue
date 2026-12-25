@@ -1819,23 +1819,22 @@ function participantListening(participant: Participant) {
                 <div class="callbar-content">
                   <footer class="callbar">
                     <div class="call-state" role="status">
-                      <VoiceConnectionTower :status="callbarConnection" />
-                      <span><span class="call-state-summary"><strong :class="{ 'is-waiting': callbarConnection !== 'connected' }">{{ STATUS_LABELS[callbarConnection] }}</strong>
-                        <ViewingConnectionStatus v-if="connected && localParticipant && !callbarLeaving" :participant="localParticipant"
-                          local :revision="rtc.revision" :active="mainWindowVisible && !settingsPresented"
-                          voice-only />
-                      </span>
-                        <small v-if="!callbarLeaving && quickShareWaiting">正在等待游戏窗口…</small>
-                        <small v-else-if="!callbarLeaving && connected && rtc.screenShareStarting">正在启动屏幕共享…</small>
-                        <small v-else-if="!callbarLeaving && preparingMicrophone">正在准备麦克风…</small>
-                        <small v-else-if="callbarJoinDetail">{{ callbarJoinDetail }}</small>
-                        <small v-else>
-                          <button v-if="joinedGroup && !showingJoinedGroup && !callbarLeaving" type="button" class="call-group-return"
-                            :aria-label="'返回当前通话群组：' + joinedGroup.name" @click="previewGroup(joinedGroup.id)">{{ joinedGroup.name }}</button>
-                          <template v-else>{{ callbarGroup?.name }}</template>
-                          <template v-if="voiceGroups && voiceGroups.groups.length > 1"> · {{ voiceGroups.current?.name }}</template>
-                        </small>
-                      </span>
+                      <button type="button" class="call-group-return" :disabled="!callbarGroup"
+                        :aria-label="callbarGroup ? '返回当前通话群组：' + callbarGroup.name : undefined" @click="callbarGroup && previewGroup(callbarGroup.id)">
+                        <VoiceConnectionTower :status="callbarConnection" />
+                        <span>
+                          <span class="call-state-summary">
+                            <strong :class="{ 'is-waiting': callbarConnection !== 'connected' }">{{ STATUS_LABELS[callbarConnection] }}</strong>
+                            <ViewingConnectionStatus v-if="connected && localParticipant && !callbarLeaving" :participant="localParticipant"
+                              local :revision="rtc.revision" :active="mainWindowVisible && !settingsPresented" voice-only />
+                          </span>
+                          <small v-if="!callbarLeaving && quickShareWaiting">正在等待游戏窗口…</small>
+                          <small v-else-if="!callbarLeaving && connected && rtc.screenShareStarting">正在启动屏幕共享…</small>
+                          <small v-else-if="!callbarLeaving && preparingMicrophone">正在准备麦克风…</small>
+                          <small v-else-if="callbarJoinDetail">{{ callbarJoinDetail }}</small>
+                          <small v-else>{{ callbarGroup?.name }}<template v-if="voiceGroups && voiceGroups.groups.length > 1"> · {{ voiceGroups.current?.name }}</template></small>
+                        </span>
+                      </button>
                     </div>
                     <CallControls :connected="connected" :desktop="Boolean(desktop)"
                       :microphone-enabled="rtc.microphoneEnabled" :microphone-intent="rtc.microphoneIntent" :microphone-busy="microphoneBusy"

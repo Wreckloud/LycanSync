@@ -82,7 +82,7 @@ watch(() => {
 <template>
   <span ref="indicator" class="viewing-connection" @pointerenter="hovered = true" @pointerleave="hovered = false"
     @focusin="focused = true" @focusout="focused = false">
-    <ConnectionSignal :quality="quality" :subject="subject ?? (local ? '我的' : '主播')" :detail="detail" />
+    <ConnectionSignal :quality="quality" :subject="subject ?? (local ? '我的' : '主播')" :detail="detail" :embedded="voiceOnly" />
     <span v-if="!compact" class="latency">{{ latency === undefined ? '- -' : latency + ' ms' }}</span>
   </span>
 </template>
