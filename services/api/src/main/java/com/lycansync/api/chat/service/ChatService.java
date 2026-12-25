@@ -47,8 +47,9 @@ import java.util.UUID;
 @Service
 public class ChatService {
 
-    private static final Set<String> STICKER_IDS = Set.of("ok", "laugh", "cheer", "heart", "confused", "shocked",
-            "peek", "facepalm", "speechless", "sad", "angry", "rest");
+    // 旧客户端仍会发送 ok，不能将其复用为「流泪」。
+    private static final Set<String> STICKER_IDS = Set.of("tears", "laugh", "cheer", "heart", "confused", "shocked",
+            "peek", "facepalm", "speechless", "sad", "angry", "rest", "ok");
     private static final int PAGE_SIZE = 30;
     private static final Duration REEDIT_WINDOW = Duration.ofMinutes(5);
     private static final Duration REEDIT_DRAFT_WINDOW = Duration.ofMinutes(30);

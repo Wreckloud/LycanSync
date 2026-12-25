@@ -1125,7 +1125,8 @@ test('贴纸先加入草稿，和文件按顺序发送，引用跟随正文或�
   await page.setViewportSize({ width: 680, height: 560 });
   await button('贴纸').click();
   await expect(menu.getByRole('button')).toHaveCount(12);
-  await expect(menu.getByRole('button', { name: '添加贴纸：震惊' })).toHaveAttribute('title', '震惊');
+  expect(await menu.getByRole('button').evaluateAll(items => items.map(item => item.getAttribute('title'))))
+    .toEqual(['流泪', '大笑', '庆祝', '比心', '疑惑', '震惊', '探头', '捂脸', '无语', '委屈', '生气', '躺平']);
   await expect.poll(() => menu.locator('img').evaluateAll(items => items.every(img =>
     img instanceof HTMLImageElement && img.naturalWidth === 96 && img.naturalHeight === 96))).toBe(true);
   await page.locator('.chat-panel').screenshot({ path: testInfo.outputPath('stickers-narrow.png'), animations: 'disabled' });
@@ -1139,17 +1140,17 @@ test('贴纸先加入草稿，和文件按顺序发送，引用跟随正文或�
   await input.fill('稍等，我还没写完');
   await reply();
   await addSticker('比心');
-  await addSticker('收到');
+  await addSticker('流泪');
   await expect(menu).toBeHidden();
   await expect(input).toHaveValue('稍等，我还没写完');
   await expect(page.locator('.composer-sticker')).toHaveCount(2);
-  const preview = button('预览贴纸：收到');
+  const preview = button('预览贴纸：流泪');
   await expect(preview).toHaveCSS('height', '28px');
   await expect(preview.locator('img')).toHaveCSS('width', '24px');
   await expect(preview.locator('img')).toHaveCSS('height', '24px');
-  await preview.getByText('收到').hover();
-  await expect(preview.getByText('收到')).toHaveCSS('text-decoration-line', 'underline');
-  await preview.getByText('收到').click();
+  await preview.getByText('流泪').hover();
+  await expect(preview.getByText('流泪')).toHaveCSS('text-decoration-line', 'underline');
+  await preview.getByText('流泪').click();
   await expect(page.locator('.chat-photo-viewer')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.locator('.chat-photo-viewer')).toHaveCount(0);
@@ -1159,7 +1160,7 @@ test('贴纸先加入草稿，和文件按顺序发送，引用跟随正文或�
   await input.fill('  ');
   await input.press('Enter');
   await expect(page.locator('.chat-sticker')).toHaveCount(1);
-  await expect.poll(() => order).toEqual([['ok', 'A01']]);
+  await expect.poll(() => order).toEqual([['tears', 'A01']]);
   await expect(button('取消回复')).toHaveCount(0);
   await expect(page.locator('.composer-sticker')).toHaveCount(0);
   await page.route('**/api/chat/upload-limits', route => route.fulfill({ json: {
@@ -1188,7 +1189,7 @@ test('贴纸先加入草稿，和文件按顺序发送，引用跟随正文或�
   await page.locator('.chat-panel').screenshot({ path: testInfo.outputPath('stickers-draft.png'), animations: 'disabled' });
   expect(order).toHaveLength(1);
   await send.click();
-  await expect.poll(() => order).toEqual([['ok', 'A01'], ['peek', null], ['路线.txt', null], ['heart', null], ['稍等，我还没写完', 'A01']]);
+  await expect.poll(() => order).toEqual([['tears', 'A01'], ['peek', null], ['路线.txt', null], ['heart', null], ['稍等，我还没写完', 'A01']]);
   await expect(page.locator('.chat-sticker')).toHaveCount(3);
   await expect(page.locator('.composer-attachment')).toHaveCount(0);
   await expect(input).toHaveValue('');
@@ -1196,18 +1197,18 @@ test('贴纸先加入草稿，和文件按顺序发送，引用跟随正文或�
   await expect(peer.locator('.chat-sticker')).toHaveCount(3);
   for (const tab of [page, peer]) {
     expect(await tab.locator('.chat-sticker').evaluateAll(items => items.map(item => item.getAttribute('title'))))
-      .toEqual(['收到', '探头', '比心']);
+      .toEqual(['流泪', '探头', '比心']);
   }
   await expect(peer.locator('.chat-sticker').last()).toHaveCSS('width', '96px');
   await expect(peer.getByRole('button', { name: '贴纸', exact: true })).toBeVisible();
   await page.bringToFront();
   await page.setViewportSize({ width: 680, height: 560 });
   const strip = page.getByRole('region', { name: '待发送贴纸' });
-  await addSticker('收到');
+  await addSticker('流泪');
   await expect(strip).not.toHaveClass(/can-scroll/);
   await expect(strip).toHaveCSS('height', '28px');
   await expect(strip).toHaveCSS('--fade-right', '0px');
-  for (const name of ['比心', '探头', '大笑', '欢呼']) await addSticker(name);
+  for (const name of ['比心', '探头', '大笑', '庆祝']) await addSticker(name);
   await expect(send).toBeEnabled();
   await expect(strip).toHaveClass(/can-scroll-left/);
   await expect(strip).not.toHaveClass(/can-scroll-right/);
@@ -1227,7 +1228,7 @@ test('贴纸先加入草稿，和文件按顺序发送，引用跟随正文或�
   await expect(strip).not.toHaveClass(/can-scroll-left/);
   await page.mouse.move(5, 5);
   await page.locator('.composer').screenshot({ path: testInfo.outputPath('stickers-start.png'), animations: 'disabled' });
-  const remove = await button('移除贴纸：收到').boundingBox();
+  const remove = await button('移除贴纸：流泪').boundingBox();
   await page.mouse.move(remove!.x + 14, remove!.y + 14);
   await page.mouse.down();
   await page.mouse.move(remove!.x - 32, remove!.y + 14, { steps: 6 });
@@ -1243,7 +1244,7 @@ test('贴纸先加入草稿，和文件按顺序发送，引用跟随正文或�
   await button('移除贴纸：大笑').click();
   await expect(page.locator('.composer-sticker img')).toHaveCount(4);
   await expect(button('预览贴纸：大笑')).toHaveCount(0);
-  await expect(button('预览贴纸：欢呼')).toBeEnabled();
+  await expect(button('预览贴纸：庆祝')).toBeEnabled();
   await page.setViewportSize({ width: 1080, height: 700 });
   await expect(strip).not.toHaveClass(/can-scroll/);
   await peer.close();

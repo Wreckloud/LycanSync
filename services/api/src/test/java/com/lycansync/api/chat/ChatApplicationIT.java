@@ -335,17 +335,17 @@ class ChatApplicationIT {
         String id = UUID.randomUUID().toString();
         var before = unreadActivity(member);
         for (int attempt = 0; attempt < 2; attempt++) {
-            mvc.perform(multipart(messages).param("stickerId", "laugh").param("messageId", id)
+            mvc.perform(multipart(messages).param("stickerId", "tears").param("messageId", id)
                             .header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
                     .andExpect(status().isCreated()).andExpect(jsonPath("$.id").value(id))
-                    .andExpect(jsonPath("$.type").value("STICKER")).andExpect(jsonPath("$.content").value("laugh"))
+                    .andExpect(jsonPath("$.type").value("STICKER")).andExpect(jsonPath("$.content").value("tears"))
                     .andExpect(jsonPath("$.attachment").doesNotExist());
         }
         mvc.perform(asyncDispatch(waitForActivity(member, before))).andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].unreadCount").value(1))
                 .andExpect(jsonPath("$[0].preview.type").value("STICKER"))
-                .andExpect(jsonPath("$[0].preview.content").value("laugh"));
-        mvc.perform(multipart(messages).param("stickerId", "rest").param("messageId", id)
+                .andExpect(jsonPath("$[0].preview.content").value("tears"));
+        mvc.perform(multipart(messages).param("stickerId", "ok").param("messageId", id)
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)).andExpect(status().isBadRequest());
         mvc.perform(multipart(messages + "/" + id + "/edit").param("version", "0").param("content", "改为文字")
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + owner)).andExpect(status().isNotFound());
@@ -358,10 +358,10 @@ class ChatApplicationIT {
         mvc.perform(multipart(messages).file(new MockMultipartFile("image", "sample.png", "image/png", PNG))
                 .param("stickerId", "laugh").header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
                 .andExpect(status().isBadRequest());
-        mvc.perform(multipart(messages).param("content", "[大笑]").param("replyToMessageId", id)
+        mvc.perform(multipart(messages).param("content", "[流泪]").param("replyToMessageId", id)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + member))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.type").value("TEXT"))
-                .andExpect(jsonPath("$.replyTo.type").value("STICKER")).andExpect(jsonPath("$.replyTo.preview").value("laugh"));
+                .andExpect(jsonPath("$.replyTo.type").value("STICKER")).andExpect(jsonPath("$.replyTo.preview").value("tears"));
         mvc.perform(delete(messages + "/" + id).header(HttpHeaders.AUTHORIZATION, "Bearer " + owner))
                 .andExpect(status().isNoContent());
         assertThat(unreadActivity(member).path("unreadCount").asLong()).isZero();
