@@ -2777,11 +2777,12 @@ test('历史请求失败可重试，到底后不再请求更早消息', async ({
   expect(historyRequests).toBe(2);
 });
 
-test('切群无缓存时显示读取状态，切回时首帧已有消息', async ({ page }) => {
+test('鼠标按下预取一次，切群慢响应时等消息就绪再入场，切回旧协议缓存首帧已有消息', async ({ page }) => {
   await mockChatShell(page);
   const other = { ...group, id: 'f45d69f7-ea7d-4a4f-b0bb-b17d91b78dc2', name: '第二群组' };
   let release!: () => void;
   const coldResponse = new Promise<void>(resolve => { release = resolve; });
+  let requests = 0;
   await page.route('**/api/groups**', async route => {
     const { pathname, searchParams } = new URL(route.request().url());
     if (pathname === '/api/groups') return route.fulfill({ json: [group, other] });
@@ -2789,7 +2790,10 @@ test('切群无缓存时显示读取状态，切回时首帧已有消息', async
     if (pathname.endsWith(other.id)) return route.fulfill({ json: other });
     if (pathname.endsWith('/messages')) {
       if (searchParams.has('afterMessageId')) return route.fulfill({ json: { messages: [], hasMore: false } });
-      if (pathname.includes(other.id)) await coldResponse;
+      if (pathname.includes(other.id)) {
+        requests++;
+        await coldResponse;
+      }
       return route.fulfill({ json: { messages: [chatMessage(1, pathname.includes(other.id) ? 'B' : 'A')], hasMore: false } });
     }
     if (pathname.endsWith('/presences')) return route.fulfill({ json: [] });
@@ -2798,13 +2802,26 @@ test('切群无缓存时显示读取状态，切回时首帧已有消息', async
   await mockTransferPresences(page);
   await page.goto('/');
   await expect(page.getByText('A消息 1', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: /^第二群组，/ }).click();
+  await page.evaluate(() => document.addEventListener('animationstart', event => {
+    if (event.animationName !== 'group-messages-in') return;
+    const list = event.target as HTMLElement;
+    list.dataset.firstMessage = list.querySelector<HTMLElement>('[data-message-id]')?.dataset.messageId ?? 'empty';
+  }));
+  await page.getByRole('button', { name: /^第二群组，/ }).hover();
+  const started = page.waitForRequest(request => request.url().includes(other.id + '/messages?'));
+  await page.mouse.down();
+  await started;
+  await expect(page.getByText('A消息 1', { exact: true })).toBeVisible();
+  await page.mouse.up();
+  const target = page.getByRole('region', { name: '第二群组群聊' });
   try {
-    const target = page.getByRole('region', { name: '第二群组群聊' });
     await expect(target.getByText('正在读取消息…')).toBeVisible();
     await expect(target.locator('[data-message-id]')).toHaveCount(0);
+    expect(await target.locator('.message-list').getAttribute('data-first-message')).toBeNull();
   } finally { release(); }
   await expect(page.getByText('B消息 1', { exact: true })).toBeVisible();
+  await expect(target.locator('.message-list')).toHaveAttribute('data-first-message', 'B01');
+  expect(requests).toBe(1);
 
   const sample = await page.evaluate(async () => {
     const button = document.querySelector<HTMLButtonElement>('[aria-label^="周末开黑，"]')!;

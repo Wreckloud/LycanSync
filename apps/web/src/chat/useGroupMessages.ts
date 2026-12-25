@@ -39,12 +39,73 @@ function isGroupAccessLost(reason: unknown) {
     || (reason.status === 403 && reason.code === 'ACCESS_DENIED'));
 }
 
+function restoreSnapshot(cache: AccountCache, groupId: string, cached: MessageCacheSnapshot | null) {
+  if (!cached) return null;
+  const messages = restoreCachedMessages(cached.messages);
+  if (!messages) {
+    void cache.discard('messages', groupId);
+    return null;
+  }
+  const progress = cached.progress?.membershipId && Number.isSafeInteger(cached.progress.syncCursor)
+    && messages.every(row => Number.isSafeInteger(row.sequenceNumber) && Number.isSafeInteger(row.changeSequence))
+    ? cached.progress : undefined;
+  return { ...cached, messages, progress };
+}
+
+// 按下时只准备首屏。确认点击后由目标群接管请求，拖动或长按不保留先前的授权结果。
+export function useGroupMessagePrefetch(cache: AccountCache) {
+  async function loadFirstPage(groupId: string, signal: AbortSignal) {
+    const cached = cache.peekMessages?.<MessageCacheSnapshot>(groupId) ?? await cache.read<MessageCacheSnapshot>('messages', groupId);
+    signal.throwIfAborted();
+    const snapshot = restoreSnapshot(cache, groupId, cached);
+    // 旧协议需要先恢复历史，沿用原来的游标查询。
+    const page = snapshot && !snapshot.progress ? undefined : await findMessages(groupId, snapshot?.progress, signal);
+    return { snapshot, page };
+  }
+
+  function start(groupId: string) {
+    const controller = new AbortController();
+    // 请求可能先于松手结束。只有确认切群才交给原同步流程处理结果或报错。
+    const result = loadFirstPage(groupId, controller.signal).catch((error: unknown) => ({ error }));
+    return { groupId, controller, result, revision: cache.revision, expiry: setTimeout(cancel, 500) };
+  }
+  let pending: ReturnType<typeof start> | undefined;
+
+  function cancel() {
+    if (!pending) return;
+    clearTimeout(pending.expiry);
+    pending.controller.abort();
+    pending = undefined;
+  }
+
+  function prepare(groupId: string) {
+    cancel();
+    pending = start(groupId);
+  }
+
+  function take(groupId: string) {
+    if (!pending) return;
+    if (pending.groupId !== groupId || pending.revision !== cache.revision) {
+      cancel();
+      return;
+    }
+    const request = pending;
+    clearTimeout(request.expiry);
+    pending = undefined;
+    return request;
+  }
+
+  onScopeDispose(cancel);
+  return { prepare, cancel, take };
+}
+
 // 随按群 ID 创建的 GroupChat 销毁，独占该群的请求、游标与缓存写入计时器。
-export function useGroupMessages({ getGroupId, getUserId, getMembers = () => emptyMembers, cache, scroll, onInitialLoad, onGroupAccessLost }: {
+export function useGroupMessages({ getGroupId, getUserId, getMembers = () => emptyMembers, cache, scroll, takePrefetch, onInitialLoad, onGroupAccessLost }: {
   getGroupId: () => string;
   getUserId: () => string;
   getMembers?: () => ReadonlyMap<string, { avatar: string }>;
   cache: AccountCache | null;
+  takePrefetch?: ReturnType<typeof useGroupMessagePrefetch>['take'];
   scroll: MessageScroll;
   onInitialLoad: (groupId: string) => void;
   onGroupAccessLost: (groupId: string) => void;
@@ -356,34 +417,43 @@ export function useGroupMessages({ getGroupId, getUserId, getMembers = () => emp
   async function refresh(wait = false) {
     if (disposed) return null;
     const cacheRevision = cache?.revision;
+    const groupId = getGroupId();
+    const prepared = !cacheLoaded ? takePrefetch?.(groupId) : undefined;
     pollRequest?.abort();
-    const controller = new AbortController();
+    const controller = prepared?.controller ?? new AbortController();
     pollRequest = controller;
     refreshing.value = true;
-    const groupId = getGroupId();
     const initial = !initialLoaded.value;
     try {
-      if (!cacheLoaded) {
+      let page: ChatMessagePage | undefined;
+      if (!cacheLoaded && cache) {
         cacheLoaded = true;
-        const warm = cache?.peekMessages?.<MessageCacheSnapshot>(groupId);
-        const cached = warm ?? (cache ? await cache.read<MessageCacheSnapshot>('messages', groupId) : null);
-        if (controller.signal.aborted || disposed || pollRequest !== controller) return null;
-        const restored = cached && restoreCachedMessages(cached.messages);
-        if (cached && restored) {
-          if (cached.progress?.membershipId && Number.isSafeInteger(cached.progress.syncCursor)
-              && restored.every(row => Number.isSafeInteger(row.sequenceNumber) && Number.isSafeInteger(row.changeSequence))) {
-            progress = cached.progress;
-          }
+        let snapshot;
+        if (prepared) {
+          const result = await prepared.result;
+          if (controller.signal.aborted) return null;
+          if ('error' in result) throw result.error;
+          snapshot = result.snapshot;
+          page = result.page;
+        } else {
+          const cached = cache.peekMessages?.<MessageCacheSnapshot>(groupId) ?? await cache.read<MessageCacheSnapshot>('messages', groupId);
+          if (controller.signal.aborted) return null;
+          snapshot = restoreSnapshot(cache, groupId, cached);
+        }
+        if (snapshot) {
+          progress = snapshot.progress;
           // 新版缓存需先验证本次成员关系，旧服务器沿用原有的离线预览。
-          if (progress) pendingCache = { ...cached, messages: restored };
-          else restoreHistory(cached, restored);
-        } else if (cached) { void cache?.discard('messages', groupId); }
+          if (progress) pendingCache = snapshot;
+          else restoreHistory(snapshot, snapshot.messages);
+        }
       }
       // 只有查询结果能推进轮询游标；本机发送成功不代表游标之前的其他消息已经读完。
       let latestId = latestFetchedMessageId;
-      let page = progress ? await findMessages(groupId, progress, controller.signal, wait)
-        : await findMessages(groupId, latestId ? { afterMessageId: latestId } : undefined, controller.signal, wait,
-        latestId ? deletionCursor ?? 0 : undefined, latestId ? editCursor ?? 0 : undefined);
+      if (!page) {
+        page = progress ? await findMessages(groupId, progress, controller.signal, wait)
+          : await findMessages(groupId, latestId ? { afterMessageId: latestId } : undefined, controller.signal, wait,
+          latestId ? deletionCursor ?? 0 : undefined, latestId ? editCursor ?? 0 : undefined);
+      }
       if (controller.signal.aborted || disposed || pollRequest !== controller || getGroupId() !== groupId) return null;
       if (page.syncCursor != null) {
         let total = 0;

@@ -117,18 +117,19 @@ export function useChatScroll(loadOlder: () => void, reading?: {
 
   function syncChatLayout() {
     const element = list.value;
-    if (disposed || !element || !layoutObserver) return false;
+    if (disposed || !element?.parentElement || !layoutObserver) return false;
     const conversation = element.closest('.group-conversation');
     const owner = element.ownerDocument.defaultView!;
-    const listBounds = element.getBoundingClientRect();
-    const offset = conversation ? listBounds.top - conversation.getBoundingClientRect().top : 0;
+    // 用固定的聊天外框计算语音覆盖，避免把列表切群时的位移写回内边距。
+    const timeline = element.parentElement.getBoundingClientRect();
+    const offset = conversation ? timeline.top - conversation.getBoundingClientRect().top : 0;
     if (offset !== previousListOffset) {
       element.style.setProperty('--chat-list-offset', `${offset}px`);
       previousListOffset = offset;
     }
     const padding = Number.parseFloat(owner.getComputedStyle(element).paddingTop);
     const height = element.clientHeight;
-    const width = listBounds.width;
+    const width = timeline.width;
     const previousHeight = previousListHeight;
     const widthChanged = width !== previousListWidth;
     const paddingDelta = padding - previousTopPadding;
@@ -151,7 +152,7 @@ export function useChatScroll(loadOlder: () => void, reading?: {
       if (widthChanged && readingAnchor && element.contains(readingAnchor.message)) {
         // 只补偿原本被遮住的部分，避免跟着仍在动画中的观看区边缘移动。
         const rect = readingAnchor.message.getBoundingClientRect();
-        const top = listBounds.bottom - readingAnchor.distanceToBottom;
+        const top = element.getBoundingClientRect().bottom - readingAnchor.distanceToBottom;
         const reveal = Math.max(0, readingAnchor.hiddenTop + 1 - rect.height);
         target = element.scrollTop + rect.top - top - reveal;
       }

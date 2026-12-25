@@ -4,7 +4,7 @@ import { ApiRequestError } from '../auth/authApi';
 import { setMultiDeviceEnabled } from '../auth/multiDevice';
 import type { AccountCache } from '../cache/localCache';
 import { fileStates, findChatSenders, findMessages, type ChatMessage, type ChatMessagePage } from './chatApi';
-import { useGroupMessages } from './useGroupMessages';
+import { useGroupMessagePrefetch, useGroupMessages } from './useGroupMessages';
 
 vi.mock('./chatApi', async importOriginal => ({ ...await importOriginal<typeof import('./chatApi')>(),
   findMessages: vi.fn(), findChatSenders: vi.fn(), fileStates: vi.fn() }));
@@ -35,9 +35,10 @@ function setup(getMembers?: () => Map<string, { avatar: string }>) {
   };
   const initialLoad = vi.fn();
   const accessLost = vi.fn();
+  const prefetch = scope.run(() => useGroupMessagePrefetch(cache))!;
   const messages = scope.run(() => useGroupMessages({ getGroupId: () => 'group', getUserId: () => 'self',
-    cache, scroll, getMembers, onInitialLoad: initialLoad, onGroupAccessLost: accessLost }))!;
-  return { scope, cache, scroll, messages, initialLoad, accessLost };
+    cache, scroll, getMembers, takePrefetch: prefetch.take, onInitialLoad: initialLoad, onGroupAccessLost: accessLost }))!;
+  return { scope, cache, scroll, messages, initialLoad, accessLost, prefetch };
 }
 
 it('只收到修改时更新原位置、引用和缓存，迟到的旧版本不会覆盖修改或复活已删除消息', async () => {
@@ -478,11 +479,78 @@ it('附件登记后继续聊天，交付只替换原位，迟到的状态响应�
   expect(f.messages.messages.value).toEqual([ready, ordered(2)]);
 });
 
-it('新版缓存等成员关系确认后再显示，重入同一群不沿用上一次身份', async () => {
+it('按下时预取，点击后只接管一次，成员关系确认前不显示缓存', async () => {
+  const f = setup();
+  vi.mocked(f.cache.peekMessages!).mockReturnValue({ messages: [ordered(1)], hasMore: false,
+    progress: { membershipId: 'epoch', syncCursor: 1 } });
+  let resolve!: (page: ChatMessagePage) => void;
+  vi.mocked(findMessages).mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  f.prefetch.prepare('group');
+  expect(findMessages).toHaveBeenCalledWith('group', { membershipId: 'epoch', syncCursor: 1 }, expect.any(AbortSignal));
+  const reading = f.messages.refresh();
+  f.prefetch.cancel();
+  expect(f.messages.messages.value).toEqual([]);
+  expect(vi.mocked(findMessages).mock.calls[0][2]?.aborted).toBe(false);
+  resolve(changes(1, 2, [ordered(2)]));
+  await reading;
+  expect(f.messages.messages.value.map(row => row.id)).toEqual(['1', '2']);
+  expect(findMessages).toHaveBeenCalledOnce();
+});
+
+it('拖动取消后，尚未读完的缓存不会继续触发请求', async () => {
+  const f = setup();
+  f.prefetch.prepare('group');
+  f.prefetch.cancel();
+  await Promise.resolve();
+  expect(findMessages).not.toHaveBeenCalled();
+  expect(f.prefetch.take('group')).toBeUndefined();
+});
+
+it('预取后切走，迟到的撤权响应不影响新群', async () => {
+  const f = setup();
+  let reject!: (reason: Error) => void;
+  vi.mocked(findMessages).mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
+  f.prefetch.prepare('group');
+  const reading = f.messages.refresh();
+  await vi.waitFor(() => expect(findMessages).toHaveBeenCalledOnce());
+  f.scope.stop();
+  expect(vi.mocked(findMessages).mock.calls[0][2]?.aborted).toBe(true);
+  reject(new ApiRequestError(404, 'GROUP_NOT_FOUND', '已离开群组'));
+  await reading;
+  expect(f.accessLost).not.toHaveBeenCalled();
+});
+
+it('已确认切群时仍处理预取的权限拒绝，不能展示旧消息', async () => {
+  const f = setup();
+  vi.mocked(f.cache.peekMessages!).mockReturnValue({ messages: [ordered(1)], hasMore: false,
+    progress: { membershipId: 'epoch', syncCursor: 1 } });
+  vi.mocked(findMessages).mockRejectedValueOnce(new ApiRequestError(403, 'ACCESS_DENIED', '无权查看'));
+  f.prefetch.prepare('group');
+  expect(f.accessLost).not.toHaveBeenCalled();
+  await f.messages.refresh();
+  expect(f.accessLost).toHaveBeenCalledExactlyOnceWith('group');
+  expect(f.messages.messages.value).toEqual([]);
+  expect(findMessages).toHaveBeenCalledOnce();
+});
+
+it('长按过期后放弃预取，松手时重新核对身份', async () => {
+  vi.useFakeTimers();
+  const f = setup();
+  vi.mocked(findMessages).mockResolvedValueOnce(changes(null, 1, [ordered(1)]))
+    .mockResolvedValueOnce(changes(null, 2, [ordered(2)]));
+  f.prefetch.prepare('group');
+  await vi.advanceTimersByTimeAsync(500);
+  expect(vi.mocked(findMessages).mock.calls[0][2]?.aborted).toBe(true);
+  await f.messages.refresh();
+  expect(f.messages.messages.value).toEqual([ordered(2)]);
+});
+
+it.each([true, false])('新版缓存等成员关系确认后再显示，重入同一群不沿用上一次身份，预取 %s', async prefetch => {
   const f = setup();
   vi.mocked(f.cache.peekMessages!).mockReturnValue({ messages: [ordered(1)], hasMore: true,
     progress: { membershipId: 'previous', syncCursor: 1 } });
   vi.mocked(findMessages).mockResolvedValueOnce(changes(null, 42, [ordered(42)]));
+  if (prefetch) f.prefetch.prepare('group');
   const request = f.messages.refresh();
   expect(f.messages.messages.value).toEqual([]);
   await request;

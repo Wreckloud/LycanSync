@@ -8,6 +8,7 @@ import { createVoiceGroups, type VoiceGroups } from './rtc/voiceGroups';
 import VoiceGroupTabs from './components/VoiceGroupTabs.vue';
 import { computed, nextTick, onMounted, onScopeDispose, provide, reactive, ref, shallowReactive, shallowRef, toRaw, watch } from 'vue';
 import { useChatActivity } from './chat/useChatActivity';
+import { useGroupMessagePrefetch } from './chat/useGroupMessages';
 import { ACCOUNT_CACHE, createAccountCache, pruneContentCacheOnLogin } from './cache/localCache';
 import { useNotice } from './feedback/useNotice';
 import { useInitialLoading } from './profile/useInitialLoading';
@@ -102,6 +103,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ logout: []; dismissUpdateWarning: []; ready: []; groupInvitationOpened: [] }>();
 const accountCache = createAccountCache(props.user.id);
+const messagePrefetch = useGroupMessagePrefetch(accountCache);
 const cacheCleanup = new AbortController();
 void pruneContentCacheOnLogin(props.user.id, cacheCleanup.signal).catch(() => {
   if (!cacheCleanup.signal.aborted) console.warn('login content cache cleanup failed');
@@ -1706,6 +1708,7 @@ function participantListening(participant: Participant) {
       <button v-if="androidChat && drawer" class="mobile-shade" type="button" aria-label="返回群聊" @click="returnToChat" />
       <GroupRail :expanded="androidChat && compactLayout" :inert="androidChat && (compactLayout ? drawer !== 'groups' : !!drawer)" :groups="railGroups" :selected-id="selectedGroupId" :joined-id="nativeCall?.groupId ?? joinedGroupId" :unread="unreadGroups"
         :label="groupRailLabel" :detail="groupRailDetail"
+        @prepare="messagePrefetch.prepare" @cancel-preparation="messagePrefetch.cancel"
         :blocked="settingsOpen || editorOpen || !!management || !mainWindowVisible || initialLoading || !!rtc.remoteControlRequest || !!interactionBlocked"
         @move="moveGroup" @preview="previewGroup" @join="requestJoin" @create="returnToChat(); openEditor()" />
       <main class="group-main">
@@ -1786,6 +1789,7 @@ function participantListening(participant: Participant) {
           :style="{ '--group-offset': groupOffset + 'px' }">
           <div class="conversation-main" :inert="!!drawer" :class="{ 'is-covered': !androidChat && membersOpen }">
             <GroupChat v-if="selectedGroup" :key="selectedGroup.id" :group="selectedGroup"
+              :take-prefetch="messagePrefetch.take"
               :mentions-enabled="groupNotifications.has(selectedGroup.id)"
               :notice-target="chatNoticeTarget?.groupId === selectedGroup.id ? chatNoticeTarget : undefined"
               @notice-consumed="chatNoticeTarget = undefined"

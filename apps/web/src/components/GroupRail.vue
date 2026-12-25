@@ -15,6 +15,8 @@ const props = defineProps<{
   expanded?: boolean;
 }>();
 const emit = defineEmits<{
+  prepare: [id: string];
+  cancelPreparation: [];
   preview: [id: string];
   join: [id: string];
   create: [];
@@ -68,6 +70,8 @@ function begin(event: PointerEvent, from: number) {
   const step = button.offsetHeight + parseFloat(getComputedStyle(rail).rowGap);
   press = { pointer: event.pointerId, from, x: event.clientX, y: event.clientY, currentY: event.clientY, scrollTop: rail.scrollTop, step };
   button.setPointerCapture(event.pointerId);
+  const groupId = props.groups[from].id;
+  if (event.pointerType === 'mouse' && groupId !== props.selectedId) emit('prepare', groupId);
   window.addEventListener('blur', cancel);
   window.addEventListener('resize', cancel);
   document.addEventListener('keydown', escape);
@@ -98,9 +102,12 @@ function scrollAtEdge() {
 
 function move(event: PointerEvent) {
   if (!press || press.pointer !== event.pointerId) return;
-  if (Math.abs(event.clientX - press.x) >= 5) suppressClick = true;
-  if (!drag.value && Math.abs(event.clientY - press.y) < 5) return;
-  suppressClick = true;
+  const vertical = Math.abs(event.clientY - press.y) >= 5;
+  if (!suppressClick && (vertical || Math.abs(event.clientX - press.x) >= 5)) {
+    suppressClick = true;
+    emit('cancelPreparation');
+  }
+  if (!drag.value && !vertical) return;
   if (!drag.value) {
     movingSelection.value = true;
     drag.value = { from: press.from, to: press.from };
@@ -128,6 +135,7 @@ function escape(event: KeyboardEvent) {
 function cancel() {
   if (!press) return;
   suppressClick = true;
+  emit('cancelPreparation');
   clearPress();
 }
 

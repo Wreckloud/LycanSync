@@ -20,7 +20,8 @@ function setup() {
     scrollHeight: 3000, get clientHeight() { return metrics.height; }, get clientWidth() { return metrics.width; },
     getBoundingClientRect: () => ({ top: 100, bottom: 100 + metrics.height, width: metrics.width }),
     closest: () => ({ getBoundingClientRect: () => ({ top: 100 }) }),
-    parentElement: { closest: () => ({ querySelector: () => ({ getBoundingClientRect: () => ({ bottom: metrics.overlayBottom }) }) }) },
+    parentElement: { getBoundingClientRect: () => ({ top: 100, width: metrics.width }),
+      closest: () => ({ querySelector: () => ({ getBoundingClientRect: () => ({ bottom: metrics.overlayBottom }) }) }) },
     ownerDocument: { defaultView: owner }, style: { setProperty: vi.fn() }, querySelectorAll: () => [] as unknown[],
     scrollTo: vi.fn() };
   const loadOlder = vi.fn();
@@ -29,6 +30,14 @@ function setup() {
   scroll.atBottom.value = false;
   return { scope, scroll, list, metrics, preference, disconnect, loadOlder, resize: () => resize() };
 }
+
+it('切群位移不改变语音覆盖区的布局补偿', () => {
+  const f = setup();
+  f.scroll.start();
+  f.list.getBoundingClientRect = () => ({ top: 108, bottom: 708, width: 700 });
+  f.resize();
+  expect(f.list.style.setProperty).toHaveBeenCalledExactlyOnceWith('--chat-list-offset', '0px');
+});
 
 it('语音栏和输入框改变可用高度时，正在阅读的消息随输入框一起移动', () => {
   const f = setup();

@@ -20,7 +20,7 @@
 @keyframes group-content-reveal { from { opacity: .82; } to { opacity: 1; } }
 .settings-content > * { animation: settings-section-reveal var(--motion-surface-duration) var(--motion-ease); }
 @keyframes settings-section-reveal { from { opacity: .82; translate: 0 var(--section-offset, 0px); } to { opacity: 1; translate: 0; } }
-.is-switching-group .message-list { animation: group-messages-in var(--motion-layout-duration) var(--motion-continuity-ease); }
+.is-switching-group .message-list.is-loaded { animation: group-messages-in var(--motion-layout-duration) var(--motion-continuity-ease); }
 @keyframes group-messages-in { from { translate: 0 var(--group-offset); } to { translate: 0; } }
 
 /* 从按钮所在的一边揭开，文字、滑杆和头像始终保持原尺寸。 */

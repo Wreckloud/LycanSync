@@ -8,7 +8,7 @@ import { useChatMessageActions } from '../chat/useChatMessageActions';
 import { ownMessagesRight } from '../settings/chatLayoutPreference';
 import type { UnreadSnapshot } from '../chat/useChatActivity';
 import { useComposerHeight } from '../chat/useComposerHeight';
-import { useGroupMessages } from '../chat/useGroupMessages';
+import { useGroupMessages, type useGroupMessagePrefetch } from '../chat/useGroupMessages';
 import { ACCOUNT_CACHE } from '../cache/localCache';
 import { useLoadingHint } from './useLoadingHint';
 import { ArrowDown, ChevronRight, Ellipsis, LoaderCircle, MessageSquareText, Plus, Send, Trash2, X } from '@lucide/vue';
@@ -50,6 +50,7 @@ type PendingAttachment = DraftAttachment & {
 type PendingSticker = { id: string; kind: 'STICKER'; sticker: ChatSticker; previewUrl: string };
 type ComposerAttachment = PendingAttachment | PendingSticker;
 const props = defineProps<{ group: GroupSummary; members: GroupMember[]; user: AuthUser;
+  takePrefetch?: ReturnType<typeof useGroupMessagePrefetch>['take'];
   syncError?: string; syncRetrying?: boolean; recordingAttachment?: RecordingLibraryEntry; switchingGroup?: boolean;
   readState?: UnreadSnapshot; reading?: boolean; mentionsEnabled?: boolean; noticeTarget?: { messageId: string } }>();
 const readOnly = computed(() => !!props.group.suspendedAt || !!props.user.restrictionReason);
@@ -263,6 +264,7 @@ const scroll = useChatScroll(() => { void loadOlder(); }, {
 });
 const { showMessageJump, messageJumpLabel, jumpToMessages, onScroll, onScrollEnd, onWheel, cancelScrollFollow } = scroll;
 const synchronization = useGroupMessages({ getGroupId: () => props.group.id, getUserId: () => props.user.id, cache, scroll,
+  takePrefetch: props.takePrefetch,
   getMembers: () => members.value,
   onInitialLoad: groupId => emit('initialLoad', groupId), onGroupAccessLost: groupId => emit('groupAccessLost', groupId) });
 const { messages: confirmed, initialLoaded, synchronized, pollError, historyError, refreshing, loadingOlder, hasMore, replySupported,
@@ -438,7 +440,8 @@ function retrySync() {
   if (pollError.value) void retryRefresh();
   if (scroll.progress?.error.value) void scroll.progress.retry();
 }
-const initialLoadingHint = useLoadingHint(() => !initialLoaded.value && !messages.value.length && !pollError.value);
+const initialLoadingHint = useLoadingHint(() => !initialLoaded.value && !messages.value.length && !pollError.value,
+  props.switchingGroup ? 210 : undefined);
 const historyLoadingHint = useLoadingHint(() => loadingOlder.value);
 const attachmentPreparingHint = useLoadingHint(() => preparing.value);
 const canSend = computed(() => !readOnly.value && !preparing.value && !saving.value
@@ -1001,11 +1004,11 @@ onScopeDispose(() => {
       <slot name="heading-action" :preserve-position="scroll.preserveReadingPosition" />
     </div>
     <div class="chat-timeline">
-      <div :ref="scroll.list" class="message-list" :class="{ 'own-on-right': ownMessagesRight }"
+      <div :ref="scroll.list" class="message-list" :class="{ 'own-on-right': ownMessagesRight, 'is-loaded': initialLoaded }"
         @scroll="messageActions.close(); onScroll()" @scrollend="onScrollEnd" @wheel="onWheel" @pointerdown="startChatSelection"
         @contextmenu="messageActions.open" @touchend="messageActions.finishTouch"
         @keydown="['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes($event.key) && cancelScrollFollow()">
-        <div v-if="!initialLoaded && (pollError || initialLoadingHint || (switchingGroup && !messages.length))"
+        <div v-if="!initialLoaded && (pollError || initialLoadingHint)"
           class="chat-initial-state" :class="{ 'is-empty': !messages.length, 'is-switching': switchingGroup && !pollError }">
           <template v-if="pollError">
             <p class="chat-read-error" role="alert">{{ pollError }}</p>
