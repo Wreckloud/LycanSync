@@ -106,8 +106,13 @@ test('成员编辑保留他人改名，打开期间收权后不能保存', async
   const dialog = page.getByRole('dialog', { name: '编辑资料' });
   await menu.click();
   const actions = page.locator('.group-menu-options button');
-  await expect(actions).toHaveText(['邀请成员群主已关闭', '编辑资料', '群组设置']);
+  await expect(actions).toHaveText(['邀请成员', '编辑资料', '群组设置']);
   await expect(actions.first()).toBeDisabled();
+  await expect(actions.first()).toHaveAttribute('title', '群主已关闭');
+  await expect(edit).not.toHaveAttribute('title');
+  const menuWidth = () => page.locator('.group-menu-options').evaluate(el => el.offsetWidth);
+  const width = await menuWidth();
+  await page.locator('.group-menu-options').screenshot({ path: testInfo.outputPath('member-invite-disabled.png'), animations: 'disabled' });
   await edit.click();
   await dialog.screenshot({ path: testInfo.outputPath('edit-profile.png'), animations: 'disabled' });
   await dialog.getByLabel('群组描述（可选）').fill('');
@@ -130,7 +135,9 @@ test('成员编辑保留他人改名，打开期间收权后不能保存', async
   await dialog.screenshot({ path: testInfo.outputPath('permission-revoked.png'), animations: 'disabled' });
   await dialog.getByRole('button', { name: '取消' }).click();
   await menu.click();
-  await expect(actions).toHaveText(['邀请成员群主已关闭', '编辑资料群主已关闭', '群组设置']);
+  await expect(actions).toHaveText(['邀请成员', '编辑资料', '群组设置']);
+  await expect(actions.nth(1)).toHaveAttribute('title', '群主已关闭');
+  expect(await menuWidth()).toBe(width);
   await expect(actions.nth(1)).toBeDisabled();
   await page.locator('.group-menu-options').screenshot({ path: testInfo.outputPath('member-no-permissions.png'), animations: 'disabled' });
   await page.getByRole('button', { name: '群组设置', exact: true }).click();
@@ -150,7 +157,10 @@ test('成员编辑保留他人改名，打开期间收权后不能保存', async
   await expect(edit).toBeEnabled();
   Object.assign(group, { suspendedAt: group.updatedAt });
   await publish(4);
-  await expect(actions).toHaveText(['邀请成员群组已停用', '编辑资料群组已停用', '群组设置']);
+  await expect(actions).toHaveText(['邀请成员', '编辑资料', '群组设置']);
+  await expect(actions.first()).toHaveAttribute('title', '群组已停用');
+  await expect(actions.nth(1)).toHaveAttribute('title', '群组已停用');
+  expect(await menuWidth()).toBe(width);
   await expect(actions.nth(1)).toBeDisabled();
   expect(saves).toHaveLength(1);
 });

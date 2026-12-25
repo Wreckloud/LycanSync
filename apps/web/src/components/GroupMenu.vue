@@ -37,11 +37,11 @@ function choose(action: GroupAction) {
     </button>
     <Transition name="surface-down">
     <div v-if="open" class="group-menu-options menu-list" aria-label="群组操作">
-      <button v-if="group.role !== 'OWNER'" type="button" :disabled="!!inviteReason" @click="choose('invite')">
-        <UserPlus :size="15" aria-hidden="true" />邀请成员<small v-if="inviteReason">{{ inviteReason }}</small>
+      <button v-if="group.role !== 'OWNER'" type="button" :disabled="!!inviteReason" :title="inviteReason || undefined" @click="choose('invite')">
+        <UserPlus :size="15" aria-hidden="true" />邀请成员
       </button>
-      <button type="button" :disabled="!!editReason" @click="choose('edit')">
-        <Pencil :size="15" aria-hidden="true" />编辑资料<small v-if="editReason">{{ editReason }}</small>
+      <button type="button" :disabled="!!editReason" :title="editReason || undefined" @click="choose('edit')">
+        <Pencil :size="15" aria-hidden="true" />编辑资料
       </button>
       <button v-if="group.role === 'OWNER'" type="button" @click="choose('members')"><UsersRound :size="15" aria-hidden="true" />管理成员</button>
       <button type="button" @click="choose('settings')"><Settings :size="15" aria-hidden="true" />群组设置</button>
@@ -58,6 +58,5 @@ function choose(action: GroupAction) {
 .group-menu-trigger svg.is-open { transform: rotate(180deg); }
 .group-menu-trigger svg { transition: transform var(--motion-feedback-duration) ease; }
 .group-menu-options button:disabled { color: var(--muted); opacity: 1; cursor: default; }
-.group-menu-options small { margin-left: auto; padding-left: 6px; font-size: 12px; }
 .group-menu-options { position: absolute; top: calc(100% + 8px); left: 0; z-index: 30; max-height: calc(100dvh - var(--titlebar-height) - 64px); overflow-y: auto; }
 </style>
