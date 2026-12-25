@@ -21,16 +21,21 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
   const member = { id: 'member', nickname: '风铃', avatar: '', administrator: false };
   let current = groupOwner;
   const notificationModes = new Map([[groupOwner.id, 'ALL'], [member.id, 'PRIORITY']]);
+  let finishSave!: () => void;
+  const saving = new Promise<void>(resolve => { finishSave = resolve; });
+  let saveCount = 0;
   await page.route('**/api/chat/activity', route => {
     if (route.request().postDataJSON().cursors) return;
     return route.fulfill({ json: [{ groupId: 'friends', cursor: 1, newMessages: 0,
       notifications: { membershipId: current.id + '-membership', mode: notificationModes.get(current.id) } }] });
   });
-  await page.route('**/api/chat/activity/notifications', route => {
+  await page.route('**/api/chat/activity/notifications', async route => {
+    saveCount++;
     const { mode, membershipId, groupId } = route.request().postDataJSON();
     expect(membershipId).toBe(current.id + '-membership');
     expect(groupId).toBe('friends');
     if (mode === 'ALL') return route.fulfill({ status: 409 });
+    await saving;
     notificationModes.set(current.id, mode);
     return route.fulfill({ status: 204 });
   });
@@ -237,7 +242,20 @@ test('两级邀请权限在服主、群主和普通群成员界面下分别生�
   await expect(options.getByRole('button', { name: '仅 @ 和回复' })).toHaveAttribute('aria-pressed', 'true');
   await settings.screenshot({ path: testInfo.outputPath('member-settings.png'), animations: 'disabled' });
   const muted = options.getByRole('button', { name: '免打扰' });
-  await muted.click();
+  const opacity = () => settings.locator('button, input').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).opacity));
+  const before = await opacity();
+  try {
+    await muted.click();
+    await expect.poll(() => saveCount).toBe(1);
+    await settings.screenshot({ path: testInfo.outputPath('notification-saving.png'), animations: 'disabled' });
+    expect(await opacity()).toEqual(before);
+    await expect(muted).toHaveAttribute('aria-pressed', 'true');
+    await muted.press('ArrowLeft');
+    await expect(muted).toHaveAttribute('aria-pressed', 'true');
+    expect(saveCount).toBe(1);
+  } finally { finishSave(); }
+  await expect.poll(() => notificationModes.get(member.id)).toBe('MUTED');
+  await expect(settings).not.toHaveAttribute('aria-busy', 'true');
   await expect(muted).toHaveAttribute('aria-pressed', 'true');
   await options.getByRole('button', { name: '所有消息' }).click();
   await expect(settings.getByText('群组或成员资格已变化，无法修改消息通知。')).toBeVisible();

@@ -39,6 +39,7 @@ const memberScroll = ref(0);
 const listError = computed(() => props.membersError && props.membersError + '请关闭此窗口后重新打开。');
 const error = ref('');
 const busy = ref(false);
+const savingMode = ref<NotificationMode>();
 const backdropEvents = useBackdropDismiss(close);
 const confirmation = ref<MemberOption | null>(null);
 const showingConfirmation = ref(false);
@@ -97,7 +98,19 @@ async function action(operation: () => Promise<void>) {
 
 function updateNotifications(next: NotificationMode) {
   const save = props.setNotificationMode;
-  if (save && props.notificationMode && next !== props.notificationMode) void action(() => save(props.group.id, next));
+  if (!save || !props.notificationMode || next === props.notificationMode) return;
+  void action(async () => {
+    savingMode.value = next;
+    try { await save(props.group.id, next); }
+    finally { savingMode.value = undefined; }
+  });
+}
+
+// 保存互斥只拦截操作，保留焦点与原有权限样式。
+function guardSettings(event: MouseEvent) {
+  if (!busy.value || mode.value !== 'settings') return;
+  event.preventDefault();
+  event.stopPropagation();
 }
 
 async function updatePermission(event: Event, permission: 'membersCanInvite' | 'membersCanEditProfile') {
@@ -206,7 +219,8 @@ onScopeDispose(() => {
     <section ref="dialog" class="group-management"
       :class="{ 'dialog-panel': confirming, 'dialog-confirm': confirming && (mode === 'leave' || mode === 'members'),
         'dialog-complex': confirming && (mode === 'transfer' || mode === 'dissolve') }"
-      :inert="pending" role="dialog" aria-modal="true" :aria-label="title" tabindex="-1" @keydown="keepDialogFocus">
+      :inert="pending" role="dialog" aria-modal="true" :aria-label="title" tabindex="-1" @keydown="keepDialogFocus"
+      :aria-busy="busy" @click.capture="guardSettings">
       <header class="management-header"><div>
           <h2 :class="{ 'confirmation-copy': confirming }">{{ confirming ? confirmationTitle : title }}</h2>
           <p v-if="!confirming || mode === 'members' || mode === 'transfer'">{{ group.name }}<span v-if="props.mode === 'members' && !confirming"> · {{ group.memberCount }} 位成员</span><span v-if="remaining && remaining > 1"> · 还有 {{ remaining - 1 }} 个群聊待处理</span></p>
@@ -214,7 +228,7 @@ onScopeDispose(() => {
         </div>
         <button v-if="props.mode === 'resolve' && mode !== 'resolve'" type="button" class="card-header-action" :disabled="busy"
           @click="chooseDisposition(mode === 'transfer' ? 'dissolve' : 'transfer')">{{ mode === 'transfer' ? '解散群聊' : '转让群主' }}<ArrowRight :size="16" aria-hidden="true" /></button>
-        <button v-else-if="closeInHeader" type="button" class="dialog-close" :disabled="busy || pending" @click="close"><X :size="16" aria-hidden="true" /><span>{{ returningToMembers || props.mode === 'resolve' || mode === 'transfer' ? '返回' : '关闭' }}</span></button>
+        <button v-else-if="closeInHeader" type="button" class="dialog-close" :disabled="(busy && mode !== 'settings') || pending" @click="close"><X :size="16" aria-hidden="true" /><span>{{ returningToMembers || props.mode === 'resolve' || mode === 'transfer' ? '返回' : '关闭' }}</span></button>
       </header>
       <div ref="stage" class="management-stage">
       <Transition name="entry-mode" @before-leave="retirePage">
@@ -244,28 +258,28 @@ onScopeDispose(() => {
         </template>
         <template v-else><p>对方将无法访问本群，语音、共享和远控也会断开。对方发出的邀请链接会失效。</p></template>
       </div>
-      <div v-else-if="mode === 'settings'" class="management-body group-settings">
+      <div v-else-if="mode === 'settings'" class="management-body group-settings" :aria-disabled="busy">
         <strong>消息通知</strong>
-        <SegmentedControl label="消息通知" :model-value="notificationMode" :options="notificationOptions"
-          :disabled="busy || !notificationMode || !setNotificationMode || !!group.suspendedAt" @update:model-value="updateNotifications" />
+        <SegmentedControl label="消息通知" :model-value="savingMode ?? notificationMode" :options="notificationOptions"
+          :disabled="!notificationMode || !setNotificationMode || !!group.suspendedAt" @update:model-value="updateNotifications" />
         <small class="notification-hint">{{ group.suspendedAt ? '群组已停用，暂时无法设置通知。' :
           !notificationMode ? '暂时无法读取本群通知设置。' : '仅影响你在本群的提醒，未读消息仍会保留。' }}</small>
         <div class="management-section permission-heading"><strong>成员权限</strong><small v-if="group.role !== 'OWNER'">仅群主可修改</small></div>
         <div class="settings-toggle"><span><strong>允许群成员邀请朋友进群</strong><small>{{ group.suspendedAt ? '群组已停用，暂时无法邀请成员。' : '授权成员在服主允许时也可邀请新人注册。关闭后，成员发出的链接会失效。' }}</small></span>
-          <input v-if="group.membersCanInvite !== undefined" type="checkbox" aria-label="允许群成员邀请朋友进群" :checked="group.membersCanInvite" :disabled="group.role !== 'OWNER' || busy || !!group.suspendedAt" @change="updatePermission($event, 'membersCanInvite')" />
+          <input v-if="group.membersCanInvite !== undefined" type="checkbox" aria-label="允许群成员邀请朋友进群" :checked="group.membersCanInvite" :disabled="group.role !== 'OWNER' || !!group.suspendedAt" @change="updatePermission($event, 'membersCanInvite')" />
           <small v-else>暂不可用</small>
         </div>
         <div class="settings-toggle">
           <span><strong>编辑群组资料</strong><small>允许普通成员修改群名、头像和描述。</small></span>
-          <input v-if="group.membersCanEditProfile !== undefined" type="checkbox" aria-label="编辑群组资料" :checked="group.membersCanEditProfile" :disabled="group.role !== 'OWNER' || busy" @change="updatePermission($event, 'membersCanEditProfile')" />
+          <input v-if="group.membersCanEditProfile !== undefined" type="checkbox" aria-label="编辑群组资料" :checked="group.membersCanEditProfile" :disabled="group.role !== 'OWNER'" @change="updatePermission($event, 'membersCanEditProfile')" />
           <small v-else>暂不可用</small>
         </div>
         <div class="management-section">
           <template v-if="group.role === 'OWNER'">
-            <button type="button" class="menu-action" :disabled="busy" @click="emit('navigate', 'transfer')"><ArrowRightLeft :size="15"/>转让群主<ChevronRight :size="15"/></button>
-            <button type="button" class="menu-action is-danger" :disabled="busy" @click="emit('navigate', 'dissolve')"><Trash2 :size="15"/>解散群聊<ChevronRight :size="15"/></button>
+            <button type="button" class="menu-action" @click="emit('navigate', 'transfer')"><ArrowRightLeft :size="15"/>转让群主<ChevronRight :size="15"/></button>
+            <button type="button" class="menu-action is-danger" @click="emit('navigate', 'dissolve')"><Trash2 :size="15"/>解散群聊<ChevronRight :size="15"/></button>
           </template>
-          <button v-else type="button" class="menu-action is-danger" :disabled="busy" @click="emit('navigate', 'leave')"><LogOut :size="15" />退出群聊<ChevronRight :size="15" /></button>
+          <button v-else type="button" class="menu-action is-danger" @click="emit('navigate', 'leave')"><LogOut :size="15" />退出群聊<ChevronRight :size="15" /></button>
         </div>
       </div>
       <div v-else-if="mode === 'invite'" class="management-body">
