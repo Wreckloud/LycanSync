@@ -1,4 +1,28 @@
 import { expect, test, type Page } from '@playwright/test';
+import release from '../release-notes.json' with { type: 'json' };
+
+test('启动下载时在进度条下方展示目标版本日志，允许暂不更新', async ({ page }, testInfo) => {
+  await page.route(url => url.pathname.startsWith('/api/'), route => route.abort());
+  await page.addInitScript(notes => {
+    Object.defineProperty(window, 'lycanDesktop', { value: {
+      onAccessLink: () => () => {}, onClose: () => () => {}, onMaximizedChange: () => () => {},
+      isMaximized: async () => false, onUpdateState: () => () => {},
+      getUpdateState: async () => ({ phase: 'downloading', version: '0.0.1', nextVersion: notes.version,
+        percent: 36, message: '正在下载新版…', releaseNotes: notes.changes.join('\n') }),
+      runStartupUpdate: () => new Promise(() => {}),
+      skipStartupUpdate: () => { document.title = '已跳过更新'; },
+    } });
+  }, release);
+  await page.goto('/');
+  const card = page.locator('.startup-update-card');
+  await expect(card.getByRole('progressbar')).toHaveAttribute('value', '36');
+  await expect(card.getByRole('listitem')).toHaveText(release.changes);
+  await card.screenshot({ path: testInfo.outputPath('startup-release-notes.png'), animations: 'disabled' });
+  await page.setViewportSize({ width: 480, height: 540 });
+  expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().bottom <= innerHeight)).toBe(true);
+  await card.getByRole('button', { name: '暂不更新' }).click();
+  await expect(page).toHaveTitle('已跳过更新');
+});
 
 test('桌面启动连续超时后只显示连接提示，手动重连恢复账号卡片', async ({ page }, testInfo) => {
   await page.addInitScript(() => {

@@ -43,7 +43,8 @@ function fixture(options = {}) {
     onInstallFailure: () => { restored += 1; },
     ...options,
   });
-  const available = () => checks.resolve({ isUpdateAvailable: true, updateInfo: { version: '0.0.4' }, cancellationToken: token });
+  const available = releaseNotes => checks.resolve({ isUpdateAvailable: true,
+    updateInfo: { version: '0.0.4', releaseNotes }, cancellationToken: token });
   return { startup, updater, checks, downloads, installs, states, available,
     counts: () => ({ checkCount, downloadCount, cancelled, prepared, restored }) };
 }
@@ -371,7 +372,7 @@ test('设置重启更新桥接是无参数固定 IPC，不接受下载源或安�
 test('手动确认后版本变化，直接下载并在进度更新时保留实际版本提示', async () => {
   const f = fixture();
   f.startup.cancel();
-  f.available();
+  f.available('旧版本的日志');
   assert.equal((await f.startup.checkOnly()).nextVersion, '0.0.4');
   f.updater.checkForUpdates = async () => ({ ...await f.checks.promise, updateInfo: { version: '0.0.5' } });
   const installing = f.startup.install();
@@ -381,6 +382,7 @@ test('手动确认后版本变化，直接下载并在进度更新时保留实�
   const state = f.startup.getState();
   assert.equal(state.percent, 42);
   assert.equal(state.nextVersion, '0.0.5');
+  assert.equal(state.releaseNotes, undefined);
   assert.equal(state.message, '已发现更新版本，正在下载 0.0.5…');
   f.startup.cancel();
   await installing;
@@ -473,10 +475,13 @@ test('登录计时只接受可信页面的已知字段，连接重试与首次�
 test('下载完成并通过 SDK 校验后才准备退出，静默安装并重新打开', async () => {
   const f = fixture();
   void f.startup.start();
-  f.available();
+  f.available('第一条\n第二条');
   await flush();
   assert.equal(f.startup.getState().phase, 'downloading');
+  assert.equal(f.startup.getState().releaseNotes, '第一条\n第二条');
   f.updater.emit('download-progress', { percent: 42.9 });
+  assert.equal(f.startup.getState().releaseNotes, '第一条\n第二条');
+  assert.equal(f.counts().checkCount, 1);
   assert.equal(f.startup.getState().message, '正在下载新版…');
   assert.equal(f.startup.getState().percent, 42);
   assert.equal(f.counts().prepared, 0);

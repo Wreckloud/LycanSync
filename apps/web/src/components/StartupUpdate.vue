@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import AppProgress from './AppProgress.vue';
+import ReleaseNotes from './ReleaseNotes.vue';
 import { computed, onMounted, ref } from 'vue';
 import { LoaderCircle, X } from '@lucide/vue';
 const props = defineProps<{ state: StartupUpdateState | null; modal?: boolean }>();
@@ -29,6 +30,7 @@ onMounted(() => { if (props.modal) panel.value?.focus(); });
           <span>版本 {{ state.nextVersion }}</span><span>{{ state.percent ?? 0 }}%</span>
         </div>
         <AppProgress :percent="state.percent ?? 0" label="更新下载进度" />
+        <ReleaseNotes v-if="!modal" title="本次更新" :notes="state.releaseNotes" />
       </template>
       <LoaderCircle v-else-if="state?.phase !== 'ready'" class="startup-update-spinner" :size="18" aria-hidden="true" />
     </section>

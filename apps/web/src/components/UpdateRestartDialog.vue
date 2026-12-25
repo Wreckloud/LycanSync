@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { X } from '@lucide/vue';
 import currentRelease from '../../release-notes.json';
+import ReleaseNotes from './ReleaseNotes.vue';
 import { useBackdropDismiss } from './useBackdropDismiss';
 import { keepDialogFocus } from './dialogFocus';
 
@@ -19,10 +20,9 @@ const status = computed(() => {
   return available.value ? `发现新版本 ${props.nextVersion}` : '当前已是最新版本';
 });
 const changes = computed(() => {
-  if (props.checking) return [];
   // 旧更新源可能没有日志，不能把本机版本的说明标成新版内容。
-  if (available.value) return props.releaseNotes?.split('\n').map(line => line.trim()).filter(Boolean) ?? [];
-  return currentRelease.version === props.version ? currentRelease.changes : [];
+  if (available.value) return props.releaseNotes;
+  return currentRelease.version === props.version ? currentRelease.changes : undefined;
 });
 
 function focusFirstAction() { dialog.value?.querySelector('button')?.focus({ preventScroll: true }); }
@@ -48,10 +48,7 @@ watch(() => available.value || failed.value, focusFirstAction, { flush: 'post' }
           <small>LycanSync · 当前版本 {{ version }}</small>
         </div>
       </div>
-      <div v-if="changes.length" class="release-notes">
-        <strong>{{ available ? nextVersion : version }} 更新内容</strong>
-        <ul><li v-for="(change, index) in changes" :key="index">{{ change }}</li></ul>
-      </div>
+      <ReleaseNotes v-if="!checking" :title="`${available ? nextVersion : version} 更新内容`" :notes="changes" />
       <div v-if="available" class="update-impact">更新将结束当前通话和屏幕共享。更新完成后，LycanSync 会自动重新打开。</div>
       <footer v-if="available || failed" class="card-actions">
         <button type="button" @click="emit('cancel')">{{ failed ? '关闭' : '取消' }}</button>
@@ -70,10 +67,5 @@ header { display: flex; align-items: center; justify-content: space-between; }
 .version-summary small, .update-impact { color: var(--muted); font-size: 13px; line-height: 21px; }
 .latest { color: var(--good); }
 .failed { color: var(--danger); }
-.release-notes { margin-top: 18px; padding-top: 15px; border-top: 1px solid var(--border-soft); }
-.release-notes strong { font-weight: 600; }
-ul { margin: 7px 0 0; padding-left: 19px; }
-li { padding-left: 1px; line-height: 24px; }
-li::marker { color: var(--muted); font-size: 11px; }
 .update-impact { margin-top: 14px; text-wrap: balance; }
 </style>

@@ -159,7 +159,7 @@ npm.cmd run package:desktop
 npm.cmd run test:installer
 ```
 
-检查 `win-unpacked/resources/app-update.yml` 和 `server-config.json` 中的更新与业务地址。核对清单的版本、安装包名及更新日志。用隔离前端测试 `tests/client-settings.spec.ts` 的 `latest.png` 给用户看本版内置日志。测试中的新版结果是模拟数据，不作为本次发布内容。以下检查输出每个文件名，并将本地发行记录的 SHA-256 留给上传后的复核。
+检查 `win-unpacked/resources/app-update.yml` 和 `server-config.json` 中的更新与业务地址。核对清单的版本、安装包名及更新日志。给用户展示隔离前端测试的两张截图，分别为 `tests/account-entry.spec.ts` 的 `startup-release-notes.png`（启动下载）和 `tests/client-settings.spec.ts` 的 `latest.png`（本版内置日志）。两张图都使用本次发布说明，下载进度为模拟值。手动检查发现新版的示例不作为本次发布内容。以下检查输出每个文件名，并将本地发行记录的 SHA-256 留给上传后的复核。
 
 ```powershell
 $receipt = Join-Path $out "LycanSync-$version-release.json"
