@@ -1308,8 +1308,9 @@ test('能力失败、画面停止和旧来源不启动声音；原生错误只�
 test('正式安装包交付唯一 OBS 采集宿主及插件资源', () => {
   const source = readFileSync(join(__dirname, '../electron-builder.cjs'), 'utf8');
   const module = { exports: {} };
-  runInNewContext(source, { module, process: { env: {} },
-    require: name => name === 'node:path' ? require('node:path') : { updateFeedUrl: () => 'https://example.invalid/downloads/' } });
+  runInNewContext(source, { module,
+    process: { env: { LYCANSYNC_PACKAGED_UPDATE_URL: 'https://example.invalid/downloads/' } },
+    require: require('node:module').createRequire(join(__dirname, '../electron-builder.cjs')) });
   assert.ok(module.exports.files.includes('electron/obs-capture-host.cjs'));
   assert.ok(module.exports.extraResources.some((entry) => entry.to === 'obs-capture'));
 });
