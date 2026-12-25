@@ -1057,7 +1057,7 @@ onScopeDispose(() => {
                 <!-- 旧附件消息可能带配文，新配文会作为独立文字消息发送。 -->
                 <template v-if="message.type === 'STICKER'">
                   <img v-if="findSticker(message.content)" class="chat-sticker" :src="findSticker(message.content)?.source"
-                    :alt="stickerLabel(message.content)" draggable="false" />
+                    :alt="stickerLabel(message.content)" :title="findSticker(message.content)?.name" draggable="false" />
                   <span v-else>{{ stickerLabel(message.content) }}</span>
                 </template>
                 <MarkdownText v-else-if="message.content" class="chat-message-content" :content="message.content"

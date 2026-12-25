@@ -35,7 +35,7 @@ useOutsidePress(() => open.value ? root.value : null, close);
     <Transition name="surface-panel" @before-leave="($event as HTMLElement).inert = true">
       <div v-if="open" class="sticker-menu" role="group" aria-label="选择贴纸">
         <button v-for="sticker in stickers" :key="sticker.id" type="button" class="sticker-item" :aria-label="'添加贴纸：' + sticker.name"
-          :disabled="disabled" @click="close(); emit('select', sticker)">
+          :title="sticker.name" :disabled="disabled" @click="close(); emit('select', sticker)">
           <img :src="sticker.source" :alt="sticker.name" width="56" height="56" draggable="false" />
         </button>
       </div>

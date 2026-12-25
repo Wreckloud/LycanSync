@@ -1125,6 +1125,7 @@ test('贴纸先加入草稿，和文件按顺序发送，引用跟随正文或�
   await page.setViewportSize({ width: 680, height: 560 });
   await button('贴纸').click();
   await expect(menu.getByRole('button')).toHaveCount(12);
+  await expect(menu.getByRole('button', { name: '添加贴纸：震惊' })).toHaveAttribute('title', '震惊');
   await expect.poll(() => menu.locator('img').evaluateAll(items => items.every(img =>
     img instanceof HTMLImageElement && img.naturalWidth === 96 && img.naturalHeight === 96))).toBe(true);
   await page.locator('.chat-panel').screenshot({ path: testInfo.outputPath('stickers-narrow.png'), animations: 'disabled' });
@@ -1193,6 +1194,10 @@ test('贴纸先加入草稿，和文件按顺序发送，引用跟随正文或�
   await expect(input).toHaveValue('');
   await peer.goto('/');
   await expect(peer.locator('.chat-sticker')).toHaveCount(3);
+  for (const tab of [page, peer]) {
+    expect(await tab.locator('.chat-sticker').evaluateAll(items => items.map(item => item.getAttribute('title'))))
+      .toEqual(['收到', '探头', '比心']);
+  }
   await expect(peer.locator('.chat-sticker').last()).toHaveCSS('width', '96px');
   await expect(peer.getByRole('button', { name: '贴纸', exact: true })).toBeVisible();
   await page.bringToFront();
